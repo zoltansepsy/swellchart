@@ -1,0 +1,29 @@
+import { DETAIL_VIEWS } from '@/app/shell/detailViews'
+import { MarketPanel } from '@/app/shell/MarketPanel'
+import { SelectionDetails } from '@/app/shell/SelectionDetails'
+import { BottomSheet } from '@/components/BottomSheet'
+import { useUi } from '@/stores/ui'
+
+/** Phone: the selected item's details in a draggable bottom sheet. */
+export function DetailSheet() {
+  const open = useUi((s) => s.detailSheetOpen)
+  const selection = useUi((s) => s.selection)
+  const setOpen = useUi((s) => s.setDetailSheetOpen)
+  const title = selection ? DETAIL_VIEWS[selection.kind].title : 'Details'
+  return (
+    <BottomSheet open={open && selection !== null} onOpenChange={setOpen} title={title}>
+      <SelectionDetails />
+    </BottomSheet>
+  )
+}
+
+/** Phone: instrument, timeframe and overlays in a bottom sheet. */
+export function MarketSheet() {
+  const open = useUi((s) => s.marketSheetOpen)
+  const setOpen = useUi((s) => s.setMarketSheetOpen)
+  return (
+    <BottomSheet open={open} onOpenChange={setOpen} title="Market" snapPoints={[0.7]}>
+      <MarketPanel onSelectInstrument={() => setOpen(false)} />
+    </BottomSheet>
+  )
+}

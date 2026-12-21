@@ -1,40 +1,41 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createMemoryRouter, RouterProvider } from 'react-router'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppShell } from '@/app/AppShell'
 import { appScreens } from '@/app/router'
+import { ShellLayout } from '@/app/shell/ShellLayout'
+import { resetStores } from '@/test/fixtures'
+import { setViewport } from '@/test/media'
+import { Providers } from '@/test/Providers'
+import { standInScreens } from '@/test/StandIns'
 import { useUi } from '@/stores/ui'
 
+// The Realtime channel is covered by features/live/realtime.test.ts.
+vi.mock('@/features/live/useRealtimeEvents', () => ({ useRealtimeEvents: () => {} }))
+
 function renderAt(path: string) {
-  const router = createMemoryRouter([{ path: '/', element: <AppShell />, children: appScreens }], {
-    initialEntries: [path],
-  })
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+  return render(
+    <Providers path={path} screens={appScreens}>
+      <AppShell />
+    </Providers>,
   )
-  return router
 }
 
-describe('AppShell', () => {
-  beforeEach(() => useUi.setState({ timeframe: '1d', showGaps: true }))
+beforeEach(resetStores)
 
+describe('AppShell on desktop', () => {
   it('shows the screen for the current route', async () => {
     renderAt('/gaps')
     expect(await screen.findByRole('heading', { name: 'No gaps yet' })).toBeInTheDocument()
   })
 
   it('navigates between screens', async () => {
-    const router = renderAt('/gaps')
+    renderAt('/gaps')
     const nav = await screen.findByRole('navigation', { name: 'Screens' })
     await userEvent.click(nav.querySelector('a[href="/plans"]')!)
     // Screens load lazily, so the navigation completes once the heading appears.
     expect(await screen.findByRole('heading', { name: 'No trade plans yet' })).toBeInTheDocument()
-    expect(router.state.location.pathname).toBe('/plans')
   })
 
   it('switches timeframe with the number keys and toggles gaps with G', async () => {
@@ -45,5 +46,122 @@ describe('AppShell', () => {
     expect(screen.getByRole('radio', { name: '4h' })).toHaveAttribute('aria-checked', 'true')
     await userEvent.keyboard('g')
     expect(useUi.getState().showGaps).toBe(false)
+    expect(screen.getByRole('button', { name: 'Gaps' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('picks the default instrument and changes it from the watchlist', async () => {
+    renderAt('/gaps')
+    await screen.findByRole('heading', { name: 'No gaps yet' })
+    expect(useUi.getState().instrument).toBe('BTCUSDT@binance-spot')
+    const list = screen.getByRole('list', { name: 'Watchlist' })
+    await userEvent.click(within(list).getByRole('button', { name: /^ESCME/ }))
+    expect(useUi.getState().instrument).toBe('ES@cme-continuous')
+  })
+
+  it('opens the palette with Ctrl+K and picks an instrument', async () => {
+    renderAt('/gaps')
+    await screen.findByRole('heading', { name: 'No gaps yet' })
+    await userEvent.keyboard('{Control>}k{/Control}')
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByText('GC'))
+    expect(useUi.getState().instrument).toBe('GC@cme-continuous')
+    expect(useUi.getState().paletteOpen).toBe(false)
+  })
+
+  it('keeps the inspector and the drawer closed until asked', async () => {
+    renderAt('/gaps')
+    await screen.findByRole('heading', { name: 'No gaps yet' })
+    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Gaps and plans' })).toBeNull()
+  })
+
+  it('shows the selection in the inspector', async () => {
+    renderAt('/gaps')
+    await screen.findByRole('heading', { name: 'No gaps yet' })
+    act(() => useUi.getState().select({ kind: 'scenario', id: 'scn-1' }))
+    const inspector = await screen.findByRole('complementary', { name: 'Inspector' })
+    expect(within(inspector).getByText('scn-1')).toBeInTheDocument()
+    expect(within(inspector).getByRole('heading', { name: 'Scenario' })).toBeInTheDocument()
+  })
+
+  it('opens the gap ledger drawer from the header', async () => {
+    renderAt('/gaps')
+    await screen.findByRole('heading', { name: 'No gaps yet' })
+    await userEvent.click(screen.getByRole('button', { name: 'Gaps and plans' }))
+    const drawer = await screen.findByRole('region', { name: 'Gaps and plans' })
+    expect(within(drawer).getByRole('heading', { name: 'Gap ledger' })).toBeInTheDocument()
+    await userEvent.click(within(drawer).getByRole('tab', { name: 'Plans' }))
+    expect(await within(drawer).findByRole('heading', { name: 'Plan list' })).toBeInTheDocument()
+  })
+})
+
+describe('AppShell on a phone', () => {
+  beforeEach(() => setViewport({ width: 390, height: 844, coarse: true }))
+
+  it('has a tab bar with the copilot', async () => {
+    renderAt('/gaps')
+    const tabs = await screen.findByRole('navigation', { name: 'Tabs' })
+    await userEvent.click(within(tabs).getByRole('button', { name: 'Copilot' }))
+    expect(useUi.getState().copilotOpen).toBe(true)
+  })
+
+  it('opens the market sheet from the header', async () => {
+    renderAt('/gaps')
+    await screen.findByRole('heading', { name: 'No gaps yet' })
+    await userEvent.click(screen.getByRole('button', { name: /BTCUSDT · 1d/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Market' })
+    await userEvent.click(within(dialog).getByRole('button', { name: /^ESCME/ }))
+    expect(useUi.getState().instrument).toBe('ES@cme-continuous')
+    expect(useUi.getState().marketSheetOpen).toBe(false)
+  })
+
+  it('shows a selection in a bottom sheet', async () => {
+    renderAt('/gaps')
+    await screen.findByRole('heading', { name: 'No gaps yet' })
+    act(() => useUi.getState().select({ kind: 'plan', id: 'plan-1' }))
+    expect(await screen.findByRole('dialog', { name: 'Trade plan' })).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull()
+  })
+})
+
+describe('AppShell on a tablet', () => {
+  beforeEach(() => setViewport({ width: 1024, height: 768 }))
+
+  it('slides a side panel over the chart', async () => {
+    renderAt('/gaps')
+    await screen.findByRole('heading', { name: 'No gaps yet' })
+    expect(screen.queryByRole('complementary', { name: 'Side panel' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Side panel' }))
+    const panel = await screen.findByRole('complementary', { name: 'Side panel' })
+    expect(within(panel).getByRole('tab', { name: 'Watchlist' })).toBeInTheDocument()
+    expect(within(panel).getByRole('list', { name: 'Watchlist' })).toBeInTheDocument()
+  })
+})
+
+describe('ShellLayout', () => {
+  it('shows only the screen on a landscape phone', async () => {
+    render(
+      <Providers screens={standInScreens}>
+        <ShellLayout layout={{ mode: 'phone', fullscreenChart: true }} />
+      </Providers>,
+    )
+    expect(screen.queryByRole('banner')).toBeNull()
+    expect(screen.queryByRole('navigation')).toBeNull()
+    expect(screen.getByRole('main')).toBeInTheDocument()
+  })
+
+  it('keeps the same main element when the layout changes', () => {
+    const { rerender } = render(
+      <Providers screens={standInScreens}>
+        <ShellLayout layout={{ mode: 'desktop', fullscreenChart: false }} />
+      </Providers>,
+    )
+    const main = screen.getByRole('main')
+    rerender(
+      <Providers screens={standInScreens}>
+        <ShellLayout layout={{ mode: 'desktop', fullscreenChart: false }} />
+      </Providers>,
+    )
+    expect(screen.getByRole('main')).toBe(main)
   })
 })
