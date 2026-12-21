@@ -104,6 +104,20 @@ describe('startEventFeed', () => {
     expect(queryClient.getQueryState(queryKeys.me)?.isInvalidated).toBe(false)
   })
 
+  it('does not refetch queries that opted out of the rejoin refetch', () => {
+    const { queryClient, channels } = setup()
+    const history = [...queryKeys.candles, 'BTC', '1d', 'history']
+    queryClient
+      .getQueryCache()
+      .build(queryClient, { queryKey: history, meta: { refetchOnRealtimeReconnect: false } })
+      .setData({ pages: [] })
+    channels[0]!.onStatus('SUBSCRIBED')
+    channels[0]!.onStatus('CHANNEL_ERROR')
+    channels[0]!.onStatus('SUBSCRIBED')
+    expect(queryClient.getQueryState(history)?.isInvalidated).toBe(false)
+    expect(queryClient.getQueryState(queryKeys.plans)?.isInvalidated).toBe(true)
+  })
+
   it('shows offline when the channel closes and reopens when the browser is back online', () => {
     const { channels, openChannel, listeners, state } = setup()
     channels[0]!.onStatus('SUBSCRIBED')

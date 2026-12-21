@@ -57,7 +57,10 @@ export function startEventFeed(deps: EventFeedDeps): () => void {
       if (everLive) {
         // Rejoined after a drop: whatever changed meanwhile is refetched (not /me: a failed
         // refetch of it would replace the whole app with an error card).
-        void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
+        // Nor queries that opted out (the chart's candle history: 50,000 bars on a phone).
+        void queryClient.invalidateQueries({
+          predicate: (q) => q.queryKey[0] !== 'me' && q.meta?.refetchOnRealtimeReconnect !== false,
+        })
       } else {
         // A health change between the first read and the subscription must not be lost.
         void queryClient.invalidateQueries({ queryKey: queryKeys.instruments })
