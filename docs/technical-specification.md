@@ -127,7 +127,7 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `analysis_settings` | single JSON row of shared overrides (see config defaults) |
 | `user_settings` | user\_id, JSON overrides of that user's personal settings |
 | `user_watchlist` | user\_id, instrument\_id: which analysed instruments a user follows |
-| `private.app_user` | user\_id (a Supabase Auth user), role (admin, trader), display\_name, must\_change\_password |
+| `private.app_user` | user\_id (a Supabase Auth user), role (admin, trader), display\_name, must\_change\_password, one\_time\_password\_digest |
 | event | id, ts, type (scenario, gap, plan, alert, health), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
 
 Tables with a `user_id` hold one user's data (see Users and access); every other table is shared. Scenario rows are append-only snapshots keyed by `as_of`. Never update a snapshot in place; write a new one. Each snapshot records the engine version and a hash of the settings it ran with, which keeps history reproducible for the UI and the backtester.
@@ -552,8 +552,8 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET | `/me` | The signed-in member: role, and whether the one-time password is still to be replaced |
 | POST | `/me/password-changed` | Called by the web app once the user has chosen their own password |
 | GET, POST | `/admin/users` | List members; invite one with a one-time password (admin) |
-| POST | `/admin/users/{id}/reset` | New one-time password and TOTP removed, for a locked-out member (admin) |
-| DELETE | `/admin/users/{id}` | Remove a member and all of their personal data (admin) |
+| POST | `/admin/users/{id}/reset` | New one-time password, every session signed out and TOTP removed, for a locked-out trader (admin) |
+| DELETE | `/admin/users/{id}` | Remove a trader and all of their personal data (admin) |
 | Realtime | `event table` | Shared scenario, gap and health events, and the user's own plan and alert events, pushed to the web app |
 
 ## Users and access
@@ -570,7 +570,8 @@ Roles are stored in `private.app_user`, which is also the list of members: a Sup
 ### Invitations and first sign-in
 
 - Supabase sign-ups stay disabled, and no email is sent (Supabase's built-in email only reaches the project's team). An admin creates each account, in Settings → Members or from a terminal with `swellchart-admin invite`. The API creates the Supabase user with a random one-time password and shows it to the admin once; the admin passes it on privately.
-- At first sign-in the user enters their email and the one-time password, enrolls an authenticator app (TOTP), then chooses their own password (at least 12 characters). Until they have, the API answers only `/me` and `POST /me/password-changed`, and Realtime sends them nothing. The API does not take the web app's word for it: it keeps a digest of the one-time password's hash and unlocks the account only once the password in Supabase Auth differs.
+- At first sign-in the user enters their email and the one-time password, enrolls an authenticator app (TOTP), then chooses their own password (at least 12 characters). Until they have, the API answers only `/me` and `POST /me/password-changed`, and Realtime sends them nothing. The API does not take the web app's word for it: it keeps a digest of the one-time password's stored hash and unlocks the account only once the hash in Supabase Auth differs. That means a new password, because Supabase refuses to set the same password again.
+- The API and Realtime accept an access token only while its Supabase session still exists, so a reset or a sign-out takes effect at once, not when the token expires.
 - A member who loses their password or authenticator asks an admin for a reset: a new one-time password, every session signed out, every TOTP factor removed, and their data kept.
 - An admin can remove a member. Removing deletes the account and, by cascade, every personal row it owns.
 - Through the API an admin can reset or remove traders only, never themselves or another admin. Admins are reset or removed with `swellchart-admin`, which needs the production environment; that is also how a locked-out admin recovers.

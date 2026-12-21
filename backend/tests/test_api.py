@@ -216,9 +216,9 @@ def test_admin_resets_a_locked_out_member_without_losing_their_data(
     member = members.get(TRADER_ID)
     assert member is not None
     assert member.must_change_password is True
-    assert client.get("/settings", headers=trader).status_code == 403
-    # A session from before the reset cannot unlock the account without a new password.
-    assert client.post("/me/password-changed", headers=trader).status_code == 409
+    assert client.get("/settings", headers=trader).status_code == 401
+    # Every session is signed out: the trader's old token is refused outright.
+    assert client.post("/me/password-changed", headers=trader).status_code == 401
     assert user_store.overrides[TRADER_ID] == {"risk": {"max_leverage": 4.0}}
 
 

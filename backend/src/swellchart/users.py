@@ -57,6 +57,11 @@ class MemberStore(Protocol):
         """Called right after a reset: remembers the new one-time password's hash."""
         ...
 
+    def session_active(self, user_id: UUID, session_id: UUID) -> bool:
+        """Whether a Supabase session still exists. A reset or sign-out deletes sessions, and the
+        API must refuse their access tokens at once, not when they expire."""
+        ...
+
 
 class AuthAdmin(Protocol):
     """Supabase Auth's admin API: creates, resets and deletes sign-in accounts."""
@@ -150,8 +155,12 @@ def reset_sign_in(
 def remove(
     user_id: UUID, acting_user_id: UUID | None, auth_admin: AuthAdmin, members: MemberStore
 ) -> None:
-    """Delete the account. Every personal row cascades from it: settings, plans, journal, alerts."""
-    _check_target(user_id, acting_user_id, members)
+    """Delete the account. Every personal row cascades from it: settings, plans, journal, alerts.
+
+    On the command line this also deletes a Supabase user that never became a member, for example
+    one a failed invite left behind."""
+    if acting_user_id is not None:
+        _check_target(user_id, acting_user_id, members)
     auth_admin.delete_user(user_id)
 
 

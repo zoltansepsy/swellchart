@@ -78,6 +78,7 @@ def _current_member(
     try:
         claims = decode_token(credentials.credentials, env)
         user_id = UUID(str(claims["sub"]))
+        session_id = UUID(str(claims["session_id"]))
     except (jwt.PyJWTError, KeyError, ValueError) as exc:
         raise unauthorized from exc
     if env.require_mfa and claims.get("aal") != "aal2":
@@ -85,6 +86,10 @@ def _current_member(
     member = members.get(user_id)
     if member is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This account has no access to Swellchart")
+    # A signed token outlives its session: after a reset or sign-out it stays valid until it
+    # expires, so the session itself must still exist.
+    if not members.session_active(user_id, session_id):
+        raise unauthorized
     return member
 
 

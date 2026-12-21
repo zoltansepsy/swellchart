@@ -62,6 +62,15 @@ describe('MemberGate', () => {
     expect(screen.queryByRole('heading', { name: 'The app' })).not.toBeInTheDocument()
   })
 
+  it('asks a user whose session ended on the server to sign in again', async () => {
+    const signOut = vi.spyOn(supabase.auth, 'signOut').mockResolvedValue({ error: null })
+    fetchMock.mockResolvedValue(json(401, { detail: 'Sign in required' }))
+    renderGate()
+    expect(await screen.findByRole('heading', { name: 'Signed out' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(signOut).toHaveBeenCalled()
+  })
+
   it('asks for a new password first, then lets the user in', async () => {
     const updateUser = vi
       .spyOn(supabase.auth, 'updateUser')

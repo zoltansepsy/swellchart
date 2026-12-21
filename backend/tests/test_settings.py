@@ -90,6 +90,8 @@ def test_risk_never_exceeds_the_hard_cap(risk: float) -> None:
     [
         {"timezone": "Mars/Olympus_Mons"},
         {"timezone": "../../etc/passwd"},
+        {"timezone": "Europe"},
+        {"timezone": "x" * 300},
         {"quiet_hours": ["23:00", "7am"]},
         {"daily_brief_time": "24:00"},
     ],

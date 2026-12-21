@@ -29,6 +29,14 @@ export function MemberGate() {
   const me = useMe()
 
   if (me.isPending) return busy
+  if (me.error instanceof ApiError && me.error.status === 401) {
+    // The session ended on the server, for example after a reset by an admin.
+    return (
+      <AuthCard title="Signed out" description="Your session has ended. Sign in again.">
+        <Button onClick={() => void supabase.auth.signOut()}>Sign in</Button>
+      </AuthCard>
+    )
+  }
   if (me.error) {
     const noAccess = me.error instanceof ApiError && me.error.status === 403
     return (

@@ -112,6 +112,33 @@ def test_one_time_password_must_be_replaced_before_anything_but_me(
     assert client.get("/settings", headers=headers).status_code == 200
 
 
+def test_token_without_a_session_is_rejected(
+    client: TestClient, make_token: Callable[..., str]
+) -> None:
+    assert _get(client, make_token(session_id=uuid.uuid4())) == 401
+    assert _get(client, make_token(session_id="not-a-uuid")) == 401
+
+
+def test_token_from_before_a_reset_stays_dead_after_the_member_unlocks_again(
+    client: TestClient,
+    make_token: Callable[..., str],
+    admin: dict[str, str],
+    accounts: Accounts,
+) -> None:
+    stolen = {"Authorization": f"Bearer {make_token(sub=TRADER_ID)}"}
+    assert client.get("/settings", headers=stolen).status_code == 200
+
+    assert client.post(f"/admin/users/{TRADER_ID}/reset", headers=admin).status_code == 200
+    assert client.get("/settings", headers=stolen).status_code == 401
+
+    # The trader signs in with the new one-time password and replaces it.
+    fresh = {"Authorization": f"Bearer {make_token(sub=TRADER_ID)}"}
+    accounts[TRADER_ID].password = "the trader's new own password"
+    assert client.post("/me/password-changed", headers=fresh).status_code == 204
+    assert client.get("/settings", headers=fresh).status_code == 200
+    assert client.get("/settings", headers=stolen).status_code == 401
+
+
 def test_new_admin_cannot_manage_members_before_replacing_the_one_time_password(
     client: TestClient,
     make_token: Callable[..., str],

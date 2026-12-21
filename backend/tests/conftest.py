@@ -76,6 +76,8 @@ class MemoryMemberStore:
         self.accounts = accounts
         self.members = {m.user_id: m for m in members}
         self.one_time: dict[uuid.UUID, str | None] = {}
+        # Supabase sessions that exist, by session id: the user each belongs to.
+        self.sessions: dict[uuid.UUID, uuid.UUID] = {}
 
     def get(self, user_id: uuid.UUID) -> Member | None:
         return self.members.get(user_id)
@@ -102,6 +104,12 @@ class MemoryMemberStore:
         self.members[user_id] = replace(self.members[user_id], must_change_password=True)
         self.one_time[user_id] = self.accounts[user_id].password
 
+    def session_active(self, user_id: uuid.UUID, session_id: uuid.UUID) -> bool:
+        return self.sessions.get(session_id) == user_id
+
+    def sign_out_everywhere(self, user_id: uuid.UUID) -> None:
+        self.sessions = {s: u for s, u in self.sessions.items() if u != user_id}
+
 
 class FakeAuthAdmin:
     """Stands in for Supabase Auth. Deleting an account also deletes its membership (cascade)."""
@@ -123,11 +131,13 @@ class FakeAuthAdmin:
             raise UserError("No such user")
         self.accounts[user_id].password = password
         self.factors_removed.add(user_id)
+        self.members.sign_out_everywhere(user_id)  # as Supabase does when an admin sets a password
 
     def delete_user(self, user_id: uuid.UUID) -> None:
         if self.accounts.pop(user_id, None) is None:
             raise UserError("No such user")
         self.members.members.pop(user_id, None)
+        self.members.sign_out_everywhere(user_id)
 
 
 @pytest.fixture
@@ -136,16 +146,27 @@ def env() -> Env:
 
 
 @pytest.fixture
-def make_token() -> Callable[..., str]:
+def make_token(members: MemoryMemberStore) -> Callable[..., str]:
+    """A signed access token. Each call starts a new Supabase session for `sub`, unless a
+    `session_id` is given: then the session exists only if the test created it."""
+
     def _make(
-        sub: uuid.UUID = ADMIN_ID, aal: str = "aal2", key: Any = SIGNING_KEY, **claims: Any
+        sub: uuid.UUID = ADMIN_ID,
+        aal: str = "aal2",
+        key: Any = SIGNING_KEY,
+        session_id: uuid.UUID | None = None,
+        **claims: Any,
     ) -> str:
+        if session_id is None:
+            session_id = uuid.uuid4()
+            members.sessions[session_id] = sub
         payload = {
             "sub": str(sub),
             "aud": "authenticated",
             "iss": f"{SUPABASE_URL}/auth/v1",
             "exp": int(time.time()) + 300,
             "aal": aal,
+            "session_id": str(session_id),
             **claims,
         }
         return jwt.encode(payload, key, algorithm="ES256", headers={"kid": "test"})

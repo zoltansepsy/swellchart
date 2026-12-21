@@ -15,6 +15,7 @@ from tests.conftest import (
     ADMIN_ID,
     SUPABASE_URL,
     TRADER_ID,
+    Account,
     Accounts,
     FakeAuthAdmin,
     MemoryMemberStore,
@@ -87,7 +88,22 @@ def test_admin_command_invites_lists_resets_and_removes(
     assert admin_cli.main(["remove", str(TRADER_ID)]) == 0
     assert members.get(TRADER_ID) is None
     assert admin_cli.main(["remove", str(TRADER_ID)]) == 1
-    assert "No such member" in capsys.readouterr().err
+    assert "No such user" in capsys.readouterr().err
+
+
+def test_command_line_removes_a_sign_in_account_left_without_membership(
+    members: MemoryMemberStore,
+    auth_admin: FakeAuthAdmin,
+    accounts: Accounts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    auth_admin.close = lambda: None  # type: ignore[attr-defined]
+    monkeypatch.setattr(admin_cli, "PostgresMemberStore", lambda: members)
+    monkeypatch.setattr(admin_cli, "SupabaseAuthAdmin", lambda env: auth_admin)
+    orphan = uuid4()
+    accounts[orphan] = Account("orphan@example.com", "x")
+    assert admin_cli.main(["remove", str(orphan)]) == 0
+    assert orphan not in accounts
 
 
 # SupabaseAuthAdmin against a recorded Supabase Auth -----------------------------------------------

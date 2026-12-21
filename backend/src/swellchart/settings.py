@@ -13,8 +13,9 @@ them over these defaults. Values the spec marks *calibrate* are tuned after the 
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Annotated, Any, Literal, Self
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -122,6 +123,11 @@ class GapSettings(_Section):
     seed_match_tolerance_pct: float = Field(default=0.005, ge=0)
 
 
+@cache
+def _time_zones() -> frozenset[str]:
+    return frozenset(available_timezones())
+
+
 class AlertSettings(_Section):
     dedupe_window_minutes: int = Field(default=30, ge=0)
     quiet_hours: tuple[ClockTime, ClockTime] | None = None  # ("23:00", "07:00") in `timezone`
@@ -144,10 +150,9 @@ class AlertSettings(_Section):
     @classmethod
     def _known_timezone(cls, value: str) -> str:
         # Users set this themselves; an unknown zone would break their alerts in the worker.
-        try:
-            ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
-            raise ValueError(f"Unknown time zone: {value}") from exc
+        # A set lookup, because ZoneInfo() accepts or chokes on directory and odd file names.
+        if value not in _time_zones():
+            raise ValueError(f"Unknown time zone: {value}")
         return value
 
 

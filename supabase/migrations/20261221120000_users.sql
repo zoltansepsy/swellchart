@@ -19,7 +19,10 @@ create table private.app_user (
   -- sha256 of auth.users.encrypted_password while the one-time password is in use. The API clears
   -- must_change_password only once the stored hash differs, so the password must really change.
   one_time_password_digest bytea,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- Without a digest there would be nothing to compare, and the account would unlock unchanged.
+  constraint app_user_one_time_password_has_digest
+    check (not must_change_password or one_time_password_digest is not null)
 );
 
 alter table private.app_user enable row level security;
@@ -33,18 +36,79 @@ drop policy "owner reads events" on event;
 drop function private.is_owner();
 drop table private.app_owner;
 
--- A member who has replaced their one-time password.
+-- A member who has replaced their one-time password, on a session that still exists: a reset or
+-- sign-out deletes sessions, and their access tokens must stop working at once, not at expiry.
 create function private.is_member() returns boolean
   language sql stable security definer set search_path = ''
 as $$
   select exists (
-    select 1 from private.app_user
-    where user_id = (select auth.uid()) and not must_change_password
+    select 1
+    from private.app_user m
+    join auth.sessions s on s.user_id = m.user_id
+    where m.user_id = (select auth.uid())
+      and not m.must_change_password
+      and s.id = ((select auth.jwt()) ->> 'session_id')::uuid
+      and (s.not_after is null or s.not_after > now())
   );
 $$;
 
 revoke all on function private.is_member() from public;
 grant execute on function private.is_member() to authenticated;
+
+-- The API's membership updates live here, next to the table, so the SQL tests exercise them.
+
+-- Only ever compared: it tells whether the password is still the one-time password.
+create function private.password_digest(encrypted_password text) returns bytea
+  language sql immutable set search_path = ''
+as $$
+  select sha256(convert_to(encrypted_password, 'UTF8'));
+$$;
+
+-- Adds a Supabase user as a member. Returns null when there is no such user.
+create function private.add_member(
+  p_user_id uuid, p_role text, p_display_name text, p_must_change_password boolean
+) returns boolean
+  language sql set search_path = ''
+as $$
+  insert into private.app_user
+    (user_id, role, display_name, must_change_password, one_time_password_digest)
+  select u.id, p_role, p_display_name, p_must_change_password,
+    case when p_must_change_password then private.password_digest(u.encrypted_password) end
+  from auth.users u
+  where u.id = p_user_id
+  returning true;
+$$;
+
+-- After an invite or reset: the current password is a one-time password.
+create function private.require_password_change(p_user_id uuid) returns void
+  language sql set search_path = ''
+as $$
+  update private.app_user m
+  set must_change_password = true,
+    one_time_password_digest = private.password_digest(u.encrypted_password)
+  from auth.users u
+  where m.user_id = p_user_id and u.id = m.user_id;
+$$;
+
+-- Unlocks the account only if the stored password hash is no longer the one-time password's.
+-- Supabase refuses to set the same password again, so a new hash means a new password.
+-- Returns true when the member may use the app, null otherwise.
+create function private.confirm_password_changed(p_user_id uuid) returns boolean
+  language sql set search_path = ''
+as $$
+  update private.app_user m
+  set must_change_password = false, one_time_password_digest = null
+  from auth.users u
+  where m.user_id = p_user_id and u.id = m.user_id
+    and (not m.must_change_password
+      or private.password_digest(u.encrypted_password) is distinct from m.one_time_password_digest)
+  returning true;
+$$;
+
+revoke all on function private.password_digest(text) from public;
+revoke all on function private.add_member(uuid, text, text, boolean) from public;
+revoke all on function private.require_password_change(uuid) from public;
+revoke all on function private.confirm_password_changed(uuid) from public;
 
 -- Settings ---------------------------------------------------------------------------------------
 
@@ -86,6 +150,31 @@ begin
       '{}'
     )
   ));
+  -- Alert values saved before they were validated: drop any the API would now refuse, because a
+  -- stored invalid value would make every later read and change of these settings fail.
+  if personal #>> '{alerts,timezone}' is not null and not exists (
+    select 1 from pg_timezone_names where name = personal #>> '{alerts,timezone}'
+  ) then
+    personal := personal #- '{alerts,timezone}';
+  end if;
+  if personal #>> '{alerts,daily_brief_time}' !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then
+    personal := personal #- '{alerts,daily_brief_time}';
+  end if;
+  -- CASE, because Postgres does not promise to evaluate AND from left to right.
+  if personal #> '{alerts,quiet_hours}' is not null and not coalesce(
+    case when jsonb_typeof(personal #> '{alerts,quiet_hours}') = 'array' then
+      jsonb_array_length(personal #> '{alerts,quiet_hours}') = 2
+        and personal #>> '{alerts,quiet_hours,0}' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+        and personal #>> '{alerts,quiet_hours,1}' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+    end,
+    false
+  ) then
+    personal := personal #- '{alerts,quiet_hours}';
+  end if;
+  if personal -> 'alerts' = '{}' then
+    personal := personal - 'alerts';
+  end if;
+
   if personal <> '{}' then
     if admin_id is null then
       raise exception 'settings hold personal values, but there is no owner to move them to';

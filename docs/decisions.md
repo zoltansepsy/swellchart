@@ -20,14 +20,26 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Invitations by one-time password, not by email.** Supabase's built-in email only reaches the
   project's own team, and an SMTP provider is one more account to run. An admin creates the account
   (`swellchart-admin invite`, or `POST /admin/users`), sees a 24-character random password once and
-  passes it on privately. The API refuses everything but `/me` until the user has chosen their own
-  password (`must_change_password`), and so does Realtime. TOTP comes first, because the API
+  passes it on privately. The API refuses everything but `/me` and the call that confirms the new
+  password until the user has chosen their own (`must_change_password`), and Realtime sends them
+  nothing. TOTP comes first, because the API
   requires a TOTP-verified session even for `/me`.
 - **The API checks the password really changed** (from review). `private.app_user` keeps a sha256
   digest of `auth.users.encrypted_password` from the moment the one-time password was set, and
   `POST /me/password-changed` unlocks the account only when the current hash differs. Without it,
   a client could skip the step, and an attacker holding a pre-reset access token could undo a
-  reset.
+  reset. It relies on Supabase refusing to set the same password again (`same_password`). It would
+  also unlock if Supabase rewrote the stored hash at sign-in, which it does only when an operator
+  changes the hashing cost or key between the invite and the first sign-in.
+- **Sessions are checked, not just tokens** (from the second review). A signed access token stays
+  valid until it expires (an hour), even after a reset or sign-out deletes its session. The API
+  and `private.is_member()` (Realtime) require the token's `session_id` to exist in
+  `auth.sessions`, so a token stolen before a reset never works again, even after the member
+  unlocks the account with a new session. It costs one indexed lookup per request.
+- **The membership SQL lives in the migration** as `private.add_member`,
+  `private.confirm_password_changed` and `private.require_password_change`, so the pgTAP tests
+  exercise the statements the API runs. A check constraint makes a member waiting for a new
+  password always have a digest; without one, any password would unlock the account.
   - Weakness: whoever uses the one-time password first enrolls the authenticator. Pass it privately,
     have it used promptly, and reset the sign-in if in doubt.
 - **Reset, added beyond the ask.** Without it, a member who lost their phone could only be removed,
@@ -55,8 +67,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   IANA zone name. `tzdata` is a dependency because the slim container image has no zone files.
 - **Upgrading a database with saved settings:** the migration moves the `risk` and `alerts`
   sections and the moved keys out of the old shared row into the first admin's `user_settings`.
+  Alert values saved before validation existed (time zone, quiet hours, brief time) are dropped if
+  invalid, because one stored invalid value would make every later read and change of the user's
+  settings fail.
 - **SQL tests** (`supabase/tests/users_test.sql`, pgTAP, run in CI with `supabase test db`) check
-  Realtime visibility per user, the grants, the journal's composite key and the removal cascade.
+  Realtime visibility per user and per session, the grants, the journal's composite key, the
+  membership functions and the removal cascade through plans and journal.
+- **The command line removes orphaned sign-in accounts.** `swellchart-admin remove` deletes a
+  Supabase user even without a membership, for example one a failed invite left behind.
 - **Events:** `event.user_id` is null for shared events. Plan and alert events must have a user, and
   Realtime shows a member only shared events and their own.
 - **Followed instruments:** `instrument.watched` (admin) says what is analysed; `user_watchlist` says

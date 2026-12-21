@@ -104,40 +104,35 @@ class PostgresMemberStore:
             rows = conn.execute(f"{_MEMBER_COLUMNS} order by m.created_at").fetchall()
         return [_member(row) for row in rows]
 
+    # The membership updates are SQL functions in the users migration, covered by
+    # supabase/tests/users_test.sql.
+
     def add(self, member: Member) -> None:
-        # Remembers a digest of the one-time password the account was just created with. It is
-        # only compared, in password_changed, to tell whether the password is still that one.
         with get_pool().connection() as conn:
-            inserted = conn.execute(
-                "insert into private.app_user (user_id, role, display_name, must_change_password, "
-                "one_time_password_digest) select u.id, %s, %s, %s, "
-                "sha256(convert_to(u.encrypted_password, 'UTF8')) "
-                "from auth.users u where u.id = %s",
-                [member.role, member.display_name, member.must_change_password, member.user_id],
-            ).rowcount
-        if inserted != 1:
+            row = conn.execute(
+                "select private.add_member(%s, %s, %s, %s)",
+                [member.user_id, member.role, member.display_name, member.must_change_password],
+            ).fetchone()
+        if row is None or row[0] is not True:
             raise RuntimeError(f"No Supabase user {member.user_id}")
 
     def password_changed(self, user_id: UUID) -> bool:
         with get_pool().connection() as conn:
-            updated = conn.execute(
-                "update private.app_user m "
-                "set must_change_password = false, one_time_password_digest = null "
-                "from auth.users u where m.user_id = %s and u.id = m.user_id "
-                "and sha256(convert_to(u.encrypted_password, 'UTF8')) "
-                "is distinct from m.one_time_password_digest",
-                [user_id],
-            ).rowcount
-        return updated == 1
+            row = conn.execute("select private.confirm_password_changed(%s)", [user_id]).fetchone()
+        return row is not None and row[0] is True
 
     def require_password_change(self, user_id: UUID) -> None:
         with get_pool().connection() as conn:
-            conn.execute(
-                "update private.app_user m set must_change_password = true, "
-                "one_time_password_digest = sha256(convert_to(u.encrypted_password, 'UTF8')) "
-                "from auth.users u where m.user_id = %s and u.id = m.user_id",
-                [user_id],
-            )
+            conn.execute("select private.require_password_change(%s)", [user_id])
+
+    def session_active(self, user_id: UUID, session_id: UUID) -> bool:
+        with get_pool().connection() as conn:
+            row = conn.execute(
+                "select exists (select 1 from auth.sessions where id = %s and user_id = %s "
+                "and (not_after is null or not_after > now()))",
+                [session_id, user_id],
+            ).fetchone()
+        return row is not None and row[0] is True
 
 
 def get_analysis_settings_store() -> AnalysisSettingsStore:
