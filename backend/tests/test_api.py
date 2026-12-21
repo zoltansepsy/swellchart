@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from swellchart.settings import AnalysisSettings, UserSettings
 from swellchart.users import Member
 from tests.conftest import (
     ADMIN_ID,
@@ -98,6 +99,30 @@ def test_settings_update_rejects_unknown_keys(
     assert client.put("/settings", headers=trader, json=change).status_code == 422
 
 
+def test_settings_defaults_are_the_code_defaults(
+    client: TestClient, admin: Headers, trader: Headers
+) -> None:
+    client.put("/settings", headers=trader, json={"risk": {"max_leverage": 3}})
+    for headers in (admin, trader):
+        response = client.get("/settings/defaults", headers=headers)
+        assert response.status_code == 200
+        assert response.json() == UserSettings().model_dump(mode="json")
+
+
+def test_putting_the_default_back_removes_the_override(
+    client: TestClient, admin: Headers, user_store: MemoryUserSettingsStore
+) -> None:
+    client.put("/settings", headers=admin, json={"risk": {"max_leverage": 5}})
+    assert user_store.overrides[ADMIN_ID] == {"risk": {"max_leverage": 5.0}}
+    client.put("/settings", headers=admin, json={"risk": {"max_leverage": 10}})
+    assert user_store.overrides[ADMIN_ID] == {}
+
+
+@pytest.mark.parametrize("path", ["/settings/defaults", "/analysis-settings/defaults"])
+def test_defaults_need_sign_in(client: TestClient, path: str) -> None:
+    assert client.get(path).status_code == 401
+
+
 # Shared analysis settings -----------------------------------------------------------------------
 
 
@@ -109,6 +134,16 @@ def test_every_member_reads_the_shared_analysis_settings(
         body = client.get("/analysis-settings", headers=headers).json()
         assert body["waves"]["beam_width"] == 150
         assert set(body) == {"swings", "waves", "gaps", "data", "copilot"}
+
+
+def test_analysis_settings_defaults_are_the_code_defaults(
+    client: TestClient, admin: Headers, trader: Headers
+) -> None:
+    client.put("/analysis-settings", headers=admin, json={"waves": {"beam_width": 150}})
+    for headers in (admin, trader):
+        response = client.get("/analysis-settings/defaults", headers=headers)
+        assert response.status_code == 200
+        assert response.json() == AnalysisSettings().model_dump(mode="json")
 
 
 def test_only_an_admin_changes_analysis_settings(

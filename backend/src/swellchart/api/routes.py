@@ -115,6 +115,13 @@ def read_settings(member: UserDep, store: UserStoreDep) -> UserSettings:
     return UserSettings.from_overrides(store.load_overrides(member.user_id))
 
 
+@router.get("/settings/defaults", tags=["settings"])
+def read_settings_defaults(_: UserDep) -> UserSettings:
+    """The code's defaults. A client shows them and resets a field by PUTting the default back:
+    a saved value equal to its default is not stored, so the field follows the code again."""
+    return UserSettings()
+
+
 @router.put("/settings", tags=["settings"])
 def update_settings(
     member: UserDep, store: UserStoreDep, changes: Annotated[dict[str, Any], Body()]
@@ -133,6 +140,11 @@ def update_settings(
 def read_analysis_settings(_: UserDep, store: AnalysisStoreDep) -> AnalysisSettings:
     """The shared engine settings. Every member can read them; only an admin changes them."""
     return AnalysisSettings.from_overrides(store.load_overrides())
+
+
+@router.get("/analysis-settings/defaults", tags=["settings"])
+def read_analysis_settings_defaults(_: UserDep) -> AnalysisSettings:
+    return AnalysisSettings()
 
 
 @router.put("/analysis-settings", tags=["settings"])
