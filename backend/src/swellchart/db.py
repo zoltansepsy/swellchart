@@ -7,10 +7,13 @@ or change another user's rows by forgetting a filter.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any, Protocol
 from uuid import UUID
 
+from psycopg import Connection
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
@@ -24,6 +27,18 @@ def get_pool() -> ConnectionPool:
     if url is None:
         raise RuntimeError("DATABASE_URL is not configured")
     return ConnectionPool(url.get_secret_value(), min_size=1, max_size=5, open=True)
+
+
+@contextmanager
+def exact_connection(pool: ConnectionPool) -> Iterator[Connection[Any]]:
+    """A pooled connection that reads float8 exactly. psycopg reads results as text, and a server
+    configured with `extra_float_digits = 0` (the local Supabase stack is) sends 15 significant
+    digits, so 100.00000000000001 would come back as 100.0. 3 asks for the shortest text that reads
+    back as the same double, on every server version. `set local` lasts until the transaction
+    ends, so it also holds under a transaction-mode pooler. Every store opens connections here."""
+    with pool.connection() as conn:
+        conn.execute("set local extra_float_digits = 3")
+        yield conn
 
 
 # Settings -----------------------------------------------------------------------------------------

@@ -78,6 +78,20 @@ def test_upsert_reads_back_and_updates_in_place(pool: ConnectionPool, inst: Inst
     assert again["c"].to_list()[0] == 100.5
 
 
+def test_floats_read_back_exactly(pool: ConnectionPool, inst: Instrument) -> None:
+    # A server with extra_float_digits = 0 (the local Supabase stack) sends 15 digits as text.
+    price = 100.00000000000001
+    store = PostgresCandleStore(pool)
+    bars = minute_bars(T0, [(price, price, price, price, 0.1 + 0.2)])
+    with store.session() as s:
+        s.upsert(inst.id, Timeframe.M1, bars)
+        inside = s.read_range(inst.id, Timeframe.M1, T0, T0 + MIN)
+    outside = store.read_candles(inst.id, Timeframe.M1, start=None, end=None, limit=1)
+    for frame in (inside, outside):
+        assert frame["h"].to_list() == [price]
+        assert frame["v"].to_list() == [0.1 + 0.2]
+
+
 def test_read_candles_newest_first_with_limit_and_bounds(
     pool: ConnectionPool, inst: Instrument
 ) -> None:

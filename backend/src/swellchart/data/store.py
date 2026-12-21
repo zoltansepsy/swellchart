@@ -19,7 +19,7 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.data.frame import CANDLE_COLUMNS, Candle, Instrument, empty_candles
 from swellchart.data.health import FeedRow
-from swellchart.db import get_pool
+from swellchart.db import exact_connection, get_pool
 from swellchart.domain import FeedState, InstrumentKind, Timeframe
 
 # Advisory-lock namespace for per-instrument ingest locks.
@@ -269,13 +269,13 @@ class PostgresCandleStore:
 
     @contextmanager
     def session(self) -> Iterator[_PgSession]:
-        with self._pool().connection() as conn, conn.transaction():
+        with exact_connection(self._pool()) as conn, conn.transaction():
             yield _PgSession(conn)
 
     # Reads ---------------------------------------------------------------------------------
 
     def instruments(self) -> list[Instrument]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 "select id, key, symbol, venue, kind, tick_size, multiplier, session_profile_id, "
                 "watched from instrument order by id"
@@ -283,7 +283,7 @@ class PostgresCandleStore:
         return [_instrument(r) for r in rows]
 
     def feed_states(self) -> dict[int, FeedRow]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(f"select {_FEED_COLUMNS} from feed_status").fetchall()  # noqa: S608
         return {r[0]: _feed_row(r) for r in rows}
 
@@ -305,7 +305,7 @@ class PostgresCandleStore:
             where.append("ts_open < %s")
             params.append(end)
         params.append(limit)
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 f"{_SELECT} where {' and '.join(where)} order by ts_open desc limit %s",
                 params,
@@ -327,7 +327,7 @@ class PostgresCandleStore:
         cadence: timedelta,
         received_at: datetime,
     ) -> FeedRow:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             row = conn.execute(
                 _RECORD_BAR,
                 [instrument_id, cadence, last_bar_close, received_at, received_at],
@@ -344,7 +344,7 @@ class PostgresCandleStore:
         ref_id: str,
         payload: dict[str, Any],
     ) -> bool:
-        with self._pool().connection() as conn, conn.transaction():
+        with exact_connection(self._pool()) as conn, conn.transaction():
             changed = conn.execute(
                 "update feed_status set status = %s, status_since = %s "
                 "where instrument_id = %s and status <> %s returning 1",

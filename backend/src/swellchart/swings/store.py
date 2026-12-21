@@ -16,17 +16,13 @@ from typing import Any, Protocol
 from psycopg import Connection
 from psycopg_pool import ConnectionPool
 
-from swellchart.db import get_pool
+from swellchart.db import exact_connection, get_pool
 from swellchart.domain import Direction, PivotKind, Sensitivity, Timeframe
 from swellchart.indicators import WilderState
 from swellchart.settings import PriceScale
 from swellchart.swings.levels import LevelKey
 from swellchart.swings.model import Pivot
 from swellchart.swings.zigzag import Extreme, ZigZagState
-
-# The server may be set to send floats with 15 digits. This asks for the shortest text that reads
-# back as the same double, so thresholds, ATR state and prices round-trip exactly.
-_EXACT_FLOATS = "set local extra_float_digits = 3"
 
 # Advisory-lock namespace for per-instrument swing writes (data.store uses 6).
 SWING_LOCK_NAMESPACE = 7
@@ -237,8 +233,7 @@ class PostgresPivotStore:
 
     @contextmanager
     def session(self, instrument_id: int) -> Iterator[_PgPivotSession]:
-        with self._pool().connection() as conn, conn.transaction():
-            conn.execute(_EXACT_FLOATS)
+        with exact_connection(self._pool()) as conn, conn.transaction():
             conn.execute(
                 "select pg_advisory_xact_lock(%s::int, %s::int)",
                 [SWING_LOCK_NAMESPACE, instrument_id],
@@ -257,8 +252,7 @@ class PostgresPivotStore:
         limit: int,
     ) -> dict[Sensitivity, LevelRead]:
         out: dict[Sensitivity, LevelRead] = {}
-        with self._pool().connection() as conn, conn.transaction():
-            conn.execute(_EXACT_FLOATS)
+        with exact_connection(self._pool()) as conn, conn.transaction():
             states = {
                 Sensitivity(r[0]): r[1:]
                 for r in conn.execute(
