@@ -1,0 +1,4 @@
+-- Local development data, loaded by `supabase db reset`. Never runs in production.
+--
+-- Instruments, session profiles and the seed gap list arrive with milestones M1 and M2, once
+-- tick sizes and session hours are verified against the venues.

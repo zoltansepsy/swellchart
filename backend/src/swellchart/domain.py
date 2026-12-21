@@ -1,0 +1,132 @@
+"""Shared vocabulary: the enums used by the database, engines, API and UI."""
+
+from enum import StrEnum
+
+
+class Timeframe(StrEnum):
+    # 1m is the stored base series; analysis runs on 15m and above.
+    M1 = "1m"
+    M15 = "15m"
+    H1 = "1h"
+    H4 = "4h"
+    D1 = "1d"
+    W1 = "1w"
+
+
+class InstrumentKind(StrEnum):
+    SPOT = "spot"
+    PERP = "perp"
+    FUTURE = "future"
+    CONTINUOUS = "continuous"
+
+
+class Direction(StrEnum):
+    UP = "up"
+    DOWN = "down"
+
+
+class Side(StrEnum):
+    LONG = "long"
+    SHORT = "short"
+
+
+class BreakKind(StrEnum):
+    WEEKEND = "weekend"
+    DAILY_MAINT = "daily_maint"
+    SAT_MAINT = "sat_maint"
+    HOLIDAY = "holiday"
+    UNSCHEDULED = "unscheduled"
+
+
+class GapKind(StrEnum):
+    CME_SESSION = "cme_session"
+    MAINTENANCE = "maintenance"
+    FVG = "fvg"
+
+
+class GapTier(StrEnum):
+    PRIMARY = "primary"
+    MINOR = "minor"
+
+
+class GapStatus(StrEnum):
+    OPEN = "open"
+    PARTIAL = "partial"
+    FILLED = "filled"
+
+
+class GapSource(StrEnum):
+    COMPUTED = "computed"
+    SEED = "seed"
+
+
+class PivotKind(StrEnum):
+    HIGH = "H"
+    LOW = "L"
+
+
+class Degree(StrEnum):
+    CYCLE = "Cycle"
+    PRIMARY = "Primary"
+    INTERMEDIATE = "Intermediate"
+    MINOR = "Minor"
+    MINUTE = "Minute"
+    MINUETTE = "Minuette"
+
+
+class Pattern(StrEnum):
+    IMPULSE = "impulse"
+    ZIGZAG = "zigzag"
+    FLAT = "flat"
+    LEADING_DIAGONAL = "leading_diagonal"
+    ENDING_DIAGONAL = "ending_diagonal"
+    CONTRACTING_TRIANGLE = "contracting_triangle"
+    COMBINATION = "combination"
+
+
+class ScenarioStatus(StrEnum):
+    CANDIDATE = "candidate"
+    ACTIVE = "active"
+    TARGET_HIT = "target_hit"
+    INVALIDATED = "invalidated"
+    COMPLETED = "completed"
+    SUPERSEDED = "superseded"
+
+
+class ScenarioEventType(StrEnum):
+    CREATED = "created"
+    RESCORED = "rescored"
+    TARGET_HIT = "target_hit"
+    INVALIDATED = "invalidated"
+    COMPLETED = "completed"
+    SUPERSEDED = "superseded"
+
+
+class InvalidationTrigger(StrEnum):
+    TRADE_THROUGH = "trade_through"
+    CLOSE_BEYOND = "close_beyond"
+
+
+class SetupType(StrEnum):
+    WAVE_3 = "wave_3"
+    WAVE_5 = "wave_5"
+    WAVE_C = "wave_c"
+    END_OF_CORRECTION = "end_of_correction"
+    TRIANGLE_THRUST = "triangle_thrust"
+
+
+class PlanStatus(StrEnum):
+    PROPOSED = "proposed"
+    ARMED = "armed"
+    TAKEN = "taken"
+    DISMISSED = "dismissed"
+    EXPIRED = "expired"
+    CLOSED = "closed"
+
+
+class EventType(StrEnum):
+    SCENARIO = "scenario"
+    GAP = "gap"
+    PLAN = "plan"
+    ALERT = "alert"
+    HEALTH = "health"
