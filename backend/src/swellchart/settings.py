@@ -37,7 +37,7 @@ _PRICE_SCALE: dict[Degree, PriceScale] = {
 
 
 class _Section(BaseModel):
-    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+    model_config = ConfigDict(extra="forbid", validate_assignment=True, allow_inf_nan=False)
 
 
 class RiskSettings(_Section):
@@ -47,7 +47,7 @@ class RiskSettings(_Section):
     account_equity_usd: float | None = Field(default=None, gt=0)
     risk_per_trade: float = Field(default=0.01, gt=0, description="Share of equity risked per plan")
     risk_per_trade_cap: float = Field(default=0.02, gt=0, le=0.02, description="Hard cap")
-    max_leverage: float = Field(default=10.0, ge=1)
+    max_leverage: float = Field(default=10.0, ge=1, le=1000)
     liquidation_safety_multiple: float = Field(default=2.0, ge=1)
     margin_budget_per_trade: float = Field(default=0.20, gt=0, le=1)
     stop_buffer_atr_multiple: float = Field(default=0.25, ge=0)

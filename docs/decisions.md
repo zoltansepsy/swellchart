@@ -3,6 +3,68 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-21 · Sizing engine (M6·1, #7)
+
+- **Bybit BTCUSDT facts, as of 2026-12-21** (public V5 API: `GET /v5/market/instruments-info` and
+  `GET /v5/market/risk-limit`, `category=linear&symbol=BTCUSDT`): leverage from 1× to 150× in steps
+  of 0.01; lot size and minimum order 0.001 BTC; minimum order value 5 USDT; tick 0.10; funding
+  every 8 hours. They live in `swellchart/planner/exchange.py` as `BYBIT_BTCUSDT_PERP`.
+- **Default risk-limit tiers.** All 35 tiers as Bybit listed them that day (tier 1: up to 300,000
+  USDT, maintenance margin 0.33%, 150×; tier 2: up to 2,000,000 USDT, 0.5%, 100×). This is the
+  fallback until #9 stores live tiers. A position uses the first tier whose limit is at least its
+  value. Sizing requires the maintenance margin rate never to fall and the max leverage never to
+  rise from one tier to the next, as in Bybit's table.
+- **Liquidation ignores Bybit's maintenance-margin deduction.** The spec's formula uses the rate
+  only. Above 300,000 USDT, Bybit subtracts a deduction, so the formula puts liquidation slightly
+  closer to entry than Bybit does, and the safety check errs on the safe side. The deduction is
+  stored with each tier for later. The exchange's own figure replaces this in M9.
+- **Cost per unit** c = fee × entry + (fee + slippage) × stop. The entry fee is charged at the entry
+  price, the exit fee at the stop, and slippage once, on the stop's market exit. Risk in USD
+  includes c, so with no limit binding it equals equity × risk before rounding.
+- **Sizes round down to the 0.001 BTC lot**, so rounding never raises risk. A plan below Bybit's
+  minimum order (0.001 BTC or 5 USDT) is refused rather than rounded up. Leverage is then the
+  notional divided by the margin budget, rounded up to 0.01, at least 1×.
+- **The leverage cap is the lower of the user's max leverage and the tier's max leverage.**
+- **The spec's "lower leverage step by step, then shrink the size" is computed in closed form**: the
+  highest leverage on the 0.01 grid that keeps liquidation at least the safety multiple × the stop
+  distance away (and within the caps), then the largest size whose margin fits the budget at that
+  leverage. It gives the same result as stepping, and is checked by property tests.
+- **When even 1× fails the safety rule**, sizing refuses (HTTP 422) instead of proposing a plan. At
+  the defaults that is a long stop more than about 49.8% below entry.
+- **Reported limits:** `max_leverage`, `liquidation_safety`, `exchange_max_leverage`,
+  `exchange_risk_limit`. Any of them adds a `risk_reduced` warning that gives the lower risk.
+  Rounding to the lot size is not reported.
+- **Funding estimate** = position value at entry × rate × holding hours ÷ 8. It is positive when the
+  position pays and negative when it receives, and it counts part of an interval as a fraction of
+  one. When no rate is given, it assumes Bybit's baseline of 0.01% per 8 hours (the interest-rate
+  part of funding) and warns `funding_rate_assumed`, until #9 provides the current rate.
+- **Stop buffer:** the spec's "0.1% of price" is taken of the invalidation price. With a tick size,
+  the stop rounds outward (down for a long, up for a short), so the buffer never shrinks.
+- **`POST /sizing`** reads the signed-in user's risk settings and accepts optional overrides named
+  as in the settings (`equity_usd`, `risk_per_trade`, `max_leverage`, `fee_per_side`, `slippage`),
+  plus `funding_rate` and `holding_hours`. The overrides pass the same validation as the settings
+  (risk at most the user's cap, the cap at most 2%) and are never saved. The margin budget and the
+  safety multiple come only from settings. Equity comes from the request, else from the user's
+  `account_equity_usd`, else the call is refused. Only the plan instrument (Bybit BTCUSDT
+  perpetual) is sized. Its spec comes through the dependency `get_perp_spec`, which #9 replaces.
+- **Shares are fractions** in the API (`risk_pct` 0.01 means 1%), as in the settings.
+- **A portfolio-guard helper** (`portfolio_guard`, warning when summed risk exceeds the user's 5%)
+  is added for #25, which wires it to armed plans.
+- **Validation errors no longer echo the rejected value.** FastAPI's default 422 body repeats each
+  rejected input as JSON, which raised a 500 for `Infinity` or `NaN` (found by the `/sizing` tests).
+  A handler in `create_app` drops `input`, `ctx` and `url` from request validation errors, and the
+  errors built from settings validation (`PUT /settings`, the `/sizing` overrides) leave out `input`
+  too, since it held the user's whole risk section.
+- **Settings refuse Infinity and NaN** (`allow_inf_nan=False` on every settings section), so a
+  saved value can never break later calls. `max_leverage` is at most 1000 in the settings and in
+  `/sizing` (Bybit's highest is 150×); the engine also clamps a larger cap before it counts steps.
+- **Request bounds on `/sizing`:** `funding_rate` must be within ± the contract's funding limit
+  per interval (`PerpSpec.max_funding_rate`, Bybit BTCUSDT 0.333%); `holding_hours` at most 8,760
+  (one year).
+- **Refusals are `{"code", "message"}`.** A sizing refusal is HTTP 422 with `detail` set to
+  `{"code": <SizingErrorCode>, "message": ...}`; a missing equity uses code `no_equity`. Field
+  validation errors keep FastAPI's list form. The web type is `SizingRefusal`.
+
 ## 2026-12-21 · Users and access
 
 - **Decided by the owner:** the owner will invite a trader friend to test Swellchart, so users must be

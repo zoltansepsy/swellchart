@@ -1,10 +1,13 @@
 """FastAPI application. Run locally with `uv run swellchart-api`."""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from swellchart import ENGINE_VERSION, __version__
 from swellchart.api.routes import router
+from swellchart.api.sizing import router as sizing_router
 from swellchart.env import get_env
 
 
@@ -17,11 +20,22 @@ def create_app() -> FastAPI:
         allow_headers=["Authorization", "Content-Type"],
     )
 
+    @app.exception_handler(RequestValidationError)
+    def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # FastAPI's default echoes each rejected value back as JSON, which fails for the
+        # non-finite floats (Infinity, NaN) that a client can send: a 500 instead of a 422.
+        detail = [
+            {k: v for k, v in error.items() if k not in {"input", "ctx", "url"}}
+            for error in exc.errors()
+        ]
+        return JSONResponse({"detail": detail}, status.HTTP_422_UNPROCESSABLE_CONTENT)
+
     @app.get("/health", tags=["health"])
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__, "engine_version": ENGINE_VERSION}
 
     app.include_router(router)
+    app.include_router(sizing_router)
     return app
 
 
