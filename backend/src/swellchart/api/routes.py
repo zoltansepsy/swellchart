@@ -209,16 +209,6 @@ def remove_user(
 # Not built yet ----------------------------------------------------------------------------------
 
 
-@router.get("/instruments", tags=["data"])
-def list_instruments(_: UserDep) -> None:
-    _not_built("M1 Data")
-
-
-@router.get("/candles", tags=["data"])
-def list_candles(_: UserDep) -> None:
-    _not_built("M1 Data")
-
-
 @router.get("/gaps", tags=["gaps"])
 def list_gaps(_: UserDep) -> None:
     _not_built("M2 Gaps")
