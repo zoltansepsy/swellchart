@@ -6,6 +6,7 @@ or change another user's rows by forgetting a filter.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from functools import lru_cache
 from typing import Any, Protocol
 from uuid import UUID
@@ -133,6 +134,59 @@ class PostgresMemberStore:
         return row is not None and row[0] is True
 
 
+# Watched and followed instruments ---------------------------------------------------------------
+
+
+class WatchlistStore(Protocol):
+    """Which instruments are watched (shared, admin) and which of them each user follows."""
+
+    def followed(self, user_id: UUID) -> list[int]:
+        """Ids of the WATCHED instruments the user follows, ascending."""
+        ...
+
+    def set_followed(self, user_id: UUID, instrument_ids: Sequence[int]) -> None:
+        """Follow exactly these watched instruments. Ids of unwatched instruments are ignored, and
+        the user's rows for unwatched instruments are kept (hidden), so they come back if the
+        instrument is watched again."""
+        ...
+
+    def set_watched(self, instrument_id: int, watched: bool) -> None: ...
+
+
+class PostgresWatchlistStore:
+    def followed(self, user_id: UUID) -> list[int]:
+        with get_pool().connection() as conn:
+            rows = conn.execute(
+                "select w.instrument_id from user_watchlist w "
+                "join instrument i on i.id = w.instrument_id "
+                "where w.user_id = %s and i.watched order by w.instrument_id",
+                [user_id],
+            ).fetchall()
+        return [row[0] for row in rows]
+
+    def set_followed(self, user_id: UUID, instrument_ids: Sequence[int]) -> None:
+        ids = list(instrument_ids)
+        with get_pool().connection() as conn, conn.transaction():
+            conn.execute(
+                "delete from user_watchlist w using instrument i "
+                "where w.user_id = %s and i.id = w.instrument_id and i.watched "
+                "and not (w.instrument_id = any(%s::bigint[]))",
+                [user_id, ids],
+            )
+            conn.execute(
+                "insert into user_watchlist (user_id, instrument_id) "
+                "select %s, i.id from instrument i where i.id = any(%s::bigint[]) and i.watched "
+                "on conflict do nothing",
+                [user_id, ids],
+            )
+
+    def set_watched(self, instrument_id: int, watched: bool) -> None:
+        with get_pool().connection() as conn:
+            conn.execute(
+                "update instrument set watched = %s where id = %s", [watched, instrument_id]
+            )
+
+
 def get_analysis_settings_store() -> AnalysisSettingsStore:
     return PostgresAnalysisSettingsStore()
 
@@ -143,3 +197,7 @@ def get_user_settings_store() -> UserSettingsStore:
 
 def get_member_store() -> MemberStore:
     return PostgresMemberStore()
+
+
+def get_watchlist_store() -> WatchlistStore:
+    return PostgresWatchlistStore()

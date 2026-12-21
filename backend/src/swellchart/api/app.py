@@ -9,6 +9,7 @@ from swellchart import ENGINE_VERSION, __version__
 from swellchart.api.market import router as market_router
 from swellchart.api.routes import router
 from swellchart.api.sizing import router as sizing_router
+from swellchart.api.watchlist import router as watchlist_router
 from swellchart.env import get_env
 
 
@@ -38,6 +39,7 @@ def create_app() -> FastAPI:
     app.include_router(router)
     app.include_router(sizing_router)
     app.include_router(market_router)
+    app.include_router(watchlist_router)
     return app
 
 
