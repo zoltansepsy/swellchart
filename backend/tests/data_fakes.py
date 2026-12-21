@@ -95,6 +95,10 @@ class MemoryCandleStore:
         self.events: list[dict[str, Any]] = []
         self.fetch_log: list[tuple[str, datetime, datetime]] = []
         self.locks: list[list[int]] = []
+        # What was read and written, for tests that bound the work: (instrument id, start, end).
+        self.range_reads: list[tuple[int, datetime, datetime]] = []
+        self.head_reads: list[tuple[int, datetime]] = []
+        self.writes: list[tuple[int, list[datetime]]] = []
 
     def frame(self, instrument: Instrument, tf: Timeframe) -> pl.DataFrame:
         return self.bars.get((instrument.id, tf), empty_candles())
@@ -147,8 +151,16 @@ class MemoryCandleStore:
     def read_range(
         self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime
     ) -> pl.DataFrame:
+        if tf is Timeframe.M1:
+            self.range_reads.append((instrument_id, start, end))
         frame = self.bars.get((instrument_id, tf), empty_candles())
         return frame.filter((pl.col("ts_open") >= start) & (pl.col("ts_open") < end))
+
+    def read_head(self, instrument_id: int, tf: Timeframe, start: datetime, n: int) -> pl.DataFrame:
+        if tf is Timeframe.M1:
+            self.head_reads.append((instrument_id, start))
+        frame = self.bars.get((instrument_id, tf), empty_candles())
+        return frame.filter(pl.col("ts_open") >= start).head(n)
 
     def read_tail(
         self, instrument_id: int, tf: Timeframe, before: datetime, n: int
@@ -158,6 +170,8 @@ class MemoryCandleStore:
 
     def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int:
         old = self.bars.get((instrument_id, tf), empty_candles())
+        if tf is Timeframe.M1:
+            self.writes.append((instrument_id, bars["ts_open"].to_list()))
         self.bars[(instrument_id, tf)] = conform(pl.concat([old, conform(bars)]))
         return bars.height
 

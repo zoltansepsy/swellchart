@@ -69,6 +69,10 @@ class CandleSession(Protocol):
         """The n bars before `before` (exclusive), oldest first."""
         ...
 
+    def read_head(self, instrument_id: int, tf: Timeframe, start: datetime, n: int) -> pl.DataFrame:
+        """The first n bars at or after `start`, oldest first."""
+        ...
+
     def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int: ...
 
     def replace_range(
@@ -199,6 +203,14 @@ class _PgSession:
             [instrument_id, tf.value, before, n],
         ).fetchall()
         return _frame(rows[::-1])
+
+    def read_head(self, instrument_id: int, tf: Timeframe, start: datetime, n: int) -> pl.DataFrame:
+        rows = self._conn.execute(
+            f"{_SELECT} where instrument_id = %s and tf = %s and ts_open >= %s "
+            "order by ts_open limit %s",
+            [instrument_id, tf.value, start, n],
+        ).fetchall()
+        return _frame(rows)
 
     def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int:
         if bars.is_empty():

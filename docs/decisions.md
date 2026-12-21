@@ -169,6 +169,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   - A spike recheck re-flags the dependent from the first new peer minute to its newest bar,
     because a flipped flag changes the ATR of every later bar; flags are the same in any arrival
     order.
+  - Late bars of an instrument itself (a repaired hole, a catch-up page, history backfilled after
+    live bars) re-flag the stored bars after them, and a peer recheck re-flags only its own
+    minutes; both read further forward only while flags flip, up to 200 bars (the Wilder weight
+    limit) past the last flip. Flipped minutes are reported (`IngestResult.reflagged`,
+    `PeerUpdate.minutes`) and their higher bars rebuilt as revised.
   - A stale feed becomes live only when the bar brings it within the stale threshold, so catch-up
     pages do not flap stale/live/stale.
   - `repair_holes` returns the ingests its re-fetches caused, so their closed and revised bars

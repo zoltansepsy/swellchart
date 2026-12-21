@@ -74,6 +74,8 @@ jobs:
         working-directory: backend
       - name: Postgres repository tests
         working-directory: backend
+        # bash runs with -eo pipefail, so a failing pytest fails the step despite the tee.
+        shell: bash
         env:
           SWELLCHART_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: |

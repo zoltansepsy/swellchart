@@ -352,3 +352,109 @@ def test_repair_holes_returns_the_changes_a_filled_hole_causes() -> None:
     assert update.instrument == BYBIT.key
     assert update.changes[Timeframe.M15].revised == (Bucket(T0 + 15 * MIN, T0 + 30 * MIN),)
     assert store.frame(BYBIT, Timeframe.M15).row(1, named=True)["h"] == 100.5
+
+
+# Late bars of the instrument itself and bounded rechecks ----------------------------------------
+
+BIG = (100.0, 115.0, 100.0, 101.0)
+CALM = (100.0, 100.5, 99.5, 100.0)
+WIDE = (100.0, 120.0, 95.0, 101.0)
+
+
+def own_rows(big: set[int], n: int = 40) -> list[tuple[float, ...]]:
+    return [BIG if i in big else CALM for i in range(n)]
+
+
+def peer_for_late_tests(store_svc: CandleService) -> None:
+    """Bybit confirms the big bars at minutes 20 and 21 but not at 22."""
+    rows = [WIDE if i in (20, 21) else CALM for i in range(40)]
+    store_svc.ingest(BYBIT, minute_bars(T0, rows), now=NOW)
+
+
+def in_order_binance(rows: list[tuple[float, ...]]) -> tuple[list[bool], pl.DataFrame]:
+    svc, store = service()
+    peer_for_late_tests(svc)
+    svc.ingest(BINANCE, minute_bars(T0, rows), now=NOW)
+    return (
+        store.frame(BINANCE, Timeframe.M1)["is_spike"].to_list(),
+        store.frame(BINANCE, Timeframe.M15),
+    )
+
+
+def part(rows: list[tuple[float, ...]], minutes: range | list[int]) -> pl.DataFrame:
+    frame = minute_bars(T0, rows)
+    return frame.filter(pl.col("ts_open").is_in([T0 + i * MIN for i in minutes]))
+
+
+def test_late_own_bars_reflag_the_stored_bars_after_them() -> None:
+    rows = own_rows({20, 21, 22})
+    expected_flags, expected_m15 = in_order_binance(rows)
+    assert not any(expected_flags)  # the confirmed big bars raise the ATR, so 22 is no spike
+
+    svc, store = service()
+    peer_for_late_tests(svc)
+    first = svc.ingest(BINANCE, part(rows, [*range(20), *range(22, 40)]), now=NOW)
+    assert first.spikes == (T0 + 22 * MIN,)  # judged against an ATR that lacks 20 and 21
+    late = svc.ingest(BINANCE, part(rows, [20, 21]), now=NOW)
+    assert late.reflagged == (T0 + 22 * MIN,)
+    assert store.frame(BINANCE, Timeframe.M1)["is_spike"].to_list() == expected_flags
+    assert store.frame(BINANCE, Timeframe.M15).equals(expected_m15)
+    assert late.changes[Timeframe.M15].revised == (Bucket(T0 + 15 * MIN, T0 + 30 * MIN),)
+
+
+def test_a_hole_filled_by_repair_reflags_later_bars() -> None:
+    rows = own_rows({20, 21, 22})
+    expected_flags, expected_m15 = in_order_binance(rows)
+    svc, store = service()
+    peer_for_late_tests(svc)
+    svc.ingest(BINANCE, part(rows, [*range(20), *range(22, 40)]), now=NOW)
+
+    def refetch(instrument: Instrument, start: datetime, end: datetime) -> pl.DataFrame:
+        return part(rows, [20, 21])
+
+    result = svc.repair_holes(BINANCE, T0, T0 + 40 * MIN, refetch, now=NOW)
+    assert result.holes == []
+    assert result.ingests[0].reflagged == (T0 + 22 * MIN,)
+    assert store.frame(BINANCE, Timeframe.M1)["is_spike"].to_list() == expected_flags
+    assert store.frame(BINANCE, Timeframe.M15).equals(expected_m15)
+
+
+def test_late_bars_that_end_the_warm_up_flag_a_spike_they_followed() -> None:
+    rows = own_rows({16})
+    expected_flags, _ = in_order_binance(rows)
+    assert expected_flags[16]
+    svc, store = service()
+    peer_for_late_tests(svc)
+    svc.ingest(BINANCE, part(rows, range(10, 40)), now=NOW)
+    assert not store.frame(BINANCE, Timeframe.M1)["is_spike"].any()  # still warming up
+    late = svc.ingest(BINANCE, part(rows, range(10)), now=NOW)
+    assert T0 + 16 * MIN in late.reflagged
+    assert store.frame(BINANCE, Timeframe.M1)["is_spike"].to_list() == expected_flags
+
+
+def test_flags_do_not_depend_on_the_order_the_instruments_own_bars_arrive() -> None:
+    import itertools
+
+    rows = own_rows({20, 21, 22, 30})
+    expected_flags, expected_m15 = in_order_binance(rows)
+    groups = [list(range(0, 20)), [20], [21], list(range(22, 40))]
+    for order in itertools.permutations(range(4)):
+        svc, store = service()
+        peer_for_late_tests(svc)
+        for g in order:
+            svc.ingest(BINANCE, part(rows, groups[g]), now=NOW)
+        assert store.frame(BINANCE, Timeframe.M1)["is_spike"].to_list() == expected_flags, order
+        assert store.frame(BINANCE, Timeframe.M15).equals(expected_m15), order
+
+
+def test_a_peer_chunk_that_flips_nothing_touches_only_its_own_minutes() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, flat_bars(T0, 60), now=NOW)
+    reads, heads, writes = len(store.range_reads), len(store.head_reads), len(store.writes)
+    result = svc.ingest(BYBIT, flat_bars(T0 + 10 * MIN, 3), now=NOW)
+    assert result.rechecked == ()
+    binance_reads = [r for r in store.range_reads[reads:] if r[0] == BINANCE.id]
+    assert binance_reads
+    assert all(r[1] >= T0 + 10 * MIN and r[2] <= T0 + 13 * MIN for r in binance_reads)
+    assert [h for h in store.head_reads[heads:] if h[0] == BINANCE.id] == []
+    assert [w for w in store.writes[writes:] if w[0] == BINANCE.id] == []

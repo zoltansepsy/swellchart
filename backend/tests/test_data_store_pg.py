@@ -118,7 +118,9 @@ def test_bar_queries(pool: ConnectionPool, inst: Instrument) -> None:
         assert s.latest_ts(inst.id, Timeframe.M1) == T0 + 9 * MIN
         tail = s.read_tail(inst.id, Timeframe.M1, T0 + 5 * MIN, 2)
         s.lock_instruments([inst.id, inst.id])
+        head = s.read_head(inst.id, Timeframe.M1, T0 + 7 * MIN, 5)
     assert tail["ts_open"].to_list() == [T0 + 3 * MIN, T0 + 4 * MIN]
+    assert head["ts_open"].to_list() == [T0 + 7 * MIN, T0 + 8 * MIN, T0 + 9 * MIN]
     latest = store.latest_bar(inst.id, Timeframe.M1)
     assert latest is not None
     assert (latest.ts_open, latest.c, latest.is_spike) == (T0 + 9 * MIN, 100.0, False)

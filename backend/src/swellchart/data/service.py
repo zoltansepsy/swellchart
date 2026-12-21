@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 import polars as pl
 
-from swellchart.data.frame import Instrument
+from swellchart.data.frame import CANDLE_COLUMNS, Instrument, conform
 from swellchart.data.hours import TradingHours, trading_hours_for
 from swellchart.data.quality import (
     SPIKE_HISTORY_BARS,
@@ -78,6 +78,8 @@ class IngestResult:
     last_bar_close: datetime | None  # max(ts_open) + DURATION[tf] of the stored bars
     changes: Mapping[Timeframe, BarChanges]  # empty when resample=False
     rechecked: tuple[PeerUpdate, ...]  # instruments whose spike flags these bars changed
+    # Already stored minutes of this instrument whose flag flipped because these bars arrived late.
+    reflagged: tuple[datetime, ...] = ()
 
     def closed(self) -> list[tuple[Timeframe, Bucket]]:
         """The bars to dispatch to the pipeline, sorted by (bucket end, timeframe order)."""
@@ -138,16 +140,23 @@ class CandleService:
         with self._store.session() as s:
             s.lock_instruments([instrument.id, *(d.id for d in dependents)])
             prev_last = s.latest_ts(instrument.id, tf)
-            if is_base:
+            changed: pl.DataFrame | None = None
+            if is_base and self._flags_late_bars(instrument, valid, prev_last):
+                valid, changed = self._flag_late(s, instrument, valid, by_key)
+            elif is_base:
                 valid = self._flag(s, instrument, valid, by_key)
             spikes = tuple(_datetimes(valid.filter(pl.col("is_spike"))["ts_open"]))
             stored = s.upsert(instrument.id, tf, valid)
             minutes = _datetimes(valid["ts_open"])
+            reflagged: tuple[datetime, ...] = ()
+            if changed is not None and not changed.is_empty():
+                s.upsert(instrument.id, tf, changed)
+                reflagged = tuple(_datetimes(changed["ts_open"]))
             if is_base:
                 s.clear_holes(instrument.id, minutes)
             changes: Mapping[Timeframe, BarChanges] = {}
             if resample:
-                changes = self._resample(s, instrument, tf, minutes, prev_last, now)
+                changes = self._resample(s, instrument, tf, [*minutes, *reflagged], prev_last, now)
             rechecked: tuple[PeerUpdate, ...] = ()
             if is_base:
                 rechecked = self._recheck_dependents(s, minutes, dependents, resample, now, by_key)
@@ -159,6 +168,7 @@ class CandleService:
             max(minutes) + DURATION[tf],
             changes,
             rechecked,
+            reflagged,
         )
 
     def _dependents(
@@ -209,36 +219,98 @@ class CandleService:
         now: datetime,
         by_key: Mapping[str, Instrument],
     ) -> tuple[PeerUpdate, ...]:
-        """Recompute the dependents' spike flags from the first minute just ingested to their
-        newest bar, so the result does not depend on which venue's bar arrived first. A flag that
-        flips changes the ATR for every later bar, hence the whole tail."""
+        """Recompute the dependents' spike flags over the minutes just ingested, so the result
+        does not depend on which venue's bar arrived first. Only a flip reads further forward (a
+        flipped flag changes the ATR of the bars after it), so a chunk that flips nothing touches
+        only its own minutes."""
         updates: list[PeerUpdate] = []
         first, last = min(minutes), max(minutes)
         for d in dependents:
-            newest = s.latest_ts(d.id, Timeframe.M1)
-            if newest is None:
+            base = s.read_range(d.id, Timeframe.M1, first, last + _MINUTE)
+            if base.is_empty():
                 continue
-            window = s.read_range(d.id, Timeframe.M1, first, max(last, newest) + _MINUTE)
-            if window.is_empty():
+            prior = dict(base.select("ts_open", "is_spike").iter_rows())
+            flagged, flips = self._reflag(s, d, base, prior, frozenset(), None, by_key)
+            if not flips:
                 continue
-            flagged = self._flag(s, d, window, by_key)
-            changed = (
-                flagged.join(
-                    window.select("ts_open", pl.col("is_spike").alias("old")), on="ts_open"
-                )
-                .filter(pl.col("is_spike") != pl.col("old"))
-                .drop("old")
-            )
-            if changed.is_empty():
-                continue
+            changed = flagged.filter(pl.col("ts_open").is_in(flips))
             s.upsert(d.id, Timeframe.M1, changed)
-            changed_ts = _datetimes(changed["ts_open"])
             changes: Mapping[Timeframe, BarChanges] = {}
             if resample_bars:
                 prev_last = s.latest_ts(d.id, Timeframe.M1)
-                changes = self._resample(s, d, Timeframe.M1, changed_ts, prev_last, now)
-            updates.append(PeerUpdate(d.key, tuple(changed_ts), changes))
+                changes = self._resample(s, d, Timeframe.M1, flips, prev_last, now)
+            updates.append(PeerUpdate(d.key, tuple(flips), changes))
         return tuple(updates)
+
+    def _flags_late_bars(
+        self, inst: Instrument, bars: pl.DataFrame, prev_last: datetime | None
+    ) -> bool:
+        """True when `bars` start before the newest stored bar of an instrument that has peers:
+        the stored later bars were judged without them."""
+        if prev_last is None or not self._settings.spike_peers.get(inst.key):
+            return False
+        first = bars["ts_open"].min()
+        return isinstance(first, datetime) and first < prev_last
+
+    def _flag_late(
+        self,
+        s: CandleSession,
+        inst: Instrument,
+        bars: pl.DataFrame,
+        by_key: Mapping[str, Instrument],
+    ) -> tuple[pl.DataFrame, pl.DataFrame]:
+        """Flag late `bars` together with the stored bars after them. Returns the new bars with
+        their flags and the stored bars whose flag flipped (the new bars win over stored rows for
+        the same minute)."""
+        new_ts = frozenset(_datetimes(bars["ts_open"]))
+        first, last = min(new_ts), max(new_ts)
+        stored = s.read_range(inst.id, Timeframe.M1, first, last + _MINUTE)
+        prior = dict(stored.select("ts_open", "is_spike").iter_rows())
+        kept = stored.filter(~pl.col("ts_open").is_in(list(new_ts)))
+        base = conform(pl.concat([kept, bars.select(CANDLE_COLUMNS)]))
+        flagged, flips = self._reflag(s, inst, base, prior, new_ts, last, by_key)
+        return (
+            flagged.filter(pl.col("ts_open").is_in(list(new_ts))),
+            flagged.filter(pl.col("ts_open").is_in(flips)),
+        )
+
+    def _reflag(
+        self,
+        s: CandleSession,
+        inst: Instrument,
+        base: pl.DataFrame,
+        prior: Mapping[datetime, bool],
+        new_ts: frozenset[datetime],
+        floor: datetime | None,
+        by_key: Mapping[str, Instrument],
+    ) -> tuple[pl.DataFrame, list[datetime]]:
+        """Re-flag `base`, then keep reading stored bars forward while flags flip: a flipped flag
+        changes the ATR of the bars after it, until SPIKE_HISTORY_BARS bars later. `prior` holds
+        the stored flags; `floor` (the last new minute) also needs that many bars after it.
+        Returns the flagged frame and the stored minutes whose flag flipped."""
+        known = dict(prior)
+        cur = base
+        while True:
+            flagged = self._flag(s, inst, cur, by_key)
+            flips = [
+                ts
+                for ts, flag in flagged.select("ts_open", "is_spike").iter_rows()
+                if ts in known and ts not in new_ts and known[ts] != flag
+            ]
+            anchors = [*flips, *([floor] if floor is not None else [])]
+            if not anchors:
+                return flagged, flips
+            after = flagged.filter(pl.col("ts_open") > max(anchors)).height
+            if after >= SPIKE_HISTORY_BARS:
+                return flagged, flips
+            end = cur["ts_open"].max()
+            if not isinstance(end, datetime):
+                return flagged, flips
+            more = s.read_head(inst.id, Timeframe.M1, end + _MINUTE, SPIKE_HISTORY_BARS - after)
+            if more.is_empty():
+                return flagged, flips
+            known.update(more.select("ts_open", "is_spike").iter_rows())
+            cur = pl.concat([cur, more])
 
     def _resample(
         self,
