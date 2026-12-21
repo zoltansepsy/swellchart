@@ -3,7 +3,8 @@
 The live worker and the backtester both call `run_bar_close`, so live and historical results come
 from one implementation. Each module adds its step to `STEPS` as it is built, in core-loop order:
 data quality and resampling (M1), gaps and FVGs (M2), swings (M3), wave search and targets
-(M4, M5), plans (M6), alerts (M6).
+(M4, M5), plans (M6), alerts (M6). Steps up to the targets are shared by every user; plans and
+alerts then run once per user, with that user's settings.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from swellchart.domain import Timeframe
-from swellchart.settings import AppSettings
+from swellchart.settings import AnalysisSettings
 
 
 @dataclass(slots=True)
@@ -22,7 +23,7 @@ class BarClose:
     timeframe: Timeframe
     # Analysis as of this time may only use data, and pivots, confirmed by it.
     as_of: datetime
-    settings: AppSettings
+    settings: AnalysisSettings
     # Results of earlier steps, keyed by step name, for later steps to read.
     results: dict[str, Any] = field(default_factory=dict)
 

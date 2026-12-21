@@ -8,6 +8,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
 from swellchart.env import Env
+from swellchart.users import Member
+from tests.conftest import TRADER_ID, MemoryMemberStore
 
 
 def _get(client: TestClient, token: str | None) -> int:
@@ -19,12 +21,20 @@ def test_missing_token_is_rejected(client: TestClient) -> None:
     assert _get(client, None) == 401
 
 
-def test_owner_with_totp_is_accepted(client: TestClient, make_token: Callable[..., str]) -> None:
+def test_members_with_totp_are_accepted(client: TestClient, make_token: Callable[..., str]) -> None:
     assert _get(client, make_token()) == 200
+    assert _get(client, make_token(sub=TRADER_ID)) == 200
 
 
-def test_other_user_is_forbidden(client: TestClient, make_token: Callable[..., str]) -> None:
-    assert _get(client, make_token(sub=uuid.uuid4())) == 403
+def test_signed_in_user_who_is_not_a_member_is_forbidden(
+    client: TestClient, make_token: Callable[..., str]
+) -> None:
+    # A valid Supabase session is not enough: only invited users get in.
+    response = client.get(
+        "/me", headers={"Authorization": f"Bearer {make_token(sub=uuid.uuid4())}"}
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "This account has no access to Swellchart"
 
 
 def test_session_without_totp_is_forbidden(
@@ -69,3 +79,30 @@ def test_issuer_can_differ_from_the_url_used_to_reach_supabase(
     env.supabase_jwt_issuer = "http://127.0.0.1:54321/auth/v1"
     assert _get(client, make_token(iss="http://127.0.0.1:54321/auth/v1")) == 200
     assert _get(client, make_token()) == 401
+
+
+def test_one_time_password_must_be_replaced_before_anything_but_me(
+    client: TestClient, make_token: Callable[..., str], members: MemoryMemberStore
+) -> None:
+    new_id = uuid.uuid4()
+    members.add(Member(new_id, "trader", email="new@example.com"))
+    headers = {"Authorization": f"Bearer {make_token(sub=new_id)}"}
+
+    me = client.get("/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["must_change_password"] is True
+    blocked = client.get("/settings", headers=headers)
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"] == "Set a new password first"
+    assert client.get("/analysis-settings", headers=headers).status_code == 403
+    assert client.get("/plans", headers=headers).status_code == 403
+
+    assert client.post("/me/password-changed", headers=headers).status_code == 204
+    assert client.get("/me", headers=headers).json()["must_change_password"] is False
+    assert client.get("/settings", headers=headers).status_code == 200
+
+
+def test_me_still_needs_totp(client: TestClient, make_token: Callable[..., str]) -> None:
+    headers = {"Authorization": f"Bearer {make_token(aal='aal1')}"}
+    assert client.get("/me", headers=headers).status_code == 403
+    assert client.post("/me/password-changed", headers=headers).status_code == 403

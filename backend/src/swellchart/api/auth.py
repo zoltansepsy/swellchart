@@ -1,13 +1,12 @@
-"""Owner-only authentication (spec: API).
+"""Authentication and roles (spec: API; Users and access).
 
 The web app signs in through Supabase Auth (email, password and TOTP; sign-ups disabled) and sends
-the session's access token as a bearer token. The API verifies the token and accepts only the
-owner's user id, with a TOTP-verified session unless REQUIRE_MFA is off.
+the session's access token as a bearer token. The API verifies the token, requires a TOTP-verified
+session unless REQUIRE_MFA is off, and accepts only members: users an admin has invited.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated, Any
 from uuid import UUID
@@ -17,17 +16,14 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt.types import Options
 
+from swellchart.db import get_member_store
 from swellchart.env import Env, get_env
+from swellchart.users import Member, MemberStore
 
 ASYMMETRIC_ALGORITHMS = ["ES256", "RS256", "EdDSA"]
 AUDIENCE = "authenticated"
 
 _bearer = HTTPBearer(auto_error=False)
-
-
-@dataclass(frozen=True, slots=True)
-class Owner:
-    user_id: UUID
 
 
 @lru_cache
@@ -69,10 +65,9 @@ def decode_token(token: str, env: Env) -> dict[str, Any]:
     raise jwt.InvalidTokenError(f"Unsupported algorithm: {alg}")
 
 
-def require_owner(
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-    env: Annotated[Env, Depends(get_env)],
-) -> Owner:
+def _current_member(
+    credentials: HTTPAuthorizationCredentials | None, env: Env, members: MemberStore
+) -> Member:
     unauthorized = HTTPException(
         status.HTTP_401_UNAUTHORIZED,
         "Sign in required",
@@ -80,18 +75,41 @@ def require_owner(
     )
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise unauthorized
-    if env.owner_user_id is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "OWNER_USER_ID is not configured")
     try:
         claims = decode_token(credentials.credentials, env)
         user_id = UUID(str(claims["sub"]))
     except (jwt.PyJWTError, KeyError, ValueError) as exc:
         raise unauthorized from exc
-    if user_id != env.owner_user_id:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not the owner")
     if env.require_mfa and claims.get("aal") != "aal2":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "TOTP verification required")
-    return Owner(user_id=user_id)
+    member = members.get(user_id)
+    if member is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This account has no access to Swellchart")
+    return member
 
 
-OwnerDep = Annotated[Owner, Depends(require_owner)]
+def require_signed_in(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+    env: Annotated[Env, Depends(get_env)],
+    members: Annotated[MemberStore, Depends(get_member_store)],
+) -> Member:
+    """Any member, including one who still has to replace their one-time password."""
+    return _current_member(credentials, env, members)
+
+
+def require_user(member: Annotated[Member, Depends(require_signed_in)]) -> Member:
+    """A member who has set their own password: what every endpoint but /me requires."""
+    if member.must_change_password:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Set a new password first")
+    return member
+
+
+def require_admin(member: Annotated[Member, Depends(require_user)]) -> Member:
+    if not member.is_admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins only")
+    return member
+
+
+SignedInDep = Annotated[Member, Depends(require_signed_in)]
+UserDep = Annotated[Member, Depends(require_user)]
+AdminDep = Annotated[Member, Depends(require_admin)]

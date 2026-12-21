@@ -1,15 +1,54 @@
 import { Navigate, Outlet, useLocation } from 'react-router'
 
+import { Button } from '@/components/ui/button'
+import { AuthCard } from '@/features/auth/AuthCard'
+import { useMe } from '@/features/auth/me'
 import { useAuth } from '@/features/auth/session'
+import { SetPasswordScreen } from '@/features/auth/SetPasswordScreen'
+import { ApiError } from '@/lib/api'
+import { supabase } from '@/lib/supabase'
 
-/** Lets only a TOTP-verified owner session through; everything else goes to sign-in. */
+const busy = <div className="h-dvh bg-background" aria-busy="true" />
+
+/**
+ * Lets through a TOTP-verified session of a member who has set their own password. Anyone else
+ * goes to sign-in, is told they have no access, or sets their password first.
+ */
 export function RequireAuth() {
   const { loading, session, verified } = useAuth()
   const location = useLocation()
 
-  if (loading) return <div className="h-dvh bg-background" aria-busy="true" />
+  if (loading) return busy
   if (!session || !verified) {
     return <Navigate to="/sign-in" replace state={{ from: location.pathname }} />
   }
+  return <MemberGate />
+}
+
+export function MemberGate() {
+  const me = useMe()
+
+  if (me.isPending) return busy
+  if (me.error) {
+    const noAccess = me.error instanceof ApiError && me.error.status === 403
+    return (
+      <AuthCard
+        title={noAccess ? 'No access' : 'Swellchart is not reachable'}
+        description={
+          noAccess
+            ? 'This account has no access to Swellchart. Ask the person who invited you.'
+            : 'The API did not answer. Try again in a moment.'
+        }
+      >
+        <div className="flex gap-2">
+          {!noAccess && <Button onClick={() => void me.refetch()}>Try again</Button>}
+          <Button variant="outline" onClick={() => void supabase.auth.signOut()}>
+            Sign out
+          </Button>
+        </div>
+      </AuthCard>
+    )
+  }
+  if (me.data.must_change_password) return <SetPasswordScreen />
   return <Outlet />
 }

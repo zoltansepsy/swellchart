@@ -3,13 +3,67 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-21 · Users and access
+
+- **Decided by the owner:** the owner will invite a trader friend to test Swellchart, so users must be
+  able to work independently. Separation is built now, before M1, and the analysis is shared:
+  candles, gaps, swings, wave counts and the analysis settings exist once, while risk settings,
+  plans, journal, alerts, the Telegram link, copilot chats and the Bybit key belong to one user.
+  The spec has a new section, Users and access.
+- **Why now:** the per-user tables are still empty, so adding `user_id` is a schema change. After M6
+  it would be a data migration.
+- **A new migration, not an edit of the M0 one.** `20261221120000_users.sql` replaces
+  `private.app_owner` with `private.app_user` (role admin or trader) and copies any owner row in as
+  an admin, so a database that already ran M0 upgrades without losing its owner. The `user_id`
+  columns are `not null` without a default: if a table ever holds rows when this runs, the migration
+  fails instead of guessing whose they are.
+- **Invitations by one-time password, not by email.** Supabase's built-in email only reaches the
+  project's own team, and an SMTP provider is one more account to run. An admin creates the account
+  (`swellchart-admin invite`, or `POST /admin/users`), sees a 24-character random password once and
+  passes it on privately. The API refuses everything but `/me` until the user has chosen their own
+  password (`must_change_password`). TOTP comes first, because the API requires a TOTP-verified
+  session even for `/me`.
+  - Weakness: whoever uses the one-time password first enrolls the authenticator. Pass it privately,
+    have it used promptly, and reset the sign-in if in doubt.
+- **Reset, added beyond the ask.** Without it, a member who lost their phone could only be removed,
+  which deletes their data. `reset` sets a new one-time password and deletes every TOTP factor
+  through Supabase's admin API. The API refuses to reset or remove the caller's own account; the
+  command line allows it, so a locked-out admin can recover.
+- **`swellchart-admin`** (`backend/src/swellchart/admin_cli.py`) is how the first admin is created and
+  how members are managed until the Members part of Settings is built (M6). It needs `DATABASE_URL`,
+  `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, the same variables as the API.
+- **Two roles only**, admin and trader. An admin manages members, the watched instruments and the
+  shared analysis settings.
+- **Settings are two models with no key in common.** `AnalysisSettings` (swings, waves, gaps, data,
+  copilot) lives in the renamed `analysis_settings` table and only an admin changes it, through
+  `PUT /analysis-settings`. `UserSettings` (risk, alerts, display) lives in `user_settings`, one row
+  per user, through `PUT /settings`. Moved to make the split clean: `gaps.show_minor_gaps` became
+  `display.show_minor_gaps`, `gaps.alert_minor_gaps` became `alerts.minor_gaps`, and the daily brief
+  switch and time are now per-user alert settings.
+- **Defaults invented here:** copilot messages per user per day: 100. Minimum password length stays
+  12 (from `supabase/config.jsonc`).
+- **Events:** `event.user_id` is null for shared events. Plan and alert events must have a user, and
+  Realtime shows a member only shared events and their own.
+- **Followed instruments:** `instrument.watched` (admin) says what is analysed; `user_watchlist` says
+  which of those each user gets plans and alerts for.
+- **Telegram:** `TELEGRAM_CHAT_ID` is gone. One bot serves everyone, and each user links their own
+  chat with a one-time code (`/start <code>`), built in M6.
+- **Bybit keys are per user and sealed.** This replaces "only the worker holds the key" below. The API
+  holds a public key (`BYBIT_KEY_SEAL_PUBLIC_KEY`) and seals each pasted key with it (libsodium sealed
+  box); only the worker holds the private key (`BYBIT_KEY_SEAL_PRIVATE_KEY`). Nobody can read a key
+  back through the app.
+- **The web app clears its query cache when the signed-in user changes**, so a shared browser never
+  shows the previous user's data.
+- **What the owner can see:** admins have no app feature that reads another user's personal data,
+  but the owner operates the database. Tell invited users so.
+
 ## 2026-12-21 · Bybit account integration
 
 - **Decided by the owner:** Bybit is the trading exchange. After v1, Swellchart syncs the Bybit
   account read-only (equity, positions, executions, fee tier). It still never places orders, so the
   spec's "suggest and alert only" decision is unchanged. The spec has a new section, Bybit account
   sync, and a new milestone, M9, after v1.
-- **Only the worker holds the key.** The names `BYBIT_API_KEY` and `BYBIT_API_SECRET` are reserved
+- **Only the worker holds the key.** (Superseded by Users and access: keys are per user and sealed.) The names `BYBIT_API_KEY` and `BYBIT_API_SECRET` are reserved
   for the worker's Railway variables. They are not in `env.py` or `.env.example` yet: they arrive with
   M9, so nothing reads a key before the read-only check exists.
 - **Skeleton changes now:** a `swellchart.account` module slot, and the setting
@@ -61,9 +115,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
 
 ### Settings
 
-- **Defaults live only in code** (`backend/src/swellchart/settings.py`). The `settings` table stores
-  just the owner's overrides, and `PUT /settings` saves only the values that differ from the defaults.
-  As a result, a default the owner never touched follows the code when the backtester retunes it.
+- **Defaults live only in code** (`backend/src/swellchart/settings.py`). The `settings` table (now
+  `analysis_settings` and `user_settings`, see Users and access) stores just the overrides, and `PUT /settings` saves only the values that differ from the defaults.
+  As a result, a default nobody touched follows the code when the backtester retunes it.
 - **Settings the spec implies but does not give a value for**, with the defaults chosen here:
   - FVG age limit before hiding: 500 bars on 15m and 1h, 300 on 4h, 200 on 1d.
   - Alert time zone: UTC, until the owner sets theirs. Quiet hours are off.
@@ -111,6 +165,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   seed list is already in `backend/src/swellchart/gaps/seed.py`.
 
 ### Access and authentication
+
+Superseded in part by Users and access, above: members in `private.app_user` replace the single owner.
 
 - **Row-level security is on for every table, and only one policy exists: the owner may read
   `event`, with a TOTP-verified (`aal2`) session.** That policy is what Supabase Realtime needs. The Data API exposes nothing else

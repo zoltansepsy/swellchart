@@ -1,0 +1,26 @@
+import { useQuery } from '@tanstack/react-query'
+
+import { api } from '@/lib/api'
+
+/** The signed-in member, as GET /me returns it (spec: Users and access). */
+export interface Me {
+  user_id: string
+  email: string | null
+  display_name: string | null
+  role: 'admin' | 'trader'
+  /** True until the user replaces the one-time password their admin gave them. */
+  must_change_password: boolean
+}
+
+export const meQueryKey = ['me'] as const
+
+export function useMe(enabled = true) {
+  return useQuery({
+    queryKey: meQueryKey,
+    queryFn: () => api<Me>('/me'),
+    enabled,
+    // A 403 (not a member) or 401 will not fix itself by retrying.
+    retry: false,
+    staleTime: Infinity,
+  })
+}

@@ -26,7 +26,7 @@
     // without explicit GRANTs, matching the cloud default. Set to `false` to require explicit GRANTs
     // instead. Left unset, a fresh project falls back to `true`.
     // Swellchart: tables are not exposed to the Data API by default. The web app reads through the
-    // FastAPI service; only the event table is granted to the owner, for Realtime.
+    // FastAPI service; only the event table is granted to members, for Realtime.
     "auto_expose_new_tables": false,
 
     "tls": {
@@ -204,7 +204,7 @@
     // Requires enable_refresh_token_rotation = true.
     "refresh_token_reuse_interval": 10,
     // Allow/disallow new user signups to your project. Existing users can still sign in.
-    // Swellchart has one user, the owner, created once from the dashboard or `supabase` CLI.
+    // Swellchart is invite-only: an admin creates each account (`swellchart-admin invite`).
     "enable_signup": false,
     // Allow/disallow anonymous sign-ins to your project.
     "enable_anonymous_sign_ins": false,
