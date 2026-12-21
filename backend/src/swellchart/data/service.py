@@ -275,7 +275,12 @@ class CandleService:
     # Backfill ----------------------------------------------------------------------------------
 
     def rebuild(
-        self, instrument: Instrument, start: datetime, end: datetime, *, tf: Timeframe = Timeframe.M1
+        self,
+        instrument: Instrument,
+        start: datetime,
+        end: datetime,
+        *,
+        tf: Timeframe = Timeframe.M1,
     ) -> int:
         """Rebuild every higher bar of [start, end) from the stored `tf` bars, one week per
         transaction; returns the number of weeks. For backfills (`ingest(..., resample=False)`),
@@ -347,6 +352,8 @@ class CandleService:
         present = s.read_range(instrument.id, Timeframe.M1, *span)["ts_open"]
         return find_missing_minutes(present, span[0], span[1], hours)
 
-    def _remaining(self, instrument: Instrument, span: tuple[datetime, datetime]) -> list[HoleRange]:
+    def _remaining(
+        self, instrument: Instrument, span: tuple[datetime, datetime]
+    ) -> list[HoleRange]:
         with self._store.session() as s:
             return to_ranges(s.recorded_holes(instrument.id, *span))

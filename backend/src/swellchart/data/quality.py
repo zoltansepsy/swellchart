@@ -95,9 +95,7 @@ def flag_spikes(
     def feed(h: float, low: float, c: float) -> None:
         nonlocal prev_close
         rng = h - low
-        tr = (
-            rng if prev_close is None else max(rng, abs(h - prev_close), abs(low - prev_close))
-        )
+        tr = rng if prev_close is None else max(rng, abs(h - prev_close), abs(low - prev_close))
         wilder.update(tr)
         prev_close = c
 

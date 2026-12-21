@@ -77,7 +77,9 @@ class CandleSession(Protocol):
 
     def clear_holes(self, instrument_id: int, minutes: Sequence[datetime]) -> None: ...
 
-    def recorded_holes(self, instrument_id: int, start: datetime, end: datetime) -> list[datetime]: ...
+    def recorded_holes(
+        self, instrument_id: int, start: datetime, end: datetime
+    ) -> list[datetime]: ...
 
     def record_holes(self, instrument_id: int, minutes: Sequence[datetime]) -> None: ...
 
@@ -105,9 +107,7 @@ _LOAD_TABLE = (
     "h float8, l float8, c float8, v float8, contract_symbol text, is_spike boolean) "
     "on commit drop"
 )
-_COPY = (
-    "copy candle_load (ts_open, o, h, l, c, v, contract_symbol, is_spike) from stdin"
-)
+_COPY = "copy candle_load (ts_open, o, h, l, c, v, contract_symbol, is_spike) from stdin"
 _INSERT = (
     "insert into candle (instrument_id, tf, ts_open, o, h, l, c, v, contract_symbol, is_spike) "
     "select %s::bigint, %s::text, ts_open, o, h, l, c, v, contract_symbol, is_spike "
@@ -118,8 +118,14 @@ _UPSERT = (
     "h = excluded.h, l = excluded.l, c = excluded.c, v = excluded.v, "
     "contract_symbol = excluded.contract_symbol, is_spike = excluded.is_spike"
 )
-_FEED_COLUMNS = (
-    "instrument_id, cadence, last_bar_close, last_received_at, status, status_since"
+_FEED_COLUMNS = "instrument_id, cadence, last_bar_close, last_received_at, status, status_since"
+_RECORD_BAR = (
+    "insert into feed_status (instrument_id, cadence, last_bar_close, last_received_at, "  # noqa: S608
+    "status_since) values (%s, %s, %s, %s, %s) "
+    "on conflict (instrument_id) do update set cadence = excluded.cadence, "
+    "last_bar_close = greatest(feed_status.last_bar_close, excluded.last_bar_close), "
+    "last_received_at = excluded.last_received_at "
+    f"returning {_FEED_COLUMNS}"
 )
 
 
@@ -289,7 +295,7 @@ class PostgresCandleStore:
         params.append(limit)
         with self._pool().connection() as conn:
             rows = conn.execute(
-                f"{_SELECT} where {' and '.join(where)} order by ts_open desc limit %s",  # noqa: S608
+                f"{_SELECT} where {' and '.join(where)} order by ts_open desc limit %s",
                 params,
             ).fetchall()
         return _frame(rows)
@@ -303,23 +309,28 @@ class PostgresCandleStore:
     # Feed status ---------------------------------------------------------------------------
 
     def record_bar(
-        self, instrument_id: int, last_bar_close: datetime, cadence: timedelta, received_at: datetime
+        self,
+        instrument_id: int,
+        last_bar_close: datetime,
+        cadence: timedelta,
+        received_at: datetime,
     ) -> FeedRow:
         with self._pool().connection() as conn:
             row = conn.execute(
-                "insert into feed_status (instrument_id, cadence, last_bar_close, "
-                "last_received_at, status_since) values (%s, %s, %s, %s, %s) "
-                "on conflict (instrument_id) do update set cadence = excluded.cadence, "
-                "last_bar_close = greatest(feed_status.last_bar_close, excluded.last_bar_close), "
-                "last_received_at = excluded.last_received_at "
-                f"returning {_FEED_COLUMNS}",  # noqa: S608
+                _RECORD_BAR,
                 [instrument_id, cadence, last_bar_close, received_at, received_at],
             ).fetchone()
-        assert row is not None
+        if row is None:
+            raise RuntimeError("feed_status upsert returned no row")
         return _feed_row(row)
 
     def set_feed_state(
-        self, instrument_id: int, state: FeedState, at: datetime, ref_id: str, payload: dict[str, Any]
+        self,
+        instrument_id: int,
+        state: FeedState,
+        at: datetime,
+        ref_id: str,
+        payload: dict[str, Any],
     ) -> bool:
         with self._pool().connection() as conn, conn.transaction():
             changed = conn.execute(

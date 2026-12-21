@@ -71,7 +71,7 @@ class Candle:
     ts_open: datetime
     o: float
     h: float
-    l: float
+    l: float  # noqa: E741
     c: float
     v: float
     contract_symbol: str | None

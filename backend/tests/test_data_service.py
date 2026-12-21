@@ -1,0 +1,308 @@
+from __future__ import annotations
+
+import random
+from datetime import UTC, datetime, timedelta
+
+import polars as pl
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from swellchart.data.frame import Instrument
+from swellchart.data.quality import HoleRange
+from swellchart.data.service import CandleService
+from swellchart.data.timeframes import Bucket, bucket_start
+from swellchart.domain import Timeframe
+from swellchart.settings import AnalysisSettings, DataSettings
+from tests.data_fakes import (
+    BINANCE,
+    BITSTAMP,
+    BYBIT,
+    CME_ES,
+    T0,
+    MemoryCandleStore,
+    flat_bars,
+    minute_bars,
+)
+
+MIN = timedelta(minutes=1)
+NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+SPIKE = (100.0, 115.0, 100.0, 101.0)
+
+
+def service(data: DataSettings | None = None) -> tuple[CandleService, MemoryCandleStore]:
+    store = MemoryCandleStore()
+    return CandleService(store, data or AnalysisSettings().data), store
+
+
+def with_spike_at(index: int, n: int) -> pl.DataFrame:
+    rows = [(100.0, 100.5, 99.5, 100.0)] * n
+    rows[index] = SPIKE
+    return minute_bars(T0, rows)
+
+
+def test_minute_by_minute_closes_the_15m_bar_on_its_last_minute() -> None:
+    svc, store = service()
+    rows = [(100 + i, 102 + i, 99 + i, 101 + i, 1.0) for i in range(15)]
+    bars = minute_bars(T0, rows)
+    for i in range(14):
+        result = svc.ingest(BINANCE, bars.slice(i, 1), now=NOW)
+        assert result.closed() == []
+        assert result.changes[Timeframe.M15].forming == (Bucket(T0, T0 + 15 * MIN),)
+    last = svc.ingest(BINANCE, bars.slice(14, 1), now=NOW)
+    assert last.closed() == [(Timeframe.M15, Bucket(T0, T0 + 15 * MIN))]
+    assert last.last_bar_close == T0 + 15 * MIN
+
+    m15 = store.frame(BINANCE, Timeframe.M15).row(0, named=True)
+    assert (m15["ts_open"], m15["o"], m15["h"], m15["l"], m15["c"], m15["v"]) == (
+        T0, 100, 116, 99, 115, 15
+    )  # fmt: skip
+    h1 = store.frame(BINANCE, Timeframe.H1).row(0, named=True)
+    assert (h1["ts_open"], h1["h"], h1["v"]) == (bucket_start(T0, Timeframe.H1), 116, 15)
+    assert store.frame(BINANCE, Timeframe.W1).height == 1
+
+
+def test_closes_come_out_ordered_by_end_then_timeframe() -> None:
+    svc, _ = service()
+    start = datetime(2026, 12, 21, 10, 45, tzinfo=UTC)
+    result = svc.ingest(BINANCE, flat_bars(start, 15), now=NOW)
+    assert [tf for tf, _ in result.closed()] == [Timeframe.M15, Timeframe.H1]
+
+
+def test_rejected_bars_are_not_stored() -> None:
+    svc, store = service()
+    bars = minute_bars(T0, [(100, 101, 99, 100), (100, 99, 101, 100), (100, 101, 99, 100)])
+    result = svc.ingest(BINANCE, bars, now=NOW)
+    assert result.stored == 2
+    assert [(r.ts_open, r.reason) for r in result.rejected] == [(T0 + MIN, "high_below_low")]
+    assert store.frame(BINANCE, Timeframe.M1).height == 2
+
+
+def test_nothing_valid_returns_an_empty_result() -> None:
+    svc, store = service()
+    result = svc.ingest(BINANCE, minute_bars(T0 + timedelta(days=1), [(1, 2, 1, 2)]), now=NOW)
+    assert result.stored == 0
+    assert result.last_bar_close is None
+    assert result.closed() == []
+    assert store.bars == {}
+
+
+def test_a_spike_contradicted_by_the_peer_is_flagged_and_left_out_of_the_15m_bar() -> None:
+    svc, store = service()
+    svc.ingest(BYBIT, flat_bars(T0, 21, half_range=0.5), now=NOW)
+    result = svc.ingest(BINANCE, with_spike_at(20, 21), now=NOW)
+    assert result.spikes == (T0 + 20 * MIN,)
+    assert store.frame(BINANCE, Timeframe.M1)["is_spike"].sum() == 1
+    m15 = store.frame(BINANCE, Timeframe.M15).filter(pl.col("ts_open") == T0 + 15 * MIN)
+    assert m15.row(0, named=True)["h"] == 100.5
+    assert m15.row(0, named=True)["v"] == 6
+
+
+def test_a_peer_that_confirms_the_spike_keeps_it_clean() -> None:
+    svc, store = service()
+    wide = [(100.0, 100.5, 99.5, 100.0)] * 20 + [(100.0, 120.0, 95.0, 101.0)]
+    svc.ingest(BYBIT, minute_bars(T0, wide), now=NOW)
+    result = svc.ingest(BINANCE, with_spike_at(20, 21), now=NOW)
+    assert result.spikes == ()
+    assert not store.frame(BINANCE, Timeframe.M1)["is_spike"].any()
+
+
+def test_a_late_contradicting_peer_flags_the_spike_and_revises_the_bar() -> None:
+    svc, store = service()
+    first = svc.ingest(BINANCE, with_spike_at(20, 41), now=NOW)
+    assert first.spikes == ()
+    assert store.frame(BINANCE, Timeframe.M15).row(1, named=True)["h"] == 115
+
+    result = svc.ingest(BYBIT, flat_bars(T0, 26), now=NOW)
+    assert [u.instrument for u in result.rechecked] == [BINANCE.key]
+    update = result.rechecked[0]
+    assert update.minutes == (T0 + 20 * MIN,)
+    assert update.changes[Timeframe.M15].revised == (Bucket(T0 + 15 * MIN, T0 + 30 * MIN),)
+    assert store.frame(BINANCE, Timeframe.M1)["is_spike"].sum() == 1
+    assert store.frame(BINANCE, Timeframe.M15).row(1, named=True)["h"] == 100.5
+
+
+def test_a_late_confirming_peer_clears_the_flag() -> None:
+    svc, store = service()
+    svc.ingest(BYBIT, flat_bars(T0, 26), now=NOW)
+    first = svc.ingest(BINANCE, with_spike_at(20, 41), now=NOW)
+    assert first.spikes == (T0 + 20 * MIN,)
+
+    confirm = minute_bars(T0 + 20 * MIN, [(100.0, 120.0, 95.0, 101.0)])
+    result = svc.ingest(BYBIT, confirm, now=NOW)
+    assert [u.instrument for u in result.rechecked] == [BINANCE.key]
+    assert not store.frame(BINANCE, Timeframe.M1)["is_spike"].any()
+    assert store.frame(BINANCE, Timeframe.M15).row(1, named=True)["h"] == 115
+    assert result.rechecked[0].changes[Timeframe.M15].revised == (
+        Bucket(T0 + 15 * MIN, T0 + 30 * MIN),
+    )
+
+
+def test_ingest_locks_the_instrument_and_its_dependents_in_id_order() -> None:
+    svc, store = service()
+    svc.ingest(BYBIT, flat_bars(T0, 1), now=NOW)
+    assert store.locks[-1] == [1, 2, 4]
+    svc.ingest(CME_ES, flat_bars(T0, 1), now=NOW)
+    assert store.locks[-1] == [5]
+
+
+# Holes ------------------------------------------------------------------------------------------
+
+
+def with_gaps(*missing: int, n: int = 10) -> pl.DataFrame:
+    bars = flat_bars(T0, n)
+    return bars.filter(~pl.Series([i in missing for i in range(n)]))
+
+
+class Refetcher:
+    def __init__(self, supply: set[int]) -> None:
+        self.supply = supply
+        self.calls: list[tuple[datetime, datetime]] = []
+
+    def __call__(self, instrument: Instrument, start: datetime, end: datetime) -> pl.DataFrame:
+        self.calls.append((start, end))
+        bars = flat_bars(start, int((end - start) / MIN))
+        keep = [(b - T0) // MIN in self.supply for b in bars["ts_open"].to_list()]
+        return bars.filter(pl.Series(keep, dtype=pl.Boolean))
+
+
+def test_a_missing_minute_is_refetched_once_and_filled() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, with_gaps(4), now=NOW)
+    refetch = Refetcher({4})
+    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, refetch, now=NOW) == []
+    assert refetch.calls == [(T0 + 4 * MIN, T0 + 5 * MIN)]
+    assert store.frame(BINANCE, Timeframe.M1).height == 10
+    assert store.holes.get(BINANCE.id, set()) == set()
+
+
+def test_a_minute_the_refetch_cannot_fill_is_recorded_and_never_refetched_again() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, with_gaps(4, 5, 7), now=NOW)
+    refetch = Refetcher({4})
+    holes = svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, refetch, now=NOW)
+    assert refetch.calls == [(T0 + 4 * MIN, T0 + 6 * MIN), (T0 + 7 * MIN, T0 + 8 * MIN)]
+    assert holes == [
+        HoleRange(T0 + 5 * MIN, T0 + 6 * MIN, 1),
+        HoleRange(T0 + 7 * MIN, T0 + 8 * MIN, 1),
+    ]
+    assert store.holes[BINANCE.id] == {T0 + 5 * MIN, T0 + 7 * MIN}
+
+    again = Refetcher({5})
+    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, again, now=NOW) == holes
+    assert again.calls == []
+
+
+def test_a_bar_that_arrives_later_deletes_its_hole() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, with_gaps(4), now=NOW)
+    svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, Refetcher(set()), now=NOW)
+    assert store.holes[BINANCE.id] == {T0 + 4 * MIN}
+    svc.ingest(BINANCE, minute_bars(T0 + 4 * MIN, [(100, 101, 99, 100)]), now=NOW)
+    assert store.holes[BINANCE.id] == set()
+    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, Refetcher(set()), now=NOW) == []
+
+
+def test_without_a_refetch_nothing_is_recorded() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, with_gaps(4), now=NOW)
+    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, None, now=NOW) == []
+    assert store.holes.get(BINANCE.id, set()) == set()
+
+
+def test_holes_are_only_looked_for_between_received_bars() -> None:
+    svc, _ = service()
+    svc.ingest(BINANCE, with_gaps(n=5), now=NOW)
+    refetch = Refetcher(set())
+    assert svc.repair_holes(BINANCE, T0 - 30 * MIN, T0 + 60 * MIN, refetch, now=NOW) == []
+    assert refetch.calls == []
+
+
+def test_other_instruments_are_not_hole_checked() -> None:
+    svc, _ = service()
+    svc.ingest(BITSTAMP, with_gaps(4), now=NOW)
+    svc.ingest(CME_ES, with_gaps(4), now=NOW)
+    refetch = Refetcher({4})
+    assert svc.repair_holes(BITSTAMP, T0, T0 + 10 * MIN, refetch, now=NOW) == []
+    assert svc.repair_holes(CME_ES, T0, T0 + 10 * MIN, refetch, now=NOW) == []
+    assert refetch.calls == []
+
+
+# Rebuild, daily bars and retention --------------------------------------------------------------
+
+START = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)  # a Sunday: the span crosses Monday 00:00
+HIGHER = [Timeframe.M15, Timeframe.H1, Timeframe.H4, Timeframe.D1, Timeframe.W1]
+
+
+def synthetic(indexes: list[int], switch: int) -> pl.DataFrame:
+    rows, contracts = [], []
+    for i in indexes:
+        base = 100.0 + (i * 7) % 23
+        rows.append((base, base + 1 + i % 3, base - 1 - i % 2, base + 0.5, 1.0 + i % 4))
+        contracts.append("A" if i < switch else "B")
+    frame = minute_bars(START, [(1.0, 1.0, 1.0, 1.0)] * len(indexes), contract=contracts)
+    cols = list(zip(*rows, strict=True))
+    return frame.with_columns(
+        pl.Series("ts_open", [START + i * MIN for i in indexes], dtype=frame["ts_open"].dtype),
+        pl.Series("o", cols[0]),
+        pl.Series("h", cols[1]),
+        pl.Series("l", cols[2]),
+        pl.Series("c", cols[3]),
+        pl.Series("v", cols[4]),
+    )
+
+
+@settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(
+    minutes=st.sets(st.integers(min_value=0, max_value=2879), min_size=1, max_size=250),
+    switch=st.integers(min_value=0, max_value=2880),
+    seed=st.integers(min_value=0, max_value=1000),
+)
+def test_rebuild_equals_incremental(minutes: set[int], switch: int, seed: int) -> None:
+    indexes = sorted(minutes)
+    bars = synthetic(indexes, switch)
+    now = START + timedelta(days=30)
+
+    incremental, inc_store = service()
+    order = indexes[:]
+    random.Random(seed).shuffle(order)  # noqa: S311
+    size = 1 + seed % 40
+    for i in range(0, len(order), size):
+        chunk = sorted(order[i : i + size])
+        part = bars.filter(pl.col("ts_open").is_in([START + k * MIN for k in chunk]))
+        incremental.ingest(CME_ES, part, now=now)
+
+    rebuilt, reb_store = service()
+    rebuilt.ingest(CME_ES, bars, now=now, resample=False)
+    assert reb_store.frame(CME_ES, Timeframe.H1).is_empty()
+    weeks = rebuilt.rebuild(CME_ES, START, START + timedelta(days=2))
+    assert weeks == 2
+
+    for tf in HIGHER:
+        assert inc_store.frame(CME_ES, tf).equals(reb_store.frame(CME_ES, tf)), tf
+
+
+def test_daily_bars_build_weekly_bars_without_spike_or_hole_logic() -> None:
+    svc, store = service()
+    monday = datetime(2026, 12, 14, tzinfo=UTC)
+    rows = [(100 + i, 110 + i, 90 + i, 105 + i, 10.0) for i in range(7)]
+    bars = minute_bars(monday, rows, tf=Timeframe.D1)
+    result = svc.ingest(BITSTAMP, bars, tf=Timeframe.D1, now=NOW)
+    assert result.rechecked == ()
+    assert result.spikes == ()
+    assert result.closed() == [(Timeframe.W1, Bucket(monday, monday + timedelta(days=7)))]
+    week = store.frame(BITSTAMP, Timeframe.W1).row(0, named=True)
+    assert (week["ts_open"], week["o"], week["h"], week["l"], week["c"], week["v"]) == (
+        monday, 100, 116, 90, 111, 70
+    )  # fmt: skip
+    assert store.frame(BITSTAMP, Timeframe.M1).is_empty()
+
+
+def test_a_late_minute_older_than_the_retention_rebuilds_nothing() -> None:
+    svc, store = service()
+    old = NOW - timedelta(days=100)
+    result = svc.ingest(BINANCE, minute_bars(old, [(100, 101, 99, 100)]), now=NOW)
+    assert result.stored == 1
+    assert store.frame(BINANCE, Timeframe.M1).height == 1
+    for tf in HIGHER:
+        assert store.frame(BINANCE, tf).is_empty()
+        assert not result.changes[tf]

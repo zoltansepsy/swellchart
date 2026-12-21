@@ -62,13 +62,22 @@ class FeedStore(Protocol):
     def feed_states(self) -> dict[int, FeedRow]: ...
 
     def record_bar(
-        self, instrument_id: int, last_bar_close: datetime, cadence: timedelta, received_at: datetime
+        self,
+        instrument_id: int,
+        last_bar_close: datetime,
+        cadence: timedelta,
+        received_at: datetime,
     ) -> FeedRow:
         """Upsert the feed row and return it as it was before this bar changed its status."""
         ...
 
     def set_feed_state(
-        self, instrument_id: int, state: FeedState, at: datetime, ref_id: str, payload: dict[str, Any]
+        self,
+        instrument_id: int,
+        state: FeedState,
+        at: datetime,
+        ref_id: str,
+        payload: dict[str, Any],
     ) -> bool:
         """Atomic: update only if the status differs, and then insert an `event` row (type
         'health', user null) in the same transaction. True if the status changed."""
@@ -87,9 +96,9 @@ class FeedHealth:
         self._after_bars = after_bars
         self._hours = hours
 
-    def _transition(self, inst: Instrument, state: FeedState, close: datetime, now: datetime) -> (
-        FeedTransition | None
-    ):
+    def _transition(
+        self, inst: Instrument, state: FeedState, close: datetime, now: datetime
+    ) -> FeedTransition | None:
         t = FeedTransition(inst.key, state, now, close)
         if self._store.set_feed_state(inst.id, state, now, inst.key, health_payload(t)):
             return t
