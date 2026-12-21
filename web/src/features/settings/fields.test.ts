@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest'
+
+import defaults from '@/test/settings-defaults.json'
+import { ANALYSIS_PAGES } from './analysisFields'
+import {
+  boundMessage,
+  getPath,
+  pageFields,
+  parse,
+  sameValue,
+  toRaw,
+  type FieldSpec,
+  type ParseContext,
+} from './form/fields'
+import { PERSONAL_PAGES } from './personalFields'
+
+const all = { user: defaults.user, analysis: defaults.analysis }
+const specs = [...pageFields(PERSONAL_PAGES), ...pageFields(ANALYSIS_PAGES)]
+const specOf = (path: string): FieldSpec => specs.find((s) => s.path === path)!
+
+const ctx: ParseContext = {
+  get: (path) =>
+    getPath(
+      path.startsWith('risk') || path.startsWith('alerts') ? defaults.user : defaults.analysis,
+      path,
+    ),
+  defaultOf: (path) =>
+    getPath(
+      path.startsWith('risk') || path.startsWith('alerts') || path.startsWith('display')
+        ? defaults.user
+        : defaults.analysis,
+      path,
+    ),
+}
+
+function leafPaths(root: Record<string, Record<string, unknown>>): string[] {
+  return Object.entries(root).flatMap(([section, part]) =>
+    Object.keys(part).map((key) => `${section}.${key}`),
+  )
+}
+
+describe('the field tables', () => {
+  it('have exactly one field for every setting, and none for an unknown one', () => {
+    const known = [...leafPaths(all.user), ...leafPaths(all.analysis)].sort()
+    expect(specs.map((s) => s.path).sort()).toEqual(known)
+  })
+
+  it('round trip every default through the input text', () => {
+    for (const spec of specs.filter((s) => s.kind !== 'readonly')) {
+      const root = ctx.defaultOf(spec.path)
+      const parsed = parse(spec, toRaw(spec, root), ctx)
+      expect(parsed.ok, `${spec.path}: ${parsed.ok ? '' : parsed.error}`).toBe(true)
+      if (parsed.ok) expect(sameValue(spec, parsed.value, root), spec.path).toBe(true)
+    }
+  })
+
+  it('emit timeframe sets in the default order', () => {
+    const spec = specOf('data.timeframes')
+    const parsed = parse(spec, ['15m', '1w', '1d', '4h', '1h'], ctx)
+    expect(parsed).toEqual({ ok: true, value: ['1w', '1d', '4h', '1h', '15m'] })
+  })
+})
+
+describe('bound messages', () => {
+  const message = (path: string, text: string) => {
+    const parsed = parse(specOf(path), text, ctx)
+    return parsed.ok ? null : parsed.error
+  }
+
+  it('speak in display units', () => {
+    expect(message('risk.risk_per_trade_cap', '3')).toBe('At most 2%')
+    expect(message('risk.max_leverage', '0.5')).toBe('At least 1×')
+    expect(message('risk.account_equity_usd', '0')).toBe('More than 0 USD')
+    expect(message('risk.margin_budget_per_trade', '101')).toBe('At most 100%')
+    expect(boundMessage(specOf('risk.margin_budget_per_trade'), 'gt')).toBe('More than 0%')
+  })
+
+  it('check whole numbers and the risk cap', () => {
+    expect(message('waves.beam_width', '2.5')).toBe('Enter a whole number')
+    expect(message('waves.beam_width', 'abc')).toBe('Enter a whole number')
+    expect(message('risk.max_leverage', 'abc')).toBe('Enter a number')
+    const capped: ParseContext = { ...ctx, get: () => 0.01 }
+    expect(parse(specOf('risk.risk_per_trade'), '1.5', capped)).toEqual({
+      ok: false,
+      error: 'At most your risk cap, 1%',
+    })
+  })
+
+  it('allow an empty equity and refuse an empty leverage', () => {
+    expect(parse(specOf('risk.account_equity_usd'), '', ctx)).toEqual({ ok: true, value: null })
+    expect(message('risk.max_leverage', '')).toBe('Enter a number')
+  })
+
+  it('check the sensitivity pattern, dates and quiet hours', () => {
+    const sens = specOf('swings.sensitivity')
+    expect(parse(sens, { '1w': ['35%', '20%', 'ten'] }, ctx).ok).toBe(false)
+    expect(parse(sens, { '1w': ['35%', '20%', '2.5atr'] }, ctx).ok).toBe(true)
+    expect(parse(specOf('data.backfill_start'), '2017-13-01', ctx).ok).toBe(false)
+    const quiet = specOf('alerts.quiet_hours')
+    expect(parse(quiet, { on: true, from: '23:00', to: '23:00' }, ctx)).toEqual({
+      ok: false,
+      error: 'Start and end must differ',
+    })
+    expect(parse(quiet, { on: false, from: '23:00', to: '07:00' }, ctx)).toEqual({
+      ok: true,
+      value: null,
+    })
+  })
+})

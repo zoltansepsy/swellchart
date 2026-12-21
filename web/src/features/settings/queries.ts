@@ -9,7 +9,13 @@ import {
   putUserSettings,
   type SettingsChange,
 } from '@/lib/settings'
-import { inviteMember, listMembers, removeMember, resetSignIn, type InviteRequest } from '@/lib/members'
+import {
+  inviteMember,
+  listMembers,
+  removeMember,
+  resetSignIn,
+  type InviteRequest,
+} from '@/lib/members'
 import { queryKeys } from '@/lib/queryKeys'
 import { getAllInstruments, getWatchlist, putWatchlist, setWatched } from '@/lib/watchlist'
 
@@ -124,7 +130,8 @@ export function combineQueries<A, B>(
   UseQueryResult<Pair<A, B>>,
   'data' | 'error' | 'isPending' | 'isError' | 'isFetching' | 'refetch'
 > {
-  const data = a.data !== undefined && b.data !== undefined ? ([a.data, b.data] as Pair<A, B>) : undefined
+  const data =
+    a.data !== undefined && b.data !== undefined ? ([a.data, b.data] as Pair<A, B>) : undefined
   return {
     data,
     error: a.error ?? b.error,
