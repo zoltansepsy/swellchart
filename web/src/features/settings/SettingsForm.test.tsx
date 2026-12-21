@@ -1,0 +1,222 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { fakeApi } from '@/test/fakeApi'
+import { resetStores } from '@/test/fixtures'
+import { SettingsHarness } from '@/test/SettingsHarness'
+import { analysisSettings, userSettings } from '@/test/settingsFixtures'
+
+beforeEach(resetStores)
+afterEach(() => vi.unstubAllGlobals())
+
+const renderAt = (path: string, role: 'admin' | 'trader' = 'trader') =>
+  render(<SettingsHarness path={path} role={role} />)
+
+const field = (name: string | RegExp) => screen.findByRole('textbox', { name })
+
+describe('saving', () => {
+  it('sends only the changed field, and the fraction for a percent', async () => {
+    const calls = fakeApi({
+      'PUT /settings': () => [
+        200,
+        { ...userSettings, risk: { ...userSettings.risk, max_leverage: 3 } },
+      ],
+    })
+    renderAt('/settings/risk')
+    const leverage = await field(/^Max leverage/)
+    await userEvent.clear(leverage)
+    await userEvent.type(leverage, '3')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText('Changes saved.', { selector: 'p' })
+    expect(calls.filter((c) => c.method === 'PUT')).toEqual([
+      { method: 'PUT', path: '/settings', body: { risk: { max_leverage: 3 } } },
+    ])
+  })
+
+  it('shows percentages and sends fractions', async () => {
+    const calls = fakeApi({ 'PUT /settings': [200, userSettings] })
+    renderAt('/settings/risk')
+    const risk = await field(/^Risk per trade/)
+    expect(risk).toHaveValue('1')
+    await userEvent.clear(risk)
+    await userEvent.type(risk, '1,5')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({ risk: { risk_per_trade: 0.015 } })
+  })
+
+  it('offers the default, resets to it and sends it back', async () => {
+    const calls = fakeApi({ 'PUT /settings': [200, userSettings] })
+    renderAt('/settings/risk')
+    await field(/^Max leverage/)
+    expect(screen.getByText('Default: 10×')).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Reset Max leverage to the default, 10×' }),
+    )
+    expect(screen.getByRole('textbox', { name: /^Max leverage/ })).toHaveValue('10')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({ risk: { max_leverage: 10 } })
+  })
+
+  it('discards edits', async () => {
+    renderAt('/settings/risk')
+    const leverage = await field(/^Max leverage/)
+    await userEvent.type(leverage, '0')
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.getByRole('textbox', { name: /^Max leverage/ })).toHaveValue('5')
+    expect(screen.queryByText(/unsaved change/)).not.toBeInTheDocument()
+  })
+})
+
+describe('checks before saving', () => {
+  it('refuses a risk above the cap and a cap above 2% without a request', async () => {
+    const calls = fakeApi({})
+    renderAt('/settings/risk')
+    const risk = await field(/^Risk per trade/)
+    await userEvent.clear(risk)
+    await userEvent.type(risk, '3')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('At most your risk cap, 2%')).toBeInTheDocument()
+    expect(risk).toHaveFocus()
+    const cap = screen.getByRole('textbox', { name: /^Risk cap/ })
+    await userEvent.clear(cap)
+    await userEvent.type(cap, '3')
+    expect(screen.getByText('At most 2%')).toBeInTheDocument()
+    expect(calls).toHaveLength(0)
+  })
+
+  it('checks a risk against an unsaved cap', async () => {
+    renderAt('/settings/risk')
+    const cap = await field(/^Risk cap/)
+    await userEvent.clear(cap)
+    await userEvent.type(cap, '0.5')
+    expect(await screen.findByText('At most your risk cap, 0.5%')).toBeInTheDocument()
+  })
+})
+
+describe('server errors', () => {
+  it('shows a 422 on the field it names', async () => {
+    fakeApi({
+      'PUT /settings': [
+        422,
+        {
+          detail: [
+            {
+              type: 'less_than_equal',
+              loc: ['risk', 'margin_budget_per_trade'],
+              msg: 'Input should be less than or equal to 1',
+            },
+          ],
+        },
+      ],
+    })
+    renderAt('/settings/risk')
+    const margin = await field(/^Margin budget per trade/)
+    await userEvent.clear(margin)
+    await userEvent.type(margin, '50')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('At most 100%')).toBeInTheDocument()
+    expect(margin).toHaveAttribute('aria-invalid', 'true')
+    // Editing the field clears its server error.
+    await userEvent.type(margin, '{Backspace}')
+    expect(screen.queryByText('At most 100%')).not.toBeInTheDocument()
+  })
+
+  it('shows an error that matches no field in the form alert', async () => {
+    fakeApi({
+      'PUT /settings': [
+        422,
+        { detail: [{ type: 'value_error', loc: ['body'], msg: 'Value error, something odd' }] },
+      ],
+    })
+    renderAt('/settings/risk')
+    await userEvent.type(await field(/^Max leverage/), '1')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('something odd')
+  })
+})
+
+describe('background refreshes', () => {
+  it('keep an edit the user is making', async () => {
+    renderAt('/settings/risk')
+    const leverage = await field(/^Max leverage/)
+    await userEvent.type(leverage, '0')
+    expect(leverage).toHaveValue('50')
+  })
+})
+
+describe('alerts', () => {
+  it('sends null when quiet hours are switched off', async () => {
+    const calls = fakeApi({ 'PUT /settings': [200, userSettings] })
+    renderAt('/settings/alerts')
+    await userEvent.click(await screen.findByRole('switch', { name: /Quiet hours|On/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({ alerts: { quiet_hours: null } })
+  })
+
+  it('refuses equal quiet-hours times', async () => {
+    const calls = fakeApi({})
+    renderAt('/settings/alerts')
+    await screen.findByLabelText('Quiet hours, from')
+    fireEvent.change(screen.getByLabelText('Quiet hours, until'), { target: { value: '23:00' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Start and end must differ')).toBeInTheDocument()
+    expect(calls).toHaveLength(0)
+  })
+
+  it('picks a time zone from the list', async () => {
+    const calls = fakeApi({ 'PUT /settings': [200, userSettings] })
+    renderAt('/settings/alerts')
+    await userEvent.click(await screen.findByRole('combobox', { name: /Time zone/ }))
+    await userEvent.type(screen.getByPlaceholderText('Search time zones'), 'Tokyo')
+    await userEvent.click(await screen.findByRole('option', { name: /Asia\/Tokyo/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({ alerts: { timezone: 'Asia/Tokyo' } })
+  })
+
+  it("can use this device's time zone", async () => {
+    const calls = fakeApi({ 'PUT /settings': [200, userSettings] })
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      timeZone: 'Asia/Tokyo',
+    } as Intl.ResolvedDateTimeFormatOptions)
+    renderAt('/settings/alerts')
+    await userEvent.click(await screen.findByRole('combobox', { name: /Time zone/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /Use this device/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({ alerts: { timezone: 'Asia/Tokyo' } })
+    vi.restoreAllMocks()
+  })
+
+  it('disables the proximity distances when proximity alerts are off', async () => {
+    renderAt('/settings/alerts')
+    const near = await field(/^Near means within/)
+    expect(near).toBeEnabled()
+    await userEvent.click(
+      screen.getByRole('switch', { name: 'Price near an open BTC primary gap' }),
+    )
+    expect(near).toBeDisabled()
+  })
+})
+
+describe('analysis settings', () => {
+  it('shows the error dot on the tab of a field with an error', async () => {
+    renderAt('/settings/analysis', 'admin')
+    const beam = await field(/^Beam width/).catch(() => null)
+    expect(beam).toBeNull() // the Waves tab is not the first
+    await userEvent.click(await screen.findByRole('tab', { name: 'Waves' }))
+    const input = await field(/^Beam width/)
+    expect(input).toHaveValue(String(analysisSettings.waves.beam_width))
+    await userEvent.clear(input)
+    await userEvent.type(input, '0')
+    await userEvent.click(screen.getByRole('tab', { name: 'Swings' }))
+    expect(
+      within(screen.getByRole('tab', { name: /Waves/ })).getByText('has errors'),
+    ).toBeInTheDocument()
+  })
+})

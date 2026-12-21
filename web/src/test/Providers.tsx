@@ -15,10 +15,15 @@ interface ProvidersProps {
   path?: string
   /** Screens as children of `children` (which must render an Outlet). */
   screens?: RouteObject[]
+  /** Seeds more queries after the defaults, e.g. a screen's own data. */
+  seed?: (client: QueryClient) => void
   children: ReactNode
 }
 
-function createClient(instruments: ProvidersProps['instruments']): QueryClient {
+function createClient(
+  instruments: ProvidersProps['instruments'],
+  seed?: ProvidersProps['seed'],
+): QueryClient {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -44,12 +49,19 @@ function createClient(instruments: ProvidersProps['instruments']): QueryClient {
   } else {
     client.setQueryData(queryKeys.instruments, instruments ?? fixtureInstruments)
   }
+  seed?.(client)
   return client
 }
 
 /** Query client (seeded), memory router and tooltips: what the shell needs, for stories and tests. */
-export function Providers({ instruments, path = '/chart', screens, children }: ProvidersProps) {
-  const [client] = useState(() => createClient(instruments))
+export function Providers({
+  instruments,
+  path = '/chart',
+  screens,
+  seed,
+  children,
+}: ProvidersProps) {
+  const [client] = useState(() => createClient(instruments, seed))
   const [router] = useState(() =>
     createMemoryRouter(
       screens

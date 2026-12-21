@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
-import { Link, Navigate, NavLink, useParams } from 'react-router'
+import { Link, Navigate, useParams } from 'react-router'
 
 import { useLayout } from '@/app/layout'
 import { useMe } from '@/features/auth/me'
@@ -110,7 +110,15 @@ function GroupHeading({ children }: { children: ReactNode }) {
   return <h2 className="px-2 pt-3 pb-1 text-xs text-muted-foreground">{children}</h2>
 }
 
-function SectionNav({ sections, wide }: { sections: Section[]; wide: boolean }) {
+function SectionNav({
+  sections,
+  current,
+  wide,
+}: {
+  sections: Section[]
+  current: SectionId
+  wide: boolean
+}) {
   const groups = [
     { title: 'Your settings', items: sections.filter((s) => s.group === 'personal') },
     { title: 'Admin', items: sections.filter((s) => s.group === 'admin') },
@@ -125,19 +133,18 @@ function SectionNav({ sections, wide }: { sections: Section[]; wide: boolean }) 
         <div key={group.title} className="flex flex-col gap-0.5">
           <GroupHeading>{group.title}</GroupHeading>
           {group.items.map((s) => (
-            <NavLink
+            <Link
               key={s.id}
               to={`/settings/${s.id}`}
-              className={({ isActive }) =>
-                cn(
-                  'flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted',
-                  isActive && 'bg-muted font-medium',
-                )
-              }
+              aria-current={s.id === current ? 'page' : undefined}
+              className={cn(
+                'flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-muted',
+                s.id === current && 'bg-muted font-medium',
+              )}
             >
               <s.icon className="size-4 text-muted-foreground" aria-hidden />
               {s.label}
-            </NavLink>
+            </Link>
           ))}
         </div>
       ))}
@@ -222,7 +229,7 @@ export function SettingsScreen() {
   const shown = section ?? sections[0]!
   return (
     <div className="mx-auto flex max-w-5xl gap-8 p-6">
-      <SectionNav sections={sections} wide={mode === 'desktop'} />
+      <SectionNav sections={sections} current={shown.id} wide={mode === 'desktop'} />
       <div className="max-w-2xl min-w-0 flex-1">
         <SectionPane section={shown} level="h2" />
       </div>
