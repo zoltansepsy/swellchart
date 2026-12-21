@@ -49,8 +49,10 @@ export function FieldRow({ spec, form }: { spec: FieldSpec; form: SettingsFormSt
       {spec.help}
     </p>
   )
+  const hint = spec.hint?.(form.get)
   const footer = (
     <>
+      {hint && <p className="price text-xs text-muted-foreground">{hint}</p>}
       {error && (
         <p id={errorId} className="text-xs text-destructive">
           {error}

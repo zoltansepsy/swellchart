@@ -81,6 +81,8 @@ export interface FieldSpec {
   /** The spec marks the default *calibrate*: it is tuned after the first backtest. */
   calibrate?: boolean
   enabledWhen?: (get: (path: string) => unknown) => boolean
+  /** A line under the control computed from the form's values, e.g. what 1% of equity is. */
+  hint?: (get: (path: string) => unknown) => string | null
   /** Readonly kinds: how to show the value. */
   format?: (value: unknown) => string
 }

@@ -3,6 +3,7 @@
  * backend/src/swellchart/settings.py (bounds included); a test fails when a setting has no field.
  */
 import type { FormPage } from './form/fields'
+import { clean } from './form/units'
 
 export const RISK_PAGE: FormPage = {
   id: 'risk',
@@ -26,6 +27,13 @@ export const RISK_PAGE: FormPage = {
           unit: 'USD',
           nullable: true,
           gt: 0,
+          hint: (get) => {
+            const equity = get('risk.account_equity_usd')
+            const risk = get('risk.risk_per_trade')
+            if (typeof equity !== 'number' || typeof risk !== 'number') return null
+            const usd = (equity * risk).toLocaleString('en-US', { maximumFractionDigits: 2 })
+            return `= ${usd} USD per plan at ${clean(risk * 100)}%`
+          },
         },
       ],
     },
