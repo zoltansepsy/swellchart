@@ -44,6 +44,10 @@ class Env(BaseSettings):
     # Dead-man's-switch URL the worker pings every minute (for example Healthchecks.io).
     healthcheck_ping_url: str | None = None
 
+    # Binance REST base for market data when api.binance.com refuses this host's region (HTTP 451),
+    # for example https://data-api.binance.vision. Unset or empty: ccxt's default.
+    binance_api_url: str | None = None
+
     @property
     def jwt_issuer(self) -> str | None:
         if self.supabase_jwt_issuer:
