@@ -63,6 +63,13 @@ class PeerUpdate:
 
 
 @dataclass(frozen=True, slots=True)
+class RepairResult:
+    holes: list[HoleRange]  # the holes that remain
+    # The ingests the re-fetches caused: dispatch their closed() and rechecked like any ingest.
+    ingests: tuple[IngestResult, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class IngestResult:
     instrument: str
     stored: int
@@ -125,12 +132,14 @@ class CandleService:
             return IngestResult(instrument.key, 0, rejects, (), None, {}, ())
 
         is_base = tf is Timeframe.M1
-        dependents = self._dependents(instrument) if is_base else []
+        # Loaded before the session: a second pool connection inside it could starve the pool.
+        by_key = {i.key: i for i in self._store.instruments()}
+        dependents = self._dependents(instrument, by_key) if is_base else []
         with self._store.session() as s:
             s.lock_instruments([instrument.id, *(d.id for d in dependents)])
             prev_last = s.latest_ts(instrument.id, tf)
             if is_base:
-                valid = self._flag(s, instrument, valid)
+                valid = self._flag(s, instrument, valid, by_key)
             spikes = tuple(_datetimes(valid.filter(pl.col("is_spike"))["ts_open"]))
             stored = s.upsert(instrument.id, tf, valid)
             minutes = _datetimes(valid["ts_open"])
@@ -141,7 +150,7 @@ class CandleService:
                 changes = self._resample(s, instrument, tf, minutes, prev_last, now)
             rechecked: tuple[PeerUpdate, ...] = ()
             if is_base:
-                rechecked = self._recheck_dependents(s, minutes, dependents, resample, now)
+                rechecked = self._recheck_dependents(s, minutes, dependents, resample, now, by_key)
         return IngestResult(
             instrument.key,
             stored,
@@ -152,19 +161,25 @@ class CandleService:
             rechecked,
         )
 
-    def _dependents(self, instrument: Instrument) -> list[Instrument]:
-        by_key = {i.key: i for i in self._store.instruments()}
+    def _dependents(
+        self, instrument: Instrument, by_key: Mapping[str, Instrument]
+    ) -> list[Instrument]:
         return [
             by_key[key]
             for key, peers in self._settings.spike_peers.items()
             if instrument.key in peers and key in by_key
         ]
 
-    def _flag(self, s: CandleSession, inst: Instrument, bars: pl.DataFrame) -> pl.DataFrame:
+    def _flag(
+        self,
+        s: CandleSession,
+        inst: Instrument,
+        bars: pl.DataFrame,
+        by_key: Mapping[str, Instrument],
+    ) -> pl.DataFrame:
         peer_keys = self._settings.spike_peers.get(inst.key)
         if not peer_keys:
             return bars.with_columns(pl.lit(False).alias("is_spike"))
-        by_key = {i.key: i for i in self._store.instruments()}
         peers: list[Instrument] = []
         for key in peer_keys:
             if key in by_key:
@@ -192,16 +207,21 @@ class CandleService:
         dependents: Sequence[Instrument],
         resample_bars: bool,
         now: datetime,
+        by_key: Mapping[str, Instrument],
     ) -> tuple[PeerUpdate, ...]:
-        """Recompute the dependents' spike flags over the minutes just ingested, so the result
-        does not depend on which venue's bar arrived first."""
+        """Recompute the dependents' spike flags from the first minute just ingested to their
+        newest bar, so the result does not depend on which venue's bar arrived first. A flag that
+        flips changes the ATR for every later bar, hence the whole tail."""
         updates: list[PeerUpdate] = []
         first, last = min(minutes), max(minutes)
         for d in dependents:
-            window = s.read_range(d.id, Timeframe.M1, first, last + _MINUTE)
+            newest = s.latest_ts(d.id, Timeframe.M1)
+            if newest is None:
+                continue
+            window = s.read_range(d.id, Timeframe.M1, first, max(last, newest) + _MINUTE)
             if window.is_empty():
                 continue
-            flagged = self._flag(s, d, window)
+            flagged = self._flag(s, d, window, by_key)
             changed = (
                 flagged.join(
                     window.select("ts_open", pl.col("is_spike").alias("old")), on="ts_open"
@@ -309,38 +329,40 @@ class CandleService:
         *,
         hours: TradingHours | None = None,
         now: datetime | None = None,
-    ) -> list[HoleRange]:
-        """Re-fetch the missing minutes of [start, end) once and return the holes that remain.
+    ) -> RepairResult:
+        """Re-fetch the missing minutes of [start, end) once; returns the holes that remain and
+        the ingests of the re-fetched bars (their changes must reach the pipeline).
 
         Only liquid instruments with known trading hours are checked, and only between the first
         and the newest stored bar: a feed that stopped is a stale-feed matter. A minute is
         re-fetched at most once, ever: those the re-fetch could not fill are recorded."""
         if instrument.key not in self._settings.hole_check_instruments:
-            return []
+            return RepairResult([])
         hours = hours or trading_hours_for(instrument)
         if hours is None:
-            return []
+            return RepairResult([])
         now = now or datetime.now(UTC)
         with self._store.session() as s:
             first = s.first_ts(instrument.id, Timeframe.M1)
             latest = s.latest_ts(instrument.id, Timeframe.M1)
             if first is None or latest is None:
-                return []
+                return RepairResult([])
             span = (max(start, first), min(end, latest + _MINUTE))
             if span[1] <= span[0]:
-                return []
+                return RepairResult([])
             missing = self._missing(s, instrument, span, hours)
             to_fetch = sorted(set(missing) - set(s.recorded_holes(instrument.id, *span)))
         if refetch is None or not to_fetch:
-            return self._remaining(instrument, span)
+            return RepairResult(self._remaining(instrument, span))
+        ingests: list[IngestResult] = []
         for rng in to_ranges(to_fetch):
             fetched = refetch(instrument, rng.start, rng.end)
             if not fetched.is_empty():
-                self.ingest(instrument, fetched, now=now)
+                ingests.append(self.ingest(instrument, fetched, now=now))
         with self._store.session() as s:
             still_missing = set(self._missing(s, instrument, span, hours))
             s.record_holes(instrument.id, [m for m in to_fetch if m in still_missing])
-        return self._remaining(instrument, span)
+        return RepairResult(self._remaining(instrument, span), tuple(ingests))
 
     def _missing(
         self,

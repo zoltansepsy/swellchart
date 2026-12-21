@@ -131,3 +131,19 @@ def test_trading_hours_for() -> None:
                               0.25, 50, "cme_equity", True)  # fmt: skip
     with pytest.raises(LookupError, match="cme_equity"):
         trading_hours_for(with_profile)
+
+
+def test_an_old_catch_up_bar_does_not_make_a_stale_feed_live_and_flap() -> None:
+    health, store = make()
+    health.record(BINANCE, CLOSE, MIN, CLOSE)
+    health.check(CLOSE + 3 * MIN)
+    late = CLOSE + timedelta(hours=3)
+    # A catch-up page ending half an hour after the last bar: still hours behind.
+    assert health.record(BINANCE, CLOSE + 30 * MIN, MIN, late) is None
+    assert health.check(late + timedelta(seconds=30)) == []
+    assert [e["payload"]["status"] for e in store.events] == ["stale"]
+    # The page that reaches the present makes it live.
+    recovered = health.record(BINANCE, late, MIN, late + MIN)
+    assert recovered is not None
+    assert recovered.status is FeedState.LIVE
+    assert [e["payload"]["status"] for e in store.events] == ["stale", "live"]

@@ -177,3 +177,15 @@ def test_the_service_stores_the_15m_bar_end_to_end(pool: ConnectionPool, inst: I
         T0, 100, 116, 99, 115, 15
     )  # fmt: skip
     assert store.read_candles(inst.id, Timeframe.W1, start=None, end=None, limit=5).height == 1
+
+
+def test_ingest_with_peers_needs_only_one_pool_connection(inst: Instrument) -> None:
+    """The ingest transaction holds a connection (and advisory locks); nothing inside it may ask
+    the pool for a second one."""
+    assert URL is not None
+    data = AnalysisSettings.from_overrides({"data": {"spike_peers": {inst.key: [inst.key]}}}).data
+    with ConnectionPool(URL, min_size=1, max_size=1, timeout=3, open=True) as single:
+        service = CandleService(PostgresCandleStore(single), data)
+        rows = [(100.0, 100.5, 99.5, 100.0)] * 20
+        result = service.ingest(inst, minute_bars(T0, rows), now=NOW)
+        assert result.stored == 20

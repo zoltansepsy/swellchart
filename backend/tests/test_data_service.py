@@ -169,7 +169,7 @@ def test_a_missing_minute_is_refetched_once_and_filled() -> None:
     svc, store = service()
     svc.ingest(BINANCE, with_gaps(4), now=NOW)
     refetch = Refetcher({4})
-    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, refetch, now=NOW) == []
+    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, refetch, now=NOW).holes == []
     assert refetch.calls == [(T0 + 4 * MIN, T0 + 5 * MIN)]
     assert store.frame(BINANCE, Timeframe.M1).height == 10
     assert store.holes.get(BINANCE.id, set()) == set()
@@ -179,7 +179,7 @@ def test_a_minute_the_refetch_cannot_fill_is_recorded_and_never_refetched_again(
     svc, store = service()
     svc.ingest(BINANCE, with_gaps(4, 5, 7), now=NOW)
     refetch = Refetcher({4})
-    holes = svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, refetch, now=NOW)
+    holes = svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, refetch, now=NOW).holes
     assert refetch.calls == [(T0 + 4 * MIN, T0 + 6 * MIN), (T0 + 7 * MIN, T0 + 8 * MIN)]
     assert holes == [
         HoleRange(T0 + 5 * MIN, T0 + 6 * MIN, 1),
@@ -188,7 +188,7 @@ def test_a_minute_the_refetch_cannot_fill_is_recorded_and_never_refetched_again(
     assert store.holes[BINANCE.id] == {T0 + 5 * MIN, T0 + 7 * MIN}
 
     again = Refetcher({5})
-    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, again, now=NOW) == holes
+    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, again, now=NOW).holes == holes
     assert again.calls == []
 
 
@@ -199,13 +199,13 @@ def test_a_bar_that_arrives_later_deletes_its_hole() -> None:
     assert store.holes[BINANCE.id] == {T0 + 4 * MIN}
     svc.ingest(BINANCE, minute_bars(T0 + 4 * MIN, [(100, 101, 99, 100)]), now=NOW)
     assert store.holes[BINANCE.id] == set()
-    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, Refetcher(set()), now=NOW) == []
+    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, Refetcher(set()), now=NOW).holes == []
 
 
 def test_without_a_refetch_nothing_is_recorded() -> None:
     svc, store = service()
     svc.ingest(BINANCE, with_gaps(4), now=NOW)
-    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, None, now=NOW) == []
+    assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, None, now=NOW).holes == []
     assert store.holes.get(BINANCE.id, set()) == set()
 
 
@@ -213,7 +213,7 @@ def test_holes_are_only_looked_for_between_received_bars() -> None:
     svc, _ = service()
     svc.ingest(BINANCE, with_gaps(n=5), now=NOW)
     refetch = Refetcher(set())
-    assert svc.repair_holes(BINANCE, T0 - 30 * MIN, T0 + 60 * MIN, refetch, now=NOW) == []
+    assert svc.repair_holes(BINANCE, T0 - 30 * MIN, T0 + 60 * MIN, refetch, now=NOW).holes == []
     assert refetch.calls == []
 
 
@@ -222,8 +222,8 @@ def test_other_instruments_are_not_hole_checked() -> None:
     svc.ingest(BITSTAMP, with_gaps(4), now=NOW)
     svc.ingest(CME_ES, with_gaps(4), now=NOW)
     refetch = Refetcher({4})
-    assert svc.repair_holes(BITSTAMP, T0, T0 + 10 * MIN, refetch, now=NOW) == []
-    assert svc.repair_holes(CME_ES, T0, T0 + 10 * MIN, refetch, now=NOW) == []
+    assert svc.repair_holes(BITSTAMP, T0, T0 + 10 * MIN, refetch, now=NOW).holes == []
+    assert svc.repair_holes(CME_ES, T0, T0 + 10 * MIN, refetch, now=NOW).holes == []
     assert refetch.calls == []
 
 
@@ -306,3 +306,49 @@ def test_a_late_minute_older_than_the_retention_rebuilds_nothing() -> None:
     for tf in HIGHER:
         assert store.frame(BINANCE, tf).is_empty()
         assert not result.changes[tf]
+
+
+# Review fixes -----------------------------------------------------------------------------------
+
+
+def spike_rows(n: int, spikes: set[int]) -> list[tuple[float, ...]]:
+    return [SPIKE if i in spikes else (100.0, 100.5, 99.5, 100.0) for i in range(n)]
+
+
+def test_spike_flags_do_not_depend_on_the_order_peer_bars_arrive() -> None:
+    import itertools
+
+    results = set()
+    for order in itertools.permutations([20, 21, 22]):
+        svc, store = service()
+        svc.ingest(BINANCE, minute_bars(T0, spike_rows(30, {20, 21})), now=NOW)
+        for minute in order:
+            svc.ingest(BYBIT, flat_bars(T0 + minute * MIN, 1), now=NOW)
+        flags = store.frame(BINANCE, Timeframe.M1)["is_spike"].to_list()
+        results.add(tuple(i for i, f in enumerate(flags) if f))
+    assert results == {(20, 21)}
+
+
+def test_a_flag_that_flips_changes_the_later_bars_it_reports() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, minute_bars(T0, spike_rows(30, {20, 21})), now=NOW)
+    svc.ingest(BYBIT, flat_bars(T0 + 21 * MIN, 1), now=NOW)
+    result = svc.ingest(BYBIT, flat_bars(T0 + 20 * MIN, 1), now=NOW)
+    assert result.rechecked[0].minutes == (T0 + 20 * MIN, T0 + 21 * MIN)
+    assert store.frame(BINANCE, Timeframe.M1)["is_spike"].sum() == 2
+
+
+def test_repair_holes_returns_the_changes_a_filled_hole_causes() -> None:
+    svc, store = service()
+    # Bybit's bad print at minute 20 cannot be checked while Binance lacks that minute.
+    svc.ingest(BYBIT, minute_bars(T0, spike_rows(41, {20})), now=NOW)
+    svc.ingest(BINANCE, flat_bars(T0, 41).filter(pl.col("ts_open") != T0 + 20 * MIN), now=NOW)
+    assert not store.frame(BYBIT, Timeframe.M1)["is_spike"].any()
+
+    result = svc.repair_holes(BINANCE, T0, T0 + 41 * MIN, Refetcher({20}), now=NOW)
+    assert result.holes == []
+    assert len(result.ingests) == 1
+    update = result.ingests[0].rechecked[0]
+    assert update.instrument == BYBIT.key
+    assert update.changes[Timeframe.M15].revised == (Bucket(T0 + 15 * MIN, T0 + 30 * MIN),)
+    assert store.frame(BYBIT, Timeframe.M15).row(1, named=True)["h"] == 100.5

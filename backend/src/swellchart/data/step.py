@@ -68,16 +68,24 @@ class LoadBars:
         instrument = by_key.get(bar.instrument)
         if instrument is None:
             raise LookupError(f"Unknown instrument {bar.instrument!r}")
-        bars = _closed_tail(reader, instrument.id, bar.timeframe, bar.as_of, lookback)
-        if bar.instrument == data.wave_series_btc and bar.timeframe in (
-            Timeframe.D1,
-            Timeframe.W1,
+        # Every read stops at as_of, so a run as of T never sees (or is shifted by) later data.
+        bars = _closed_tail(
+            reader, instrument.id, bar.timeframe, bar.as_of, lookback, end=bar.as_of
+        )
+        # History only fills in before the series' first stored bar: a window that is already
+        # full (reaches `lookback`) must not have its oldest bar replaced.
+        if (
+            bar.instrument == data.wave_series_btc
+            and bar.timeframe in (Timeframe.D1, Timeframe.W1)
+            and bars.height < lookback
         ):
             past = by_key.get(data.wave_series_btc_history)
             if past is None:
                 raise LookupError(f"Unknown instrument {data.wave_series_btc_history!r}")
             first = bars["ts_open"][0] if not bars.is_empty() else None
-            end = None if first is None else first + timedelta(microseconds=1)
+            end = bar.as_of
+            if first is not None:
+                end = min(first + timedelta(microseconds=1), bar.as_of)
             history = _closed_tail(reader, past.id, bar.timeframe, bar.as_of, lookback, end=end)
             bars = compose_history(bars, history).tail(lookback)
         return BarData(instrument, bar.timeframe, bars)

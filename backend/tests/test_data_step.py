@@ -115,3 +115,38 @@ def test_the_pipeline_runs_the_step() -> None:
     )
     assert isinstance(bar.results["data"], BarData)
     assert bar.results["data"].bars.height == 3
+
+
+def test_data_after_as_of_never_changes_the_window() -> None:
+    settings = AnalysisSettings.from_overrides({"data": {"analysis_lookback_bars": 100}})
+    bare, full = MemoryCandleStore(), MemoryCandleStore()
+    for store, n in ((bare, 150), (full, 700)):
+        bars = minute_bars(T0, [(1.0, 2.0, 1.0, 1.5)] * n, tf=Timeframe.H1)
+        with store.session() as s:
+            s.upsert(BINANCE.id, Timeframe.H1, bars)
+    as_of = T0 + 140 * HOUR
+    a = LoadBars(reader=bare)(bar_close(BINANCE.key, Timeframe.H1, as_of, settings))
+    b = LoadBars(reader=full)(bar_close(BINANCE.key, Timeframe.H1, as_of, settings))
+    assert a.bars.height == 100
+    assert a.bars.equals(b.bars)
+
+
+def test_history_is_not_spliced_into_a_full_window() -> None:
+    settings = AnalysisSettings.from_overrides({"data": {"analysis_lookback_bars": 100}})
+    store = MemoryCandleStore()
+    first = datetime(2025, 1, 1, tzinfo=UTC)
+    with store.session() as s:
+        s.upsert(BITSTAMP.id, Timeframe.D1, daily(first - 600 * DAY, 900, 50.0))
+        s.upsert(BINANCE.id, Timeframe.D1, daily(first, 300, 100.0))
+    as_of = first + 400 * DAY
+    data = LoadBars(reader=store)(bar_close(BINANCE.key, Timeframe.D1, as_of, settings))
+    assert data.bars.height == 100
+    assert set(data.bars["o"].to_list()) == {100.0}
+
+
+def test_history_before_the_first_bar_ignores_bitstamp_bars_after_as_of() -> None:
+    store = btc_store()
+    data = LoadBars(reader=store)(
+        bar_close(BINANCE.key, Timeframe.D1, datetime(2026, 12, 2, tzinfo=UTC))
+    )
+    assert [t.day for t in data.bars["ts_open"].to_list()] == [28, 29, 30, 1]

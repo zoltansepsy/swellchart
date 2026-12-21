@@ -160,8 +160,19 @@ Newest first. Each entry says what was decided, why, and what would change it.
   - Each ingest takes per-instrument advisory locks, in id order.
   - Incremental resampling never rebuilds a bucket older than the 1m retention
     (`data.one_minute_days_in_postgres`), so archived months are safe.
-- **Repository integration tests** run only when `SWELLCHART_TEST_DATABASE_URL` is set, because
-  CI's backend job has no database. The README shows the command.
+- **Repository integration tests** run only when `SWELLCHART_TEST_DATABASE_URL` is set, so the
+  backend job skips them; CI's database job runs them against the local Supabase stack and fails
+  if any is skipped. The README shows the command.
+- **Review fixes.**
+  - The `data` step bounds every read by `as_of` (no look-ahead) and splices Bitstamp history only
+    when the Binance window is shorter than the lookback.
+  - A spike recheck re-flags the dependent from the first new peer minute to its newest bar,
+    because a flipped flag changes the ATR of every later bar; flags are the same in any arrival
+    order.
+  - A stale feed becomes live only when the bar brings it within the stale threshold, so catch-up
+    pages do not flap stale/live/stale.
+  - `repair_holes` returns the ingests its re-fetches caused, so their closed and revised bars
+    reach the pipeline.
 - **The `data/` ignore rule is anchored** (`/data/`, `/backend/data/`): the bare pattern also
   ignored the `swellchart.data` package.
 

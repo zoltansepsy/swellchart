@@ -109,11 +109,16 @@ class FeedHealth:
     ) -> FeedTransition | None:
         """Called by live feeds (#9, #10) after each ingest; a stale feed becomes live again."""
         row = self._store.record_bar(instrument.id, last_bar_close, cadence, now)
-        if row.status is FeedState.STALE:
-            return self._transition(
-                instrument, FeedState.LIVE, max(row.last_bar_close, last_bar_close), now
-            )
-        return None
+        if row.status is not FeedState.STALE:
+            return None
+        # A catch-up bar that is itself old does not make the feed live: the next check would
+        # mark it stale again. Unknown hours keep the plain "any bar recovers" rule.
+        hours = self._hours(instrument)
+        if hours is not None and is_stale(
+            row.last_bar_close, now, cadence, hours, after_bars=self._after_bars
+        ):
+            return None
+        return self._transition(instrument, FeedState.LIVE, row.last_bar_close, now)
 
     def check(self, now: datetime) -> list[FeedTransition]:
         """Run every minute by the worker (#9): live -> stale when stale, stale -> live when not.
