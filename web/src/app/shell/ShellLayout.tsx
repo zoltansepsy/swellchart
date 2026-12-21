@@ -55,6 +55,7 @@ export function ShellLayout({ layout }: { layout: Layout }) {
             <Outlet />
           </main>
           <div
+            id="stale-banner-slot"
             className={cn(
               'pointer-events-none absolute top-2 left-2 z-20',
               panelOpen ? 'right-[20.5rem]' : 'right-2',

@@ -78,7 +78,10 @@ export function useCandles(
     refetchInterval: live ? 5 * 60_000 : 60_000,
   })
 
-  const bars = useMemo(() => (history.data ? mergePages(history.data.pages) : EMPTY), [history.data])
+  const bars = useMemo(
+    () => (history.data ? mergePages(history.data.pages) : EMPTY),
+    [history.data],
+  )
   const recentBars = recent.data?.bars ?? EMPTY
 
   // More than a page of bars arrived since the first page: reload the history from its first page

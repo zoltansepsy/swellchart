@@ -1,18 +1,23 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  BYBIT_INTERVAL,
-  binanceSpot,
-  bybitLinear,
-  liveSourceFor,
-} from '@/features/prices/sources'
+import { BYBIT_INTERVAL, binanceSpot, bybitLinear, liveSourceFor } from '@/features/prices/sources'
 import { TIMEFRAMES } from '@/stores/ui'
 
 const binanceMessage = (over: Record<string, unknown> = {}, top: Record<string, unknown> = {}) => ({
   e: 'kline',
   E: 1,
   s: 'BTCUSDT',
-  k: { t: 1797811200000, i: '1h', o: '100', h: '110.5', l: '99', c: '105', v: '12.5', x: false, ...over },
+  k: {
+    t: 1797811200000,
+    i: '1h',
+    o: '100',
+    h: '110.5',
+    l: '99',
+    c: '105',
+    v: '12.5',
+    x: false,
+    ...over,
+  },
   ...top,
 })
 
@@ -26,7 +31,15 @@ describe('binance spot', () => {
 
   it('parses a kline message', () => {
     expect(binanceSpot.parse(binanceMessage(), '1h', 'BTCUSDT')).toEqual({
-      bar: { time: 1797811200, open: 100, high: 110.5, low: 99, close: 105, volume: 12.5, spike: false },
+      bar: {
+        time: 1797811200,
+        open: 100,
+        high: 110.5,
+        low: 99,
+        close: 105,
+        volume: 12.5,
+        spike: false,
+      },
       closed: false,
     })
     expect(binanceSpot.parse(binanceMessage({ x: true }), '1h', 'BTCUSDT')?.closed).toBe(true)
@@ -91,7 +104,15 @@ describe('bybit linear', () => {
 
   it('parses a kline message', () => {
     expect(bybitLinear.parse(bybitMessage(), '1h', 'BTCUSDT')).toEqual({
-      bar: { time: 1797811200, open: 100, high: 110.5, low: 99, close: 105, volume: 12.5, spike: false },
+      bar: {
+        time: 1797811200,
+        open: 100,
+        high: 110.5,
+        low: 99,
+        close: 105,
+        volume: 12.5,
+        spike: false,
+      },
       closed: false,
     })
     expect(bybitLinear.parse(bybitMessage({ confirm: true }), '1h', 'BTCUSDT')?.closed).toBe(true)
@@ -106,8 +127,12 @@ describe('bybit linear', () => {
   })
 
   it('rejects the wrong topic, acks, pongs and non-finite numbers', () => {
-    expect(bybitLinear.parse(bybitMessage({}, { topic: 'kline.240.BTCUSDT' }), '1h', 'BTCUSDT')).toBeNull()
-    expect(bybitLinear.parse(bybitMessage({}, { topic: 'kline.60.ETHUSDT' }), '1h', 'BTCUSDT')).toBeNull()
+    expect(
+      bybitLinear.parse(bybitMessage({}, { topic: 'kline.240.BTCUSDT' }), '1h', 'BTCUSDT'),
+    ).toBeNull()
+    expect(
+      bybitLinear.parse(bybitMessage({}, { topic: 'kline.60.ETHUSDT' }), '1h', 'BTCUSDT'),
+    ).toBeNull()
     expect(bybitLinear.parse(bybitMessage({ close: 'NaN' }), '1h', 'BTCUSDT')).toBeNull()
     expect(bybitLinear.parse(bybitMessage({ low: null }), '1h', 'BTCUSDT')).toBeNull()
     expect(bybitLinear.parse(bybitMessage({ start: 'x' }), '1h', 'BTCUSDT')).toBeNull()

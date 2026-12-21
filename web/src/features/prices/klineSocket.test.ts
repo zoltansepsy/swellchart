@@ -19,7 +19,9 @@ class FakeSocket implements WebSocketLike {
   onerror: WebSocketLike['onerror'] = null
   sent: string[] = []
   closed = false
-  constructor(readonly url: string) {
+  readonly url: string
+  constructor(url: string) {
+    this.url = url
     FakeSocket.instances.push(this)
   }
   send(data: string) {
@@ -39,11 +41,22 @@ class FakeSocket implements WebSocketLike {
   }
 }
 
-const bar: Bar = { time: 1 as never, open: 1, high: 2, low: 0.5, close: 1.5, volume: 1, spike: false }
+const bar: Bar = {
+  time: 1 as never,
+  open: 1,
+  high: 2,
+  low: 0.5,
+  close: 1.5,
+  volume: 1,
+  spike: false,
+}
 const parse = (d: unknown): LiveKline | null =>
   d && typeof d === 'object' && 'ok' in d ? { bar, closed: false } : null
 
-function setup(extra: Partial<KlineStreamOptions> = {}, visibility: DocumentVisibilityState = 'visible') {
+function setup(
+  extra: Partial<KlineStreamOptions> = {},
+  visibility: DocumentVisibilityState = 'visible',
+) {
   FakeSocket.instances = []
   const statuses: StreamStatus[] = []
   const klines: LiveKline[] = []

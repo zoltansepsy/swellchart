@@ -42,7 +42,15 @@ describe('toBar', () => {
       contract_symbol: null,
       is_spike: true,
     })
-    expect(b).toEqual({ time: 1797811200, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10, spike: true })
+    expect(b).toEqual({
+      time: 1797811200,
+      open: 1,
+      high: 2,
+      low: 0.5,
+      close: 1.5,
+      volume: 10,
+      spike: true,
+    })
   })
 })
 
