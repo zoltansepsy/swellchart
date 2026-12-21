@@ -218,10 +218,12 @@ export function toRaw(spec: FieldSpec, value: unknown): unknown {
     case 'toggle':
       return value === true
     case 'timeRange': {
-      const [from, to] = Array.isArray(value)
-        ? (value as string[])
-        : [DEFAULT_QUIET_HOURS.from, DEFAULT_QUIET_HOURS.to]
-      return { on: Array.isArray(value), from, to } satisfies TimeRangeRaw
+      const saved = Array.isArray(value) ? (value as string[]) : []
+      return {
+        on: saved.length === 2,
+        from: saved[0] ?? DEFAULT_QUIET_HOURS.from,
+        to: saved[1] ?? DEFAULT_QUIET_HOURS.to,
+      } satisfies TimeRangeRaw
     }
     case 'numberList':
       return asList(value)
