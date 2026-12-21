@@ -91,7 +91,9 @@ def test_funding_upsert_is_idempotent_and_ranges_read(
     pool: ConnectionPool, inst: Instrument
 ) -> None:
     store = PostgresPerpStore(pool)
-    rates = [FundingRate(START + timedelta(hours=8 * i), 0.0001 * (i + 1)) for i in range(5)]
+    rates = [
+        FundingRate(START + timedelta(hours=8 * i), round(0.0001 * (i + 1), 8)) for i in range(5)
+    ]
     assert store.upsert_funding(inst.id, rates) == 5
     assert store.upsert_funding(inst.id, rates) == 5
     got = store.funding_history(inst.id, START + timedelta(hours=8), START + timedelta(hours=32))

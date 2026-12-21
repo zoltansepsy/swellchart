@@ -51,6 +51,8 @@ def build_scheduler(market: MarketWorker | None = None) -> BlockingScheduler:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # One line per job run (the dispatch lanes run every 5 s) buries everything else.
+    logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
     from swellchart.data.ccxt_client import make_ccxt_client
 
     def client_for(venue: str) -> ExchangeClient:
