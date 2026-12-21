@@ -192,10 +192,22 @@ def cmd_repair(deps: CliDeps, args: argparse.Namespace) -> int:
     def refetch(inst: Instrument, lo: datetime, hi: datetime) -> pl.DataFrame:
         return bars_between(client, source, lo, hi, now=deps.clock())
 
+    by_key = {i.key: i for i in deps.candles.instruments()}
     lo, total = args.start, 0
     while lo < end:
         hi = min(bucket_start(lo, Timeframe.W1) + timedelta(days=7), end)
         result = service.repair_holes(instrument, lo, hi, refetch, now=now)
+        # Weeks older than the 1m retention are not resampled by the ingest: rebuild them (and the
+        # peers whose spike flags changed) while their 1m bars are in Postgres.
+        service.rebuild(instrument, lo, hi)
+        peers: dict[str, list[datetime]] = {}
+        for ingest in result.ingests:
+            for update in ingest.rechecked:
+                peers.setdefault(update.instrument, []).extend(update.minutes)
+        for peer_key, minutes in sorted(peers.items()):
+            peer = by_key.get(peer_key)
+            if peer is not None:
+                service.rebuild(peer, min(minutes), max(minutes) + timedelta(minutes=1))
         remaining = sum(int((h.end - h.start) / timedelta(minutes=1)) for h in result.holes)
         total += remaining
         print(f"{lo:%Y-%m-%d} → {hi:%Y-%m-%d}: {remaining} minutes still missing")

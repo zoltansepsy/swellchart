@@ -28,6 +28,7 @@ from swellchart.data.store import PostgresCandleStore
 from swellchart.domain import InstrumentKind, Timeframe
 from swellchart.planner.exchange import BYBIT_BTCUSDT_PERP
 from swellchart.settings import AnalysisSettings
+from swellchart.worker.dispatch import PostgresWatermarkStore
 from tests.crypto_fakes import FakeExchange
 from tests.data_fakes import flat_bars
 
@@ -69,6 +70,7 @@ def inst(pool: ConnectionPool) -> Iterator[Instrument]:
             "perp_quote",
             "risk_tier",
             "backfill_progress",
+            "dispatch_watermark",
         ):
             conn.execute(f"delete from {table} where instrument_id = %s", [instrument.id])  # noqa: S608
         conn.execute("delete from event where ref_id = %s", [instrument.key])
@@ -165,3 +167,13 @@ def test_interrupted_backfill_resumes_without_duplicates(
         ).fetchone()
     assert count == (n, n)
     assert weeks == (2,)
+
+
+def test_watermark_keeps_the_greater_as_of(pool: ConnectionPool, inst: Instrument) -> None:
+    store = PostgresWatermarkStore(pool)
+    store.save(inst.id, Timeframe.M15, NOW, NOW)
+    store.save(inst.id, Timeframe.M15, NOW - timedelta(hours=1), NOW + MIN)
+    store.save(inst.id, Timeframe.H1, NOW, NOW)
+    marks = store.load()
+    assert marks[(inst.id, Timeframe.M15)] == NOW
+    assert marks[(inst.id, Timeframe.H1)] == NOW

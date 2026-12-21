@@ -46,14 +46,23 @@ Newest first. Each entry says what was decided, why, and what would change it.
   watched instrument: one lane (job) per instrument; bars in time order, lower timeframe first;
   each run `data.dispatch_settle_seconds` (10 s) after it is submitted, so the other venue's same
   minute and its spike recheck are stored before analysis reads the bars.
-  - **Once per close, again only for a revision.** What a feed submits comes from every ingest
-    result: `changes[tf].closed`, `changes[tf].revised` (late minutes, spike flags that flipped,
-    holes filled by the re-fetch, `reflagged`), and the same for each `rechecked` peer and each
-    ingest `repair_holes` returns. Closed and revised bars are dispatched, with `as_of` the bar's
-    end; unchanged bars never are, because swing detection (#12) recomputes in full on each run.
-  - **Outages.** Bars of one timeframe that wait together collapse into the newest: later steps
-    must handle several new bars per call (they read every bar up to `as_of`, which includes the
-    older ones, and the revised ones).
+  - **Once per close, again for a revision.** What a feed submits comes from every ingest result:
+    `changes[tf].closed`, `changes[tf].revised` (late minutes, spike flags that flipped, holes
+    filled by the re-fetch, `reflagged`), and the same for each `rechecked` peer and each ingest
+    `repair_holes` returns. Closed and revised bars are dispatched, with `as_of` the bar's end;
+    unchanged bars never are (swing detection, #12, rebuilds on every revision).
+  - **A revision is never folded into a newer bar.** Per instrument and timeframe a lane keeps the
+    newest pending close and, separately, the oldest pending revision of an older bucket. The
+    revision runs first with its own `as_of`, then the close: a step that works incrementally from
+    the last `as_of` (swings) would otherwise never see the changed bar. Of several waiting
+    revisions only the oldest runs, since a step rebuilds from there on. Only closes collapse into
+    the newest.
+  - **Restarts and failed runs.** The `as_of` of every successful run is stored per instrument and
+    timeframe (`dispatch_watermark`). At start, and after a failed run, the lane queues each
+    timeframe's newest closed bar that is newer than its watermark (a fresh table queues the newest
+    of each once). A bar whose run keeps failing is queued again at most twice, a minute apart.
+    If loading the settings or instruments fails, the due bars go back on the queue. Closes missed
+    while down collapse into the newest one per timeframe, as in an outage.
   - **Failures.** A failing run is logged and the next one runs normally; nothing is retried.
 - **No overlapping runs.** Every job has `max_instances=1` and `coalesce=True`, and a lane refuses to
   run twice at once. The worker must stay at one replica (`railway.worker.json`): the dispatcher's
@@ -63,7 +72,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
   feeds' records.
 - **Holes.** Every 10 minutes each live feed re-fetches once the missing minutes of the last 72 hours
   (`data.hole_check_hours`) through `repair_holes`; the backfill does the same for each week it
-  stores; `swellchart-data repair` covers older ranges.
+  stores; `swellchart-data repair` covers older ranges: it also rebuilds the 15m-1w bars of each week and of
+  the peers whose spike flags changed, because the ingest skips buckets older than the 1m retention
+  (90 days). It dispatches nothing to the pipeline, so analysis of old revisions waits for the
+  next close or a backtest.
 - **Funding.** Settlements go into `funding_rate`: backfilled from the listing, then the newest 200
   every hour. The current rate, mark and index price and next settlement go into `perp_quote` every
   minute, and only the latest is kept: v1 stores no mark-price history, and backtests use the 1m

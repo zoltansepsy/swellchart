@@ -89,7 +89,7 @@ cd backend
 uv run swellchart-data check              # latest bar, mark price, funding and tiers; no database
 uv run swellchart-data backfill           # Bitstamp, Binance, Bybit; resumes where it stopped
 uv run swellchart-data backfill BTCUSDT@binance-spot --start 2026-12-01 [--restart] [--only bars|funding|tiers]
-uv run swellchart-data repair BTCUSDT@binance-spot --start 2026-01-01   # missing minutes, older than 72 h
+uv run swellchart-data repair BTCUSDT@binance-spot --start 2026-01-01   # missing minutes, older than 72 h; rebuilds the 15m-1w bars, dispatches nothing to the pipeline
 uv run swellchart-data status
 ```
 

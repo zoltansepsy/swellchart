@@ -20,7 +20,7 @@ from swellchart.data.service import CandleService
 from swellchart.data.store import CandleStore
 from swellchart.db import PostgresAnalysisSettingsStore
 from swellchart.settings import AnalysisSettings
-from swellchart.worker.dispatch import BarCloseDispatcher
+from swellchart.worker.dispatch import BarCloseDispatcher, WatermarkStore
 
 log = logging.getLogger("swellchart.worker")
 
@@ -44,6 +44,19 @@ class MarketWorker:
     clock: Callable[[], datetime]
 
 
+class _LaneSkipFilter(logging.Filter):
+    """Drops APScheduler's "maximum number of running instances reached" warning for the dispatch
+    lanes: a lane whose run outlasts its 5 s tick skips ticks on purpose."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        return not ("dispatch:" in message and "maximum number of running instances" in message)
+
+
+def quiet_lane_skips() -> None:
+    logging.getLogger("apscheduler.scheduler").addFilter(_LaneSkipFilter())
+
+
 def load_analysis_settings() -> AnalysisSettings:
     return AnalysisSettings.from_overrides(PostgresAnalysisSettingsStore().load_overrides())
 
@@ -56,6 +69,7 @@ def build_market_worker(
     *,
     settings_loader: Callable[[], AnalysisSettings],
     clock: Callable[[], datetime] = utcnow,
+    watermarks: WatermarkStore | None = None,
 ) -> MarketWorker:
     service = CandleService(store, settings.data)
     health = SerialFeedHealth(FeedHealth(store, after_bars=settings.data.stale_after_bars))
@@ -63,6 +77,7 @@ def build_market_worker(
         store,
         settings=settings_loader,
         settle=timedelta(seconds=settings.data.dispatch_settle_seconds),
+        watermarks=watermarks,
     )
     by_key = {i.key: i for i in store.instruments()}
     clients: dict[str, ExchangeClient] = {}

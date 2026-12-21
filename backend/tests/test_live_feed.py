@@ -234,3 +234,37 @@ def test_new_defaults() -> None:
         10.0,
     )
     assert Env(_env_file=None).binance_api_url is None
+
+
+def test_a_revision_of_an_older_bar_is_dispatched_with_its_own_as_of() -> None:
+    """Bybit's polls fail from 10:06 to 10:29: Binance's unconfirmed 10:07 wick is dispatched at
+    the 10:15 close, then flagged once Bybit catches up. The revision of the 10:00 bar runs as of
+    10:15, before the 10:30 close."""
+    rig = _spike_rig(bybit_spike=False)
+    bybit = rig.exchanges[BYBIT.key]
+    bybit_bars = bybit.bars
+    bybit.bars = bybit_bars.filter(pl.col("ts_open") < T0 + 6 * MIN)
+    rig.poll(BINANCE.key)  # 10:15:05
+    rig.poll(BYBIT.key)
+    ran = rig.run_lane(BINANCE.key, NOW + SETTLE)
+    assert [(b.timeframe, b.as_of) for b in ran if b.timeframe is Timeframe.M15] == [
+        (Timeframe.M15, T0 + 15 * MIN)
+    ]
+    first = [r for r in rig.runs if r[0] == BINANCE.key and r[1] is Timeframe.M15]
+    assert first == [(BINANCE.key, Timeframe.M15, 115.0)]
+    rig.runs.clear()
+    later = NOW + 15 * MIN  # 10:30:05
+    rig.poll(BINANCE.key, later)
+    bybit.bars = bybit_bars
+    rig.poll(BYBIT.key, later)
+    assert [
+        (tf, b.end) for tf, b in rig.dispatcher.pending(BINANCE.key) if tf is Timeframe.M15
+    ] == [
+        (Timeframe.M15, T0 + 15 * MIN),
+        (Timeframe.M15, T0 + 30 * MIN),
+    ]
+    ran = rig.run_lane(BINANCE.key, later + SETTLE)
+    m15 = [b.as_of for b in ran if b.timeframe is Timeframe.M15]
+    assert m15 == [T0 + 15 * MIN, T0 + 30 * MIN]
+    revised = [r for r in rig.runs if r[0] == BINANCE.key and r[1] is Timeframe.M15]
+    assert revised[0] == (BINANCE.key, Timeframe.M15, 100.5)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from datetime import UTC, datetime, timedelta
 
+import polars as pl
 import pytest
 
 from swellchart.data.exchanges import ExchangeClient
@@ -18,7 +19,7 @@ from tests.crypto_fakes import (
     funding_series,
     quote,
 )
-from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore, flat_bars
+from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore, flat_bars, minute_bars
 
 NOW = datetime(2026, 12, 21, 10, 15, 5, tzinfo=UTC)
 
@@ -141,3 +142,25 @@ def test_status_and_repair(capsys: pytest.CaptureFixture[str]) -> None:
     assert "latest bar 2026-12-21 10:14" in capsys.readouterr().out
     assert main(["repair", BINANCE.key, "--start", "2026-12-21"], deps=lambda: deps) == 0
     assert "0 minutes missing in total" in capsys.readouterr().out
+
+
+def test_repair_older_than_the_retention_rebuilds_the_higher_bars() -> None:
+    deps, exchanges = make_deps()
+    start = datetime(2026, 9, 1, 10, 0, tzinfo=UTC)
+    rows = [(100.0, 100.5, 99.5, 100.0)] * 60
+    full = minute_bars(start, [*rows[:7], (100.0, 200.0, 100.0, 100.0), *rows[8:]])
+    exchanges["binance"].bars = full
+    store = deps.candles
+    assert isinstance(store, MemoryCandleStore)
+    store.upsert(
+        BINANCE.id, Timeframe.M1, full.filter(pl.col("ts_open") != start + timedelta(minutes=7))
+    )
+    assert (
+        main(
+            ["repair", BINANCE.key, "--start", "2026-09-01", "--end", "2026-09-02"],
+            deps=lambda: deps,
+        )
+        == 0
+    )
+    m15 = store.frame(BINANCE, Timeframe.M15)
+    assert m15.filter(pl.col("ts_open") == start)["h"][0] == 200.0

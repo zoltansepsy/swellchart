@@ -1,19 +1,20 @@
 -- Crypto market data: funding, quotes, risk tiers and backfill progress (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(14);
+select plan(18);
 
 select ok(
   (select bool_and(relrowsecurity) from pg_class
     where oid in ('public.funding_rate'::regclass, 'public.perp_quote'::regclass,
-                  'public.risk_tier'::regclass, 'public.backfill_progress'::regclass)),
+                  'public.risk_tier'::regclass, 'public.backfill_progress'::regclass,
+                  'public.dispatch_watermark'::regclass)),
   'row level security is on for the crypto market-data tables'
 );
 
 select is_empty(
   $$select 1 from information_schema.role_table_grants
     where table_schema = 'public'
-      and table_name in ('funding_rate', 'perp_quote', 'risk_tier', 'backfill_progress')
+      and table_name in ('funding_rate', 'perp_quote', 'risk_tier', 'backfill_progress', 'dispatch_watermark')
       and grantee in ('anon', 'authenticated')$$,
   'anon and authenticated have no grants on them'
 );
@@ -70,12 +71,29 @@ select throws_ok(
   '23514', null, 'progress is for a known timeframe'
 );
 
+select lives_ok(
+  $$insert into dispatch_watermark (instrument_id, tf, as_of)
+    select id, '15m', '2026-12-21 10:15+00' from instrument where key = 'BTCUSDT@bybit-perp'$$,
+  'a dispatch watermark can be stored'
+);
+select throws_ok(
+  $$update dispatch_watermark set tf = '5m'$$, '23514', null, 'a watermark is for a known timeframe'
+);
+select throws_ok(
+  $$insert into dispatch_watermark (instrument_id, tf, as_of)
+    select id, '15m', now() from instrument where key = 'BTCUSDT@bybit-perp'$$,
+  '23505', null, 'a watermark is stored once per instrument and timeframe'
+);
+
 set local role authenticated;
 select throws_ok(
   $$select * from risk_tier$$, '42501', null, 'members cannot read risk tiers directly'
 );
 select throws_ok(
   $$select * from backfill_progress$$, '42501', null, 'members cannot read backfill progress'
+);
+select throws_ok(
+  $$select * from dispatch_watermark$$, '42501', null, 'members cannot read dispatch watermarks'
 );
 reset role;
 

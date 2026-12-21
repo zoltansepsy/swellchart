@@ -14,14 +14,17 @@ import httpx
 from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 
+from swellchart.data.backfill import utcnow
 from swellchart.data.exchanges import ExchangeClient
 from swellchart.data.perps import PostgresPerpStore
 from swellchart.data.store import PostgresCandleStore
 from swellchart.env import get_env
+from swellchart.worker.dispatch import PostgresWatermarkStore
 from swellchart.worker.jobs import (
     MarketWorker,
     build_market_worker,
     load_analysis_settings,
+    quiet_lane_skips,
     register_market_jobs,
 )
 
@@ -64,7 +67,13 @@ def main() -> None:
         load_analysis_settings(),
         client_for,
         settings_loader=load_analysis_settings,
+        watermarks=PostgresWatermarkStore(),
     )
+    quiet_lane_skips()
+    try:
+        market.dispatcher.catch_up_all(utcnow())
+    except Exception:
+        log.exception("Could not queue the bar closes missed while the worker was down")
     scheduler = build_scheduler(market)
     heartbeat()
     log.info("worker started with jobs: %s", [job.id for job in scheduler.get_jobs()])
