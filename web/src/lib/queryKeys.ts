@@ -1,0 +1,16 @@
+/**
+ * Root of every server-state query key. Feature hooks extend a root, e.g. ['gaps', { instrument,
+ * status }]. Live events invalidate by root (features/live/events.ts), so a query outside these
+ * roots never refreshes live.
+ */
+export const queryKeys = {
+  me: ['me'],
+  instruments: ['instruments'],
+  candles: ['candles'],
+  scenarios: ['scenarios'],
+  analysis: ['analysis'],
+  gaps: ['gaps'],
+  plans: ['plans'],
+  alerts: ['alerts'],
+  settings: ['settings'],
+} as const

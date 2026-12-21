@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { api } from '@/lib/api'
+import { queryKeys } from '@/lib/queryKeys'
 
 /** The signed-in member, as GET /me returns it (spec: Users and access). */
 export interface Me {
@@ -12,7 +13,7 @@ export interface Me {
   must_change_password: boolean
 }
 
-export const meQueryKey = ['me'] as const
+export const meQueryKey = queryKeys.me
 
 export function useMe(enabled = true) {
   return useQuery({
