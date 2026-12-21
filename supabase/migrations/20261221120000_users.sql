@@ -36,19 +36,29 @@ drop policy "owner reads events" on event;
 drop function private.is_owner();
 drop table private.app_owner;
 
--- A member who has replaced their one-time password, on a session that still exists: a reset or
--- sign-out deletes sessions, and their access tokens must stop working at once, not at expiry.
+-- Whether a Supabase session still exists. A reset or sign-out deletes sessions, and their access
+-- tokens must stop working at once, not when they expire. The API calls this on every request.
+create function private.session_active(p_user_id uuid, p_session_id uuid) returns boolean
+  language sql stable security definer set search_path = ''
+as $$
+  select exists (
+    select 1 from auth.sessions s
+    where s.id = p_session_id and s.user_id = p_user_id
+      and (s.not_after is null or s.not_after > now())
+  );
+$$;
+
+revoke all on function private.session_active(uuid, uuid) from public;
+
+-- A member who has replaced their one-time password, on a session that still exists.
 create function private.is_member() returns boolean
   language sql stable security definer set search_path = ''
 as $$
   select exists (
-    select 1
-    from private.app_user m
-    join auth.sessions s on s.user_id = m.user_id
+    select 1 from private.app_user m
     where m.user_id = (select auth.uid())
       and not m.must_change_password
-      and s.id = ((select auth.jwt()) ->> 'session_id')::uuid
-      and (s.not_after is null or s.not_after > now())
+      and private.session_active(m.user_id, ((select auth.jwt()) ->> 'session_id')::uuid)
   );
 $$;
 
@@ -151,9 +161,13 @@ begin
     )
   ));
   -- Alert values saved before they were validated: drop any the API would now refuse, because a
-  -- stored invalid value would make every later read and change of these settings fail.
-  if personal #>> '{alerts,timezone}' is not null and not exists (
-    select 1 from pg_timezone_names where name = personal #>> '{alerts,timezone}'
+  -- stored invalid value would make every later read and change of these settings fail. Python's
+  -- zone list leaves out the posix/ and right/ copies and the special files.
+  if personal #>> '{alerts,timezone}' is not null and (
+    personal #>> '{alerts,timezone}' like 'posix/%'
+    or personal #>> '{alerts,timezone}' like 'right/%'
+    or personal #>> '{alerts,timezone}' in ('localtime', 'posixrules', 'Factory')
+    or not exists (select 1 from pg_timezone_names where name = personal #>> '{alerts,timezone}')
   ) then
     personal := personal #- '{alerts,timezone}';
   end if;

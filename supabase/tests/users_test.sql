@@ -1,7 +1,7 @@
 -- Users and access: what the database itself guarantees (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(20);
+select plan(22);
 
 -- An admin, a trader, a member who still has a one-time password, and a stranger, each signed in.
 insert into auth.users (id, instance_id, aud, role, email, encrypted_password) values
@@ -116,6 +116,15 @@ select throws_ok($$
 $$, '23514', null, 'a member waiting for a new password always has a one-time password digest');
 
 -- The API's membership functions ----------------------------------------------------------------
+
+select is(private.session_active('22222222-2222-4222-8222-222222222222',
+  'a2222222-2222-4222-8222-222222222222'), true, 'a live session is active');
+select is(
+  private.session_active('22222222-2222-4222-8222-222222222222',
+    'b2222222-2222-4222-8222-222222222222')
+  or private.session_active('11111111-1111-4111-8111-111111111111',
+    'a2222222-2222-4222-8222-222222222222'),
+  false, 'an unknown session, or another user''s, is not');
 
 select is(private.add_member('99999999-9999-4999-8999-999999999999', 'trader', null, true), null,
   'add_member finds no Supabase user to add');

@@ -128,9 +128,7 @@ class PostgresMemberStore:
     def session_active(self, user_id: UUID, session_id: UUID) -> bool:
         with get_pool().connection() as conn:
             row = conn.execute(
-                "select exists (select 1 from auth.sessions where id = %s and user_id = %s "
-                "and (not_after is null or not_after > now()))",
-                [session_id, user_id],
+                "select private.session_active(%s, %s)", [user_id, session_id]
             ).fetchone()
         return row is not None and row[0] is True
 
