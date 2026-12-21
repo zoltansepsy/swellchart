@@ -1,0 +1,182 @@
+"""The live crypto 1m feeds (spec: Data layer › Sources, Data quality), by REST polling.
+
+Every minute a feed asks for the bars since its newest stored bar (minus a short overlap, so a
+minute an exchange revised or published late is stored again), validates and stores them through
+`CandleService.ingest`, records feed health, and hands what the ingest closed or revised to the
+bar-close dispatcher.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Protocol
+
+import polars as pl
+
+from swellchart.data.backfill import utcnow
+from swellchart.data.exchanges import CryptoSource, ExchangeClient, bars_between, fetch_bars
+from swellchart.data.frame import Instrument
+from swellchart.data.health import FeedHealth, FeedTransition
+from swellchart.data.quality import HoleRange
+from swellchart.data.service import CandleService, IngestResult
+from swellchart.data.store import MarketReader
+from swellchart.data.timeframes import bucket_start
+from swellchart.domain import FeedState, Timeframe
+from swellchart.settings import DataSettings
+
+log = logging.getLogger(__name__)
+
+LIVE_START = timedelta(hours=1)  # where a feed with no stored bars starts
+CADENCE = timedelta(minutes=1)
+_PRICES = ["o", "h", "l", "c", "v"]
+
+
+class CloseSink(Protocol):
+    """`BarCloseDispatcher` implements it."""
+
+    def submit_result(self, result: IngestResult, now: datetime) -> int: ...
+
+
+class SerialFeedHealth:
+    """FeedHealth whose record and check never interleave (one lock): a check reading a feed row
+    while a poll records a new bar would otherwise mark a fresh feed stale."""
+
+    def __init__(self, health: FeedHealth) -> None:
+        self._health = health
+        self._lock = threading.Lock()
+
+    def record(
+        self, instrument: Instrument, last_bar_close: datetime, cadence: timedelta, now: datetime
+    ) -> FeedTransition | None:
+        with self._lock:
+            transition = self._health.record(instrument, last_bar_close, cadence, now)
+        if transition is not None:
+            _log_transition(transition)
+        return transition
+
+    def check(self, now: datetime) -> list[FeedTransition]:
+        with self._lock:
+            transitions = self._health.check(now)
+        for t in transitions:
+            _log_transition(t)
+        return transitions
+
+
+def _log_transition(t: FeedTransition) -> None:
+    if t.status is FeedState.STALE:
+        log.warning("Feed %s is stale: last bar closed at %s", t.instrument, t.last_bar_close)
+    else:
+        log.info("Feed %s is live again", t.instrument)
+
+
+@dataclass(frozen=True, slots=True)
+class PollReport:
+    instrument: str
+    since: datetime
+    stored: int
+    rejected: int
+    spikes: int
+    closed: int
+    newest_close: datetime | None
+    transition: FeedTransition | None
+
+
+class CryptoFeed:
+    def __init__(
+        self,
+        source: CryptoSource,
+        instrument: Instrument,
+        client: ExchangeClient,
+        service: CandleService,
+        reader: MarketReader,
+        health: SerialFeedHealth,
+        sink: CloseSink,
+        settings: DataSettings,
+        *,
+        clock: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self.source = source
+        self.instrument = instrument
+        self._client = client
+        self._service = service
+        self._reader = reader
+        self._health = health
+        self._sink = sink
+        self._settings = settings
+        self._clock = clock
+
+    def poll(self, now: datetime) -> PollReport:
+        inst = self.instrument
+        last = self._reader.latest_bar(inst.id, Timeframe.M1)
+        prev_close = None if last is None else last.ts_open + CADENCE
+        if last is None:
+            since = bucket_start(now, Timeframe.M1) - LIVE_START
+            log.warning(
+                "%s has no stored bars: starting an hour back. Run `swellchart-data backfill %s`",
+                inst.key,
+                inst.key,
+            )
+        else:
+            since = last.ts_open + CADENCE - self._settings.live_overlap_minutes * CADENCE
+        stored = rejected = spikes = closed = 0
+        newest: datetime | None = None
+        spike_minutes: list[datetime] = []
+        for page in fetch_bars(self._client, self.source, since, now, now=now):
+            page_last = page["ts_open"].max()
+            if isinstance(page_last, datetime) and (newest is None or page_last + CADENCE > newest):
+                newest = page_last + CADENCE
+            fresh = self._changed(page)
+            if fresh.is_empty():
+                continue
+            result = self._service.ingest(inst, fresh, now=now)
+            closed += self._sink.submit_result(result, now)
+            stored += result.stored
+            rejected += len(result.rejected)
+            spikes += len(result.spikes)
+            spike_minutes.extend(result.spikes)
+        transition = None
+        if newest is not None and (prev_close is None or newest > prev_close):
+            # Overlap minutes stored again must never revive a stale feed.
+            transition = self._health.record(inst, newest, CADENCE, now)
+        if spike_minutes:
+            log.info("%s: %d spike minutes flagged: %s", inst.key, spikes, spike_minutes[:5])
+        log.debug("%s: polled since %s: %d stored, %d closed bars", inst.key, since, stored, closed)
+        return PollReport(inst.key, since, stored, rejected, spikes, closed, newest, transition)
+
+    def _changed(self, page: pl.DataFrame) -> pl.DataFrame:
+        """The bars of `page` that are not already stored with the same prices and volume. A
+        re-fetched overlap minute that did not change must not revise (and so re-dispatch) bars."""
+        first, last = page["ts_open"].min(), page["ts_open"].max()
+        if not isinstance(first, datetime) or not isinstance(last, datetime):
+            return page
+        stored = self._reader.read_candles(
+            self.instrument.id,
+            Timeframe.M1,
+            start=first,
+            end=last + CADENCE,
+            limit=page.height + 1,
+        )
+        if stored.is_empty():
+            return page
+        same = page.join(stored.select("ts_open", *_PRICES), on=["ts_open", *_PRICES], how="semi")
+        return page.join(same.select("ts_open"), on="ts_open", how="anti")
+
+    def refetch(self, instrument: Instrument, start: datetime, end: datetime) -> pl.DataFrame:
+        """The `Refetch` hook of `CandleService.repair_holes`."""
+        return bars_between(self._client, self.source, start, end, now=self._clock())
+
+    def repair(self, now: datetime) -> list[HoleRange]:
+        """Re-fetch, once, the missing minutes of the trailing window; returns the holes left."""
+        window = timedelta(hours=self._settings.hole_check_hours)
+        repaired = self._service.repair_holes(
+            self.instrument, now - window, now, self.refetch, now=now
+        )
+        for ingest in repaired.ingests:
+            self._sink.submit_result(ingest, now)
+        if repaired.holes:
+            log.info("%s: %d hole ranges remain", self.instrument.key, len(repaired.holes))
+        return repaired.holes

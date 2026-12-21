@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+
+import polars as pl
+import pytest
+
+from swellchart.data.exchanges import source_for
+from swellchart.data.health import FeedHealth
+from swellchart.data.live import CryptoFeed, SerialFeedHealth
+from swellchart.data.service import CandleService
+from swellchart.domain import FeedState, Timeframe
+from swellchart.env import Env
+from swellchart.pipeline import BarClose
+from swellchart.settings import AnalysisSettings
+from swellchart.worker.dispatch import BarCloseDispatcher
+from tests.crypto_fakes import FakeExchange
+from tests.data_fakes import BINANCE, BYBIT, T0, MemoryCandleStore, flat_bars, minute_bars
+
+MIN = timedelta(minutes=1)
+NOW = T0 + timedelta(minutes=15, seconds=5)  # 10:15:05
+SETTLE = timedelta(seconds=10)
+
+
+@dataclass
+class Rig:
+    store: MemoryCandleStore
+    health: SerialFeedHealth
+    dispatcher: BarCloseDispatcher
+    runs: list[tuple[str, Timeframe, float]]
+    feeds: dict[str, CryptoFeed]
+    exchanges: dict[str, FakeExchange]
+
+    def poll(self, key: str, now: datetime = NOW) -> None:
+        self.feeds[key].poll(now)
+
+    def run_lane(self, key: str, now: datetime) -> list[BarClose]:
+        return self.dispatcher.run_due(key, now)
+
+
+def build(
+    bars: dict[str, pl.DataFrame],
+    *,
+    page_limit: int = 1000,
+    clock_now: datetime = NOW,
+) -> Rig:
+    store = MemoryCandleStore()
+    settings = AnalysisSettings()
+    service = CandleService(store, settings.data)
+    health = SerialFeedHealth(FeedHealth(store))
+    runs: list[tuple[str, Timeframe, float]] = []
+    by_key = {BINANCE.key: BINANCE, BYBIT.key: BYBIT}
+
+    def run(bar: BarClose) -> None:
+        inst = by_key[bar.instrument]
+        frame = store.frame(inst, bar.timeframe).filter(
+            pl.col("ts_open") == bar.as_of - {Timeframe.M15: 15 * MIN}.get(bar.timeframe, 60 * MIN)
+        )
+        runs.append((bar.instrument, bar.timeframe, frame["h"][0] if not frame.is_empty() else -1))
+
+    dispatcher = BarCloseDispatcher(store, settings=AnalysisSettings, run=run, settle=SETTLE)
+    feeds: dict[str, CryptoFeed] = {}
+    exchanges: dict[str, FakeExchange] = {}
+    for inst in (BINANCE, BYBIT):
+        source = replace(source_for(inst.key), page_limit=page_limit)
+        ex = FakeExchange(bars[inst.key], venue=source.venue)
+        exchanges[inst.key] = ex
+        dispatcher.add_lane(inst.key)
+        feeds[inst.key] = CryptoFeed(
+            source,
+            inst,
+            ex,
+            service,
+            store,
+            health,
+            dispatcher,
+            settings.data,
+            clock=lambda: clock_now,
+        )
+    return Rig(store, health, dispatcher, runs, feeds, exchanges)
+
+
+def flat(start: datetime, n: int) -> pl.DataFrame:
+    return flat_bars(start, n)
+
+
+def both(start: datetime, n: int) -> dict[str, pl.DataFrame]:
+    return {BINANCE.key: flat(start, n), BYBIT.key: flat(start, n)}
+
+
+def test_first_poll_with_an_empty_store(caplog: pytest.LogCaptureFixture) -> None:
+    rig = build(both(T0 - timedelta(hours=2), 240))
+    with caplog.at_level("WARNING"):
+        report = rig.feeds[BINANCE.key].poll(NOW)
+    assert report.since == T0 - 45 * MIN
+    ex = rig.exchanges[BINANCE.key]
+    assert ex.requests[0][1] == NOW.replace(second=0) - timedelta(hours=1)
+    frame = rig.store.frame(BINANCE, Timeframe.M1)
+    assert frame["ts_open"].max() == T0 + 14 * MIN  # 10:15 is still forming
+    assert "swellchart-data backfill BTCUSDT@binance-spot" in caplog.text
+    pending = rig.dispatcher.pending(BINANCE.key)
+    assert [tf for tf, _ in pending] == [Timeframe.H1, Timeframe.M15]
+    assert pending[1][1].start == T0
+
+
+def test_next_poll_overlaps_and_closes_nothing_twice() -> None:
+    rig = build(both(T0 - timedelta(hours=2), 240))
+    rig.poll(BINANCE.key)
+    ex = rig.exchanges[BINANCE.key]
+    report = rig.feeds[BINANCE.key].poll(NOW + MIN)
+    assert ex.requests[-1][1] == T0 + 13 * MIN
+    assert report.stored == 1
+    assert report.closed == 0
+    assert rig.store.frame(BINANCE, Timeframe.M1)["ts_open"].max() == T0 + 15 * MIN
+
+
+def test_catch_up_stores_every_minute_in_pages() -> None:
+    rig = build(both(T0 - timedelta(hours=6), 600), page_limit=50)
+    rig.store.upsert(BINANCE.id, Timeframe.M1, flat(T0 - timedelta(hours=3), 5))
+    rig.poll(BINANCE.key)
+    ex = rig.exchanges[BINANCE.key]
+    assert len(ex.requests) > 3
+    frame = rig.store.frame(BINANCE, Timeframe.M1)
+    first_new = T0 - timedelta(hours=3) + 3 * MIN  # the overlap starts 2 minutes before it
+    tail = frame.filter(pl.col("ts_open") >= first_new)
+    assert tail["ts_open"].to_list() == [
+        first_new + i * MIN for i in range(int((T0 + 15 * MIN - first_new) / MIN))
+    ]
+
+
+def test_stale_and_live_events() -> None:
+    data = both(T0 - timedelta(hours=2), 240)
+    rig = build(data)
+    ex = rig.exchanges[BINANCE.key]
+    ex.bars = ex.bars.filter(pl.col("ts_open") < T0 + 15 * MIN)  # nothing newer than 10:14
+    feed = rig.feeds[BINANCE.key]
+    feed.poll(NOW)
+    feed.poll(NOW + MIN)
+    feed.poll(NOW + 2 * MIN)
+    assert rig.store.events == []
+    assert [t.status for t in rig.health.check(T0 + 17 * MIN + timedelta(seconds=40))] == [
+        FeedState.STALE
+    ]
+    # An overlap minute that changed is stored again but does not revive the feed.
+    changed = ex.bars.with_columns(
+        pl.when(pl.col("ts_open") == T0 + 14 * MIN).then(5.0).otherwise(pl.col("v")).alias("v")
+    )
+    ex.bars = changed
+    report = feed.poll(NOW + 3 * MIN)
+    assert report.stored == 1
+    assert report.transition is None
+    assert rig.store.feeds[BINANCE.id].status is FeedState.STALE
+    # New bars flip it back.
+    ex.add(flat(T0 + 15 * MIN, 30))
+    report = feed.poll(NOW + 4 * MIN)
+    assert report.transition is not None
+    assert report.transition.status is FeedState.LIVE
+    assert [e["payload"]["status"] for e in rig.store.events] == ["stale", "live"]
+    assert rig.store.events[0]["payload"]["kind"] == "feed"
+
+
+def test_a_late_minute_is_filled_by_one_refetch() -> None:
+    rig = build(both(T0 - timedelta(hours=2), 240))
+    ex = rig.exchanges[BINANCE.key]
+    ex.hidden_once = {T0 + 7 * MIN}
+    rig.poll(BINANCE.key)
+    assert (T0 + 7 * MIN) not in rig.store.frame(BINANCE, Timeframe.M1)["ts_open"].to_list()
+    before = len(ex.requests)
+    assert rig.feeds[BINANCE.key].repair(NOW) == []
+    assert len(ex.requests) == before + 1
+    assert (T0 + 7 * MIN) in rig.store.frame(BINANCE, Timeframe.M1)["ts_open"].to_list()
+    assert not rig.store.holes.get(BINANCE.id)
+
+
+def test_a_minute_the_exchange_never_has_is_recorded_once() -> None:
+    data = both(T0 - timedelta(hours=2), 240)
+    data[BINANCE.key] = data[BINANCE.key].filter(pl.col("ts_open") != T0 + 7 * MIN)
+    rig = build(data)
+    rig.poll(BINANCE.key)
+    ex = rig.exchanges[BINANCE.key]
+    before = len(ex.requests)
+    holes = rig.feeds[BINANCE.key].repair(NOW)
+    assert len(ex.requests) == before + 1
+    assert [(h.start, h.end) for h in holes] == [(T0 + 7 * MIN, T0 + 8 * MIN)]
+    rig.feeds[BINANCE.key].repair(NOW)
+    assert len(ex.requests) == before + 1
+    # A bar that arrives later removes the hole.
+    service = CandleService(rig.store, AnalysisSettings().data)
+    service.ingest(BINANCE, flat(T0 + 7 * MIN, 1), now=NOW)
+    assert not rig.store.holes[BINANCE.id]
+
+
+def _spike_rig(bybit_spike: bool) -> Rig:
+    start = T0 - timedelta(minutes=30)
+    binance = minute_bars(start, [(100, 100.5, 99.5, 100)] * 120)
+    bybit = binance
+    wick = (100, 115, 100, 100)
+    rows = [(100, 100.5, 99.5, 100)] * 120
+    rows[37] = wick  # 10:07
+    binance = minute_bars(start, rows)
+    if bybit_spike:
+        bybit = minute_bars(start, rows)
+    return build({BINANCE.key: binance, BYBIT.key: bybit})
+
+
+@pytest.mark.parametrize("order", [(BINANCE.key, BYBIT.key), (BYBIT.key, BINANCE.key)])
+def test_cross_venue_spike_is_flagged_in_either_order(order: tuple[str, str]) -> None:
+    rig = _spike_rig(bybit_spike=False)
+    for key in order:
+        rig.poll(key)
+    bar = rig.store.frame(BINANCE, Timeframe.M1).filter(pl.col("ts_open") == T0 + 7 * MIN)
+    assert bar["is_spike"][0] is True
+    rig.run_lane(BINANCE.key, NOW + SETTLE)
+    m15 = [r for r in rig.runs if r[0] == BINANCE.key and r[1] is Timeframe.M15]
+    assert m15 == [(BINANCE.key, Timeframe.M15, 100.5)]
+
+
+def test_a_confirmed_wick_is_kept() -> None:
+    rig = _spike_rig(bybit_spike=True)
+    rig.poll(BINANCE.key)
+    rig.poll(BYBIT.key)
+    bar = rig.store.frame(BINANCE, Timeframe.M1).filter(pl.col("ts_open") == T0 + 7 * MIN)
+    assert bar["is_spike"][0] is False
+    rig.run_lane(BINANCE.key, NOW + SETTLE)
+    assert (BINANCE.key, Timeframe.M15, 115.0) in rig.runs
+
+
+def test_new_defaults() -> None:
+    data = AnalysisSettings().data
+    assert (data.live_overlap_minutes, data.hole_check_hours, data.dispatch_settle_seconds) == (
+        2,
+        72,
+        10.0,
+    )
+    assert Env(_env_file=None).binance_api_url is None  # type: ignore[call-arg]
