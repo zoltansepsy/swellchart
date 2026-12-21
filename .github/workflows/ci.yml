@@ -52,6 +52,38 @@ jobs:
       - run: pnpm build
       - run: pnpm build-storybook --quiet
 
+  visual:
+    # Screenshots of the Storybook stories, in the Playwright image that matches @playwright/test in
+    # web/package.json (a unit test checks the tag). Baselines: `pnpm visual:update` (README).
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
+      options: --user 1001
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build-storybook --quiet
+      - run: pnpm visual
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            web/playwright-report
+            web/test-results
+          retention-days: 7
+
   database:
     runs-on: ubuntu-latest
     steps:

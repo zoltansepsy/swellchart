@@ -13,7 +13,10 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "storybook": "storybook dev -p 6006",
-    "build-storybook": "storybook build"
+    "build-storybook": "storybook build",
+    "visual": "playwright test --workers=2",
+    "visual:docker": "storybook build --quiet && sh scripts/playwright-docker.sh node node_modules/@playwright/test/cli.js test --workers=2",
+    "visual:update": "storybook build --quiet && sh scripts/playwright-docker.sh node node_modules/@playwright/test/cli.js test --workers=2 --update-snapshots"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",

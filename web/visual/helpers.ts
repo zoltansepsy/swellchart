@@ -1,0 +1,41 @@
+import type { Page } from '@playwright/test'
+
+export const VIEWPORTS = {
+  phone: { width: 390, height: 844 },
+  tablet: { width: 1024, height: 768 },
+  desktop: { width: 1440, height: 900 },
+} as const
+
+export const FIXED_NOW = new Date('2026-12-21T15:00:00Z')
+
+export type ViewportName = keyof typeof VIEWPORTS
+export type Theme = 'dark' | 'light'
+export type Palette = 'standard' | 'colorblind'
+
+/** Opens one story full-page, in a theme and palette, after fonts and the theme class are ready. */
+export async function openStory(
+  page: Page,
+  id: string,
+  { theme = 'dark', palette = 'standard' }: { theme?: Theme; palette?: Palette } = {},
+) {
+  // Times such as "no new bar since 13:58" depend on today's date; fix the clock for every run.
+  await page.clock.setFixedTime(FIXED_NOW)
+  await page.goto(`/iframe.html?id=${id}&viewMode=story&globals=theme:${theme};palette:${palette}`)
+  // Attached, not visible: a story that is only a portal (a sheet) leaves the root empty.
+  await page.locator('#storybook-root > *').first().waitFor({ state: 'attached' })
+  await page.waitForFunction(
+    (t) => document.documentElement.classList.contains('dark') === (t === 'dark'),
+    theme,
+  )
+  await page.evaluate(() => document.fonts.ready)
+}
+
+/** The baseline's file name: story, viewport, theme and palette. */
+export function shotName(
+  name: string,
+  viewport: ViewportName,
+  theme: Theme,
+  palette: Palette = 'standard',
+) {
+  return `${name}-${viewport}-${theme}${palette === 'colorblind' ? '-colorblind' : ''}.png`
+}

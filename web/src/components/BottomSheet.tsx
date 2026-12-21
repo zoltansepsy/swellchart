@@ -48,6 +48,7 @@ function Sheet({
   const tallest = snapPoints[snapPoints.length - 1]!
   const [snap, setSnap] = useState(Math.min(initialSnap, snapPoints.length - 1))
   const y = useMotionValue(tallest * viewport)
+  const sheet = useRef<HTMLDivElement>(null)
 
   const settle = (index: number) => {
     setSnap(index)
@@ -67,8 +68,17 @@ function Sheet({
   const handle = <span className="h-1 w-10 rounded-full bg-muted-foreground/40" />
 
   return (
-    <Dialog.Content asChild {...(description ? {} : { 'aria-describedby': undefined })}>
+    <Dialog.Content
+      asChild
+      {...(description ? {} : { 'aria-describedby': undefined })}
+      onOpenAutoFocus={(event) => {
+        // Focus the sheet, not its handle button, so no focus ring shows on open.
+        event.preventDefault()
+        sheet.current?.focus()
+      }}
+    >
       <motion.div
+        ref={sheet}
         data-snap={snap}
         style={{ y, height: `${tallest * 100}dvh` }}
         drag="y"
@@ -110,7 +120,11 @@ function Sheet({
         )}
         <Dialog.Title className="shrink-0 px-4 pb-2 text-base font-medium">{title}</Dialog.Title>
         {description && <Dialog.Description className="sr-only">{description}</Dialog.Description>}
-        <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+        {/* The part of the sheet below the screen takes no room, so the end of the body can scroll into view. */}
+        <div
+          className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+          style={{ marginBottom: offsets[snap] }}
+        >
           {children}
         </div>
       </motion.div>
