@@ -264,11 +264,6 @@ def journal_plan(_: UserDep, plan_id: str) -> None:
     _not_built("M6 Plans and alerts")
 
 
-@router.post("/sizing", tags=["plans"])
-def sizing(_: UserDep) -> None:
-    _not_built("M6 Plans and alerts")
-
-
 @router.post("/copilot/chat", tags=["copilot"])
 def copilot_chat(_: UserDep) -> None:
     _not_built("M8 Copilot")

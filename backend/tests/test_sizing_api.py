@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import Any, cast
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from swellchart.api.sizing import get_perp_spec
+from swellchart.planner.exchange import BYBIT_BTCUSDT_PERP, PerpSpec, RiskTier
+from tests.conftest import TRADER_ID, Headers, MemoryUserSettingsStore
+
+LONG: dict[str, Any] = {
+    "side": "long",
+    "entry": 100_000,
+    "stop": 98_000,
+    "equity_usd": 10_000,
+    "funding_rate": 0.0001,
+}
+TIGHT: dict[str, Any] = {**LONG, "stop": 99_800}
+
+
+def _set(client: TestClient, headers: Headers, risk: dict[str, Any]) -> None:
+    response = client.put("/settings", headers=headers, json={"risk": risk})
+    assert response.status_code == 200, response.text
+
+
+@pytest.fixture
+def app(client: TestClient) -> FastAPI:
+    return cast(FastAPI, client.app)
+
+
+def test_needs_sign_in(client: TestClient) -> None:
+    assert client.post("/sizing", json=LONG).status_code == 401
+
+
+def test_sizes_a_long(client: TestClient, trader: Headers) -> None:
+    response = client.post("/sizing", headers=trader, json=LONG)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["qty"] == 0.047
+    assert body["leverage"] == 2.35
+    assert body["liquidation_price"] == pytest.approx(57_776.8085106383)
+    assert body["risk_usd"] == pytest.approx(99.5742)
+    assert body["funding_estimate_usd"] == pytest.approx(4.23)
+    assert body["limits"] == []
+    assert body["warnings"] == []
+    assert body["instrument"] == "BTCUSDT@bybit-perp"
+    assert body["risk_tier"] == 1
+
+
+def test_no_equity_is_refused(client: TestClient, trader: Headers) -> None:
+    payload = {k: v for k, v in LONG.items() if k != "equity_usd"}
+    response = client.post("/sizing", headers=trader, json=payload)
+    assert response.status_code == 422
+    assert "equity" in response.json()["detail"]
+
+
+def test_equity_comes_from_settings(
+    client: TestClient, trader: Headers, user_store: MemoryUserSettingsStore
+) -> None:
+    user_store.overrides[TRADER_ID] = {"risk": {"account_equity_usd": 10000}}
+    payload = {k: v for k, v in LONG.items() if k != "equity_usd"}
+    response = client.post("/sizing", headers=trader, json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json()["qty"] == 0.047
+    assert response.json()["equity_usd"] == 10_000
+
+
+def test_settings_are_applied(client: TestClient, trader: Headers) -> None:
+    _set(client, trader, {"max_leverage": 5})
+    body = client.post("/sizing", headers=trader, json=TIGHT).json()
+    assert body["leverage"] == 5.0
+    assert body["limits"] == ["max_leverage"]
+
+
+def test_an_override_beats_settings(client: TestClient, trader: Headers) -> None:
+    _set(client, trader, {"max_leverage": 5})
+    body = client.post("/sizing", headers=trader, json={**TIGHT, "max_leverage": 10}).json()
+    assert body["leverage"] == 10.0
+
+
+def test_risk_above_the_cap_is_refused(
+    client: TestClient, trader: Headers, user_store: MemoryUserSettingsStore
+) -> None:
+    assert (
+        client.post("/sizing", headers=trader, json={**LONG, "risk_per_trade": 0.03}).status_code
+        == 422
+    )
+    _set(client, trader, {"risk_per_trade_cap": 0.01, "risk_per_trade": 0.005})
+    before = {k: dict(v) for k, v in user_store.overrides.items()}
+    response = client.post("/sizing", headers=trader, json={**LONG, "risk_per_trade": 0.015})
+    assert response.status_code == 422
+    assert user_store.overrides == before
+
+
+def test_nothing_is_saved(
+    client: TestClient, trader: Headers, user_store: MemoryUserSettingsStore
+) -> None:
+    response = client.post("/sizing", headers=trader, json={**LONG, "max_leverage": 3})
+    assert response.status_code == 200
+    assert user_store.overrides == {}
+
+
+def test_wrong_side_and_infeasible_stops_are_refused(client: TestClient, trader: Headers) -> None:
+    response = client.post("/sizing", headers=trader, json={**LONG, "stop": 101_000})
+    assert response.status_code == 422
+    assert response.json()["detail"] == "A long's stop must be below its entry"
+    response = client.post("/sizing", headers=trader, json={**LONG, "stop": 50_000})
+    assert response.status_code == 422
+    assert isinstance(response.json()["detail"], str)
+
+
+def test_funding_rate_is_assumed_when_missing(client: TestClient, trader: Headers) -> None:
+    payload = {k: v for k, v in LONG.items() if k != "funding_rate"}
+    body = client.post("/sizing", headers=trader, json=payload).json()
+    assert body["funding_rate"] == 0.0001
+    assert [w["code"] for w in body["warnings"]] == ["funding_rate_assumed"]
+
+
+def test_holding_time(client: TestClient, trader: Headers) -> None:
+    assert client.post("/sizing", headers=trader, json=LONG).json()["holding_hours"] == 72
+    _set(client, trader, {"default_holding_days_for_funding": 1})
+    assert client.post("/sizing", headers=trader, json=LONG).json()["holding_hours"] == 24
+    body = client.post("/sizing", headers=trader, json={**LONG, "holding_hours": 12}).json()
+    assert body["holding_hours"] == 12
+
+
+def test_each_user_has_their_own_settings(
+    client: TestClient, admin: Headers, trader: Headers
+) -> None:
+    _set(client, admin, {"max_leverage": 3})
+    assert client.post("/sizing", headers=admin, json=TIGHT).json()["leverage"] == 3.0
+    assert client.post("/sizing", headers=trader, json=TIGHT).json()["leverage"] == 10.0
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"leverage": 5}, {"entry": 0}, {"side": "up"}],
+)
+def test_validation(client: TestClient, trader: Headers, changes: dict[str, Any]) -> None:
+    response = client.post("/sizing", headers=trader, json={**LONG, **changes})
+    assert response.status_code == 422
+
+
+def test_the_spec_seam(client: TestClient, app: FastAPI, trader: Headers) -> None:
+    custom: PerpSpec = replace(
+        BYBIT_BTCUSDT_PERP, risk_tiers=(RiskTier(1, 1e9, 0.005, 0.01, 100.0, 0),)
+    )
+    app.dependency_overrides[get_perp_spec] = lambda: custom
+    _set(client, trader, {"margin_budget_per_trade": 0.02})
+    payload = {
+        **LONG,
+        "stop": 95_000,
+        "risk_per_trade": 0.02,
+        "fee_per_side": 0,
+        "slippage": 0,
+    }
+    body = client.post("/sizing", headers=trader, json=payload).json()
+    assert body["leverage"] == 9.5
+    assert body["limits"] == ["liquidation_safety"]
+
+
+def test_infinity_is_refused(client: TestClient, trader: Headers) -> None:
+    body = '{"side": "long", "entry": Infinity, "stop": 98000, "equity_usd": 10000}'
+    response = client.post(
+        "/sizing", headers={**trader, "Content-Type": "application/json"}, content=body
+    )
+    assert response.status_code == 422
