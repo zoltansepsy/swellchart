@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import polars as pl
 
-from swellchart.data.frame import CANDLE_SCHEMA, Instrument, conform
+from swellchart.data.frame import CANDLE_SCHEMA, Candle, Instrument, conform, empty_candles
+from swellchart.data.health import FeedRow
 from swellchart.data.timeframes import DURATION
-from swellchart.domain import InstrumentKind, Timeframe
+from swellchart.domain import FeedState, InstrumentKind, Timeframe
 
 T0 = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)  # a Monday
 
@@ -80,4 +84,136 @@ def minutes(start: datetime, n: int) -> list[datetime]:
     return [start + timedelta(minutes=i) for i in range(n)]
 
 
-__all__ = ["conform"]
+class MemoryCandleStore:
+    """CandleStore and FeedStore on Polars frames, mirroring the SQL of PostgresCandleStore."""
+
+    def __init__(self, instruments: Sequence[Instrument] = tuple(INSTRUMENTS)) -> None:
+        self._instruments = list(instruments)
+        self.bars: dict[tuple[int, Timeframe], pl.DataFrame] = {}
+        self.holes: dict[int, set[datetime]] = {}
+        self.feeds: dict[int, FeedRow] = {}
+        self.events: list[dict[str, Any]] = []
+        self.fetch_log: list[tuple[str, datetime, datetime]] = []
+        self.locks: list[list[int]] = []
+
+    def frame(self, instrument: Instrument, tf: Timeframe) -> pl.DataFrame:
+        return self.bars.get((instrument.id, tf), empty_candles())
+
+    # MarketReader --------------------------------------------------------------------------
+
+    def instruments(self) -> list[Instrument]:
+        return sorted(self._instruments, key=lambda i: i.id)
+
+    def feed_states(self) -> dict[int, FeedRow]:
+        return dict(self.feeds)
+
+    def read_candles(
+        self,
+        instrument_id: int,
+        tf: Timeframe,
+        *,
+        start: datetime | None,
+        end: datetime | None,
+        limit: int,
+    ) -> pl.DataFrame:
+        frame = self.bars.get((instrument_id, tf), empty_candles())
+        if start is not None:
+            frame = frame.filter(pl.col("ts_open") >= start)
+        if end is not None:
+            frame = frame.filter(pl.col("ts_open") < end)
+        return frame.sort("ts_open", descending=True).head(limit)
+
+    def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None:
+        frame = self.read_candles(instrument_id, tf, start=None, end=None, limit=1)
+        return None if frame.is_empty() else Candle(**frame.row(0, named=True))
+
+    # CandleStore / CandleSession -----------------------------------------------------------
+
+    @contextmanager
+    def session(self) -> Iterator[MemoryCandleStore]:
+        yield self
+
+    def lock_instruments(self, ids: Iterable[int]) -> None:
+        self.locks.append(sorted(set(ids)))
+
+    def first_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None:
+        frame = self.bars.get((instrument_id, tf), empty_candles())
+        return None if frame.is_empty() else frame["ts_open"].min()  # type: ignore[return-value]
+
+    def latest_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None:
+        frame = self.bars.get((instrument_id, tf), empty_candles())
+        return None if frame.is_empty() else frame["ts_open"].max()  # type: ignore[return-value]
+
+    def read_range(
+        self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime
+    ) -> pl.DataFrame:
+        frame = self.bars.get((instrument_id, tf), empty_candles())
+        return frame.filter((pl.col("ts_open") >= start) & (pl.col("ts_open") < end))
+
+    def read_tail(
+        self, instrument_id: int, tf: Timeframe, before: datetime, n: int
+    ) -> pl.DataFrame:
+        frame = self.bars.get((instrument_id, tf), empty_candles())
+        return frame.filter(pl.col("ts_open") < before).tail(n)
+
+    def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int:
+        old = self.bars.get((instrument_id, tf), empty_candles())
+        self.bars[(instrument_id, tf)] = conform(pl.concat([old, conform(bars)]))
+        return bars.height
+
+    def replace_range(
+        self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime, bars: pl.DataFrame
+    ) -> None:
+        old = self.bars.get((instrument_id, tf), empty_candles())
+        keep = old.filter((pl.col("ts_open") < start) | (pl.col("ts_open") >= end))
+        self.bars[(instrument_id, tf)] = conform(pl.concat([keep, conform(bars)]))
+
+    def clear_holes(self, instrument_id: int, minutes: Sequence[datetime]) -> None:
+        self.holes.setdefault(instrument_id, set()).difference_update(minutes)
+
+    def recorded_holes(self, instrument_id: int, start: datetime, end: datetime) -> list[datetime]:
+        return sorted(m for m in self.holes.get(instrument_id, set()) if start <= m < end)
+
+    def record_holes(self, instrument_id: int, minutes: Sequence[datetime]) -> None:
+        self.holes.setdefault(instrument_id, set()).update(minutes)
+
+    # FeedStore -----------------------------------------------------------------------------
+
+    def record_bar(
+        self,
+        instrument_id: int,
+        last_bar_close: datetime,
+        cadence: timedelta,
+        received_at: datetime,
+    ) -> FeedRow:
+        old = self.feeds.get(instrument_id)
+        if old is None:
+            row = FeedRow(
+                instrument_id, cadence, last_bar_close, received_at, FeedState.LIVE, received_at
+            )
+        else:
+            row = replace(
+                old,
+                cadence=cadence,
+                last_bar_close=max(old.last_bar_close, last_bar_close),
+                last_received_at=received_at,
+            )
+        self.feeds[instrument_id] = row
+        return row
+
+    def set_feed_state(
+        self,
+        instrument_id: int,
+        state: FeedState,
+        at: datetime,
+        ref_id: str,
+        payload: dict[str, Any],
+    ) -> bool:
+        row = self.feeds[instrument_id]
+        if row.status is state:
+            return False
+        self.feeds[instrument_id] = replace(row, status=state, status_since=at)
+        self.events.append(
+            {"type": "health", "ref_id": ref_id, "payload": payload, "user_id": None}
+        )
+        return True

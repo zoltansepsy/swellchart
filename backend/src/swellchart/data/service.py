@@ -1,0 +1,352 @@
+"""The ingest service (spec: Data layer): validate, flag spikes, store, resample, report.
+
+Live feeds (#9, #10) call `ingest` with closed 1m bars, then `FeedHealth.record`, then dispatch
+`IngestResult.closed()` and `rechecked[*].changes` to the pipeline. Backfills call
+`ingest(..., resample=False)` in chunks and then `rebuild`.
+
+Every ingest runs in one transaction that holds advisory locks on the instrument and on the
+instruments whose spike checks use it as a peer, taken in id order.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import polars as pl
+
+from swellchart.data.frame import Instrument
+from swellchart.data.hours import TradingHours, trading_hours_for
+from swellchart.data.quality import (
+    SPIKE_HISTORY_BARS,
+    HoleRange,
+    find_missing_minutes,
+    flag_spikes,
+    to_ranges,
+    validate_bars,
+)
+from swellchart.data.resample import BarChanges, classify_buckets, resample
+from swellchart.data.store import CandleSession, CandleStore
+from swellchart.data.timeframes import (
+    DURATION,
+    ORDER,
+    Bucket,
+    bucket_end,
+    bucket_start,
+    higher_timeframes,
+)
+from swellchart.domain import Timeframe
+from swellchart.settings import DataSettings
+
+log = logging.getLogger(__name__)
+
+# Provided by #9 (ccxt) and #10 (Databento): bars for [start, end) of one instrument.
+Refetch = Callable[[Instrument, datetime, datetime], pl.DataFrame]
+
+_MINUTE = timedelta(minutes=1)
+
+
+@dataclass(frozen=True, slots=True)
+class RejectedBar:
+    ts_open: datetime
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class PeerUpdate:
+    instrument: str
+    minutes: tuple[datetime, ...]
+    changes: Mapping[Timeframe, BarChanges]
+
+
+@dataclass(frozen=True, slots=True)
+class IngestResult:
+    instrument: str
+    stored: int
+    rejected: tuple[RejectedBar, ...]
+    spikes: tuple[datetime, ...]  # new bars flagged in this call
+    last_bar_close: datetime | None  # max(ts_open) + DURATION[tf] of the stored bars
+    changes: Mapping[Timeframe, BarChanges]  # empty when resample=False
+    rechecked: tuple[PeerUpdate, ...]  # instruments whose spike flags these bars changed
+
+    def closed(self) -> list[tuple[Timeframe, Bucket]]:
+        """The bars to dispatch to the pipeline, sorted by (bucket end, timeframe order)."""
+        out = [(tf, b) for tf, c in self.changes.items() for b in c.closed]
+        return sorted(out, key=lambda item: (item[1].end, ORDER.index(item[0])))
+
+
+def _datetimes(series: pl.Series) -> list[datetime]:
+    return [ts for ts in series.to_list() if isinstance(ts, datetime)]
+
+
+def _week_runs(starts: Sequence[datetime], tf: Timeframe) -> list[tuple[datetime, datetime]]:
+    """Runs [lo, hi) of consecutive buckets of `tf`."""
+    runs: list[tuple[datetime, datetime]] = []
+    for start in sorted(set(starts)):
+        if runs and runs[-1][1] == start:
+            runs[-1] = (runs[-1][0], bucket_end(start, tf))
+        else:
+            runs.append((start, bucket_end(start, tf)))
+    return runs
+
+
+class CandleService:
+    def __init__(self, store: CandleStore, settings: DataSettings) -> None:
+        self._store = store
+        self._settings = settings
+        self._warned: set[str] = set()
+
+    # Ingest ------------------------------------------------------------------------------------
+
+    def ingest(
+        self,
+        instrument: Instrument,
+        bars: pl.DataFrame,
+        *,
+        tf: Timeframe = Timeframe.M1,
+        now: datetime | None = None,
+        resample: bool = True,
+    ) -> IngestResult:
+        now = now or datetime.now(UTC)
+        valid, rejected = validate_bars(bars, tf, now=now)
+        rejects = tuple(
+            RejectedBar(ts, reason)
+            for ts, reason in rejected.select("ts_open", "reason").iter_rows()
+        )
+        if rejects:
+            counts: dict[str, int] = defaultdict(int)
+            for r in rejects:
+                counts[r.reason] += 1
+            log.warning("Rejected bars for %s %s: %s", instrument.key, tf.value, dict(counts))
+        if valid.is_empty():
+            return IngestResult(instrument.key, 0, rejects, (), None, {}, ())
+
+        is_base = tf is Timeframe.M1
+        dependents = self._dependents(instrument) if is_base else []
+        with self._store.session() as s:
+            s.lock_instruments([instrument.id, *(d.id for d in dependents)])
+            prev_last = s.latest_ts(instrument.id, tf)
+            if is_base:
+                valid = self._flag(s, instrument, valid)
+            spikes = tuple(_datetimes(valid.filter(pl.col("is_spike"))["ts_open"]))
+            stored = s.upsert(instrument.id, tf, valid)
+            minutes = _datetimes(valid["ts_open"])
+            if is_base:
+                s.clear_holes(instrument.id, minutes)
+            changes: Mapping[Timeframe, BarChanges] = {}
+            if resample:
+                changes = self._resample(s, instrument, tf, minutes, prev_last, now)
+            rechecked: tuple[PeerUpdate, ...] = ()
+            if is_base:
+                rechecked = self._recheck_dependents(s, minutes, dependents, resample, now)
+        return IngestResult(
+            instrument.key,
+            stored,
+            rejects,
+            spikes,
+            max(minutes) + DURATION[tf],
+            changes,
+            rechecked,
+        )
+
+    def _dependents(self, instrument: Instrument) -> list[Instrument]:
+        by_key = {i.key: i for i in self._store.instruments()}
+        return [
+            by_key[key]
+            for key, peers in self._settings.spike_peers.items()
+            if instrument.key in peers and key in by_key
+        ]
+
+    def _flag(self, s: CandleSession, inst: Instrument, bars: pl.DataFrame) -> pl.DataFrame:
+        peer_keys = self._settings.spike_peers.get(inst.key)
+        if not peer_keys:
+            return bars.with_columns(pl.lit(False).alias("is_spike"))
+        by_key = {i.key: i for i in self._store.instruments()}
+        peers: list[Instrument] = []
+        for key in peer_keys:
+            if key in by_key:
+                peers.append(by_key[key])
+            elif key not in self._warned:
+                self._warned.add(key)
+                log.warning("Unknown spike peer %s for %s: skipped", key, inst.key)
+        first, last = bars["ts_open"].min(), bars["ts_open"].max()
+        if not isinstance(first, datetime) or not isinstance(last, datetime):
+            return bars
+        history = s.read_tail(inst.id, Timeframe.M1, first, SPIKE_HISTORY_BARS)
+        peer_frames = [s.read_range(p.id, Timeframe.M1, first, last + _MINUTE) for p in peers]
+        return flag_spikes(
+            bars,
+            peers=peer_frames,
+            history=history,
+            atr_multiple=self._settings.spike_atr_multiple,
+            confirm_ratio=self._settings.spike_confirm_ratio,
+        )
+
+    def _recheck_dependents(
+        self,
+        s: CandleSession,
+        minutes: Sequence[datetime],
+        dependents: Sequence[Instrument],
+        resample_bars: bool,
+        now: datetime,
+    ) -> tuple[PeerUpdate, ...]:
+        """Recompute the dependents' spike flags over the minutes just ingested, so the result
+        does not depend on which venue's bar arrived first."""
+        updates: list[PeerUpdate] = []
+        first, last = min(minutes), max(minutes)
+        for d in dependents:
+            window = s.read_range(d.id, Timeframe.M1, first, last + _MINUTE)
+            if window.is_empty():
+                continue
+            flagged = self._flag(s, d, window)
+            changed = (
+                flagged.join(
+                    window.select("ts_open", pl.col("is_spike").alias("old")), on="ts_open"
+                )
+                .filter(pl.col("is_spike") != pl.col("old"))
+                .drop("old")
+            )
+            if changed.is_empty():
+                continue
+            s.upsert(d.id, Timeframe.M1, changed)
+            changed_ts = _datetimes(changed["ts_open"])
+            changes: Mapping[Timeframe, BarChanges] = {}
+            if resample_bars:
+                prev_last = s.latest_ts(d.id, Timeframe.M1)
+                changes = self._resample(s, d, Timeframe.M1, changed_ts, prev_last, now)
+            updates.append(PeerUpdate(d.key, tuple(changed_ts), changes))
+        return tuple(updates)
+
+    def _resample(
+        self,
+        s: CandleSession,
+        inst: Instrument,
+        base: Timeframe,
+        touched: Sequence[datetime],
+        prev_last: datetime | None,
+        now: datetime,
+    ) -> dict[Timeframe, BarChanges]:
+        """Rebuild the higher bars containing the touched base bars and classify them."""
+        new_last = s.latest_ts(inst.id, base)
+        if new_last is None:
+            return {}
+        cutoff = (
+            now - timedelta(days=self._settings.one_minute_days_in_postgres)
+            if base is Timeframe.M1
+            else None
+        )
+        by_week: dict[datetime, list[datetime]] = defaultdict(list)
+        for ts in touched:
+            by_week[bucket_start(ts, Timeframe.W1)].append(ts)
+
+        touched_buckets: dict[Timeframe, set[datetime]] = {
+            tf: set() for tf in higher_timeframes(base)
+        }
+        for week, week_touched in sorted(by_week.items()):
+            week_bars: pl.DataFrame | None = None
+            for tf in touched_buckets:
+                starts = {bucket_start(ts, tf) for ts in week_touched}
+                if cutoff is not None:
+                    skipped = {b for b in starts if b < cutoff}
+                    if skipped:
+                        log.info(
+                            "Not rebuilding %d %s bars of %s older than the 1m retention",
+                            len(skipped),
+                            tf.value,
+                            inst.key,
+                        )
+                    starts -= skipped
+                if not starts:
+                    continue
+                if week_bars is None:
+                    week_bars = s.read_range(inst.id, base, week, week + DURATION[Timeframe.W1])
+                for lo, hi in _week_runs(sorted(starts), tf):
+                    part = week_bars.filter((pl.col("ts_open") >= lo) & (pl.col("ts_open") < hi))
+                    s.replace_range(inst.id, tf, lo, hi, resample(part, tf))
+                touched_buckets[tf] |= starts
+        return {
+            tf: classify_buckets(tf, sorted(starts), prev_last, new_last, base)
+            for tf, starts in touched_buckets.items()
+        }
+
+    # Backfill ----------------------------------------------------------------------------------
+
+    def rebuild(
+        self, instrument: Instrument, start: datetime, end: datetime, *, tf: Timeframe = Timeframe.M1
+    ) -> int:
+        """Rebuild every higher bar of [start, end) from the stored `tf` bars, one week per
+        transaction; returns the number of weeks. For backfills (`ingest(..., resample=False)`),
+        and only for ranges whose 1m bars are all in Postgres. Dispatches nothing."""
+        week = bucket_start(start, Timeframe.W1)
+        weeks = 0
+        while week < end:
+            week_end = week + DURATION[Timeframe.W1]
+            with self._store.session() as s:
+                s.lock_instruments([instrument.id])
+                base = s.read_range(instrument.id, tf, week, week_end)
+                for higher in higher_timeframes(tf):
+                    s.replace_range(instrument.id, higher, week, week_end, resample(base, higher))
+            weeks += 1
+            week = week_end
+        return weeks
+
+    # Holes -------------------------------------------------------------------------------------
+
+    def repair_holes(
+        self,
+        instrument: Instrument,
+        start: datetime,
+        end: datetime,
+        refetch: Refetch | None,
+        *,
+        hours: TradingHours | None = None,
+        now: datetime | None = None,
+    ) -> list[HoleRange]:
+        """Re-fetch the missing minutes of [start, end) once and return the holes that remain.
+
+        Only liquid instruments with known trading hours are checked, and only between the first
+        and the newest stored bar: a feed that stopped is a stale-feed matter. A minute is
+        re-fetched at most once, ever: those the re-fetch could not fill are recorded."""
+        if instrument.key not in self._settings.hole_check_instruments:
+            return []
+        hours = hours or trading_hours_for(instrument)
+        if hours is None:
+            return []
+        now = now or datetime.now(UTC)
+        with self._store.session() as s:
+            first = s.first_ts(instrument.id, Timeframe.M1)
+            latest = s.latest_ts(instrument.id, Timeframe.M1)
+            if first is None or latest is None:
+                return []
+            span = (max(start, first), min(end, latest + _MINUTE))
+            if span[1] <= span[0]:
+                return []
+            missing = self._missing(s, instrument, span, hours)
+            to_fetch = sorted(set(missing) - set(s.recorded_holes(instrument.id, *span)))
+        if refetch is None or not to_fetch:
+            return self._remaining(instrument, span)
+        for rng in to_ranges(to_fetch):
+            fetched = refetch(instrument, rng.start, rng.end)
+            if not fetched.is_empty():
+                self.ingest(instrument, fetched, now=now)
+        with self._store.session() as s:
+            still_missing = set(self._missing(s, instrument, span, hours))
+            s.record_holes(instrument.id, [m for m in to_fetch if m in still_missing])
+        return self._remaining(instrument, span)
+
+    def _missing(
+        self,
+        s: CandleSession,
+        instrument: Instrument,
+        span: tuple[datetime, datetime],
+        hours: TradingHours,
+    ) -> list[datetime]:
+        present = s.read_range(instrument.id, Timeframe.M1, *span)["ts_open"]
+        return find_missing_minutes(present, span[0], span[1], hours)
+
+    def _remaining(self, instrument: Instrument, span: tuple[datetime, datetime]) -> list[HoleRange]:
+        with self._store.session() as s:
+            return to_ranges(s.recorded_holes(instrument.id, *span))
