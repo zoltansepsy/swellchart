@@ -8,10 +8,7 @@ import { api } from '@/lib/api'
 export type Side = 'long' | 'short'
 /** Why the size is below the one the requested risk gives. */
 export type SizingLimit =
-  | 'max_leverage'
-  | 'liquidation_safety'
-  | 'exchange_max_leverage'
-  | 'exchange_risk_limit'
+  'max_leverage' | 'liquidation_safety' | 'exchange_max_leverage' | 'exchange_risk_limit'
 export type SizingWarningCode = 'risk_reduced' | 'funding_rate_assumed' | 'portfolio_risk'
 export interface SizingWarning {
   code: SizingWarningCode
