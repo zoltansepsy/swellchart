@@ -36,6 +36,10 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@storybook/addon-a11y": "^11.0.7",
+    "@storybook/addon-docs": "^11.0.7",
+    "@storybook/react-vite": "^11.0.7",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
@@ -47,15 +51,12 @@
     "jsdom": "^31.3.0",
     "oxlint": "^1.97.0",
     "prettier": "^3.10.3",
+    "react-docgen": "^8.0.2",
+    "storybook": "^11.0.7",
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
     "vite": "^8.4.3",
-    "vitest": "^5.1.2",
-    "react-docgen": "^8.0.2",
-    "storybook": "^11.0.7",
-    "@storybook/react-vite": "^11.0.7",
-    "@storybook/addon-a11y": "^11.0.7",
-    "@storybook/addon-docs": "^11.0.7"
+    "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@12.30.1"
 }
