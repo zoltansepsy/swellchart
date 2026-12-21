@@ -151,6 +151,15 @@ def _bar(
     return core[0], core[1], core[2], pivot if core[3] is None else core[3]
 
 
+def provisional_of(s: ZigZagState) -> Pivot | None:
+    """The unconfirmed extreme of the last leg; None while searching."""
+    if s.trend is Direction.UP and s.high is not None:
+        return Pivot(s.high.ts, s.high.price, PivotKind.HIGH, None)
+    if s.trend is Direction.DOWN and s.low is not None:
+        return Pivot(s.low.ts, s.low.price, PivotKind.LOW, None)
+    return None
+
+
 class ZigZag:
     def __init__(
         self, spec: LevelSpec, order: OrderSource, state: ZigZagState | None = None
@@ -165,12 +174,7 @@ class ZigZag:
 
     @property
     def provisional(self) -> Pivot | None:
-        s = self._state
-        if s.trend is Direction.UP and s.high is not None:
-            return Pivot(s.high.ts, s.high.price, PivotKind.HIGH, None)
-        if s.trend is Direction.DOWN and s.low is not None:
-            return Pivot(s.low.ts, s.low.price, PivotKind.LOW, None)
-        return None
+        return provisional_of(self._state)
 
     def feed(self, bars: pl.DataFrame) -> list[Pivot]:
         """Bars in the candle schema, oldest first, each with ts_open > processed_through

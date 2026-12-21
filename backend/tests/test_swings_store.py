@@ -16,11 +16,13 @@ from swellchart.indicators import WilderState
 from swellchart.swings.levels import ZIGZAG_VERSION, LevelKey
 from swellchart.swings.model import Pivot
 from swellchart.swings.store import (
+    BarFingerprint,
     LevelWrite,
     MemoryPivotStore,
     PivotStore,
     PostgresPivotStore,
     StoredLevel,
+    StoredOrder,
 )
 from swellchart.swings.zigzag import Extreme, ZigZagState
 from tests.data_fakes import T0
@@ -40,7 +42,8 @@ def level(
     state: ZigZagState | None = None, *, threshold: str = "4atr", scale: str = "linear"
 ) -> StoredLevel:
     key = LevelKey(threshold, scale, 14, ZIGZAG_VERSION)  # type: ignore[arg-type]
-    return StoredLevel(key, T0, state or ZigZagState(processed_through=T0 + 9 * HOUR))
+    state = state or ZigZagState(processed_through=T0 + 9 * HOUR)
+    return StoredLevel(key, T0, state, 7, BarFingerprint(1.5, 2.5, 1 / 3, 0.1 + 0.2, True))
 
 
 @pytest.fixture(params=["memory", "postgres"])
@@ -61,13 +64,13 @@ def env(request: pytest.FixtureRequest) -> Iterator[tuple[PivotStore, int]]:
         instrument_id = row[0]
         yield PostgresPivotStore(pool), instrument_id
         with pool.connection() as conn:
-            for table in ("pivot", "swing_state"):
+            for table in ("pivot", "swing_state", "bar_order"):
                 conn.execute(f"delete from {table} where instrument_id = %s", [instrument_id])  # noqa: S608
             conn.execute("delete from instrument where id = %s", [instrument_id])
 
 
 def save(store: PivotStore, i: int, write: LevelWrite) -> None:
-    with store.session(i) as s:
+    with store.session(i, TF) as s:
         s.save(i, TF, write)
 
 
@@ -143,7 +146,7 @@ def test_load_returns_the_stored_level_exactly(
     store, i = env
     stored = level(state, threshold="35%", scale="log")
     save(store, i, LevelWrite(C, stored, True, (), None))
-    with store.session(i) as s:
+    with store.session(i, TF) as s:
         loaded = s.load(i, TF)
         assert loaded == {C: stored}
         assert s.load(i, Timeframe.H4) == {}
@@ -210,8 +213,24 @@ def test_a_rebuild_leaves_the_other_sensitivities_alone(env: tuple[PivotStore, i
     assert got[F].threshold == "2.5atr"
 
 
-def test_the_session_takes_the_instruments_lock() -> None:
+def test_the_session_takes_the_series_lock() -> None:
     store = MemoryPivotStore()
-    with store.session(5):
+    with store.session(5, TF):
         pass
-    assert store.locks == [5]
+    assert store.locks == [(5, TF)]
+
+
+def test_decided_orders_round_trip_and_update(env: tuple[PivotStore, int]) -> None:
+    store, i = env
+    first = StoredOrder(T0, 112.0, 98.5, "HL")
+    second = StoredOrder(T0 + HOUR, 0.1 + 0.2, 1 / 3, "LH")
+    with store.session(i, TF) as s:
+        assert s.load_orders(i, TF) == {}
+        s.save_orders(i, TF, [first, second])
+        s.save_orders(i, TF, [])
+    redecided = StoredOrder(T0, 113.0, 98.5, "LH")
+    with store.session(i, TF) as s:
+        s.save_orders(i, TF, [redecided])
+        loaded = s.load_orders(i, TF)
+        assert s.load_orders(i, Timeframe.H4) == {}
+    assert loaded == {T0: redecided, T0 + HOUR: second}

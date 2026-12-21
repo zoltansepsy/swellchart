@@ -308,34 +308,22 @@ class _PgSession:
             )
 
 
-class PostgresCandleStore:
-    """`MarketReader`, `CandleStore` and `FeedStore` on Postgres. The pool is looked up lazily, so
-    integration tests can pass their own."""
+class PgMarketReader:
+    """The `MarketReader` queries on one connection, so a caller that holds a transaction (the
+    swings step) reads on it and never takes a second connection from the pool."""
 
-    def __init__(self, pool: ConnectionPool | None = None) -> None:
-        self._given = pool
-
-    def _pool(self) -> ConnectionPool:
-        return self._given or get_pool()
-
-    @contextmanager
-    def session(self) -> Iterator[_PgSession]:
-        with exact_connection(self._pool()) as conn, conn.transaction():
-            yield _PgSession(conn)
-
-    # Reads ---------------------------------------------------------------------------------
+    def __init__(self, conn: Connection[Any]) -> None:
+        self._conn = conn
 
     def instruments(self) -> list[Instrument]:
-        with exact_connection(self._pool()) as conn:
-            rows = conn.execute(
-                "select id, key, symbol, venue, kind, tick_size, multiplier, session_profile_id, "
-                "watched from instrument order by id"
-            ).fetchall()
+        rows = self._conn.execute(
+            "select id, key, symbol, venue, kind, tick_size, multiplier, session_profile_id, "
+            "watched from instrument order by id"
+        ).fetchall()
         return [_instrument(r) for r in rows]
 
     def feed_states(self) -> dict[int, FeedRow]:
-        with exact_connection(self._pool()) as conn:
-            rows = conn.execute(f"select {_FEED_COLUMNS} from feed_status").fetchall()  # noqa: S608
+        rows = self._conn.execute(f"select {_FEED_COLUMNS} from feed_status").fetchall()  # noqa: S608
         return {r[0]: _feed_row(r) for r in rows}
 
     def read_candles(
@@ -356,11 +344,10 @@ class PostgresCandleStore:
             where.append("ts_open < %s")
             params.append(end)
         params.append(limit)
-        with exact_connection(self._pool()) as conn:
-            rows = conn.execute(
-                f"{_SELECT} where {' and '.join(where)} order by ts_open desc limit %s",
-                params,
-            ).fetchall()
+        rows = self._conn.execute(
+            f"{_SELECT} where {' and '.join(where)} order by ts_open desc limit %s",
+            params,
+        ).fetchall()
         return _frame(rows)
 
     def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None:
@@ -370,8 +357,59 @@ class PostgresCandleStore:
         return Candle(**frame.row(0, named=True))
 
     def data_version(self, instrument_id: int, tf: Timeframe) -> int:
+        row = self._conn.execute(
+            "select version from candle_version where instrument_id = %s and tf = %s",
+            [instrument_id, tf.value],
+        ).fetchone()
+        return 0 if row is None else int(row[0])
+
+
+class PostgresCandleStore:
+    """`MarketReader`, `CandleStore` and `FeedStore` on Postgres. The pool is looked up lazily, so
+    integration tests can pass their own."""
+
+    def __init__(self, pool: ConnectionPool | None = None) -> None:
+        self._given = pool
+
+    def _pool(self) -> ConnectionPool:
+        return self._given or get_pool()
+
+    @contextmanager
+    def session(self) -> Iterator[_PgSession]:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            yield _PgSession(conn)
+
+    # Reads ---------------------------------------------------------------------------------
+
+    def instruments(self) -> list[Instrument]:
         with exact_connection(self._pool()) as conn:
-            return pg_data_version(conn, instrument_id, tf)
+            return PgMarketReader(conn).instruments()
+
+    def feed_states(self) -> dict[int, FeedRow]:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).feed_states()
+
+    def read_candles(
+        self,
+        instrument_id: int,
+        tf: Timeframe,
+        *,
+        start: datetime | None,
+        end: datetime | None,
+        limit: int,
+    ) -> pl.DataFrame:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).read_candles(
+                instrument_id, tf, start=start, end=end, limit=limit
+            )
+
+    def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).latest_bar(instrument_id, tf)
+
+    def data_version(self, instrument_id: int, tf: Timeframe) -> int:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).data_version(instrument_id, tf)
 
     # Feed status ---------------------------------------------------------------------------
 
@@ -412,14 +450,6 @@ class PostgresCandleStore:
                 [ref_id, Jsonb(payload)],
             )
         return True
-
-
-def pg_data_version(conn: Connection[Any], instrument_id: int, tf: Timeframe) -> int:
-    row = conn.execute(
-        "select version from candle_version where instrument_id = %s and tf = %s",
-        [instrument_id, tf.value],
-    ).fetchone()
-    return 0 if row is None else int(row[0])
 
 
 def get_market_reader() -> MarketReader:

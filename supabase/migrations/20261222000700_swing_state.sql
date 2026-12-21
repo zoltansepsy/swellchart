@@ -9,6 +9,15 @@ create table swing_state (
   scale text not null check (scale in ('log', 'linear')),
   atr_period integer not null check (atr_period >= 2),
   algorithm_version integer not null,
+  -- The candle data version (candle_version, summed over the series the level is built from) and
+  -- the last processed bar as the level saw them. A different version, or a changed last bar,
+  -- means bars the level used were revised or filled in: it is rebuilt.
+  data_version bigint not null check (data_version >= 0),
+  tail_o double precision not null,
+  tail_h double precision not null,
+  tail_l double precision not null,
+  tail_c double precision not null,
+  tail_spike boolean not null,
   -- ts_open of the first and the last bar fed to the ZigZag (spike bars included).
   first_bar timestamptz not null,
   processed_through timestamptz not null,
@@ -39,3 +48,20 @@ create table swing_state (
 -- update equals a full recomputation across a database round trip.
 alter table swing_state enable row level security;
 revoke all on swing_state from anon, authenticated;
+
+-- Which extreme of a bar came first, when the 1m bars inside it decided it. Kept after the 1m bars
+-- are deleted (they stay in Postgres 90 days), so a later rebuild orders the bar the same way and
+-- results as of an earlier time do not change. h and l are the bar's values when it was decided:
+-- a revised bar is decided again.
+create table bar_order (
+  instrument_id bigint not null references instrument (id),
+  tf text not null check (tf in ('15m', '1h', '4h', '1d', '1w')),
+  ts_open timestamptz not null,
+  h double precision not null,
+  l double precision not null,
+  first text not null check (first in ('HL', 'LH')),
+  primary key (instrument_id, tf, ts_open)
+);
+
+alter table bar_order enable row level security;
+revoke all on bar_order from anon, authenticated;

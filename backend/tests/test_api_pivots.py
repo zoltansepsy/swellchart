@@ -15,7 +15,13 @@ from swellchart.domain import Sensitivity, Timeframe
 from swellchart.settings import AnalysisSettings
 from swellchart.swings.levels import level_specs
 from swellchart.swings.model import Pivot
-from swellchart.swings.store import LevelWrite, MemoryPivotStore, StoredLevel, get_pivot_store
+from swellchart.swings.store import (
+    BarFingerprint,
+    LevelWrite,
+    MemoryPivotStore,
+    StoredLevel,
+    get_pivot_store,
+)
 from swellchart.swings.zigzag import ZigZagState
 from tests.conftest import TRADER_ID, Headers, MemoryMemberStore
 from tests.data_fakes import BINANCE, T0, MemoryCandleStore
@@ -36,7 +42,13 @@ def pivots(client: TestClient) -> MemoryPivotStore:
 
 def seed(store: MemoryPivotStore, sens: Sensitivity = Sensitivity.MEDIUM) -> None:
     spec = next(s for s in level_specs(Timeframe.H1, AnalysisSettings()) if s.sensitivity is sens)
-    stored = StoredLevel(spec.key, T0, ZigZagState(processed_through=at(9)))
+    stored = StoredLevel(
+        spec.key,
+        T0,
+        ZigZagState(processed_through=at(9)),
+        0,
+        BarFingerprint(1.0, 2.0, 0.5, 1.5, False),
+    )
     from swellchart.domain import PivotKind
 
     confirmed = (
@@ -45,7 +57,7 @@ def seed(store: MemoryPivotStore, sens: Sensitivity = Sensitivity.MEDIUM) -> Non
         Pivot(at(4), 95, PivotKind.LOW, close(6)),
     )
     provisional = Pivot(at(6), 105, PivotKind.HIGH, None)
-    with store.session(BINANCE.id) as s:
+    with store.session(BINANCE.id, Timeframe.H1) as s:
         s.save(BINANCE.id, Timeframe.H1, LevelWrite(sens, stored, True, confirmed, provisional))
 
 

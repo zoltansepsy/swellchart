@@ -16,7 +16,7 @@ from swellchart.swings.step import DetectSwings, SwingResult
 from swellchart.swings.store import MemoryPivotStore
 from swellchart.swings.zigzag import detect_pivots
 from tests.data_fakes import BINANCE, BITSTAMP, T0, MemoryCandleStore, minute_bars
-from tests.swing_fakes import OhlcOrder, close, walk_rows
+from tests.swing_fakes import OhlcOrder, at, close, hl_bars, walk_rows
 
 HOUR = timedelta(hours=1)
 H1 = Timeframe.H1
@@ -51,6 +51,13 @@ class Rig:
         with self.candles.session() as s:
             s.upsert(BINANCE.id, H1, bars)
         self.stored += n
+
+    def revise(self, i: int, *, high_by: float) -> None:
+        """Change a stored bar's high, as a late 1m bar would."""
+        o, h, low, c = self.rows[i]
+        self.rows[i] = (o, h + high_by, low, c)
+        with self.candles.session() as s:
+            s.upsert(BINANCE.id, H1, minute_bars(at(i), [self.rows[i]], tf=H1))
 
     def grow(self, n: int) -> None:
         """Create and store n more bars."""
@@ -127,29 +134,103 @@ def test_incremental_runs_equal_a_cold_start() -> None:
     assert 0 < quiet < 50  # some bars confirm nothing, and some do
 
 
-def test_the_same_bar_dispatched_again_rebuilds_with_the_same_rows() -> None:
+def test_the_same_bar_dispatched_again_costs_nothing() -> None:
     rig = Rig(200)
-    rig.run(199)
+    first = rig.run(199)
     before = {s: rig.rows_of(s) for s in Sensitivity}
+    states = {s: rig.state_of(s) for s in Sensitivity}
     again = rig.run(199)
-    assert all(lv.rebuilt for lv in again.levels.values())
+    assert not any(lv.rebuilt for lv in again.levels.values())
+    assert not again.any_new_pivot
     assert {s: rig.rows_of(s) for s in Sensitivity} == before
+    assert {s: rig.state_of(s) for s in Sensitivity} == states
+    for sens, level in again.levels.items():
+        assert level.pivots == first.levels[sens].pivots
+        assert level.provisional == first.levels[sens].provisional
 
 
-def test_a_revised_bar_gives_the_corrected_pivots() -> None:
+def test_a_revised_newest_bar_rebuilds(caplog: pytest.LogCaptureFixture) -> None:
     rig = Rig(200)
     rig.run(199)
-    last = rig.candles.frame(BINANCE, H1).tail(1)
-    revised = last.with_columns((pl.col("h") + 500).alias("h"))
-    with rig.candles.session() as s:
-        s.upsert(BINANCE.id, H1, revised)
-    result = rig.run(199)
+    rig.revise(199, high_by=500)
+    with caplog.at_level(logging.INFO):
+        result = rig.run(199)
     assert all(lv.rebuilt for lv in result.levels.values())
-    full = rig.candles.frame(BINANCE, H1)
+    assert "data" in caplog.text
+    reference = cold(rig.rows, 200, rig.config)
+    for sens in Sensitivity:
+        assert rig.rows_of(sens) == reference.rows_of(sens)
+        assert any(p.price == rig.rows[199][1] for p in rig.rows_of(sens).values())
+
+
+def test_a_burst_of_revisions_rebuilds_once() -> None:
+    rig = Rig(250)
+    rig.run(249)
+    for i in range(150, 164):  # one ingest revises 14 buckets
+        rig.revise(i, high_by=15)
+    results = [rig.run(i) for i in range(150, 164)]
+    assert [any(lv.rebuilt for lv in r.levels.values()) for r in results] == [True] + [False] * 13
+    reference = cold(rig.rows, 250, rig.config)
+    for sens in Sensitivity:
+        assert rig.rows_of(sens) == reference.rows_of(sens)
+        assert rig.state_of(sens).state.processed_through == at(249)
+
+
+def test_bars_filled_in_inside_the_processed_range_rebuild(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = Rig(300)
+    # Bars 50..199 are not loaded yet: a forward backfill that has done its first chunk only.
+    with rig.candles.session() as s:
+        s.replace_range(BINANCE.id, H1, at(50), at(200), minute_bars(T0, [], tf=H1))
+    rig.run(299)
+    with rig.candles.session() as s:  # the next chunk: nothing is dispatched
+        s.upsert(BINANCE.id, H1, minute_bars(at(50), rig.rows[50:200], tf=H1))
+    rig.grow(1)
+    with caplog.at_level(logging.INFO):
+        result = rig.run(300)
+    assert all(lv.rebuilt for lv in result.levels.values())
+    reference = cold(rig.rows, 301, rig.config)
+    for sens in Sensitivity:
+        assert rig.rows_of(sens) == reference.rows_of(sens)
+        assert rig.state_of(sens).state == reference.state_of(sens).state
+
+
+def test_an_older_as_of_never_moves_the_table_back() -> None:
+    rig = Rig(250)
+    rig.run(249)
+    rig.revise(230, high_by=40)
+    result = rig.run(230)  # the revised bucket is dispatched again
+    assert all(lv.rebuilt for lv in result.levels.values())
+    final = cold(rig.rows, 250, rig.config)
+    prefix = cold(rig.rows, 231, rig.config).candles.frame(BINANCE, H1)
+    window_start = at(231 - LOOKBACK)
     for spec in level_specs(H1, rig.config):
-        expected = detect_pivots(full, spec, OhlcOrder())
-        assert result.levels[spec.sensitivity].provisional == expected.provisional
-        assert any(p.price == last["h"][0] + 500 for p in rig.rows_of(spec.sensitivity).values())
+        sens = spec.sensitivity
+        # The table is what a full recomputation gives, up to the newest bar...
+        assert rig.rows_of(sens) == final.rows_of(sens)
+        assert rig.state_of(sens).state.processed_through == at(249)
+        # ...and the result is as of bar 230, so it sees nothing later.
+        expected = detect_pivots(prefix, spec, OhlcOrder())
+        assert result.levels[sens].pivots == tuple(
+            p for p in expected.pivots if p.ts >= window_start
+        )
+        assert result.levels[sens].provisional == expected.provisional
+
+
+def test_an_older_bucket_dispatched_again_with_unchanged_data_gives_its_own_result() -> None:
+    rig = Rig(250)
+    rig.run(249)
+    before = {s: rig.rows_of(s) for s in Sensitivity}
+    result = rig.run(230)
+    assert not result.any_new_pivot
+    assert {s: rig.rows_of(s) for s in Sensitivity} == before
+    prefix = cold(rig.rows, 231, rig.config).candles.frame(BINANCE, H1)
+    for spec in level_specs(H1, rig.config):
+        expected = detect_pivots(prefix, spec, OhlcOrder())
+        level = result.levels[spec.sensitivity]
+        assert level.pivots == tuple(p for p in expected.pivots if p.ts >= at(231 - LOOKBACK))
+        assert level.provisional == expected.provisional
 
 
 def test_changing_one_threshold_rebuilds_only_that_level(caplog: pytest.LogCaptureFixture) -> None:
@@ -195,7 +276,7 @@ def test_older_history_added_by_a_backfill_rebuilds(caplog: pytest.LogCaptureFix
     with caplog.at_level(logging.INFO):
         result = rig.run(250)
     assert all(lv.rebuilt for lv in result.levels.values())
-    assert "history" in caplog.text
+    assert "data" in caplog.text
     assert rig.state_of(Sensitivity.MEDIUM).first_bar == T0
 
 
@@ -231,7 +312,7 @@ def test_the_btc_wave_series_is_composed_from_bitstamp_history(
         result = run_bar_close(
             BarClose(BINANCE.key, d1, day + timedelta(days=261), config), steps
         ).results["swings"]
-    assert "history" in caplog.text
+    assert "data" in caplog.text
     assert all(lv.rebuilt for lv in result.levels.values())
     assert pivots.states[key].first_bar == day
 
@@ -265,7 +346,7 @@ def test_results_as_of_t_do_not_change_when_later_bars_arrive() -> None:
 def test_the_session_takes_the_instruments_lock() -> None:
     rig = Rig(120)
     rig.run(119)
-    assert rig.pivots.locks == [BINANCE.id]
+    assert rig.pivots.locks == [(BINANCE.id, H1)]
 
 
 def test_one_minute_bars_have_no_swings() -> None:
@@ -286,3 +367,90 @@ def test_the_step_needs_the_data_steps_bars() -> None:
         DetectSwings(MemoryPivotStore(), MemoryCandleStore())(
             BarClose(BINANCE.key, H1, T0, AnalysisSettings())
         )
+
+
+def test_the_order_decided_from_1m_bars_survives_their_deletion() -> None:
+    candles = MemoryCandleStore()
+    pivots = MemoryPivotStore()
+    config = AnalysisSettings.from_overrides(
+        {"swings": {"sensitivity": {"1h": ["10%", "10%", "10%"]}}}
+    )
+    # Bar 3 is an outside bar: its open and close are in the middle, so the OHLC rule says "LH".
+    rows = [
+        (100.0, 99.0),
+        (105.0, 103.0),
+        (110.0, 108.0),
+        (105.0, 112.0, 98.0, 105.0),
+        (100.0, 99.0),
+    ]
+    with candles.session() as s:
+        s.upsert(BINANCE.id, H1, hl_bars(rows))
+        # Its 1m bars say the high came first.
+        minutes = [(105.0, 112.0, 104.0, 106.0)] + [(106.0, 107.0, 104.0, 105.0)] * 30
+        minutes += [(105.0, 105.0, 98.0, 100.0)] + [(100.0, 106.0, 99.0, 105.0)] * 28
+        s.upsert(BINANCE.id, Timeframe.M1, minute_bars(at(3), minutes))
+    steps: list[Step] = [LoadBars(candles), DetectSwings(pivots, candles)]  # the real MinuteOrder
+
+    def served(t: datetime) -> list[tuple[int, str, float]]:
+        got = pivots.read(
+            BINANCE.id, H1, sensitivities=[Sensitivity.MEDIUM], start=None, end=None,
+            confirmed_by=t, limit=100,
+        )[Sensitivity.MEDIUM]  # fmt: skip
+        return [(p.ts.hour, p.kind.value, p.price) for p in got.pivots]
+
+    run_bar_close(BarClose(BINANCE.key, H1, close(4), config), steps)
+    live = served(close(4))
+    assert live == [(10, "L", 99.0), (13, "H", 112.0)]
+    assert pivots.orders[(BINANCE.id, H1)][at(3)].first == "HL"
+    # Much later the 1m bars are gone, bar 0 is revised (a high that is not a pivot) and bar 5
+    # closes: the levels rebuild, and the stored order still decides bar 3.
+    with candles.session() as s:
+        s.replace_range(BINANCE.id, Timeframe.M1, T0, T0 + timedelta(days=1), minute_bars(T0, []))
+        s.upsert(BINANCE.id, H1, hl_bars([(100.5, 99.0)], start=at(0)))
+        s.upsert(BINANCE.id, H1, hl_bars([(101.0, 100.0)], start=at(5)))
+    result = run_bar_close(BarClose(BINANCE.key, H1, close(5), config), steps).results["swings"]
+    assert result.levels[Sensitivity.MEDIUM].rebuilt
+    assert served(close(4)) == live
+    assert pivots.orders[(BINANCE.id, H1)][at(3)].first == "HL"
+
+
+def test_binance_bars_added_before_its_first_bar_rebuild_the_composed_series(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rows = walk_rows(261, 8)
+    day = datetime(2026, 1, 5, tzinfo=UTC)
+    d1 = Timeframe.D1
+
+    def daily(first: int, last: int) -> pl.DataFrame:
+        return minute_bars(day + timedelta(days=first), rows[first:last], tf=d1)
+
+    def run(candles: MemoryCandleStore, pivots: MemoryPivotStore, last: int) -> SwingResult:
+        steps: list[Step] = [
+            LoadBars(candles),
+            DetectSwings(pivots, candles, order_factory=lambda *_: OhlcOrder()),
+        ]
+        bar = BarClose(BINANCE.key, d1, day + timedelta(days=last + 1), settings())
+        result = run_bar_close(bar, steps).results["swings"]
+        assert isinstance(result, SwingResult)
+        return result
+
+    candles, pivots = MemoryCandleStore(), MemoryPivotStore()
+    with candles.session() as s:
+        s.upsert(BITSTAMP.id, d1, daily(50, 150))
+        s.upsert(BINANCE.id, d1, daily(150, 260))
+    run(candles, pivots, 259)
+    # Binance data for days 100..149 arrives: later than Bitstamp's first bar, earlier than
+    # Binance's own, so the middle of the composed series changes (Binance replaces Bitstamp).
+    changed = daily(100, 150).with_columns((pl.col("h") + 30).alias("h"))
+    with candles.session() as s:
+        s.upsert(BINANCE.id, d1, changed)
+        s.upsert(BINANCE.id, d1, daily(260, 261))
+    with caplog.at_level(logging.INFO):
+        result = run(candles, pivots, 260)
+    assert all(lv.rebuilt for lv in result.levels.values())
+    assert "data" in caplog.text
+    reference_pivots = MemoryPivotStore()
+    run(candles, reference_pivots, 260)
+    for sens in Sensitivity:
+        key = (BINANCE.id, d1, sens)
+        assert pivots.pivots[key] == reference_pivots.pivots[key]

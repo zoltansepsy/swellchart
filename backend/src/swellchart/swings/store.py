@@ -11,21 +11,45 @@ from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from psycopg import Connection
 from psycopg_pool import ConnectionPool
 
+from swellchart.data.store import MarketReader, PgMarketReader
+from swellchart.data.timeframes import ORDER
 from swellchart.db import exact_connection, get_pool
 from swellchart.domain import Direction, PivotKind, Sensitivity, Timeframe
 from swellchart.indicators import WilderState
 from swellchart.settings import PriceScale
 from swellchart.swings.levels import LevelKey
 from swellchart.swings.model import Pivot
-from swellchart.swings.zigzag import Extreme, ZigZagState
+from swellchart.swings.zigzag import BarOrder, Extreme, ZigZagState
 
-# Advisory-lock namespace for per-instrument swing writes (data.store uses 6).
+# Advisory-lock namespace for swing writes, one lock per (instrument, timeframe): data.store uses
+# 6 for ingest.
 SWING_LOCK_NAMESPACE = 7
+
+
+def lock_key(instrument_id: int, tf: Timeframe) -> int:
+    return instrument_id * len(ORDER) + ORDER.index(tf)
+
+
+class BarFingerprint(NamedTuple):
+    """A bar's values, to notice that the last processed bar was revised."""
+
+    o: float
+    h: float
+    l: float  # noqa: E741
+    c: float
+    is_spike: bool
+
+
+class StoredOrder(NamedTuple):
+    ts_open: datetime
+    h: float
+    l: float  # noqa: E741
+    first: BarOrder
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +57,8 @@ class StoredLevel:
     key: LevelKey
     first_bar: datetime
     state: ZigZagState  # processed_through is never None here
+    data_version: int  # of the series the level was built from, when it was last updated
+    tail: BarFingerprint  # the bar at state.processed_through, as the level saw it
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,15 +81,29 @@ class LevelRead:
 
 
 class PivotSession(Protocol):
-    """One connection, one transaction, the instrument's lock held."""
+    """One connection, one transaction, the (instrument, timeframe) lock held."""
+
+    @property
+    def reader(self) -> MarketReader | None:
+        """Candle reads on the session's own connection (a second pool connection under the lock
+        could starve the pool). None: the caller supplies one (in-memory stores)."""
+        ...
 
     def load(self, instrument_id: int, tf: Timeframe) -> dict[Sensitivity, StoredLevel]: ...
 
     def save(self, instrument_id: int, tf: Timeframe, write: LevelWrite) -> None: ...
 
+    def load_orders(self, instrument_id: int, tf: Timeframe) -> dict[datetime, StoredOrder]: ...
+
+    def save_orders(
+        self, instrument_id: int, tf: Timeframe, orders: Sequence[StoredOrder]
+    ) -> None: ...
+
 
 class PivotStore(Protocol):
-    def session(self, instrument_id: int) -> AbstractContextManager[PivotSession]: ...
+    def session(
+        self, instrument_id: int, tf: Timeframe
+    ) -> AbstractContextManager[PivotSession]: ...
 
     def read(
         self,
@@ -95,6 +135,12 @@ _STATE_COLUMNS = (
     "scale",
     "atr_period",
     "algorithm_version",
+    "data_version",
+    "tail_o",
+    "tail_h",
+    "tail_l",
+    "tail_c",
+    "tail_spike",
     "first_bar",
     "processed_through",
     "trend",
@@ -141,6 +187,8 @@ def _state_params(
         k.scale,
         k.atr_period,
         k.version,
+        stored.data_version,
+        *stored.tail,
         stored.first_bar,
         s.processed_through,
         None if s.trend is None else s.trend.value,
@@ -175,6 +223,32 @@ def _pivot_row(
 class _PgPivotSession:
     def __init__(self, conn: Connection[Any]) -> None:
         self._conn = conn
+        self._reader = PgMarketReader(conn)
+
+    @property
+    def reader(self) -> MarketReader:
+        return self._reader
+
+    def load_orders(self, instrument_id: int, tf: Timeframe) -> dict[datetime, StoredOrder]:
+        rows = self._conn.execute(
+            "select ts_open, h, l, first from bar_order where instrument_id = %s and tf = %s",
+            [instrument_id, tf.value],
+        ).fetchall()
+        return {
+            ts.astimezone(UTC): StoredOrder(ts.astimezone(UTC), h, lo, first)
+            for ts, h, lo, first in rows
+        }
+
+    def save_orders(self, instrument_id: int, tf: Timeframe, orders: Sequence[StoredOrder]) -> None:
+        if not orders:
+            return
+        with self._conn.cursor() as cur:
+            cur.executemany(
+                "insert into bar_order (instrument_id, tf, ts_open, h, l, first) "
+                "values (%s, %s, %s, %s, %s, %s) on conflict (instrument_id, tf, ts_open) "
+                "do update set h = excluded.h, l = excluded.l, first = excluded.first",
+                [(instrument_id, tf.value, o.ts_open, o.h, o.l, o.first) for o in orders],
+            )
 
     def load(self, instrument_id: int, tf: Timeframe) -> dict[Sensitivity, StoredLevel]:
         rows = self._conn.execute(
@@ -184,9 +258,11 @@ class _PgPivotSession:
         ).fetchall()
         out: dict[Sensitivity, StoredLevel] = {}
         for row in rows:
-            (sens, threshold, scale, period, version, first, through, trend) = row[:8]
-            h_ts, h_price, h_theta, l_ts, l_price, l_theta = row[8:14]
-            atr_value, atr_seen, atr_total, prev_close = row[14:18]
+            sens, threshold, scale, period, version, data_version = row[:6]
+            tail = BarFingerprint(*row[6:11])
+            first, through, trend = row[11:14]
+            h_ts, h_price, h_theta, l_ts, l_price, l_theta = row[14:20]
+            atr_value, atr_seen, atr_total, prev_close = row[20:24]
             state = ZigZagState(
                 processed_through=_utc(through),
                 trend=None if trend is None else Direction(trend),
@@ -196,7 +272,9 @@ class _PgPivotSession:
                 prev_close=prev_close,
             )
             key = LevelKey(threshold, scale, period, version)
-            out[Sensitivity(sens)] = StoredLevel(key, first.astimezone(UTC), state)
+            out[Sensitivity(sens)] = StoredLevel(
+                key, first.astimezone(UTC), state, data_version, tail
+            )
         return out
 
     def save(self, instrument_id: int, tf: Timeframe, write: LevelWrite) -> None:
@@ -232,11 +310,11 @@ class PostgresPivotStore:
         return self._given or get_pool()
 
     @contextmanager
-    def session(self, instrument_id: int) -> Iterator[_PgPivotSession]:
+    def session(self, instrument_id: int, tf: Timeframe) -> Iterator[_PgPivotSession]:
         with exact_connection(self._pool()) as conn, conn.transaction():
             conn.execute(
                 "select pg_advisory_xact_lock(%s::int, %s::int)",
-                [SWING_LOCK_NAMESPACE, instrument_id],
+                [SWING_LOCK_NAMESPACE, lock_key(instrument_id, tf)],
             )
             yield _PgPivotSession(conn)
 
@@ -299,6 +377,18 @@ class _MemorySession:
     def __init__(self, store: MemoryPivotStore) -> None:
         self._store = store
 
+    @property
+    def reader(self) -> MarketReader | None:
+        return None
+
+    def load_orders(self, instrument_id: int, tf: Timeframe) -> dict[datetime, StoredOrder]:
+        return dict(self._store.orders.get((instrument_id, tf), {}))
+
+    def save_orders(self, instrument_id: int, tf: Timeframe, orders: Sequence[StoredOrder]) -> None:
+        self._store.orders.setdefault((instrument_id, tf), {}).update(
+            {o.ts_open: o for o in orders}
+        )
+
     def load(self, instrument_id: int, tf: Timeframe) -> dict[Sensitivity, StoredLevel]:
         return {
             sens: level
@@ -325,11 +415,12 @@ class MemoryPivotStore:
     def __init__(self) -> None:
         self.pivots: dict[tuple[int, Timeframe, Sensitivity], dict[datetime, Pivot]] = {}
         self.states: dict[tuple[int, Timeframe, Sensitivity], StoredLevel] = {}
-        self.locks: list[int] = []
+        self.orders: dict[tuple[int, Timeframe], dict[datetime, StoredOrder]] = {}
+        self.locks: list[tuple[int, Timeframe]] = []
 
     @contextmanager
-    def session(self, instrument_id: int) -> Iterator[_MemorySession]:
-        self.locks.append(instrument_id)
+    def session(self, instrument_id: int, tf: Timeframe) -> Iterator[_MemorySession]:
+        self.locks.append((instrument_id, tf))
         yield _MemorySession(self)
 
     def read(

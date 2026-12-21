@@ -1,15 +1,17 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import polars as pl
 
 from swellchart.data.timeframes import DURATION
 from swellchart.domain import Timeframe
-from swellchart.swings.intrabar import MinuteOrder, ohlc_order
+from swellchart.swings.intrabar import DecidedOrders, MinuteOrder, ohlc_order
+from swellchart.swings.store import StoredOrder
 from swellchart.swings.zigzag import BarRow
 from tests.data_fakes import BINANCE, T0, MemoryCandleStore, minute_bars
 
+HOUR = timedelta(hours=1)
 HOUR_BAR = BarRow(T0, 100.0, 110.0, 90.0, 100.0, None)  # an H1 bar from T0: high 110, low 90
 
 
@@ -118,3 +120,61 @@ def test_only_the_bars_own_minutes_are_read() -> None:
         MinuteOrder(store, BINANCE, Timeframe.H1)(BarRow(T0, 108.0, 110.0, 90.0, 95.0, None))
         == "HL"
     )
+
+
+def hour_minutes(first: str) -> list[tuple[float, float, float, float]]:
+    high = (100.0, 110.0, 99.0, 100.0)
+    low = (100.0, 101.0, 90.0, 95.0)
+    return [FLAT, high, low] if first == "HL" else [FLAT, low, high]
+
+
+def test_many_bars_are_decided_from_one_query() -> None:
+    store = Reads()
+    with store.session() as s:
+        for i, first in enumerate(["HL", "LH", "HL"]):
+            s.upsert(BINANCE.id, Timeframe.M1, minute_bars(T0 + i * HOUR, hour_minutes(first)))
+    end = T0 + 3 * HOUR
+    order = MinuteOrder(store, BINANCE, Timeframe.H1, DecidedOrders(dict), end)
+    # Asked out of order too: bar 0 first, then a later one, then an earlier one again.
+    got = [order(HOUR_BAR._replace(ts_open=T0 + i * HOUR)) for i in (0, 2, 1, 0)]
+    assert got == ["HL", "HL", "LH", "HL"]
+    assert store.reads == 1
+
+
+def test_bars_without_1m_data_are_answered_without_more_queries() -> None:
+    store = Reads()
+    with store.session() as s:
+        s.upsert(BINANCE.id, Timeframe.M1, minute_bars(T0 + 5 * HOUR, hour_minutes("HL")))
+    order = MinuteOrder(store, BINANCE, Timeframe.H1, DecidedOrders(dict), T0 + 6 * HOUR)
+    old = BarRow(T0, 108.0, 110.0, 90.0, 95.0, None)
+    assert [order(old._replace(ts_open=T0 + i * HOUR)) for i in range(4)] == ["HL"] * 4
+    assert store.reads == 1  # one range query; nothing in it covers the old bars
+
+
+def test_decided_orders_are_kept_and_reused() -> None:
+    stored = {T0: StoredOrder(T0, 110.0, 90.0, "LH")}
+    decided = DecidedOrders(lambda: stored)
+    store = Reads()
+    with store.session() as s:
+        s.upsert(BINANCE.id, Timeframe.M1, minute_bars(T0, hour_minutes("HL")))
+    order = MinuteOrder(store, BINANCE, Timeframe.H1, decided, T0 + HOUR)
+    # The stored order wins, and no 1m bars are read for it.
+    assert order(HOUR_BAR) == "LH"
+    assert store.reads == 0
+    assert decided.new == []
+    # The bar was revised (its high differs): decided again from the 1m bars, and kept.
+    revised = HOUR_BAR._replace(h=111.0)
+    s2 = Reads()
+    with s2.session() as s:
+        s.upsert(BINANCE.id, Timeframe.M1, minute_bars(T0, hour_minutes("HL")))
+    order = MinuteOrder(s2, BINANCE, Timeframe.H1, decided, T0 + HOUR)
+    # No minute reaches 111, so it falls back to OHLC and nothing is kept for it.
+    assert order(revised) == ohlc_order(100.0, 111.0, 90.0, 100.0)
+    assert decided.new == []
+    # A decision made from 1m bars is kept.
+    other = HOUR_BAR._replace(ts_open=T0 + HOUR)
+    with s2.session() as s:
+        s.upsert(BINANCE.id, Timeframe.M1, minute_bars(T0 + HOUR, hour_minutes("LH")))
+    order = MinuteOrder(s2, BINANCE, Timeframe.H1, decided, T0 + 2 * HOUR)
+    assert order(other) == "LH"
+    assert decided.new == [StoredOrder(T0 + HOUR, 110.0, 90.0, "LH")]
