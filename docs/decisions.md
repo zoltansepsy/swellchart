@@ -3,6 +3,99 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-21 · App shell (UI·1, #8)
+
+- **No separate mockup for the shell** (decided by the orchestrator). It is designed straight from the
+  spec's principles, visual language and layout. The owner reviews it in Storybook (theme and palette in
+  the toolbar) and on the pull request's Vercel preview; the stories stand in for the mockups the UX
+  quality bar asks for.
+- **Layout per breakpoint**, decided in one place (`web/src/app/layout.ts`) at Tailwind's `md` (768 px)
+  and `xl` (1280 px):
+  - Desktop: a header with the screen tabs; a narrow docked left rail with the watchlist, timeframes and
+    overlay toggles; the chart; an inspector on the right and a bottom drawer with Gaps and Plans, both
+    laid over the chart; the copilot drawer.
+  - Tablet: an icon rail for the screens, and one side panel (Watchlist or Details) that slides over the
+    chart.
+  - Phone: full-width content, a bottom tab bar, and details and the market picker in draggable bottom
+    sheets. A phone turned to landscape (landscape, at most 500 px high, touch screen) hides every bar
+    and shows the chart; turning it back returns to the screen it came from.
+- **Decided by the owner: on desktop the inspector and the bottom drawer slide over the chart**, as the
+  spec's first design principle says, instead of docking and shrinking it. Only the left rail is docked,
+  and it is narrow. The chart keeps its full size underneath, and the panels are closed by default: they
+  open when the user opens them (header buttons "Inspector" and "Gaps and plans") or selects something,
+  never on a live update (principle 5). The drawer has no strip when closed, so it does not cover the
+  chart's time axis. A panel covers the newest bars at the chart's right edge while it is open; closing
+  it is one click.
+- **Decided by the owner: timeframe keys follow the spec's order:** 1 = 15m, 2 = 1h, 3 = 4h, 4 = 1d,
+  5 = 1w, and every picker lists them in that order. Digits also match by physical key (AZERTY), and
+  [ and ] also work when typed with AltGr, as on Hungarian or German keyboards. Shortcuts are ignored
+  while typing in a field.
+- **Decided by the owner: number format** is grouping with commas and a full stop for decimals
+  (104,250.50) for everyone until a display setting exists, and 24-hour times in the browser's time
+  zone. Prices show as many decimals as the tick size has.
+- **UI state** (`web/src/stores/ui.ts`, Zustand): instrument, timeframe, overlay toggles, the selection
+  (one scenario, plan or gap), the ranked scenario ids that [ and ] step through (set by the scenario
+  screens), and the panels. Saved in the browser: theme, palette, instrument, timeframe, overlays,
+  inspector and drawer. Changing the instrument clears the selection; changing the timeframe clears a
+  selected scenario.
+- **Default instrument:** `BTCUSDT@binance-spot`, the wave series (`wave_series_btc`), so the chart and
+  the scenarios agree; otherwise the first watched instrument.
+- **Instruments come from `GET /instruments`** (built in M1·1, #6), with their types in
+  `web/src/lib/market.ts`: the watched instruments in id order, each with its feed status and last bar
+  time. The watchlist shows them in that order and marks a stale feed with a word and an icon. Until the
+  endpoint exists the watchlist shows its error state.
+- **Live events.** One Realtime channel per signed-in member, on inserts into `event`; row-level security
+  decides which rows arrive. Each event refreshes the queries under its type's root keys: scenario →
+  `scenarios` and `analysis`; gap → `gaps` and `analysis`; plan → `plans`; alert → `alerts`; health →
+  `instruments`. Refreshes are batched for 250 ms, so a burst of bar-close events refetches once. Every
+  query key starts with a root from `web/src/lib/queryKeys.ts`; a query outside them never refreshes
+  live.
+- **Feed status has one source: the instruments list.** It arrives with `GET /instruments` when the page
+  opens (`feed_status`, `last_bar_close`); a `health` event (`{ kind: "feed", instrument, status: "live" |
+  "stale", last_bar_close, since }`) patches the cached list at once and the list is then refetched. The
+  banner and the watchlist read only that list. The browser reads `event` only through Realtime, as the
+  spec says.
+- **Reconnects.** supabase-js rejoins the channel by itself. When it does, the app refetches every
+  active query except `/me` (refetching `/me` could swap the app for an error card if the API blinked).
+  Events that happened while disconnected are not shown in the tray; their data is refetched. When the
+  browser comes back online or the tab becomes visible, a channel that is not live is opened again. On
+  the first connection the instruments list is refetched once, so a feed that went stale between the
+  first read and the subscription still shows.
+- **Event payloads:** besides the health payload above, any event may carry an optional one-line
+  `payload.summary` for the notification tray; without it the tray shows the event type and the
+  instrument. Event types the app does not know are ignored.
+- **Notification tray:** the events received in this session (at most 50), newest first, with an unread
+  count on the bell; no toasts or pop-ups. Choosing a scenario, plan or gap event selects it.
+- **Signing in as someone else clears more than the query cache:** the tray and the selection are
+  cleared too, so a shared browser never shows the previous user's plan or alert events.
+- **Stale-data banner:** laid over the top of the chart, so it never pushes the chart down. It names each
+  stale feed and the time of its last bar, and also shows when live updates have been disconnected for
+  10 seconds.
+- **Retries:** queries retry network errors and 502, 503 or 504 up to twice. Other API errors (401, 403,
+  404, 500, 501) show the error state at once, with a Try again button.
+- **Bottom sheets** use Radix Dialog with Motion's drag (both already in the stack), not vaul. The
+  handle is also a button, so a sheet can be resized from the keyboard.
+- **The PWA is hand-written:** `public/manifest.webmanifest`, PNG icons made from the favicon by
+  `web/scripts/make-icons.mjs`, and `public/sw.js`. No `vite-plugin-pwa`: it brings Workbox, and its
+  support for Vite 8 is unconfirmed. The service worker caches only the hashed build files under
+  `/assets/` and the HTML shell (network first, used only offline). It never handles another origin (the
+  API, Supabase, exchanges), a request other than GET, or any other path, so no user's data is ever
+  stored and nothing can leak between users. It is registered only in production builds, and Vercel
+  serves `sw.js` with `Cache-Control: no-cache`. To retire it, deploy a `sw.js` that unregisters itself.
+- **Theme colour:** the manifest and `<meta name="theme-color">` use hex copies of the `--background`
+  token (`web/src/pwa/themeColor.ts`); a unit test checks they still match the token.
+- **Screenshot tests take Storybook stories, not the running app.** The static Storybook build needs no
+  API, Supabase or sign-in; stories seed the query cache and the stores. The shell's stories use
+  stand-in screens, so its baselines change only when the shell changes; each screen adds its own
+  screenshots. The clock is fixed, so times such as "no new bar since 13:58" never change.
+- **Baselines are made in the image CI uses:** `mcr.microsoft.com/playwright:v1.66.1-noble`, where the
+  version is `@playwright/test` in `web/package.json`, pinned exactly (a unit test checks `ci.yml` names
+  the same tag). `pnpm visual:update` builds Storybook and writes baselines inside that image with
+  Docker; CI's `visual` job runs in the same image and never writes them. Always `--workers=2` (memory
+  on the dev machine). Snapshot names have no platform suffix because they are only ever made in that
+  image. With rootless Docker the script runs as the container's root, which is the host user.
+- **Supersedes** the M0 entry that deferred Playwright and the PWA manifest.
+
 ## 2026-12-21 · Sizing engine (M6·1, #7)
 
 - **Bybit BTCUSDT facts, as of 2026-12-21** (public V5 API: `GET /v5/market/instruments-info` and
@@ -416,6 +509,6 @@ Superseded in part by Users and access, above: members in `private.app_user` rep
 - **Storybook 11** with the docs and accessibility add-ons, and theme and palette switches in its
   toolbar.
 - **Deferred:** Playwright screenshot tests and the PWA manifest come with the first real screens
-  (M2 and M3). Until then there is nothing worth taking screenshots of.
+  (M2 and M3). Until then there is nothing worth taking screenshots of. (Superseded by App shell, above.)
 - **Bundle size.** The main bundle is about 200 kB gzipped (Supabase client, React, Radix). Split it
   further before checking the spec's Lighthouse target.
