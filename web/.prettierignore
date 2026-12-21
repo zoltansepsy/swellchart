@@ -2,3 +2,7 @@ dist
 pnpm-lock.yaml
 src/components/ui
 storybook-static
+test-results
+playwright-report
+blob-report
+visual/__screenshots__

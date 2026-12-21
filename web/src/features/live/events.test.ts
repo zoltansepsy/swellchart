@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  describeEvent,
+  EVENT_INVALIDATES,
+  EVENT_TYPES,
+  isEventRow,
+  parseHealth,
+  type EventRow,
+} from '@/features/live/events'
+import { events } from '@/test/fixtures'
+
+const row = (partial: Partial<EventRow>): EventRow => ({
+  id: 1,
+  ts: '2026-12-21T12:00:00Z',
+  type: 'health',
+  ref_id: null,
+  user_id: null,
+  payload: {},
+  ...partial,
+})
+
+describe('isEventRow', () => {
+  it('accepts a complete row', () => {
+    for (const e of events) expect(isEventRow(e)).toBe(true)
+  })
+  it('rejects unknown types and malformed rows', () => {
+    expect(isEventRow({ ...events[0], type: 'mystery' })).toBe(false)
+    expect(isEventRow({ ...events[0], id: '1' })).toBe(false)
+    expect(isEventRow({ ...events[0], payload: null })).toBe(false)
+    expect(isEventRow({ ...events[0], payload: [] })).toBe(false)
+    expect(isEventRow({ ...events[0], ref_id: 5 })).toBe(false)
+    expect(isEventRow(null)).toBe(false)
+    expect(isEventRow('x')).toBe(false)
+  })
+})
+
+describe('EVENT_INVALIDATES', () => {
+  it('maps each type to its query roots', () => {
+    expect(EVENT_INVALIDATES.scenario).toEqual([['scenarios'], ['analysis']])
+    expect(EVENT_INVALIDATES.gap).toEqual([['gaps'], ['analysis']])
+    expect(EVENT_INVALIDATES.plan).toEqual([['plans']])
+    expect(EVENT_INVALIDATES.alert).toEqual([['alerts']])
+    expect(EVENT_INVALIDATES.health).toEqual([['instruments']])
+    expect(Object.keys(EVENT_INVALIDATES).sort()).toEqual([...EVENT_TYPES].sort())
+  })
+})
+
+describe('parseHealth', () => {
+  const payload = {
+    kind: 'feed',
+    instrument: 'ES@cme-continuous',
+    status: 'stale',
+    last_bar_close: '2026-12-21T13:00:00Z',
+    since: '2026-12-21T13:05:00Z',
+  }
+  it('reads a feed change', () => {
+    expect(parseHealth(row({ payload }))).toEqual({
+      instrument: 'ES@cme-continuous',
+      status: 'stale',
+      lastBarClose: '2026-12-21T13:00:00Z',
+      since: '2026-12-21T13:05:00Z',
+    })
+    expect(parseHealth(row({ payload: { ...payload, status: 'live' } }))?.status).toBe('live')
+  })
+  it('falls back to ref_id for the instrument and to null for missing times', () => {
+    const change = parseHealth(
+      row({ ref_id: 'NQ@cme-continuous', payload: { kind: 'feed', status: 'live' } }),
+    )
+    expect(change).toEqual({
+      instrument: 'NQ@cme-continuous',
+      status: 'live',
+      lastBarClose: null,
+      since: null,
+    })
+  })
+  it('ignores anything else', () => {
+    expect(parseHealth(row({ payload: { ...payload, kind: 'queue' } }))).toBeNull()
+    expect(parseHealth(row({ payload: { ...payload, status: 'weird' } }))).toBeNull()
+    expect(parseHealth(row({ payload: { kind: 'feed', status: 'live' } }))).toBeNull()
+    expect(parseHealth(row({ type: 'alert', payload }))).toBeNull()
+  })
+})
+
+describe('describeEvent', () => {
+  const nameFor = (key: string) => (key === 'BTC@cme-continuous' ? 'BTC · CME continuous' : key)
+  it('prefers the payload summary', () => {
+    expect(describeEvent(events[0]!)).toEqual({
+      title: 'Wave count update',
+      detail: '1d: the leading count is now an impulse up in wave (3)',
+    })
+  })
+  it('titles health events and names the instrument', () => {
+    expect(describeEvent(events[3]!, nameFor)).toEqual({
+      title: 'Feed stale',
+      detail: 'BTC · CME continuous',
+    })
+    const live = row({ payload: { kind: 'feed', instrument: 'ES@x-spot', status: 'live' } })
+    expect(describeEvent(live).title).toBe('Feed live again')
+  })
+  it('falls back to a known instrument, else nothing', () => {
+    const known = row({ type: 'alert', payload: { instrument: 'BTC@cme-continuous' } })
+    expect(describeEvent(known, nameFor)).toEqual({
+      title: 'Alert',
+      detail: 'BTC · CME continuous',
+    })
+    expect(describeEvent(row({ type: 'alert', ref_id: 'unknown' }), nameFor).detail).toBeNull()
+  })
+})

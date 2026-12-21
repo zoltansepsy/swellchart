@@ -1,0 +1,172 @@
+import { Bot, ChevronDown, PanelBottom, PanelRight, Search, Settings } from 'lucide-react'
+import { NavLink } from 'react-router'
+
+import type { LayoutMode } from '@/app/layout'
+import { HeaderNav } from '@/app/shell/ScreenNav'
+import { TimeframePicker } from '@/app/shell/TimeframePicker'
+import { Button } from '@/components/ui/button'
+import { ConnectionStatus } from '@/features/live/ConnectionStatus'
+import { NotificationTray } from '@/features/live/NotificationTray'
+import { modKeyLabel } from '@/lib/platform'
+import { useUi } from '@/stores/ui'
+
+function Logo({ withName }: { withName: boolean }) {
+  return (
+    <span className="flex items-center gap-2 font-semibold">
+      <img src="/favicon.svg" alt="" className="size-6" />
+      {withName ? 'Swellchart' : <span className="sr-only">Swellchart</span>}
+    </span>
+  )
+}
+
+/** The market button of tablet and phone: the instrument and timeframe, opening the market panel. */
+function MarketButton({ onClick, pressed }: { onClick: () => void; pressed?: boolean }) {
+  const instrument = useUi((s) => s.instrument)
+  const timeframe = useUi((s) => s.timeframe)
+  const symbol = instrument?.split('@')[0] ?? 'Market'
+  return (
+    <Button variant="ghost" size="sm" aria-pressed={pressed} onClick={onClick}>
+      <span className="price">
+        {symbol} · {timeframe}
+      </span>
+      <ChevronDown aria-hidden />
+    </Button>
+  )
+}
+
+function SearchButton({ withLabel }: { withLabel: boolean }) {
+  const setPaletteOpen = useUi((s) => s.setPaletteOpen)
+  if (!withLabel)
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Search"
+        onClick={() => setPaletteOpen(true)}
+      >
+        <Search />
+      </Button>
+    )
+  return (
+    <Button variant="outline" size="sm" onClick={() => setPaletteOpen(true)}>
+      <Search aria-hidden />
+      Search…
+      <kbd aria-hidden className="price ml-2 text-xs text-muted-foreground">
+        {modKeyLabel()} K
+      </kbd>
+    </Button>
+  )
+}
+
+function SettingsLink() {
+  return (
+    <Button variant="ghost" size="icon-sm" asChild>
+      <NavLink to="/settings" aria-label="Settings">
+        <Settings />
+      </NavLink>
+    </Button>
+  )
+}
+
+/** The top bar. What it holds depends on the layout (spec: Layout). */
+export function ShellHeader({ mode }: { mode: LayoutMode }) {
+  const inspectorOpen = useUi((s) => s.inspectorOpen)
+  const setInspectorOpen = useUi((s) => s.setInspectorOpen)
+  const drawerOpen = useUi((s) => s.drawerOpen)
+  const setDrawerOpen = useUi((s) => s.setDrawerOpen)
+  const sidePanel = useUi((s) => s.sidePanel)
+  const setSidePanel = useUi((s) => s.setSidePanel)
+  const selection = useUi((s) => s.selection)
+  const setMarketSheetOpen = useUi((s) => s.setMarketSheetOpen)
+  const setCopilotOpen = useUi((s) => s.setCopilotOpen)
+
+  const copilot = (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label="Open copilot"
+      onClick={() => setCopilotOpen(true)}
+    >
+      <Bot />
+    </Button>
+  )
+
+  return (
+    <header className="flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-3 border-b bg-card px-3 pt-[env(safe-area-inset-top)]">
+      {mode === 'desktop' && (
+        <>
+          <Logo withName />
+          <HeaderNav />
+          <div className="ml-auto flex items-center gap-2">
+            <ConnectionStatus />
+            <SearchButton withLabel />
+            <NotificationTray />
+            <Button
+              variant={drawerOpen ? 'secondary' : 'ghost'}
+              size="icon-sm"
+              aria-label="Gaps and plans"
+              data-panel-toggle="drawer"
+              aria-pressed={drawerOpen}
+              onClick={() => setDrawerOpen(!drawerOpen)}
+            >
+              <PanelBottom />
+            </Button>
+            <Button
+              variant={inspectorOpen ? 'secondary' : 'ghost'}
+              size="icon-sm"
+              aria-label="Inspector"
+              data-panel-toggle="inspector"
+              aria-pressed={inspectorOpen}
+              onClick={() => setInspectorOpen(!inspectorOpen)}
+            >
+              <PanelRight />
+            </Button>
+            {copilot}
+            <SettingsLink />
+          </div>
+        </>
+      )}
+      {mode === 'tablet' && (
+        <>
+          <Logo withName={false} />
+          <MarketButton
+            pressed={sidePanel === 'watchlist'}
+            onClick={() => setSidePanel(sidePanel === 'watchlist' ? 'closed' : 'watchlist')}
+          />
+          <TimeframePicker />
+          <div className="ml-auto flex items-center gap-2">
+            <ConnectionStatus compact />
+            <SearchButton withLabel={false} />
+            <NotificationTray />
+            <Button
+              variant={sidePanel !== 'closed' ? 'secondary' : 'ghost'}
+              size="icon-sm"
+              aria-label="Side panel"
+              data-panel-toggle="side"
+              aria-pressed={sidePanel !== 'closed'}
+              onClick={() =>
+                setSidePanel(
+                  sidePanel === 'closed' ? (selection ? 'details' : 'watchlist') : 'closed',
+                )
+              }
+            >
+              <PanelRight />
+            </Button>
+            {copilot}
+          </div>
+        </>
+      )}
+      {mode === 'phone' && (
+        <>
+          <Logo withName={false} />
+          <MarketButton onClick={() => setMarketSheetOpen(true)} />
+          <div className="ml-auto flex items-center gap-1">
+            <SearchButton withLabel={false} />
+            <NotificationTray />
+            <SettingsLink />
+          </div>
+        </>
+      )}
+    </header>
+  )
+}

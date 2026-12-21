@@ -23,20 +23,24 @@ describe('clearCacheOnUserChange', () => {
     })
     const client = new QueryClient()
     const cached = () => client.getQueryData(['plans'])
-    const stop = clearCacheOnUserChange(client)
+    const onUserChange = vi.fn()
+    const stop = clearCacheOnUserChange(client, onUserChange)
 
     listener('INITIAL_SESSION', sessionOf('a'))
     client.setQueryData(['plans'], ['plan of a'])
     listener('TOKEN_REFRESHED', sessionOf('a'))
     listener('MFA_CHALLENGE_VERIFIED', sessionOf('a'))
     expect(cached()).toEqual(['plan of a'])
+    expect(onUserChange).not.toHaveBeenCalled()
 
     listener('SIGNED_OUT', null)
     expect(cached()).toBeUndefined()
+    expect(onUserChange).toHaveBeenCalledTimes(1)
 
     client.setQueryData(['plans'], ['stale'])
     listener('SIGNED_IN', sessionOf('b'))
     expect(cached()).toBeUndefined()
+    expect(onUserChange).toHaveBeenCalledTimes(2)
 
     stop()
     expect(unsubscribe).toHaveBeenCalled()

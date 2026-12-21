@@ -2,9 +2,10 @@ import { Layers } from 'lucide-react'
 
 import preview from '../../.storybook/preview'
 import { EmptyState } from './EmptyState'
+import { Button } from './ui/button'
 
 const meta = preview.meta({
-  title: 'Components/EmptyState',
+  title: 'States/EmptyState',
   component: EmptyState,
   tags: ['autodocs'],
   args: {
@@ -15,3 +16,7 @@ const meta = preview.meta({
 })
 
 export const Default = meta.story({})
+export const WithAction = meta.story({
+  args: { action: <Button variant="outline">Open settings</Button> },
+})
+export const Compact = meta.story({ args: { compact: true } })

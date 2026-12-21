@@ -1,0 +1,86 @@
+import { type ReactNode } from 'react'
+
+import type { Layout } from '@/app/layout'
+import { events, resetStores, withStale } from '@/test/fixtures'
+import { Providers } from '@/test/Providers'
+import { standInScreens } from '@/test/StandIns'
+import { useLive } from '@/stores/live'
+import { useUi } from '@/stores/ui'
+import type { Instrument } from '@/lib/market'
+import preview from '../../../.storybook/preview'
+import { ShellLayout } from './ShellLayout'
+
+const DESKTOP: Layout = { mode: 'desktop', fullscreenChart: false }
+const TABLET: Layout = { mode: 'tablet', fullscreenChart: false }
+const PHONE: Layout = { mode: 'phone', fullscreenChart: false }
+const LANDSCAPE: Layout = { mode: 'phone', fullscreenChart: true }
+
+/** A fresh app with BTCUSDT on the daily chart and a few events. Extra state goes in `more`. */
+function seed(more?: () => void) {
+  return () => {
+    resetStores()
+    useUi.setState({ instrument: 'BTCUSDT@binance-spot', timeframe: '1d' })
+    useLive.getState().setConnection('live')
+    for (const row of events.slice(0, 3)) useLive.getState().receive(row)
+    useLive.getState().markRead()
+    useLive.getState().receive({ ...events[2]!, id: 10 })
+    more?.()
+  }
+}
+
+function Shell({
+  layout,
+  instruments,
+  children,
+}: {
+  layout: Layout
+  instruments?: Instrument[]
+  children?: ReactNode
+}) {
+  return (
+    <Providers screens={standInScreens} instruments={instruments}>
+      <ShellLayout layout={layout} />
+      {children}
+    </Providers>
+  )
+}
+
+const meta = preview.meta({
+  title: 'Shell/Layout',
+  component: ShellLayout,
+  parameters: { layout: 'fullscreen' },
+  beforeEach: seed(),
+})
+
+export const Desktop = meta.story({ render: () => <Shell layout={DESKTOP} /> })
+
+export const DesktopPanelsOpen = meta.story({
+  beforeEach: seed(() => {
+    const ui = useUi.getState()
+    ui.select({ kind: 'scenario', id: 'scn-1' })
+    ui.setDrawerTab('gaps')
+  }),
+  render: () => <Shell layout={DESKTOP} instruments={withStale(['BTC@cme-continuous'])} />,
+})
+
+export const Tablet = meta.story({
+  beforeEach: seed(() => useUi.getState().setSidePanel('watchlist')),
+  render: () => <Shell layout={TABLET} />,
+})
+
+export const Phone = meta.story({ render: () => <Shell layout={PHONE} /> })
+
+export const PhoneDetailSheet = meta.story({
+  beforeEach: seed(() => {
+    useUi.getState().setLayoutMode('phone')
+    useUi.getState().select({ kind: 'plan', id: 'plan-1' })
+  }),
+  render: () => <Shell layout={PHONE} />,
+})
+
+export const PhoneMarketSheet = meta.story({
+  beforeEach: seed(() => useUi.getState().setMarketSheetOpen(true)),
+  render: () => <Shell layout={PHONE} />,
+})
+
+export const PhoneLandscape = meta.story({ render: () => <Shell layout={LANDSCAPE} /> })

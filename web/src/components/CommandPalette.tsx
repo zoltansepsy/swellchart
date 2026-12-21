@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { Check } from 'lucide-react'
+import { useEffect } from 'react'
 import { useNavigate } from 'react-router'
 
 import { SCREENS } from '@/app/nav'
@@ -12,23 +13,34 @@ import {
   CommandList,
   CommandShortcut,
 } from '@/components/ui/command'
+import { useReturnFocus } from '@/hooks/useReturnFocus'
+import { instrumentLabel, useInstruments } from '@/features/instruments/instruments'
 import { TIMEFRAMES, useUi } from '@/stores/ui'
 
 /**
- * Ctrl or ⌘ + K (spec: Interaction). Jumps to screens and timeframes for now; instruments,
+ * Ctrl or ⌘ + K (spec: Interaction). Jumps to instruments, timeframes, overlays and screens;
  * scenarios, gaps and copilot questions join as their modules land.
  */
 export function CommandPalette() {
-  const [open, setOpen] = useState(false)
+  const open = useUi((s) => s.paletteOpen)
+  const setOpen = useUi((s) => s.setPaletteOpen)
   const navigate = useNavigate()
+  const returnFocus = useReturnFocus(open)
+  const instrument = useUi((s) => s.instrument)
+  const showGaps = useUi((s) => s.showGaps)
+  const showFvgs = useUi((s) => s.showFvgs)
+  const setInstrument = useUi((s) => s.setInstrument)
   const setTimeframe = useUi((s) => s.setTimeframe)
+  const toggleGaps = useUi((s) => s.toggleGaps)
+  const toggleFvgs = useUi((s) => s.toggleFvgs)
   const setCopilotOpen = useUi((s) => s.setCopilotOpen)
+  const { data: instruments, isPending } = useInstruments()
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
-        setOpen((o) => !o)
+        useUi.getState().setPaletteOpen(!useUi.getState().paletteOpen)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -41,11 +53,43 @@ export function CommandPalette() {
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen}>
+    <CommandDialog open={open} onOpenChange={setOpen} onCloseAutoFocus={returnFocus}>
       <Command>
-        <CommandInput placeholder="Jump to a screen or timeframe…" />
+        <CommandInput placeholder="Jump to an instrument, timeframe or screen…" />
         <CommandList>
           <CommandEmpty>Nothing found.</CommandEmpty>
+          <CommandGroup heading="Instruments">
+            {isPending && <CommandItem disabled>Loading instruments…</CommandItem>}
+            {instruments?.map((i) => (
+              <CommandItem
+                key={i.key}
+                value={`${i.symbol} ${i.venue} ${i.kind} ${i.key}`}
+                onSelect={() => run(() => setInstrument(i.key))}
+              >
+                <span className="price">{i.symbol}</span>
+                <span className="text-muted-foreground">{instrumentLabel(i)}</span>
+                {i.key === instrument && <Check className="ml-auto" aria-label="Selected" />}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+          <CommandGroup heading="Timeframe">
+            {TIMEFRAMES.map((tf, i) => (
+              <CommandItem key={tf} onSelect={() => run(() => setTimeframe(tf))}>
+                {tf}
+                <CommandShortcut>{i + 1}</CommandShortcut>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+          <CommandGroup heading="Overlays">
+            <CommandItem onSelect={() => run(toggleGaps)}>
+              Gaps {showGaps ? 'off' : 'on'}
+              <CommandShortcut>G</CommandShortcut>
+            </CommandItem>
+            <CommandItem onSelect={() => run(toggleFvgs)}>
+              FVGs {showFvgs ? 'off' : 'on'}
+              <CommandShortcut>F</CommandShortcut>
+            </CommandItem>
+          </CommandGroup>
           <CommandGroup heading="Screens">
             {SCREENS.map(({ path, label, icon: Icon }) => (
               <CommandItem key={path} onSelect={() => run(() => void navigate(path))}>
@@ -56,14 +100,6 @@ export function CommandPalette() {
             <CommandItem onSelect={() => run(() => setCopilotOpen(true))}>
               Ask the copilot
             </CommandItem>
-          </CommandGroup>
-          <CommandGroup heading="Timeframe">
-            {TIMEFRAMES.map((tf, i) => (
-              <CommandItem key={tf} onSelect={() => run(() => setTimeframe(tf))}>
-                {tf}
-                <CommandShortcut>{i + 1}</CommandShortcut>
-              </CommandItem>
-            ))}
           </CommandGroup>
         </CommandList>
       </Command>

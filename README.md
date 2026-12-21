@@ -81,7 +81,8 @@ The same checks run in CI (`.github/workflows/ci.yml`):
 ```sh
 (cd backend && uv run ruff format --check . && uv run ruff check . && uv run mypy src tests && uv run pytest)
 (cd web && corepack pnpm format:check && corepack pnpm lint --deny-warnings && corepack pnpm typecheck \
-  && corepack pnpm test && corepack pnpm build)
+  && corepack pnpm test && corepack pnpm build && corepack pnpm build-storybook --quiet)
+(cd web && corepack pnpm visual:docker)   # screenshots, in the Playwright image CI uses (Docker)
 supabase db start && supabase db lint --schema public,private --level warning --fail-on error
 ```
 
@@ -93,6 +94,20 @@ supabase test db
 (cd backend && SWELLCHART_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
   uv run pytest tests/test_data_store_pg.py)
 ```
+
+## Visual tests
+
+Playwright takes screenshots of the Storybook stories (the app shell at phone, tablet and desktop widths,
+the loading, empty and error states, the notification tray, a bottom sheet), in both themes and once in
+the colour-blind palette. The stories need no API or sign-in. The baselines are in
+`web/visual/__screenshots__`.
+
+- Baselines are made only inside the Playwright image that CI uses, so the pixels match:
+  `cd web && corepack pnpm visual:update` (needs Docker; builds Storybook, runs `--workers=2`).
+  Review every changed PNG before committing it.
+- `corepack pnpm visual:docker` checks against the baselines in that image. CI runs the same in its
+  `visual` job; when it fails, the job uploads a `playwright-report` artifact with the differences.
+- Always `--workers=2`: the machines are small.
 
 ## Schema changes
 
