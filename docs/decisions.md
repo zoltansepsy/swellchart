@@ -3,6 +3,80 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-21 · Swing detection (M3·1, #12)
+
+- **Sensitivity → degree → price scale.** Coarse uses the timeframe's higher default degree and
+  medium its lower one (spec: Degrees and timeframes). Fine checks subwaves, so it sits one degree
+  below medium, with Minuette as the floor (the owner confirmed this default). The scale is
+  `waves.price_scale[degree]`. By default only 1w coarse and medium and 1d coarse are log.
+- **Thresholds.**
+  - The ZigZag reads only `swings.sensitivity` (per timeframe). `swings.atr_multiples` and
+    `swings.percent_levels` are the spec's menu and are not read.
+  - Values are validated ("6atr", "35%": positive, percent below 100), so a bad value cannot stop
+    the worker.
+- **Percent thresholds are not log-symmetric (owner decision).** A threshold of X% means price
+  moves X% from the extreme, in price terms, in either direction: a high is confirmed after a fall
+  to `high × (1 − X)` or lower, a low after a rise to `low × (1 + X)` or higher. This is the usual
+  ZigZag convention, and it is the same on a log level and a linear one. So a 35% level confirms a
+  high after a 35% fall, not after a 25.9% fall. The degree's scale still applies to ATR-mode
+  thresholds and to every length and ratio measured from the pivots later (Fibonacci, #19).
+- **ATR mode measures in the level's scale.** A linear level uses ATR(14) of prices and compares
+  price differences. A log level uses ATR(14) of ln prices (TR from ln h, ln l and the previous
+  ln close) and compares ln-price moves.
+- **The ATR threshold is fixed when an extreme is set (owner decision).** It is k × ATR(14)
+  including the bar that set the extreme, so a later ATR change neither confirms nor delays it. The
+  alternative, the current bar's ATR, could confirm a pivot without price moving. Reversals are
+  inclusive, with a relative tolerance of 1e-9 for float noise.
+- **One pivot per bar, confirmed only by a later bar.**
+  - `confirmed_at` is the confirming bar's close time (its bucket end), not its open. That is when
+    the worker knows, so `confirmed_at <= T` is safe at any T, also inside a higher bar.
+  - A swing that starts and ends inside one bar is dropped: it is below the timeframe's resolution.
+- **Intrabar order.**
+  - It is used only when the order changes the result: a bar that extends the provisional extreme
+    and also reverses it by the threshold (before the first pivot, a bar where the two orders
+    differ).
+  - The order comes from the bar's 1m data: non-spike minutes of the bar's contract run, comparing
+    the first minute at the bar's high with the first at its low.
+  - When the 1m data cannot decide (missing, holes, both in one minute), the open's proximity
+    decides: an open nearer the high means the high came first; with the open exactly in the
+    middle, a bearish bar counts as high-first. This is a common backtesting convention.
+  - 1m bars stay in Postgres for 90 days, so older bars use this rule until #11's archive reader
+    exists.
+- **The start.** No pivot exists until the first reversal: the highest high and the lowest low are
+  tracked, and the first one reversed becomes the first pivot. In ATR mode, the first 13 non-spike
+  bars only warm up the ATR. Until the first pivot there is no provisional extreme.
+- **Spike bars** are skipped completely: no extremes, no confirmations, no ATR update.
+- **Storage.**
+  - `pivot` holds every confirmed pivot and one provisional row (`confirmed_at` null) per level.
+  - The new `swing_state` table (migration `20261222000700`) holds the ZigZag state in float
+    columns, so the incremental update resumes bit-exactly. Connections ask for
+    `extra_float_digits = 3`, because a server may send floats with only 15 digits.
+  - Writes take advisory lock (7, instrument id).
+- **When a level is recomputed from the start:**
+  - no state;
+  - a changed threshold, scale, ATR period or algorithm version (`ZIGZAG_VERSION`);
+  - the same or an older bar dispatched again (a revision);
+  - the data window not reaching the last processed bar (downtime);
+  - bars older than the first one processed (a backfill; the BTC history series is checked too).
+
+  Otherwise only the new bars are fed. A revision recomputes as of the revised bar, and the next
+  bar close catches up. A rebuild reads every closed bar up to `as_of`, not just the analysis
+  window.
+- **The `swings` step result:** per level, the pivots confirmed by `as_of` inside the analysis
+  window, the provisional extreme, the pivots this run confirmed, and whether it rebuilt.
+  `any_new_pivot` tells the wave search to rerun.
+- **For #9 and #10:** dispatch a bucket once when it closes, and again only when it is revised.
+  Every repeat makes the swings step rebuild (correct, but slower).
+- **`GET /pivots`** (new; added to the spec's API table).
+  - It takes `instrument`, `tf` (15m and above), an optional `sensitivity`, `start`/`end`
+    (half-open), `as_of` and `limit` (default 1000, max 5000; the latest ones, oldest first, with
+    `has_more`).
+  - Without `as_of` it includes the provisional extreme, flagged. With `as_of` it returns only
+    pivots confirmed by then.
+  - Each level carries the threshold its pivots were computed with, its degree and its scale.
+- **No Realtime event for pivots** yet: the chart refetches `/pivots` when its timeframe gets a new
+  bar. #18 can add a `pivot` event type if that is not enough.
+
 ## 2026-12-22 · Dispatch follow-ups (#9)
 
 - **A batch of runs ends at the newest `as_of`.** After a lane's batch, a timeframe whose last
