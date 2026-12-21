@@ -1,0 +1,116 @@
+{
+  "user": {
+    "risk": {
+      "equity_source": "manual",
+      "account_equity_usd": null,
+      "risk_per_trade": 0.01,
+      "risk_per_trade_cap": 0.02,
+      "max_leverage": 10.0,
+      "liquidation_safety_multiple": 2.0,
+      "margin_budget_per_trade": 0.2,
+      "stop_buffer_atr_multiple": 0.25,
+      "stop_buffer_min_pct": 0.001,
+      "min_reward_to_risk": 2.0,
+      "min_relative_confidence": 0.35,
+      "max_opposing_confidence": 0.5,
+      "fee_per_side": 0.0005,
+      "slippage": 0.0002,
+      "margin_mode": "isolated",
+      "default_holding_days_for_funding": 3.0,
+      "portfolio_risk_warning": 0.05
+    },
+    "alerts": {
+      "dedupe_window_minutes": 30,
+      "quiet_hours": null,
+      "timezone": "UTC",
+      "gap_proximity_pct": 0.01,
+      "gap_proximity_rearm_pct": 0.02,
+      "new_plan": true,
+      "plan_entry_zone": true,
+      "scenario_invalidated_top_n": 2,
+      "target_reached": true,
+      "gap_filled": true,
+      "new_primary_gap": true,
+      "gap_proximity": true,
+      "minor_gaps": false,
+      "daily_brief": false,
+      "daily_brief_time": "08:00"
+    },
+    "display": {
+      "show_minor_gaps": false
+    }
+  },
+  "analysis": {
+    "swings": {
+      "atr_period": 14,
+      "atr_multiples": [1.5, 2.5, 4.0, 6.0],
+      "percent_levels": [0.05, 0.1, 0.2, 0.35],
+      "sensitivity": {
+        "1w": ["35%", "20%", "10%"],
+        "1d": ["20%", "10%", "5%"],
+        "4h": ["6atr", "4atr", "2.5atr"],
+        "1h": ["6atr", "4atr", "2.5atr"],
+        "15m": ["4atr", "2.5atr", "1.5atr"]
+      }
+    },
+    "waves": {
+      "beam_width": 200,
+      "stored_per_timeframe": 20,
+      "shown_per_timeframe": 5,
+      "max_anchors_per_timeframe": 8,
+      "search_budget_seconds": 5.0,
+      "fib_sigma": 0.05,
+      "confidence_temperature": 0.1,
+      "flat_min_b_retracement": 0.9,
+      "invalidation_trigger": "trade_through",
+      "target_cluster_min_pct": 0.005,
+      "target_cluster_atr_multiple": 0.5,
+      "price_scale": {
+        "Cycle": "log",
+        "Primary": "log",
+        "Intermediate": "linear",
+        "Minor": "linear",
+        "Minute": "linear",
+        "Minuette": "linear"
+      },
+      "guideline_weights": {}
+    },
+    "gaps": {
+      "markets": ["BTC", "ES", "NQ", "GC", "CL"],
+      "min_session_gap_pct": 0.002,
+      "min_maintenance_gap_pct": 0.0015,
+      "min_fvg_atr_multiple": 0.25,
+      "fvg_timeframes": ["15m", "1h", "4h", "1d"],
+      "fvg_max_age_bars": {
+        "15m": 500,
+        "1h": 500,
+        "4h": 300,
+        "1d": 200
+      },
+      "seed_match_tolerance_pct": 0.005
+    },
+    "data": {
+      "timeframes": ["1w", "1d", "4h", "1h", "15m"],
+      "wave_series_btc": "BTCUSDT@binance-spot",
+      "wave_series_btc_history": "BTCUSD@bitstamp-spot",
+      "plan_instrument": "BTCUSDT@bybit-perp",
+      "one_minute_days_in_postgres": 90,
+      "backfill_start": "2017-12-01",
+      "spike_atr_multiple": 10.0,
+      "spike_confirm_ratio": 0.5,
+      "spike_peers": {
+        "BTCUSDT@binance-spot": ["BTCUSDT@bybit-perp"],
+        "BTCUSDT@bybit-perp": ["BTCUSDT@binance-spot"],
+        "BTC@cme-continuous": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"]
+      },
+      "hole_check_instruments": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"],
+      "stale_after_bars": 2.0,
+      "analysis_lookback_bars": 5000
+    },
+    "copilot": {
+      "model": "claude-opus-5-5",
+      "max_candles_per_tool_call": 300,
+      "max_messages_per_user_per_day": 100
+    }
+  }
+}

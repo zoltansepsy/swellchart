@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -119,3 +122,16 @@ def test_partial_change_to_a_dict_setting_keeps_its_other_keys() -> None:
     assert s.swings.sensitivity[Timeframe.D1] == ("25%", "12%", "6%")
     assert s.swings.sensitivity[Timeframe.W1] == ("35%", "20%", "10%")
     assert len(s.swings.sensitivity) == 5
+
+
+def test_the_web_app_has_every_setting_and_its_default() -> None:
+    path = Path(__file__).resolve().parents[2] / "web/src/test/settings-defaults.json"
+    expected = {
+        "user": UserSettings().model_dump(mode="json"),
+        "analysis": AnalysisSettings().model_dump(mode="json"),
+    }
+    assert json.loads(path.read_text()) == expected, (
+        "web/src/test/settings-defaults.json is out of date: regenerate it (see the command in "
+        "docs/decisions.md, Settings screen) and add a field for every new setting in "
+        "web/src/features/settings/personalFields.ts or analysisFields.ts"
+    )
