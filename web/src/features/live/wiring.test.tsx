@@ -17,7 +17,7 @@ describe('openEventChannel', () => {
     const chain = { on: vi.fn(), subscribe: vi.fn() }
     chain.on.mockReturnValue(chain)
     chain.subscribe.mockReturnValue(chain)
-    const client = { channel: vi.fn(() => chain), removeChannel: vi.fn() }
+    const client = { channel: vi.fn((_topic: string) => chain), removeChannel: vi.fn() }
     const onRow = vi.fn()
     const onStatus = vi.fn()
 
@@ -44,7 +44,7 @@ describe('openEventChannel', () => {
     const chain = { on: vi.fn(), subscribe: vi.fn() }
     chain.on.mockReturnValue(chain)
     chain.subscribe.mockReturnValue(chain)
-    const client = { channel: vi.fn(() => chain), removeChannel: vi.fn() }
+    const client = { channel: vi.fn((_topic: string) => chain), removeChannel: vi.fn() }
     realtime.openEventChannel(client as never, vi.fn(), vi.fn())
     realtime.openEventChannel(client as never, vi.fn(), vi.fn())
     expect(client.channel.mock.calls[0]![0]).not.toBe(client.channel.mock.calls[1]![0])
