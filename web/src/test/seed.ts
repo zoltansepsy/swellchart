@@ -11,7 +11,7 @@ export function seedError(client: QueryClient, queryKey: QueryKey, error: unknow
   client.removeQueries({ queryKey, exact: true })
   client.getQueryCache().build(client, { queryKey }).setState({
     status: 'error',
-    error,
+    error: error as Error,
     errorUpdateCount: 1,
     errorUpdatedAt: Date.now(),
     fetchStatus: 'idle',

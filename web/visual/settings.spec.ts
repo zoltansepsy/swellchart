@@ -1,0 +1,108 @@
+import { expect, test, type Page } from '@playwright/test'
+
+import { openStory, shotName, VIEWPORTS, type Theme, type ViewportName } from './helpers.ts'
+
+interface Shot {
+  story: string
+  viewports: ViewportName[]
+  themes: Theme[]
+  /** Waits for something that appears just after the story mounts. */
+  ready?: (page: Page) => Promise<void>
+}
+
+const BOTH: ViewportName[] = ['phone', 'desktop']
+const DESKTOP: ViewportName[] = ['desktop']
+const DARK: Theme[] = ['dark']
+const THEMES: Theme[] = ['dark', 'light']
+
+const loaded = (name: string | RegExp) => async (page: Page) => {
+  await page.getByRole('heading', { name }).first().waitFor()
+}
+const dialog = async (page: Page) => {
+  await page.getByRole('dialog').waitFor()
+}
+
+const SHOTS: Shot[] = [
+  {
+    story: 'settings-screen--overview',
+    viewports: BOTH,
+    themes: THEMES,
+    ready: loaded(/Settings|Account/),
+  },
+  {
+    story: 'settings-screen--admin-overview',
+    viewports: DESKTOP,
+    themes: DARK,
+    ready: loaded('Account'),
+  },
+  {
+    story: 'settings-screen--risk',
+    viewports: BOTH,
+    themes: THEMES,
+    ready: loaded('Risk and sizing'),
+  },
+  { story: 'settings-screen--alerts', viewports: BOTH, themes: THEMES, ready: loaded('Alerts') },
+  {
+    story: 'settings-screen--analysis',
+    viewports: BOTH,
+    themes: DARK,
+    ready: loaded('Analysis settings'),
+  },
+  {
+    story: 'settings-screen--analysis',
+    viewports: DESKTOP,
+    themes: ['light'],
+    ready: loaded('Analysis settings'),
+  },
+  { story: 'settings-screen--members', viewports: BOTH, themes: THEMES, ready: loaded('Members') },
+  {
+    story: 'settings-screen--followed-instruments',
+    viewports: BOTH,
+    themes: DARK,
+    ready: loaded('Followed instruments'),
+  },
+  {
+    story: 'settings-screen--watched-instruments',
+    viewports: DESKTOP,
+    themes: DARK,
+    ready: loaded('Watched instruments'),
+  },
+  {
+    story: 'settings-screen--loading',
+    viewports: BOTH,
+    themes: DARK,
+    ready: async (page) => {
+      await page.getByRole('status', { name: 'Loading settings' }).waitFor()
+    },
+  },
+  {
+    story: 'settings-screen--error',
+    viewports: BOTH,
+    themes: DARK,
+    ready: async (page) => {
+      await page.getByRole('alert').waitFor()
+    },
+  },
+  {
+    story: 'settings-form--with-errors',
+    viewports: BOTH,
+    themes: DARK,
+    ready: async (page) => {
+      await page.getByRole('button', { name: 'Save changes' }).waitFor()
+    },
+  },
+  { story: 'settings-onetimepassword--default', viewports: BOTH, themes: THEMES, ready: dialog },
+]
+
+for (const { story, viewports, themes, ready } of SHOTS) {
+  for (const viewport of viewports) {
+    for (const theme of themes) {
+      test(`${story} at ${viewport}, ${theme}`, async ({ page }) => {
+        await page.setViewportSize(VIEWPORTS[viewport])
+        await openStory(page, story, { theme })
+        await ready?.(page)
+        await expect(page).toHaveScreenshot(shotName(story, viewport, theme), { fullPage: true })
+      })
+    }
+  }
+}
