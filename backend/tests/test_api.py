@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
+from swellchart.users import Member
 from tests.conftest import (
     ADMIN_ID,
     TRADER_ID,
+    Account,
+    Accounts,
     FakeAuthAdmin,
     Headers,
     MemoryAnalysisSettingsStore,
@@ -145,7 +148,7 @@ def test_admin_invites_a_trader_with_a_one_time_password(
     member = members.get(UUID(body["user_id"]))
     assert member is not None
     assert member.email == "new@example.com"
-    assert auth_admin.accounts[member.user_id] == ("new@example.com", body["temporary_password"])
+    assert auth_admin.accounts[member.user_id].password == body["temporary_password"]
     listed = client.get("/admin/users", headers=admin).json()
     assert [m["email"] for m in listed] == [
         "owner@example.com",
@@ -189,6 +192,8 @@ def test_traders_cannot_manage_members(
 def test_admin_removes_a_member(
     client: TestClient, admin: Headers, trader: Headers, members: MemoryMemberStore
 ) -> None:
+    # The fake deletes only the membership; supabase/tests/users_test.sql checks that Postgres
+    # cascades the removal to every personal table.
     assert client.delete(f"/admin/users/{TRADER_ID}", headers=admin).status_code == 204
     assert members.get(TRADER_ID) is None
     assert client.get("/settings", headers=trader).status_code == 403
@@ -206,17 +211,39 @@ def test_admin_resets_a_locked_out_member_without_losing_their_data(
     response = client.post(f"/admin/users/{TRADER_ID}/reset", headers=admin)
     assert response.status_code == 200
     password = response.json()["temporary_password"]
-    assert auth_admin.accounts[TRADER_ID][1] == password
+    assert auth_admin.accounts[TRADER_ID].password == password
     assert TRADER_ID in auth_admin.factors_removed
     member = members.get(TRADER_ID)
     assert member is not None
     assert member.must_change_password is True
     assert client.get("/settings", headers=trader).status_code == 403
+    # A session from before the reset cannot unlock the account without a new password.
+    assert client.post("/me/password-changed", headers=trader).status_code == 409
     assert user_store.overrides[TRADER_ID] == {"risk": {"max_leverage": 4.0}}
 
 
 def test_admin_cannot_reset_their_own_sign_in(client: TestClient, admin: Headers) -> None:
     assert client.post(f"/admin/users/{ADMIN_ID}/reset", headers=admin).status_code == 409
+
+
+def test_admins_are_reset_or_removed_only_from_the_command_line(
+    client: TestClient, admin: Headers, members: MemoryMemberStore, accounts: Accounts
+) -> None:
+    other = uuid4()
+    accounts[other] = Account("admin2@example.com", "own password")
+    members.add(Member(other, "admin", must_change_password=False, email="admin2@example.com"))
+    for response in (
+        client.post(f"/admin/users/{other}/reset", headers=admin),
+        client.delete(f"/admin/users/{other}", headers=admin),
+    ):
+        assert response.status_code == 409
+        assert "swellchart-admin" in response.json()["detail"]
+    assert members.get(other) is not None
+
+
+def test_unknown_member_cannot_be_reset_or_removed(client: TestClient, admin: Headers) -> None:
+    assert client.post(f"/admin/users/{uuid4()}/reset", headers=admin).status_code == 409
+    assert client.delete(f"/admin/users/{uuid4()}", headers=admin).status_code == 409
 
 
 def test_admin_cannot_remove_their_own_account(

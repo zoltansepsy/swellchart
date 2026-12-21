@@ -1,3 +1,4 @@
+import { AuthApiError } from '@supabase/supabase-js'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -89,5 +90,31 @@ describe('MemberGate', () => {
     const [url, init] = fetchMock.mock.calls[1]!
     expect(String(url)).toMatch(/\/me\/password-changed$/)
     expect(init?.method).toBe('POST')
+  })
+
+  it('finishes on retry when the password was saved but the confirmation failed', async () => {
+    const updateUser = vi
+      .spyOn(supabase.auth, 'updateUser')
+      .mockResolvedValueOnce({ data: { user: null }, error: null } as never)
+      .mockResolvedValueOnce({
+        data: { user: null },
+        error: new AuthApiError('New password should be different', 422, 'same_password'),
+      } as never)
+    fetchMock
+      .mockResolvedValueOnce(json(200, { ...member, must_change_password: true }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json(200, member))
+    renderGate()
+
+    await screen.findByRole('heading', { name: 'Choose your password' })
+    await userEvent.type(screen.getByLabelText('New password'), 'a long new password')
+    await userEvent.type(screen.getByLabelText('Repeat it'), 'a long new password')
+    await userEvent.click(screen.getByRole('button', { name: 'Save password' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to fetch')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save password' }))
+    expect(await screen.findByRole('heading', { name: 'The app' })).toBeInTheDocument()
+    expect(updateUser).toHaveBeenCalledTimes(2)
   })
 })

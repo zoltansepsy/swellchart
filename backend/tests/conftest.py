@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 import jwt
@@ -57,9 +57,25 @@ class MemoryUserSettingsStore:
         self.overrides[user_id] = overrides
 
 
+@dataclass
+class Account:
+    """A Supabase Auth user, as the fakes below share it."""
+
+    email: str
+    password: str
+
+
+Accounts = dict[uuid.UUID, Account]
+
+
 class MemoryMemberStore:
-    def __init__(self, *members: Member) -> None:
+    """Like PostgresMemberStore: remembers the one-time password an account had when it was added
+    or reset, and clears must_change_password only once the account's password differs."""
+
+    def __init__(self, accounts: Accounts, *members: Member) -> None:
+        self.accounts = accounts
         self.members = {m.user_id: m for m in members}
+        self.one_time: dict[uuid.UUID, str | None] = {}
 
     def get(self, user_id: uuid.UUID) -> Member | None:
         return self.members.get(user_id)
@@ -68,38 +84,44 @@ class MemoryMemberStore:
         return list(self.members.values())
 
     def add(self, member: Member) -> None:
+        if member.user_id not in self.accounts:
+            raise RuntimeError(f"No Supabase user {member.user_id}")
         if member.user_id in self.members:
             raise RuntimeError("duplicate member")
         self.members[member.user_id] = member
+        self.one_time[member.user_id] = self.accounts[member.user_id].password
 
-    def password_changed(self, user_id: uuid.UUID) -> None:
+    def password_changed(self, user_id: uuid.UUID) -> bool:
+        if self.accounts[user_id].password == self.one_time.get(user_id):
+            return False
         self.members[user_id] = replace(self.members[user_id], must_change_password=False)
+        self.one_time[user_id] = None
+        return True
 
     def require_password_change(self, user_id: uuid.UUID) -> None:
         self.members[user_id] = replace(self.members[user_id], must_change_password=True)
+        self.one_time[user_id] = self.accounts[user_id].password
 
 
 class FakeAuthAdmin:
     """Stands in for Supabase Auth. Deleting an account also deletes its membership (cascade)."""
 
-    def __init__(self, members: MemoryMemberStore) -> None:
+    def __init__(self, accounts: Accounts, members: MemoryMemberStore) -> None:
+        self.accounts = accounts
         self.members = members
-        self.accounts: dict[uuid.UUID, tuple[str, str]] = {
-            m.user_id: (m.email or "", "") for m in members.list()
-        }
         self.factors_removed: set[uuid.UUID] = set()
 
     def create_user(self, email: str, password: str) -> uuid.UUID:
-        if any(e == email for e, _ in self.accounts.values()):
+        if any(a.email == email for a in self.accounts.values()):
             raise UserError("A user with this email address has already been registered")
         user_id = uuid.uuid4()
-        self.accounts[user_id] = (email, password)
+        self.accounts[user_id] = Account(email, password)
         return user_id
 
     def reset_sign_in(self, user_id: uuid.UUID, password: str) -> None:
         if user_id not in self.accounts:
             raise UserError("No such user")
-        self.accounts[user_id] = (self.accounts[user_id][0], password)
+        self.accounts[user_id].password = password
         self.factors_removed.add(user_id)
 
     def delete_user(self, user_id: uuid.UUID) -> None:
@@ -149,8 +171,17 @@ def trader(headers_for: Callable[[uuid.UUID], Headers]) -> Headers:
 
 
 @pytest.fixture
-def members() -> MemoryMemberStore:
+def accounts() -> Accounts:
+    return {
+        ADMIN_ID: Account("owner@example.com", "the owner's own password"),
+        TRADER_ID: Account("friend@example.com", "the friend's own password"),
+    }
+
+
+@pytest.fixture
+def members(accounts: Accounts) -> MemoryMemberStore:
     return MemoryMemberStore(
+        accounts,
         Member(ADMIN_ID, "admin", "Owner", must_change_password=False, email="owner@example.com"),
         Member(
             TRADER_ID, "trader", "Friend", must_change_password=False, email="friend@example.com"
@@ -159,8 +190,8 @@ def members() -> MemoryMemberStore:
 
 
 @pytest.fixture
-def auth_admin(members: MemoryMemberStore) -> FakeAuthAdmin:
-    return FakeAuthAdmin(members)
+def auth_admin(accounts: Accounts, members: MemoryMemberStore) -> FakeAuthAdmin:
+    return FakeAuthAdmin(accounts, members)
 
 
 @pytest.fixture

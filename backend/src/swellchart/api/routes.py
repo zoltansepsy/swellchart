@@ -6,6 +6,7 @@ Endpoints whose module is not built yet answer 501 and name the milestone that d
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Annotated, Any, NoReturn
 from uuid import UUID
 
@@ -41,11 +42,15 @@ UserStoreDep = Annotated[UserSettingsStore, Depends(get_user_settings_store)]
 MembersDep = Annotated[MemberStore, Depends(get_member_store)]
 
 
-def get_auth_admin() -> AuthAdmin:
+def get_auth_admin() -> Iterator[AuthAdmin]:
     try:
-        return SupabaseAuthAdmin(get_env())
+        auth_admin = SupabaseAuthAdmin(get_env())
     except UserError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+    try:
+        yield auth_admin
+    finally:
+        auth_admin.close()
 
 
 AuthAdminDep = Annotated[AuthAdmin, Depends(get_auth_admin)]
@@ -95,8 +100,10 @@ def read_me(member: SignedInDep) -> MemberOut:
 
 @router.post("/me/password-changed", status_code=status.HTTP_204_NO_CONTENT, tags=["users"])
 def password_changed(member: SignedInDep, members: MembersDep) -> None:
-    """Called by the web app right after the user replaced their one-time password."""
-    members.password_changed(member.user_id)
+    """Called by the web app right after the user replaced their one-time password. Checks that the
+    password really changed: a client cannot skip the step by calling this alone."""
+    if not members.password_changed(member.user_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Choose a new password first")
 
 
 # Settings ---------------------------------------------------------------------------------------
@@ -179,8 +186,8 @@ class ResetOut(BaseModel):
 def reset_user_sign_in(
     admin: AdminDep, user_id: UUID, members: MembersDep, auth_admin: AuthAdminDep
 ) -> ResetOut:
-    """For a member who lost their password or authenticator: a new one-time password, TOTP
-    removed. Their data stays."""
+    """For a member who lost their password or authenticator: a new one-time password, every
+    session signed out and TOTP removed. Their data stays. Not for admins (see users.py)."""
     try:
         password = reset_sign_in(user_id, admin.user_id, auth_admin, members)
     except UserError as exc:
@@ -189,10 +196,12 @@ def reset_user_sign_in(
 
 
 @router.delete("/admin/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["users"])
-def remove_user(admin: AdminDep, user_id: UUID, auth_admin: AuthAdminDep) -> None:
-    """Removes the account and, by cascade, every personal row it owns."""
+def remove_user(
+    admin: AdminDep, user_id: UUID, members: MembersDep, auth_admin: AuthAdminDep
+) -> None:
+    """Removes the account and, by cascade, every personal row it owns. Not for admins."""
     try:
-        remove(user_id, admin.user_id, auth_admin)
+        remove(user_id, admin.user_id, auth_admin, members)
     except UserError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 

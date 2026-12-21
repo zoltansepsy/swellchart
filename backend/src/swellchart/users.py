@@ -1,8 +1,12 @@
 """Members and invitations (spec: Users and access).
 
 Swellchart serves a small invite-only group. Supabase sign-ups are disabled: an admin creates each
-account with a one-time password and passes it on privately. On first sign-in the new user sets
-their own password and enrolls TOTP; until then the API answers only /me.
+account with a one-time password and passes it on privately. On first sign-in the new user enrolls
+TOTP and sets their own password; until then the API answers only /me and the call that confirms
+the new password, which checks that the password really changed.
+
+Admins can be reset or removed only from the `swellchart-admin` command, which needs the production
+environment, so one admin cannot take over another through the app.
 
 The API's admin endpoints and the `swellchart-admin` command both use `invite` and `remove`.
 """
@@ -10,6 +14,7 @@ The API's admin endpoints and the `swellchart-admin` command both use `invite` a
 from __future__ import annotations
 
 import secrets
+import string
 from dataclasses import dataclass
 from typing import Literal, Protocol
 from uuid import UUID
@@ -41,9 +46,16 @@ class MemberStore(Protocol):
 
     def add(self, member: Member) -> None: ...
 
-    def password_changed(self, user_id: UUID) -> None: ...
+    def password_changed(self, user_id: UUID) -> bool:
+        """Clear must_change_password if the password differs from the one-time password.
 
-    def require_password_change(self, user_id: UUID) -> None: ...
+        Returns False, changing nothing, while the one-time password is still the password.
+        """
+        ...
+
+    def require_password_change(self, user_id: UUID) -> None:
+        """Called right after a reset: remembers the new one-time password's hash."""
+        ...
 
 
 class AuthAdmin(Protocol):
@@ -52,7 +64,7 @@ class AuthAdmin(Protocol):
     def create_user(self, email: str, password: str) -> UUID: ...
 
     def reset_sign_in(self, user_id: UUID, password: str) -> None:
-        """Set a new password and remove every TOTP factor, so the user enrolls again."""
+        """Set a new password (which signs out every session) and remove every TOTP factor."""
         ...
 
     def delete_user(self, user_id: UUID) -> None: ...
@@ -69,9 +81,29 @@ class Invitation:
     temporary_password: str
 
 
+_CHARACTER_CLASSES = (string.ascii_lowercase, string.ascii_uppercase, string.digits, "-_")
+
+
 def _one_time_password() -> str:
-    # 24 URL-safe characters (144 bits); Supabase's minimum length is 12.
-    return secrets.token_urlsafe(18)
+    """24 URL-safe characters (144 bits), with a lower and upper case letter, a digit and a symbol,
+    so it passes any password_requirements a Supabase project sets. Its minimum length is 12."""
+    while True:
+        password = secrets.token_urlsafe(18)
+        if all(any(c in chars for c in password) for chars in _CHARACTER_CLASSES):
+            return password
+
+
+def _check_target(user_id: UUID, acting_user_id: UUID | None, members: MemberStore) -> None:
+    """Rules for resetting or removing a member. `acting_user_id` is None on the command line."""
+    member = members.get(user_id)
+    if member is None:
+        raise UserError("No such member")
+    if acting_user_id is None:
+        return
+    if user_id == acting_user_id:
+        raise UserError("You cannot reset or remove your own account here")
+    if member.is_admin:
+        raise UserError("Admins are reset or removed with the swellchart-admin command")
 
 
 def invite(
@@ -108,27 +140,25 @@ def reset_sign_in(
     new password. The `swellchart-admin` command passes no acting user, so an admin who is locked
     out can recover their own account from a terminal.
     """
-    if acting_user_id is not None and user_id == acting_user_id:
-        raise UserError("Change your own password in the app; a reset is for other members")
-    if members.get(user_id) is None:
-        raise UserError("No such member")
+    _check_target(user_id, acting_user_id, members)
     password = _one_time_password()
     auth_admin.reset_sign_in(user_id, password)
     members.require_password_change(user_id)
     return password
 
 
-def remove(user_id: UUID, acting_user_id: UUID | None, auth_admin: AuthAdmin) -> None:
+def remove(
+    user_id: UUID, acting_user_id: UUID | None, auth_admin: AuthAdmin, members: MemberStore
+) -> None:
     """Delete the account. Every personal row cascades from it: settings, plans, journal, alerts."""
-    if acting_user_id is not None and user_id == acting_user_id:
-        raise UserError("You cannot remove your own account")
+    _check_target(user_id, acting_user_id, members)
     auth_admin.delete_user(user_id)
 
 
 class SupabaseAuthAdmin:
     """Calls Supabase Auth's admin endpoints with the service role key (server side only)."""
 
-    def __init__(self, env: Env) -> None:
+    def __init__(self, env: Env, transport: httpx.BaseTransport | None = None) -> None:
         if env.supabase_url is None or env.supabase_service_role_key is None:
             raise UserError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required")
         key = env.supabase_service_role_key.get_secret_value()
@@ -136,14 +166,27 @@ class SupabaseAuthAdmin:
             base_url=f"{env.supabase_url.rstrip('/')}/auth/v1",
             headers={"apikey": key, "Authorization": f"Bearer {key}"},
             timeout=15,
+            transport=transport,
         )
+
+    def close(self) -> None:
+        self._client.close()
+
+    @staticmethod
+    def _refused(response: httpx.Response, what: str) -> UserError:
+        try:
+            body = response.json()
+        except ValueError:
+            body = {}
+        reason = body.get("msg") or body.get("message") or body.get("error_description") or ""
+        return UserError(f"Supabase refused {what}: {reason}".rstrip(": "))
 
     def create_user(self, email: str, password: str) -> UUID:
         response = self._client.post(
             "/admin/users", json={"email": email, "password": password, "email_confirm": True}
         )
         if response.status_code == 422:
-            raise UserError(f"Supabase refused the account: {response.json().get('msg', '')}")
+            raise self._refused(response, "the account")
         response.raise_for_status()
         return UUID(response.json()["id"])
 
@@ -151,6 +194,8 @@ class SupabaseAuthAdmin:
         response = self._client.put(f"/admin/users/{user_id}", json={"password": password})
         if response.status_code == 404:
             raise UserError("No such user")
+        if response.status_code == 422:
+            raise self._refused(response, "the new password")
         response.raise_for_status()
         factors = self._client.get(f"/admin/users/{user_id}/factors")
         factors.raise_for_status()

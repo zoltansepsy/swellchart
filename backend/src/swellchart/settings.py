@@ -13,13 +13,16 @@ them over these defaults. Values the spec marks *calibrate* are tuned after the 
 
 from __future__ import annotations
 
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from swellchart.domain import Degree, InvalidationTrigger, Timeframe
 
 PriceScale = Literal["log", "linear"]
+# A time of day, "HH:MM" on a 24-hour clock.
+ClockTime = Annotated[str, Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
 
 
 _PRICE_SCALE: dict[Degree, PriceScale] = {
@@ -121,8 +124,8 @@ class GapSettings(_Section):
 
 class AlertSettings(_Section):
     dedupe_window_minutes: int = Field(default=30, ge=0)
-    quiet_hours: tuple[str, str] | None = None  # ("23:00", "07:00") in `timezone`
-    timezone: str = "UTC"  # each user sets their own time zone in Settings
+    quiet_hours: tuple[ClockTime, ClockTime] | None = None  # ("23:00", "07:00") in `timezone`
+    timezone: str = "UTC"  # an IANA name such as Europe/Budapest; each user sets their own
     gap_proximity_pct: float = Field(default=0.01, ge=0)
     gap_proximity_rearm_pct: float = Field(default=0.02, ge=0)
     new_plan: bool = True
@@ -135,7 +138,17 @@ class AlertSettings(_Section):
     # Minor gaps (daily maintenance breaks) are stored for statistics but never alerted by default.
     minor_gaps: bool = False
     daily_brief: bool = False
-    daily_brief_time: str = "08:00"
+    daily_brief_time: ClockTime = "08:00"
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        # Users set this themselves; an unknown zone would break their alerts in the worker.
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"Unknown time zone: {value}") from exc
+        return value
 
 
 class DisplaySettings(_Section):

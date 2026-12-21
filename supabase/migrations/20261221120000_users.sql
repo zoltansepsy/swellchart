@@ -13,9 +13,12 @@ create table private.app_user (
   user_id uuid primary key references auth.users (id) on delete cascade,
   role text not null default 'trader' check (role in ('admin', 'trader')),
   display_name text,
-  -- Set when an admin creates the account with a one-time password; cleared once the user has
-  -- chosen their own. The API refuses everything but /me until then.
+  -- Set when an admin creates or resets the account with a one-time password; cleared once the
+  -- user has chosen their own. The API refuses everything but /me until then, and Realtime too.
   must_change_password boolean not null default true,
+  -- sha256 of auth.users.encrypted_password while the one-time password is in use. The API clears
+  -- must_change_password only once the stored hash differs, so the password must really change.
+  one_time_password_digest bytea,
   created_at timestamptz not null default now()
 );
 
@@ -30,10 +33,14 @@ drop policy "owner reads events" on event;
 drop function private.is_owner();
 drop table private.app_owner;
 
+-- A member who has replaced their one-time password.
 create function private.is_member() returns boolean
   language sql stable security definer set search_path = ''
 as $$
-  select exists (select 1 from private.app_user where user_id = (select auth.uid()));
+  select exists (
+    select 1 from private.app_user
+    where user_id = (select auth.uid()) and not must_change_password
+  );
 $$;
 
 revoke all on function private.is_member() from public;
@@ -50,6 +57,48 @@ create table user_settings (
   data jsonb not null default '{}',
   updated_at timestamptz not null default now()
 );
+
+-- Settings saved before this split held personal sections in the shared row. They move to the
+-- first admin's own settings, so the shared row keeps only analysis keys (the API rejects others).
+do $$
+declare
+  old jsonb := (select data from analysis_settings where id = 1);
+  admin_id uuid := (
+    select user_id from private.app_user where role = 'admin' order by created_at limit 1
+  );
+  personal jsonb;
+begin
+  if old is null then
+    return;
+  end if;
+  personal := jsonb_strip_nulls(jsonb_build_object(
+    'risk', old -> 'risk',
+    'alerts', nullif(
+      coalesce(old -> 'alerts', '{}') || jsonb_strip_nulls(jsonb_build_object(
+        'minor_gaps', old #> '{gaps,alert_minor_gaps}',
+        'daily_brief', old #> '{copilot,daily_brief_enabled}',
+        'daily_brief_time', old #> '{copilot,daily_brief_time}'
+      )),
+      '{}'
+    ),
+    'display', nullif(
+      jsonb_strip_nulls(jsonb_build_object('show_minor_gaps', old #> '{gaps,show_minor_gaps}')),
+      '{}'
+    )
+  ));
+  if personal <> '{}' then
+    if admin_id is null then
+      raise exception 'settings hold personal values, but there is no owner to move them to';
+    end if;
+    insert into user_settings (user_id, data) values (admin_id, personal);
+  end if;
+  update analysis_settings
+    set data = ((data - 'risk') - 'alerts')
+      #- '{gaps,show_minor_gaps}' #- '{gaps,alert_minor_gaps}'
+      #- '{copilot,daily_brief_enabled}' #- '{copilot,daily_brief_time}'
+    where id = 1;
+end
+$$;
 
 -- The admin chooses which instruments are analysed (instrument.watched); each user picks which
 -- of those they follow, get plans for and get alerts about.
@@ -92,9 +141,10 @@ create index event_user_idx on event (user_id, ts desc);
 
 alter table user_settings enable row level security;
 alter table user_watchlist enable row level security;
+revoke all on user_settings, user_watchlist from anon, authenticated;
 
 -- Browsers read only events, through Realtime: shared ones and their own, as a member with a
--- TOTP-verified session.
+-- TOTP-verified session who has replaced their one-time password.
 create policy "members read shared and own events" on event
   for select to authenticated
   using (

@@ -570,24 +570,25 @@ Roles are stored in `private.app_user`, which is also the list of members: a Sup
 ### Invitations and first sign-in
 
 - Supabase sign-ups stay disabled, and no email is sent (Supabase's built-in email only reaches the project's team). An admin creates each account, in Settings → Members or from a terminal with `swellchart-admin invite`. The API creates the Supabase user with a random one-time password and shows it to the admin once; the admin passes it on privately.
-- At first sign-in the user enters their email and the one-time password, enrolls an authenticator app (TOTP), then chooses their own password (at least 12 characters). Until they have, the API answers nothing but `/me`.
-- A member who loses their password or authenticator asks an admin for a reset: a new one-time password, with every TOTP factor removed, and their data kept. An admin who is locked out runs `swellchart-admin reset` from a terminal with the production environment.
-- An admin can remove a member. Removing deletes the account and, by cascade, every personal row it owns. An admin cannot remove or reset their own account through the API.
+- At first sign-in the user enters their email and the one-time password, enrolls an authenticator app (TOTP), then chooses their own password (at least 12 characters). Until they have, the API answers only `/me` and `POST /me/password-changed`, and Realtime sends them nothing. The API does not take the web app's word for it: it keeps a digest of the one-time password's hash and unlocks the account only once the password in Supabase Auth differs.
+- A member who loses their password or authenticator asks an admin for a reset: a new one-time password, every session signed out, every TOTP factor removed, and their data kept.
+- An admin can remove a member. Removing deletes the account and, by cascade, every personal row it owns.
+- Through the API an admin can reset or remove traders only, never themselves or another admin. Admins are reset or removed with `swellchart-admin`, which needs the production environment; that is also how a locked-out admin recovers.
 
 ### Shared and personal data
 
 | Shared: one copy for everyone | Personal: one user's, nobody else sees it |
 | --- | --- |
-| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, the analysis settings (admin), backtest calibration | Settings for risk, plan filters, fees, alerts and display; account equity; followed instruments; trade plans; journal; alerts and the Telegram link; copilot conversations and the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
+| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, the analysis settings (admin, including the copilot's daily message cap), backtest calibration | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
 
 Personal settings and shared settings are separate models (`UserSettings` and `AnalysisSettings`) with no key in common, so a user's change can never alter the analysis another user sees.
 
 ### Isolation
 
-- Every personal table has a `user_id` that is not null, references `private.app_user` and cascades on delete. A journal entry's foreign key includes the user, so it can only point at the same user's plan.
+- Every personal table has a `user_id` that is not null and cascades on delete. It references `private.app_user`, except in `journal`, whose foreign key is `(trade_plan_id, user_id)` into `trade_plan`: an entry can only point at the same user's plan, and it goes when the plan or the user goes.
 - In the API, every query on a personal table takes the signed-in user's id as a required argument. There is no variant that reads all users, except the worker's per-user loops.
-- Browsers read only the `event` table, through Realtime: shared events (no `user_id`) and their own, as a member with a TOTP-verified session. Personal tables are not granted to browser roles at all; their row-level security policies allow only the user's own rows, as a second line of defence.
-- Admins have no way to read another user's personal data through the app. The owner operates the database and its backups, so invited users are told that the operator can technically see their data.
+- Browsers read only the `event` table, through Realtime: shared events (no `user_id`) and their own, as a member with a TOTP-verified session who has replaced the one-time password. Personal tables are not granted to browser roles at all; their row-level security policies allow only the user's own rows, as a second line of defence.
+- No screen or endpoint shows an admin another user's personal data. Two limits are stated plainly to invited users: the owner operates the database and its backups, so can technically see everything; and an admin who resets a trader's sign-in receives a password that would let them sign in as that trader. A reset is never silent, though: it signs the trader out and their own password stops working.
 - The web app clears its cached API data whenever the signed-in user changes, so a shared browser never shows the previous user's data.
 - Tests: for every personal endpoint, a second user gets 404 for the first user's ids and never sees their rows in a list; Realtime delivers a personal event only to its user; removing a user deletes all their rows.
 
@@ -595,7 +596,7 @@ Personal settings and shared settings are separate models (`UserSettings` and `A
 
 - The pipeline runs every shared step once (candles, gaps, swings, waves, targets). Then, for each user who follows the instrument, it runs the planner with that user's settings and sends that user's alerts.
 - One Telegram bot serves everyone (`TELEGRAM_BOT_TOKEN`). Each user links their own chat from Settings: the app shows a one-time code, the user sends `/start <code>` to the bot, and the worker stores the chat id with that user. Alerts go only to linked chats.
-- The copilot reads the shared analysis plus the asking user's own plans, settings and (after v1) account. Conversations are stored per user, and each user has a daily message cap (100 by default).
+- The copilot reads the shared analysis plus the asking user's own plans, settings and (after v1) account. Conversations are stored per user. The daily message cap (100 by default) is one shared setting, counted per user.
 - After v1, each user connects their own Bybit account (see Bybit account sync).
 
 ## AI copilot
@@ -632,7 +633,7 @@ After generation, extract every price, ratio and percentage from the answer (not
 
 ### Optional daily brief
 
-A scheduled job sends a short Telegram summary at a set time: top count per timeframe, changes since yesterday, plans armed, gaps filled. Cache summaries per bar close to keep model costs low.
+A scheduled job sends each user who switched it on a short Telegram summary at their chosen time: top count per timeframe, changes since yesterday, their plans armed, gaps filled. Cache summaries per bar close to keep model costs low.
 
 ## Backtesting, calibration and testing
 

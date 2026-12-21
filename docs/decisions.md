@@ -21,14 +21,22 @@ Newest first. Each entry says what was decided, why, and what would change it.
   project's own team, and an SMTP provider is one more account to run. An admin creates the account
   (`swellchart-admin invite`, or `POST /admin/users`), sees a 24-character random password once and
   passes it on privately. The API refuses everything but `/me` until the user has chosen their own
-  password (`must_change_password`). TOTP comes first, because the API requires a TOTP-verified
-  session even for `/me`.
+  password (`must_change_password`), and so does Realtime. TOTP comes first, because the API
+  requires a TOTP-verified session even for `/me`.
+- **The API checks the password really changed** (from review). `private.app_user` keeps a sha256
+  digest of `auth.users.encrypted_password` from the moment the one-time password was set, and
+  `POST /me/password-changed` unlocks the account only when the current hash differs. Without it,
+  a client could skip the step, and an attacker holding a pre-reset access token could undo a
+  reset.
   - Weakness: whoever uses the one-time password first enrolls the authenticator. Pass it privately,
     have it used promptly, and reset the sign-in if in doubt.
 - **Reset, added beyond the ask.** Without it, a member who lost their phone could only be removed,
   which deletes their data. `reset` sets a new one-time password and deletes every TOTP factor
-  through Supabase's admin API. The API refuses to reset or remove the caller's own account; the
-  command line allows it, so a locked-out admin can recover.
+  through Supabase's admin API. Supabase signs out every session when an admin sets a password.
+- **Admins only from the command line** (from review). A reset hands the admin a password that
+  would let them sign in as that member, so through the API an admin can reset or remove traders
+  only, never themselves or another admin. `swellchart-admin` can do both: it needs the production
+  environment, which only the owner has, and it is how a locked-out admin recovers.
 - **`swellchart-admin`** (`backend/src/swellchart/admin_cli.py`) is how the first admin is created and
   how members are managed until the Members part of Settings is built (M6). It needs `DATABASE_URL`,
   `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, the same variables as the API.
@@ -40,8 +48,15 @@ Newest first. Each entry says what was decided, why, and what would change it.
   per user, through `PUT /settings`. Moved to make the split clean: `gaps.show_minor_gaps` became
   `display.show_minor_gaps`, `gaps.alert_minor_gaps` became `alerts.minor_gaps`, and the daily brief
   switch and time are now per-user alert settings.
-- **Defaults invented here:** copilot messages per user per day: 100. Minimum password length stays
-  12 (from `supabase/config.jsonc`).
+- **Defaults invented here:** copilot messages per user per day: 100 (one shared value, counted per
+  user). Minimum password length stays 12 (from `supabase/config.jsonc`). One-time passwords are
+  24 characters with every character class, so they pass any `password_requirements`.
+- **Alert times and time zones are validated** now that each user sets their own: `HH:MM` and an
+  IANA zone name. `tzdata` is a dependency because the slim container image has no zone files.
+- **Upgrading a database with saved settings:** the migration moves the `risk` and `alerts`
+  sections and the moved keys out of the old shared row into the first admin's `user_settings`.
+- **SQL tests** (`supabase/tests/users_test.sql`, pgTAP, run in CI with `supabase test db`) check
+  Realtime visibility per user, the grants, the journal's composite key and the removal cascade.
 - **Events:** `event.user_id` is null for shared events. Plan and alert events must have a user, and
   Realtime shows a member only shared events and their own.
 - **Followed instruments:** `instrument.watched` (admin) says what is analysed; `user_watchlist` says
@@ -54,8 +69,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
   back through the app.
 - **The web app clears its query cache when the signed-in user changes**, so a shared browser never
   shows the previous user's data.
-- **What the owner can see:** admins have no app feature that reads another user's personal data,
-  but the owner operates the database. Tell invited users so.
+- **What the owner can see:** no app feature shows an admin another user's personal data, but the
+  owner operates the database, and a reset gives the admin a working password for that member
+  (the member notices: they are signed out and their password stops working). Tell invited users
+  so.
 
 ## 2026-12-21 · Bybit account integration
 
@@ -63,9 +80,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   account read-only (equity, positions, executions, fee tier). It still never places orders, so the
   spec's "suggest and alert only" decision is unchanged. The spec has a new section, Bybit account
   sync, and a new milestone, M9, after v1.
-- **Only the worker holds the key.** (Superseded by Users and access: keys are per user and sealed.) The names `BYBIT_API_KEY` and `BYBIT_API_SECRET` are reserved
-  for the worker's Railway variables. They are not in `env.py` or `.env.example` yet: they arrive with
-  M9, so nothing reads a key before the read-only check exists.
+- **Only the worker holds the key.** (Superseded by Users and access: keys are per user and sealed,
+  and the worker holds only `BYBIT_KEY_SEAL_PRIVATE_KEY`.) This first reserved the names
+  `BYBIT_API_KEY` and `BYBIT_API_SECRET` for the worker's Railway variables. No key variable is in
+  `env.py` or `.env.example` yet: they arrive with M9, so nothing reads a key before the read-only
+  check exists.
 - **Skeleton changes now:** a `swellchart.account` module slot, and the setting
   `risk.equity_source`. Its only value is `manual` until M9 adds `bybit`, so the API cannot accept
   a source it cannot honour.
@@ -120,7 +139,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   As a result, a default nobody touched follows the code when the backtester retunes it.
 - **Settings the spec implies but does not give a value for**, with the defaults chosen here:
   - FVG age limit before hiding: 500 bars on 15m and 1h, 300 on 4h, 200 on 1d.
-  - Alert time zone: UTC, until the owner sets theirs. Quiet hours are off.
+  - Alert time zone: UTC, until each user sets theirs. Quiet hours are off.
   - Opposing-scenario confidence limit: 0.5 (from the plan filters).
   - Portfolio risk warning: 5% (from Portfolio guard).
   - Seed match tolerance: 0.5%.

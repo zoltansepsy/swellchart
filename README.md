@@ -70,8 +70,9 @@ uv run swellchart-admin remove <user id>   # deletes the account and all of its 
 ```
 
 Pass the one-time password on privately (not by email). At first sign-in the user enrolls an
-authenticator app and chooses their own password; until then the API answers only `/me`. The same
-actions are on the API under `/admin/users`.
+authenticator app and chooses their own password; until then the API answers only `/me` and the
+call that confirms the new password. The same actions are on the API under `/admin/users`, for
+traders only: admins are reset or removed with this command.
 
 ## Checks
 

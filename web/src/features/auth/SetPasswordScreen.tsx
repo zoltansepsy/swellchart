@@ -38,7 +38,9 @@ export function SetPasswordScreen() {
     void (async () => {
       try {
         const { error: updateError } = await supabase.auth.updateUser({ password })
-        if (updateError) throw updateError
+        // `same_password` means an earlier attempt already saved this password and only the
+        // confirmation below failed. The API checks for itself that the password changed.
+        if (updateError && updateError.code !== 'same_password') throw updateError
         await api('/me/password-changed', { method: 'POST' })
         await queryClient.invalidateQueries({ queryKey: meQueryKey })
       } catch (e) {

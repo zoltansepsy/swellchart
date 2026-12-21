@@ -85,6 +85,33 @@ def test_risk_never_exceeds_the_hard_cap(risk: float) -> None:
         assert s.risk.risk_per_trade <= 0.02
 
 
+@pytest.mark.parametrize(
+    "alerts",
+    [
+        {"timezone": "Mars/Olympus_Mons"},
+        {"timezone": "../../etc/passwd"},
+        {"quiet_hours": ["23:00", "7am"]},
+        {"daily_brief_time": "24:00"},
+    ],
+)
+def test_alert_times_and_time_zone_are_checked(alerts: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        UserSettings.from_overrides({"alerts": alerts})
+
+
+def test_valid_alert_times_and_time_zone_are_accepted() -> None:
+    s = UserSettings.from_overrides(
+        {
+            "alerts": {
+                "timezone": "Europe/Budapest",
+                "quiet_hours": ["23:00", "07:00"],
+                "daily_brief_time": "06:30",
+            }
+        }
+    )
+    assert s.alerts.quiet_hours == ("23:00", "07:00")
+
+
 def test_partial_change_to_a_dict_setting_keeps_its_other_keys() -> None:
     s = AnalysisSettings.from_overrides({"swings": {"sensitivity": {"1d": ("25%", "12%", "6%")}}})
     assert s.swings.sensitivity[Timeframe.D1] == ("25%", "12%", "6%")

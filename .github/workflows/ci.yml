@@ -62,3 +62,5 @@ jobs:
       # Applies every migration to a fresh database, then lints our schemas (not extensions).
       - run: supabase db start
       - run: supabase db lint --schema public,private --level warning --fail-on error
+      # Database guarantees: row-level security per user, constraints and cascades (pgTAP).
+      - run: supabase test db

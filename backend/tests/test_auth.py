@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from swellchart.env import Env
 from swellchart.users import Member
-from tests.conftest import TRADER_ID, MemoryMemberStore
+from tests.conftest import TRADER_ID, Account, Accounts, MemoryMemberStore
 
 
 def _get(client: TestClient, token: str | None) -> int:
@@ -82,9 +82,13 @@ def test_issuer_can_differ_from_the_url_used_to_reach_supabase(
 
 
 def test_one_time_password_must_be_replaced_before_anything_but_me(
-    client: TestClient, make_token: Callable[..., str], members: MemoryMemberStore
+    client: TestClient,
+    make_token: Callable[..., str],
+    members: MemoryMemberStore,
+    accounts: Accounts,
 ) -> None:
     new_id = uuid.uuid4()
+    accounts[new_id] = Account("new@example.com", "one-time password")
     members.add(Member(new_id, "trader", email="new@example.com"))
     headers = {"Authorization": f"Bearer {make_token(sub=new_id)}"}
 
@@ -97,9 +101,28 @@ def test_one_time_password_must_be_replaced_before_anything_but_me(
     assert client.get("/analysis-settings", headers=headers).status_code == 403
     assert client.get("/plans", headers=headers).status_code == 403
 
+    # Claiming a change without making one does not unlock the account.
+    skipped = client.post("/me/password-changed", headers=headers)
+    assert skipped.status_code == 409
+    assert client.get("/settings", headers=headers).status_code == 403
+
+    accounts[new_id].password = "the user's own long password"  # supabase.auth.updateUser
     assert client.post("/me/password-changed", headers=headers).status_code == 204
     assert client.get("/me", headers=headers).json()["must_change_password"] is False
     assert client.get("/settings", headers=headers).status_code == 200
+
+
+def test_new_admin_cannot_manage_members_before_replacing_the_one_time_password(
+    client: TestClient,
+    make_token: Callable[..., str],
+    members: MemoryMemberStore,
+    accounts: Accounts,
+) -> None:
+    new_id = uuid.uuid4()
+    accounts[new_id] = Account("admin2@example.com", "one-time password")
+    members.add(Member(new_id, "admin", email="admin2@example.com"))
+    headers = {"Authorization": f"Bearer {make_token(sub=new_id)}"}
+    assert client.get("/admin/users", headers=headers).status_code == 403
 
 
 def test_me_still_needs_totp(client: TestClient, make_token: Callable[..., str]) -> None:

@@ -17,7 +17,7 @@ from uuid import UUID
 
 from swellchart.db import PostgresMemberStore
 from swellchart.env import get_env
-from swellchart.users import SupabaseAuthAdmin, UserError, invite, remove, reset_sign_in
+from swellchart.users import Role, SupabaseAuthAdmin, UserError, invite, remove, reset_sign_in
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -41,31 +41,36 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     members = PostgresMemberStore()
+    if args.command == "list":
+        for m in members.list():
+            pending = "  (has not set a password yet)" if m.must_change_password else ""
+            print(f"{m.user_id}  {m.role:<6}  {m.email}{pending}")
+        return 0
+    try:
+        auth_admin = SupabaseAuthAdmin(get_env())
+    except UserError as exc:
+        print(f"swellchart-admin: {exc}", file=sys.stderr)
+        return 1
     try:
         if args.command == "invite":
-            invitation = invite(
-                args.email,
-                "admin" if args.admin else "trader",
-                args.name,
-                SupabaseAuthAdmin(get_env()),
-                members,
-            )
+            role: Role = "admin" if args.admin else "trader"
+            invitation = invite(args.email, role, args.name, auth_admin, members)
             print(f"Created {invitation.member.role} {args.email} ({invitation.member.user_id})")
             print(f"One-time password, shown once: {invitation.temporary_password}")
-        elif args.command == "list":
-            for m in members.list():
-                pending = "  (has not set a password yet)" if m.must_change_password else ""
-                print(f"{m.user_id}  {m.role:<6}  {m.email}{pending}")
         elif args.command == "reset":
-            password = reset_sign_in(args.user_id, None, SupabaseAuthAdmin(get_env()), members)
-            print(f"Reset {args.user_id}: they enroll TOTP again and choose a new password")
-            print(f"One-time password, shown once: {password}")
+            # The command line may reset anyone, an admin included: it is how a locked-out admin
+            # recovers, and it needs the production environment.
+            password = reset_sign_in(args.user_id, None, auth_admin, members)
+            print(f"Reset {args.user_id}: every session is signed out; they enroll TOTP again")
+            print(f"and choose a new password. One-time password, shown once: {password}")
         elif args.command == "remove":
-            remove(args.user_id, None, SupabaseAuthAdmin(get_env()))
+            remove(args.user_id, None, auth_admin, members)
             print(f"Removed {args.user_id} and all of its personal data")
     except UserError as exc:
         print(f"swellchart-admin: {exc}", file=sys.stderr)
         return 1
+    finally:
+        auth_admin.close()
     return 0
 
 

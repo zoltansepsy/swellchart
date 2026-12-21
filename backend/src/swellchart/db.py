@@ -105,24 +105,38 @@ class PostgresMemberStore:
         return [_member(row) for row in rows]
 
     def add(self, member: Member) -> None:
+        # Remembers a digest of the one-time password the account was just created with. It is
+        # only compared, in password_changed, to tell whether the password is still that one.
         with get_pool().connection() as conn:
-            conn.execute(
-                "insert into private.app_user (user_id, role, display_name, must_change_password) "
-                "values (%s, %s, %s, %s)",
-                [member.user_id, member.role, member.display_name, member.must_change_password],
-            )
+            inserted = conn.execute(
+                "insert into private.app_user (user_id, role, display_name, must_change_password, "
+                "one_time_password_digest) select u.id, %s, %s, %s, "
+                "sha256(convert_to(u.encrypted_password, 'UTF8')) "
+                "from auth.users u where u.id = %s",
+                [member.role, member.display_name, member.must_change_password, member.user_id],
+            ).rowcount
+        if inserted != 1:
+            raise RuntimeError(f"No Supabase user {member.user_id}")
 
-    def password_changed(self, user_id: UUID) -> None:
-        self._set_must_change_password(user_id, False)
+    def password_changed(self, user_id: UUID) -> bool:
+        with get_pool().connection() as conn:
+            updated = conn.execute(
+                "update private.app_user m "
+                "set must_change_password = false, one_time_password_digest = null "
+                "from auth.users u where m.user_id = %s and u.id = m.user_id "
+                "and sha256(convert_to(u.encrypted_password, 'UTF8')) "
+                "is distinct from m.one_time_password_digest",
+                [user_id],
+            ).rowcount
+        return updated == 1
 
     def require_password_change(self, user_id: UUID) -> None:
-        self._set_must_change_password(user_id, True)
-
-    def _set_must_change_password(self, user_id: UUID, value: bool) -> None:
         with get_pool().connection() as conn:
             conn.execute(
-                "update private.app_user set must_change_password = %s where user_id = %s",
-                [value, user_id],
+                "update private.app_user m set must_change_password = true, "
+                "one_time_password_digest = sha256(convert_to(u.encrypted_password, 'UTF8')) "
+                "from auth.users u where m.user_id = %s and u.id = m.user_id",
+                [user_id],
             )
 
 
