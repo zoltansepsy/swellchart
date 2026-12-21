@@ -65,6 +65,106 @@ Newest first. Each entry says what was decided, why, and what would change it.
   `{"code": <SizingErrorCode>, "message": ...}`; a missing equity uses code `no_equity`. Field
   validation errors keep FastAPI's list form. The web type is `SizingRefusal`.
 
+## 2026-12-21 · Data core (M1, #6)
+
+- **Instruments and keys.** Keys follow `symbol@venue-kind`. The nine v1 instruments are loaded by
+  migration `20261222000100`.
+  - Crypto sources, all fetched from the public endpoints on 2026-12-21:
+    - Binance `exchangeInfo`: BTCUSDT tick 0.01, step 0.00001.
+    - Bybit `v5/market/instruments-info` (linear): BTCUSDT tick 0.10, qty step 0.001, launched
+      2020-03-15.
+    - Bitstamp `trading-pairs-info`: btcusd `counter_decimals` 2, so tick 0.01.
+    - Multiplier 1 for all three.
+  - CME tick sizes and contract units, from CME's published contract specifications:
+
+    | Contract | Tick | Contract unit (multiplier) |
+    | --- | --- | --- |
+    | BTC | $5 per bitcoin | 5 |
+    | MBT | $5 per bitcoin | 0.1 |
+    | ES | 0.25 index points | 50 |
+    | NQ | 0.25 index points | 20 |
+    | GC | $0.10 per troy ounce | 100 |
+    | CL | $0.01 per barrel | 1,000 |
+
+    cmegroup.com refused scripted requests (HTTP 403), so recheck these against Databento's
+    `definition` records (`min_price_increment`, unit of measure) in #10.
+  - CME continuous series are keyed `<root>@cme-continuous`: BTC, MBT, ES, NQ, GC, CL. The roll
+    rule (a calendar front month, matching TradingView's BTC1!) is #10's choice.
+  - `watched` is false for Bitstamp (history for the wave series) and MBT (fill-in only).
+  - `session_profile_id` stays null until #15.
+- **Indicators follow TradingView's Pine definitions**, so values match what traders compare against:
+  - ATR = RMA of true range, with TR₀ = h−l and the first value at bar 13.
+  - RSI uses RMA of gains and losses, with the first value at bar 14; a flat market gives 50.
+  - MACD's EMAs are seeded with the simple mean (MACD from bar 25, signal from bar 33).
+  - TA-Lib's ATR starts one bar later; pandas' `ewm` seeds with the first value.
+  - The recursions are plain Python loops (about 20 ms per 100k bars); Numba only after profiling.
+- **Validation rules beyond the spec:**
+  - non-finite values and negative volume are rejected
+  - `ts_open` must sit on its timeframe's grid
+  - bars that have not closed yet (more than 5 s of clock tolerance) are rejected
+  - duplicates keep the last row
+
+  Rejected bars are logged, never stored, so they become holes and get the one re-fetch.
+- **Spike rule.** "Range" is h − l of the bar. The comparison is with ATR(14) of the same 1m series
+  up to the previous bar, and spike bars never update that ATR, so one bad print cannot hide the
+  next.
+  - **Confirmation.** A peer venue's bar in the same minute confirms the spike when its relative
+    range ((h−l) / midpoint) is at least `spike_confirm_ratio` (50%) of the bar's.
+  - **Missing peer minute.** When a peer has no bar for that minute, the bar cannot be checked and
+    is not flagged. This covers peer outages and Binance before Bybit listed the perpetual
+    (Aug 2017 to Mar 2020). Adding a Bitstamp 1m peer for that period is an open owner question;
+    the default accepts the gap.
+  - **No peers.** Instruments with no peer (ES, NQ, GC, CL, Bitstamp) are never flagged: without a
+    second venue, a news minute looks exactly like a bad print, and flagging it would hide real
+    fills. A micro contract (MES, MNQ, MGC, MCL) could become a peer later; another open owner
+    question.
+  - **Settings.** Peers are a shared setting (`data.spike_peers`).
+  - **Recheck.** When a peer's minute arrives later, the dependent instrument's flags are rechecked
+    and its higher bars revised, so the result does not depend on arrival order.
+- **Spikes in higher timeframes.** A spike 1m bar adds volume but no prices to 15m and higher bars,
+  so spikes never create pivots or FVGs there. A bucket made only of spikes keeps them and is
+  flagged.
+- **Rolls inside a bucket.** Each contract's run of minutes becomes its own bar. The first keeps the
+  bucket start; a later one starts at its contract's first minute. This keeps
+  `(instrument_id, tf, ts_open)` unique and never mixes contracts.
+- **When a higher bar closes.** By data, not wall clock: when its last minute arrives, or with the
+  next bar if that minute is missing. Late bars report the bucket as revised. Feeds must send
+  closed bars only.
+- **Holes.**
+  - One row per missing minute (`candle_hole`), only for `data.hole_check_instruments` (Binance
+    spot and Bybit perp; CME has quiet minutes).
+  - Only between received bars, only during trading hours.
+  - Re-fetched once, ever; a row is deleted when its bar arrives. Minutes are recorded only when a
+    re-fetch was actually attempted, so a repair run without a re-fetch hook does not use up the
+    one try.
+- **Stale feeds.**
+  - Each feed declares its cadence: 1 minute for exchange feeds, 15 minutes for CME polling.
+  - A feed is stale when the trading time since its last bar's close exceeds
+    `data.stale_after_bars` (2) × cadence.
+  - It recovers only when bars arrive.
+  - Hours come from `trading_hours_for`: crypto spot and perpetuals are 24/7; CME instruments have
+    no checks until #15 links their session profiles.
+- **`health` event payload:** `{"kind": "feed", "instrument", "status": "live" | "stale",
+  "last_bar_close", "since"}`, with `ref_id` the instrument key and `user_id` null.
+- **`/instruments` also returns `feed_status` and `last_bar_close`**, so the stale banner has a
+  state at page load.
+- **`/candles` semantics.** `start` is inclusive and `end` exclusive. The response holds the latest
+  `limit` bars (default 1000, max 5000), oldest first, with `has_more`. Datetimes must carry a time
+  zone. Unwatched instruments can be read too.
+- **The pipeline's `data` step:**
+  - It loads the latest 5000 closed bars (`data.analysis_lookback_bars`).
+  - For the BTC wave series on 1d and 1w, Bitstamp history goes before Binance's first bar.
+  - Binance's first, partial bar is replaced by Bitstamp's bar for that bucket.
+- **Storage mechanics:**
+  - Bulk upsert copies into a temporary table, then inserts with `on conflict`.
+  - Each ingest takes per-instrument advisory locks, in id order.
+  - Incremental resampling never rebuilds a bucket older than the 1m retention
+    (`data.one_minute_days_in_postgres`), so archived months are safe.
+- **Repository integration tests** run only when `SWELLCHART_TEST_DATABASE_URL` is set, because
+  CI's backend job has no database. The README shows the command.
+- **The `data/` ignore rule is anchored** (`/data/`, `/backend/data/`): the bare pattern also
+  ignored the `swellchart.data` package.
+
 ## 2026-12-21 · Users and access
 
 - **Decided by the owner:** the owner will invite a trader friend to test Swellchart, so users must be
