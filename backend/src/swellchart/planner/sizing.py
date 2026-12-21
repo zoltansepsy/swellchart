@@ -26,6 +26,7 @@ from swellchart.settings import RiskSettings
 HARD_RISK_CAP: Final = 0.02  # spec: "hard cap 2%". RiskSettings enforces the same (le=0.02).
 MIN_LEVERAGE: Final = 1.0
 
+_MAX_LEVERAGE_FOR_STEPS: Final = 1e6  # far above any exchange cap, far below float overflow
 _TOL: Final = 1e-12  # relative; absorbs float noise such as 2.35 / 0.01 = 235.00000000000003
 
 
@@ -316,7 +317,8 @@ def size_position(inputs: SizingInputs, spec: PerpSpec = BYBIT_BTCUSDT_PERP) -> 
     k = i.liquidation_safety_multiple
 
     n_min = _ceil_steps(MIN_LEVERAGE, step)
-    user_cap_n = _floor_steps(i.max_leverage, step)
+    # Clamp before converting to steps: a huge finite cap would overflow the division.
+    user_cap_n = _floor_steps(min(i.max_leverage, _MAX_LEVERAGE_FOR_STEPS), step)
 
     best: _Candidate | None = None
     for tier in spec.risk_tiers:

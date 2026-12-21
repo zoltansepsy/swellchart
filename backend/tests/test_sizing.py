@@ -303,3 +303,7 @@ def test_hard_cap_matches_settings() -> None:
 
 def test_deterministic() -> None:
     assert size_position(_inputs()) == size_position(_inputs())
+
+
+def test_a_huge_max_leverage_is_clamped() -> None:
+    assert size_position(_inputs(max_leverage=1e308)) == size_position(_inputs(max_leverage=150.0))

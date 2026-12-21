@@ -26,6 +26,13 @@ router = APIRouter(tags=["plans"])
 UserStoreDep = Annotated[UserSettingsStore, Depends(get_user_settings_store)]
 
 
+def _refusal(code: str, message: str) -> HTTPException:
+    """A 422 whose detail is {"code", "message"}; field validation errors stay a list."""
+    return HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT, {"code": str(code), "message": message}
+    )
+
+
 def get_perp_spec() -> PerpSpec:
     """The plan instrument's contract spec. #9 replaces this with live risk tiers, falling back to
     the default table."""
@@ -44,10 +51,10 @@ class SizingIn(BaseModel):
     # Optional overrides of the user's risk settings; names match UserSettings.risk.
     equity_usd: float | None = Field(default=None, gt=0)
     risk_per_trade: float | None = Field(default=None, gt=0)
-    max_leverage: float | None = Field(default=None, ge=1)
+    max_leverage: float | None = Field(default=None, ge=1, le=1000)
     fee_per_side: float | None = Field(default=None, ge=0)
     slippage: float | None = Field(default=None, ge=0)
-    funding_rate: float | None = Field(default=None, ge=-0.01, le=0.01)  # per funding interval
+    funding_rate: float | None = None  # per funding interval; bounded by the contract spec
     holding_hours: float | None = Field(default=None, ge=0, le=24 * 365)
 
 
@@ -94,14 +101,16 @@ def sizing(member: UserDep, body: SizingIn, store: UserStoreDep, spec: PerpSpecD
     except ValidationError as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            exc.errors(include_url=False, include_context=False),
+            exc.errors(include_url=False, include_context=False, include_input=False),
         ) from exc
+    if body.funding_rate is not None and abs(body.funding_rate) > spec.max_funding_rate:
+        raise _refusal(
+            "invalid_input",
+            f"Funding rate must be within ±{spec.max_funding_rate:.3%} per interval, Bybit's limit",
+        )
     equity = body.equity_usd if body.equity_usd is not None else risk.account_equity_usd
     if equity is None:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "No account equity: set it in Settings or send equity_usd",
-        )
+        raise _refusal("no_equity", "No account equity: set it in Settings or send equity_usd")
     inputs = SizingInputs.from_settings(
         risk,
         side=body.side,
@@ -114,5 +123,5 @@ def sizing(member: UserDep, body: SizingIn, store: UserStoreDep, spec: PerpSpecD
     try:
         result = size_position(inputs, spec)
     except SizingError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.message) from exc
+        raise _refusal(exc.code, exc.message) from exc
     return SizingOut.model_validate(dataclasses.asdict(result))

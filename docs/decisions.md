@@ -52,7 +52,18 @@ Newest first. Each entry says what was decided, why, and what would change it.
   is added for #25, which wires it to armed plans.
 - **Validation errors no longer echo the rejected value.** FastAPI's default 422 body repeats each
   rejected input as JSON, which raised a 500 for `Infinity` or `NaN` (found by the `/sizing` tests).
-  A handler in `create_app` now drops `input`, `ctx` and `url` from every validation error.
+  A handler in `create_app` drops `input`, `ctx` and `url` from request validation errors, and the
+  errors built from settings validation (`PUT /settings`, the `/sizing` overrides) leave out `input`
+  too, since it held the user's whole risk section.
+- **Settings refuse Infinity and NaN** (`allow_inf_nan=False` on every settings section), so a
+  saved value can never break later calls. `max_leverage` is at most 1000 in the settings and in
+  `/sizing` (Bybit's highest is 150×); the engine also clamps a larger cap before it counts steps.
+- **Request bounds on `/sizing`:** `funding_rate` must be within ± the contract's funding limit
+  per interval (`PerpSpec.max_funding_rate`, Bybit BTCUSDT 0.333%); `holding_hours` at most 8,760
+  (one year).
+- **Refusals are `{"code", "message"}`.** A sizing refusal is HTTP 422 with `detail` set to
+  `{"code": <SizingErrorCode>, "message": ...}`; a missing equity uses code `no_equity`. Field
+  validation errors keep FastAPI's list form. The web type is `SizingRefusal`.
 
 ## 2026-12-21 · Users and access
 

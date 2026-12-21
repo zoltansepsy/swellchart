@@ -32,14 +32,17 @@ class PerpSpec:
     tick_size: Decimal
     funding_interval_hours: float
     baseline_funding_rate: float  # per interval: used when no current rate is given
+    max_funding_rate: float  # per interval: Bybit's upper/lower funding rate limit, +/-
     risk_tiers: tuple[RiskTier, ...]
 
     def __post_init__(self) -> None:
         for name in ("leverage_step", "qty_step", "min_qty", "tick_size"):
             if not getattr(self, name) > 0:
                 raise ValueError(f"{name} must be positive")
-        if not self.min_notional > 0 or not self.funding_interval_hours > 0:
+        if not (self.min_notional > 0 and self.funding_interval_hours > 0):
             raise ValueError("min_notional and funding_interval_hours must be positive")
+        if not 0 < self.baseline_funding_rate <= self.max_funding_rate:
+            raise ValueError("Need 0 < baseline_funding_rate <= max_funding_rate")
         if not self.risk_tiers:
             raise ValueError("A contract needs at least one risk tier")
         for tier in self.risk_tiers:
@@ -111,5 +114,6 @@ BYBIT_BTCUSDT_PERP: PerpSpec = PerpSpec(
     tick_size=Decimal("0.1"),
     funding_interval_hours=8.0,
     baseline_funding_rate=0.0001,
+    max_funding_rate=0.00333,
     risk_tiers=tuple(RiskTier(*row) for row in _BYBIT_BTCUSDT_TIERS),
 )

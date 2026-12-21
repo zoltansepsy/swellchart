@@ -68,7 +68,7 @@ def _apply[S: (AnalysisSettings, UserSettings)](
     except ValidationError as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            exc.errors(include_url=False, include_context=False),
+            exc.errors(include_url=False, include_context=False, include_input=False),
         ) from exc
 
 

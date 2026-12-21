@@ -18,6 +18,7 @@ from swellchart.planner.sizing import (
     SizingLimit,
     SizingResult,
     SizingWarningCode,
+    liquidation_price,
     per_unit_cost,
     size_position,
     stop_price,
@@ -85,14 +86,6 @@ def _on_grid(x: float, step: float) -> bool:
 
 
 @PROP
-@given(_cases())
-def test_stop_side(case: tuple[SizingInputs, PerpSpec]) -> None:
-    inputs, spec = case
-    r = _size(inputs, spec)
-    assert (r.stop < r.entry) if r.side is Side.LONG else (r.stop > r.entry)
-
-
-@PROP
 @given(_cases(), st.sampled_from(Side), st.booleans())
 def test_wrong_side_is_always_refused(
     case: tuple[SizingInputs, PerpSpec], side: Side, equal: bool
@@ -124,6 +117,12 @@ def test_liquidation_beyond_the_stop_by_the_safety_multiple(
     inputs, spec = case
     r = _size(inputs, spec)
     k = inputs.liquidation_safety_multiple
+    tier = spec.tier_for(r.notional_usd)
+    assert tier is not None
+    assert r.risk_tier == tier.tier_id
+    assert r.liquidation_price == pytest.approx(
+        liquidation_price(r.side, r.entry, r.leverage, tier.maintenance_margin_rate)
+    )
     assert abs(r.entry - r.liquidation_price) >= k * abs(r.entry - r.stop) * (1 - 1e-9)
     if r.side is Side.LONG:
         assert r.liquidation_price < r.stop
@@ -232,3 +231,36 @@ def test_stop_helper(side: Side, invalidation: float, atr: float, tick: Decimal 
     else:
         assert stop > invalidation
         assert stop - invalidation >= buffer
+
+
+def _one_more_lot_is_clearly_feasible(inputs: SizingInputs, spec: PerpSpec, qty: float) -> bool:
+    """Whether qty + one lot meets every rule, each with a 1e-9 margin (a brute-force reference)."""
+    q2 = qty + float(spec.qty_step)
+    p = inputs.entry
+    d = abs(p - inputs.stop)
+    u = d + per_unit_cost(p, inputs.stop, inputs.fee_per_side, inputs.slippage)
+    notional = q2 * p
+    tier = spec.tier_for(notional * (1 + 1e-9))
+    if tier is None or q2 * u > inputs.equity_usd * inputs.risk_per_trade * (1 - 1e-9):
+        return False
+    step = float(spec.leverage_step)
+    top = min(inputs.max_leverage, tier.max_leverage)
+    n = int(top / step)
+    while n >= 100:
+        lev = n * step
+        safe = p * (1 / lev - tier.maintenance_margin_rate) >= (
+            inputs.liquidation_safety_multiple * d * (1 + 1e-9)
+        )
+        if safe and lev <= top * (1 - 1e-12):
+            # Highest safe leverage found: does the margin budget cover the larger size?
+            return notional <= inputs.margin_budget_per_trade * inputs.equity_usd * lev * (1 - 1e-9)
+        n -= 1
+    return False
+
+
+@PROP
+@given(_cases())
+def test_size_is_the_largest_allowed(case: tuple[SizingInputs, PerpSpec]) -> None:
+    inputs, spec = case
+    r = _size(inputs, spec)
+    assert not _one_more_lot_is_clearly_feasible(inputs, spec, r.qty)

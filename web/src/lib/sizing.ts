@@ -61,6 +61,16 @@ export interface SizingResponse {
   warnings: SizingWarning[]
 }
 
+/**
+ * The 422 `detail` when sizing refuses a plan. Invalid fields give a list of FastAPI validation
+ * errors instead.
+ */
+export interface SizingRefusal {
+  code:
+    'invalid_input' | 'stop_wrong_side' | 'liquidation_infeasible' | 'below_min_order' | 'no_equity'
+  message: string
+}
+
 export function postSizing(request: SizingRequest): Promise<SizingResponse> {
   return api<SizingResponse>('/sizing', { method: 'POST', body: JSON.stringify(request) })
 }

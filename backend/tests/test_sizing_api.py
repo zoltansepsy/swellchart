@@ -54,7 +54,8 @@ def test_no_equity_is_refused(client: TestClient, trader: Headers) -> None:
     payload = {k: v for k, v in LONG.items() if k != "equity_usd"}
     response = client.post("/sizing", headers=trader, json=payload)
     assert response.status_code == 422
-    assert "equity" in response.json()["detail"]
+    assert response.json()["detail"]["code"] == "no_equity"
+    assert "equity" in response.json()["detail"]["message"]
 
 
 def test_equity_comes_from_settings(
@@ -106,10 +107,13 @@ def test_nothing_is_saved(
 def test_wrong_side_and_infeasible_stops_are_refused(client: TestClient, trader: Headers) -> None:
     response = client.post("/sizing", headers=trader, json={**LONG, "stop": 101_000})
     assert response.status_code == 422
-    assert response.json()["detail"] == "A long's stop must be below its entry"
+    assert response.json()["detail"] == {
+        "code": "stop_wrong_side",
+        "message": "A long's stop must be below its entry",
+    }
     response = client.post("/sizing", headers=trader, json={**LONG, "stop": 50_000})
     assert response.status_code == 422
-    assert isinstance(response.json()["detail"], str)
+    assert response.json()["detail"]["code"] == "liquidation_infeasible"
 
 
 def test_funding_rate_is_assumed_when_missing(client: TestClient, trader: Headers) -> None:
@@ -168,3 +172,36 @@ def test_infinity_is_refused(client: TestClient, trader: Headers) -> None:
         "/sizing", headers={**trader, "Content-Type": "application/json"}, content=body
     )
     assert response.status_code == 422
+
+
+def test_max_leverage_has_an_upper_bound(client: TestClient, trader: Headers) -> None:
+    response = client.post("/sizing", headers=trader, json={**LONG, "max_leverage": 1e308})
+    assert response.status_code == 422
+    response = client.put("/settings", headers=trader, json={"risk": {"max_leverage": 1e308}})
+    assert response.status_code == 422
+
+
+def test_funding_rate_is_bounded_by_the_contract(client: TestClient, trader: Headers) -> None:
+    response = client.post("/sizing", headers=trader, json={**LONG, "funding_rate": 0.004})
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "invalid_input"
+    assert (
+        client.post("/sizing", headers=trader, json={**LONG, "funding_rate": -0.003}).status_code
+        == 200
+    )
+
+
+def test_override_errors_do_not_echo_the_input(client: TestClient, trader: Headers) -> None:
+    response = client.post("/sizing", headers=trader, json={**LONG, "risk_per_trade": 0.03})
+    assert response.status_code == 422
+    assert all("input" not in error for error in response.json()["detail"])
+
+
+def test_settings_refuse_infinity(client: TestClient, trader: Headers) -> None:
+    response = client.put(
+        "/settings",
+        headers={**trader, "Content-Type": "application/json"},
+        content='{"risk": {"slippage": Infinity}}',
+    )
+    assert response.status_code == 422
+    assert all("input" not in error for error in response.json()["detail"])
