@@ -1,7 +1,9 @@
 # One image for the api and worker services; the start command picks the role.
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS build
+FROM python:3.12-slim-bookworm AS build
+# Pin uv to the version that writes uv.lock (and matches uv_build in pyproject.toml).
+COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /uvx /bin/
 # No BuildKit cache mounts: Railway rejects them without its own service-specific id.
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1
+ENV UV_COMPILE_BYTECODE=1 UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
