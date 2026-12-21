@@ -13,9 +13,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   for the worker's Railway variables. They are not in `env.py` or `.env.example` yet: they arrive with
   M9, so nothing reads a key before the read-only check exists.
 - **Skeleton changes now:** a `swellchart.account` module slot, and the setting
-  `risk.equity_source` (default `manual`; `bybit` takes effect in M9).
+  `risk.equity_source`. Its only value is `manual` until M9 adds `bybit`, so the API cannot accept
+  a source it cannot honour.
 - **No tables yet.** The tables in the spec (`exchange_account`, `account_snapshot`, `position`,
-  `execution`) come as an M9 migration, so the schema holds nothing unused until then.
+  `execution`) and the `account` event type come as an M9 migration, so the schema holds nothing
+  unused until then.
+- **Open for M9:** plans assume isolated margin, while a Bybit unified account defaults to cross
+  margin. The spec compares liquidation prices only for isolated positions; whether to switch the
+  account to isolated margin is the owner's choice (see Open questions in the spec).
 - **Design impact for the M0 mockups:** Settings needs space for the account connection (status,
   key checks, expiry, equity source), the chart for an open position's entry and liquidation
   lines, and the plan card for position warnings. These can be shown as later states in the
