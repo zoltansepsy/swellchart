@@ -47,6 +47,13 @@ class MarketReader(Protocol):
 
     def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None: ...
 
+    def data_version(self, instrument_id: int, tf: Timeframe) -> int:
+        """Counts the writes that changed bars behind the newest one (inserts, revisions and
+        deletes). Appends, and rewrites of the newest bar (a forming bucket), do not count. A
+        reader that kept the version of the data it analysed knows by comparing it whether
+        anything it used was revised or filled in since. 0 for a series never written."""
+        ...
+
 
 class CandleSession(Protocol):
     """One connection, one transaction."""
@@ -121,6 +128,29 @@ _UPSERT = (
     _INSERT + " on conflict (instrument_id, tf, ts_open) do update set o = excluded.o, "
     "h = excluded.h, l = excluded.l, c = excluded.c, v = excluded.v, "
     "contract_symbol = excluded.contract_symbol, is_spike = excluded.is_spike"
+)
+_ROW = "(%s.o, %s.h, %s.l, %s.c, %s.v, %s.contract_symbol, %s.is_spike)"
+
+
+def _same(a: str, b: str) -> str:
+    return f"{_ROW % ((a,) * 7)} is not distinct from {_ROW % ((b,) * 7)}"
+
+
+# Bars of the loaded batch that are new or different, behind the newest stored bar (%s = its ts).
+_BEHIND_CHANGED = (
+    "select 1 from candle_load l where l.ts_open < %s and not exists ("  # noqa: S608
+    "select 1 from candle c where c.instrument_id = %s and c.tf = %s and c.ts_open = l.ts_open "
+    f"and {_same('c', 'l')})"
+)
+# Stored bars of [start, end) behind the newest stored bar that the loaded batch does not repeat.
+_BEHIND_DROPPED = (
+    "select 1 from candle c where c.instrument_id = %s and c.tf = %s and c.ts_open >= %s "  # noqa: S608
+    "and c.ts_open < %s and c.ts_open < %s and not exists ("
+    f"select 1 from candle_load l where l.ts_open = c.ts_open and {_same('c', 'l')})"
+)
+_BUMP_VERSION = (
+    "insert into candle_version (instrument_id, tf, version) values (%s, %s, 1) "
+    "on conflict (instrument_id, tf) do update set version = candle_version.version + 1"
 )
 _FEED_COLUMNS = "instrument_id, cadence, last_bar_close, last_received_at, status, status_since"
 _RECORD_BAR = (
@@ -212,25 +242,46 @@ class _PgSession:
         ).fetchall()
         return _frame(rows)
 
+    def _bump(self, cur: Cursor[Any], instrument_id: int, tf: Timeframe) -> None:
+        cur.execute(_BUMP_VERSION, [instrument_id, tf.value])
+
     def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int:
         if bars.is_empty():
             return 0
+        newest = self.latest_ts(instrument_id, tf)
         with self._conn.cursor() as cur:
             n = _load(cur, bars)
+            if (
+                newest is not None
+                and cur.execute(_BEHIND_CHANGED, [newest, instrument_id, tf.value]).fetchone()
+            ):
+                self._bump(cur, instrument_id, tf)
             cur.execute(_UPSERT, [instrument_id, tf.value])
         return n
 
     def replace_range(
         self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime, bars: pl.DataFrame
     ) -> None:
+        newest = self.latest_ts(instrument_id, tf)
         with self._conn.cursor() as cur:
+            if bars.is_empty():
+                cur.execute(_LOAD_TABLE)
+                cur.execute("truncate candle_load")
+            else:
+                _load(cur, bars)
+            if newest is not None and (
+                cur.execute(_BEHIND_CHANGED, [newest, instrument_id, tf.value]).fetchone()
+                or cur.execute(
+                    _BEHIND_DROPPED, [instrument_id, tf.value, start, end, newest]
+                ).fetchone()
+            ):
+                self._bump(cur, instrument_id, tf)
             cur.execute(
                 "delete from candle where instrument_id = %s and tf = %s "
                 "and ts_open >= %s and ts_open < %s",
                 [instrument_id, tf.value, start, end],
             )
             if not bars.is_empty():
-                _load(cur, bars)
                 cur.execute(_INSERT, [instrument_id, tf.value])
 
     def clear_holes(self, instrument_id: int, minutes: Sequence[datetime]) -> None:
@@ -318,6 +369,10 @@ class PostgresCandleStore:
             return None
         return Candle(**frame.row(0, named=True))
 
+    def data_version(self, instrument_id: int, tf: Timeframe) -> int:
+        with exact_connection(self._pool()) as conn:
+            return pg_data_version(conn, instrument_id, tf)
+
     # Feed status ---------------------------------------------------------------------------
 
     def record_bar(
@@ -357,6 +412,14 @@ class PostgresCandleStore:
                 [ref_id, Jsonb(payload)],
             )
         return True
+
+
+def pg_data_version(conn: Connection[Any], instrument_id: int, tf: Timeframe) -> int:
+    row = conn.execute(
+        "select version from candle_version where instrument_id = %s and tf = %s",
+        [instrument_id, tf.value],
+    ).fetchone()
+    return 0 if row is None else int(row[0])
 
 
 def get_market_reader() -> MarketReader:
