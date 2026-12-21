@@ -85,6 +85,15 @@ The same checks run in CI (`.github/workflows/ci.yml`):
 supabase db start && supabase db lint --schema public,private --level warning --fail-on error
 ```
 
+The repository tests (`backend/tests/test_data_store_pg.py`) need a database and are skipped
+without one. With `supabase db start` running, and the pgTAP tests alongside:
+
+```sh
+supabase test db
+(cd backend && SWELLCHART_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+  uv run pytest tests/test_data_store_pg.py)
+```
+
 ## Schema changes
 
 Add a migration with `supabase migration new <name>`, apply it locally with `supabase db reset`, and

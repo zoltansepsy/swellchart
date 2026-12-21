@@ -26,7 +26,8 @@ supabase/signing_keys.json
 
 # Data scratch (the 1m archive lives in Supabase Storage, never in git)
 *.parquet
-data/
+/data/
+/backend/data/
 
 # Editors and OS
 .idea/

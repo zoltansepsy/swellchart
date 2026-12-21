@@ -130,3 +130,8 @@ class EventType(StrEnum):
     PLAN = "plan"
     ALERT = "alert"
     HEALTH = "health"
+
+
+class FeedState(StrEnum):
+    LIVE = "live"
+    STALE = "stale"

@@ -1,0 +1,363 @@
+"""The candle repository on Postgres (spec: Data layer › Storage), psycopg 3.
+
+Candles, holes and feed status are shared tables, so no method takes a user id. `MarketReader` is
+what the API and the pipeline's data step need; `CandleStore` adds the transactional session the
+ingest service writes through. Tests use an in-memory store with the same shape.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from datetime import datetime, timedelta
+from typing import Any, Protocol
+
+import polars as pl
+from psycopg import Connection, Cursor
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+
+from swellchart.data.frame import CANDLE_COLUMNS, Candle, Instrument, empty_candles
+from swellchart.data.health import FeedRow
+from swellchart.db import get_pool
+from swellchart.domain import FeedState, InstrumentKind, Timeframe
+
+# Advisory-lock namespace for per-instrument ingest locks.
+LOCK_NAMESPACE = 6
+
+
+class MarketReader(Protocol):
+    def instruments(self) -> list[Instrument]:
+        """All instruments, ordered by id."""
+        ...
+
+    def feed_states(self) -> dict[int, FeedRow]: ...
+
+    def read_candles(
+        self,
+        instrument_id: int,
+        tf: Timeframe,
+        *,
+        start: datetime | None,
+        end: datetime | None,
+        limit: int,
+    ) -> pl.DataFrame:
+        """start <= ts_open < end, NEWEST FIRST, at most `limit` rows."""
+        ...
+
+    def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None: ...
+
+
+class CandleSession(Protocol):
+    """One connection, one transaction."""
+
+    def lock_instruments(self, ids: Iterable[int]) -> None: ...
+
+    def first_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None: ...
+
+    def latest_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None: ...
+
+    def read_range(
+        self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime
+    ) -> pl.DataFrame:
+        """start <= ts_open < end, oldest first."""
+        ...
+
+    def read_tail(
+        self, instrument_id: int, tf: Timeframe, before: datetime, n: int
+    ) -> pl.DataFrame:
+        """The n bars before `before` (exclusive), oldest first."""
+        ...
+
+    def read_head(self, instrument_id: int, tf: Timeframe, start: datetime, n: int) -> pl.DataFrame:
+        """The first n bars at or after `start`, oldest first."""
+        ...
+
+    def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int: ...
+
+    def replace_range(
+        self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime, bars: pl.DataFrame
+    ) -> None: ...
+
+    def clear_holes(self, instrument_id: int, minutes: Sequence[datetime]) -> None: ...
+
+    def recorded_holes(
+        self, instrument_id: int, start: datetime, end: datetime
+    ) -> list[datetime]: ...
+
+    def record_holes(self, instrument_id: int, minutes: Sequence[datetime]) -> None: ...
+
+
+class CandleStore(MarketReader, Protocol):
+    def session(self) -> AbstractContextManager[CandleSession]: ...
+
+
+_READ_SCHEMA: dict[str, Any] = {
+    "ts_open": pl.Datetime("us"),
+    "o": pl.Float64,
+    "h": pl.Float64,
+    "l": pl.Float64,
+    "c": pl.Float64,
+    "v": pl.Float64,
+    "contract_symbol": pl.String,
+    "is_spike": pl.Boolean,
+}
+_SELECT = (
+    "select ts_open at time zone 'UTC' as ts_open, o, h, l, c, v, contract_symbol, is_spike "
+    "from candle"
+)
+_LOAD_TABLE = (
+    "create temp table if not exists candle_load (ts_open timestamptz not null, o float8, "
+    "h float8, l float8, c float8, v float8, contract_symbol text, is_spike boolean) "
+    "on commit drop"
+)
+_COPY = "copy candle_load (ts_open, o, h, l, c, v, contract_symbol, is_spike) from stdin"
+_INSERT = (
+    "insert into candle (instrument_id, tf, ts_open, o, h, l, c, v, contract_symbol, is_spike) "
+    "select %s::bigint, %s::text, ts_open, o, h, l, c, v, contract_symbol, is_spike "
+    "from candle_load"
+)
+_UPSERT = (
+    _INSERT + " on conflict (instrument_id, tf, ts_open) do update set o = excluded.o, "
+    "h = excluded.h, l = excluded.l, c = excluded.c, v = excluded.v, "
+    "contract_symbol = excluded.contract_symbol, is_spike = excluded.is_spike"
+)
+_FEED_COLUMNS = "instrument_id, cadence, last_bar_close, last_received_at, status, status_since"
+_RECORD_BAR = (
+    "insert into feed_status (instrument_id, cadence, last_bar_close, last_received_at, "  # noqa: S608
+    "status_since) values (%s, %s, %s, %s, %s) "
+    "on conflict (instrument_id) do update set cadence = excluded.cadence, "
+    "last_bar_close = greatest(feed_status.last_bar_close, excluded.last_bar_close), "
+    "last_received_at = excluded.last_received_at "
+    f"returning {_FEED_COLUMNS}"
+)
+
+
+def _frame(rows: list[tuple[Any, ...]]) -> pl.DataFrame:
+    if not rows:
+        return empty_candles()
+    frame = pl.DataFrame(rows, schema=_READ_SCHEMA, orient="row")
+    return frame.with_columns(pl.col("ts_open").dt.replace_time_zone("UTC"))
+
+
+def _feed_row(row: tuple[Any, ...]) -> FeedRow:
+    instrument_id, cadence, last_bar_close, received, status, since = row
+    return FeedRow(instrument_id, cadence, last_bar_close, received, FeedState(status), since)
+
+
+def _instrument(row: tuple[Any, ...]) -> Instrument:
+    id_, key, symbol, venue, kind, tick, mult, profile, watched = row
+    return Instrument(id_, key, symbol, venue, InstrumentKind(kind), tick, mult, profile, watched)
+
+
+def _load(cur: Cursor[Any], bars: pl.DataFrame) -> int:
+    cur.execute(_LOAD_TABLE)
+    cur.execute("truncate candle_load")
+    n = 0
+    with cur.copy(_COPY) as copy:
+        for row in bars.select(CANDLE_COLUMNS).iter_rows():
+            copy.write_row(row)
+            n += 1
+    return n
+
+
+class _PgSession:
+    def __init__(self, conn: Connection[Any]) -> None:
+        self._conn = conn
+
+    def lock_instruments(self, ids: Iterable[int]) -> None:
+        for instrument_id in sorted(set(ids)):
+            self._conn.execute(
+                "select pg_advisory_xact_lock(%s::int, %s::int)", [LOCK_NAMESPACE, instrument_id]
+            )
+
+    def _ts(self, instrument_id: int, tf: Timeframe, fn: str) -> datetime | None:
+        row = self._conn.execute(
+            f"select {fn}(ts_open) from candle where instrument_id = %s and tf = %s",  # noqa: S608
+            [instrument_id, tf.value],
+        ).fetchone()
+        return None if row is None else row[0]
+
+    def first_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None:
+        return self._ts(instrument_id, tf, "min")
+
+    def latest_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None:
+        return self._ts(instrument_id, tf, "max")
+
+    def read_range(
+        self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime
+    ) -> pl.DataFrame:
+        rows = self._conn.execute(
+            f"{_SELECT} where instrument_id = %s and tf = %s and ts_open >= %s and ts_open < %s "
+            "order by ts_open",
+            [instrument_id, tf.value, start, end],
+        ).fetchall()
+        return _frame(rows)
+
+    def read_tail(
+        self, instrument_id: int, tf: Timeframe, before: datetime, n: int
+    ) -> pl.DataFrame:
+        rows = self._conn.execute(
+            f"{_SELECT} where instrument_id = %s and tf = %s and ts_open < %s "
+            "order by ts_open desc limit %s",
+            [instrument_id, tf.value, before, n],
+        ).fetchall()
+        return _frame(rows[::-1])
+
+    def read_head(self, instrument_id: int, tf: Timeframe, start: datetime, n: int) -> pl.DataFrame:
+        rows = self._conn.execute(
+            f"{_SELECT} where instrument_id = %s and tf = %s and ts_open >= %s "
+            "order by ts_open limit %s",
+            [instrument_id, tf.value, start, n],
+        ).fetchall()
+        return _frame(rows)
+
+    def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int:
+        if bars.is_empty():
+            return 0
+        with self._conn.cursor() as cur:
+            n = _load(cur, bars)
+            cur.execute(_UPSERT, [instrument_id, tf.value])
+        return n
+
+    def replace_range(
+        self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime, bars: pl.DataFrame
+    ) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "delete from candle where instrument_id = %s and tf = %s "
+                "and ts_open >= %s and ts_open < %s",
+                [instrument_id, tf.value, start, end],
+            )
+            if not bars.is_empty():
+                _load(cur, bars)
+                cur.execute(_INSERT, [instrument_id, tf.value])
+
+    def clear_holes(self, instrument_id: int, minutes: Sequence[datetime]) -> None:
+        if minutes:
+            self._conn.execute(
+                "delete from candle_hole where instrument_id = %s and ts_open = any(%s)",
+                [instrument_id, list(minutes)],
+            )
+
+    def recorded_holes(self, instrument_id: int, start: datetime, end: datetime) -> list[datetime]:
+        rows = self._conn.execute(
+            "select ts_open from candle_hole where instrument_id = %s "
+            "and ts_open >= %s and ts_open < %s order by ts_open",
+            [instrument_id, start, end],
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def record_holes(self, instrument_id: int, minutes: Sequence[datetime]) -> None:
+        if minutes:
+            self._conn.execute(
+                "insert into candle_hole (instrument_id, ts_open) "
+                "select %s, unnest(%s::timestamptz[]) on conflict do nothing",
+                [instrument_id, list(minutes)],
+            )
+
+
+class PostgresCandleStore:
+    """`MarketReader`, `CandleStore` and `FeedStore` on Postgres. The pool is looked up lazily, so
+    integration tests can pass their own."""
+
+    def __init__(self, pool: ConnectionPool | None = None) -> None:
+        self._given = pool
+
+    def _pool(self) -> ConnectionPool:
+        return self._given or get_pool()
+
+    @contextmanager
+    def session(self) -> Iterator[_PgSession]:
+        with self._pool().connection() as conn, conn.transaction():
+            yield _PgSession(conn)
+
+    # Reads ---------------------------------------------------------------------------------
+
+    def instruments(self) -> list[Instrument]:
+        with self._pool().connection() as conn:
+            rows = conn.execute(
+                "select id, key, symbol, venue, kind, tick_size, multiplier, session_profile_id, "
+                "watched from instrument order by id"
+            ).fetchall()
+        return [_instrument(r) for r in rows]
+
+    def feed_states(self) -> dict[int, FeedRow]:
+        with self._pool().connection() as conn:
+            rows = conn.execute(f"select {_FEED_COLUMNS} from feed_status").fetchall()  # noqa: S608
+        return {r[0]: _feed_row(r) for r in rows}
+
+    def read_candles(
+        self,
+        instrument_id: int,
+        tf: Timeframe,
+        *,
+        start: datetime | None,
+        end: datetime | None,
+        limit: int,
+    ) -> pl.DataFrame:
+        where = ["instrument_id = %s", "tf = %s"]
+        params: list[Any] = [instrument_id, tf.value]
+        if start is not None:
+            where.append("ts_open >= %s")
+            params.append(start)
+        if end is not None:
+            where.append("ts_open < %s")
+            params.append(end)
+        params.append(limit)
+        with self._pool().connection() as conn:
+            rows = conn.execute(
+                f"{_SELECT} where {' and '.join(where)} order by ts_open desc limit %s",
+                params,
+            ).fetchall()
+        return _frame(rows)
+
+    def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None:
+        frame = self.read_candles(instrument_id, tf, start=None, end=None, limit=1)
+        if frame.is_empty():
+            return None
+        return Candle(**frame.row(0, named=True))
+
+    # Feed status ---------------------------------------------------------------------------
+
+    def record_bar(
+        self,
+        instrument_id: int,
+        last_bar_close: datetime,
+        cadence: timedelta,
+        received_at: datetime,
+    ) -> FeedRow:
+        with self._pool().connection() as conn:
+            row = conn.execute(
+                _RECORD_BAR,
+                [instrument_id, cadence, last_bar_close, received_at, received_at],
+            ).fetchone()
+        if row is None:
+            raise RuntimeError("feed_status upsert returned no row")
+        return _feed_row(row)
+
+    def set_feed_state(
+        self,
+        instrument_id: int,
+        state: FeedState,
+        at: datetime,
+        ref_id: str,
+        payload: dict[str, Any],
+    ) -> bool:
+        with self._pool().connection() as conn, conn.transaction():
+            changed = conn.execute(
+                "update feed_status set status = %s, status_since = %s "
+                "where instrument_id = %s and status <> %s returning 1",
+                [state.value, at, instrument_id, state.value],
+            ).fetchone()
+            if changed is None:
+                return False
+            conn.execute(
+                "insert into event (type, ref_id, payload) values ('health', %s, %s)",
+                [ref_id, Jsonb(payload)],
+            )
+        return True
+
+
+def get_market_reader() -> MarketReader:
+    return PostgresCandleStore()

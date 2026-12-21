@@ -64,3 +64,24 @@ jobs:
       - run: supabase db lint --schema public,private --level warning --fail-on error
       # Database guarantees: row-level security per user, constraints and cascades (pgTAP).
       - run: supabase test db
+      # The Postgres repository tests (COPY upsert, replace_range, feed status and events). They
+      # are skipped without a database URL, so the step fails unless every one of them ran.
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --locked
+        working-directory: backend
+      - name: Postgres repository tests
+        working-directory: backend
+        # bash runs with -eo pipefail, so a failing pytest fails the step despite the tee.
+        shell: bash
+        env:
+          SWELLCHART_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          uv run pytest tests/test_data_store_pg.py -v -rs | tee "$RUNNER_TEMP/pg-tests.log"
+          if grep -qi "skipped" "$RUNNER_TEMP/pg-tests.log"; then
+            echo "The Postgres repository tests were skipped" >&2
+            exit 1
+          fi
+          grep -q " passed" "$RUNNER_TEMP/pg-tests.log"

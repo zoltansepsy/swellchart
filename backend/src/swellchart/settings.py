@@ -175,6 +175,27 @@ class DataSettings(_Section):
     plan_instrument: str = "BTCUSDT@bybit-perp"
     one_minute_days_in_postgres: int = Field(default=90, ge=1)
     backfill_start: str = "2017-12-01"
+    # Data quality (spec: Data layer › Data quality). A 1m bar whose range exceeds
+    # spike_atr_multiple × ATR(14) is a spike unless a peer venue's same minute confirms it.
+    spike_atr_multiple: float = Field(default=10.0, gt=0)
+    # A peer confirms when its relative range is at least this share of the bar's.
+    spike_confirm_ratio: float = Field(default=0.5, gt=0, le=1)
+    # Instrument key -> peer keys checked for the same minute. No entry: never flagged.
+    spike_peers: dict[str, list[str]] = Field(
+        default_factory=lambda: {
+            "BTCUSDT@binance-spot": ["BTCUSDT@bybit-perp"],
+            "BTCUSDT@bybit-perp": ["BTCUSDT@binance-spot"],
+            "BTC@cme-continuous": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"],
+        }
+    )
+    # Liquid instruments, where a missing minute is a hole (re-fetched once, then recorded).
+    hole_check_instruments: list[str] = Field(
+        default_factory=lambda: ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"]
+    )
+    # A feed is stale after this many bar-lengths (its cadence) without a bar during trading hours.
+    stale_after_bars: float = Field(default=2.0, gt=0)
+    # Closed bars the pipeline's data step loads per instrument and timeframe.
+    analysis_lookback_bars: int = Field(default=5000, ge=100)
 
 
 class CopilotSettings(_Section):
