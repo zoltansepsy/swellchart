@@ -12,7 +12,7 @@ export class ApiError extends Error {
   }
 }
 
-/** Calls the Swellchart API with the owner's Supabase access token. */
+/** Calls the Swellchart API with the signed-in user's Supabase access token. */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const { data } = await supabase.auth.getSession()
   const headers = new Headers(init.headers)

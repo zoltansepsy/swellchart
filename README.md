@@ -1,8 +1,9 @@
 # Swellchart
 
-A single-user web app that keeps a ledger of open price gaps, generates competing Elliott Wave
-counts across timeframes, and turns each count into a trade plan whose stop sits at the price that
-invalidates the count. It suggests and alerts; it never places orders.
+A web app for a small invite-only group of traders. It keeps a ledger of open price gaps,
+generates competing Elliott Wave counts across timeframes, and turns each count into a trade plan
+whose stop sits at the price that invalidates the count. It suggests and alerts; it never places
+orders. The analysis is shared; each user's settings, plans, journal and alerts are their own.
 
 - Design: [docs/technical-specification.md](docs/technical-specification.md)
 - Assumptions and decisions: [docs/decisions.md](docs/decisions.md)
@@ -31,26 +32,47 @@ Requirements: [uv](https://docs.astral.sh/uv/), Node 24 with corepack (pnpm), Do
 supabase start
 supabase status            # prints the anon key, service role key and URLs
 
-# 2. Create the owner once: add a user in Studio (http://127.0.0.1:54323) under
-#    Authentication, then register it as the owner (sign-ups are disabled):
-#    insert into private.app_owner (user_id) values ('<the user id>');
-
-# 3. Backend
-cp .env.example .env       # fill in OWNER_USER_ID and the keys from `supabase status`;
-                           # set SUPABASE_JWT_SECRET too if local tokens are signed with HS256
+# 2. Backend
+cp .env.example .env       # fill in the keys from `supabase status`; set SUPABASE_JWT_SECRET
+                           # too if local tokens are signed with HS256
 cd backend && uv sync
+
+# 3. Create yourself as the first admin (sign-ups are disabled). It prints a one-time password.
+uv run swellchart-admin invite you@example.com --admin
+
 uv run swellchart-api      # http://localhost:8000, docs at /docs
 uv run swellchart-worker
 
 # 4. Web app
 cd ../web && cp .env.example .env.local   # fill in VITE_SUPABASE_ANON_KEY
 corepack pnpm install
-corepack pnpm dev          # http://localhost:5173; the first sign-in enrolls TOTP
+corepack pnpm dev          # http://localhost:5173; the first sign-in enrolls TOTP and
+                           # replaces the one-time password
 corepack pnpm storybook    # http://localhost:6006
 ```
 
 To run the API and worker in containers instead, use `docker compose up --build` after
 `supabase start`. Stop everything afterwards with `docker compose down` and `supabase stop`.
+
+## Users
+
+Swellchart is invite-only. Market data and the analysis (gaps, swings, wave counts, analysis
+settings) are shared; each user's risk settings, plans, journal, alerts, Telegram link, copilot
+chats and Bybit key are their own. An admin manages members, from a terminal with the same
+environment as the API (for production, the Railway variables):
+
+```sh
+cd backend
+uv run swellchart-admin invite friend@example.com --name "Friend"   # prints a one-time password
+uv run swellchart-admin list
+uv run swellchart-admin reset <user id>    # lost password or phone: new one-time password, TOTP removed
+uv run swellchart-admin remove <user id>   # deletes the account and all of its personal data
+```
+
+Pass the one-time password on privately (not by email). At first sign-in the user enrolls an
+authenticator app and chooses their own password; until then the API answers only `/me` and the
+call that confirms the new password. The same actions are on the API under `/admin/users`, for
+traders only: admins are reset or removed with this command.
 
 ## Checks
 

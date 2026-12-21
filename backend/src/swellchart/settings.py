@@ -1,19 +1,29 @@
-"""Owner-editable settings (spec: Config defaults and open questions).
+"""Settings (spec: Config defaults and open questions; Users and access).
 
-The defaults live here and only here. The `settings` table stores just the owner's overrides as
-one JSON row; `AppSettings.from_overrides` merges them over these defaults. Values the spec marks
-*calibrate* are tuned after the first backtest.
+Two kinds, because analysis is shared and trading is personal:
+
+- `AnalysisSettings`: how the shared engines run (swings, waves, gaps, data, copilot limits). One
+  set for everyone, changed only by an admin. Stored in the `analysis_settings` table.
+- `UserSettings`: each user's risk, plan filters, fees, alerts and display. Stored per user in the
+  `user_settings` table.
+
+The defaults live here and only here. The tables store just the overrides; `from_overrides` merges
+them over these defaults. Values the spec marks *calibrate* are tuned after the first backtest.
 """
 
 from __future__ import annotations
 
-from typing import Any, Literal, Self
+from functools import cache
+from typing import Annotated, Any, Literal, Self
+from zoneinfo import available_timezones
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from swellchart.domain import Degree, InvalidationTrigger, Timeframe
 
 PriceScale = Literal["log", "linear"]
+# A time of day, "HH:MM" on a 24-hour clock.
+ClockTime = Annotated[str, Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
 
 
 _PRICE_SCALE: dict[Degree, PriceScale] = {
@@ -110,15 +120,18 @@ class GapSettings(_Section):
             Timeframe.D1: 200,
         }
     )
-    show_minor_gaps: bool = False
-    alert_minor_gaps: bool = False
     seed_match_tolerance_pct: float = Field(default=0.005, ge=0)
+
+
+@cache
+def _time_zones() -> frozenset[str]:
+    return frozenset(available_timezones())
 
 
 class AlertSettings(_Section):
     dedupe_window_minutes: int = Field(default=30, ge=0)
-    quiet_hours: tuple[str, str] | None = None  # ("23:00", "07:00") in `timezone`
-    timezone: str = "UTC"  # the owner sets their own time zone in Settings
+    quiet_hours: tuple[ClockTime, ClockTime] | None = None  # ("23:00", "07:00") in `timezone`
+    timezone: str = "UTC"  # an IANA name such as Europe/Budapest; each user sets their own
     gap_proximity_pct: float = Field(default=0.01, ge=0)
     gap_proximity_rearm_pct: float = Field(default=0.02, ge=0)
     new_plan: bool = True
@@ -128,6 +141,23 @@ class AlertSettings(_Section):
     gap_filled: bool = True
     new_primary_gap: bool = True
     gap_proximity: bool = True
+    # Minor gaps (daily maintenance breaks) are stored for statistics but never alerted by default.
+    minor_gaps: bool = False
+    daily_brief: bool = False
+    daily_brief_time: ClockTime = "08:00"
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        # Users set this themselves; an unknown zone would break their alerts in the worker.
+        # A set lookup, because ZoneInfo() accepts or chokes on directory and odd file names.
+        if value not in _time_zones():
+            raise ValueError(f"Unknown time zone: {value}")
+        return value
+
+
+class DisplaySettings(_Section):
+    show_minor_gaps: bool = False
 
 
 class DataSettings(_Section):
@@ -150,23 +180,33 @@ class DataSettings(_Section):
 class CopilotSettings(_Section):
     model: str = "claude-opus-5-5"
     max_candles_per_tool_call: int = Field(default=300, ge=1)
-    daily_brief_enabled: bool = False
-    daily_brief_time: str = "08:00"
+    # The Anthropic key is shared, so each user's copilot use is capped.
+    max_messages_per_user_per_day: int = Field(default=100, ge=0)
 
 
-class AppSettings(_Section):
-    risk: RiskSettings = Field(default_factory=RiskSettings)
+class _Root(_Section):
+    @classmethod
+    def from_overrides(cls, overrides: dict[str, Any] | None) -> Self:
+        """Merge the stored overrides over the defaults."""
+        return cls.model_validate(merge_overrides(cls().model_dump(), overrides or {}))
+
+
+class AnalysisSettings(_Root):
+    """Shared by every user; only an admin changes them."""
+
     swings: SwingSettings = Field(default_factory=SwingSettings)
     waves: WaveSettings = Field(default_factory=WaveSettings)
     gaps: GapSettings = Field(default_factory=GapSettings)
-    alerts: AlertSettings = Field(default_factory=AlertSettings)
     data: DataSettings = Field(default_factory=DataSettings)
     copilot: CopilotSettings = Field(default_factory=CopilotSettings)
 
-    @classmethod
-    def from_overrides(cls, overrides: dict[str, Any] | None) -> AppSettings:
-        """Merge the stored overrides over the defaults."""
-        return cls.model_validate(merge_overrides(cls().model_dump(), overrides or {}))
+
+class UserSettings(_Root):
+    """One set per user."""
+
+    risk: RiskSettings = Field(default_factory=RiskSettings)
+    alerts: AlertSettings = Field(default_factory=AlertSettings)
+    display: DisplaySettings = Field(default_factory=DisplaySettings)
 
 
 def merge_overrides(base: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:

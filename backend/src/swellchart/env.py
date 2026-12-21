@@ -1,12 +1,11 @@
 """Runtime configuration from environment variables.
 
 Secrets live in each platform's own store (Railway variables in production, `.env` locally).
-Owner-editable analysis settings are not here: they live in the `settings` table, see
-`swellchart.settings`.
+Settings users change in the app are not here: they live in the `analysis_settings` (shared) and
+`user_settings` (personal) tables, see `swellchart.settings`.
 """
 
 from functools import lru_cache
-from uuid import UUID
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -31,8 +30,6 @@ class Env(BaseSettings):
     supabase_jwt_secret: SecretStr | None = None
     supabase_service_role_key: SecretStr | None = None
 
-    # The only Supabase user id the API accepts (spec: API).
-    owner_user_id: UUID | None = None
     # Require a TOTP-verified session (JWT claim aal = aal2).
     require_mfa: bool = True
 
@@ -41,8 +38,8 @@ class Env(BaseSettings):
 
     databento_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
+    # One bot for every user; each user's chat id is stored with their account once linked.
     telegram_bot_token: SecretStr | None = None
-    telegram_chat_id: str | None = None
 
     # Dead-man's-switch URL the worker pings every minute (for example Healthchecks.io).
     healthcheck_ping_url: str | None = None

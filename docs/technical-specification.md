@@ -4,7 +4,7 @@ Dec 21, 2026 · @Zoltan
 
 ## Overview
 
-Swellchart is a single-user web app that reads market data, keeps a ledger of open price gaps, generates competing Elliott Wave counts across timeframes, and turns each count into a trade plan whose stop sits at the price that invalidates the count. It suggests and alerts. It never places orders.
+Swellchart is a web app for a small invite-only group of traders. It reads market data, keeps a ledger of open price gaps, generates competing Elliott Wave counts across timeframes, and turns each count into a trade plan whose stop sits at the price that invalidates the count. It suggests and alerts. It never places orders. The market analysis is shared by everyone; each user's settings, plans, journal and alerts are their own.
 
 This document is written for a coding agent. Follow the milestones in order, use the defaults in the last section wherever the owner has not decided, and log every assumption you make in `docs/decisions.md`.
 
@@ -13,9 +13,9 @@ This document is written for a coding agent. Follow the milestones in order, use
 | Topic | Decision |
 | --- | --- |
 | Chart input | OHLCV market data pulled from APIs and analysed in code. No screenshot or vision input in v1. |
-| Users | One user, the owner. Single login, no multi-tenancy, no billing. |
+| Users | A small invite-only group: the owner as admin, plus traders the owner invites (first, a trader friend who tests it). Market analysis is shared; settings for risk and alerts, plans, journal, alerts, copilot chats and the exchange account are per user, and no user sees another's. No public sign-up, no billing (see Users and access). |
 | Execution | Suggest and alert only. No order placement, no exchange API keys with trade permission. This still holds once the Bybit account is connected. |
-| Exchange account | Bybit, the owner's main account, in isolated margin mode. After v1, a read-only Bybit integration syncs equity, positions and fills (see Bybit account sync). Plans already target the Bybit BTCUSDT perpetual. |
+| Exchange account | Bybit. The owner trades from their main account, in isolated margin mode; each invited user connects their own. After v1, a read-only Bybit integration syncs each user's equity, positions and fills (see Bybit account sync). Plans already target the Bybit BTCUSDT perpetual. |
 | Gap scope | Legacy open BTC CME gaps; gaps on CME markets that still close (ES, NQ, GC, CL and similar); gaps across CME crypto maintenance windows; fair value gaps (FVGs) on any chart. |
 | First instrument | BTC. CME BTC futures for gaps; spot and perpetual for wave analysis and trade plans. Everything else is instrument-agnostic. |
 | Interface | A professionally designed, responsive web app with polished charts, plus Telegram alerts. UX quality is a first-class requirement (see UI, alerts and API). |
@@ -28,15 +28,15 @@ This document is written for a coding agent. Follow the milestones in order, use
 3. Detect swing pivots at several sensitivities.
 4. Enumerate Elliott Wave counts that pass the hard rules, score them, keep the best per timeframe, and nest them across timeframes.
 5. For each surviving count, compute target zones and the invalidation price.
-6. Turn qualifying counts into trade plans: entry, stop, targets, size, leverage and a liquidation check.
-7. Alert on new plans, invalidations, targets reached and gap fills.
+6. For each user, turn qualifying counts into trade plans with that user's risk settings: entry, stop, targets, size, leverage and a liquidation check.
+7. Alert each user on their new plans, and on invalidations, targets reached and gap fills for the instruments they follow.
 8. Explain any of it on request through an AI copilot that only reads the engine’s output.
 
 ### Out of scope for v1
 
 - Order execution, exchange keys with trade or withdrawal permission, bots.
 - Exchange account sync. The read-only Bybit integration follows v1 (see Bybit account sync).
-- Multiple users, SaaS, payments.
+- Public sign-up, SaaS, payments, and sharing plans or journals between users.
 - Reading chart screenshots.
 - News, sentiment, on-chain data, options analytics.
 - Native mobile apps.
@@ -121,13 +121,16 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `pivot` | instrument\_id, tf, sensitivity\_id, ts, price, kind (H, L), confirmed\_at |
 | `scenario` | id, instrument\_id, tf, degree, pattern, direction, labels (jsonb), status, score, relative\_confidence, score\_breakdown (jsonb), invalidation (jsonb), targets (jsonb), parent\_id, as\_of, engine\_version, settings\_hash |
 | `scenario_event` | scenario\_id, ts, type (created, rescored, target\_hit, invalidated, completed, superseded), payload |
-| `trade_plan` | id, scenario\_id, instrument\_id, side, setup\_type, entry (jsonb), stop, targets (jsonb), rr\_tp1, qty, leverage, liq\_price, risk\_usd, status, expires\_at |
-| `journal` | trade\_plan\_id, taken, fill\_price, exit\_price, notes |
-| `alert` | id, type, ref\_id, channel, sent\_at, payload |
-| `settings` | single JSON row (see config defaults) |
-| event | id, ts, type (scenario, gap, plan, alert, health), ref\_id, payload. Published to the web app through Supabase Realtime. |
+| `trade_plan` | id, user\_id, scenario\_id, instrument\_id, side, setup\_type, entry (jsonb), stop, targets (jsonb), rr\_tp1, qty, leverage, liq\_price, risk\_usd, status, expires\_at |
+| `journal` | user\_id, trade\_plan\_id, taken, fill\_price, exit\_price, notes |
+| `alert` | id, user\_id, type, ref\_id, channel, sent\_at, payload |
+| `analysis_settings` | single JSON row of shared overrides (see config defaults) |
+| `user_settings` | user\_id, JSON overrides of that user's personal settings |
+| `user_watchlist` | user\_id, instrument\_id: which analysed instruments a user follows |
+| `private.app_user` | user\_id (a Supabase Auth user), role (admin, trader), display\_name, must\_change\_password, one\_time\_password\_digest |
+| event | id, ts, type (scenario, gap, plan, alert, health), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
 
-Scenario rows are append-only snapshots keyed by `as_of`. Never update a snapshot in place; write a new one. Each snapshot records the engine version and a hash of the settings it ran with, which keeps history reproducible for the UI and the backtester.
+Tables with a `user_id` hold one user's data (see Users and access); every other table is shared. Scenario rows are append-only snapshots keyed by `as_of`. Never update a snapshot in place; write a new one. Each snapshot records the engine version and a hash of the settings it ran with, which keeps history reproducible for the UI and the backtester.
 
 ## Gap module
 
@@ -401,7 +404,7 @@ Stop = invalidation price plus a buffer on the far side, buffer = max(0.25 × AT
 q = \frac{E \cdot r}{|P_{entry} - P_{stop}| + c}
 ```
 
-where E is account equity (entered by the owner; read from Bybit once the account sync exists), r the risk per trade (default 1%, hard cap 2%), and c the per-unit cost of fees on both sides plus slippage.
+where E is account equity (entered by each user; read from their Bybit account once the account sync exists), r the risk per trade (default 1%, hard cap 2%), and c the per-unit cost of fees on both sides plus slippage.
 
 1. Notional = q × entry price.
 2. Margin budget per trade = 20% of equity by default. Leverage = notional ÷ margin budget, rounded up to the exchange’s step with a minimum of 1×, capped at the max leverage setting (default 10×). If the cap binds, reduce the size and report the lower risk.
@@ -415,7 +418,7 @@ Suggested, not enforced: take 30–50% at the first target and move the stop to 
 
 ### Plan card
 
-Each card shows: scenario and position, setup type, side, entry, stop with its invalidation reason, targets with their bases, reward-to-risk, size, leverage, liquidation price, risk in USD and % of equity, funding estimate, warnings (open gap near the stop, conflicting timeframe), expiry, and a one-line note that it is analysis, not advice. The owner can mark a plan as taken and log fills in the journal.
+Each card shows: scenario and position, setup type, side, entry, stop with its invalidation reason, targets with their bases, reward-to-risk, size, leverage, liquidation price, risk in USD and % of equity, funding estimate, warnings (open gap near the stop, conflicting timeframe), expiry, and a one-line note that it is analysis, not advice. The user can mark a plan as taken and log fills in their journal.
 
 ### Portfolio guard
 
@@ -463,7 +466,7 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 - **Gaps.** CME gaps as bands that extend right until filled, labelled with date, level and fill %; filled gaps fade out. FVGs are quieter and hide below a zoom threshold.
 - **Price tags.** The right scale tags the current price, invalidation, each target and the nearest open gap, de-cluttered so tags never overlap.
 - **Crosshair readout.** OHLC, change %, and distance to the nearest invalidation, target and gap.
-- **Replay.** A time slider scrubs through scenario snapshots, so the owner can watch how a count evolved bar by bar.
+- **Replay.** A time slider scrubs through scenario snapshots, so a user can watch how a count evolved bar by bar.
 - **Multi-timeframe.** Desktop: a 2 × 2 grid of timeframes with a synced crosshair and the selected scenario tree highlighted in all four. Phone: swipe between timeframes.
 - **Analytics charts.** Survival curves, calibration plots and backtest R-curves use visx or ECharts, styled with the same tokens.
 - **Performance.** Pan and zoom at 60 fps with 50,000 bars loaded; history loads lazily; overlays redraw only when their data changes.
@@ -503,7 +506,7 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 2. **Scenarios.** List per timeframe with pattern, position, invalidation, targets, score breakdown and snapshot history (“how this count evolved”). An Explain button opens the copilot on that scenario.
 3. **Gap ledger.** Table of gaps: market, kind, date, CME level, basis-adjusted level, distance from price (%), status, fill %, age. A stats tab shows the survival curve and fill rates with sample sizes, plus the seed reconciliation report.
 4. **Trade plans.** Cards as specified above, filterable by status, with journal entry.
-5. **Settings.** Every config default below, account equity, watched instruments, alert rules, Telegram link. After v1, also the Bybit connection: status, key checks, expiry and equity source.
+5. **Settings.** The user's own settings (risk, plan filters, fees, alerts, display), account equity, followed instruments, alert rules and Telegram link. An admin also sees the shared analysis settings, the watched instruments and Members (invite, reset sign-in, remove). After v1, also the user's Bybit connection: status, key checks, expiry and equity source.
 6. **Copilot.** Chat drawer available on every screen.
 
 ### Alerts (Telegram)
@@ -519,13 +522,13 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 | Price within 1% of an open BTC primary gap | On; re-arms only after price moves 2% away |
 | Worker heartbeat missed for 10 minutes, or a feed stale for more than two bars | Always on; ignores quiet hours |
 
-After v1, the Bybit account sync adds position and key alerts (see Bybit account sync). Deduplicate identical alerts within 30 minutes. Each alert links to the relevant screen. Quiet hours are a setting in the owner’s time zone.
+After v1, the Bybit account sync adds position and key alerts (see Bybit account sync). Deduplicate identical alerts within 30 minutes, per user. Each alert links to the relevant screen. Alerts go to each user's own Telegram chat: plan, entry-zone and (after v1) position alerts only to the plan's or account's user; scenario, target and gap alerts to every user who follows the instrument. Alert rules, quiet hours and the time zone are per user. The heartbeat alert goes to admins.
 
 The worker pings an external dead-man’s-switch service (for example Healthchecks.io) every minute. If the pings stop, that service sends the heartbeat alert to Telegram, so a crashed worker cannot silence its own warning.
 
 ### API
 
-REST behind Supabase Auth. The owner signs in with email, password and TOTP; sign-ups are disabled; the API verifies the Supabase token and accepts only the owner’s user id. Live events reach the web app through Supabase Realtime on the event table, and live prices come straight from the exchange’s public WebSocket.
+REST behind Supabase Auth. Each user signs in with email, password and TOTP; sign-ups are disabled; the API verifies the Supabase token, accepts only members (see Users and access) and limits every personal read and write to the signed-in user. Live events reach the web app through Supabase Realtime on the event table, and live prices come straight from the exchange’s public WebSocket.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -544,8 +547,58 @@ REST behind Supabase Auth. The owner signs in with email, password and TOTP; sig
 | POST | `/copilot/chat` | Copilot conversation turn |
 | POST | `/backtests` | Start a backtest run |
 | GET | `/backtests/{id}` | Backtest report |
-| GET, PUT | `/settings` | Read and change settings |
-| Realtime | `event table` | Scenario, gap, plan, alert and health events pushed to the web app |
+| GET, PUT | `/settings` | Read and change the signed-in user's own settings |
+| GET, PUT | `/analysis-settings` | Read the shared analysis settings; change them (admin) |
+| GET | `/me` | The signed-in member: role, and whether the one-time password is still to be replaced |
+| POST | `/me/password-changed` | Called by the web app once the user has chosen their own password |
+| GET, POST | `/admin/users` | List members; invite one with a one-time password (admin) |
+| POST | `/admin/users/{id}/reset` | New one-time password, every session signed out and TOTP removed, for a locked-out trader (admin) |
+| DELETE | `/admin/users/{id}` | Remove a trader and all of their personal data (admin) |
+| Realtime | `event table` | Shared scenario, gap and health events, and the user's own plan and alert events, pushed to the web app |
+
+## Users and access
+
+Swellchart serves a small invite-only group: the owner and the traders they invite. It is not a SaaS: there is no public sign-up, no billing and no organisation model. The design goal is that two traders can use it side by side without seeing or affecting each other's trading.
+
+### Roles
+
+- **Admin.** The owner is the first admin. An admin does everything a trader does, and also manages members, the watched instruments, the shared analysis settings and calibration runs that change them.
+- **Trader.** Uses the shared analysis and manages only their own data.
+
+Roles are stored in `private.app_user`, which is also the list of members: a Supabase user without a row there is refused by the API and by Realtime.
+
+### Invitations and first sign-in
+
+- Supabase sign-ups stay disabled, and no email is sent (Supabase's built-in email only reaches the project's team). An admin creates each account, in Settings → Members or from a terminal with `swellchart-admin invite`. The API creates the Supabase user with a random one-time password and shows it to the admin once; the admin passes it on privately.
+- At first sign-in the user enters their email and the one-time password, enrolls an authenticator app (TOTP), then chooses their own password (at least 12 characters). Until they have, the API answers only `/me` and `POST /me/password-changed`, and Realtime sends them nothing. The API does not take the web app's word for it: it keeps a digest of the one-time password's stored hash and unlocks the account only once the hash in Supabase Auth differs. That means a new password, because Supabase refuses to set the same password again.
+- The API and Realtime accept an access token only while its Supabase session still exists, so a reset or a sign-out takes effect at once, not when the token expires.
+- A member who loses their password or authenticator asks an admin for a reset: a new one-time password, every session signed out, every TOTP factor removed, and their data kept.
+- An admin can remove a member. Removing deletes the account and, by cascade, every personal row it owns.
+- Through the API an admin can reset or remove traders only, never themselves or another admin. Admins are reset or removed with `swellchart-admin`, which needs the production environment; that is also how a locked-out admin recovers.
+
+### Shared and personal data
+
+| Shared: one copy for everyone | Personal: one user's, nobody else sees it |
+| --- | --- |
+| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, the analysis settings (admin, including the copilot's daily message cap), backtest calibration | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
+
+Personal settings and shared settings are separate models (`UserSettings` and `AnalysisSettings`) with no key in common, so a user's change can never alter the analysis another user sees.
+
+### Isolation
+
+- Every personal table has a `user_id` that is not null and cascades on delete. It references `private.app_user`, except in `journal`, whose foreign key is `(trade_plan_id, user_id)` into `trade_plan`: an entry can only point at the same user's plan, and it goes when the plan or the user goes.
+- In the API, every query on a personal table takes the signed-in user's id as a required argument. There is no variant that reads all users, except the worker's per-user loops.
+- Browsers read only the `event` table, through Realtime: shared events (no `user_id`) and their own, as a member with a TOTP-verified session who has replaced the one-time password. Personal tables are not granted to browser roles at all; their row-level security policies allow only the user's own rows, as a second line of defence.
+- No screen or endpoint shows an admin another user's personal data. Two limits are stated plainly to invited users: the owner operates the database and its backups, so can technically see everything; and an admin who resets a trader's sign-in receives a password that would let them sign in as that trader. A reset is never silent, though: it signs the trader out and their own password stops working.
+- The web app clears its cached API data whenever the signed-in user changes, so a shared browser never shows the previous user's data.
+- Tests: for every personal endpoint, a second user gets 404 for the first user's ids and never sees their rows in a list; Realtime delivers a personal event only to its user; removing a user deletes all their rows.
+
+### Engine, alerts and copilot
+
+- The pipeline runs every shared step once (candles, gaps, swings, waves, targets). Then, for each user who follows the instrument, it runs the planner with that user's settings and sends that user's alerts.
+- One Telegram bot serves everyone (`TELEGRAM_BOT_TOKEN`). Each user links their own chat from Settings: the app shows a one-time code, the user sends `/start <code>` to the bot, and the worker stores the chat id with that user. Alerts go only to linked chats.
+- The copilot reads the shared analysis plus the asking user's own plans, settings and (after v1) account. Conversations are stored per user. The daily message cap (100 by default) is one shared setting, counted per user.
+- After v1, each user connects their own Bybit account (see Bybit account sync).
 
 ## AI copilot
 
@@ -556,7 +609,7 @@ The copilot is a Claude model (model name in settings) that answers questions ab
 - `get_analysis_summary(instrument)`
 - `get_scenario(id)` and `list_scenarios(instrument, timeframe)`
 - `list_gaps(instrument, status)` and `get_gap_stats(instrument, kind)`
-- `get_trade_plan(id)` and `list_plans(status)`
+- `get_trade_plan(id)` and `list_plans(status)`, limited to the asking user's plans
 - `get_candles(instrument, timeframe, range)`, downsampled to at most 300 bars
 - `compute_sizing(entry, stop, equity, risk_pct, leverage_cap)`, which calls `/sizing`
 - After the Bybit account sync: `get_account_summary()`, which calls `GET /account` and `GET /positions`
@@ -566,7 +619,7 @@ The copilot is a Claude model (model name in settings) that answers questions ab
 - Every price, ratio or percentage in an answer must come from a tool result in the same turn. Cite the scenario or gap id beside it.
 - Always present the leading count, at least one alternative, and the invalidation level of each.
 - Say “relative likelihood” for uncalibrated confidence, never “probability”.
-- No promises of outcomes. Plans are analysis for the owner’s own decisions.
+- No promises of outcomes. Plans are analysis for each user’s own decisions.
 
 ### Number check
 
@@ -581,11 +634,11 @@ After generation, extract every price, ratio and percentage from the answer (not
 
 ### Optional daily brief
 
-A scheduled job sends a short Telegram summary at a set time: top count per timeframe, changes since yesterday, plans armed, gaps filled. Cache summaries per bar close to keep model costs low.
+A scheduled job sends each user who switched it on a short Telegram summary at their chosen time: top count per timeframe, changes since yesterday, their plans armed, gaps filled. Cache summaries per bar close to keep model costs low.
 
 ## Backtesting, calibration and testing
 
-The backtester replays history bar by bar with no look-ahead, so the owner can see how often each kind of count and plan actually worked before trusting it.
+The backtester replays history bar by bar with no look-ahead, so a user can see how often each kind of count and plan actually worked before trusting it. A run belongs to the user who started it and uses their risk settings with the shared analysis settings; only an admin applies calibration results to the shared settings.
 
 ### Walk-forward replay
 
@@ -611,6 +664,7 @@ Per setup type and per confidence bucket: number of plans per month, win rate, a
 - **No look-ahead.** Results computed as of time T must not change when the run is repeated with more data after T.
 - **Gap module.** The seed reconciliation report, plus a manual spot-check of 10 random computed gaps against TradingView’s BTC1! chart.
 - **Copilot.** 20 scripted questions with zero unsupported numbers.
+- **Isolation.** With two users, every personal endpoint, Realtime event and copilot tool returns only the caller's data, and removing a user deletes all of theirs (see Users and access).
 
 ### Definition of done for v1
 
@@ -622,6 +676,7 @@ Per setup type and per confidence bucket: number of plans per month, win rate, a
 - [ ] Trade cards with sizing and liquidation check; Telegram alerts working end to end.
 - [ ] Backtest report for 2018 to date with a calibration curve.
 - [ ] Copilot passes the 20 scripted questions.
+- [ ] Two users, the owner and an invited trader, operate independently: each has their own settings, plans, journal, alerts and Telegram chat over the same shared analysis, and the isolation tests pass.
 
 * [ ] Every screen matches its approved mockup in both themes at 390 px and 1440 px and meets the UX quality bar.
 
@@ -629,13 +684,13 @@ Per setup type and per confidence bucket: number of plans per month, win rate, a
 
 ## Bybit account sync (after v1)
 
-After v1, Swellchart connects to the owner's main Bybit account (a unified trading account in isolated margin mode) with a read-only API key. Plans are then sized on real equity, the journal fills itself from executions, and open positions show on the chart. The app still never places, changes or cancels orders, and never changes leverage, margin mode or transfers funds.
+After v1, each user can connect their own Bybit account with a read-only API key. The owner connects their main account (a unified trading account in isolated margin mode). Each account is synced, checked and alerted on separately, and only its user sees it. Plans are then sized on real equity, the journal fills itself from executions, and open positions show on the chart. The app still never places, changes or cancels orders, and never changes leverage, margin mode or transfers funds.
 
 ### Key and permissions
 
-- The owner creates a Bybit V5 API key with read-only access and binds it to the worker's static outbound IP address. Because the key reads the main account, IP binding is required: the worker refuses a key that `query-api` reports with no bound IP. This needs a Railway plan with a static outbound IP.
-- The key is a Railway variable on the worker only (`BYBIT_API_KEY`, `BYBIT_API_SECRET`). The API and the web app never see it; they read synced data from Postgres.
-- On start and at every 5-minute reconciliation, the worker calls `GET /v5/user/query-api` ([Bybit docs](https://bybit-exchange.github.io/docs/v5/user/apikey-info)), because a key's permissions can be edited on Bybit at any time. It accepts the key only if `readOnly` is 1, `type` is 1 (a personal key, not one linked to a third-party app) and `permissions.Wallet` has no `Withdraw`. Otherwise it stops the sync, discards the key from memory and sends an always-on alert.
+- Each user creates a Bybit V5 API key with read-only access and binds it to the worker's static outbound IP address, which Settings shows. IP binding is required, because a key may read someone's main account: the worker refuses a key that `query-api` reports with no bound IP. This needs a Railway plan with a static outbound IP.
+- The user pastes the key and secret into Settings. The API seals them with the worker's public key (a libsodium sealed box) and stores only the sealed value in `exchange_account`; only the worker holds the private key (`BYBIT_KEY_SEAL_PRIVATE_KEY`). Neither the API nor the web app can read a key back, an admin included; they read synced data from Postgres. A user replaces their key by pasting a new one, and removes it by disconnecting.
+- On start and at every 5-minute reconciliation, the worker calls `GET /v5/user/query-api` ([Bybit docs](https://bybit-exchange.github.io/docs/v5/user/apikey-info)), because a key's permissions can be edited on Bybit at any time. It accepts the key only if `readOnly` is 1, `type` is 1 (a personal key, not one linked to a third-party app) and `permissions.Wallet` has no `Withdraw`. Otherwise it stops that account's sync, discards the key from memory and sends that user an always-on alert.
 - Bybit expires keys without a bound IP after 90 days, and 7 days after a password change ([Bybit docs](https://bybit-exchange.github.io/docs/v5/user/create-subuid-apikey)); an IP-bound key does not expire this way. The worker still reads `expiredAt`: when it is present, it alerts 14 days before it and again 2 days before.
 - The same checks confirm the account itself: `GET /v5/account/info` must report `unifiedMarginStatus` 3 to 6, a unified trading account ([Bybit enums](https://bybit-exchange.github.io/docs/v5/enum)). Every endpoint and field here assumes one, so a classic account (1) stops the sync with an alert.
 - The account client is a wrapper that hides the `ccxt` exchange object and signs only requests whose path is on an allowlist of read endpoints (the table below plus `query-api`). A test checks that every other path is refused before signing, so no order, leverage, margin-mode or transfer call can be made through it.
@@ -660,10 +715,10 @@ In isolated margin mode, Bybit's account-wide wallet fields do not apply, except
 ### How the app uses it
 
 - **Scope.** The main account can hold positions and fills that have nothing to do with Swellchart: other symbols, spot or options holdings, manual or bot trades. The sync reads linear perpetual (`category=linear`) positions, open orders and executions for every symbol; spot and options holdings count only through equity. Plan warnings, journal matching and the stop alert cover positions on a plan's instrument. Other positions appear on the account screen and count in the portfolio guard, because their risk is real; their stop alert is a setting, off by default.
-- **Equity.** The Settings value `equity_source` chooses where E in the sizing formula comes from: the owner's manual figure, or the account's total equity in USD. Because this is the main account, its equity can include holdings not meant for trading, so Settings shows the Bybit figure beside the manual one, the source in use and the last sync time.
+- **Equity.** Each user's setting `equity_source` chooses where E in the sizing formula comes from: their manual figure, or their account's total equity in USD. Because this is the main account, its equity can include holdings not meant for trading, so Settings shows the Bybit figure beside the manual one, the source in use and the last sync time.
 - **Fees.** Fee per side follows the account's fee tier instead of the default.
-- **Journal.** Executions on a plan's instrument are proposed as matches: an opening fill on the plan's side between the plan's creation and its expiry marks it taken, with its fill price; closing fills until that position is flat give the exit price, however long that takes. The owner confirms or edits each match. Manual entry stays available.
-- **Positions.** The chart draws an open position's entry, its stop and take-profit (set on the position or as open conditional orders), and its liquidation price when Bybit reports one. Bybit leaves `liqPrice` empty in some cases, gives only an estimate for cross margin and none in portfolio margin mode, so every use of it must handle a missing value. The plan card warns when the live position has no stop, when its stop differs from the plan's, or when its size risks more than the plan. Plans assume isolated margin, which the owner uses. If `marginMode` is anything other than `ISOLATED_MARGIN` (`REGULAR_MARGIN` is cross, `PORTFOLIO_MARGIN` is portfolio margin), every plan card and the account screen show a warning, and liquidation comparisons are skipped until the mode is isolated again.
+- **Journal.** Executions on a plan's instrument are proposed as matches: an opening fill on the plan's side between the plan's creation and its expiry marks it taken, with its fill price; closing fills until that position is flat give the exit price, however long that takes. The user confirms or edits each match. Manual entry stays available.
+- **Positions.** The chart draws an open position's entry, its stop and take-profit (set on the position or as open conditional orders), and its liquidation price when Bybit reports one. Bybit leaves `liqPrice` empty in some cases, gives only an estimate for cross margin and none in portfolio margin mode, so every use of it must handle a missing value. The plan card warns when the live position has no stop, when its stop differs from the plan's, or when its size risks more than the plan. Plans assume isolated margin, which the owner uses; each user's account is checked on its own. If `marginMode` is anything other than `ISOLATED_MARGIN` (`REGULAR_MARGIN` is cross, `PORTFOLIO_MARGIN` is portfolio margin), every plan card and the account screen show a warning, and liquidation comparisons are skipped until the mode is isolated again.
 - **Portfolio guard.** Summed risk includes open positions, measured to their stop; without a stop, to the liquidation price; without either, the whole position margin counts as risk. A position with `autoAddMargin` on can lose more than its margin, because Bybit tops it up from the balance: without a stop, it counts as unlimited risk and the guard warns. Plans assume auto-add margin is off, and the plan card warns when it is on.
 - **Alerts.** On by default: the account leaving isolated margin mode, a position on a plan's instrument without a stop, a position within 5% of its liquidation price (when Bybit reports one), the sync failing for 15 minutes, and the key's permission or expiry warnings.
 - **Stale sync.** When the sync fails, a stale-data banner appears, sizing keeps the last known equity with a warning, and position alerts pause until it recovers.
@@ -672,75 +727,78 @@ In isolated margin mode, Bybit's account-wide wallet fields do not apply, except
 
 | Table | Key columns |
 | --- | --- |
-| `exchange_account` | id, venue, label, account\_type, margin\_mode, read\_only, ip\_bound, key\_expires\_at, last\_sync\_at, status |
+| `exchange_account` | id, user\_id (one account per user in v1), venue, label, sealed\_key, account\_type, margin\_mode, read\_only, ip\_bound, key\_expires\_at, last\_sync\_at, status |
 | `account_snapshot` | account\_id, ts, equity\_usd, coins (jsonb: per coin wallet balance, position and order initial margin) |
 | `position` | account\_id, instrument\_id, ts, side, qty, entry\_price, liq\_price, stop, take\_profit, auto\_add\_margin, unrealised\_pnl |
 | `execution` | account\_id, exec\_id (unique), instrument\_id, ts, side, qty, price, fee, order\_id, trade\_plan\_id |
 
-`execution.trade_plan_id` is the only link between fills and plans; the journal reads its fills through it. New read endpoints: `GET /account` (equity, margin mode, sync status, key checks), `GET /positions` and `GET /executions`; `POST /executions/{id}/match` confirms or changes a journal match. The `event` table gains an `account` type for position, fill and sync changes, so the chart and plan cards update live. The copilot's `get_account_summary()` tool calls `GET /account` and `GET /positions`.
+The other tables reach their user through `account_id`, and every read is limited to the signed-in user's account. `execution.trade_plan_id` is the only link between fills and plans, and may only point at the same user's plan; the journal reads its fills through it. New endpoints: `PUT /account/key` (seal and store a key) and `DELETE /account` (disconnect), and the reads `GET /account` (equity, margin mode, sync status, key checks), `GET /positions` and `GET /executions`; `POST /executions/{id}/match` confirms or changes a journal match. The `event` table gains an `account` type for position, fill and sync changes, so the chart and plan cards update live. The copilot's `get_account_summary()` tool calls `GET /account` and `GET /positions`.
 
 ## Milestones
 
 Build in this order. Each milestone ends with a demo to the owner and its tests passing; do not start the wave engine (M4) until data, gaps and swings (M1–M3) are solid.
 
-1. **M0 Foundation.** Repo swellchart; Vercel project (web); Railway services (api, worker); Supabase project (Auth with TOTP, Storage bucket); Docker Compose plus the Supabase CLI for local development; CI with lint and tests; settings model, database schema and migrations, design system (tokens, type, components in Storybook) and owner-approved mockups of every screen.
+1. **M0 Foundation.** Repo swellchart; Vercel project (web); Railway services (api, worker); Supabase project (Auth with TOTP, Storage bucket); Docker Compose plus the Supabase CLI for local development; CI with lint and tests; settings model (shared and personal), database schema and migrations, members and roles with invitations by one-time password, design system (tokens, type, components in Storybook) and owner-approved mockups of every screen.
 2. **M1 Data.** `ccxt` backfill and live feeds for BTC spot and perpetual; Bitstamp daily history; Databento 1m backfill from 2017-12-01 for BTC, ES, NQ, GC, CL with the contract roll table; data-quality checks; 1m Parquet archive in Supabase Storage; resampling; cost log.
 3. **M2 Gaps.** Session profiles, session gap detection, fill tracking, basis adjustment, maintenance-window gaps, FVGs, Kaplan–Meier stats, seed reconciliation, gap ledger screen.
 4. **M3 Chart and swings.** Chart screen with candles, gaps, FVGs and pivots; multi-sensitivity ZigZag with confirmation times.
 5. **M4 Wave engine v1.** Impulse, zigzag and flat on one timeframe; hard rules, guideline scores, search, scenario snapshots and lifecycle; overlays on the chart.
 6. **M5 Wave engine v2.** Diagonals, triangles, combinations; multi-timeframe nesting; degree notation; target clusters and confluence.
-7. **M6 Plans and alerts.** Trade planner, plan cards, journal, Telegram alerts.
+7. **M6 Plans and alerts.** Trade planner run per user, plan cards, journal, Telegram alerts with per-user chat linking, Members in Settings.
 8. **M7 Backtester.** Walk-forward replay, metrics, calibration, weight tuning, report screen.
-9. **M8 Copilot.** Tools, system prompt, number check, daily brief.
+9. **M8 Copilot.** Tools, system prompt, number check, daily brief; conversations and the daily cap per user.
 
 After v1:
 
-10. **M9 Bybit account sync.** Read-only key check, equity, positions, executions and fee tier; journal matching; positions on the chart and plan cards; account alerts.
+10. **M9 Bybit account sync.** Per-user sealed keys, read-only key check, equity, positions, executions and fee tier; journal matching; positions on the chart and plan cards; account alerts.
 
 ## Config defaults and open questions
 
-Use these defaults until the owner changes them in Settings. Values marked *calibrate* should be revisited after the first backtest.
+Use these defaults until they are changed in Settings. *Personal* settings are each user's own; *shared* ones apply to everyone and only an admin changes them. Values marked *calibrate* should be revisited after the first backtest.
 
-| Setting | Default | Note |
-| --- | --- | --- |
-| Risk per trade | 1% of equity | Hard cap 2% |
-| Max leverage | 10× |  |
-| Liquidation safety multiple | 2.0 × stop distance |  |
-| Margin budget per trade | 20% of equity |  |
-| Stop buffer | max(0.25 × ATR(14), 0.1%) |  |
-| Min reward-to-risk to first target | 2.0 |  |
-| Min relative confidence for a plan | 0.35 | *calibrate* |
-| Fees per side / slippage | 0.05% / 0.02% | Set to the owner’s exchange tier |
-| ZigZag ATR multiples | 1.5, 2.5, 4, 6 |  |
-| ZigZag percent levels (1d, 1w) | 5, 10, 20, 35% |  |
-| Beam width / stored / shown | 200 / 20 / 5 per timeframe |  |
-| Fibonacci σ | 0.05 | *calibrate* |
-| Target cluster width | max(0.5%, 0.5 × ATR) |  |
-| Min CME weekend or holiday gap | 0.2% of price | *calibrate* against the seed list |
-| Min maintenance-window gap | 0.15% of price | *calibrate* |
-| Min FVG height | 0.25 × ATR(14) |  |
-| Invalidation trigger | Trade through | Option: close beyond |
-| Price scale | Log for Primary degree and above on 1d/1w; linear below |  |
-| Timeframes | 1w, 1d, 4h, 1h, 15m |  |
-| Wave-analysis series for BTC | Binance BTCUSDT spot, Bitstamp daily before Aug 2017 |  |
-| Plan instrument | Bybit BTCUSDT perpetual |  |
-| Equity source | Manual | Option from M9: Bybit account equity |
-| Gap markets | CME BTC, ES, NQ, GC, CL | ETH and SOL later |
-| Alert dedupe window | 30 minutes |  |
-| Confidence temperature T | 0.1 | *calibrate* |
-| Flat: minimum wave B retracement | 90% | Option: 61.8% |
-| Margin mode | Isolated |  |
-| Default holding time for funding | 3 days | Used when the scenario has no time projection |
-| Gap-proximity alert | 1%, re-arm at 2% | BTC primary gaps only |
-| 1m bars kept in Postgres | 90 days | Older 1m history lives in Parquet |
+| Setting | Scope | Default | Note |
+| --- | --- | --- | --- |
+| Risk per trade | Personal | 1% of equity | Hard cap 2% |
+| Max leverage | Personal | 10× |  |
+| Liquidation safety multiple | Personal | 2.0 × stop distance |  |
+| Margin budget per trade | Personal | 20% of equity |  |
+| Stop buffer | Personal | max(0.25 × ATR(14), 0.1%) |  |
+| Min reward-to-risk to first target | Personal | 2.0 |  |
+| Min relative confidence for a plan | Personal | 0.35 | *calibrate* |
+| Fees per side / slippage | Personal | 0.05% / 0.02% | Set to the user’s exchange tier |
+| ZigZag ATR multiples | Shared | 1.5, 2.5, 4, 6 |  |
+| ZigZag percent levels (1d, 1w) | Shared | 5, 10, 20, 35% |  |
+| Beam width / stored / shown | Shared | 200 / 20 / 5 per timeframe |  |
+| Fibonacci σ | Shared | 0.05 | *calibrate* |
+| Target cluster width | Shared | max(0.5%, 0.5 × ATR) |  |
+| Min CME weekend or holiday gap | Shared | 0.2% of price | *calibrate* against the seed list |
+| Min maintenance-window gap | Shared | 0.15% of price | *calibrate* |
+| Min FVG height | Shared | 0.25 × ATR(14) |  |
+| Invalidation trigger | Shared | Trade through | Option: close beyond |
+| Price scale | Shared | Log for Primary degree and above on 1d/1w; linear below |  |
+| Timeframes | Shared | 1w, 1d, 4h, 1h, 15m |  |
+| Wave-analysis series for BTC | Shared | Binance BTCUSDT spot, Bitstamp daily before Aug 2017 |  |
+| Plan instrument | Shared | Bybit BTCUSDT perpetual |  |
+| Equity source | Personal | Manual | Option from M9: Bybit account equity |
+| Gap markets | Shared | CME BTC, ES, NQ, GC, CL | ETH and SOL later |
+| Alert dedupe window | Personal | 30 minutes |  |
+| Confidence temperature T | Shared | 0.1 | *calibrate* |
+| Flat: minimum wave B retracement | Shared | 90% | Option: 61.8% |
+| Margin mode | Personal | Isolated |  |
+| Default holding time for funding | Personal | 3 days | Used when the scenario has no time projection |
+| Gap-proximity alert | Personal | 1%, re-arm at 2% | BTC primary gaps only |
+| Copilot messages per user per day | Shared | 100 |  |
+| Alert time zone / quiet hours | Personal | UTC / off |  |
+| 1m bars kept in Postgres | Shared | 90 days | Older 1m history lives in Parquet |
 
 ### Open questions for the owner
 
 - [x] Which exchange will trades be placed on? Bybit (decided December 2026). It sets fees, leverage steps and margin tiers, and its account is synced read-only after v1.
 - [x] Bybit account for M9: the owner's main account, in isolated margin mode (decided December 2026). The sync checks that it is a unified trading account.
+- [x] Users: the owner plus invited traders, starting with a trader friend who tests it; analysis shared, trading data per user (decided December 2026, see Users and access).
 - [ ] Budget for Databento: run the cost estimate for the 1m backfill since 2017 before buying.
 - [ ] Platform plans: Supabase Pro is needed for the data volume; confirm the Railway and Vercel tiers for a 4 vCPU worker, and, for M9, a static outbound IP on Railway for the Bybit key.
-- [ ] Account equity figure to size plans against.
+- [ ] Account equity figure to size plans against (each user sets their own).
 - [ ] Five to ten hand-labelled BTC wave counts for the golden tests.
 - [ ] Exact gap convention used for the seed list (close-to-open on which bars), so the reconciliation compares like with like.
 

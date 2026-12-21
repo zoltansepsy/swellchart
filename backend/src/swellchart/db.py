@@ -1,14 +1,20 @@
-"""Postgres access. The schema lives in supabase/migrations at the repository root."""
+"""Postgres access. The schema lives in supabase/migrations at the repository root.
+
+Every query on a per-user table takes the user id as a required argument, so no code path can read
+or change another user's rows by forgetting a filter.
+"""
 
 from __future__ import annotations
 
 from functools import lru_cache
 from typing import Any, Protocol
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from swellchart.env import get_env
+from swellchart.users import Member, MemberStore
 
 
 @lru_cache
@@ -19,28 +25,121 @@ def get_pool() -> ConnectionPool:
     return ConnectionPool(url.get_secret_value(), min_size=1, max_size=5, open=True)
 
 
-class SettingsStore(Protocol):
+# Settings -----------------------------------------------------------------------------------------
+
+
+class AnalysisSettingsStore(Protocol):
     def load_overrides(self) -> dict[str, Any]: ...
 
     def save_overrides(self, overrides: dict[str, Any]) -> None: ...
 
 
-class PostgresSettingsStore:
-    """The `settings` table holds one row (id = 1) with the owner's overrides."""
+class UserSettingsStore(Protocol):
+    def load_overrides(self, user_id: UUID) -> dict[str, Any]: ...
+
+    def save_overrides(self, user_id: UUID, overrides: dict[str, Any]) -> None: ...
+
+
+class PostgresAnalysisSettingsStore:
+    """The `analysis_settings` table holds one row (id = 1) of shared overrides."""
 
     def load_overrides(self) -> dict[str, Any]:
         with get_pool().connection() as conn:
-            row = conn.execute("select data from settings where id = 1").fetchone()
+            row = conn.execute("select data from analysis_settings where id = 1").fetchone()
         return dict(row[0]) if row else {}
 
     def save_overrides(self, overrides: dict[str, Any]) -> None:
         with get_pool().connection() as conn:
             conn.execute(
-                "insert into settings (id, data) values (1, %s) "
+                "insert into analysis_settings (id, data) values (1, %s) "
                 "on conflict (id) do update set data = excluded.data, updated_at = now()",
                 [Jsonb(overrides)],
             )
 
 
-def get_settings_store() -> SettingsStore:
-    return PostgresSettingsStore()
+class PostgresUserSettingsStore:
+    def load_overrides(self, user_id: UUID) -> dict[str, Any]:
+        with get_pool().connection() as conn:
+            row = conn.execute(
+                "select data from user_settings where user_id = %s", [user_id]
+            ).fetchone()
+        return dict(row[0]) if row else {}
+
+    def save_overrides(self, user_id: UUID, overrides: dict[str, Any]) -> None:
+        with get_pool().connection() as conn:
+            conn.execute(
+                "insert into user_settings (user_id, data) values (%s, %s) "
+                "on conflict (user_id) do update set data = excluded.data, updated_at = now()",
+                [user_id, Jsonb(overrides)],
+            )
+
+
+# Members ------------------------------------------------------------------------------------------
+
+_MEMBER_COLUMNS = (
+    "select m.user_id, m.role, m.display_name, m.must_change_password, u.email "
+    "from private.app_user m join auth.users u on u.id = m.user_id"
+)
+
+
+def _member(row: tuple[Any, ...]) -> Member:
+    user_id, role, display_name, must_change_password, email = row
+    return Member(
+        user_id=user_id,
+        role=role,
+        display_name=display_name,
+        must_change_password=must_change_password,
+        email=email,
+    )
+
+
+class PostgresMemberStore:
+    def get(self, user_id: UUID) -> Member | None:
+        with get_pool().connection() as conn:
+            row = conn.execute(f"{_MEMBER_COLUMNS} where m.user_id = %s", [user_id]).fetchone()
+        return _member(row) if row else None
+
+    def list(self) -> list[Member]:
+        with get_pool().connection() as conn:
+            rows = conn.execute(f"{_MEMBER_COLUMNS} order by m.created_at").fetchall()
+        return [_member(row) for row in rows]
+
+    # The membership updates are SQL functions in the users migration, covered by
+    # supabase/tests/users_test.sql.
+
+    def add(self, member: Member) -> None:
+        with get_pool().connection() as conn:
+            row = conn.execute(
+                "select private.add_member(%s, %s, %s, %s)",
+                [member.user_id, member.role, member.display_name, member.must_change_password],
+            ).fetchone()
+        if row is None or row[0] is not True:
+            raise RuntimeError(f"No Supabase user {member.user_id}")
+
+    def password_changed(self, user_id: UUID) -> bool:
+        with get_pool().connection() as conn:
+            row = conn.execute("select private.confirm_password_changed(%s)", [user_id]).fetchone()
+        return row is not None and row[0] is True
+
+    def require_password_change(self, user_id: UUID) -> None:
+        with get_pool().connection() as conn:
+            conn.execute("select private.require_password_change(%s)", [user_id])
+
+    def session_active(self, user_id: UUID, session_id: UUID) -> bool:
+        with get_pool().connection() as conn:
+            row = conn.execute(
+                "select private.session_active(%s, %s)", [user_id, session_id]
+            ).fetchone()
+        return row is not None and row[0] is True
+
+
+def get_analysis_settings_store() -> AnalysisSettingsStore:
+    return PostgresAnalysisSettingsStore()
+
+
+def get_user_settings_store() -> UserSettingsStore:
+    return PostgresUserSettingsStore()
+
+
+def get_member_store() -> MemberStore:
+    return PostgresMemberStore()

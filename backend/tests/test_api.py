@@ -1,16 +1,22 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.conftest import MemorySettingsStore
-
-
-@pytest.fixture
-def auth_headers(make_token: Callable[..., str]) -> dict[str, str]:
-    return {"Authorization": f"Bearer {make_token()}"}
+from swellchart.users import Member
+from tests.conftest import (
+    ADMIN_ID,
+    TRADER_ID,
+    Account,
+    Accounts,
+    FakeAuthAdmin,
+    Headers,
+    MemoryAnalysisSettingsStore,
+    MemoryMemberStore,
+    MemoryUserSettingsStore,
+)
 
 
 def test_health_needs_no_sign_in(client: TestClient) -> None:
@@ -19,42 +25,236 @@ def test_health_needs_no_sign_in(client: TestClient) -> None:
     assert response.json()["status"] == "ok"
 
 
-def test_settings_start_from_the_spec_defaults(
-    client: TestClient, auth_headers: dict[str, str]
+def test_me_describes_the_signed_in_member(
+    client: TestClient, admin: Headers, trader: Headers
 ) -> None:
-    body = client.get("/settings", headers=auth_headers).json()
+    assert client.get("/me", headers=admin).json() == {
+        "user_id": str(ADMIN_ID),
+        "email": "owner@example.com",
+        "display_name": "Owner",
+        "role": "admin",
+        "must_change_password": False,
+    }
+    assert client.get("/me", headers=trader).json()["role"] == "trader"
+
+
+# Personal settings ------------------------------------------------------------------------------
+
+
+def test_settings_start_from_the_spec_defaults(client: TestClient, trader: Headers) -> None:
+    body = client.get("/settings", headers=trader).json()
     assert body["risk"]["risk_per_trade"] == 0.01
     assert body["risk"]["max_leverage"] == 10
+    assert set(body) == {"risk", "alerts", "display"}
 
 
 def test_settings_update_stores_only_overrides(
-    client: TestClient, auth_headers: dict[str, str], store: MemorySettingsStore
+    client: TestClient, admin: Headers, user_store: MemoryUserSettingsStore
 ) -> None:
-    response = client.put("/settings", headers=auth_headers, json={"risk": {"max_leverage": 5}})
+    response = client.put("/settings", headers=admin, json={"risk": {"max_leverage": 5}})
     assert response.status_code == 200
     assert response.json()["risk"]["max_leverage"] == 5
     assert response.json()["risk"]["risk_per_trade"] == 0.01
-    assert store.overrides == {"risk": {"max_leverage": 5.0}}
+    assert user_store.overrides[ADMIN_ID] == {"risk": {"max_leverage": 5.0}}
 
-    client.put("/settings", headers=auth_headers, json={"risk": {"fee_per_side": 0.0004}})
-    assert store.overrides == {"risk": {"max_leverage": 5.0, "fee_per_side": 0.0004}}
+    client.put("/settings", headers=admin, json={"risk": {"fee_per_side": 0.0004}})
+    assert user_store.overrides[ADMIN_ID] == {"risk": {"max_leverage": 5.0, "fee_per_side": 0.0004}}
+
+
+def test_each_user_has_their_own_settings(
+    client: TestClient, admin: Headers, trader: Headers, user_store: MemoryUserSettingsStore
+) -> None:
+    client.put("/settings", headers=admin, json={"risk": {"max_leverage": 3}})
+    client.put("/settings", headers=trader, json={"alerts": {"timezone": "America/New_York"}})
+
+    mine = client.get("/settings", headers=admin).json()
+    theirs = client.get("/settings", headers=trader).json()
+    assert mine["risk"]["max_leverage"] == 3
+    assert mine["alerts"]["timezone"] == "UTC"
+    assert theirs["risk"]["max_leverage"] == 10
+    assert theirs["alerts"]["timezone"] == "America/New_York"
+    assert set(user_store.overrides) == {ADMIN_ID, TRADER_ID}
 
 
 def test_settings_update_rejects_risk_above_the_cap(
-    client: TestClient, auth_headers: dict[str, str], store: MemorySettingsStore
+    client: TestClient, trader: Headers, user_store: MemoryUserSettingsStore
 ) -> None:
-    response = client.put(
-        "/settings", headers=auth_headers, json={"risk": {"risk_per_trade": 0.05}}
-    )
+    response = client.put("/settings", headers=trader, json={"risk": {"risk_per_trade": 0.05}})
     assert response.status_code == 422
-    assert store.overrides == {}
+    assert user_store.overrides == {}
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"risk": {"leverage": 50}},
+        # Analysis settings are shared: they cannot be changed through personal settings.
+        {"waves": {"beam_width": 10}},
+    ],
+)
 def test_settings_update_rejects_unknown_keys(
-    client: TestClient, auth_headers: dict[str, str]
+    client: TestClient, trader: Headers, change: dict[str, object]
 ) -> None:
-    response = client.put("/settings", headers=auth_headers, json={"risk": {"leverage": 50}})
-    assert response.status_code == 422
+    assert client.put("/settings", headers=trader, json=change).status_code == 422
+
+
+# Shared analysis settings -----------------------------------------------------------------------
+
+
+def test_every_member_reads_the_shared_analysis_settings(
+    client: TestClient, admin: Headers, trader: Headers
+) -> None:
+    client.put("/analysis-settings", headers=admin, json={"waves": {"beam_width": 150}})
+    for headers in (admin, trader):
+        body = client.get("/analysis-settings", headers=headers).json()
+        assert body["waves"]["beam_width"] == 150
+        assert set(body) == {"swings", "waves", "gaps", "data", "copilot"}
+
+
+def test_only_an_admin_changes_analysis_settings(
+    client: TestClient, trader: Headers, analysis_store: MemoryAnalysisSettingsStore
+) -> None:
+    response = client.put("/analysis-settings", headers=trader, json={"waves": {"beam_width": 10}})
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Admins only"
+    assert analysis_store.overrides == {}
+
+
+def test_analysis_settings_update_stores_only_overrides(
+    client: TestClient, admin: Headers, analysis_store: MemoryAnalysisSettingsStore
+) -> None:
+    response = client.put("/analysis-settings", headers=admin, json={"waves": {"beam_width": 150}})
+    assert response.status_code == 200
+    assert analysis_store.overrides == {"waves": {"beam_width": 150}}
+    bad = client.put("/analysis-settings", headers=admin, json={"risk": {"max_leverage": 3}})
+    assert bad.status_code == 422
+
+
+# Members ----------------------------------------------------------------------------------------
+
+
+def test_admin_invites_a_trader_with_a_one_time_password(
+    client: TestClient, admin: Headers, members: MemoryMemberStore, auth_admin: FakeAuthAdmin
+) -> None:
+    response = client.post(
+        "/admin/users", headers=admin, json={"email": "new@example.com", "display_name": "New"}
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["role"] == "trader"
+    assert body["must_change_password"] is True
+    assert len(body["temporary_password"]) >= 20
+
+    member = members.get(UUID(body["user_id"]))
+    assert member is not None
+    assert member.email == "new@example.com"
+    assert auth_admin.accounts[member.user_id].password == body["temporary_password"]
+    listed = client.get("/admin/users", headers=admin).json()
+    assert [m["email"] for m in listed] == [
+        "owner@example.com",
+        "friend@example.com",
+        "new@example.com",
+    ]
+    assert all("temporary_password" not in m for m in listed)
+
+
+def test_inviting_an_existing_email_is_a_conflict(client: TestClient, admin: Headers) -> None:
+    response = client.post("/admin/users", headers=admin, json={"email": "friend@example.com"})
+    assert response.status_code == 409
+
+
+def test_invite_needs_a_valid_email(client: TestClient, admin: Headers) -> None:
+    assert client.post("/admin/users", headers=admin, json={"email": "nope"}).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/admin/users", None),
+        ("POST", "/admin/users", {"email": "x@example.com"}),
+        ("DELETE", f"/admin/users/{ADMIN_ID}", None),
+        ("POST", f"/admin/users/{ADMIN_ID}/reset", None),
+    ],
+)
+def test_traders_cannot_manage_members(
+    client: TestClient,
+    trader: Headers,
+    members: MemoryMemberStore,
+    method: str,
+    path: str,
+    body: object,
+) -> None:
+    response = client.request(method, path, headers=trader, json=body)
+    assert response.status_code == 403
+    assert len(members.list()) == 2
+
+
+def test_admin_removes_a_member(
+    client: TestClient, admin: Headers, trader: Headers, members: MemoryMemberStore
+) -> None:
+    # The fake deletes only the membership; supabase/tests/users_test.sql checks that Postgres
+    # cascades the removal to every personal table.
+    assert client.delete(f"/admin/users/{TRADER_ID}", headers=admin).status_code == 204
+    assert members.get(TRADER_ID) is None
+    assert client.get("/settings", headers=trader).status_code == 403
+
+
+def test_admin_resets_a_locked_out_member_without_losing_their_data(
+    client: TestClient,
+    admin: Headers,
+    trader: Headers,
+    members: MemoryMemberStore,
+    auth_admin: FakeAuthAdmin,
+    user_store: MemoryUserSettingsStore,
+) -> None:
+    client.put("/settings", headers=trader, json={"risk": {"max_leverage": 4}})
+    response = client.post(f"/admin/users/{TRADER_ID}/reset", headers=admin)
+    assert response.status_code == 200
+    password = response.json()["temporary_password"]
+    assert auth_admin.accounts[TRADER_ID].password == password
+    assert TRADER_ID in auth_admin.factors_removed
+    member = members.get(TRADER_ID)
+    assert member is not None
+    assert member.must_change_password is True
+    assert client.get("/settings", headers=trader).status_code == 401
+    # Every session is signed out: the trader's old token is refused outright.
+    assert client.post("/me/password-changed", headers=trader).status_code == 401
+    assert user_store.overrides[TRADER_ID] == {"risk": {"max_leverage": 4.0}}
+
+
+def test_admin_cannot_reset_their_own_sign_in(client: TestClient, admin: Headers) -> None:
+    assert client.post(f"/admin/users/{ADMIN_ID}/reset", headers=admin).status_code == 409
+
+
+def test_admins_are_reset_or_removed_only_from_the_command_line(
+    client: TestClient, admin: Headers, members: MemoryMemberStore, accounts: Accounts
+) -> None:
+    other = uuid4()
+    accounts[other] = Account("admin2@example.com", "own password")
+    members.add(Member(other, "admin", must_change_password=False, email="admin2@example.com"))
+    for response in (
+        client.post(f"/admin/users/{other}/reset", headers=admin),
+        client.delete(f"/admin/users/{other}", headers=admin),
+    ):
+        assert response.status_code == 409
+        assert "swellchart-admin" in response.json()["detail"]
+    assert members.get(other) is not None
+
+
+def test_unknown_member_cannot_be_reset_or_removed(client: TestClient, admin: Headers) -> None:
+    assert client.post(f"/admin/users/{uuid4()}/reset", headers=admin).status_code == 409
+    assert client.delete(f"/admin/users/{uuid4()}", headers=admin).status_code == 409
+
+
+def test_admin_cannot_remove_their_own_account(
+    client: TestClient, admin: Headers, members: MemoryMemberStore
+) -> None:
+    response = client.delete(f"/admin/users/{ADMIN_ID}", headers=admin)
+    assert response.status_code == 409
+    assert members.get(ADMIN_ID) is not None
+
+
+# Not built yet ----------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -78,7 +278,7 @@ def test_settings_update_rejects_unknown_keys(
     ],
 )
 def test_spec_endpoints_exist_and_need_sign_in(
-    client: TestClient, auth_headers: dict[str, str], method: str, path: str
+    client: TestClient, trader: Headers, method: str, path: str
 ) -> None:
     assert client.request(method, path).status_code == 401
-    assert client.request(method, path, headers=auth_headers).status_code == 501
+    assert client.request(method, path, headers=trader).status_code == 501

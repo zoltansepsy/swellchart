@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp'
 import { Label } from '@/components/ui/label'
+import { AuthCard } from '@/features/auth/AuthCard'
 import { supabase } from '@/lib/supabase'
 
 type Step =
@@ -13,8 +14,9 @@ type Step =
   | { kind: 'enroll'; factorId: string; qrCode: string; secret: string }
 
 /**
- * Email and password, then a TOTP code (spec: API). Sign-ups are disabled in Supabase; on the
- * owner's first sign-in, when no authenticator is enrolled yet, this screen enrolls one.
+ * Email and password, then a TOTP code (spec: API; Users and access). Sign-ups are disabled in
+ * Supabase: an admin creates each account. On a user's first sign-in, when no authenticator is
+ * enrolled yet, this screen enrolls one; replacing the one-time password comes next.
  */
 export function SignInScreen() {
   const navigate = useNavigate()
@@ -106,76 +108,66 @@ export function SignInScreen() {
     })
   }
 
+  const description = {
+    password: 'Sign in to continue.',
+    verify: 'Enter the 6-digit code from your authenticator app.',
+    enroll: 'Scan this code with an authenticator app, then enter the 6-digit code it shows.',
+  }[step.kind]
+
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-background p-4">
-      <div className="w-full max-w-sm rounded-lg border bg-card p-6">
-        <h1 className="mb-1 text-lg font-semibold">Swellchart</h1>
-        <p className="mb-6 text-sm text-muted-foreground">
-          {step.kind === 'password' && 'Sign in to continue.'}
-          {step.kind === 'verify' && 'Enter the 6-digit code from your authenticator app.'}
-          {step.kind === 'enroll' &&
-            'Scan this code with an authenticator app, then enter the 6-digit code it shows.'}
-        </p>
-
-        {step.kind === 'password' && (
-          <form className="flex flex-col gap-4" onSubmit={onPassword}>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="email">Email</Label>
-              <Input id="email" name="email" type="email" autoComplete="username" required />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-              />
-            </div>
-            <Button type="submit" disabled={busy}>
-              Continue
-            </Button>
-          </form>
-        )}
-
-        {step.kind !== 'password' && (
-          <div className="flex flex-col items-center gap-4">
-            {step.kind === 'enroll' && (
-              <>
-                <img
-                  src={step.qrCode}
-                  alt="QR code for your authenticator app"
-                  className="size-44 rounded-md bg-white p-2"
-                />
-                <p className="price text-center text-xs break-all text-muted-foreground">
-                  {step.secret}
-                </p>
-              </>
-            )}
-            <InputOTP
-              maxLength={6}
-              inputMode="numeric"
-              autoFocus
-              disabled={busy}
-              onComplete={onCode}
-              aria-label="6-digit code"
-            >
-              <InputOTPGroup>
-                {[0, 1, 2, 3, 4, 5].map((i) => (
-                  <InputOTPSlot key={i} index={i} />
-                ))}
-              </InputOTPGroup>
-            </InputOTP>
+    <AuthCard title="Swellchart" description={description} error={error}>
+      {step.kind === 'password' && (
+        <form className="flex flex-col gap-4" onSubmit={onPassword}>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="email">Email</Label>
+            <Input id="email" name="email" type="email" autoComplete="username" required />
           </div>
-        )}
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="password">Password</Label>
+            <Input
+              id="password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              required
+            />
+          </div>
+          <Button type="submit" disabled={busy}>
+            Continue
+          </Button>
+        </form>
+      )}
 
-        {error && (
-          <p role="alert" className="mt-4 text-sm text-destructive">
-            {error}
-          </p>
-        )}
-      </div>
-    </main>
+      {step.kind !== 'password' && (
+        <div className="flex flex-col items-center gap-4">
+          {step.kind === 'enroll' && (
+            <>
+              <img
+                src={step.qrCode}
+                alt="QR code for your authenticator app"
+                className="size-44 rounded-md bg-white p-2"
+              />
+              <p className="price text-center text-xs break-all text-muted-foreground">
+                {step.secret}
+              </p>
+            </>
+          )}
+          <InputOTP
+            maxLength={6}
+            inputMode="numeric"
+            autoFocus
+            disabled={busy}
+            onComplete={onCode}
+            aria-label="6-digit code"
+          >
+            <InputOTPGroup>
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <InputOTPSlot key={i} index={i} />
+              ))}
+            </InputOTPGroup>
+          </InputOTP>
+        </div>
+      )}
+    </AuthCard>
   )
 }
