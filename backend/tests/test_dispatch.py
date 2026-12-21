@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -19,7 +19,7 @@ M15, H1 = Timeframe.M15, Timeframe.H1
 SECOND = timedelta(seconds=1)
 
 
-def bucket(start, tf):  # type: ignore[no-untyped-def]
+def bucket(start: datetime, tf: Timeframe) -> Bucket:
     return Bucket(start, bucket_end(start, tf))
 
 

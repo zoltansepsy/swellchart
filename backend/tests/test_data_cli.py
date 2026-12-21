@@ -80,10 +80,17 @@ def test_backfill_runs_every_source_in_order(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(FakeExchange, "fetch_ohlcv", spy)
     funding: list[str] = []
     tiers: list[str] = []
-    monkeypatch.setattr(
-        PerpSync, "funding", lambda self, now, since=None: funding.append(self.source.key) or 0
-    )
-    monkeypatch.setattr(PerpSync, "tiers", lambda self, now: tiers.append(self.source.key) or True)
+
+    def fake_funding(self: PerpSync, now: datetime, since: datetime | None = None) -> int:
+        funding.append(self.source.key)
+        return 0
+
+    def fake_tiers(self: PerpSync, now: datetime) -> bool:
+        tiers.append(self.source.key)
+        return True
+
+    monkeypatch.setattr(PerpSync, "funding", fake_funding)
+    monkeypatch.setattr(PerpSync, "tiers", fake_tiers)
     assert main(["backfill", "--start", "2026-12-10", "--no-repair"], deps=lambda: deps) == 0
     assert calls == ["BTC/USD", "BTC/USDT", "BTC/USDT:USDT"]
     assert funding == tiers == [BYBIT.key]

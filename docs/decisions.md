@@ -3,6 +3,92 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-21 · Crypto market data (M1, #9)
+
+- **Sources and history starts**, read from the public endpoints on 2026-12-21: Binance BTCUSDT
+  spot 1m starts 2017-08-17 04:00 UTC; Bybit BTCUSDT linear 1m starts 2020-03-25 10:36 UTC,
+  although the instrument's `launchTime` is 2020-03-15 (its first hours are thin, flat trading);
+  Bitstamp BTCUSD daily starts 2011-08-18. Funding history is walked back until the exchange
+  returns nothing. All of it uses public endpoints, no keys, through ccxt 4.5.98.
+- **Closed bars come from REST polling, not WebSockets.** At hh:mm:05 each live feed asks for the
+  bars since its newest stored bar, minus `data.live_overlap_minutes` (2), and keeps those whose
+  minute has ended. Bars must be final and validated; ccxt's `watch_ohlcv` does not pass on the
+  exchanges' "closed" flags; a WebSocket needs an asyncio loop and reconnection beside the
+  synchronous scheduler; a missed message would be a silent hole while a poll with overlap asks
+  again; five seconds of delay do not matter for 15m and higher analysis. Live prices for the chart
+  (#14) and alerts (#26) can still use WebSockets. Sub-minute needs in the worker would change this.
+- **The overlap re-stores recent minutes, but only changed ones.** A re-fetched minute with the same
+  prices and volume as the stored one is dropped before ingest: otherwise every overlap minute would
+  mark an already closed bucket "revised" each minute and re-run the pipeline for nothing (#12's
+  swing detection recomputes in full on every dispatch). A feed with no bars yet starts one hour
+  back and logs that the backfill should run.
+- **Pagination.** Binance and Bybit return the first `limit` bars at or after `since` and skip gaps,
+  so the next page starts after the last bar. Bitstamp returns a fixed window of `limit` x bar
+  length (ccxt sets `end` that way), so the next page starts at the window's end, even after an
+  empty window. Every venue gets 1000 bars per request, its maximum. A page that makes no progress
+  stops the run with an error.
+- **Rate limits.** ccxt's built-in limiter spaces requests (50 ms Binance, 20 ms Bybit, 75 ms
+  Bitstamp), within the venues' public limits. Backfills retry transient errors (timeouts, 429,
+  5xx, region blocks) 5 times with 2-16 s backoff. Live jobs do not retry: the next run comes
+  within a minute.
+- **The backfill** (`swellchart-data backfill`) works one UTC week of 1m bars per step, or 52 weeks
+  of daily bars. Each step stores the bars without resampling, re-fetches missing minutes once,
+  rebuilds the week's higher bars and those of any instrument whose spike flags the peer check
+  changed, and then records progress in `backfill_progress`. A re-run resumes at the recorded end;
+  `--restart` fetches again. Progress never shrinks and every write is an upsert, so an interrupted
+  run adds no duplicates.
+- **The full 1m history goes into Postgres until #11 archives it**: about 4.9 million Binance rows
+  and 3.6 million Bybit rows, roughly 1-1.5 GB, an estimated 1-2 hours. Re-running an old-range
+  backfill after #11 re-inserts old 1m bars, and #11's job archives them again.
+- **Bitstamp is backfill-only.** The wave series uses it only before Binance's first day, so no live
+  job polls it.
+- **Bar-close dispatch.** The worker runs `pipeline.run_bar_close` for every closed 15m-1w bar of a
+  watched instrument: one lane (job) per instrument; bars in time order, lower timeframe first;
+  each run `data.dispatch_settle_seconds` (10 s) after it is submitted, so the other venue's same
+  minute and its spike recheck are stored before analysis reads the bars.
+  - **Once per close, again only for a revision.** What a feed submits comes from every ingest
+    result: `changes[tf].closed`, `changes[tf].revised` (late minutes, spike flags that flipped,
+    holes filled by the re-fetch, `reflagged`), and the same for each `rechecked` peer and each
+    ingest `repair_holes` returns. Closed and revised bars are dispatched, with `as_of` the bar's
+    end; unchanged bars never are, because swing detection (#12) recomputes in full on each run.
+  - **Outages.** Bars of one timeframe that wait together collapse into the newest: later steps
+    must handle several new bars per call (they read every bar up to `as_of`, which includes the
+    older ones, and the revised ones).
+  - **Failures.** A failing run is logged and the next one runs normally; nothing is retried.
+- **No overlapping runs.** Every job has `max_instances=1` and `coalesce=True`, and a lane refuses to
+  run twice at once. The worker must stay at one replica (`railway.worker.json`): the dispatcher's
+  queue and the health lock live in memory.
+- **Stale detection.** Feeds record a bar only when it is newer than the last one, so re-stored
+  overlap minutes never revive a stale feed. The check runs at hh:mm:40 under the same lock as the
+  feeds' records.
+- **Holes.** Every 10 minutes each live feed re-fetches once the missing minutes of the last 72 hours
+  (`data.hole_check_hours`) through `repair_holes`; the backfill does the same for each week it
+  stores; `swellchart-data repair` covers older ranges.
+- **Funding.** Settlements go into `funding_rate`: backfilled from the listing, then the newest 200
+  every hour. The current rate, mark and index price and next settlement go into `perp_quote` every
+  minute, and only the latest is kept: v1 stores no mark-price history, and backtests use the 1m
+  bars and the funding history. Storing mark-price bars would change this, if the backtester ever
+  needs them.
+- **Risk tiers.** Bybit's `GET /v5/market/risk-limit` is read at start and daily at 00:10 UTC, checked
+  with the sizing engine's rules (limits rise, rates never fall, leverage never rises), and stored
+  only when changed. Invalid tiers are logged and ignored. Tier 1's empty `mmDeduction` is stored
+  as 0.
+- **Sizing reads the stored data.** `get_perp_spec` uses the stored tiers and Bybit's funding interval
+  when they exist, #7's table otherwise. `/sizing` uses the stored current funding rate when the
+  request has none and the rate is at most 15 minutes old; otherwise it still assumes the baseline
+  and warns.
+- **Binance's base URL is configurable** (`BINANCE_API_URL`, for example
+  `https://data-api.binance.vision`, Binance's market-data-only host), because api.binance.com
+  refuses some regions with HTTP 451. Bybit is reported to refuse US addresses. **Run the Railway
+  worker in a European region** (owner action) and check with `swellchart-data check` after
+  deploying.
+- **ccxt sits behind `ExchangeClient`.** Only the worker and `swellchart-data` import it (it loads
+  every exchange and takes a second or more). Each venue has one client per process with a lock,
+  because a ccxt object is not thread-safe. Tests use fakes.
+- **The worker now needs `DATABASE_URL`.** Before #9 it only pinged its heartbeat.
+- **Owner questions settled with the defaults.** Run the first full backfill once per environment.
+  Only the latest mark price is stored (no 1m mark-price bars).
+
 ## 2026-12-21 · App shell (UI·1, #8)
 
 - **No separate mockup for the shell** (decided by the orchestrator). It is designed straight from the

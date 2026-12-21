@@ -233,4 +233,4 @@ def test_new_defaults() -> None:
         72,
         10.0,
     )
-    assert Env(_env_file=None).binance_api_url is None  # type: ignore[call-arg]
+    assert Env(_env_file=None).binance_api_url is None
