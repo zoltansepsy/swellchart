@@ -65,6 +65,23 @@
   --text-xl--line-height: 2.25rem;
 }
 
+/* Live-price flash: 300 ms, then gone. Direction is also shown by an arrow (components/LivePrice). */
+@theme {
+  --animate-flash-up: flash-up 300ms ease-out;
+  --animate-flash-down: flash-down 300ms ease-out;
+
+  @keyframes flash-up {
+    from {
+      background-color: color-mix(in oklch, var(--bull) 25%, transparent);
+    }
+  }
+  @keyframes flash-down {
+    from {
+      background-color: color-mix(in oklch, var(--bear) 25%, transparent);
+    }
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
