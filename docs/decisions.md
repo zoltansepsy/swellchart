@@ -3,6 +3,29 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-21 · Bybit account integration
+
+- **Decided by the owner:** Bybit is the trading exchange. After v1, Swellchart syncs the Bybit
+  account read-only (equity, positions, executions, fee tier). It still never places orders, so the
+  spec's "suggest and alert only" decision is unchanged. The spec has a new section, Bybit account
+  sync, and a new milestone, M9, after v1.
+- **Only the worker holds the key.** The names `BYBIT_API_KEY` and `BYBIT_API_SECRET` are reserved
+  for the worker's Railway variables. They are not in `env.py` or `.env.example` yet: they arrive with
+  M9, so nothing reads a key before the read-only check exists.
+- **Skeleton changes now:** a `swellchart.account` module slot, and the setting
+  `risk.equity_source`. Its only value is `manual` until M9 adds `bybit`, so the API cannot accept
+  a source it cannot honour.
+- **No tables yet.** The tables in the spec (`exchange_account`, `account_snapshot`, `position`,
+  `execution`) and the `account` event type come as an M9 migration, so the schema holds nothing
+  unused until then.
+- **Open for M9:** plans assume isolated margin, while a Bybit unified account defaults to cross
+  margin. The spec compares liquidation prices only for isolated positions; whether to switch the
+  account to isolated margin is the owner's choice (see Open questions in the spec).
+- **Design impact for the M0 mockups:** Settings needs space for the account connection (status,
+  key checks, expiry, equity source), the chart for an open position's entry and liquidation
+  lines, and the plan card for position warnings. These can be shown as later states in the
+  mockups.
+
 ## 2026-12-21 · M0 skeleton
 
 ### Repository and tooling

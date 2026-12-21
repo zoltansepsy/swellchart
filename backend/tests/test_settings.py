@@ -11,6 +11,7 @@ from swellchart.settings import AppSettings
 
 def test_defaults_match_the_spec() -> None:
     s = AppSettings()
+    assert s.risk.equity_source == "manual"
     assert s.risk.risk_per_trade == 0.01
     assert s.risk.risk_per_trade_cap == 0.02
     assert s.risk.max_leverage == 10
@@ -51,6 +52,11 @@ def test_overrides_merge_over_defaults_per_section() -> None:
     assert s.risk.max_leverage == 3
     assert s.risk.risk_per_trade == 0.01
     assert s.waves.beam_width == 200
+
+
+def test_bybit_equity_is_rejected_until_the_account_sync_exists() -> None:
+    with pytest.raises(ValidationError):
+        AppSettings.from_overrides({"risk": {"equity_source": "bybit"}})
 
 
 def test_unknown_setting_is_rejected() -> None:

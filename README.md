@@ -17,7 +17,8 @@ invalidates the count. It suggests and alerts; it never places orders.
 | `docs/` | Specification and decision log | |
 
 The engine modules follow the spec's sections and milestones: `data` (M1), `gaps` (M2), `swings`
-(M3), `waves` (M4, M5), `planner` and `alerts` (M6), `backtest` (M7), `copilot` (M8). The live
+(M3), `waves` (M4, M5), `planner` and `alerts` (M6), `backtest` (M7), `copilot` (M8), and after
+v1 `account`, the read-only Bybit account sync (M9). The live
 worker and the backtester share one pipeline, `swellchart.pipeline`.
 
 ## Local development
