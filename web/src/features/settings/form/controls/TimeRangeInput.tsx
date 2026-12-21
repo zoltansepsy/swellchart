@@ -38,7 +38,7 @@ export function TimeRangeInput({
               onChange={(e) => onChange({ ...range, from: e.target.value })}
               disabled={disabled}
               aria-invalid={invalid || undefined}
-              className={`${TOUCH_INPUT} price w-32`}
+              className={`${TOUCH_INPUT} price w-40`}
             />
           </label>
           <label className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -50,7 +50,7 @@ export function TimeRangeInput({
               onChange={(e) => onChange({ ...range, to: e.target.value })}
               disabled={disabled}
               aria-invalid={invalid || undefined}
-              className={`${TOUCH_INPUT} price w-32`}
+              className={`${TOUCH_INPUT} price w-40`}
             />
           </label>
         </div>

@@ -17,6 +17,9 @@ export function FieldRow({ spec, form }: { spec: FieldSpec; form: SettingsFormSt
   const edited = form.dirtyPaths.includes(spec.path)
   const readonly = spec.kind === 'readonly'
   const inline = spec.kind === 'toggle'
+  // Tables of inputs need the full width, so their label sits above them at every size.
+  const wide =
+    spec.kind === 'record' && spec.record?.item !== 'select' && spec.record?.item !== 'integer'
   const fallback = form.defaultValue(spec.path)
   const differs =
     !readonly && (error !== undefined || !sameValue(spec, form.get(spec.path), fallback))
@@ -101,14 +104,21 @@ export function FieldRow({ spec, form }: { spec: FieldSpec; form: SettingsFormSt
   return (
     <div
       className={cn(
-        'flex flex-col gap-1.5 px-4 py-3 md:grid md:grid-cols-[1fr_15rem] md:grid-rows-[auto_1fr] md:gap-x-6 md:gap-y-0.5',
+        wide
+          ? 'flex flex-col gap-1.5 px-4 py-3'
+          : 'flex flex-col gap-1.5 px-4 py-3 md:grid md:grid-cols-[1fr_15rem] md:grid-rows-[auto_1fr] md:gap-x-6 md:gap-y-0.5',
         disabled && 'opacity-60',
       )}
     >
       <div className="order-1 min-w-0 md:col-start-1 md:row-start-1">
         {readonly ? <span>{label}</span> : <label htmlFor={id}>{label}</label>}
       </div>
-      <div className="order-2 flex min-w-0 flex-col gap-1.5 md:col-start-2 md:row-span-2 md:row-start-1">
+      <div
+        className={cn(
+          'flex min-w-0 flex-col gap-1.5 md:col-start-2 md:row-span-2 md:row-start-1',
+          wide ? 'order-3 md:col-start-auto md:row-span-1 md:row-start-auto' : 'order-2',
+        )}
+      >
         <FieldControl
           id={id}
           spec={spec}
@@ -120,7 +130,9 @@ export function FieldRow({ spec, form }: { spec: FieldSpec; form: SettingsFormSt
         />
         {footer}
       </div>
-      {help && <div className="order-3 md:col-start-1 md:row-start-2">{help}</div>}
+      {help && (
+        <div className={cn(wide ? 'order-2' : 'order-3 md:col-start-1 md:row-start-2')}>{help}</div>
+      )}
     </div>
   )
 }

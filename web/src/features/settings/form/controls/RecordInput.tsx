@@ -32,7 +32,7 @@ export function RecordInput({
       className="flex flex-col gap-2"
     >
       {rs.item === 'triple' && (
-        <div className="grid grid-cols-[3rem_repeat(3,1fr)] gap-2 text-xs text-muted-foreground">
+        <div className="grid grid-cols-[3rem_repeat(3,minmax(0,1fr))] gap-2 text-xs text-muted-foreground">
           <span />
           {TRIPLE.map((t) => (
             <span key={t}>{t}</span>
@@ -46,7 +46,10 @@ export function RecordInput({
           case 'triple': {
             const parts = Array.isArray(item) ? (item as string[]) : ['', '', '']
             return (
-              <div key={key} className="grid grid-cols-[3rem_repeat(3,1fr)] items-center gap-2">
+              <div
+                key={key}
+                className="grid grid-cols-[3rem_repeat(3,minmax(0,1fr))] items-center gap-2"
+              >
                 <span className="price text-sm">{key}</span>
                 {TRIPLE.map((t, i) => (
                   <Input
