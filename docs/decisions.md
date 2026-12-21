@@ -18,9 +18,23 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **No tables yet.** The tables in the spec (`exchange_account`, `account_snapshot`, `position`,
   `execution`) and the `account` event type come as an M9 migration, so the schema holds nothing
   unused until then.
-- **Open for M9:** plans assume isolated margin, while a Bybit unified account defaults to cross
-  margin. The spec compares liquidation prices only for isolated positions; whether to switch the
-  account to isolated margin is the owner's choice (see Open questions in the spec).
+- **Decided by the owner:** the sync reads the owner's main Bybit account, which trades in isolated
+  margin mode, matching the plans. If the account's margin mode is ever not isolated, the app warns
+  and alerts instead of comparing liquidation prices. Since it is the main account, its equity may
+  include holdings not meant for trading, so the equity source stays the owner's choice in
+  Settings, and the Bybit figure is shown beside the manual one. The withdraw-permission check
+  matters most here: a key on the main account is the one that could move funds.
+- **Consequences of the main account** (from review):
+  - IP binding is required, not optional, so M9 needs a static outbound IP on Railway.
+  - The sync reads linear positions, orders and fills for every symbol. Only positions on a plan's
+    instrument get plan warnings, journal matching and the default stop alert; all positions count
+    in the portfolio guard.
+  - The sync checks that the account is a unified trading account (`unifiedMarginStatus` 3 to 6),
+    which the spec now assumes rather than lists as decided.
+  - In isolated mode Bybit's account-wide wallet fields don't apply, so available balance and margin
+    in use are stored per coin; equity still comes from `totalEquity`.
+  - A position with auto-add margin on can lose more than its margin; without a stop the guard
+    treats it as unlimited risk.
 - **Design impact for the M0 mockups:** Settings needs space for the account connection (status,
   key checks, expiry, equity source), the chart for an open position's entry and liquidation
   lines, and the plan card for position warnings. These can be shown as later states in the

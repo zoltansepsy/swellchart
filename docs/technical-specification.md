@@ -15,7 +15,7 @@ This document is written for a coding agent. Follow the milestones in order, use
 | Chart input | OHLCV market data pulled from APIs and analysed in code. No screenshot or vision input in v1. |
 | Users | One user, the owner. Single login, no multi-tenancy, no billing. |
 | Execution | Suggest and alert only. No order placement, no exchange API keys with trade permission. This still holds once the Bybit account is connected. |
-| Exchange account | Bybit. After v1, a read-only Bybit integration syncs equity, positions and fills (see Bybit account sync). Plans already target the Bybit BTCUSDT perpetual. |
+| Exchange account | Bybit, the owner's main account, in isolated margin mode. After v1, a read-only Bybit integration syncs equity, positions and fills (see Bybit account sync). Plans already target the Bybit BTCUSDT perpetual. |
 | Gap scope | Legacy open BTC CME gaps; gaps on CME markets that still close (ES, NQ, GC, CL and similar); gaps across CME crypto maintenance windows; fair value gaps (FVGs) on any chart. |
 | First instrument | BTC. CME BTC futures for gaps; spot and perpetual for wave analysis and trade plans. Everything else is instrument-agnostic. |
 | Interface | A professionally designed, responsive web app with polished charts, plus Telegram alerts. UX quality is a first-class requirement (see UI, alerts and API). |
@@ -629,14 +629,15 @@ Per setup type and per confidence bucket: number of plans per month, win rate, a
 
 ## Bybit account sync (after v1)
 
-After v1, Swellchart connects to the owner's Bybit account with a read-only API key. Plans are then sized on real equity, the journal fills itself from executions, and open positions show on the chart. The app still never places, changes or cancels orders, and never changes leverage, margin mode or transfers funds.
+After v1, Swellchart connects to the owner's main Bybit account (a unified trading account in isolated margin mode) with a read-only API key. Plans are then sized on real equity, the journal fills itself from executions, and open positions show on the chart. The app still never places, changes or cancels orders, and never changes leverage, margin mode or transfers funds.
 
 ### Key and permissions
 
-- The owner creates a Bybit V5 API key with read-only access and binds it to the worker's static outbound IP address where Railway provides one.
+- The owner creates a Bybit V5 API key with read-only access and binds it to the worker's static outbound IP address. Because the key reads the main account, IP binding is required: the worker refuses a key that `query-api` reports with no bound IP. This needs a Railway plan with a static outbound IP.
 - The key is a Railway variable on the worker only (`BYBIT_API_KEY`, `BYBIT_API_SECRET`). The API and the web app never see it; they read synced data from Postgres.
 - On start and at every 5-minute reconciliation, the worker calls `GET /v5/user/query-api` ([Bybit docs](https://bybit-exchange.github.io/docs/v5/user/apikey-info)), because a key's permissions can be edited on Bybit at any time. It accepts the key only if `readOnly` is 1, `type` is 1 (a personal key, not one linked to a third-party app) and `permissions.Wallet` has no `Withdraw`. Otherwise it stops the sync, discards the key from memory and sends an always-on alert.
-- A key without a bound IP expires after 90 days, and 7 days after a password change ([Bybit docs](https://bybit-exchange.github.io/docs/v5/user/create-subuid-apikey)). For such keys the same call returns `expiredAt`; when it is present, alert 14 days before it and again 2 days before.
+- Bybit expires keys without a bound IP after 90 days, and 7 days after a password change ([Bybit docs](https://bybit-exchange.github.io/docs/v5/user/create-subuid-apikey)); an IP-bound key does not expire this way. The worker still reads `expiredAt`: when it is present, it alerts 14 days before it and again 2 days before.
+- The same checks confirm the account itself: `GET /v5/account/info` must report `unifiedMarginStatus` 3 to 6, a unified trading account ([Bybit enums](https://bybit-exchange.github.io/docs/v5/enum)). Every endpoint and field here assumes one, so a classic account (1) stops the sync with an alert.
 - The account client is a wrapper that hides the `ccxt` exchange object and signs only requests whose path is on an allowlist of read endpoints (the table below plus `query-api`). A test checks that every other path is refused before signing, so no order, leverage, margin-mode or transfer call can be made through it.
 - Never log request headers, signatures or the key; keep `ccxt` verbose mode off for the account client.
 
@@ -648,29 +649,32 @@ After v1, Swellchart connects to the owner's Bybit account with a read-only API 
 | Open positions | `GET /v5/position/list`, private `position` stream | Chart lines, plan warnings, portfolio guard |
 | Executions | `GET /v5/execution/list`, private `execution` stream | Journal fills |
 | Open orders, including conditional stops and partial TP/SL | `GET /v5/order/realtime`, private `order` stream | Finding a position's stop when it is not set on the position itself |
-| Account margin mode | `GET /v5/account/info` | Whether liquidation comparisons apply (isolated or cross) |
+| Account type and margin mode | `GET /v5/account/info` (`unifiedMarginStatus`, `marginMode`) | Checking that it is a unified account in isolated margin mode, which plans assume |
 | Fee tier | `GET /v5/account/fee-rate` | Fees per side in sizing and backtests |
 | Risk limit tiers | `GET /v5/market/risk-limit` (public, already read in M1) | Maintenance margin rate for liquidation |
 
 Private streams drive live updates; a REST reconciliation every 5 minutes catches anything a stream missed. Calls go through `ccxt` like the market data.
 
+In isolated margin mode, Bybit's account-wide wallet fields do not apply, except `totalEquity`. Equity comes from `totalEquity`; available balance and margin in use come per coin from `walletBalance`, `totalPositionIM` and `totalOrderIM`.
+
 ### How the app uses it
 
-- **Equity.** The Settings value `equity_source` chooses where E in the sizing formula comes from: the owner's manual figure, or the account's total equity in USD. Settings shows the source and the last sync time.
+- **Scope.** The main account can hold positions and fills that have nothing to do with Swellchart: other symbols, spot or options holdings, manual or bot trades. The sync reads linear perpetual (`category=linear`) positions, open orders and executions for every symbol; spot and options holdings count only through equity. Plan warnings, journal matching and the stop alert cover positions on a plan's instrument. Other positions appear on the account screen and count in the portfolio guard, because their risk is real; their stop alert is a setting, off by default.
+- **Equity.** The Settings value `equity_source` chooses where E in the sizing formula comes from: the owner's manual figure, or the account's total equity in USD. Because this is the main account, its equity can include holdings not meant for trading, so Settings shows the Bybit figure beside the manual one, the source in use and the last sync time.
 - **Fees.** Fee per side follows the account's fee tier instead of the default.
 - **Journal.** Executions on a plan's instrument are proposed as matches: an opening fill on the plan's side between the plan's creation and its expiry marks it taken, with its fill price; closing fills until that position is flat give the exit price, however long that takes. The owner confirms or edits each match. Manual entry stays available.
-- **Positions.** The chart draws an open position's entry, its stop and take-profit (set on the position or as open conditional orders), and its liquidation price when Bybit reports one. Bybit leaves `liqPrice` empty in some cases, gives only an estimate for cross margin and none in portfolio margin mode, so every use of it must handle a missing value. The plan card warns when the live position has no stop, when its stop differs from the plan's, or when its size risks more than the plan. It compares liquidation prices only for isolated margin, which plans assume; under cross margin it shows the account's margin mode instead.
-- **Portfolio guard.** Summed risk includes open positions, measured to their stop; without a stop, to the liquidation price; without either, the whole position margin counts as risk.
-- **Alerts.** On by default: a position without a stop, a position within 5% of its liquidation price (when Bybit reports one), the sync failing for 15 minutes, and the key's permission or expiry warnings.
+- **Positions.** The chart draws an open position's entry, its stop and take-profit (set on the position or as open conditional orders), and its liquidation price when Bybit reports one. Bybit leaves `liqPrice` empty in some cases, gives only an estimate for cross margin and none in portfolio margin mode, so every use of it must handle a missing value. The plan card warns when the live position has no stop, when its stop differs from the plan's, or when its size risks more than the plan. Plans assume isolated margin, which the owner uses. If `marginMode` is anything other than `ISOLATED_MARGIN` (`REGULAR_MARGIN` is cross, `PORTFOLIO_MARGIN` is portfolio margin), every plan card and the account screen show a warning, and liquidation comparisons are skipped until the mode is isolated again.
+- **Portfolio guard.** Summed risk includes open positions, measured to their stop; without a stop, to the liquidation price; without either, the whole position margin counts as risk. A position with `autoAddMargin` on can lose more than its margin, because Bybit tops it up from the balance: without a stop, it counts as unlimited risk and the guard warns. Plans assume auto-add margin is off, and the plan card warns when it is on.
+- **Alerts.** On by default: the account leaving isolated margin mode, a position on a plan's instrument without a stop, a position within 5% of its liquidation price (when Bybit reports one), the sync failing for 15 minutes, and the key's permission or expiry warnings.
 - **Stale sync.** When the sync fails, a stale-data banner appears, sizing keeps the last known equity with a warning, and position alerts pause until it recovers.
 
 ### Storage and API
 
 | Table | Key columns |
 | --- | --- |
-| `exchange_account` | id, venue, label, read\_only, ip\_bound, key\_expires\_at, last\_sync\_at, status |
-| `account_snapshot` | account\_id, ts, equity\_usd, available\_usd, margin\_used\_usd |
-| `position` | account\_id, instrument\_id, ts, side, qty, entry\_price, liq\_price, stop, take\_profit, unrealised\_pnl |
+| `exchange_account` | id, venue, label, account\_type, margin\_mode, read\_only, ip\_bound, key\_expires\_at, last\_sync\_at, status |
+| `account_snapshot` | account\_id, ts, equity\_usd, coins (jsonb: per coin wallet balance, position and order initial margin) |
+| `position` | account\_id, instrument\_id, ts, side, qty, entry\_price, liq\_price, stop, take\_profit, auto\_add\_margin, unrealised\_pnl |
 | `execution` | account\_id, exec\_id (unique), instrument\_id, ts, side, qty, price, fee, order\_id, trade\_plan\_id |
 
 `execution.trade_plan_id` is the only link between fills and plans; the journal reads its fills through it. New read endpoints: `GET /account` (equity, margin mode, sync status, key checks), `GET /positions` and `GET /executions`; `POST /executions/{id}/match` confirms or changes a journal match. The `event` table gains an `account` type for position, fill and sync changes, so the chart and plan cards update live. The copilot's `get_account_summary()` tool calls `GET /account` and `GET /positions`.
@@ -733,9 +737,9 @@ Use these defaults until the owner changes them in Settings. Values marked *cali
 ### Open questions for the owner
 
 - [x] Which exchange will trades be placed on? Bybit (decided December 2026). It sets fees, leverage steps and margin tiers, and its account is synced read-only after v1.
-- [ ] Bybit account type for M9: a unified trading account is assumed. Should Swellchart read the main account or a dedicated sub-account, and will it use isolated margin as the plans assume?
+- [x] Bybit account for M9: the owner's main account, in isolated margin mode (decided December 2026). The sync checks that it is a unified trading account.
 - [ ] Budget for Databento: run the cost estimate for the 1m backfill since 2017 before buying.
-- [ ] Platform plans: Supabase Pro is needed for the data volume; confirm the Railway and Vercel tiers for a 4 vCPU worker.
+- [ ] Platform plans: Supabase Pro is needed for the data volume; confirm the Railway and Vercel tiers for a 4 vCPU worker, and, for M9, a static outbound IP on Railway for the Bybit key.
 - [ ] Account equity figure to size plans against.
 - [ ] Five to ten hand-labelled BTC wave counts for the golden tests.
 - [ ] Exact gap convention used for the seed list (close-to-open on which bars), so the reconciliation compares like with like.
