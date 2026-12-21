@@ -7,11 +7,13 @@ import { BottomDrawer } from '@/app/shell/BottomDrawer'
 import { Inspector } from '@/app/shell/Inspector'
 import { ShellHeader } from '@/app/shell/ShellHeader'
 import { SidePanel } from '@/app/shell/SidePanel'
+import { DetailSheet } from '@/app/shell/PhoneSheets'
 import { BottomSheet } from '@/components/BottomSheet'
 import { CommandPalette } from '@/components/CommandPalette'
 import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
-import { resetStores } from '@/test/fixtures'
+import { events, resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
+import { useLive } from '@/stores/live'
 import { useUi } from '@/stores/ui'
 
 beforeEach(resetStores)
@@ -120,5 +122,21 @@ describe('focus returns on close', () => {
     act(() => panel.querySelector<HTMLElement>('[role="tab"]')!.focus())
     await userEvent.keyboard('{Escape}')
     expect(toggle).toHaveFocus()
+  })
+
+  it('details sheet opened from a tray item: back to the bell', async () => {
+    useUi.getState().setLayoutMode('phone')
+    useLive.getState().receive(events[0]!)
+    render(
+      <Providers>
+        <ShellHeader mode="phone" />
+        <DetailSheet />
+      </Providers>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /^Notifications/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /Wave count update/ }))
+    expect(await screen.findByRole('dialog', { name: 'Scenario' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Notifications' })).toHaveFocus()
   })
 })

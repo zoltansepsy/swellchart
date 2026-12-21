@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
+import type { LayoutMode } from '@/app/layout'
 import type { Timeframe } from '@/lib/contract'
 
 export type Theme = 'dark' | 'light'
@@ -12,7 +13,6 @@ export interface Selection {
 }
 export type DrawerTab = 'gaps' | 'plans'
 export type SidePanel = 'closed' | 'watchlist' | 'details'
-export type LayoutMode = 'phone' | 'tablet' | 'desktop'
 
 /** Keys 1 to 5 in this order (spec: Interaction). */
 export const TIMEFRAMES: readonly Timeframe[] = ['15m', '1h', '4h', '1d', '1w']

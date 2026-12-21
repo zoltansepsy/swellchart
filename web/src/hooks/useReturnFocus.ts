@@ -14,7 +14,9 @@ export function useReturnFocus(open: boolean): (event: Event) => void {
   }, [open])
   return useCallback((event: Event) => {
     event.preventDefault()
-    if (opener.current?.isConnected) opener.current.focus()
+    // If the opener is gone (a list item that was removed), land on the main content, not <body>.
+    const target = opener.current?.isConnected ? opener.current : document.getElementById('main')
+    target?.focus()
   }, [])
 }
 

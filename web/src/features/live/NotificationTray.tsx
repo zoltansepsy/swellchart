@@ -1,6 +1,6 @@
 import { Bell } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { EmptyState } from '@/components/EmptyState'
 import { Button } from '@/components/ui/button'
@@ -19,6 +19,7 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
   const select = useUi((s) => s.select)
   const { data: instruments } = useInstruments()
   const [open, setOpen] = useState(defaultOpen)
+  const bell = useRef<HTMLButtonElement>(null)
 
   const nameFor = (key: string) => {
     const found = instruments?.find((i) => i.key === key)
@@ -52,6 +53,9 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
           type="button"
           className={`${classes} outline-none hover:bg-accent focus-visible:bg-accent`}
           onClick={() => {
+            // This item disappears with the popover; focus the bell first, so a sheet that opens
+            // next remembers it and gives focus back to it.
+            bell.current?.focus()
             select({ kind: selects, id })
             setOpen(false)
           }}
@@ -67,6 +71,7 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger asChild>
         <Button
+          ref={bell}
           variant="ghost"
           size="icon-sm"
           className="relative"
