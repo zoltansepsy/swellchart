@@ -35,8 +35,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   zone. Prices show as many decimals as the tick size has.
 - **UI state** (`web/src/stores/ui.ts`, Zustand): instrument, timeframe, overlay toggles, the selection
   (one scenario, plan or gap), the ranked scenario ids that [ and ] step through (set by the scenario
-  screens), and the panels. Saved in the browser: theme, palette, instrument, timeframe, overlays,
-  inspector and drawer. Changing the instrument clears the selection; changing the timeframe clears a
+  screens), and the panels. Saved in the browser: theme, palette, instrument, timeframe, overlays
+  and the drawer (not the inspector: it opens with a selection, which is not saved). A selection opens
+  only the details surface of the current layout (inspector, side panel or phone sheet), and closing
+  one closes the others, so resizing never brings the same details back elsewhere. Changing the
+  instrument clears the selection; changing the timeframe clears a
   selected scenario.
 - **Default instrument:** `BTCUSDT@binance-spot`, the wave series (`wave_series_btc`), so the chart and
   the scenarios agree; otherwise the first watched instrument.
@@ -52,7 +55,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   live.
 - **Feed status has one source: the instruments list.** It arrives with `GET /instruments` when the page
   opens (`feed_status`, `last_bar_close`); a `health` event (`{ kind: "feed", instrument, status: "live" |
-  "stale", last_bar_close, since }`) patches the cached list at once and the list is then refetched. The
+"stale", last_bar_close, since }`) patches the cached list at once and the list is then refetched. The
   banner and the watchlist read only that list. The browser reads `event` only through Realtime, as the
   spec says.
 - **Reconnects.** supabase-js rejoins the channel by itself. When it does, the app refetches every
@@ -64,6 +67,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Event payloads:** besides the health payload above, any event may carry an optional one-line
   `payload.summary` for the notification tray; without it the tray shows the event type and the
   instrument. Event types the app does not know are ignored.
+- **Focus returns to what opened a surface.** Sheets, the palette and the copilot open from state, not
+  from a Radix trigger, so the app remembers the opener and focuses it again on close; the inspector,
+  side panel and drawer move focus to their header button. The timeframe picker is a radio group with
+  arrow keys. Shortcuts match the typed key first, so `[` typed with AltGr on AZERTY still cycles; the
+  physical-digit fallback (AZERTY digits) ignores AltGr and the numpad.
 - **Notification tray:** the events received in this session (at most 50), newest first, with an unread
   count on the bell; no toasts or pop-ups. Choosing a scenario, plan or gap event selects it.
 - **Signing in as someone else clears more than the query cache:** the tray and the selection are

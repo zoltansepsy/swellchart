@@ -12,6 +12,7 @@ export interface Selection {
 }
 export type DrawerTab = 'gaps' | 'plans'
 export type SidePanel = 'closed' | 'watchlist' | 'details'
+export type LayoutMode = 'phone' | 'tablet' | 'desktop'
 
 /** Keys 1 to 5 in this order (spec: Interaction). */
 export const TIMEFRAMES: readonly Timeframe[] = ['15m', '1h', '4h', '1d', '1w']
@@ -27,6 +28,8 @@ interface UiState {
   selection: Selection | null
   /** Ranked scenario ids that [ and ] step through. Set by the scenario screens. */
   scenarioOrder: readonly string[]
+  /** The current layout, set by the app shell: a selection opens only that layout's surface. */
+  layoutMode: LayoutMode
   /** Desktop inspector, laid over the chart's right edge. */
   inspectorOpen: boolean
   /** Desktop bottom drawer. */
@@ -39,6 +42,7 @@ interface UiState {
   copilotOpen: boolean
   paletteOpen: boolean
 
+  setLayoutMode: (mode: LayoutMode) => void
   setTheme: (theme: Theme) => void
   setPalette: (palette: Palette) => void
   setInstrument: (key: string) => void
@@ -60,6 +64,15 @@ interface UiState {
   setPaletteOpen: (open: boolean) => void
 }
 
+/** Closes every details surface (inspector, side panel's details, phone sheet). */
+function closeDetails(state: Pick<UiState, 'sidePanel'>) {
+  return {
+    inspectorOpen: false,
+    detailSheetOpen: false,
+    sidePanel: state.sidePanel === 'details' ? ('closed' as const) : state.sidePanel,
+  }
+}
+
 /** UI state only. Server state belongs to TanStack Query. */
 export const useUi = create<UiState>()(
   persist(
@@ -72,6 +85,7 @@ export const useUi = create<UiState>()(
       showFvgs: true,
       selection: null,
       scenarioOrder: [],
+      layoutMode: 'desktop',
       inspectorOpen: false,
       drawerOpen: false,
       drawerTab: 'gaps',
@@ -81,6 +95,7 @@ export const useUi = create<UiState>()(
       copilotOpen: false,
       paletteOpen: false,
 
+      setLayoutMode: (layoutMode) => set({ layoutMode }),
       setTheme: (theme) => set({ theme }),
       setPalette: (palette) => set({ palette }),
       setInstrument: (key) => {
@@ -99,14 +114,21 @@ export const useUi = create<UiState>()(
       },
       toggleGaps: () => set((s) => ({ showGaps: !s.showGaps })),
       toggleFvgs: () => set((s) => ({ showFvgs: !s.showFvgs })),
-      select: (selection) =>
-        set({ selection, inspectorOpen: true, sidePanel: 'details', detailSheetOpen: true }),
-      clearSelection: () =>
-        set((s) => ({
-          selection: null,
-          detailSheetOpen: false,
-          sidePanel: s.sidePanel === 'details' ? 'closed' : s.sidePanel,
-        })),
+      select: (selection) => {
+        const mode = get().layoutMode
+        set({
+          selection,
+          inspectorOpen: mode === 'desktop',
+          sidePanel:
+            mode === 'tablet'
+              ? 'details'
+              : get().sidePanel === 'details'
+                ? 'closed'
+                : get().sidePanel,
+          detailSheetOpen: mode === 'phone',
+        })
+      },
+      clearSelection: () => set((s) => ({ selection: null, ...closeDetails(s) })),
       setScenarioOrder: (scenarioOrder) => set({ scenarioOrder }),
       cycleScenario: (step) => {
         const { scenarioOrder: order, selection, select } = get()
@@ -117,11 +139,16 @@ export const useUi = create<UiState>()(
         else next = (current + step + order.length) % order.length
         select({ kind: 'scenario', id: order[next]! })
       },
-      setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
+      // Closing a details surface closes the others too, so resizing the window never brings the
+      // same details back in another surface.
+      setInspectorOpen: (inspectorOpen) =>
+        set((s) => (inspectorOpen ? { inspectorOpen } : closeDetails(s))),
       setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
       setDrawerTab: (drawerTab) => set({ drawerTab, drawerOpen: true }),
-      setSidePanel: (sidePanel) => set({ sidePanel }),
-      setDetailSheetOpen: (detailSheetOpen) => set({ detailSheetOpen }),
+      setSidePanel: (sidePanel) =>
+        set((s) => (sidePanel === 'details' ? { sidePanel } : { ...closeDetails(s), sidePanel })),
+      setDetailSheetOpen: (detailSheetOpen) =>
+        set((s) => (detailSheetOpen ? { detailSheetOpen } : closeDetails(s))),
       setMarketSheetOpen: (marketSheetOpen) => set({ marketSheetOpen }),
       setCopilotOpen: (copilotOpen) => set({ copilotOpen }),
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
@@ -135,7 +162,6 @@ export const useUi = create<UiState>()(
         timeframe,
         showGaps,
         showFvgs,
-        inspectorOpen,
         drawerOpen,
         drawerTab,
       }) => ({
@@ -145,7 +171,6 @@ export const useUi = create<UiState>()(
         timeframe,
         showGaps,
         showFvgs,
-        inspectorOpen,
         drawerOpen,
         drawerTab,
       }),

@@ -22,7 +22,9 @@ async function networkFirstShell(request) {
   const cache = await caches.open(CACHE)
   try {
     const response = await fetch(request)
-    if (response.ok && response.type === 'basic' && !response.redirected) {
+    const html = (response.headers.get('content-type') ?? '').startsWith('text/html')
+    // Only a real HTML page is the offline shell, not a file that happens to be opened in a tab.
+    if (response.ok && response.type === 'basic' && !response.redirected && html) {
       await cache.put('/', response.clone())
     }
     return response

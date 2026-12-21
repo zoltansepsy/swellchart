@@ -13,6 +13,7 @@ import {
   CommandList,
   CommandShortcut,
 } from '@/components/ui/command'
+import { useReturnFocus } from '@/hooks/useReturnFocus'
 import { instrumentLabel, useInstruments } from '@/features/instruments/instruments'
 import { TIMEFRAMES, useUi } from '@/stores/ui'
 
@@ -24,6 +25,7 @@ export function CommandPalette() {
   const open = useUi((s) => s.paletteOpen)
   const setOpen = useUi((s) => s.setPaletteOpen)
   const navigate = useNavigate()
+  const returnFocus = useReturnFocus(open)
   const instrument = useUi((s) => s.instrument)
   const showGaps = useUi((s) => s.showGaps)
   const showFvgs = useUi((s) => s.showFvgs)
@@ -51,7 +53,7 @@ export function CommandPalette() {
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen}>
+    <CommandDialog open={open} onOpenChange={setOpen} onCloseAutoFocus={returnFocus}>
       <Command>
         <CommandInput placeholder="Jump to an instrument, timeframe or screen…" />
         <CommandList>

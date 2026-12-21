@@ -24,8 +24,8 @@ const req = (path: string, init: Partial<FakeRequest> = {}): FakeRequest => ({
 const href = (key: string | FakeRequest) =>
   typeof key === 'string' ? new URL(key, ORIGIN).href : key.url
 
-function okResponse(body = 'x', type: ResponseType = 'basic') {
-  const response = new Response(body, { status: 200 })
+function okResponse(body = 'x', type: ResponseType = 'basic', contentType = 'text/html') {
+  const response = new Response(body, { status: 200, headers: { 'content-type': contentType } })
   Object.defineProperty(response, 'type', { value: type })
   return response
 }
@@ -129,6 +129,12 @@ describe('service worker', () => {
     sw.fetchMock.mockRejectedValue(new TypeError('offline'))
     const { response } = await sw.fetchEvent(req('/', { mode: 'navigate' }))
     expect(response!.type).toBe('error')
+  })
+
+  it('does not keep a file opened in a tab (not HTML) as the offline shell', async () => {
+    sw.fetchMock.mockResolvedValue(okResponse('{}', 'basic', 'application/manifest+json'))
+    await sw.fetchEvent(req('/manifest.webmanifest', { mode: 'navigate' }))
+    expect(sw.caches.stores.get('swellchart-shell-v1')?.size ?? 0).toBe(0)
   })
 
   it('does not cache redirects or error pages as the shell', async () => {

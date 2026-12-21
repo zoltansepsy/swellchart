@@ -1,7 +1,7 @@
 import type { QueryKey } from '@tanstack/react-query'
 import { Activity, Bell, Layers, ListChecks, Waves, type LucideIcon } from 'lucide-react'
 
-import type { FeedStatus } from '@/lib/market'
+import type { FeedState } from '@/lib/market'
 import { queryKeys } from '@/lib/queryKeys'
 import type { SelectionKind } from '@/stores/ui'
 
@@ -57,7 +57,7 @@ export const EVENT_META: Record<
 
 export interface HealthChange {
   instrument: string
-  status: FeedStatus
+  status: FeedState
   lastBarClose: string | null
   since: string | null
 }

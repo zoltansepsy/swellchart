@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppShell } from '@/app/AppShell'
 import { appScreens } from '@/app/router'
 import { ShellLayout } from '@/app/shell/ShellLayout'
-import { resetStores } from '@/test/fixtures'
+import { resetStores, withStale } from '@/test/fixtures'
 import { setViewport } from '@/test/media'
 import { Providers } from '@/test/Providers'
 import { standInScreens } from '@/test/StandIns'
@@ -150,18 +150,37 @@ describe('ShellLayout', () => {
     expect(screen.getByRole('main')).toBeInTheDocument()
   })
 
-  it('keeps the same main element when the layout changes', () => {
-    const { rerender } = render(
-      <Providers screens={standInScreens}>
+  it('keeps the stale-data banner clear of an open inspector', async () => {
+    render(
+      <Providers screens={standInScreens} instruments={withStale(['BTC@cme-continuous'])}>
         <ShellLayout layout={{ mode: 'desktop', fullscreenChart: false }} />
       </Providers>,
     )
-    const main = screen.getByRole('main')
-    rerender(
+    const banner = (await screen.findByText(/no new bar since/)).closest('[role="status"]')!
+    expect(banner.parentElement).toHaveClass('right-2')
+    act(() => useUi.getState().select({ kind: 'scenario', id: 'scn-1' }))
+    expect(banner.parentElement).toHaveClass('right-[20.5rem]')
+    expect(banner.parentElement).not.toHaveClass('right-2')
+  })
+
+  it('keeps the same screen element across every layout change', async () => {
+    render(
       <Providers screens={standInScreens}>
-        <ShellLayout layout={{ mode: 'desktop', fullscreenChart: false }} />
+        <AppShell />
       </Providers>,
     )
-    expect(screen.getByRole('main')).toBe(main)
+    const chart = () => screen.getByRole('status', { name: 'Loading chart' })
+    const first = await screen.findByRole('status', { name: 'Loading chart' })
+    const modes: [Parameters<typeof setViewport>[0], string][] = [
+      [{ width: 1024, height: 768, coarse: false }, 'tablet'],
+      [{ width: 390, height: 844, coarse: true }, 'phone'],
+      [{ width: 844, height: 390, coarse: true }, 'phone'],
+      [{ width: 1440, height: 900, coarse: false }, 'desktop'],
+    ]
+    for (const [viewport, mode] of modes) {
+      act(() => setViewport(viewport))
+      expect(document.querySelector('[data-layout]')).toHaveAttribute('data-layout', mode)
+      expect(chart()).toBe(first)
+    }
   })
 })

@@ -1,8 +1,10 @@
 import { animate, motion, useDragControls, useMotionValue, useReducedMotion } from 'motion/react'
+import { X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { resolveSnap, snapOffsets } from '@/components/bottomSheetSnap'
+import { useReturnFocus } from '@/hooks/useReturnFocus'
 
 const SPRING = { type: 'spring', stiffness: 420, damping: 42 } as const
 
@@ -23,11 +25,12 @@ interface BottomSheetProps {
  * dismissed (spec: Layout, phone). The handle is also a button, so it works from the keyboard.
  */
 export function BottomSheet({ open, onOpenChange, ...rest }: BottomSheetProps) {
+  const returnFocus = useReturnFocus(open)
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-background/60" />
-        <Sheet onOpenChange={onOpenChange} {...rest} />
+        <Sheet onOpenChange={onOpenChange} onCloseAutoFocus={returnFocus} {...rest} />
       </Dialog.Portal>
     </Dialog.Root>
   )
@@ -35,12 +38,13 @@ export function BottomSheet({ open, onOpenChange, ...rest }: BottomSheetProps) {
 
 function Sheet({
   onOpenChange,
+  onCloseAutoFocus,
   title,
   description,
   snapPoints = [0.5, 0.92],
   initialSnap = 0,
   children,
-}: Omit<BottomSheetProps, 'open'>) {
+}: Omit<BottomSheetProps, 'open'> & { onCloseAutoFocus: (event: Event) => void }) {
   const reduced = useReducedMotion()
   const controls = useDragControls()
   const viewport = typeof window === 'undefined' ? 800 : window.innerHeight
@@ -71,6 +75,7 @@ function Sheet({
     <Dialog.Content
       asChild
       {...(description ? {} : { 'aria-describedby': undefined })}
+      onCloseAutoFocus={onCloseAutoFocus}
       onOpenAutoFocus={(event) => {
         // Focus the sheet, not its handle button, so no focus ring shows on open.
         event.preventDefault()
@@ -118,7 +123,15 @@ function Sheet({
             {handle}
           </div>
         )}
-        <Dialog.Title className="shrink-0 px-4 pb-2 text-base font-medium">{title}</Dialog.Title>
+        <div className="flex shrink-0 items-center justify-between gap-2 pr-2 pl-4">
+          <Dialog.Title className="text-base font-medium">{title}</Dialog.Title>
+          <Dialog.Close
+            aria-label="Close"
+            className="flex size-8 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <X className="size-4" aria-hidden />
+          </Dialog.Close>
+        </div>
         {description && <Dialog.Description className="sr-only">{description}</Dialog.Description>}
         {/* The part of the sheet below the screen takes no room, so the end of the body can scroll into view. */}
         <div

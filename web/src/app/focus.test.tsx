@@ -1,0 +1,124 @@
+import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { beforeEach, describe, expect, it } from 'vitest'
+
+import { BottomDrawer } from '@/app/shell/BottomDrawer'
+import { Inspector } from '@/app/shell/Inspector'
+import { ShellHeader } from '@/app/shell/ShellHeader'
+import { SidePanel } from '@/app/shell/SidePanel'
+import { BottomSheet } from '@/components/BottomSheet'
+import { CommandPalette } from '@/components/CommandPalette'
+import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
+import { resetStores } from '@/test/fixtures'
+import { Providers } from '@/test/Providers'
+import { useUi } from '@/stores/ui'
+
+beforeEach(resetStores)
+
+/** Focus must come back to what opened a surface, not fall to <body> (spec: keyboard navigation). */
+describe('focus returns on close', () => {
+  it('BottomSheet: to the button that opened it', async () => {
+    function Host() {
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Open sheet</button>
+          <BottomSheet open={open} onOpenChange={setOpen} title="Sheet">
+            <p>Body</p>
+          </BottomSheet>
+        </>
+      )
+    }
+    render(<Host />)
+    const opener = screen.getByRole('button', { name: 'Open sheet' })
+    await userEvent.click(opener)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(opener).toHaveFocus()
+  })
+
+  it('BottomSheet: has a Close button', async () => {
+    const closed: boolean[] = []
+    render(
+      <BottomSheet open onOpenChange={(o) => closed.push(o)} title="Sheet">
+        <p>Body</p>
+      </BottomSheet>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(closed).toEqual([false])
+  })
+
+  it('command palette: to the button that opened it', async () => {
+    render(
+      <Providers>
+        <button onClick={() => useUi.getState().setPaletteOpen(true)}>Search</button>
+        <CommandPalette />
+      </Providers>,
+    )
+    const opener = await screen.findByRole('button', { name: 'Search' })
+    await userEvent.click(opener)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(opener).toHaveFocus()
+  })
+
+  it('copilot sheet: to the button that opened it', async () => {
+    render(
+      <>
+        <button onClick={() => useUi.getState().setCopilotOpen(true)}>Ask</button>
+        <CopilotDrawer />
+      </>,
+    )
+    const opener = screen.getByRole('button', { name: 'Ask' })
+    await userEvent.click(opener)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(opener).toHaveFocus()
+  })
+
+  it('inspector: to its header button', async () => {
+    render(
+      <Providers>
+        <ShellHeader mode="desktop" />
+        <Inspector />
+      </Providers>,
+    )
+    const toggle = await screen.findByRole('button', { name: 'Inspector' })
+    await userEvent.click(toggle)
+    await userEvent.click(await screen.findByRole('button', { name: 'Close inspector' }))
+    expect(toggle).toHaveFocus()
+  })
+
+  it('bottom drawer: to its header button', async () => {
+    render(
+      <Providers>
+        <ShellHeader mode="desktop" />
+        <BottomDrawer />
+      </Providers>,
+    )
+    const toggle = await screen.findByRole('button', { name: 'Gaps and plans' })
+    await userEvent.click(toggle)
+    await userEvent.click(await screen.findByRole('button', { name: 'Close drawer' }))
+    expect(toggle).toHaveFocus()
+  })
+
+  it('tablet side panel: to its header button, also after Escape', async () => {
+    render(
+      <Providers>
+        <ShellHeader mode="tablet" />
+        <SidePanel />
+      </Providers>,
+    )
+    const toggle = await screen.findByRole('button', { name: 'Side panel' })
+    await userEvent.click(toggle)
+    await userEvent.click(await screen.findByRole('button', { name: 'Close side panel' }))
+    expect(toggle).toHaveFocus()
+
+    await userEvent.click(toggle)
+    const panel = await screen.findByRole('complementary', { name: 'Side panel' })
+    act(() => panel.querySelector<HTMLElement>('[role="tab"]')!.focus())
+    await userEvent.keyboard('{Escape}')
+    expect(toggle).toHaveFocus()
+  })
+})

@@ -1,9 +1,11 @@
 import { X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
+import { useRef } from 'react'
 
 import { DRAWER_TABS } from '@/app/shell/drawerTabs'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useFocusToggleOnClose } from '@/hooks/useReturnFocus'
 import { useUi, type DrawerTab } from '@/stores/ui'
 
 /**
@@ -15,10 +17,13 @@ export function BottomDrawer() {
   const tab = useUi((s) => s.drawerTab)
   const setTab = useUi((s) => s.setDrawerTab)
   const setOpen = useUi((s) => s.setDrawerOpen)
+  const ref = useRef<HTMLElement>(null)
+  useFocusToggleOnClose(open, '[data-panel-toggle="drawer"]', ref)
   return (
     <AnimatePresence>
       {open && (
         <motion.section
+          ref={ref}
           aria-label="Gaps and plans"
           className="absolute inset-x-0 bottom-0 z-30 flex flex-col border-t bg-card"
           initial={{ y: '100%' }}

@@ -24,15 +24,21 @@ export function shortcutFor(event: KeyboardEvent): Shortcut | null {
   if ((event.ctrlKey || event.altKey) && !event.getModifierState('AltGraph')) return null
   if (isTyping(event.target)) return null
 
-  if (/^[1-5]$/.test(event.key)) return { kind: 'timeframe', index: Number(event.key) - 1 }
-  // AZERTY keyboards type digits with Shift; the physical key still says which one it is.
-  const digit = /^(?:Digit|Numpad)([1-5])$/.exec(event.code)
-  if (digit) return { kind: 'timeframe', index: Number(digit[1]) - 1 }
-  if (event.key === '[') return { kind: 'cycle', step: -1 }
-  if (event.key === ']') return { kind: 'cycle', step: 1 }
-  const key = event.key.toLowerCase()
-  if (key === 'g') return { kind: 'overlay', overlay: 'gaps' }
-  if (key === 'f') return { kind: 'overlay', overlay: 'fvgs' }
+  // What was typed decides first, so [ and ] typed with AltGr on any layout still cycle.
+  const { key } = event
+  if (/^[1-5]$/.test(key)) return { kind: 'timeframe', index: Number(key) - 1 }
+  if (key === '[') return { kind: 'cycle', step: -1 }
+  if (key === ']') return { kind: 'cycle', step: 1 }
+  const lower = key.toLowerCase()
+  if (lower === 'g') return { kind: 'overlay', overlay: 'gaps' }
+  if (lower === 'f') return { kind: 'overlay', overlay: 'fvgs' }
+  // AZERTY types its digits with Shift, so the key is '&' or 'é'; the physical key still says
+  // which digit it is. Not with AltGr (that types [ ] { } and other symbols), and not for the
+  // numpad (with NumLock on the key is already a digit, with it off the keys are arrows).
+  if (!event.getModifierState('AltGraph')) {
+    const digit = /^Digit([1-5])$/.exec(event.code)
+    if (digit) return { kind: 'timeframe', index: Number(digit[1]) - 1 }
+  }
   return null
 }
 

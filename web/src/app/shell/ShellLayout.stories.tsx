@@ -71,7 +71,10 @@ export const Tablet = meta.story({
 export const Phone = meta.story({ render: () => <Shell layout={PHONE} /> })
 
 export const PhoneDetailSheet = meta.story({
-  beforeEach: seed(() => useUi.getState().select({ kind: 'plan', id: 'plan-1' })),
+  beforeEach: seed(() => {
+    useUi.getState().setLayoutMode('phone')
+    useUi.getState().select({ kind: 'plan', id: 'plan-1' })
+  }),
   render: () => <Shell layout={PHONE} />,
 })
 

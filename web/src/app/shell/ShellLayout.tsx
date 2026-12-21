@@ -12,6 +12,7 @@ import { CommandPalette } from '@/components/CommandPalette'
 import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
 import { ConnectedStaleBanner } from '@/features/live/StaleDataBanner'
 import { cn } from '@/lib/utils'
+import { useUi } from '@/stores/ui'
 
 /**
  * The frame around every screen (spec: Layout). One fixed tree whose slots switch on and off, so
@@ -23,6 +24,10 @@ import { cn } from '@/lib/utils'
  */
 export function ShellLayout({ layout }: { layout: Layout }) {
   const { mode, fullscreenChart: fullscreen } = layout
+  const inspectorOpen = useUi((s) => s.inspectorOpen)
+  const sidePanelOpen = useUi((s) => s.sidePanel !== 'closed')
+  // The banner stops at the panel's edge (w-80 = 20 rem) instead of running under it.
+  const panelOpen = (mode === 'desktop' && inspectorOpen) || (mode === 'tablet' && sidePanelOpen)
   return (
     <div
       data-layout={mode}
@@ -49,7 +54,12 @@ export function ShellLayout({ layout }: { layout: Layout }) {
           >
             <Outlet />
           </main>
-          <div className="pointer-events-none absolute inset-x-2 top-2 z-20">
+          <div
+            className={cn(
+              'pointer-events-none absolute top-2 left-2 z-20',
+              panelOpen ? 'right-[20.5rem]' : 'right-2',
+            )}
+          >
             <ConnectedStaleBanner />
           </div>
           {mode === 'tablet' && !fullscreen && <SidePanel />}

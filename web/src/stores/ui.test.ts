@@ -38,7 +38,6 @@ describe('ui store', () => {
         'timeframe',
         'showGaps',
         'showFvgs',
-        'inspectorOpen',
         'drawerOpen',
         'drawerTab',
       ].sort(),
@@ -73,15 +72,62 @@ describe('ui store', () => {
     expect(get()).toMatchObject({ instrument: 'B@x-spot', selection: null, scenarioOrder: [] })
   })
 
-  it('select opens every detail surface and clearSelection closes them', () => {
+  it('select opens only the surface of the current layout', () => {
     get().select({ kind: 'scenario', id: 's1' })
     expect(get()).toMatchObject({
       inspectorOpen: true,
+      sidePanel: 'closed',
+      detailSheetOpen: false,
+    })
+    useUi.setState(useUi.getInitialState(), true)
+    get().setLayoutMode('tablet')
+    get().select({ kind: 'scenario', id: 's1' })
+    expect(get()).toMatchObject({
+      inspectorOpen: false,
       sidePanel: 'details',
+      detailSheetOpen: false,
+    })
+    useUi.setState(useUi.getInitialState(), true)
+    get().setLayoutMode('phone')
+    get().select({ kind: 'scenario', id: 's1' })
+    expect(get()).toMatchObject({
+      inspectorOpen: false,
+      sidePanel: 'closed',
       detailSheetOpen: true,
     })
+  })
+
+  it('closing a details surface closes the others, and clearSelection closes all', () => {
+    useUi.setState({ inspectorOpen: true, sidePanel: 'details', detailSheetOpen: true })
+    get().setInspectorOpen(false)
+    expect(get()).toMatchObject({
+      inspectorOpen: false,
+      sidePanel: 'closed',
+      detailSheetOpen: false,
+    })
+    useUi.setState({ inspectorOpen: true, sidePanel: 'details', detailSheetOpen: true })
+    get().setSidePanel('closed')
+    expect(get()).toMatchObject({
+      inspectorOpen: false,
+      sidePanel: 'closed',
+      detailSheetOpen: false,
+    })
+    useUi.setState({ inspectorOpen: true, sidePanel: 'details', detailSheetOpen: true })
+    get().setDetailSheetOpen(false)
+    expect(get()).toMatchObject({
+      inspectorOpen: false,
+      sidePanel: 'closed',
+      detailSheetOpen: false,
+    })
+    get().select({ kind: 'plan', id: 'p' })
     get().clearSelection()
-    expect(get()).toMatchObject({ selection: null, detailSheetOpen: false, sidePanel: 'closed' })
+    expect(get()).toMatchObject({ selection: null, inspectorOpen: false })
+  })
+
+  it('does not save the inspector state', () => {
+    get().setInspectorOpen(true)
+    const saved = JSON.parse(localStorage.getItem('swellchart-ui')!).state
+    expect(saved).not.toHaveProperty('inspectorOpen')
   })
 
   it('clearSelection leaves the watchlist side panel alone', () => {

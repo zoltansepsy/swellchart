@@ -105,6 +105,7 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
               variant={drawerOpen ? 'secondary' : 'ghost'}
               size="icon-sm"
               aria-label="Gaps and plans"
+              data-panel-toggle="drawer"
               aria-pressed={drawerOpen}
               onClick={() => setDrawerOpen(!drawerOpen)}
             >
@@ -114,6 +115,7 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
               variant={inspectorOpen ? 'secondary' : 'ghost'}
               size="icon-sm"
               aria-label="Inspector"
+              data-panel-toggle="inspector"
               aria-pressed={inspectorOpen}
               onClick={() => setInspectorOpen(!inspectorOpen)}
             >
@@ -140,6 +142,7 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
               variant={sidePanel !== 'closed' ? 'secondary' : 'ghost'}
               size="icon-sm"
               aria-label="Side panel"
+              data-panel-toggle="side"
               aria-pressed={sidePanel !== 'closed'}
               onClick={() =>
                 setSidePanel(

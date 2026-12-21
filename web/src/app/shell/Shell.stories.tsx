@@ -164,6 +164,7 @@ export const SidePanelWatchlist = meta.story({
 export const SidePanelDetails = meta.story({
   beforeEach: () => {
     base()
+    useUi.getState().setLayoutMode('tablet')
     useUi.getState().select({ kind: 'gap', id: 'gap-1' })
   },
   render: () => (
@@ -176,6 +177,7 @@ export const SidePanelDetails = meta.story({
 export const SheetDetail = meta.story({
   beforeEach: () => {
     base()
+    useUi.getState().setLayoutMode('phone')
     useUi.getState().select({ kind: 'plan', id: 'plan-1' })
   },
   render: () => (

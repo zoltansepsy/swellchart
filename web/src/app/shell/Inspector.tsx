@@ -1,9 +1,11 @@
 import { X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
+import { useRef } from 'react'
 
 import { DETAIL_VIEWS } from '@/app/shell/detailViews'
 import { SelectionDetails } from '@/app/shell/SelectionDetails'
 import { Button } from '@/components/ui/button'
+import { useFocusToggleOnClose } from '@/hooks/useReturnFocus'
 import { useUi } from '@/stores/ui'
 
 /**
@@ -15,10 +17,13 @@ export function Inspector() {
   const selection = useUi((s) => s.selection)
   const setOpen = useUi((s) => s.setInspectorOpen)
   const clear = useUi((s) => s.clearSelection)
+  const ref = useRef<HTMLElement>(null)
+  useFocusToggleOnClose(open, '[data-panel-toggle="inspector"]', ref)
   return (
     <AnimatePresence>
       {open && (
         <motion.aside
+          ref={ref}
           aria-label="Inspector"
           className="absolute inset-y-0 right-0 z-30 flex w-80 flex-col border-l bg-card"
           initial={{ x: '100%' }}

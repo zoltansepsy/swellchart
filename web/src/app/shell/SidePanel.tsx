@@ -1,20 +1,25 @@
 import { X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
+import { useRef } from 'react'
 
 import { MarketPanel } from '@/app/shell/MarketPanel'
 import { SelectionDetails } from '@/app/shell/SelectionDetails'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useFocusToggleOnClose } from '@/hooks/useReturnFocus'
 import { useUi } from '@/stores/ui'
 
 /** Tablet: one collapsible panel, Watchlist or Details, sliding over the chart's right edge. */
 export function SidePanel() {
   const panel = useUi((s) => s.sidePanel)
   const setPanel = useUi((s) => s.setSidePanel)
+  const ref = useRef<HTMLElement>(null)
+  useFocusToggleOnClose(panel !== 'closed', '[data-panel-toggle="side"]', ref)
   return (
     <AnimatePresence>
       {panel !== 'closed' && (
         <motion.aside
+          ref={ref}
           aria-label="Side panel"
           className="absolute inset-y-0 right-0 z-30 flex w-80 flex-col border-l bg-card"
           initial={{ x: '100%' }}

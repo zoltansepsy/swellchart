@@ -23,6 +23,25 @@ describe('shortcutFor', () => {
     expect(shortcutFor(key({ key: '6' }))).toBeNull()
   })
 
+  it('does not turn AltGr symbols into timeframes (AZERTY [ is AltGr+5)', () => {
+    const event = key({ key: '[', code: 'Digit5', ctrlKey: true, altKey: true })
+    event.getModifierState = (name) => name === 'AltGraph'
+    expect(shortcutFor(event)).toEqual({ kind: 'cycle', step: -1 })
+    const other = key({ key: '{', code: 'Digit4', ctrlKey: true, altKey: true })
+    other.getModifierState = (name) => name === 'AltGraph'
+    expect(shortcutFor(other)).toBeNull()
+  })
+
+  it('ignores numpad navigation keys (NumLock off)', () => {
+    for (const [k, code] of [
+      ['End', 'Numpad1'],
+      ['ArrowDown', 'Numpad2'],
+      ['ArrowLeft', 'Numpad4'],
+    ]) {
+      expect(shortcutFor(key({ key: k, code }))).toBeNull()
+    }
+  })
+
   it('maps [ ] G F', () => {
     expect(shortcutFor(key({ key: '[' }))).toEqual({ kind: 'cycle', step: -1 })
     expect(shortcutFor(key({ key: ']' }))).toEqual({ kind: 'cycle', step: 1 })

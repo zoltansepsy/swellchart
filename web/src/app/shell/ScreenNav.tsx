@@ -73,7 +73,9 @@ export function TabBar() {
         <NavLink
           key={path}
           to={path}
-          className={({ isActive }) => cn(item, isActive && 'text-primary')}
+          className={({ isActive }) =>
+            cn(item, isActive && 'border-t-2 border-primary bg-accent text-primary')
+          }
         >
           <Icon className="size-5" aria-hidden />
           {label}
