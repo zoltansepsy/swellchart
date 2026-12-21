@@ -38,7 +38,7 @@ def _jwks_client(supabase_url: str) -> jwt.PyJWKClient:
 def decode_token(token: str, env: Env) -> dict[str, Any]:
     """Verify a Supabase access token and return its claims. Raises jwt.InvalidTokenError."""
     alg = jwt.get_unverified_header(token).get("alg")
-    issuer = f"{env.supabase_url.rstrip('/')}/auth/v1" if env.supabase_url else None
+    issuer = env.jwt_issuer
     options: Options = {"require": ["exp", "sub", "aud"], "verify_iss": issuer is not None}
     # The algorithm list is fixed per key type, so a token cannot pick how it is verified.
     if alg == "HS256":

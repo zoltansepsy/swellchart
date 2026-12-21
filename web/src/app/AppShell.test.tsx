@@ -27,8 +27,9 @@ describe('AppShell', () => {
     const router = renderAt('/gaps')
     const nav = await screen.findByRole('navigation', { name: 'Screens' })
     await userEvent.click(nav.querySelector('a[href="/plans"]')!)
-    expect(router.state.location.pathname).toBe('/plans')
+    // Screens load lazily, so the navigation completes once the heading appears.
     expect(await screen.findByRole('heading', { name: 'No trade plans yet' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/plans')
   })
 
   it('switches timeframe with the number keys and toggles gaps with G', async () => {

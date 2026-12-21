@@ -6,7 +6,7 @@ web app's types in web/src/lib/contract.ts.
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from swellchart.domain import (
     Degree,
@@ -65,3 +65,10 @@ class ScenarioOut(_Model):
     parent_id: str | None = None
     children: list[str] = Field(default_factory=list)
     as_of: datetime
+
+    @field_validator("timeframe")
+    @classmethod
+    def _analysis_timeframe(cls, value: Timeframe) -> Timeframe:
+        if value is Timeframe.M1:
+            raise ValueError("scenarios run on 15m and above; 1m is the base data series only")
+        return value

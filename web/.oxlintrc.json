@@ -1,10 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": [
-    "react",
-    "typescript",
-    "oxc"
-  ],
+  "plugins": ["react", "typescript", "oxc"],
   "rules": {
     "react/rules-of-hooks": "error",
     "react/only-export-components": [
@@ -16,11 +12,7 @@
   },
   "overrides": [
     {
-      "files": [
-        "src/components/ui/**",
-        ".storybook/**",
-        "**/*.stories.tsx"
-      ],
+      "files": ["src/components/ui/**", ".storybook/**", "**/*.stories.tsx"],
       "rules": {
         "react/only-export-components": "off"
       }

@@ -17,9 +17,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **CI** runs on GitHub Actions with three jobs: backend, web, and database. The database job applies
   every migration to a fresh Postgres, then lints the `public` and `private` schemas. Extensions are
   left out because pg_partman's own functions produce false errors.
-- **Deployment config is in the repo, but the projects themselves are not created yet.** Railway uses
-  `backend/railway.api.json` and `backend/railway.worker.json`; set each service's config path to its
-  file. Vercel uses `web/vercel.json` with root directory `web`. Creating the Vercel, Railway and
+- **Deployment config is in the repo, but the projects themselves are not created yet.** Railway: set
+  each service's root directory to `backend` and its config file to `/backend/railway.api.json` or
+  `/backend/railway.worker.json`; the Dockerfile path inside them is relative to `backend`. Vercel uses `web/vercel.json` with root directory `web`. Creating the Vercel, Railway and
   Supabase projects needs the owner's accounts, so it is left to the owner.
 
 ### Settings
@@ -76,7 +76,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 ### Access and authentication
 
 - **Row-level security is on for every table, and only one policy exists: the owner may read
-  `event`.** That policy is what Supabase Realtime needs. The Data API exposes nothing else
+  `event`, with a TOTP-verified (`aal2`) session.** That policy is what Supabase Realtime needs. The Data API exposes nothing else
   (`auto_expose_new_tables` is off and all privileges are revoked). The API and worker connect
   directly to Postgres and bypass RLS.
 - **The owner** is one row in `private.app_owner`, checked by `private.is_owner()`. The API reads the

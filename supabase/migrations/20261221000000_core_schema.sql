@@ -1,11 +1,13 @@
 -- Core schema (spec: Data layer, Core tables).
 --
--- Access model: the API and worker connect with the service role and bypass RLS. The browser
--- only reads the `event` table, through Supabase Realtime, and only as the owner. Every other
--- table has RLS on and no policy, so the Data API exposes nothing.
+-- Access model: the API and worker connect to Postgres directly as the table owner and bypass
+-- RLS. The browser only reads the `event` table, through Supabase Realtime, and only as the owner
+-- with a TOTP-verified session. Every other table has RLS on and no policy, so the Data API
+-- exposes nothing.
 --
 -- Enumerations are text columns with check constraints, so adding a value is a one-line
--- migration. Their values match swellchart.domain in the backend.
+-- migration. Their values match swellchart.domain in the backend, plus the candle-only timeframe
+-- 1d_session.
 
 -- Extensions ----------------------------------------------------------------------------------
 
@@ -349,11 +351,15 @@ revoke all on all tables in schema private from anon, authenticated;
 alter default privileges in schema public revoke all on tables from anon, authenticated;
 alter default privileges in schema public revoke all on sequences from anon, authenticated;
 alter default privileges in schema public revoke all on functions from anon, authenticated;
+-- Postgres grants EXECUTE on new functions to PUBLIC; take that away too, so a future function is
+-- never callable through the Data API by accident.
+alter default privileges in schema public revoke execute on functions from public;
 
 grant select on event to authenticated;
 
+-- Owner only, and only after TOTP: the same rule the API enforces (aal2).
 create policy "owner reads events" on event
   for select to authenticated
-  using ((select private.is_owner()));
+  using ((select private.is_owner()) and (select auth.jwt() ->> 'aal') = 'aal2');
 
 alter publication supabase_realtime add table event;

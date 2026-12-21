@@ -162,16 +162,18 @@ class AppSettings(_Section):
 
     @classmethod
     def from_overrides(cls, overrides: dict[str, Any] | None) -> AppSettings:
-        """Merge the stored overrides over the defaults, section by section."""
+        """Merge the stored overrides over the defaults."""
         return cls.model_validate(merge_overrides(cls().model_dump(), overrides or {}))
 
 
 def merge_overrides(base: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
-    """Merge `changes` into `base` one section deep; a section's keys replace the base's keys."""
+    """Merge `changes` into `base` at every depth. Dicts merge key by key, so changing one
+    timeframe's sensitivity keeps the others; any other value, lists included, is replaced."""
     merged = {**base}
-    for section, values in changes.items():
-        if isinstance(values, dict) and isinstance(merged.get(section), dict):
-            merged[section] = {**merged[section], **values}
+    for key, value in changes.items():
+        current = merged.get(key)
+        if isinstance(value, dict) and isinstance(current, dict):
+            merged[key] = merge_overrides(current, value)
         else:
-            merged[section] = values
+            merged[key] = value
     return merged

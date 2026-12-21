@@ -13,13 +13,19 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Env(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # The repository root's .env when run from backend/, or a .env in the working directory.
+    model_config = SettingsConfigDict(
+        env_file=("../.env", ".env"), env_file_encoding="utf-8", extra="ignore"
+    )
 
     # Postgres connection string (Supabase pooler in production, the CLI's database locally).
     database_url: SecretStr | None = None
 
     # Supabase project URL, used to fetch the JWT signing keys (JWKS) that verify sign-in tokens.
     supabase_url: str | None = None
+    # The `iss` claim Supabase puts in its tokens. Defaults to SUPABASE_URL + /auth/v1; set it when
+    # the API reaches Supabase at another address than the browser does (Docker Compose).
+    supabase_jwt_issuer: str | None = None
     # Legacy HS256 secret. Only needed where tokens are still signed with it, such as an older
     # local Supabase CLI setup. Asymmetric keys from the JWKS endpoint are preferred.
     supabase_jwt_secret: SecretStr | None = None
@@ -40,6 +46,12 @@ class Env(BaseSettings):
 
     # Dead-man's-switch URL the worker pings every minute (for example Healthchecks.io).
     healthcheck_ping_url: str | None = None
+
+    @property
+    def jwt_issuer(self) -> str | None:
+        if self.supabase_jwt_issuer:
+            return self.supabase_jwt_issuer
+        return f"{self.supabase_url.rstrip('/')}/auth/v1" if self.supabase_url else None
 
 
 @lru_cache

@@ -4,6 +4,7 @@ from enum import StrEnum
 
 
 class Timeframe(StrEnum):
+    # 1m is the stored base series; analysis runs on 15m and above.
     M1 = "1m"
     M15 = "15m"
     H1 = "1h"

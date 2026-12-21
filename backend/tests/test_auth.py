@@ -7,6 +7,8 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
+from swellchart.env import Env
+
 
 def _get(client: TestClient, token: str | None) -> int:
     headers = {"Authorization": f"Bearer {token}"} if token else {}
@@ -57,3 +59,13 @@ def test_hs256_token_is_rejected_without_a_secret(client: TestClient) -> None:
 def test_unsigned_token_is_rejected(client: TestClient) -> None:
     token = jwt.encode({"sub": "x", "aud": "authenticated"}, "", algorithm="none")
     assert _get(client, token) == 401
+
+
+def test_issuer_can_differ_from_the_url_used_to_reach_supabase(
+    client: TestClient, make_token: Callable[..., str], env: Env
+) -> None:
+    # Docker Compose: the API reaches Supabase at host.docker.internal, tokens name 127.0.0.1.
+    env.supabase_url = "http://host.docker.internal:54321"
+    env.supabase_jwt_issuer = "http://127.0.0.1:54321/auth/v1"
+    assert _get(client, make_token(iss="http://127.0.0.1:54321/auth/v1")) == 200
+    assert _get(client, make_token()) == 401

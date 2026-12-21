@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import pytest
+from pydantic import ValidationError
+
 from swellchart.contract import ScenarioOut
 from swellchart.gaps.seed import SEED_GAPS
 
@@ -52,3 +55,8 @@ def test_seed_list_matches_the_spec() -> None:
     assert len(SEED_GAPS) == 14
     assert sum(g.marked_invalid for g in SEED_GAPS) == 2
     assert all(g.reopen_date.weekday() == 0 for g in SEED_GAPS)
+
+
+def test_scenarios_never_run_on_1m() -> None:
+    with pytest.raises(ValidationError):
+        ScenarioOut.model_validate({**EXAMPLE, "timeframe": "1m"})

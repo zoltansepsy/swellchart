@@ -66,3 +66,10 @@ def test_risk_never_exceeds_the_hard_cap(risk: float) -> None:
         assert risk > 0.02
     else:
         assert s.risk.risk_per_trade <= 0.02
+
+
+def test_partial_change_to_a_dict_setting_keeps_its_other_keys() -> None:
+    s = AppSettings.from_overrides({"swings": {"sensitivity": {"1d": ("25%", "12%", "6%")}}})
+    assert s.swings.sensitivity[Timeframe.D1] == ("25%", "12%", "6%")
+    assert s.swings.sensitivity[Timeframe.W1] == ("35%", "20%", "10%")
+    assert len(s.swings.sensitivity) == 5

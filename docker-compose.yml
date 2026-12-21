@@ -8,6 +8,8 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:postgres@host.docker.internal:54322/postgres
       SUPABASE_URL: http://host.docker.internal:54321
+      # Tokens are issued for the address the browser uses, not the container's.
+      SUPABASE_JWT_ISSUER: http://127.0.0.1:54321/auth/v1
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["8000:8000"]
 

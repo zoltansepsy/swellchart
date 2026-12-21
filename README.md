@@ -35,13 +35,14 @@ supabase status            # prints the anon key, service role key and URLs
 #    insert into private.app_owner (user_id) values ('<the user id>');
 
 # 3. Backend
-cp .env.example .env       # fill in OWNER_USER_ID and the keys from `supabase status`
+cp .env.example .env       # fill in OWNER_USER_ID and the keys from `supabase status`;
+                           # set SUPABASE_JWT_SECRET too if local tokens are signed with HS256
 cd backend && uv sync
 uv run swellchart-api      # http://localhost:8000, docs at /docs
 uv run swellchart-worker
 
 # 4. Web app
-cd web && cp .env.example .env.local   # fill in VITE_SUPABASE_ANON_KEY
+cd ../web && cp .env.example .env.local   # fill in VITE_SUPABASE_ANON_KEY
 corepack pnpm install
 corepack pnpm dev          # http://localhost:5173; the first sign-in enrolls TOTP
 corepack pnpm storybook    # http://localhost:6006
@@ -55,10 +56,10 @@ To run the API and worker in containers instead, use `docker compose up --build`
 The same checks run in CI (`.github/workflows/ci.yml`):
 
 ```sh
-cd backend && uv run ruff format --check . && uv run ruff check . && uv run mypy src tests && uv run pytest
-cd web && corepack pnpm format:check && corepack pnpm lint --deny-warnings && corepack pnpm typecheck \
-  && corepack pnpm test && corepack pnpm build
-supabase db start && supabase db lint --schema public,private --fail-on error
+(cd backend && uv run ruff format --check . && uv run ruff check . && uv run mypy src tests && uv run pytest)
+(cd web && corepack pnpm format:check && corepack pnpm lint --deny-warnings && corepack pnpm typecheck \
+  && corepack pnpm test && corepack pnpm build)
+supabase db start && supabase db lint --schema public,private --level warning --fail-on error
 ```
 
 ## Schema changes
