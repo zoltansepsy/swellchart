@@ -53,6 +53,10 @@
   --chart-background: oklch(1 0 0);
   --chart-grid: oklch(0.2 0.006 265 / 6%);
   --chart-text: oklch(0.48 0.01 265);
+
+  /* Indicator lines (RSI, MACD): neutral, so they reuse no colour that already has a meaning. */
+  --indicator: oklch(0.42 0.01 265);
+  --indicator-signal: oklch(0.58 0.01 265);
 }
 
 /* Dark theme (default): deep neutral grey, not pure black --------------------------------- */
@@ -93,6 +97,9 @@
   --chart-background: oklch(0.185 0.005 265);
   --chart-grid: oklch(1 0 0 / 5%);
   --chart-text: oklch(0.72 0.01 265);
+
+  --indicator: oklch(0.82 0.01 265);
+  --indicator-signal: oklch(0.64 0.01 265);
 }
 
 /* Colour-blind palette: blue and orange instead of green and red -------------------------- */

@@ -11,6 +11,7 @@ export interface Selection {
   kind: SelectionKind
   id: string
 }
+export type ChartPane = 'volume' | 'rsi' | 'macd'
 export type DrawerTab = 'gaps' | 'plans'
 export type SidePanel = 'closed' | 'watchlist' | 'details'
 
@@ -25,6 +26,8 @@ interface UiState {
   timeframe: Timeframe
   showGaps: boolean
   showFvgs: boolean
+  /** Indicator panes under the price chart. */
+  panes: Record<ChartPane, boolean>
   selection: Selection | null
   /** Ranked scenario ids that [ and ] step through. Set by the scenario screens. */
   scenarioOrder: readonly string[]
@@ -49,6 +52,7 @@ interface UiState {
   setTimeframe: (timeframe: Timeframe) => void
   toggleGaps: () => void
   toggleFvgs: () => void
+  togglePane: (pane: ChartPane) => void
   /** Selects one item and opens whichever detail surface the current layout shows. */
   select: (selection: Selection) => void
   clearSelection: () => void
@@ -83,6 +87,7 @@ export const useUi = create<UiState>()(
       timeframe: '1d',
       showGaps: true,
       showFvgs: true,
+      panes: { volume: true, rsi: false, macd: false },
       selection: null,
       scenarioOrder: [],
       layoutMode: 'desktop',
@@ -114,6 +119,7 @@ export const useUi = create<UiState>()(
       },
       toggleGaps: () => set((s) => ({ showGaps: !s.showGaps })),
       toggleFvgs: () => set((s) => ({ showFvgs: !s.showFvgs })),
+      togglePane: (pane) => set((s) => ({ panes: { ...s.panes, [pane]: !s.panes[pane] } })),
       select: (selection) => {
         const mode = get().layoutMode
         set({
@@ -162,6 +168,7 @@ export const useUi = create<UiState>()(
         timeframe,
         showGaps,
         showFvgs,
+        panes,
         drawerOpen,
         drawerTab,
       }) => ({
@@ -171,6 +178,7 @@ export const useUi = create<UiState>()(
         timeframe,
         showGaps,
         showFvgs,
+        panes,
         drawerOpen,
         drawerTab,
       }),

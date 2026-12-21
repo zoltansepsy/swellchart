@@ -38,10 +38,20 @@ describe('ui store', () => {
         'timeframe',
         'showGaps',
         'showFvgs',
+        'panes',
         'drawerOpen',
         'drawerTab',
       ].sort(),
     )
+  })
+
+  it('shows volume only by default, toggles panes and saves them', () => {
+    expect(get().panes).toEqual({ volume: true, rsi: false, macd: false })
+    get().togglePane('rsi')
+    get().togglePane('volume')
+    expect(get().panes).toEqual({ volume: false, rsi: true, macd: false })
+    const saved = JSON.parse(localStorage.getItem('swellchart-ui')!).state
+    expect(saved.panes).toEqual({ volume: false, rsi: true, macd: false })
   })
 
   it('setTimeframe clears a scenario selection and the order, but keeps a gap or plan', () => {
