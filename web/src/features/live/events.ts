@@ -1,0 +1,107 @@
+import type { QueryKey } from '@tanstack/react-query'
+import { Activity, Bell, Layers, ListChecks, Waves, type LucideIcon } from 'lucide-react'
+
+import type { FeedStatus } from '@/lib/market'
+import { queryKeys } from '@/lib/queryKeys'
+import type { SelectionKind } from '@/stores/ui'
+
+export const EVENT_TYPES = ['scenario', 'gap', 'plan', 'alert', 'health'] as const
+export type EventType = (typeof EVENT_TYPES)[number]
+
+/** A row of the `event` table, as Realtime delivers it. */
+export interface EventRow {
+  id: number
+  ts: string
+  type: EventType
+  ref_id: string | null
+  user_id: string | null
+  payload: Record<string, unknown>
+}
+
+export function isEventRow(value: unknown): value is EventRow {
+  if (typeof value !== 'object' || value === null) return false
+  const row = value as Record<string, unknown>
+  return (
+    typeof row.id === 'number' &&
+    typeof row.ts === 'string' &&
+    typeof row.type === 'string' &&
+    (EVENT_TYPES as readonly string[]).includes(row.type) &&
+    (row.ref_id === null || typeof row.ref_id === 'string') &&
+    (row.user_id === null || typeof row.user_id === 'string') &&
+    typeof row.payload === 'object' &&
+    row.payload !== null &&
+    !Array.isArray(row.payload)
+  )
+}
+
+/** Query roots refreshed by each event type (see queryKeys). */
+export const EVENT_INVALIDATES: Record<EventType, readonly QueryKey[]> = {
+  scenario: [queryKeys.scenarios, queryKeys.analysis],
+  gap: [queryKeys.gaps, queryKeys.analysis],
+  plan: [queryKeys.plans],
+  alert: [queryKeys.alerts],
+  // The instruments list carries feed_status: patched at once, then refetched.
+  health: [queryKeys.instruments],
+}
+
+export const EVENT_META: Record<
+  EventType,
+  { label: string; icon: LucideIcon; selects: SelectionKind | null }
+> = {
+  scenario: { label: 'Wave count update', icon: Waves, selects: 'scenario' },
+  gap: { label: 'Gap update', icon: Layers, selects: 'gap' },
+  plan: { label: 'Trade plan', icon: ListChecks, selects: 'plan' },
+  alert: { label: 'Alert', icon: Bell, selects: null },
+  health: { label: 'Data feed', icon: Activity, selects: null },
+}
+
+export interface HealthChange {
+  instrument: string
+  status: FeedStatus
+  lastBarClose: string | null
+  since: string | null
+}
+
+const str = (value: unknown): string | null => (typeof value === 'string' ? value : null)
+
+/**
+ * Reads a health event: { kind: 'feed', instrument, status: 'live' | 'stale', last_bar_close,
+ * since }, with the instrument key also in ref_id. Anything else gives null.
+ */
+export function parseHealth(row: EventRow): HealthChange | null {
+  if (row.type !== 'health') return null
+  const { payload } = row
+  if (payload.kind !== undefined && payload.kind !== 'feed') return null
+  const instrument = str(payload.instrument) ?? row.ref_id
+  if (!instrument) return null
+  const status = payload.status
+  if (status !== 'live' && status !== 'stale') return null
+  return {
+    instrument,
+    status,
+    lastBarClose: str(payload.last_bar_close),
+    since: str(payload.since),
+  }
+}
+
+/** The tray's title and detail line. An optional payload.summary wins as the detail. */
+export function describeEvent(
+  row: EventRow,
+  nameFor: (key: string) => string = (key) => key,
+): { title: string; detail: string | null } {
+  const health = parseHealth(row)
+  const title = health
+    ? health.status === 'stale'
+      ? 'Feed stale'
+      : 'Feed live again'
+    : EVENT_META[row.type].label
+  const summary = str(row.payload.summary)
+  if (summary) return { title, detail: summary }
+  if (health) return { title, detail: nameFor(health.instrument) }
+  const key = str(row.payload.instrument) ?? row.ref_id
+  if (key) {
+    const name = nameFor(key)
+    if (name !== key) return { title, detail: name }
+  }
+  return { title, detail: null }
+}

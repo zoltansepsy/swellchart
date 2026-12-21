@@ -1,9 +1,11 @@
 import addonA11y from '@storybook/addon-a11y'
 import addonDocs from '@storybook/addon-docs'
 import { definePreview } from '@storybook/react-vite'
+import { MotionConfig } from 'motion/react'
 import { useEffect } from 'react'
 
 import '../src/index.css'
+import { TooltipProvider } from '../src/components/ui/tooltip'
 import { applyAppearance, type Palette, type Theme } from '../src/stores/ui'
 
 /**
@@ -24,14 +26,20 @@ export default definePreview({
   },
   initialGlobals: { theme: 'dark', palette: 'standard' },
   decorators: [
-    (Story, { globals }) => {
+    (Story, { globals, parameters }) => {
       const theme = globals.theme as Theme
       const palette = globals.palette as Palette
       useEffect(() => applyAppearance(theme, palette), [theme, palette])
+      // Fullscreen stories (the app shell) fill the viewport themselves.
+      const padding = parameters.layout === 'fullscreen' ? '' : 'p-4'
       return (
-        <div className="bg-background p-4 text-foreground">
-          <Story />
-        </div>
+        <MotionConfig reducedMotion="user">
+          <TooltipProvider>
+            <div className={`bg-background text-foreground ${padding}`}>
+              <Story />
+            </div>
+          </TooltipProvider>
+        </MotionConfig>
       )
     },
   ],
