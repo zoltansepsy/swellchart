@@ -139,3 +139,20 @@ def test_constant_range_without_gaps_gives_atr_equal_to_the_range(r: float, n: i
     bars = pl.DataFrame({"h": [100.0 + r] * n, "l": [100.0] * n, "c": [100.0 + r / 2] * n})
     for v in atr(bars, 3).to_list()[2:]:
         assert v == pytest.approx(r)
+
+
+@given(
+    st.lists(floats, min_size=1, max_size=60),
+    st.integers(min_value=1, max_value=20),
+    st.integers(min_value=0, max_value=60),
+)
+def test_a_restored_wilder_continues_exactly(values: list[float], period: int, k: int) -> None:
+    k = min(k, len(values))
+    w = Wilder(period)
+    for x in values[:k]:
+        w.update(x)
+    restored = Wilder.restore(period, w.state())
+    assert restored.state() == w.state()
+    for x in values[k:]:
+        assert restored.update(x) == w.update(x)
+    assert restored.state() == w.state()

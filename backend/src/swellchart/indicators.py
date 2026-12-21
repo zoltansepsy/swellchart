@@ -11,9 +11,17 @@ spec allows Numba only after profiling.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from itertools import pairwise
 
 import polars as pl
+
+
+@dataclass(frozen=True, slots=True)
+class WilderState:
+    value: float | None
+    seen: int
+    total: float
 
 
 class Wilder:
@@ -36,6 +44,17 @@ class Wilder:
         else:
             self.value += (x - self.value) / self.period
         return self.value
+
+    def state(self) -> WilderState:
+        return WilderState(self.value, self._seen, self._sum)
+
+    @classmethod
+    def restore(cls, period: int, state: WilderState) -> Wilder:
+        wilder = cls(period)
+        wilder.value = state.value
+        wilder._seen = state.seen
+        wilder._sum = state.total
+        return wilder
 
 
 def _seeded_smooth(values: list[float | None], period: int, alpha: float) -> list[float | None]:
