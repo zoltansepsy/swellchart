@@ -28,6 +28,7 @@ dependencies = [
 swellchart-api = "swellchart.api.__main__:main"
 swellchart-worker = "swellchart.worker.__main__:main"
 swellchart-admin = "swellchart.admin_cli:main"
+swellchart-data = "swellchart.data_cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]
