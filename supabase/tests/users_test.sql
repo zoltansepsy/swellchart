@@ -26,22 +26,24 @@ values
   ('22222222-2222-4222-8222-222222222222', 'trader', false, null),
   ('33333333-3333-4333-8333-333333333333', 'trader', true, private.password_digest('one-time-hash'));
 
-insert into instrument (symbol, venue, kind, tick_size) values ('BTCUSDT', 'bybit', 'perp', 0.1);
+insert into instrument (symbol, venue, kind, tick_size) values ('BTCUSDT', 'bybit', 'perp', 0.1)
+  on conflict (symbol, venue, kind) do nothing;
 insert into scenario (id, as_of, instrument_id, tf, degree, pattern, direction, position, labels,
   status, score, relative_confidence, invalidation, engine_version, settings_hash)
   select 's1', '2026-12-21', id, '1d', 'Minor', 'impulse', 'up', 'in wave 3', '[]', 'active', 1,
-    0.5, '{}', 'test', 'test' from instrument;
+    0.5, '{}', 'test', 'test' from instrument where key = 'BTCUSDT@bybit-perp';
 insert into trade_plan (user_id, scenario_id, scenario_as_of, instrument_id, side, setup_type,
   entry, stop, targets, rr_tp1, qty, leverage, risk_usd)
   select u, 's1', '2026-12-21', i.id, 'long', 'wave_3', '{}', 90, '[]', 2, 1, 1, 10
   from instrument i, unnest(array['11111111-1111-4111-8111-111111111111',
-    '22222222-2222-4222-8222-222222222222']::uuid[]) as u;
+    '22222222-2222-4222-8222-222222222222']::uuid[]) as u
+  where i.key = 'BTCUSDT@bybit-perp';
 insert into journal (user_id, trade_plan_id, taken)
   select user_id, id, true from trade_plan where user_id = '22222222-2222-4222-8222-222222222222';
 insert into user_settings (user_id, data)
   values ('22222222-2222-4222-8222-222222222222', '{"risk": {"max_leverage": 4}}');
 insert into user_watchlist (user_id, instrument_id)
-  select '22222222-2222-4222-8222-222222222222', id from instrument;
+  select '22222222-2222-4222-8222-222222222222', id from instrument where key = 'BTCUSDT@bybit-perp';
 insert into alert (user_id, type, dedupe_key)
   values ('22222222-2222-4222-8222-222222222222', 'new_plan', 'k');
 insert into event (type, payload, user_id) values
