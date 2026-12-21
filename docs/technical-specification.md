@@ -534,6 +534,7 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | --- | --- | --- |
 | GET | `/instruments` | Watched instruments |
 | GET | `/candles` | OHLCV by instrument, timeframe, range |
+| GET | `/pivots` | Swing pivots by instrument, timeframe and sensitivity, with confirmation times |
 | GET | `/gaps` | Gaps by instrument, kind, status |
 | GET | `/gaps/stats` | Fill statistics with sample sizes |
 | GET | `/gaps/reconciliation` | Seed list vs computed gaps |
