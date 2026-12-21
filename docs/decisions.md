@@ -18,9 +18,12 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **No tables yet.** The tables in the spec (`exchange_account`, `account_snapshot`, `position`,
   `execution`) and the `account` event type come as an M9 migration, so the schema holds nothing
   unused until then.
-- **Open for M9:** plans assume isolated margin, while a Bybit unified account defaults to cross
-  margin. The spec compares liquidation prices only for isolated positions; whether to switch the
-  account to isolated margin is the owner's choice (see Open questions in the spec).
+- **Decided by the owner:** the sync reads the owner's main Bybit account, which trades in isolated
+  margin mode, matching the plans. If the account's margin mode is ever not isolated, the app warns
+  and alerts instead of comparing liquidation prices. Since it is the main account, its equity may
+  include holdings not meant for trading, so the equity source stays the owner's choice in
+  Settings, and the Bybit figure is shown beside the manual one. The withdraw-permission check
+  matters most here: a key on the main account is the one that could move funds.
 - **Design impact for the M0 mockups:** Settings needs space for the account connection (status,
   key checks, expiry, equity source), the chart for an open position's entry and liquidation
   lines, and the plan card for position warnings. These can be shown as later states in the

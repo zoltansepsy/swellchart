@@ -15,7 +15,7 @@ This document is written for a coding agent. Follow the milestones in order, use
 | Chart input | OHLCV market data pulled from APIs and analysed in code. No screenshot or vision input in v1. |
 | Users | One user, the owner. Single login, no multi-tenancy, no billing. |
 | Execution | Suggest and alert only. No order placement, no exchange API keys with trade permission. This still holds once the Bybit account is connected. |
-| Exchange account | Bybit. After v1, a read-only Bybit integration syncs equity, positions and fills (see Bybit account sync). Plans already target the Bybit BTCUSDT perpetual. |
+| Exchange account | Bybit, the owner's main account, in isolated margin mode. After v1, a read-only Bybit integration syncs equity, positions and fills (see Bybit account sync). Plans already target the Bybit BTCUSDT perpetual. |
 | Gap scope | Legacy open BTC CME gaps; gaps on CME markets that still close (ES, NQ, GC, CL and similar); gaps across CME crypto maintenance windows; fair value gaps (FVGs) on any chart. |
 | First instrument | BTC. CME BTC futures for gaps; spot and perpetual for wave analysis and trade plans. Everything else is instrument-agnostic. |
 | Interface | A professionally designed, responsive web app with polished charts, plus Telegram alerts. UX quality is a first-class requirement (see UI, alerts and API). |
@@ -629,7 +629,7 @@ Per setup type and per confidence bucket: number of plans per month, win rate, a
 
 ## Bybit account sync (after v1)
 
-After v1, Swellchart connects to the owner's Bybit account with a read-only API key. Plans are then sized on real equity, the journal fills itself from executions, and open positions show on the chart. The app still never places, changes or cancels orders, and never changes leverage, margin mode or transfers funds.
+After v1, Swellchart connects to the owner's main Bybit account (a unified trading account in isolated margin mode) with a read-only API key. Plans are then sized on real equity, the journal fills itself from executions, and open positions show on the chart. The app still never places, changes or cancels orders, and never changes leverage, margin mode or transfers funds.
 
 ### Key and permissions
 
@@ -648,7 +648,7 @@ After v1, Swellchart connects to the owner's Bybit account with a read-only API 
 | Open positions | `GET /v5/position/list`, private `position` stream | Chart lines, plan warnings, portfolio guard |
 | Executions | `GET /v5/execution/list`, private `execution` stream | Journal fills |
 | Open orders, including conditional stops and partial TP/SL | `GET /v5/order/realtime`, private `order` stream | Finding a position's stop when it is not set on the position itself |
-| Account margin mode | `GET /v5/account/info` | Whether liquidation comparisons apply (isolated or cross) |
+| Account margin mode | `GET /v5/account/info` (`marginMode`) | Checking that the account is in isolated margin mode, which plans assume |
 | Fee tier | `GET /v5/account/fee-rate` | Fees per side in sizing and backtests |
 | Risk limit tiers | `GET /v5/market/risk-limit` (public, already read in M1) | Maintenance margin rate for liquidation |
 
@@ -656,12 +656,12 @@ Private streams drive live updates; a REST reconciliation every 5 minutes catche
 
 ### How the app uses it
 
-- **Equity.** The Settings value `equity_source` chooses where E in the sizing formula comes from: the owner's manual figure, or the account's total equity in USD. Settings shows the source and the last sync time.
+- **Equity.** The Settings value `equity_source` chooses where E in the sizing formula comes from: the owner's manual figure, or the account's total equity in USD. Because this is the main account, its equity can include holdings not meant for trading, so Settings shows the Bybit figure beside the manual one, the source in use and the last sync time.
 - **Fees.** Fee per side follows the account's fee tier instead of the default.
 - **Journal.** Executions on a plan's instrument are proposed as matches: an opening fill on the plan's side between the plan's creation and its expiry marks it taken, with its fill price; closing fills until that position is flat give the exit price, however long that takes. The owner confirms or edits each match. Manual entry stays available.
-- **Positions.** The chart draws an open position's entry, its stop and take-profit (set on the position or as open conditional orders), and its liquidation price when Bybit reports one. Bybit leaves `liqPrice` empty in some cases, gives only an estimate for cross margin and none in portfolio margin mode, so every use of it must handle a missing value. The plan card warns when the live position has no stop, when its stop differs from the plan's, or when its size risks more than the plan. It compares liquidation prices only for isolated margin, which plans assume; under cross margin it shows the account's margin mode instead.
+- **Positions.** The chart draws an open position's entry, its stop and take-profit (set on the position or as open conditional orders), and its liquidation price when Bybit reports one. Bybit leaves `liqPrice` empty in some cases, gives only an estimate for cross margin and none in portfolio margin mode, so every use of it must handle a missing value. The plan card warns when the live position has no stop, when its stop differs from the plan's, or when its size risks more than the plan. Plans assume isolated margin, which the owner uses. If `marginMode` is anything other than `ISOLATED_MARGIN` (`REGULAR_MARGIN` is cross, `PORTFOLIO_MARGIN` is portfolio margin), every plan card and the account screen show a warning, and liquidation comparisons are skipped until the mode is isolated again.
 - **Portfolio guard.** Summed risk includes open positions, measured to their stop; without a stop, to the liquidation price; without either, the whole position margin counts as risk.
-- **Alerts.** On by default: a position without a stop, a position within 5% of its liquidation price (when Bybit reports one), the sync failing for 15 minutes, and the key's permission or expiry warnings.
+- **Alerts.** On by default: the account leaving isolated margin mode, a position without a stop, a position within 5% of its liquidation price (when Bybit reports one), the sync failing for 15 minutes, and the key's permission or expiry warnings.
 - **Stale sync.** When the sync fails, a stale-data banner appears, sizing keeps the last known equity with a warning, and position alerts pause until it recovers.
 
 ### Storage and API
@@ -733,7 +733,7 @@ Use these defaults until the owner changes them in Settings. Values marked *cali
 ### Open questions for the owner
 
 - [x] Which exchange will trades be placed on? Bybit (decided December 2026). It sets fees, leverage steps and margin tiers, and its account is synced read-only after v1.
-- [ ] Bybit account type for M9: a unified trading account is assumed. Should Swellchart read the main account or a dedicated sub-account, and will it use isolated margin as the plans assume?
+- [x] Bybit account for M9: the owner's main account, a unified trading account in isolated margin mode (decided December 2026).
 - [ ] Budget for Databento: run the cost estimate for the 1m backfill since 2017 before buying.
 - [ ] Platform plans: Supabase Pro is needed for the data volume; confirm the Railway and Vercel tiers for a 4 vCPU worker.
 - [ ] Account equity figure to size plans against.
