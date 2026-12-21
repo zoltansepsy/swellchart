@@ -8,12 +8,21 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from swellchart.data.timeframes import DURATION
-from swellchart.domain import PivotKind, Timeframe
+from swellchart.domain import PivotKind, Sensitivity, Timeframe
 from swellchart.settings import PriceScale
 from swellchart.swings.levels import LevelSpec, ThresholdMode
 from swellchart.swings.model import Pivot, confirmed_by
 from swellchart.swings.zigzag import ZigZag, ZigZagRun, detect_pivots
-from tests.swing_fakes import CountingOrder, FixedOrder, OhlcOrder, close, hl_bars, spec
+from tests.swing_fakes import (
+    CountingOrder,
+    FixedOrder,
+    OhlcOrder,
+    close,
+    hl_bars,
+    spec,
+    walk_rows,
+)
+from tests.test_swings_step import Rig, cold
 
 TF = Timeframe.H1
 PROPS = settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
@@ -136,3 +145,18 @@ def test_the_order_only_matters_when_it_is_asked(case: Case) -> None:
         asked.append(order.asked)
     if not asked[0] and not asked[1]:
         assert runs[0] == runs[1]
+
+
+@settings(max_examples=15, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(st.integers(0, 10_000), st.integers(100, 160), st.integers(5, 40))
+def test_replaying_the_step_bar_by_bar_equals_a_cold_start(seed: int, n: int, step: int) -> None:
+    rows = walk_rows(n, seed, step=step)
+    replay = Rig(0)
+    replay.rows = rows
+    for i in range(n):
+        replay.add(1)
+        replay.run(i)
+    reference = cold(rows, n, replay.config)
+    for sens in Sensitivity:
+        assert replay.rows_of(sens) == reference.rows_of(sens)
+        assert replay.state_of(sens) == reference.state_of(sens)

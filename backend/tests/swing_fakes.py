@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 
@@ -81,3 +82,21 @@ class CountingOrder:
 class OhlcOrder:
     def __call__(self, bar: BarRow) -> BarOrder:
         return ohlc_order(bar.o, bar.h, bar.l, bar.c)
+
+
+def walk_rows(n: int, seed: int, *, price: int = 1000, step: int = 30) -> list[tuple[float, ...]]:
+    """(o, h, l, c) rows of an integer random walk with real ranges, so every level finds pivots."""
+    rng = random.Random(seed)  # noqa: S311
+    rows: list[tuple[float, ...]] = []
+    for _ in range(n):
+        o = price
+        price = max(price + rng.randint(-step, step), 100)
+        rows.append(
+            (
+                float(o),
+                float(max(o, price) + rng.randint(0, 10)),
+                float(max(min(o, price) - rng.randint(0, 10), 1)),
+                float(price),
+            )
+        )
+    return rows
