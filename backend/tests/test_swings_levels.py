@@ -16,12 +16,32 @@ from swellchart.swings.levels import (
 D = Degree
 # (threshold, degree, scale) for coarse, medium, fine.
 DEFAULTS = {
-    Timeframe.W1: [("35%", D.CYCLE, "log"), ("20%", D.PRIMARY, "log"), ("10%", D.INTERMEDIATE, "linear")],
-    Timeframe.D1: [("20%", D.PRIMARY, "log"), ("10%", D.INTERMEDIATE, "linear"), ("5%", D.MINOR, "linear")],
-    Timeframe.H4: [("6atr", D.INTERMEDIATE, "linear"), ("4atr", D.MINOR, "linear"), ("2.5atr", D.MINUTE, "linear")],
-    Timeframe.H1: [("6atr", D.MINOR, "linear"), ("4atr", D.MINUTE, "linear"), ("2.5atr", D.MINUETTE, "linear")],
-    Timeframe.M15: [("4atr", D.MINUTE, "linear"), ("2.5atr", D.MINUETTE, "linear"), ("1.5atr", D.MINUETTE, "linear")],
-}  # fmt: skip
+    Timeframe.W1: [
+        ("35%", D.CYCLE, "log"),
+        ("20%", D.PRIMARY, "log"),
+        ("10%", D.INTERMEDIATE, "linear"),
+    ],
+    Timeframe.D1: [
+        ("20%", D.PRIMARY, "log"),
+        ("10%", D.INTERMEDIATE, "linear"),
+        ("5%", D.MINOR, "linear"),
+    ],
+    Timeframe.H4: [
+        ("6atr", D.INTERMEDIATE, "linear"),
+        ("4atr", D.MINOR, "linear"),
+        ("2.5atr", D.MINUTE, "linear"),
+    ],
+    Timeframe.H1: [
+        ("6atr", D.MINOR, "linear"),
+        ("4atr", D.MINUTE, "linear"),
+        ("2.5atr", D.MINUETTE, "linear"),
+    ],
+    Timeframe.M15: [
+        ("4atr", D.MINUTE, "linear"),
+        ("2.5atr", D.MINUETTE, "linear"),
+        ("1.5atr", D.MINUETTE, "linear"),
+    ],
+}
 
 
 @pytest.mark.parametrize("tf", list(DEFAULTS))
@@ -34,7 +54,7 @@ def test_the_default_table(tf: Timeframe) -> None:
 
 def test_one_minute_has_no_levels() -> None:
     assert level_specs(Timeframe.M1, AnalysisSettings()) == ()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="15m and above"):
         degree_for(Timeframe.M1, Sensitivity.MEDIUM)
 
 

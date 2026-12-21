@@ -17,14 +17,14 @@ from tests.data_fakes import T0, minute_bars
 
 
 def hl_bars(
-    rows: Sequence[tuple[float, ...]],
+    rows: Sequence[Sequence[float]],
     *,
     tf: Timeframe = Timeframe.H1,
     start: datetime = T0,
     spikes: Iterable[int] = (),
 ) -> pl.DataFrame:
     """A row is (h, l), with o = c = (h + l) / 2, or (o, h, l, c)."""
-    full = []
+    full: list[tuple[float, ...]] = []
     for row in rows:
         if len(row) == 2:
             h, low = row
