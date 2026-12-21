@@ -36,7 +36,7 @@ export function StaleDataBanner({
   if (feeds.length === 1) {
     const [feed] = feeds
     const since = feed!.lastBarClose
-      ? `no new bar since ${formatClock(feed!.lastBarClose, new Date(), timeZone)}`
+      ? `no new bar since ${formatClock(feed!.lastBarClose, undefined, timeZone)}`
       : 'no new bars'
     lines.push(`${feed!.name}: ${since}. ${paused}`)
   } else if (feeds.length > 1) {
@@ -79,27 +79,21 @@ export function ConnectedStaleBanner({ className }: { className?: string }) {
     [data],
   )
 
-  // Disconnected counts only after 10 s, so a quick blip does not flash a banner.
-  const [graceOver, setGraceOver] = useState(false)
+  // A lost connection counts only after 10 s, so a quick blip does not flash a banner.
+  const [expiredFor, setExpiredFor] = useState<number | null>(null)
   useEffect(() => {
-    if (since === null) {
-      setGraceOver(false)
-      return undefined
-    }
-    const remaining = since + DISCONNECT_GRACE_MS - Date.now()
-    if (remaining <= 0) {
-      setGraceOver(true)
-      return undefined
-    }
-    setGraceOver(false)
-    const timer = setTimeout(() => setGraceOver(true), remaining)
+    if (since === null) return undefined
+    const timer = setTimeout(
+      () => setExpiredFor(since),
+      Math.max(0, since + DISCONNECT_GRACE_MS - Date.now()),
+    )
     return () => clearTimeout(timer)
   }, [since])
 
   return (
     <StaleDataBanner
       feeds={feeds}
-      disconnected={since !== null && graceOver}
+      disconnected={since !== null && expiredFor === since}
       className={className}
     />
   )
