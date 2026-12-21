@@ -1,0 +1,68 @@
+# Swellchart
+
+A single-user web app that keeps a ledger of open price gaps, generates competing Elliott Wave
+counts across timeframes, and turns each count into a trade plan whose stop sits at the price that
+invalidates the count. It suggests and alerts; it never places orders.
+
+- Design: [docs/technical-specification.md](docs/technical-specification.md)
+- Assumptions and decisions: [docs/decisions.md](docs/decisions.md)
+
+## Layout
+
+| Path | What | Deployed to |
+| --- | --- | --- |
+| `backend/` | Python 3.12 package `swellchart`: FastAPI app, APScheduler worker, engines | Railway (api, worker) |
+| `web/` | React, TypeScript, Vite, Tailwind, shadcn/ui, Lightweight Charts, Storybook | Vercel |
+| `supabase/` | Supabase CLI project: config and SQL migrations | Supabase |
+| `docs/` | Specification and decision log | |
+
+The engine modules follow the spec's sections and milestones: `data` (M1), `gaps` (M2), `swings`
+(M3), `waves` (M4, M5), `planner` and `alerts` (M6), `backtest` (M7), `copilot` (M8). The live
+worker and the backtester share one pipeline, `swellchart.pipeline`.
+
+## Local development
+
+Requirements: [uv](https://docs.astral.sh/uv/), Node 24 with corepack (pnpm), Docker, and the
+[Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started).
+
+```sh
+# 1. Supabase (Postgres, Auth, Realtime, Storage) with the migrations applied
+supabase start
+supabase status            # prints the anon key, service role key and URLs
+
+# 2. Create the owner once: add a user in Studio (http://127.0.0.1:54323) under
+#    Authentication, then register it as the owner (sign-ups are disabled):
+#    insert into private.app_owner (user_id) values ('<the user id>');
+
+# 3. Backend
+cp .env.example .env       # fill in OWNER_USER_ID and the keys from `supabase status`
+cd backend && uv sync
+uv run swellchart-api      # http://localhost:8000, docs at /docs
+uv run swellchart-worker
+
+# 4. Web app
+cd web && cp .env.example .env.local   # fill in VITE_SUPABASE_ANON_KEY
+corepack pnpm install
+corepack pnpm dev          # http://localhost:5173; the first sign-in enrolls TOTP
+corepack pnpm storybook    # http://localhost:6006
+```
+
+To run the API and worker in containers instead, use `docker compose up --build` after
+`supabase start`. Stop everything afterwards with `docker compose down` and `supabase stop`.
+
+## Checks
+
+The same checks run in CI (`.github/workflows/ci.yml`):
+
+```sh
+cd backend && uv run ruff format --check . && uv run ruff check . && uv run mypy src tests && uv run pytest
+cd web && corepack pnpm format:check && corepack pnpm lint --deny-warnings && corepack pnpm typecheck \
+  && corepack pnpm test && corepack pnpm build
+supabase db start && supabase db lint --schema public,private --fail-on error
+```
+
+## Schema changes
+
+Add a migration with `supabase migration new <name>`, apply it locally with `supabase db reset`, and
+keep `backend/src/swellchart/domain.py` in step with any changed check constraint. Push to the hosted
+project with `supabase db push`.

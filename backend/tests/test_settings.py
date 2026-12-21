@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from pydantic import ValidationError
+
+from swellchart.domain import Degree, InvalidationTrigger, Timeframe
+from swellchart.settings import AppSettings
+
+
+def test_defaults_match_the_spec() -> None:
+    s = AppSettings()
+    assert s.risk.risk_per_trade == 0.01
+    assert s.risk.risk_per_trade_cap == 0.02
+    assert s.risk.max_leverage == 10
+    assert s.risk.liquidation_safety_multiple == 2.0
+    assert s.risk.margin_budget_per_trade == 0.20
+    assert s.risk.min_reward_to_risk == 2.0
+    assert s.risk.min_relative_confidence == 0.35
+    assert (s.risk.fee_per_side, s.risk.slippage) == (0.0005, 0.0002)
+    assert s.swings.atr_multiples == [1.5, 2.5, 4.0, 6.0]
+    assert s.swings.percent_levels == [0.05, 0.10, 0.20, 0.35]
+    assert (s.waves.beam_width, s.waves.stored_per_timeframe, s.waves.shown_per_timeframe) == (
+        200,
+        20,
+        5,
+    )
+    assert s.waves.fib_sigma == 0.05
+    assert s.waves.confidence_temperature == 0.1
+    assert s.waves.flat_min_b_retracement == 0.90
+    assert s.waves.invalidation_trigger is InvalidationTrigger.TRADE_THROUGH
+    assert s.waves.price_scale[Degree.PRIMARY] == "log"
+    assert s.waves.price_scale[Degree.INTERMEDIATE] == "linear"
+    assert s.gaps.min_session_gap_pct == 0.002
+    assert s.gaps.min_maintenance_gap_pct == 0.0015
+    assert s.gaps.markets == ["BTC", "ES", "NQ", "GC", "CL"]
+    assert s.alerts.dedupe_window_minutes == 30
+    assert s.data.timeframes == [
+        Timeframe.W1,
+        Timeframe.D1,
+        Timeframe.H4,
+        Timeframe.H1,
+        Timeframe.M15,
+    ]
+    assert s.data.one_minute_days_in_postgres == 90
+
+
+def test_overrides_merge_over_defaults_per_section() -> None:
+    s = AppSettings.from_overrides({"risk": {"max_leverage": 3}})
+    assert s.risk.max_leverage == 3
+    assert s.risk.risk_per_trade == 0.01
+    assert s.waves.beam_width == 200
+
+
+def test_unknown_setting_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        AppSettings.from_overrides({"risk": {"leverage": 3}})
+
+
+@given(st.floats(min_value=0.0001, max_value=0.5))
+def test_risk_never_exceeds_the_hard_cap(risk: float) -> None:
+    try:
+        s = AppSettings.from_overrides({"risk": {"risk_per_trade": risk}})
+    except ValidationError:
+        assert risk > 0.02
+    else:
+        assert s.risk.risk_per_trade <= 0.02

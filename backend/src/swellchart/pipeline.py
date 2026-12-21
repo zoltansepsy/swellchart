@@ -1,0 +1,42 @@
+"""The analysis pipeline run on every closed bar (spec: Core loop).
+
+The live worker and the backtester both call `run_bar_close`, so live and historical results come
+from one implementation. Each module adds its step to `STEPS` as it is built, in core-loop order:
+data quality and resampling (M1), gaps and FVGs (M2), swings (M3), wave search and targets
+(M4, M5), plans (M6), alerts (M6).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Protocol
+
+from swellchart.domain import Timeframe
+from swellchart.settings import AppSettings
+
+
+@dataclass(slots=True)
+class BarClose:
+    instrument: str
+    timeframe: Timeframe
+    # Analysis as of this time may only use data, and pivots, confirmed by it.
+    as_of: datetime
+    settings: AppSettings
+    # Results of earlier steps, keyed by step name, for later steps to read.
+    results: dict[str, Any] = field(default_factory=dict)
+
+
+class Step(Protocol):
+    name: str
+
+    def __call__(self, bar: BarClose) -> Any: ...
+
+
+STEPS: list[Step] = []
+
+
+def run_bar_close(bar: BarClose, steps: list[Step] | None = None) -> BarClose:
+    for step in STEPS if steps is None else steps:
+        bar.results[step.name] = step(bar)
+    return bar

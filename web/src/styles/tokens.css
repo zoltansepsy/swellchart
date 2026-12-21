@@ -1,0 +1,107 @@
+/*
+ * Design tokens (spec: UI, alerts and API → Visual language).
+ *
+ * Draft values: they are approved together with the M0 mockups, then frozen. Colour is semantic
+ * only, so every colour is defined once here and nowhere else.
+ *
+ * Themes: dark is the default (`.dark` on <html>), light is the same tokens without it.
+ * Palettes: `data-palette="colorblind"` on <html> swaps bull and bear to blue and orange.
+ *
+ * Naming: the spec's `accent` token (selection, focus, primary actions) is shadcn's `--primary`
+ * and `--ring`. shadcn's own `--accent` is the quiet hover surface in menus and lists.
+ */
+
+/* Light theme ------------------------------------------------------------------------------ */
+:root {
+  --background: oklch(0.985 0.002 265);
+  --foreground: oklch(0.2 0.006 265);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.2 0.006 265);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.2 0.006 265);
+  --primary: oklch(0.5 0.17 262);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.95 0.003 265);
+  --secondary-foreground: oklch(0.25 0.006 265);
+  --muted: oklch(0.95 0.003 265);
+  --muted-foreground: oklch(0.48 0.01 265);
+  --accent: oklch(0.94 0.004 265);
+  --accent-foreground: oklch(0.2 0.006 265);
+  --destructive: oklch(0.52 0.2 25);
+  --border: oklch(0.2 0.006 265 / 12%);
+  --input: oklch(0.2 0.006 265 / 16%);
+  --ring: oklch(0.5 0.17 262);
+  --radius: 0.5rem;
+
+  /* Market semantics */
+  --bull: oklch(0.52 0.14 150);
+  --bear: oklch(0.53 0.2 25);
+  --invalidation: oklch(0.52 0.22 350);
+  --target: oklch(0.52 0.1 205);
+  --gap-cme: oklch(0.5 0.18 295);
+  --gap-fvg: oklch(0.55 0.06 280);
+  --warning: oklch(0.55 0.13 70);
+
+  /* One hue per ranked scenario; scenario-1 is the leading count. */
+  --scenario-1: oklch(0.35 0.02 265);
+  --scenario-2: oklch(0.52 0.13 235);
+  --scenario-3: oklch(0.5 0.12 120);
+  --scenario-4: oklch(0.52 0.17 320);
+  --scenario-5: oklch(0.55 0.13 50);
+
+  /* Chart surface */
+  --chart-background: oklch(1 0 0);
+  --chart-grid: oklch(0.2 0.006 265 / 6%);
+  --chart-text: oklch(0.48 0.01 265);
+}
+
+/* Dark theme (default): deep neutral grey, not pure black --------------------------------- */
+.dark {
+  --background: oklch(0.185 0.005 265);
+  --foreground: oklch(0.95 0.003 265);
+  --card: oklch(0.215 0.005 265);
+  --card-foreground: oklch(0.95 0.003 265);
+  --popover: oklch(0.235 0.006 265);
+  --popover-foreground: oklch(0.95 0.003 265);
+  --primary: oklch(0.72 0.14 262);
+  --primary-foreground: oklch(0.18 0.01 265);
+  --secondary: oklch(0.26 0.006 265);
+  --secondary-foreground: oklch(0.95 0.003 265);
+  --muted: oklch(0.26 0.006 265);
+  --muted-foreground: oklch(0.72 0.01 265);
+  --accent: oklch(0.27 0.007 265);
+  --accent-foreground: oklch(0.95 0.003 265);
+  --destructive: oklch(0.7 0.18 25);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.72 0.14 262);
+
+  --bull: oklch(0.74 0.16 150);
+  --bear: oklch(0.7 0.18 25);
+  --invalidation: oklch(0.72 0.19 350);
+  --target: oklch(0.78 0.11 205);
+  --gap-cme: oklch(0.72 0.15 295);
+  --gap-fvg: oklch(0.66 0.05 280);
+  --warning: oklch(0.82 0.14 80);
+
+  --scenario-1: oklch(0.93 0.01 265);
+  --scenario-2: oklch(0.76 0.12 235);
+  --scenario-3: oklch(0.8 0.13 120);
+  --scenario-4: oklch(0.74 0.15 320);
+  --scenario-5: oklch(0.78 0.11 50);
+
+  --chart-background: oklch(0.185 0.005 265);
+  --chart-grid: oklch(1 0 0 / 5%);
+  --chart-text: oklch(0.72 0.01 265);
+}
+
+/* Colour-blind palette: blue and orange instead of green and red -------------------------- */
+:root[data-palette='colorblind'] {
+  --bull: oklch(0.5 0.15 245);
+  --bear: oklch(0.56 0.15 50);
+}
+
+.dark[data-palette='colorblind'] {
+  --bull: oklch(0.72 0.13 245);
+  --bear: oklch(0.76 0.15 55);
+}

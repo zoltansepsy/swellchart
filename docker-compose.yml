@@ -1,0 +1,21 @@
+# Local api and worker. Postgres, Auth, Realtime and Storage come from the Supabase CLI:
+# run `supabase start` first (see README). The web app runs with `pnpm dev` in web/.
+services:
+  api:
+    build: ./backend
+    command: swellchart-api
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@host.docker.internal:54322/postgres
+      SUPABASE_URL: http://host.docker.internal:54321
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["8000:8000"]
+
+  worker:
+    build: ./backend
+    command: swellchart-worker
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@host.docker.internal:54322/postgres
+      SUPABASE_URL: http://host.docker.internal:54321
+    extra_hosts: ["host.docker.internal:host-gateway"]
