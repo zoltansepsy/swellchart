@@ -11,6 +11,7 @@ from swellchart.settings import AppSettings
 
 def test_defaults_match_the_spec() -> None:
     s = AppSettings()
+    assert s.risk.equity_source == "manual"
     assert s.risk.risk_per_trade == 0.01
     assert s.risk.risk_per_trade_cap == 0.02
     assert s.risk.max_leverage == 10

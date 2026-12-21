@@ -14,7 +14,8 @@ This document is written for a coding agent. Follow the milestones in order, use
 | --- | --- |
 | Chart input | OHLCV market data pulled from APIs and analysed in code. No screenshot or vision input in v1. |
 | Users | One user, the owner. Single login, no multi-tenancy, no billing. |
-| Execution | Suggest and alert only. No order placement, no exchange API keys with trade permission. |
+| Execution | Suggest and alert only. No order placement, no exchange API keys with trade permission. This still holds once the Bybit account is connected. |
+| Exchange account | Bybit. After v1, a read-only Bybit integration syncs equity, positions and fills (see Bybit account sync). Plans already target the Bybit BTCUSDT perpetual. |
 | Gap scope | Legacy open BTC CME gaps; gaps on CME markets that still close (ES, NQ, GC, CL and similar); gaps across CME crypto maintenance windows; fair value gaps (FVGs) on any chart. |
 | First instrument | BTC. CME BTC futures for gaps; spot and perpetual for wave analysis and trade plans. Everything else is instrument-agnostic. |
 | Interface | A professionally designed, responsive web app with polished charts, plus Telegram alerts. UX quality is a first-class requirement (see UI, alerts and API). |
@@ -34,6 +35,7 @@ This document is written for a coding agent. Follow the milestones in order, use
 ### Out of scope for v1
 
 - Order execution, exchange keys with trade or withdrawal permission, bots.
+- Exchange account sync. The read-only Bybit integration follows v1 (see Bybit account sync).
 - Multiple users, SaaS, payments.
 - Reading chart screenshots.
 - News, sentiment, on-chain data, options analytics.
@@ -73,7 +75,7 @@ The worker writes every result to Postgres and adds a row to the event table; Su
 | Alerts | Telegram Bot API |
 | AI | Anthropic API with tool use |
 | Deployment | Vercel: web app, with a preview deployment per pull request. Railway: api and worker services (worker default 4 vCPU, 8 GB), plus a backtest service started on demand so backtests never slow live analysis. Supabase Pro: Postgres, Auth, Realtime, Storage and backups. Local development: Docker Compose plus the Supabase CLI. |
-| Secrets | Each platform’s own secret store: Railway variables hold the Databento, Anthropic, Telegram and Supabase service keys; Vercel holds only the Supabase URL and public anon key. No exchange keys in v1; any future one must be read-only, never trade or withdraw. |
+| Secrets | Each platform’s own secret store: Railway variables hold the Databento, Anthropic, Telegram and Supabase service keys; Vercel holds only the Supabase URL and public anon key. No exchange keys in v1. The Bybit key that follows v1 is read-only, is held only by the worker, and is checked on every start (see Bybit account sync). |
 
 ## Data layer
 
@@ -399,7 +401,7 @@ Stop = invalidation price plus a buffer on the far side, buffer = max(0.25 × AT
 q = \frac{E \cdot r}{|P_{entry} - P_{stop}| + c}
 ```
 
-where E is account equity (entered by the owner), r the risk per trade (default 1%, hard cap 2%), and c the per-unit cost of fees on both sides plus slippage.
+where E is account equity (entered by the owner; read from Bybit once the account sync exists), r the risk per trade (default 1%, hard cap 2%), and c the per-unit cost of fees on both sides plus slippage.
 
 1. Notional = q × entry price.
 2. Margin budget per trade = 20% of equity by default. Leverage = notional ÷ margin budget, rounded up to the exchange’s step with a minimum of 1×, capped at the max leverage setting (default 10×). If the cap binds, reduce the size and report the lower risk.
@@ -557,6 +559,7 @@ The copilot is a Claude model (model name in settings) that answers questions ab
 - `get_trade_plan(id)` and `list_plans(status)`
 - `get_candles(instrument, timeframe, range)`, downsampled to at most 300 bars
 - `compute_sizing(entry, stop, equity, risk_pct, leverage_cap)`, which calls `/sizing`
+- After the Bybit account sync: `get_account_summary()` for equity, open positions and recent fills
 
 ### Behaviour rules (system prompt)
 
@@ -624,6 +627,51 @@ Per setup type and per confidence bucket: number of plans per month, win rate, a
 
 - [ ] Running on Vercel, Railway and Supabase, with TOTP sign-in, the heartbeat alert and the 1m Parquet archive in place.
 
+## Bybit account sync (after v1)
+
+After v1, Swellchart connects to the owner's Bybit account with a read-only API key. Plans are then sized on real equity, the journal fills itself from executions, and open positions show on the chart. The app still never places, changes or cancels orders, and never changes leverage, margin mode or transfers funds.
+
+### Key and permissions
+
+- The owner creates a Bybit V5 API key with read-only access and binds it to the worker's static outbound IP address where Railway provides one.
+- The key is a Railway variable on the worker only (`BYBIT_API_KEY`, `BYBIT_API_SECRET`). The API and the web app never see it; they read synced data from Postgres.
+- On every start and once a day, the worker calls `GET /v5/user/query-api` ([Bybit docs](https://bybit-exchange.github.io/docs/v5/user/apikey-info)). If `readOnly` is not 1, it stops the sync, discards the key from memory and sends an always-on alert.
+- A key without a bound IP expires after 90 days, and 7 days after a password change ([Bybit docs](https://bybit-exchange.github.io/docs/v5/user/create-subuid-apikey)). The same call returns `expiredAt`; alert 14 days before it, and again 2 days before.
+- The account client exposes read methods only. A test fails if any order, position-setting or transfer endpoint is reachable from it.
+
+### What it reads
+
+| Data | Bybit V5 source | Used for |
+| --- | --- | --- |
+| Wallet balance and equity (unified account) | `GET /v5/account/wallet-balance`, private `wallet` stream | Equity for sizing, portfolio guard |
+| Open positions | `GET /v5/position/list`, private `position` stream | Chart lines, plan warnings, portfolio guard |
+| Executions | `GET /v5/execution/list`, private `execution` stream | Journal fills |
+| Fee tier | `GET /v5/account/fee-rate` | Fees per side in sizing and backtests |
+| Risk limit tiers | `GET /v5/market/risk-limit` (public, already read in M1) | Maintenance margin rate for liquidation |
+
+Private streams drive live updates; a REST reconciliation every 5 minutes catches anything a stream missed. Calls go through `ccxt` like the market data.
+
+### How the app uses it
+
+- **Equity.** E in the sizing formula is the account's total equity in USD unless the owner sets a manual figure. Settings shows the source and the last sync time.
+- **Fees.** Fee per side follows the account's fee tier instead of the default.
+- **Journal.** Executions on a plan's instrument during the plan's lifetime are proposed as matches: an opening fill on the plan's side marks it taken, with its fill price; closing fills give the exit price. The owner confirms or edits each match. Manual entry stays available.
+- **Positions.** The chart draws an open position's entry, liquidation price and any stop or take-profit set on Bybit. The plan card warns when the live position has no stop, when its stop or liquidation differs from the plan's, or when its size risks more than the plan.
+- **Portfolio guard.** Summed risk includes open positions, measured to their stop, or to liquidation when they have none.
+- **Alerts.** On by default: a position without a stop, a position within 5% of its liquidation price, the sync failing for 15 minutes, and the key's permission or expiry warnings.
+- **Stale sync.** When the sync fails, a stale-data banner appears, sizing keeps the last known equity with a warning, and position alerts pause until it recovers.
+
+### Storage and API
+
+| Table | Key columns |
+| --- | --- |
+| `exchange_account` | id, venue, label, read\_only, ip\_bound, key\_expires\_at, last\_sync\_at, status |
+| `account_snapshot` | account\_id, ts, equity\_usd, available\_usd, margin\_used\_usd |
+| `position` | account\_id, instrument\_id, ts, side, qty, entry\_price, liq\_price, stop, take\_profit, unrealised\_pnl |
+| `execution` | account\_id, exec\_id (unique), instrument\_id, ts, side, qty, price, fee, order\_id, trade\_plan\_id |
+
+`journal` gains the ids of its matched executions. New read endpoints: `GET /account` (equity, sync status, key checks), `GET /positions` and `GET /executions`; `POST /executions/{id}/match` confirms or changes a journal match.
+
 ## Milestones
 
 Build in this order. Each milestone ends with a demo to the owner and its tests passing; do not start the wave engine (M4) until data, gaps and swings (M1–M3) are solid.
@@ -637,6 +685,10 @@ Build in this order. Each milestone ends with a demo to the owner and its tests 
 7. **M6 Plans and alerts.** Trade planner, plan cards, journal, Telegram alerts.
 8. **M7 Backtester.** Walk-forward replay, metrics, calibration, weight tuning, report screen.
 9. **M8 Copilot.** Tools, system prompt, number check, daily brief.
+
+After v1:
+
+10. **M9 Bybit account sync.** Read-only key check, equity, positions, executions and fee tier; journal matching; positions on the chart and plan cards; account alerts.
 
 ## Config defaults and open questions
 
@@ -665,6 +717,7 @@ Use these defaults until the owner changes them in Settings. Values marked *cali
 | Timeframes | 1w, 1d, 4h, 1h, 15m |  |
 | Wave-analysis series for BTC | Binance BTCUSDT spot, Bitstamp daily before Aug 2017 |  |
 | Plan instrument | Bybit BTCUSDT perpetual |  |
+| Equity source | Manual | Bybit once the account sync exists (M9) |
 | Gap markets | CME BTC, ES, NQ, GC, CL | ETH and SOL later |
 | Alert dedupe window | 30 minutes |  |
 | Confidence temperature T | 0.1 | *calibrate* |
@@ -676,7 +729,8 @@ Use these defaults until the owner changes them in Settings. Values marked *cali
 
 ### Open questions for the owner
 
-- [ ] Which exchange will trades be placed on? This sets fees, leverage steps and margin tiers (default Bybit).
+- [x] Which exchange will trades be placed on? Bybit (decided December 2026). It sets fees, leverage steps and margin tiers, and its account is synced read-only after v1.
+- [ ] Bybit account type for M9: a unified trading account is assumed. Should Swellchart read the main account or a dedicated sub-account?
 - [ ] Budget for Databento: run the cost estimate for the 1m backfill since 2017 before buying.
 - [ ] Platform plans: Supabase Pro is needed for the data volume; confirm the Railway and Vercel tiers for a 4 vCPU worker.
 - [ ] Account equity figure to size plans against.
@@ -687,6 +741,8 @@ Use these defaults until the owner changes them in Settings. Values marked *cali
 
 - [CME Group: 24/7 cryptocurrency futures and options launch (1 June 2026)](https://www.cmegroup.com/media-room/press-releases/2026/6/01/cme_group_announceslaunchof247cryptocurrencyfuturesandoptionstra.html)
 - [CME Group: cryptocurrency futures and options expansion to 24/7, client overview](https://www.cmegroup.com/markets/cryptocurrencies/files/client-facing-cryptocurrency-futures-and-options-expansion-to-24-7-trading.pdf)
+- [Bybit V5 API: API key information](https://bybit-exchange.github.io/docs/v5/user/apikey-info)
+- [Bybit V5 API: key expiry without IP binding](https://bybit-exchange.github.io/docs/v5/user/create-subuid-apikey)
 - [Databento: CME Globex MDP 3.0 dataset](https://databento.com/docs/venues-and-datasets/glbx-mdp3.md)
 - [Databento: futures data](https://databento.com/futures)
 - [Supabase: TimescaleDB deprecated on Postgres 17](https://supabase.com/docs/guides/database/extensions/timescaledb)
