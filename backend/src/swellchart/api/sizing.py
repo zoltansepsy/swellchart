@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import dataclasses
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from swellchart.api.auth import UserDep
+from swellchart.data.perps import (
+    PerpFacts,
+    PerpReader,
+    get_perp_reader,
+    live_funding_rate,
+    live_perp_spec,
+)
 from swellchart.db import UserSettingsStore, get_user_settings_store
 from swellchart.domain import Side
 from swellchart.planner.exchange import BYBIT_BTCUSDT_PERP, PerpSpec
@@ -33,13 +41,32 @@ def _refusal(code: str, message: str) -> HTTPException:
     )
 
 
-def get_perp_spec() -> PerpSpec:
-    """The plan instrument's contract spec. #9 replaces this with live risk tiers, falling back to
-    the default table."""
-    return BYBIT_BTCUSDT_PERP
+PerpReaderDep = Annotated[PerpReader, Depends(get_perp_reader)]
+
+
+def get_perp_facts(reader: PerpReaderDep) -> PerpFacts:
+    """What the worker stored for the plan instrument: Bybit risk tiers and funding (#9)."""
+    return reader.perp_facts(BYBIT_BTCUSDT_PERP.key)
+
+
+PerpFactsDep = Annotated[PerpFacts, Depends(get_perp_facts)]
+
+
+def get_perp_spec(facts: PerpFactsDep) -> PerpSpec:
+    """The plan instrument's contract spec: Bybit's live risk tiers and funding interval when the
+    worker has stored them, else the default table."""
+    return live_perp_spec(BYBIT_BTCUSDT_PERP, facts)
 
 
 PerpSpecDep = Annotated[PerpSpec, Depends(get_perp_spec)]
+
+
+def get_funding_rate(facts: PerpFactsDep) -> float | None:
+    """The current funding rate when the worker stored it in the last 15 minutes."""
+    return live_funding_rate(facts, now=datetime.now(UTC))
+
+
+FundingRateDep = Annotated[float | None, Depends(get_funding_rate)]
 
 
 class SizingIn(BaseModel):
@@ -90,7 +117,13 @@ class SizingOut(BaseModel):
 
 
 @router.post("/sizing")
-def sizing(member: UserDep, body: SizingIn, store: UserStoreDep, spec: PerpSpecDep) -> SizingOut:
+def sizing(
+    member: UserDep,
+    body: SizingIn,
+    store: UserStoreDep,
+    spec: PerpSpecDep,
+    live_funding: FundingRateDep,
+) -> SizingOut:
     """Deterministic size, leverage and liquidation for the given inputs. Saves nothing."""
     settings = UserSettings.from_overrides(store.load_overrides(member.user_id))
     overrides = body.model_dump(
@@ -117,7 +150,7 @@ def sizing(member: UserDep, body: SizingIn, store: UserStoreDep, spec: PerpSpecD
         entry=body.entry,
         stop=body.stop,
         equity_usd=equity,
-        funding_rate=body.funding_rate,
+        funding_rate=body.funding_rate if body.funding_rate is not None else live_funding,
         holding_hours=body.holding_hours,
     )
     try:
