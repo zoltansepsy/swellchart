@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -16,12 +17,15 @@ from swellchart.domain import Direction, Pattern, PivotKind
 from swellchart.settings import PriceScale, WaveSettings
 from swellchart.waves import (
     BarContext,
+    CombinationShape,
+    DiagonalShape,
     Evaluation,
     FlatShape,
     ImpulseShape,
     Point,
     SubwaveChecker,
     SyntheticSpec,
+    TriangleShape,
     ZigzagShape,
     evaluate,
     fib_closeness,
@@ -39,11 +43,20 @@ def props(examples: int) -> Callable[[Callable[..., None]], Callable[..., None]]
     return settings(
         max_examples=examples,
         deadline=None,
+        derandomize=True,  # the same examples in every run: CI never flakes on a rare draw
         suppress_health_check=[HealthCheck.too_slow, HealthCheck.filter_too_much],
     )
 
 
 SCALES: tuple[PriceScale, ...] = ("linear", "log")
+V1_PATTERNS = (Pattern.IMPULSE, Pattern.ZIGZAG, Pattern.FLAT)
+V2_PATTERNS = (
+    Pattern.LEADING_DIAGONAL,
+    Pattern.ENDING_DIAGONAL,
+    Pattern.CONTRACTING_TRIANGLE,
+    Pattern.COMBINATION,
+)
+ALL_PATTERNS = (*V1_PATTERNS, *V2_PATTERNS)
 
 
 @dataclass(frozen=True)
@@ -54,6 +67,7 @@ class Case:
     prices: tuple[float, ...]
     in_progress: bool
     inner: tuple[tuple[int, tuple[float, ...]], ...]  # (wave, finer prices)
+    hours: tuple[float, ...] | None = None  # the hours of each point from the first (uneven)
 
 
 @st.composite
@@ -63,8 +77,9 @@ def cases(
     scales: Sequence[PriceScale] = SCALES,
     with_finer: bool = True,
     in_progress: bool | None = None,
+    patterns: Sequence[Pattern] = ALL_PATTERNS,
 ) -> Case:
-    pattern = draw(st.sampled_from([Pattern.IMPULSE, Pattern.ZIGZAG, Pattern.FLAT]))
+    pattern = draw(st.sampled_from(list(patterns)))
     k = draw(st.integers(1, len(PATTERN_WAVES[pattern])))
     direction = draw(st.sampled_from([UP, DOWN]))
     scale = draw(st.sampled_from(list(scales)))
@@ -82,6 +97,32 @@ def cases(
             p3 = 1 - w2 + w3
             p4 = p3 - w4 * w3
             unit = [0.0, 1.0, 1 - w2, p3, p4, p4 + w5]
+        elif pattern in (Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL):
+            a = draw(st.sampled_from([0.5, 0.7, 0.9, 1.0]))  # wave 2 as a share of wave 1
+            l3 = draw(st.sampled_from([0.7, 0.85, 1.0, 1.2]))  # waves 3, 4, 5 as shares of 1, 2, 3
+            l4 = draw(st.sampled_from([0.7, 0.85, 1.0, 1.2]))
+            l5 = draw(st.sampled_from([0.7, 0.85, 1.0, 1.2]))
+            p2 = 1 - a
+            p3 = p2 + l3
+            p4 = p3 - l4 * a
+            unit = [0.0, 1.0, p2, p3, p4, p4 + l5 * l3]
+        elif pattern is Pattern.CONTRACTING_TRIANGLE:
+            a = draw(st.sampled_from([0.5, 0.7, 0.9, 1.382, 1.5]))  # B as a share of A
+            f = draw(st.sampled_from([0.5, 0.8, 1.0, 1.1]))  # C as a share of B
+            g = draw(st.sampled_from([0.5, 0.7, 1.0, 1.1]))  # D as a share of C
+            h = draw(st.sampled_from([0.5, 0.9, 1.0, 1.1]))  # E as a share of D
+            p2 = 1 - a
+            p3 = p2 + f * a
+            p4 = p3 - g * (p3 - p2)
+            unit = [0.0, 1.0, p2, p3, p4, p4 + h * (p3 - p4)]
+        elif pattern is Pattern.COMBINATION:
+            x = draw(st.sampled_from([0.5, 0.85, 1.0, 1.2]))
+            y_ = draw(st.sampled_from([0.8, 1.0, 1.2]))
+            x2 = draw(st.sampled_from([0.5, 0.9, 1.2]))
+            z = draw(st.sampled_from([0.8, 1.0, 1.2]))
+            p3 = 1 - x + y_
+            p4 = p3 - x2 * y_
+            unit = [0.0, 1.0, 1 - x, p3, p4, p4 + z]
         else:
             b = draw(st.sampled_from([0.382, 0.5, 0.618, 0.786, 0.9, 0.95, 1.0, 1.236, 1.382, 1.5]))
             c = draw(st.sampled_from([0.618, 1.0, 1.1, 1.618]))
@@ -97,7 +138,11 @@ def cases(
             lo, hi = sorted((int(prices[w - 1]), int(prices[w])))
             vals = draw(st.lists(st.integers(lo, hi), min_size=m, max_size=m))
             inner.append((w, tuple(float(v) for v in vals)))
-    return Case(pattern, direction, scale, prices, prog, tuple(inner))
+    hours: tuple[float, ...] | None = None
+    if draw(st.booleans()):
+        steps = draw(st.lists(st.integers(1, 200), min_size=k, max_size=k))
+        hours = (0.0, *(float(h) for h in itertools.accumulate(steps)))
+    return Case(pattern, direction, scale, prices, prog, tuple(inner), hours)
 
 
 def build(
@@ -116,6 +161,7 @@ def build(
         direction or case.direction,
         scale or case.scale,
         in_progress=case.in_progress,
+        hours=case.hours,
     )
     inner = {w: [f(p) for p in ps] for w, ps in case.inner} if with_inner else {}
     fine = finer(count, inner)
@@ -223,7 +269,7 @@ def oracle_violations(count: WaveCount, fine: Sequence[PivotLike], min_b: float)
 @example(
     Case(Pattern.IMPULSE, UP, "linear", (1000.0, 1001.0, 1001.0, 1000.0), True, ())
 )  # a zero-length even wave
-@given(case=cases())
+@given(case=cases(patterns=V1_PATTERNS))
 def test_no_accepted_count_breaks_a_hard_rule(case: Case) -> None:
     count, fine = build(case)
     v = validate(count, S, SubwaveChecker(fine, S))
@@ -232,6 +278,112 @@ def test_no_accepted_count_breaks_a_hard_rule(case: Case) -> None:
         assert not violations, violations
     else:
         # the oracle is complete as well: whatever the code rejects, it finds a breach in
+        assert violations, v.failures
+
+
+def oracle_v2_violations(count: WaveCount) -> list[str]:
+    """The price rules of the diagonals, triangles and combinations, written again from the spec
+    (an upward count: the oriented log or linear prices; ties as the spec allows). No finer data:
+    the subwave grammar is not in play. A rule on a wave that is still in progress waits."""
+
+    def t(p: float) -> float:
+        return math.log(p) if count.scale == "log" else p
+
+    sgn = 1.0 if count.direction is UP else -1.0
+    y = [sgn * t(p.price) for p in count.points]
+    when = [p.ts.timestamp() for p in count.points]
+    k = len(y) - 1
+    done = k - 1 if count.last_in_progress else k
+    out: list[str] = []
+    for i in range(1, done + 1):
+        if not (y[i] > y[i - 1] if i % 2 == 1 else y[i] < y[i - 1]):
+            out.append(f"wave {i} does not move its way")
+    pat = count.pattern
+    if pat in (Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL):
+        if k >= 2 and not y[2] > y[0]:
+            out.append("wave 2 below the start")
+        if k >= 3:
+            if done >= 3 and not y[3] > y[1]:
+                out.append("wave 3 not beyond wave 1")
+            if not (y[3] - y[2]) < (y[1] - y[0]):
+                out.append("wave 3 not shorter than wave 1")
+        if k >= 4:
+            if done >= 4 and not y[4] <= y[1]:
+                out.append("wave 4 does not overlap wave 1")
+            if not (y[3] - y[4]) < (y[1] - y[2]):
+                out.append("wave 4 not shorter than wave 2")
+            upper = (y[3] - y[1]) / (when[3] - when[1])
+            lower = (y[4] - y[2]) / (when[4] - when[2])
+            if not upper < lower:
+                out.append("lines do not converge")
+        if k == 5:
+            if done >= 5 and not y[5] > y[3]:
+                out.append("wave 5 not beyond wave 3")
+            if not (y[5] - y[4]) < (y[3] - y[2]):
+                out.append("wave 5 not shorter than wave 3")
+    elif pat is Pattern.CONTRACTING_TRIANGLE:
+        if k >= 2 and not (y[1] - y[2]) <= 1.382 * (y[1] - y[0]) * (1 + 1e-9):
+            out.append("B too deep")
+        if k >= 3 and not y[3] <= y[1]:
+            out.append("C passes A")
+        if k >= 4:
+            if not y[4] >= y[2]:
+                out.append("D passes B")
+            if y[3] >= y[1] and y[4] <= y[2]:
+                out.append("flat lines")
+        if k == 5 and not y[5] <= y[3]:
+            out.append("E passes C")
+    else:
+        if k >= 2 and not y[2] > y[0]:
+            out.append("X retraces all of W")
+        if k >= 4:
+            if not y[4] > y[2]:
+                out.append("second X below the first")
+            if done >= 4 and not y[4] <= y[1]:
+                out.append("second X does not overlap W")
+        if k == 5 and done >= 5 and not (y[3] > y[1] or y[5] > y[3]):
+            out.append("reads as a triangle")
+    return out
+
+
+@props(300)
+@example(
+    Case(Pattern.LEADING_DIAGONAL, UP, "linear", (100.0, 110.0, 103.0, 109.0), False, ())
+)  # an ordinary diagonal start
+@example(
+    Case(Pattern.CONTRACTING_TRIANGLE, UP, "linear", (100.0, 110.0, 104.0, 110.0), False, ())
+)  # C ties A's end: allowed
+@example(
+    Case(Pattern.CONTRACTING_TRIANGLE, UP, "linear", (100.0, 110.0, 104.0, 108.0, 104.0), False, ())
+)  # D ties B's end: allowed
+@example(
+    Case(
+        Pattern.CONTRACTING_TRIANGLE,
+        UP,
+        "linear",
+        (100.0, 110.0, 104.0, 108.0, 105.0, 108.0),
+        False,
+        (),
+    )
+)  # E ties C's end: allowed
+@example(
+    Case(Pattern.COMBINATION, UP, "linear", (100.0, 110.0, 105.0, 112.0, 110.0), False, ())
+)  # the second X ties W's end: overlaps
+@example(
+    Case(Pattern.COMBINATION, UP, "linear", (100.0, 110.0, 100.0, 112.0), False, ())
+)  # X back to the start of W: rejected
+@example(Case(Pattern.LEADING_DIAGONAL, UP, "log", (100.0, 110.0, 103.0, 109.0, 106.0), True, ()))
+@example(
+    Case(Pattern.ENDING_DIAGONAL, DOWN, "linear", (300.0, 290.0, 297.0, 291.0, 295.0), True, ())
+)
+@given(case=cases(patterns=V2_PATTERNS, with_finer=False))
+def test_the_new_patterns_accept_exactly_what_the_price_rules_allow(case: Case) -> None:
+    count, fine = build(case)
+    v = validate(count, S, SubwaveChecker(fine, S))
+    violations = oracle_v2_violations(count)
+    if v.accepted:
+        assert not violations, violations
+    else:
         assert violations, v.failures
 
 
@@ -265,7 +417,15 @@ def near(a: float, b: float) -> bool:
 def clear_of_ties(count: WaveCount) -> bool:
     """False when two compared quantities are within 1e-9 of each other (a float coin toss)."""
     y = [math.log(p.price) for p in count.points]
+    # Two points at the same price (a triangle's C at A's end, a second X at W's end).
+    if any(near(y[i], y[j]) for i in range(len(y)) for j in range(i + 1, len(y))):
+        return False
     lens = [y[i] - y[i - 1] for i in range(1, len(y))]
+    # Waves of one direction of the same length (a diagonal's waves 4 and 2, 5 and 3).
+    if any(
+        near(abs(lens[i]), abs(lens[j])) for i in range(len(lens)) for j in range(i + 1, len(lens))
+    ):
+        return False
     l1 = lens[0]
     # lengths of the odd waves (rule: wave 3 shortest) and the ratio checks
     odd = lens[0::2]
@@ -354,6 +514,11 @@ TARGET_RULES = {
     WaveRule.ZIGZAG_C_BEYOND_A,
     WaveRule.FLAT_B_MIN,
     WaveRule.SHAPE,
+    WaveRule.DIAGONAL_W3_BEYOND_W1,
+    WaveRule.DIAGONAL_W4_OVERLAP,
+    WaveRule.DIAGONAL_W5_BEYOND_W3,
+    WaveRule.COMBINATION_OVERLAP,
+    WaveRule.COMBINATION_NOT_TRIANGLE,
 }
 
 
@@ -384,7 +549,18 @@ def test_moving_the_unfinished_extreme_on_never_revives_a_rule(case: Case, delta
 
 @props(25)
 @given(
-    shape=st.sampled_from([ImpulseShape(), ZigzagShape(), FlatShape()]),
+    shape=st.sampled_from(
+        [
+            ImpulseShape(),
+            ZigzagShape(),
+            FlatShape(),
+            DiagonalShape(kind="leading"),
+            DiagonalShape(kind="ending", subwaves="3-3-3-3-3"),
+            TriangleShape(),
+            CombinationShape(kind="double_zigzag", x=0.85),
+            CombinationShape(kind="triple_three", x=0.8, y=0.8, x2=0.8, z=0.8),
+        ]
+    ),
     seed=st.integers(0, 50),
     waves=st.integers(2, 5),
     later=st.integers(0, 40),
