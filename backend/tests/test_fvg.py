@@ -136,3 +136,13 @@ def test_fvg_instruments_are_deduplicated() -> None:
     d = DataSettings()
     assert fvg_instruments(d) == (d.wave_series_btc, d.plan_instrument)
     assert fvg_instruments(DataSettings(plan_instrument=d.wave_series_btc)) == (d.wave_series_btc,)
+
+
+def test_an_age_limit_below_one_is_rejected() -> None:
+    import pytest
+
+    from swellchart.settings import AnalysisSettings
+
+    for bad in (0, -2):
+        with pytest.raises(ValueError, match="fvg_max_age_bars"):
+            AnalysisSettings.from_overrides({"gaps": {"fvg_max_age_bars": {"1h": bad}}})

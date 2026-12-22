@@ -37,12 +37,21 @@ Newest first. Each entry says what was decided, why, and what would change it.
   loaded; the `checkpoint_at` of such a row says when it became final in a live run and the backfill's
   checkpoint in a backfill, everything else in it is the same. Live runs read Postgres only: a gap
   whose start is older than the 1m bars there is left to `gaps fills`, and the worker logs how many.
+- **Backfills and the worker.** `gaps fills` without the archive reads Postgres's 1m bars only, so it
+  leaves gaps that start before them alone (reported as needing the archive), as the live tracker
+  does. A backfill is safe alongside the worker: its save, under the instrument's lock, writes only
+  checkpoints when a live run already moved the watermark past its end, and a live write is a
+  compare-and-set on the checkpoint it read, so the later writer never undoes the other's state or
+  repeats an event. The live run announces fills of gaps formed within 7 days before the watermark
+  (the window #15 announces `formed` and `revised` in), also for gaps #15 just revised; a deploy
+  (no watermark) and a backfill (which ends 7 days before the data) announce nothing.
 - **When it runs.** Session gaps after every CME poll that stored minutes, right after #15's detector;
   FVGs in the pipeline step `fvgs` (between `data` and `swings`) on each bar close of an FVG timeframe,
   for every FVG of the instrument. `gap_fill_watermark.tracked_until` records the 1m data each
   instrument's fill state is as of; a run that ends earlier (a revision dispatch as of an older bar) is
-  skipped, as the dispatcher re-runs the newest bar next. #17's statistics count open gaps as not filled
-  up to the watermark. A failing fill run in the `fvgs` step is logged and does not stop the swing step
+  skipped, as the dispatcher re-runs the newest bar next. #17's statistics may count an open gap as not
+  filled up to the watermark only if the gap has a valid `gap_fill` row: the watermark also advances
+  while gaps older than Postgres's 1m bars are skipped (`needs_history`), and those were not tracked. A failing fill run in the `fvgs` step is logged and does not stop the swing step
   behind it; the next bar close retries.
 - **Events.** `gap` events with `action` partial, filled or reopened, for primary session gaps only (as
   #15 does for formed, revised and removed); none for minor gaps or FVGs, which the chart refetches on
@@ -58,8 +67,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   1e-9 of the minimum counts); no FVG before the ATR exists. `formed_at` is candle i's close.
   `tier` is minor; `tf` is set (a new check: only FVGs have one); one FVG per candle (unique index).
 - **FVG instruments: `data.wave_series_btc` and `data.plan_instrument`** (no new setting). Only the
-  instrument's own bars: the Bitstamp daily bars the data step splices before the Binance series are
-  cut off first (so they feed neither an FVG nor its ATR).
+  instrument's own bars: for a series with an older spliced history (Bitstamp before the Binance
+  daily bars) the step reads the instrument's own bars instead of the spliced frame, so no Bitstamp
+  bar feeds an FVG or its ATR, not even at the overlap.
 - **Live scope.** Each step run re-detects the FVGs whose candle closed in the last 7 days, with the ATR
   of the data step's window (5,000 bars); `swellchart-data gaps fvg` detects the whole history with the
   ATR from the first bar. The two ATRs agree to float rounding.

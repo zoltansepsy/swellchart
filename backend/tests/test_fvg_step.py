@@ -11,7 +11,7 @@ from swellchart.data.step import LoadBars
 from swellchart.domain import Direction, GapKind, GapStatus, Timeframe
 from swellchart.gaps.fill_tracker import FillTracker, track_history
 from swellchart.gaps.fvg_step import DetectFvgs, FvgResult, run_fvg_history
-from swellchart.pipeline import BarClose, run_bar_close
+from swellchart.pipeline import BarClose, Step, run_bar_close
 from swellchart.settings import AnalysisSettings
 from tests.data_fakes import BINANCE, BYBIT, CME_BTC, MemoryCandleStore, minute_bars
 from tests.fill_fakes import MemoryFillStore, MemoryFvgStore, MinutesOf, MonthSplitter
@@ -301,22 +301,21 @@ def test_the_history_runner_dry_run_writes_nothing() -> None:
 def test_the_bitstamp_history_spliced_before_the_wave_series_makes_no_fvgs() -> None:
     from tests.data_fakes import BITSTAMP
 
-    rig = Rig([(100, 5)])  # a flat Binance daily series: no FVGs of its own
-    # Bitstamp daily bars before it: a clear gap between them.
+    rig = Rig([(100, 5)])
     day = timedelta(days=1)
-    start = T0 - 30 * day
-    rows = [(100.0, 101.0, 99.0, 100.0)] * 20 + [(120.0, 121.0, 119.0, 120.0)] * 10
+    # Bitstamp: 27 daily bars ending at T0 (the overlap bar). The gap up to 110 closes on the bar
+    # of T0 - 1 day, so it is formed at T0: inside the 7-day scope of a run at T0 + 6 days.
+    bitstamp = level_rows([(100, 24), (110, 2)])
+    # Binance: only 6 daily bars (too few for an ATR of its own), all at 110.
+    binance = level_rows([(110, 6)])
     with rig.candles.session() as s:
-        s.upsert(BITSTAMP.id, Timeframe.D1, minute_bars(start, rows, tf=Timeframe.D1))
-        s.upsert(
-            BINANCE.id,
-            Timeframe.D1,
-            minute_bars(T0, [(120.0, 121.0, 119.0, 120.0)] * 10, tf=Timeframe.D1),
-        )
-    bar = run_bar_close(
-        BarClose(BINANCE.key, Timeframe.D1, T0 + 10 * day, rig.config),
-        [LoadBars(rig.candles), rig.step],
-    )
-    result = bar.results["fvgs"]
+        s.upsert(BITSTAMP.id, Timeframe.D1, minute_bars(T0 - 26 * day, bitstamp, tf=Timeframe.D1))
+        s.upsert(BINANCE.id, Timeframe.D1, minute_bars(T0, binance, tf=Timeframe.D1))
+    steps: list[Step] = [LoadBars(rig.candles), rig.step]
+    bar = BarClose(BINANCE.key, Timeframe.D1, T0 + 6 * day, rig.config)
+    spliced = LoadBars(rig.candles)(bar)
+    assert spliced.bars.height > 20  # the data step did splice the Bitstamp history
+    result = run_bar_close(bar, steps).results["fvgs"]
     assert result.changes is not None
-    assert result.changes.inserted == 0
+    assert result.changes.inserted == 0  # without the cut, Bitstamp's gap would be inserted
+    assert [r for r in rig.fvg_rows() if r.tf is Timeframe.D1] == []

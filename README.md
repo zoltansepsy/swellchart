@@ -207,7 +207,8 @@ uv run swellchart-data gaps fills [KEY] [--start YYYY-MM-DD]   # fill state from
 ```
 
 `gaps fills` reads 1m bars older than 90 days from the archive (needs `SUPABASE_URL` and
-`SUPABASE_SERVICE_ROLE_KEY`). Neither writes events.
+`SUPABASE_SERVICE_ROLE_KEY`; without it, gaps that start before Postgres's 1m bars are listed and left
+to a run with the archive). Neither writes events, and both are safe to run while the worker runs.
 
 
 ## Checks

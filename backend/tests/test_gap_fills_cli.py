@@ -142,3 +142,17 @@ def test_a_missing_archive_is_warned_about(capsys: pytest.CaptureFixture[str]) -
     rig2 = Rig(storage=True)
     rig2.run("fills", BINANCE.key)
     assert "archive" not in capsys.readouterr().err
+
+
+def test_without_the_archive_gaps_older_than_the_postgres_bars_are_left_alone(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rig = Rig(storage=False)
+    old = rig.fills.add_session_gap(CME_ES_P, T0 - timedelta(days=5), contract="ESZ6")
+    assert rig.run("fills", CME_ES_P.key) == 0
+    assert "1 older than Postgres's 1m bars, need the archive" in capsys.readouterr().out
+    assert old not in rig.fills.checkpoints
+    with_archive = Rig(storage=True)
+    with_archive.fills.add_session_gap(CME_ES_P, T0 - timedelta(days=5), contract="ESZ6")
+    with_archive.run("fills", CME_ES_P.key)
+    assert "need the archive" not in capsys.readouterr().out

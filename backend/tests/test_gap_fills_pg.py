@@ -364,3 +364,44 @@ def test_end_to_end_fvg_step_then_a_filling_minute(pool: ConnectionPool, btc: In
 
 def _bars(rowset: list[tuple[float, ...]], tf: Timeframe | None, hour: int = 0) -> Any:
     return minute_bars(T0 + hour * HOUR, rowset, tf=tf or Timeframe.M1)
+
+
+def test_a_backfill_behind_the_watermark_writes_only_checkpoints_and_a_guarded_write_yields(
+    pool: ConnectionPool, es: Instrument
+) -> None:
+    store = PostgresFillStore(pool)
+    formed = z(2026, 12, 13, 23, 1)
+    gid = add_gap(pool, es, formed)
+    live = write(gid, formed, GapStatus.FILLED, filled_at=z(2026, 12, 14, 2))
+    store.save(es, [live], z(2026, 12, 21), emit_events=False)
+    stale_history = write(gid, formed, GapStatus.OPEN, cp_at=z(2026, 12, 14), pct=0.0)
+    out = store.save(es, [stale_history], z(2026, 12, 20), emit_events=False, history=True)
+    assert out.rows_changed == 0
+    assert rows(pool, "select status from gap where id = %s", gid) == [("filled",)]
+    assert rows(pool, "select checkpoint_at from gap_fill where gap_id = %s", gid) == [
+        (z(2026, 12, 14),)
+    ]
+    assert store.watermark(es.id) == z(2026, 12, 21)
+    # A history save that is not behind writes the rows too.
+    ahead = write(gid, formed, GapStatus.PARTIAL, cp_at=z(2026, 12, 15))
+    assert (
+        store.save(es, [ahead], z(2026, 12, 22), emit_events=False, history=True).rows_changed == 1
+    )
+    # A live write that read an older checkpoint yields; one that read the current one writes.
+    from dataclasses import replace
+
+    base = write(gid, formed, GapStatus.FILLED, filled_at=z(2026, 12, 16), cp_at=z(2026, 12, 17))
+    old_read = replace(base, guard=True, read_checkpoint_at=z(2026, 12, 14))
+    assert store.save(es, [old_read], z(2026, 12, 23), emit_events=False).stale == 1
+    assert rows(pool, "select status from gap where id = %s", gid) == [("partial",)]
+    current = replace(base, guard=True, read_checkpoint_at=z(2026, 12, 15))
+    assert store.save(es, [current], z(2026, 12, 23), emit_events=False).rows_changed == 1
+    # A gap whose stored checkpoint is for another identity reads as "none".
+    other = add_gap(pool, es, formed + HOUR)
+    store.save(
+        es, [write(other, formed + HOUR, GapStatus.PARTIAL)], z(2026, 12, 24), emit_events=False
+    )
+    with pool.connection() as conn:
+        conn.execute("update gap set zone_high = 111 where id = %s", [other])
+    fresh = replace(write(other, formed + HOUR, GapStatus.PARTIAL, zone=(100.0, 111.0)), guard=True)
+    assert store.save(es, [fresh], z(2026, 12, 25), emit_events=False).stale == 0

@@ -75,7 +75,7 @@ class DetectFvgs:
             raise RuntimeError("the fvgs step needs the data step's BarData in results['data']")
         store, tracker, reader = self._parts()
         instrument = data.instrument
-        bars = own_bars(reader, data, settings)
+        bars = own_bars(reader, data, bar.as_of, settings)
         wm = tracker.watermark(instrument.id)
         newest = wm is None or bar.as_of >= wm
         after = bar.as_of - FVG_RESCAN
@@ -98,16 +98,22 @@ class DetectFvgs:
         return FvgResult(tf, bar.as_of, changes=changes, fills=fills)
 
 
-def own_bars(reader: MarketReader, data: BarData, settings: AnalysisSettings) -> pl.DataFrame:
-    """The step's bars without the older series spliced before them (Bitstamp before the Binance
-    daily bars): FVGs and their ATR are the instrument's own."""
-    bars = data.bars
+def own_bars(
+    reader: MarketReader, data: BarData, as_of: datetime, settings: AnalysisSettings
+) -> pl.DataFrame:
+    """The step's bars without the older series the data step splices before them (Bitstamp before
+    the Binance daily bars): FVGs and their ATR are the instrument's own, so for such a series the
+    instrument's own bars are read (no Bitstamp bar stays at the overlap)."""
     if history_series(data.instrument.key, data.timeframe, settings.data) is None:
-        return bars
-    first = reader.first_ts(data.instrument.id, data.timeframe)
-    if first is None:
-        return bars.clear()
-    return bars.filter(pl.col("ts_open") >= first)
+        return data.bars
+    return _closed_tail(
+        reader,
+        data.instrument.id,
+        data.timeframe,
+        as_of,
+        settings.data.analysis_lookback_bars,
+        end=as_of,
+    )
 
 
 def run_fvg_history(

@@ -13,6 +13,7 @@ memory.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime
 
 import httpx
@@ -83,6 +84,26 @@ def session_calendar() -> SessionCalendar | None:
         return None
 
 
+def chain_after_poll(
+    gap_poll: Callable[[list[CmePollReport], datetime], None] | None,
+    fill_poll: Callable[[list[CmePollReport], datetime], None],
+) -> Callable[[list[CmePollReport], datetime], None]:
+    """Session gaps first, then fills: a gap #15 forms in this poll must exist before the fill job
+    moves the watermark to the poll's end, or its first fill would not be announced. One job's
+    failure is logged and the other still runs; fills run without a session calendar too."""
+
+    def after_poll(reports: list[CmePollReport], now: datetime) -> None:
+        for job in (gap_poll, fill_poll):
+            if job is None:
+                continue
+            try:
+                job(reports, now)
+            except Exception:
+                log.exception("after-poll job failed")
+
+    return after_poll
+
+
 def cme_worker(market: MarketWorker, calendar: SessionCalendar | None) -> CmeWorker | None:
     """The CME poll, when DATABENTO_API_KEY is set. Built before the dispatcher catches up, so
     its lanes are caught up too. After each poll, session gaps run (with a session calendar) and
@@ -109,11 +130,6 @@ def cme_worker(market: MarketWorker, calendar: SessionCalendar | None) -> CmeWor
         FillTracker(PostgresFillStore(), StoreMinutes(candles), candles), candles.instruments()
     )
 
-    def after_poll(reports: list[CmePollReport], now: datetime) -> None:
-        if gap_poll is not None:
-            gap_poll(reports, now)
-        fill_job.after_poll(reports, now)
-
     return build_cme_worker(
         candles,
         cme,
@@ -122,7 +138,7 @@ def cme_worker(market: MarketWorker, calendar: SessionCalendar | None) -> CmeWor
         dispatcher=market.dispatcher,
         health=market.health,
         clock=market.clock,
-        after_poll=after_poll,
+        after_poll=chain_after_poll(gap_poll, fill_job.after_poll),
     )
 
 
