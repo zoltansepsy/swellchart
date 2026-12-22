@@ -479,6 +479,12 @@ model (this costs money):
 `cd backend && ANTHROPIC_API_KEY=... SWELLCHART_COPILOT_LIVE=1 uv run pytest tests/test_copilot_scripted.py -s`.
 `test_copilot_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`.
 
+In the web app the copilot is a panel on the right of every screen (a full-width sheet on phones),
+opened from the header or tab bar, from "Explain" on a count or gap, or by typing a question in the
+command palette. Explain and the palette only fill the question field: nothing is sent until Send.
+Cited counts and gaps are buttons that select the item on the chart. The chat lives in
+`web/src/features/copilot`; everything under `panel/` loads on first use.
+
 ## Checks
 
 The same checks run in CI (`.github/workflows/ci.yml`):
@@ -505,7 +511,7 @@ supabase test db
 Playwright takes screenshots of the Storybook stories (the app shell at phone, tablet and desktop widths,
 the loading, empty and error states, the notification tray, a bottom sheet, the chart with its panes, overlays
 and states, the gap ledger, statistics, inspector and gap overlays,
-the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay and the phone timeframe strip), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip and the copilot panel), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:

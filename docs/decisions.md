@@ -3,6 +3,47 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Copilot drawer, Explain and palette questions (UI·9, #32)
+
+- **Nothing is sent until the user presses Send.** Explain and a question typed in the command palette fill the
+  composer; "Try again" and "Ask again" are the only other senders. Each message costs money and counts against
+  the daily cap.
+- **Explain starts a new chat** with the topic as a removable chip and an editable question. Text the user already
+  typed is kept. The topic stays for follow-ups in that chat; closing the drawer drops an untouched question.
+- **Not modal on desktop and tablet.** The copilot is a panel on the right edge (28 rem, 24 rem) so the chart stays
+  usable beside it. The right edge shows one panel, the last one asked for: opening the copilot covers the inspector
+  or side panel and closing it brings them back; selecting something elsewhere shows its details instead. Lists make
+  room on desktop; the chart is overlaid, not resized. Phone: a full-width sheet.
+- **A question outlives the drawer.** The request runs outside React with a 5-minute limit (#31 asks for at least 4).
+  Closing, navigating and layout changes do not stop it; the copilot button then shows a dot. There is no Stop: the
+  server finishes and counts the turn anyway.
+- **Lost contact is not a failure.** After a timeout, a dropped connection (3 s or later), a 504 or a proxy's 502, and
+  after a reload, the app looks for the saved answer every 8 s while the drawer is open and gives up 5.5 minutes
+  after asking. It matches by text and by ids newer than at sending. "Ask again" says that it counts again.
+- **Chat state is per tab** (`sessionStorage`): open chat, drafts, pending questions. Cleared when the user changes.
+- **Citations** are buttons with short labels ("1d #123", "Gap 4512"). Ids are looked up only when pressed, as the
+  backend does not check them. Unknown ids say so; an ended count or untracked gap says why it is not drawn and offers
+  its details. A gap also ends a replay and leaves the 2 × 2 grid, which draw no gaps.
+- **The web reads more citation forms than the API's `citations` field.** The real model also writes `[Gap 4520]`,
+  lists (`[scenario a, b, c]`, `[scenario a, gap 4512]`) and ids followed by words. The word is read in any case,
+  every id in a list gets its own chip, an id without a word takes the kind before it, and whatever is not an id stays
+  as text. A bracket that does not start with a kind and an id stays as written. The API's field lists only the single
+  form; the web does not use it.
+- **Answers are markdown with an allow-list** (`react-markdown`, `remark-gfm`): no HTML, images or links; the only
+  interactive elements are citations. Square brackets are hidden from the markdown parser, so a link or image written
+  in markdown shows as typed instead of losing its address, and no bracketed text can disappear.
+- **Number check:** removed numbers show the note and how many, not the values: showing a rejected number would
+  invite its use. A passed check is one quiet line.
+- **Usage** is always shown with "Analysis, not advice."; from 10 left it is a warning; at 0 Send is off.
+- **Palette:** "Ask the copilot" is always offered with the typed text; first when it ends with "?" or has four words,
+  otherwise last.
+- **Enter** sends on desktop and tablet and is a new line on phone.
+- **Deleting a conversation** asks inline. The day's count stays (#31).
+- **Bundle:** the panel and the markdown library load on first use. BUNDLE
+- **Follow-ups:** daily brief; streaming; stopping a turn; showing which data was read; renaming and searching
+  conversations; a shortcut key; more than 200 conversations; looking for an answer while the drawer is closed.
+- **Owner questions, answered with reversible defaults:** see the list in the pull request.
+
 ## 2026-12-22 · Calibration and guideline weight tuning (M7·2, #29)
 
 - **Two calibrations, one method.** The spec fits on plans. Plans exist only above the reward and
@@ -223,6 +264,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   the 24-hour limit apply. No new setting and no endpoint.
 - **Owner questions, answered with reversible defaults:** the key on the worker; quiet hours; the
   3-hour limit; primary CME gaps only; an opening without figures.
+
 
 ## 2026-12-22 · Plans screen, risk ruler, journal and the plan overlay (UI·7, #27)
 
