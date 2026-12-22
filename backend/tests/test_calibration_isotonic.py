@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import itertools
+import random
+
 import numpy as np
 import pytest
 from hypothesis import given, settings
@@ -16,11 +19,12 @@ from swellchart.calibration.isotonic import (
     predict,
     wilson,
 )
+from swellchart.calibration.model import CurveBlock, Observation
 from swellchart.domain import CalibrationBasis, Timeframe
 from tests.calibration_fakes import observation
 
 
-def blocks_of(data: list[tuple[float, int, int]], min_block: int = 1):
+def blocks_of(data: list[tuple[float, int, int]], min_block: int = 1) -> tuple[CurveBlock, ...]:
     """`data`: (confidence, n, hits)."""
     confidence = np.array([c for c, n, _ in data for _ in range(n)])
     hit = np.array([i < h for _, n, h in data for i in range(n)], dtype=np.bool_)
@@ -85,7 +89,7 @@ def test_wilson() -> None:
     assert wilson(10, 10)[1] == pytest.approx(1.0)
 
 
-def sample(tf: Timeframe, n: int):
+def sample(tf: Timeframe, n: int) -> list[Observation]:
     return [observation(0.2 + 0.6 * i / n, i % 2 == 0, tf=tf) for i in range(n)]
 
 
@@ -120,8 +124,8 @@ rows = st.lists(
 
 @settings(max_examples=100, deadline=None)
 @given(rows, st.integers(1, 40), st.randoms())
-def test_properties(data: list[tuple[float, bool]], min_block: int, random) -> None:
-    def fit(found: list[tuple[float, bool]]):
+def test_properties(data: list[tuple[float, bool]], min_block: int, rng: random.Random) -> None:
+    def fit(found: list[tuple[float, bool]]) -> tuple[CurveBlock, ...]:
         return fit_blocks(
             np.array([c for c, _ in found]),
             np.array([h for _, h in found], dtype=np.bool_),
@@ -129,12 +133,12 @@ def test_properties(data: list[tuple[float, bool]], min_block: int, random) -> N
         )
 
     blocks = fit(data)
-    assert all(a.rate < b.rate for a, b in zip(blocks, blocks[1:], strict=False))
+    assert all(a.rate < b.rate for a, b in itertools.pairwise(blocks))
     assert sum(b.n for b in blocks) == len(data)
     assert sum(b.hits for b in blocks) == sum(h for _, h in data)
     assert len(blocks) == 1 or all(b.n >= min_block for b in blocks)
     shuffled = list(data)
-    random.shuffle(shuffled)
+    rng.shuffle(shuffled)
     assert fit(shuffled) == blocks
     for c, _ in data:
         found = lookup(blocks, c)

@@ -49,7 +49,7 @@ def split(observations: Iterable[Observation]) -> Split:
     test: list[Observation] = []
     across: list[Observation] = []
     purged = before = 0
-    assert TRAIN.end is not None and VALIDATION.end is not None  # noqa: S101
+    assert VALIDATION.end is not None  # noqa: S101
     for o in observations:
         if o.made_at < TRAIN.start:
             before += 1

@@ -7,6 +7,7 @@ beside a figure is exact. Outside the fitted range there is no figure. Pure.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Sequence
 
@@ -83,7 +84,7 @@ def fit_blocks(
 
 def _boundaries(blocks: Sequence[CurveBlock]) -> list[float]:
     """Between two blocks: the midpoint of the gap. A value on it belongs to the upper one."""
-    return [(a.high + b.low) / 2 for a, b in zip(blocks, blocks[1:], strict=False)]
+    return [(a.high + b.low) / 2 for a, b in itertools.pairwise(blocks)]
 
 
 def lookup(blocks: Sequence[CurveBlock], confidence: float) -> CurveBlock | None:
