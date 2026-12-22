@@ -211,3 +211,15 @@ def test_a_conflict_waits_and_a_bad_token_ends_the_loop() -> None:
     stop = Stop(99)
     bad.bot.run_forever(stop)  # returns
     assert stop.waits == []
+
+
+def test_a_week_old_offset_is_not_trusted() -> None:
+    s = Setup()
+    s.bot.handle(Update(900, 7, "private", "/help"))
+    s.clock.now += timedelta(days=8)
+    s.code()
+    s.telegram.updates = [Update(3, 7, "private", f"/start {CODE}")]  # Telegram restarted its ids
+    s.bot.poll_once()
+    assert s.telegram.offsets[-1] == 0
+    assert s.store.links[TRADER_ID].chat_id == 7
+    assert s.store.offset == 4

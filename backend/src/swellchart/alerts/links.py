@@ -22,6 +22,10 @@ from swellchart.alerts.store import write_event
 from swellchart.db import exact_connection, get_pool
 
 LINK_CODE_TTL = timedelta(minutes=15)
+# Telegram picks a random next update_id after a week without updates, so a stored offset is only
+# trusted while it is recent. Unconfirmed updates are kept for 24 hours: after that long there is
+# nothing an older offset could skip.
+OFFSET_TTL = timedelta(days=1)
 CODE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16}$")
 
 
@@ -82,7 +86,9 @@ class TelegramStore(Protocol):
     # The bot (worker) ----------------------------------------------------------------------------
     def set_bot_username(self, username: str | None) -> None: ...
 
-    def update_offset(self) -> int: ...
+    def update_offset(self, now: datetime) -> int:
+        """The next update to ask for; 0 (whatever is queued) once OFFSET_TTL has passed."""
+        ...
 
     def apply_update(
         self, update_id: int, change: LinkChange | None, now: datetime
@@ -125,15 +131,13 @@ class PostgresTelegramStore:
 
     def set_bot_username(self, username: str | None) -> None:
         with exact_connection(self._pool()) as conn:
-            conn.execute(
-                "update telegram_bot_state set bot_username = %s, updated_at = now() where id = 1",
-                [username],
-            )
+            conn.execute("update telegram_bot_state set bot_username = %s where id = 1", [username])
 
-    def update_offset(self) -> int:
+    def update_offset(self, now: datetime) -> int:
         with exact_connection(self._pool()) as conn:
             row = conn.execute(
-                "select update_offset from telegram_bot_state where id = 1"
+                "select update_offset from telegram_bot_state where id = 1 and updated_at > %s",
+                [now - OFFSET_TTL],
             ).fetchone()
         return int(row[0]) if row else 0
 
@@ -143,8 +147,8 @@ class PostgresTelegramStore:
         with exact_connection(self._pool()) as conn, conn.transaction():
             advanced = conn.execute(
                 "update telegram_bot_state set update_offset = %s, updated_at = %s "
-                "where id = 1 and update_offset <= %s returning 1",
-                [update_id + 1, now, update_id],
+                "where id = 1 and (update_offset <= %s or updated_at <= %s) returning 1",
+                [update_id + 1, now, update_id, now - OFFSET_TTL],
             ).fetchone()
             if advanced is None:
                 return UpdateOutcome(False)

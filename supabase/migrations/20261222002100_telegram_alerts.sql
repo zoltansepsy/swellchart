@@ -33,7 +33,8 @@ create table telegram_link_code (
 create index telegram_link_code_user_idx on telegram_link_code (user_id);
 
 -- The bot: its username (written by the worker at start, read by the API for deep links) and the
--- getUpdates offset (the next update_id to ask for).
+-- getUpdates offset (the next update_id to ask for). updated_at is when the offset last moved: an
+-- old offset is not trusted, as Telegram restarts its ids at random after a quiet week.
 create table telegram_bot_state (
   id smallint primary key default 1 check (id = 1),
   bot_username text,

@@ -9,7 +9,15 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from swellchart.alerts.links import Block, Link, LinkChange, Unblock, Unlink, UpdateOutcome
+from swellchart.alerts.links import (
+    OFFSET_TTL,
+    Block,
+    Link,
+    LinkChange,
+    Unblock,
+    Unlink,
+    UpdateOutcome,
+)
 from swellchart.alerts.model import (
     CLAIM_TIMEOUT,
     DONE_GRACE,
@@ -305,6 +313,7 @@ class MemoryAlertStore:
     codes: dict[bytes, tuple[UUID, datetime, bool]] = field(default_factory=dict)
     bot_username: str | None = "SwellBot"
     offset: int = 0
+    offset_at: datetime | None = None
     written: list[tuple[UUID, str, dict[str, Any]]] = field(default_factory=list)
     fail_next: str | None = None  # a method name that raises once
 
@@ -548,8 +557,11 @@ class MemoryAlertStore:
     def set_bot_username(self, username: str | None) -> None:
         self.bot_username = username
 
-    def update_offset(self) -> int:
-        return self.offset
+    def _offset_stale(self, now: datetime) -> bool:
+        return self.offset_at is not None and self.offset_at <= now - OFFSET_TTL
+
+    def update_offset(self, now: datetime) -> int:
+        return 0 if self._offset_stale(now) else self.offset
 
     def _chat(self, chat_id: int) -> UUID | None:
         return next((u for u, v in self.links.items() if v.chat_id == chat_id), None)
@@ -558,9 +570,9 @@ class MemoryAlertStore:
         self, update_id: int, change: LinkChange | None, now: datetime
     ) -> UpdateOutcome:
         self._boom("apply_update")  # before any change: the transaction rolled back
-        if update_id < self.offset:
+        if update_id < self.offset and not self._offset_stale(now):
             return UpdateOutcome(False)
-        self.offset = update_id + 1
+        self.offset, self.offset_at = update_id + 1, now
         user: UUID | None = None
         event = None
         match change:

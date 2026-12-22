@@ -388,6 +388,8 @@ class PostgresAlertStore:
         rows.sort(key=lambda r: (r["created_at"], r["id"]))
         out: list[Claimed] = []
         for user_id in users:
+            if user_id not in chats:  # unlinked just now: the claim runs out and it fails then
+                continue
             chat_id, tz = chats[user_id]
             alerts = tuple(
                 ClaimedAlert(

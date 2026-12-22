@@ -75,7 +75,9 @@ class TelegramBot:
         self._telegram.delete_webhook()  # getUpdates refuses to work while one is set
 
     def poll_once(self) -> int:
-        updates = self._telegram.get_updates(self._store.update_offset(), self._poll_timeout)
+        updates = self._telegram.get_updates(
+            self._store.update_offset(self._clock()), self._poll_timeout
+        )
         for update in updates:
             self.handle(update)
         return len(updates)
