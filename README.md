@@ -93,7 +93,7 @@ uv run swellchart-data repair BTCUSDT@binance-spot --start 2026-01-01   # missin
 uv run swellchart-data status
 ```
 
-Run the first full backfill once per environment (one to two hours; until the archive job exists, about
+Run the first full backfill once per environment (one to two hours; until the 1m archive has run, about
 1 to 1.5 GB of 1m bars stay in Postgres). Run the worker in a European region: Binance refuses US
 addresses (HTTP 451; set `BINANCE_API_URL=https://data-api.binance.vision` if only Binance fails) and
 Bybit reportedly does too. Check with `swellchart-data check` after deploying.
@@ -134,10 +134,44 @@ Once a key exists, in this order:
 2. `cme check` compares each contract's tick size and multiplier with the instruments. Fix any `MISMATCH`
    with a migration before going on. It also shows where Databento's data ends.
 3. `cme backfill --estimate` prints and logs the cost. Record the figure in `docs/decisions.md`.
-4. Decide the budget, then `cme backfill --max-cost <total>`, ideally after the Parquet archive (#11) trims
-   1m bars: five products' continuous and per-contract 1m series since 2017 are roughly 30 to 40 million
-   rows, 4 to 6 GB with indexes. It takes hours and can be stopped and resumed.
+4. Decide the budget, then `cme backfill --max-cost <total>`. Backfill `BTC@cme-continuous` first, before
+   the first Parquet archive run (#11) deletes Binance's and Bybit's old 1m bars: its spike check reads
+   those peers from Postgres, and CME BTC minutes older than 90 days are not spike-checked otherwise. The
+   other products can be backfilled after the archive trims 1m bars: five products' continuous and
+   per-contract 1m series since 2017 are roughly 30 to 40 million rows, 4 to 6 GB with indexes. It takes
+   hours and can be stopped and resumed.
 5. Deploy the worker with the key, and check `cme status`.
+
+## 1m archive
+
+1m bars older than 90 days live only as monthly Parquet files in the private Storage bucket
+`candles-archive`; `candle_archive` records each file with its row count and checksums (spec: Data
+layer › Storage). Every night at 03:30 UTC the worker archives complete months, checks each file by
+downloading it again, and only then deletes the archived 1m rows from Postgres. It needs
+`DATABASE_URL`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; on a hosted project the first run
+creates the bucket (private) and it refuses to run if the bucket is public. Code reads 1m history
+of any range, from both places, through `swellchart.data.history.OneMinuteHistory`.
+
+```sh
+cd backend
+uv run swellchart-archive status
+uv run swellchart-archive run           # what the worker does; run it once by hand after a full backfill
+uv run swellchart-archive run BTCUSDT@binance-spot --no-delete
+uv run swellchart-archive verify        # download every file and check it
+uv run swellchart-archive read BTCUSDT@binance-spot --start 2026-08-01 --end 2026-09-01
+```
+
+Its Postgres tests: `SWELLCHART_TEST_DATABASE_URL=... uv run pytest tests/test_archive_pg.py`. Against
+the local Storage too (needs `supabase start`, not just the database):
+`SWELLCHART_TEST_SUPABASE_URL=http://127.0.0.1:54321 SWELLCHART_TEST_SUPABASE_SERVICE_ROLE_KEY=<from
+supabase status> uv run pytest tests/test_archive_supabase.py` with the database URL set as well.
+The worker, `swellchart-archive` and `swellchart-data backfill` / `repair` / `cme backfill` need a
+direct or **session-mode** database connection (for Supabase: the session pooler on port 5432, not
+the transaction pooler on 6543): they hold advisory locks and a `lock_timeout` across statements,
+and refuse port 6543 (and a connection that changes server between statements). Every backfill
+step and `repair` week holds the archive's backfill lock itself, so a backfill may run at any time.
+The retention cutoff is a Monday: a night's run deletes whole weeks, and deletes nothing after a
+month it could not finish.
 
 ## Checks
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
@@ -8,8 +10,9 @@ import pytest
 
 from swellchart.data.cme import CME_MBT, product_for
 from swellchart.data.cme_costs import BudgetExceeded
-from swellchart.data.cme_ingest import CmeBackfill
+from swellchart.data.cme_ingest import CmeBackfill, CmeIngest, WindowResult
 from swellchart.data.databento_client import DatabentoUnavailable, RetryingDatabento
+from swellchart.data.frame import Candle, Instrument
 from swellchart.data.resample import resample
 from swellchart.domain import CostOutcome, Timeframe
 from tests.crypto_fakes import MemoryProgressStore
@@ -230,3 +233,81 @@ def test_a_roll_on_the_first_bar_survives_a_rerun_without_the_bar_before() -> No
     r.candles.bars[(cont.id, M1)] = old.filter(pl.col("ts_open") >= roll_at)
     bf.run(ES, r.guard(), start=roll_at, end=ES_END, restart=True)
     assert [x.ts for x in r.cme.rolls(cont.id, ES_START, ES_END)] == [roll_at]
+
+
+def test_every_step_holds_the_backfill_locks_and_stamps_its_own_time() -> None:
+    r = rig(es_client())
+    cont = r.by_key("ES@cme-continuous")
+    ticks = iter(NOW + timedelta(minutes=20 * i) for i in range(1000))
+    held: list[set[int]] = []
+    inside: list[int] = []
+    stamps: list[datetime] = []
+
+    @contextmanager
+    def hold(ids: Collection[int]) -> Iterator[None]:
+        held.append(set(ids))
+        inside.append(1)
+        try:
+            yield
+        finally:
+            inside.pop()
+
+    class Recording(MemoryProgressStore):
+        def save_progress(
+            self,
+            instrument_id: int,
+            tf: Timeframe,
+            start_at: datetime,
+            done_until: datetime,
+            now: datetime,
+        ) -> None:
+            assert inside, "progress saved outside the lock"
+            stamps.append(now)
+            super().save_progress(instrument_id, tf, start_at, done_until, now)
+
+    real_window = r.ingest.window
+
+    def window(*args: object, **kwargs: object) -> WindowResult:
+        assert inside, "bars stored outside the lock"
+        return real_window(*args, **kwargs)  # type: ignore[arg-type]
+
+    r.ingest.window = window  # type: ignore[method-assign]
+    bf = CmeBackfill(
+        r.ingest,
+        r.service,
+        Recording(),
+        r.candles,
+        clock=lambda: next(ticks),
+        hold_locks=hold,
+    )
+    report = bf.run(ES, r.guard(), start=ES_START, end=ES_END)
+    assert len(report.chunks) == 2
+    assert held[0] == {cont.id}  # no contract is stored yet
+    contracts = {r.by_key(n).id for n in ("ESZ2026@cme-future", "ESH2027@cme-future")}
+    assert held[1] == {cont.id} | contracts
+    assert not inside
+    assert len(stamps) == 2
+    assert stamps[0] < stamps[1]  # a time per step, not the run's start
+
+
+def test_the_bar_before_a_window_comes_from_the_archive_when_postgres_lacks_it() -> None:
+    client = es_client()
+    r = rig(client)
+    cont = r.by_key("ES@cme-continuous")
+    asked: list[tuple[str, datetime]] = []
+    old = Candle(WEEK2 - timedelta(minutes=1), 1.0, 2.0, 0.5, 1.0, 1.0, "ESM2026", False)
+
+    def before(inst: Instrument, ts: datetime) -> Candle | None:
+        asked.append((inst.key, ts))
+        return old
+
+    ingest = CmeIngest(r.service, r.candles, r.cme, r.resolver, before=before)
+    result = ingest.window(ES, WEEK2, ES_END, r.guard(), now=NOW, resample=False)
+    assert asked == [(cont.key, WEEK2)]
+    # The archived bar is a roll's "from" side: the first stored bar's contract differs.
+    assert result.rolls
+    assert result.rolls[0].from_contract == "ESM2026"
+    # With a bar before the window in Postgres the archive is not asked.
+    asked.clear()
+    ingest.window(ES, ES_END, ES_END + timedelta(hours=1), r.guard(), now=NOW, resample=False)
+    assert asked == []

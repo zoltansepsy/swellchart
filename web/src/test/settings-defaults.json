@@ -95,6 +95,8 @@
       "wave_series_btc_history": "BTCUSD@bitstamp-spot",
       "plan_instrument": "BTCUSDT@bybit-perp",
       "one_minute_days_in_postgres": 90,
+      "archive_after_days": 7,
+      "archive_backfill_quiet_minutes": 60,
       "backfill_start": "2017-12-01",
       "spike_atr_multiple": 10.0,
       "spike_confirm_ratio": 0.5,

@@ -203,6 +203,12 @@ class DataSettings(_Section):
     wave_series_btc_history: str = "BTCUSD@bitstamp-spot"
     plan_instrument: str = "BTCUSDT@bybit-perp"
     one_minute_days_in_postgres: int = Field(default=90, ge=1)
+    # The 1m archive (#11). A month's 1m bars are archived once the month has been over this many
+    # days, so late fixes are in first (live hole re-fetches cover 72 hours).
+    archive_after_days: int = Field(default=7, ge=1, le=28)
+    # The nightly retention delete skips an instrument while a backfill of it or of one of its
+    # spike peers stored a step this recently: a backfill resamples a week right after storing it.
+    archive_backfill_quiet_minutes: int = Field(default=60, ge=0, le=1440)
     backfill_start: str = "2017-12-01"
     # Data quality (spec: Data layer › Data quality). A 1m bar whose range exceeds
     # spike_atr_multiple × ATR(14) is a spike unless a peer venue's same minute confirms it.
