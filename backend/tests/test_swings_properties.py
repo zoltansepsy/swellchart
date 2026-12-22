@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
 import polars as pl
-from hypothesis import HealthCheck, assume, given, settings
+from hypothesis import HealthCheck, assume, example, given, settings
 from hypothesis import strategies as st
 
 from swellchart.data.timeframes import DURATION, bucket_end, bucket_start
@@ -87,7 +87,20 @@ def sequence(result: ZigZagRun) -> list[Pivot]:
     return [*result.pivots, *([result.provisional] if result.provisional else [])]
 
 
+def roll_week_case() -> Case:
+    """A bucket that holds two bars (a futures roll week: two contract segments). The second
+    segment confirms the high of the first, and the first confirms the low before it, so two
+    pivots are confirmed in the same bucket: both have `confirmed_at` 04:00."""
+    rows = [(100, 100), (110, 109), (100, 100), (104, 104), (104, 100)]
+    hours = [0.0, 1.0, 2.0, 3.0, 3 + 1 / 3]
+    bars = hl_bars(rows, tf=Timeframe.H1, start=MONDAY, contract=["C0", "C0", "C0", "C0", "C1"])
+    stamps = [MONDAY + timedelta(hours=h) for h in hours]
+    bars = bars.with_columns(pl.Series("ts_open", stamps, dtype=bars.schema["ts_open"]))
+    return Case(bars, frozenset(), spec("3%"), Timeframe.H1, ("C0", "C0", "C0", "C0", "C1"))
+
+
 @PROPS
+@example(roll_week_case())
 @given(cases())
 def test_strict_alternation(case: Case) -> None:
     result = detect_pivots(case.bars, case.level, OhlcOrder())
@@ -98,7 +111,13 @@ def test_strict_alternation(case: Case) -> None:
         assert a.ts < b.ts
     confirmed = [p.confirmed_at for p in result.pivots]
     assert all(c is not None for c in confirmed)
-    assert all(a < b for a, b in pairwise(confirmed))  # type: ignore[operator]
+    # Not strictly: in a bucket with two bars (a roll week) two pivots can be confirmed by the two
+    # bars, and a confirmation is stamped with its bucket's end.
+    assert all(a <= b for a, b in pairwise(confirmed))  # type: ignore[operator]
+    # A tie needs two confirming bars in one bucket: with one bar per bucket it is strict.
+    starts = [bucket_start(ts, case.tf) for ts in case.bars["ts_open"]]
+    if len(set(starts)) == len(starts):
+        assert all(a < b for a, b in pairwise(confirmed))  # type: ignore[operator]
     for p in result.pivots:
         assert p.confirmed_at is not None
         assert p.confirmed_at >= p.ts + DURATION[case.tf]
@@ -257,3 +276,19 @@ def test_resuming_from_a_checkpoint_after_a_random_revision_equals_a_full_recomp
     for sens in Sensitivity:
         assert rig.rows_of(sens) == reference.rows_of(sens)
         assert rig.state_of(sens).state == reference.state_of(sens).state
+
+
+def test_two_pivots_confirmed_in_one_bucket_are_known_together_and_not_before() -> None:
+    case = roll_week_case()
+    result = detect_pivots(case.bars, case.level, OhlcOrder())
+    tied = [p for p in result.pivots if p.confirmed_at == MONDAY + timedelta(hours=4)]
+    assert [p.kind for p in tied] == [PivotKind.LOW, PivotKind.HIGH]
+    # As of the close of the bucket both are known (no look-ahead, no half a bucket); an hour
+    # before neither is.
+    assert confirmed_by(result.pivots, MONDAY + timedelta(hours=4))[-2:] == tied
+    assert not set(tied) & set(confirmed_by(result.pivots, MONDAY + timedelta(hours=3)))
+    # And a run that stops after the first segment of the bucket still gives the same results as
+    # the one-shot run once the bucket closes: the step feeds whole buckets.
+    zz = ZigZag(case.level, OhlcOrder())
+    got = zz.feed(case.bars.slice(0, 4)) + zz.feed(case.bars.slice(4, 1))
+    assert tuple(got) == result.pivots

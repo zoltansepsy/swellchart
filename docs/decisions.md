@@ -3,6 +3,19 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Swing confirmation times can tie (#12 follow-up)
+
+- **`confirmed_at` is non-decreasing along a level's pivots, not strictly increasing.** A
+  confirmation is stamped with the end of the confirming bar's bucket. A futures roll week is one
+  bucket with two bars (two contract segments). The first segment can confirm one pivot and the
+  second the next, so both carry the bucket's end. The property test asserted `<` and failed on
+  such cases (about one CI run in six, as Hypothesis found a roll bucket). The test now asserts
+  `<=` and stays strict when every bar has its own bucket; the shrunk case is pinned as an example.
+- **Ties are safe downstream.** Nothing orders by `confirmed_at`: pivots are keyed and ordered by
+  `ts` (unique per level). The as-of filters `confirmed_at <= T` and `> T` treat both pivots of a
+  tie alike, as no checkpoint is taken inside a bucket and a resume deletes by the checkpoint's
+  bucket end. A result as of the bucket's close has both, and one as of an earlier time has neither.
+
 ## 2026-12-22 · Gap fill tracking and fair value gaps (M2·2, #16)
 
 - **One fill tracker for every computed gap** (session gaps and FVGs; seed rows are not tracked). It
