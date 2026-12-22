@@ -100,13 +100,21 @@ def test_a_changed_parent_set_reruns_at_the_next_close(rows: list[tuple[float, .
     parents = parents_from(rig)
     seed_set(rig.scenarios, H4, parents, close(N - 2))
     rig.run(N - 1)
-    seed_set(rig.scenarios, H4, [replace(p, rank=2) for p in parents], close(N - 2))
-    r = rig.run(N)
-    assert r.ran == "searched"
-    assert r.reason in {"nesting changed", "new pivot"}
-    assert not r.restarted
-    r2 = rig.run(N + 1)
-    assert r2.reason != "daily restart"
+    for n in range(N, 336):  # bar 336 has no new pivot and nothing else to search for
+        rig.run(n)
+    fit = Guideline.FIT_WITH_PARENT.value
+    before = {s.breakdown[fit] for s in rig.run(335).scenarios if s.parent_id is not None}
+    assert before == {1.0}
+    seed_set(rig.scenarios, H4, [replace(p, rank=9) for p in parents], close(N - 2))
+    # The parents were demoted: the next close re-runs for that reason alone (no new pivot) and
+    # the children's fit with them drops.
+    r = rig.run(336)
+    assert (r.ran, r.reason, r.restarted) == ("searched", "nesting changed", False)
+    kids = [s for s in r.scenarios if s.parent_id is not None]
+    assert {s.parent_id for s in kids} == {"btcusdt-4h-000001", "btcusdt-4h-000002"}
+    assert {s.breakdown[fit] for s in kids} == {0.5}
+    assert rig.run(336).ran == "tracked"
+    assert rig.run(337).reason != "daily restart"
 
 
 def test_a_timeframe_newer_than_as_of_is_not_used(rows: list[tuple[float, ...]]) -> None:
