@@ -57,6 +57,10 @@ PATTERN_ORDER: dict[Pattern, int] = {
     Pattern.CONTRACTING_TRIANGLE: 5,
     Pattern.COMBINATION: 6,
 }
+# Scores closer than this are equal (float noise, not a difference in the count).
+SCORE_DIGITS = 9
+# Past the budget's soft point each new family keeps this share (1/n) of the narrowed beam.
+RESERVED_SHARE = 10
 # Beam families (#23): each keeps its own best partial counts until the budget's soft point, so a
 # crowd of impulses, zigzags and flats cannot push out the rarer patterns.
 FAMILY: dict[Pattern, int] = {
@@ -374,19 +378,28 @@ def _beam_key(e: Partial) -> tuple[object, ...]:
 
 def _trim(entries: list[Partial], budget: _Budget, settings: WaveSettings) -> list[Partial]:
     """The beam after a step. Until the budget's soft point every family keeps its own best
-    (`beam_width` for impulses, zigzags and flats, `pattern_beam_width` for each other family);
-    past it they share the one narrowed beam, the impulses, zigzags and flats taking it first,
-    so overload degrades as before #23."""
-    if budget.timed_out:
-        v1 = [e for e in entries if FAMILY[e.pattern] == 0]
-        rest = [e for e in entries if FAMILY[e.pattern] != 0]
-        narrowed = _dedupe_sort_trim(v1, budget.width)
-        narrowed += _dedupe_sort_trim(rest, budget.width - len(narrowed))
-        return sorted(narrowed, key=_beam_key)
+    (`beam_width` for impulses, zigzags and flats, `pattern_beam_width` for each other family).
+    Past it they share the one narrowed beam, in which each new family keeps a tenth of the
+    places (two of 20; none of the 5 at the hard limit) and impulses, zigzags and flats the
+    rest, so the new patterns do not vanish from an overloaded search."""
     by_family: dict[int, list[Partial]] = {}
     for e in entries:
         by_family.setdefault(FAMILY[e.pattern], []).append(e)
-    kept: list[Partial] = []
+    if budget.timed_out:
+        reserve = budget.width // RESERVED_SHARE
+        kept = []
+        for family, group in by_family.items():
+            if family != 0:
+                kept.extend(_dedupe_sort_trim(group, min(reserve, budget.width - len(kept))))
+        kept.extend(_dedupe_sort_trim(by_family.get(0, []), budget.width - len(kept)))
+        # Places the first group left free go to the best of the rest.
+        spare = [e for family, group in by_family.items() if family != 0 for e in group]
+        taken = {id(e) for e in kept}
+        kept.extend(
+            _dedupe_sort_trim([e for e in spare if id(e) not in taken], budget.width - len(kept))
+        )
+        return sorted(_dedupe_sort_trim(kept, budget.width), key=_beam_key)
+    kept = []
     for family, group in by_family.items():
         width = settings.beam_width if family == 0 else settings.pattern_beam_width
         kept.extend(_dedupe_sort_trim(group, width))
@@ -603,7 +616,7 @@ def _finalize(
     out: list[Candidate] = []
     # Many counts share a soft level: look at the bars once per level.
     crossed_cache: dict[tuple[float, str, datetime, float | None], bool] = {}
-    end_crossed: dict[tuple[float, str, datetime], bool] = {}
+    level_crossed: dict[tuple[float, str, datetime, float | None], bool] = {}
     trigger = settings.invalidation_trigger
     for n, e in enumerate(entries):
         # Out of time: the entries are best first, so the first few (a shown set) are the best
@@ -621,13 +634,14 @@ def _finalize(
             continue
         if not ev.validation.accepted or ev.score is None:
             continue
-        if not count.last_in_progress:
-            end = hard_level(count)
-            end_key = (end.price, end.side, end.since)
-            if end_key not in end_crossed:
-                end_crossed[end_key] = crossed(end, inp.bars, trigger) is not None
-            if end_crossed[end_key]:
-                continue  # price has gone past the end of a complete count: it is over
+        # Also for a wave in progress: one that starts at a triangle's or combination's end is
+        # crossed by a fall too small to make a pivot, so the walk alone does not see it.
+        hard = hard_level(count)
+        level_key = (hard.price, hard.side, hard.since, hard.after_exceeding)
+        if level_key not in level_crossed:
+            level_crossed[level_key] = crossed(hard, inp.bars, trigger) is not None
+        if level_crossed[level_key]:
+            continue  # price has gone past the count's hard level: it is over
         soft = soft_level(count, settings)
         hit = False
         if soft is not None:
@@ -687,22 +701,15 @@ def _same(a: WaveCount, b: WaveCount, bar: timedelta, tick: float) -> bool:
     )
 
 
-def _quality(c: Candidate) -> tuple[object, ...]:
+def _order(c: Candidate) -> tuple[object, ...]:
+    """Best first, for merging and for ranking. The score (rounded only to hide float noise);
+    at an equal one the complete reading before one with a wave still in progress, then the one
+    that explains more pivots, then the coarser level and the pattern order."""
     return (
-        -c.score,
-        0 if c.count.last_in_progress else 1,
-        SENSITIVITY_ORDER[c.sensitivity],
-        *_rank_tail(c),
-    )
-
-
-def _rank_tail(c: Candidate) -> tuple[object, ...]:
-    # At equal score a complete count comes before the next wave it continues into, then the one
-    # that explains more pivots (a diagonal over the zigzag fragments that end at the same
-    # pivot), then the pattern order.
-    return (
+        -round(c.score, SCORE_DIGITS),
         c.count.last_in_progress,
         -len(c.count.points),
+        SENSITIVITY_ORDER[c.sensitivity],
         PATTERN_ORDER[c.count.pattern],
         c.count.direction.value != "up",
         tuple(p.ts for p in c.count.points),
@@ -710,46 +717,36 @@ def _rank_tail(c: Candidate) -> tuple[object, ...]:
 
 
 def merge_duplicates(cands: Sequence[Candidate], bar: timedelta, tick: float) -> list[Candidate]:
-    """Counts with the same pattern, direction and number of points whose points all lie within
-    one bar and one tick are one: the higher score stays (then in progress over complete, then the
-    coarser level). A double combination (W-X-Y) with the same points as a zigzag or flat that
-    scores at least as well is dropped too: the twin would only split the confidence."""
-    kept: dict[tuple[Pattern, Direction, int], list[Candidate]] = {}
-    for c in sorted(cands, key=_quality):
-        group = kept.setdefault((c.count.pattern, c.count.direction, len(c.count.points)), [])
-        if not any(_same(c.count, k.count, bar, tick) for k in group):
+    """One place per set of points. Counts with the same direction and number of points whose
+    points all lie within one bar and one tick are duplicates when they are of the same pattern,
+    or when one of the two is a diagonal, triangle or combination (#23: those read the same
+    pivots as each other and as impulses, zigzags and flats). The best by `_order` stays.
+
+    A leading and an ending diagonal are the exception: the pivots cannot tell them apart and
+    they say opposite things (more to come, or exhaustion), so both stay for the parent count to
+    decide (#22 rescores before this)."""
+    kept: dict[tuple[Direction, int], list[Candidate]] = {}
+    for c in sorted(cands, key=_order):
+        group = kept.setdefault((c.count.direction, len(c.count.points)), [])
+        if not any(
+            (c.count.pattern is k.count.pattern or _new(c) or _new(k))
+            and {c.count.pattern, k.count.pattern} != _DIAGONAL_PAIR
+            and _same(c.count, k.count, bar, tick)
+            for k in group
+        ):
             group.append(c)
-    out: list[Candidate] = []
-    for (pattern, direction, n), group in kept.items():
-        if pattern is not Pattern.COMBINATION or n != 4:
-            out.extend(group)
-            continue
-        twins = [
-            t
-            for other in (Pattern.ZIGZAG, Pattern.FLAT)
-            for t in kept.get((other, direction, n), ())
-        ]
-        out.extend(
-            c
-            for c in group
-            if not any(
-                t.count.last_in_progress == c.count.last_in_progress
-                and t.score >= c.score
-                and _same(t.count, c.count, bar, tick)
-                for t in twins
-            )
-        )
-    return out
+    return [c for group in kept.values() for c in group]
+
+
+_DIAGONAL_PAIR = {Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL}
+
+
+def _new(c: Candidate) -> bool:
+    return FAMILY[c.count.pattern] != 0
 
 
 def _rank(cands: Sequence[Candidate], limit: int) -> list[Candidate]:
-    ordered = sorted(
-        cands,
-        # Scores within half a hundredth tie: the guideline means of noisy data differ by that
-        # much, and the longer, complete reading should not lose to a fragment of itself.
-        key=lambda c: (-round(c.score, 2), SENSITIVITY_ORDER[c.sensitivity], *_rank_tail(c)),
-    )
-    return ordered[:limit]
+    return sorted(cands, key=_order)[:limit]
 
 
 def softmax(scores: Sequence[float], temperature: float) -> tuple[float, ...]:

@@ -6,9 +6,10 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 
+import polars as pl
 import pytest
 
-from swellchart.domain import Direction, Pattern, Sensitivity, Timeframe
+from swellchart.domain import Direction, Pattern, PivotKind, Sensitivity, Timeframe
 from swellchart.settings import WaveSettings
 from swellchart.waves.position import target_zones
 from swellchart.waves.search import (
@@ -32,9 +33,16 @@ from swellchart.waves.synthetic import (
     ZigzagShape,
     generate,
 )
-from tests.scenario_fakes import INSTRUMENT, synthetic_levels
-from tests.test_waves_search import COARSE, STEP, candidates_for, search
-from tests.wave_fakes import triangle_in_four
+from tests.scenario_fakes import (
+    EMPTY_BARS,
+    INSTRUMENT,
+    level,
+    pivots,
+    search_input,
+    synthetic_levels,
+)
+from tests.test_waves_search import COARSE, STEP, as_of_after, candidates_for, search
+from tests.wave_fakes import threes_in_diagonal, triangle_in_four
 
 THRESHOLDS = {Sensitivity.COARSE: "5%", Sensitivity.MEDIUM: "3%", Sensitivity.FINE: "1%"}
 
@@ -192,19 +200,21 @@ def test_disabled_families_are_not_seeded() -> None:
         c.count.pattern in (Pattern.IMPULSE, Pattern.ZIGZAG, Pattern.FLAT) for c in out.candidates
     )
     assert _rank(out, wave, Direction.UP, 5) is None
-    for level in out.levels.values():
-        assert all(FAMILY[e.pattern] == 0 for e in level.beam)
+    for state in out.levels.values():
+        assert all(FAMILY[e.pattern] == 0 for e in state.beam)
 
 
-def test_twin_combination_is_dropped_when_a_zigzag_scores_at_least_as_well() -> None:
+def test_readings_of_the_same_points_take_one_place() -> None:
     zig = next(c for c in candidates_for([100, 120, 108, 130]) if c.count.pattern is Pattern.ZIGZAG)
-    count = replace(zig.count, pattern=Pattern.COMBINATION)
-    combo = replace(zig, count=count, score=zig.score)
+    combo = replace(zig, count=replace(zig.count, pattern=Pattern.COMBINATION))
     merged = merge_duplicates([combo, zig], STEP, INSTRUMENT.tick_size)
-    assert [c.count.pattern for c in merged] == [Pattern.ZIGZAG]
+    assert [c.count.pattern for c in merged] == [Pattern.ZIGZAG]  # equal: the pattern order
     better = replace(combo, score=zig.score + 0.1)
     merged = merge_duplicates([better, zig], STEP, INSTRUMENT.tick_size)
-    assert {c.count.pattern for c in merged} == {Pattern.ZIGZAG, Pattern.COMBINATION}
+    assert [c.count.pattern for c in merged] == [Pattern.COMBINATION]  # the best reading
+    # Impulses, zigzags and flats at the same points stay apart, as before.
+    flat = replace(zig, count=replace(zig.count, pattern=Pattern.FLAT))
+    assert len(merge_duplicates([flat, zig], STEP, INSTRUMENT.tick_size)) == 2
 
 
 def test_a_zigzag_is_a_zigzag_in_synthetic_data() -> None:
@@ -220,3 +230,129 @@ def test_triangle_and_combination_partials_survive_the_store() -> None:
     assert kept
     for e in kept:
         assert _partial_from_json(_partial_to_json(e)) == e
+
+
+def _moved_on(
+    shape: Shape, direction: Direction, cut: int, move: float, child: object = None
+) -> tuple[SearchOutput, SyntheticWave]:
+    """The finished pattern, then six bars against its last wave, up to `move` of the end price."""
+    wave = generate(
+        SyntheticSpec(
+            shape=shape,
+            direction=direction,
+            depth=3,
+            bars=1200,
+            timeframe=Timeframe.H4,
+            ratio_noise=0.0,
+            path_noise=0.0,
+            seed=0,
+            **({"child": child} if child is not None else {}),  # type: ignore[arg-type]
+        )
+    )
+    end = wave.points[cut]
+    bars = wave.bars.filter(pl.col("ts_open") <= end.ts)
+    last = bars.tail(1)
+    target = end.price * (1 - move if end.price > wave.points[cut - 1].price else 1 + move)
+    prev = end.price
+    rows = []
+    for j in range(1, 7):
+        close = end.price + (target - end.price) * j / 6
+        rows.append(
+            last.with_columns(
+                ts_open=pl.col("ts_open") + STEP * j,
+                o=pl.lit(prev),
+                h=pl.lit(max(prev, close)),
+                l=pl.lit(min(prev, close)),
+                c=pl.lit(close),
+            )
+        )
+        prev = close
+    moved = pl.concat([bars, *(r.cast(bars.schema) for r in rows)])
+    wave = replace(wave, bars=moved)
+    # The triangle ends in a small leg: finer levels let a 2% move confirm its end.
+    fine = {Sensitivity.COARSE: "3%", Sensitivity.MEDIUM: "1%", Sensitivity.FINE: "0.4%"}
+    levels = fine if isinstance(shape, TriangleShape) else THRESHOLDS
+    inp = synthetic_levels(wave, levels, moved["ts_open"][-1])
+    s = WaveSettings()
+    anchors = select_anchors(dict(inp.levels), s.max_anchors_per_timeframe)
+    return run_search(inp, s, None, anchors, clock=lambda: 0.0, deadline=1e9), wave
+
+
+@pytest.mark.parametrize("direction", [Direction.UP, Direction.DOWN])
+@pytest.mark.parametrize(
+    ("shape", "cut", "move"),
+    [
+        (TriangleShape(), 5, 0.02),
+        (DiagonalShape(kind="leading"), 5, 0.06),
+        (DiagonalShape(kind="leading", subwaves="3-3-3-3-3"), 5, 0.06),
+        (DiagonalShape(kind="ending", subwaves="3-3-3-3-3"), 5, 0.06),
+        (CombinationShape(kind="double_zigzag", x=0.85), 3, 0.06),
+        (CombinationShape(kind="double_three", x=0.85, y=1.0), 3, 0.06),
+        (CombinationShape(kind="triple_three", x=0.8, y=0.8, x2=0.8, z=0.8), 5, 0.06),
+    ],
+    ids=["triangle", "leading", "leading_333", "ending", "dz", "double_three", "triple_three"],
+)
+def test_a_finished_pattern_is_read_as_complete(
+    shape: Shape, cut: int, move: float, direction: Direction
+) -> None:
+    threes = isinstance(shape, DiagonalShape) and shape.kind == "leading" and shape.subwaves
+    child = threes_in_diagonal if threes == "3-3-3-3-3" else None
+    out, wave = _moved_on(shape, direction, cut, move, child)
+    truth = wave.points[: cut + 1]
+    readings = [
+        c
+        for c in out.candidates
+        if len(c.count.points) == len(truth)
+        and all(
+            abs(p.ts - q.ts) <= STEP and abs(p.price - q.price) <= 0.01
+            for p, q in zip(c.count.points, truth, strict=True)
+        )
+    ]
+    assert wave.pattern in {c.count.pattern for c in readings}
+    assert not any(c.count.last_in_progress for c in readings)
+    if isinstance(shape, TriangleShape):
+        thrust = next(c.thrust for c in readings if c.count.pattern is wave.pattern)
+        assert thrust is not None
+        assert thrust.e_complete
+
+
+@pytest.mark.parametrize("direction", [Direction.UP, Direction.DOWN])
+@pytest.mark.parametrize(
+    ("prices", "dip", "patterns"),
+    [
+        (
+            [100, 120, 108, 138, 126],
+            80.0,
+            {Pattern.IMPULSE, Pattern.ZIGZAG, Pattern.FLAT},
+        ),
+        ([100, 130, 105, 128], 140.0, {Pattern.CONTRACTING_TRIANGLE}),
+        ([100, 120, 103, 123, 110], 99.0, {Pattern.COMBINATION}),
+        ([100, 130, 112, 137, 121], 99.0, {Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL}),
+    ],
+    ids=["motive_and_abc", "triangle", "combination", "diagonals"],
+)
+def test_no_count_in_progress_is_stored_past_its_hard_level(
+    prices: list[float], dip: float, patterns: set[Pattern], direction: Direction
+) -> None:
+    """A wave that starts at a finer pivot can be crossed by a move too small to make a pivot
+    here: the walk does not see it, the bars do."""
+    up = direction is Direction.UP
+    if not up:
+        prices, dip = [220 - p for p in prices], 220 - dip
+    pivs = pivots(prices, first=PivotKind.LOW if up else PivotKind.HIGH)
+    as_of = as_of_after(pivs, 3)
+    ts = pivs[-1].ts + STEP
+    spike = pl.DataFrame(
+        [{"ts_open": ts, "o": dip, "h": dip, "l": dip, "c": dip, "v": 1.0, "is_spike": False}],
+        schema=EMPTY_BARS.schema,
+    )
+
+    def run(bars: pl.DataFrame) -> set[Pattern]:
+        inp = search_input({COARSE: level(COARSE, pivs)}, as_of, bars)
+        out = run_search(
+            inp, WaveSettings(), None, {COARSE: (pivs[0],)}, clock=lambda: 0.0, deadline=1e9
+        )
+        return {c.count.pattern for c in out.candidates if c.count.last_in_progress}
+
+    assert patterns <= run(EMPTY_BARS)
+    assert not patterns & run(spike)
