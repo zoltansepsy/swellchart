@@ -62,6 +62,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The fill watermark** (`tracked_until`) moves even while the fill tracker skips gaps it cannot
   cover, so an open gap is censored at it only when it has a `gap_fill` row for its current
   version; every other gap is `untracked` (see "Which gaps count").
+  The watermark is approximate by up to one run for a gap whose live write the fill tracker's
+  compare-and-set skipped: it still advances, and the next run corrects the gap.
 - **Not built:** the ledger screen, stats tab, survival-curve chart and overlays (#18); gap alerts
   (#26), which must skip seed rows; confluence with wave targets (M5).
 - **Owner questions, answered with reversible defaults:**
