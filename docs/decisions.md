@@ -3,6 +3,106 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Telegram alerts and chat linking (M6·3, #26)
+
+- **One bot, linked per user.** `TELEGRAM_BOT_TOKEN` is a worker variable only; the API never calls
+  Telegram and does not need it. A member gets a one-time code in Settings › Telegram (16 URL-safe
+  characters, valid 15 minutes, single use, stored only as its SHA-256 digest; a new code replaces
+  the older ones) and sends `/start <code>`, or taps the `t.me` deep link. One chat per user and
+  one user per chat: linking a chat moves it from whoever had it. Private chats only. `/stop` in
+  the chat or Unlink in Settings removes the link; a chat that blocks the bot is marked blocked and
+  gets nothing until it is unblocked or linked again. The worker stores the bot's username at
+  start, so the API can build deep links and say when the bot is not set up.
+- **Long polling, not a webhook.** The worker polls `getUpdates` (25-second long poll) in its own
+  thread and calls `deleteWebhook` at start. A webhook would need a public endpoint and a secret
+  header on the API and the token there too, and local development would need a tunnel. Each
+  update is handled in one transaction with the stored offset (compare-and-set), so a crash
+  either redoes the whole update or none of it. During a deploy overlap the second poller gets
+  Telegram's 409 and waits.
+  Telegram restarts `update_id` at a random number after a week without updates, so a stored
+  offset older than a day is not used (Telegram keeps unconfirmed updates for 24 hours, so there
+  is nothing it could skip).
+- **Reading events exactly once.** The engine polls the `event` table every 5 seconds. It does not
+  keep "the last id": ids are taken at insert, not commit, so a slower transaction's row could be
+  skipped. It marks every handled event (`alert_event_done`) in the same transaction that writes
+  its alerts, and reads every unmarked event above a floor; the floor moves to the newest event
+  marked more than 30 minutes ago. Events older than an hour are marked without alerts, so a
+  worker that was down does not flood chats. Events before this migration are never alerted.
+  Supabase Realtime was not used: the worker reads Postgres directly, and a polled outbox survives
+  restarts.
+- **Delivery is at-least-once at Telegram's edge.** Alerts are rows (pending, sending, sent,
+  suppressed, failed, expired). The sender claims due rows, sends, then records the result; a
+  claim left by a crash is sent again after 2 minutes, so a rare duplicate is possible, a lost
+  alert is not. Retries: Telegram's `retry_after` on 429; 10 s, 30 s, 2 min, 10 min and 30 min on
+  network and 5xx errors, then failed after 6 attempts; 403 marks the chat blocked. Rate limits: one
+  message a second per chat and 25 a second overall. All of a user's due alerts go in one message
+  (split at 4,096 characters); one delivered more than 2 minutes late shows when it happened.
+- **Routing.** Plan alerts (new plan = event `proposed`; entry zone = event `armed`, #25's "entry
+  reached") go only to the plan's user, and only while the plan is still open; a plan armed when it
+  is made gives one alert. Scenario and target alerts go to the followers of the count's
+  instrument, and for the BTC wave series also to the followers of the plan instrument (as #25 plans
+  for either). Gap and proximity alerts go to the followers of the gap's market. Feed stale and
+  recovered alerts go to admins, ignore quiet hours and are never paused. Only linked chats of
+  members who have replaced their one-time password get alerts. A user whose stored settings no
+  longer validate gets only the admin feed alerts.
+- **Which events alert.** Invalidated counts ranked within `alerts.scenario_invalidated_top_n`
+  (default 2) when they ended (the `last_rank` of the scenario event); superseded counts do not.
+  Target zones of counts ranked within the shown five (`waves.shown_per_timeframe`), one alert per
+  zone. Gap formed, partly filled and filled; revised, removed and reopened do not. Expired,
+  dismissed, taken and closed plans do not. No heartbeat alert from the worker itself: see the
+  dead-man's switch below.
+- **Minor gaps now raise `gap` events** (supersedes #16's "none for minor gaps"): `alerts.minor_gaps`
+  needs them. FVGs still raise none. Minor gap alerts also need the new-gap or gap-filled switch.
+- **Dedupe:** identical means the same user and the same key (`plan:{id}:proposed`, `gap:{id}:filled`,
+  `gap_near:{id}`, `feed:{instrument}:stale`, …) within the user's repeat window (30 minutes). The
+  duplicate is stored as suppressed, so Settings can say why it was not sent.
+- **Quiet hours follow the wall clock** in the user's time zone. A held alert is delivered when they
+  end, with the others held overnight in one message. On a spring-forward night whose end time is
+  skipped they end at the jump; on a fall-back night the repeated part of the window is quiet
+  twice.
+- **Stale feeds pause alerts.** Each alert lists the feeds it depends on (a plan's perpetual and
+  wave series, a count's series, a gap's market); it waits while any is stale, goes out when all
+  are live, and is dropped after 6 hours paused. The proximity check skips a market whose feed is
+  stale.
+- **Gap proximity** is measured as the gap ledger's distance: |fill target − price| ÷ price, on the
+  gap's own CME series (the newest non-spike 1m close), for open and partly filled computed primary
+  gaps of BTC. State is per user and gap (a row means fired, not re-armed). A re-arm distance below
+  the near distance is treated as equal to it. The first run after a deploy alerts once for a gap
+  already near.
+- **Links** go to the screen (`/plans?plan=`, `/scenarios?scenario=`, `/gaps?gap=`, `/chart?instrument=`,
+  `/settings/telegram`) on `WEB_APP_URL`, a new worker variable; without it alerts have no link. The
+  screens do not select from the URL yet; a later UI issue can.
+- **API:** `GET /telegram`, `POST /telegram/link-code`, `DELETE /telegram`, `POST /telegram/test`
+  (one a minute) and `GET /alerts` (the user's last alerts, added beyond the spec's list). Link
+  changes and deliveries write `alert` events with the user's id, so Settings refreshes live.
+- **Secrets:** the token is part of every Bot API URL, so the httpx loggers are set to warnings, the
+  client turns every httpx error into its own error without the URL (`from None`), and a test
+  checks the token never reaches a log or an exception. The heartbeat's failure log no longer
+  prints the ping URL.
+- **Dead-man's switch (Healthchecks.io).** The worker already pings `HEALTHCHECK_PING_URL` at start
+  and every minute. Set up a check with period 1 minute and grace 9 minutes (down after 10 minutes
+  without a ping) and Healthchecks.io's own Telegram integration for the admins' chat. It must not
+  use our bot token: the alert has to work when our worker is down.
+- **No advisory lock.** The done markers' primary key, the proximity rows' primary key and
+  `for update skip locked` claims make overlapping workers safe.
+- **Migration** `20261222002100_telegram_alerts.sql`: `telegram_link`, `telegram_link_code`,
+  `telegram_bot_state`, `alert_cursor`, `alert_event_done`, `alert_gap_proximity` (RLS on, no
+  browser grants, "own rows" policies on the per-user ones); the link-code functions in `private`;
+  `alert` becomes an outbox (status, reason, message, link, feeds, delivery columns, checks
+  mirrored in `domain.py`, a unique key per event, user and key).
+- **Found while building.** The plan stores always return `armed_on_creation` as false, so a plan
+  armed when it was made is recognised by `armed_at = created_at`. An event whose payload cannot be
+  read is logged and marked handled instead of stalling every later one. Target events of one zone
+  in one batch give one alert. Unlink in Settings also deletes the user's unused link codes, so a
+  code asked for earlier cannot link again. A single alert too long for one Telegram message is sent
+  as its summary. The proximity message names the gap "session" or "maintenance": the ledger's row
+  does not say whether the break was a weekend.
+- **Owner questions, answered with reversible defaults:** quiet hours hold alerts until they end
+  (instead of dropping them); scenario alerts also go to followers of the plan instrument; gap and
+  proximity alerts only to followers of the gap's market; proximity is measured to the fill target;
+  target alerts only for the shown five counts; admins also get "feed live again"; link codes last
+  15 minutes; private chats only.
+
 ## 2026-12-22 · Copilot backend (M8·1, #31)
 
 - **One endpoint per turn, not streamed.** `POST /copilot/chat` returns the whole reply as JSON
@@ -671,7 +771,6 @@ Newest first. Each entry says what was decided, why, and what would change it.
   5. The ledger's minor switch does not change the saved setting.
   6. Survival curves on a log time axis.
   7. CME daily charts on UTC bars, not CME session bars (`1d_session`).
-
 
 ## 2026-12-22 · Wave search, snapshots and lifecycle (M4·2, #20)
 
