@@ -86,7 +86,9 @@ export function usePlan(id: string | null, { fresh = false } = {}): PlanLookup {
     queryFn: ({ signal }) => fetchPlan(n!, signal),
     enabled: n !== null,
     staleTime: fresh ? 0 : 30_000,
-    refetchInterval: 60_000,
+    // A poll without data goes back to pending: "not found" would blink every minute.
+    refetchInterval: (q) =>
+      q.state.status === 'error' && q.state.data === undefined ? false : 60_000,
     placeholderData: () => (n === null ? undefined : findCachedPlan(client, n)),
   })
   const retry = () => void query.refetch()
@@ -111,19 +113,39 @@ export function storePlan(client: QueryClient, plan: Plan) {
   void client.invalidateQueries({ queryKey: planKeys.lists })
 }
 
-/** The plan changed (409) or is gone (404) under the user's feet: read it again. */
-function refetchStale(client: QueryClient, error: unknown) {
-  if (error instanceof ApiError && (error.status === 409 || error.status === 404)) {
-    void client.invalidateQueries({ queryKey: planKeys.all })
-  }
+const RELOAD_WAIT_MS = 10_000
+
+/** Write errors after which the plan could not be read again, so the journal shown may be old. */
+export const notReloaded = new WeakSet<Error>()
+
+/**
+ * A failed write may still have been stored (a lost answer), or the plan changed under the user
+ * (404, 409): read the plan again before the error is shown.
+ */
+async function reloadAfterError(client: QueryClient, id: number, error: Error) {
+  const reload = Promise.all([
+    client.invalidateQueries({ queryKey: planKeys.all }),
+    // Also when no screen reads it by id yet: a card the list drops will.
+    client.prefetchQuery({
+      queryKey: planKeys.one(String(id)),
+      queryFn: ({ signal }) => fetchPlan(id, signal),
+      staleTime: 0,
+      networkMode: 'always',
+    }),
+  ])
+  await Promise.race([reload, new Promise((done) => setTimeout(done, RELOAD_WAIT_MS))])
+  const active = client.getQueryCache().findAll({ queryKey: planKeys.all, type: 'active' })
+  if (active.some((q) => q.state.isInvalidated)) notReloaded.add(error)
 }
 
+// `networkMode: 'always'`: offline they fail at once, rather than wait and send later.
 export function useDismissPlan() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => dismissPlan(id),
+    networkMode: 'always',
     onSuccess: (plan) => storePlan(client, plan),
-    onError: (error) => refetchStale(client, error),
+    onError: (error, id) => reloadAfterError(client, id, error),
   })
 }
 
@@ -131,8 +153,9 @@ export function useJournalPlan() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: ({ id, body }: { id: number; body: JournalIn }) => postJournal(id, body),
+    networkMode: 'always',
     onSuccess: (plan) => storePlan(client, plan),
-    onError: (error) => refetchStale(client, error),
+    onError: (error, { id }) => reloadAfterError(client, id, error),
   })
 }
 

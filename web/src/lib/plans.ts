@@ -163,10 +163,21 @@ export const fetchPlans = (q: PlanListQuery, signal?: AbortSignal) =>
 
 export const fetchPlan = (id: number, signal?: AbortSignal) => api<Plan>(`/plans/${id}`, { signal })
 
-export const dismissPlan = (id: number) => api<Plan>(`/plans/${id}/dismiss`, { method: 'POST' })
+/** A write that gets no answer is given up, so its form does not wait for ever. */
+const WRITE_TIMEOUT_MS = 20_000
+
+export const dismissPlan = (id: number) =>
+  api<Plan>(`/plans/${id}/dismiss`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
+  })
 
 export const postJournal = (id: number, body: JournalIn) =>
-  api<Plan>(`/plans/${id}/journal`, { method: 'POST', body: JSON.stringify(body) })
+  api<Plan>(`/plans/${id}/journal`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
+  })
 
 export const SETUP_NAMES: Record<SetupType, string> = {
   wave_3: 'Wave 3 after wave 2',

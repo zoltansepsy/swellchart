@@ -136,3 +136,20 @@ describe('usePlan polling', () => {
     }
   })
 })
+
+describe('usePlan polling a plan that is not there', () => {
+  it('stops, so "not found" does not blink', async () => {
+    vi.useFakeTimers()
+    try {
+      const calls = fakeApi({ 'GET /plans/999': [404, { detail: 'Plan not found' }] })
+      const { wrapper } = setup()
+      const { result } = renderHook(() => usePlan('999'), { wrapper })
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      await act(() => vi.advanceTimersByTimeAsync(180_000))
+      expect(calls).toHaveLength(1)
+      expect(result.current.status).toBe('missing')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

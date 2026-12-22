@@ -194,6 +194,15 @@ export const NOTES_MAX = 2000
  */
 export const parsePrice = (text: string) => parseNumber(text, { grouping: true })
 
+/** Why a typed price is refused, or null. */
+export function priceProblem(price: number): string | null {
+  if (Number.isNaN(price)) return 'Could not read the price. Write it like 101350.5'
+  if (price <= 0 || !Number.isFinite(price)) return 'Enter a price above 0'
+  // More would be sent than the form can show.
+  if (Number(price.toFixed(8)) !== price) return 'At most 8 decimals'
+  return null
+}
+
 /** The number that will be saved, never rounded to the tick. */
 export function formatExactPrice(value: number, decimals: number): string {
   return new Intl.NumberFormat('en-US', {
@@ -225,9 +234,8 @@ export function journalBody(
   const price = parsePrice(input.price)
   const body: JournalIn = { taken: true }
   if (price !== null) {
-    if (!Number.isFinite(price) || price <= 0) {
-      return { ok: false, field: 'price', message: 'Enter a price above 0' }
-    }
+    const message = priceProblem(price)
+    if (message) return { ok: false, field: 'price', message }
     if (mode === 'exit') body.exit_price = price
     else body.fill_price = price
   } else if (mode !== 'take') {

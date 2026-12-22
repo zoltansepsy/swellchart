@@ -1,8 +1,10 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { onlineManager, type QueryClient } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BottomSheet } from '@/components/BottomSheet'
+import { planKeys } from '@/features/plans/api'
 import { PlanCard } from '@/features/plans/PlanCard'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
@@ -118,7 +120,7 @@ describe('PlanCard', () => {
     expect(price).toHaveFocus()
     await userEvent.type(price, 'x')
     await click('Save')
-    expect(screen.getByText('Enter a price above 0')).toBeInTheDocument()
+    expect(screen.getByText('Could not read the price. Write it like 101350.5')).toBeInTheDocument()
     expect(price).toHaveAttribute('aria-invalid', 'true')
     expect(calls).toEqual([])
     await userEvent.clear(price)
@@ -251,9 +253,15 @@ describe('PlanCard after review', () => {
     await click('Add a note')
     await userEvent.type(screen.getByLabelText('Notes'), 'hm')
     await click('Save')
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled())
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Add a note' })).toBeDisabled()
+    for (const name of ['Cancel', 'Save', 'Add a note']) {
+      const button = screen.getByRole('button', { name })
+      await vi.waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+      // `disabled` would drop the focus to the page.
+      expect(button).not.toBeDisabled()
+    }
+    expect(screen.getByLabelText('Notes')).toHaveAttribute('readonly')
+    await click('Cancel')
+    await click('Add a note')
     await userEvent.type(screen.getByLabelText('Notes'), '{Escape}')
     expect(screen.getByLabelText('Notes')).toBeInTheDocument()
     expect(calls).toHaveLength(1)
@@ -264,8 +272,11 @@ describe('PlanCard after review', () => {
     show()
     await click('Dismiss')
     await click('Dismiss plan')
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Keep' })).toBeDisabled())
-    screen.getByRole('group').focus()
+    await vi.waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Keep' })).toHaveAttribute('aria-disabled', 'true'),
+    )
+    expect(screen.getByRole('button', { name: 'Dismiss plan' })).toHaveFocus()
+    await click('Keep')
     await userEvent.keyboard('{Escape}')
     expect(screen.getByRole('button', { name: 'Keep' })).toBeInTheDocument()
   })
@@ -290,5 +301,152 @@ describe('PlanCard after review', () => {
     // Outside a form Escape still closes the sheet.
     await userEvent.keyboard('{Escape}')
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('PlanCard: one write per press', () => {
+  afterEach(() => {
+    onlineManager.setOnline(true)
+    vi.restoreAllMocks()
+  })
+
+  // Both clicks land before React has rendered the request as pending.
+  const twice = (name: string | RegExp) => {
+    const button = screen.getByRole('button', { name })
+    act(() => {
+      fireEvent.click(button)
+      fireEvent.click(button)
+    })
+  }
+  const settled = () => act(() => new Promise((done) => setTimeout(done, 20)))
+  const hang = () => new Promise<never>(() => {})
+
+  it.each([
+    ['Save', '96950'],
+    ['Save 1.5 anyway', '1.5'],
+  ])('posts once on a double click of %s', async (name, price) => {
+    const calls = fakeApi({ 'POST /plans/103/journal': hang })
+    show({ plan: fixtureTakenPlan() })
+    await click('Log a fill')
+    await userEvent.type(screen.getByLabelText('Fill price (perpetual)'), price)
+    if (name !== 'Save') await click('Save')
+    twice(name)
+    await settled()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('dismisses once on a double click', async () => {
+    const calls = fakeApi({ 'POST /plans/101/dismiss': hang })
+    show()
+    await click('Dismiss')
+    twice('Dismiss plan')
+    await settled()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('takes a second press once the first has failed', async () => {
+    const calls = fakeApi({ 'POST /plans/101/journal': [500], 'GET /plans/101': [200, {}] })
+    show()
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    await screen.findByRole('alert')
+    await click('Save')
+    await vi.waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2))
+  })
+
+  it('ignores Escape in the sheet while a request runs, wherever the focus is', async () => {
+    fakeApi({ 'POST /plans/101/journal': hang })
+    const onOpenChange = vi.fn()
+    render(
+      <Providers>
+        <BottomSheet open onOpenChange={onOpenChange} title="Plan">
+          <PlanCard plan={fixturePlan()} variant="panel" now={NOW} />
+        </BottomSheet>
+      </Providers>,
+    )
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    await vi.waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled'),
+    )
+    screen.getByRole('button', { name: 'Close' }).focus()
+    await userEvent.keyboard('{Escape}')
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  async function saveNote() {
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    return screen.findByRole('alert')
+  }
+
+  it('says after a lost connection that it may have been saved, with the plan read again', async () => {
+    const stored = fixtureTakenPlan({ id: 101 })
+    fakeApi({
+      'POST /plans/101/journal': () => {
+        throw new TypeError('Failed to fetch')
+      },
+      'GET /plans/101': [200, stored],
+    })
+    let client: QueryClient
+    render(
+      <Providers seed={(c) => (client = c)}>
+        <PlanCard plan={fixturePlan()} variant="list" now={NOW} />
+      </Providers>,
+    )
+    expect(await saveNote()).toHaveTextContent(
+      'No clear answer came from the server, so this may have been saved. Check the journal above before saving again.',
+    )
+    expect(client!.getQueryData(planKeys.one('101'))).toEqual(stored)
+    expect(screen.getByLabelText('Notes')).toHaveValue('hm')
+  })
+
+  it('fails at once when offline, and does not send later', async () => {
+    const calls = fakeApi({})
+    onlineManager.setOnline(false)
+    show()
+    expect(await saveNote()).toHaveTextContent('may have been saved')
+    onlineManager.setOnline(true)
+    await settled()
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+  })
+
+  it('gives a request up after its timeout', async () => {
+    const giveUp = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(giveUp.signal)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_: string, init?: RequestInit) =>
+          new Promise((_, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+            if (init?.method !== 'POST') reject(new TypeError('Failed to fetch'))
+          }),
+      ),
+    )
+    show()
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    await settled()
+    expect(timeout).toHaveBeenCalledWith(20_000)
+    act(() => giveUp.abort(new DOMException('too slow', 'TimeoutError')))
+    expect(await screen.findByRole('alert')).toHaveTextContent('may have been saved')
+  })
+
+  it('says how to write a price it cannot read, and refuses more than 8 decimals', async () => {
+    show({ plan: fixtureTakenPlan() })
+    await click('Log the exit')
+    const price = screen.getByLabelText('Exit price (perpetual)')
+    await userEvent.type(price, '$101,350{Enter}')
+    expect(screen.getByText('Could not read the price. Write it like 101350.5')).toBeVisible()
+    await userEvent.clear(price)
+    await userEvent.type(price, '0,000000001{Enter}')
+    expect(screen.getByText('At most 8 decimals')).toBeVisible()
+    expect(screen.queryByText(/^Saves/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /anyway/ })).toBeNull()
   })
 })

@@ -211,6 +211,32 @@ describe('PlanLayer on the real library', () => {
     )
   })
 
+  it.each([
+    ['follows it to the plan', null, 2],
+    ['drops it once the user wheels', new WheelEvent('wheel', { bubbles: true }), 1],
+    ['drops it once the user drags', new Event('pointerdown', { bubbles: true }), 1],
+    [
+      'drops it once the user pans by key',
+      new KeyboardEvent('keydown', { key: 'End', bubbles: true }),
+      1,
+    ],
+    ['keeps it on other keys', new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }), 2],
+  ])('while the older page loads, %s', (_, event, scrolls) => {
+    const m = mount(PERP)
+    // Only bars newer than the plan are loaded.
+    act(() => {
+      m.controller.setData('BTCUSDT@bybit-perp|1h', bars.slice(-10), [])
+      m.controller.setHasOlder(true)
+    })
+    flush()
+    select()
+    expect(m.scroll).toHaveBeenCalledTimes(1)
+    if (event) act(() => void m.controller.chart.chartElement().dispatchEvent(event))
+    act(() => m.controller.setData('BTCUSDT@bybit-perp|1h', bars.slice(), []))
+    flush()
+    expect(m.scroll).toHaveBeenCalledTimes(scrolls)
+  })
+
   it('draws nothing on another market', () => {
     const m = mount(ES)
     select()

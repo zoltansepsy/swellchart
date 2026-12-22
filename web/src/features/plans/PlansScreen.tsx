@@ -92,23 +92,33 @@ export function PlansScreen() {
 
   const show = (next: PlanFilter) =>
     setParams(next === 'open' ? {} : { status: next }, { replace: true })
+  // A card is leaving: keep the focus on the page, unless the user is busy elsewhere.
+  const keepFocus = (id: number) => {
+    const at = document.activeElement
+    if (!at || at === document.body || at.closest(`[data-plan="${id}"]`)) heading.current?.focus()
+  }
   const onStatusChange = (plan: Plan, message: string) => {
     setAnnouncement(message)
-    // The card is about to leave the list: keep the focus on the page.
-    if (!inFilter(filter, plan.status)) heading.current?.focus()
+    if (!inFilter(filter, plan.status)) keepFocus(plan.id)
   }
 
   const page = query.data
   const [pinned, setPinned] = useState<{ filter: PlanFilter; pins: Pin[] }>({ filter, pins: [] })
-  if (pinned.filter !== filter) setPinned({ filter, pins: [] })
-  const entries = withPinned(page?.plans ?? [], pinned.filter === filter ? pinned.pins : [])
+  // On a new filter, once its list is here: keep the pins of the plans it still shows.
+  if (pinned.filter !== filter && !query.isPlaceholderData) {
+    const pins = pinned.pins.flatMap((pin) => {
+      const index = page?.plans.findIndex((p) => p.id === pin.plan.id) ?? -1
+      return index < 0 ? [] : [{ ...pin, index }]
+    })
+    setPinned({ filter, pins })
+  }
+  const entries = withPinned(page?.plans ?? [], pinned.pins)
   const onFormChange = (plan: Plan, open: boolean) => {
     const index = entries.findIndex((e) => e.plan.id === plan.id)
-    // The card is about to leave with its form: keep the focus on the page.
-    if (!open && !page?.plans.some((p) => p.id === plan.id)) heading.current?.focus()
+    if (!open && !page?.plans.some((p) => p.id === plan.id)) keepFocus(plan.id)
     setPinned((prev) => {
       const others = prev.pins.filter((p) => p.plan.id !== plan.id)
-      return { filter, pins: open ? [...others, { plan, index }] : others }
+      return { filter: prev.filter, pins: open ? [...others, { plan, index }] : others }
     })
   }
   return (
@@ -164,7 +174,7 @@ export function PlansScreen() {
             <>
               <ul className="flex flex-col gap-3">
                 {entries.map(({ plan, gone }) => (
-                  <li key={plan.id}>
+                  <li key={plan.id} data-plan={plan.id}>
                     <ListedPlan
                       plan={plan}
                       gone={gone}

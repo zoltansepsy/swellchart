@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { useDismissPlan, useJournalPlan } from '@/features/plans/api'
+import { notReloaded, useDismissPlan, useJournalPlan } from '@/features/plans/api'
 import {
   ACTION_LABELS,
   actionsFor,
@@ -16,12 +16,30 @@ import {
   nearEdge,
   NOTES_MAX,
   parsePrice,
+  priceProblem,
   type JournalMode,
   type PlanAction,
 } from '@/features/plans/format'
 import { errorMessage } from '@/features/settings/messages'
+import { ApiError } from '@/lib/api'
 import { formatClock, formatPrice } from '@/lib/format'
 import type { Plan } from '@/lib/plans'
+
+// While a request runs, buttons are `aria-disabled`, not `disabled`: a disabled button loses the
+// focus to the page.
+const BUSY = 'aria-disabled:opacity-50'
+
+/** The API's sentence, or, when no clear answer came, that the write may have happened. */
+function failureText(error: Error, dismissing: boolean): string {
+  if (error instanceof ApiError && error.status < 500) return errorMessage(error)
+  const [done, what, again] = dismissing
+    ? ['the plan may have been dismissed', 'the plan', 'trying again']
+    : ['this may have been saved', 'the journal', 'saving again']
+  const lost = `No clear answer came from the server, so ${done}.`
+  return notReloaded.has(error)
+    ? `${lost} It could not be reloaded: reload the page and check ${what} before ${again}.`
+    : `${lost} Check ${what} above before ${again}.`
+}
 
 /** What happened to a plan under an open form. */
 function changedText(status: Plan['status']): string {
@@ -126,6 +144,16 @@ export function PlanActions({
   const open = chosen
   const [openedStatus, setOpenedStatus] = useState(plan.status)
   const pending = dismiss.isPending || journal.isPending
+  // `isPending` arrives a render late, so a double click would send twice: this is set at once.
+  const inFlight = useRef(false)
+  const release = () => {
+    inFlight.current = false
+  }
+  const once = (send: () => void) => {
+    if (inFlight.current) return
+    inFlight.current = true
+    send()
+  }
 
   const buttons = useRef(new Map<PlanAction, HTMLButtonElement>())
   const status = useRef<HTMLParagraphElement>(null)
@@ -141,6 +169,7 @@ export function PlanActions({
   }, [open, done])
 
   const toggle = (action: PlanAction) => {
+    if (inFlight.current) return
     dismiss.reset()
     journal.reset()
     setDone(null)
@@ -149,6 +178,7 @@ export function PlanActions({
     onFormChange?.(plan, open !== action)
   }
   const close = () => {
+    if (inFlight.current) return
     returnTo.current = open
     dismiss.reset()
     journal.reset()
@@ -166,7 +196,7 @@ export function PlanActions({
   const error = dismiss.error ?? journal.error
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" data-busy={pending || undefined}>
       <div className="flex flex-wrap gap-2">
         {children}
         {actions.map((action) => (
@@ -179,7 +209,8 @@ export function PlanActions({
             size="sm"
             variant={action === 'dismiss' ? 'ghost' : 'outline'}
             aria-expanded={open === action}
-            disabled={pending}
+            aria-disabled={pending || undefined}
+            className={BUSY}
             onClick={() => toggle(action)}
           >
             {ACTION_LABELS[action]}
@@ -194,7 +225,11 @@ export function PlanActions({
       {open === 'dismiss' && (
         <DismissConfirm
           pending={dismiss.isPending}
-          onConfirm={() => dismiss.mutate(plan.id, { onSuccess: succeeded('dismiss') })}
+          onConfirm={() =>
+            once(() =>
+              dismiss.mutate(plan.id, { onSuccess: succeeded('dismiss'), onSettled: release }),
+            )
+          }
           onCancel={close}
         />
       )}
@@ -205,13 +240,20 @@ export function PlanActions({
           mode={open}
           decimals={decimals}
           pending={journal.isPending}
-          onSave={(body) => journal.mutate({ id: plan.id, body }, { onSuccess: succeeded(open) })}
+          onSave={(body) =>
+            once(() =>
+              journal.mutate(
+                { id: plan.id, body },
+                { onSuccess: succeeded(open), onSettled: release },
+              ),
+            )
+          }
           onCancel={close}
         />
       )}
       {error && (
         <p role="alert" className="text-sm text-destructive">
-          {errorMessage(error)}
+          {failureText(error, dismiss.error !== null)}
         </p>
       )}
       {done !== null && (
@@ -256,11 +298,24 @@ function DismissConfirm({
       <p id={id} className="text-sm">
         Dismiss this plan? It will not be proposed again.
       </p>
-      <Button size="sm" variant="destructive" disabled={pending} onClick={onConfirm}>
+      <Button
+        size="sm"
+        variant="destructive"
+        className={BUSY}
+        aria-disabled={pending || undefined}
+        onClick={onConfirm}
+      >
         {pending && <Loader2 aria-hidden className="animate-spin" />}
         Dismiss plan
       </Button>
-      <Button ref={keep} size="sm" variant="outline" disabled={pending} onClick={onCancel}>
+      <Button
+        ref={keep}
+        size="sm"
+        variant="outline"
+        className={BUSY}
+        aria-disabled={pending || undefined}
+        onClick={onCancel}
+      >
         Keep
       </Button>
     </div>
@@ -290,7 +345,7 @@ function JournalForm({
   // The text whose far-from-the-entry price was asked about; editing it asks again.
   const [asked, setAsked] = useState<string | null>(null)
   const parsed = mode === 'note' ? null : parsePrice(price)
-  const typed = parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null
+  const typed = parsed !== null && priceProblem(parsed) === null ? parsed : null
   const entry = plan.entry.price.perp
   const away = typed === null ? 0 : Math.abs(typed - entry) / entry
   const confirming = asked === price && away > FAR_FROM_ENTRY
@@ -364,6 +419,7 @@ function JournalForm({
             className="price"
             placeholder={suggested === undefined ? undefined : formatPrice(suggested, decimals)}
             value={price}
+            readOnly={pending}
             onChange={(e) => setPrice(e.target.value)}
             {...invalid('price')}
           />
@@ -381,6 +437,7 @@ function JournalForm({
           id={`${id}-notes`}
           maxLength={NOTES_MAX}
           value={notes}
+          readOnly={pending}
           onChange={(e) => setNotes(e.target.value)}
           {...invalid('notes')}
         />
@@ -402,8 +459,8 @@ function JournalForm({
             type="button"
             size="sm"
             variant="destructive"
-            className="self-start"
-            disabled={pending}
+            className={`self-start ${BUSY}`}
+            aria-disabled={pending || undefined}
             onClick={() => save(true)}
           >
             Save {formatExactPrice(typed, decimals)} anyway
@@ -411,11 +468,18 @@ function JournalForm({
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" disabled={pending}>
+        <Button type="submit" size="sm" className={BUSY} aria-disabled={pending || undefined}>
           {pending && <Loader2 aria-hidden className="animate-spin" />}
           Save
         </Button>
-        <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={onCancel}>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className={BUSY}
+          aria-disabled={pending || undefined}
+          onClick={onCancel}
+        >
           Cancel
         </Button>
         {typed !== null && (

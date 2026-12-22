@@ -217,7 +217,7 @@ describe('a plan that leaves the filter under an open form', () => {
       client.setQueryData(key, { ...page, plans: page.plans.filter((p) => p.id !== 101) })
     })
   }
-  const card = () => screen.getByRole('article', { name: /^Long · Wave 3/ })
+  const card = () => cards().find((c) => c.textContent.includes('#101'))!
 
   it('keeps the card, the text and the focus until the form closes', async () => {
     fakeApi({ 'GET /plans/101': [200, fixturePlan({ status: 'expired' })] })
@@ -247,6 +247,51 @@ describe('a plan that leaves the filter under an open form', () => {
     await userEvent.click(within(card()).getByRole('button', { name: 'Add a note' }))
     await userEvent.type(screen.getByLabelText('Notes'), 'hm')
     expire()
+    await vi.waitFor(() =>
+      expect(card()).toHaveTextContent('This plan expired while you were writing.'),
+    )
     expect(screen.getByLabelText('Notes')).toHaveValue('hm')
+  })
+
+  it('keeps it after a filter change that leaves the card in the list', async () => {
+    fakeApi({ 'GET /plans/101': [200, fixturePlan({ status: 'expired' })] })
+    show('/plans?status=all', capture)
+    await userEvent.click(within(card()).getByRole('button', { name: 'Mark as taken' }))
+    await userEvent.type(screen.getByLabelText('Notes'), 'half written')
+    await userEvent.click(radio('Open'))
+    expire()
+    await vi.waitFor(() =>
+      expect(card()).toHaveTextContent('This plan expired while you were writing.'),
+    )
+    expect(screen.getByLabelText('Notes')).toHaveValue('half written')
+  })
+
+  // Plan 101 is dismissed on a slow connection while a note is typed on plan 102.
+  it.each([
+    ['stays in the list', false],
+    ['had already left it', true],
+  ])('leaves the focus in another form when a card that %s goes', async (_, expired) => {
+    let answer = () => {}
+    fakeApi({
+      'POST /plans/101/dismiss': () =>
+        new Promise((done) => {
+          answer = () => done([200, fixturePlan({ status: 'dismissed' })])
+        }),
+      'GET /plans/101': [200, fixturePlan({ status: 'expired' })],
+      'GET /plans?status=armed&status=proposed&limit=100': [
+        200,
+        { plans: [fixtureShortPlan()], portfolio: fixturePortfolio() },
+      ],
+    })
+    show('/plans', capture)
+    await userEvent.click(within(card()).getByRole('button', { name: 'Dismiss' }))
+    await userEvent.click(within(card()).getByRole('button', { name: 'Dismiss plan' }))
+    if (expired) expire()
+    const other = screen.getByRole('article', { name: /^Short/ })
+    await userEvent.click(within(other).getByRole('button', { name: 'Add a note' }))
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await act(async () => answer())
+    await vi.waitFor(() => expect(cards()).toHaveLength(1))
+    expect(screen.getByLabelText('Notes')).toHaveFocus()
   })
 })
