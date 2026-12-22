@@ -4,6 +4,7 @@
  * `*_pct` values are fractions: 0.01 means 1%. Times are ISO strings.
  */
 import { api } from '@/lib/api'
+import type { GapKind } from '@/lib/gaps'
 import type {
   Degree,
   Direction,
@@ -75,7 +76,7 @@ export interface Conflict {
 export interface ZoneGap {
   gap_id: number
   name: string
-  kind: 'cme_gap' | 'fvg'
+  kind: GapKind
   timeframe: Timeframe | null
   /** As matched: the spot equivalent for CME gaps (approximate); an FVG's middle. */
   level: number

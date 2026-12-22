@@ -79,9 +79,24 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **`GET /analysis/summary`**: per timeframe the shown counts with parents and children, the best
   tree and the next move; the top trees; conflicts; open gaps in target zones; the invalidation
   ladder with distances; the price. Computed per request from the stored sets (no cache; the
-  copilot may cache per bar close). `/scenarios/{id}` gains `tree`. A zone gap's `kind` is `cme_gap`
-  or `fvg` (the stored confluence does not say session or maintenance), an FVG's `level` is the
-  middle of its zone, and a confluence reference carries the FVG's timeframe.
+  copilot may cache per bar close). `/scenarios/{id}` gains `tree`. A zone gap's `kind` is a
+  `GapKind` (`cme_session`, `maintenance` or `fvg`), the same vocabulary as `gaps_beyond`: the
+  confluence reference stores the gap's kind and an FVG's timeframe. Rows stored before the kind
+  was kept fall back to `cme_session` for a CME gap and `fvg` for an FVG. An FVG's `level` is the
+  middle of its zone.
+- **Gap references are checked at read time.** Zones and invalidations come from each count's last
+  search, and a timeframe re-runs only at its next bar close, so a gap that filled since would still
+  be listed. The summary, `/scenarios` and `/scenarios/{id}` drop gaps that are no longer open from
+  `zone_gaps`, `invalidations[].gaps_beyond` and each scenario's `invalidation.gaps_beyond`, with
+  one query per request (`GapReader.open_gap_ids`, public: #25's open gap beyond the stop warning
+  reuses it). A zone's own price list and its names still come from the search. History entries
+  keep their gaps as stored and carry no `children`: what a snapshot said then, not today's tree.
+- **The rescore hook has a budget.** Confluence items are built once per context, and past the
+  search deadline the hook stops (best candidates first) and the rest keep the scores the search
+  gave them; the count is in the overrun log. FVGs are hidden from confluence exactly as in the gap
+  module: once more than `fvg_max_age_bars` bars have closed after the candle.
+- **A lower top count nested under the higher top is no conflict**, whether or not it sits in the
+  higher count's best tree: the check walks `parent_id` upwards.
 - **Migration** `20261222001700_wave_nesting.sql`: a check that a snapshot is never its own parent
   and a column comment. No foreign key to `scenario_head`, which already references `scenario`:
   the two would reference each other.
