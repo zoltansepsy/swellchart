@@ -1,5 +1,5 @@
 import { CandlestickChart, Loader2 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
@@ -25,6 +25,17 @@ interface ChartViewProps {
   feedStale: boolean
   /** Overlays (gaps, scenarios, plan levels): children of the chart, with `useChart`. */
   overlays?: ReactNode
+  /**
+   * Interactive rows at the end of the legend, one slot per owner (the scenario picker, #18's
+   * toggles): additive, in the order given. Falsy nodes are skipped.
+   */
+  legendExtra?: readonly LegendSlot[]
+}
+
+export interface LegendSlot {
+  /** Who renders it: the React key, so owners never replace each other. */
+  owner: string
+  node: ReactNode
 }
 
 /** The screen body: the chart, its legend, and the loading, empty and error states. Props only. */
@@ -36,8 +47,10 @@ export function ChartView({
   panes,
   feedStale,
   overlays,
+  legendExtra,
 }: ChartViewProps) {
   const name = instrumentName(instrument)
+  const slots = legendExtra?.filter((slot) => slot.node) ?? []
   const decimals = decimalsForTick(instrument.tick_size)
   const hasNoData = candles.status === 'success' && candles.history.length === 0
   const liveLabel =
@@ -55,7 +68,10 @@ export function ChartView({
         panes={panes}
         liveLabel={liveLabel}
       >
-        <ChartLegend name={name} stream={live.status} feedStale={feedStale} />
+        <ChartLegend name={name} stream={live.status} feedStale={feedStale}>
+          {slots.length > 0 &&
+            slots.map((slot) => <Fragment key={slot.owner}>{slot.node}</Fragment>)}
+        </ChartLegend>
         {overlays}
       </PriceChart>
 

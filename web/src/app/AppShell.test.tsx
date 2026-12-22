@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,18 +10,22 @@ import { resetStores, withStale } from '@/test/fixtures'
 import { setViewport } from '@/test/media'
 import { seedGapQueries } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
+import { withSelectedScenario } from '@/test/scenarioFixtures'
 import { standInScreens } from '@/test/StandIns'
 import { useUi } from '@/stores/ui'
 
 // The Realtime channel is covered by features/live/realtime.test.ts.
 vi.mock('@/features/live/useRealtimeEvents', () => ({ useRealtimeEvents: () => {} }))
 
-function renderAt(path: string) {
+function renderAt(path: string, seed?: ComponentProps<typeof Providers>['seed']) {
   return render(
     <Providers
       path={path}
       screens={appScreens}
-      seed={(client) => seedGapQueries(client, { gaps: [] })}
+      seed={(client) => {
+        seedGapQueries(client, { gaps: [] })
+        seed?.(client)
+      }}
     >
       <AppShell />
     </Providers>,
@@ -81,12 +86,16 @@ describe('AppShell on desktop', () => {
   })
 
   it('shows the selection in the inspector', async () => {
-    renderAt('/gaps')
+    renderAt('/gaps', withSelectedScenario())
     await screen.findByRole('heading', { name: 'No gaps yet' })
     act(() => useUi.getState().select({ kind: 'scenario', id: 'scn-1' }))
     const inspector = await screen.findByRole('complementary', { name: 'Inspector' })
-    expect(within(inspector).getByText('scn-1')).toBeInTheDocument()
     expect(within(inspector).getByRole('heading', { name: 'Scenario' })).toBeInTheDocument()
+    // The count's own title, not its id.
+    expect(
+      await within(inspector).findByRole('heading', { name: /^Impulse (up|down)$/ }),
+    ).toBeInTheDocument()
+    expect(within(inspector).queryByText('scn-1')).toBeNull()
   })
 
   it('opens the gap ledger drawer from the header', async () => {

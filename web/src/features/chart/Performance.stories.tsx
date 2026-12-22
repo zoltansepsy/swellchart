@@ -10,10 +10,12 @@ import { cmeBands, fvgBands } from '@/features/gaps/chart/model'
 import { pivotMarks } from '@/features/pivots/chart/model'
 import { PivotLayer } from '@/features/pivots/chart/PivotLayer'
 import { createLiveTailStore } from '@/features/prices/liveTail'
+import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { fixtureBars } from '@/test/candles'
 import { chartGapFixtures, fixturePivots } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
 import { instruments, resetStores } from '@/test/fixtures'
+import { fixtureScenarios } from '@/test/scenarioFixtures'
 import { useUi } from '@/stores/ui'
 import preview from '../../../.storybook/preview'
 
@@ -30,6 +32,24 @@ export interface TickStats {
   syncMaxMs: number
   paintMeanMs: number
   paintMaxMs: number
+}
+
+export interface MarkStats {
+  count: number
+  totalMs: number
+  meanMs: number
+  maxMs: number
+}
+
+function markStats(name: string): MarkStats {
+  const d = performance.getEntriesByName(name, 'measure').map((e) => e.duration)
+  const total = d.reduce((x, y) => x + y, 0)
+  return {
+    count: d.length,
+    totalMs: total,
+    meanMs: d.length ? total / d.length : 0,
+    maxMs: Math.max(0, ...d),
+  }
 }
 
 export interface BenchResult {
@@ -50,6 +70,8 @@ export interface BenchResult {
    * `full` ticks (the first, and each new bar) push every series.
    */
   tick: { forming: TickStats; full: TickStats }
+  /** The scenario layer's own cost during the pan run (User Timing); null without the layer. */
+  scenarioMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
   /** A stored bar replacing an older one: sync time and the frame that drew it. */
   olderPatch: {
     notConflatedSyncMs: number
@@ -124,7 +146,15 @@ let runs = 0
  * ticks on a still view, and an older-bar patch with and without conflation. It must run on the
  * real clock (not Playwright's fake one): frame times are the point.
  */
-function Bench({ history, older }: { history: readonly Bar[]; older: readonly Bar[] }) {
+function Bench({
+  history,
+  older,
+  withCounts,
+}: {
+  history: readonly Bar[]
+  older: readonly Bar[]
+  withCounts: boolean
+}) {
   const { controller, chart } = useChart()
   const [result, setResult] = useState<BenchResult | null>(null)
 
@@ -174,6 +204,7 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
       // only set when it changes, as a real pan does not touch it.
       const time = chart.timeScale()
       const start = time.scrollPosition()
+      performance.clearMeasures()
       const deltas: { delta: number; spacing: number }[] = []
       const begin = performance.now()
       let applied = -1
@@ -193,6 +224,12 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
         }
       })
       const pan = stats(deltas.slice(1).map((f) => f.delta))
+      const scenarioMarks = withCounts
+        ? {
+            updateAllViews: markStats('scenario:updateAllViews'),
+            draw: markStats('scenario:draw'),
+          }
+        : null
       const panZoomedOut = stats(
         deltas
           .slice(1)
@@ -266,6 +303,7 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
         prependedBars: older.length,
         pan,
         panZoomedOut,
+        scenarioMarks,
         tick: {
           forming: tickStats(samples.filter((x) => !x.full)),
           full: tickStats(samples.filter((x) => x.full)),
@@ -286,7 +324,7 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
     return () => {
       delete window.__chartBench
     }
-  }, [controller, chart, history, older])
+  }, [controller, chart, history, older, withCounts])
 
   return (
     <div className="absolute right-20 bottom-12 z-10 flex max-w-xs flex-col gap-2 rounded-md bg-chart-background/90 p-2 text-xs">
@@ -346,6 +384,12 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
     return { older: bars.slice(0, OLDER), history: bars.slice(OLDER) }
   }, [])
   const [store] = useState(createLiveTailStore)
+  // Five counts with rank 1 highlighted: the overlays are on while the chart is measured, and
+  // `withCounts` off is the same chart without them, for a same-run comparison.
+  const scenarios = useMemo(
+    () => fixtureScenarios({ bars: data.history, tf: '15m' }).slice(0, 5),
+    [data],
+  )
   return (
     <div className="h-dvh">
       <ChartView
@@ -369,8 +413,13 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
         feedStale={false}
         overlays={
           <>
-            <Bench history={data.history} older={data.older} />
-            {overlays && <PerfMarketOverlays bars={data.history} />}
+            <Bench history={data.history} older={data.older} withCounts={overlays} />
+            {overlays && (
+              <>
+                <ScenarioLayer shown={scenarios} highlighted={scenarios[0] ?? null} />
+                <PerfMarketOverlays bars={data.history} />
+              </>
+            )}
           </>
         }
       />
@@ -394,6 +443,9 @@ const meta = preview.meta({
 
 /** 50,000 15m bars with every pane on. Not screenshotted; `pnpm perf:chart` measures it. */
 export const FiftyThousandBars = meta.story({
+  beforeEach: () => {
+    ;(globalThis as { __scenarioPerf?: boolean }).__scenarioPerf = true
+  },
   render: () => (
     <Providers>
       <FiftyThousand />
@@ -401,7 +453,7 @@ export const FiftyThousandBars = meta.story({
   ),
 })
 
-/** The same without the gap, FVG and pivot overlays: the baseline for `CHART_PERF_COMPARE=1`. */
+/** The same without the wave counts, gap, FVG and pivot overlays: the baseline of the same run. */
 export const FiftyThousandBarsNoOverlays = meta.story({
   render: () => (
     <Providers>

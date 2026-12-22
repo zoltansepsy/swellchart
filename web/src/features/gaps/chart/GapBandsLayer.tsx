@@ -37,10 +37,14 @@ interface Props {
 export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Props) {
   const { chart, candles, store, controller, timeframe } = useChart()
   const client = useQueryClient()
-  const primitive = useSeriesPrimitive(useMemo(() => new GapBandPrimitive(look), [look]))
+  const primitive = useSeriesPrimitive(
+    useMemo(
+      () => new GapBandPrimitive(look, (t) => controller.timeToLogical(t)),
+      [look, controller],
+    ),
+  )
 
   useEffect(() => primitive.setBands(bands), [primitive, bands])
-  useEffect(() => primitive.setStep(TF_SECONDS[timeframe]), [primitive, timeframe])
 
   const selection = useUi((s) => s.selection)
   const selectedId =
@@ -101,7 +105,9 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
   useEffect(() => {
     const prefix = owner === 'gaps' ? 'gap:' : 'fvg:'
     const onClick = (param: Parameters<Parameters<typeof chart.subscribeClick>[0]>[0]) => {
-      const id = param.hoveredInfo?.objectId ?? param.hoveredObjectId
+      // A touch tap may arrive without hover info: fall back to what the pointer was last over.
+      const id =
+        param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? store.getState().hovered?.id
       if (typeof id !== 'string' || !id.startsWith(prefix)) return
       const band = bands.find((b) => b.id === id)
       const gap = band ? gaps.get(band.gapId) : undefined
@@ -109,7 +115,7 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
     }
     chart.subscribeClick(onClick)
     return () => chart.unsubscribeClick(onClick)
-  }, [chart, client, owner, bands, gaps])
+  }, [chart, client, store, owner, bands, gaps])
 
   // The nearest open gap's price tag changes only when that gap changes, not on every tick.
   const [tags, setTags] = useState<PriceTag[]>(NO_TAGS)

@@ -1,7 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
 import {
   openStory,
+  settle,
   shotName,
   VIEWPORTS,
   type Palette,
@@ -41,17 +42,6 @@ const SHOTS: Shot[] = [
   { story: 'chart-chartview--loading-older', viewports: DESKTOP, themes: ['dark'] },
   { story: 'chart-chartview--older-error', viewports: DESKTOP, themes: ['dark'] },
 ]
-
-/** The chart has drawn its data, colours and font, and no crosshair is on it (the mouse has not moved, so none is drawn). */
-async function settle(page: Page, noReady = false) {
-  if (!noReady) await page.locator('[data-chart-ready="true"]').waitFor()
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  )
-}
 
 for (const { story, viewports, themes, palette = 'standard', noReady } of SHOTS) {
   for (const viewport of viewports) {

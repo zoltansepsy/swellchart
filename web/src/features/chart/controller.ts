@@ -17,7 +17,7 @@ import {
 import type { StoreApi } from 'zustand/vanilla'
 
 import { currentBarSpacing } from '@/features/chart/barSpacing'
-import { NEAR_START_BARS, type Bar } from '@/features/chart/candles'
+import { NEAR_START_BARS, TF_SECONDS, type Bar } from '@/features/chart/candles'
 import type { ChartState, Snapshot } from '@/features/chart/chartStore'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import { createCandleFeed, type FeedChange } from '@/features/chart/feed'
@@ -107,6 +107,7 @@ export class ChartController {
   private cursorTime: number | null = null
   private crosshairPrice: number | null = null
   private pending: MouseEventParams | null = null
+  private hoveredNow: { id: string; x: number; y: number } | null = null
   private frame = 0
   private destroyed = false
   private keyboardCursor = false
@@ -748,7 +749,23 @@ export class ChartController {
     })
   }
 
+  /** The hit-test id of the overlay under the pointer, from the 5.4 info or the older field. */
+  private hoverOf(param: MouseEventParams): { id: string; x: number; y: number } | null {
+    const id = param.hoveredInfo?.objectId ?? param.hoveredObjectId
+    if (typeof id !== 'string' || param.point === undefined) return null
+    return { id, x: param.point.x, y: param.point.y }
+  }
+
+  private setHovered(next: { id: string; x: number; y: number } | null) {
+    const prev = this.hoveredNow
+    if (prev?.id === next?.id && prev?.x === next?.x && prev?.y === next?.y) return
+    this.hoveredNow = next
+    this.store.setState({ hovered: next })
+  }
+
   private applyCrosshair(param: MouseEventParams) {
+    // Before the early returns below: the pointer can move over an overlay without changing bar.
+    this.setHovered(this.hoverOf(param))
     const data = this.feed.data()
     let time: number | null = null
     let price: number | null = null
@@ -799,6 +816,7 @@ export class ChartController {
   }
 
   clearCursor() {
+    this.setHovered(null)
     this.cursorTime = null
     this.crosshairPrice = null
     this.keyboardCursor = false
@@ -888,6 +906,47 @@ export class ChartController {
     return index === null
       ? null
       : this.chart.timeScale().logicalToCoordinate(index as unknown as Logical)
+  }
+
+  /**
+   * The logical index of any time: exact for a loaded bar, interpolated between bars, and
+   * extrapolated by one timeframe step per bar before the first or after the last. Unlike
+   * `timeToX` it never snaps to a bar or clamps before the history. null without bars.
+   */
+  timeToLogical(time: number): Logical | null {
+    const data = this.feed.data()
+    if (data.length === 0) return null
+    const step = TF_SECONDS[this.config.timeframe]
+    const i = this.indexAtOrBefore(time)
+    if (i === -1) return ((time - data[0]!.time) / step) as Logical
+    const here = data[i]!.time
+    const after = data[i + 1]
+    if (!after) return (i + (time - here) / step) as Logical
+    return (i + (time - here) / (after.time - here)) as Logical
+  }
+
+  /**
+   * The most extreme non-spike high (or low) from the bar containing `time` to the last bar; the
+   * earliest bar wins ties. null when there are no such bars.
+   */
+  extremeSince(time: number, side: 'high' | 'low'): { time: UTCTimestamp; price: number } | null {
+    const data = this.feed.data()
+    if (data.length === 0 || time > data[data.length - 1]!.time + TF_SECONDS[this.config.timeframe])
+      return null
+    let best: { time: UTCTimestamp; price: number } | null = null
+    for (let i = Math.max(0, this.indexAtOrBefore(time)); i < data.length; i++) {
+      const bar = data[i]!
+      if (bar.spike) continue
+      const price = side === 'high' ? bar.high : bar.low
+      if (!best || (side === 'high' ? price > best.price : price < best.price))
+        best = { time: bar.time, price }
+    }
+    return best
+  }
+
+  /** The newest bar's close, or null without bars. */
+  get lastClose(): number | null {
+    return this.feed.data().at(-1)?.close ?? null
   }
 
   get decimals(): number {

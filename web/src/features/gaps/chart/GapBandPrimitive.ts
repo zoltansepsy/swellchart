@@ -134,15 +134,16 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
   private readonly byStyle: number[][] = [[], [], []]
   private readonly fading: number[] = []
   private readonly ranks: number[][] = [[], [], [], []]
-  /** Seconds per bar: times before the first loaded bar are placed by extrapolation. */
-  private step = 0
   private frame = 0
   private readonly viewKey = new ViewKey()
 
   private readonly look: BandLook
+  /** Logical index of any time, including times before the first loaded bar (ChartController.timeToLogical). */
+  private readonly timeToLogical: ((time: number) => Logical | null) | undefined
 
-  constructor(look: BandLook) {
+  constructor(look: BandLook, timeToLogical?: (time: number) => Logical | null) {
     this.look = look
+    this.timeToLogical = timeToLogical
   }
 
   /** Redraws only when the bands changed (by value). */
@@ -168,14 +169,6 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
     if (id === this.selected) return
     this.selected = id
     this.selectedBand = this.findSelected()
-    this.viewKey.reset()
-    this.param?.requestUpdate()
-  }
-
-  /** The timeframe's bar length, for times before the first loaded bar. */
-  setStep(seconds: number): void {
-    if (seconds === this.step) return
-    this.step = seconds
     this.viewKey.reset()
     this.param?.requestUpdate()
   }
@@ -278,13 +271,9 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
     if (onlySelected && this.selected === null) return
     const width = time.width()
     const height = series.getPane().getHeight()
-    const step = this.step
     const toX = (t: UTCTimestamp): number | null => {
-      // A time before the first bar clamps in timeToIndex: extrapolate from the first bar instead.
-      const index =
-        first !== undefined && step > 0 && t < first
-          ? (t - first) / step
-          : time.timeToIndex(t, true)
+      // timeToIndex clamps a time before the first bar: the shared mapping extrapolates instead.
+      const index = this.timeToLogical ? this.timeToLogical(t) : time.timeToIndex(t, true)
       return index === null
         ? null
         : (time.logicalToCoordinate(index as unknown as Logical) as number | null)

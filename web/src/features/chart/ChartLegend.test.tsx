@@ -31,10 +31,19 @@ const snap = (b: Bar, prevClose: number | null = 100, extra: Partial<Snapshot> =
   ...extra,
 })
 
-function setup(decimals = 2) {
+/** The legend reads the price scale's width to keep clear of the axis. */
+function fakeChart(axisWidth: number) {
+  return {
+    priceScale: () => ({ width: () => axisWidth }),
+    timeScale: () => ({ subscribeSizeChange: vi.fn(), unsubscribeSizeChange: vi.fn() }),
+  } as unknown as ChartContextValue['chart']
+}
+
+function setup(decimals = 2, axisWidth = 70) {
   const store = createChartStore()
   const readoutSlots = createRegistry<string, ReadoutEntry>()
   const value = {
+    chart: fakeChart(axisWidth),
     controller: { setLegendBottom: vi.fn() } as unknown as ChartController,
     store,
     decimals,
@@ -160,10 +169,24 @@ describe('ChartLegend', () => {
   })
 })
 
+describe('ChartLegend width', () => {
+  it('leaves room for the price axis as wide as it really is', () => {
+    const { container } = setup(2, 120)
+    const box = container.firstElementChild as HTMLElement
+    // The axis (120 px, widened by a level tag) and a margin on each side.
+    expect(box.style.maxWidth).toBe('calc(100% - 136px)')
+  })
+  it('never gives the axis less than a minimum', () => {
+    const { container } = setup(2, 0)
+    expect((container.firstElementChild as HTMLElement).style.maxWidth).toBe('calc(100% - 80px)')
+  })
+})
+
 describe('ChartLegend status', () => {
   it('says Stale with a warning when the feed is stale', () => {
     const store = createChartStore()
     const value = {
+      chart: fakeChart(70),
       controller: { setLegendBottom: vi.fn() } as unknown as ChartController,
       store,
       decimals: 2,
@@ -181,6 +204,7 @@ describe('ChartLegend status', () => {
   it('says Closed bars without a stream', () => {
     const store = createChartStore()
     const value = {
+      chart: fakeChart(70),
       controller: { setLegendBottom: vi.fn() } as unknown as ChartController,
       store,
       decimals: 2,

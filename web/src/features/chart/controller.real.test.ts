@@ -89,3 +89,27 @@ describe.each([
     container.remove()
   })
 })
+
+describe('time mapping on the real library', () => {
+  it('maps times outside the loaded bars to logical indexes', () => {
+    const container = document.createElement('div')
+    Object.defineProperty(container, 'clientWidth', { value: 800 })
+    Object.defineProperty(container, 'clientHeight', { value: 600 })
+    document.body.append(container)
+    const controller = new ChartController({
+      container,
+      colors,
+      config: { decimals: 2, tickSize: 0.01, timeframe: '1h' },
+      store: createChartStore(),
+      onNearStart: vi.fn(),
+      onAnnounce: vi.fn(),
+    })
+    const bars = fixtureBars({ count: 300, tf: '1h' })
+    controller.setData('k', bars, [])
+    expect(controller.timeToLogical(bars[5]!.time)).toBe(5)
+    expect(controller.timeToLogical(bars[0]!.time - 7200)).toBeCloseTo(-2)
+    expect(controller.lastClose).toBe(bars.at(-1)!.close)
+    controller.destroy()
+    container.remove()
+  })
+})

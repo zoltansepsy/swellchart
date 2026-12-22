@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { ChartView } from '@/features/chart/ChartView'
 import type { Bar } from '@/features/chart/candles'
@@ -11,91 +11,15 @@ import {
 import { ZoneOverlay } from '@/features/chart/overlays/ZoneOverlay'
 import type { PriceTag } from '@/features/chart/overlays/types'
 import type { Zone } from '@/features/chart/overlays/ZonePrimitive'
-import type { CandlesState } from '@/features/chart/useCandles'
 import { createLiveTailStore } from '@/features/prices/liveTail'
-import type { LiveStatus } from '@/features/prices/useLiveCandles'
-import type { Timeframe } from '@/lib/contract'
-import type { Instrument } from '@/lib/market'
-import { fixtureBars } from '@/test/candles'
+import { candlesState, fixtureBars } from '@/test/candles'
+import { ChartStory } from '@/test/ChartHarness'
 import { instruments, resetStores } from '@/test/fixtures'
 import { useUi } from '@/stores/ui'
 import preview from '../../../.storybook/preview'
 
 const BTC = instruments[0]!
 const ES = instruments.find((i) => i.symbol === 'ES')!
-
-function state(history: readonly Bar[], over: Partial<CandlesState> = {}): CandlesState {
-  return {
-    key: 'story',
-    status: 'success',
-    error: null,
-    history,
-    recent: [],
-    hasOlder: true,
-    loadingOlder: false,
-    olderError: null,
-    loadOlder: () => {},
-    retry: () => {},
-    refreshRecent: () => {},
-    ...over,
-  }
-}
-
-interface ChartStoryProps {
-  instrument?: Instrument
-  timeframe?: Timeframe
-  candles: CandlesState
-  status?: LiveStatus
-  /** Adds a forming bar to the live store, as the stream would. */
-  forming?: boolean
-  feedStale?: boolean
-  overlays?: ReactNode
-}
-
-function ChartStory({
-  instrument = BTC,
-  timeframe = '1d',
-  candles,
-  status = 'live',
-  forming = true,
-  feedStale = false,
-  overlays,
-}: ChartStoryProps) {
-  const panes = useUi((s) => s.panes)
-  const [store] = useState(() => {
-    const s = createLiveTailStore()
-    const last = candles.history.at(-1)
-    if (forming && last) {
-      const step = timeframe === '1d' ? 86_400 : timeframe === '1h' ? 3600 : 900
-      s.dispatch({
-        type: 'kline',
-        bar: {
-          ...last,
-          time: (last.time + step) as Bar['time'],
-          open: last.close,
-          high: last.close * 1.004,
-          low: last.close * 0.997,
-          close: last.close * 1.002,
-          spike: false,
-        },
-      })
-    }
-    return s
-  })
-  return (
-    <div className="h-dvh">
-      <ChartView
-        instrument={instrument}
-        timeframe={timeframe}
-        candles={candles}
-        live={{ store, status }}
-        panes={panes}
-        feedStale={feedStale}
-        overlays={overlays}
-      />
-    </div>
-  )
-}
 
 const daily = fixtureBars({ count: 300, tf: '1d' })
 
@@ -119,11 +43,11 @@ const meta = preview.meta({
   beforeEach: seed(),
 })
 
-export const Default = meta.story({ render: () => <ChartStory candles={state(daily)} /> })
+export const Default = meta.story({ render: () => <ChartStory candles={candlesState(daily)} /> })
 
 export const AllPanes = meta.story({
   beforeEach: seed({ volume: true, rsi: true, macd: true }),
-  render: () => <ChartStory candles={state(daily)} />,
+  render: () => <ChartStory candles={candlesState(daily)} />,
 })
 
 export const ClosedBarsOnly = meta.story({
@@ -131,7 +55,7 @@ export const ClosedBarsOnly = meta.story({
     <ChartStory
       instrument={ES}
       timeframe="15m"
-      candles={state(fixtureBars({ count: 400, tf: '15m', start: 5800, volatility: 0.002 }))}
+      candles={candlesState(fixtureBars({ count: 400, tf: '15m', start: 5800, volatility: 0.002 }))}
       status="unavailable"
       forming={false}
     />
@@ -140,22 +64,22 @@ export const ClosedBarsOnly = meta.story({
 
 export const SpikeBar = meta.story({
   render: () => (
-    <ChartStory candles={state(fixtureBars({ count: 300, tf: '1d', withSpike: true }))} />
+    <ChartStory candles={candlesState(fixtureBars({ count: 300, tf: '1d', withSpike: true }))} />
   ),
 })
 
 export const Loading = meta.story({
-  render: () => <ChartStory candles={state([], { status: 'pending' })} forming={false} />,
+  render: () => <ChartStory candles={candlesState([], { status: 'pending' })} forming={false} />,
 })
 
 export const Empty = meta.story({
-  render: () => <ChartStory candles={state([])} forming={false} />,
+  render: () => <ChartStory candles={candlesState([])} forming={false} />,
 })
 
 export const Error = meta.story({
   render: () => (
     <ChartStory
-      candles={state([], {
+      candles={candlesState([], {
         status: 'error',
         error: new globalThis.Error('Could not load candles'),
       })}
@@ -165,12 +89,14 @@ export const Error = meta.story({
 })
 
 export const LoadingOlder = meta.story({
-  render: () => <ChartStory candles={state(daily, { loadingOlder: true })} />,
+  render: () => <ChartStory candles={candlesState(daily, { loadingOlder: true })} />,
 })
 
 export const OlderError = meta.story({
   render: () => (
-    <ChartStory candles={state(daily, { olderError: new globalThis.Error('Network error') })} />
+    <ChartStory
+      candles={candlesState(daily, { olderError: new globalThis.Error('Network error') })}
+    />
   ),
 })
 
@@ -221,7 +147,9 @@ function DemoOverlays({ bars }: { bars: readonly Bar[] }) {
 }
 
 export const WithOverlays = meta.story({
-  render: () => <ChartStory candles={state(daily)} overlays={<DemoOverlays bars={daily} />} />,
+  render: () => (
+    <ChartStory candles={candlesState(daily)} overlays={<DemoOverlays bars={daily} />} />
+  ),
 })
 
 declare global {
@@ -284,7 +212,7 @@ function PatchStory() {
       <ChartView
         instrument={BTC}
         timeframe="1d"
-        candles={state(longHistory)}
+        candles={candlesState(longHistory)}
         live={{ store, status: 'live' }}
         panes={{ volume: true, rsi: true, macd: true }}
         feedStale={false}

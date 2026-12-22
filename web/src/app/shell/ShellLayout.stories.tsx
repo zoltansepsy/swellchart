@@ -5,6 +5,7 @@ import type { Layout } from '@/app/layout'
 import { events, resetStores, withStale } from '@/test/fixtures'
 import { seedGapQueries } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
+import { withSelectedScenario } from '@/test/scenarioFixtures'
 import { standInScreens } from '@/test/StandIns'
 import { useLive } from '@/stores/live'
 import { useUi } from '@/stores/ui'
@@ -69,7 +70,10 @@ export const DesktopPanelsOpen = meta.story({
     <Shell
       layout={DESKTOP}
       instruments={withStale(['BTC@cme-continuous'])}
-      seed={(c) => seedGapQueries(c)}
+      seed={(c) => {
+        seedGapQueries(c)
+        withSelectedScenario()(c)
+      }}
     />
   ),
 })

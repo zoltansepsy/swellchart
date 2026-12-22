@@ -1,6 +1,7 @@
 import type { UTCTimestamp } from 'lightweight-charts'
 
 import type { Bar } from '@/features/chart/candles'
+import type { CandlesState } from '@/features/chart/useCandles'
 import { TF_SECONDS } from '@/features/chart/candles'
 import type { Timeframe } from '@/lib/contract'
 import type { Candle } from '@/lib/market'
@@ -87,4 +88,25 @@ export function toCandle(bar: Bar): Candle {
 
 export function fixtureCandles(options: FixtureOptions): Candle[] {
   return fixtureBars(options).map(toCandle)
+}
+
+/** Candle state for a story: the bars, loaded and settled. */
+export function candlesState(
+  history: readonly Bar[],
+  over: Partial<CandlesState> = {},
+): CandlesState {
+  return {
+    key: 'story',
+    status: 'success',
+    error: null,
+    history,
+    recent: [],
+    hasOlder: true,
+    loadingOlder: false,
+    olderError: null,
+    loadOlder: () => {},
+    retry: () => {},
+    refreshRecent: () => {},
+    ...over,
+  }
 }

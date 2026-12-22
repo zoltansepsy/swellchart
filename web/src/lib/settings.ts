@@ -65,6 +65,8 @@ export interface SwingSettings {
 }
 
 export interface WaveSettings {
+  /** The instruments the wave engine runs on (#50); absent from older servers. */
+  instruments?: string[]
   beam_width: number
   stored_per_timeframe: number
   shown_per_timeframe: number

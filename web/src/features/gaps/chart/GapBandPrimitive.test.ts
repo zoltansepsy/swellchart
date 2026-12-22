@@ -1,3 +1,4 @@
+import type { Logical } from 'lightweight-charts'
 import type { UTCTimestamp } from 'lightweight-charts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -34,9 +35,13 @@ interface Internals {
 }
 const inside = (p: GapBandPrimitive) => p as unknown as Internals
 
-function attach(look = CME_LOOK, chartOpts?: Parameters<typeof fakeChart>[0]) {
+function attach(
+  look = CME_LOOK,
+  chartOpts?: Parameters<typeof fakeChart>[0],
+  timeToLogical?: (time: number) => Logical | null,
+) {
   const fake = fakeChart(chartOpts)
-  const p = new GapBandPrimitive(look)
+  const p = new GapBandPrimitive(look, timeToLogical)
   p.attached(fake.param)
   return { p, fake }
 }
@@ -137,8 +142,12 @@ describe('GapBandPrimitive', () => {
 
   it('places a gap that formed before the first loaded bar by extrapolation, not at the first bar', () => {
     const times = Array.from({ length: 100 }, (_, i) => (i + 20) * 3600)
-    const { p, fake } = attach(CME_LOOK, { times, range: { from: 0, to: 100 } })
-    p.setStep(3600)
+    // The chart's shared mapping (ChartController.timeToLogical) is extrapolating: bar k is logical k - 20.
+    const { p, fake } = attach(
+      CME_LOOK,
+      { times, range: { from: 0, to: 100 } },
+      (t) => (t / 3600 - 20) as Logical,
+    )
     p.setBands([band({ from: (10 * 3600) as UTCTimestamp, to: (15 * 3600) as UTCTimestamp })])
     p.updateAllViews()
     const r = inside(p).rects[0]!

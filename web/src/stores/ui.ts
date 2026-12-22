@@ -17,6 +17,13 @@ export type DrawerTab = 'gaps' | 'plans'
 export type SidePanel = 'closed' | 'watchlist' | 'details'
 export type PivotChoice = 'off' | Sensitivity
 
+/** What the copilot drawer was opened to explain; its answer arrives with #32. */
+export interface CopilotTopic {
+  kind: 'scenario'
+  id: string
+  title: string
+}
+
 /** Keys 1 to 5 in this order (spec: Interaction). */
 export const TIMEFRAMES: readonly Timeframe[] = ['15m', '1h', '4h', '1d', '1w']
 
@@ -28,11 +35,15 @@ interface UiState {
   timeframe: Timeframe
   showGaps: boolean
   showFvgs: boolean
+  /** The wave counts drawn on the chart. */
+  showScenarios: boolean
   /** Indicator panes under the price chart. */
   panes: Record<ChartPane, boolean>
   selection: Selection | null
   /** Ranked scenario ids that [ and ] step through. Set by the scenario screens. */
   scenarioOrder: readonly string[]
+  /** The count highlighted without a selection (rank 1 on the chart); [ and ] start from it. */
+  scenarioImplicit: string | null
   /** The current layout, set by the app shell: a selection opens only that layout's surface. */
   layoutMode: LayoutMode
   /** Desktop inspector, laid over the chart's right edge. */
@@ -45,6 +56,8 @@ interface UiState {
   detailSheetOpen: boolean
   marketSheetOpen: boolean
   copilotOpen: boolean
+  /** Set by Explain; not persisted. */
+  copilotTopic: CopilotTopic | null
   paletteOpen: boolean
   /** Swing pivots on the chart: off, or one sensitivity. */
   pivotSensitivity: PivotChoice
@@ -56,11 +69,12 @@ interface UiState {
   setTimeframe: (timeframe: Timeframe) => void
   toggleGaps: () => void
   toggleFvgs: () => void
+  toggleScenarios: () => void
   togglePane: (pane: ChartPane) => void
   /** Selects one item and opens whichever detail surface the current layout shows. */
   select: (selection: Selection) => void
   clearSelection: () => void
-  setScenarioOrder: (ids: readonly string[]) => void
+  setScenarioOrder: (ids: readonly string[], implicit?: string | null) => void
   cycleScenario: (step: 1 | -1) => void
   setInspectorOpen: (open: boolean) => void
   setDrawerOpen: (open: boolean) => void
@@ -69,6 +83,8 @@ interface UiState {
   setDetailSheetOpen: (open: boolean) => void
   setMarketSheetOpen: (open: boolean) => void
   setCopilotOpen: (open: boolean) => void
+  /** Opens the copilot drawer on a topic. */
+  explain: (topic: CopilotTopic) => void
   setPaletteOpen: (open: boolean) => void
   setPivotSensitivity: (choice: PivotChoice) => void
 }
@@ -92,9 +108,11 @@ export const useUi = create<UiState>()(
       timeframe: '1d',
       showGaps: true,
       showFvgs: true,
+      showScenarios: true,
       panes: { volume: true, rsi: false, macd: false },
       selection: null,
       scenarioOrder: [],
+      scenarioImplicit: null,
       layoutMode: 'desktop',
       inspectorOpen: false,
       drawerOpen: false,
@@ -103,6 +121,7 @@ export const useUi = create<UiState>()(
       detailSheetOpen: false,
       marketSheetOpen: false,
       copilotOpen: false,
+      copilotTopic: null,
       paletteOpen: false,
       pivotSensitivity: 'off',
 
@@ -111,7 +130,13 @@ export const useUi = create<UiState>()(
       setPalette: (palette) => set({ palette }),
       setInstrument: (key) => {
         if (key === get().instrument) return
-        set({ instrument: key, selection: null, scenarioOrder: [], detailSheetOpen: false })
+        set({
+          instrument: key,
+          selection: null,
+          scenarioOrder: [],
+          scenarioImplicit: null,
+          detailSheetOpen: false,
+        })
       },
       setTimeframe: (timeframe) => {
         const state = get()
@@ -120,11 +145,13 @@ export const useUi = create<UiState>()(
         set({
           timeframe,
           scenarioOrder: [],
+          scenarioImplicit: null,
           ...(dropSelection ? { selection: null, detailSheetOpen: false } : {}),
         })
       },
       toggleGaps: () => set((s) => ({ showGaps: !s.showGaps })),
       toggleFvgs: () => set((s) => ({ showFvgs: !s.showFvgs })),
+      toggleScenarios: () => set((s) => ({ showScenarios: !s.showScenarios })),
       togglePane: (pane) => set((s) => ({ panes: { ...s.panes, [pane]: !s.panes[pane] } })),
       select: (selection) => {
         const mode = get().layoutMode
@@ -141,11 +168,16 @@ export const useUi = create<UiState>()(
         })
       },
       clearSelection: () => set((s) => ({ selection: null, ...closeDetails(s) })),
-      setScenarioOrder: (scenarioOrder) => set({ scenarioOrder }),
+      setScenarioOrder: (scenarioOrder, implicit = null) =>
+        set({ scenarioOrder, scenarioImplicit: implicit }),
       cycleScenario: (step) => {
-        const { scenarioOrder: order, selection, select } = get()
+        const { scenarioOrder: order, scenarioImplicit, selection, select } = get()
         if (order.length === 0) return
-        const current = selection?.kind === 'scenario' ? order.indexOf(selection.id) : -1
+        const selected = selection?.kind === 'scenario' ? selection.id : null
+        // A selection that is not in the order (a count that left the top 20) steps from the
+        // count the chart highlights instead.
+        const id = selected !== null && order.includes(selected) ? selected : scenarioImplicit
+        const current = id === null ? -1 : order.indexOf(id)
         let next: number
         if (current === -1) next = step === 1 ? 0 : order.length - 1
         else next = (current + step + order.length) % order.length
@@ -162,7 +194,10 @@ export const useUi = create<UiState>()(
       setDetailSheetOpen: (detailSheetOpen) =>
         set((s) => (detailSheetOpen ? { detailSheetOpen } : closeDetails(s))),
       setMarketSheetOpen: (marketSheetOpen) => set({ marketSheetOpen }),
-      setCopilotOpen: (copilotOpen) => set({ copilotOpen }),
+      // Closing the drawer forgets what it was opened for.
+      setCopilotOpen: (copilotOpen) =>
+        set(copilotOpen ? { copilotOpen } : { copilotOpen, copilotTopic: null }),
+      explain: (copilotTopic) => set({ copilotTopic, copilotOpen: true }),
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
       setPivotSensitivity: (pivotSensitivity) => set({ pivotSensitivity }),
     }),
@@ -175,6 +210,7 @@ export const useUi = create<UiState>()(
         timeframe,
         showGaps,
         showFvgs,
+        showScenarios,
         panes,
         drawerOpen,
         drawerTab,
@@ -186,6 +222,7 @@ export const useUi = create<UiState>()(
         timeframe,
         showGaps,
         showFvgs,
+        showScenarios,
         panes,
         drawerOpen,
         drawerTab,

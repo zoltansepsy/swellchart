@@ -1,5 +1,8 @@
+import type { ComponentProps } from 'react'
+
 import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
+import { withSelectedScenario } from '@/test/scenarioFixtures'
 import { useUi } from '@/stores/ui'
 import preview from '../../../.storybook/preview'
 import { BottomDrawer } from './BottomDrawer'
@@ -19,9 +22,17 @@ const base = () => {
   useUi.setState({ instrument: 'BTCUSDT@binance-spot' })
 }
 
-function Frame({ children, className }: { children: React.ReactNode; className?: string }) {
+function Frame({
+  children,
+  className,
+  seed,
+}: {
+  children: React.ReactNode
+  className?: string
+  seed?: ComponentProps<typeof Providers>['seed']
+}) {
   return (
-    <Providers>
+    <Providers seed={seed}>
       <div className={className ?? 'relative h-96 overflow-hidden rounded-lg border bg-background'}>
         {children}
       </div>
@@ -121,7 +132,7 @@ export const InspectorScenario = meta.story({
     useUi.getState().select({ kind: 'scenario', id: 'scn-1' })
   },
   render: () => (
-    <Frame>
+    <Frame seed={withSelectedScenario()}>
       <Inspector />
     </Frame>
   ),

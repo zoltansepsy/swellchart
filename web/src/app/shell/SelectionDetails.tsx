@@ -1,7 +1,9 @@
 import { MousePointerClick } from 'lucide-react'
+import { Suspense } from 'react'
 
 import { DETAIL_VIEWS } from '@/app/shell/detailViews'
 import { EmptyState } from '@/components/EmptyState'
+import { CardSkeleton } from '@/components/Skeletons'
 import { useUi } from '@/stores/ui'
 
 /** The details of the selected scenario, plan or gap. */
@@ -14,5 +16,9 @@ export function SelectionDetails() {
       </EmptyState>
     )
   const { Component } = DETAIL_VIEWS[selection.kind]
-  return <Component id={selection.id} />
+  return (
+    <Suspense fallback={<CardSkeleton />}>
+      <Component id={selection.id} />
+    </Suspense>
+  )
 }
