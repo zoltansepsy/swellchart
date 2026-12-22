@@ -55,7 +55,7 @@ select lives_ok(
 select throws_ok(
   $$insert into gap_fill (gap_id, formed_at, direction, zone_low, zone_high, fill_target,
       checkpoint_at, seg_low, seg_high, deepest, farthest)
-    select id, formed_at, direction, zone_low, zone_high, 100.5, formed_at, 101, 101, 101, 101
+    select id, formed_at, direction, zone_low, zone_high, fill_target, formed_at, 101, 101, 101, 101
     from gap where kind = 'fvg' and tf = '1h' and formed_at = '2026-12-21 10:00+00'$$,
   '23505', null, 'one checkpoint per gap'
 );
@@ -63,7 +63,7 @@ select throws_ok(
 select throws_ok(
   $$insert into gap_fill (gap_id, formed_at, direction, zone_low, zone_high, fill_target,
       checkpoint_at, seg_low, seg_high, deepest, farthest)
-    select id + 1000000, '2026-12-21 10:00+00', 'up', 100, 101, 100.5, '2026-12-21 10:00+00', 101, 101, 101, 101
+    select id + 1000000, '2026-12-21 10:00+00', 'up', 100, 101, 100, '2026-12-21 10:00+00', 101, 101, 101, 101
     from gap where kind = 'fvg' and tf = '1h' and formed_at = '2026-12-21 10:00+00'$$,
   '23503', null, 'a checkpoint needs its gap'
 );
