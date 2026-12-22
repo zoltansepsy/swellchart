@@ -21,14 +21,23 @@ from swellchart.waves.model import (
 from swellchart.waves.rules import RuleResult, RuleStatus, Validation, WaveRule, validate
 from swellchart.waves.scoring import Evaluation, Penalty, Score, evaluate, score
 from swellchart.waves.subwaves import SubwaveCheck, SubwaveChecker, SubwaveStatus
+from swellchart.waves.synthetic import (
+    FlatShape,
+    ImpulseShape,
+    SyntheticSpec,
+    ZigzagShape,
+    generate,
+)
 
 __all__ = [
     "ALLOWED_POSITIONS",
     "PATTERN_WAVES",
     "BarContext",
     "Evaluation",
+    "FlatShape",
     "FlatVariant",
     "Geometry",
+    "ImpulseShape",
     "Penalty",
     "PivotLike",
     "Point",
@@ -39,11 +48,14 @@ __all__ = [
     "SubwaveCheck",
     "SubwaveChecker",
     "SubwaveStatus",
+    "SyntheticSpec",
     "Validation",
     "WaveCount",
     "WaveRule",
+    "ZigzagShape",
     "evaluate",
     "fib_closeness",
+    "generate",
     "scale_for",
     "score",
     "validate",
