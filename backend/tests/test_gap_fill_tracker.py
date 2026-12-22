@@ -147,14 +147,15 @@ def test_a_revision_in_the_window_reopens_and_an_older_one_is_not_seen() -> None
     )  # final: older revisions come from gaps fills
 
 
-def test_no_events_for_minor_gaps_or_fvgs() -> None:
+def test_events_for_minor_gaps_but_not_fvgs() -> None:
     rig = Rig()
     rig.load({at(20, 9): (103.0, 104.0, 99.0, 100.0)})
-    rig.store.add_session_gap(ES, FORMED, tier=GapTier.MINOR, kind=GapKind.MAINTENANCE)
+    minor = rig.store.add_session_gap(ES, FORMED, tier=GapTier.MINOR, kind=GapKind.MAINTENANCE)
     rig.store.add_fvg(ES, Timeframe.H1, FORMED)
     rig.track(at(19))
     rig.track(at(21))
-    assert rig.store.events == []
+    assert rig.actions() == ["filled"]
+    assert rig.store.events[0]["ref_id"] == str(minor)
     assert {g.status for g in rig.store.gaps.values()} == {GapStatus.FILLED}
 
 

@@ -84,7 +84,7 @@ class FillStore(Protocol):
         dropped, and so is a guarded one whose checkpoint changed. A `history` save whose
         `tracked_until` is behind the stored watermark (a live run got ahead of it) writes the
         checkpoints only: the next live run resumes from them and writes the rows. Events:
-        `fill_action(stored status, new status)` for primary session gaps, when `emit_events` and
+        `fill_action(stored status, new status)` for session gaps, when `emit_events` and
         the write `may_emit`."""
         ...
 
@@ -122,8 +122,9 @@ def fill_event_payload(action: FillAction, instrument_key: str, w: FillWrite) ->
 
 
 def emits_events(gap: FillGap) -> bool:
-    """Only primary session gaps raise `gap` events (as #15's formed/revised/removed do)."""
-    return gap.tier is GapTier.PRIMARY and gap.kind is not GapKind.FVG
+    """Session gaps of both tiers raise `gap` events (as #15's formed/revised/removed do): the
+    `alerts.minor_gaps` rule needs the minor ones. FVGs raise none."""
+    return gap.kind is not GapKind.FVG
 
 
 _SELECT = (

@@ -61,7 +61,7 @@ class MemoryGapStore:
             kind_of = {b.id: b.row.kind for b in stored}
 
             def emit(action: Any, gid: int, kind: BreakKind, gap: FoundGap) -> None:
-                if emit_events and gap.tier is GapTier.PRIMARY:
+                if emit_events:
                     events.append(
                         {"ref_id": str(gid), **gap_event_payload(action, instrument.key, kind, gap)}
                     )
@@ -93,8 +93,7 @@ class MemoryGapStore:
             for old, new in ch.revise_gaps:
                 self.gaps[old.id] = StoredGap(old.id, old.session_break_id, new)
                 self.status[old.id] = GapStatus.OPEN
-                primary = old.row.tier is GapTier.PRIMARY or new.tier is GapTier.PRIMARY
-                if emit_events and primary:
+                if emit_events:
                     events.append(
                         {
                             "ref_id": str(old.id),
