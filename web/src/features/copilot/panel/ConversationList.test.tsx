@@ -34,7 +34,8 @@ describe('ConversationList', () => {
       message: 'Still asking',
       topic: null,
       askedAt: Date.now(),
-      afterId: 17,
+      afterConversation: 17,
+      afterMessage: 17,
       state: 'waiting',
       failure: null,
     })
@@ -81,7 +82,8 @@ describe('ConversationList', () => {
       message: 'More?',
       topic: null,
       askedAt: Date.now(),
-      afterId: 0,
+      afterConversation: 0,
+      afterMessage: 0,
       state: 'waiting',
       failure: null,
     })

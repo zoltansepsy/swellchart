@@ -480,9 +480,9 @@ model (this costs money):
 `test_copilot_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`.
 
 In the web app the copilot is a panel on the right of every screen (a full-width sheet on phones),
-opened from the header or tab bar, from "Explain" on a count or gap, or by typing a question in the
+opened from the header or tab bar, from "Explain" on a count, gap or plan, or by typing a question in the
 command palette. Explain and the palette only fill the question field: nothing is sent until Send.
-Cited counts and gaps are buttons that select the item on the chart. The chat lives in
+Cited counts, gaps and plans are buttons that select the item on the chart. The chat lives in
 `web/src/features/copilot`; everything under `panel/` loads on first use.
 
 ## Checks

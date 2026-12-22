@@ -19,8 +19,9 @@ export const copilotKeys = {
 
 const PAGE = 50
 
-export function useConversations() {
+export function useConversations(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: copilotKeys.list,
     queryFn: ({ signal }) => fetchConversations(200, signal),
     staleTime: 30_000,

@@ -11,11 +11,13 @@ import { copilotKeys, useConversation } from '@/features/copilot/panel/api'
 import { Composer } from '@/features/copilot/panel/Composer'
 import { Question, Reply } from '@/features/copilot/panel/Message'
 import { PendingTurn } from '@/features/copilot/panel/PendingTurn'
-import { sendTurn } from '@/features/copilot/panel/turns'
+import { lookBeforeResend, mayHaveArrived, sendTurn } from '@/features/copilot/panel/turns'
+import { TOUCH_HEIGHT } from '@/features/copilot/touch'
 import { ApiError } from '@/lib/api'
 import { refLabel, type Conversation, type CopilotMessage } from '@/lib/copilot'
 import { formatClock } from '@/lib/format'
 import { isNewChat, useCopilot, type CopilotTopic } from '@/stores/copilot'
+import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
 /** A question's topic, as the message keeps it, with a title for the composer. */
@@ -42,7 +44,7 @@ function Suggestions({ chat }: { chat: string }) {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-auto w-full py-1.5 text-left whitespace-normal"
+                className={cn('h-auto w-full py-1.5 text-left whitespace-normal', TOUCH_HEIGHT)}
                 // Fills the field: the user decides whether to send.
                 onClick={() => {
                   useCopilot.getState().setDraft(chat, { text: q, prefill: null })
@@ -119,7 +121,17 @@ export function Chat({ mode }: { mode: LayoutMode }) {
     const store = useCopilot.getState()
     store.dropTurn(chat)
     if (gone) leave()
+    // The button goes away: focus must not fall to the page.
+    useCopilot.getState().requestFocus()
     void sendTurn(client, { chat: useCopilot.getState().active, message, topic })
+  }
+  const retry = async () => {
+    if (!turn) return
+    if (mayHaveArrived(turn)) {
+      useCopilot.getState().requestFocus()
+      if (!(await lookBeforeResend(client, chat))) return
+    }
+    askAgain(turn.message, turn.topic, turn.failure?.kind === 'gone')
   }
   const leave = () => {
     client.setQueryData<Conversation[]>(copilotKeys.list, (list) =>
@@ -135,9 +147,14 @@ export function Chat({ mode }: { mode: LayoutMode }) {
     store.dropTurn(chat)
     if (lost) leave()
     const target = useCopilot.getState().active
-    if (!useCopilot.getState().drafts[target]?.text) {
-      store.setDraft(target, { text: turn.message, topic: turn.topic, prefill: null })
-    }
+    // Text typed since then stays, after the question.
+    const draft = useCopilot.getState().drafts[target]
+    const typed = draft?.text && draft.text !== turn.message ? `\n\n${draft.text}` : ''
+    store.setDraft(target, {
+      text: turn.message + typed,
+      topic: draft?.topic ?? turn.topic,
+      prefill: null,
+    })
     store.requestFocus()
   }
 
@@ -149,7 +166,7 @@ export function Chat({ mode }: { mode: LayoutMode }) {
         icon={MessageSquareOff}
         title="This conversation was deleted"
         action={
-          <Button variant="outline" onClick={leave}>
+          <Button variant="outline" className={TOUCH_HEIGHT} onClick={leave}>
             New chat
           </Button>
         }
@@ -175,7 +192,7 @@ export function Chat({ mode }: { mode: LayoutMode }) {
           <Button
             variant="ghost"
             size="sm"
-            className="self-center"
+            className={cn('self-center', TOUCH_HEIGHT)}
             disabled={query.isFetchingNextPage}
             onClick={earlier}
           >
@@ -207,13 +224,7 @@ export function Chat({ mode }: { mode: LayoutMode }) {
             />
           )
         })}
-        {turn && (
-          <PendingTurn
-            turn={turn}
-            onAskAgain={() => askAgain(turn.message, turn.topic, turn.failure?.kind === 'gone')}
-            onEdit={edit}
-          />
-        )}
+        {turn && <PendingTurn turn={turn} onAskAgain={() => void retry()} onEdit={edit} />}
       </div>
     )
   }

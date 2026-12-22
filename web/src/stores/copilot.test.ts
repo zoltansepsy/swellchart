@@ -14,7 +14,8 @@ const turn = (over: Partial<Turn> = {}): Turn => ({
   message: 'Why?',
   topic: null,
   askedAt: 0,
-  afterId: 0,
+  afterConversation: 0,
+  afterMessage: 0,
   state: 'waiting',
   failure: null,
   ...over,
@@ -101,7 +102,9 @@ describe('copilot store', () => {
     get().claim('user-1')
     expect(draft()!.text).toBe('Mine')
     get().claim('user-2')
-    expect(get()).toMatchObject({ owner: 'user-2', drafts: {} })
+    expect(get().owner).toBe('user-2')
+    // On the field itself: an empty object would match any drafts.
+    expect(get().drafts).toEqual({})
   })
 
   it('forgetting the open chat starts a new one and stays on the list', () => {

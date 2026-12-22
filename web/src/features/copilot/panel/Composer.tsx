@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { useUsage } from '@/features/copilot/panel/api'
 import { capText } from '@/features/copilot/panel/failures'
+import { TOUCH_ICON } from '@/features/copilot/touch'
 import { sendTurn } from '@/features/copilot/panel/turns'
 import { MESSAGE_MAX } from '@/lib/copilot'
 import { cn } from '@/lib/utils'
@@ -81,6 +82,7 @@ export function Composer({ mode, loaded }: ComposerProps) {
           <Button
             variant="ghost"
             size="icon-xs"
+            className={TOUCH_ICON}
             aria-label="Remove topic"
             onClick={() => useCopilot.getState().setDraft(chat, { topic: null })}
           >
@@ -99,7 +101,13 @@ export function Composer({ mode, loaded }: ComposerProps) {
           onChange={(e) => useCopilot.getState().setDraft(chat, { text: e.target.value })}
           onKeyDown={onKeyDown}
         />
-        <Button size="icon-lg" aria-label="Send" disabled={disabled} onClick={send}>
+        <Button
+          size="icon-lg"
+          className={TOUCH_ICON}
+          aria-label="Send"
+          disabled={disabled}
+          onClick={send}
+        >
           <SendHorizontal />
         </Button>
       </div>

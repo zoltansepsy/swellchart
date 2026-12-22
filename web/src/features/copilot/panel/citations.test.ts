@@ -21,10 +21,25 @@ describe('parseCitation', () => {
       'scenario btc-1d-000002, and the matching 1w, 4h and 1h counts',
       ['scenario:btc-1d-000002', ' and the matching 1w', ' 4h and 1h counts'],
     ],
+    ['gap 4512, fill target 91,250', ['gap:4512', ' fill target 91,250']],
+    ['gap 4512, 102,600–102,900', ['gap:4512', ' 102,600–102,900']],
+    ['plan 17, entry 103,800, stop 99,900', ['plan:17', ' entry 103,800', ' stop 99,900']],
+    ['scenario btc-1d-000001, 93,000-98,500', ['scenario:btc-1d-000001', ' 93,000-98,500']],
+    ['gap 4512, 250, fill target', ['gap:4512', ' 250', ' fill target']],
+    ['gap 4512, above, plan 3', ['gap:4512', ' above', 'plan:3']],
   ])('reads %s', (inner, parts) => expect(read(inner)).toEqual(parts))
 
-  it.each(['removed', 'gap', 'scenario analysis', 'gap fill target', '1, 2', 'see gap 4'])(
-    'leaves %s alone',
-    (inner) => expect(read(inner)).toBeNull(),
-  )
+  it.each([
+    'removed',
+    'gap',
+    'scenario analysis',
+    'gap fill target',
+    '1, 2',
+    'see gap 4',
+    'gap 45x2',
+    'gap 102,600',
+    'gap 4512,4520',
+    'scenario mid-2025',
+    'scenario s-9',
+  ])('leaves %s alone', (inner) => expect(read(inner)).toBeNull())
 })

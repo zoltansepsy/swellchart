@@ -6,6 +6,7 @@ import { ErrorState } from '@/components/ErrorState'
 import { ListSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
 import { useConversations, useDeleteConversation } from '@/features/copilot/panel/api'
+import { TOUCH_HEIGHT, TOUCH_ICON } from '@/features/copilot/touch'
 import type { Conversation } from '@/lib/copilot'
 import { formatClock } from '@/lib/format'
 import { isNewChat, useCopilot, type ChatKey } from '@/stores/copilot'
@@ -96,6 +97,7 @@ function Row({
             <Button
               variant="destructive"
               size="sm"
+              className={TOUCH_HEIGHT}
               disabled={remove.isPending}
               onClick={() => {
                 onDeleted()
@@ -104,7 +106,13 @@ function Row({
             >
               Delete
             </Button>
-            <Button ref={keep} variant="outline" size="sm" onClick={() => setConfirming(false)}>
+            <Button
+              ref={keep}
+              variant="outline"
+              size="sm"
+              className={TOUCH_HEIGHT}
+              onClick={() => setConfirming(false)}
+            >
               Keep
             </Button>
           </div>
@@ -122,6 +130,7 @@ function Row({
               ref={trash}
               variant="ghost"
               size="icon-sm"
+              className={TOUCH_ICON}
               aria-label={`Delete conversation: ${conversation.title}`}
               onClick={() => setConfirming(true)}
             >

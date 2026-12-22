@@ -3,8 +3,11 @@ import { AnimatePresence, motion } from 'motion/react'
 import { lazy, Suspense, useRef, type KeyboardEvent, type ReactNode } from 'react'
 
 import type { LayoutMode } from '@/app/layout'
+import { ErrorState } from '@/components/ErrorState'
 import { ListSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
+import { RenderBoundary } from '@/features/copilot/RenderBoundary'
+import { TOUCH_ICON } from '@/features/copilot/touch'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { useOpenerOrToggleOnClose, useReturnFocus } from '@/hooks/useReturnFocus'
 import { useCopilot } from '@/stores/copilot'
@@ -19,11 +22,12 @@ const DESCRIPTION = "Answers come only from the app's own analysis."
 function Header({ mode, title }: { mode: LayoutMode; title: ReactNode }) {
   const view = useCopilot((s) => s.view)
   const size = mode === 'phone' ? 'icon-lg' : 'icon-sm'
+  const touch = mode === 'phone' ? 'size-11' : TOUCH_ICON
   return (
     <div
       className={
         mode === 'phone'
-          ? 'flex h-14 shrink-0 items-center gap-1 border-b pt-[env(safe-area-inset-top)] pr-2 pl-3'
+          ? 'flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b pt-[env(safe-area-inset-top)] pr-2 pl-3'
           : 'flex h-10 shrink-0 items-center gap-1 border-b pr-1 pl-3'
       }
     >
@@ -31,6 +35,7 @@ function Header({ mode, title }: { mode: LayoutMode; title: ReactNode }) {
       <Button
         variant="ghost"
         size={size}
+        className={touch}
         aria-label="New chat"
         onClick={() => useCopilot.getState().newChat()}
       >
@@ -39,6 +44,7 @@ function Header({ mode, title }: { mode: LayoutMode; title: ReactNode }) {
       <Button
         variant={view === 'list' ? 'secondary' : 'ghost'}
         size={size}
+        className={touch}
         aria-label="Conversations"
         aria-pressed={view === 'list'}
         onClick={() => useCopilot.getState().setView(view === 'list' ? 'chat' : 'list')}
@@ -48,6 +54,7 @@ function Header({ mode, title }: { mode: LayoutMode; title: ReactNode }) {
       <Button
         variant="ghost"
         size={size}
+        className={touch}
         aria-label="Close copilot"
         onClick={() => useUi.getState().setCopilotOpen(false)}
       >
@@ -59,9 +66,13 @@ function Header({ mode, title }: { mode: LayoutMode; title: ReactNode }) {
 
 function Body({ mode }: { mode: LayoutMode }) {
   return (
-    <Suspense fallback={<ListSkeleton label="copilot" />}>
-      <CopilotPanel mode={mode} />
-    </Suspense>
+    <RenderBoundary
+      fallback={(error, retry) => <ErrorState compact error={error} onRetry={retry} />}
+    >
+      <Suspense fallback={<ListSkeleton label="copilot" />}>
+        <CopilotPanel mode={mode} />
+      </Suspense>
+    </RenderBoundary>
   )
 }
 

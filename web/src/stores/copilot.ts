@@ -35,8 +35,10 @@ export interface Turn {
   message: string
   topic: CopilotTopic | null
   askedAt: number
-  /** Ids newer than this can be this turn's: what recovery looks for. */
-  afterId: number
+  /** The newest conversation id before asking, for a new chat. Null when it was not known. */
+  afterConversation: number | null
+  /** The newest message id before asking, for a stored chat. Null when it was not known. */
+  afterMessage: number | null
   state: 'waiting' | 'checking' | 'failed'
   failure: Failure | null
 }

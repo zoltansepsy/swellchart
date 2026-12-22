@@ -48,7 +48,8 @@ const turn = (over: Partial<Turn> = {}): Turn => ({
   message: QUESTION,
   topic: null,
   askedAt: NOW - 42_000,
-  afterId: 0,
+  afterConversation: 0,
+  afterMessage: 0,
   state: 'waiting',
   failure: null,
   ...over,
@@ -173,10 +174,17 @@ export const Offline = meta.story({
 })
 
 export const CitationNotFound = meta.story({
-  beforeEach: open({ chat: '17' }),
-  // No gap has such an id, so this needs no API.
+  beforeEach: () => {
+    open({ chat: '17' })()
+    // The API has no such gap.
+    const real = window.fetch
+    window.fetch = () => Promise.resolve(Response.json({ gaps: [], total: 0 }))
+    return () => {
+      window.fetch = real
+    }
+  },
   render: () => (
-    <Frame seed={withReply(fixtureReply({ content: 'The gap below is unfilled [gap 45x2].' }))} />
+    <Frame seed={withReply(fixtureReply({ content: 'The gap below is unfilled [gap 4999].' }))} />
   ),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole('button', { name: /show on the chart/ }))

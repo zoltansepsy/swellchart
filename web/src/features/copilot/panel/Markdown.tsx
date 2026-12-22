@@ -3,7 +3,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
 import { CitationChip } from '@/features/copilot/panel/CitationChip'
-import { maskBrackets, remarkCitations } from '@/features/copilot/panel/remarkCitations'
+import { maskMarkdown, remarkCitations } from '@/features/copilot/panel/remarkCitations'
 import type { RefKind } from '@/lib/copilot'
 
 // No `a`, `img` or `input`: a link becomes its text, an image disappears. Raw HTML stays text.
@@ -32,7 +32,11 @@ const COMPONENTS: Components = {
       {children}
     </ol>
   ),
-  li: ({ children }) => <li className="space-y-1">{children}</li>,
+  li: ({ children, value }) => (
+    <li value={value} className="space-y-1">
+      {children}
+    </li>
+  ),
   blockquote: ({ children }) => (
     <blockquote className="border-l-2 pl-3 text-muted-foreground">{children}</blockquote>
   ),
@@ -50,7 +54,12 @@ const COMPONENTS: Components = {
     </div>
   ),
   th: ({ children }) => <th className="border-b px-2 py-1 font-medium">{children}</th>,
-  td: ({ children }) => <td className="border-b px-2 py-1 align-top">{children}</td>,
+  // On touch a chip is taller than its line: the cells beside it are centred on it.
+  td: ({ children }) => (
+    <td className="border-b px-2 py-1 align-top max-md:align-middle pointer-coarse:align-middle">
+      {children}
+    </td>
+  ),
   cite: ({ node }) => (
     <CitationChip
       kind={node!.properties.dataKind as RefKind}
@@ -72,7 +81,7 @@ export const Markdown = memo(function Markdown({ content }: { content: string })
         unwrapDisallowed
         components={COMPONENTS}
       >
-        {maskBrackets(content)}
+        {maskMarkdown(content)}
       </ReactMarkdown>
     </div>
   )

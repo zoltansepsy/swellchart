@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { refKey, type Citations } from '@/features/copilot/panel/citationContext'
 import { fetchGap, findCachedGap, gapKeys, GapNotFoundError } from '@/features/gaps/api'
-import { chartBlocker, useShowGapOnChart } from '@/features/gaps/showOnChart'
+import { chartBlocker, chartTargetFor, useShowGapOnChart } from '@/features/gaps/showOnChart'
 import { useInstruments } from '@/features/instruments/instruments'
 import { useReplay } from '@/features/mtf/replay/replayStore'
 import { planKeys } from '@/features/plans/api'
@@ -24,7 +24,8 @@ export type CitationProblem =
   | { kind: 'error'; ref: CopilotRef; text: string }
 
 const ENDED = 'This count is no longer current, so the chart does not draw it.'
-const NOT_WATCHED = "This plan's market is not on the watchlist, so the chart does not draw it."
+const notWatched = (noun: string) =>
+  `This ${noun}'s market is not on the watchlist, so the chart does not draw it.`
 
 /** After a selection: the chat stays on top beside the chart; on phone it makes way for the chart. */
 function makeWay() {
@@ -54,6 +55,10 @@ export function useOpenCitation() {
     }
   }, [])
 
+  /** True also while the watchlist is not known: nothing replaces the chart's market then. */
+  const watched = (key: string) =>
+    instruments.length === 0 || instruments.some((i) => i.key === key)
+
   async function show(ref: CopilotRef): Promise<CitationProblem | null> {
     const { id } = ref
     if (ref.kind === 'plan') {
@@ -67,7 +72,7 @@ export function useOpenCitation() {
       })
       if (!alive.current) return null
       if (chartInstrumentFor(plan, useUi.getState().instrument, instruments) === null) {
-        return { kind: 'not-drawn', ref, reason: NOT_WATCHED }
+        return { kind: 'not-drawn', ref, reason: notWatched('plan') }
       }
       showPlan(plan)
       makeWay()
@@ -82,6 +87,9 @@ export function useOpenCitation() {
       })
       if (!alive.current) return null
       if (scenario.current === false) return { kind: 'not-drawn', ref, reason: ENDED }
+      if (!watched(scenario.instrument)) {
+        return { kind: 'not-drawn', ref, reason: notWatched('count') }
+      }
       useReplay.getState().exit()
       if (!useUi.getState().showScenarios) useUi.getState().toggleScenarios()
       count.showOnChart(scenario)
@@ -98,7 +106,10 @@ export function useOpenCitation() {
         retry: false,
       }))
     if (!alive.current) return null
-    const blocker = chartBlocker(gap)
+    const current = instruments.find((i) => i.key === useUi.getState().instrument)
+    // The market the chart would switch to: an unwatched one is replaced by the default at once.
+    const { instrument } = chartTargetFor(gap, current, instruments)
+    const blocker = chartBlocker(gap) ?? (watched(instrument) ? null : notWatched('gap'))
     if (blocker) {
       // The details, opened from the line below the message, need it under its own key.
       client.setQueryData(gapKeys.one(id), gap)

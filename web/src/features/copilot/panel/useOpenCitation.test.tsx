@@ -130,15 +130,45 @@ describe('pressing a citation', () => {
 
   it('says when an id does not exist, without asking for one that cannot', async () => {
     const calls = fakeApi({
-      'GET /scenarios/s-9?history_limit=100': [404, { detail: 'Unknown scenario' }],
+      'GET /scenarios/x-1d-9?history_limit=100': [404, { detail: 'Unknown scenario' }],
     })
-    await open('[scenario s-9] and [gap 4x]')
-    await userEvent.click(chip('s-9'))
+    await open('[scenario x-1d-9] and [plan 99999999999999999999]')
+    await userEvent.click(chip('1d #9'))
     expect(await screen.findByText(/This count was not found/)).toBeInTheDocument()
-    expect(chip('s-9')).toHaveAttribute('aria-disabled', 'true')
-    await userEvent.click(chip('Gap 4x'))
-    expect(await screen.findByText(/This gap was not found/)).toBeInTheDocument()
+    expect(chip('1d #9')).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(chip('Plan 99999999999999999999'))
+    expect(await screen.findByText(/This plan was not found/)).toBeInTheDocument()
     expect(calls).toHaveLength(1)
+  })
+
+  it('leaves the chart alone for a gap or count of an unwatched market', async () => {
+    const gap = fixtureGap({ id: 7, instrument: 'SI@cme-continuous' })
+    const detail = fixtureDetail(scenario)
+    fakeApi({
+      'GET /gaps?id=7&hidden=all&source=all': [200, { gaps: [gap], total: 1 }],
+      [path]: [
+        200,
+        { ...detail, scenario: { ...detail.scenario, instrument: 'SI@cme-continuous' } },
+      ],
+    })
+    await open(`See [gap 7] and [scenario ${ID}].`)
+    await userEvent.click(chip('Gap 7'))
+    expect(await screen.findByText(/This gap's market is not on the watchlist/)).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: /#\d+, show on the chart$/ }))
+    expect(await screen.findByText(/This count's market is not on the watchlist/)).toBeVisible()
+    expect(useUi.getState()).toMatchObject({
+      instrument: 'BTC@cme-continuous',
+      selection: null,
+    })
+  })
+
+  it('names the market of a count that is not the chart’s', async () => {
+    useUi.setState({ instrument: 'BTCUSDT@binance-spot' })
+    await open(
+      '[scenario btcusdt-binance-spot-1d-000001] and [scenario btcusdt-bybit-perp-1d-000001]',
+    )
+    expect(chip('1d #1')).toBeInTheDocument()
+    expect(chip('BTCUSDT Bybit perp 1d #1')).toBeInTheDocument()
   })
 
   it('can be pressed again after a network error', async () => {

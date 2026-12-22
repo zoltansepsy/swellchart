@@ -96,7 +96,8 @@ describe('resetUserScopedState', () => {
 
     resetUserScopedState()
 
-    expect(useCopilot.getState()).toMatchObject({ owner: null, drafts: {} })
+    expect(useCopilot.getState().owner).toBeNull()
+    expect(useCopilot.getState().drafts).toEqual({})
     expect(sessionStorage.getItem('swellchart-copilot')).not.toContain('Mine')
 
     expect(useLive.getState()).toMatchObject({ events: [], unread: 0, connection: 'idle' })

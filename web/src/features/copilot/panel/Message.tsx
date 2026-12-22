@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button'
 import { CitationChip } from '@/features/copilot/panel/CitationChip'
 import { CitationScope } from '@/features/copilot/panel/CitationScope'
 import { Markdown } from '@/features/copilot/panel/Markdown'
+import { RenderBoundary } from '@/features/copilot/RenderBoundary'
+import { TOUCH_HEIGHT } from '@/features/copilot/touch'
 import type { CopilotMessage, CopilotRef, NumberCheck } from '@/lib/copilot'
 import { formatClock } from '@/lib/format'
 
@@ -51,6 +53,11 @@ interface NoteProps {
   children: ReactNode
 }
 
+/** Under every button that sends a question the server may already have counted. */
+export function CountNote() {
+  return <p className="text-xs text-muted-foreground">Asking again counts as another message.</p>
+}
+
 function CheckNote({ check }: { check: NumberCheck }) {
   if (check.status === 'stripped') {
     const n = check.removed.length
@@ -63,6 +70,17 @@ function CheckNote({ check }: { check: NumberCheck }) {
   }
   if (check.status === 'skipped') return null
   return <Note icon={CheckCircle2}>Numbers checked against the app&apos;s data</Note>
+}
+
+/** An answer the renderer cannot draw still reads, as plain text. */
+function Answer({ content }: { content: string }) {
+  return (
+    <RenderBoundary
+      fallback={() => <p className="text-sm break-words whitespace-pre-wrap">{content}</p>}
+    >
+      <Markdown content={content} />
+    </RenderBoundary>
+  )
 }
 
 export function Reply({
@@ -83,10 +101,10 @@ export function Reply({
         {message.status === 'refused' ? (
           <div className="flex items-start gap-1.5">
             <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <Markdown content={message.content} />
+            <Answer content={message.content} />
           </div>
         ) : (
-          <Markdown content={message.content} />
+          <Answer content={message.content} />
         )}
         {message.status === 'incomplete' && (
           <div className="flex flex-col items-start gap-1.5">
@@ -94,9 +112,12 @@ export function Reply({
               This answer is incomplete.
             </Note>
             {onAskAgain && (
-              <Button variant="outline" size="sm" onClick={onAskAgain}>
-                Ask again
-              </Button>
+              <>
+                <Button variant="outline" size="sm" className={TOUCH_HEIGHT} onClick={onAskAgain}>
+                  Ask again
+                </Button>
+                <CountNote />
+              </>
             )}
           </div>
         )}

@@ -1,7 +1,7 @@
 import type { ComponentProps } from 'react'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppShell } from '@/app/AppShell'
 import { appScreens } from '@/app/router'
@@ -35,6 +35,17 @@ function renderAt(path: string, seed?: ComponentProps<typeof Providers>['seed'])
   )
 }
 
+// The screens load on demand. Loaded here first: otherwise a busy machine can spend more than a
+// query's one second on the first transform of a screen's modules.
+beforeAll(() =>
+  Promise.all([
+    import('@/features/chart/ChartScreen'),
+    import('@/features/gaps/GapsScreen'),
+    import('@/features/plans/PlansScreen'),
+    import('@/features/scenarios/ScenariosScreen'),
+    import('@/features/settings/SettingsScreen'),
+  ]),
+)
 beforeEach(resetStores)
 
 describe('AppShell on desktop', () => {

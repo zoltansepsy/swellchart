@@ -18,21 +18,33 @@ Newest first. Each entry says what was decided, why, and what would change it.
   Closing, navigating and layout changes do not stop it; the copilot button then shows a dot. There is no Stop: the
   server finishes and counts the turn anyway.
 - **Lost contact is not a failure.** After a timeout, a dropped connection (3 s or later), a 504 or a proxy's 502, and
-  after a reload, the app looks for the saved answer every 8 s while the drawer is open and gives up 5.5 minutes
-  after asking. It matches by text and by ids newer than at sending. "Ask again" says that it counts again.
+  after a reload, the app looks for the saved answer every 8 s while the drawer is open. A saved question is this
+  turn's only if it has the same text and the same topic, and ids newer than those known before sending
+  (conversation ids for a new chat, message ids for a stored one). Each tab notes in `localStorage` the ids it has
+  taken as answers, so another tab does not take them. **It never guesses:** if the ids were not known, or two
+  saved questions match, it keeps looking and then says so. Checking ends 5.5 minutes after asking, at once on
+  401 or 403, and after three lookups in a row that the API fails.
+- **A question that may have arrived is not sent blindly again.** After a dropped connection or a failed check,
+  "Try again" and "Ask again" look once for the saved answer first, and do not send while the API cannot be reached.
+  Every such button, and "Ask again" under an incomplete answer, says that it counts as another message.
 - **Chat state is per tab** (`sessionStorage`): open chat, drafts, pending questions. Cleared when the user changes.
 - **Citations** are buttons with short labels ("1d #123", "Gap 4512"). Ids are looked up only when pressed, as the
   backend does not check them. Unknown ids say so; an ended count or untracked gap says why it is not drawn and offers
   its details. A gap also ends a replay and leaves the 2 × 2 grid, which draw no gaps. A plan of a market that is not
   watched is not drawn either. Plan cards have Explain too.
 - **The web reads more citation forms than the API's `citations` field.** The real model also writes `[Gap 4520]`,
-  lists (`[scenario a, b, c]`, `[scenario a, gap 4512]`) and ids followed by words. The word is read in any case,
-  every id in a list gets its own chip, an id without a word takes the kind before it, and whatever is not an id stays
-  as text. A bracket that does not start with a kind and an id stays as written. The API's field lists only the single
-  form; the web does not use it.
+  lists (`[scenario a, b, c]`, `[scenario a, gap 4512]`) and ids followed by words. The word is read in any case. A
+  missing chip is harmless and a wrong one is not, so: a comma between two digits without a space is a thousands
+  separator and never splits; an id without its word gets a chip only in a list of nothing but ids; a count needs
+  the whole id shape (`…-<tf>-<digits>`), a gap or plan a whole number. A bracket that does not start with a kind and
+  an id stays as written. A count of another market than the chart's names it on the chip. The API's field lists only
+  the single form; the web does not use it.
 - **Answers are markdown with an allow-list** (`react-markdown`, `remark-gfm`): no HTML, images or links; the only
-  interactive elements are citations. Square brackets are hidden from the markdown parser, so a link or image written
-  in markdown shows as typed instead of losing its address, and no bracketed text can disappear.
+  interactive elements are citations. **Markdown must not change a figure.** Square brackets, `>` before a figure,
+  `*` between figures and `+` before one at the start of a line are hidden from the parser; tables keep cells beyond
+  the header's, numbered lists keep their numbers and a code fence shows what follows its opening. A line starting
+  with `- ` stays a bullet. An answer that cannot be drawn (very deep nesting) shows as plain text.
+- **Touch targets** are 44 px on phones and touch screens. A chip keeps its small look; only its line grows.
 - **Number check:** removed numbers show the note and how many, not the values: showing a rejected number would
   invite its use. A passed check is one quiet line.
 - **Usage** is always shown with "Analysis, not advice."; from 10 left it is a warning; at 0 Send is off.
@@ -40,6 +52,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   otherwise last.
 - **Enter** sends on desktop and tablet and is a new line on phone.
 - **Deleting a conversation** asks inline. The day's count stays (#31).
+- **An unhandled API error carries the CORS header** (`api/errors.py`): without it the browser reports a network
+  error, and the app would look for the answer of a turn that had already failed.
 - **Bundle:** the panel and the markdown library load on first use (58.5 kB gzip). Main chunk 290.0 →
   292.6 kB gzip.
 - **Follow-ups:** daily brief; streaming; stopping a turn; showing which data was read; renaming and searching

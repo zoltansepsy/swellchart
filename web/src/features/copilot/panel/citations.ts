@@ -1,37 +1,49 @@
 import type { CopilotRef, RefKind } from '@/lib/copilot'
 
-export type CitationPart = { ref: CopilotRef } | { text: string }
+export type CitationPart = { ref: CopilotRef; written: string } | { text: string }
 
-const ID = String.raw`[A-Za-z0-9](?:[A-Za-z0-9@._:-]{0,98}[A-Za-z0-9])?`
-const NAMED = new RegExp(String.raw`^\s*(scenario|gap|plan)\s+(${ID})\s*$`, 'i')
-const BARE = new RegExp(String.raw`^\s*(${ID})\s*$`)
-
-/** An id without its word must look like the kind before it: "1w" is not a count. */
-const LOOKS_LIKE: Record<RefKind, RegExp> = {
-  scenario: /^(?=.*\d).+-.+$/,
+/** The shape of each kind's ids. "mid-2025" is not a count, "102,600" not a gap. */
+const ID: Record<RefKind, RegExp> = {
+  scenario: /^[A-Za-z0-9@._-]{1,80}-\d+[mhdw]-\d+$/,
   gap: /^\d+$/,
   plan: /^\d+$/,
 }
+const NAMED = /^\s*(scenario|gap|plan)\s+(\S+)\s*$/i
+/** Every comma but a thousands separator, which has digits on both sides and no space. */
+const SEPARATOR = /(?<!\d),|,(?!\d)/
+
+function named(segment: string): CopilotRef | null {
+  const found = NAMED.exec(segment)
+  if (!found) return null
+  const kind = found[1]!.toLowerCase() as RefKind
+  return ID[kind].test(found[2]!) ? { kind, id: found[2]! } : null
+}
 
 /**
- * What is between a pair of square brackets: "gap 4512", or a list such as
- * "scenario btc-1w-000001, btc-1d-000001" or "scenario btc-1d-000002, and the matching 1w counts".
- * Null when it does not start with a kind and an id. Parts that are not ids come back as written.
+ * What is between a pair of square brackets: "gap 4512", or a list such as "gap 4512, 4520" or
+ * "scenario btc-1d-000002, and the matching 1w counts". Null when it does not start with a kind and
+ * an id. An id without its word counts only in a list of nothing but ids: among other words a number
+ * is more likely a price. Parts that are not ids come back as written. A missing chip is harmless, a
+ * wrong one is not.
  */
 export function parseCitation(inner: string): CitationPart[] | null {
+  const segments = inner.split(SEPARATOR)
   let kind: RefKind | null = null
-  const parts: CitationPart[] = []
-  for (const segment of inner.split(',')) {
-    const named = NAMED.exec(segment)
-    if (named && /\d/.test(named[2]!)) {
-      kind = named[1]!.toLowerCase() as RefKind
-      parts.push({ ref: { kind, id: named[2]! } })
-      continue
+  const refs = segments.map((segment) => {
+    const full = named(segment)
+    if (full) {
+      kind = full.kind
+      return { ref: full, bare: false }
     }
-    if (!kind) return null
-    const bare: RegExpExecArray | null = BARE.exec(segment)
-    if (bare && LOOKS_LIKE[kind].test(bare[1]!)) parts.push({ ref: { kind, id: bare[1]! } })
-    else parts.push({ text: segment })
-  }
-  return parts
+    const id = segment.trim()
+    return kind && ID[kind].test(id) ? { ref: { kind, id }, bare: true } : null
+  })
+  if (!refs[0]) return null
+  const onlyIds = refs.every((r) => r !== null)
+  return segments.map((segment, i) => {
+    const found = refs[i]
+    return found && (onlyIds || !found.bare)
+      ? { ref: found.ref, written: segment }
+      : { text: segment }
+  })
 }
