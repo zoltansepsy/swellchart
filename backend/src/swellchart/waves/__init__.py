@@ -28,12 +28,16 @@ from swellchart.waves.rules import RuleResult, RuleStatus, Validation, WaveRule,
 from swellchart.waves.scoring import Evaluation, Penalty, Score, evaluate, score
 from swellchart.waves.subwaves import SubwaveCheck, SubwaveChecker, SubwaveStatus
 from swellchart.waves.synthetic import (
+    CombinationShape,
+    DiagonalShape,
     FlatShape,
     ImpulseShape,
     SyntheticSpec,
+    TriangleShape,
     ZigzagShape,
     generate,
 )
+from swellchart.waves.thrust import TriangleThrust, triangle_thrust
 
 __all__ = [
     "ALLOWED_POSITIONS",
@@ -41,6 +45,8 @@ __all__ = [
     "PATTERN_STRUCTURE",
     "PATTERN_WAVES",
     "BarContext",
+    "CombinationShape",
+    "DiagonalShape",
     "Evaluation",
     "FlatShape",
     "FlatVariant",
@@ -57,6 +63,8 @@ __all__ = [
     "SubwaveChecker",
     "SubwaveStatus",
     "SyntheticSpec",
+    "TriangleShape",
+    "TriangleThrust",
     "Validation",
     "WaveCount",
     "WaveRule",
@@ -66,6 +74,7 @@ __all__ = [
     "generate",
     "scale_for",
     "score",
+    "triangle_thrust",
     "validate",
     "wave_contents",
 ]

@@ -9,6 +9,13 @@ from itertools import combinations
 from swellchart.domain import Direction, Pattern, PivotKind
 from swellchart.settings import PriceScale
 from swellchart.waves.model import Point, WaveCount
+from swellchart.waves.synthetic import (
+    FlatShape,
+    Shape,
+    TriangleShape,
+    ZigzagShape,
+    default_child,
+)
 
 T0 = datetime(2025, 1, 6, tzinfo=UTC)
 UP = Direction.UP
@@ -246,3 +253,28 @@ def brute_combination(y: Sequence[float], min_b: float = 0.9) -> bool:
         ):
             return True
     return False
+
+
+# ---- child policies for the synthetic generator (a policy gets the parent pattern and wave) ----
+
+
+def triangle_in_four(pattern: Pattern, wave: int) -> Shape:
+    """An impulse whose wave 4 is a contracting triangle. Pair it with ImpulseShape(w4=0.236), so
+    that the triangle's A end stays clear of wave 1."""
+    if pattern is Pattern.IMPULSE and wave == 4:
+        return TriangleShape()
+    return default_child(pattern, wave)
+
+
+def flat_in_y(pattern: Pattern, wave: int) -> Shape:
+    """A combination whose wave Y is a flat (a double three)."""
+    if pattern is Pattern.COMBINATION and wave == 3:
+        return FlatShape()
+    return default_child(pattern, wave)
+
+
+def threes_in_diagonal(pattern: Pattern, wave: int) -> Shape:
+    """A leading diagonal made of zigzags (3-3-3-3-3)."""
+    if pattern is Pattern.LEADING_DIAGONAL:
+        return ZigzagShape()
+    return default_child(pattern, wave)
