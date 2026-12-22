@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -51,6 +51,7 @@ from swellchart.waves.targets import (
 
 _ENDED = frozenset({ScenarioStatus.INVALIDATED, ScenarioStatus.SUPERSEDED})
 _CME_KINDS = frozenset({"cme_session", "maintenance"})
+_GAPS = "\0gaps"  # the cache key of the gap items (no scenario id has a NUL)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,13 +66,43 @@ class NestContext:
     tick: float
     settings: WaveSettings
     fingerprint: str
+    # Confluence items by the parent id left out (None: none left out). They depend only on the
+    # context, so each is built once, however many candidates the pool has.
+    _item_cache: dict[str | None, tuple[Item, ...]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     def rescore(self, cands: Sequence[Candidate]) -> list[Candidate]:
+        """Every candidate, with no time limit."""
         return [self._one(c) for c in cands]
 
-    def _items(self, skip: str | None) -> list[Item]:
+    def rescore_within(
+        self, cands: Sequence[Candidate], out_of_time: Callable[[], bool]
+    ) -> tuple[list[Candidate], int]:
+        """The best-scoring candidates first, until `out_of_time()`; the rest keep the scores the
+        search gave them. Returns the pool in its own order and how many were left as they were."""
+        order = sorted(range(len(cands)), key=lambda i: -cands[i].score)
+        out = list(cands)
+        left = 0
+        for n, i in enumerate(order):
+            if out_of_time():
+                left = len(order) - n
+                break
+            out[i] = self._one(cands[i])
+        return out, left
+
+    def _items(self, skip: str | None) -> tuple[Item, ...]:
         """Confluence candidates: eligible gaps and each higher timeframe's own projections (the
         parent's, when its members already joined the clusters, is left out)."""
+        got = self._item_cache.get(skip)
+        if got is None:
+            gaps = self._item_cache.get(_GAPS)
+            if gaps is None:
+                gaps = self._item_cache[_GAPS] = self._build_gap_items()
+            got = self._item_cache[skip] = (*gaps, *self._higher_items(skip))
+        return got
+
+    def _build_gap_items(self) -> tuple[Item, ...]:
         w = self.settings
         items: list[Item] = []
         for g in self.gaps:
@@ -98,6 +129,11 @@ class NestContext:
                 items.append(
                     Item("fvg", ref, g.name, weight, None, g.low, g.high, None, raw.tf, raw.kind)
                 )
+        return tuple(items)
+
+    def _higher_items(self, skip: str | None) -> list[Item]:
+        w = self.settings
+        items: list[Item] = []
         for node in self.higher:
             if node.id is None or node.id == skip:
                 continue
@@ -185,7 +221,8 @@ def _hidden(g: RawGap, as_of: datetime, settings: AnalysisSettings) -> bool:
     if g.tf is None:
         return False
     limit = settings.gaps.fvg_max_age_bars.get(g.tf)
-    return limit is not None and g.formed_at <= as_of - limit * DURATION[g.tf]
+    # `fvg.hide_through`: hidden once more than `limit` bars have closed after the candle.
+    return limit is not None and g.formed_at <= as_of - (limit + 1) * DURATION[g.tf]
 
 
 def _eligible(

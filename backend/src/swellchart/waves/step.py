@@ -166,7 +166,7 @@ class SearchWaves:
                 anchors,
                 clock=self._clock,
                 deadline=started + waves.search_budget_seconds,
-                rescore=context.rescore,
+                rescore=context.rescore_within,
             )
             walked = self._clock() - started
             gone, gone_heads = s.departed(instrument.id, tf, as_of - RECENT_BARS * DURATION[tf])

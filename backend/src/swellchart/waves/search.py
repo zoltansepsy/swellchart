@@ -325,6 +325,11 @@ def _seeds(anchor: Pivot) -> list[Partial]:
 # The search -----------------------------------------------------------------------------------
 
 
+# The nesting hook: the pool and a time check in; the pool back and how many candidates were left
+# as they were.
+Rescore = Callable[[Sequence[Candidate], Callable[[], bool]], tuple[list[Candidate], int]]
+
+
 def run_search(
     inp: SearchInput,
     settings: WaveSettings,
@@ -333,7 +338,7 @@ def run_search(
     *,
     clock: Callable[[], float],
     deadline: float,
-    rescore: Callable[[Sequence[Candidate]], list[Candidate]] | None = None,
+    rescore: Rescore | None = None,
 ) -> SearchOutput:
     """Walk both proposal levels (from scratch when `previous` is None, else extending the stored
     beams with the pivots after their frontiers), finalize at as_of, merge, rank, score confidence.
@@ -367,21 +372,26 @@ def run_search(
             tuple(beam),
         )
         pool.extend(_finalize(inp, settings, level, checker_level, checker, beam, bars, state))
+    left = 0
     if rescore is not None:
-        pool = rescore(pool)  # nesting and confluence (#22), before duplicates are merged
+        # Nesting and confluence (#22), before duplicates are merged; best candidates first,
+        # and past the deadline the rest keep the scores they have.
+        pool, left = rescore(pool, lambda: clock() > deadline)
     ranked = _rank(
         merge_duplicates(pool, DURATION[inp.timeframe], inp.instrument.tick_size),
         settings.stored_per_timeframe,
     )
     conf = softmax([c.score for c in ranked], settings.confidence_temperature)
     over = clock() - deadline
-    if over > 0:
+    if over > 0 or left:
         log.warning(
-            "wave search overran its %.1f s budget by %.2f s: %s %s",
+            "wave search overran its %.1f s budget by %.2f s: %s %s "
+            "(%d candidates kept their scores for want of time to rescore them)",
             settings.search_budget_seconds,
-            over,
+            max(over, 0.0),
             inp.instrument.key,
             inp.timeframe.value,
+            left,
         )
     return SearchOutput(tuple(ranked), conf, levels, state.timed_out)
 

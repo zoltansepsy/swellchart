@@ -314,7 +314,7 @@ def test_the_hook_changes_only_targets_with_an_empty_context() -> None:
     from swellchart.waves.search import SearchOutput
 
     plain = searched()
-    hooked = searched(empty_context(BINANCE, H4, AS_OF, S).rescore)
+    hooked = searched(empty_context(BINANCE, H4, AS_OF, S).rescore_within)
     assert isinstance(plain, SearchOutput)
     assert isinstance(hooked, SearchOutput)
     assert [c.count.points for c in hooked.candidates] == [c.count.points for c in plain.candidates]
@@ -338,7 +338,7 @@ def test_a_fitting_count_ranks_first_and_confidence_is_recomputed() -> None:
     assert start.ts == T0
     context = ctx([parent])
     plain = searched()
-    hooked = searched(context.rescore)
+    hooked = searched(context.rescore_within)
     assert isinstance(plain, SearchOutput)
     assert isinstance(hooked, SearchOutput)
     top = hooked.candidates[0]
@@ -361,3 +361,63 @@ def test_rescore_is_deterministic_for_shuffled_pools() -> None:
     assert sorted(context.rescore(pool), key=lambda c: c.score) == sorted(
         first, key=lambda c: c.score
     )
+
+
+def test_an_fvg_is_hidden_once_more_than_the_limit_of_bars_closed_after_it() -> None:
+    from swellchart.data.timeframes import DURATION
+
+    limit = S.gaps.fvg_max_age_bars[H4]
+    assert limit == 300
+
+    def fvg(i: int, bars: int) -> RawGap:
+        return raw_gap(
+            i, 121.2, kind=GapKind.FVG, tf=H4, formed_at=AS_OF - bars * DURATION[H4],
+            zone=(120.8, 121.2), instrument_id=BINANCE.id,
+        )  # fmt: skip
+
+    # `fvg.hide_through`: exactly `limit` bars closed after it is still shown; one more hides it.
+    shown = ctx(gaps=[fvg(1, limit), fvg(2, limit + 1)]).gaps
+    assert [g.gap.gap_id for g in shown] == [1]
+
+
+def test_the_confluence_items_are_built_once_per_context() -> None:
+    top = snap("btc-1w-000001", Timeframe.W1, Degree.CYCLE, PARENT_LEGS, rank=1)
+    context = ctx(gaps=[raw_gap(1, 121.2)], higher={Timeframe.W1: [top]})
+    assert context._items(None) is context._items(None)
+    assert context._items("btc-1w-000001") is context._items("btc-1w-000001")
+    assert len(context._items("btc-1w-000001")) < len(context._items(None))
+
+
+def test_rescore_within_keeps_base_scores_past_the_deadline_best_first() -> None:
+    context = ctx([parent_snap()], gaps=[raw_gap(1, 121.2)])
+    weak, strong = cand(FIVE_LEGS), cand()
+    weak = replace(weak, score=0.1)
+    strong = replace(strong, score=0.9)
+    calls = iter([False, True, True])  # time for one candidate only
+    out, left = context.rescore_within([weak, strong], lambda: next(calls))
+    assert left == 1
+    assert out[1] == context.rescore([strong])[0]  # the best was rescored, in its own position
+    assert out[0] == weak  # the other keeps what the search gave it
+    everything, none_left = context.rescore_within([weak, strong], lambda: False)
+    assert none_left == 0
+    assert everything == context.rescore([weak, strong])
+
+
+def test_run_search_logs_the_candidates_left_unrescored(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from swellchart.waves.search import SearchOutput
+
+    context = ctx([parent_snap()])
+    pivs = pivots(PRICES)
+    inp = search_input(
+        {Sensitivity.COARSE: level(Sensitivity.COARSE, pivs)}, pivs[-1].ts + timedelta(hours=12)
+    )
+    ticks = iter(range(10_000))
+    with caplog.at_level("WARNING"):
+        out = run_search(
+            inp, S.waves, None, {Sensitivity.COARSE: (pivs[0],)},
+            clock=lambda: float(next(ticks)), deadline=3.0, rescore=context.rescore_within,
+        )  # fmt: skip
+    assert isinstance(out, SearchOutput)
+    assert any("kept their scores" in r.getMessage() for r in caplog.records)
