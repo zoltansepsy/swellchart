@@ -250,7 +250,6 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
       const closed = await patchOlder(0.5)
       observer.disconnect()
 
-      const mean = (xs: number[]) => xs.reduce((x, y) => x + y, 0) / Math.max(1, xs.length)
       const r: BenchResult = {
         panes,
         bars: controller.barCount,
