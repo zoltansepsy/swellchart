@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import polars as pl
 import pytest
 
 from swellchart.data.backfill import Progress
@@ -19,6 +20,7 @@ from tests.databento_fakes import (
     MemoryCmeStore,
     cme_candles,
     cme_definitions,
+    cme_rows,
     es_bars,
     es_client,
 )
@@ -116,37 +118,81 @@ def test_without_keys_the_products_run_in_order(capsys: pytest.CaptureFixture[st
     ]
 
 
-def test_check(capsys: pytest.CaptureFixture[str]) -> None:
-    ts = NOW - timedelta(days=1)
+SPECS = {  # root: (Databento id, tick, multiplier)
+    "BTC": (201, 5.0, 5.0),
+    "MBT": (301, 5.0, 0.1),
+    "ES": (101, 0.25, 50.0),
+    "NQ": (111, 0.25, 20.0),
+    "GC": (121, 0.1, 100.0),
+    "CL": (131, 0.01, 1000.0),
+}
+
+
+def check_deps(
+    now: datetime, days: list[datetime], *, es_tick: float = 0.25
+) -> tuple[CmeCliDeps, FakeDatabento]:
+    """Every product has a few hours of v.0 bars on each of `days` (UTC midnights)."""
     exp = datetime(2026, 12, 18, tzinfo=UTC)
-    bars = es_bars(NOW - timedelta(days=1, hours=12), NOW)
+    frames = [
+        cme_rows(f"{root}.v.0", day + timedelta(hours=10), 180, iid=iid)
+        for root, (iid, _, _) in SPECS.items()
+        for day in days
+    ]
+    ts = max(days) - timedelta(hours=1)
     defs = cme_definitions(
         [
-            (101, "ESZ6", "F", exp, 2026, 12, 0.25, 50.0, ts),
-            (102, "ESH7", "F", exp, 2027, 3, 0.25, 50.0, ts),
+            (iid, f"{root}Z6", "F", exp, 2026, 12, es_tick if root == "ES" else tick, mult, ts)
+            for root, (iid, tick, mult) in SPECS.items()
         ]
     )
-    deps, _, _ = make(FakeDatabento(bars, defs, available=NOW))
+    fake = FakeDatabento(pl.concat(frames), defs, available=now)
+    deps, _, _ = make(fake)
+    deps.clock = lambda: now
+    return deps, fake
+
+
+def day(d: int) -> datetime:
+    return datetime(2026, 12, d, tzinfo=UTC)
+
+
+def test_check(capsys: pytest.CaptureFixture[str]) -> None:
+    deps, _ = check_deps(NOW, [day(20)])  # NOW is Monday 12-21 12:00; Sunday had bars
     assert run(deps, "check") == 0
     out = capsys.readouterr().out
     assert "Databento's data ends" in out
-    assert out.count(": OK") == 2
+    assert out.count(": OK") == 6
     assert "MISMATCH" not in out
 
 
 def test_check_finds_a_mismatch(capsys: pytest.CaptureFixture[str]) -> None:
-    ts = NOW - timedelta(days=1)
-    exp = datetime(2026, 12, 18, tzinfo=UTC)
-    bars = es_bars(NOW - timedelta(days=1, hours=12), NOW)
-    defs = cme_definitions(
-        [
-            (101, "ESZ6", "F", exp, 2026, 12, 0.5, 50.0, ts),
-            (102, "ESH7", "F", exp, 2027, 3, 0.25, 50.0, ts),
-        ]
-    )
-    deps, _, _ = make(FakeDatabento(bars, defs, available=NOW))
+    deps, _ = check_deps(NOW, [day(20)], es_tick=0.5)
     assert run(deps, "check") == 1
     assert "MISMATCH" in capsys.readouterr().out
+
+
+def test_check_on_a_sunday_looks_back_to_friday(capsys: pytest.CaptureFixture[str]) -> None:
+    sunday = datetime(2026, 12, 20, 12, tzinfo=UTC)  # Saturday had no bars
+    deps, fake = check_deps(sunday, [day(18)], es_tick=0.5)
+    assert run(deps, "check") == 1
+    out = capsys.readouterr().out
+    assert "MISMATCH" in out
+    assert "NOT CHECKED" not in out
+    assert fake.fetches > 0
+    deps, _ = check_deps(sunday, [day(18)])
+    assert run(deps, "check") == 0
+
+
+def test_check_the_day_after_a_holiday(capsys: pytest.CaptureFixture[str]) -> None:
+    friday = datetime(2026, 12, 25, 12, tzinfo=UTC)  # the 24th had no bars
+    deps, _ = check_deps(friday, [day(22), day(23)], es_tick=0.5)
+    assert run(deps, "check") == 1
+    assert "MISMATCH" in capsys.readouterr().out
+
+
+def test_check_reports_a_product_it_could_not_check(capsys: pytest.CaptureFixture[str]) -> None:
+    deps, _ = check_deps(NOW, [day(1)])  # bars only three weeks back
+    assert run(deps, "check") == 1
+    assert "NOT CHECKED" in capsys.readouterr().out
 
 
 def test_status_needs_no_client(capsys: pytest.CaptureFixture[str]) -> None:

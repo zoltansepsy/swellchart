@@ -359,7 +359,12 @@ class CmeIngest:
             if not stored.is_empty():
                 rolls = detect_rolls(stored, before=before)
                 stamps: list[datetime] = stored["ts_open"].to_list()
-                self._store.replace_rolls(cont.id, stamps[0], stamps[-1], rolls)
+                # Without the bar before the window a roll at its first bar cannot be seen, so
+                # the stored one is left alone, never deleted (it cannot be recomputed).
+                # TODO(#11): take `before` from #11's OneMinuteHistory (Postgres plus Parquet)
+                # once PR #45 is on main, outside any session or lock.
+                first = stamps[0] if before is not None else stamps[0] + timedelta(microseconds=1)
+                self._store.replace_rolls(cont.id, first, stamps[-1], rolls)
                 for roll in rolls:
                     self._log_roll(product, roll)
 
@@ -474,12 +479,19 @@ class CmeBackfill:
 
     def remaining(
         self, product: CmeProduct, *, start: datetime, end: datetime, restart: bool
-    ) -> tuple[datetime, datetime] | None:
-        """[lo, end) still to fetch, or None."""
+    ) -> list[tuple[datetime, datetime]]:
+        """The spans of [start, end) still to fetch: what progress does not cover (all of it with
+        `restart`). Empty when up to date."""
         start = max(start, product.history_start)
         row = self._progress.progress(self._continuous(product).id, Timeframe.M1)
-        lo = resume_point(row, start, restart=restart)
-        return None if lo >= end else (lo, end)
+        if restart or row is None:
+            return [(start, end)] if start < end else []
+        spans = []
+        if start < min(end, row.start_at):
+            spans.append((start, min(end, row.start_at)))
+        if max(start, row.done_until) < end:
+            spans.append((max(start, row.done_until), end))
+        return spans
 
     @staticmethod
     def requests_for(product: CmeProduct, lo: datetime, end: datetime) -> list[DatabentoRequest]:
@@ -561,6 +573,9 @@ class CmeBackfill:
             )
             chunks.append(report)
             lo = hi
+            if not restart and row is not None and row.start_at <= hi < row.done_until:
+                # A later range is already stored (and was paid for): skip to its end.
+                lo = min(row.done_until, end)
             share = (lo - first) / (end - first)
             left = (self._clock() - began) * (1 / share - 1) if share > 0 else timedelta(0)
             log.info(

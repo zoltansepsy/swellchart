@@ -45,6 +45,8 @@ log = logging.getLogger("swellchart.data")
 # Definition requests (a few ids, one day each) are not in the plan: a run may spend this much
 # beyond its budget on them.
 DEFINITIONS_ALLOWANCE_USD = 0.10
+# `cme check` looks back this many days for a day with bars (weekends, holidays).
+CHECK_LOOKBACK_DAYS = 7
 
 
 @dataclass
@@ -159,15 +161,16 @@ def _backfill(deps: CmeCliDeps, products: list[CmeProduct], args: argparse.Names
     service, _, ingest = _components(deps, client)
     backfill = CmeBackfill(ingest, service, deps.progress, deps.candles, clock=deps.clock)
 
-    todo: list[tuple[CmeProduct, datetime]] = []
+    todo: list[tuple[CmeProduct, list[tuple[datetime, datetime]]]] = []
     ranges: list[tuple[str, DatabentoRequest]] = []
     for product in products:
         left = backfill.remaining(product, start=start, end=end, restart=args.restart)
-        if left is None:
+        if not left:
             print(f"{product.key}: up to date until {end:%Y-%m-%d %H:%M}")
             continue
-        todo.append((product, left[0]))
-        ranges.extend((product.key, r) for r in backfill.requests_for(product, left[0], end))
+        todo.append((product, left))
+        for lo, hi in left:
+            ranges.extend((product.key, r) for r in backfill.requests_for(product, lo, hi))
     if not todo:
         return 0
     planned, fits = plan_estimates(
@@ -179,12 +182,10 @@ def _backfill(deps: CmeCliDeps, products: list[CmeProduct], args: argparse.Names
         now=now,
         estimate_only=args.estimate,
     )
-    for product, lo in todo:
+    for product, spans in todo:
         cost = sum(p.estimated_usd for p in planned if p.key == product.key)
-        print(
-            f"{product.key}: {lo:%Y-%m-%d} → {end:%Y-%m-%d %H:%M}, "
-            f"{', '.join(product.symbols)}: ${cost:.2f}"
-        )
+        shown = ", ".join(f"{lo:%Y-%m-%d} → {hi:%Y-%m-%d %H:%M}" for lo, hi in spans)
+        print(f"{product.key}: {shown}, {', '.join(product.symbols)}: ${cost:.2f}")
     total = sum(p.estimated_usd for p in planned)
     print(f"total ${total:.2f} of a budget of ${budget:.2f}")
     if args.estimate:
@@ -229,21 +230,32 @@ def _check(deps: CmeCliDeps) -> int:
         budget_usd=settings.data.cme_backfill_budget_usd,
         clock=deps.clock,
     )
-    day_end = datetime.combine(min(now, available).date(), datetime.min.time(), tzinfo=UTC)
-    day_start = day_end - timedelta(days=1)
+    last_day = datetime.combine(min(now, available).date(), datetime.min.time(), tzinfo=UTC)
     by_key = {i.key: i for i in deps.candles.instruments()}
     mismatch = False
     for product in (*CME_PRODUCTS, CME_MBT):
-        request = DatabentoRequest(
-            DatabentoSchema.OHLCV_1M,
-            product.symbols,
-            DatabentoSType.CONTINUOUS,
-            day_start,
-            day_end,
-        )
-        rows = guard.fetch(request)
+        # The last full UTC day with bars: weekends and holidays have none.
+        rows = pl.DataFrame()
+        for back in range(1, CHECK_LOOKBACK_DAYS + 1):
+            day_end = last_day - timedelta(days=back - 1)
+            day_start = day_end - timedelta(days=1)
+            rows = guard.fetch(
+                DatabentoRequest(
+                    DatabentoSchema.OHLCV_1M,
+                    product.symbols,
+                    DatabentoSType.CONTINUOUS,
+                    day_start,
+                    day_end,
+                )
+            )
+            if not rows.is_empty():
+                break
         if rows.is_empty():
-            print(f"{product.key}: no bars on {day_start:%Y-%m-%d}")
+            mismatch = True
+            print(
+                f"{product.key}: NOT CHECKED, no bars in the last {CHECK_LOOKBACK_DAYS} days "
+                f"before {last_day:%Y-%m-%d}"
+            )
             continue
         front = rows.filter(rows["symbol"] == product.continuous(0))
         first_seen = rows.group_by("instrument_id").agg(pl.col("ts_open").min())

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
+import polars as pl
 import pytest
 
 from swellchart.data.cme import CME_MBT, product_for
@@ -18,6 +19,7 @@ from tests.databento_fakes import (
     NOW,
     FakeDatabento,
     Rig,
+    es_bars,
     es_client,
     rig,
 )
@@ -102,7 +104,7 @@ def test_a_second_run_is_up_to_date(caplog: pytest.LogCaptureFixture) -> None:
     assert report.chunks == ()
     assert len(client.requests) == calls
     assert "up to date" in caplog.text
-    assert bf.remaining(ES, start=ES_START, end=ES_END, restart=False) is None
+    assert bf.remaining(ES, start=ES_START, end=ES_END, restart=False) == []
 
 
 def test_restart_fetches_again_without_shrinking_progress() -> None:
@@ -150,10 +152,7 @@ def test_a_product_starts_at_its_history_start() -> None:
     start = datetime(2017, 12, 1, tzinfo=UTC)
     assert bf.remaining(
         BTC, start=start, end=datetime(2017, 12, 20, tzinfo=UTC), restart=False
-    ) == (
-        BTC.history_start,
-        datetime(2017, 12, 20, tzinfo=UTC),
-    )
+    ) == [(BTC.history_start, datetime(2017, 12, 20, tzinfo=UTC))]
     bf.run(BTC, r.guard(), start=start, end=datetime(2017, 12, 20, tzinfo=UTC))
     assert client.fetched()[0].start == BTC.history_start
 
@@ -187,3 +186,47 @@ def test_a_week_without_bars_advances_the_progress() -> None:
     row = progress.progress(cont.id, M1)
     assert row is not None
     assert row.done_until == end
+
+
+def test_an_earlier_backfill_does_not_buy_the_covered_range_again() -> None:
+    client = es_client(cost_per_row=0.001)
+    r = rig(client)
+    bf, progress = backfill(r)
+    bf.run(ES, r.guard(), start=WEEK2, end=ES_END)  # the second week alone
+    one_week = sum(c["estimated_usd"] for c in r.cme.costs)
+    assert one_week == pytest.approx(5.76 + 0.002, abs=0.01)
+    assert bf.remaining(ES, start=ES_START, end=ES_END, restart=False) == [(ES_START, WEEK2)]
+    client.requests.clear()
+    guard = r.guard()
+    report = bf.run(ES, guard, start=ES_START, end=ES_END)
+    assert [(c.start, c.end) for c in report.chunks] == [(ES_START, WEEK2)]
+    assert all(q.end <= WEEK2 for q in client.fetched())
+    assert guard.spent_usd == pytest.approx(20.16, abs=0.01)
+    cont = r.by_key("ES@cme-continuous")
+    row = progress.progress(cont.id, M1)
+    assert row is not None
+    assert (row.start_at, row.done_until) == (ES_START, ES_END)
+    assert r.candles.frame(cont, M1).height == MINUTES
+
+
+def test_restart_still_fetches_the_covered_range() -> None:
+    client = es_client()
+    r = rig(client)
+    bf, _ = backfill(r)
+    bf.run(ES, r.guard(), start=WEEK2, end=ES_END)
+    assert bf.remaining(ES, start=ES_START, end=ES_END, restart=True) == [(ES_START, ES_END)]
+
+
+def test_a_roll_on_the_first_bar_survives_a_rerun_without_the_bar_before() -> None:
+    roll_at = WEEK2  # Monday 00:00: the first bar of the second weekly window
+    client = FakeDatabento(es_bars(roll_at=roll_at), es_client().definitions)
+    r = rig(client)
+    bf, _ = backfill(r)
+    bf.run(ES, r.guard(), start=ES_START, end=ES_END)
+    cont = r.by_key("ES@cme-continuous")
+    assert [x.ts for x in r.cme.rolls(cont.id, ES_START, ES_END)] == [roll_at]
+    # The previous week's 1m bars are gone (archived): the roll cannot be recomputed.
+    old = r.candles.bars[(cont.id, M1)]
+    r.candles.bars[(cont.id, M1)] = old.filter(pl.col("ts_open") >= roll_at)
+    bf.run(ES, r.guard(), start=roll_at, end=ES_END, restart=True)
+    assert [x.ts for x in r.cme.rolls(cont.id, ES_START, ES_END)] == [roll_at]

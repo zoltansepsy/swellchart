@@ -429,13 +429,18 @@ ES_ROLL = datetime(2026, 12, 11, tzinfo=UTC)
 
 
 def es_definitions() -> pl.DataFrame:
-    ts = ES_START - timedelta(hours=2)
+    """Databento republishes definitions daily: one row per contract and day of the scenario."""
     z_exp = datetime(2026, 12, 18, 14, 30, tzinfo=UTC)
     h_exp = datetime(2027, 3, 19, 14, 30, tzinfo=UTC)
+    days = [ES_START - timedelta(hours=2) + timedelta(days=d) for d in range(11)]
     return cme_definitions(
         [
-            (ESZ, "ESZ6", "F", z_exp, 2026, 12, 0.25, 50.0, ts),
-            (ESH, "ESH7", "F", h_exp, 2027, 3, 0.25, 50.0, ts),
+            row
+            for ts in days
+            for row in (
+                (ESZ, "ESZ6", "F", z_exp, 2026, 12, 0.25, 50.0, ts),
+                (ESH, "ESH7", "F", h_exp, 2027, 3, 0.25, 50.0, ts),
+            )
         ]
     )
 

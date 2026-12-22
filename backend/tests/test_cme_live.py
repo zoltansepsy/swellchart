@@ -254,3 +254,55 @@ def test_one_failing_product_does_not_stop_the_others(caplog: pytest.LogCaptureF
 def test_the_products_in_poll_order() -> None:
     assert [p.root for p in CME_PRODUCTS] == ["BTC", "ES", "NQ", "GC", "CL"]
     assert isinstance(CME_PRODUCTS[0], CmeProduct)
+
+
+def drain(r: Rig, key: str, now: datetime) -> None:
+    r.dispatcher.run_due(key, now + timedelta(seconds=30))
+    assert r.dispatcher.pending(key) == []
+
+
+def test_a_revised_bar_in_the_overlap_is_dispatched_again() -> None:
+    bars = es_bars(T0 - timedelta(hours=2), 4 * 60)
+    r = build(bars, available=T0 + 16 * MIN)
+    feed = r.feeds[ES.key]
+    feed.poll(T0 + 17 * MIN)
+    drain(r, ES.key, T0 + 17 * MIN)
+    # Nothing changed: the overlap queues nothing.
+    feed.poll(T0 + 18 * MIN)
+    assert r.dispatcher.pending(ES.key) == []
+    # Databento revises the 10:05 bar.
+    revised = r.client.bars.with_columns(
+        pl.when(pl.col("ts_open") == T0 + 5 * MIN)
+        .then(pl.col("h") + 3)
+        .otherwise(pl.col("h"))
+        .alias("h")
+    )
+    r.client.bars = revised
+    feed.poll(T0 + 19 * MIN)
+    pending = r.dispatcher.pending(ES.key)
+    assert [(tf, b.start) for tf, b in pending if tf is Timeframe.M15] == [(Timeframe.M15, T0)]
+    lane = r.dispatcher._lanes[ES.key]
+    assert lane.revisions[Timeframe.M15].bucket.start == T0
+    assert Timeframe.M15 not in lane.closes
+
+
+def test_a_real_bar_replacing_a_fill_in_deletes_its_row_and_queues_a_revision() -> None:
+    start = T0 - timedelta(hours=2)
+    btc = cme_rows("BTC.v.0", start, 4 * 60, iid=BTC_ID, price=95000.0, step=1.0)
+    mbt = cme_rows("MBT.v.0", start, 4 * 60, iid=MBT_ID, price=94000.0, step=1.0)
+    gap = T0 + 10 * MIN
+    r = build(pl.concat([btc.filter(pl.col("ts_open") != gap), mbt]), available=T0 + 15 * MIN)
+    feed = r.feeds[BTC.key]
+    feed.poll(T0 + 16 * MIN)
+    bt = next(i for i in r.candles.instruments() if i.key == BTC.key)  # type: ignore[attr-defined]
+    assert r.cme.fills(bt.id, T0, T0 + 60 * MIN) == [gap]
+    drain(r, BTC.key, T0 + 16 * MIN)
+    # BTC's own bar for that minute turns up late.
+    r.client.add_bars(cme_rows("BTC.v.0", gap, 1, iid=BTC_ID, price=95123.0))
+    r.client.available = T0 + 16 * MIN
+    feed.poll(T0 + 17 * MIN)
+    assert r.cme.fills(bt.id, T0, T0 + 60 * MIN) == []
+    bar = r.candles.frame(bt, Timeframe.M1).filter(pl.col("ts_open") == gap)  # type: ignore[attr-defined]
+    assert bar["o"][0] == 95123.0
+    lane = r.dispatcher._lanes[BTC.key]
+    assert lane.revisions[Timeframe.M15].bucket.start == T0
