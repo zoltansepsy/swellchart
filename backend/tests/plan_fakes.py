@@ -235,6 +235,7 @@ class FakeScenarios:
         self.current: list[Snapshot] = []
         self.by_id: dict[str, Snapshot] = {}
         self.gets: list[str] = []
+        self.requested: list[tuple[Timeframe, ...]] = []
 
     def set(self, *current: Snapshot, ended: Sequence[Snapshot] = ()) -> None:
         self.current = list(current)
@@ -243,6 +244,7 @@ class FakeScenarios:
     def list_current(
         self, instrument_id: int, instrument: str, tfs: Sequence[Timeframe]
     ) -> list[Snapshot]:
+        self.requested.append(tuple(tfs))
         return [s for s in self.current if s.timeframe in tfs]
 
     def get(self, scenario_id: str) -> Snapshot | None:

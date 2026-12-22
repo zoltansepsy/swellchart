@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import Any, cast
 
 import pytest
 
+from swellchart.data.frame import Instrument
 from swellchart.data.perps import PerpFacts
 from swellchart.data.step import BarData
 from swellchart.domain import (
     Direction,
+    GapKind,
+    GapTier,
     Pattern,
     PivotKind,
     PlanStatus,
@@ -20,19 +24,21 @@ from swellchart.domain import (
     Sensitivity,
     Timeframe,
 )
+from swellchart.gaps.read_store import GapReader
 from swellchart.pipeline import STEPS, BarClose
 from swellchart.planner.lifecycle import StoredPlan
 from swellchart.planner.step import PlanResult, PlanStepError, PlanTrades, plan_instrument_for
 from swellchart.planner.store import MemoryPlanStore
 from swellchart.settings import AnalysisSettings
 from swellchart.swings.step import SwingLevel, SwingResult
+from swellchart.waves.nest_store import NestInputs, NestReader, StateInfo
 from swellchart.waves.position import Zone
+from swellchart.waves.refs import RawGap
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.step import WaveResult
 from swellchart.waves.store import ScenarioStore
 from tests.conftest import MemoryUserSettingsStore
 from tests.data_fakes import BINANCE, BITSTAMP, BYBIT, MemoryCandleStore, minute_bars
-from tests.gap_read_fakes import MemoryGapReader
 from tests.plan_fakes import HOUR, T0, FakeScenarios, bars, finer, snapshot
 from tests.swing_fakes import spec
 
@@ -55,6 +61,29 @@ class FailingSettings(MemoryUserSettingsStore):
         return super().load_overrides(user_id)
 
 
+class FakeNest:
+    """The nest reader's two reads: wave states per timeframe and the gaps open at the bar."""
+
+    def __init__(self) -> None:
+        self.states: dict[Timeframe, StateInfo] = {}
+        self.gaps: tuple[RawGap, ...] = ()
+
+    def load(
+        self, instrument: Instrument, tf: Timeframe, as_of: datetime, settings: AnalysisSettings
+    ) -> NestInputs:
+        return NestInputs(dict(self.states), {}, (), self.gaps, (), {})
+
+    def states_of(self, instrument_id: int) -> dict[Timeframe, StateInfo]:
+        return dict(self.states)
+
+
+class AllOpen:
+    """A gap reader for which every gap is still open."""
+
+    def open_gap_ids(self, ids: Collection[int]) -> set[int]:
+        return set(ids)
+
+
 class FakePerps:
     def perp_facts(self, key: str) -> PerpFacts:
         return PerpFacts((), None)
@@ -66,7 +95,8 @@ class Rig:
         self.plans = MemoryPlanStore()
         self.scenarios = FakeScenarios()
         self.users = users or MemoryUserSettingsStore()
-        self.gaps = MemoryGapReader()
+        self.gaps = AllOpen()
+        self.nest = FakeNest()
         self.minutes(AS_OF, perp=110.0, spot=100.0)
         self.step = PlanTrades(
             plans=self.plans,
@@ -74,7 +104,8 @@ class Rig:
             market=self.market,
             perps=FakePerps(),
             user_settings=self.users,
-            gaps=self.gaps,
+            gaps=cast(GapReader, self.gaps),
+            nest=cast(NestReader, self.nest),
         )
 
     def follow(self, user: uuid.UUID, equity: float | None = 10_000, **risk: Any) -> None:
@@ -331,3 +362,99 @@ def test_nothing_after_the_bar_changes_the_plan() -> None:
     clean.run(wave2())
     noisy.run(wave2())
     assert clean.stored(ALICE)[0].draft == noisy.stored(ALICE)[0].draft
+
+
+def armed_plan(rig: Rig) -> StoredPlan:
+    """Alice has an armed plan (a bar touched the limit), and the rig's clock is past it."""
+    rig.run(wave2())
+    entry = rig.stored(ALICE)[0].draft.entry.price.spot
+    nxt = AS_OF + HOUR
+    rig.minutes(nxt, perp=110.0, spot=100.0)
+    touch = bars([(105, 106, entry - 0.5, 105)], t0=AS_OF)
+    bar = rig.bar((wave2(),), as_of=nxt)
+    bar.results["data"] = BarData(BINANCE, Timeframe.H1, touch)
+    rig.step(bar)
+    (plan,) = rig.stored(ALICE)
+    assert plan.status is PlanStatus.ARMED
+    return plan
+
+
+def test_a_user_who_unfollows_still_has_their_plans_expire_and_leave_the_guard() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    rig.follow(BOB)
+    armed = armed_plan(rig)
+    assert rig.plans.portfolio_risk(ALICE) > 0
+    rig.plans.follows.discard((ALICE, BINANCE.id))
+    later = armed.draft.expires_at
+    rig.minutes(later, perp=110.0, spot=100.0)
+    result = rig.run(wave2(), as_of=later)
+    assert result.expired >= 1
+    alice = rig.stored(ALICE)
+    assert [p.status for p in alice] == [PlanStatus.EXPIRED]
+    assert alice[0].status_reason == "bar limit reached"
+    assert rig.plans.portfolio_risk(ALICE) == 0
+    assert [p.status for p in rig.stored(BOB)] == [PlanStatus.EXPIRED]
+
+
+def test_the_last_follower_unfollowing_does_not_end_the_expiry_pass() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    armed = armed_plan(rig)
+    rig.plans.follows.clear()
+    later = armed.draft.expires_at
+    result = rig.run(wave2(), as_of=later)
+    assert (result.ran, result.users, result.expired) == ("planned", 1, 1)
+    assert rig.stored(ALICE)[0].status is PlanStatus.EXPIRED
+    assert rig.plans.portfolio_risk(ALICE) == 0
+    # with nothing open any more the step is skipped again
+    assert rig.run(wave2(), as_of=later + HOUR).reason == "no followers"
+
+
+def test_invalid_stored_settings_stop_new_plans_but_not_the_expiry_pass() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    armed = armed_plan(rig)
+    rig.users.overrides[ALICE] = {"risk": {"risk_per_trade": 0.5}}  # no longer validates
+    later = armed.draft.expires_at
+    rig.minutes(later, perp=110.0, spot=100.0)
+    result = rig.run(wave2(), as_of=later)
+    assert result.ran == "planned"
+    assert [p.status for p in rig.stored(ALICE)] == [PlanStatus.EXPIRED]
+    assert rig.plans.portfolio_risk(ALICE) == 0
+
+
+def test_counts_of_a_timeframe_newer_than_the_bar_are_not_used_for_conflicts() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    rig.nest.states = {
+        Timeframe.M15: StateInfo(AS_OF + timedelta(minutes=45), False),  # after this bar
+        Timeframe.H4: StateInfo(AS_OF - HOUR, False),  # before it
+    }
+    rig.run(wave2())
+    (requested,) = rig.scenarios.requested
+    assert Timeframe.M15 not in requested
+    assert Timeframe.H4 in requested
+    assert Timeframe.H1 in requested
+
+
+def test_the_gap_warning_is_measured_from_the_plans_stop_level_as_of_the_bar() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+
+    def fvg(gap_id: int, price: float, formed: datetime = AS_OF - 5 * HOUR) -> RawGap:
+        return RawGap(
+            gap_id, BINANCE.id, GapKind.FVG, GapTier.PRIMARY, Timeframe.H1, formed, None, price,
+            price - 0.1, price,
+        )  # fmt: skip
+
+    rig.nest.gaps = (
+        fvg(1, 99.5),  # just beyond the stop level (100)
+        fvg(2, 103.5),  # between the entry and the stop
+        fvg(3, 99.6, formed=AS_OF + HOUR),  # not formed yet at this bar
+    )
+    rig.run(wave2())
+    warnings = [w.message for w in rig.stored(ALICE)[0].draft.warnings]
+    gap_warnings = [m for m in warnings if "gap" in m.lower()]
+    assert len(gap_warnings) == 1
+    assert "gap 1" in gap_warnings[0]

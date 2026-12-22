@@ -125,9 +125,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   contract spec in v1. Shared work (setup detection, basis, ATR, the parent timeframe's counts and
   #22's conflicts) is done once per bar; then, for each user who follows the wave series **or** the
   perpetual, the user's settings filter, size and store plans in one transaction. A user whose
-  stored settings fail validation is skipped with a warning; any other per-user failure is logged,
-  the other users are still planned, and the step then fails so the dispatcher retries the bar
-  (every write is idempotent). The worker's follower query is the only read across users.
+  stored settings fail validation gets no new plans (a warning is logged), any other per-user
+  failure is logged, the other users are still planned, and the step then fails so the dispatcher
+  retries the bar (every write is idempotent). The expiry pass runs for every user with open plans
+  on the series and timeframe, followers or not and whatever their settings: an unfollow or a
+  settings value that no longer validates never strands a plan, so it still expires and leaves the
+  portfolio guard. The follower query and `users_with_open_plans` are the only reads across
+  users. Conflicts use only the timeframes whose wave state is at or before the bar (a retried or
+  revised bar must not see newer counts of a lower timeframe).
 - **No advisory lock.** A unique key per user, scenario, setup and entry kind, compare-and-set
   status updates and a row lock in the API's dismiss and journal transactions are enough: one
   dispatcher lane runs an instrument's bars one at a time. Every read finishes before the next
@@ -177,10 +182,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   time for funding is the user's default (3 days): scenarios have no time projection yet. A user
   without account equity gets no new plans. A setup that sizing refuses (below the minimum
   order, liquidation infeasible) is skipped.
-- **Warnings stored on the plan:** open gaps just beyond the count's invalidation (#22's
-  `gaps_beyond`, shown at the perpetual price, and only the gaps that are still open now: the
-  stored references are as of the count's last search, so the step checks them with
-  `GapReader.open_gap_ids`), conflicts (#22) involving the plan's timeframe, counter-trend, and
+- **Warnings stored on the plan:** open gaps just beyond the plan's **stop level**
+  (`waves.invalidation_gap_warning_pct`, on the stop's side, computed per setup from the gaps open
+  as of the bar, not from the count's `gaps_beyond`: for the wave-3 and wave-5 stop entries the
+  stop is beyond P0 or P1, not beyond the count's own hard level; shown at the perpetual price,
+  and checked with `GapReader.open_gap_ids` so a gap filled since is dropped), conflicts (#22) involving the plan's timeframe, counter-trend, and
   #7's `risk_reduced` and `funding_rate_assumed`. The portfolio guard is the user's, not a
   plan's: `GET /plans` returns it, and plan events carry `portfolio_warning`.
 - **Statuses.** proposed: made, entry not reached. armed: price reached the entry (a limit

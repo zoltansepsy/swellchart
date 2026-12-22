@@ -13,6 +13,7 @@ from swellchart.domain import (
     Direction,
     EntryKind,
     GapKind,
+    GapTier,
     Pattern,
     ScenarioStatus,
     Side,
@@ -31,7 +32,7 @@ from swellchart.planner.plans import (
 )
 from swellchart.planner.sizing import stop_price
 from swellchart.waves.position import Zone
-from swellchart.waves.refs import GapRef
+from swellchart.waves.refs import GapLevel, RawGap
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.trees import Conflict
 from tests.plan_fakes import (
@@ -210,20 +211,57 @@ def test_a_stop_not_below_the_entry_is_skipped() -> None:
     assert result.reason == "stop_side"
 
 
-def gap(distance: float = 0.004) -> GapRef:
-    return GapRef(7, GapKind.CME_SESSION, "CME gap fill target, 2026-12-01 (gap 7)", 98.0, distance)
+def gap_at(price: float, gap_id: int = 7) -> GapLevel:
+    raw = RawGap(gap_id, 1, GapKind.CME_SESSION, GapTier.PRIMARY, None, T0, None, price, None, None)
+    return GapLevel(raw, price, None, None, False, f"CME gap fill target (gap {gap_id})")
 
 
-def test_an_open_gap_beyond_the_invalidation_warns_at_the_perpetual_price() -> None:
-    d = draft(long_setup(gaps=(gap(),)), basis=Basis(12.3, END))
-    warning = next(w for w in d.warnings if w.code == "gap_beyond_invalidation")
-    assert "110.3" in warning.message
-    assert "0.4%" in warning.message
-    # a gap that has been filled since the count's last search is not warned about
-    gone = draft(long_setup(gaps=(gap(),)), open_gaps=frozenset())
-    assert all(w.code != "gap_beyond_invalidation" for w in gone.warnings)
-    still = draft(long_setup(gaps=(gap(),)), open_gaps=frozenset({7}))
-    assert any(w.code == "gap_beyond_invalidation" for w in still.warnings)
+def gap_warnings(d: PlanDraft) -> list[str]:
+    return [w.message for w in d.warnings if w.code == "gap_beyond_invalidation"]
+
+
+def test_an_open_gap_beyond_the_stop_level_warns_at_the_perpetual_price() -> None:
+    d = draft(gap_levels=(gap_at(99.6),), gap_warning_pct=0.01, basis=Basis(12.3, END))
+    (message,) = gap_warnings(d)
+    assert "111.9" in message
+    assert "0.4%" in message
+    assert "stop" in message
+    # a gap that has been filled since is not warned about
+    gone = draft(gap_levels=(gap_at(99.6),), gap_warning_pct=0.01, open_gaps=frozenset())
+    assert gap_warnings(gone) == []
+    still = draft(gap_levels=(gap_at(99.6),), gap_warning_pct=0.01, open_gaps=frozenset({7}))
+    assert len(gap_warnings(still)) == 1
+    # one farther than the warning distance is not
+    assert gap_warnings(draft(gap_levels=(gap_at(95.0),), gap_warning_pct=0.01)) == []
+
+
+def test_the_gap_warning_is_measured_from_the_stop_of_a_wave_3_stop_setup() -> None:
+    # The count is in wave 3 (hard level 104, end of wave 2) but the plan's stop is beyond the
+    # start of wave 1 (100): the gap just below 100 is warned about, the one between entry and the
+    # stop (103.5) is not.
+    stop = long_setup(
+        kind=EntryKind.STOP,
+        entry=106.1,
+        stop_level=100.0,
+        zones=(Zone(120.0, 121.0, ("x",), 1.0),),
+    )
+    d = draft(
+        stop,
+        gap_levels=(gap_at(99.5, 1), gap_at(103.5, 2)),
+        gap_warning_pct=0.01,
+        open_gaps=frozenset({1, 2}),
+    )
+    (message,) = gap_warnings(d)
+    assert "gap 1" in message
+    assert "gap 2" not in message
+
+
+def test_the_gap_warning_of_a_limit_setup_follows_its_stop_level_on_the_far_side() -> None:
+    d = draft(gap_levels=(gap_at(99.5, 1), gap_at(103.5, 2)), gap_warning_pct=0.01)
+    (message,) = gap_warnings(d)
+    assert "gap 1" in message
+    # a long's stop is below: a gap above the stop level is never beyond it
+    assert gap_warnings(draft(gap_levels=(gap_at(100.5, 3),), gap_warning_pct=0.01)) == []
 
 
 def conflict(high: Timeframe, low: Timeframe) -> Conflict:

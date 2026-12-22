@@ -80,7 +80,13 @@ class Applied:
 class PlanStore(Protocol):
     # The worker's per-user loop ---------------------------------------------------------------
     def followers(self, instrument_ids: Sequence[int]) -> list[UUID]:
-        """Members who follow any of these (watched) instruments: the only read across users."""
+        """Members who follow any of these (watched) instruments: a read across users."""
+        ...
+
+    def users_with_open_plans(self, analysis_instrument_id: int, tf: Timeframe) -> list[UUID]:
+        """Members with a proposed or armed plan on this series and timeframe, followers or not:
+        the worker's only other read across users. They are given the expiry pass, never new
+        drafts, so a plan of someone who has since unfollowed still expires."""
         ...
 
     def open_plans(
@@ -402,6 +408,15 @@ class PostgresPlanStore:
             ).fetchall()
         return [r[0] for r in rows]
 
+    def users_with_open_plans(self, analysis_instrument_id: int, tf: Timeframe) -> list[UUID]:
+        with exact_connection(self._pool()) as conn:
+            rows = conn.execute(
+                "select distinct user_id from trade_plan where analysis_instrument_id = %s "
+                "and tf = %s and status in ('proposed', 'armed') order by user_id",
+                [analysis_instrument_id, tf.value],
+            ).fetchall()
+        return [r[0] for r in rows]
+
     def _select(self, where: str, params: list[Any], tail: str = "") -> list[StoredPlan]:
         with exact_connection(self._pool()) as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(f"select {_PLAN_COLUMNS} from trade_plan where {where} {tail}", params)
@@ -630,6 +645,17 @@ class MemoryPlanStore:
     def followers(self, instrument_ids: Sequence[int]) -> list[UUID]:
         wanted = {i for i in instrument_ids if self.watched is None or i in self.watched}
         return sorted({u for u, i in self.follows if i in wanted})
+
+    def users_with_open_plans(self, analysis_instrument_id: int, tf: Timeframe) -> list[UUID]:
+        return sorted(
+            {
+                p.user_id
+                for p in self.plans.values()
+                if p.draft.analysis_instrument_id == analysis_instrument_id
+                and p.draft.timeframe is tf
+                and p.status in OPEN
+            }
+        )
 
     def open_plans(
         self, user_id: UUID, analysis_instrument_id: int, tf: Timeframe

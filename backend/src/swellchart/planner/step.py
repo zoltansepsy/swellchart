@@ -3,8 +3,10 @@ Users and access › Engine, alerts and copilot).
 
 Shared once per bar: setup detection, the perpetual's basis, the ATR, the parent timeframe's counts
 and #22's conflicts. Then, for each user who follows the analysed series or the perpetual, that
-user's own settings filter, size and store their plans in one transaction. The follower query is
-the only read across users.
+user's own settings filter, size and store their plans in one transaction. A user who has open
+plans here but no longer follows (or whose stored settings no longer validate) is given the expiry
+pass only, so their plans still expire and leave the portfolio guard. The follower query and the
+open-plans query are the only reads across users.
 
 Every read finishes (and returns its connection) before the next one starts, and each user's write
 is one connection: the step never holds a connection while it asks for another. A user whose stored
@@ -51,8 +53,10 @@ from swellchart.planner.plans import (
 )
 from swellchart.planner.setups import FINER, Setup, detect_setups, eligible
 from swellchart.planner.store import Guard, PlanStore, get_plan_store
-from swellchart.settings import AnalysisSettings, UserSettings
+from swellchart.settings import AnalysisSettings, RiskSettings, UserSettings
 from swellchart.swings.step import SwingResult
+from swellchart.waves.context import build_context
+from swellchart.waves.nest_store import NestReader, nest_reader_for, split_by_state
 from swellchart.waves.nesting import PARENT_TIMEFRAME
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.step import WaveResult
@@ -107,6 +111,7 @@ class PlanTrades:
         perps: PerpReader | None = None,
         user_settings: UserSettingsStore | None = None,
         gaps: GapReader | None = None,
+        nest: NestReader | None = None,
     ) -> None:
         self._plans = plans
         self._scenarios = scenarios
@@ -114,6 +119,7 @@ class PlanTrades:
         self._perps = perps
         self._user_settings = user_settings
         self._gaps = gaps
+        self._nest = nest
 
     def __call__(self, bar: BarClose) -> PlanResult:
         waves = bar.results.get("waves")
@@ -144,13 +150,21 @@ class PlanTrades:
             log.warning("plans: no contract spec for %s", perp.key)
             return _skipped(bar, "no contract spec")
         followers = plans.followers([analysis.id, perp.id])
-        if not followers:
-            log.debug("plans %s %s: no followers", bar.instrument, tf.value)
+        holders = plans.users_with_open_plans(analysis.id, tf)
+        if not followers and not holders:
+            log.debug("plans %s %s: no followers and no open plans", bar.instrument, tf.value)
             return _skipped(bar, "no followers")
+        users = sorted({*followers, *holders})
+        following = set(followers)
 
         # Shared reads, one at a time.
         scenarios = self._scenarios or get_scenario_store()
-        current_all = scenarios.list_current(analysis.id, analysis.key, settings.data.timeframes)
+        nest_inputs = (self._nest or nest_reader_for(scenarios)).load(analysis, tf, as_of, settings)
+        # Only counts known by this bar: a timeframe whose wave state is newer (a retried or
+        # revised bar) is left out of the conflicts, as the waves step leaves it out of nesting.
+        others = [t for t in settings.data.timeframes if t is not tf]
+        usable, _ = split_by_state(others, nest_inputs.states, as_of)
+        current_all = scenarios.list_current(analysis.id, analysis.key, [tf, *usable])
         facts = (self._perps or get_perp_reader()).perp_facts(perp.key)
         start = as_of - BASIS_WINDOW
         perp_minutes = market.read_candles(perp.id, Timeframe.M1, start=start, end=as_of, limit=60)
@@ -180,7 +194,13 @@ class PlanTrades:
             if last_close is not None
             else []
         )
-        gap_ids = {g.gap_id for st in setups for g in st.scenario.gaps_beyond}
+        # The open gaps as of this bar, for the warning measured from each plan's own stop level.
+        gap_levels = (
+            build_context(nest_inputs, analysis, tf, as_of, data.bars, settings).gaps
+            if setups
+            else ()
+        )
+        gap_ids = {g.gap.gap_id for g in gap_levels}
         open_gaps = (
             frozenset((self._gaps or get_gap_reader()).open_gap_ids(gap_ids)) if gap_ids else None
         )
@@ -197,6 +217,8 @@ class PlanTrades:
                 live_funding_rate(facts, now=as_of),
                 parent,
                 conflicts,
+                gap_levels,
+                settings.waves.invalidation_gap_warning_pct,
                 open_gaps,
             )
             if basis is not None and last_close is not None
@@ -212,7 +234,7 @@ class PlanTrades:
 
         store = self._user_settings or get_user_settings_store()
         proposed = armed = expired = failed = 0
-        for user in followers:
+        for user in users:
             try:
                 outcome = self._plan_user(
                     user,
@@ -225,6 +247,7 @@ class PlanTrades:
                     data.bars,
                     analysis.id,
                     bar,
+                    user in following,
                 )
             except Exception:
                 log.exception("plans %s %s: user %s failed", bar.instrument, tf.value, user)
@@ -235,10 +258,12 @@ class PlanTrades:
                 armed += outcome[1]
                 expired += outcome[2]
         log.info(
-            "plans %s %s as of %s: %d users, %d setups, %d proposed, %d armed, %d expired",
+            "plans %s %s as of %s: %d users (%d following), %d setups, "
+            "%d proposed, %d armed, %d expired",
             bar.instrument,
             tf.value,
             as_of,
+            len(users),
             len(followers),
             len(setups),
             proposed,
@@ -246,7 +271,7 @@ class PlanTrades:
             expired,
         )
         if failed:
-            raise PlanStepError(f"plans failed for {failed} of {len(followers)} users")
+            raise PlanStepError(f"plans failed for {failed} of {len(users)} users")
         return PlanResult(
             bar.instrument,
             tf,
@@ -254,7 +279,7 @@ class PlanTrades:
             "planned",
             "planned",
             tuple(setups),
-            len(followers),
+            len(users),
             proposed,
             armed,
             expired,
@@ -300,14 +325,10 @@ class PlanTrades:
         bars: pl.DataFrame,
         analysis_id: int,
         bar: BarClose,
+        follower: bool,
     ) -> tuple[int, int, int] | None:
-        try:
-            settings = UserSettings.from_overrides(store.load_overrides(user))
-        except ValidationError:
-            log.warning("plans: user %s has invalid stored settings, skipped", user)
-            return None
-        risk = settings.risk
-        equity = risk.account_equity_usd
+        # The expiry pass needs no settings: it runs for every user with open plans, so a stored
+        # settings value that no longer validates (or an unfollow) never strands their plans.
         open_plans = plans.open_plans(user, analysis_id, bar.timeframe)
         advances: list[Advance] = []
         for p in open_plans:
@@ -320,9 +341,15 @@ class PlanTrades:
             )
             if found is not None:
                 advances.append(found)
+        risk: RiskSettings | None = None
+        try:
+            risk = UserSettings.from_overrides(store.load_overrides(user)).risk
+        except ValidationError:
+            log.warning("plans: user %s has invalid stored settings: no new plans", user)
+        equity = risk.account_equity_usd if risk is not None else None
         drafts: list[PlanDraft] = []
         skips: dict[str, int] = {}
-        if ctx is not None and equity is not None:
+        if follower and risk is not None and ctx is not None and equity is not None:
             for st in setups:
                 made = make_plan(st, risk, equity, ctx)
                 if isinstance(made, Skip):
@@ -333,7 +360,11 @@ class PlanTrades:
             log.debug("plans: user %s skipped setups: %s", user, skips)
         if not advances and not drafts:
             return 0, 0, 0
-        guard = Guard(equity, risk.portfolio_risk_warning) if equity is not None else None
+        guard = (
+            Guard(equity, risk.portfolio_risk_warning)
+            if risk is not None and equity is not None
+            else None
+        )
         applied = plans.apply(user, advances, drafts, bar.as_of, guard)
         return len(applied.inserted), applied.armed, applied.expired
 

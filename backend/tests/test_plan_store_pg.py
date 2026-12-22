@@ -163,6 +163,20 @@ def test_followers_are_distinct_members_of_watched_instruments(rig: Rig) -> None
     assert [u for u in rig.store.followers([rig.unwatched]) if u in mine] == []
 
 
+def test_users_with_open_plans_need_no_follow_and_only_open_plans(rig: Rig) -> None:
+    ids = apply(rig, rig.alice, rig.make(0), rig.make(1))
+    (bobs,) = apply(rig, rig.bob, rig.make(0))
+    mine = {rig.alice, rig.bob}
+    assert {u for u in rig.store.users_with_open_plans(rig.spot, Timeframe.H1)} & mine == mine
+    assert rig.store.users_with_open_plans(rig.spot, Timeframe.H4) == []
+    assert rig.store.users_with_open_plans(rig.perp, Timeframe.H1) == []
+    rig.store.dismiss(rig.bob, bobs, None)
+    rig.store.dismiss(rig.alice, ids[0], None)
+    still = rig.store.users_with_open_plans(rig.spot, Timeframe.H1)
+    assert rig.alice in still  # one plan of Alice's is still open
+    assert rig.bob not in still
+
+
 def test_a_plan_round_trips(rig: Rig) -> None:
     d = rig.make()
     (plan_id,) = apply(rig, rig.alice, d)

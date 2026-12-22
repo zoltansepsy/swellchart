@@ -33,7 +33,10 @@ from swellchart.planner.sizing import (
     stop_price,
 )
 from swellchart.settings import RiskSettings
+from swellchart.waves.position import Level
+from swellchart.waves.refs import GapLevel
 from swellchart.waves.snapshot import Snapshot
+from swellchart.waves.targets import gaps_beyond
 from swellchart.waves.trees import Conflict, next_move
 
 BASIS_WINDOW = timedelta(minutes=60)
@@ -238,8 +241,12 @@ class PlanContext:
     funding_rate: float | None
     parent: tuple[Snapshot, ...]  # current, non-terminal counts of the parent timeframe
     conflicts: tuple[Conflict, ...]
-    # Ids of the gaps open now; a stored gap reference not in it is dropped from the warnings.
-    # None: every stored reference counts as open.
+    # The gaps open as of `as_of`, comparable with the analysed series' prices, and the distance
+    # (`waves.invalidation_gap_warning_pct`) within which one beyond a plan's stop is warned about.
+    gap_levels: tuple[GapLevel, ...] = ()
+    gap_warning_pct: float = 0.0
+    # Ids of those gaps still open now; one that is not in it is dropped from the warnings.
+    # None: every gap in `gap_levels` counts as open.
     open_gaps: frozenset[int] | None = None
 
 
@@ -342,14 +349,22 @@ def make_plan(
         return Skip(setup, exc.code.value)
 
     warnings: list[PlanWarning] = []
-    for g in s.gaps_beyond:
+    stop_at = Level(
+        setup.stop_level,
+        "below" if long else "above",
+        False,
+        setup.stop_rule,
+        "invalidated",
+        ctx.as_of,
+    )
+    for g in gaps_beyond(stop_at, ctx.gap_levels, ctx.gap_warning_pct):
         if ctx.open_gaps is not None and g.gap_id not in ctx.open_gaps:
             continue
         warnings.append(
             PlanWarning(
                 PlanWarningCode.GAP_BEYOND_INVALIDATION.value,
                 f"Open {g.name} at {g.price + b:,.1f} on the perpetual (approximate), "
-                f"{g.distance_pct:.1%} beyond the count's invalidation",
+                f"{g.distance_pct:.1%} beyond the stop's level {setup.stop_level + b:,.1f}",
             )
         )
     for c in ctx.conflicts:
