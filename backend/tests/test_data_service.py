@@ -4,9 +4,11 @@ import random
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
+import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from swellchart.data.exchanges import FeedUnavailable
 from swellchart.data.frame import Instrument, empty_candles
 from swellchart.data.quality import HoleRange
 from swellchart.data.resample import resample
@@ -191,6 +193,62 @@ def test_a_minute_the_refetch_cannot_fill_is_recorded_and_never_refetched_again(
     again = Refetcher({5})
     assert svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, again, now=NOW).holes == holes
     assert again.calls == []
+
+
+class FailingAt(Refetcher):
+    """Fails for every range that contains one of these minutes."""
+
+    def __init__(self, supply: set[int], failing: set[int]) -> None:
+        super().__init__(supply)
+        self.failing = failing
+
+    def __call__(self, instrument: Instrument, start: datetime, end: datetime) -> pl.DataFrame:
+        bars = super().__call__(instrument, start, end)
+        if any(start <= T0 + m * MIN < end for m in self.failing):
+            raise FeedUnavailable(f"no {start:%H:%M}")
+        return bars
+
+
+def test_a_failing_refetch_raises_and_records_nothing() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, with_gaps(2, 5), now=NOW)
+    with pytest.raises(FeedUnavailable):
+        svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, FailingAt(set(), {5}), now=NOW)
+    assert not store.holes.get(BINANCE.id)
+
+
+def test_keep_going_settles_the_other_ranges_and_asks_again_for_the_failed_one() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, with_gaps(1, 3, 5), now=NOW)
+    first = svc.repair_holes(
+        BINANCE, T0, T0 + 10 * MIN, FailingAt({5}, {3}), now=NOW, keep_going=True
+    )
+    assert isinstance(first.failure, FeedUnavailable)
+    assert [i.stored for i in first.ingests] == [1]  # minute 5
+    assert store.holes[BINANCE.id] == {T0 + 1 * MIN}
+    again = Refetcher({3})
+    second = svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, again, now=NOW, keep_going=True)
+    assert again.calls == [(T0 + 3 * MIN, T0 + 4 * MIN)]
+    assert second.failure is None
+    assert store.holes[BINANCE.id] == {T0 + 1 * MIN}
+
+
+def test_keep_going_gives_up_when_the_exchange_is_down() -> None:
+    svc, _ = service()
+    svc.ingest(BINANCE, with_gaps(1, 3, 5, 7), now=NOW)
+    down = FailingAt(set(), set(range(10)))
+    result = svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, down, now=NOW, keep_going=True)
+    assert result.failure is not None
+    assert len(down.calls) == 3
+
+
+def test_both_ends_of_the_window_are_cut_to_the_minute() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, with_gaps(2, 5, 7), now=NOW)
+    lo, hi = T0 + 2 * MIN + timedelta(seconds=25), T0 + 7 * MIN + timedelta(seconds=30)
+    refetch = Refetcher(set())
+    svc.repair_holes(BINANCE, lo, hi, refetch, now=NOW)
+    assert store.holes[BINANCE.id] == {T0 + 2 * MIN, T0 + 5 * MIN}
 
 
 def test_a_bar_that_arrives_later_deletes_its_hole() -> None:

@@ -103,17 +103,27 @@ def test_error_mapping(error: Exception, expected: type[Exception]) -> None:
     assert type(info.value) is expected
 
 
-def test_bybits_internal_error_is_transient() -> None:
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        (10000, FeedUnavailable),
+        (10016, FeedUnavailable),
+        (10429, FeedUnavailable),
+        (10001, FeedError),  # bad parameters: never retried
+    ],
+)
+def test_bybits_transient_errors(code: int, expected: type[Exception]) -> None:
     client: Any = make_ccxt_client("bybit")
     exchange = client._exchange
-    body = {"retCode": 10016, "retMsg": "svc error: Get kline failed", "result": {}}
+    body = {"retCode": code, "retMsg": "svc error: Get kline failed", "result": {}}
 
     def fail(*args: Any) -> None:
         exchange.handle_errors(200, "OK", "url", "GET", {}, json.dumps(body), body, {}, None)
 
     exchange.fetch_ohlcv = fail
-    with pytest.raises(FeedUnavailable, match="Get kline failed"):
+    with pytest.raises(expected, match="Get kline failed") as info:
         client.fetch_ohlcv("BTC/USDT:USDT", Timeframe.M1, T, 1)
+    assert type(info.value) is expected
 
 
 def test_make_ccxt_client() -> None:

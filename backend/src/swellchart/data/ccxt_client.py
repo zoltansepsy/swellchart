@@ -152,9 +152,11 @@ def make_ccxt_client(
     if venue == "binance" and binance_api_url:
         exchange.urls["api"]["public"] = f"{binance_api_url.rstrip('/')}/api/v3"
     if venue == "bybit":
-        # "svc error", Bybit's internal error: ccxt files it under ExchangeError, which reads as a
-        # permanent failure and ended a backfill at the first one. As a NetworkError it is retried.
-        exchange.exceptions["exact"]["10016"] = ccxt.ExchangeNotAvailable
+        # Bybit's transient errors that ccxt reads as permanent, which ended a backfill at the
+        # first one: server timeout, internal error ("svc error"), system-wide rate protection
+        # (https://bybit-exchange.github.io/docs/v5/error). As NetworkErrors they are retried.
+        for code in ("10000", "10016", "10429"):
+            exchange.exceptions["exact"][code] = ccxt.ExchangeNotAvailable
     return CcxtClient(exchange)
 
 
