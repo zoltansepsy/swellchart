@@ -22,6 +22,7 @@ from swellchart.waves.step import SearchWaves, WaveResult
 from swellchart.waves.store import MemoryScenarioStore
 from swellchart.waves.synthetic import SyntheticWave
 from tests.data_fakes import BINANCE, MemoryCandleStore, minute_bars
+from tests.data_fakes import T0 as RIG_T0
 from tests.swing_fakes import OhlcOrder, at, close, spec
 
 T0 = datetime(2025, 1, 6, tzinfo=UTC)
@@ -116,7 +117,7 @@ __all__ = ["DURATION", "INSTRUMENT", "T0", "Degree", "level", "pivots", "search_
 H1 = Timeframe.H1
 HOUR = timedelta(hours=1)
 # Percent thresholds that suit synthetic data on 1h bars.
-PERCENT = ("4%", "1.5%", "0.5%")
+PERCENT = ("2%", "0.8%", "0.25%")
 
 
 def wave_settings(lookback: int = 400, **waves: object) -> AnalysisSettings:
@@ -156,8 +157,12 @@ class WaveRig:
             self.waves,
         ]
 
+    origin = RIG_T0
+
     def add(self, n: int) -> None:
-        bars = minute_bars(T0 + self.stored * HOUR, self.rows[self.stored : self.stored + n], tf=H1)
+        bars = minute_bars(
+            RIG_T0 + self.stored * HOUR, self.rows[self.stored : self.stored + n], tf=H1
+        )
         with self.candles.session() as s:
             s.upsert(INSTRUMENT.id, H1, bars)
         self.stored += n
