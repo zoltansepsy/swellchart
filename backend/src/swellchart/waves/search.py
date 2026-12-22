@@ -1,0 +1,523 @@
+"""The wave search: anchors, a time-ordered beam walk over the swing pivots, finalization at
+`as_of`, duplicate merging, ranking and relative confidence (spec: Elliott Wave engine › Search).
+
+Pure functions over pivots and bars. Two proposal levels per timeframe: the coarse pivots propose
+counts at the timeframe's higher degree (subwaves checked on the medium pivots), the medium pivots
+at its lower degree (subwaves on the fine pivots). Nothing here reads a clock but the injected one.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import math
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import polars as pl
+
+from swellchart.data.frame import Instrument
+from swellchart.data.step import BarData
+from swellchart.data.timeframes import DURATION
+from swellchart.domain import Degree, Direction, Pattern, PivotKind, Sensitivity, Timeframe
+from swellchart.settings import PriceScale, WaveSettings
+from swellchart.swings.model import Pivot
+from swellchart.swings.step import SwingResult
+from swellchart.waves.guidelines import BarContext
+from swellchart.waves.model import PATTERN_WAVES, WaveCount
+from swellchart.waves.position import Level, soft_crossed, soft_level, subwave_position
+from swellchart.waves.rules import validate
+from swellchart.waves.scoring import Evaluation, evaluate, score
+from swellchart.waves.subwaves import SubwaveChecker
+
+log = logging.getLogger(__name__)
+
+# The levels that propose counts, and the finer level that checks each one's subwaves.
+PROPOSERS: tuple[tuple[Sensitivity, Sensitivity], ...] = (
+    (Sensitivity.COARSE, Sensitivity.MEDIUM),
+    (Sensitivity.MEDIUM, Sensitivity.FINE),
+)
+PATTERN_ORDER: dict[Pattern, int] = {Pattern.IMPULSE: 0, Pattern.ZIGZAG: 1, Pattern.FLAT: 2}
+SENSITIVITY_ORDER: dict[Sensitivity, int] = {s: i for i, s in enumerate(Sensitivity)}
+
+
+@dataclass(frozen=True, slots=True)
+class LevelInput:
+    sensitivity: Sensitivity
+    degree: Degree
+    scale: PriceScale
+    pivots: tuple[Pivot, ...]  # confirmed by as_of, oldest first
+    provisional: Pivot | None
+
+
+@dataclass(frozen=True, slots=True)
+class SearchInput:
+    instrument: Instrument
+    timeframe: Timeframe
+    as_of: datetime
+    levels: dict[Sensitivity, LevelInput]
+    bars: pl.DataFrame  # closed by as_of
+
+    @classmethod
+    def of(cls, swings: SwingResult, data: BarData, as_of: datetime) -> SearchInput:
+        levels = {
+            s: LevelInput(s, lv.spec.degree, lv.spec.scale, lv.pivots, lv.provisional)
+            for s, lv in swings.levels.items()
+        }
+        return cls(swings.instrument, swings.timeframe, as_of, levels, data.bars)
+
+
+@dataclass(frozen=True, slots=True)
+class Partial:
+    """A beam entry: a pattern started at an anchor, walked to the last pivot fed."""
+
+    pattern: Pattern
+    direction: Direction
+    points: tuple[Pivot, ...]  # P0 (the anchor) .. Pj: the ends of the closed waves
+    extreme: Pivot | None  # the in-progress wave's extreme so far; None after seeding / complete
+    complete: bool  # every wave closed: points has waves+1 entries
+    closed_by: Pivot | None  # the against pivot that closed the last wave of a complete entry
+    score: float  # partial score (no bars), for ranking the beam
+
+    def count_points(self) -> tuple[Pivot, ...]:
+        return self.points if self.extreme is None else (*self.points, self.extreme)
+
+
+@dataclass(frozen=True, slots=True)
+class LevelState:
+    sensitivity: Sensitivity
+    anchors: tuple[datetime, ...]  # ts of the anchor pivots seeded at this level
+    frontier: datetime | None  # ts of the last confirmed pivot fed
+    history_hash: str
+    beam: tuple[Partial, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    sensitivity: Sensitivity
+    degree: Degree
+    count: WaveCount
+    evaluation: Evaluation
+    score: float  # evaluation.score.value minus the soft penalty when crossed
+    soft: Level | None
+    soft_crossed: bool
+    subwave: tuple[int, int] | None
+
+
+@dataclass(frozen=True, slots=True)
+class SearchOutput:
+    candidates: tuple[Candidate, ...]  # merged, ranked, at most stored_per_timeframe
+    confidences: tuple[float, ...]  # softmax, same order
+    levels: dict[Sensitivity, LevelState]
+    timed_out: bool
+
+
+# Anchors --------------------------------------------------------------------------------------
+
+
+def _suffix_extremes(pivots: Sequence[Pivot]) -> list[tuple[float, Pivot]]:
+    """(significance, pivot) of the pivots no later pivot goes beyond: a low with nothing lower
+    after it, a high with nothing higher. Significance is the log ratio to the farthest later
+    price (0 for the last pivot)."""
+    out: list[tuple[float, Pivot]] = []
+    later_min = math.inf
+    later_max = -math.inf
+    for p in reversed(pivots):
+        if p.kind is PivotKind.LOW:
+            if p.price <= later_min:
+                sig = math.log(later_max / p.price) if later_max > 0 else 0.0
+                out.append((sig, p))
+        elif p.price >= later_max:
+            sig = math.log(p.price / later_min) if later_min < math.inf else 0.0
+            out.append((sig, p))
+        later_min = min(later_min, p.price)
+        later_max = max(later_max, p.price)
+    return out
+
+
+def select_anchors(
+    levels: Mapping[Sensitivity, LevelInput], max_anchors: int
+) -> dict[Sensitivity, tuple[Pivot, ...]]:
+    """At most `max_anchors` start pivots across both proposal levels: suffix extremes ranked by
+    significance (spec: Search step 1). Each level gets those that are among its own pivots."""
+    pool: dict[tuple[datetime, PivotKind], tuple[float, Pivot]] = {}
+    for sens, _ in PROPOSERS:
+        level = levels.get(sens)
+        if level is None:
+            continue
+        for sig, p in _suffix_extremes(level.pivots):
+            key = (p.ts, p.kind)
+            if key not in pool or pool[key][0] < sig:
+                pool[key] = (sig, p)
+    ranked = sorted(pool.items(), key=lambda kv: (-kv[1][0], kv[0][0], kv[0][1].value))
+    chosen = {key for key, _ in ranked[:max_anchors]}
+    out: dict[Sensitivity, tuple[Pivot, ...]] = {}
+    for sens, _ in PROPOSERS:
+        level = levels.get(sens)
+        if level is None:
+            continue
+        out[sens] = tuple(p for p in level.pivots if (p.ts, p.kind) in chosen)
+    return out
+
+
+def history_hash(
+    level: LevelInput,
+    checker: LevelInput | None,
+    start: datetime | None,
+    end: datetime | None,
+) -> str:
+    """Hash of the confirmed pivots (of the proposing and the checking level) with start <= ts <=
+    end: a revision or rebuild of the swings changes it."""
+    h = hashlib.sha256()
+    for lv in (level, checker):
+        if lv is None:
+            continue
+        for p in lv.pivots:
+            if (start is not None and p.ts < start) or (end is not None and p.ts > end):
+                continue
+            conf = p.confirmed_at.isoformat() if p.confirmed_at is not None else ""
+            h.update(
+                f"{lv.sensitivity.value}|{p.ts.isoformat()}|{p.price!r}|{p.kind.value}|{conf}\n".encode()
+            )
+    return h.hexdigest()[:32]
+
+
+# The walk -------------------------------------------------------------------------------------
+
+
+def _beyond(a: Pivot, b: Pivot, direction: Direction) -> bool:
+    return a.price > b.price if direction is Direction.UP else a.price < b.price
+
+
+def _make_count(
+    pattern: Pattern,
+    direction: Direction,
+    points: Sequence[Pivot],
+    scale: PriceScale,
+    in_progress: bool,
+) -> WaveCount | None:
+    try:
+        return WaveCount(pattern, direction, tuple(points), scale, in_progress)
+    except ValueError:
+        return None
+
+
+@dataclass(slots=True)
+class _Walk:
+    """What one level's walk needs: rules, scale and the subwave checker."""
+
+    settings: WaveSettings
+    scale: PriceScale
+    checker: SubwaveChecker
+
+    def partial(
+        self,
+        pattern: Pattern,
+        direction: Direction,
+        points: tuple[Pivot, ...],
+        extreme: Pivot | None,
+        complete: bool,
+        closed_by: Pivot | None,
+    ) -> Partial | None:
+        """The entry if its count passes the hard rules (checked after every label)."""
+        pts = points if extreme is None else (*points, extreme)
+        count = _make_count(pattern, direction, pts, self.scale, not complete)
+        if count is None:
+            return None
+        verdict = validate(count, self.settings, self.checker, first_failure=True)
+        if not verdict.accepted:
+            return None
+        value = score(count, verdict, self.settings).value
+        return Partial(pattern, direction, points, extreme, complete, closed_by, value)
+
+    def step(self, entries: Iterable[Partial], p: Pivot) -> list[Partial]:
+        out: list[Partial] = []
+        for e in entries:
+            if e.complete:
+                continue  # a complete count lives until the next pivot after the one that closed it
+            k = len(e.points)
+            count_dir = e.direction if k % 2 == 1 else _flip(e.direction)
+            in_direction = (p.kind is PivotKind.HIGH) == (count_dir is Direction.UP)
+            if in_direction:
+                if e.extreme is None or _beyond(p, e.extreme, count_dir):
+                    grown = self.partial(e.pattern, e.direction, e.points, p, False, None)
+                    if grown is not None:
+                        out.append(grown)
+                else:
+                    out.append(e)  # an inner pivot of the wave
+                continue
+            if e.extreme is None:
+                continue
+            start = e.points[-1]
+            # An inner retrace of the wave, while it stays on its side of the wave's start.
+            if not _beyond(start, p, count_dir):  # p has not gone past the start against the wave
+                out.append(e)
+            closed = (*e.points, e.extreme)
+            if k == len(PATTERN_WAVES[e.pattern]):
+                done = self.partial(e.pattern, e.direction, closed, None, True, p)
+                if done is not None:
+                    out.append(done)
+            else:
+                nxt = self.partial(e.pattern, e.direction, closed, p, False, None)
+                if nxt is not None:
+                    out.append(nxt)
+        return out
+
+
+def _flip(d: Direction) -> Direction:
+    return Direction.DOWN if d is Direction.UP else Direction.UP
+
+
+def _beam_key(e: Partial) -> tuple[object, ...]:
+    return (
+        -e.score,
+        -len(e.points),
+        e.points[0].ts,
+        PATTERN_ORDER[e.pattern],
+        e.direction.value,
+        tuple(pt.ts for pt in e.points),
+        e.extreme.ts if e.extreme is not None else datetime.min.replace(tzinfo=UTC),
+    )
+
+
+def _dedupe_sort_trim(entries: list[Partial], width: int) -> list[Partial]:
+    seen: set[tuple[object, ...]] = set()
+    unique: list[Partial] = []
+    for e in entries:
+        key = (
+            e.pattern,
+            e.direction,
+            tuple(pt.ts for pt in e.points),
+            e.extreme.ts if e.extreme is not None else None,
+            e.complete,
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(e)
+    unique.sort(key=_beam_key)
+    return unique[:width]
+
+
+def _seeds(anchor: Pivot) -> list[Partial]:
+    direction = Direction.UP if anchor.kind is PivotKind.LOW else Direction.DOWN
+    return [
+        Partial(pattern, direction, (anchor,), None, False, None, 0.5)
+        for pattern in (Pattern.IMPULSE, Pattern.ZIGZAG, Pattern.FLAT)
+    ]
+
+
+# The search -----------------------------------------------------------------------------------
+
+
+def run_search(
+    inp: SearchInput,
+    settings: WaveSettings,
+    previous: Mapping[Sensitivity, LevelState] | None,
+    anchors: Mapping[Sensitivity, tuple[Pivot, ...]],
+    *,
+    clock: Callable[[], float],
+    deadline: float,
+) -> SearchOutput:
+    """Walk both proposal levels (from scratch when `previous` is None, else extending the stored
+    beams with the pivots after their frontiers), finalize at as_of, merge, rank, score confidence.
+
+    Once the clock passes `deadline` the beam narrows to `stored_per_timeframe` for the rest of the
+    walk, so the result still reaches as_of (the best found with the time given)."""
+    state = _Budget(settings, clock, deadline)
+    bars = BarContext.of(inp.bars, timeframe=inp.timeframe, as_of=inp.as_of)
+    levels: dict[Sensitivity, LevelState] = {}
+    pool: list[Candidate] = []
+    for sens, check_sens in PROPOSERS:
+        level = inp.levels.get(sens)
+        if level is None:
+            continue
+        checker_level = inp.levels.get(check_sens)
+        checker = SubwaveChecker(
+            checker_level.pivots if checker_level is not None else (), settings, as_of=inp.as_of
+        )
+        walk = _Walk(settings, level.scale, checker)
+        mine = anchors.get(sens, ())
+        before = previous.get(sens) if previous is not None else None
+        label = f"{inp.instrument.key} {inp.timeframe.value} {sens.value}"
+        beam, frontier = _walk_level(walk, level, mine, before, state, label)
+        end = frontier if frontier is not None else None
+        start = mine[0].ts if mine else None
+        levels[sens] = LevelState(
+            sens,
+            tuple(p.ts for p in mine),
+            frontier,
+            history_hash(level, checker_level, start, end),
+            tuple(beam),
+        )
+        pool.extend(_finalize(inp, settings, level, checker_level, checker, beam, bars))
+    ranked = _rank(
+        merge_duplicates(pool, DURATION[inp.timeframe], inp.instrument.tick_size),
+        settings.stored_per_timeframe,
+    )
+    conf = softmax([c.score for c in ranked], settings.confidence_temperature)
+    return SearchOutput(tuple(ranked), conf, levels, state.timed_out)
+
+
+@dataclass(slots=True)
+class _Budget:
+    settings: WaveSettings
+    clock: Callable[[], float]
+    deadline: float
+    timed_out: bool = False
+
+    @property
+    def width(self) -> int:
+        return self.settings.stored_per_timeframe if self.timed_out else self.settings.beam_width
+
+    def check(self, label: str, done: int, total: int) -> None:
+        if not self.timed_out and self.clock() > self.deadline:
+            self.timed_out = True
+            log.warning(
+                "wave search over budget: %s after %d of %d pivots; beam narrowed to %d",
+                label,
+                done,
+                total,
+                self.settings.stored_per_timeframe,
+            )
+
+
+def _walk_level(
+    walk: _Walk,
+    level: LevelInput,
+    anchors: tuple[Pivot, ...],
+    previous: LevelState | None,
+    budget: _Budget,
+    label: str,
+) -> tuple[list[Partial], datetime | None]:
+    if not anchors:
+        return [], None
+    anchor_keys = {(a.ts, a.kind) for a in anchors}
+    if previous is None:
+        beam: list[Partial] = []
+        frontier: datetime | None = None
+        feed = [p for p in level.pivots if p.ts >= anchors[0].ts]
+    else:
+        beam = list(previous.beam)
+        frontier = previous.frontier
+        feed = [p for p in level.pivots if frontier is None or p.ts > frontier]
+    for i, p in enumerate(feed, start=1):
+        grown = walk.step(beam, p)
+        if previous is None and (p.ts, p.kind) in anchor_keys:
+            grown.extend(_seeds(p))
+        beam = _dedupe_sort_trim(grown, budget.width)
+        frontier = p.ts
+        budget.check(label, i, len(feed))
+    return beam, frontier
+
+
+def _finalize(
+    inp: SearchInput,
+    settings: WaveSettings,
+    level: LevelInput,
+    checker_level: LevelInput | None,
+    checker: SubwaveChecker,
+    beam: Sequence[Partial],
+    bars: BarContext,
+) -> list[Candidate]:
+    """The beam read at as_of: the provisional extreme is applied once more (never saved)."""
+    walk = _Walk(settings, level.scale, checker)
+    entries: list[Partial] = list(beam)
+    if level.provisional is not None and beam:
+        stepped = walk.step(beam, level.provisional)
+        # A complete count describes "now" during the first leg after it: keep it, then read the
+        # provisional as one more pivot.
+        entries = [e for e in beam if e.complete] + stepped
+    out: list[Candidate] = []
+    for e in entries:
+        if not e.complete and len(e.points) < 2:
+            continue  # wave 1 / A in progress from an anchor carries no evidence
+        count = _make_count(e.pattern, e.direction, e.count_points(), level.scale, not e.complete)
+        if count is None:
+            continue
+        try:
+            ev = evaluate(count, settings, subwaves=checker, bars=bars, as_of=inp.as_of)
+        except ValueError:
+            continue
+        if not ev.validation.accepted or ev.score is None:
+            continue
+        soft = soft_level(count, settings)
+        hit = soft is not None and soft_crossed(soft, inp.bars)
+        value = ev.score.value - (settings.soft_invalidation_penalty if hit else 0.0)
+        sub = None
+        if count.last_in_progress and checker_level is not None:
+            sub = subwave_position(count, checker_level.pivots, checker_level.provisional)
+        out.append(Candidate(level.sensitivity, level.degree, count, ev, value, soft, hit, sub))
+    return out
+
+
+# Merging, ranking, confidence --------------------------------------------------------------------
+
+
+def _same(a: WaveCount, b: WaveCount, bar: timedelta, tick: float) -> bool:
+    return all(
+        abs(p.ts - q.ts) <= bar and abs(p.price - q.price) <= tick
+        for p, q in zip(a.points, b.points, strict=True)
+    )
+
+
+def _quality(c: Candidate) -> tuple[object, ...]:
+    return (
+        -c.score,
+        0 if c.count.last_in_progress else 1,
+        SENSITIVITY_ORDER[c.sensitivity],
+        *_rank_tail(c),
+    )
+
+
+def _rank_tail(c: Candidate) -> tuple[object, ...]:
+    return (
+        PATTERN_ORDER[c.count.pattern],
+        c.count.direction.value != "up",
+        tuple(p.ts for p in c.count.points),
+    )
+
+
+def merge_duplicates(cands: Sequence[Candidate], bar: timedelta, tick: float) -> list[Candidate]:
+    """Counts with the same pattern, direction and number of points whose points all lie within
+    one bar and one tick are one: the higher score stays (then in progress over complete, then the
+    coarser level)."""
+    kept: dict[tuple[Pattern, Direction, int], list[Candidate]] = {}
+    for c in sorted(cands, key=_quality):
+        group = kept.setdefault((c.count.pattern, c.count.direction, len(c.count.points)), [])
+        if not any(_same(c.count, k.count, bar, tick) for k in group):
+            group.append(c)
+    return [c for group in kept.values() for c in group]
+
+
+def _rank(cands: Sequence[Candidate], limit: int) -> list[Candidate]:
+    ordered = sorted(
+        cands,
+        key=lambda c: (-c.score, SENSITIVITY_ORDER[c.sensitivity], *_rank_tail(c)),
+    )
+    return ordered[:limit]
+
+
+def softmax(scores: Sequence[float], temperature: float) -> tuple[float, ...]:
+    if not scores:
+        return ()
+    top = max(scores)
+    weights = [math.exp((s - top) / temperature) for s in scores]
+    total = sum(weights)
+    return tuple(w / total for w in weights)
+
+
+__all__ = [
+    "Candidate",
+    "LevelInput",
+    "LevelState",
+    "Partial",
+    "SearchInput",
+    "SearchOutput",
+    "history_hash",
+    "merge_duplicates",
+    "run_search",
+    "select_anchors",
+    "softmax",
+]

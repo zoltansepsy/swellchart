@@ -312,6 +312,30 @@ def crossed(level: Level, bars: pl.DataFrame, trigger: InvalidationTrigger) -> d
     return ts
 
 
+def soft_crossed(level: Level, bars: pl.DataFrame) -> bool:
+    """Whether the soft level stands crossed as of the last bar. A level with `after_exceeding`
+    (stalling in wave 3, a failing fifth) holds while price went beyond that price and the latest
+    close is back past the level: a pullback inside a healthy wave does not keep it. Other levels
+    hold once any close went beyond them since the wave started."""
+    if level.after_exceeding is None:
+        return crossed(level, bars, InvalidationTrigger.CLOSE_BEYOND) is not None
+    frame = bars.filter(pl.col("ts_open") > level.since)
+    if "is_spike" in frame.columns:
+        frame = frame.filter(~pl.col("is_spike").fill_null(False))
+    if frame.is_empty():
+        return False
+    below = level.side == "below"
+    exceeded = frame.select(
+        (
+            (pl.col("h") > level.after_exceeding)
+            if below
+            else (pl.col("l") < level.after_exceeding)
+        ).any()
+    ).item()
+    last = frame["c"][-1]
+    return bool(exceeded) and (last < level.price if below else last > level.price)
+
+
 def subwave_position(
     count: WaveCount, finer: Sequence[PivotLike], finer_provisional: PivotLike | None
 ) -> tuple[int, int] | None:
@@ -362,6 +386,7 @@ __all__ = [
     "hard_level",
     "position_text",
     "projections",
+    "soft_crossed",
     "soft_level",
     "subwave_position",
     "target_zones",
