@@ -37,7 +37,7 @@ from swellchart.waves.position import (
 )
 from swellchart.waves.refs import GapRef
 from swellchart.waves.rules import validate
-from swellchart.waves.scoring import Evaluation, evaluate, score
+from swellchart.waves.scoring import Evaluation, Score, evaluate, score
 from swellchart.waves.subwaves import SubwaveChecker
 from swellchart.waves.thrust import TriangleThrust, thrust_of, triangle_thrust
 
@@ -724,9 +724,8 @@ def merge_duplicates(cands: Sequence[Candidate], bar: timedelta, tick: float) ->
     pivots as each other and as impulses, zigzags and flats). The best by `_order` stays.
 
     A contracting triangle with wave E in progress gives way to the complete triangle of the
-    same points whatever the two score, and the complete one takes its score if that is higher:
-    the thrust entry needs the trigger "wave E completed", and a weak E would otherwise hide it
-    or push it out of the stored set.
+    same points whatever the two score (`_finish_triangles`): the thrust entry needs the trigger
+    "wave E completed", and a weak E would otherwise hide it or push it out of the stored set.
 
     A leading and an ending diagonal are the exception: the pivots cannot tell them apart and
     they say opposite things (more to come, or exhaustion), so both stay for the parent count to
@@ -746,8 +745,10 @@ def merge_duplicates(cands: Sequence[Candidate], bar: timedelta, tick: float) ->
 
 def _finish_triangles(cands: Sequence[Candidate], bar: timedelta, tick: float) -> list[Candidate]:
     """The candidates with every triangle in progress whose complete reading is among them taken
-    out, and that complete reading in its place: with its score where that is the higher one
-    (the breakdown stays the complete count's own)."""
+    out, and that complete reading in its place. Where the unfinished one scores higher (a wave
+    E that fits badly is not scored while it is in progress), the complete one takes that score
+    together with its breakdown and penalties, so a score is always explained by its breakdown.
+    Everything else stays the complete count's own, its soft penalty included."""
 
     def triangle(c: Candidate) -> bool:
         return c.count.pattern is Pattern.CONTRACTING_TRIANGLE
@@ -759,17 +760,31 @@ def _finish_triangles(cands: Sequence[Candidate], bar: timedelta, tick: float) -
         )
 
     complete = [c for c in cands if triangle(c) and not c.count.last_in_progress]
-    unfinished = [c for c in cands if triangle(c) and c.count.last_in_progress]
     gone: set[int] = set()
-    best: dict[int, float] = {}
-    for u in unfinished:
+    best: dict[int, Score] = {}
+    for u in cands:
+        if not (triangle(u) and u.count.last_in_progress):
+            continue
         for c in complete:
-            if twins(c, u):
-                gone.add(id(u))
-                best[id(c)] = max(best.get(id(c), c.score), u.score)
-    return [
-        replace(c, score=best[id(c)]) if id(c) in best else c for c in cands if id(c) not in gone
-    ]
+            if not twins(c, u):
+                continue
+            gone.add(id(u))
+            mine, theirs = best.get(id(c), c.evaluation.score), u.evaluation.score
+            if mine is not None and theirs is not None and theirs.value > mine.value:
+                best[id(c)] = theirs
+    return [_scored(c, best.get(id(c))) for c in cands if id(c) not in gone]
+
+
+def _scored(c: Candidate, score: Score | None) -> Candidate:
+    """`c` with another evaluation score, its own soft penalty (if any) still taken off."""
+    own = c.evaluation.score
+    if score is None or own is None:
+        return c
+    return replace(
+        c,
+        evaluation=replace(c.evaluation, score=score),
+        score=score.value - (own.value - c.score),
+    )
 
 
 _DIAGONAL_PAIR = {Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL}

@@ -22,16 +22,19 @@ from typing import Protocol
 import pytest
 
 from swellchart.data.timeframes import bucket_end
-from swellchart.domain import Direction, Pattern, Sensitivity, Timeframe
+from swellchart.domain import Direction, Guideline, Pattern, Sensitivity, Timeframe
 from swellchart.settings import AnalysisSettings, WaveSettings
 from swellchart.swings.levels import level_specs
 from swellchart.swings.model import Pivot
 from swellchart.swings.zigzag import detect_pivots
+from swellchart.waves.lifecycle import _breakdown
+from swellchart.waves.scoring import Penalty, combine
 from swellchart.waves.search import (
     FAMILY,
     LevelInput,
     Partial,
     SearchInput,
+    SearchOutput,
     _Walk,
     run_search,
     select_anchors,
@@ -429,3 +432,41 @@ def test_the_new_patterns_keep_places_in_an_overloaded_search() -> None:
     beam = out.levels[Sensitivity.MEDIUM].beam
     assert len(beam) == settings.stored_per_timeframe
     assert sum(FAMILY[e.pattern] != 0 for e in beam) >= settings.stored_per_timeframe // 10
+
+
+def _unexplained(out: SearchOutput, settings: WaveSettings) -> list[tuple[str, float, float]]:
+    """The stored candidates whose score is not what the breakdown `lifecycle` stores gives."""
+    wrong = []
+    for c in out.candidates:
+        stored = _breakdown(c, settings.soft_invalidation_penalty)
+        soft = stored.pop("soft_invalidation", 0.0)
+        penalties = {
+            Penalty(k.removeprefix("penalty_")): -v
+            for k, v in stored.items()
+            if k.startswith("penalty_")
+        }
+        guidelines = {Guideline(k): v for k, v in stored.items() if not k.startswith("penalty_")}
+        value = combine(guidelines, penalties, settings).value + soft
+        if abs(value - c.score) > 1e-9:
+            wrong.append((c.count.pattern.value, c.score, value))
+    return wrong
+
+
+def test_every_stored_score_equals_its_stored_breakdown() -> None:
+    """Calibration recomputes each score and the softmax from the stored breakdown (#29), and the
+    web and the copilot show it as the reason for the score."""
+    # Finished triangles with a wave E off the usual ratio: the complete reading takes over the
+    # score of its unfinished one.
+    triangles: dict[str, Rig] = {
+        f"finished triangle, E {e}": (TriangleShape(e=e), 5, default_child, 0, 0.02)
+        for e in (0.6, 0.85, 0.9)
+    }
+    settings = WaveSettings()
+    inputs = [_input(run)[1] for run in _rig_runs(V1_RIGS | V2_RIGS | triangles, 1000, seeds=4)]
+    inputs += [_random_walk(seed, n=500) for seed in range(700, 706)]
+    wrong = []
+    for inp in inputs:
+        anchors = select_anchors(dict(inp.levels), settings.max_anchors_per_timeframe)
+        out = run_search(inp, settings, None, anchors, clock=lambda: 0.0, deadline=1e9)
+        wrong += _unexplained(out, settings)
+    assert not wrong, f"{len(wrong)} unexplained scores, e.g. {wrong[:3]}"

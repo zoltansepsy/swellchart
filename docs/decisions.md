@@ -728,9 +728,13 @@ does not. **This is not met.**
   things, and only the parent wave can decide. `diagonal_retrace` scores only once waves 2 and
   4 are both complete.
 - **A finished pattern against its "last wave in progress" reading** of the same points. A
-  contracting triangle: the complete reading always replaces the other, and takes its score
-  if that is higher (the breakdown stays the complete count's own). A wave E away from
-  0.7 × D scores worse once it is scored, and the thrust entry (#66) needs `e_complete`.
+  contracting triangle: the complete reading always replaces the other. A wave E away from
+  0.7 × D scores worse once it is scored, and the thrust entry (#66) needs `e_complete`. Where
+  the unfinished reading scores higher, the complete one takes that score **with its guideline
+  breakdown and penalties**, in effect leaving a badly fitting wave E unscored, as it was in
+  progress. Validation, soft level and penalty, parent, targets and thrust stay the complete
+  count's own. A stored score is therefore always what its breakdown gives, which #29
+  (calibration) recomputes and the web and the copilot show as the reason.
   Every other pattern: the complete reading wins only at an equal or higher score, so a
   finished pattern whose last wave scores badly is still stored as "in progress" (impulses and
   zigzags as on main). A finished triangle can still be missing from the stored 20 when its
