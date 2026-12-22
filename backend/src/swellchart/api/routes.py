@@ -254,21 +254,6 @@ def remove_user(
 # Not built yet ----------------------------------------------------------------------------------
 
 
-@router.get("/gaps", tags=["gaps"])
-def list_gaps(_: UserDep) -> None:
-    _not_built("M2 Gaps")
-
-
-@router.get("/gaps/stats", tags=["gaps"])
-def gap_stats(_: UserDep) -> None:
-    _not_built("M2 Gaps")
-
-
-@router.get("/gaps/reconciliation", tags=["gaps"])
-def gap_reconciliation(_: UserDep) -> None:
-    _not_built("M2 Gaps")
-
-
 @router.get("/scenarios", tags=["scenarios"])
 def list_scenarios(_: UserDep) -> None:
     _not_built("M4 Wave engine v1")

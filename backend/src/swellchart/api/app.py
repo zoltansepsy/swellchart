@@ -7,6 +7,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from swellchart import ENGINE_VERSION, __version__
+from swellchart.api.gaps import router as gaps_router
 from swellchart.api.market import router as market_router
 from swellchart.api.pivots import router as pivots_router
 from swellchart.api.routes import router
@@ -41,6 +42,7 @@ def create_app() -> FastAPI:
         return {"status": "ok", "version": __version__, "engine_version": ENGINE_VERSION}
 
     app.include_router(router)
+    app.include_router(gaps_router)
     app.include_router(sizing_router)
     app.include_router(market_router)
     app.include_router(watchlist_router)
