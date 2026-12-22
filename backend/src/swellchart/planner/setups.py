@@ -1,0 +1,498 @@
+"""Setup detection: where a ranked count offers a trade (spec: Trade planner › Setup types).
+
+Pure functions over one `Snapshot`, the finer pivot level the count's subwaves are read on, and
+the analysed series' bars. Every price here is in the analysed series (spot); `plans.py` converts
+them to the perpetual. Nothing is personal: the same setups serve every user.
+
+Patterns that exist in v1 (impulse, zigzag, flat) give four setup types: wave 3 after wave 2,
+wave 5 after wave 4, wave C and the end of a correction. #23 adds the triangle thrust and wave Y by
+appending a detector to `SETUP_DETECTORS`.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+
+import polars as pl
+
+from swellchart.domain import Direction, EntryKind, Pattern, PivotKind, Sensitivity, SetupType, Side
+from swellchart.settings import PriceScale, WaveSettings
+from swellchart.swings.model import Pivot
+from swellchart.waves.lifecycle import TERMINAL
+from swellchart.waves.measure import Geometry, from_scale, orient, to_scale
+from swellchart.waves.model import PivotLike, WaveCount
+from swellchart.waves.position import (
+    FLAT_B_EXPANDED_BAND,
+    FLAT_B_REGULAR_MAX,
+    IMPULSE_W2_BAND,
+    IMPULSE_W3_RATIOS,
+    IMPULSE_W4_BAND,
+    IMPULSE_W5_FROM_03,
+    IMPULSE_W5_RATIOS,
+    WAVE_C_RATIOS,
+    ZIGZAG_B_BAND,
+    Zone,
+)
+from swellchart.waves.snapshot import Snapshot
+from swellchart.waves.targets import Member, cluster_targets, cluster_width
+
+W2_BAND = IMPULSE_W2_BAND  # spec: "Wave 2 inside its 0.5–0.786 zone"
+W4_BAND = IMPULSE_W4_BAND  # spec: "Wave 4 at 0.236–0.382"
+# The limit entry inside the band (a decision, see docs/decisions.md).
+LIMIT_RETRACEMENT = {2: 0.618, 4: 0.382}
+# The next finer pivot level, which a wave's own subwaves are read on.
+FINER = {Sensitivity.COARSE: Sensitivity.MEDIUM, Sensitivity.MEDIUM: Sensitivity.FINE}
+_TOL = 1e-9  # band edges are inclusive, within this relative tolerance
+
+
+@dataclass(frozen=True, slots=True)
+class Setup:
+    scenario: Snapshot
+    setup_type: SetupType
+    side: Side
+    entry_kind: EntryKind
+    entry: float  # analysed-series price
+    entry_zone: tuple[float, float] | None  # limit setups: the band's prices, low first
+    entry_rule: str
+    stop_level: float  # the level the stop goes beyond (the invalidation), analysed-series price
+    stop_rule: str  # "start of wave 1", ...
+    targets: tuple[Zone, ...]  # analysed-series prices, nearest first
+    entry_wave: int | None  # limit setups: the wave the order waits in (2 or 4)
+    traded_wave: int | None  # 3, 5, or 3 for C; None for an end of correction
+
+
+@dataclass(frozen=True, slots=True)
+class SetupInput:
+    """What a detector reads. `y` is the count's oriented scale with the wave in progress's end
+    replaced by its live extreme."""
+
+    s: Snapshot
+    count: WaveCount
+    geometry: Geometry
+    y: tuple[float, ...]
+    finer: tuple[Pivot, ...]
+    finer_provisional: Pivot | None
+    last_close: float
+    atr: float | None
+    tick: float
+    settings: WaveSettings
+
+    def length(self, wave: int) -> float:
+        return abs(self.y[wave] - self.y[wave - 1])
+
+    def price(self, y: float) -> float:
+        return self.geometry.price(y)
+
+
+def eligible(s: Snapshot, shown: int) -> bool:
+    """A current, ranked, not ended count among the shown ones."""
+    return s.current and s.rank is not None and s.rank <= shown and s.status not in TERMINAL
+
+
+def _more_extreme(p: PivotLike, than: PivotLike) -> bool:
+    return p.price > than.price if p.kind is PivotKind.HIGH else p.price < than.price
+
+
+def lower_legs(
+    start: PivotLike, finer: Sequence[PivotLike], provisional: PivotLike | None
+) -> list[PivotLike]:
+    """The lower-degree legs after `start`, as `waves.position.subwave_position` reads them:
+    confirmed finer pivots after `start`, then the provisional one if it is newer, with pivots of
+    one kind merged into the more extreme. `legs[0]` is `start`; leg i ends at `legs[i]`."""
+    inner = [p for p in finer if p.ts > start.ts and p.confirmed_at is not None]
+    last_ts = inner[-1].ts if inner else start.ts
+    if provisional is not None and provisional.ts > last_ts:
+        inner.append(provisional)
+    legs: list[PivotLike] = [start]
+    for p in inner:
+        if p.kind is legs[-1].kind:
+            if len(legs) > 1 and _more_extreme(p, legs[-1]):
+                legs[-1] = p
+        else:
+            legs.append(p)
+    return legs
+
+
+def wave_extreme(s: Snapshot, bars: pl.DataFrame) -> float:
+    """The live end of the wave in progress: the stored provisional end, or a more extreme price
+    of the non-spike bars since the wave began (the stored end is stale in tracked runs)."""
+    if not s.in_progress:
+        return s.points[-1].price
+    count = s.count()
+    down = count.wave_direction(count.waves) is Direction.DOWN
+    stored = s.points[-1].price
+    rows = bars.filter(pl.col("ts_open") > s.points[-2].ts)
+    if "is_spike" in rows.columns:
+        rows = rows.filter(~pl.col("is_spike").fill_null(False))
+    if rows.is_empty():
+        return stored
+    if down:
+        return min(stored, float(rows["l"].min()))  # type: ignore[arg-type]
+    return max(stored, float(rows["h"].max()))  # type: ignore[arg-type]
+
+
+def _in_band(r: float, band: tuple[float, float]) -> bool:
+    return band[0] * (1 - _TOL) <= r <= band[1] * (1 + _TOL)
+
+
+def _beyond(a: float, b: float, up: bool) -> bool:
+    """`a` lies further in the trade's direction than `b`."""
+    return a > b if up else a < b
+
+
+# Member builders ------------------------------------------------------------------------------
+
+
+def wave3_members(g: Geometry, entry_y: float) -> list[Member]:
+    """Wave 3 projections from an entry inside wave 2: r × wave 1."""
+    return [
+        Member(g.price(entry_y + r * g.length(1)), 1.0, f"3 = {r:g} × 1", "own")
+        for r in IMPULSE_W3_RATIOS
+    ]
+
+
+def wave5_members(g: Geometry, entry_y: float) -> list[Member]:
+    """Wave 5 projections from an entry inside wave 4: r × wave 1, and r × (0→3)."""
+    out = [
+        Member(g.price(entry_y + r * g.length(1)), 1.0, f"5 = {r:g} × 1", "own")
+        for r in IMPULSE_W5_RATIOS
+    ]
+    out += [
+        Member(g.price(entry_y + r * (g.y[3] - g.y[0])), 1.0, f"5 = {r:g} × (0→3)", "own")
+        for r in IMPULSE_W5_FROM_03
+    ]
+    return out
+
+
+def new_trend_members(
+    start: float, first_end: float, base: float, scale: PriceScale, up: bool
+) -> list[Member]:
+    """Wave 3 projections of a new trend whose lower-degree wave 1 ran `start` → `first_end`,
+    from the end of its lower-degree wave 2 (`base`), in the count's scale."""
+    sign = 1.0 if up else -1.0
+    ys, yf, yb = (to_scale(p, scale) for p in (start, first_end, base))
+    length = abs(yf - ys)
+    return [
+        Member(
+            from_scale(yb + sign * r * length, scale),
+            1.0,
+            f"3 = {r:g} × 1 (new trend)",
+            "own",
+        )
+        for r in IMPULSE_W3_RATIOS
+    ]
+
+
+# Detectors ------------------------------------------------------------------------------------
+
+
+def _side(up: bool) -> Side:
+    return Side.LONG if up else Side.SHORT
+
+
+def _stop_entry(
+    inp: SetupInput, start: PivotLike, up: bool
+) -> tuple[float, list[PivotLike]] | None:
+    """The lower-degree entry rule shared by four setups: a stop order one tick beyond the end of
+    the first lower-degree wave after `start`, while the structure is intact and the order is not
+    yet triggered. Returns the entry and the legs."""
+    legs = lower_legs(start, inp.finer, inp.finer_provisional)
+    n = len(legs) - 1
+    if n < 2 or n > 3:
+        return None
+    if n == 3 and _beyond(legs[3].price, legs[1].price, up):
+        return None
+    if not _beyond(legs[2].price, start.price, up):
+        return None
+    entry = legs[1].price + inp.tick if up else legs[1].price - inp.tick
+    if (inp.last_close >= entry) if up else (inp.last_close <= entry):
+        return None
+    return entry, legs
+
+
+def _zones_beyond(zones: Sequence[Zone], entry: float, up: bool) -> tuple[Zone, ...]:
+    return tuple(z for z in zones if (z.low > entry if up else z.high < entry))
+
+
+def _limit(
+    inp: SetupInput,
+    setup_type: SetupType,
+    wave: int,
+    band: tuple[float, float],
+    stop_level: float,
+    stop_rule: str,
+    members: Callable[[Geometry, float], list[Member]],
+    traded_wave: int,
+) -> Setup | None:
+    """A limit inside wave 2 or 4 (`wave`), at `LIMIT_RETRACEMENT[wave]` of the wave before it."""
+    count = inp.count
+    up = count.direction is Direction.UP
+    if inp.s.wave != wave:
+        return None
+    prior = inp.length(wave - 1)
+    if prior <= 0 or not _in_band(inp.length(wave) / prior, band):
+        return None
+    base = inp.y[wave - 1]
+    entry_y = base - LIMIT_RETRACEMENT[wave] * prior
+    entry = inp.price(entry_y)
+    zone_prices = sorted(inp.price(base - f * prior) for f in band)
+    zone = (zone_prices[0], zone_prices[1])
+    if wave == 4 and not (
+        _beyond(entry, inp.s.points[1].price, up)
+        and _beyond(inp.y[4], inp.y[1], True)  # live end: wave 4 may not overlap wave 1
+    ):
+        return None
+    clustered = cluster_targets(
+        members(inp.geometry, entry_y),
+        (),
+        start=entry,
+        up=up,
+        atr=inp.atr,
+        settings=inp.settings,
+    )
+    verb = "Buy" if up else "Sell"
+    rule = (
+        f"{verb} limit at the {LIMIT_RETRACEMENT[wave]:g} retracement of wave {wave - 1} "
+        f"(zone {band[0]:g}–{band[1]:g})"
+    )
+    return Setup(
+        inp.s,
+        setup_type,
+        _side(up),
+        EntryKind.LIMIT,
+        entry,
+        zone,
+        rule,
+        stop_level,
+        stop_rule,
+        clustered,
+        wave,
+        traded_wave,
+    )
+
+
+def _stop(
+    inp: SetupInput,
+    setup_type: SetupType,
+    up: bool,
+    start: PivotLike,
+    stop_level: float,
+    stop_rule: str,
+    where: str,
+    traded_wave: int | None,
+    members: Callable[[float, list[PivotLike]], list[Member]] | None = None,
+) -> Setup | None:
+    found = _stop_entry(inp, start, up)
+    if found is None:
+        return None
+    entry, legs = found
+    if members is None:
+        targets = _zones_beyond(inp.s.targets, entry, up)
+    else:
+        targets = cluster_targets(
+            members(entry, legs), (), start=entry, up=up, atr=inp.atr, settings=inp.settings
+        )
+    verb = "Buy stop above the high" if up else "Sell stop below the low"
+    return Setup(
+        inp.s,
+        setup_type,
+        _side(up),
+        EntryKind.STOP,
+        entry,
+        None,
+        f"{verb} of {where}",
+        stop_level,
+        stop_rule,
+        targets,
+        None,
+        traded_wave,
+    )
+
+
+def _wave_3_limit(inp: SetupInput) -> Setup | None:
+    if inp.count.pattern is not Pattern.IMPULSE:
+        return None
+    p0 = inp.s.points[0].price
+    return _limit(
+        inp, SetupType.WAVE_3, 2, W2_BAND, p0, "start of wave 1", wave3_members, traded_wave=3
+    )
+
+
+def _wave_3_stop(inp: SetupInput) -> Setup | None:
+    s, count = inp.s, inp.count
+    if count.pattern is not Pattern.IMPULSE or s.wave != 3:
+        return None
+    if not _in_band(inp.length(2) / inp.length(1), W2_BAND):
+        return None
+    return _stop(
+        inp,
+        SetupType.WAVE_3,
+        count.direction is Direction.UP,
+        s.points[2],
+        s.points[0].price,
+        "start of wave 1",
+        "lower-degree wave 1 of wave 3",
+        3,
+    )
+
+
+def _wave_5_limit(inp: SetupInput) -> Setup | None:
+    if inp.count.pattern is not Pattern.IMPULSE:
+        return None
+    p1 = inp.s.points[1].price
+    return _limit(
+        inp, SetupType.WAVE_5, 4, W4_BAND, p1, "end of wave 1", wave5_members, traded_wave=5
+    )
+
+
+def _wave_5_stop(inp: SetupInput) -> Setup | None:
+    s, count = inp.s, inp.count
+    if count.pattern is not Pattern.IMPULSE or s.wave != 5:
+        return None
+    up = count.direction is Direction.UP
+    if not _in_band(inp.length(4) / inp.length(3), W4_BAND):
+        return None
+    if not _beyond(s.points[4].price, s.points[1].price, up):
+        return None
+    return _stop(
+        inp,
+        SetupType.WAVE_5,
+        up,
+        s.points[4],
+        s.points[1].price,
+        "end of wave 1",
+        "lower-degree wave 1 of wave 5",
+        5,
+    )
+
+
+def _b_ok(inp: SetupInput) -> bool:
+    r = inp.length(2) / inp.length(1)
+    if inp.count.pattern is Pattern.ZIGZAG:
+        return _in_band(r, ZIGZAG_B_BAND)
+    low = inp.settings.flat_min_b_retracement
+    return _in_band(r, (low, FLAT_B_REGULAR_MAX)) or _in_band(r, FLAT_B_EXPANDED_BAND)
+
+
+def _wave_c_stop(inp: SetupInput) -> Setup | None:
+    s, count = inp.s, inp.count
+    if count.pattern not in (Pattern.ZIGZAG, Pattern.FLAT) or s.wave != 3:
+        return None
+    if not _b_ok(inp):
+        return None
+    return _stop(
+        inp,
+        SetupType.WAVE_C,
+        count.direction is Direction.UP,
+        s.points[2],
+        s.points[2].price,
+        "end of wave B",
+        "lower-degree wave 1 of wave C",
+        3,
+    )
+
+
+def _c_projection_hit(inp: SetupInput) -> bool:
+    """C ended within a cluster width of one of its projections from the end of B."""
+    p3 = inp.s.points[3].price
+    for r in WAVE_C_RATIOS:
+        level = inp.price(inp.y[2] + r * inp.length(1))
+        if abs(p3 - level) <= cluster_width(level, inp.atr, inp.settings) * (1 + _TOL):
+            return True
+    return False
+
+
+def _end_of_correction(inp: SetupInput) -> Setup | None:
+    s, count = inp.s, inp.count
+    if count.pattern not in (Pattern.ZIGZAG, Pattern.FLAT) or s.wave is not None:
+        return None
+    if len(s.points) != 4 or not _c_projection_hit(inp):
+        return None
+    up = count.direction is Direction.DOWN  # the new trend runs against the correction
+    p3 = s.points[3]
+
+    def members(entry: float, legs: list[PivotLike]) -> list[Member]:
+        return new_trend_members(p3.price, legs[1].price, legs[2].price, count.scale, up)
+
+    return _stop(
+        inp,
+        SetupType.END_OF_CORRECTION,
+        up,
+        p3,
+        p3.price,
+        "extreme of the correction",
+        "lower-degree wave 1 after the correction",
+        None,
+        members,
+    )
+
+
+# One detector per setup type and entry kind, in output order. #23 appends the triangle thrust.
+SETUP_DETECTORS: tuple[Callable[[SetupInput], Setup | None], ...] = (
+    _wave_3_limit,
+    _wave_3_stop,
+    _wave_5_limit,
+    _wave_5_stop,
+    _wave_c_stop,
+    _end_of_correction,
+)
+
+
+def _valid(setup: Setup) -> bool:
+    up = setup.side is Side.LONG
+    if not all(math.isfinite(x) and x > 0 for x in (setup.entry, setup.stop_level)):
+        return False
+    if not _beyond(setup.entry, setup.stop_level, up):
+        return False
+    if not setup.targets:
+        return False
+    if setup.entry_zone is not None:
+        lo, hi = setup.entry_zone
+        if not lo * (1 - _TOL) <= setup.entry <= hi * (1 + _TOL):
+            return False
+    return True
+
+
+def _live_y(s: Snapshot, geometry: Geometry, bars: pl.DataFrame) -> tuple[float, ...]:
+    y = list(geometry.y)
+    if s.in_progress:
+        count = s.count()
+        y[-1] = orient(to_scale(wave_extreme(s, bars), count.scale), count.direction)
+    return tuple(y)
+
+
+def detect_setups(
+    s: Snapshot,
+    *,
+    finer: Sequence[Pivot],
+    finer_provisional: Pivot | None,
+    bars: pl.DataFrame,
+    last_close: float,
+    atr: float | None,
+    tick: float | Decimal,
+    settings: WaveSettings,
+) -> list[Setup]:
+    """The setups this count offers now, in `SETUP_DETECTORS` order."""
+    count = s.count()
+    geometry = Geometry.of(count)
+    inp = SetupInput(
+        s,
+        count,
+        geometry,
+        _live_y(s, geometry, bars),
+        tuple(finer),
+        finer_provisional,
+        last_close,
+        atr,
+        float(tick),
+        settings,
+    )
+    out: list[Setup] = []
+    for detect in SETUP_DETECTORS:
+        found = detect(inp)
+        if found is not None and _valid(found):
+            out.append(found)
+    return out

@@ -88,6 +88,12 @@ class RiskSettings(_Section):
     margin_mode: Literal["isolated"] = "isolated"
     default_holding_days_for_funding: float = Field(default=3.0, gt=0)
     portfolio_risk_warning: float = Field(default=0.05, gt=0)
+    # A plan that is proposed or armed expires after this many bars of its timeframe (spec:
+    # Management hints, "after a set number of bars").
+    plan_expiry_bars: int = Field(default=20, ge=1, le=1000)
+    # A plan opposing a parent-timeframe count above max_opposing_confidence is dropped unless this
+    # is on; then it is proposed and labelled counter-trend (spec: Filters).
+    propose_counter_trend: bool = False
 
     @model_validator(mode="after")
     def _risk_within_cap(self) -> Self:

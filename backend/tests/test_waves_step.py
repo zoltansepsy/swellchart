@@ -45,7 +45,8 @@ def rows() -> list[tuple[float, ...]]:
 def test_the_steps_are_data_then_swings_then_waves() -> None:
     names = [s.name for s in STEPS]
     assert names.index("data") < names.index("swings") < names.index("waves")
-    assert isinstance(STEPS[-1], SearchWaves)
+    assert isinstance(STEPS[names.index("waves")], SearchWaves)
+    assert names.index("waves") < names.index("plans")
 
 
 def test_other_instruments_and_1m_are_skipped(rows: list[tuple[float, ...]]) -> None:

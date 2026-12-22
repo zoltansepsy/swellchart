@@ -118,6 +118,120 @@ Newest first. Each entry says what was decided, why, and what would change it.
   The gap click handler and hover card read `ChartState.hovered` when the library gives no hover
   info (touch taps), and band x positions use the shared `controller.timeToLogical`.
 
+## 2026-12-22 · Trade planner per user and the plan API (M6·2, #25)
+
+- **A `plans` pipeline step after `waves`.** It runs only for the BTC wave series
+  (`data.wave_series_btc`): its plans target `data.plan_instrument`, the only perpetual with a
+  contract spec in v1. Shared work (setup detection, basis, ATR, the parent timeframe's counts and
+  #22's conflicts) is done once per bar; then, for each user who follows the wave series **or** the
+  perpetual, the user's settings filter, size and store plans in one transaction. A user whose
+  stored settings fail validation gets no new plans (a warning is logged), any other per-user
+  failure is logged, the other users are still planned, and the step then fails so the dispatcher
+  retries the bar (every write is idempotent). The expiry pass runs for every user with open plans
+  on the series and timeframe, followers or not and whatever their settings: an unfollow or a
+  settings value that no longer validates never strands a plan, so it still expires and leaves the
+  portfolio guard. The follower query and `users_with_open_plans` are the only reads across
+  users. Conflicts use only the timeframes whose wave state is at or before the bar (a retried or
+  revised bar must not see newer counts of a lower timeframe).
+- **No advisory lock.** A unique key per user, scenario, setup and entry kind, compare-and-set
+  status updates and a row lock in the API's dismiss and journal transactions are enough: one
+  dispatcher lane runs an instrument's bars one at a time. Every read finishes before the next
+  connection opens; nothing reads inside a write transaction.
+- **Setups** (spec: Setup types), on counts ranked in the shown five and not ended:
+  - *Wave 3 after wave 2*: while wave 2 is inside 0.5–0.786 of wave 1, a limit at the 0.618
+    retracement (the zone shown); once wave 3 has started and its first lower-degree wave is
+    complete (wave 2 of it in progress), a stop order one tick beyond that wave's end. Stop
+    beyond the start of wave 1; targets wave 3's projections.
+  - *Wave 5 after wave 4*: while wave 4 is at 0.236–0.382 of wave 3 without overlapping wave 1, a
+    limit at 0.382; or, in wave 5, a stop beyond lower-degree wave 1. Stop beyond the end of
+    wave 1.
+  - *Wave C*: B complete in its band (zigzag 0.382–0.786; flat minimum–1.05 or 1.236–1.382), a
+    stop beyond lower-degree wave 1 of C ("break of the lower-degree structure"). Stop beyond B.
+  - *End of correction*: a complete zigzag or flat whose C ended within a cluster width
+    (max(0.5%, 0.5 × ATR)) of a C projection, and a lower-degree impulse in the other direction
+    with its waves 1 and 2 under way: a stop beyond lower-degree wave 1. Stop beyond the
+    correction's extreme. Gap confluence is not required (the spec says "ideally").
+  - Triangle thrust and wave Y wait for #23's patterns (a detector appended to
+    `planner.setups.SETUP_DETECTORS`).
+  - "Lower-degree" waves are the legs of the next finer pivot level after the wave's start (the
+    level #20 checks subwaves on). An order already triggered at the bar close is not proposed.
+  - The wave in progress's end is its live extreme (the stored provisional end, or a more extreme
+    non-spike bar since the wave began): the stored end is stale in tracked runs.
+- **Targets.** For entries inside wave 3, 5 or C, the count's own zones (#22's clusters, with
+  their confluence). For limits placed in wave 2 or 4, and for the end of a correction, the next
+  wave's projections from the entry (wave 3: 1, 1.618, 2.618 × wave 1; wave 5: 0.618, 1, 1.618 ×
+  wave 1 and 0.382, 0.618 × (0→3); new trend: wave 3 projections of the lower-degree wave 1),
+  clustered with #22's rule but without confluence. Only zones beyond the entry count; the first
+  one's near edge is the first target.
+- **Filters** (personal settings): relative confidence at least `min_relative_confidence` (0.35);
+  net reward-to-risk to the first target at least `min_reward_to_risk` (2.0), where risk adds #7's
+  per-unit cost and reward subtracts the entry fee and the exit fee plus slippage at the target;
+  no current count on the parent timeframe (the next one up, as #22 nests) with relative
+  confidence above `max_opposing_confidence` (0.5) whose next move opposes the plan. Such plans
+  are dropped unless the new personal setting `propose_counter_trend` (default off) is on; then
+  they are proposed with `counter_trend` and a warning naming the opposing count.
+- **Prices.** Levels come from the wave series (spot). Each is converted to the perpetual with
+  the basis = perpetual close − spot close at the newest minute both have (non-spike, within the
+  last hour before the bar close). Entries and targets round to Bybit's 0.1 tick (stop entries
+  outward), the stop by #7's `stop_price` (invalidation + max(0.25 × ATR(14) of the timeframe,
+  0.1%), rounded outward). Plans keep both prices: the perpetual's and the spot equivalent
+  (perpetual − basis), labelled approximate. Without a perpetual minute in that hour no new plan
+  is made (expiry still runs). Without ATR the percent minimum applies.
+- **Sizing** is #7's engine with the user's risk settings, the stored Bybit risk tiers
+  (`live_perp_spec`) and the live funding rate (else the baseline, with #7's warning). Holding
+  time for funding is the user's default (3 days): scenarios have no time projection yet. A user
+  without account equity gets no new plans. A setup that sizing refuses (below the minimum
+  order, liquidation infeasible) is skipped.
+- **Warnings stored on the plan:** open gaps just beyond the plan's **stop level**
+  (`waves.invalidation_gap_warning_pct`, on the stop's side, computed per setup from the gaps open
+  as of the bar, not from the count's `gaps_beyond`: for the wave-3 and wave-5 stop entries the
+  stop is beyond P0 or P1, not beyond the count's own hard level; shown at the perpetual price,
+  and checked with `GapReader.open_gap_ids` so a gap filled since is dropped), conflicts (#22) involving the plan's timeframe, counter-trend, and
+  #7's `risk_reduced` and `funding_rate_assumed`. The portfolio guard is the user's, not a
+  plan's: `GET /plans` returns it, and plan events carry `portfolio_warning`.
+- **Statuses.** proposed: made, entry not reached. armed: price reached the entry (a limit
+  touched, or a stop order's level traded) at a bar close of the plan's timeframe, or the last
+  close was already beyond a limit when it was made. taken and closed come from the journal;
+  dismissed from the user. Engine changes are stamped with the bar's close, the user's with the
+  request time.
+- **Expiry** (proposed or armed only): the scenario was invalidated, superseded or left the
+  stored set; the wave the plan trades is over (the count moved past it or completed); a limit
+  placed in wave 2 or 4 whose wave ended before the entry was reached; the first target traded
+  before the entry (entry and target in one bar: entry assumed first); or the bar limit, the new
+  personal setting `plan_expiry_bars` (20 bars of the plan's timeframe). Changes between active,
+  candidate and target_hit do not expire a plan: a limit in wave 2 enters at wave 2's own
+  targets, and rank changes are noise. Taken plans never expire.
+- **One plan per user, scenario, setup and entry kind**, and none while another plan for the same
+  scenario and setup is open, taken, closed or dismissed: an expired limit can be followed by the
+  stop-entry variant, a dismissed plan blocks the setup.
+- **Portfolio guard:** the summed `risk_usd` of armed **and taken** plans (taken ones are open
+  trades until the journal closes them) above `portfolio_risk_warning` (5%) of equity, using #7's
+  `portfolio_guard`. M9 adds real positions.
+- **Journal:** an entry is `taken`, `fill_price`, `exit_price`, `notes` (2,000 characters at
+  most), perpetual prices. `taken: true` marks the plan taken (from any status but closed), an
+  exit closes it; `taken: false` is a note on a plan not taken and needs notes. Refusals are 409.
+- **API.** `GET /plans?status&instrument&tf&limit` returns `{plans, portfolio}`; each plan has its
+  journal, both prices, sizing, warnings, management hints and the note "Analysis, not advice".
+  `GET /plans/{id}` is added beyond the spec's list, for alert links and the card. Ids of another
+  user's plans answer 404, as unknown ids do.
+- **Events:** `plan` rows with the user's id for proposed, armed, expired, dismissed, taken and
+  closed, without prices (alerts read the plan); #26 builds the alerts from them.
+- **Migration** `20261222002000_trade_planner.sql` adds columns to `trade_plan` (the analysed
+  instrument, timeframe, bar `as_of`, entry kind and price, `detail` jsonb, armed and
+  status-change times and reason), checks (a long's stop below its entry and a short's above,
+  positive reward-to-risk, armed has a time, expiry after `as_of`), the unique key and an index for
+  open plans, and checks on `journal` prices and notes. No new table, so access is unchanged.
+- **Small code decisions.** `PlanStore.list_plans` (not `list`: a method named `list` shadows the
+  builtin in annotations inside the class). `Applied` also counts the plans armed and expired by a
+  call, for the step's log line. The perpetual's contract spec and funding quote are the stored
+  live values; the backtester will supply its own readers.
+- **Owner questions, answered with reversible defaults:** "armed" means the entry was reached and
+  the guard sums armed and taken plans; plans go to users who follow the BTC wave series or the
+  Bybit perpetual; counter-trend plans are off by default; expiry after 20 bars; limit entries at
+  0.618 of wave 1 and 0.382 of wave 3; only invalidated, superseded, left-the-set and traded-wave-over
+  expire a plan; end-of-correction targets are the new trend's lower-degree wave 3 projections; one
+  plan per scenario, setup and entry kind; no account equity, no plan.
+
 ## 2026-12-22 · Multi-timeframe nesting, target clusters, confluence and the analysis summary (M5·1, #22)
 
 - **Inside the waves step, not a new step.** The fit-with-parent and gap-confluence guidelines

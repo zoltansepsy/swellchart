@@ -254,21 +254,6 @@ def remove_user(
 # Not built yet ----------------------------------------------------------------------------------
 
 
-@router.get("/plans", tags=["plans"])
-def list_plans(_: UserDep) -> None:
-    _not_built("M6 Plans and alerts")
-
-
-@router.post("/plans/{plan_id}/dismiss", tags=["plans"])
-def dismiss_plan(_: UserDep, plan_id: str) -> None:
-    _not_built("M6 Plans and alerts")
-
-
-@router.post("/plans/{plan_id}/journal", tags=["plans"])
-def journal_plan(_: UserDep, plan_id: str) -> None:
-    _not_built("M6 Plans and alerts")
-
-
 @router.post("/copilot/chat", tags=["copilot"])
 def copilot_chat(_: UserDep) -> None:
     _not_built("M8 Copilot")

@@ -23,6 +23,8 @@ def test_personal_defaults_match_the_spec() -> None:
     assert s.risk.min_reward_to_risk == 2.0
     assert s.risk.min_relative_confidence == 0.35
     assert (s.risk.fee_per_side, s.risk.slippage) == (0.0005, 0.0002)
+    assert s.risk.plan_expiry_bars == 20
+    assert s.risk.propose_counter_trend is False
     assert s.alerts.dedupe_window_minutes == 30
     assert s.alerts.minor_gaps is False
     assert s.display.show_minor_gaps is False

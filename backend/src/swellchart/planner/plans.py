@@ -1,0 +1,422 @@
+"""One user's trade plan from a detected setup (spec: Trade planner › Filters, Stop, Size,
+leverage and liquidation, Plan card).
+
+Pure and deterministic: no I/O, no clock. Levels come from the analysed series (spot) and are
+converted to the perpetual with the current basis; both prices are kept. The perpetual's prices are
+the ones the user trades, the spot ones are approximate equivalents for the chart.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from enum import StrEnum
+from typing import Literal
+
+import polars as pl
+
+from swellchart.data.frame import Instrument
+from swellchart.data.timeframes import DURATION
+from swellchart.domain import Degree, Direction, EntryKind, Pattern, SetupType, Side, Timeframe
+from swellchart.indicators import atr as atr_series
+from swellchart.planner.exchange import PerpSpec
+from swellchart.planner.setups import Setup
+from swellchart.planner.sizing import (
+    SizingError,
+    SizingInputs,
+    SizingResult,
+    per_unit_cost,
+    size_position,
+    stop_price,
+)
+from swellchart.settings import RiskSettings
+from swellchart.waves.position import Level
+from swellchart.waves.refs import GapLevel
+from swellchart.waves.snapshot import Snapshot
+from swellchart.waves.targets import gaps_beyond
+from swellchart.waves.trees import Conflict, next_move
+
+BASIS_WINDOW = timedelta(minutes=60)
+_MINUTE = timedelta(minutes=1)
+
+
+@dataclass(frozen=True, slots=True)
+class Basis:
+    value: float  # perpetual close minus analysed-series close, the same minute
+    at: datetime  # that minute's close time
+
+
+def _clean(frame: pl.DataFrame) -> pl.DataFrame:
+    if "is_spike" in frame.columns:
+        return frame.filter(~pl.col("is_spike").fill_null(False))
+    return frame
+
+
+def perp_basis(perp: pl.DataFrame, spot: pl.DataFrame) -> Basis | None:
+    """The newest minute both series have (spike minutes left out): perpetual close minus spot
+    close. None without a common minute."""
+    joined = (
+        _clean(perp)
+        .select("ts_open", pl.col("c").alias("perp"))
+        .join(_clean(spot).select("ts_open", pl.col("c").alias("spot")), on="ts_open", how="inner")
+        .sort("ts_open")
+    )
+    if joined.is_empty():
+        return None
+    row = joined.row(-1, named=True)
+    return Basis(float(row["perp"]) - float(row["spot"]), row["ts_open"] + _MINUTE)
+
+
+def atr_value(bars: pl.DataFrame, period: int) -> float | None:
+    """The last ATR of the non-spike bars; None while there are too few of them."""
+    clean = _clean(bars)
+    if clean.height == 0:
+        return None
+    last = atr_series(clean, period).drop_nulls()
+    return float(last[-1]) if len(last) else None
+
+
+def to_tick(x: float, tick: Decimal, mode: Literal["nearest", "up", "down"]) -> float:
+    """`x` on the tick grid. Never `round(x, 1)`: the grid is decimal, floats are not."""
+    v = x / float(tick)
+    if mode == "up":
+        n = math.ceil(v - 1e-9)
+    elif mode == "down":
+        n = math.floor(v + 1e-9)
+    else:
+        n = math.floor(v + 0.5)
+    return float(Decimal(n) * tick)
+
+
+def net_reward_to_risk(
+    entry: float, stop: float, target: float, fee: float, slippage: float
+) -> float:
+    """Reward over risk net of costs: risk adds #7's per-unit cost of a trade stopped out; reward
+    subtracts the entry fee and the exit fee plus slippage at the target."""
+    risk = abs(entry - stop) + per_unit_cost(entry, stop, fee, slippage)
+    reward = abs(target - entry) - (fee * entry + (fee + slippage) * target)
+    return reward / risk
+
+
+@dataclass(frozen=True, slots=True)
+class Price2:
+    perp: float
+    spot: float  # the analysed series' equivalent (perp - basis), approximate
+
+
+@dataclass(frozen=True, slots=True)
+class PlanEntry:
+    kind: EntryKind
+    price: Price2
+    zone: tuple[Price2, Price2] | None
+    rule: str
+
+
+@dataclass(frozen=True, slots=True)
+class PlanTarget:
+    low: Price2
+    high: Price2
+    basis: tuple[str, ...]
+    strength: float
+    confluence: tuple[str, ...]
+    rr: float  # net reward-to-risk to the zone's near edge
+
+
+@dataclass(frozen=True, slots=True)
+class PlanWarning:
+    code: str
+    message: str
+
+
+class PlanWarningCode(StrEnum):
+    GAP_BEYOND_INVALIDATION = "gap_beyond_invalidation"
+    CONFLICTING_TIMEFRAME = "conflicting_timeframe"
+    COUNTER_TREND = "counter_trend"
+    # #7's sizing warnings (risk_reduced, funding_rate_assumed) are passed through.
+
+
+@dataclass(frozen=True, slots=True)
+class PlanSizing:
+    """`SizingResult` without its echoes of the inputs, in plain types."""
+
+    qty: float
+    notional_usd: float
+    leverage: float
+    margin_usd: float
+    margin_budget_usd: float
+    liquidation_price: float
+    maintenance_margin_rate: float
+    risk_tier: int
+    risk_usd: float
+    risk_pct: float
+    requested_risk_pct: float
+    equity_usd: float
+    fees_usd: float
+    funding_rate: float
+    funding_interval_hours: float
+    holding_hours: float
+    funding_estimate_usd: float
+    limits: tuple[str, ...]
+
+    @classmethod
+    def of(cls, r: SizingResult) -> PlanSizing:
+        return cls(
+            qty=r.qty,
+            notional_usd=r.notional_usd,
+            leverage=r.leverage,
+            margin_usd=r.margin_usd,
+            margin_budget_usd=r.margin_budget_usd,
+            liquidation_price=r.liquidation_price,
+            maintenance_margin_rate=r.maintenance_margin_rate,
+            risk_tier=r.risk_tier,
+            risk_usd=r.risk_usd,
+            risk_pct=r.risk_pct,
+            requested_risk_pct=r.requested_risk_pct,
+            equity_usd=r.equity_usd,
+            fees_usd=r.fees_usd,
+            funding_rate=r.funding_rate,
+            funding_interval_hours=r.funding_interval_hours,
+            holding_hours=r.holding_hours,
+            funding_estimate_usd=r.funding_estimate_usd,
+            limits=tuple(limit.value for limit in r.limits),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ScenarioRef:
+    id: str
+    as_of: datetime
+    timeframe: Timeframe
+    degree: Degree
+    pattern: Pattern
+    direction: Direction
+    position: str
+    rank: int | None
+    relative_confidence: float
+    score: float
+
+
+@dataclass(frozen=True, slots=True)
+class PlanDraft:
+    instrument_id: int
+    instrument: str  # the perpetual's key
+    analysis_instrument_id: int
+    analysis_instrument: str  # the wave series' key
+    timeframe: Timeframe
+    as_of: datetime
+    scenario: ScenarioRef
+    setup_type: SetupType
+    side: Side
+    counter_trend: bool
+    entry: PlanEntry
+    stop: Price2
+    invalidation: Price2
+    invalidation_rule: str
+    targets: tuple[PlanTarget, ...]
+    rr_tp1: float
+    sizing: PlanSizing
+    basis: Basis
+    warnings: tuple[PlanWarning, ...]
+    entry_wave: int | None
+    traded_wave: int | None
+    expires_at: datetime
+    armed_on_creation: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PlanContext:
+    """What one bar close gives every user's plans."""
+
+    analysis: Instrument
+    perp: Instrument
+    spec: PerpSpec
+    timeframe: Timeframe
+    as_of: datetime
+    basis: Basis
+    atr: float | None
+    last_close: float  # the analysed series' last non-spike close
+    funding_rate: float | None
+    parent: tuple[Snapshot, ...]  # current, non-terminal counts of the parent timeframe
+    conflicts: tuple[Conflict, ...]
+    # The gaps open as of `as_of`, comparable with the analysed series' prices, and the distance
+    # (`waves.invalidation_gap_warning_pct`) within which one beyond a plan's stop is warned about.
+    gap_levels: tuple[GapLevel, ...] = ()
+    gap_warning_pct: float = 0.0
+    # Ids of those gaps still open now; one that is not in it is dropped from the warnings.
+    # None: every gap in `gap_levels` counts as open.
+    open_gaps: frozenset[int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Skip:
+    setup: Setup
+    # confidence | opposing | stop_invalid | stop_side | no_targets | reward_to_risk, or a
+    # SizingErrorCode value
+    reason: str
+
+
+def opposing(parent: Sequence[Snapshot], side: Side, limit: float) -> Snapshot | None:
+    """The best-ranked parent count above `limit` (strictly) whose next move is against `side`."""
+    against = Direction.DOWN if side is Side.LONG else Direction.UP
+    for s in sorted(parent, key=lambda p: (p.rank if p.rank is not None else 1 << 30, p.id)):
+        if s.relative_confidence > limit and next_move(s) is against:
+            return s
+    return None
+
+
+def _pair(perp: float, basis: float) -> Price2:
+    return Price2(perp, perp - basis)
+
+
+def make_plan(
+    setup: Setup, risk: RiskSettings, equity: float, ctx: PlanContext
+) -> PlanDraft | Skip:
+    s = setup.scenario
+    side = setup.side
+    long = side is Side.LONG
+    b = ctx.basis.value
+    tick = ctx.spec.tick_size
+
+    if s.relative_confidence < risk.min_relative_confidence:
+        return Skip(setup, "confidence")
+    opp = opposing(ctx.parent, side, risk.max_opposing_confidence)
+    if opp is not None and not risk.propose_counter_trend:
+        return Skip(setup, "opposing")
+
+    mode: Literal["nearest", "up", "down"] = (
+        "nearest" if setup.entry_kind is EntryKind.LIMIT else ("up" if long else "down")
+    )
+    entry_perp = to_tick(setup.entry + b, tick, mode)
+    zone: tuple[Price2, Price2] | None = None
+    if setup.entry_zone is not None:
+        lo, hi = (to_tick(p + b, tick, "nearest") for p in setup.entry_zone)
+        zone = (_pair(lo, b), _pair(hi, b))
+    inv = Price2(setup.stop_level + b, setup.stop_level)
+    try:
+        stop_perp = stop_price(
+            side,
+            inv.perp,
+            ctx.atr or 0.0,
+            atr_multiple=risk.stop_buffer_atr_multiple,
+            min_pct=risk.stop_buffer_min_pct,
+            tick_size=tick,
+        )
+    except SizingError:
+        return Skip(setup, "stop_invalid")
+    if not (stop_perp < entry_perp if long else stop_perp > entry_perp):
+        return Skip(setup, "stop_side")
+
+    targets: list[PlanTarget] = []
+    for z in setup.targets:
+        low = to_tick(z.low + b, tick, "nearest")
+        high = to_tick(z.high + b, tick, "nearest")
+        near = low if long else high
+        if not (near > entry_perp if long else near < entry_perp):
+            continue
+        rr = net_reward_to_risk(entry_perp, stop_perp, near, risk.fee_per_side, risk.slippage)
+        targets.append(
+            PlanTarget(
+                _pair(low, b),
+                _pair(high, b),
+                z.basis,
+                z.strength,
+                tuple(r.name for r in z.confluence),
+                rr,
+            )
+        )
+    if not targets:
+        return Skip(setup, "no_targets")
+    rr_tp1 = targets[0].rr
+    if rr_tp1 < risk.min_reward_to_risk:
+        return Skip(setup, "reward_to_risk")
+
+    try:
+        sizing = size_position(
+            SizingInputs.from_settings(
+                risk,
+                side=side,
+                entry=entry_perp,
+                stop=stop_perp,
+                equity_usd=equity,
+                funding_rate=ctx.funding_rate,
+            ),
+            ctx.spec,
+        )
+    except SizingError as exc:
+        return Skip(setup, exc.code.value)
+
+    warnings: list[PlanWarning] = []
+    stop_at = Level(
+        setup.stop_level,
+        "below" if long else "above",
+        False,
+        setup.stop_rule,
+        "invalidated",
+        ctx.as_of,
+    )
+    for g in gaps_beyond(stop_at, ctx.gap_levels, ctx.gap_warning_pct):
+        if ctx.open_gaps is not None and g.gap_id not in ctx.open_gaps:
+            continue
+        warnings.append(
+            PlanWarning(
+                PlanWarningCode.GAP_BEYOND_INVALIDATION.value,
+                f"Open {g.name} at {g.price + b:,.1f} on the perpetual (approximate), "
+                f"{g.distance_pct:.1%} beyond the stop's level {setup.stop_level + b:,.1f}",
+            )
+        )
+    for c in ctx.conflicts:
+        if ctx.timeframe in (c.higher, c.lower):
+            warnings.append(PlanWarning(PlanWarningCode.CONFLICTING_TIMEFRAME.value, c.summary))
+    if opp is not None:
+        warnings.append(
+            PlanWarning(
+                PlanWarningCode.COUNTER_TREND.value,
+                f"Against the {opp.timeframe.value} count {opp.id} ({opp.pattern.value}, "
+                f"confidence {opp.relative_confidence:.2f}), which implies "
+                f"{next_move(opp).value}",
+            )
+        )
+    warnings.extend(PlanWarning(w.code.value, w.message) for w in sizing.warnings)
+
+    armed = setup.entry_kind is EntryKind.LIMIT and (
+        ctx.last_close <= entry_perp - b if long else ctx.last_close >= entry_perp - b
+    )
+    return PlanDraft(
+        instrument_id=ctx.perp.id,
+        instrument=ctx.perp.key,
+        analysis_instrument_id=ctx.analysis.id,
+        analysis_instrument=ctx.analysis.key,
+        timeframe=ctx.timeframe,
+        as_of=ctx.as_of,
+        scenario=ScenarioRef(
+            s.id,
+            s.as_of,
+            s.timeframe,
+            s.degree,
+            s.pattern,
+            s.direction,
+            s.position,
+            s.rank,
+            s.relative_confidence,
+            s.score,
+        ),
+        setup_type=setup.setup_type,
+        side=side,
+        counter_trend=opp is not None,
+        entry=PlanEntry(setup.entry_kind, _pair(entry_perp, b), zone, setup.entry_rule),
+        stop=_pair(stop_perp, b),
+        invalidation=inv,
+        invalidation_rule=setup.stop_rule,
+        targets=tuple(targets),
+        rr_tp1=rr_tp1,
+        sizing=PlanSizing.of(sizing),
+        basis=ctx.basis,
+        warnings=tuple(warnings),
+        entry_wave=setup.entry_wave,
+        traded_wave=setup.traded_wave,
+        expires_at=ctx.as_of + risk.plan_expiry_bars * DURATION[ctx.timeframe],
+        armed_on_creation=armed,
+    )
