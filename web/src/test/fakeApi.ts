@@ -12,6 +12,17 @@ export interface FakeCall {
   body: unknown
 }
 
+/** As the real fetch: an aborted request rejects, whatever the server does later. */
+function untilAborted<T>(answer: T | Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return Promise.resolve(answer)
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new DOMException('Aborted', 'AbortError'))
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    Promise.resolve(answer).then(resolve, reject)
+  })
+}
+
 /**
  * Stubs `fetch` for the API client. Handlers are keyed "METHOD /path" with the path as sent
  * (so an encoded key stays encoded). Returns the calls made. Undo with vi.unstubAllGlobals().
@@ -30,8 +41,8 @@ export function fakeApi(handlers: Record<string, FakeHandler | FakeResponse>) {
       calls.push({ method, path, body })
       const handler = handlers[`${method} ${path}`]
       if (!handler) throw new TypeError(`fakeApi: no handler for ${method} ${path}`)
-      const [status, payload] =
-        typeof handler === 'function' ? await handler({ body, path }) : handler
+      const answer = typeof handler === 'function' ? handler({ body, path }) : handler
+      const [status, payload] = await untilAborted(answer, init.signal)
       if (status === 204 || payload === undefined) return new Response(null, { status })
       return new Response(JSON.stringify(payload), {
         status,
