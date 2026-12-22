@@ -20,6 +20,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+import polars as pl
+
 from swellchart.data.backfill import ProgressStore
 from swellchart.data.cme import CME_MBT, CME_PRODUCTS, CmeProduct, ContractInfo, product_for
 from swellchart.data.cme_costs import BudgetExceeded, CostGuard, plan_estimates
@@ -244,10 +246,8 @@ def _check(deps: CmeCliDeps) -> int:
             print(f"{product.key}: no bars on {day_start:%Y-%m-%d}")
             continue
         front = rows.filter(rows["symbol"] == product.continuous(0))
-        seen = {
-            int(i): ts
-            for i, ts in rows.group_by("instrument_id").agg(rows["ts_open"].min()).iter_rows()
-        }
+        first_seen = rows.group_by("instrument_id").agg(pl.col("ts_open").min())
+        seen = {int(i): ts for i, ts in first_seen.iter_rows()}
         instruments = resolver.resolve(product, seen, day_end, guard)
         info_of = {c.instrument.id: c.info for c in resolver.contracts(product)}
         last = front.row(-1, named=True) if not front.is_empty() else None
