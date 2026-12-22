@@ -23,9 +23,19 @@ def resample(bars: pl.DataFrame, tf: Timeframe) -> pl.DataFrame:
     """
     if bars.is_empty():
         return pl.DataFrame(schema=CANDLE_SCHEMA)
-    keyed = (
+    return aggregate_runs(
         bars.with_columns(pl.col("ts_open").dt.truncate(POLARS_EVERY[tf]).alias("bucket"))
-        .with_columns(
+    )
+
+
+def aggregate_runs(keyed: pl.DataFrame) -> pl.DataFrame:
+    """Candle bars plus a `bucket` column (the start of the bar each belongs to), oldest first,
+    as one candle per contract run per bucket (the rules of `resample`). `resample` buckets by
+    timeframe; the 1d_session bars bucket by trading session."""
+    if keyed.is_empty():
+        return pl.DataFrame(schema=CANDLE_SCHEMA)
+    keyed = (
+        keyed.with_columns(
             pl.col("contract_symbol").fill_null("").rle_id().over("bucket").alias("run"),
         )
         .with_columns(pl.col("is_spike").all().over(["bucket", "run"]).alias("all_spike"))
