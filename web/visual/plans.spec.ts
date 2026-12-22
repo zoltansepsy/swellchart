@@ -81,6 +81,24 @@ const SHOTS: Shot[] = [
   },
   { story: 'chart-plans--spot', viewports: DESKTOP, themes: ['dark'], ready: 'chart' },
   { story: 'chart-plans--short', viewports: DESKTOP, themes: ['dark'], ready: 'chart' },
+  // A triangle thrust, whose entry moves along a line.
+  { story: 'plans-details--thrust', viewports: DESKTOP, themes: THEMES, ready: details },
+  { story: 'plans-details--thrust', viewports: ['phone'], themes: ['dark'], ready: details },
+  { story: 'plans-details--thrust-armed', viewports: DESKTOP, themes: ['dark'], ready: details },
+  { story: 'plans-risk-ruler--moving', viewports: DESKTOP, themes: THEMES, ready: ruler },
+  { story: 'plans-drawer--thrust', viewports: DESKTOP, themes: ['dark'], ready: drawer },
+  { story: 'chart-plans--thrust', viewports: DESKTOP, themes: THEMES, ready: 'chart' },
+  { story: 'chart-plans--thrust', viewports: ['phone'], themes: ['dark'], ready: 'chart' },
+  {
+    story: 'chart-plans--thrust',
+    viewports: DESKTOP,
+    themes: ['dark'],
+    palette: 'colorblind',
+    ready: 'chart',
+  },
+  { story: 'chart-plans--thrust-spot', viewports: DESKTOP, themes: ['dark'], ready: 'chart' },
+  { story: 'chart-plans--thrust-short', viewports: DESKTOP, themes: ['light'], ready: 'chart' },
+  { story: 'chart-plans--thrust-armed', viewports: DESKTOP, themes: ['dark'], ready: 'chart' },
 ]
 
 for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {
