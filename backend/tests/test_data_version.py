@@ -38,7 +38,7 @@ def env(request: pytest.FixtureRequest) -> Iterator[tuple[CandleStore, int]]:
         assert row is not None
         yield PostgresCandleStore(pool), row[0]
         with pool.connection() as conn:
-            for table in ("candle", "candle_version"):
+            for table in ("candle", "candle_change", "candle_version"):
                 conn.execute(f"delete from {table} where instrument_id = %s", [row[0]])  # noqa: S608
             conn.execute("delete from instrument where id = %s", [row[0]])
 
@@ -94,3 +94,34 @@ def test_series_are_independent(env: tuple[CandleStore, int]) -> None:
         s.upsert(i, M1, bars(1, 1, price=99))
     assert store.data_version(i, M1) == 1
     assert store.data_version(i, Timeframe.H1) == 0
+
+
+def test_a_write_that_only_changes_volume_does_not_count(env: tuple[CandleStore, int]) -> None:
+    store, i = env
+    with store.session() as s:
+        s.upsert(i, M1, bars(0, 5))
+        s.upsert(i, M1, bars(0, 3).with_columns(pl.col("v") + 7.0))
+        s.replace_range(i, M1, T0, T0 + 3 * MIN, bars(0, 3).with_columns(pl.col("v") + 9.0))
+    assert store.data_version(i, M1) == 0
+    assert store.changes_since(i, M1, 0) == []
+
+
+def test_each_bump_records_the_oldest_bar_it_changed(env: tuple[CandleStore, int]) -> None:
+    store, i = env
+    with store.session() as s:
+        s.upsert(i, M1, bars(0, 10))
+    with store.session() as s:
+        batch = pl.concat([bars(4, 1, price=105), bars(2, 1, price=106), bars(6, 1, price=107)])
+        s.upsert(i, M1, batch)  # three revised bars: one bump, from the oldest
+    with store.session() as s:
+        s.replace_range(i, M1, T0 + MIN, T0 + 8 * MIN, bars(1, 3))  # revises bar 2, drops bars 4..7
+    with store.session() as s:
+        s.upsert(i, M1, bars(-5, 3))  # older bars
+    assert store.data_version(i, M1) == 3
+    log = store.changes_since(i, M1, 0)
+    assert log is not None
+    assert log[0] == T0 + 2 * MIN
+    assert log[-1] == T0 - 5 * MIN
+    assert store.changes_since(i, M1, 1) == log[1:]
+    assert store.changes_since(i, M1, len(log)) == []
+    assert store.changes_since(i, M1, len(log) + 1) is None  # a version this series never had

@@ -454,3 +454,108 @@ def test_binance_bars_added_before_its_first_bar_rebuild_the_composed_series(
     for sens in Sensitivity:
         key = (BINANCE.id, d1, sens)
         assert pivots.pivots[key] == reference_pivots.pivots[key]
+
+
+def test_a_revision_one_day_back_resumes_from_a_checkpoint(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = Rig(400)
+    rig.run(399)
+    assert rig.pivots.checkpoints[(BINANCE.id, H1, Sensitivity.MEDIUM)]  # one per UTC day
+    rig.revise(380, high_by=40)  # 19 hours back
+    before = rig.candles.rows_read.get(H1, 0)
+    with caplog.at_level(logging.INFO):
+        result = rig.run(380)  # its own run, as the dispatcher sends a revision
+    read = rig.candles.rows_read[H1] - before
+    assert "swings resume" in caplog.text
+    assert "swings rebuild" not in caplog.text
+    # The data step's window (lookback + 2 rows) and the bars after the checkpoint (under 2 days),
+    # not the 400 of the history.
+    assert read <= LOOKBACK + 2 + 48
+    assert all(lv.rebuilt for lv in result.levels.values())
+    reference = cold(rig.rows, 400, rig.config)
+    for sens in Sensitivity:
+        assert rig.rows_of(sens) == reference.rows_of(sens)
+        assert rig.state_of(sens).state == reference.state_of(sens).state
+    # The checkpoints after the revision were replaced by the replay's own.
+    for sens in Sensitivity:
+        assert (
+            rig.pivots.checkpoints[(BINANCE.id, H1, sens)]
+            == (reference.pivots.checkpoints[(BINANCE.id, H1, sens)])
+        )
+
+
+def test_a_revision_before_every_checkpoint_rebuilds(caplog: pytest.LogCaptureFixture) -> None:
+    rig = Rig(900)  # checkpoints reach 30 days (720 bars) back from the last bar
+    rig.run(899)
+    rig.revise(10, high_by=40)
+    with caplog.at_level(logging.INFO):
+        result = rig.run(899)
+    assert "no checkpoint" in caplog.text
+    assert all(lv.rebuilt for lv in result.levels.values())
+    reference = cold(rig.rows, 900, rig.config)
+    for sens in Sensitivity:
+        assert rig.rows_of(sens) == reference.rows_of(sens)
+
+
+def test_a_write_that_only_changes_volume_costs_the_swings_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = Rig(200)
+    rig.run(199)
+    states = {s: rig.state_of(s) for s in Sensitivity}
+    version = rig.candles.data_version(BINANCE.id, H1)
+    for i in (100, 150):
+        bars = minute_bars(at(i), [rig.rows[i]], tf=H1)
+        with rig.candles.session() as s:
+            s.upsert(BINANCE.id, H1, bars.with_columns(pl.col("v") + 1.0))
+    rig.grow(1)
+    with caplog.at_level(logging.INFO):
+        result = rig.run(200)
+    assert rig.candles.data_version(BINANCE.id, H1) == version
+    assert not any(lv.rebuilt for lv in result.levels.values())
+    assert "swings rebuild" not in caplog.text
+    assert "swings resume" not in caplog.text
+    for sens in Sensitivity:
+        assert rig.state_of(sens).first_bar == states[sens].first_bar
+
+
+def test_a_late_minute_changes_the_order_decided_from_the_minutes() -> None:
+    candles = MemoryCandleStore()
+    pivots = MemoryPivotStore()
+    config = AnalysisSettings.from_overrides(
+        {"swings": {"sensitivity": {"1h": ["10%", "10%", "10%"]}}}
+    )
+    rows = [
+        (100.0, 99.0),
+        (105.0, 103.0),
+        (110.0, 108.0),
+        (105.0, 112.0, 98.0, 105.0),
+        (100.0, 99.0),
+    ]
+    flat = (105.0, 106.0, 104.0, 105.0)
+    minutes = [flat] * 60
+    minutes[10] = (105.0, 105.0, 98.0, 100.0)  # the low (98) at minute 10
+    minutes[40] = (100.0, 112.0, 99.0, 105.0)  # the high (112) at minute 40
+    with candles.session() as s:
+        s.upsert(BINANCE.id, H1, hl_bars(rows))
+        s.upsert(BINANCE.id, Timeframe.M1, minute_bars(at(3), minutes))
+    steps: list[Step] = [LoadBars(candles), DetectSwings(pivots, candles)]
+
+    def served() -> list[tuple[int, str, float]]:
+        got = pivots.read(
+            BINANCE.id, H1, sensitivities=[Sensitivity.MEDIUM], start=None, end=None,
+            confirmed_by=close(4), limit=100,
+        )[Sensitivity.MEDIUM]  # fmt: skip
+        return [(p.ts.hour, p.kind.value, p.price) for p in got.pivots]
+
+    run_bar_close(BarClose(BINANCE.key, H1, close(4), config), steps)
+    assert pivots.orders[(BINANCE.id, H1)][at(3)].first == "LH"
+    # A late minute 5 also reaches 112: the H1 bar is unchanged (volume at most), the order is not.
+    late = minute_bars(at(3) + 5 * timedelta(minutes=1), [(105.0, 112.0, 104.0, 106.0)])
+    with candles.session() as s:
+        s.upsert(BINANCE.id, Timeframe.M1, late)
+    pivots.states.clear()  # a rebuild for another reason
+    run_bar_close(BarClose(BINANCE.key, H1, close(4), config), steps)
+    assert pivots.orders[(BINANCE.id, H1)][at(3)].first == "HL"
+    assert served() == [(10, "L", 99.0), (13, "H", 112.0)]

@@ -54,7 +54,15 @@ def inst(pool: ConnectionPool) -> Iterator[Instrument]:
     )
     yield instrument
     with pool.connection() as conn:
-        for table in ("candle", "candle_version", "pivot", "swing_state", "bar_order"):
+        for table in (
+            "candle",
+            "candle_change",
+            "candle_version",
+            "pivot",
+            "swing_state",
+            "swing_checkpoint",
+            "bar_order",
+        ):
             conn.execute(f"delete from {table} where instrument_id = %s", [instrument.id])  # noqa: S608
         conn.execute("delete from instrument where id = %s", [instrument.id])
 
@@ -120,3 +128,48 @@ def test_a_revision_behind_the_newest_bar_rebuilds_on_postgres(
     assert all(lv.rebuilt for lv in revised.levels.values())
     after = run_bar_close(BarClose(inst.key, H1, close(121), CONFIG), steps).results["swings"]
     assert not any(lv.rebuilt for lv in after.levels.values())
+
+
+def test_a_revision_resumes_from_a_checkpoint_on_postgres(
+    pool: ConnectionPool, inst: Instrument, caplog: pytest.LogCaptureFixture
+) -> None:
+    rows = walk_rows(300, 13)
+    candles = PostgresCandleStore(pool)
+    with candles.session() as s:
+        s.upsert(inst.id, H1, minute_bars(T0, rows, tf=H1))
+    pivots = PostgresPivotStore(pool)
+    steps: list[Step] = [LoadBars(candles), DetectSwings(pivots)]
+    run_bar_close(BarClose(inst.key, H1, close(299), CONFIG), steps)
+    with pool.connection() as conn:
+        row = conn.execute(
+            "select count(*) from swing_checkpoint where instrument_id = %s", [inst.id]
+        ).fetchone()
+    assert row is not None
+    assert row[0] >= 3 * 10  # a checkpoint per level and UTC day
+
+    o, h, low, c = rows[270]
+    rows[270] = (o, h + 60, low, c)
+    with candles.session() as s:
+        s.upsert(inst.id, H1, minute_bars(T0 + 270 * HOUR, [rows[270]], tf=H1))
+    with caplog.at_level("INFO"):
+        revised = run_bar_close(BarClose(inst.key, H1, close(270), CONFIG), steps).results["swings"]
+    assert "swings resume" in caplog.text
+    assert "swings rebuild" not in caplog.text
+    assert all(lv.rebuilt for lv in revised.levels.values())
+
+    memory = MemoryCandleStore()
+    with memory.session() as m:
+        m.upsert(BINANCE.id, H1, minute_bars(T0, rows, tf=H1))
+    reference = MemoryPivotStore()
+    run_bar_close(
+        BarClose(BINANCE.key, H1, close(299), CONFIG),
+        [LoadBars(memory), DetectSwings(reference, memory)],
+    )
+    for sens in Sensitivity:
+        got = pivots.read(
+            inst.id, H1, sensitivities=[sens], start=None, end=None, confirmed_by=None, limit=10000
+        )[sens]
+        key = (BINANCE.id, H1, sens)
+        assert got.pivots == sorted(reference.pivots[key].values(), key=lambda p: p.ts)
+        with pivots.session(inst.id, H1) as session:
+            assert session.load(inst.id, H1)[sens].state == reference.states[key].state

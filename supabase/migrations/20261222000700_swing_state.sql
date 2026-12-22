@@ -13,6 +13,8 @@ create table swing_state (
   -- the last processed bar as the level saw them. A different version, or a changed last bar,
   -- means bars the level used were revised or filled in: it is rebuilt.
   data_version bigint not null check (data_version >= 0),
+  -- The same for the series the history before the instrument's own bars comes from (0: none).
+  history_version bigint not null default 0 check (history_version >= 0),
   tail_o double precision not null,
   tail_h double precision not null,
   tail_l double precision not null,

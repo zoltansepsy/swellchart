@@ -52,9 +52,10 @@ def _closed_tail(
     lookback: int | None,
     *,
     end: datetime | None = None,
+    start: datetime | None = None,
 ) -> pl.DataFrame:
     limit = _ALL_BARS if lookback is None else lookback + 2
-    rows = reader.read_candles(instrument_id, tf, start=None, end=end, limit=limit)
+    rows = reader.read_candles(instrument_id, tf, start=start, end=end, limit=limit)
     bars = rows.reverse()
     closed = pl.col("ts_open").dt.truncate(POLARS_EVERY[tf]) + DURATION[tf] <= as_of
     bars = bars.filter(closed)
@@ -77,15 +78,18 @@ def load_closed_bars(
     data: DataSettings,
     *,
     lookback: int | None,
+    after: datetime | None = None,
 ) -> BarData:
     """What LoadBars returns. With lookback=None it returns every closed bar up to as_of: swings
-    need it for full recomputation."""
+    need it for full recomputation. With `after`, only the bars whose ts_open is later than it
+    (and the lookback, if any, counts from the end): a resume from a checkpoint reads no more."""
+    start = None if after is None else after + timedelta(microseconds=1)
     by_key = {i.key: i for i in reader.instruments()}
     instrument = by_key.get(instrument_key)
     if instrument is None:
         raise LookupError(f"Unknown instrument {instrument_key!r}")
     # Every read stops at as_of, so a run as of T never sees (or is shifted by) later data.
-    bars = _closed_tail(reader, instrument.id, tf, as_of, lookback, end=as_of)
+    bars = _closed_tail(reader, instrument.id, tf, as_of, lookback, end=as_of, start=start)
     # History only fills in before the series' first stored bar: a window that is already
     # full (reaches `lookback`) must not have its oldest bar replaced.
     history_key = history_series(instrument_key, tf, data)
@@ -97,7 +101,7 @@ def load_closed_bars(
         end = as_of
         if first is not None:
             end = min(first + timedelta(microseconds=1), as_of)
-        history = _closed_tail(reader, past.id, tf, as_of, lookback, end=end)
+        history = _closed_tail(reader, past.id, tf, as_of, lookback, end=end, start=start)
         bars = compose_history(bars, history)
         if lookback is not None:
             bars = bars.tail(lookback)

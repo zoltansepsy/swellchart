@@ -107,6 +107,10 @@ class MemoryCandleStore:
         self.head_reads: list[tuple[int, datetime]] = []
         self.writes: list[tuple[int, list[datetime]]] = []
         self.versions: dict[tuple[int, Timeframe], int] = {}
+        # The first changed bar of each bump, oldest bump first (the `candle_change` log).
+        self.change_log: dict[tuple[int, Timeframe], list[datetime]] = {}
+        # Rows `read_candles` returned, per timeframe: tests that bound the work read it.
+        self.rows_read: dict[Timeframe, int] = {}
 
     def add_instrument(self, inst: Instrument) -> None:
         self._instruments.append(inst)
@@ -136,7 +140,9 @@ class MemoryCandleStore:
             frame = frame.filter(pl.col("ts_open") >= start)
         if end is not None:
             frame = frame.filter(pl.col("ts_open") < end)
-        return frame.sort("ts_open", descending=True).head(limit)
+        out = frame.sort("ts_open", descending=True).head(limit)
+        self.rows_read[tf] = self.rows_read.get(tf, 0) + out.height
+        return out
 
     def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None:
         frame = self.read_candles(instrument_id, tf, start=None, end=None, limit=1)
@@ -145,8 +151,20 @@ class MemoryCandleStore:
     def data_version(self, instrument_id: int, tf: Timeframe) -> int:
         return self.versions.get((instrument_id, tf), 0)
 
+    def changes_since(
+        self, instrument_id: int, tf: Timeframe, version: int
+    ) -> list[datetime] | None:
+        log = self.change_log.get((instrument_id, tf), [])
+        if not 0 <= version <= len(log):
+            return None
+        return log[version:]
+
     def _rows(self, frame: pl.DataFrame) -> dict[datetime, tuple[Any, ...]]:
-        return {row[0]: row for row in frame.select(CANDLE_COLUMNS).iter_rows()}
+        # Volume does not count as a change.
+        return {
+            row[0]: row
+            for row in frame.select(*[c for c in CANDLE_COLUMNS if c != "v"]).iter_rows()
+        }
 
     def _note_changes(
         self,
@@ -162,18 +180,21 @@ class MemoryCandleStore:
             return
         newest = old["ts_open"].max()
         before, after = self._rows(old), self._rows(conform(new)) if not new.is_empty() else {}
-        changed = any(
-            ts < newest and before.get(ts) != row  # type: ignore[operator]
+        changed = [
+            ts
             for ts, row in after.items()
-        )
+            if ts < newest and before.get(ts) != row  # type: ignore[operator]
+        ]
         if window is not None:
-            changed = changed or any(
-                ts < newest and window[0] <= ts < window[1] and ts not in after  # type: ignore[operator]
+            changed += [
+                ts
                 for ts in before
-            )
+                if ts < newest and window[0] <= ts < window[1] and ts not in after  # type: ignore[operator]
+            ]
         if changed:
             key = (instrument_id, tf)
             self.versions[key] = self.versions.get(key, 0) + 1
+            self.change_log.setdefault(key, []).append(min(changed))
 
     # CandleStore / CandleSession -----------------------------------------------------------
 

@@ -23,8 +23,10 @@ def hl_bars(
     tf: Timeframe = Timeframe.H1,
     start: datetime = T0,
     spikes: Iterable[int] = (),
+    contract: str | list[str | None] | None = None,
 ) -> pl.DataFrame:
-    """A row is (h, l), with o = c = (h + l) / 2, or (o, h, l, c)."""
+    """A row is (h, l), with o = c = (h + l) / 2, or (o, h, l, c). `contract` is one symbol or one
+    per bar."""
     full: list[tuple[float, ...]] = []
     for row in rows:
         if len(row) == 2:
@@ -33,7 +35,7 @@ def hl_bars(
             full.append((mid, h, low, mid))
         else:
             full.append(tuple(row))
-    return minute_bars(start, full, tf=tf, spikes=spikes)
+    return minute_bars(start, full, tf=tf, spikes=spikes, contract=contract)
 
 
 def spec(

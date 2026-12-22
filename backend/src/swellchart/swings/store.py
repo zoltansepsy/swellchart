@@ -10,14 +10,14 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple, Protocol
 
 from psycopg import Connection
 from psycopg_pool import ConnectionPool
 
 from swellchart.data.store import MarketReader, PgMarketReader
-from swellchart.data.timeframes import ORDER
+from swellchart.data.timeframes import ORDER, bucket_end
 from swellchart.db import exact_connection, get_pool
 from swellchart.domain import Direction, PivotKind, Sensitivity, Timeframe
 from swellchart.indicators import WilderState
@@ -59,6 +59,15 @@ class StoredLevel:
     state: ZigZagState  # processed_through is never None here
     data_version: int  # of the series the level was built from, when it was last updated
     tail: BarFingerprint  # the bar at state.processed_through, as the level saw it
+    history_version: int = 0  # the same for the series its history before the first bar is from
+
+
+@dataclass(frozen=True, slots=True)
+class Checkpoint:
+    """A level's whole ZigZag state after the last bar of a UTC day (state.processed_through)."""
+
+    first_bar: datetime
+    state: ZigZagState
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +77,11 @@ class LevelWrite:
     replace_all: bool  # rebuild: delete every pivot of the level first
     pivots: tuple[Pivot, ...]  # confirmed pivots to write: all on rebuild, the new ones otherwise
     provisional: Pivot | None
+    # Rebuild from a checkpoint (this ts_open is its processed_through): keep the pivots confirmed
+    # by then, delete the ones confirmed later and the checkpoints after it, then write `pivots`.
+    resume_from: datetime | None = None
+    # Checkpoints to save: the states after the last bar of each UTC day this run fed.
+    checkpoints: tuple[Checkpoint, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +106,24 @@ class PivotSession(Protocol):
     def load(self, instrument_id: int, tf: Timeframe) -> dict[Sensitivity, StoredLevel]: ...
 
     def save(self, instrument_id: int, tf: Timeframe, write: LevelWrite) -> None: ...
+
+    def checkpoint(
+        self,
+        instrument_id: int,
+        tf: Timeframe,
+        sensitivity: Sensitivity,
+        *,
+        before: datetime,
+        at_most: datetime,
+    ) -> Checkpoint | None:
+        """The latest checkpoint with processed_through < before and <= at_most."""
+        ...
+
+    def drop_checkpoints(
+        self, instrument_id: int, tf: Timeframe, sensitivity: Sensitivity, *, from_ts: datetime
+    ) -> None:
+        """Delete the checkpoints with processed_through >= from_ts (a change reached them)."""
+        ...
 
     def load_orders(self, instrument_id: int, tf: Timeframe) -> dict[datetime, StoredOrder]: ...
 
@@ -132,17 +164,7 @@ _UPSERT_PIVOT = (
     "threshold = excluded.threshold, price = excluded.price, kind = excluded.kind, "
     "confirmed_at = excluded.confirmed_at"
 )
-_STATE_COLUMNS = (
-    "threshold",
-    "scale",
-    "atr_period",
-    "algorithm_version",
-    "data_version",
-    "tail_o",
-    "tail_h",
-    "tail_l",
-    "tail_c",
-    "tail_spike",
+_ZZ_COLUMNS = (
     "first_bar",
     "processed_through",
     "trend",
@@ -156,6 +178,20 @@ _STATE_COLUMNS = (
     "atr_seen",
     "atr_total",
     "prev_close",
+)
+_STATE_COLUMNS = (
+    "threshold",
+    "scale",
+    "atr_period",
+    "algorithm_version",
+    "data_version",
+    "history_version",
+    "tail_o",
+    "tail_h",
+    "tail_l",
+    "tail_c",
+    "tail_spike",
+    *_ZZ_COLUMNS,
 )
 _KEYS = ("instrument_id", "tf", "sensitivity")
 _UPSERT_STATE = (
@@ -177,21 +213,9 @@ def _extreme(ts: datetime | None, price: float | None, threshold: float | None) 
     return Extreme(ts.astimezone(UTC), price, threshold)
 
 
-def _state_params(
-    instrument_id: int, tf: Timeframe, sensitivity: Sensitivity, stored: StoredLevel
-) -> list[Any]:
-    s, k = stored.state, stored.key
+def _zz_params(first_bar: datetime, s: ZigZagState) -> list[Any]:
     return [
-        instrument_id,
-        tf.value,
-        sensitivity.value,
-        k.threshold,
-        k.scale,
-        k.atr_period,
-        k.version,
-        stored.data_version,
-        *stored.tail,
-        stored.first_bar,
+        first_bar,
         s.processed_through,
         None if s.trend is None else s.trend.value,
         None if s.high is None else s.high.ts,
@@ -205,6 +229,50 @@ def _state_params(
         s.atr.total,
         s.prev_close,
     ]
+
+
+def _zz_state(row: Sequence[Any]) -> tuple[datetime, ZigZagState]:
+    """The `_ZZ_COLUMNS` of a row."""
+    first, through, trend, h_ts, h_price, h_theta, l_ts, l_price, l_theta = row[:9]
+    atr_value, atr_seen, atr_total, prev_close = row[9:13]
+    return first.astimezone(UTC), ZigZagState(
+        processed_through=_utc(through),
+        trend=None if trend is None else Direction(trend),
+        high=_extreme(h_ts, h_price, h_theta),
+        low=_extreme(l_ts, l_price, l_theta),
+        atr=WilderState(atr_value, atr_seen, atr_total),
+        prev_close=prev_close,
+    )
+
+
+def _state_params(
+    instrument_id: int, tf: Timeframe, sensitivity: Sensitivity, stored: StoredLevel
+) -> list[Any]:
+    k = stored.key
+    return [
+        instrument_id,
+        tf.value,
+        sensitivity.value,
+        k.threshold,
+        k.scale,
+        k.atr_period,
+        k.version,
+        stored.data_version,
+        stored.history_version,
+        *stored.tail,
+        *_zz_params(stored.first_bar, stored.state),
+    ]
+
+
+_CHECKPOINT_COLUMNS = (*_KEYS, *_ZZ_COLUMNS)
+_UPSERT_CHECKPOINT = (
+    f"insert into swing_checkpoint ({', '.join(_CHECKPOINT_COLUMNS)}) "  # noqa: S608
+    f"values ({', '.join(['%s'] * len(_CHECKPOINT_COLUMNS))}) "
+    "on conflict (instrument_id, tf, sensitivity, processed_through) do update set "
+    + ", ".join(f"{c} = excluded.{c}" for c in _ZZ_COLUMNS if c != "processed_through")
+)
+# Checkpoints are kept 30 days behind the level's last bar.
+CHECKPOINT_KEEP = timedelta(days=30)
 
 
 def _pivot_row(
@@ -269,22 +337,12 @@ class _PgPivotSession:
         ).fetchall()
         out: dict[Sensitivity, StoredLevel] = {}
         for row in rows:
-            sens, threshold, scale, period, version, data_version = row[:6]
-            tail = BarFingerprint(*row[6:11])
-            first, through, trend = row[11:14]
-            h_ts, h_price, h_theta, l_ts, l_price, l_theta = row[14:20]
-            atr_value, atr_seen, atr_total, prev_close = row[20:24]
-            state = ZigZagState(
-                processed_through=_utc(through),
-                trend=None if trend is None else Direction(trend),
-                high=_extreme(h_ts, h_price, h_theta),
-                low=_extreme(l_ts, l_price, l_theta),
-                atr=WilderState(atr_value, atr_seen, atr_total),
-                prev_close=prev_close,
-            )
+            sens, threshold, scale, period, version, data_version, history_version = row[:7]
+            tail = BarFingerprint(*row[7:12])
+            first, state = _zz_state(row[12:])
             key = LevelKey(threshold, scale, period, version)
             out[Sensitivity(sens)] = StoredLevel(
-                key, first.astimezone(UTC), state, data_version, tail
+                key, first, state, data_version, tail, history_version
             )
         return out
 
@@ -299,16 +357,67 @@ class _PgPivotSession:
         params = [instrument_id, tf.value, sensitivity.value]
         with self._conn.cursor() as cur:
             if write.replace_all:
+                cur.execute(f"delete from swing_checkpoint {where}", params)  # noqa: S608
                 cur.execute(f"delete from pivot {where}", params)  # noqa: S608
                 # Every row of the level is gone, so there are no conflicts to handle.
                 with cur.copy(_COPY_PIVOTS) as copy:
                     copy.set_types(_COPY_TYPES)
                     for row in rows:
                         copy.write_row(row)
+            elif write.resume_from is not None:
+                cur.execute(
+                    f"delete from swing_checkpoint {where} and processed_through > %s",  # noqa: S608
+                    [*params, write.resume_from],
+                )
+                cur.execute(
+                    f"delete from pivot {where} and (confirmed_at is null or confirmed_at > %s)",  # noqa: S608
+                    [*params, bucket_end(write.resume_from, tf)],
+                )
+                cur.executemany(_UPSERT_PIVOT, rows)
             else:
                 cur.execute(f"delete from pivot {where} and confirmed_at is null", params)  # noqa: S608
                 cur.executemany(_UPSERT_PIVOT, rows)
+            cur.executemany(
+                _UPSERT_CHECKPOINT,
+                [[*params, *_zz_params(c.first_bar, c.state)] for c in write.checkpoints],
+            )
+            through = write.stored.state.processed_through
+            if through is not None:
+                cur.execute(
+                    f"delete from swing_checkpoint {where} and processed_through < %s",  # noqa: S608
+                    [*params, through - CHECKPOINT_KEEP],
+                )
             cur.execute(_UPSERT_STATE, _state_params(instrument_id, tf, sensitivity, write.stored))
+
+    def checkpoint(
+        self,
+        instrument_id: int,
+        tf: Timeframe,
+        sensitivity: Sensitivity,
+        *,
+        before: datetime,
+        at_most: datetime,
+    ) -> Checkpoint | None:
+        row = self._conn.execute(
+            f"select {', '.join(_ZZ_COLUMNS)} from swing_checkpoint "  # noqa: S608
+            "where instrument_id = %s and tf = %s and sensitivity = %s "
+            "and processed_through < %s and processed_through <= %s "
+            "order by processed_through desc limit 1",
+            [instrument_id, tf.value, sensitivity.value, before, at_most],
+        ).fetchone()
+        if row is None:
+            return None
+        first, state = _zz_state(row)
+        return Checkpoint(first, state)
+
+    def drop_checkpoints(
+        self, instrument_id: int, tf: Timeframe, sensitivity: Sensitivity, *, from_ts: datetime
+    ) -> None:
+        self._conn.execute(
+            "delete from swing_checkpoint where instrument_id = %s and tf = %s "
+            "and sensitivity = %s and processed_through >= %s",
+            [instrument_id, tf.value, sensitivity.value, from_ts],
+        )
 
 
 class PostgresPivotStore:
@@ -411,14 +520,56 @@ class _MemorySession:
     def save(self, instrument_id: int, tf: Timeframe, write: LevelWrite) -> None:
         key = (instrument_id, tf, write.sensitivity)
         rows = self._store.pivots.setdefault(key, {})
+        checkpoints = self._store.checkpoints.setdefault(key, {})
         if write.replace_all:
             rows.clear()
+            checkpoints.clear()
+        elif write.resume_from is not None:
+            limit = bucket_end(write.resume_from, tf)
+            for ts in [
+                ts for ts, p in rows.items() if p.confirmed_at is None or p.confirmed_at > limit
+            ]:
+                del rows[ts]
+            for ts in [ts for ts in checkpoints if ts > write.resume_from]:
+                del checkpoints[ts]
         else:
             for ts in [ts for ts, p in rows.items() if p.confirmed_at is None]:
                 del rows[ts]
         for p in (*write.pivots, *([write.provisional] if write.provisional else [])):
             rows[p.ts] = p
+        for c in write.checkpoints:
+            if c.state.processed_through is not None:
+                checkpoints[c.state.processed_through] = c
+        through = write.stored.state.processed_through
+        if through is not None:
+            for ts in [ts for ts in checkpoints if ts < through - CHECKPOINT_KEEP]:
+                del checkpoints[ts]
         self._store.states[key] = write.stored
+
+    def checkpoint(
+        self,
+        instrument_id: int,
+        tf: Timeframe,
+        sensitivity: Sensitivity,
+        *,
+        before: datetime,
+        at_most: datetime,
+    ) -> Checkpoint | None:
+        found = [
+            ts
+            for ts in self._store.checkpoints.get((instrument_id, tf, sensitivity), {})
+            if ts < before and ts <= at_most
+        ]
+        if not found:
+            return None
+        return self._store.checkpoints[(instrument_id, tf, sensitivity)][max(found)]
+
+    def drop_checkpoints(
+        self, instrument_id: int, tf: Timeframe, sensitivity: Sensitivity, *, from_ts: datetime
+    ) -> None:
+        mine = self._store.checkpoints.get((instrument_id, tf, sensitivity), {})
+        for ts in [ts for ts in mine if ts >= from_ts]:
+            del mine[ts]
 
 
 class MemoryPivotStore:
@@ -428,6 +579,7 @@ class MemoryPivotStore:
         self.pivots: dict[tuple[int, Timeframe, Sensitivity], dict[datetime, Pivot]] = {}
         self.states: dict[tuple[int, Timeframe, Sensitivity], StoredLevel] = {}
         self.orders: dict[tuple[int, Timeframe], dict[datetime, StoredOrder]] = {}
+        self.checkpoints: dict[tuple[int, Timeframe, Sensitivity], dict[datetime, Checkpoint]] = {}
         self.locks: list[tuple[int, Timeframe]] = []
 
     @contextmanager

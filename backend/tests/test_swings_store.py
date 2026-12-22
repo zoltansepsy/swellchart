@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ from swellchart.swings.levels import ZIGZAG_VERSION, LevelKey
 from swellchart.swings.model import Pivot
 from swellchart.swings.store import (
     BarFingerprint,
+    Checkpoint,
     LevelWrite,
     MemoryPivotStore,
     PivotStore,
@@ -64,7 +66,7 @@ def env(request: pytest.FixtureRequest) -> Iterator[tuple[PivotStore, int]]:
         instrument_id = row[0]
         yield PostgresPivotStore(pool), instrument_id
         with pool.connection() as conn:
-            for table in ("pivot", "swing_state", "bar_order"):
+            for table in ("pivot", "swing_state", "swing_checkpoint", "bar_order"):
                 conn.execute(f"delete from {table} where instrument_id = %s", [instrument_id])  # noqa: S608
             conn.execute("delete from instrument where id = %s", [instrument_id])
 
@@ -234,3 +236,86 @@ def test_decided_orders_round_trip_and_update(env: tuple[PivotStore, int]) -> No
         loaded = s.load_orders(i, TF)
         assert s.load_orders(i, Timeframe.H4) == {}
     assert loaded == {T0: redecided, T0 + HOUR: second}
+
+
+def point(hours: int, high: float = 110.0) -> Checkpoint:
+    state = ZigZagState(
+        T0 + hours * HOUR,
+        Direction.UP,
+        high=Extreme(T0 + (hours - 1) * HOUR, high, 0.1 + 0.2),
+        atr=WilderState(1e-300, 14, 1 / 3),
+        prev_close=high / 3,
+    )
+    return Checkpoint(T0, state)
+
+
+def checkpoint_at(
+    store: PivotStore, i: int, *, before: int, at_most: int = 10_000
+) -> Checkpoint | None:
+    with store.session(i, TF) as s:
+        return s.checkpoint(i, TF, M, before=T0 + before * HOUR, at_most=T0 + at_most * HOUR)
+
+
+def test_checkpoints_round_trip_and_the_latest_one_before_a_change_is_found(
+    env: tuple[PivotStore, int],
+) -> None:
+    store, i = env
+    save(store, i, replace(FULL, checkpoints=(point(5), point(9), point(14))))
+    assert checkpoint_at(store, i, before=14) == point(9)  # strictly before
+    assert checkpoint_at(store, i, before=15) == point(14)
+    assert checkpoint_at(store, i, before=15, at_most=12) == point(9)
+    assert checkpoint_at(store, i, before=6) == point(5)
+    assert checkpoint_at(store, i, before=5) is None
+    other = LevelWrite(C, level(), True, (), None)
+    save(store, i, other)  # another level has its own
+    with store.session(i, TF) as s:
+        assert s.checkpoint(i, TF, C, before=T0 + 99 * HOUR, at_most=T0 + 99 * HOUR) is None
+
+
+def test_a_resume_keeps_what_the_checkpoint_covers_and_replaces_the_rest(
+    env: tuple[PivotStore, int],
+) -> None:
+    store, i = env
+    save(store, i, replace(FULL, checkpoints=(point(3), point(9))))
+    # Resume from the checkpoint after hour 3 (bucket end: hour 4): pivots confirmed by then stay.
+    resumed = LevelWrite(
+        M,
+        level(),
+        False,
+        (piv(4, 96, L, 6),),
+        piv(6, 105, H, None),
+        resume_from=T0 + 3 * HOUR,
+        checkpoints=(point(7),),
+    )
+    save(store, i, resumed)
+    got = read(store, i, confirmed_by=None)
+    assert [(p.ts, p.confirmed_at) for p in got.pivots] == [  # type: ignore[attr-defined]
+        (T0, T0 + 2 * HOUR),
+        (T0 + 2 * HOUR, T0 + 4 * HOUR),
+        (T0 + 4 * HOUR, T0 + 6 * HOUR),
+        (T0 + 6 * HOUR, None),
+    ]
+    assert got.pivots[2].price == 96  # type: ignore[attr-defined]
+    assert checkpoint_at(store, i, before=100) == point(7)
+    assert checkpoint_at(store, i, before=7) == point(3)  # the one at hour 9 is gone
+
+
+def test_a_rebuild_drops_the_checkpoints_and_old_ones_are_pruned(
+    env: tuple[PivotStore, int],
+) -> None:
+    store, i = env
+    save(store, i, replace(FULL, checkpoints=(point(1), point(5))))
+    late = level(ZigZagState(processed_through=T0 + 31 * 24 * HOUR))
+    save(store, i, LevelWrite(M, late, False, (), None, checkpoints=(point(40),)))
+    assert checkpoint_at(store, i, before=10) is None  # 30 days behind the last bar
+    assert checkpoint_at(store, i, before=100) == point(40)
+    save(store, i, LevelWrite(M, level(), True, (), None))
+    assert checkpoint_at(store, i, before=1000) is None
+
+
+def test_dropping_checkpoints_from_a_time(env: tuple[PivotStore, int]) -> None:
+    store, i = env
+    save(store, i, replace(FULL, checkpoints=(point(5), point(9), point(14))))
+    with store.session(i, TF) as s:
+        s.drop_checkpoints(i, TF, M, from_ts=T0 + 9 * HOUR)
+    assert checkpoint_at(store, i, before=100) == point(5)

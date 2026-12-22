@@ -54,6 +54,18 @@ class MarketReader(Protocol):
         anything it used was revised or filled in since. 0 for a series never written."""
         ...
 
+    def changes_since(
+        self, instrument_id: int, tf: Timeframe, version: int
+    ) -> list[datetime] | None:
+        """Where each bump after `version` starts: the ts_open of the oldest bar it changed, one
+        entry per bump. None when the log does not cover them (pruned, or `version` is not one
+        this series had): the reader must then assume everything changed."""
+        ...
+
+    def first_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None:
+        """ts_open of the oldest stored bar of the series, None for an empty one."""
+        ...
+
 
 class CandleSession(Protocol):
     """One connection, one transaction."""
@@ -129,28 +141,42 @@ _UPSERT = (
     "h = excluded.h, l = excluded.l, c = excluded.c, v = excluded.v, "
     "contract_symbol = excluded.contract_symbol, is_spike = excluded.is_spike"
 )
-_ROW = "(%s.o, %s.h, %s.l, %s.c, %s.v, %s.contract_symbol, %s.is_spike)"
+# Volume is not part of "same": a volume-only write changes nothing the swings or the waves use.
+_ROW = "(%s.o, %s.h, %s.l, %s.c, %s.contract_symbol, %s.is_spike)"
 
 
 def _same(a: str, b: str) -> str:
-    return f"{_ROW % ((a,) * 7)} is not distinct from {_ROW % ((b,) * 7)}"
+    return f"{_ROW % ((a,) * 6)} is not distinct from {_ROW % ((b,) * 6)}"
 
 
-# Bars of the loaded batch that are new or different, behind the newest stored bar (%s = its ts).
+# The first bar of the loaded batch that is new or different, behind the newest stored bar
+# (%s = its ts); null when there is none.
 _BEHIND_CHANGED = (
-    "select 1 from candle_load l where l.ts_open < %s and not exists ("  # noqa: S608
+    "select min(l.ts_open) from candle_load l where l.ts_open < %s and not exists ("  # noqa: S608
     "select 1 from candle c where c.instrument_id = %s and c.tf = %s and c.ts_open = l.ts_open "
     f"and {_same('c', 'l')})"
 )
-# Stored bars of [start, end) behind the newest stored bar that the loaded batch does not repeat.
+# The first stored bar of [start, end) behind the newest stored bar that the loaded batch does not
+# repeat; null when there is none.
 _BEHIND_DROPPED = (
-    "select 1 from candle c where c.instrument_id = %s and c.tf = %s and c.ts_open >= %s "  # noqa: S608
+    "select min(c.ts_open) from candle c "  # noqa: S608
+    "where c.instrument_id = %s and c.tf = %s and c.ts_open >= %s "
     "and c.ts_open < %s and c.ts_open < %s and not exists ("
     f"select 1 from candle_load l where l.ts_open = c.ts_open and {_same('c', 'l')})"
 )
 _BUMP_VERSION = (
     "insert into candle_version (instrument_id, tf, version) values (%s, %s, 1) "
-    "on conflict (instrument_id, tf) do update set version = candle_version.version + 1"
+    "on conflict (instrument_id, tf) do update set version = candle_version.version + 1 "
+    "returning version"
+)
+# Where each bump starts: the oldest bar it changed. A reader that kept a version reads the
+# changes since to find how far back its analysis is invalid. Kept 30 days.
+_LOG_CHANGE = (
+    "insert into candle_change (instrument_id, tf, version, first_ts) values (%s, %s, %s, %s)"
+)
+_PRUNE_CHANGES = (
+    "delete from candle_change where instrument_id = %s and tf = %s "
+    "and created_at < now() - interval '30 days'"
 )
 _FEED_COLUMNS = "instrument_id, cadence, last_bar_close, last_received_at, status, status_since"
 _RECORD_BAR = (
@@ -161,6 +187,11 @@ _RECORD_BAR = (
     "last_received_at = excluded.last_received_at "
     f"returning {_FEED_COLUMNS}"
 )
+
+
+def _first(cur: Cursor[Any]) -> datetime | None:
+    row = cur.fetchone()
+    return None if row is None else row[0]
 
 
 def _frame(rows: list[tuple[Any, ...]]) -> pl.DataFrame:
@@ -242,8 +273,14 @@ class _PgSession:
         ).fetchall()
         return _frame(rows)
 
-    def _bump(self, cur: Cursor[Any], instrument_id: int, tf: Timeframe) -> None:
-        cur.execute(_BUMP_VERSION, [instrument_id, tf.value])
+    def _bump(
+        self, cur: Cursor[Any], instrument_id: int, tf: Timeframe, first_ts: datetime
+    ) -> None:
+        row = cur.execute(_BUMP_VERSION, [instrument_id, tf.value]).fetchone()
+        if row is None:
+            raise RuntimeError("the candle version was not bumped")
+        cur.execute(_LOG_CHANGE, [instrument_id, tf.value, row[0], first_ts])
+        cur.execute(_PRUNE_CHANGES, [instrument_id, tf.value])
 
     def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int:
         if bars.is_empty():
@@ -251,11 +288,10 @@ class _PgSession:
         newest = self.latest_ts(instrument_id, tf)
         with self._conn.cursor() as cur:
             n = _load(cur, bars)
-            if (
-                newest is not None
-                and cur.execute(_BEHIND_CHANGED, [newest, instrument_id, tf.value]).fetchone()
-            ):
-                self._bump(cur, instrument_id, tf)
+            if newest is not None:
+                first = _first(cur.execute(_BEHIND_CHANGED, [newest, instrument_id, tf.value]))
+                if first is not None:
+                    self._bump(cur, instrument_id, tf, first)
             cur.execute(_UPSERT, [instrument_id, tf.value])
         return n
 
@@ -269,13 +305,14 @@ class _PgSession:
                 cur.execute("truncate candle_load")
             else:
                 _load(cur, bars)
-            if newest is not None and (
-                cur.execute(_BEHIND_CHANGED, [newest, instrument_id, tf.value]).fetchone()
-                or cur.execute(
-                    _BEHIND_DROPPED, [instrument_id, tf.value, start, end, newest]
-                ).fetchone()
-            ):
-                self._bump(cur, instrument_id, tf)
+            if newest is not None:
+                changed = _first(cur.execute(_BEHIND_CHANGED, [newest, instrument_id, tf.value]))
+                dropped = _first(
+                    cur.execute(_BEHIND_DROPPED, [instrument_id, tf.value, start, end, newest])
+                )
+                found = [t for t in (changed, dropped) if t is not None]
+                if found:
+                    self._bump(cur, instrument_id, tf, min(found))
             cur.execute(
                 "delete from candle where instrument_id = %s and tf = %s "
                 "and ts_open >= %s and ts_open < %s",
@@ -363,6 +400,27 @@ class PgMarketReader:
         ).fetchone()
         return 0 if row is None else int(row[0])
 
+    def first_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None:
+        row = self._conn.execute(
+            "select min(ts_open) from candle where instrument_id = %s and tf = %s",
+            [instrument_id, tf.value],
+        ).fetchone()
+        return None if row is None else row[0]
+
+    def changes_since(
+        self, instrument_id: int, tf: Timeframe, version: int
+    ) -> list[datetime] | None:
+        rows = self._conn.execute(
+            "select version, first_ts from candle_change where instrument_id = %s and tf = %s "
+            "and version > %s order by version",
+            [instrument_id, tf.value, version],
+        ).fetchall()
+        if [r[0] for r in rows] != list(range(version + 1, version + 1 + len(rows))):
+            return None
+        if version + len(rows) != self.data_version(instrument_id, tf):
+            return None
+        return [r[1] for r in rows]
+
 
 class PostgresCandleStore:
     """`MarketReader`, `CandleStore` and `FeedStore` on Postgres. The pool is looked up lazily, so
@@ -410,6 +468,16 @@ class PostgresCandleStore:
     def data_version(self, instrument_id: int, tf: Timeframe) -> int:
         with exact_connection(self._pool()) as conn:
             return PgMarketReader(conn).data_version(instrument_id, tf)
+
+    def first_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).first_ts(instrument_id, tf)
+
+    def changes_since(
+        self, instrument_id: int, tf: Timeframe, version: int
+    ) -> list[datetime] | None:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).changes_since(instrument_id, tf, version)
 
     # Feed status ---------------------------------------------------------------------------
 

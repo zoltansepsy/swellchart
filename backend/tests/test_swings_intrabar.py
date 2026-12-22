@@ -6,7 +6,7 @@ import polars as pl
 
 from swellchart.data.timeframes import DURATION
 from swellchart.domain import Timeframe
-from swellchart.swings.intrabar import DecidedOrders, MinuteOrder, ohlc_order
+from swellchart.swings.intrabar import MINUTE_WINDOW, DecidedOrders, MinuteOrder, ohlc_order
 from swellchart.swings.store import StoredOrder
 from swellchart.swings.zigzag import BarRow
 from tests.data_fakes import BINANCE, T0, MemoryCandleStore, minute_bars
@@ -27,6 +27,7 @@ class Reads(MemoryCandleStore):
     def __init__(self) -> None:
         super().__init__()
         self.reads = 0
+        self.sizes: list[int] = []
 
     def read_candles(
         self,
@@ -38,7 +39,9 @@ class Reads(MemoryCandleStore):
         limit: int,
     ) -> pl.DataFrame:
         self.reads += 1
-        return super().read_candles(instrument_id, tf, start=start, end=end, limit=limit)
+        rows = super().read_candles(instrument_id, tf, start=start, end=end, limit=limit)
+        self.sizes.append(rows.height)
+        return rows
 
 
 def order_for(
@@ -128,53 +131,69 @@ def hour_minutes(first: str) -> list[tuple[float, float, float, float]]:
     return [FLAT, high, low] if first == "HL" else [FLAT, low, high]
 
 
-def test_many_bars_are_decided_from_one_query() -> None:
+def test_bars_within_a_window_are_decided_from_one_query() -> None:
     store = Reads()
     with store.session() as s:
         for i, first in enumerate(["HL", "LH", "HL"]):
             s.upsert(BINANCE.id, Timeframe.M1, minute_bars(T0 + i * HOUR, hour_minutes(first)))
-    end = T0 + 3 * HOUR
-    order = MinuteOrder(store, BINANCE, Timeframe.H1, DecidedOrders(dict), end)
+    order = MinuteOrder(store, BINANCE, Timeframe.H1, DecidedOrders(dict))
     # Asked out of order too: bar 0 first, then a later one, then an earlier one again.
     got = [order(HOUR_BAR._replace(ts_open=T0 + i * HOUR)) for i in (0, 2, 1, 0)]
     assert got == ["HL", "HL", "LH", "HL"]
     assert store.reads == 1
 
 
-def test_bars_without_1m_data_are_answered_without_more_queries() -> None:
+def test_the_minutes_are_read_in_bounded_windows_going_forward() -> None:
+    store = Reads()
+    days = 30
+    per_day = 24 * 60
+    with store.session() as s:
+        s.upsert(
+            BINANCE.id,
+            Timeframe.M1,
+            minute_bars(T0, [hour_minutes("HL")[1]] * (days * per_day), spikes=()),
+        )
+    order = MinuteOrder(store, BINANCE, Timeframe.H1, DecidedOrders(dict))
+    for d in range(days):
+        order(HOUR_BAR._replace(ts_open=T0 + timedelta(days=d, hours=3)))
+    # One window per 7 days, none of them more than a week of minutes.
+    assert store.reads == 5
+    assert max(store.sizes) <= MINUTE_WINDOW // timedelta(minutes=1) + 60
+    assert sum(store.sizes) <= days * per_day + 4 * 60
+
+
+def test_bars_older_than_the_first_minute_cost_no_query() -> None:
     store = Reads()
     with store.session() as s:
         s.upsert(BINANCE.id, Timeframe.M1, minute_bars(T0 + 5 * HOUR, hour_minutes("HL")))
-    order = MinuteOrder(store, BINANCE, Timeframe.H1, DecidedOrders(dict), T0 + 6 * HOUR)
+    order = MinuteOrder(store, BINANCE, Timeframe.H1, DecidedOrders(dict))
     old = BarRow(T0, 108.0, 110.0, 90.0, 95.0, None)
     assert [order(old._replace(ts_open=T0 + i * HOUR)) for i in range(4)] == ["HL"] * 4
-    assert store.reads == 1  # one range query; nothing in it covers the old bars
+    assert store.reads == 0  # the series' first 1m bar is after them: OHLC, no range query
 
 
-def test_decided_orders_are_kept_and_reused() -> None:
-    stored = {T0: StoredOrder(T0, 110.0, 90.0, "LH")}
-    decided = DecidedOrders(lambda: stored)
+def test_stored_orders_decide_only_when_the_minutes_are_gone() -> None:
+    stored = StoredOrder(T0, 110.0, 90.0, "LH")
+    decided = DecidedOrders(lambda: {T0: stored})
+    # The minutes are stored and say HL: they win over the stored LH, and the order is updated.
     store = Reads()
     with store.session() as s:
         s.upsert(BINANCE.id, Timeframe.M1, minute_bars(T0, hour_minutes("HL")))
-    order = MinuteOrder(store, BINANCE, Timeframe.H1, decided, T0 + HOUR)
-    # The stored order wins, and no 1m bars are read for it.
-    assert order(HOUR_BAR) == "LH"
-    assert store.reads == 0
-    assert decided.new == []
-    # The bar was revised (its high differs): decided again from the 1m bars, and kept.
+    assert MinuteOrder(store, BINANCE, Timeframe.H1, decided)(HOUR_BAR) == "HL"
+    assert decided.new == [StoredOrder(T0, 110.0, 90.0, "HL")]
+    # The same order again writes nothing.
+    again = DecidedOrders(lambda: {T0: StoredOrder(T0, 110.0, 90.0, "HL")})
+    assert MinuteOrder(store, BINANCE, Timeframe.H1, again)(HOUR_BAR) == "HL"
+    assert again.new == []
+    # The minutes are gone (the series starts later): the stored order answers, with no query.
+    later = Reads()
+    with later.session() as s:
+        s.upsert(BINANCE.id, Timeframe.M1, minute_bars(T0 + 3 * HOUR, hour_minutes("HL")))
+    gone = DecidedOrders(lambda: {T0: stored})
+    assert MinuteOrder(later, BINANCE, Timeframe.H1, gone)(HOUR_BAR) == "LH"
+    assert later.reads == 0
+    # A bar revised since (its high differs) has no stored order: its own OHLC.
     revised = HOUR_BAR._replace(h=111.0)
-    s2 = Reads()
-    with s2.session() as s:
-        s.upsert(BINANCE.id, Timeframe.M1, minute_bars(T0, hour_minutes("HL")))
-    order = MinuteOrder(s2, BINANCE, Timeframe.H1, decided, T0 + HOUR)
-    # No minute reaches 111, so it falls back to OHLC and nothing is kept for it.
-    assert order(revised) == ohlc_order(100.0, 111.0, 90.0, 100.0)
-    assert decided.new == []
-    # A decision made from 1m bars is kept.
-    other = HOUR_BAR._replace(ts_open=T0 + HOUR)
-    with s2.session() as s:
-        s.upsert(BINANCE.id, Timeframe.M1, minute_bars(T0 + HOUR, hour_minutes("LH")))
-    order = MinuteOrder(s2, BINANCE, Timeframe.H1, decided, T0 + 2 * HOUR)
-    assert order(other) == "LH"
-    assert decided.new == [StoredOrder(T0 + HOUR, 110.0, 90.0, "LH")]
+    assert MinuteOrder(later, BINANCE, Timeframe.H1, gone)(revised) == ohlc_order(
+        100.0, 111.0, 90.0, 100.0
+    )

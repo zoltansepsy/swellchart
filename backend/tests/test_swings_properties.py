@@ -34,6 +34,7 @@ class Case:
     spikes: frozenset[int]
     level: LevelSpec
     tf: Timeframe
+    contracts: tuple[str, ...] | None = None  # one symbol per bar: rolls where it changes
 
 
 @st.composite
@@ -52,7 +53,13 @@ def cases(draw: st.DrawFn, *, min_bars: int = 1, max_bars: int = 250) -> Case:
     period = draw(st.integers(2, 14))
     tf = draw(st.sampled_from([Timeframe.H1, Timeframe.H1, Timeframe.H4, Timeframe.W1]))
     level = spec(threshold, scale=scale, tf=tf, atr_period=period)
-    return Case(hl_bars(rows, tf=tf, start=MONDAY, spikes=spikes), spikes, level, tf)
+    # A third of the cases are futures with a few rolls: a bar's contract is its segment's.
+    contracts: tuple[str, ...] | None = None
+    if draw(st.integers(0, 2)) == 0:
+        rolls = sorted(draw(st.sets(st.integers(1, max(n - 1, 1)), max_size=4)))
+        contracts = tuple(f"C{sum(i >= r for r in rolls)}" for i in range(n))
+    bars = hl_bars(rows, tf=tf, start=MONDAY, spikes=spikes, contract=list(contracts or ()) or None)
+    return Case(bars, spikes, level, tf, contracts)
 
 
 def sequence(result: ZigZagRun) -> list[Pivot]:
@@ -162,3 +169,27 @@ def test_replaying_the_step_bar_by_bar_equals_a_cold_start(seed: int, n: int, st
     for sens in Sensitivity:
         assert replay.rows_of(sens) == reference.rows_of(sens)
         assert replay.state_of(sens) == reference.state_of(sens)
+
+
+@settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(st.integers(0, 10_000), st.integers(120, 400), st.integers(5, 40), st.data())
+def test_resuming_from_a_checkpoint_after_a_random_revision_equals_a_full_recomputation(
+    seed: int, n: int, step: int, data: st.DataObject
+) -> None:
+    rig = Rig(0)
+    rig.rows = walk_rows(n, seed, step=step)
+    rig.add(n)
+    rig.run(n - 1)
+    revised = sorted(
+        data.draw(st.sets(st.integers(0, n - 1), min_size=1, max_size=3), label="revised bars")
+    )
+    for i in revised:
+        rig.revise(i, high_by=data.draw(st.integers(1, 80), label="raise the high by"))
+    # As the dispatcher sends them: each revised bucket as its own run, then the newest close.
+    for i in revised:
+        rig.run(i)
+    rig.run(n - 1)
+    reference = cold(rig.rows, n, rig.config)
+    for sens in Sensitivity:
+        assert rig.rows_of(sens) == reference.rows_of(sens)
+        assert rig.state_of(sens).state == reference.state_of(sens).state

@@ -3,6 +3,40 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Swing detection, review round 2 (#12)
+
+- **1m bars are read in bounded windows.** `MinuteOrder` reads the 1m bars of the asked bar and
+  the 7 days after it, and replaces that window when a bar outside it is asked, so a feed over
+  years of 1m history holds one week of it at a time (10,080 rows) instead of all of it. Each
+  decision is kept for the run, so the second and third level read nothing. The series' first
+  stored 1m bar is read once per run: bars before it never query (the minutes are gone) and use
+  the stored order, else the OHLC rule. #11 will move older 1m bars out of Postgres; this stays
+  correct when it does.
+- **The minutes win over a stored order.** When a bar's minutes are stored they decide, and the
+  order is saved again if it changed (`bar_order`). The stored order is for bars whose minutes
+  are gone. A late minute that reaches a bar's high or low changes no candle value, so it moves
+  no version, but a later rebuild now sees it.
+- **A revision resumes from a checkpoint, not from the start.**
+  - `candle_change (instrument_id, tf, version, first_ts)` (migration `20261222000701`) records,
+    for every version bump, the oldest bar the write changed. Only a different o, h, l, c, spike
+    flag or contract counts: volume-only writes bump nothing, so they cost swings nothing. The
+    log keeps 30 days; a reader whose version is older than the log starts over.
+  - `swing_checkpoint` (migration `20261222000702`) holds a level's whole state after the last bar
+    of each UTC day, written when the next day's first bar is fed, kept 30 days behind the level's
+    last bar.
+  - A level whose stored version differs takes `first` = the oldest change since that version
+    (for BTC on 1d and 1w, of the Bitstamp history series too: the level stores both versions).
+    If `first` is after the last processed bar, nothing it used changed: it goes on incrementally.
+    Otherwise it restores the latest checkpoint before `first` (and not after the dispatched bar),
+    deletes its pivots confirmed after that checkpoint's bucket end and its provisional, drops the
+    newer checkpoints and replays the bars after it up to the newest bar it had reached. With no
+    such checkpoint (a backfill, a revision over 30 days old) it rebuilds from the first bar.
+    Consumers see `rebuilt`, as for a full rebuild.
+  - A rebuild also writes the checkpoints of its last 30 days.
+- **`candle_version` accepts `1d_session`,** like `candle`, so a write to that series can bump it.
+- **Every Postgres store opens its connections through `exact_connection`** now, #42's included
+  (backfill progress, perp facts, dispatch watermarks, the settings stores).
+
 ## 2026-12-21 · Swing detection (M3·1, #12)
 
 - **Sensitivity → degree → price scale.** Coarse uses the timeframe's higher default degree and
@@ -51,11 +85,12 @@ Newest first. Each entry says what was decided, why, and what would change it.
   - The new `swing_state` table (migration `20261222000700`) holds the ZigZag state in float
     columns, so the incremental update resumes bit-exactly. Connections ask for
     `extra_float_digits = 3`, because a server may send floats with only 15 digits.
-  - Writes take advisory lock (7, instrument id).
+  - Writes take advisory lock (7, instrument × timeframe).
 - **When a level is recomputed from the start:**
   - no state;
   - a changed threshold, scale, ATR period or algorithm version (`ZIGZAG_VERSION`);
-  - the candle **data version** moved (see below), or the last processed bar's values changed;
+  - the candle **data version** moved (see below) or the last processed bar's values changed, and
+    no checkpoint lies before the oldest change (otherwise the level resumes from one: 2026-12-22);
   - the data window not reaching the last processed bar (downtime).
 
   Otherwise only the new bars are fed. A bucket dispatched again with unchanged data costs nothing.
@@ -78,14 +113,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   per series, and does every read on the session's own connection, because a second pool
   connection under a lock can starve the pool (as the ingest service already notes).
 - **Intrabar orders are persisted.** An order decided from stored 1m bars is saved in `bar_order`
-  (with the bar's high and low it was decided for) and read before anything else, so results as of
+  (with the bar's high and low it was decided for) and used when the bar's 1m bars are gone, so results as of
   an earlier time stay the same after the 1m bars are deleted. A revised bar is decided again.
-  Bars with no 1m data use the OHLC rule and are not saved. 1m bars are read in one query for the
-  whole range a run feeds, not one per bar.
+  Bars with no 1m data and no stored order use the OHLC rule and are not saved. The 1m bars are
+  read in bounded windows (see 2026-12-22).
 - **Float reads.** Every Postgres store opens its connections through `db.exact_connection`, which
   sets `extra_float_digits = 3` for the transaction: the local Supabase stack sends floats with 15
-  digits, so 100.00000000000001 came back as 100.0. Candle history reads are binary, which is
-  exact on any setting and faster.
+  digits, so 100.00000000000001 came back as 100.0. Reads stay text, which is exact with that
+  setting; only the pivot `COPY` of a rebuild is binary (the fastest way in).
 - **The `swings` step result:** per level, the pivots confirmed by `as_of` inside the analysis
   window, the provisional extreme, the pivots this run confirmed, and whether it rebuilt.
   `any_new_pivot` tells the wave search to rerun.
