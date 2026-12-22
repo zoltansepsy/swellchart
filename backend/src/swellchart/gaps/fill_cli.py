@@ -166,10 +166,14 @@ def _fills(deps: FillCliDeps, chosen: list[Instrument], args: argparse.Namespace
             print(f"{inst.key}: no 1m data, nothing to do")
             continue
         data_end = latest.ts_open + _MIN
+        # Without the archive only the 1m bars in Postgres can be read: a gap that starts before
+        # them would get a wrong state, so history leaves it alone (as the live tracker does).
+        first = None if deps.storage_configured else deps.reader.first_ts(inst.id, Timeframe.M1)
         try:
             report = track_history(
-                deps.fills, months, inst, data_end, since=args.start, dry_run=args.dry_run
-            )
+                deps.fills, months, inst, data_end, since=args.start, dry_run=args.dry_run,
+                available_from=first,
+            )  # fmt: skip
         except Exception as exc:
             print(f"swellchart-data: {inst.key}: {exc}", file=sys.stderr)
             failed = True
@@ -178,5 +182,7 @@ def _fills(deps: FillCliDeps, chosen: list[Instrument], args: argparse.Namespace
         print(
             f"{inst.key}: {report.tracked} gaps to {data_end:%Y-%m-%d %H:%M}Z: "
             f"{report.filled} filled, {report.partial} partial, {report.open} open; {tail}"
-        )
+            + (f"; {report.needs_history} older than Postgres's 1m bars, need the archive"
+               if report.needs_history else "")
+        )  # fmt: skip
     return 1 if failed else 0

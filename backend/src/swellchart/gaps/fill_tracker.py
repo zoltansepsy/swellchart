@@ -19,6 +19,7 @@ from swellchart.data.store import CandleStore, MarketReader
 from swellchart.domain import GapStatus, Timeframe
 from swellchart.gaps.fill_store import FillStore, FillWrite, TrackedGap
 from swellchart.gaps.fills import (
+    FILL_RESCAN,
     FillResult,
     FillState,
     MinuteArrays,
@@ -135,9 +136,14 @@ class FillTracker:
         else:
             state = advance(g, state, bars, resume, end)
             new_checkpoint = t.checkpoint is None
-        may_emit = t.tracked or (wm is not None and g.formed_at >= wm)
+        # Announce the fills of gaps in the live window, where #15 announces formed and revised: a
+        # gap it just revised (its checkpoint no longer matches) or formed after a failed poll is
+        # new to this tracker but not old. No wm (a deploy) and no old gaps (a backfill, which ends
+        # 7 days before the data) announce nothing.
+        may_emit = t.tracked or (wm is not None and g.formed_at >= wm - FILL_RESCAN)
+        read_at = t.checkpoint[0] if t.checkpoint else None
         return FillWrite(g, t.break_kind, result_of(g, state), checkpoint_at, checkpoint,
-                         new_checkpoint, may_emit)  # fmt: skip
+                         new_checkpoint, may_emit, True, read_at)  # fmt: skip
 
     def _warn(self, instrument: Instrument, needs: int) -> None:
         if self._warned.get(instrument.id, 0) != needs:
@@ -157,11 +163,19 @@ def track_history(
     *,
     since: datetime | None,
     dry_run: bool,
+    available_from: datetime | None = None,
 ) -> FillReport:
     """Every computed gap's fill state from its scan start to `data_end`, by month. Writes no
-    events. Call it outside any transaction: `months` may open its own connections."""
+    events. Call it outside any transaction: `months` may open its own connections.
+    `available_from` is the first minute `months` can supply (None: all of it). A gap that starts
+    before it would get a wrong state, so it is reported as `needs_history` and not written, as
+    the live tracker does."""
     gaps = [t.gap for t in store.computed(instrument.id, since)]
     gaps = [g for g in gaps if g.problem() is None]
+    needs = 0
+    if available_from is not None:
+        needs = sum(1 for g in gaps if g.scan_from < available_from)
+        gaps = [g for g in gaps if g.scan_from >= available_from]
     cp = checkpoint_time(data_end)
     states: dict[int, FillState] = {g.id: FillState.start(g) for g in gaps}
     checkpoints: dict[int, tuple[datetime, FillState]] = {
@@ -190,8 +204,12 @@ def track_history(
     filled, partial, open_ = _count(list(results.values()))
     changed = 0
     if not dry_run:
-        changed = store.save(instrument, writes, data_end, emit_events=False).rows_changed
-    return FillReport(instrument.key, data_end, len(gaps), changed, 0, 0, filled, partial, open_)
+        changed = store.save(
+            instrument, writes, data_end, emit_events=False, history=True
+        ).rows_changed
+    return FillReport(
+        instrument.key, data_end, len(gaps), changed, 0, needs, filled, partial, open_
+    )
 
 
 class GapFillJob:

@@ -158,25 +158,20 @@ def test_no_events_for_minor_gaps_or_fvgs() -> None:
     assert {g.status for g in rig.store.gaps.values()} == {GapStatus.FILLED}
 
 
-def test_events_only_for_gaps_tracked_before_or_formed_after_the_watermark() -> None:
-    rig = Rig()
+def test_events_only_for_gaps_tracked_before_or_formed_near_the_watermark() -> None:
+    rig = Rig(start=at(5))
     rig.load({at(19, 9): (103.0, 104.0, 99.0, 100.0)})
-    rig.store.add_session_gap(ES, FORMED)  # in the data before any run
+    rig.store.add_session_gap(ES, at(5, 1, 1))  # in the data before any run
     rig.track(at(21))  # the first run ever: the fill is not announced
     assert rig.store.events == []
-    # A gap that formed before the watermark (Dec 21) but is new to the tracker: no burst.
-    rig.store.add_session_gap(ES, at(15, 1, 1), zone_low=100.0, zone_high=110.0)
+    # A gap that formed long before the watermark (Dec 21) but is new to the tracker: no burst.
+    rig.store.add_session_gap(ES, at(10, 1, 1), zone_low=100.0, zone_high=110.0)
     rig.track(at(22))
     assert rig.store.events == []
     # A gap that formed after the watermark and fills: announced.
     late = at(22, 1, 1)
-    rig.put(
-        series(
-            rig.start,
-            rig.end,
-            {at(19, 9): (103.0, 104.0, 99.0, 100.0), at(22, 2): (103, 104, 99, 100)},
-        )
-    )
+    over = {at(19, 9): (103.0, 104.0, 99.0, 100.0), at(22, 2): (103.0, 104.0, 99.0, 100.0)}
+    rig.put(series(rig.start, rig.end, over))
     rig.store.add_session_gap(ES, late)
     rig.track(at(22, 6))
     assert rig.actions() == ["filled"]
@@ -237,6 +232,35 @@ def test_a_run_that_ends_before_the_watermark_is_skipped() -> None:
     assert r.skipped
     assert len(rig.store.saves) == saves
     assert rig.store.marks[ES.id] == at(21)
+
+
+def test_a_gap_revised_by_session_gaps_and_filled_again_announces_the_fill() -> None:
+    rig = Rig()
+    rig.load({at(20, 9): (103.0, 104.0, 99.0, 100.0)})
+    gid = rig.store.add_session_gap(ES, at(16, 23, 1))  # inside the live window
+    rig.track(at(19))
+    rig.track(at(21))
+    assert rig.actions() == ["filled"]
+    rig.store.revise(gid, zone_high=111.0)  # #15: a new zone, the row reset to open
+    rig.track(at(21, 1))
+    assert rig.actions() == ["filled", "filled"]
+
+
+def test_nothing_is_announced_by_a_deploy_or_by_a_live_run_after_history() -> None:
+    rig = Rig()
+    rig.load({at(20, 9): (103.0, 104.0, 99.0, 100.0), at(21, 9): (103.0, 104.0, 94.0, 95.0)})
+    rig.store.add_session_gap(ES, FORMED)
+    rig.store.add_session_gap(ES, FORMED, zone_low=94.0, zone_high=99.0)
+    rig.track(at(21, 12))  # a deploy: no watermark
+    assert rig.store.events == []
+    hist = Rig()
+    hist.candles = rig.candles
+    hist.store.add_session_gap(ES, FORMED)
+    hist.store.add_session_gap(ES, FORMED, zone_low=94.0, zone_high=99.0)
+    track_history(hist.store, MonthSplitter(rig.candles), ES, at(21, 12), since=None, dry_run=False)
+    hist.tracker = FillTracker(hist.store, MinutesOf(rig.candles), rig.candles)
+    hist.tracker.track(ES, at(21, 13), emit_events=True)
+    assert hist.store.events == []
 
 
 # History equals live ---------------------------------------------------------------------------
@@ -382,3 +406,65 @@ def test_the_job_tracks_polls_that_stored_something_and_survives_a_failure(
         )
     assert tracker.calls == [(CME_BTC.key, end, True), (ES.key, end, True)]
     assert any("gap fills for" in m for m in caplog.messages)
+
+
+# The archive is missing: history may not write what it cannot see ---------------------------
+
+
+def test_history_without_the_archive_leaves_older_gaps_to_gaps_fills() -> None:
+    rig = Rig(start=at(1), end=at(22, 14))  # Postgres's 1m bars start Dec 1
+    # The gap formed and filled on Nov 20, in minutes that exist only in the archive.
+    old = rig.store.add_session_gap(ES, at(20, 0, 1, month=11))
+    new = rig.store.add_session_gap(ES, FORMED)
+    rig.load({at(20, 9): (103.0, 104.0, 99.0, 100.0)})
+    report = track_history(
+        rig.store, MonthSplitter(rig.candles), ES, at(21), since=None, dry_run=False,
+        available_from=at(1),
+    )  # fmt: skip
+    assert (report.needs_history, report.tracked) == (1, 1)
+    assert old not in rig.store.checkpoints
+    assert rig.store.row(old).status is GapStatus.OPEN
+    assert rig.store.row(new).status is GapStatus.FILLED
+    # Live runs keep flagging it and never announce a fill of a month ago.
+    live = rig.track(at(22))
+    assert live.needs_history == 1
+    assert rig.actions() == []
+
+
+# A backfill racing the live worker ----------------------------------------------------------
+
+
+def test_a_history_run_behind_the_watermark_writes_only_checkpoints() -> None:
+    rig = Rig()
+    rig.load({at(20, 9): (103.0, 104.0, 99.0, 100.0)})
+    gid = rig.store.add_session_gap(ES, FORMED)
+    rig.track(at(19))
+    rig.track(at(21))  # the worker is ahead: filled, and announced
+    assert rig.actions() == ["filled"]
+    # A backfill that fixed its end at Dec 20 06:00 saves late: the row must not go back to open.
+    track_history(rig.store, MonthSplitter(rig.candles), ES, at(20, 6), since=None, dry_run=False)
+    assert rig.store.row(gid).status is GapStatus.FILLED
+    assert rig.store.checkpoints[gid].state.filled_at is None  # its checkpoint, as of Dec 20 06:00
+    assert rig.store.marks[ES.id] == at(21)
+    rig.track(at(21, 6))  # the next live run resumes from the checkpoint: no second event
+    assert rig.actions() == ["filled"]
+    assert rig.store.row(gid).status is GapStatus.FILLED
+
+
+def test_a_live_run_that_read_before_a_history_save_does_not_overwrite_it() -> None:
+    rig = Rig()
+    rig.load({at(20, 9): (103.0, 104.0, 99.0, 100.0)})
+    gid = rig.store.add_session_gap(ES, FORMED)
+    rig.track(at(19))
+    before = rig.store.checkpoints[gid].checkpoint_at
+    rig.store.before_save = lambda: track_history(
+        rig.store, MonthSplitter(rig.candles), ES, at(21), since=None, dry_run=False
+    )
+    rig.track(at(21, 2))  # read the old checkpoint; a backfill saves; then this save is dropped
+    cp = rig.store.checkpoints[gid]
+    assert cp.checkpoint_at == checkpoint_time(at(21))
+    assert cp.checkpoint_at != before
+    assert rig.store.row(gid).status is GapStatus.FILLED  # the backfill's row, untouched
+    again = rig.track(at(21, 3))  # the next run redoes it from the backfill's checkpoint
+    assert again.changed == 0
+    assert rig.actions() == []

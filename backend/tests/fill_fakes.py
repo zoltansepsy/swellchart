@@ -188,19 +188,29 @@ class MemoryFillStore:
         tracked_until: datetime,
         *,
         emit_events: bool,
+        history: bool = False,
     ) -> FillSaveResult:
         if self.before_save is not None:
             hook, self.before_save = self.before_save, None
             hook()
         self.saves.append((instrument.id, len(writes), emit_events))
         changed = checkpoints = stale = events = 0
+        mark = self.marks.get(instrument.id)
+        rows = not (history and mark is not None and mark > tracked_until)
         for w in writes:
             row = self.gaps.get(w.gap.id)
             if row is None or row.identity() != w.gap.identity():
                 stale += 1
                 continue
+            stored = self.checkpoints.get(row.id)
+            stored_at = (
+                stored.checkpoint_at if stored and stored.identity == row.identity() else None
+            )
+            if w.guard and stored_at != w.read_checkpoint_at:
+                stale += 1
+                continue
             res = w.result
-            if (row.status, row.fill_pct, row.filled_at, row.max_excursion) != (
+            if rows and (row.status, row.fill_pct, row.filled_at, row.max_excursion) != (
                 res.status, res.fill_pct, res.filled_at, res.max_excursion,
             ):  # fmt: skip
                 action = fill_action(row.status, res.status)

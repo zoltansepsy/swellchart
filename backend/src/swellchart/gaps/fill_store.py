@@ -43,7 +43,11 @@ class FillWrite:
     checkpoint_at: datetime
     checkpoint: FillState
     new_checkpoint: bool  # differs from the stored one: upsert gap_fill
-    may_emit: bool  # tracked before, or formed at or after the previous watermark
+    may_emit: bool  # tracked before, or formed shortly before the previous watermark
+    # A live write is a compare-and-set on the checkpoint it read (None: it read none): if the
+    # stored one is another (a backfill wrote it meanwhile), the gap is left to the next run.
+    guard: bool = False
+    read_checkpoint_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,11 +77,15 @@ class FillStore(Protocol):
         tracked_until: datetime,
         *,
         emit_events: bool,
+        history: bool = False,
     ) -> FillSaveResult:
         """Writes the fill fields, checkpoints and events, and moves the watermark up to
         `tracked_until`. A write whose gap vanished or changed identity since it was read is
-        dropped. Events: `fill_action(stored status, new status)` for primary session gaps, when
-        `emit_events` and the write `may_emit`."""
+        dropped, and so is a guarded one whose checkpoint changed. A `history` save whose
+        `tracked_until` is behind the stored watermark (a live run got ahead of it) writes the
+        checkpoints only: the next live run resumes from them and writes the rows. Events:
+        `fill_action(stored status, new status)` for primary session gaps, when `emit_events` and
+        the write `may_emit`."""
         ...
 
 
@@ -186,6 +194,7 @@ class PostgresFillStore:
         tracked_until: datetime,
         *,
         emit_events: bool,
+        history: bool = False,
     ) -> FillSaveResult:
         # Everything was read before this call. Each batch is one short transaction under the
         # session-gap lock and then ours (always in this order), and takes no second pool
@@ -198,7 +207,14 @@ class PostgresFillStore:
                     conn.execute(
                         "select pg_advisory_xact_lock(%s::int, %s::int)", [ns, instrument.id]
                     )
-                c, k, s, e = self._save_batch(conn, instrument, batch, emit_events)
+                rows = True
+                if history:
+                    mark = conn.execute(
+                        "select tracked_until from gap_fill_watermark where instrument_id = %s",
+                        [instrument.id],
+                    ).fetchone()
+                    rows = mark is None or mark[0] <= tracked_until
+                c, k, s, e = self._save_batch(conn, instrument, batch, emit_events, rows)
                 changed, checkpoints, stale, events = (
                     changed + c,
                     checkpoints + k,
@@ -217,7 +233,11 @@ class PostgresFillStore:
 
     @staticmethod
     def _save_batch(
-        conn: Any, instrument: Instrument, batch: Sequence[FillWrite], emit_events: bool
+        conn: Any,
+        instrument: Instrument,
+        batch: Sequence[FillWrite],
+        emit_events: bool,
+        rows: bool,
     ) -> tuple[int, int, int, int]:
         if not batch:
             return 0, 0, 0, 0
@@ -225,8 +245,13 @@ class PostgresFillStore:
             r[0]: r
             for r in conn.execute(
                 "select id, formed_at, direction, zone_low, zone_high, fill_target, "
-                "contract_symbol, status, fill_pct, filled_at, max_excursion "
-                "from gap where id = any(%s)",
+                "contract_symbol, status, fill_pct, filled_at, max_excursion, "
+                "(select case when f.formed_at = g.formed_at and f.direction = g.direction "
+                "and f.zone_low = g.zone_low and f.zone_high = g.zone_high "
+                "and f.fill_target = g.fill_target "
+                "and f.contract_symbol is not distinct from g.contract_symbol "
+                "then f.checkpoint_at end from gap_fill f where f.gap_id = g.id) "
+                "from gap g where id = any(%s)",
                 [[w.gap.id for w in batch]],
             ).fetchall()
         }
@@ -239,8 +264,11 @@ class PostgresFillStore:
             if r is None or (r[1], Direction(r[2]), r[3], r[4], r[5], r[6]) != w.gap.identity():
                 stale += 1
                 continue
+            if w.guard and r[11] != w.read_checkpoint_at:
+                stale += 1
+                continue
             res = w.result
-            if (GapStatus(r[7]), r[8], r[9], r[10]) != (
+            if rows and (GapStatus(r[7]), r[8], r[9], r[10]) != (
                 res.status, res.fill_pct, res.filled_at, res.max_excursion
             ):  # fmt: skip
                 updates.append(
