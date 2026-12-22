@@ -104,16 +104,19 @@ Newest first. Each entry says what was decided, why, and what would change it.
   not from nothing, so it moves to rank 2.
 - **Test seeds are opt-in.** `Providers` no longer seeds `scn-1`; tests and stories that open the
   inspector pass `seed={withSelectedScenario()}`.
-- **Performance with overlays**: `pnpm perf:chart` now runs the 50k-bar
-  chart without and with five counts in the same run (stories `FiftyThousandBarsNoCounts` and
-  `FiftyThousandBars`), and the layer times its own work as User Timing measures
+- **Performance with overlays**: `pnpm perf:chart` runs the 50k-bar chart without any overlay
+  (`FiftyThousandBarsNoOverlays`) and with five counts plus the gap, FVG and pivot layers
+  (`FiftyThousandBars`) in the same run, and the layer times its own work as User Timing measures
   (`scenario:updateAllViews`, `scenario:draw`, on when `window.__scenarioPerf` is set). One run on
-  the shared VPS, frames over 25 ms while panning and zooming (p95): default panes 27 % without
-  and 32 % with (33.4 ms both); all panes 49 % without and 49 % with (50 ms and 33.4 ms). The
-  layer's own cost over the 4 s pan: `updateAllViews` 0.018 ms a call (about 26 ms in all, max
-  0.2 ms), `draw` 0.10 ms a call (30 to 35 ms in all, max 0.8 ms). A forming tick syncs in
-  2.3 to 2.7 ms either way. The gates (80 % and 50 ms) are unchanged. The in-progress ends are
-  found with a scan from the wave's start on every tick, which is not visible in these numbers.
+  the shared VPS, frames over 25 ms while panning (p95 33.4 ms in all four runs): default panes
+  39 of 195 without and 54 of 178 with; all panes 66 of 160 without and 71 of 151 with. The
+  scenario layer's own cost: `updateAllViews` 0.02 ms a call (28 to 34 ms in all), `draw` 0.09 to
+  0.10 ms a call (27 to 37 ms in all, max 0.3 ms). The gates (80 % and 50 ms) are unchanged. The
+  in-progress ends are found with a scan from the wave's start on every tick, which is not visible
+  in these numbers.
+- **Integration with #18 (gap overlays).** Both layers render in one fragment in `ChartScreen`.
+  The gap click handler and hover card read `ChartState.hovered` when the library gives no hover
+  info (touch taps), and band x positions use the shared `controller.timeToLogical`.
 
 ## 2026-12-22 · Multi-timeframe nesting, target clusters, confluence and the analysis summary (M5·1, #22)
 
