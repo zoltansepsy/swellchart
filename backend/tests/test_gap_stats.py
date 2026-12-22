@@ -5,6 +5,7 @@ import pytest
 from swellchart.domain import Direction, GapKind, GapTier, Timeframe
 from swellchart.gaps.stats import (
     DAY,
+    FillRate,
     Observation,
     StatsRow,
     fill_rates,
@@ -22,7 +23,7 @@ def obs(filled: list[int], open_: list[int]) -> list[Observation]:
     return [Observation(h * H, True) for h in filled] + [Observation(h * H, False) for h in open_]
 
 
-def rate(rates: list, key: str):  # type: ignore[no-untyped-def]
+def rate(rates: list[FillRate], key: str) -> FillRate:
     return next(r for r in rates if r.horizon == key)
 
 
