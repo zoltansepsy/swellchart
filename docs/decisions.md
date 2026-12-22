@@ -28,8 +28,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
   and streams internally (`client.beta.messages.stream`, `get_final_message`), at most 16,000
   output tokens, no sampling parameters (the current API rejects them). Server-side refusal
   fallback (`server-side-fallback-2026-07-01`, `fallbacks="default"`) is on for the models that
-  offer it, so a turn the main model declines can still be answered; a turn still refused gets a
-  fixed reply. The system prompt and tools are cached (`cache_control`). Tool inputs are small,
+  offer it (the list in Anthropic's "Refusals and fallback" guide; choosing another model logs a
+  warning), so a turn the main model declines can still be answered; a turn still refused gets a
+  fixed reply. After a switch partway through a reply, the declined model's thinking and tool
+  calls are dropped and not run. A reply is finished only with `end_turn` or `stop_sequence`. The system prompt and tools are cached (`cache_control`). Tool inputs are small,
   so `eager_input_streaming` stays off and `strict` schemas validate them on the API side; they
   are validated again with pydantic. The copilot is only for Claude models that take adaptive
   thinking and effort (the 5 family).
@@ -39,28 +41,46 @@ Newest first. Each entry says what was decided, why, and what would change it.
   is append-only and thinking blocks are passed back unchanged; earlier turns are replayed as
   their question and final answer text only (last 10 turns, at most 40,000 chars). An answer is
   cut at 20,000 characters, what a stored message holds.
-- **Number check.** Masked first: citations, scenario ids, instrument keys, URLs, dates, times,
-  durations and timeframes (4h, 7 days, 100 bars; lowercase m is minutes, M is millions),
-  ordinals, versions, id references (`gap 4512`, `#12`) and list markers. Then checked: every
-  percent (%, percent, bps), ratio (×, x, R, N:1, 1:N), currency amount, decimal, and bare
-  integer of 100 or more that is not a year (1990–2100). Bare integers under 100 are not
-  checked: they are counts, ranks and wave labels. A number matches when a tool value of this
-  turn, or a number in the question, equals it after rounding or truncating to its last shown
-  digit, or (prices and plain numbers of 100 or more) is within 0.05 %. A percent matches a
-  fraction or a percent. Numbers inside tool-result strings count too ("1.618 × 1"). The first
+- **Number check.** Revised after the PR #64 review. When a form is ambiguous it is checked, not
+  skipped. Masked first: ids in citations that hold only ids, scenario ids, instrument keys, index
+  names (S&P 500), URLs, dates, times, durations and timeframes (at most three digits, never
+  money; lowercase m is minutes only for a timeframe's number), ordinals, versions and list
+  markers. Text is normalised first (full-width digits, unicode spaces and dashes, invisible
+  characters, thousands separators). Then checked: every percent (%, per cent, percentage points,
+  bps), ratio (×, x, R, N:1, 1:N, "R:R of 4"), amount with a currency sign, code or word, decimal,
+  and bare integer of 100 or more, whatever letters touch it. A range's scale and unit apply to
+  both ends ("$93–95k"). Not checked: bare integers under 100 (counts, ranks, wave labels), a
+  year from 1990 to 2100 only where the words say so ("in 2025", "the 2024 halving"), and numbers
+  written out in words. "1:10" is a ratio unless a time zone or am/pm follows. An id outside
+  brackets ("gap 4512") is checked like any number; the id the user asked from is known.
+  A number matches when a supporting value equals it after rounding or truncating to its last
+  shown digit; prices and plain numbers of 100 or more may also be 0.05 % off. A percentage is
+  compared only with written percentages and with fractions × 100; a ratio or a fraction is never
+  a whole number of a tool result (a rank or a count does not support "3x" or "3 %"). The first
   failure triggers one regeneration naming the numbers; a second failure replaces them with
-  "[removed]" and adds the note "Some numbers could not be matched to the app's data and were
-  removed." The check proves a number exists in this turn's data, not that it is the right one:
-  with 300 candles in the pool almost any price in the traded range passes. "1:25" reads as a
-  time, not a ratio.
+  "[removed]" and adds a note. The check proves a number exists in this turn's data, not that it
+  is the right one: with 300 candles in the pool almost any price in the traded range passes.
+- **The model's own sizing arguments support nothing.** `compute_sizing` repeats its arguments, so
+  its result counts only when every argument the model passed is in the question or in another
+  result of the turn (exactly, or to 0.05 % from 100 up). Otherwise only its figures that no
+  argument touched count (equity and risk from settings, funding), and nothing worked out from a
+  made-up entry, stop, equity, risk or leverage cap.
 - **Conversations and the cap.** Migration `20261222002600_copilot.sql`: `copilot_conversation`,
   `copilot_message`, `copilot_usage`, all personal (RLS on, no browser grants, "own rows"
-  policies as for the other per-user tables). The cap counts one per chat request that reaches
-  the model, refused and incomplete turns included; tool rounds and the regeneration do not
-  count extra; requests rejected before the model, and turns where the model service fails
-  (502/503), do not count. The day is the UTC date; the count resets at 00:00 UTC. A 429 has
+  policies as for the other per-user tables). The cap counts one per chat request that spends
+  tokens, refused, incomplete and failed turns included; tool rounds and the regeneration do not
+  count extra. A message is given back only when the turn spent no tokens (rejected before the
+  model, or the service failed on the first call): otherwise retries during an outage would cost
+  money without limit. The day is the UTC date; the count resets at 00:00 UTC. A 429 has
   `code: daily_cap`, `limit` and `resets_at`. Deleting a conversation keeps the count. Tokens
-  are recorded per user and day.
+  are recorded per user and day, every attempt of a fallback included (`usage.iterations`), also
+  for turns that fail or cannot be saved. A call cut off in mid-stream records what had been
+  reported by then: its input, but not most of its output, which the API reports at the end.
+- **Parallel chats.** A user has at most 2 chats in progress (429 `chat_in_progress`, not
+  counted), and chats run on their own 8 threads, so a long turn never takes the threads other
+  routes need. Further chats wait for a thread. Both limits are per API process.
+- **Older messages.** `GET /copilot/conversations/{id}` takes `before` (a message id) with
+  `limit`; `has_more` means older messages exist.
 - **The key.** `ANTHROPIC_API_KEY` from the environment only; without it `POST /copilot/chat`
   answers 503 and nothing is counted. It is never logged or stored; logs carry tool names, token
   counts and the check status, never questions or answers.

@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from swellchart.api.copilot import get_chat_model, get_copilot_data
+from swellchart.api.copilot import ChatSlots, get_chat_model, get_chat_slots, get_copilot_data
 from swellchart.api.gaps import get_now
 from swellchart.copilot.model import ModelUnavailableError, Usage
 from swellchart.copilot.store import MemoryConversationStore, get_conversation_store
@@ -184,24 +187,72 @@ def test_a_cap_of_zero_turns_the_copilot_off(
     assert ask(client, trader).status_code == 429
 
 
-def test_a_model_failure_is_not_counted(
+def today(store: MemoryConversationStore) -> tuple[int, Usage]:
+    return store.usage[(TRADER_ID, NOW.date())]
+
+
+def test_a_failure_before_any_tokens_is_not_counted(
     client: TestClient, store: MemoryConversationStore, trader: Headers
 ) -> None:
-    model(client, [tool_reply(("list_plans", {})), ModelUnavailableError(503, "Model down.")])
+    model(client, [ModelUnavailableError(503, "Model down.")])
     response = ask(client, trader)
     assert (response.status_code, response.json()["detail"]) == (503, "Model down.")
-    assert store.used(TRADER_ID, NOW.date()) == 0
-    assert store.usage[(TRADER_ID, NOW.date())][1] == Usage(10, 5)
+    assert today(store) == (0, Usage())
     assert store.list_conversations(TRADER_ID, 10) == []
 
 
-def test_an_unexpected_failure_is_not_counted(
+@pytest.mark.parametrize(
+    ("replies", "spent"),
+    [
+        ([tool_reply(("list_plans", {})), ModelUnavailableError(503, "down")], Usage(10, 5)),
+        ([ModelUnavailableError(503, "down", Usage(7, 1))], Usage(7, 1)),
+    ],
+)
+def test_a_failure_after_tokens_were_spent_counts(
+    client: TestClient,
+    store: MemoryConversationStore,
+    trader: Headers,
+    replies: list[Reply],
+    spent: Usage,
+) -> None:
+    model(client, replies)
+    assert ask(client, trader).status_code == 503
+    assert today(store) == (1, spent)
+    assert store.list_conversations(TRADER_ID, 10) == []
+
+
+def test_an_unexpected_failure_before_any_tokens_is_not_counted(
     client: TestClient, store: MemoryConversationStore, trader: Headers
 ) -> None:
     model(client, [RuntimeError("boom")])
     with pytest.raises(RuntimeError):
         ask(client, trader)
-    assert store.used(TRADER_ID, NOW.date()) == 0
+    assert today(store) == (0, Usage())
+
+
+def test_an_unexpected_failure_after_tokens_counts(
+    client: TestClient, store: MemoryConversationStore, trader: Headers
+) -> None:
+    model(client, [tool_reply(("list_plans", {})), RuntimeError("boom")])
+    with pytest.raises(RuntimeError):
+        ask(client, trader)
+    assert today(store) == (1, Usage(10, 5))
+
+
+def test_a_turn_that_cannot_be_saved_records_its_tokens(
+    client: TestClient,
+    store: MemoryConversationStore,
+    trader: Headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(*_: object) -> None:
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(store, "save_turn", fail)
+    model(client, [text_reply("a")])
+    with pytest.raises(RuntimeError):
+        ask(client, trader)
+    assert today(store) == (1, Usage(10, 5))
 
 
 def test_a_conversation_deleted_during_the_turn(
@@ -216,7 +267,115 @@ def test_a_conversation_deleted_during_the_turn(
 
     model(client, [delete_then_answer])
     assert ask(client, trader, conversation_id=id_).status_code == 404
-    assert store.used(TRADER_ID, NOW.date()) == 2
+    assert today(store) == (2, Usage(20, 10))
+
+
+@pytest.mark.parametrize("message", ["\x1c", " \x1c\x1f ", "\u200b\u200b", "\x07"])
+def test_a_message_without_text_is_refused(
+    client: TestClient, store: MemoryConversationStore, trader: Headers, message: str
+) -> None:
+    fake = model(client, [])
+    assert ask(client, trader, message).status_code == 422
+    assert fake.requests == []
+    assert store.used(TRADER_ID, NOW.date()) == 0
+
+
+def test_older_messages_are_paged_with_before(
+    client: TestClient, store: MemoryConversationStore, trader: Headers
+) -> None:
+    model(client, [text_reply("a"), text_reply("b"), text_reply("c")])
+    id_ = ask(client, trader, "one").json()["conversation"]["id"]
+    ask(client, trader, "two", conversation_id=id_)
+    ask(client, trader, "three", conversation_id=id_)
+    url = f"/copilot/conversations/{id_}"
+    newest = client.get(url, params={"limit": 4}, headers=trader).json()
+    assert [m["content"] for m in newest["messages"]] == ["two", "b", "three", "c"]
+    assert newest["has_more"]
+    before = newest["messages"][0]["id"]
+    older = client.get(url, params={"limit": 4, "before": before}, headers=trader).json()
+    assert [m["content"] for m in older["messages"]] == ["one", "a"]
+    assert not older["has_more"]
+    assert client.get(url, params={"before": 0}, headers=trader).status_code == 422
+
+
+def test_two_chats_at_once_and_the_other_routes_still_answer(
+    client: TestClient, store: MemoryConversationStore, trader: Headers
+) -> None:
+    release = threading.Event()
+    running = threading.Semaphore(0)
+
+    def slow(_: object) -> Any:
+        running.release()
+        assert release.wait(10)
+        return text_reply("done")
+
+    model(client, [slow, slow, text_reply("after")])
+    with ThreadPoolExecutor(2) as threads:
+        held = [threads.submit(ask, client, trader) for _ in range(2)]
+        try:
+            assert running.acquire(timeout=10)
+            assert running.acquire(timeout=10)
+            third = ask(client, trader)
+            assert third.status_code == 429
+            assert third.json()["detail"]["code"] == "chat_in_progress"
+            assert client.get("/health").status_code == 200
+            assert client.get("/copilot/usage", headers=trader).json()["used"] == 2
+        finally:
+            release.set()
+        assert [f.result().status_code for f in held] == [200, 200]
+    assert ask(client, trader).status_code == 200
+
+
+@pytest.mark.parametrize("failure", [ModelUnavailableError(503, "down"), RuntimeError("boom")])
+def test_a_failed_chat_frees_its_slot(
+    client: TestClient, store: MemoryConversationStore, trader: Headers, failure: Exception
+) -> None:
+    slots = ChatSlots(per_user=1)
+    cast(FastAPI, client.app).dependency_overrides[get_chat_slots] = lambda: slots
+    model(client, [failure])
+    if isinstance(failure, ModelUnavailableError):
+        assert ask(client, trader).status_code == 503
+    else:
+        with pytest.raises(RuntimeError):
+            ask(client, trader)
+    assert slots.running(TRADER_ID) == 0
+    model(client, [text_reply("ok")])
+    assert ask(client, trader).status_code == 200
+
+
+def test_a_cancelled_chat_holds_its_slot_until_its_thread_ends() -> None:
+    """A request can be cancelled while its turn runs; the turn goes on, and so does the count."""
+    release = threading.Event()
+    started = threading.Event()
+
+    def turn() -> None:
+        started.set()
+        assert release.wait(10)
+
+    async def scenario() -> None:
+        slots = ChatSlots(per_user=1, threads=1)
+        first = asyncio.create_task(slots.run(TRADER_ID, turn))
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        # Another user waits for the one chat thread, and gives up: that slot is freed.
+        waiting = asyncio.create_task(slots.run(ADMIN_ID, turn))
+        await asyncio.sleep(0.01)
+        waiting.cancel()
+        first.cancel()
+        await asyncio.sleep(0.01)
+        assert slots.running(ADMIN_ID) == 0
+        assert slots.running(TRADER_ID) == 1
+        with pytest.raises(HTTPException) as refused:
+            await slots.run(TRADER_ID, turn)
+        assert refused.value.status_code == 429
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        release.set()
+        async with asyncio.timeout(10):
+            while slots.running(TRADER_ID):
+                await asyncio.sleep(0.01)
+
+    asyncio.run(scenario())
 
 
 def test_a_refused_turn_counts(

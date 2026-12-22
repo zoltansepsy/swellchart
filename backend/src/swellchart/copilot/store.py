@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 from psycopg.rows import dict_row
@@ -18,9 +18,7 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.copilot.model import Usage
 from swellchart.db import exact_connection, get_pool
-
-Role = Literal["user", "assistant"]
-TurnStatus = Literal["answered", "refused", "incomplete"]
+from swellchart.domain import ChatRole, TurnStatus
 
 
 @dataclass(frozen=True)
@@ -35,7 +33,7 @@ class Conversation:
 class StoredMessage:
     id: int
     conversation_id: int
-    role: Role
+    role: ChatRole
     content: str
     status: TurnStatus | None
     number_check: dict[str, Any] | None
@@ -79,9 +77,10 @@ class ConversationStore(Protocol):
         ...
 
     def messages(
-        self, user_id: UUID, conversation_id: int, limit: int
+        self, user_id: UUID, conversation_id: int, limit: int, before: int | None = None
     ) -> tuple[list[StoredMessage], bool]:
-        """The newest `limit` messages, oldest first, and whether older ones exist."""
+        """The newest `limit` messages (older than message `before`, if given), oldest first, and
+        whether older ones exist."""
         ...
 
     def delete_conversation(self, user_id: UUID, conversation_id: int) -> bool: ...
@@ -90,8 +89,12 @@ class ConversationStore(Protocol):
         """Counts one message; the new count, or None when the cap is reached."""
         ...
 
-    def release(self, user_id: UUID, day: date, usage: Usage) -> None:
-        """Gives one count back (not below 0) and records the tokens spent."""
+    def release(self, user_id: UUID, day: date) -> None:
+        """Gives one count back (not below 0): for a message that spent no tokens."""
+        ...
+
+    def record(self, user_id: UUID, day: date, usage: Usage) -> None:
+        """Records the tokens of a turn that was not saved. Its message stays counted."""
         ...
 
     def used(self, user_id: UUID, day: date) -> int: ...
@@ -110,6 +113,17 @@ _TOKENS = (
     "cache_read_tokens = cache_read_tokens + %(read)s, "
     "cache_write_tokens = cache_write_tokens + %(write)s"
 )
+
+
+def _stored(row: dict[str, Any]) -> StoredMessage:
+    status = row["status"]
+    return StoredMessage(
+        **{
+            **row,
+            "role": ChatRole(row["role"]),
+            "status": None if status is None else TurnStatus(status),
+        }
+    )
 
 
 def _token_params(usage: Usage) -> dict[str, int]:
@@ -150,16 +164,23 @@ class PostgresConversationStore:
             return [Conversation(**r) for r in cur.fetchall()]
 
     def messages(
-        self, user_id: UUID, conversation_id: int, limit: int
+        self, user_id: UUID, conversation_id: int, limit: int, before: int | None = None
     ) -> tuple[list[StoredMessage], bool]:
         with exact_connection(self._pool()) as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 f"select {_MESSAGE} from copilot_message "  # noqa: S608
-                "where user_id = %s and conversation_id = %s order by id desc limit %s",
-                [user_id, conversation_id, limit + 1],
+                "where user_id = %(user)s and conversation_id = %(conversation)s "
+                "and (%(before)s::bigint is null or id < %(before)s) "
+                "order by id desc limit %(limit)s",
+                {
+                    "user": user_id,
+                    "conversation": conversation_id,
+                    "before": before,
+                    "limit": limit + 1,
+                },
             )
             rows = cur.fetchall()
-        return [StoredMessage(**r) for r in reversed(rows[:limit])], len(rows) > limit
+        return [_stored(r) for r in reversed(rows[:limit])], len(rows) > limit
 
     def delete_conversation(self, user_id: UUID, conversation_id: int) -> bool:
         with exact_connection(self._pool()) as conn:
@@ -182,11 +203,19 @@ class PostgresConversationStore:
             ).fetchone()
         return None if row is None else int(row[0])
 
-    def release(self, user_id: UUID, day: date, usage: Usage) -> None:
+    def release(self, user_id: UUID, day: date) -> None:
         with exact_connection(self._pool()) as conn:
             conn.execute(
-                "update copilot_usage set messages = greatest(messages - 1, 0), "  # noqa: S608
-                f"{_TOKENS} where user_id = %(user)s and day = %(day)s",
+                "update copilot_usage set messages = greatest(messages - 1, 0) "
+                "where user_id = %s and day = %s",
+                [user_id, day],
+            )
+
+    def record(self, user_id: UUID, day: date, usage: Usage) -> None:
+        with exact_connection(self._pool()) as conn:
+            conn.execute(
+                f"update copilot_usage set {_TOKENS} "  # noqa: S608
+                "where user_id = %(user)s and day = %(day)s",
                 {**_token_params(usage), "user": user_id, "day": day},
             )
 
@@ -258,9 +287,7 @@ class PostgresConversationStore:
         assert question is not None  # noqa: S101
         assert reply is not None  # noqa: S101
         assert conversation is not None  # noqa: S101
-        return SavedTurn(
-            Conversation(**conversation), StoredMessage(**question), StoredMessage(**reply)
-        )
+        return SavedTurn(Conversation(**conversation), _stored(question), _stored(reply))
 
 
 def get_conversation_store() -> ConversationStore:
@@ -291,11 +318,15 @@ class MemoryConversationStore:
         return sorted(mine, key=lambda c: (c.updated_at, c.id), reverse=True)[:limit]
 
     def messages(
-        self, user_id: UUID, conversation_id: int, limit: int
+        self, user_id: UUID, conversation_id: int, limit: int, before: int | None = None
     ) -> tuple[list[StoredMessage], bool]:
         if self.get_conversation(user_id, conversation_id) is None:
             return [], False
-        rows = [m for m in self.stored if m.conversation_id == conversation_id]
+        rows = [
+            m
+            for m in self.stored
+            if m.conversation_id == conversation_id and (before is None or m.id < before)
+        ]
         return rows[-limit:], len(rows) > limit
 
     def delete_conversation(self, user_id: UUID, conversation_id: int) -> bool:
@@ -313,18 +344,24 @@ class MemoryConversationStore:
         self.usage[(user_id, day)] = (count + 1, tokens)
         return count + 1
 
-    def release(self, user_id: UUID, day: date, usage: Usage) -> None:
+    def release(self, user_id: UUID, day: date) -> None:
         self.user_ids.append(user_id)
         if (user_id, day) in self.usage:
             count, tokens = self.usage[(user_id, day)]
-            self.usage[(user_id, day)] = (max(count - 1, 0), tokens + usage)
+            self.usage[(user_id, day)] = (max(count - 1, 0), tokens)
+
+    def record(self, user_id: UUID, day: date, usage: Usage) -> None:
+        self.user_ids.append(user_id)
+        if (user_id, day) in self.usage:
+            count, tokens = self.usage[(user_id, day)]
+            self.usage[(user_id, day)] = (count, tokens + usage)
 
     def used(self, user_id: UUID, day: date) -> int:
         self.user_ids.append(user_id)
         return self.usage.get((user_id, day), (0, Usage()))[0]
 
     def _message(
-        self, conversation_id: int, role: Role, content: str, at: datetime
+        self, conversation_id: int, role: ChatRole, content: str, at: datetime
     ) -> StoredMessage:
         self._next_message += 1
         return StoredMessage(
@@ -344,10 +381,10 @@ class MemoryConversationStore:
             conversation = replace(found, updated_at=at)
         self.conversations[conversation.id] = (user_id, conversation)
         question = replace(
-            self._message(conversation.id, "user", turn.question, at), topic=turn.topic
+            self._message(conversation.id, ChatRole.USER, turn.question, at), topic=turn.topic
         )
         reply = replace(
-            self._message(conversation.id, "assistant", turn.reply, at),
+            self._message(conversation.id, ChatRole.ASSISTANT, turn.reply, at),
             status=turn.status,
             number_check=turn.number_check,
             tool_calls=turn.tool_calls,

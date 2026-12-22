@@ -11,13 +11,18 @@ import json
 import logging
 import math
 import re
+import threading
 import time
+import unicodedata
+from collections.abc import Callable
+from concurrent.futures import CancelledError
 from datetime import UTC, datetime, timedelta
 from datetime import time as clock_time
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
@@ -49,10 +54,12 @@ from swellchart.copilot.store import (
     get_conversation_store,
 )
 from swellchart.copilot.tools import CopilotData, ToolBox, ToolContext
-from swellchart.domain import Timeframe
+from swellchart.db import AnalysisSettingsStore
+from swellchart.domain import ChatRole, Timeframe, TurnStatus
 from swellchart.env import Env, get_env
 from swellchart.planner.exchange import BYBIT_BTCUSDT_PERP
 from swellchart.settings import AnalysisSettings
+from swellchart.users import Member
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +67,8 @@ router = APIRouter(prefix="/copilot", tags=["copilot"])
 
 TITLE_CHARS = 80
 MAX_ID = 2**63 - 1  # a Postgres bigint
+CHATS_PER_USER = 2  # in progress at once
+CHAT_THREADS = 8  # for all users' chats, apart from the threads that serve every other route
 CITATION = re.compile(r"\[(scenario|gap|plan) ([A-Za-z0-9@._:-]{1,100})\]")
 
 ConversationStoreDep = Annotated[ConversationStore, Depends(get_conversation_store)]
@@ -112,6 +121,70 @@ def get_copilot_data(
 CopilotDataDep = Annotated[CopilotData, Depends(get_copilot_data)]
 
 
+class ChatSlots:
+    """A turn holds a thread for minutes. Chats run on their own threads, so other routes always
+    have some, and each user has only a few in progress. Per process."""
+
+    def __init__(self, per_user: int = CHATS_PER_USER, threads: int = CHAT_THREADS) -> None:
+        self.per_user = per_user
+        self._running: dict[UUID, int] = {}
+        self._lock = threading.Lock()  # a slot is taken on the event loop, freed on a thread
+        self._threads = CapacityLimiter(threads)
+
+    def running(self, user_id: UUID) -> int:
+        return self._running.get(user_id, 0)
+
+    def _take(self, user_id: UUID) -> bool:
+        with self._lock:
+            if self.running(user_id) >= self.per_user:
+                return False
+            self._running[user_id] = self.running(user_id) + 1
+            return True
+
+    def _free(self, user_id: UUID) -> None:
+        with self._lock:
+            self._running[user_id] -= 1
+            if not self._running[user_id]:
+                del self._running[user_id]
+
+    async def run[T](self, user_id: UUID, turn: Callable[[], T]) -> T:
+        """Runs `turn` on a chat thread; 429 when the user has no slot free. The slot is free
+        again when the turn has ended, even if the request was cancelled before that: a thread
+        cannot be stopped, and its model calls go on."""
+        if not self._take(user_id):
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                {
+                    "code": "chat_in_progress",
+                    "message": f"You already have {self.per_user} copilot answers in progress. "
+                    "Wait for one to finish.",
+                },
+            )
+        claim = threading.Lock()  # whoever holds it frees the slot: the thread, once it starts
+
+        def on_thread() -> T:
+            if not claim.acquire(blocking=False):
+                raise CancelledError  # given up before it started: nothing to run
+            try:
+                return turn()
+            finally:
+                self._free(user_id)
+
+        try:
+            return await to_thread.run_sync(on_thread, limiter=self._threads)
+        finally:
+            if claim.acquire(blocking=False):  # the turn never started
+                self._free(user_id)
+
+
+@lru_cache(maxsize=1)
+def get_chat_slots() -> ChatSlots:
+    return ChatSlots()
+
+
+ChatSlotsDep = Annotated[ChatSlots, Depends(get_chat_slots)]
+
+
 # Models -------------------------------------------------------------------------------------------
 
 
@@ -133,9 +206,11 @@ class ChatIn(BaseModel):
 
     @field_validator("message")
     @classmethod
-    def _no_nul(cls, value: str) -> str:
+    def _text(cls, value: str) -> str:
         if "\x00" in value:  # Postgres cannot store it
             raise ValueError("must not contain a NUL character")
+        if all(c.isspace() or unicodedata.category(c).startswith("C") for c in value):
+            raise ValueError("must hold some text")  # and so give the conversation a title
         return value
 
 
@@ -158,10 +233,10 @@ class CitationOut(BaseModel):
 
 class MessageOut(BaseModel):
     id: int
-    role: Literal["user", "assistant"]
+    role: ChatRole
     content: str
     created_at: datetime
-    status: Literal["answered", "refused", "incomplete"] | None = None
+    status: TurnStatus | None = None
     number_check: NumberCheckOut | None = None
     topic: TopicIn | None = None
     tool_calls: list[ToolCallOut] = []
@@ -204,7 +279,7 @@ def _conversation_out(c: Conversation) -> ConversationOut:
 
 
 def _message_out(m: StoredMessage) -> MessageOut:
-    cited = dict.fromkeys(CITATION.findall(m.content)) if m.role == "assistant" else {}
+    cited = dict.fromkeys(CITATION.findall(m.content)) if m.role == ChatRole.ASSISTANT else {}
     return MessageOut.model_validate(
         {
             "id": m.id,
@@ -297,7 +372,7 @@ def _log(user_id: UUID, conversation_id: int, result: TurnResult, started: float
 
 
 @router.post("/chat")
-def chat(
+async def chat(
     member: UserDep,
     body: ChatIn,
     store: ConversationStoreDep,
@@ -305,11 +380,26 @@ def chat(
     model: ChatModelDep,
     data: CopilotDataDep,
     now: NowDep,
+    slots: ChatSlotsDep,
 ) -> ChatOut:
     """Ask the copilot. It answers from the app's own analysis in the caller's scope; every
     price, ratio and percentage is checked against what its tools returned. Each accepted message
-    counts against the caller's daily cap (429 `daily_cap` when used up). A turn can take a few
-    minutes."""
+    counts against the caller's daily cap (429 `daily_cap` when used up), unless it fails before
+    spending any tokens. A user has at most two chats in progress (429 `chat_in_progress`, not
+    counted). A turn can take a few minutes."""
+    turn = partial(_chat, member, body, store, analysis, model, data, now)
+    return await slots.run(member.user_id, turn)
+
+
+def _chat(
+    member: Member,
+    body: ChatIn,
+    store: ConversationStore,
+    analysis: AnalysisSettingsStore,
+    model: ChatModel,
+    data: CopilotData,
+    now: datetime,
+) -> ChatOut:
     started = time.monotonic()
     user_id = member.user_id
     settings = _settings(analysis)
@@ -324,6 +414,17 @@ def chat(
     if used is None:
         raise _cap_reached(limit, now)
     topic = Topic(body.topic.kind, body.topic.id) if body.topic else None
+    copilot: Copilot | None = None
+
+    def not_saved() -> None:
+        """The message is given back only if it spent nothing: the cap bounds what a user
+        costs, also while the model service is failing."""
+        spent = Usage() if copilot is None else copilot.spent
+        if spent == Usage():
+            store.release(user_id, day)
+        else:
+            store.record(user_id, day, spent)
+
     try:
         context = TurnContext(
             now,
@@ -335,15 +436,16 @@ def chat(
             topic,
         )
         toolbox = ToolBox(ToolContext(member, data, settings))
-        result = Copilot(model, toolbox, settings.copilot).run_turn(
+        copilot = Copilot(model, toolbox, settings.copilot)
+        result = copilot.run_turn(
             TurnInput(body.message, [(m.role, m.content) for m in history], context)
         )
     except ModelUnavailableError as exc:
-        store.release(user_id, day, exc.usage)
+        not_saved()
         logger.warning("copilot turn failed user=%s status=%d", user_id, exc.status_code)
         raise HTTPException(exc.status_code, exc.message) from exc
     except Exception:
-        store.release(user_id, day, Usage())
+        not_saved()
         raise
     try:
         saved = store.save_turn(
@@ -367,7 +469,11 @@ def chat(
             ),
         )
     except ConversationGoneError as exc:
-        raise _not_found() from exc  # the model was used, so the message still counts
+        store.record(user_id, day, result.usage)  # the model was used: the message counts
+        raise _not_found() from exc
+    except Exception:
+        store.record(user_id, day, result.usage)
+        raise
     _log(user_id, saved.conversation.id, result, started)
     return ChatOut(
         conversation=_conversation_out(saved.conversation),
@@ -397,12 +503,14 @@ def get_conversation(
     store: ConversationStoreDep,
     conversation_id: ConversationId,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    before: Annotated[int | None, Query(ge=1, le=MAX_ID)] = None,
 ) -> ConversationDetailOut:
-    """One conversation with its newest `limit` messages, oldest first."""
+    """One conversation with its newest `limit` messages, oldest first. `has_more` says there are
+    older ones: ask again with `before` set to the first message's id."""
     found = store.get_conversation(member.user_id, conversation_id)
     if found is None:
         raise _not_found()
-    messages, more = store.messages(member.user_id, conversation_id, limit)
+    messages, more = store.messages(member.user_id, conversation_id, limit, before)
     return ConversationDetailOut(
         conversation=_conversation_out(found),
         messages=[_message_out(m) for m in messages],

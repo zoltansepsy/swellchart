@@ -37,7 +37,18 @@ EXTRACTION: list[tuple[str, list[tuple[str, str, float, float]]]] = [
     ("93.5k-95k", [("93.5k", "number", 93500, 100), ("95k", "number", 95000, 1000)]),
     ("1989", [("1989", "number", 1989, 1)]),
     ("2,026", [("2,026", "number", 2026, 1)]),
-    ("gap 4512, 95,000 wide", [("95,000", "number", 95000, 1)]),
+    (
+        "gap 4512, 95,000 wide",
+        [("4512", "number", 4512, 1), ("95,000", "number", 95000, 1)],
+    ),
+    ("$93–95k", [("$93", "price", 93000, 1000), ("95k", "number", 95000, 1000)]),
+    ("97.2-97.9k", [("97.2", "number", 97200, 100), ("97.9k", "number", 97900, 100)]),
+    ("61.8-78.6%", [("61.8", "percent", 61.8, 0.1), ("78.6%", "percent", 78.6, 0.1)]),
+    ("x1.618", [("x1.618", "ratio", 1.618, 0.001)]),
+    ("1:25", [("1:25", "ratio", 25, 1)]),
+    ("97\u202f250", [("97\u202f250", "number", 97250, 1)]),
+    ("97 250", [("97 250", "number", 97250, 1)]),
+    ("９７,２５０", [("９７,２５０", "number", 97250, 1)]),
 ]
 NOTHING = [
     "wave 3 of (5), W3, C2, wave (iii)",
@@ -45,18 +56,17 @@ NOTHING = [
     "7 days, 24-hour, 3 months, 90d, 100 bars, 2.5 hours",
     "2026-12-22, 2026-12-22T14:00:00Z, 22/12/2026, 22.12.2026",
     "Dec 22, 2026, 22 December 2026, December 2026, Q1 2027",
-    "14:30 UTC, 09:00, 4 p.m., 4pm, UTC+1",
+    "14:30 UTC, 09:00, 4 p.m., 4pm, UTC+1, 1:30 UTC, 1:05pm",
     "1st, 2nd, 3rd, 21st",
     "[scenario btcusdt-binance-spot-1d-000123], btcusdt-binance-spot-4h-000045, btc-1d-000001",
-    "[gap 4512], gap 4512, gap 4512., gaps 4512 and 4513, gaps 4512, 4513, #4512, plan 17, id 300",
+    "[gap 4512], [gaps 4512 and 4513], [gaps 4512, 4513], [plan #4512]",
     "BTCUSDT@binance-spot, BTC@cme-continuous",
     "v1.2.3, engine 3, version 2.1",
-    "In 2025 BTC, 2100",
+    "In 2025 BTC, since 2021, the 2024 halving",
     "https://example.com/a/123?x=456",
     "1. First point\n2) Second",
-    "1:25",
-    "rank 2, top 5, 3 alternatives",
-    "x2, abc123",
+    "rank 2, top 5, 3 alternatives, gap 7, plan 17",
+    "the S&P 500, the SP500, US500, the Nasdaq 100",
 ]
 
 
@@ -99,7 +109,7 @@ MATCHING: list[tuple[float, str, set[str]]] = [
     (95432.54, "$95,432.54", set()),
     (0.6234, "62% and 62.3% and 0.62", set()),
     (0.6234, "62.4%", {"62.4%"}),
-    (62.34, "62%", set()),
+    (62.34, "62%", {"62%"}),
     (2.47, "2.5R or 2.4R", set()),
     (2.47, "2.3R", {"2.3R"}),
     (3.04, "3:1", set()),
@@ -125,6 +135,187 @@ def test_numbers_in_text_count() -> None:
     pool = NumberPool()
     pool.add_text("fill rate 62.3%")
     assert check("62% and 0.62", pool) == []
+
+
+# Every form an answer might write a figure in: (made-up text, the same form with a real value,
+# the tool value that supports the real one).
+FORMS: list[tuple[str, str, float]] = [
+    # The review's table.
+    ("[scenario btc-1d-000001, invalidation 88,888]", "[scenario btc-1d-000001, at 95,000]", 95000),
+    ("[gap 4512, fill target 97,250]", "[gap 4512, fill target 95,000]", 95000),
+    ("97,250USDT", "95,000USDT", 95000),
+    ("97,250USD", "95,000USD", 95000),
+    ("$97,250USD", "$95,000USD", 95000),
+    ("x1.618", "x2.618", 2.618),
+    ("_97,250_", "_95,000_", 95000),
+    ("since December 97,250 has held", "since December 95,000 has held", 95000),
+    ("In May 97,250 was the low", "In May 95,000 was the low", 95000),
+    ("gap 97250 to 97900", "gap 95000 to 95000", 95000),
+    ("long@97,250", "long@95,000", 95000),
+    ("62 per cent", "74 per cent", 0.74),
+    ("62 percentage points", "74 percentage points", 0.74),
+    ("R:R of 1:10", "R:R of 1:12", 12.0),
+    # Further forms.
+    ("97,250 USDT", "95,000 USDT", 95000),
+    ("USDT 97,250", "USDT 95,000", 95000),
+    ("USD97,250", "USD95,000", 95000),
+    ("USD 55", "USD 95", 95),
+    ("US$97,250", "US$95,000", 95000),
+    ("€97,250", "€95,000", 95000),
+    ("£ 97,250", "£ 95,000", 95000),
+    ("¥97,250", "¥95,000", 95000),
+    ("97,250$", "95,000$", 95000),
+    ("55 dollars", "95 dollars", 95),
+    ("55 points", "95 points", 95),
+    ("5 BTC", "7 BTC", 7),
+    ("97.25k", "95k", 95000),
+    ("97K", "95K", 95000),
+    ("97 k", "95 k", 95000),
+    ("97 grand", "95 grand", 95000),
+    ("$97m", "$95m", 95e6),
+    ("7m in volume", "8m in volume", 8e6),
+    ("7M", "8M", 8e6),
+    ("2.5B", "3.5B", 3.5e9),
+    ("97\u00a0250", "95\u00a0000", 95000),
+    ("97\u202f250", "95\u202f000", 95000),
+    ("97\u2009250", "95\u2009000", 95000),
+    ("97 250", "95 000", 95000),
+    ("97'250", "95'000", 95000),
+    ("97_250", "95_000", 95000),
+    ("$\u00a097,250", "$\u00a095,000", 95000),
+    ("9\u200b7,250", "9\u200b5,000", 95000),
+    ("９７２５０", "９５０００", 95000),
+    ("６２％", "７４％", 0.74),
+    ("93,000\u201497,250", "95,000\u201495,000", 95000),
+    ("**97,250**", "**95,000**", 95000),
+    ("`97,250`", "`95,000`", 95000),
+    ("| level | 97,250 |", "| level | 95,000 |", 95000),
+    ("~97,250ish", "~95,000ish", 95000),
+    ("≈97250.", "≈95000.", 95000),
+    ("low.97,250", "low.95,000", 95000),
+    ("BTC97250", "BTC95000", 95000),
+    ("price=97250", "price=95000", 95000),
+    ("97,250th", "95,000th", 95000),
+    ("97,250 days", "95,000 days", 95000),
+    ("$500 days", "$700 days", 700),
+    ("$ 15m", "$ 25m", 25e6),
+    ("97250. Then", "95000. Then", 95000),
+    ("version 97,250", "version 95,000", 95000),
+    ("support 2050", "support 2060", 2060),
+    ("$2024", "$2060", 2060),
+    ("62 pct", "74 pct", 0.74),
+    ("62pp", "74pp", 0.74),
+    ("62 basis points", "74 basis points", 0.0074),
+    ("62\u00a0%", "74\u00a0%", 0.74),
+    ("10-fold", "12-fold", 12.0),
+    ("×10", "×12", 12.0),
+    ("10×", "12×", 12.0),
+    ("10R", "12R", 12.0),
+    ("10:1", "12:1", 12.0),
+    ("R:R 10", "R:R 12", 12.0),
+    ("risk/reward of 10", "risk/reward of 12", 12.0),
+    ("a reward-to-risk ratio of 10", "a reward-to-risk ratio of 12", 12.0),
+    ("at 1:10 today", "at 1:12 today", 12.0),
+    ("62,5%", "74,0%", 0.74),
+    ("97,2500", "95,0000", 95.0),
+    ("rank 1: 97,250", "rank 1: 95,000", 95000),
+    ("97,250: 1 target", "95,000: 1 target", 95000),
+    # Ranges that share a unit or scale.
+    ("$96–97k", "$94–95k", 95000),
+    ("96.2-97.9k", "94.9-95.1k", 95000),
+    ("between 96 and 97k", "between 94.9 and 95k", 95000),
+    ("51.8-58.6%", "73.8-74.2%", 0.74),
+    ("51.8 to 58.6%", "73.8 to 74.2%", 0.74),
+]
+
+
+def _real_pool(value: float) -> NumberPool:
+    pool = _pool(value)
+    if value == 95000:
+        for other in (94000.0, 94900.0, 95100.0):
+            pool.add(other)
+    if value == 95000:
+        pool.add(4512)  # a gap id a tool returned
+    if value == 0.74:
+        pool.add(0.738)
+        pool.add(0.742)
+    return pool
+
+
+@pytest.mark.parametrize(("made_up", "real", "value"), FORMS)
+def test_a_made_up_figure_is_flagged_in_every_form(made_up: str, real: str, value: float) -> None:
+    assert check(made_up, _real_pool(value)), made_up
+    assert check(real, _real_pool(value)) == [], real
+
+
+def test_the_reviewed_answer_is_caught() -> None:
+    text = (
+        "The count fails below [scenario btc-1d-000001, invalidation 88,888]. "
+        "Next stop 97,250USDT, a 74 per cent likelihood."
+    )
+    assert [t.text for t in check(text, NumberPool())] == ["88,888", "97,250USDT", "74 per cent"]
+
+
+def test_small_percentages_and_ratios_do_not_match_whole_numbers() -> None:
+    pool = NumberPool()
+    pool.add_json({"rank": 1, "count": 3, "ids": [2, 4, 5, 6], "label": "3"})
+    text = "1%, 2%, 3%, 6%, 100%, 1x, 2x and 3x"
+    assert [t.text for t in check(text, pool)] == [
+        "1%",
+        "2%",
+        "3%",
+        "6%",
+        "100%",
+        "1x",
+        "2x",
+        "3x",
+    ]
+
+
+def test_percentages_match_fractions_and_written_percentages() -> None:
+    pool = NumberPool()
+    pool.add_json({"rate": 0.02, "note": "risk capped at 3%", "leverage": 5.0})
+    assert check("2%, 3%, 500% and 5x", pool) == []
+    assert [t.text for t in check("5%", pool)] == ["5%"]
+
+
+def test_an_argument_is_supported_exactly_when_small() -> None:
+    pool = _pool(95432.54, 0.01, 6.0)
+    assert pool.supports(95432.54)
+    assert pool.supports(95433)
+    assert pool.supports(0.01)
+    assert not pool.supports(97250)
+    assert not pool.supports(5)
+    assert not pool.supports(0.012)
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "a-",
+        "a.",
+        "1-",
+        "1,",
+        "1.",
+        "1 ",
+        "1:1 ",
+        "\n",
+        " ",
+        "May ",
+        "[gap 1, ",
+        "R:R ",
+        "9",
+        "1-2 ",
+        "$",
+        "x1",
+        "1'000",
+    ],
+)
+def test_the_longest_answer_is_quick_whatever_it_holds(unit: str) -> None:
+    text = (unit * 20_000)[:20_000]
+    started = time.perf_counter()
+    check(text, NumberPool())
+    assert time.perf_counter() - started < 0.5
 
 
 def test_an_empty_pool_supports_nothing() -> None:

@@ -15,6 +15,7 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.copilot.model import Usage
 from swellchart.copilot.store import ConversationGoneError, NewTurn, PostgresConversationStore
+from swellchart.domain import ChatRole, TurnStatus
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
@@ -62,7 +63,7 @@ def turn(conversation_id: int | None = None) -> NewTurn:
         "question",
         {"kind": "scenario", "id": "btc-1d-000001"},
         "answer",
-        "answered",
+        TurnStatus.ANSWERED,
         {"status": "stripped", "removed": ["95,300"], "note": "n"},
         [{"name": "list_gaps", "input": {"instrument": "BTC@cme-continuous"}, "ok": True}],
         "claude-opus-5-5",
@@ -95,13 +96,16 @@ def test_the_cap_holds_under_concurrency(
     assert store.reserve(one, DAY + timedelta(days=1), 5) == 1
 
 
-def test_release_floors_at_zero_and_adds_tokens(
+def test_release_floors_at_zero_and_record_adds_tokens(
     pool: ConnectionPool, store: PostgresConversationStore, users: tuple[UUID, UUID]
 ) -> None:
     one, _ = users
     store.reserve(one, DAY, 5)
-    store.release(one, DAY, Usage(5, 6, 7, 8))
-    store.release(one, DAY, Usage(1, 1, 1, 1))
+    store.record(one, DAY, Usage(5, 6, 7, 8))
+    store.record(one, DAY, Usage(1, 1, 1, 1))
+    assert store.used(one, DAY) == 1
+    store.release(one, DAY)
+    store.release(one, DAY)
     assert store.used(one, DAY) == 0
     assert tokens(pool, one) == (6, 7, 8, 9)
 
@@ -124,6 +128,12 @@ def test_a_turn_round_trips(
     assert saved.user_message.topic == {"kind": "scenario", "id": "btc-1d-000001"}
     assert saved.user_message.tool_calls == []
     assert store.messages(one, saved.conversation.id, 1)[1]
+    older, more = store.messages(one, saved.conversation.id, 2, again.user_message.id)
+    assert (older, more) == ([saved.user_message, saved.reply], False)
+    older, more = store.messages(one, saved.conversation.id, 1, again.user_message.id)
+    assert (older, more) == ([saved.reply], True)
+    assert [type(m.role) for m in rows] == [ChatRole] * 4
+    assert type(saved.reply.status) is TurnStatus
     assert tokens(pool, one) == (2, 4, 6, 8)
 
 

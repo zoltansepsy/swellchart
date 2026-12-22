@@ -25,14 +25,21 @@ MAX_TOKENS_PER_CALL = 16_000  # thinking and text of one call
 READ_TIMEOUT_S = 45.0  # per chunk of the stream
 CONNECT_TIMEOUT_S = 10.0
 _RETRY_IF_LEFT_S = 60.0
-# The models that offer a server-side fallback when a safety classifier declines a request.
+# The models that offer a server-side fallback when a safety classifier declines a request
+# (Anthropic's "Refusals and fallback" guide). Any other model answers without one, and says so in
+# the log.
 REFUSAL_FALLBACK_MODELS = frozenset(
     {
+        "claude-fable-5-2",
+        "claude-mythos-5-2",
+        "claude-fable-5-1",
+        "claude-mythos-5-1",
+        "claude-fable-5",
+        "claude-opus-5-6",
         "claude-opus-5-5",
         "claude-opus-5",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
-        "claude-fable-5-2",
-        "claude-fable-5-1",
     }
 )
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -97,12 +104,16 @@ class ChatModel(Protocol):
 
 
 class TurnDeadlineError(Exception):
-    """The turn's deadline passed during a model call."""
+    """The turn's deadline passed during a model call. `usage` is what that call had reported."""
+
+    def __init__(self, usage: Usage = Usage()) -> None:
+        super().__init__()
+        self.usage = usage
 
 
 class ModelUnavailableError(Exception):
-    """The model service could not answer. `message` is safe to show; `usage` is what the turn
-    spent before the failure (the agent fills it in)."""
+    """The model service could not answer. `message` is safe to show; `usage` is what the failed
+    call had reported."""
 
     def __init__(self, status_code: int, message: str, usage: Usage = Usage()) -> None:
         super().__init__(message)
@@ -122,27 +133,64 @@ def _block(block: Any) -> dict[str, Any]:
         case "tool_use":
             return {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
         case _:  # such as a fallback marker: echoed back as it came
-            out: dict[str, Any] = block.to_dict(mode="json", exclude_none=True)
+            out: dict[str, Any] = block.to_dict(mode="json")  # nulls that were sent stay
             return out
 
 
-def _unavailable(exc: anthropic.APIError) -> ModelUnavailableError:
+def _content(blocks: Sequence[Any]) -> list[dict[str, Any]]:
+    """The reply as it may be sent back. Where the server switched to a fallback model partway
+    through, only the text and fallback markers before the last switch go back: the declined
+    model's thinking and tool calls are dropped, and its calls are neither run nor answered."""
+    out = [_block(b) for b in blocks]
+    last = max((i for i, b in enumerate(out) if b["type"] == "fallback"), default=0)
+    return [b for i, b in enumerate(out) if i >= last or b["type"] in ("text", "fallback")]
+
+
+def _usage(usage: Any) -> Usage:
+    """What was billed. After a fallback the top-level counts cover only the attempt that answered,
+    so `iterations`, one entry per attempt, is added up when present."""
+    total = Usage()
+    for u in getattr(usage, "iterations", None) or [usage]:
+        total += Usage(
+            u.input_tokens or 0,
+            u.output_tokens or 0,
+            u.cache_read_input_tokens or 0,
+            u.cache_creation_input_tokens or 0,
+        )
+    return total
+
+
+def _spent(stream: Any) -> Usage:
+    """What a stream that was cut off had reported: nothing before its first event. The output
+    count arrives at the end of a reply, so a cut-off call's output is mostly not in it."""
+    if stream is None:
+        return Usage()
+    try:
+        snapshot = stream.current_message_snapshot
+    except AssertionError:  # no message_start yet
+        return Usage()
+    return _usage(snapshot.usage)
+
+
+def _unavailable(exc: anthropic.APIError, usage: Usage) -> ModelUnavailableError:
     """The failure as the API reports it. Order matters: the specific classes first."""
     if isinstance(exc, anthropic.AuthenticationError | anthropic.PermissionDeniedError):
-        return ModelUnavailableError(503, "The copilot's API key was refused.")
+        return ModelUnavailableError(503, "The copilot's API key was refused.", usage)
     if isinstance(exc, anthropic.NotFoundError):
         return ModelUnavailableError(
-            503, "The copilot model was not found. Check the copilot model setting."
+            503, "The copilot model was not found. Check the copilot model setting.", usage
         )
     if isinstance(exc, anthropic.BadRequestError):
-        return ModelUnavailableError(502, "The model rejected the request.")
+        return ModelUnavailableError(502, "The model rejected the request.", usage)
     if isinstance(exc, anthropic.RateLimitError):
-        return ModelUnavailableError(503, "The copilot is busy. Try again in a minute.")
+        return ModelUnavailableError(503, "The copilot is busy. Try again in a minute.", usage)
     if isinstance(exc, anthropic.APIStatusError):
-        return ModelUnavailableError(503, "The model service is unavailable. Try again shortly.")
+        return ModelUnavailableError(
+            503, "The model service is unavailable. Try again shortly.", usage
+        )
     if isinstance(exc, anthropic.APIConnectionError):
-        return ModelUnavailableError(503, "Could not reach the model service.")
-    return ModelUnavailableError(502, "The model service sent an unexpected response.")
+        return ModelUnavailableError(503, "Could not reach the model service.", usage)
+    return ModelUnavailableError(502, "The model service sent an unexpected response.", usage)
 
 
 class AnthropicChatModel:
@@ -161,6 +209,7 @@ class AnthropicChatModel:
             timeout=anthropic.Timeout(READ_TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
         )
         self._clock = clock
+        self._without_fallback: set[str] = set()  # models already warned about
 
     def create(self, request: ModelRequest) -> ModelReply:
         remaining = request.deadline - self._clock()
@@ -186,14 +235,24 @@ class AnthropicChatModel:
         }
         if request.model in REFUSAL_FALLBACK_MODELS:
             params |= {"betas": [FALLBACK_BETA], "fallbacks": "default"}
+        elif request.model not in self._without_fallback:
+            self._without_fallback.add(request.model)
+            logger.warning(
+                "copilot model %s has no server-side refusal fallback: a declined request is "
+                "answered with a refusal",
+                request.model,
+            )
+        stream: Any = None
         try:
             with client.beta.messages.stream(**params) as stream:
                 for _event in stream:
                     if self._clock() > request.deadline:
                         stream.close()
-                        raise TurnDeadlineError
+                        raise TurnDeadlineError(_spent(stream))
                 message = stream.get_final_message()
                 request_id = stream.request_id
+        except TurnDeadlineError:
+            raise
         except anthropic.APIError as exc:
             # Never the exception text or the request body: only its class, status and id.
             logger.warning(
@@ -202,17 +261,16 @@ class AnthropicChatModel:
                 getattr(exc, "status_code", None),
                 getattr(exc, "request_id", None),
             )
-            raise _unavailable(exc) from None
-        u = message.usage
+            raise _unavailable(exc, _spent(stream)) from None
+        except Exception as exc:  # such as a stream the SDK cannot read
+            logger.warning("copilot model call failed: %s", type(exc).__name__)
+            raise ModelUnavailableError(
+                502, "The model service sent an unexpected response.", _spent(stream)
+            ) from None
         return ModelReply(
-            content=[_block(b) for b in message.content],
+            content=_content(message.content),
             stop_reason=str(message.stop_reason),
-            usage=Usage(
-                u.input_tokens,
-                u.output_tokens,
-                u.cache_read_input_tokens or 0,
-                u.cache_creation_input_tokens or 0,
-            ),
+            usage=_usage(message.usage),
             model=message.model,
             request_id=request_id,
         )

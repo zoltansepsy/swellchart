@@ -30,8 +30,8 @@ from swellchart.copilot.prompt import (
     context_block,
     regeneration_note,
 )
-from swellchart.copilot.store import Role, TurnStatus
 from swellchart.copilot.tools import TOOL_PARAMS, ToolBox
+from swellchart.domain import ChatRole, TurnStatus
 from swellchart.settings import CopilotSettings
 
 MAX_TOOL_ROUNDS = 8
@@ -42,6 +42,24 @@ REGEN_MIN_S = 30.0  # no regeneration with less left: strip instead
 HISTORY_TURNS = 10
 HISTORY_CHARS = 40_000
 MAX_REPLY_CHARS = 20_000  # what a stored message can hold
+FINISHED = ("end_turn", "stop_sequence")
+# compute_sizing answers with its own arguments and figures worked out from them.
+SIZING_TOOL = "compute_sizing"
+SIZING_ECHOES = {
+    "entry": "entry",
+    "stop": "stop",
+    "equity": "equity_usd",
+    "risk_pct": "requested_risk_pct",
+    "leverage_cap": None,
+}
+# Its figures that come from settings and the exchange, whatever the arguments.
+SIZING_INDEPENDENT = (
+    "equity_usd",
+    "requested_risk_pct",
+    "funding_rate",
+    "funding_interval_hours",
+    "holding_hours",
+)
 
 CheckStatus = Literal["passed", "regenerated", "stripped", "skipped"]
 
@@ -49,7 +67,7 @@ CheckStatus = Literal["passed", "regenerated", "stripped", "skipped"]
 @dataclass(frozen=True)
 class TurnInput:
     question: str
-    history: Sequence[tuple[Role, str]]  # earlier messages, oldest first
+    history: Sequence[tuple[ChatRole, str]]  # earlier messages, oldest first
     context: TurnContext
 
 
@@ -79,18 +97,57 @@ class TurnResult:
     calls: int
 
 
-def _text_message(role: Role, text: str) -> dict[str, Any]:
+def _text_message(role: ChatRole, text: str) -> dict[str, Any]:
     return {"role": role, "content": [{"type": "text", "text": text}]}
 
 
-def _history(history: Sequence[tuple[Role, str]]) -> list[dict[str, Any]]:
+def _history(history: Sequence[tuple[ChatRole, str]]) -> list[dict[str, Any]]:
     """The newest turns as plain text, within the limits, starting with a user message."""
     kept = list(history)[-HISTORY_TURNS * 2 :]
-    if kept and kept[0][0] == "assistant":
+    if kept and kept[0][0] == ChatRole.ASSISTANT:
         del kept[0]
     while kept and sum(len(text) for _, text in kept) > HISTORY_CHARS:
         del kept[:2]
     return [_text_message(role, text) for role, text in kept]
+
+
+class _Figures:
+    """What the turn's answer may quote. The question and the tool results support figures; the
+    arguments the model chose for a sizing do not support themselves."""
+
+    def __init__(self, turn: TurnInput) -> None:
+        self._base = NumberPool()
+        self._base.add_text(turn.question)
+        topic = turn.context.topic
+        if topic is not None and topic.id.isdigit():
+            self._base.add(int(topic.id))  # the id the user asked from
+        self._asked = NumberPool()  # every number of the question, "5" in "5x at most" included
+        self._asked.add_text(turn.question, counts=True)
+        self._sizings: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    def add(self, tool: str, args: object, data: object) -> None:
+        if tool == SIZING_TOOL and isinstance(args, dict) and isinstance(data, dict):
+            self._sizings.append((args, data))  # judged once every other result is in
+        else:
+            self._base.add_json(data)
+
+    def pool(self) -> NumberPool:
+        """A sizing's figures count when every argument the model passed is in the question or in
+        another result. Otherwise only its figures that no argument touched do: a made-up entry
+        must not yield a supported size or liquidation price."""
+        pool = self._base.copy()
+        for args, data in self._sizings:
+            given = {name: value for name, value in args.items() if value is not None}
+            if all(
+                isinstance(value, int | float)
+                and (pool.supports(value) or self._asked.supports(value))
+                for value in given.values()
+            ):
+                pool.add_json(data)
+                continue
+            echoed = {SIZING_ECHOES.get(name) for name in given}
+            pool.add_json({k: data[k] for k in SIZING_INDEPENDENT if k in data and k not in echoed})
+        return pool
 
 
 class Copilot:
@@ -106,6 +163,7 @@ class Copilot:
         self._tools = tools
         self._settings = settings
         self._clock = clock
+        self.spent = Usage()  # the last turn's tokens, also when it failed
 
     def run_turn(self, turn: TurnInput) -> TurnResult:
         deadline = self._clock() + TURN_DEADLINE_S
@@ -119,19 +177,18 @@ class Copilot:
                 ],
             }
         )
-        pool = NumberPool()
-        pool.add_text(turn.question)
+        figures = _Figures(turn)
         tool_rounds = calls = 0
-        usage = Usage()
+        self.spent = Usage()
         log: list[ToolCallLog] = []
         first_failures: tuple[str, ...] = ()
         answered_by = self._settings.model
 
         def result(status: TurnStatus, text: str, checked: NumberCheck) -> TurnResult:
-            return TurnResult(status, text, checked, tuple(log), usage, answered_by, calls)
+            return TurnResult(status, text, checked, tuple(log), self.spent, answered_by, calls)
 
         def unfinished(
-            status: TurnStatus = "incomplete", text: str = INCOMPLETE_TEXT
+            status: TurnStatus = TurnStatus.INCOMPLETE, text: str = INCOMPLETE_TEXT
         ) -> TurnResult:
             return result(status, text, NumberCheck("skipped"))
 
@@ -151,12 +208,14 @@ class Copilot:
                         deadline=deadline,
                     )
                 )
-            except TurnDeadlineError:
+            except TurnDeadlineError as exc:
+                self.spent += exc.usage
                 return unfinished()
             except ModelUnavailableError as exc:
-                raise ModelUnavailableError(exc.status_code, exc.message, usage) from None
+                self.spent += exc.usage
+                raise
             calls += 1
-            usage += reply.usage
+            self.spent += reply.usage
             answered_by = reply.model
             messages.append({"role": "assistant", "content": reply.content})
 
@@ -167,7 +226,7 @@ class Copilot:
                 for use in reply.tool_uses:
                     outcome = self._tools.run(use.name, use.input)
                     if outcome.data is not None:
-                        pool.add_json(outcome.data)
+                        figures.add(use.name, use.input, outcome.data)
                     log.append(ToolCallLog(use.name, use.input, not outcome.is_error))
                     content.append(
                         {
@@ -184,26 +243,26 @@ class Copilot:
                 continue
 
             if reply.stop_reason == "refusal":
-                return unfinished("refused", REFUSED_TEXT)
+                return unfinished(TurnStatus.REFUSED, REFUSED_TEXT)
             text = reply.text.replace("\x00", "").strip()[:MAX_REPLY_CHARS]  # Postgres has no NUL
-            if (
-                reply.stop_reason in ("max_tokens", "model_context_window_exceeded", "pause_turn")
-                or not text
-            ):
+            # Only a reply the model ended itself is an answer: not one cut off or unexplained.
+            if reply.stop_reason not in FINISHED or not text:
                 return unfinished()
-            failures = check(text, pool)
+            failures = check(text, figures.pool())
             if not failures:
                 status: Literal["passed", "regenerated"] = (
                     "regenerated" if first_failures else "passed"
                 )
-                return result("answered", text, NumberCheck(status, first_failures=first_failures))
+                return result(
+                    TurnStatus.ANSWERED, text, NumberCheck(status, first_failures=first_failures)
+                )
             failed = tuple(f.text for f in failures)
             if not first_failures and deadline - self._clock() >= REGEN_MIN_S and calls < MAX_CALLS:
                 first_failures = failed
-                messages.append(_text_message("user", regeneration_note(failed)))
+                messages.append(_text_message(ChatRole.USER, regeneration_note(failed)))
                 continue
             return result(
-                "answered",
+                TurnStatus.ANSWERED,
                 strip(text, failures)[:MAX_REPLY_CHARS],
                 NumberCheck("stripped", failed, NOTE_STRIPPED, first_failures or failed),
             )

@@ -9,6 +9,7 @@ import pytest
 
 from swellchart.copilot.model import Usage
 from swellchart.copilot.store import ConversationGoneError, MemoryConversationStore, NewTurn
+from swellchart.domain import TurnStatus
 from tests.conftest import ADMIN_ID, TRADER_ID
 
 DAY = date(2026, 12, 22)
@@ -30,7 +31,7 @@ def turn(conversation_id: int | None = None, question: str = "q") -> NewTurn:
         question,
         {"kind": "gap", "id": "1"},
         "a",
-        "answered",
+        TurnStatus.ANSWERED,
         {"status": "passed", "removed": [], "note": None},
         [{"name": "list_gaps", "input": {}, "ok": True}],
         "claude-opus-5-5",
@@ -48,13 +49,29 @@ def test_the_cap() -> None:
     assert store.used(TRADER_ID, DAY) == 2
 
 
-def test_release_gives_one_back_and_records_tokens() -> None:
+def test_release_gives_one_back_and_record_adds_tokens() -> None:
     store = MemoryConversationStore()
     store.reserve(TRADER_ID, DAY, 5)
-    store.release(TRADER_ID, DAY, Usage(5, 6))
-    store.release(TRADER_ID, DAY, Usage(1, 1))
+    store.record(TRADER_ID, DAY, Usage(5, 6))
+    store.record(TRADER_ID, DAY, Usage(1, 1))
+    assert store.used(TRADER_ID, DAY) == 1
+    store.release(TRADER_ID, DAY)
+    store.release(TRADER_ID, DAY)
     assert store.used(TRADER_ID, DAY) == 0
     assert store.usage[(TRADER_ID, DAY)][1] == Usage(6, 7)
+
+
+def test_older_messages_are_reached_with_a_cursor() -> None:
+    store = MemoryConversationStore(Clock())
+    first = store.save_turn(TRADER_ID, turn()).conversation
+    for question in ("two", "three"):
+        store.save_turn(TRADER_ID, turn(first.id, question))
+    newest, more = store.messages(TRADER_ID, first.id, 2)
+    assert ([m.content for m in newest], more) == (["three", "a"], True)
+    older, more = store.messages(TRADER_ID, first.id, 2, newest[0].id)
+    assert ([m.content for m in older], more) == (["two", "a"], True)
+    oldest, more = store.messages(TRADER_ID, first.id, 2, older[0].id)
+    assert ([m.content for m in oldest], more) == (["q", "a"], False)
 
 
 def test_saving_and_continuing() -> None:

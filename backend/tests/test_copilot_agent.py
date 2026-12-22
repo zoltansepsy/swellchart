@@ -30,7 +30,7 @@ from swellchart.copilot.prompt import (
     Topic,
     TurnContext,
 )
-from swellchart.copilot.store import Role
+from swellchart.domain import ChatRole
 from swellchart.settings import CopilotSettings
 from tests.copilot_fakes import (
     NOW,
@@ -38,6 +38,7 @@ from tests.copilot_fakes import (
     Reply,
     World,
     copilot_world,
+    results_of,
     text_reply,
     tool_reply,
 )
@@ -56,7 +57,7 @@ def turn(
     world: World,
     replies: Sequence[Reply],
     question: str = "What is the daily count?",
-    history: Sequence[tuple[Role, str]] = (),
+    history: Sequence[tuple[ChatRole, str]] = (),
     context: TurnContext = CONTEXT,
     **kw: Any,
 ) -> tuple[TurnResult, FakeModel]:
@@ -194,6 +195,9 @@ def test_a_refusal(world: World) -> None:
         text_reply("Half an", stop="max_tokens"),
         text_reply("Half an", stop="model_context_window_exceeded"),
         text_reply("Half an", stop="pause_turn"),
+        text_reply("Half an", stop="None"),  # a stream that ended without a stop reason
+        text_reply("Half an", stop="something_new"),
+        text_reply("Half an", stop="tool_use"),  # and no tool call
         text_reply("  "),
         TurnDeadlineError(),
     ],
@@ -203,11 +207,100 @@ def test_incomplete(world: World, reply: Reply) -> None:
     assert (result.status, result.text) == ("incomplete", INCOMPLETE_TEXT)
 
 
-def test_a_failure_carries_what_was_spent(world: World) -> None:
-    with pytest.raises(ModelUnavailableError) as raised:
-        turn(world, [tool_reply(LIST), ModelUnavailableError(503, "down")])
-    assert (raised.value.status_code, raised.value.message) == (503, "down")
-    assert raised.value.usage == Usage(10, 5)
+def test_a_stop_sequence_is_a_finished_answer(world: World) -> None:
+    result, _ = turn(world, [text_reply("Fine.", stop="stop_sequence")])
+    assert result.status == "answered"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [ModelUnavailableError(503, "down", Usage(3, 4)), RuntimeError("boom")],
+)
+def test_what_was_spent_survives_a_failure(world: World, failure: Exception) -> None:
+    copilot = Copilot(FakeModel([tool_reply(LIST), failure]), world.toolbox(), CopilotSettings())
+    with pytest.raises(type(failure)):
+        copilot.run_turn(TurnInput("q", (), CONTEXT))
+    extra = failure.usage if isinstance(failure, ModelUnavailableError) else Usage()
+    assert copilot.spent == Usage(10, 5) + extra
+
+
+def test_a_call_cut_off_at_the_deadline_still_counts(world: World) -> None:
+    result, _ = turn(world, [tool_reply(LIST), TurnDeadlineError(Usage(120_000, 1))])
+    assert result.status == "incomplete"
+    assert result.usage == Usage(120_010, 6)
+
+
+MADE_UP = {"entry": 97250.0, "stop": 88888.0, "equity": 12345.0, "risk_pct": 0.017}
+CLAIM = "A good long entry is 97,250 with the stop at 88,888, risking 1.7% of equity."
+
+
+def sizing_figures(request: ModelRequest) -> Any:
+    out = results_of(request)[-1]
+    return text_reply(
+        f"Size {out['qty']} BTC, liquidation at {out['liquidation_price']:,.2f}, "
+        f"margin ${out['margin_usd']:,.2f}."
+    )
+
+
+def test_a_sizing_does_not_make_the_models_own_prices_supported(world: World) -> None:
+    calls = tool_reply(("compute_sizing", MADE_UP))
+    result, _ = turn(
+        world,
+        [calls, text_reply(CLAIM), text_reply(CLAIM)],
+        question="Where should I go long?",
+    )
+    assert result.number_check.status == "stripped"
+    assert result.number_check.removed == ("97,250", "88,888", "1.7%")
+    # Nor the figures worked out from them.
+    result, _ = turn(
+        world,
+        [calls, sizing_figures, sizing_figures],
+        question="Where should I go long?",
+    )
+    assert result.number_check.status == "stripped"
+    assert len(result.number_check.removed) == 3
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Size a long at 97,250 with the stop at 88,888, 1.7% risk on $12,345.",
+        "Size a long, entry 97250 stop 88888, risk 1.7 percent of 12,345",
+    ],
+)
+def test_a_sizing_of_the_users_own_prices_is_supported(world: World, question: str) -> None:
+    calls = tool_reply(("compute_sizing", MADE_UP))
+    result, _ = turn(world, [calls, text_reply(CLAIM)], question=question)
+    assert result.number_check.status == "passed"
+    result, _ = turn(world, [calls, sizing_figures], question=question)
+    assert result.number_check.status == "passed", result.number_check.removed
+
+
+def test_a_made_up_override_spoils_the_sizing(world: World) -> None:
+    calls = tool_reply(("compute_sizing", MADE_UP))
+    result, _ = turn(
+        world,
+        [calls, sizing_figures, sizing_figures],
+        question="Size a long at 97,250 with the stop at 88,888.",  # no equity, no risk
+    )
+    assert result.number_check.status == "stripped"
+
+
+def test_a_sizing_from_another_results_prices_is_supported(world: World) -> None:
+    def size(request: ModelRequest) -> Any:
+        top = results_of(request)[0]["scenarios"][0]
+        entry = top["targets"][0]["zone"][0]
+        args = {"entry": entry, "stop": top["invalidation"]["price"]}
+        return tool_reply(("compute_sizing", args), n=1)
+
+    result, _ = turn(world, [tool_reply(LIST), size, sizing_figures], question="Size it.")
+    assert result.number_check.status == "passed", result.number_check.removed
+
+
+def test_the_id_the_user_asked_from_may_be_named(world: World) -> None:
+    context = replace(CONTEXT, topic=Topic("gap", "4512"))
+    result, _ = turn(world, [text_reply("About gap 4512.")], context=context)
+    assert result.number_check.status == "passed"
 
 
 def test_usage_and_model(world: World) -> None:
@@ -218,9 +311,9 @@ def test_usage_and_model(world: World) -> None:
 
 
 def test_history_is_the_last_ten_turns_as_text(world: World) -> None:
-    history: list[tuple[Role, str]] = []
+    history: list[tuple[ChatRole, str]] = []
     for i in range(12):
-        history += [("user", f"q{i}"), ("assistant", f"a{i}")]
+        history += [(ChatRole.USER, f"q{i}"), (ChatRole.ASSISTANT, f"a{i}")]
     _, model = turn(world, [text_reply("Fine.")], history=history)
     messages = model.requests[0].messages
     assert len(messages) == 21  # 20 earlier messages and the question
@@ -229,9 +322,9 @@ def test_history_is_the_last_ten_turns_as_text(world: World) -> None:
 
 def test_long_history_is_trimmed_in_pairs(world: World) -> None:
     big = "x" * (HISTORY_CHARS // 4)
-    history: list[tuple[Role, str]] = [("assistant", "orphan")]
+    history: list[tuple[ChatRole, str]] = [(ChatRole.ASSISTANT, "orphan")]
     for i in range(4):
-        history += [("user", f"{i}{big}"), ("assistant", big)]
+        history += [(ChatRole.USER, f"{i}{big}"), (ChatRole.ASSISTANT, big)]
     _, model = turn(world, [text_reply("Fine.")], history=history)
     messages = model.requests[0].messages
     assert messages[0]["role"] == "user"

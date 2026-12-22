@@ -41,7 +41,7 @@ def message(content: list[dict[str, Any]] | None = None, **usage: Any) -> BetaMe
 class StubStream:
     def __init__(self, final: BetaMessage, events: int, on_event: Any) -> None:
         self.final, self.events, self.on_event = final, events, on_event
-        self.closed = False
+        self.closed = self.started = False
         self.request_id = "req_1"
 
     def __enter__(self) -> StubStream:
@@ -53,9 +53,15 @@ class StubStream:
     def __iter__(self) -> Any:
         for i in range(self.events):
             self.on_event(i)
+            self.started = True
             yield i
 
     def get_final_message(self) -> BetaMessage:
+        return self.final
+
+    @property
+    def current_message_snapshot(self) -> BetaMessage:
+        assert self.started
         return self.final
 
     def close(self) -> None:
@@ -152,32 +158,27 @@ def test_timeouts_follow_the_deadline(left: int, read: int, retries: int) -> Non
     assert client.options["max_retries"] == retries
 
 
+BLOCKS: list[dict[str, Any]] = [
+    {"type": "thinking", "thinking": "t", "signature": "sig"},
+    {"type": "redacted_thinking", "data": "blob"},
+    {"type": "text", "text": "Level "},
+    {"type": "tool_use", "id": "toolu_1", "name": "get_scenario", "input": {"id": "a"}},
+    {"type": "text", "text": "95"},
+]
+
+
+def switch(source: str, to: str) -> dict[str, Any]:
+    return {
+        "type": "fallback",
+        "from": {"model": source},
+        "to": {"model": to},
+        "trigger": {"type": "refusal", "category": "cyber"},
+    }
+
+
 def test_content_is_converted_to_params() -> None:
-    final = message(
-        [
-            {"type": "thinking", "thinking": "t", "signature": "sig"},
-            {"type": "redacted_thinking", "data": "blob"},
-            {"type": "text", "text": "Level "},
-            {"type": "tool_use", "id": "toolu_1", "name": "get_scenario", "input": {"id": "a"}},
-            {"type": "text", "text": "95"},
-            {
-                "type": "fallback",
-                "from": {"model": "claude-opus-5-5"},
-                "to": {"model": "claude-opus-5"},
-                "trigger": {"type": "refusal", "category": None},
-            },
-        ]
-    )
-    reply = adapter(StubClient(final)).create(request())
-    assert reply.content[:5] == [
-        {"type": "thinking", "thinking": "t", "signature": "sig"},
-        {"type": "redacted_thinking", "data": "blob"},
-        {"type": "text", "text": "Level "},
-        {"type": "tool_use", "id": "toolu_1", "name": "get_scenario", "input": {"id": "a"}},
-        {"type": "text", "text": "95"},
-    ]
-    assert reply.content[5]["type"] == "fallback"
-    assert reply.content[5]["from"] == {"model": "claude-opus-5-5"}
+    reply = adapter(StubClient(message(BLOCKS))).create(request())
+    assert reply.content == BLOCKS
     assert reply.text == "Level 95"
     assert [(u.id, u.name, u.input) for u in reply.tool_uses] == [
         ("toolu_1", "get_scenario", {"id": "a"})
@@ -185,6 +186,72 @@ def test_content_is_converted_to_params() -> None:
     assert reply.stop_reason == "end_turn"
     assert reply.request_id == "req_1"
     assert reply.model == "claude-opus-5-5"
+
+
+def test_what_came_before_a_model_switch_is_dropped() -> None:
+    first = switch("claude-opus-5-5", "claude-opus-5")
+    last = switch("claude-opus-5", "claude-opus-4-8")
+    after: list[dict[str, Any]] = [
+        {"type": "thinking", "thinking": "u", "signature": "sig2"},
+        {"type": "tool_use", "id": "toolu_2", "name": "list_plans", "input": {}},
+    ]
+    final = message([*BLOCKS, first, *BLOCKS, last, *after])
+    reply = adapter(StubClient(final)).create(request())
+    assert [b["type"] for b in reply.content] == [
+        "text",
+        "text",
+        "fallback",
+        "text",
+        "text",
+        "fallback",
+        "thinking",
+        "tool_use",
+    ]
+    assert reply.content[2]["from"] == {"model": "claude-opus-5-5"}
+    assert [u.id for u in reply.tool_uses] == ["toolu_2"]
+
+
+def test_every_attempt_after_a_fallback_is_counted() -> None:
+    attempt = {"cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+    final = message(
+        iterations=[
+            {
+                "type": "message",
+                "model": "claude-opus-5-5",
+                "input_tokens": 50_000,
+                "output_tokens": 4_000,
+                **attempt,
+            },
+            {
+                "type": "fallback_message",
+                "model": "claude-opus-5",
+                "input_tokens": 10,
+                "output_tokens": 5,
+                **attempt,
+            },
+        ]
+    )
+    assert adapter(StubClient(final)).create(request()).usage == Usage(50_010, 4_005)
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["claude-fable-5", "claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5"],
+)
+def test_the_fallback_is_asked_for_where_documented(model: str) -> None:
+    client = StubClient()
+    adapter(client).create(request(model))
+    assert client.params["fallbacks"] == "default"
+
+
+def test_a_model_without_a_fallback_is_logged_once(caplog: pytest.LogCaptureFixture) -> None:
+    model = adapter(StubClient())
+    with caplog.at_level(logging.WARNING):
+        model.create(request("claude-haiku-5-5"))
+        model.create(request("claude-haiku-5-5"))
+        model.create(request("claude-opus-5-5"))
+    assert caplog.text.count("has no server-side refusal fallback") == 1
+    assert "claude-haiku-5-5" in caplog.text
 
 
 def test_usage_maps_missing_cache_fields_to_zero() -> None:
@@ -203,9 +270,10 @@ def test_the_deadline_stops_a_running_stream() -> None:
     def later(i: int) -> None:
         clock.now += 100
 
-    client = StubClient(events=3, on_event=later)
-    with pytest.raises(TurnDeadlineError):
+    client = StubClient(message(cache_read_input_tokens=120_000), events=3, on_event=later)
+    with pytest.raises(TurnDeadlineError) as raised:
         adapter(client, clock).create(request(deadline=1150.0))
+    assert raised.value.usage == Usage(10, 5, 120_000)
     assert client.last is not None
     assert client.last.closed
 
@@ -243,6 +311,27 @@ def test_errors(error: Exception, code: int, text: str) -> None:
     assert raised.value.status_code == code
     assert text in raised.value.message
     assert KEY not in raised.value.message
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (status_error(anthropic.InternalServerError, 529), 503),
+        (anthropic.APIConnectionError(request=REQ), 503),
+        (ValueError("a stream the SDK cannot read"), 502),
+    ],
+)
+@pytest.mark.parametrize(("at", "spent"), [(0, Usage()), (1, Usage(10, 5))])
+def test_an_error_in_mid_stream_keeps_what_was_reported(
+    error: Exception, code: int, at: int, spent: Usage
+) -> None:
+    def fail(i: int) -> None:
+        if i == at:
+            raise error
+
+    with pytest.raises(ModelUnavailableError) as raised:
+        adapter(StubClient(events=3, on_event=fail)).create(request())
+    assert (raised.value.status_code, raised.value.usage) == (code, spent)
 
 
 def test_the_key_never_shows(caplog: pytest.LogCaptureFixture) -> None:
