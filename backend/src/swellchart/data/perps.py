@@ -20,7 +20,7 @@ from swellchart.data.exchanges import (
     PerpQuote,
 )
 from swellchart.data.frame import Instrument
-from swellchart.db import get_pool
+from swellchart.db import exact_connection, get_pool
 from swellchart.planner.exchange import BYBIT_BTCUSDT_PERP, PerpSpec, RiskTier
 
 log = logging.getLogger(__name__)
@@ -87,7 +87,7 @@ class PostgresPerpStore:
         return self._given or get_pool()
 
     def perp_facts(self, key: str) -> PerpFacts:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             tiers = conn.execute(
                 f"select {_TIER_COLUMNS} from risk_tier t "  # noqa: S608
                 "join instrument i on i.id = t.instrument_id where i.key = %s "
@@ -106,7 +106,7 @@ class PostgresPerpStore:
         return PerpFacts(tuple(RiskTier(*t) for t in tiers), quote)
 
     def upsert_quote(self, instrument_id: int, quote: PerpQuote, fetched_at: datetime) -> None:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             conn.execute(
                 "insert into perp_quote (instrument_id, ts, mark_price, index_price, funding_rate, "
                 "next_funding_at, funding_interval_hours, fetched_at) "
@@ -131,7 +131,7 @@ class PostgresPerpStore:
     def upsert_funding(self, instrument_id: int, rates: Sequence[FundingRate]) -> int:
         if not rates:
             return 0
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             conn.execute(
                 "insert into funding_rate (instrument_id, ts, rate) "
                 "select %s, unnest(%s::timestamptz[]), unnest(%s::float8[]) "
@@ -143,7 +143,7 @@ class PostgresPerpStore:
     def funding_history(
         self, instrument_id: int, start: datetime, end: datetime
     ) -> list[FundingRate]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 "select ts, rate from funding_rate where instrument_id = %s "
                 "and ts >= %s and ts < %s order by ts",
@@ -152,7 +152,7 @@ class PostgresPerpStore:
         return [FundingRate(r[0], r[1]) for r in rows]
 
     def risk_tiers(self, instrument_id: int) -> tuple[RiskTier, ...]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             return self._tiers(conn, instrument_id)
 
     @staticmethod
@@ -167,7 +167,7 @@ class PostgresPerpStore:
     def replace_risk_tiers(
         self, instrument_id: int, tiers: Sequence[RiskTier], fetched_at: datetime
     ) -> bool:
-        with self._pool().connection() as conn, conn.transaction():
+        with exact_connection(self._pool()) as conn, conn.transaction():
             if self._tiers(conn, instrument_id) == tuple(tiers):
                 conn.execute(
                     "update risk_tier set fetched_at = %s where instrument_id = %s",

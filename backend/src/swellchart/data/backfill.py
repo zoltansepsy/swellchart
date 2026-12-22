@@ -21,7 +21,7 @@ from psycopg_pool import ConnectionPool
 from swellchart.data.frame import Instrument
 from swellchart.data.service import CandleService, Refetch
 from swellchart.data.timeframes import bucket_start
-from swellchart.db import get_pool
+from swellchart.db import exact_connection, get_pool
 from swellchart.domain import Timeframe
 
 log = logging.getLogger(__name__)
@@ -67,7 +67,7 @@ class PostgresProgressStore:
         return self._given or get_pool()
 
     def progress(self, instrument_id: int, tf: Timeframe) -> Progress | None:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             row = conn.execute(
                 "select start_at, done_until, updated_at from backfill_progress "
                 "where instrument_id = %s and tf = %s",
@@ -83,7 +83,7 @@ class PostgresProgressStore:
         done_until: datetime,
         now: datetime,
     ) -> None:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             conn.execute(
                 "insert into backfill_progress (instrument_id, tf, start_at, done_until, "
                 "updated_at) values (%s, %s, %s, %s, %s) "
@@ -93,7 +93,7 @@ class PostgresProgressStore:
             )
 
     def all_progress(self) -> list[Progress]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 "select instrument_id, tf, start_at, done_until, updated_at "
                 "from backfill_progress order by instrument_id, tf"

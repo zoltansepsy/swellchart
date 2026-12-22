@@ -60,12 +60,12 @@ class PostgresAnalysisSettingsStore:
     """The `analysis_settings` table holds one row (id = 1) of shared overrides."""
 
     def load_overrides(self) -> dict[str, Any]:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             row = conn.execute("select data from analysis_settings where id = 1").fetchone()
         return dict(row[0]) if row else {}
 
     def save_overrides(self, overrides: dict[str, Any]) -> None:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             conn.execute(
                 "insert into analysis_settings (id, data) values (1, %s) "
                 "on conflict (id) do update set data = excluded.data, updated_at = now()",
@@ -75,14 +75,14 @@ class PostgresAnalysisSettingsStore:
 
 class PostgresUserSettingsStore:
     def load_overrides(self, user_id: UUID) -> dict[str, Any]:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             row = conn.execute(
                 "select data from user_settings where user_id = %s", [user_id]
             ).fetchone()
         return dict(row[0]) if row else {}
 
     def save_overrides(self, user_id: UUID, overrides: dict[str, Any]) -> None:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             conn.execute(
                 "insert into user_settings (user_id, data) values (%s, %s) "
                 "on conflict (user_id) do update set data = excluded.data, updated_at = now()",
@@ -111,12 +111,12 @@ def _member(row: tuple[Any, ...]) -> Member:
 
 class PostgresMemberStore:
     def get(self, user_id: UUID) -> Member | None:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             row = conn.execute(f"{_MEMBER_COLUMNS} where m.user_id = %s", [user_id]).fetchone()
         return _member(row) if row else None
 
     def list(self) -> list[Member]:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             rows = conn.execute(f"{_MEMBER_COLUMNS} order by m.created_at").fetchall()
         return [_member(row) for row in rows]
 
@@ -124,7 +124,7 @@ class PostgresMemberStore:
     # supabase/tests/users_test.sql.
 
     def add(self, member: Member) -> None:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             row = conn.execute(
                 "select private.add_member(%s, %s, %s, %s)",
                 [member.user_id, member.role, member.display_name, member.must_change_password],
@@ -133,16 +133,16 @@ class PostgresMemberStore:
             raise RuntimeError(f"No Supabase user {member.user_id}")
 
     def password_changed(self, user_id: UUID) -> bool:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             row = conn.execute("select private.confirm_password_changed(%s)", [user_id]).fetchone()
         return row is not None and row[0] is True
 
     def require_password_change(self, user_id: UUID) -> None:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             conn.execute("select private.require_password_change(%s)", [user_id])
 
     def session_active(self, user_id: UUID, session_id: UUID) -> bool:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             row = conn.execute(
                 "select private.session_active(%s, %s)", [user_id, session_id]
             ).fetchone()
