@@ -4,6 +4,7 @@ in-memory CME store and scenario builders. Nothing here touches the network."""
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -12,6 +13,8 @@ import databento_dbn
 import polars as pl
 
 from swellchart.data.cme import CONTRACT_VENUE, ContractInfo, ContractRoll
+from swellchart.data.cme_costs import CostGuard
+from swellchart.data.cme_ingest import CmeIngest, ContractResolver
 from swellchart.data.cme_store import SPENT_OUTCOMES, CostEntry, StoredContract
 from swellchart.data.databento_client import (
     DEFINITION_SCHEMA,
@@ -22,12 +25,14 @@ from swellchart.data.databento_client import (
     DatabentoUnavailable,
 )
 from swellchart.data.frame import Instrument
+from swellchart.data.service import CandleService
 from swellchart.domain import (
     CostOutcome,
     CostPurpose,
     DatabentoSchema,
     InstrumentKind,
 )
+from swellchart.settings import DataSettings
 from tests.data_fakes import INSTRUMENTS, MemoryCandleStore, ins
 
 # The stubs type the enums as plain strings, so the module is used untyped.
@@ -412,3 +417,88 @@ class MemoryCmeStore:
 
     def outcomes(self) -> list[CostOutcome]:
         return [c["outcome"] for c in self.costs]
+
+
+# Scenarios -------------------------------------------------------------------------------------
+
+NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+ES_START = datetime(2026, 12, 7, tzinfo=UTC)  # a Monday
+ES_END = datetime(2026, 12, 16, tzinfo=UTC)
+ESZ, ESH = 101, 102  # Databento ids of ESZ2026 and ESH2027
+ES_ROLL = datetime(2026, 12, 11, tzinfo=UTC)
+
+
+def es_definitions() -> pl.DataFrame:
+    ts = ES_START - timedelta(hours=2)
+    z_exp = datetime(2026, 12, 18, 14, 30, tzinfo=UTC)
+    h_exp = datetime(2027, 3, 19, 14, 30, tzinfo=UTC)
+    return cme_definitions(
+        [
+            (ESZ, "ESZ6", "F", z_exp, 2026, 12, 0.25, 50.0, ts),
+            (ESH, "ESH7", "F", h_exp, 2027, 3, 0.25, 50.0, ts),
+        ]
+    )
+
+
+def es_bars(
+    start: datetime = ES_START, end: datetime = ES_END, roll_at: datetime = ES_ROLL
+) -> pl.DataFrame:
+    """ES.v.0 and ES.v.1 for every minute of [start, end): ESZ is v.0 before `roll_at` and v.1
+    after it, ESH the other way round. ESZ trades at 6000 + i * 0.25, ESH 40 points higher."""
+    n = int((end - start) / timedelta(minutes=1))
+    out = []
+    for contract, iid, offset in (("z", ESZ, 0.0), ("h", ESH, 40.0)):
+        frame = pl.DataFrame({"i": range(n)}).with_columns(
+            (pl.lit(start) + pl.duration(minutes=pl.col("i")))
+            .dt.cast_time_unit("us")
+            .alias("ts_open"),
+            (6000.0 + pl.col("i") * 0.25 + offset).alias("o"),
+        )
+        front = (
+            pl.col("ts_open") < pl.lit(roll_at)
+            if contract == "z"
+            else pl.col("ts_open") >= pl.lit(roll_at)
+        )
+        out.append(
+            frame.with_columns(
+                pl.lit(iid, dtype=pl.Int64).alias("instrument_id"),
+                pl.when(front).then(pl.lit("ES.v.0")).otherwise(pl.lit("ES.v.1")).alias("symbol"),
+                (pl.col("o") + 0.5).alias("h"),
+                (pl.col("o") - 0.25).alias("l"),
+                (pl.col("o") + 0.25).alias("c"),
+                pl.lit(10.0).alias("v"),
+            ).select(list(OHLCV_SCHEMA))
+        )
+    return pl.concat(out).cast(OHLCV_SCHEMA).sort("ts_open", "symbol")  # type: ignore[arg-type]
+
+
+def es_client(**kwargs: Any) -> FakeDatabento:
+    return FakeDatabento(es_bars(), es_definitions(), **kwargs)
+
+
+@dataclass
+class Rig:
+    candles: MemoryCandleStore
+    cme: MemoryCmeStore
+    service: CandleService
+    resolver: ContractResolver
+    ingest: CmeIngest
+    client: FakeDatabento
+
+    def guard(
+        self, budget: float = 1000.0, purpose: CostPurpose = CostPurpose.BACKFILL
+    ) -> CostGuard:
+        return CostGuard.for_run(
+            self.client, self.cme, purpose=purpose, budget_usd=budget, clock=lambda: NOW
+        )
+
+    def by_key(self, key: str) -> Instrument:
+        return next(i for i in self.candles.instruments() if i.key == key)
+
+
+def rig(client: FakeDatabento, candles: MemoryCandleStore | None = None) -> Rig:
+    candles = candles or cme_candles()
+    cme = MemoryCmeStore(candles)
+    service = CandleService(candles, DataSettings())
+    resolver = ContractResolver(client, cme, candles)
+    return Rig(candles, cme, service, resolver, CmeIngest(service, candles, cme, resolver), client)
