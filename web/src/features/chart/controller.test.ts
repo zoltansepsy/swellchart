@@ -31,13 +31,21 @@ const fake = vi.hoisted(() => ({
 
 vi.mock('lightweight-charts', () => {
   const makeSeries = (kind: string): FakeSeries => {
+    const times = new Set<number>()
     const s: FakeSeries = {
       kind,
-      setData: vi.fn(),
-      update: vi.fn((_item: unknown, historical?: boolean) => {
+      setData: vi.fn((items: { time: number }[]) => {
+        times.clear()
+        for (const item of items) times.add(item.time)
+      }),
+      update: vi.fn((item: { time: number }, historical?: boolean) => {
         if (historical && fake.conflating) {
           throw new Error('Historical updates are not supported when conflation is enabled')
         }
+        if (historical && !times.has(item.time)) {
+          throw new Error('Cannot update non-existing data point when historicalUpdate is true')
+        }
+        times.add(item.time)
       }),
       applyOptions: vi.fn(),
       scale: { applyOptions: vi.fn(), setAutoScale: vi.fn() },
@@ -212,6 +220,25 @@ describe('ChartController patches', () => {
     const closes = [...history.map((b) => b.close), t1.close + 5, t2.close]
     const expected = rsi(closes)
     expect(rsiLine.update.mock.calls.at(-1)![0].value).toBeCloseTo(expected.at(-1)!, 9)
+  })
+
+  it.each([
+    ['default panes', { volume: true, rsi: false, macd: false }],
+    ['all panes', { volume: true, rsi: true, macd: true }],
+  ])('patches an older bar and appends a new one in one sync (%s)', (_name, panes) => {
+    const bars = fixtureBars({ count: 300, tf: '1h' })
+    const { controller, candles } = setup(panes)
+    controller.setData('k', bars, [])
+    const t1 = next(bars.at(-1)!)
+    const t2 = next(t1)
+    controller.setData('k', bars, [t1, t2])
+    // The stored t1 differs from the streamed one, and the poll also brings a newer bar.
+    expect(() =>
+      controller.setData('k', bars, [revised(t1, t1.close + 3), t2, next(t2)]),
+    ).not.toThrow()
+    expect(candles.update.mock.calls.at(-1)![0].time).toBe(next(t2).time)
+    expect(candles.update.mock.calls.at(-1)![1]).toBe(false)
+    expect(controller.barCount).toBe(303)
   })
 
   it('does the same for RSI and MACD, and keeps their values equal to a full computation', () => {

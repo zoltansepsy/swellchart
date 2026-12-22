@@ -10,12 +10,12 @@ orders. The analysis is shared; each user's settings, plans, journal and alerts 
 
 ## Layout
 
-| Path        | What                                                                        | Deployed to           |
-| ----------- | --------------------------------------------------------------------------- | --------------------- |
-| `backend/`  | Python 3.12 package `swellchart`: FastAPI app, APScheduler worker, engines  | Railway (api, worker) |
-| `web/`      | React, TypeScript, Vite, Tailwind, shadcn/ui, Lightweight Charts, Storybook | Vercel                |
-| `supabase/` | Supabase CLI project: config and SQL migrations                             | Supabase              |
-| `docs/`     | Specification and decision log                                              |                       |
+| Path | What | Deployed to |
+| --- | --- | --- |
+| `backend/` | Python 3.12 package `swellchart`: FastAPI app, APScheduler worker, engines | Railway (api, worker) |
+| `web/` | React, TypeScript, Vite, Tailwind, shadcn/ui, Lightweight Charts, Storybook | Vercel |
+| `supabase/` | Supabase CLI project: config and SQL migrations | Supabase |
+| `docs/` | Specification and decision log | |
 
 The engine modules follow the spec's sections and milestones: `data` (M1), `gaps` (M2), `swings`
 (M3), `waves` (M4, M5), `planner` and `alerts` (M6), `backtest` (M7), `copilot` (M8), and after

@@ -17,6 +17,14 @@ export interface FrameStats {
   over25Ms: number
 }
 
+export interface TickStats {
+  count: number
+  syncMeanMs: number
+  syncMaxMs: number
+  paintMeanMs: number
+  paintMaxMs: number
+}
+
 export interface BenchResult {
   panes: 'default' | 'all'
   bars: number
@@ -28,8 +36,13 @@ export interface BenchResult {
   pan: FrameStats
   /** The part of it under 1 px a bar (conflation on). */
   panZoomedOut: FrameStats
-  /** Live ticks while the view is still: `setData` itself, and the frame that drew it. */
-  tick: { count: number; syncMeanMs: number; frameMeanMs: number; frameMaxMs: number }
+  /**
+   * Live ticks on a still view. `sync` is `setData` itself; `paint` is the frame that draws it
+   * (the draw is requested during `setData` and runs at the start of the next frame, so the
+   * frame the tick runs in measures only `sync`). `forming` ticks touch only the candles;
+   * `full` ticks (the first, and each new bar) push every series.
+   */
+  tick: { forming: TickStats; full: TickStats }
   /** A stored bar replacing an older one: sync time and the frame that drew it. */
   olderPatch: {
     notConflatedSyncMs: number
@@ -64,6 +77,18 @@ function stats(deltas: number[]): FrameStats {
     medianMs: percentile(sorted, 0.5),
     p95Ms: percentile(sorted, 0.95),
     over25Ms: sorted.filter((d) => d > 25).length,
+  }
+}
+
+function tickStats(samples: { sync: number; paint: number }[]): TickStats {
+  const done = samples.filter((x) => !Number.isNaN(x.paint))
+  const mean = (xs: number[]) => xs.reduce((x, y) => x + y, 0) / Math.max(1, xs.length)
+  return {
+    count: done.length,
+    syncMeanMs: mean(done.map((x) => x.sync)),
+    syncMaxMs: Math.max(0, ...done.map((x) => x.sync)),
+    paintMeanMs: mean(done.map((x) => x.paint)),
+    paintMaxMs: Math.max(0, ...done.map((x) => x.paint)),
   }
 }
 
@@ -176,12 +201,13 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
       await nextFrame()
       // The streamed bars, as the live tail store holds them: the forming bar is the last.
       let tails: Bar[] = [full[full.length - 1]!]
-      const sync: number[] = []
-      const tickFrames: number[] = []
-      let tickAt = -1
+      const samples: { sync: number; paint: number; full: boolean; frame: number }[] = []
+      let first = true
       await frames(7000, (frame, delta) => {
-        if (tickAt >= 0) tickFrames.push(delta)
-        tickAt = -1
+        // `delta` is the previous frame's length: the draw a tick requested in frame k is frame
+        // k + 1, whose length arrives in frame k + 2.
+        const last = samples[samples.length - 1]
+        if (last && Number.isNaN(last.paint) && frame === last.frame + 2) last.paint = delta
         if (frame % 30 !== 10) return
         const forming = tails[tails.length - 1]!
         if (frame % 120 === 10) {
@@ -197,8 +223,13 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
         ]
         const t0 = performance.now()
         controller.setData(key, full, tails)
-        sync.push(performance.now() - t0)
-        tickAt = frame
+        samples.push({
+          sync: performance.now() - t0,
+          paint: NaN,
+          full: first || frame % 120 === 10,
+          frame,
+        })
+        first = false
       })
 
       // A stored bar replacing an older one (as when the closed bar arrives from the server).
@@ -230,10 +261,8 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
         pan,
         panZoomedOut,
         tick: {
-          count: sync.length,
-          syncMeanMs: mean(sync),
-          frameMeanMs: mean(tickFrames),
-          frameMaxMs: Math.max(0, ...tickFrames),
+          forming: tickStats(samples.filter((x) => !x.full)),
+          full: tickStats(samples.filter((x) => x.full)),
         },
         olderPatch: {
           notConflatedSyncMs: open.syncMs,

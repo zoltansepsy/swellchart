@@ -103,7 +103,7 @@ export class ChartController {
   /** Volume, RSI and MACD updates for the forming bar wait here (see `deferTail`). */
   private pendingFrom: number | null = null
   private pendingTimer: ReturnType<typeof setTimeout> | null = null
-  private lastTailFlush = 0
+  private lastTailFlush = -Infinity
   private cursorTime: number | null = null
   private crosshairPrice: number | null = null
   private pending: MouseEventParams | null = null
@@ -490,7 +490,8 @@ export class ChartController {
     }
     for (const i of indices) {
       const bar = data[i]
-      if (bar) this.candles.update(candleItem(bar, this.colors), older)
+      // Only a bar the series already has can be updated historically; appended ones are new.
+      if (bar) this.candles.update(candleItem(bar, this.colors), older && i < oldLength)
     }
     if (!older && appendedFrom === null) {
       this.deferTail(from)
@@ -498,7 +499,7 @@ export class ChartController {
     }
     // A bar closed or an older bar changed: bring the other series up to date now.
     this.pendingFrom = Math.min(this.pendingFrom ?? Infinity, from)
-    this.flushTail(older)
+    this.flushTail(older, oldLength)
   }
 
   /** True while the chart draws under 1 px a bar on a physical pixel: no historical updates. */
@@ -510,13 +511,13 @@ export class ChartController {
   private deferTail(from: number) {
     if (!this.panes.volume && !this.panes.rsi && !this.panes.macd) return
     this.pendingFrom = Math.min(this.pendingFrom ?? Infinity, from)
-    const wait = this.lastTailFlush + TAIL_THROTTLE_MS - Date.now()
+    const wait = this.lastTailFlush + TAIL_THROTTLE_MS - performance.now()
     if (wait <= 0) {
-      this.flushTail(false)
+      this.flushTail(false, Infinity)
     } else if (this.pendingTimer === null) {
       this.pendingTimer = setTimeout(() => {
         this.pendingTimer = null
-        if (!this.destroyed) this.flushTail(false)
+        if (!this.destroyed) this.flushTail(false, Infinity)
       }, wait)
     }
   }
@@ -528,11 +529,11 @@ export class ChartController {
   }
 
   /** Pushes the bars from `pendingFrom` on to volume, RSI and MACD. */
-  private flushTail(historical: boolean) {
+  private flushTail(historical: boolean, oldLength: number) {
     const from = this.pendingFrom
     this.cancelPending()
     if (from === null || !Number.isFinite(from)) return
-    this.lastTailFlush = Date.now()
+    this.lastTailFlush = performance.now()
     const data = this.feed.data()
     // Far more bars than a bar close can move: a reload is cheaper than that many updates.
     const reload = historical && data.length - from > MAX_HISTORICAL_UPDATES
@@ -541,16 +542,17 @@ export class ChartController {
       else
         for (let i = from; i < data.length; i++) {
           const bar = data[i]
-          if (bar) this.volume.update(volumeItem(bar, this.colors), historical)
+          if (bar) this.volume.update(volumeItem(bar, this.colors), historical && i < oldLength)
         }
     }
     if (this.panes.rsi) {
       if (reload) this.setRsiData()
-      else for (let i = from; i < data.length; i++) this.updateRsiAt(i, historical)
+      else for (let i = from; i < data.length; i++) this.updateRsiAt(i, historical && i < oldLength)
     }
     if (this.panes.macd) {
       if (reload) this.setMacdData()
-      else for (let i = from; i < data.length; i++) this.updateMacdAt(i, historical)
+      else
+        for (let i = from; i < data.length; i++) this.updateMacdAt(i, historical && i < oldLength)
     }
   }
 

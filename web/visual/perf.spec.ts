@@ -6,7 +6,11 @@ interface Frames {
   frames: number
   medianMs: number
   p95Ms: number
+  over25Ms: number
 }
+
+const MAX_SHARE = 0.6
+const MAX_P95_MS = 50
 interface Bench {
   run(options: { seconds: number; panes: 'default' | 'all' }): Promise<{
     bars: number
@@ -39,8 +43,11 @@ test('pan and zoom 50,000 bars', async ({ page }) => {
       .annotations.push({ type: `chart-perf-${panes}`, description: JSON.stringify(result) })
     expect(result.bars).toBeGreaterThanOrEqual(50_000)
     // Panning and zooming without ticks is gated; the cost of a tick is recorded, not gated.
-    // Headless Docker rasterises in software, so the bars are looser than 60 fps.
-    expect.soft(result.pan.medianMs, `${panes} panes: median frame`).toBeLessThanOrEqual(18)
-    expect.soft(result.pan.p95Ms, `${panes} panes: p95 frame`).toBeLessThanOrEqual(50)
+    // Frame times fall on the 16.7 ms vsync grid, so the median is a cliff (16.7 or 33.3 ms) and
+    // is not gated: the share of frames over 25 ms and the p95 are. Software rendering in the
+    // container is slower than a GPU, so the thresholds are about 1.5 times the worst of three runs.
+    const share = result.pan.over25Ms / Math.max(1, result.pan.frames)
+    expect.soft(share, `${panes} panes: share of frames over 25 ms`).toBeLessThanOrEqual(MAX_SHARE)
+    expect.soft(result.pan.p95Ms, `${panes} panes: p95 frame`).toBeLessThanOrEqual(MAX_P95_MS)
   }
 })
