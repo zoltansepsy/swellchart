@@ -75,6 +75,21 @@ Newest first. Each entry says what was decided, why, and what would change it.
   chart falls back to the perpetual; the default filter is Open (proposed and armed); the fill price
   is not pre-filled; card distances are from the entry; journal and dismiss are inline; the selected
   plan feeds autoscale.
+- **Typed prices** are read with the settings' number parser with grouping on: a comma groups only
+  before exactly three digits (`101,350` is 101350), otherwise it is the decimal point
+  (`101350,5`); `101.350,5` is refused. A journal entry cannot be edited or deleted, so the form
+  always shows the number it will save, and a fill or exit more than 20% from the plan's entry
+  needs a second, separate button (a repeated Enter does not save it). A real fill that far away
+  only costs one click.
+- **An open form is never taken away.** A live change of status leaves it open with a line saying
+  what happened (the API still refuses what no longer applies), and the Plans screen keeps the card
+  in its place, read by id, until the form closes. While a request runs, its form's buttons and
+  Escape are locked. Escape in a form closes the form, not the phone sheet (`data-inline-form`).
+- **Countdown and freshness.** "Expires in N bars" is renewed every minute; the selected plan polls
+  every 60 s like the lists; saving user settings refetches the plans (equity, portfolio limit).
+- **Guard sentence** comes from the API, which now says "Armed and taken plans" (the sum it always
+  made) and does not round the limit to a whole percent.
+- **"Fees and slippage"**: `fees_usd` is both fees plus slippage at the stop, already in the risk.
 
 ## 2026-12-22 · Telegram alerts and chat linking (M6·3, #26)
 
