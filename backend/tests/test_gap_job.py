@@ -191,13 +191,13 @@ def test_retention_guard_leaves_rows_before_the_first_bar() -> None:
     assert old in [b.row for b in rig.gaps.breaks.values()]
 
 
-def _snapshot(rig: Rig) -> tuple[list[object], list[object], list[object]]:
+def _snapshot(rig: Rig) -> tuple[list[object], list[object], list[tuple[object, ...]]]:
     breaks = sorted(
         (b.row for b in rig.gaps.breaks.values()), key=lambda r: (r.ts_close, r.kind.value)
     )
     gaps = sorted((g.row for g in rig.gaps.gaps.values()), key=lambda r: r.formed_at)
     bars = rig.gaps.session_bars.get(CME_ES_P.id)
-    return list(breaks), list(gaps), [] if bars is None else bars.rows()
+    return list(breaks), list(gaps), [] if bars is None else list(bars.rows())
 
 
 def _compare(frame: pl.DataFrame, start: datetime, end: datetime, reopen: datetime | None) -> None:
