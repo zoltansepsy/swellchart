@@ -25,8 +25,9 @@ def run(
     settings: WaveSettings = S,
     inner: dict[int, list[float]] | None = None,
     direction: Direction = UP,
+    hours: Sequence[float] | None = None,
 ) -> Validation:
-    count = wave_count(pattern, prices, direction, scale, in_progress=prog)
+    count = wave_count(pattern, prices, direction, scale, in_progress=prog, hours=hours)
     checker = SubwaveChecker(finer(count, inner), settings) if inner else None
     return validate(count, settings, checker)
 
