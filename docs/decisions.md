@@ -3,6 +3,99 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Wave rules and scoring (M4·1, #19)
+
+- **Pure functions, nothing stored.** `swellchart.waves` judges one labelled count over pivots:
+  hard rules, subwave check, guideline scores, score. No table, pipeline step or endpoint: the
+  search, snapshots, lifecycle and API are #20's, the parent-fit and gap-confluence guidelines
+  #22's, diagonals, triangles and combinations #23's.
+- **Pivots by shape, not by import.** The engine reads any object with `ts`, `price`, `kind` and
+  `confirmed_at` (`waves.model.PivotLike`), which #12's `Pivot` is, so it was built before #12
+  merged.
+- **One scale per count, oriented upward.** Every length and ratio uses the count's degree scale
+  (`waves.price_scale`): ln(price) on a log scale, price on a linear one; a downward pattern is
+  negated (on a log scale that is the reciprocal price), so each rule is written once, for an
+  upward pattern. Subwaves are measured in the parent count's scale too. Durations are seconds.
+- **Ties follow the spec's formulas.** P2 > P0, P3 > P1, P4 > P1, zigzag B < 100% of A and C
+  beyond A are strict: a double bottom exactly at the start of wave 1 rejects. Wave 3 is rejected
+  only when it is strictly shorter than both waves 1 and 5. Inclusive bounds (flat B at least
+  the minimum, at most 138.2%) allow a relative tolerance of 1e-9 for float noise.
+- **A flat's wave B may retrace at most 138.2% of A**, taken from the spec's invalidation table
+  ("practical limit; past it, recount as a new trend"); beyond it the count is rejected.
+- **Flat variants.** Running: wave C ends short of A's end (the spec's definition, whatever B
+  did); expanded: B retraces more than 105% of A (above the regular band); otherwise regular.
+  Each variant is scored against its own bands; a running flat against the better of both B
+  bands and the regular C band. The running penalty applies only once C is complete.
+- **Unfinished last wave.** A count's last wave may be in progress; its end is the current
+  extreme (#12's provisional extreme, or a confirmed pivot that #20 says the wave may extend
+  beyond). Rules then return pass, fail or pending: a level the wave must not cross fails at once
+  (the extreme only moves further), a level it must still reach is pending (#20 keeps the count).
+  Each rule reports its boundary price for #20's invalidation. The unfinished wave gets no
+  guideline score and no subwave check; only complete waves are scored.
+- **No look-ahead.** As of T a count may use pivots confirmed by T, and only its last point may be
+  the provisional extreme. Finer pivots are cut at T and their provisional extreme is never used;
+  bars are cut at bucket end <= T. `evaluate(..., as_of=T)` checks all three.
+- **Subwaves.** A wave is checked on the next finer level's pivots inside it (which level is
+  #20's choice), merged into alternating legs.
+  - One leg (no finer pivots inside): unresolved, a penalty instead of a rejection (spec).
+  - A five that shows only three legs: also unresolved, so penalised, not rejected (the owner's
+    default; the strict reading of "subwaves must match" would reject it). A ZigZag at a fixed
+    threshold can hide a subwave but cannot invent one, so too few legs is missing evidence, not
+    counter-evidence.
+  - Enough legs: they must group into the structure, else the count is rejected. A five groups
+    into an impulse (P2 above the start, wave 3 beyond wave 1, no overlap, wave 3 not the
+    shortest, no truncation inside a subwave); a three into a zigzag (B under 100%, C beyond A)
+    or a flat (B between the flat minimum and 138.2%). The search for a grouping is exact (checked
+    against brute force in the tests).
+  - Unresolved penalty = `waves.unresolved_subwave_penalty` (0.10) × the share of complete waves
+    that are unresolved.
+- **A truncated fifth needs evidence.** P5 below P3 passes only when wave 5's finer legs group
+  into a five; unresolved means rejected, because the spec allows truncation only "if wave 5
+  subdivides into five".
+- **Fibonacci closeness** uses the absolute distance to the nearest ratio (σ = 0.05), and 0 inside
+  a preferred band. Wave 2: the closeness to 0.5 or 0.618, or half credit for closeness to the
+  accepted band 0.382–0.786, whichever is higher.
+- **Guideline definitions the spec leaves open** (module constants in `waves/guidelines.py`, to
+  calibrate in M7):
+  - Wave 3 "extended" means at least 1.618 × wave 1; only then is wave 5 = 1.618 × wave 1 not
+    preferred.
+  - Alternation: half for depth contrast (full when the retracements differ by 0.236 or more),
+    half for time contrast (full when one takes twice as long), the time half only when the
+    deeper wave is also the faster.
+  - Channel: distance of P5 from the parallel of the 2–4 line through P3, in ATR(14) of P5's bar in
+    the count's scale; score exp(−(d / 1 ATR)²).
+  - Momentum: RSI(14) and MACD histogram on raw closes (mirrored for downward patterns): each
+    peaks in wave 3 rather than waves 1 or 5, and at P5 the RSI is below its value at P3 and
+    wave 5's histogram peak is below wave 3's. Each check is 1 or 0; the score is their mean.
+  - Volume: mean volume per bar; score min(1, wave 3 / the larger of waves 1 and 5).
+  - Subdivision quality: 1 when a wave shows exactly 5 or 3 legs, 0.75 for more legs that group
+    correctly, 0 for a five showing three (or a mismatch); waves with one leg are left out.
+  - Spike bars are left out of the guidelines' bars, as the ZigZag skips them.
+- **Score** = weighted mean of the available guidelines (a guideline missing from
+  `waves.guideline_weights` weighs 1, 0 turns it off) minus penalties; not clamped, so heavily
+  penalised counts still rank among themselves. Weight keys are checked against the guideline
+  names (`domain.Guideline`, also the `score_breakdown` keys), and a weight must be finite and
+  not negative.
+- **New settings:** `waves.running_flat_penalty` 0.25 ("heavily penalised", the owner's default)
+  and `waves.unresolved_subwave_penalty` 0.10, both *calibrate*. The settings screen shows both
+  in the Waves page, Scoring group (`analysisFields.ts`, defaults JSON regenerated).
+- **Synthetic generator** (`waves/synthetic.py`): Fibonacci-shaped impulses, zigzags and flats,
+  subdivided to any depth (wave 2 a zigzag and wave 4 a flat, for alternation), with ratio noise
+  on every ratio and duration and bar noise (a Brownian bridge kept inside each leg, so the
+  labelled points stay the extremes), wave 3 volume 1.5×, a lead-in for indicator warm-up and a
+  tail that confirms the last point. Points get an approximate `confirmed_at` (the next point's
+  bar); #20 runs the real ZigZag on the bars. The channel guideline is not built into the paths:
+  generated impulses score near 0 on it by design.
+- **Golden counts:** the owner has not supplied them yet. `backend/tests/golden/waves/` holds the
+  format and a fictional example; the case test skips until a `.json` file is added.
+- **Owner questions** (defaults above until answered; the owner may change any of them):
+  - Five to ten hand-labelled BTC wave counts for the golden tests (format in
+    `backend/tests/golden/waves/README.md`).
+  - Should a five that shows only three finer legs be rejected instead of penalised (default:
+    penalised)?
+  - How heavy is "heavily penalised" for a running flat (default 0.25 of a 0–1 score)? And the
+    unchecked-subwaves penalty (default 0.10)?
+
 ## 2026-12-22 · Session profiles and session gaps (M2·1, #15)
 
 - **Four session profiles**, all America/Chicago, from 2017-12-01: `cme-crypto` (BTC, MBT),
