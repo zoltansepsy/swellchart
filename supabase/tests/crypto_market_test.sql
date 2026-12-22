@@ -1,7 +1,7 @@
 -- Crypto market data: funding, quotes, risk tiers and backfill progress (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(18);
+select plan(19);
 
 select ok(
   (select bool_and(relrowsecurity) from pg_class
@@ -75,6 +75,10 @@ select lives_ok(
   $$insert into dispatch_watermark (instrument_id, tf, as_of)
     select id, '15m', '2026-12-21 10:15+00' from instrument where key = 'BTCUSDT@bybit-perp'$$,
   'a dispatch watermark can be stored'
+);
+select lives_ok(
+  $$update dispatch_watermark set revised_from = '2026-12-21 10:00+00'$$,
+  'a pending revision can be stored without a newer close'
 );
 select throws_ok(
   $$update dispatch_watermark set tf = '5m'$$, '23514', null, 'a watermark is for a known timeframe'

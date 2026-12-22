@@ -375,8 +375,10 @@ class CandleService:
         tf: Timeframe = Timeframe.M1,
     ) -> int:
         """Rebuild every higher bar of [start, end) from the stored `tf` bars, one week per
-        transaction; returns the number of weeks. For backfills (`ingest(..., resample=False)`),
-        and only for ranges whose 1m bars are all in Postgres. Dispatches nothing."""
+        transaction; returns the number of weeks visited. A week without base bars is left as it
+        is (its higher bars may outlive archived 1m bars). For backfills
+        (`ingest(..., resample=False)`), and only for ranges whose 1m bars are all in Postgres.
+        Dispatches nothing."""
         week = bucket_start(start, Timeframe.W1)
         weeks = 0
         while week < end:
@@ -384,6 +386,17 @@ class CandleService:
             with self._store.session() as s:
                 s.lock_instruments([instrument.id])
                 base = s.read_range(instrument.id, tf, week, week_end)
+                if base.is_empty():
+                    # Never empty the higher bars of a week whose base bars are gone (archived).
+                    log.warning(
+                        "Not rebuilding %s higher bars for the week of %s: no %s bars stored",
+                        instrument.key,
+                        week.date(),
+                        tf.value,
+                    )
+                    weeks += 1
+                    week = week_end
+                    continue
                 for higher in higher_timeframes(tf):
                     s.replace_range(instrument.id, higher, week, week_end, resample(base, higher))
             weeks += 1

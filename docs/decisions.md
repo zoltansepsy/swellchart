@@ -58,12 +58,22 @@ Newest first. Each entry says what was decided, why, and what would change it.
     revisions only the oldest runs, since a step rebuilds from there on. Only closes collapse into
     the newest.
   - **Restarts and failed runs.** The `as_of` of every successful run is stored per instrument and
-    timeframe (`dispatch_watermark`). At start, and after a failed run, the lane queues each
-    timeframe's newest closed bar that is newer than its watermark (a fresh table queues the newest
-    of each once). A bar whose run keeps failing is queued again at most twice, a minute apart.
-    If loading the settings or instruments fails, the due bars go back on the queue. Closes missed
-    while down collapse into the newest one per timeframe, as in an outage.
-  - **Failures.** A failing run is logged and the next one runs normally; nothing is retried.
+    timeframe (`dispatch_watermark.as_of`), and so is the oldest revision that has not run yet
+    (`revised_from`, set when a revision is queued, cleared when it ran). A `catch_up` job runs at
+    start and every 5 minutes: per timeframe it queues the newest closed bar newer than the
+    watermark (a fresh table queues the newest of each once) and the pending revision. A bar whose
+    run failed is not queued again before a backoff of 1, 5, 15 and then every 60 minutes, and is
+    never given up while it is still the newest bar that did not run: a database blip that
+    outlasts one attempt (or the catch-up itself) loses nothing. If loading the settings or
+    instruments fails, the due bars go back on the queue. Closes missed while down collapse into
+    the newest one per timeframe, as in an outage; a failing lane is logged and does not stop the
+    catch-up of the others.
+  - **A burst of revisions ends at the newest `as_of`.** When a revision ran as of an older bucket
+    than the timeframe's newest run and no newer close is pending, the newest bucket is queued
+    again right after it, so steps that rebuild up to the revision's `as_of` are brought back to
+    the present.
+  - **Failures.** A failing run is logged and the next bar runs normally; the failed one is retried
+    under the backoff above.
 - **No overlapping runs.** Every job has `max_instances=1` and `coalesce=True`, and a lane refuses to
   run twice at once. The worker must stay at one replica (`railway.worker.json`): the dispatcher's
   queue and the health lock live in memory.
@@ -72,7 +82,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   feeds' records.
 - **Holes.** Every 10 minutes each live feed re-fetches once the missing minutes of the last 72 hours
   (`data.hole_check_hours`) through `repair_holes`; the backfill does the same for each week it
-  stores; `swellchart-data repair` covers older ranges: it also rebuilds the 15m-1w bars of each week and of
+  stores; `swellchart-data repair` covers older ranges (only 1m hole-check sources; it refuses others): it also rebuilds the 15m-1w bars of each week in which it stored bars and of
   the peers whose spike flags changed, because the ingest skips buckets older than the 1m retention
   (90 days). It dispatches nothing to the pipeline, so analysis of old revisions waits for the
   next close or a backtest.

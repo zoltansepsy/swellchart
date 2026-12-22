@@ -131,6 +131,7 @@ def test_of_several_revisions_the_oldest_runs_and_a_same_bucket_close_covers_one
 class Marks:
     def __init__(self) -> None:
         self.rows: dict[tuple[int, Timeframe], datetime] = {}
+        self.revisions: dict[tuple[int, Timeframe], datetime] = {}
 
     def load(self) -> dict[tuple[int, Timeframe], datetime]:
         return dict(self.rows)
@@ -138,6 +139,17 @@ class Marks:
     def save(self, instrument_id: int, tf: Timeframe, as_of: datetime, now: datetime) -> None:
         key = (instrument_id, tf)
         self.rows[key] = max(as_of, self.rows.get(key, as_of))
+
+    def load_revisions(self) -> dict[tuple[int, Timeframe], datetime]:
+        return dict(self.revisions)
+
+    def save_revision(
+        self, instrument_id: int, tf: Timeframe, revised_from: datetime | None, now: datetime
+    ) -> None:
+        if revised_from is None:
+            self.revisions.pop((instrument_id, tf), None)
+        else:
+            self.revisions[(instrument_id, tf)] = revised_from
 
 
 def stored(minutes: int) -> MemoryCandleStore:
@@ -176,7 +188,7 @@ def test_a_fresh_watermark_table_queues_the_newest_closed_bar_of_each_timeframe(
     assert [tf for tf, _ in d.pending(BINANCE.key)] == [M15, H1]
 
 
-def test_a_failed_run_is_queued_again_a_few_times() -> None:
+def test_a_failed_run_is_queued_again_with_a_backoff_and_never_given_up() -> None:
     store = stored(31)
     marks = Marks()
     calls: list[BarClose] = []
@@ -188,12 +200,157 @@ def test_a_failed_run_is_queued_again_a_few_times() -> None:
     d = BarCloseDispatcher(store, settings=AnalysisSettings, run=run, watermarks=marks)
     d.add_lane(BINANCE.key)
     d.submit(BINANCE.key, [(M15, B15_NEXT)], T0)
-    now = T0 + 10 * SECOND
-    for _ in range(6):
-        d.run_due(BINANCE.key, now)
-        now += timedelta(minutes=2)
-    assert len(calls) == 3  # the first run and two retries, then it is given up
+    t = T0 + 10 * SECOND
+    d.run_due(BINANCE.key, t)
+    assert len(calls) == 1
+    assert d.catch_up_all(t + 30 * SECOND) == 0  # waiting out the first minute
+    assert d.catch_up_all(t + 61 * SECOND) == 1
+    d.run_due(BINANCE.key, t + 62 * SECOND)
+    assert len(calls) == 2
+    assert d.catch_up_all(t + timedelta(minutes=5)) == 0  # 5 minutes after the second failure
+    for minutes in (7, 23, 85, 150, 400):
+        d.catch_up_all(t + timedelta(minutes=minutes))
+        d.run_due(BINANCE.key, t + timedelta(minutes=minutes, seconds=1))
+    assert len(calls) == 7
     assert marks.rows == {}
+
+
+def test_a_failed_run_survives_a_catch_up_that_fails_in_the_same_blip() -> None:
+    store = stored(31)
+    marks = Marks()
+    down = [True]
+    calls: list[BarClose] = []
+
+    class Flaky(MemoryCandleStore):
+        def instruments(self):  # type: ignore[no-untyped-def]
+            if down[0]:
+                raise ConnectionError("pool timeout")
+            return super().instruments()
+
+    flaky = Flaky()
+    flaky.bars = store.bars
+
+    fail_run = [False]
+
+    def run(bar: BarClose) -> object:
+        calls.append(bar)
+        if fail_run[0]:
+            raise ConnectionError("pool timeout")
+        return bar
+
+    d = BarCloseDispatcher(flaky, settings=AnalysisSettings, run=run, watermarks=marks)
+    d.add_lane(BINANCE.key)
+    d.submit(BINANCE.key, [(M15, B15_NEXT)], T0)
+    # run_due cannot read the instruments: the bar stays queued.
+    assert d.run_due(BINANCE.key, T0 + 10 * SECOND) == []
+    assert d.pending(BINANCE.key) == [(M15, B15_NEXT)]
+    down[0] = False
+    # Now the run itself fails (the blip is not over for the pipeline's own connection).
+    fail_run[0] = True
+    d.run_due(BINANCE.key, T0 + 80 * SECOND)
+    fail_run[0] = False
+    assert d.pending(BINANCE.key) == []  # off the queue, but remembered
+    down[0] = True
+    assert d.catch_up_all(T0 + timedelta(minutes=3)) == 0  # fails inside, logged per lane
+    down[0] = False
+    assert d.catch_up_all(T0 + timedelta(minutes=8)) == 1
+    ran = d.run_due(BINANCE.key, T0 + timedelta(minutes=8, seconds=1))
+    assert [b.as_of for b in ran] == [B15_NEXT.end]
+    assert marks.rows[(BINANCE.id, M15)] == B15_NEXT.end
+
+
+def test_a_four_minute_outage_is_caught_up_afterwards() -> None:
+    store = stored(31)
+    marks = Marks()
+    outage_until = T0 + timedelta(minutes=4)
+    clock = [T0]
+    ran: list[BarClose] = []
+
+    def run(bar: BarClose) -> object:
+        if clock[0] < outage_until:
+            raise ConnectionError("db down")
+        ran.append(bar)
+        return bar
+
+    d = BarCloseDispatcher(store, settings=AnalysisSettings, run=run, watermarks=marks)
+    d.add_lane(BINANCE.key)
+    d.submit(BINANCE.key, [(M15, B15_NEXT)], T0)
+    for second in range(10, 25 * 60, 5):  # the dispatch tick, and the catch-up every 5 minutes
+        clock[0] = T0 + timedelta(seconds=second)
+        if second % 300 == 0:
+            d.catch_up_all(clock[0])
+        d.run_due(BINANCE.key, clock[0])
+    assert [b.as_of for b in ran] == [B15_NEXT.end]
+    assert marks.rows[(BINANCE.id, M15)] == B15_NEXT.end
+
+
+def test_a_pending_revision_survives_a_restart_and_a_failed_run() -> None:
+    store = stored(31)
+    marks = Marks()
+    marks.rows[(BINANCE.id, M15)] = B15_NEXT.end
+    runs = Runs()
+    d = BarCloseDispatcher(store, settings=AnalysisSettings, run=runs, watermarks=marks)
+    d.add_lane(BINANCE.key)
+    d.submit(BINANCE.key, [], T0, revised=[(M15, B15)])
+    assert marks.revisions == {(BINANCE.id, M15): B15.end}
+    # The worker restarts before it ran.
+    d2 = BarCloseDispatcher(store, settings=AnalysisSettings, run=runs, watermarks=marks)
+    d2.add_lane(BINANCE.key)
+    assert d2.catch_up_all(T0 + timedelta(minutes=1)) == 1
+    assert d2.pending(BINANCE.key) == [(M15, B15)]
+    # A failed revision run is remembered and retried after its backoff.
+    fail = [True]
+    calls: list[BarClose] = []
+
+    def run(bar: BarClose) -> object:
+        calls.append(bar)
+        if fail[0]:
+            raise RuntimeError("boom")
+        return bar
+
+    d3 = BarCloseDispatcher(store, settings=AnalysisSettings, run=run, watermarks=marks)
+    d3.add_lane(BINANCE.key)
+    d3.catch_up_all(T0)
+    d3.run_due(BINANCE.key, T0 + timedelta(minutes=2))
+    assert marks.revisions == {(BINANCE.id, M15): B15.end}
+    fail[0] = False
+    assert d3.catch_up_all(T0 + timedelta(minutes=2, seconds=30)) == 0
+    assert d3.catch_up_all(T0 + timedelta(minutes=4)) == 1
+    d3.run_due(BINANCE.key, T0 + timedelta(minutes=4, seconds=1))
+    assert [b.as_of for b in calls] == [B15.end, B15.end]
+    assert marks.revisions == {}
+
+
+def test_a_burst_of_revisions_ends_at_the_newest_as_of() -> None:
+    d, runs = make()
+    d.submit(BINANCE.key, [(M15, B15_NEXT)], T0)
+    d.run_due(BINANCE.key, T0 + 10 * SECOND)
+    d.submit(BINANCE.key, [], T0 + 60 * SECOND, revised=[(M15, B15)])
+    d.run_due(BINANCE.key, T0 + 80 * SECOND)
+    assert [b.as_of for b in runs.bars] == [B15_NEXT.end, B15.end]
+    assert d.pending(BINANCE.key) == [(M15, B15_NEXT)]
+    d.run_due(BINANCE.key, T0 + 85 * SECOND)
+    assert [b.as_of for b in runs.bars] == [B15_NEXT.end, B15.end, B15_NEXT.end]
+    assert d.pending(BINANCE.key) == []
+
+
+def test_catch_up_all_logs_a_failing_lane_and_goes_on(caplog: pytest.LogCaptureFixture) -> None:
+    store = stored(31)
+
+    class Bad(MemoryCandleStore):
+        def latest_bar(self, instrument_id, tf):  # type: ignore[no-untyped-def]
+            if instrument_id == BYBIT.id:
+                raise ConnectionError("boom")
+            return super().latest_bar(instrument_id, tf)
+
+    bad = Bad()
+    bad.bars = store.bars
+    d = BarCloseDispatcher(bad, settings=AnalysisSettings, watermarks=Marks())
+    d.add_lane(BINANCE.key)
+    d.add_lane(BYBIT.key)
+    with caplog.at_level(logging.ERROR):
+        assert d.catch_up_all(T0 + timedelta(minutes=31)) == 1
+    assert BYBIT.key in caplog.text
 
 
 def test_when_settings_fail_to_load_the_due_bars_stay_queued(

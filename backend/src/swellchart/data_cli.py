@@ -184,7 +184,13 @@ def cmd_backfill(deps: CliDeps, args: argparse.Namespace) -> int:
 def cmd_repair(deps: CliDeps, args: argparse.Namespace) -> int:
     source = source_for(args.key)
     instrument = _instrument(deps, source.key)
-    service = CandleService(deps.candles, deps.settings().data)
+    data = deps.settings().data
+    if source.tf is not Timeframe.M1 or source.key not in data.hole_check_instruments:
+        raise FeedError(
+            f"{source.key} has no 1m hole check: repair only fills missing 1m minutes of "
+            f"{', '.join(data.hole_check_instruments)}"
+        )
+    service = CandleService(deps.candles, data)
     client = RetryingClient(deps.client_for(source.venue))
     now = deps.clock()
     end = min(args.end or now, now)
@@ -197,9 +203,11 @@ def cmd_repair(deps: CliDeps, args: argparse.Namespace) -> int:
     while lo < end:
         hi = min(bucket_start(lo, Timeframe.W1) + timedelta(days=7), end)
         result = service.repair_holes(instrument, lo, hi, refetch, now=now)
-        # Weeks older than the 1m retention are not resampled by the ingest: rebuild them (and the
-        # peers whose spike flags changed) while their 1m bars are in Postgres.
-        service.rebuild(instrument, lo, hi)
+        # Weeks older than the 1m retention are not resampled by the ingest: rebuild the weeks in
+        # which bars were stored (and the peers whose spike flags changed) while their 1m bars
+        # are in Postgres.
+        if any(ingest.stored for ingest in result.ingests):
+            service.rebuild(instrument, lo, hi)
         peers: dict[str, list[datetime]] = {}
         for ingest in result.ingests:
             for update in ingest.rechecked:

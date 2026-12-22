@@ -8,6 +8,7 @@ import pytest
 
 from swellchart.data.exchanges import ExchangeClient
 from swellchart.data.perps import PerpSync
+from swellchart.data.resample import resample
 from swellchart.data_cli import CliDeps, main, parse_when
 from swellchart.domain import Timeframe
 from swellchart.settings import AnalysisSettings
@@ -19,7 +20,7 @@ from tests.crypto_fakes import (
     funding_series,
     quote,
 )
-from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore, flat_bars, minute_bars
+from tests.data_fakes import BINANCE, BITSTAMP, BYBIT, MemoryCandleStore, flat_bars, minute_bars
 
 NOW = datetime(2026, 12, 21, 10, 15, 5, tzinfo=UTC)
 
@@ -164,3 +165,37 @@ def test_repair_older_than_the_retention_rebuilds_the_higher_bars() -> None:
     )
     m15 = store.frame(BINANCE, Timeframe.M15)
     assert m15.filter(pl.col("ts_open") == start)["h"][0] == 200.0
+
+
+def test_repair_refuses_a_source_without_a_1m_hole_check(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    deps, _ = make_deps()
+    store = deps.candles
+    assert isinstance(store, MemoryCandleStore)
+    daily = flat_bars(datetime(2026, 11, 2, tzinfo=UTC), 30, tf=Timeframe.D1)
+    store.upsert(BITSTAMP.id, Timeframe.D1, daily)
+    store.upsert(BITSTAMP.id, Timeframe.W1, resample(daily, Timeframe.W1))
+    code = main(["repair", BITSTAMP.key, "--start", "2026-11-01"], deps=lambda: deps)
+    assert code == 1
+    assert "no 1m hole check" in capsys.readouterr().err
+    assert store.frame(BITSTAMP, Timeframe.D1).height == 30
+    assert store.frame(BITSTAMP, Timeframe.W1).height > 0
+
+
+def test_repair_keeps_higher_bars_of_weeks_without_1m_bars() -> None:
+    deps, _ = make_deps()
+    store = deps.candles
+    assert isinstance(store, MemoryCandleStore)
+    week = datetime(2026, 6, 1, tzinfo=UTC)
+    old = flat_bars(week, 120)
+    store.upsert(BINANCE.id, Timeframe.M15, resample(old, Timeframe.M15))  # no 1m bars: archived
+    before = store.frame(BINANCE, Timeframe.M15)
+    assert (
+        main(
+            ["repair", BINANCE.key, "--start", "2026-06-01", "--end", "2026-06-08"],
+            deps=lambda: deps,
+        )
+        == 0
+    )
+    assert store.frame(BINANCE, Timeframe.M15).equals(before)

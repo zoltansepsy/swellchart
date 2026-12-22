@@ -29,6 +29,7 @@ HOLES_MINUTE, HOLES_SECOND = "*/10", 25
 FUNDING_MINUTE, FUNDING_SECOND = 2, 30  # hourly
 TIERS_HOUR, TIERS_MINUTE = 0, 10  # daily, and once at start
 DISPATCH_SECONDS = 5
+CATCH_UP_MINUTES = 5
 
 
 class MarketStore(CandleStore, FeedStore, Protocol):
@@ -208,4 +209,13 @@ def register_market_jobs(scheduler: BaseScheduler, market: MarketWorker) -> None
             minute=TIERS_MINUTE,
             next_run_time=clock(),
         )
+    _add(
+        scheduler,
+        "catch_up",
+        market.dispatcher.catch_up_all,
+        clock,
+        "interval",
+        CATCH_UP_MINUTES * 60,
+        minutes=CATCH_UP_MINUTES,
+    )
     _add(scheduler, "feed_health", market.health.check, clock, "cron", 30, second=HEALTH_SECOND)

@@ -72,7 +72,7 @@ def test_register_market_jobs() -> None:
     k1, k2 = BINANCE.key, BYBIT.key
     assert set(jobs) == {f"{p}:{k}" for p in ("live", "holes", "dispatch") for k in (k1, k2)} | {
         f"{p}:{k2}" for p in ("quote", "funding", "tiers")
-    } | {"feed_health"}
+    } | {"feed_health", "catch_up"}
     for job in jobs.values():
         assert job.max_instances == 1
         assert job.coalesce is True

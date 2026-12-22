@@ -177,3 +177,14 @@ def test_watermark_keeps_the_greater_as_of(pool: ConnectionPool, inst: Instrumen
     marks = store.load()
     assert marks[(inst.id, Timeframe.M15)] == NOW
     assert marks[(inst.id, Timeframe.H1)] == NOW
+
+
+def test_pending_revision_round_trip(pool: ConnectionPool, inst: Instrument) -> None:
+    store = PostgresWatermarkStore(pool)
+    store.save_revision(inst.id, Timeframe.M15, NOW, NOW)
+    assert store.load_revisions()[(inst.id, Timeframe.M15)] == NOW
+    assert (inst.id, Timeframe.M15) not in store.load()  # no as_of yet
+    store.save(inst.id, Timeframe.M15, NOW + MIN, NOW)
+    store.save_revision(inst.id, Timeframe.M15, None, NOW)
+    assert (inst.id, Timeframe.M15) not in store.load_revisions()
+    assert store.load()[(inst.id, Timeframe.M15)] == NOW + MIN

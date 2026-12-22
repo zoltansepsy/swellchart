@@ -23,17 +23,27 @@ from swellchart.settings import AnalysisSettings
 
 log = logging.getLogger(__name__)
 
-MAX_RETRIES = 3  # runs of one failing bar the catch-up queues again
-_RETRY_DELAY = timedelta(seconds=60)
+_RETRY_DELAY = timedelta(seconds=60)  # a caught-up bar waits this long, like a settle delay
+# Waits before a failed bar is tried again; the last one repeats.
+BACKOFF = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=60))
 
 
 class WatermarkStore(Protocol):
-    """The newest `as_of` the pipeline ran for, per instrument and timeframe."""
+    """What the pipeline last ran for, per instrument and timeframe: the newest `as_of`, and the
+    oldest revision still waiting to run."""
 
     def load(self) -> dict[tuple[int, Timeframe], datetime]: ...
 
     def save(self, instrument_id: int, tf: Timeframe, as_of: datetime, now: datetime) -> None:
         """Keeps the greater of the stored and the given `as_of`."""
+        ...
+
+    def load_revisions(self) -> dict[tuple[int, Timeframe], datetime]: ...
+
+    def save_revision(
+        self, instrument_id: int, tf: Timeframe, revised_from: datetime | None, now: datetime
+    ) -> None:
+        """Sets (or with None clears) the `as_of` of the oldest pending revision."""
         ...
 
 
@@ -47,7 +57,7 @@ class PostgresWatermarkStore:
     def load(self) -> dict[tuple[int, Timeframe], datetime]:
         with self._pool().connection() as conn:
             rows = conn.execute(
-                "select instrument_id, tf, as_of from dispatch_watermark"
+                "select instrument_id, tf, as_of from dispatch_watermark where as_of is not null"
             ).fetchall()
         return {(r[0], Timeframe(r[1])): r[2] for r in rows}
 
@@ -59,6 +69,25 @@ class PostgresWatermarkStore:
                 "as_of = greatest(dispatch_watermark.as_of, excluded.as_of), "
                 "updated_at = excluded.updated_at",
                 [instrument_id, tf.value, as_of, now],
+            )
+
+    def load_revisions(self) -> dict[tuple[int, Timeframe], datetime]:
+        with self._pool().connection() as conn:
+            rows = conn.execute(
+                "select instrument_id, tf, revised_from from dispatch_watermark "
+                "where revised_from is not null"
+            ).fetchall()
+        return {(r[0], Timeframe(r[1])): r[2] for r in rows}
+
+    def save_revision(
+        self, instrument_id: int, tf: Timeframe, revised_from: datetime | None, now: datetime
+    ) -> None:
+        with self._pool().connection() as conn:
+            conn.execute(
+                "insert into dispatch_watermark (instrument_id, tf, revised_from, updated_at) "
+                "values (%s, %s, %s, %s) on conflict (instrument_id, tf) do update set "
+                "revised_from = excluded.revised_from, updated_at = excluded.updated_at",
+                [instrument_id, tf.value, revised_from, now],
             )
 
 
@@ -109,7 +138,10 @@ class BarCloseDispatcher:
         self._guard = threading.Lock()
         self._lanes: dict[str, _Lane] = {}
         self._marks: dict[tuple[int, Timeframe], datetime] | None = None
-        self._failures: dict[tuple[str, Timeframe, datetime], int] = {}
+        # A bar whose run failed: (failures so far, not before). Never given up.
+        self._failures: dict[tuple[str, Timeframe, datetime], tuple[int, datetime]] = {}
+        self._revs: dict[tuple[int, Timeframe], datetime] | None = None
+        self._ids: dict[str, int] = {}
 
     def add_lane(self, key: str) -> None:
         with self._guard:
@@ -128,6 +160,7 @@ class BarCloseDispatcher:
         *,
         revised: Iterable[tuple[Timeframe, Bucket]] = (),
         delay: timedelta | None = None,
+        persist: bool = True,
     ) -> int:
         """Queue closed bars and revised bars; returns how many were queued."""
         ready_at = now + (self._settle if delay is None else delay)
@@ -139,9 +172,16 @@ class BarCloseDispatcher:
             added = 0
             for tf, bucket in closes:
                 added += self._add_close(key, lane, tf, bucket, ready_at)
+            queued_revisions = []
             for tf, bucket in revised:
-                added += self._add_revision(lane, tf, bucket, ready_at)
-            return added
+                if self._add_revision(lane, tf, bucket, ready_at):
+                    added += 1
+                    queued_revisions.append(tf)
+            pending = {tf: lane.revisions[tf].bucket.end for tf in set(queued_revisions)}
+        if persist:
+            for tf, end in pending.items():
+                self._persist_revision(key, tf, end, now)
+        return added
 
     @staticmethod
     def _add_close(key: str, lane: _Lane, tf: Timeframe, bucket: Bucket, ready_at: datetime) -> int:
@@ -202,53 +242,106 @@ class BarCloseDispatcher:
     # Catching up --------------------------------------------------------------------------
 
     def catch_up(self, key: str, now: datetime) -> int:
-        """Queue the newest closed bar of each timeframe that is newer than the last successful
-        run (all of them for a fresh watermark table); returns how many were queued."""
+        """Queue what the pipeline has not run for: the newest closed bar of each timeframe that
+        is newer than the last successful run (all of them for a fresh watermark table), and the
+        oldest revision that never ran. Bars that failed wait out their backoff. Returns how many
+        were queued."""
         if self._watermarks is None:
             return 0
         instrument = next((i for i in self._reader.instruments() if i.key == key), None)
         if instrument is None or not instrument.watched:
             return 0
+        self._ids[key] = instrument.id
         base = self._reader.latest_bar(instrument.id, Timeframe.M1)
         if base is None:
             return 0
         horizon = base.ts_open + DURATION[Timeframe.M1]
-        marks = self._load_marks()
+        marks, revs = self._load_marks(), self._load_revs()
         queued = 0
         for tf in self._settings().data.timeframes:
             end = bucket_start(horizon, tf)
             start = end - DURATION[tf]
             have = self._reader.read_candles(instrument.id, tf, start=start, end=end, limit=1)
-            if have.is_empty():
-                continue
             mark = marks.get((instrument.id, tf))
-            if mark is not None and mark >= end:
-                continue
-            if self._failures.get((key, tf, end), 0) >= MAX_RETRIES:
-                continue
-            queued += self.submit(key, [(tf, Bucket(start, end))], now, delay=_RETRY_DELAY)
+            if not have.is_empty() and (mark is None or mark < end):
+                queued += self._catch_up_bar(key, tf, Bucket(start, end), now, revised=False)
+            rev = revs.get((instrument.id, tf))
+            if rev is not None:
+                queued += self._catch_up_bar(
+                    key, tf, Bucket(rev - DURATION[tf], rev), now, revised=True
+                )
         if queued:
-            log.info("Catching up %d bar closes of %s after the last successful run", queued, key)
+            log.info("Catching up %d bar runs of %s after the last successful run", queued, key)
         return queued
 
+    def _catch_up_bar(
+        self, key: str, tf: Timeframe, bucket: Bucket, now: datetime, *, revised: bool
+    ) -> int:
+        failure = self._failures.get((key, tf, bucket.end))
+        if failure is not None and now < failure[1]:
+            return 0  # waiting out its backoff
+        delay = timedelta(0) if failure is not None else _RETRY_DELAY
+        if revised:
+            return self.submit(key, [], now, revised=[(tf, bucket)], delay=delay, persist=False)
+        return self.submit(key, [(tf, bucket)], now, delay=delay)
+
     def catch_up_all(self, now: datetime) -> int:
-        return sum(self.catch_up(key, now) for key in sorted(self.lanes))
+        """`catch_up` for every lane; a lane that fails is logged and the others go on."""
+        queued = 0
+        for key in sorted(self.lanes):
+            try:
+                queued += self.catch_up(key, now)
+            except Exception:
+                log.exception("Could not catch up the bar closes of %s", key)
+        return queued
 
     def _load_marks(self) -> dict[tuple[int, Timeframe], datetime]:
         if self._marks is None:
             self._marks = {} if self._watermarks is None else self._watermarks.load()
         return self._marks
 
-    def _record(self, instrument_id: int, tf: Timeframe, as_of: datetime, now: datetime) -> None:
+    def _load_revs(self) -> dict[tuple[int, Timeframe], datetime]:
+        if self._revs is None:
+            self._revs = {} if self._watermarks is None else self._watermarks.load_revisions()
+        return self._revs
+
+    def _persist_revision(
+        self, key: str, tf: Timeframe, revised_from: datetime | None, now: datetime
+    ) -> None:
+        """Remember (or with None forget) the oldest revision that has not run, for a restart."""
         if self._watermarks is None:
             return
-        marks = self._load_marks()
+        try:
+            instrument_id = self._ids.get(key)
+            if instrument_id is None:
+                found = next((i for i in self._reader.instruments() if i.key == key), None)
+                if found is None:
+                    return
+                instrument_id = self._ids[key] = found.id
+            revs = self._load_revs()
+            if revised_from is None:
+                revs.pop((instrument_id, tf), None)
+            else:
+                revs[(instrument_id, tf)] = revised_from
+            self._watermarks.save_revision(instrument_id, tf, revised_from, now)
+        except Exception:
+            log.exception("Could not save the pending revision of %s %s", key, tf.value)
+
+    def _record(self, instrument_id: int, tf: Timeframe, as_of: datetime, now: datetime) -> None:
+        marks = self._load_marks() if self._watermarks is not None else self._memory_marks()
         if marks.get((instrument_id, tf), as_of) <= as_of:
             marks[(instrument_id, tf)] = as_of
+        if self._watermarks is None:
+            return
         try:
             self._watermarks.save(instrument_id, tf, as_of, now)
         except Exception:
             log.exception("Could not save the dispatch watermark of %s %s", instrument_id, tf.value)
+
+    def _memory_marks(self) -> dict[tuple[int, Timeframe], datetime]:
+        if self._marks is None:
+            self._marks = {}
+        return self._marks
 
     # Running ------------------------------------------------------------------------------
 
@@ -280,30 +373,68 @@ class BarCloseDispatcher:
             if instrument is None or not instrument.watched:
                 log.debug("%s is unknown or not watched: %d bars dropped", key, len(due))
                 return []
+            self._ids[key] = instrument.id
             ran: list[BarClose] = []
-            failed = False
-            for tf, bucket, _ in sorted(due, key=lambda item: (item[1].end, ORDER.index(item[0]))):
+            for tf, bucket, queue in sorted(
+                due, key=lambda item: (item[1].end, ORDER.index(item[0]))
+            ):
                 if tf not in settings.data.timeframes:
                     continue
                 bar = BarClose(key, tf, bucket.end, settings)
+                revised = queue is lane.revisions
                 try:
                     self._run(bar)
                 except Exception:
                     log.exception("Pipeline failed for %s %s as of %s", key, tf.value, bucket.end)
-                    fail_key = (key, tf, bucket.end)
-                    self._failures[fail_key] = self._failures.get(fail_key, 0) + 1
-                    failed = True
+                    self._failed(key, tf, bucket, revised, now)
                     continue
+                self._failures.pop((key, tf, bucket.end), None)
                 self._record(instrument.id, tf, bucket.end, now)
+                if revised:
+                    self._persist_revision(key, tf, None, now)
+                    self._end_at_newest(key, lane, instrument.id, tf, bucket, now)
+                elif self._load_revs().get((instrument.id, tf)) == bucket.end:
+                    self._persist_revision(key, tf, None, now)
                 ran.append(bar)
-            if failed:
-                try:
-                    self.catch_up(key, now)
-                except Exception:
-                    log.exception("Could not queue the failed bars of %s again", key)
             return ran
         finally:
             lane.lock.release()
+
+    def _failed(
+        self, key: str, tf: Timeframe, bucket: Bucket, revised: bool, now: datetime
+    ) -> None:
+        """Remember the failure: the scheduled catch-up queues the bar again after a backoff,
+        for as long as it is still the newest bar that did not run."""
+        fail_key = (key, tf, bucket.end)
+        count = self._failures.get(fail_key, (0, now))[0] + 1
+        self._failures[fail_key] = (count, now + BACKOFF[min(count, len(BACKOFF)) - 1])
+        if revised:
+            self._persist_revision(key, tf, bucket.end, now)
+
+    def _end_at_newest(
+        self,
+        key: str,
+        lane: _Lane,
+        instrument_id: int,
+        tf: Timeframe,
+        bucket: Bucket,
+        now: datetime,
+    ) -> None:
+        """A revision ran as of an older bucket than the newest run of its timeframe: run the
+        newest one again right after, so a burst of runs ends at the newest `as_of`."""
+        newest = self._load_marks().get((instrument_id, tf))
+        if newest is None or newest <= bucket.end:
+            return
+        with self._guard:
+            pending = lane.closes.get(tf)
+            if pending is not None and pending.bucket.end >= newest:
+                return
+        self.submit(
+            key,
+            [(tf, Bucket(newest - DURATION[tf], newest))],
+            now,
+            delay=timedelta(0),
+        )
 
     def _requeue(
         self,
