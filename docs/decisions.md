@@ -89,7 +89,17 @@ Newest first. Each entry says what was decided, why, and what would change it.
   283.78 → 287.37 kB gzipped (the palette's gap list, the pivot picker, the shortcut guard); lazy
   chunks: ledger 4.46 kB, inspector 1.86 kB, statistics 26.64 kB.
 - **Performance with overlays** (`perf:chart`, 300 CME gaps, 200 FVGs, 1,000 pivots on 55,000 15m bars;
-  three runs): pan frames over 25 ms 37–50 % (default panes) and 41–63 % (all panes) against the 80 % gate, p95 33–50 ms against 50 ms, over three runs in the Playwright Docker image (overlays included)
+  Playwright Docker image). The gate (share of pan frames over 25 ms at most 80 %, p95 at most 50 ms)
+  passed in every run. What the overlays cost was measured in one run with the same story with and
+  without them, interleaved over three rounds (`CHART_PERF_COMPARE=1`, test "overlay cost, on and
+  off"): a first version (every `updateAllViews` call recomputed 500 bands; Lightweight Charts calls it
+  about 18 times a frame) cost 17 points of frames over 25 ms on the default panes (52 % against
+  35 %). After culling bands outside the visible prices, one path and one fill per style, precomputed
+  colour strings, cheaper label placement, batched pivot strokes and computing the views only when
+  the range, size, scale or bands change: default panes 29 % with overlays against 29 % without
+  (rounds 25/34/27 against 27/23/38), all panes 49 % against 39 % (44/57/45 against 36/33/47); p95
+  33.4 ms in all twelve runs, none reaching 50 ms. The machine is shared, so a single round varies by
+  10 points either way; the means are what to read.
 - **Not built:** gap alerts and proximity alerts (#26); the 2×2 grid (#24); confluence (M5); copilot gap
   tools (M8); `1d_session` bars on `/candles` (CME daily charts use UTC daily bars, on which a weekend
   gap still shows between Friday's and Sunday's bars).
