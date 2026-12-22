@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from swellchart.domain import (
     Degree,
     Direction,
+    GapKind,
     InvalidationTrigger,
     Pattern,
     ScenarioStatus,
@@ -33,12 +34,25 @@ class Wave(_Model):
     start: WavePoint
     end: WavePoint
     confirmed: bool = False
+    # `label` in the degree's notation (Intermediate "(3)", Primary "③"); `label` stays plain.
+    notation: str | None = None
+
+
+class InvalidationGap(_Model):
+    """An open gap whose fill target lies just beyond the invalidation price."""
+
+    gap_id: int
+    kind: GapKind
+    name: str
+    price: float  # the fill target; spot equivalent for CME gaps (approximate)
+    distance_pct: float  # beyond the invalidation price, a fraction of it
 
 
 class Invalidation(_Model):
     price: float
     rule: str
     trigger: InvalidationTrigger
+    gaps_beyond: list[InvalidationGap] = Field(default_factory=list)
 
 
 class TargetZone(_Model):
@@ -56,6 +70,7 @@ class ScenarioOut(_Model):
     pattern: Pattern
     direction: Direction
     position: str
+    position_notation: str | None = None  # e.g. "wave 3 of (3) in progress"
     waves: list[Wave]
     invalidation: Invalidation
     targets: list[TargetZone] = Field(max_length=3)

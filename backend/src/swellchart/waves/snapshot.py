@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from swellchart.contract import (
     Invalidation,
+    InvalidationGap,
     ScenarioOut,
     TargetZone,
     Wave,
@@ -32,8 +33,16 @@ from swellchart.domain import (
 )
 from swellchart.settings import PriceScale
 from swellchart.swings.model import Pivot
+from swellchart.waves import notation
 from swellchart.waves.model import WaveCount
 from swellchart.waves.position import Level, Zone
+from swellchart.waves.refs import (
+    GapRef,
+    confluence_from_json,
+    confluence_to_json,
+    gapref_from_json,
+    gapref_to_json,
+)
 
 
 def pivot_to_json(p: Pivot) -> list[Any]:
@@ -125,6 +134,10 @@ class Snapshot:
     # `left_as_of`: when the head left the set, on the head's own row only.
     current: bool = True
     left_as_of: datetime | None = None
+    # The scenario of the next higher timeframe this count lies inside (#22); None when none fits.
+    parent_id: str | None = None
+    # Open gaps just beyond the hard invalidation level (#22).
+    gaps_beyond: tuple[GapRef, ...] = ()
 
     @property
     def complete_points(self) -> tuple[Pivot, ...]:
@@ -160,14 +173,19 @@ class Snapshot:
             "wave": self.wave,
             "invalidation": [self.invalidation.price, self.invalidation.rule, self.trigger.value],
             "soft": [self.soft.price, self.soft_crossed] if self.soft is not None else None,
-            "targets": [[z.low, z.high, list(z.basis), z.strength] for z in self.targets],
+            "targets": [
+                [z.low, z.high, list(z.basis), z.strength, [r.name for r in z.confluence]]
+                for z in self.targets
+            ],
             "targets_hit": self.targets_hit,
             "breakdown": {k: _rounded(v, 6) for k, v in sorted(self.breakdown.items())},
+            "parent": self.parent_id,
+            "gaps_beyond": [g.gap_id for g in self.gaps_beyond],
         }
         text = json.dumps(content, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
 
-    def to_contract(self) -> ScenarioOut:
+    def to_contract(self, children: Sequence[str] = ()) -> ScenarioOut:
         count = self.count()
         wave = self.wave
         waves: list[Wave] = []
@@ -176,6 +194,7 @@ class Snapshot:
             waves.append(
                 Wave(
                     label=count.labels[i - 1],
+                    notation=notation.label(count.labels[i - 1], self.degree),
                     start=WavePoint(ts=start.ts, price=start.price, provisional=False),
                     end=WavePoint(ts=end.ts, price=end.price, provisional=end.confirmed_at is None),
                     confirmed=wave is None or i < wave,
@@ -189,19 +208,37 @@ class Snapshot:
             pattern=self.pattern,
             direction=self.direction,
             position=self.position,
+            position_notation=notation.position(count, self.subwave, self.degree),
             waves=waves,
             invalidation=Invalidation(
-                price=self.invalidation.price, rule=self.invalidation.rule, trigger=self.trigger
+                price=self.invalidation.price,
+                rule=self.invalidation.rule,
+                trigger=self.trigger,
+                gaps_beyond=[
+                    InvalidationGap(
+                        gap_id=g.gap_id,
+                        kind=g.kind,
+                        name=g.name,
+                        price=g.price,
+                        distance_pct=g.distance_pct,
+                    )
+                    for g in self.gaps_beyond
+                ],
             ),
             targets=[
-                TargetZone(zone=(z.low, z.high), basis=list(z.basis), strength=z.strength)
+                TargetZone(
+                    zone=(z.low, z.high),
+                    basis=list(z.basis),
+                    strength=z.strength,
+                    confluence=[r.name for r in z.confluence],
+                )
                 for z in self.targets
             ],
             score=self.score,
             relative_confidence=self.relative_confidence,
             score_breakdown=dict(self.breakdown),
-            parent_id=None,
-            children=[],
+            parent_id=self.parent_id,
+            children=list(children),
             as_of=self.as_of,
             status=self.status,
             rank=self.rank if self.current else None,
@@ -224,13 +261,18 @@ class Snapshot:
             "soft_crossed": self.soft_crossed,
             "targets_hit": self.targets_hit,
         }
-        invalidation = {**(level_to_json(self.invalidation) or {}), "trigger": self.trigger.value}
+        invalidation = {
+            **(level_to_json(self.invalidation) or {}),
+            "trigger": self.trigger.value,
+            "gaps_beyond": [gapref_to_json(g) for g in self.gaps_beyond],
+        }
         targets = [
             {
                 "zone": [z.low, z.high],
                 "basis": list(z.basis),
                 "strength": z.strength,
-                "confluence": [],
+                "confluence": [r.name for r in z.confluence],
+                "refs": [confluence_to_json(r) for r in z.confluence],
             }
             for z in self.targets
         ]
@@ -251,7 +293,7 @@ class Snapshot:
             "score_breakdown": dict(self.breakdown),
             "invalidation": invalidation,
             "targets": targets,
-            "parent_id": None,
+            "parent_id": self.parent_id,
             "engine_version": self.engine_version,
             "settings_hash": self.settings_hash,
         }
@@ -287,7 +329,13 @@ class Snapshot:
             soft=level_from_json(labels.get("soft")),
             soft_crossed=bool(labels.get("soft_crossed", False)),
             targets=tuple(
-                Zone(float(t["zone"][0]), float(t["zone"][1]), tuple(t["basis"]), t["strength"])
+                Zone(
+                    float(t["zone"][0]),
+                    float(t["zone"][1]),
+                    tuple(t["basis"]),
+                    t["strength"],
+                    tuple(confluence_from_json(r) for r in t.get("refs", ())),
+                )
                 for t in row["targets"]
             ),
             targets_hit=int(labels.get("targets_hit", 0)),
@@ -295,6 +343,8 @@ class Snapshot:
             settings_hash=row["settings_hash"],
             current=bool(row.get("head_current", True)),
             left_as_of=row.get("head_left_as_of"),
+            parent_id=row.get("parent_id"),
+            gaps_beyond=tuple(gapref_from_json(g) for g in inv.get("gaps_beyond", ())),
         )
 
 

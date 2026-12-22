@@ -28,12 +28,14 @@ from swellchart.waves.guidelines import BarContext
 from swellchart.waves.model import PATTERN_WAVES, WaveCount
 from swellchart.waves.position import (
     Level,
+    Zone,
     crossed,
     hard_level,
     soft_crossed,
     soft_level,
     subwave_position,
 )
+from swellchart.waves.refs import GapRef
 from swellchart.waves.rules import validate
 from swellchart.waves.scoring import Evaluation, evaluate, score
 from swellchart.waves.subwaves import SubwaveChecker
@@ -110,6 +112,11 @@ class Candidate:
     soft: Level | None
     soft_crossed: bool
     subwave: tuple[int, int] | None
+    # Set by the nesting hook (#22): the parent's id, the clustered target zones (None: the
+    # single-timeframe zones of `position.target_zones`) and the open gaps beyond the invalidation.
+    parent_id: str | None = None
+    targets: tuple[Zone, ...] | None = None
+    gaps_beyond: tuple[GapRef, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +333,7 @@ def run_search(
     *,
     clock: Callable[[], float],
     deadline: float,
+    rescore: Callable[[Sequence[Candidate]], list[Candidate]] | None = None,
 ) -> SearchOutput:
     """Walk both proposal levels (from scratch when `previous` is None, else extending the stored
     beams with the pivots after their frontiers), finalize at as_of, merge, rank, score confidence.
@@ -359,6 +367,8 @@ def run_search(
             tuple(beam),
         )
         pool.extend(_finalize(inp, settings, level, checker_level, checker, beam, bars, state))
+    if rescore is not None:
+        pool = rescore(pool)  # nesting and confluence (#22), before duplicates are merged
     ranked = _rank(
         merge_duplicates(pool, DURATION[inp.timeframe], inp.instrument.tick_size),
         settings.stored_per_timeframe,
