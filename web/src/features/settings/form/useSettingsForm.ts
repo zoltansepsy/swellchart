@@ -4,7 +4,6 @@ import { describeError } from '@/lib/errors'
 import { validationIssues, type SettingsChange } from '@/lib/settings'
 import {
   boundMessage,
-  fieldId,
   getPath,
   parse,
   sameValue,
@@ -45,6 +44,9 @@ export function useSettingsForm({ fields, values, defaults, context, initial }: 
   const [formErrors, setFormErrors] = useState<string[]>([])
   const [saved, setSaved] = useState(false)
   const [saving, setSaving] = useState(false)
+  // A save was refused: the form lists what to fix and moves focus to the first field.
+  const [attempted, setAttempted] = useState(false)
+  const [focusPath, setFocusPath] = useState<string | null>(null)
 
   const byPath = useMemo(() => new Map(fields.map((f) => [f.path, f])), [fields])
 
@@ -79,6 +81,8 @@ export function useSettingsForm({ fields, values, defaults, context, initial }: 
     const errors: Record<string, string> = {}
     for (const spec of fields) {
       if (spec.kind === 'readonly') continue
+      // A disabled field is not checked, and its edit is not sent.
+      if (spec.enabledWhen && !spec.enabledWhen(current)) continue
       const edited = spec.path in draft
       // The risk field is also checked when only its cap changed.
       const capEdited = spec.maxFrom !== undefined && spec.maxFrom in draft
@@ -117,6 +121,7 @@ export function useSettingsForm({ fields, values, defaults, context, initial }: 
     setDraft({})
     setServerErrors({})
     setFormErrors([])
+    setAttempted(false)
   }, [])
 
   const dirtyPaths = fields.filter((f) => analysis.dirty.has(f.path)).map((f) => f.path)
@@ -138,10 +143,11 @@ export function useSettingsForm({ fields, values, defaults, context, initial }: 
       const issues = validationIssues(error)
       if (!issues) {
         setFormErrors([describeError(error).detail])
-        return
+        return null
       }
       const fieldErrors: Record<string, string> = {}
       const unmatched: string[] = []
+      let first: string | null = null
       for (const issue of issues) {
         const loc = issue.loc[0] === 'body' ? issue.loc.slice(1) : issue.loc
         const joined = loc.join('.')
@@ -158,10 +164,12 @@ export function useSettingsForm({ fields, values, defaults, context, initial }: 
           const index = loc.slice(spec.path.split('.').length).find((p) => typeof p === 'number')
           if (typeof index === 'number') message += ` (item ${index + 1})`
           fieldErrors[spec.path] = message
+          first ??= spec.path
         } else unmatched.push(message)
       }
       setServerErrors((e) => ({ ...e, ...fieldErrors }))
       setFormErrors(unmatched)
+      return first
     },
     [fields],
   )
@@ -172,7 +180,8 @@ export function useSettingsForm({ fields, values, defaults, context, initial }: 
       setFormErrors([])
       const firstInvalid = fields.find((f) => analysis.errors[f.path] !== undefined)
       if (firstInvalid) {
-        document.getElementById(fieldId(firstInvalid.path))?.focus()
+        setAttempted(true)
+        setFocusPath(firstInvalid.path)
         return false
       }
       const sent = dirtyPaths
@@ -180,7 +189,9 @@ export function useSettingsForm({ fields, values, defaults, context, initial }: 
       try {
         await save(changes())
       } catch (error) {
-        mapIssues(error)
+        const first = mapIssues(error)
+        setAttempted(true)
+        if (first) setFocusPath(first)
         return false
       } finally {
         setSaving(false)
@@ -189,6 +200,7 @@ export function useSettingsForm({ fields, values, defaults, context, initial }: 
         Object.fromEntries(Object.entries(d).filter(([path]) => !sent.includes(path))),
       )
       setServerErrors({})
+      setAttempted(false)
       setSaved(true)
       return true
     },
@@ -207,6 +219,10 @@ export function useSettingsForm({ fields, values, defaults, context, initial }: 
     formErrors,
     saved,
     saving,
+    attempted,
+    /** The field a refused save wants focused; SettingsForm shows its tab first. */
+    focusPath,
+    clearFocus: () => setFocusPath(null),
     dirtyPaths,
     isDirty: dirtyPaths.length > 0,
     count: dirtyPaths.length,

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, ValidationError
 
 from swellchart.api.auth import AdminDep, SignedInDep, UserDep
+from swellchart.data.store import MarketReader, get_market_reader
 from swellchart.db import (
     AnalysisSettingsStore,
     UserSettingsStore,
@@ -70,6 +71,37 @@ def _apply[S: (AnalysisSettings, UserSettings)](
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             exc.errors(include_url=False, include_context=False, include_input=False),
         ) from exc
+
+
+# The data settings that name an instrument members must be able to follow.
+_WATCHED_SETTINGS = ("plan_instrument", "wave_series_btc")
+
+
+def _require_watched(
+    settings: AnalysisSettings, changes: dict[str, Any], reader: MarketReader
+) -> None:
+    """The plan instrument and the BTC wave series must be watched instruments: an unwatched one
+    could not be followed, and /admin/instruments would refuse to unwatch what names it."""
+    data_changes = changes.get("data")
+    named = [
+        name
+        for name in _WATCHED_SETTINGS
+        if isinstance(data_changes, dict) and name in data_changes
+    ]
+    if not named:
+        return
+    watched = {i.key for i in reader.instruments() if i.watched}
+    issues = [
+        {
+            "type": "value_error",
+            "loc": ["data", name],
+            "msg": f"Not a watched instrument: {getattr(settings.data, name)}",
+        }
+        for name in named
+        if getattr(settings.data, name) not in watched
+    ]
+    if issues:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, issues)
 
 
 # The signed-in user ---------------------------------------------------------------------------
@@ -149,9 +181,13 @@ def read_analysis_settings_defaults(_: UserDep) -> AnalysisSettings:
 
 @router.put("/analysis-settings", tags=["settings"])
 def update_analysis_settings(
-    _: AdminDep, store: AnalysisStoreDep, changes: Annotated[dict[str, Any], Body()]
+    _: AdminDep,
+    store: AnalysisStoreDep,
+    reader: Annotated[MarketReader, Depends(get_market_reader)],
+    changes: Annotated[dict[str, Any], Body()],
 ) -> AnalysisSettings:
     settings = _apply(AnalysisSettings, store.load_overrides(), changes)
+    _require_watched(settings, changes, reader)
     store.save_overrides(settings.model_dump(mode="json", exclude_defaults=True))
     return settings
 

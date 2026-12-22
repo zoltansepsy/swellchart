@@ -7,15 +7,31 @@ describe('parseNumber', () => {
   it.each([
     ['1.5', 1.5],
     ['0,5', 0.5],
-    ['25,000', 25000],
+    ['0,055', 0.055],
+    ['0,125', 0.125],
+    ['0,100', 0.1],
+    ['1,234', 1.234],
     ['25 000', 25000],
-    ['25,000.50', 25000.5],
-    ['1,234', 1234],
     ['1e-4', 0.0001],
     ['-2', -2],
     ['.5', 0.5],
-  ])('reads %j as %d', (text, expected) => {
+  ])('reads %j as a decimal: %d', (text, expected) => {
     expect(parseNumber(text)).toBe(expected)
+  })
+
+  it.each([
+    ['25,000', 25000],
+    ['25,000.50', 25000.5],
+    ['1,234', 1234],
+    ['1,234,567', 1234567],
+    ['0,055', 0.055],
+    ['0,125', 0.125],
+    ['0,500', 0.5],
+    ['12,34', 12.34],
+    ['1234,5', 1234.5],
+    ['25000', 25000],
+  ])('reads %j with grouping as %d', (text, expected) => {
+    expect(parseNumber(text, { grouping: true })).toBe(expected)
   })
 
   it('returns null for empty text and NaN for anything else', () => {
@@ -24,6 +40,7 @@ describe('parseNumber', () => {
     expect(parseNumber('abc')).toBeNaN()
     expect(parseNumber('1.2.3')).toBeNaN()
     expect(parseNumber('1,2,3')).toBeNaN()
+    expect(parseNumber('1,2,3', { grouping: true })).toBeNaN()
   })
 })
 

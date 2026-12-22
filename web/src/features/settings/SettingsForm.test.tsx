@@ -220,3 +220,100 @@ describe('analysis settings', () => {
     ).toBeInTheDocument()
   })
 })
+
+describe('commas', () => {
+  it('reads a comma as the decimal point, so 0,055 is a fee of 0.055%', async () => {
+    const calls = fakeApi({ 'PUT /settings': [200, userSettings] })
+    renderAt('/settings/fees')
+    const fee = await field(/^Fee per side/)
+    await userEvent.clear(fee)
+    await userEvent.type(fee, '0,055')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({ risk: { fee_per_side: 0.00055 } })
+  })
+
+  it('groups thousands only in Account equity', async () => {
+    const calls = fakeApi({ 'PUT /settings': [200, userSettings] })
+    renderAt('/settings/risk')
+    const equity = await field(/^Account equity/)
+    await userEvent.clear(equity)
+    await userEvent.type(equity, '30,000')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({ risk: { account_equity_usd: 30000 } })
+  })
+})
+
+describe('errors on a tab that is not shown', () => {
+  const swingsEdit = async () => {
+    const period = await field(/^ATR period/)
+    await userEvent.clear(period)
+    await userEvent.type(period, '15')
+  }
+
+  it('shows the tab, focuses the field and announces it (client check)', async () => {
+    const calls = fakeApi({})
+    renderAt('/settings/analysis', 'admin')
+    await userEvent.click(await screen.findByRole('tab', { name: 'Waves' }))
+    const beam = await field(/^Beam width/)
+    await userEvent.clear(beam)
+    await userEvent.type(beam, '0')
+    await userEvent.click(screen.getByRole('tab', { name: /Swings/ }))
+    await swingsEdit()
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Fix 1 field on Waves')
+    expect(screen.getByRole('tab', { name: /Waves/ })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Beam width/ })).toHaveFocus())
+    expect(calls).toHaveLength(0)
+  })
+
+  it('does the same for a 422 on a field of another tab', async () => {
+    fakeApi({
+      'PUT /analysis-settings': [
+        422,
+        {
+          detail: [{ type: 'greater_than_equal', loc: ['waves', 'beam_width'], msg: 'too small' }],
+        },
+      ],
+    })
+    renderAt('/settings/analysis', 'admin')
+    await swingsEdit()
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('At least 1')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Fix 1 field on Waves')
+    expect(screen.getByRole('tab', { name: /Waves/ })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /^Beam width/ })).toHaveFocus())
+  })
+
+  it('does not check or send a field that its switch disables', async () => {
+    const calls = fakeApi({ 'PUT /settings': [200, userSettings] })
+    renderAt('/settings/alerts')
+    const near = await field(/^Near means within/)
+    await userEvent.clear(near)
+    await userEvent.type(near, 'abc')
+    expect(await screen.findByText('Enter a number')).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('switch', { name: 'Price near an open BTC primary gap' }),
+    )
+    expect(screen.queryByText('Enter a number')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({ alerts: { gap_proximity: false } })
+  })
+})
+
+describe('the plan instrument and wave series', () => {
+  it('offer only watched instruments, the history series offers all', async () => {
+    renderAt('/settings/analysis', 'admin')
+    await userEvent.click(await screen.findByRole('tab', { name: 'Data' }))
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Plan instrument' }))
+    expect(await screen.findByRole('option', { name: /ES · CME/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Bitstamp/ })).not.toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(
+      screen.getByRole('combobox', { name: 'BTC history before the wave series' }),
+    )
+    expect(await screen.findByRole('option', { name: /Bitstamp/ })).toBeInTheDocument()
+  })
+})

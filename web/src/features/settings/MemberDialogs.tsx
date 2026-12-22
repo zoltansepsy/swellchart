@@ -20,13 +20,15 @@ import { useRemoveMember, useResetSignIn } from './queries'
 export function ResetDialog({ member, onClose }: { member: Member; onClose: () => void }) {
   const reset = useResetSignIn()
   const password = reset.isSuccess ? reset.data.temporary_password : null
+  // Closing while the request runs would drop the one-time password it is about to return.
+  const locked = reset.isPending || password !== null
   const close = () => {
     reset.reset()
     onClose()
   }
   return (
-    <AlertDialog open onOpenChange={(open) => !open && !password && close()}>
-      <AlertDialogContent onEscapeKeyDown={(e) => password && e.preventDefault()}>
+    <AlertDialog open onOpenChange={(open) => !open && !locked && close()}>
+      <AlertDialogContent onEscapeKeyDown={(e) => locked && e.preventDefault()}>
         {password ? (
           <>
             <AlertDialogHeader>
@@ -53,7 +55,7 @@ export function ResetDialog({ member, onClose }: { member: Member; onClose: () =
               </p>
             )}
             <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogCancel disabled={reset.isPending}>Cancel</AlertDialogCancel>
               <Button onClick={() => reset.mutate(member.user_id)} disabled={reset.isPending}>
                 {reset.isPending && <Loader2 className="animate-spin" aria-hidden />}
                 Reset sign-in
@@ -78,8 +80,8 @@ export function RemoveDialog({ member, onClose }: { member: Member; onClose: () 
     }
   }
   return (
-    <AlertDialog open onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogContent>
+    <AlertDialog open onOpenChange={(open) => !open && !remove.isPending && onClose()}>
+      <AlertDialogContent onEscapeKeyDown={(e) => remove.isPending && e.preventDefault()}>
         <AlertDialogHeader>
           <AlertDialogTitle>Remove {memberName(member)}?</AlertDialogTitle>
           <AlertDialogDescription>
@@ -93,7 +95,7 @@ export function RemoveDialog({ member, onClose }: { member: Member; onClose: () 
           </p>
         )}
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel disabled={remove.isPending}>Cancel</AlertDialogCancel>
           <Button variant="destructive" onClick={() => void confirm()} disabled={remove.isPending}>
             {remove.isPending && <Loader2 className="animate-spin" aria-hidden />}
             Remove member

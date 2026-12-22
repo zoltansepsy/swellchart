@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 
+import { ApiError } from '@/lib/api'
 import {
   getAnalysisDefaults,
   getAnalysisSettings,
@@ -72,6 +73,13 @@ export function useSetWatchlist() {
   return useMutation({
     mutationFn: (keys: string[]) => putWatchlist(keys),
     onSuccess: (data) => client.setQueryData(queryKeys.watchlist, data),
+    // The list was stale: an admin unwatched something since it loaded.
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 422) {
+        void client.invalidateQueries({ queryKey: queryKeys.instruments })
+        void client.invalidateQueries({ queryKey: queryKeys.watchlist })
+      }
+    },
   })
 }
 

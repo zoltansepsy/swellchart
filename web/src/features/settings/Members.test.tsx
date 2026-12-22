@@ -133,4 +133,48 @@ describe('members', () => {
       expect(screen.queryByText('Waiting for first sign-in')).not.toBeInTheDocument(),
     )
   })
+
+  it('ignores closing while an invitation is being created', async () => {
+    fakeApi({ 'POST /admin/users': () => new Promise(() => {}) })
+    const user = userEvent.setup()
+    renderMembers()
+    await user.click(await screen.findByRole('button', { name: 'Invite member' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Invite member' })
+    await user.type(within(dialog).getByLabelText('Email'), 'x@example.com')
+    await user.click(within(dialog).getByRole('button', { name: 'Create invitation' }))
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: /Create invitation/ })).toBeDisabled(),
+    )
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('dialog', { name: 'Invite member' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+  })
+
+  it('ignores closing while a reset is running', async () => {
+    fakeApi({ 'POST /admin/users/trader-2/reset': () => new Promise(() => {}) })
+    const user = userEvent.setup()
+    renderMembers()
+    await user.click(await screen.findByRole('button', { name: 'Reset sign-in for Friend' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Reset sign-in' }))
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled(),
+    )
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+  })
+
+  it('ignores closing while a removal is running', async () => {
+    fakeApi({ 'DELETE /admin/users/trader-2': () => new Promise(() => {}) })
+    const user = userEvent.setup()
+    renderMembers()
+    await user.click(await screen.findByRole('button', { name: 'Remove Friend' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Remove member' }))
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled(),
+    )
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+  })
 })

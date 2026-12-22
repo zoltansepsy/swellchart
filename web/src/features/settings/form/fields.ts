@@ -65,6 +65,10 @@ export interface FieldSpec {
   ge?: number
   lt?: number
   le?: number
+  /** Commas may group thousands (Account equity only); elsewhere a comma is a decimal point. */
+  grouping?: boolean
+  /** instrument kind: only watched instruments are offered. */
+  watchedOnly?: boolean
   /** Empty input means null. */
   nullable?: boolean
   /** The path whose current value is an inclusive maximum (the risk cap). */
@@ -257,7 +261,7 @@ export function toRaw(spec: FieldSpec, value: unknown): unknown {
 }
 
 function parseNumberText(spec: FieldSpec, text: string, integer: boolean): Parsed {
-  const n = parseNumber(text)
+  const n = parseNumber(text, { grouping: spec.grouping })
   if (n === null) return spec.nullable ? ok(null) : fail('Enter a number')
   if (Number.isNaN(n) || !Number.isFinite(n))
     return fail(integer ? 'Enter a whole number' : 'Enter a number')

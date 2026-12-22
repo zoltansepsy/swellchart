@@ -1,10 +1,10 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { SettingsChange } from '@/lib/settings'
 import { FieldRow } from './FieldRow'
-import { pageFields, type FormPage } from './fields'
+import { fieldId, pageFields, type FormPage } from './fields'
 import { SaveBar } from './SaveBar'
 import { UnsavedChangesGuard } from './UnsavedChangesGuard'
 import { useSettingsForm, type FormContext } from './useSettingsForm'
@@ -37,6 +37,34 @@ export function SettingsForm({
 }: SettingsFormProps) {
   const fields = pageFields(pages)
   const form = useSettingsForm({ fields, values, defaults, context, initial })
+  const [tab, setTab] = useState(pages[0]!.id)
+  const { focusPath, clearFocus } = form
+
+  // A refused save: show the tab of the first field to fix (adjusting state while rendering), then
+  // focus the field once it is rendered: an inactive tab is unmounted.
+  const focusPage = focusPath
+    ? pages.find((p) => pageFields([p]).some((f) => f.path === focusPath))
+    : undefined
+  if (focusPage && focusPage.id !== tab) setTab(focusPage.id)
+  useEffect(() => {
+    if (!focusPath) return
+    // The tab's content mounts a frame after the tab changes: try for a few frames.
+    let frame = 0
+    let tries = 0
+    const focus = () => {
+      const element = document.getElementById(fieldId(focusPath))
+      if (element) {
+        element.focus()
+        clearFocus()
+      } else if (tries++ < 10) {
+        frame = requestAnimationFrame(focus)
+      } else {
+        clearFocus()
+      }
+    }
+    focus()
+    return () => cancelAnimationFrame(frame)
+  }, [focusPath, tab, clearFocus])
 
   const body = (page: FormPage) => (
     <div className="flex flex-col gap-4">
@@ -58,8 +86,20 @@ export function SettingsForm({
       ))}
     </div>
   )
-  const pageHasErrors = (page: FormPage) =>
-    pageFields([page]).some((f) => form.errors[f.path] !== undefined)
+  const errorCount = (page: FormPage) =>
+    pageFields([page]).filter((f) => form.errors[f.path] !== undefined).length
+  const pageHasErrors = (page: FormPage) => errorCount(page) > 0
+  const counts = pages
+    .map((page) => ({ label: page.label, n: errorCount(page) }))
+    .filter((c) => c.n > 0)
+  const total = counts.reduce((sum, c) => sum + c.n, 0)
+  const fieldCount = (n: number) => `${n} ${n === 1 ? 'field' : 'fields'}`
+  const summary =
+    pages.length === 1
+      ? `Fix ${fieldCount(total)}`
+      : counts.length === 1
+        ? `Fix ${fieldCount(total)} on ${counts[0]!.label}`
+        : `Fix ${fieldCount(total)}: ${counts.map((c) => `${c.n} on ${c.label}`).join(', ')}`
 
   return (
     <form
@@ -84,11 +124,16 @@ export function SettingsForm({
           </ul>
         </div>
       )}
+      {form.attempted && total > 0 && (
+        <p role="alert" className="text-sm font-medium text-destructive">
+          {summary}
+        </p>
+      )}
       {before}
       {pages.length === 1 ? (
         body(pages[0]!)
       ) : (
-        <Tabs defaultValue={pages[0]!.id}>
+        <Tabs value={tab} onValueChange={setTab}>
           <TabsList className="w-full overflow-x-auto">
             {pages.map((page) => (
               <TabsTrigger key={page.id} value={page.id}>

@@ -237,13 +237,24 @@ export const ANALYSIS_PAGES: FormPage[] = [
             kind: 'timeframeSet',
             minItems: 1,
           },
-          { path: 'data.wave_series_btc', label: 'BTC wave series', kind: 'instrument' },
+          {
+            path: 'data.wave_series_btc',
+            label: 'BTC wave series',
+            kind: 'instrument',
+            watchedOnly: true,
+          },
           {
             path: 'data.wave_series_btc_history',
             label: 'BTC history before the wave series',
             kind: 'instrument',
           },
-          { path: 'data.plan_instrument', label: 'Plan instrument', kind: 'instrument' },
+          {
+            path: 'data.plan_instrument',
+            label: 'Plan instrument',
+            help: 'Must be watched: members follow it for plans.',
+            kind: 'instrument',
+            watchedOnly: true,
+          },
           {
             path: 'data.one_minute_days_in_postgres',
             label: '1m bars kept in Postgres',

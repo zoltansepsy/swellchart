@@ -34,6 +34,9 @@ export function InviteDialog({
   const emailIssue = validationIssues(invite.error)?.some((i) => i.loc.includes('email'))
   const alert = invite.isError && !emailIssue ? errorMessage(invite.error) : null
 
+  // Closing while the request runs would drop the one-time password it is about to return.
+  const locked = invite.isPending || created !== null
+
   const close = () => {
     onOpenChange(false)
     invite.reset()
@@ -48,11 +51,11 @@ export function InviteDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : !created && close())}>
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : !locked && close())}>
       <DialogContent
-        showCloseButton={!created}
-        onEscapeKeyDown={(e) => created && e.preventDefault()}
-        onInteractOutside={(e) => created && e.preventDefault()}
+        showCloseButton={!locked}
+        onEscapeKeyDown={(e) => locked && e.preventDefault()}
+        onInteractOutside={(e) => locked && e.preventDefault()}
       >
         <DialogHeader>
           <DialogTitle>{created ? 'Invitation created' : 'Invite member'}</DialogTitle>

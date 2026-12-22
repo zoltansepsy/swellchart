@@ -15,7 +15,9 @@ export function InstrumentSelect({
 }: ControlProps) {
   const instruments = useAllInstruments()
   const current = String(value ?? '')
-  const options = (instruments.data ?? []).map((i) => ({ value: i.key, label: instrumentName(i) }))
+  const options = (instruments.data ?? [])
+    .filter((i) => i.watched || !spec.watchedOnly)
+    .map((i) => ({ value: i.key, label: instrumentName(i) }))
   if (current !== '' && !options.some((o) => o.value === current))
     options.unshift({ value: current, label: current })
   return (

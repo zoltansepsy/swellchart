@@ -229,3 +229,31 @@ def test_an_instrument_the_analysis_settings_name_stays_watched(
     client.put("/analysis-settings", headers=admin, json={"data": {"plan_instrument": CME_BTC.key}})
     assert toggle(client, admin, BYBIT.key, False) == 200
     assert toggle(client, admin, CME_BTC.key, False) == 409
+
+
+def test_the_plan_instrument_and_wave_series_must_be_watched(
+    client: TestClient, admin: Headers, watchlist: MemoryWatchlistStore
+) -> None:
+    for name in ("plan_instrument", "wave_series_btc"):
+        response = client.put(
+            "/analysis-settings", headers=admin, json={"data": {name: BITSTAMP.key}}
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"][0]["loc"] == ["data", name]
+        response = client.put("/analysis-settings", headers=admin, json={"data": {name: "NOPE"}})
+        assert response.status_code == 422
+    # The history series may be any instrument, and a watched one is accepted.
+    ok = client.put(
+        "/analysis-settings",
+        headers=admin,
+        json={"data": {"wave_series_btc_history": BITSTAMP.key, "plan_instrument": CME_BTC.key}},
+    )
+    assert ok.status_code == 200
+    # Unrelated changes are not blocked.
+    assert toggle(client, admin, CME_BTC.key, False) == 409  # it is the plan instrument now
+    assert (
+        client.put(
+            "/analysis-settings", headers=admin, json={"waves": {"beam_width": 150}}
+        ).status_code
+        == 200
+    )

@@ -167,6 +167,21 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Defaults come from the API:** `GET /settings/defaults` and `GET /analysis-settings/defaults`
   return the code's defaults. Reset puts the default value back with PUT; a value equal to its
   default is not stored, so the field follows the code again.
+- **A comma is a decimal point in every field except Account equity**, where it may group thousands
+  (`25,000`, never a group after a leading zero). Reading `0,055` as 55 would turn a 0.055% fee into
+  55%, so grouping is opt-in per field (`grouping` in the field table).
+- **A refused save moves you to the problem:** the Analysis tabs are controlled, a blocked or
+  refused save selects the first tab with an error and focuses that field, and an alert says what to
+  fix ("Fix 1 field on Waves"). A field disabled by its switch (`enabledWhen`) is not checked and
+  its edit is not sent.
+- **The plan instrument and the BTC wave series must be watched instruments:** `PUT
+  /analysis-settings` refuses (422, at `data.plan_instrument` or `data.wave_series_btc`) a key that
+  is not watched, and the UI offers only watched instruments for those two fields (all instruments
+  for `data.wave_series_btc_history`). Together with the 409 on unwatching, the two can never
+  disagree.
+- **Dialogs that return a one-time password ignore closing while the request runs** (Escape, outside
+  click, Cancel, the close button), because closing would discard a password the server has
+  already created.
 - **Dict-valued settings merge key by key**, so a key can never be removed through PUT. The UI
   edits the values of existing keys only (sensitivity, price scale, FVG age, spike peers), and
   `waves.guideline_weights` is read-only (set by calibration, M7).

@@ -10,14 +10,15 @@ export const percentToFraction = (percent: number): number => clean(percent / 10
 export const formatInput = (x: number): string => String(clean(x))
 
 /**
- * Reads what a person typed. null: empty. NaN: not a number. A comma is a decimal point
- * ("0,5" from a phone keypad) unless it groups thousands ("25,000") or both separators appear.
+ * Reads what a person typed. null: empty. NaN: not a number. A comma is a decimal point ("0,055"
+ * from a phone keypad), so a fee is never read as 55. Only with `grouping` (Account equity, where
+ * 25,000 is plausible) may commas group thousands: "25,000" and "25,000.50", but never a group
+ * after a leading zero, and "1,234" stays 1234 only there.
  */
-export function parseNumber(text: string): number | null {
-  let t = text.replace(/[\s  _]/g, '')
+export function parseNumber(text: string, { grouping = false } = {}): number | null {
+  let t = text.replace(/[\s\u00a0\u202f_]/g, '')
   if (t === '') return null
-  if (t.includes(',') && t.includes('.')) t = t.replaceAll(',', '')
-  else if (/^[+-]?\d{1,3}(,\d{3})+$/.test(t)) t = t.replaceAll(',', '')
+  if (grouping && /^[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(t)) t = t.replaceAll(',', '')
   else t = t.replace(',', '.')
   if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)) return NaN
   return Number(t)

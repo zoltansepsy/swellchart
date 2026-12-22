@@ -63,6 +63,27 @@ describe('followed instruments', () => {
     expect(binance).not.toBeChecked()
   })
 
+  it('refreshes the instruments and the follows after a refusal', async () => {
+    const calls = fakeApi({
+      'PUT /watchlist': [
+        422,
+        { detail: { code: 'not_watched', message: 'Not a watched instrument: ES@cme-continuous' } },
+      ],
+      'GET /instruments': [200, []],
+      'GET /watchlist': [200, { instruments: [] }],
+    })
+    render(<SettingsHarness path="/settings/instruments" />)
+    await userEvent.click(await follow('BTCUSDT · Binance spot'))
+    await waitFor(() =>
+      expect(
+        calls
+          .filter((c) => c.method === 'GET')
+          .map((c) => c.path)
+          .sort(),
+      ).toEqual(['/instruments', '/watchlist']),
+    )
+  })
+
   it('says so when nothing is followed', async () => {
     render(
       <SettingsHarness

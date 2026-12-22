@@ -26,6 +26,7 @@ export const RISK_PAGE: FormPage = {
           kind: 'number',
           unit: 'USD',
           nullable: true,
+          grouping: true,
           gt: 0,
           hint: (get) => {
             const equity = get('risk.account_equity_usd')
