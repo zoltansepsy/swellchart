@@ -254,11 +254,6 @@ def remove_user(
 # Not built yet ----------------------------------------------------------------------------------
 
 
-@router.post("/copilot/chat", tags=["copilot"])
-def copilot_chat(_: UserDep) -> None:
-    _not_built("M8 Copilot")
-
-
 @router.post("/backtests", tags=["backtests"])
 def start_backtest(_: UserDep) -> None:
     _not_built("M7 Backtester")
