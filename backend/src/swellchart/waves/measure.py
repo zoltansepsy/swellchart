@@ -32,6 +32,9 @@ def seconds(ts: datetime) -> float:
     return ts.timestamp()
 
 
+_last: tuple[WaveCount, Geometry] | None = None  # Geometry.of's last answer
+
+
 @dataclass(frozen=True, slots=True)
 class Geometry:
     """A count's points in the oriented scale. On a log scale a downward pattern's y is ln(1/p):
@@ -44,12 +47,18 @@ class Geometry:
 
     @classmethod
     def of(cls, count: WaveCount) -> Geometry:
-        return cls(
+        # The search asks twice in a row for each count (the rules, then the scores).
+        global _last
+        if _last is not None and _last[0] is count:
+            return _last[1]
+        g = cls(
             y=tuple(orient(to_scale(p.price, count.scale), count.direction) for p in count.points),
             t=tuple(seconds(p.ts) for p in count.points),
             direction=count.direction,
             scale=count.scale,
         )
+        _last = (count, g)
+        return g
 
     def length(self, wave: int) -> float:
         return abs(self.y[wave] - self.y[wave - 1])

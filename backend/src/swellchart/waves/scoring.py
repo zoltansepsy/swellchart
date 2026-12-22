@@ -33,6 +33,9 @@ class Score:
     penalties: dict[Penalty, float]  # applied penalties, each > 0
 
 
+_GUIDELINES = tuple(Guideline)  # iterating the enum itself is slow, and this is per count
+
+
 @dataclass(frozen=True, slots=True)
 class Evaluation:
     count: WaveCount
@@ -83,7 +86,7 @@ def combine(
 ) -> Score:
     """The weighted mean of the guideline scores (enum order), shrunk toward the neutral prior,
     minus the penalties."""
-    ordered = {gl: breakdown[gl] for gl in Guideline if gl in breakdown}
+    ordered = {gl: breakdown[gl] for gl in _GUIDELINES if gl in breakdown}
     total = weighted = 0.0
     for gl, s in ordered.items():
         w = settings.guideline_weights.get(gl, 1.0)

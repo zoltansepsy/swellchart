@@ -41,6 +41,7 @@ FLAT_REGULAR_B = (0.9, 1.05)
 FLAT_REGULAR_C = (1.0, 1.15)
 FLAT_EXPANDED_B = (1.236, 1.382)
 FLAT_EXPANDED_C = 1.618
+_GUIDELINES = tuple(Guideline)  # iterating the enum itself is slow, and this is per count
 DIAGONAL_RETRACE_BAND = (0.66, 0.81)  # assumption (Frost & Prechter): diagonal waves 2 and 4
 SUBDIVISION_EXTRA_LEGS_SCORE = 1.0  # finer legs that group into the right structure are a match
 
@@ -225,7 +226,7 @@ def guideline_scores(
         if parts:
             scores[Guideline.COMBINATION_LEGS] = sum(parts) / len(parts)
     scores[Guideline.SUBDIVISION] = _subdivision(count, validation)
-    return {gl: scores[gl] for gl in Guideline if scores.get(gl) is not None}  # type: ignore[misc]
+    return {gl: scores[gl] for gl in _GUIDELINES if scores.get(gl) is not None}  # type: ignore[misc]
 
 
 def _alternation(g: Geometry) -> float:
