@@ -3,6 +3,51 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Daily brief by Telegram (M8·2, #33)
+
+- **Code writes the facts, the model writes only the opening.** Counts, levels, changes, gaps and
+  plans are rendered from stored data. The model gets a description without any figure and writes
+  one or two sentences per analysed market. Live copilot answers had right numbers but once
+  explained them wrongly, and ran long; this keeps the model away from levels and the message short.
+- **Number check.** The opening goes through the copilot's `check()` against the facts the model
+  was given. They hold no figures, so any price, ratio or percentage fails. Also refused: wording
+  such as "probability" or "guaranteed", advice, Markdown, more than 320 characters. One
+  regeneration names the problems; a second failure drops the opening (nothing is stripped). The
+  check does not read numbers written as words or bare whole numbers under 100.
+- **The worker writes it**, with the same `ANTHROPIC_API_KEY` as the API, set on the worker service
+  too and optional: without it, or when the model fails, the brief goes out without the opening.
+  Effort is fixed at low; the model is `copilot.model`. Briefs do not count against a member's daily
+  copilot messages, as they are shared; their tokens are stored on `brief_section`.
+- **Cache per market and 15-minute bar close** (`brief_section`, plus the worker's memory). Members
+  with the same market share facts and opening, whatever else they follow. A failed or refused
+  opening is cached too, also one that failed unexpectedly, so a bar costs at most two calls.
+  Sections built while a timeframe is behind or the feed is stale are neither cached nor given an
+  opening. Rows are kept for 30 days. Nothing about a member is in this table or in a prompt.
+- **Local time.** Due at the first moment of the local date whose clock reads the chosen time: at
+  the jump when clocks skip it, at the first occurrence when they repeat it. The worker checks every
+  minute, and waits up to 10 minutes for the counts of the latest bars.
+- **Missed briefs** go out up to 3 hours late, then are skipped. This also means that switching the
+  brief on, or moving it to a time up to 3 hours ago, sends one right away.
+- **Quiet hours hold the brief.** A time inside them moves to their end, and the brief is written
+  then, so it is not hours old.
+- **One brief per local day.** `daily_brief.last_due_at` is compared and set in the transaction that
+  queues the alert. Its date is read in the member's current time zone, so changing the time or the
+  zone never gives a second one on the same date. This also makes overlapping workers safe; two
+  might both call the model once, which costs about a cent.
+- **"Since yesterday" is the top count 24 hours before the bar close**, from the append-only
+  snapshots.
+- **Gaps filled** are computed primary CME gaps of the markets the member follows, filled in the
+  25 hours before the bar close: the extra hour covers late CME data, so a gap filled in it can
+  appear in two briefs. Fair value gaps and minor gaps are left out as too many.
+- **A stale feed does not pause the brief**, unlike alerts: it says so instead.
+- **A long message** drops the openings, then the changes, then markets from the end (named under
+  "More in the app"); plans and gaps show five each. The footer's sentence about relative
+  likelihood shows only when a count is shown.
+- **Delivery** is the alert outbox (type `daily_brief`), so rate limits, retries, blocked chats and
+  the 24-hour limit apply. No new setting and no endpoint.
+- **Owner questions, answered with reversible defaults:** the key on the worker; quiet hours; the
+  3-hour limit; primary CME gaps only; an opening without figures.
+
 ## 2026-12-22 · Plans screen, risk ruler, journal and the plan overlay (UI·7, #27)
 
 - **Built on #25's API.** `lib/plans.ts` mirrors `api/plans.py` (`PlanOut`, `PortfolioOut`,
