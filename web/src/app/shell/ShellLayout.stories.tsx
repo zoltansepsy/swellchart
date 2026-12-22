@@ -5,6 +5,7 @@ import type { Layout } from '@/app/layout'
 import { events, resetStores, withStale } from '@/test/fixtures'
 import { seedGapQueries } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
+import { seedPlanQueries } from '@/test/planFixtures'
 import { withSelectedScenario } from '@/test/scenarioFixtures'
 import { standInScreens } from '@/test/StandIns'
 import { useLive } from '@/stores/live'
@@ -88,9 +89,9 @@ export const Phone = meta.story({ render: () => <Shell layout={PHONE} /> })
 export const PhoneDetailSheet = meta.story({
   beforeEach: seed(() => {
     useUi.getState().setLayoutMode('phone')
-    useUi.getState().select({ kind: 'plan', id: 'plan-1' })
+    useUi.getState().select({ kind: 'plan', id: '101' })
   }),
-  render: () => <Shell layout={PHONE} />,
+  render: () => <Shell layout={PHONE} seed={seedPlanQueries} />,
 })
 
 export const PhoneMarketSheet = meta.story({

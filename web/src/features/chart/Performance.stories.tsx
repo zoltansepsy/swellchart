@@ -8,6 +8,7 @@ import { CME_LOOK, FVG_LOOK } from '@/features/gaps/chart/GapBandPrimitive'
 import { GapBandsLayer } from '@/features/gaps/chart/GapBandsLayer'
 import { cmeBands, fvgBands } from '@/features/gaps/chart/model'
 import { pivotMarks } from '@/features/pivots/chart/model'
+import { PlanOverlay } from '@/features/plans/chart/PlanOverlay'
 import { PivotLayer } from '@/features/pivots/chart/PivotLayer'
 import { createLiveTailStore } from '@/features/prices/liveTail'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
@@ -15,6 +16,7 @@ import { fixtureBars } from '@/test/candles'
 import { chartGapFixtures, fixturePivots } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
 import { instruments, resetStores } from '@/test/fixtures'
+import { planFromBars } from '@/test/planFixtures'
 import { fixtureScenarios } from '@/test/scenarioFixtures'
 import { useUi } from '@/stores/ui'
 import preview from '../../../.storybook/preview'
@@ -72,6 +74,8 @@ export interface BenchResult {
   tick: { forming: TickStats; full: TickStats }
   /** The scenario layer's own cost during the pan run (User Timing); null without the layer. */
   scenarioMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
+  /** The plan overlay's own cost during the pan run; null without it. */
+  planMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
   /** A stored bar replacing an older one: sync time and the frame that drew it. */
   olderPatch: {
     notConflatedSyncMs: number
@@ -230,6 +234,9 @@ function Bench({
             draw: markStats('scenario:draw'),
           }
         : null
+      const planMarks = withCounts
+        ? { updateAllViews: markStats('plan:updateAllViews'), draw: markStats('plan:draw') }
+        : null
       const panZoomedOut = stats(
         deltas
           .slice(1)
@@ -304,6 +311,7 @@ function Bench({
         pan,
         panZoomedOut,
         scenarioMarks,
+        planMarks,
         tick: {
           forming: tickStats(samples.filter((x) => !x.full)),
           full: tickStats(samples.filter((x) => x.full)),
@@ -390,6 +398,10 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
     () => fixtureScenarios({ bars: data.history, tf: '15m' }).slice(0, 5),
     [data],
   )
+  const plan = useMemo(
+    () => planFromBars(data.history, '15m', { analysis_instrument: instruments[0]!.key }),
+    [data],
+  )
   return (
     <div className="h-dvh">
       <ChartView
@@ -418,6 +430,7 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
               <>
                 <ScenarioLayer shown={scenarios} highlighted={scenarios[0] ?? null} />
                 <PerfMarketOverlays bars={data.history} />
+                <PlanOverlay plan={plan} series="spot" revealKey={null} />
               </>
             )}
           </>
@@ -445,6 +458,7 @@ const meta = preview.meta({
 export const FiftyThousandBars = meta.story({
   beforeEach: () => {
     ;(globalThis as { __scenarioPerf?: boolean }).__scenarioPerf = true
+    ;(globalThis as { __planPerf?: boolean }).__planPerf = true
   },
   render: () => (
     <Providers>

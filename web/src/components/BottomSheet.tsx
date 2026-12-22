@@ -76,6 +76,14 @@ function Sheet({
       asChild
       {...(description ? {} : { 'aria-describedby': undefined })}
       onCloseAutoFocus={onCloseAutoFocus}
+      // Escape in an inline form (`data-inline-form`) closes the form, not the sheet, and while a
+      // request runs (`data-busy`) it does nothing, or the answer would have nowhere to show. Radix
+      // hears it on the document before the form does, so the form cannot stop it.
+      onEscapeKeyDown={(event) => {
+        const inForm =
+          event.target instanceof Element && event.target.closest('[data-inline-form]') !== null
+        if (inForm || sheet.current?.querySelector('[data-busy]')) event.preventDefault()
+      }}
       onOpenAutoFocus={(event) => {
         // Focus the sheet, not its handle button, so no focus ring shows on open.
         event.preventDefault()

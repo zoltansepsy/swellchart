@@ -20,7 +20,9 @@ export function RequireAuth() {
 
   if (loading) return busy
   if (!session || !verified) {
-    return <Navigate to="/sign-in" replace state={{ from: location.pathname }} />
+    // The query is kept: an alert link is /plans?plan=<id>.
+    const from = location.pathname + location.search
+    return <Navigate to="/sign-in" replace state={{ from }} />
   }
   return <MemberGate />
 }

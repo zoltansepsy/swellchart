@@ -15,6 +15,7 @@ import { ConflictChip } from '@/features/mtf/ConflictChip'
 import { replayActiveFor, useReplay } from '@/features/mtf/replay/replayStore'
 import { TimeframeSwiper } from '@/features/mtf/TimeframeSwiper'
 import { useLiveCandles } from '@/features/prices/useLiveCandles'
+import { PlanLayer } from '@/features/plans/chart/PlanLayer'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { ScenarioPicker } from '@/features/scenarios/chart/ScenarioPicker'
 import { useChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
@@ -122,6 +123,7 @@ export function ChartScreen() {
             />
           )}
           <ChartMarketOverlays instrument={instrument} timeframe={timeframe} />
+          <PlanLayer instrument={instrument} />
         </>
       }
     />

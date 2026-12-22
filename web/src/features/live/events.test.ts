@@ -107,3 +107,20 @@ describe('describeEvent', () => {
     expect(describeEvent(row({ type: 'alert', ref_id: 'unknown' }), nameFor).detail).toBeNull()
   })
 })
+
+describe('describeEvent for plans', () => {
+  it('names the change when the payload has no summary', () => {
+    const row = {
+      id: 9,
+      ts: '2026-12-21T14:00:00Z',
+      type: 'plan' as const,
+      ref_id: '101',
+      user_id: 'u',
+      payload: { kind: 'armed', side: 'short', timeframe: '4h', instrument: 'x' },
+    }
+    expect(describeEvent(row)).toEqual({
+      title: 'Trade plan',
+      detail: 'Short plan armed: entry reached on 4h',
+    })
+  })
+})

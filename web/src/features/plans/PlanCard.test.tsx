@@ -1,0 +1,452 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { onlineManager, type QueryClient } from '@tanstack/react-query'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { BottomSheet } from '@/components/BottomSheet'
+import { planKeys } from '@/features/plans/api'
+import { PlanCard } from '@/features/plans/PlanCard'
+import { fakeApi } from '@/test/fakeApi'
+import { resetStores } from '@/test/fixtures'
+import {
+  fixtureClosedPlan,
+  fixtureExpiredPlan,
+  fixturePlan,
+  fixtureReducedPlan,
+  fixtureShortPlan,
+  fixtureTakenPlan,
+} from '@/test/planFixtures'
+import { Providers } from '@/test/Providers'
+import { useUi } from '@/stores/ui'
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
+}))
+
+const NOW = Date.parse('2026-12-21T15:00:00Z')
+
+beforeEach(resetStores)
+afterEach(() => vi.unstubAllGlobals())
+
+function show(props: Partial<Parameters<typeof PlanCard>[0]> = {}) {
+  return render(
+    <Providers>
+      <PlanCard plan={fixturePlan()} variant="list" now={NOW} {...props} />
+    </Providers>,
+  )
+}
+
+const buttons = () => screen.getAllByRole('button').map((b) => b.textContent)
+const click = (name: string | RegExp) => userEvent.click(screen.getByRole('button', { name }))
+
+describe('PlanCard', () => {
+  it('shows every field of the plan, with the perpetual and spot prices', () => {
+    show()
+    const card = screen.getByRole('article', { name: 'Long · Wave 3 after wave 2 · 1h' })
+    const text = card.textContent
+    for (const part of [
+      'Long',
+      'Proposed',
+      '#101',
+      'Impulse up · Minor',
+      'rank 1 · 41% relative likelihood when made',
+      'Limit 96,980.0 ≈ 96,912.35 spot',
+      'Zone 95,950.0–97,640.0',
+      '94,950.0 ≈ 94,882.35 spot',
+      '−2.09% from entry',
+      'Invalidation 95,120.0 (≈ 95,052.35 spot)',
+      'T1 101,200.0–101,900.0 · +4.35% · 2.0R',
+      '≈ 101,132.35–101,832.35 spot',
+      'Confluence: 4h target zone',
+      '2.03R to T1',
+      '0.047 BTC · $4,558.06 notional',
+      '3× · margin $1,519.35 of $2,000.00 budget, isolated',
+      '≈ 65,138.6 · −32.83% from entry · 15.7× the stop distance',
+      '$99.82 · 1.00% of equity ($10,000.00)',
+      '≈ $4.10 paid over 3 days at 0.0100% per 8 h',
+      '$5.01',
+      'Perp − spot +67.65',
+      'Expires in 18 bars',
+      'Analysis, not advice',
+    ]) {
+      expect(text).toContain(part)
+    }
+    expect(within(card).getByRole('img', { name: /^Risk ruler/ })).toBeInTheDocument()
+  })
+
+  it('shows warnings and why the risk was reduced', () => {
+    show({ plan: fixtureShortPlan() })
+    const warnings = screen.getByRole('list', { name: 'Warnings' })
+    expect(warnings).toHaveTextContent('Open gap beyond the stop.')
+    expect(warnings).toHaveTextContent('Conflicting timeframe.')
+    expect(screen.getAllByText('Counter-trend').length).toBeGreaterThan(0)
+  })
+
+  it('explains a reduced size', () => {
+    show({ plan: fixtureReducedPlan() })
+    expect(screen.getByRole('article')).toHaveTextContent(
+      'Requested 1.00%, reduced by your leverage cap',
+    )
+  })
+
+  it('opens the management hints', async () => {
+    show()
+    expect(screen.getByText(/Take 30–50%/)).not.toBeVisible()
+    await click(/Management hints/)
+    expect(screen.getByText(/Take 30–50%/)).toBeVisible()
+  })
+
+  it.each([
+    [fixturePlan(), ['Mark as taken', 'Add a note', 'Dismiss']],
+    [fixtureExpiredPlan(), ['Mark as taken', 'Add a note']],
+    [fixtureTakenPlan(), ['Log a fill', 'Log the exit', 'Add a note']],
+    [fixtureClosedPlan(), ['Add a note']],
+  ])('offers what the status allows', (plan, expected) => {
+    show({ plan })
+    const offered = buttons().filter((b) =>
+      ['Mark as taken', 'Log a fill', 'Log the exit', 'Add a note', 'Dismiss'].includes(b!),
+    )
+    expect(offered).toEqual(expected)
+  })
+
+  it('marks a plan taken with a fill and a note', async () => {
+    const calls = fakeApi({
+      'POST /plans/101/journal': [200, fixtureTakenPlan({ id: 101 })],
+    })
+    const changed = vi.fn()
+    show({ onStatusChange: changed })
+    await click('Mark as taken')
+    const price = screen.getByLabelText('Fill price (perpetual)')
+    expect(price).toHaveFocus()
+    await userEvent.type(price, 'x')
+    await click('Save')
+    expect(screen.getByText('Could not read the price. Write it like 101350.5')).toBeInTheDocument()
+    expect(price).toHaveAttribute('aria-invalid', 'true')
+    expect(calls).toEqual([])
+    await userEvent.clear(price)
+    await userEvent.type(price, '96950')
+    await userEvent.type(screen.getByLabelText('Notes'), 'went in')
+    await click('Save')
+    expect(await screen.findByText('Marked taken.')).toBeInTheDocument()
+    expect(calls[0]?.body).toEqual({ taken: true, fill_price: 96950, notes: 'went in' })
+    expect(changed).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'taken' }),
+      'Marked taken.',
+    )
+  })
+
+  it.each([
+    [fixturePlan(), false],
+    [fixtureTakenPlan(), true],
+  ])('sends a note as taken only on a taken plan', async (plan, taken) => {
+    const calls = fakeApi({ [`POST /plans/${plan.id}/journal`]: [200, plan] })
+    show({ plan })
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    expect(await screen.findByText('Saved to the journal.')).toBeInTheDocument()
+    expect(calls[0]?.body).toEqual({ taken, notes: 'hm' })
+  })
+
+  it('logs an exit', async () => {
+    const calls = fakeApi({ 'POST /plans/103/journal': [200, fixtureClosedPlan({ id: 103 })] })
+    show({ plan: fixtureTakenPlan() })
+    await click('Log the exit')
+    await userEvent.type(screen.getByLabelText('Exit price (perpetual)'), '101,350{Enter}')
+    expect(await screen.findByText('Exit logged: the plan is closed.')).toBeInTheDocument()
+    expect(calls[0]?.body).toEqual({ taken: true, exit_price: 101350 })
+  })
+
+  it('dismisses after a confirmation', async () => {
+    const calls = fakeApi({
+      'POST /plans/101/dismiss': [200, fixturePlan({ status: 'dismissed' })],
+    })
+    show()
+    await click('Dismiss')
+    expect(screen.getByRole('button', { name: 'Keep' })).toHaveFocus()
+    await click('Dismiss plan')
+    expect(await screen.findByText('Dismissed. It will not be proposed again.')).toBeInTheDocument()
+    expect(calls[0]?.method).toBe('POST')
+  })
+
+  it("shows the API's sentence on a conflict", async () => {
+    fakeApi({
+      'POST /plans/103/journal': [409, { detail: 'This plan is already closed' }],
+    })
+    show({ plan: fixtureTakenPlan() })
+    await click('Log the exit')
+    await userEvent.type(screen.getByLabelText('Exit price (perpetual)'), '101350{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent('This plan is already closed')
+  })
+
+  it('cancels with Escape and returns focus', async () => {
+    show()
+    await click('Add a note')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByLabelText('Notes')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add a note' })).toHaveFocus()
+  })
+
+  it('opens the count from View count', async () => {
+    show()
+    await click('View count')
+    expect(useUi.getState().selection).toEqual({ kind: 'scenario', id: 'scn-1' })
+  })
+})
+
+describe('PlanCard after review', () => {
+  it('names the side', () => {
+    show({ plan: fixtureShortPlan() })
+    expect(screen.getByRole('article')).toHaveAccessibleName(/^Short · /)
+  })
+
+  it('says the fees include slippage and are part of the risk', () => {
+    show()
+    expect(screen.getByText('Fees and slippage').nextElementSibling).toHaveTextContent(
+      '$5.01At the stop, included in the risk',
+    )
+  })
+
+  it('counts the expiry down while the data does not change', () => {
+    vi.useFakeTimers({ now: NOW })
+    try {
+      show({ now: undefined })
+      expect(screen.getByRole('article')).toHaveTextContent('Expires in 18 bars')
+      act(() => void vi.advanceTimersByTime(6 * 3_600_000))
+      expect(screen.getByRole('article')).toHaveTextContent('Expires in 12 bars')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows the number that will be saved', async () => {
+    show({ plan: fixtureTakenPlan() })
+    await click('Log the exit')
+    const price = screen.getByLabelText('Exit price (perpetual)')
+    expect(price).not.toHaveAttribute('aria-describedby')
+    await userEvent.type(price, '101350,5')
+    expect(screen.getByText(/^Saves/)).toHaveTextContent('Saves 101,350.5')
+    expect(price).toHaveAccessibleDescription('Saves 101,350.5')
+  })
+
+  it('asks before saving a price far from the entry', async () => {
+    const calls = fakeApi({ 'POST /plans/103/journal': [200, fixtureClosedPlan({ id: 103 })] })
+    show({ plan: fixtureTakenPlan() })
+    await click('Log the exit')
+    const price = screen.getByLabelText('Exit price (perpetual)')
+    await userEvent.type(price, '1,5{Enter}{Enter}')
+    await click('Save')
+    expect(screen.getByRole('alert')).toHaveTextContent('1.5 is 100% from the plan’s entry')
+    expect(calls).toEqual([])
+    // Another price asks again.
+    await userEvent.type(price, '5')
+    expect(screen.queryByRole('alert')).toBeNull()
+    await userEvent.type(price, '{Enter}')
+    await click('Save 1.55 anyway')
+    expect(await screen.findByText('Exit logged: the plan is closed.')).toBeInTheDocument()
+    expect(calls.map((c) => c.body)).toEqual([{ taken: true, exit_price: 1.55 }])
+  })
+
+  it('locks the form while it saves', async () => {
+    const calls = fakeApi({ 'POST /plans/101/journal': () => new Promise(() => {}) })
+    show()
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    for (const name of ['Cancel', 'Save', 'Add a note']) {
+      const button = screen.getByRole('button', { name })
+      await vi.waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+      // `disabled` would drop the focus to the page.
+      expect(button).not.toBeDisabled()
+    }
+    expect(screen.getByLabelText('Notes')).toHaveAttribute('readonly')
+    await click('Cancel')
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), '{Escape}')
+    expect(screen.getByLabelText('Notes')).toBeInTheDocument()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('locks the confirmation while it dismisses', async () => {
+    fakeApi({ 'POST /plans/101/dismiss': () => new Promise(() => {}) })
+    show()
+    await click('Dismiss')
+    await click('Dismiss plan')
+    await vi.waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Keep' })).toHaveAttribute('aria-disabled', 'true'),
+    )
+    expect(screen.getByRole('button', { name: 'Dismiss plan' })).toHaveFocus()
+    await click('Keep')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Keep' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['Add a note', 'Notes'],
+    ['Dismiss', null],
+  ])('closes the form, not the phone sheet, on Escape (%s)', async (action, field) => {
+    const onOpenChange = vi.fn()
+    render(
+      <Providers>
+        <BottomSheet open onOpenChange={onOpenChange} title="Plan">
+          <PlanCard plan={fixturePlan()} variant="panel" now={NOW} />
+        </BottomSheet>
+      </Providers>,
+    )
+    await click(action)
+    if (field) expect(screen.getByLabelText(field)).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /^(Cancel|Keep)$/ })).toBeNull()
+    // Outside a form Escape still closes the sheet.
+    await userEvent.keyboard('{Escape}')
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('PlanCard: one write per press', () => {
+  afterEach(() => {
+    onlineManager.setOnline(true)
+    vi.restoreAllMocks()
+  })
+
+  // Both clicks land before React has rendered the request as pending.
+  const twice = (name: string | RegExp) => {
+    const button = screen.getByRole('button', { name })
+    act(() => {
+      fireEvent.click(button)
+      fireEvent.click(button)
+    })
+  }
+  const settled = () => act(() => new Promise((done) => setTimeout(done, 20)))
+  const hang = () => new Promise<never>(() => {})
+
+  it.each([
+    ['Save', '96950'],
+    ['Save 1.5 anyway', '1.5'],
+  ])('posts once on a double click of %s', async (name, price) => {
+    const calls = fakeApi({ 'POST /plans/103/journal': hang })
+    show({ plan: fixtureTakenPlan() })
+    await click('Log a fill')
+    await userEvent.type(screen.getByLabelText('Fill price (perpetual)'), price)
+    if (name !== 'Save') await click('Save')
+    twice(name)
+    await settled()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('dismisses once on a double click', async () => {
+    const calls = fakeApi({ 'POST /plans/101/dismiss': hang })
+    show()
+    await click('Dismiss')
+    twice('Dismiss plan')
+    await settled()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('takes a second press once the first has failed', async () => {
+    const calls = fakeApi({ 'POST /plans/101/journal': [500], 'GET /plans/101': [200, {}] })
+    show()
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    await screen.findByRole('alert')
+    await click('Save')
+    await vi.waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2))
+  })
+
+  it('ignores Escape in the sheet while a request runs, wherever the focus is', async () => {
+    fakeApi({ 'POST /plans/101/journal': hang })
+    const onOpenChange = vi.fn()
+    render(
+      <Providers>
+        <BottomSheet open onOpenChange={onOpenChange} title="Plan">
+          <PlanCard plan={fixturePlan()} variant="panel" now={NOW} />
+        </BottomSheet>
+      </Providers>,
+    )
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    await vi.waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled'),
+    )
+    screen.getByRole('button', { name: 'Close' }).focus()
+    await userEvent.keyboard('{Escape}')
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  async function saveNote() {
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    return screen.findByRole('alert')
+  }
+
+  it('says after a lost connection that it may have been saved, with the plan read again', async () => {
+    const stored = fixtureTakenPlan({ id: 101 })
+    fakeApi({
+      'POST /plans/101/journal': () => {
+        throw new TypeError('Failed to fetch')
+      },
+      'GET /plans/101': [200, stored],
+    })
+    let client: QueryClient
+    render(
+      <Providers seed={(c) => (client = c)}>
+        <PlanCard plan={fixturePlan()} variant="list" now={NOW} />
+      </Providers>,
+    )
+    expect(await saveNote()).toHaveTextContent(
+      'No clear answer came from the server, so this may have been saved. Check the journal above before saving again.',
+    )
+    expect(client!.getQueryData(planKeys.one('101'))).toEqual(stored)
+    expect(screen.getByLabelText('Notes')).toHaveValue('hm')
+  })
+
+  it('fails at once when offline, and does not send later', async () => {
+    const calls = fakeApi({})
+    onlineManager.setOnline(false)
+    show()
+    expect(await saveNote()).toHaveTextContent('may have been saved')
+    onlineManager.setOnline(true)
+    await settled()
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+  })
+
+  it('gives a request up after its timeout', async () => {
+    const giveUp = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(giveUp.signal)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_: string, init?: RequestInit) =>
+          new Promise((_, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+            if (init?.method !== 'POST') reject(new TypeError('Failed to fetch'))
+          }),
+      ),
+    )
+    show()
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    await settled()
+    expect(timeout).toHaveBeenCalledWith(20_000)
+    act(() => giveUp.abort(new DOMException('too slow', 'TimeoutError')))
+    expect(await screen.findByRole('alert')).toHaveTextContent('may have been saved')
+  })
+
+  it('says how to write a price it cannot read, and refuses more than 8 decimals', async () => {
+    show({ plan: fixtureTakenPlan() })
+    await click('Log the exit')
+    const price = screen.getByLabelText('Exit price (perpetual)')
+    await userEvent.type(price, '$101,350{Enter}')
+    expect(screen.getByText('Could not read the price. Write it like 101350.5')).toBeVisible()
+    await userEvent.clear(price)
+    await userEvent.type(price, '0,000000001{Enter}')
+    expect(screen.getByText('At most 8 decimals')).toBeVisible()
+    expect(screen.queryByText(/^Saves/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /anyway/ })).toBeNull()
+  })
+})

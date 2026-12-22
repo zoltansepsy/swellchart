@@ -223,15 +223,24 @@ def stop_price(
     return raw
 
 
+def _percent(fraction: float) -> str:
+    """0.025 -> "2.5%", 0.05 -> "5%"."""
+    return f"{round(fraction * 100, 2):g}%"
+
+
 def portfolio_guard(
     risks_usd: Iterable[float], equity_usd: float, *, limit: float
 ) -> SizingWarning | None:
-    """Warn when the summed risk of armed plans is above `limit` x equity (equal is allowed)."""
+    """Warn when the summed risk of the armed and taken plans is above `limit` x equity (equal is
+    allowed)."""
     total = sum(risks_usd)
     if total > limit * equity_usd:
+        share, cap = _percent(total / equity_usd), _percent(limit)
+        # Barely over, both round to the same figure.
+        above = "just above" if share == cap else "above"
         return SizingWarning(
             SizingWarningCode.PORTFOLIO_RISK,
-            f"Armed plans risk {total / equity_usd:.1%} of equity, above your {limit:.0%} limit",
+            f"Armed and taken plans risk {share} of equity, {above} your {cap} limit",
         )
     return None
 
