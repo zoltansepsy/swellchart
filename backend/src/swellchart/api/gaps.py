@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
@@ -60,24 +62,32 @@ def get_now() -> datetime:
 
 
 class StatsCache:
-    """The last 32 statistics responses by query, each valid for one data version."""
+    """The last 32 statistics responses by query, each valid for one data version and for `ttl`
+    seconds: a revision of a gap in place (`gaps history`, `gaps fvg`) leaves the version as it
+    is, so the time limit bounds how stale a response can get."""
 
-    def __init__(self, size: int = 32) -> None:
+    def __init__(
+        self, size: int = 32, ttl: float = 60.0, clock: Callable[[], float] = time.monotonic
+    ) -> None:
         self._size = size
-        self._items: OrderedDict[object, tuple[tuple[object, ...], GapStatsOut]] = OrderedDict()
+        self._ttl = ttl
+        self._clock = clock
+        self._items: OrderedDict[object, tuple[tuple[object, ...], float, GapStatsOut]] = (
+            OrderedDict()
+        )
         self._lock = threading.Lock()
 
     def get(self, key: object, version: tuple[object, ...]) -> GapStatsOut | None:
         with self._lock:
             hit = self._items.get(key)
-            if hit is None or hit[0] != version:
+            if hit is None or hit[0] != version or self._clock() - hit[1] > self._ttl:
                 return None
             self._items.move_to_end(key)
-            return hit[1]
+            return hit[2]
 
     def put(self, key: object, version: tuple[object, ...], value: GapStatsOut) -> None:
         with self._lock:
-            self._items[key] = (version, value)
+            self._items[key] = (version, self._clock(), value)
             self._items.move_to_end(key)
             while len(self._items) > self._size:
                 self._items.popitem(last=False)
@@ -359,6 +369,7 @@ class GapStatsGroupOut(BaseModel):
     n: int
     filled: int
     open: int  # censored: open or partial
+    untracked: int  # gaps of this group whose fill state is not computed yet: not in n
     median_seconds: int | None
     rates: list[FillRateOut]  # 24h, 7d, 30d, 90d, to_date
     curve: list[CurvePointOut] | None  # only with curve=true
@@ -399,6 +410,7 @@ def _group_out(g: GroupStats, keys: dict[int, str]) -> GapStatsGroupOut:
         n=g.survival.n,
         filled=g.survival.filled,
         open=g.survival.n - g.survival.filled,
+        untracked=g.untracked,
         median_seconds=g.median_seconds,
         rates=[FillRateOut(**asdict(r)) for r in g.rates],
         curve=(

@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from swellchart.api.gaps import StatsCache, get_now, get_stats_cache
+from swellchart.api.gaps import GapStatsOut, StatsCache, get_now, get_stats_cache
 from swellchart.data.store import get_market_reader
 from swellchart.domain import Direction, GapKind, GapSource, GapStatus, GapTier, Timeframe
 from swellchart.gaps.read_store import get_gap_reader
@@ -372,3 +372,31 @@ def test_reconciliation_needs_the_btc_instrument(
     code, body = get(client, trader, "/gaps/reconciliation")
     assert code == 404
     assert "BTC@cme-continuous" in body["detail"]
+
+
+def test_a_cached_response_expires() -> None:
+    clock = [0.0]
+    cache = StatsCache(ttl=60, clock=lambda: clock[0])
+    value = GapStatsOut(
+        as_of=NOW, group_by=[], size_buckets=[], tracked_until=[], untracked=0, groups=[]
+    )
+    cache.put("k", (1,), value)
+    clock[0] = 59
+    assert cache.get("k", (1,)) is value
+    assert cache.get("k", (2,)) is None
+    clock[0] = 61
+    assert cache.get("k", (1,)) is None
+
+
+def test_stats_report_untracked_gaps_per_group(
+    client: TestClient, gaps: Env, trader: Headers
+) -> None:
+    gaps.reader.observations = [obs(), obs(tracked=False), obs(CME_ES.id, tracked=False)]
+    _, body = get(client, trader, "/gaps/stats")
+    assert body["untracked"] == 2
+    by_inst = {g["key"]["instrument"]: g for g in body["groups"]}
+    assert (by_inst["BTC@cme-continuous"]["n"], by_inst["BTC@cme-continuous"]["untracked"]) == (
+        1,
+        1,
+    )
+    assert (by_inst["ES@cme-continuous"]["n"], by_inst["ES@cme-continuous"]["untracked"]) == (0, 1)

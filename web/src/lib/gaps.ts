@@ -98,7 +98,10 @@ export interface FillRate {
   beyond: number
 }
 
-/** A Kaplan–Meier step at a fill time; clients prepend (0, 1). */
+/**
+ * A Kaplan–Meier step at a fill time (fill times only, thinned to about 300 points with the last
+ * one kept); clients prepend (0, 1).
+ */
 export interface CurvePoint {
   seconds: number
   survival: number
@@ -120,6 +123,8 @@ export interface GapStatsGroup {
   filled: number
   /** Censored: open or partial. */
   open: number
+  /** Gaps of this group with no fill state yet: not in `n`. */
+  untracked: number
   median_seconds: number | null
   /** 24h, 7d, 30d, 90d, to_date. */
   rates: FillRate[]
@@ -143,7 +148,7 @@ export interface GapStats {
   group_by: StatsDim[]
   size_buckets: SizeBucket[]
   tracked_until: Watermark[]
-  /** Gaps that matched the filters but have no fill state yet. */
+  /** Every group's untracked gaps together. */
   untracked: number
   groups: GapStatsGroup[]
 }

@@ -405,3 +405,21 @@ def test_a_backfill_behind_the_watermark_writes_only_checkpoints_and_a_guarded_w
         conn.execute("update gap set zone_high = 111 where id = %s", [other])
     fresh = replace(write(other, formed + HOUR, GapStatus.PARTIAL, zone=(100.0, 111.0)), guard=True)
     assert store.save(es, [fresh], z(2026, 12, 25), emit_events=False).stale == 0
+
+
+def test_a_backfill_behind_the_watermark_writes_the_row_of_a_gap_it_found_filled(
+    pool: ConnectionPool, es: Instrument
+) -> None:
+    store = PostgresFillStore(pool)
+    formed = z(2026, 12, 1, 23, 1)
+    done, open_ = add_gap(pool, es, formed), add_gap(pool, es, formed + HOUR)
+    store.save(es, [], z(2026, 12, 22), emit_events=False)  # the worker is ahead
+    final = write(done, formed, GapStatus.FILLED, filled_at=z(2026, 12, 2), cp_at=z(2026, 12, 14))
+    not_final = write(open_, formed + HOUR, GapStatus.OPEN, cp_at=z(2026, 12, 14), pct=0.0)
+    out = store.save(es, [final, not_final], z(2026, 12, 21), emit_events=True, history=True)
+    assert (out.rows_changed, out.checkpoints, out.events) == (1, 2, 0)
+    assert rows(pool, "select status, filled_at from gap where id = %s", done) == [
+        ("filled", z(2026, 12, 2))
+    ]
+    assert rows(pool, "select status from gap where id = %s", open_) == [("open",)]
+    assert store.watermark(es.id) == z(2026, 12, 22)

@@ -219,6 +219,23 @@ def test_stats_version_moves(
     set_watermark(pool, es, T0 + H)
     v2 = reader.stats_version()
     assert v2 != v1
+    # Every watermark counts, not only the newest: a save that commits later but started earlier
+    # for another instrument changes the version too.
+    other = make_instrument(pool, "continuous", "cme", "cme-equity-index")
+    try:
+        set_watermark(pool, other, T0)
+        v_other = reader.stats_version()
+        assert v_other != v2
+        with pool.connection() as conn:
+            conn.execute(
+                "update gap_fill_watermark set updated_at = updated_at - interval '1 hour' "
+                "where instrument_id = %s",
+                [other.id],
+            )
+        assert reader.stats_version() != v_other
+    finally:
+        drop(pool, other)
+    v2 = reader.stats_version()
     add_gap(pool, es, T0)
     assert reader.stats_version() != v2
     assert reader.watermarks()[es.id] == T0 + H
@@ -251,3 +268,20 @@ def test_seed_inputs(pool: ConnectionPool, reader: PostgresGapReader, es: Instru
     assert got.history == (week - timedelta(days=30), week + H)
     assert got.seed_ids == {week: seed}
     assert got.tracked_until == week + 5 * H
+
+
+def test_a_final_checkpoint_with_an_open_row_is_not_tracked(
+    pool: ConnectionPool, reader: PostgresGapReader, es: Instrument
+) -> None:
+    gid = add_gap(pool, es, T0, track=True)
+    with pool.connection() as conn:
+        conn.execute("update gap_fill set filled_at = %s where gap_id = %s", [T0 + H, gid])
+    assert [r.tracked for r in reader.list_gaps(only(es), limit=9, offset=0).rows] == [False]
+    (row,) = reader.fill_observations(only(es), NOW)
+    assert row.tracked is False
+    with pool.connection() as conn:
+        conn.execute(
+            "update gap set status = 'filled', fill_pct = 1, filled_at = %s where id = %s",
+            [T0 + H, gid],
+        )
+    assert [r.tracked for r in reader.list_gaps(only(es), limit=9, offset=0).rows] == [True]

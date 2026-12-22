@@ -210,11 +210,14 @@ class MemoryFillStore:
                 stale += 1
                 continue
             res = w.result
-            if rows and (row.status, row.fill_pct, row.filled_at, row.max_excursion) != (
+            # Behind the watermark a history save writes the row only for a final fill.
+            if (rows or w.checkpoint.filled_at is not None) and (
+                row.status, row.fill_pct, row.filled_at, row.max_excursion
+            ) != (
                 res.status, res.fill_pct, res.filled_at, res.max_excursion,
             ):  # fmt: skip
                 action = fill_action(row.status, res.status)
-                if action and emit_events and w.may_emit and emits_events(w.gap):
+                if action and emit_events and rows and w.may_emit and emits_events(w.gap):
                     payload = fill_event_payload(action, instrument.key, w)
                     self.events.append({"ref_id": str(row.id), **payload})
                     events += 1

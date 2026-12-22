@@ -28,9 +28,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   size). A size equal to a boundary (within 1e-9 relative) goes to the bucket above. Assigned at query
   time, so a change applies at once.
 - **Performance.** One read-only projection query computes every duration in SQL; Kaplan–Meier runs
-  in Python per group. Each `/gaps/stats` response is cached in the API process per query and data
-  version (the newest watermark `updated_at`, the computed-gap count and the newest gap id, which
-  every fill run, detection or deletion moves).
+  in Python per group. Each `/gaps/stats` response is cached in the API process per query for 60 s
+  and per data version (every watermark's `updated_at`, the computed-gap count and the newest gap
+  id: a fill run on any instrument, an insert or a deletion moves it). A gap revised in place
+  (`gaps history`, `gaps fvg`) leaves the version as it is; the 60 s limit bounds how stale a
+  response gets then.
 - **Seed rows** (`swellchart-data gaps seed`, idempotent: inserts, updates and deletes so the stored
   rows equal `gaps/seed.py`). Instrument `BTC@cme-continuous`, kind `cme_session`, tier primary,
   `formed_at` the list's Monday at 00:00 UTC, `fill_target` the level, no direction, zone, contract
@@ -63,7 +65,19 @@ Newest first. Each entry says what was decided, why, and what would change it.
   cover, so an open gap is censored at it only when it has a `gap_fill` row for its current
   version; every other gap is `untracked` (see "Which gaps count").
   The watermark is approximate by up to one run for a gap whose live write the fill tracker's
-  compare-and-set skipped: it still advances, and the next run corrects the gap.
+  compare-and-set skipped: it still advances, and the next run corrects the gap (that holds for a
+  gap that is still open, not for one a backfill found filled; next entry).
+- **A backfill behind the watermark still writes the row of a gap it found filled** (a change to
+  #16's `PostgresFillStore.save`, found in review). Such a gap's checkpoint is final and no live run
+  revisits it, so its `gap` row would have stayed `open` for good while the statistics counted it
+  as open and tracked. Non-final checkpoints keep the checkpoint-only rule, and these row writes
+  raise no events. As a safeguard the read side also treats a gap with a final checkpoint but a
+  row that is not `filled` as untracked.
+- **Survival curve:** fill times only (one point per distinct fill time), thinned to about 300
+  points with the last one kept; rates and the median always use the full curve. Clients prepend
+  (0, 1).
+- **`untracked` is counted per group** as well as in total, so a row's sample-size caveat says how
+  many of its own gaps are missing; a group with only untracked gaps is listed with `n = 0`.
 - **Not built:** the ledger screen, stats tab, survival-curve chart and overlays (#18); gap alerts
   (#26), which must skip seed rows; confluence with wave targets (M5).
 - **Owner questions, answered with reversible defaults:**
@@ -125,7 +139,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Backfills and the worker.** `gaps fills` without the archive reads Postgres's 1m bars only, so it
   leaves gaps that start before them alone (reported as needing the archive), as the live tracker
   does. A backfill is safe alongside the worker: its save, under the instrument's lock, writes only
-  checkpoints when a live run already moved the watermark past its end, and a live write is a
+  checkpoints when a live run already moved the watermark past its end (plus the row of a gap it
+  found filled, which no live run would revisit; #17), and a live write is a
   compare-and-set on the checkpoint it read, so the later writer never undoes the other's state or
   repeats an event. The live run announces fills of gaps formed within 7 days before the watermark
   (the window #15 announces `formed` and `revised` in), also for gaps #15 just revised; a deploy

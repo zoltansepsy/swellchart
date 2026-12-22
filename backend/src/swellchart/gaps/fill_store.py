@@ -268,14 +268,18 @@ class PostgresFillStore:
                 stale += 1
                 continue
             res = w.result
-            if rows and (GapStatus(r[7]), r[8], r[9], r[10]) != (
+            # Behind the watermark a history save writes the row only for a final fill: no live
+            # run revisits such a gap, so its row would stay open for good.
+            if (rows or w.checkpoint.filled_at is not None) and (
+                GapStatus(r[7]), r[8], r[9], r[10]
+            ) != (
                 res.status, res.fill_pct, res.filled_at, res.max_excursion
             ):  # fmt: skip
                 updates.append(
                     [res.status.value, res.fill_pct, res.filled_at, res.max_excursion, w.gap.id]
                 )
                 action = fill_action(GapStatus(r[7]), res.status)
-                if action and emit_events and w.may_emit and emits_events(w.gap):
+                if action and emit_events and rows and w.may_emit and emits_events(w.gap):
                     events.append(
                         [
                             str(w.gap.id),

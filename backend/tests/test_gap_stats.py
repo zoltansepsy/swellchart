@@ -161,6 +161,7 @@ def test_group_by_direction_and_size_bucket_filter_and_untracked() -> None:
     assert g.untracked == 2
     assert [(x.key.direction, x.key.size_bucket) for x in g.groups] == [
         (Direction.UP, 0),
+        (Direction.UP, 2),  # only untracked gaps
         (Direction.UP, 5),
         (Direction.DOWN, 2),
     ]
@@ -176,3 +177,27 @@ def test_group_stats_curve_is_opt_in() -> None:
     curve = group_stats(rows, [], BOUNDS, with_curve=True).groups[0].curve
     assert curve is not None
     assert [p.seconds for p in curve] == [DAY]
+
+
+def test_median_when_survival_lands_exactly_on_a_half() -> None:
+    # S(7 d) = 15/22 * 14/15 * 11/14 = 1/2 exactly; the float product is 0.5000000000000001.
+    d = 24
+    s = kaplan_meier(obs([18] * 7 + [6 * d] + [7 * d] * 3, [30 * d] * 11))
+    assert s.median_seconds() == 7 * DAY
+
+
+def test_untracked_gaps_are_counted_per_group() -> None:
+    rows = [
+        row(),
+        row(tracked=False),
+        row(tracked=False),
+        row(inst=2, tracked=False),
+        row(inst=3, tf=Timeframe.D1),
+    ]
+    g = group_stats(rows, ["instrument", "tf"], BOUNDS)
+    got = {x.key.instrument_id: (x.survival.n, x.untracked) for x in g.groups}
+    assert got == {1: (1, 2), 2: (0, 1), 3: (1, 0)}
+    assert g.untracked == 3
+    only = next(x for x in g.groups if x.key.instrument_id == 2)
+    assert all(r.rate is None for r in only.rates)
+    assert only.median_seconds is None

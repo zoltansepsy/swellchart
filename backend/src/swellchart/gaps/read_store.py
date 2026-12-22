@@ -95,11 +95,13 @@ class GapReader(Protocol):
 
 # True when the gap's fill state (`gap_fill`) is for the gap as it is now. A copy of `valid` in
 # `fill_store._SELECT`: keep the two in step. A gap #15 revised (its checkpoint is stale) or one
-# never tracked is not tracked.
+# never tracked is not tracked. The last clause is a safeguard: a final (filled) checkpoint whose
+# gap row says otherwise is not a state to count, whatever wrote it.
 _TRACKED = (
     "(f.gap_id is not null and f.formed_at = g.formed_at and f.direction = g.direction "
     "and f.zone_low = g.zone_low and f.zone_high = g.zone_high and f.fill_target = g.fill_target "
-    "and f.contract_symbol is not distinct from g.contract_symbol)"
+    "and f.contract_symbol is not distinct from g.contract_symbol "
+    "and (f.filled_at is null or g.status = 'filled'))"
 )
 
 
@@ -222,7 +224,8 @@ class PostgresGapReader:
     def stats_version(self) -> tuple[object, ...]:
         with exact_connection(self._pool()) as conn:
             row = conn.execute(
-                "select (select max(updated_at) from gap_fill_watermark), "
+                "select (select string_agg(instrument_id || ':' || updated_at::text, ',' "
+                "order by instrument_id) from gap_fill_watermark), "
                 "(select count(*) from gap where source = 'computed'), (select max(id) from gap)"
             ).fetchone()
         if row is None:

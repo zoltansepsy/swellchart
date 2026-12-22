@@ -46,6 +46,7 @@ HORIZONS: tuple[tuple[HorizonKey, int], ...] = (
 )
 MAX_CURVE_POINTS = 300
 _TOL = 1e-9
+_TOL_S = 1e-12
 
 
 def size_bucket(size: float, bounds: Sequence[float]) -> int:
@@ -120,7 +121,7 @@ class Survival:
 
     def median_seconds(self) -> int | None:
         for s in self.steps:
-            if s.survival <= 0.5:
+            if s.survival <= 0.5 + _TOL_S:  # a product of fractions can land just above 0.5
                 return s.seconds
         return None
 
@@ -208,12 +209,13 @@ class GroupStats:
     rates: list[FillRate]
     median_seconds: int | None
     curve: list[Step] | None
+    untracked: int  # gaps of this group with no fill state yet: left out of `survival`
 
 
 @dataclass(frozen=True, slots=True)
 class GroupedStats:
     groups: list[GroupStats]
-    untracked: int  # rows that matched the filters but have no fill state: left out of every group
+    untracked: int  # every group's untracked gaps together
 
 
 _ORDER = {e: i for i, e in enumerate([*GapKind, *GapTier, *Timeframe, *Direction])}
@@ -244,12 +246,10 @@ def group_stats(
     dims = set(group_by)
     untracked = 0
     groups: dict[StatsKey, list[Observation]] = defaultdict(list)
+    missing: dict[StatsKey, int] = defaultdict(int)
     for r in rows:
         bucket = size_bucket(r.size, bounds)
         if size_buckets is not None and bucket not in size_buckets:
-            continue
-        if not r.tracked:
-            untracked += 1
             continue
         key = StatsKey(
             r.instrument_id if "instrument" in dims else None,
@@ -259,11 +259,22 @@ def group_stats(
             r.direction if "direction" in dims else None,
             bucket if "size_bucket" in dims else None,
         )
+        if not r.tracked:
+            untracked += 1
+            missing[key] += 1
+            continue
         groups[key].append(Observation(max(0, r.seconds), r.filled))
     out: list[GroupStats] = []
-    for key in sorted(groups, key=_sort_key):
-        s = kaplan_meier(groups[key])
+    for key in sorted(groups.keys() | missing.keys(), key=_sort_key):
+        s = kaplan_meier(groups.get(key, ()))
         out.append(
-            GroupStats(key, s, fill_rates(s), s.median_seconds(), s.curve() if with_curve else None)
+            GroupStats(
+                key,
+                s,
+                fill_rates(s),
+                s.median_seconds(),
+                s.curve() if with_curve else None,
+                missing.get(key, 0),
+            )
         )
     return GroupedStats(out, untracked)

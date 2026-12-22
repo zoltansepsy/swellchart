@@ -184,8 +184,8 @@ def _break_hints(
             out.append(f"{label} has no {what}: {b.notes or 'no note'}")
             continue
         size = abs(b.first_price_after - b.last_price_before) / b.last_price_before
-        if size >= rule.min_pct:
-            continue
+        if size >= rule.min_pct or math.isclose(size, rule.min_pct, rel_tol=_TOL):
+            continue  # #15 records a gap of at least the minimum, within the same tolerance
         rel = _rel(b.last_price_before, level)
         text = (
             f"{label} moved {_pct(size)} (minimum {_pct(rule.min_pct)}), so no gap was recorded; "

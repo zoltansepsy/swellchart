@@ -220,3 +220,9 @@ def test_report_counts_follow_the_list_order() -> None:
     r = reconcile_seeds(seeds, inputs(gap()), S)
     assert [x.seed for x in r.rows] == seeds
     assert (r.seeds, r.matched, r.agree, r.unmatched) == (2, 1, 1, 1)
+
+
+def test_a_break_within_the_tolerance_below_the_minimum_is_not_called_unrecorded() -> None:
+    # #15 records a gap whose size is within 1e-9 below the minimum, so there is no hint.
+    just_below = brk(before=50_000.0, after=50_000.0 * (1 + S.min_session_gap_pct * (1 - 1e-12)))
+    assert match_seed(SEED, inputs(breaks=(just_below,)), S).hints == ()
