@@ -3,6 +3,83 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Gap fill tracking and fair value gaps (M2·2, #16)
+
+- **One fill tracker for every computed gap** (session gaps and FVGs; seed rows are not tracked). It
+  reads the instrument's own 1m bars (the unadjusted continuous series for CME), oldest first, with
+  spike bars dropped. MBT fill-in minutes are bars of the continuous series and count for fills: the
+  spec bars MBT only as a source of gaps.
+- **Scan start.** Session gaps from `session_break.first_bar_at` (`formed_at` − 1 minute), so a gap
+  filled in its first minute is found; FVGs from `formed_at`, the close of the third candle.
+- **"Inside one contract."** The tracker keeps the range traded by the current contract segment (a run
+  of one `contract_symbol`). The gap's own segment starts at its near edge (the first price after the
+  break). A gap fills at the first bar after which that range reaches the target: in the gap's own
+  contract that is the spec's rule (an up gap fills when a low trades at or below the target, a down
+  gap when a high trades at or above it), including a later break inside the contract that jumps
+  across the target. A roll starts a new segment at the new contract's first bar, so a roll jump across
+  the target is not a fill; the gap fills once the new contract itself trades at the target. A new
+  contract whose first trade is exactly the target fills it. A roll back to an earlier contract is a
+  new segment too.
+- **Fill state.** `fill_pct` = deepest penetration from the near edge ÷ zone height, counted only in
+  segments still on the gap's side of the target; 1 when filled (a value that rounds to 1 but is not
+  filled is stored just below 1). Status open (no penetration), partial, filled; it moves back if
+  revised 1m bars undo a fill. `filled_at` is the close of the filling 1m bar (so a first-minute fill
+  has `filled_at` = `formed_at`). `max_excursion` is in price units: the furthest price travelled away
+  from the near edge before the filling bar (of that bar only its open counts, since the 1m order
+  inside it is unknown), on the raw series, roll jumps included; it is kept up to date while the gap is
+  open.
+- **Incremental runs rescan the last 7 days from a daily checkpoint.** `gap_fill` holds each gap's state
+  at UTC midnight at or before the run's end minus 7 days, plus a copy of the gap's zone, target,
+  direction, contract and formation time. A run resumes there, so revised 1m bars of the last 7 days
+  are seen; older revisions come with backfills, after which `swellchart-data gaps fills` is run (as for
+  #15's `gaps history`). A gap whose identity changed (#15 revised it) is tracked again from the start;
+  a deleted gap takes its state with it. A gap that filled before its checkpoint is final and no longer
+  loaded; the `checkpoint_at` of such a row says when it became final in a live run and the backfill's
+  checkpoint in a backfill, everything else in it is the same. Live runs read Postgres only: a gap
+  whose start is older than the 1m bars there is left to `gaps fills`, and the worker logs how many.
+- **When it runs.** Session gaps after every CME poll that stored minutes, right after #15's detector;
+  FVGs in the pipeline step `fvgs` (between `data` and `swings`) on each bar close of an FVG timeframe,
+  for every FVG of the instrument. `gap_fill_watermark.tracked_until` records the 1m data each
+  instrument's fill state is as of; a run that ends earlier (a revision dispatch as of an older bar) is
+  skipped, as the dispatcher re-runs the newest bar next. #17's statistics count open gaps as not filled
+  up to the watermark. A failing fill run in the `fvgs` step is logged and does not stop the swing step
+  behind it; the next bar close retries.
+- **Events.** `gap` events with `action` partial, filled or reopened, for primary session gaps only (as
+  #15 does for formed, revised and removed); none for minor gaps or FVGs, which the chart refetches on
+  bar close, as it does pivots. No event when a gap is tracked for the first time unless it formed after
+  the previous run, so deploying this or running a backfill sends no burst of old fills. `gaps fills`
+  writes no events.
+- **Locks.** Advisory namespace 16 (instrument id) is new: FVG writes and fill writes. Fill writes take
+  15 (#15's session-gap lock) first, then 16, and skip a gap whose identity changed since it was read.
+- **FVG rules.** Bullish at candle i: high(i−2) < low(i), zone [high(i−2), low(i)], fill target
+  high(i−2). Bearish: low(i−2) > high(i), zone [high(i), low(i−2)], fill target low(i−2). Strict
+  inequalities. The three candles are adjacent stored bars, none a spike, all of one contract. Height ≥
+  `gaps.min_fvg_atr_multiple` × ATR(14) at candle i (TradingView's ATR over the non-spike bars; within
+  1e-9 of the minimum counts); no FVG before the ATR exists. `formed_at` is candle i's close.
+  `tier` is minor; `tf` is set (a new check: only FVGs have one); one FVG per candle (unique index).
+- **FVG instruments: `data.wave_series_btc` and `data.plan_instrument`** (no new setting). Only the
+  instrument's own bars: the Bitstamp daily bars the data step splices before the Binance series are
+  cut off first (so they feed neither an FVG nor its ATR).
+- **Live scope.** Each step run re-detects the FVGs whose candle closed in the last 7 days, with the ATR
+  of the data step's window (5,000 bars); `swellchart-data gaps fvg` detects the whole history with the
+  ATR from the first bar. The two ATRs agree to float rounding.
+- **Hiding.** An FVG is hidden once more than `gaps.fvg_max_age_bars[tf]` bars of its series closed
+  after its third candle, counted in stored bars. It is recomputed both ways on each newest run, so a
+  raised limit shows FVGs again; a timeframe missing from the setting hides nothing, and a limit at or
+  above the analysis lookback hides nothing. Hidden FVGs are still tracked.
+- **Commands.** `swellchart-data gaps fvg` (FVG history) and `gaps fills` (fill state from formation,
+  month by month through the 1m archive). Both write no events.
+- **Not built:** statistics, seed reconciliation and the gap API (#17), the ledger and overlays (#18),
+  alerts (#26), confluence with wave targets (M5).
+- **Owner questions, answered with reversible defaults:**
+  1. MBT fill-in minutes count for fills (they are BTC1!-missing minutes; TradingView's BTC1! has no
+     MBT prints).
+  2. After a roll jumps across the target, the gap fills when the new contract trades at the target
+     (alternatives: never, or treat it as filled).
+  3. FVGs are tier `minor`, so the ledger's default (minor hidden) hides them until shown.
+  4. `max_excursion` is in price units on the raw continuous series, roll jumps included.
+  5. Hidden FVGs keep being tracked, so their fills still count in statistics.
+
 ## 2026-12-22 · Wave rules and scoring (M4·1, #19)
 
 - **Pure functions, nothing stored.** `swellchart.waves` judges one labelled count over pivots:

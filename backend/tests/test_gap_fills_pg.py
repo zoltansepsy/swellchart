@@ -16,8 +16,8 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.data.frame import Instrument
 from swellchart.data.step import LoadBars
-from swellchart.db import exact_connection
 from swellchart.data.store import PostgresCandleStore
+from swellchart.db import exact_connection
 from swellchart.domain import (
     Direction,
     GapKind,
@@ -198,8 +198,11 @@ def test_a_gap_revised_by_the_session_gap_store_is_dropped_as_stale_and_tracked_
     (t2,) = store.trackable(es.id)
     # #15 revises the gap between our read and our write.
     gaps.apply(es, scope, [Desired(brk(after=6090.0), gap(after=6090.0))], None, emit_events=False)
-    w2 = write(t2.gap.id, t2.gap.formed_at, GapStatus.FILLED, filled_at=z(2026, 12, 14),
-               zone=(t2.gap.zone_low, t2.gap.zone_high), contract=t2.gap.contract_symbol)  # fmt: skip
+    g2 = t2.gap
+    w2 = write(
+        g2.id, g2.formed_at, GapStatus.FILLED, filled_at=z(2026, 12, 14),
+        zone=(g2.zone_low, g2.zone_high), contract=g2.contract_symbol,
+    )  # fmt: skip
     out = store.save(es, [w2], z(2026, 12, 21), emit_events=False)
     assert out.stale == 1
     assert rows(pool, "select status from gap where id = %s", t.gap.id) == [("open",)]
