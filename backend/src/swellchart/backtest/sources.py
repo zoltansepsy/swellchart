@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 
 import polars as pl
@@ -139,6 +139,13 @@ class ReplaySources:
         if archived:
             found.append(min(m.first_ts for m in archived))
         return min(found) if found else None
+
+    def last_minute(self, instrument: Instrument) -> datetime | None:
+        """The close of the newest 1m bar anywhere; None when there is none."""
+        latest = self.market.latest_bar(instrument.id, Timeframe.M1)
+        found = [latest.ts_open] if latest is not None else []
+        found += [m.last_ts for m in self.archive.archived(instrument.id)]
+        return max(found) + timedelta(minutes=1) if found else None
 
     def funding(self, perp: Instrument, start: datetime, end: datetime) -> list[FundingRate]:
         return self.perps.funding_history(perp.id, start, end)

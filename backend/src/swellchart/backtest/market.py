@@ -12,6 +12,8 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
+import numpy as np
+import numpy.typing as npt
 import polars as pl
 
 from swellchart.backtest.sources import ReplaySources
@@ -28,6 +30,28 @@ _TICK = timedelta(microseconds=1)
 
 # (instrument, start, end) -> its stored 1m frames for that range, oldest first
 Minutes = Callable[[Instrument, datetime, datetime], Iterator[pl.DataFrame]]
+
+
+class _Bars:
+    """A frame, oldest first, with its open times as a numpy array: the data step reads on every
+    close, and numpy finds a slice far faster than a filter or a Polars search."""
+
+    __slots__ = ("frame", "ts")
+
+    def __init__(self, frame: pl.DataFrame) -> None:
+        self.frame = frame
+        self.ts: npt.NDArray[np.datetime64] = frame["ts_open"].dt.replace_time_zone(None).to_numpy()
+
+    def window(self, start: datetime | None, upper: datetime, limit: int) -> pl.DataFrame:
+        """The last `limit` rows with start <= ts_open < upper, oldest first."""
+        lo = 0 if start is None else int(np.searchsorted(self.ts, _np(start)))
+        hi = int(np.searchsorted(self.ts, _np(upper)))
+        lo = max(lo, hi - limit)
+        return self.frame.slice(lo, max(hi - lo, 0))
+
+
+def _np(at: datetime) -> np.datetime64:
+    return np.datetime64(at.astimezone(UTC).replace(tzinfo=None), "us")
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,14 +80,14 @@ class ReplayMarket:
             key=lambda i: i.id,
         )
         self._by_id = {i.id: i for i in self._instruments}
-        self._frames = dict(frames)
+        self._frames = {key: _Bars(f) for key, f in frames.items()}
         self._minutes = minutes
         self._minute_ids = frozenset(minute_ids)
         self._minute_start = minute_start
         self._proxies = dict(proxies or {})
         self._months_kept = months_kept
         # Per instrument, its latest used months, oldest use first.
-        self.cache: dict[int, OrderedDict[datetime, pl.DataFrame]] = {}
+        self.cache: dict[int, OrderedDict[datetime, _Bars]] = {}
         self.horizon: datetime | None = None
 
     @classmethod
@@ -108,7 +132,8 @@ class ReplayMarket:
 
     def frame(self, instrument_id: int, tf: Timeframe) -> pl.DataFrame:
         """Every stored bar of the series, horizon or not: for the list of bar closes."""
-        return self._frames.get((instrument_id, tf), empty_candles())
+        bars = self._frames.get((instrument_id, tf))
+        return empty_candles() if bars is None else bars.frame
 
     # MarketReader -----------------------------------------------------------------------------
 
@@ -134,10 +159,10 @@ class ReplayMarket:
         upper = upper if end is None else min(upper, end)
         if tf is Timeframe.M1:
             return self._read_minutes(instrument_id, start, upper, limit)
-        frame = self._frames.get((instrument_id, tf))
-        if frame is None:
+        bars = self._frames.get((instrument_id, tf))
+        if bars is None:
             return empty_candles()
-        return _window(frame, start, upper, limit).reverse()
+        return bars.window(start, upper, limit).reverse()
 
     def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None:
         rows = self.read_candles(instrument_id, tf, start=None, end=None, limit=1)
@@ -173,7 +198,7 @@ class ReplayMarket:
         parts: list[pl.DataFrame] = []
         rows = 0
         while rows < limit and next_month(month) > lo:
-            part = _window(self._month(instrument_id, month), lo, upper, limit - rows)
+            part = self._month(instrument_id, month).window(lo, upper, limit - rows)
             if not part.is_empty():
                 parts.append(part)
                 rows += part.height
@@ -182,17 +207,17 @@ class ReplayMarket:
             return empty_candles()
         return pl.concat(parts[::-1]).reverse()
 
-    def _month(self, instrument_id: int, month: datetime) -> pl.DataFrame:
+    def _month(self, instrument_id: int, month: datetime) -> _Bars:
         kept = self.cache.setdefault(instrument_id, OrderedDict())
-        frame = kept.get(month)
-        if frame is None:
-            frame = self._load_month(instrument_id, month)
-            kept[month] = frame
+        bars = kept.get(month)
+        if bars is None:
+            bars = _Bars(self._load_month(instrument_id, month))
+            kept[month] = bars
             while len(kept) > self._months_kept:
                 kept.popitem(last=False)
         else:
             kept.move_to_end(month)
-        return frame
+        return bars
 
     def _stored_month(self, instrument_id: int, month: datetime) -> pl.DataFrame:
         parts = list(self._minutes(self._by_id[instrument_id], month, next_month(month)))
@@ -204,23 +229,11 @@ class ReplayMarket:
             return self._stored_month(instrument_id, month)
         until = proxy.until
         if until is None or next_month(month) <= until:
-            return self._month(proxy.source_id, month)
+            return self._month(proxy.source_id, month).frame
         own = self._stored_month(instrument_id, month)
         if month >= until:
             return own
-        stand_in = self._month(proxy.source_id, month)
+        stand_in = self._month(proxy.source_id, month).frame
         return pl.concat(
             [stand_in.filter(pl.col("ts_open") < until), own.filter(pl.col("ts_open") >= until)]
         )
-
-
-def _window(
-    frame: pl.DataFrame, start: datetime | None, upper: datetime, limit: int
-) -> pl.DataFrame:
-    """The last `limit` rows with start <= ts_open < upper, oldest first; a slice, not a filter:
-    the data step reads on every close."""
-    ts = frame["ts_open"]
-    lo = 0 if start is None else int(ts.search_sorted(start, side="left"))
-    hi = int(ts.search_sorted(upper, side="left"))
-    lo = max(lo, hi - limit)
-    return frame.slice(lo, max(hi - lo, 0))
