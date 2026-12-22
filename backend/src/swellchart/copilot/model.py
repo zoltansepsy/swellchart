@@ -27,7 +27,13 @@ CONNECT_TIMEOUT_S = 10.0
 _RETRY_IF_LEFT_S = 60.0
 # The models that offer a server-side fallback when a safety classifier declines a request.
 REFUSAL_FALLBACK_MODELS = frozenset(
-    {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
+    {
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-sonnet-5-5",
+        "claude-fable-5-2",
+        "claude-fable-5-1",
+    }
 )
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
@@ -90,11 +96,11 @@ class ChatModel(Protocol):
     def create(self, request: ModelRequest) -> ModelReply: ...
 
 
-class TurnDeadline(Exception):
+class TurnDeadlineError(Exception):
     """The turn's deadline passed during a model call."""
 
 
-class ModelUnavailable(Exception):
+class ModelUnavailableError(Exception):
     """The model service could not answer. `message` is safe to show; `usage` is what the turn
     spent before the failure (the agent fills it in)."""
 
@@ -120,23 +126,23 @@ def _block(block: Any) -> dict[str, Any]:
             return out
 
 
-def _unavailable(exc: anthropic.APIError) -> ModelUnavailable:
+def _unavailable(exc: anthropic.APIError) -> ModelUnavailableError:
     """The failure as the API reports it. Order matters: the specific classes first."""
     if isinstance(exc, anthropic.AuthenticationError | anthropic.PermissionDeniedError):
-        return ModelUnavailable(503, "The copilot's API key was refused.")
+        return ModelUnavailableError(503, "The copilot's API key was refused.")
     if isinstance(exc, anthropic.NotFoundError):
-        return ModelUnavailable(
+        return ModelUnavailableError(
             503, "The copilot model was not found. Check the copilot model setting."
         )
     if isinstance(exc, anthropic.BadRequestError):
-        return ModelUnavailable(502, "The model rejected the request.")
+        return ModelUnavailableError(502, "The model rejected the request.")
     if isinstance(exc, anthropic.RateLimitError):
-        return ModelUnavailable(503, "The copilot is busy. Try again in a minute.")
+        return ModelUnavailableError(503, "The copilot is busy. Try again in a minute.")
     if isinstance(exc, anthropic.APIStatusError):
-        return ModelUnavailable(503, "The model service is unavailable. Try again shortly.")
+        return ModelUnavailableError(503, "The model service is unavailable. Try again shortly.")
     if isinstance(exc, anthropic.APIConnectionError):
-        return ModelUnavailable(503, "Could not reach the model service.")
-    return ModelUnavailable(502, "The model service sent an unexpected response.")
+        return ModelUnavailableError(503, "Could not reach the model service.")
+    return ModelUnavailableError(502, "The model service sent an unexpected response.")
 
 
 class AnthropicChatModel:
@@ -159,7 +165,7 @@ class AnthropicChatModel:
     def create(self, request: ModelRequest) -> ModelReply:
         remaining = request.deadline - self._clock()
         if remaining <= 0:
-            raise TurnDeadline
+            raise TurnDeadlineError
         client = self._client.with_options(
             timeout=anthropic.Timeout(min(READ_TIMEOUT_S, remaining), connect=CONNECT_TIMEOUT_S),
             max_retries=1 if remaining > _RETRY_IF_LEFT_S else 0,
@@ -185,7 +191,7 @@ class AnthropicChatModel:
                 for _event in stream:
                     if self._clock() > request.deadline:
                         stream.close()
-                        raise TurnDeadline
+                        raise TurnDeadlineError
                 message = stream.get_final_message()
                 request_id = stream.request_id
         except anthropic.APIError as exc:

@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from swellchart.copilot.model import Usage
-from swellchart.copilot.store import ConversationGone, MemoryConversationStore, NewTurn
+from swellchart.copilot.store import ConversationGoneError, MemoryConversationStore, NewTurn
 from tests.conftest import ADMIN_ID, TRADER_ID
 
 DAY = date(2026, 12, 22)
@@ -92,7 +92,7 @@ def test_a_deleted_conversation_is_gone() -> None:
     a = store.save_turn(TRADER_ID, turn()).conversation
     assert store.delete_conversation(TRADER_ID, a.id)
     assert not store.delete_conversation(TRADER_ID, a.id)
-    with pytest.raises(ConversationGone):
+    with pytest.raises(ConversationGoneError):
         store.save_turn(TRADER_ID, turn(a.id))
 
 
@@ -103,6 +103,6 @@ def test_isolation() -> None:
     assert store.list_conversations(ADMIN_ID, 10) == []
     assert store.messages(ADMIN_ID, a.id, 10) == ([], False)
     assert not store.delete_conversation(ADMIN_ID, a.id)
-    with pytest.raises(ConversationGone):
+    with pytest.raises(ConversationGoneError):
         store.save_turn(ADMIN_ID, replace(turn(a.id), question="mine now"))
     assert store.get_conversation(TRADER_ID, a.id) is not None

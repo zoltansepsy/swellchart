@@ -67,7 +67,7 @@ class SavedTurn:
     reply: StoredMessage
 
 
-class ConversationGone(Exception):
+class ConversationGoneError(Exception):
     """The conversation was deleted while the turn ran."""
 
 
@@ -97,7 +97,7 @@ class ConversationStore(Protocol):
     def used(self, user_id: UUID, day: date) -> int: ...
 
     def save_turn(self, user_id: UUID, turn: NewTurn) -> SavedTurn:
-        """Stores the question and the reply; raises ConversationGone."""
+        """Stores the question and the reply; raises ConversationGoneError."""
         ...
 
 
@@ -212,12 +212,11 @@ class PostgresConversationStore:
                 conversation_id = created["id"]
             else:
                 cur.execute(
-                    "select id from copilot_conversation where id = %s and user_id = %s "
-                    "for update",
+                    "select id from copilot_conversation where id = %s and user_id = %s for update",
                     [conversation_id, user_id],
                 )
                 if cur.fetchone() is None:
-                    raise ConversationGone
+                    raise ConversationGoneError
             cur.execute(
                 "insert into copilot_message (conversation_id, user_id, role, content, topic) "  # noqa: S608
                 f"values (%s, %s, 'user', %s, %s) returning {_MESSAGE}",
@@ -256,7 +255,9 @@ class PostgresConversationStore:
                 "where user_id = %(user)s and day = %(day)s",
                 {**_token_params(turn.usage), "user": user_id, "day": turn.day},
             )
-        assert question and reply and conversation  # noqa: S101
+        assert question is not None  # noqa: S101
+        assert reply is not None  # noqa: S101
+        assert conversation is not None  # noqa: S101
         return SavedTurn(
             Conversation(**conversation), StoredMessage(**question), StoredMessage(**reply)
         )
@@ -322,7 +323,9 @@ class MemoryConversationStore:
         self.user_ids.append(user_id)
         return self.usage.get((user_id, day), (0, Usage()))[0]
 
-    def _message(self, conversation_id: int, role: Role, content: str, at: datetime) -> StoredMessage:
+    def _message(
+        self, conversation_id: int, role: Role, content: str, at: datetime
+    ) -> StoredMessage:
         self._next_message += 1
         return StoredMessage(
             self._next_message, conversation_id, role, content, None, None, None, [], None, at
@@ -337,7 +340,7 @@ class MemoryConversationStore:
         else:
             found = self.get_conversation(user_id, turn.conversation_id)
             if found is None:
-                raise ConversationGone
+                raise ConversationGoneError
             conversation = replace(found, updated_at=at)
         self.conversations[conversation.id] = (user_id, conversation)
         question = replace(

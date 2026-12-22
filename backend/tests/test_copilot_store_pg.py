@@ -14,7 +14,7 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from swellchart.copilot.model import Usage
-from swellchart.copilot.store import ConversationGone, NewTurn, PostgresConversationStore
+from swellchart.copilot.store import ConversationGoneError, NewTurn, PostgresConversationStore
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
@@ -138,13 +138,13 @@ def test_isolation_and_deletion(
     assert store.list_conversations(two, 10) == []
     assert store.messages(two, mine.id, 10) == ([], False)
     assert not store.delete_conversation(two, mine.id)
-    with pytest.raises(ConversationGone):
+    with pytest.raises(ConversationGoneError):
         store.save_turn(two, replace(turn(mine.id), question="mine now"))
     assert [c.id for c in store.list_conversations(one, 10)] == [mine.id]
     assert store.delete_conversation(one, mine.id)
     assert store.messages(one, mine.id, 10) == ([], False)
     assert store.used(one, DAY) == 1
-    with pytest.raises(ConversationGone):
+    with pytest.raises(ConversationGoneError):
         store.save_turn(one, turn(mine.id))
 
 

@@ -1,0 +1,523 @@
+"""The copilot's tools (spec: AI copilot): the API's own route functions, called in-process for
+the asking member, so a tool returns exactly what that user's API call would.
+
+All tools are read-only. No schema names a user: personal data comes from `ToolContext.member`
+alone.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Literal, Self
+
+from fastapi import HTTPException, status
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from swellchart.api.analysis import analysis_summary
+from swellchart.api.gaps import StatsCache, gap_stats, list_gaps
+from swellchart.api.plans import get_plan, list_plans
+from swellchart.api.scenarios import get_scenario, list_scenarios
+from swellchart.api.sizing import SizingIn, get_funding_rate, get_perp_spec, sizing
+from swellchart.data.perps import PerpFacts
+from swellchart.data.store import MarketReader
+from swellchart.db import AnalysisSettingsStore, UserSettingsStore
+from swellchart.domain import GapKind, GapStatus, PlanStatus, Side, Timeframe
+from swellchart.gaps.read_store import GapReader
+from swellchart.planner.store import PlanStore
+from swellchart.settings import AnalysisSettings
+from swellchart.users import Member
+from swellchart.waves.nest_store import NestReader
+from swellchart.waves.store import ScenarioStore
+
+logger = logging.getLogger(__name__)
+
+MAX_RESULT_CHARS = 100_000
+MAX_TURN_RESULT_CHARS = 400_000
+CANDLE_READ_LIMIT = 5_000  # the candles endpoint's maximum page
+GAP_LIST_LIMIT = 50
+PLAN_LIST_LIMIT = 20
+SCENARIO_HISTORY = 5
+SCENARIO_EVENTS = 20
+
+
+@dataclass(frozen=True)
+class CopilotData:
+    """What the tools read. Free of request state, so the worker can build it too."""
+
+    market: MarketReader
+    scenarios: ScenarioStore
+    nest: NestReader
+    gaps: GapReader
+    analysis: AnalysisSettingsStore
+    users: UserSettingsStore
+    plans: PlanStore
+    perp_facts: Callable[[], PerpFacts]  # lazy: only compute_sizing reads it
+    stats_cache: StatsCache
+    now: datetime
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    member: Member  # the asker: the only source of a user id
+    data: CopilotData
+    settings: AnalysisSettings  # loaded once per turn
+
+
+@dataclass(frozen=True)
+class ToolOutcome:
+    content: str  # compact JSON sent as the tool_result content
+    is_error: bool
+    data: object | None  # the JSON-ready value (None on error), for the number check
+
+
+# Inputs -------------------------------------------------------------------------------------------
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class InstrumentIn(_In):
+    instrument: str = Field(min_length=1, max_length=64)
+
+
+class ScenarioIdIn(_In):
+    id: str = Field(min_length=1, max_length=100)
+
+
+class ListScenariosIn(InstrumentIn):
+    timeframe: Literal["15m", "1h", "4h", "1d", "1w"]
+
+
+class ListGapsIn(InstrumentIn):
+    status: Literal["open", "partial", "filled", "unfilled"] | None = None
+
+
+class GapStatsIn(InstrumentIn):
+    kind: GapKind | None = None
+
+
+class PlanIdIn(_In):
+    id: int = Field(ge=1)
+
+
+class ListPlansIn(_In):
+    status: PlanStatus | None = None
+
+
+class CandleRangeIn(_In):
+    start: datetime | None = None
+    end: datetime | None = None
+
+    @field_validator("start", "end", mode="before")
+    @classmethod
+    def _iso(cls, value: object) -> object:
+        """A date (midnight UTC) or a date-time; one without a zone is UTC."""
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("must be an ISO 8601 date or date-time")
+        parsed = datetime.fromisoformat(value)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+    @model_validator(mode="after")
+    def _in_order(self) -> Self:
+        if self.start is not None and self.end is not None and self.start >= self.end:
+            raise ValueError("start must be before end")
+        return self
+
+
+class CandlesIn(InstrumentIn):
+    timeframe: Timeframe
+    range: CandleRangeIn | None = None
+
+
+class SizingToolIn(_In):
+    entry: float = Field(gt=0)
+    stop: float = Field(gt=0)
+    equity: float | None = Field(default=None, gt=0)
+    risk_pct: float | None = Field(default=None, gt=0, le=1)
+    leverage_cap: float | None = Field(default=None, ge=1, le=1000)
+
+
+# Schemas ------------------------------------------------------------------------------------------
+# By hand: strict mode wants `additionalProperties: false` everywhere and no numeric bounds.
+
+_STRING = {"type": "string"}
+_NUMBER = {"type": "number"}
+
+
+def _enum(*values: str) -> dict[str, Any]:
+    return {"type": "string", "enum": list(values)}
+
+
+def _object(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": False,
+    }
+
+
+def _tool(
+    name: str, description: str, properties: dict[str, Any], required: list[str]
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": description,
+        "strict": True,
+        "input_schema": _object(properties, required),
+    }
+
+
+# Built once and never changed: the tool list is part of the cached prompt prefix.
+TOOL_PARAMS: list[dict[str, Any]] = [
+    _tool(
+        "get_analysis_summary",
+        "Every analysed timeframe of one instrument at once: the shown wave counts (the leading "
+        "count and its alternatives) with score, relative confidence, invalidation and targets, "
+        "how the timeframes nest, conflicts between timeframes, open gaps inside target zones "
+        "and the invalidation ladder. Start here for questions about wave counts. instrument is "
+        "a key such as BTCUSDT@binance-spot.",
+        {"instrument": _STRING},
+        ["instrument"],
+    ),
+    _tool(
+        "get_scenario",
+        "One wave count by id (such as btcusdt-binance-spot-1d-000123): its latest snapshot "
+        "with waves, invalidation, targets and score breakdown, its last 5 snapshots, its last "
+        "20 events and its place in the tree of nested counts.",
+        {"id": _STRING},
+        ["id"],
+    ),
+    _tool(
+        "list_scenarios",
+        "The current wave counts of one instrument and timeframe, best first. Rank 1 is the "
+        "leading count; the others are alternatives.",
+        {"instrument": _STRING, "timeframe": _enum("15m", "1h", "4h", "1d", "1w")},
+        ["instrument", "timeframe"],
+    ),
+    _tool(
+        "list_gaps",
+        "Gaps of one instrument, newest first, at most 50, with zone, fill target, fill state, "
+        "age and distance from the latest price. CME session gaps are on BTC@cme-continuous and "
+        "ES@cme-continuous; fair value gaps and maintenance gaps are on the spot and perpetual "
+        "instruments. status defaults to unfilled (open or partially filled).",
+        {"instrument": _STRING, "status": _enum("open", "partial", "filled", "unfilled")},
+        ["instrument"],
+    ),
+    _tool(
+        "get_gap_stats",
+        "How often an instrument's gaps have filled (Kaplan–Meier): fill rates at 24 hours, 7, "
+        "30 and 90 days and to date, with sample sizes, split by kind, tier and timeframe.",
+        {"instrument": _STRING, "kind": _enum(*(k.value for k in GapKind))},
+        ["instrument"],
+    ),
+    _tool(
+        "get_trade_plan",
+        "One of the asking user's own trade plans by id: entry, stop, targets, sizing, "
+        "warnings, its scenario and journal. Other users' plans are never available.",
+        {"id": {"type": "integer"}},
+        ["id"],
+    ),
+    _tool(
+        "list_plans",
+        "The asking user's own trade plans, newest first, at most 20, with their portfolio "
+        "risk. Optionally filtered by status.",
+        {"status": _enum(*(s.value for s in PlanStatus))},
+        [],
+    ),
+    _tool(
+        "get_candles",
+        "OHLCV bars of one instrument and timeframe, oldest first, as columns and rows. Long "
+        "ranges are merged into rows of several bars (bars_per_row) so at most a few hundred "
+        "rows come back. Without range: the latest bars. range.start and range.end are ISO 8601 "
+        "UTC dates or date-times; end is exclusive. Bars flagged as bad prints are left out "
+        "(spikes_excluded).",
+        {
+            "instrument": _STRING,
+            "timeframe": _enum(*(t.value for t in Timeframe)),
+            "range": _object({"start": _STRING, "end": _STRING}, []),
+        },
+        ["instrument", "timeframe"],
+    ),
+    _tool(
+        "compute_sizing",
+        "Position size, leverage, liquidation price, fees and risk for a trade on "
+        "BTCUSDT@bybit-perp, from the app's sizing service and the asking user's risk settings. "
+        "Long when stop is below entry, short when above. equity (USD), risk_pct (a fraction of "
+        "equity: 0.01 = 1%) and leverage_cap override the user's settings for this calculation "
+        "only. Nothing is saved.",
+        {
+            "entry": _NUMBER,
+            "stop": _NUMBER,
+            "equity": _NUMBER,
+            "risk_pct": _NUMBER,
+            "leverage_cap": _NUMBER,
+        },
+        ["entry", "stop"],
+    ),
+]
+
+
+# Tools --------------------------------------------------------------------------------------------
+
+
+def _summary(ctx: ToolContext, i: InstrumentIn) -> object:
+    d = ctx.data
+    return analysis_summary(
+        _=ctx.member,
+        reader=d.market,
+        store=d.scenarios,
+        nest=d.nest,
+        gap_reader=d.gaps,
+        analysis=d.analysis,
+        instrument=i.instrument,
+    )
+
+
+def _scenario(ctx: ToolContext, i: ScenarioIdIn) -> object:
+    d = ctx.data
+    out = get_scenario(
+        _=ctx.member,
+        store=d.scenarios,
+        analysis=d.analysis,
+        gaps=d.gaps,
+        scenario_id=i.id,
+        history_limit=SCENARIO_HISTORY,
+    )
+    return out.model_copy(update={"events": out.events[-SCENARIO_EVENTS:]})  # oldest first
+
+
+def _scenarios(ctx: ToolContext, i: ListScenariosIn) -> object:
+    d = ctx.data
+    return list_scenarios(
+        _=ctx.member,
+        reader=d.market,
+        store=d.scenarios,
+        gaps=d.gaps,
+        instrument=i.instrument,
+        tf=Timeframe(i.timeframe),
+    )
+
+
+def _gaps(ctx: ToolContext, i: ListGapsIn) -> object:
+    d = ctx.data
+    wanted = (
+        [GapStatus.OPEN, GapStatus.PARTIAL]
+        if i.status in (None, "unfilled")
+        else [GapStatus(i.status)]
+    )
+    return list_gaps(
+        _=ctx.member,
+        reader=d.gaps,
+        market=d.market,
+        analysis=d.analysis,
+        now=d.now,
+        instrument=[i.instrument],
+        status_=wanted,
+        limit=GAP_LIST_LIMIT,
+    )
+
+
+def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:
+    d = ctx.data
+    return gap_stats(
+        _=ctx.member,
+        reader=d.gaps,
+        market=d.market,
+        analysis=d.analysis,
+        now=d.now,
+        cache=d.stats_cache,
+        instrument=[i.instrument],
+        kind=[i.kind] if i.kind else None,
+    )
+
+
+def _plan(ctx: ToolContext, i: PlanIdIn) -> object:
+    return get_plan(member=ctx.member, plans=ctx.data.plans, plan_id=i.id)
+
+
+def _plans(ctx: ToolContext, i: ListPlansIn) -> object:
+    d = ctx.data
+    return list_plans(
+        member=ctx.member,
+        plans=d.plans,
+        users=d.users,
+        market=d.market,
+        status_=[i.status] if i.status else None,
+        limit=PLAN_LIST_LIMIT,
+    )
+
+
+def _candles(ctx: ToolContext, i: CandlesIn) -> object:
+    market = ctx.data.market
+    found = next((x for x in market.instruments() if x.key == i.instrument), None)
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown instrument")
+    cap = ctx.settings.copilot.max_candles_per_tool_call
+    start = i.range.start if i.range else None
+    end = i.range.end if i.range else None
+    truncated = False
+    if start is None and end is None:
+        rows = market.read_candles(found.id, i.timeframe, start=None, end=None, limit=cap)
+    else:
+        rows = market.read_candles(
+            found.id, i.timeframe, start=start, end=end, limit=CANDLE_READ_LIMIT + 1
+        )
+        truncated = rows.height > CANDLE_READ_LIMIT
+        rows = rows.head(CANDLE_READ_LIMIT)
+    bars = list(rows.reverse().iter_rows(named=True))  # oldest first
+    good = [b for b in bars if not b["is_spike"]]
+    n = len(good)
+    k = max(1, math.ceil(n / cap))
+    # Buckets are counted from the newest bar, so only the oldest row may be short.
+    buckets = [good[max(0, stop - k) : stop] for stop in range(n, 0, -k)][::-1]
+    out: dict[str, Any] = {
+        "instrument": found.key,
+        "timeframe": i.timeframe.value,
+        "bars": n,
+        "bars_per_row": k,
+        "truncated": truncated,
+        "spikes_excluded": len(bars) - n,
+        "columns": ["t", "o", "h", "l", "c", "v"],
+        "rows": [
+            [
+                b[0]["ts_open"].astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                b[0]["o"],
+                max(x["h"] for x in b),
+                min(x["l"] for x in b),
+                b[-1]["c"],
+                sum(x["v"] for x in b),
+            ]
+            for b in buckets
+        ],
+    }
+    if truncated:
+        out["note"] = (
+            f"Only the newest {CANDLE_READ_LIMIT} bars of the range were read; use a longer "
+            "timeframe for the rest."
+        )
+    return out
+
+
+def _sizing(ctx: ToolContext, i: SizingToolIn) -> object:
+    if i.entry == i.stop:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "stop must differ from entry")
+    body = SizingIn(
+        side=Side.LONG if i.stop < i.entry else Side.SHORT,
+        entry=i.entry,
+        stop=i.stop,
+        equity_usd=i.equity,
+        risk_per_trade=i.risk_pct,
+        max_leverage=i.leverage_cap,
+    )
+    facts = ctx.data.perp_facts()
+    return sizing(
+        member=ctx.member,
+        body=body,
+        store=ctx.data.users,
+        spec=get_perp_spec(facts),
+        live_funding=get_funding_rate(facts),
+    )
+
+
+_TOOLS: dict[str, tuple[type[BaseModel], Callable[[ToolContext, Any], object]]] = {
+    "get_analysis_summary": (InstrumentIn, _summary),
+    "get_scenario": (ScenarioIdIn, _scenario),
+    "list_scenarios": (ListScenariosIn, _scenarios),
+    "list_gaps": (ListGapsIn, _gaps),
+    "get_gap_stats": (GapStatsIn, _gap_stats),
+    "get_trade_plan": (PlanIdIn, _plan),
+    "list_plans": (ListPlansIn, _plans),
+    "get_candles": (CandlesIn, _candles),
+    "compute_sizing": (SizingToolIn, _sizing),
+}
+
+
+def input_model(name: str) -> type[BaseModel]:
+    return _TOOLS[name][0]
+
+
+def _round(value: object) -> object:
+    """Floats to 10 significant digits: enough for any price, without binary noise."""
+    if isinstance(value, float):
+        return float(f"{value:.10g}") if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _round(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_round(v) for v in value]
+    return value
+
+
+def _jsonable(result: object) -> object:
+    if isinstance(result, BaseModel):
+        result = result.model_dump(mode="json", exclude_none=True)
+    return _round(result)
+
+
+def _detail(detail: object) -> str:
+    """An HTTPException's detail as text: a string, sizing's {code, message}, or field errors."""
+    if isinstance(detail, str):
+        return detail
+    if isinstance(detail, dict):
+        return str(detail.get("message", "The request was refused"))
+    if isinstance(detail, list):
+        return "; ".join(str(e.get("msg", e)) if isinstance(e, dict) else str(e) for e in detail)
+    return "The request was refused"
+
+
+def _error(message: str) -> ToolOutcome:
+    return ToolOutcome(json.dumps({"error": message}), True, None)
+
+
+class ToolBox:
+    """One turn's tools: it keeps the turn's result budget."""
+
+    def __init__(self, ctx: ToolContext) -> None:
+        self._ctx = ctx
+        self._spent = 0
+
+    def run(self, name: str, raw_input: object) -> ToolOutcome:
+        if self._spent >= MAX_TURN_RESULT_CHARS:
+            return _budget_used()
+        entry = _TOOLS.get(name)
+        if entry is None:
+            return _error("Unknown tool")
+        model, call = entry
+        try:
+            parsed = model.model_validate(raw_input)
+        except ValidationError as exc:
+            problems = "; ".join(
+                f"{'.'.join(map(str, e['loc']))}: {e['msg']}"
+                for e in exc.errors(include_url=False, include_input=False)
+            )
+            return _error(f"Invalid input: {problems}")
+        try:
+            value = _jsonable(call(self._ctx, parsed))
+        except HTTPException as exc:
+            return _error(_detail(exc.detail))
+        except Exception:
+            logger.exception("copilot tool %s failed", name)
+            return _error("The tool failed")
+        content = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+        if len(content) > MAX_RESULT_CHARS:
+            return _error(
+                "The result is too large. Narrow the request (a shorter range, a longer "
+                "timeframe or a status filter)."
+            )
+        if self._spent + len(content) > MAX_TURN_RESULT_CHARS:
+            self._spent = MAX_TURN_RESULT_CHARS
+            return _budget_used()
+        self._spent += len(content)
+        return ToolOutcome(content, False, value)
+
+
+def _budget_used() -> ToolOutcome:
+    return _error("This turn's tool budget is used up. Answer from the results you have.")

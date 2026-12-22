@@ -14,8 +14,8 @@ from pydantic import SecretStr
 from swellchart.copilot.model import (
     AnthropicChatModel,
     ModelRequest,
-    ModelUnavailable,
-    TurnDeadline,
+    ModelUnavailableError,
+    TurnDeadlineError,
     Usage,
 )
 
@@ -204,7 +204,7 @@ def test_the_deadline_stops_a_running_stream() -> None:
         clock.now += 100
 
     client = StubClient(events=3, on_event=later)
-    with pytest.raises(TurnDeadline):
+    with pytest.raises(TurnDeadlineError):
         adapter(client, clock).create(request(deadline=1150.0))
     assert client.last is not None
     assert client.last.closed
@@ -212,7 +212,7 @@ def test_the_deadline_stops_a_running_stream() -> None:
 
 def test_a_passed_deadline_makes_no_call() -> None:
     client = StubClient()
-    with pytest.raises(TurnDeadline):
+    with pytest.raises(TurnDeadlineError):
         adapter(client).create(request(deadline=999.0))
     assert client.last is None
 
@@ -238,7 +238,7 @@ ERRORS: list[tuple[Exception, int, str]] = [
 
 @pytest.mark.parametrize(("error", "code", "text"), ERRORS)
 def test_errors(error: Exception, code: int, text: str) -> None:
-    with pytest.raises(ModelUnavailable) as raised:
+    with pytest.raises(ModelUnavailableError) as raised:
         adapter(StubClient(error=error)).create(request())
     assert raised.value.status_code == code
     assert text in raised.value.message
@@ -250,7 +250,7 @@ def test_the_key_never_shows(caplog: pytest.LogCaptureFixture) -> None:
         f"bad key {KEY}", response=httpx2.Response(401, request=REQ), body=None
     )
     model = adapter(StubClient(error=error))
-    with caplog.at_level(logging.DEBUG), pytest.raises(ModelUnavailable):
+    with caplog.at_level(logging.DEBUG), pytest.raises(ModelUnavailableError):
         model.create(request())
     assert "AuthenticationError" in caplog.text
     assert KEY not in caplog.text

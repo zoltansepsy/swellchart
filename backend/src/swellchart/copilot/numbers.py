@@ -216,9 +216,7 @@ class NumberPool:
 
 def _within(pool: NumberPool, x: float, quantum: float) -> bool:
     """A pool value that rounds or truncates to `x` at `quantum`."""
-    return pool.has_between(
-        x - quantum / 2 * (1 + _EPS), x + quantum * (1 - _EPS), hi_open=True
-    )
+    return pool.has_between(x - quantum / 2 * (1 + _EPS), x + quantum * (1 - _EPS), hi_open=True)
 
 
 def matches(token: NumberToken, pool: NumberPool) -> bool:
