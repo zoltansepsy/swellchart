@@ -103,6 +103,56 @@ describe('GapBandPrimitive', () => {
     expect(inside(p).rects[0]!.band.id).toBe('gap:1')
   })
 
+  it('culls bands above or below the visible prices', () => {
+    const { p } = attach(CME_LOOK, { height: 500 })
+    // y = 1000 − price: a price of 100 is at y 900, below a 500 px pane; 700 is at y 300.
+    p.setBands([
+      band({ id: 'gap:1', low: 100, high: 160 }),
+      band({ id: 'gap:2', gapId: 2, low: 700, high: 760 }),
+    ])
+    p.updateAllViews()
+    expect(inside(p).rectCount).toBe(1)
+    expect(inside(p).rects[0]!.band.id).toBe('gap:2')
+  })
+
+  it('does not recompute when nothing it depends on changed, and does when it did', () => {
+    const { p, fake } = attach()
+    p.setBands([band()])
+    const spy = vi.spyOn(fake.timeScale, 'timeToIndex')
+    p.updateAllViews()
+    const first = spy.mock.calls.length
+    expect(first).toBeGreaterThan(0)
+    p.updateAllViews()
+    p.updateAllViews()
+    expect(spy.mock.calls.length).toBe(first)
+    fake.setRange({ from: 10, to: 90 })
+    p.updateAllViews()
+    expect(spy.mock.calls.length).toBeGreaterThan(first)
+    const second = spy.mock.calls.length
+    p.setSelected('gap:1')
+    p.updateAllViews()
+    expect(spy.mock.calls.length).toBeGreaterThan(second)
+  })
+
+  it('places a gap that formed before the first loaded bar by extrapolation, not at the first bar', () => {
+    const times = Array.from({ length: 100 }, (_, i) => (i + 20) * 3600)
+    const { p, fake } = attach(CME_LOOK, { times, range: { from: 0, to: 100 } })
+    p.setStep(3600)
+    p.setBands([band({ from: (10 * 3600) as UTCTimestamp, to: (15 * 3600) as UTCTimestamp })])
+    p.updateAllViews()
+    const r = inside(p).rects[0]!
+    // Bars 10 and 15 are logical −10 and −5: both left of the pane, so the band is culled, not a sliver at 0.
+    expect(inside(p).rectCount).toBe(0)
+    expect(r).toBeUndefined()
+    fake.setRange({ from: -20, to: 80 })
+    p.setBands([
+      band({ from: (10 * 3600) as UTCTimestamp, to: (15 * 3600) as UTCTimestamp, label: 'x' }),
+    ])
+    p.updateAllViews()
+    const placed = inside(p).rects[0]!
+    expect(placed.x2 - placed.x1).toBeCloseTo(40, 0)
+  })
+
   it('hides FVGs below 3 px a bar', () => {
     const { p, fake } = attach(FVG_LOOK, { width: 800, range: { from: 0, to: 400 } })
     p.setBands([band({ id: 'fvg:1' })])

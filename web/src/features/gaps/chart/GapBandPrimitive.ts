@@ -12,6 +12,7 @@ import type {
 import { currentBarSpacing } from '@/features/chart/barSpacing'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import type { Band } from '@/features/gaps/chart/model'
+import { ViewKey } from '@/features/gaps/chart/viewKey'
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 
@@ -132,6 +133,7 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
   /** Seconds per bar: times before the first loaded bar are placed by extrapolation. */
   private step = 0
   private frame = 0
+  private readonly viewKey = new ViewKey()
 
   private readonly look: BandLook
 
@@ -154,6 +156,7 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
     }
     this.bands = bands
     this.selectedBand = this.findSelected()
+    this.viewKey.reset()
     this.param?.requestUpdate()
   }
 
@@ -161,6 +164,7 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
     if (id === this.selected) return
     this.selected = id
     this.selectedBand = this.findSelected()
+    this.viewKey.reset()
     this.param?.requestUpdate()
   }
 
@@ -168,6 +172,7 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
   setStep(seconds: number): void {
     if (seconds === this.step) return
     this.step = seconds
+    this.viewKey.reset()
     this.param?.requestUpdate()
   }
 
@@ -191,10 +196,12 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
 
   attached(param: SeriesAttachedParameter<Time, SeriesType>): void {
     this.param = param
+    this.viewKey.reset()
   }
 
   detached(): void {
     this.param = null
+    this.viewKey.reset()
     this.rects = []
     this.rectCount = 0
     this.labelCount = 0
@@ -227,19 +234,44 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
 
   updateAllViews(): void {
     const param = this.param
+    if (!param) {
+      this.rectCount = 0
+      this.labelCount = 0
+      return
+    }
+    const chart = param.chart as IChartApi
+    const time = chart.timeScale()
+    const series = param.series
+    const first = series.dataByIndex(0)?.time as UTCTimestamp | undefined
+    // The same inputs as last time: the views are still right.
+    const range = time.getVisibleLogicalRange()
+    const key = this.viewKey.next
+    key.length = 0
+    key.push(
+      range ? range.from : NaN,
+      range ? range.to : NaN,
+      time.width(),
+      series.getPane().getHeight(),
+      first ?? NaN,
+      this.bands.length,
+    )
+    const n = this.bands.length
+    if (n > 0) {
+      // Two bands' prices pin down how prices map to y, the scale's range, mode and margins.
+      key.push(
+        series.priceToCoordinate(this.bands[0]!.high) ?? NaN,
+        series.priceToCoordinate(this.bands[n >> 1]!.low) ?? NaN,
+      )
+    }
+    if (this.viewKey.same()) return
     this.rectCount = 0
     this.labelCount = 0
     for (const list of this.byStyle) list.length = 0
     this.fading.length = 0
-    if (!param) return
-    const chart = param.chart as IChartApi
-    const time = chart.timeScale()
     const spacing = currentBarSpacing(chart)
     if (spacing < this.look.minBarSpacing) return
     const width = time.width()
-    const series = param.series
     const height = series.getPane().getHeight()
-    const first = series.dataByIndex(0)?.time as UTCTimestamp | undefined
     const step = this.step
     const toX = (t: UTCTimestamp): number | null => {
       // A time before the first bar clamps in timeToIndex: extrapolate from the first bar instead.

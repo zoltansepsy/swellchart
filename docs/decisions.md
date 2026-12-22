@@ -18,7 +18,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   distances stay current. Filters and sort are kept in the browser (`swellchart-gap-ledger`) and shared
   by the screen and the drawer.
 - **Minor gaps.** `display.show_minor_gaps` sets the default for the ledger and the chart; the ledger's
-  switch overrides it for the ledger only and does not change the setting. FVGs (tier minor, #16)
+  switch overrides it for the ledger only, for the session: it does not change the setting and is not
+  kept, so a later change in Settings reaches the ledger. FVGs (tier minor, #16)
   appear when the FVG view is chosen, whatever the switch.
 - **Three versions.** Desktop and tablet: a table (the drawer's is compact and CME only). Phones: a card
   list with a "Sort by" picker. The table makes room for an open inspector instead of lying under it.
@@ -43,8 +44,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   to the bar containing `filled_at` once filled, drawn at 35 % opacity. A gap that fills while watched
   fades over 600 ms (no fade with reduced motion). The penetrated part of a partial gap is lighter;
   the fill-target edge is solid. Labels: "CME 17 Dec 2018 · 3,145.00 · 62%" (CME Sat, CME daily for the
-  maintenance kinds), placed by priority and dropped when they would overlap. Untracked gaps are not
-  drawn (the ledger lists them).
+  maintenance kinds), placed by priority, kept inside the pane and dropped when they would overlap.
+  Label text is always drawn at the full tone (WCAG AA); only the fills and edges fade. Bands of one
+  style are painted as one path, so where two overlap the colour is not doubled. A gap formed before
+  the first loaded bar starts at an extrapolated x, not at the first bar. Untracked gaps are not
+  drawn (the ledger lists them, and "Show on chart" is off for them, saying why).
 - **FVG zones** are quieter (`gap-fvg`, lighter fill), only open or partial ones, start at the middle
   candle, hide below 3 px a bar and drop their labels below 8 px.
 - **Pivots** are a thin neutral zigzag with H and L letters; the provisional extreme is hollow and
@@ -58,12 +62,23 @@ Newest first. Each entry says what was decided, why, and what would change it.
   phone sheet. When the chart is mounted and draws that gap, the chart scrolls so the gap's formation
   sits a quarter from the left (unless it is already in view) and the price scale includes the gap:
   only the selected gap feeds autoscale, and autoscale is switched back on. A gap older than the
-  loaded bars scrolls to the oldest bar, which loads older pages, and tries again (up to the
-  50,000-bar cap). "Show on chart" switches to an instrument that shows the gap (and the FVG's
-  timeframe), opens the chart and selects it; on a phone it closes the sheet.
-- **No `GET /gaps/{id}`.** The inspector finds a gap in any cached gap list; selecting a row also stores
-  it under `['gaps', 'one', id]`; otherwise it looks in the newest 500 primary gaps, which cover every
-  `gap` event (only primary session gaps raise events).
+  loaded bars scrolls to the oldest bar, which loads one older page at a time and tries again, until
+  the gap is in view or no page can bring it in (no older bars, or the 50,000-bar cap): then the view
+  goes back to where it was and a status line says "This gap formed before the loaded history."
+  "Show on chart" turns on the layer the gap needs (G or F), switches to an instrument that shows the
+  gap (and the FVG's timeframe), opens the chart and selects it; on a phone it closes the sheet. A CME
+  gap that formed beyond 50,000 bars of the current timeframe moves the chart to 1d (1w if 1d cannot
+  reach it) and a status line says so. The chart draws the selected gap even when its own query did
+  not return it (a minor gap with the setting off, a filled FVG, one beyond the newest 2,000), taking
+  it from the cache or a lookup by id.
+- **Lookup by id.** `GET /gaps` takes a repeatable `id` (at most 100; the only backend change), so
+  the inspector can find any gap, whatever its age, that a `gap` event refers to. It looks in any
+  cached gap list first; selecting a row also stores it under `['gaps', 'one', id]`; otherwise it
+  asks `/gaps?id=X&hidden=all&source=all`.
+- **Limits of the chart overlays:** the CME list is the newest 2,000 gaps of the market (`has_more` is
+  ignored; with minor gaps on, older primary gaps can drop off); pivots are the latest 1,000 (on 15m
+  that covers far less than 50,000 bars); the palette's "Open gaps" are the nearest 8 of the newest
+  200 open primary gaps, untracked included. The selected gap is always added.
 - **Live updates:** `gap` events already refresh every `['gaps']` query (250 ms batches). FVGs and
   pivots have no events: the chart refetches them 45 s after its newest bar changes (the worker's
   steps run after the bar closes), with a 10-minute safety net.

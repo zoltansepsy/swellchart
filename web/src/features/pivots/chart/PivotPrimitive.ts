@@ -8,6 +8,7 @@ import type {
   Time,
 } from 'lightweight-charts'
 
+import { ViewKey } from '@/features/gaps/chart/viewKey'
 import { currentBarSpacing } from '@/features/chart/barSpacing'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import type { PivotMark } from '@/features/pivots/chart/model'
@@ -64,10 +65,12 @@ export class PivotPrimitive implements ISeriesPrimitive<Time> {
   private colors: ChartColors | null = null
   private points: Point[] = []
   private count = 0
+  private readonly viewKey = new ViewKey()
 
   setMarks(marks: readonly PivotMark[]): void {
     if (sameMarks(this.marks, marks)) return
     this.marks = marks
+    this.viewKey.reset()
     this.param?.requestUpdate()
   }
 
@@ -78,22 +81,39 @@ export class PivotPrimitive implements ISeriesPrimitive<Time> {
 
   attached(param: SeriesAttachedParameter<Time, SeriesType>): void {
     this.param = param
+    this.viewKey.reset()
   }
 
   detached(): void {
     this.param = null
+    this.viewKey.reset()
     this.count = 0
   }
 
   updateAllViews(): void {
-    this.count = 0
     const param = this.param
-    if (!param || this.marks.length === 0) return
+    if (!param || this.marks.length === 0) {
+      this.count = 0
+      return
+    }
     const chart = param.chart as IChartApi
     const time = chart.timeScale()
     const range = time.getVisibleLogicalRange()
     const series = param.series
     const firstBar = series.dataByIndex(0)
+    // The same inputs as last time (Lightweight Charts asks many times per frame): still right.
+    const key = this.viewKey.next
+    key.length = 0
+    key.push(
+      range ? range.from : NaN,
+      range ? range.to : NaN,
+      time.width(),
+      firstBar ? Number(firstBar.time) : NaN,
+      series.priceToCoordinate(this.marks[0]!.price) ?? NaN,
+      series.priceToCoordinate(this.marks[this.marks.length >> 1]!.price) ?? NaN,
+    )
+    if (this.viewKey.same()) return
+    this.count = 0
     if (!range || !firstBar) return
     // MismatchDirection.NearestRight (1) and NearestLeft (-1): the bars just inside the view.
     const startBar = series.dataByIndex(Math.floor(range.from), 1) ?? firstBar
