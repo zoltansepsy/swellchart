@@ -34,6 +34,7 @@ create table backtest_run (
   -- Why the last attempt left the run for stale recovery, when it could say.
   last_interruption text check (
     last_interruption is null or char_length(last_interruption) <= 2000),
+  last_interruption_attempt integer check (last_interruption_attempt >= 1),
   report jsonb,
   error text check (error is null or char_length(error) <= 2000),
   created_at timestamptz not null default now(),
@@ -41,6 +42,8 @@ create table backtest_run (
   heartbeat_at timestamptz,
   finished_at timestamptz,
   constraint backtest_run_id_user_key unique (id, user_id),
+  constraint backtest_run_interruption check (
+    (last_interruption is null) = (last_interruption_attempt is null)),
   constraint backtest_run_range check (range_end > range_start),
   constraint backtest_run_chunks check (chunks_done <= chunks_total),
   constraint backtest_run_running check (

@@ -41,8 +41,9 @@ from tests.data_fakes import BINANCE, BYBIT
 from tests.test_backtest_replay import START, synthetic_store
 
 BOB = uuid.UUID(int=2)
-NO_DATA = (SeriesCoverage("wave", [], None), SeriesCoverage("perp", [], None))
+NO_DATA = (SeriesCoverage("wave", []), SeriesCoverage("perp", []))
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+COUNTED = {"covered_days": 0.0, "missing_minutes": {}}
 
 
 SPANS = {
@@ -68,7 +69,7 @@ class Rig:
         self.jobs.append(job)
         if (job.run_id, job.chunk.year) in self.failing:
             raise ValueError("no bars")
-        summary = {"bar_closes": 1, "year": job.chunk.year}
+        summary = {"bar_closes": 1, "year": job.chunk.year, **COUNTED}
         self.store.save_chunk(
             job.user_id,
             job.run_id,
@@ -359,7 +360,7 @@ def test_a_failed_progress_write_does_not_fail_the_chunk(monkeypatch: pytest.Mon
 
     def replay(job: ChunkJob, sources: object, *, progress: Any, **_: Any) -> ChunkOutput:
         progress(0.5, NOW)
-        return ChunkOutput((), (), {})
+        return ChunkOutput((), (), COUNTED)
 
     job = child(monkeypatch, rig, replay)
     flaky = Flaky(rig.store, "chunk_progress", times=2)
@@ -411,7 +412,7 @@ def test_a_new_engine_redoes_every_year(monkeypatch: pytest.MonkeyPatch) -> None
             job.run_id,
             job.attempt,
             job.chunk.year,
-            ChunkOutput((), (), {}),
+            ChunkOutput((), (), COUNTED),
             "next",
             NOW,
         )

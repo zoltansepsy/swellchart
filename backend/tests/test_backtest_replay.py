@@ -65,7 +65,7 @@ H = timedelta(hours=1)
 FLAT = (1050.0, 1050.0, 1050.0, 1050.0)
 
 
-NO_DATA = (SeriesCoverage("wave", [], None), SeriesCoverage("perp", [], None))
+NO_DATA = (SeriesCoverage("wave", []), SeriesCoverage("perp", []))
 
 
 def scripted_market() -> ReplaySources:
@@ -533,3 +533,43 @@ def test_a_long_hole_leaves_the_orders_it_hides_unknown(missing: tuple[int, ...]
         TradeOutcome.UNKNOWN,
         TradeOutcome.UNKNOWN,
     ]
+
+
+def test_a_chunk_counts_the_minutes_of_its_own_range() -> None:
+    market = scripted_market()
+    # Before the record range (T0+1h to T0+6h), then an hour of the perpetual inside it.
+    without_minutes(market, T0 + timedelta(minutes=10), T0 + timedelta(minutes=50), BINANCE.id)
+    without_minutes(market, T0 + 2 * H, T0 + 3 * H, BYBIT.id)
+    out = run_chunk(scripted_job(), market, steps_factory=scripted_steps({}))
+    assert out.summary["missing_minutes"] == {BINANCE.key: 0, BYBIT.key: 60}
+    assert out.summary["covered_days"] == pytest.approx(4 / 24)
+
+
+def only(made: int) -> dict[datetime, list[Any]]:
+    """One order that is never touched, standing for an hour from T0 + `made` hours."""
+    at = T0 + made * H
+    return {at: [draft(at, entry=900, stop=850, target=1120, expires_at=at + H)]}
+
+
+M = timedelta(minutes=1)
+
+
+@pytest.mark.parametrize(
+    ("made", "hole"),
+    [
+        (4, (T0 + 4 * H + 30 * M, T0 + 8 * H)),  # begins 30 minutes before the window ends
+        (4, (T0 + 3 * H + 15 * M, T0 + 4 * H + 45 * M)),  # the plan is made 45 minutes into it
+        (5, (T0 + 3 * H + 30 * M, T0 + 24 * H)),  # the analysed series stops for good
+    ],
+    ids=["past-the-last-window", "before-the-first-plan", "after-the-last-bar"],
+)
+def test_a_hole_that_crosses_an_end_of_the_years_plans_is_seen(
+    made: int, hole: tuple[datetime, datetime]
+) -> None:
+    steps = scripted_steps(only(made))
+    whole = run_chunk(scripted_job(), scripted_market(), steps_factory=steps)
+    assert [r.outcome for r in whole.trades] == [TradeOutcome.EXPIRED]
+    market = scripted_market()
+    without_minutes(market, *hole, BINANCE.id)
+    out = run_chunk(scripted_job(), market, steps_factory=steps)
+    assert [r.outcome for r in out.trades] == [TradeOutcome.UNKNOWN]

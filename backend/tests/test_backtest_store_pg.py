@@ -7,18 +7,20 @@ from __future__ import annotations
 import os
 import threading
 import time
-from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
 from swellchart.backtest import metrics
 from swellchart.backtest import service as service_module
+from swellchart.backtest import store as store_module
 from swellchart.backtest.coverage import PostgresCoverageReader
 from swellchart.backtest.model import (
     ChunkJob,
@@ -28,7 +30,7 @@ from swellchart.backtest.model import (
     ScenarioOutcome,
     TradeResult,
 )
-from swellchart.backtest.service import BacktestService, replay_year
+from swellchart.backtest.service import BacktestService, is_infrastructure, replay_year
 from swellchart.backtest.store import ActiveRunExists, PostgresBacktestStore
 from swellchart.domain import (
     BacktestStatus,
@@ -46,6 +48,7 @@ URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
 
 NOW = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
+COUNTED = {"covered_days": 0.0, "missing_minutes": {}}
 SPEC = ChunkSpec(
     2024,
     datetime(2024, 1, 1, tzinfo=UTC),
@@ -431,8 +434,8 @@ def test_two_runners_on_one_run(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> No
         if job.attempt == 1:
             a_started.set()
             assert a_may_finish.wait(20)
-            return ChunkOutput(trades, scenarios, {"by": "A"})
-        return ChunkOutput((), (), {"by": "B"})
+            return ChunkOutput(trades, scenarios, {"by": "A", **COUNTED})
+        return ChunkOutput((), (), {"by": "B", **COUNTED})
 
     monkeypatch.setattr(service_module, "run_chunk", replay)
     monkeypatch.setattr(os, "cpu_count", lambda: 4)
@@ -478,7 +481,7 @@ def test_two_runners_on_one_run(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> No
     assert inputs is not None
     finished, chunks = inputs
     assert finished.status is BacktestStatus.SUCCEEDED
-    assert [c.summary for c in chunks] == [{"by": "B"}, {"by": "B"}]
+    assert [c.summary["by"] for c in chunks if c.summary is not None] == ["B", "B"]
     assert finished.report is not None
     assert finished.report["plans"]["all"]["plans"] == 0
     with rig.pool.connection() as conn:
@@ -534,7 +537,7 @@ def test_a_finished_year_restarts_the_count_and_the_last_error_is_kept(rig: Rig)
     assert got is not None
     assert got[0].error == (
         "The backtest service stopped 3 times in a row without finishing a year"
-        ". Last error: StorageError: HTTP 403"
+        ". Last recorded error, from attempt 4 of 5: StorageError: HTTP 403"
     )
 
 
@@ -544,7 +547,7 @@ def test_the_service_row_is_one(rig: Rig) -> None:
     assert rig.store.service_workers() == 2
 
 
-def test_coverage_counts_each_minute_once(rig: Rig) -> None:
+def test_a_month_partly_archived_is_one_span(rig: Rig) -> None:
     """A month partly archived, with those rows not yet all deleted from Postgres."""
     with rig.pool.connection() as conn:
         key = conn.execute("select key from instrument where id = %s", [rig.spot]).fetchone()
@@ -563,8 +566,164 @@ def test_coverage_counts_each_minute_once(rig: Rig) -> None:
             [rig.spot, f"1m/t{rig.spot}/2025/2025-04.{'b' * 16}.parquet", "a" * 64, "b" * 64],
         )
     (span,) = PostgresCoverageReader(rig.pool).minute_spans(key[0])
-    # The three archived (00:00 to 00:05, two of them still in Postgres too) and 00:09.
-    assert span.minutes == 4
+    april = datetime(2025, 4, 1, tzinfo=UTC)
+    assert (span.first, span.last) == (april, april + timedelta(minutes=10))
     with rig.pool.connection() as conn:
         conn.execute("delete from candle_archive where instrument_id = %s", [rig.spot])
         conn.execute("delete from candle where instrument_id = %s", [rig.spot])
+
+
+def test_the_last_error_names_the_attempt_it_came_from(rig: Rig) -> None:
+    run = rig.store.create(rig.alice, rig.new(), NOW)
+    stale = timedelta(minutes=10)
+    for attempt in (1, 2, 3):
+        rig.store.claim(NOW + timedelta(hours=attempt), "test")
+        if attempt == 1:
+            rig.store.interrupted(rig.alice, run.id, 1, "StorageError: HTTP 403")
+        rig.store.recover_stale(NOW + timedelta(hours=attempt, minutes=30), stale, 3)
+    got = rig.store.get(rig.alice, run.id)
+    assert got is not None
+    assert got[0].error is not None
+    assert got[0].error.endswith(
+        ". Last recorded error, from attempt 1 of 3: StorageError: HTTP 403"
+    )
+
+
+@pytest.fixture
+def other() -> Iterator[psycopg.Connection[Any]]:
+    """A second connection, to hold locks or to look at them."""
+    assert URL is not None
+    with psycopg.connect(URL) as conn:
+        yield conn
+
+
+LOCK_RUN = "select 1 from backtest_run where id = %s for update"
+
+
+@pytest.mark.parametrize("held", ["run", "member"])
+def test_a_locked_run_does_not_hold_up_the_queue(
+    rig: Rig, other: psycopg.Connection[Any], held: str
+) -> None:
+    stale = rig.store.create(rig.alice, rig.new(), NOW)
+    rig.store.claim(NOW, "test")
+    waiting = rig.store.create(rig.bob, rig.new(), NOW + timedelta(seconds=1))
+    if held == "run":  # a runner that froze in the middle of a write
+        other.execute(LOCK_RUN, [stale.id])
+    else:  # the member is being removed
+        other.execute("select 1 from private.app_user where user_id = %s for update", [rig.alice])
+    with rig.pool.connection() as conn:
+        conn.execute("set lock_timeout = '3s'")  # so a wait fails rather than hangs
+    try:
+        later = NOW + timedelta(hours=1)
+        assert rig.store.recover_stale(later, timedelta(minutes=10), 3) == 0
+        claimed = rig.store.claim(later, "test")
+        assert claimed is not None
+        assert claimed.id == waiting.id
+        other.rollback()
+        assert rig.store.recover_stale(later, timedelta(minutes=10), 3) == 1
+    finally:
+        with rig.pool.connection() as conn:
+            conn.execute("reset lock_timeout")
+
+
+def lockable(other: psycopg.Connection[Any], run_id: int) -> bool:
+    try:
+        other.execute(f"{LOCK_RUN} nowait", [run_id])
+    except psycopg.errors.LockNotAvailable:
+        return False
+    finally:
+        other.rollback()
+    return True
+
+
+def test_a_runner_that_freezes_between_statements_loses_its_lock(
+    rig: Rig, other: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = rig.store.create(rig.alice, rig.new(), NOW)
+    rig.store.claim(NOW, "test")
+    rig.store.ensure_chunks(rig.alice, run.id, 1, [SPEC], "test")
+    monkeypatch.setattr(store_module, "IDLE_TIMEOUT", "200ms")
+    own = store_module._own
+    held: list[bool] = []
+
+    def freeze(*args: Any) -> bool:
+        owned = own(*args)
+        held.append(lockable(other, run.id))
+        time.sleep(1)
+        held.append(lockable(other, run.id))
+        return owned
+
+    monkeypatch.setattr(store_module, "_own", freeze)
+    with pytest.raises(psycopg.Error) as raised:
+        rig.store.save_chunk(rig.alice, run.id, 1, 2024, ChunkOutput((), (), {}), "test", NOW)
+    assert held == [False, True]
+    assert is_infrastructure(raised.value)  # the year is replayed again, the run does not fail
+
+
+def test_a_freeze_while_the_rows_are_sent_holds_no_lock(
+    rig: Rig, other: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In the middle of a COPY the server does not count a silent runner as idle."""
+    run = rig.store.create(rig.alice, rig.new(), NOW)
+    rig.store.claim(NOW, "test")
+    rig.store.ensure_chunks(rig.alice, run.id, 1, [SPEC], "test")
+    write_row = psycopg.Copy.write_row
+    free: list[bool] = []
+
+    def freeze(copy: psycopg.Copy, row: Any) -> None:
+        free.append(lockable(other, run.id))
+        write_row(copy, row)
+
+    monkeypatch.setattr(psycopg.Copy, "write_row", freeze)
+    trades, scenarios = results()
+    rig.store.save_chunk(
+        rig.alice, run.id, 1, 2024, ChunkOutput(trades, scenarios, {}), "test", NOW
+    )
+    assert set(free) == {True}
+    inputs = rig.store.report_inputs(rig.alice, run.id, 1)
+    assert inputs is not None
+    assert (len(inputs.trades), len(inputs.scenarios)) == (len(trades), len(scenarios))
+
+
+@pytest.mark.parametrize(
+    "write", ["claim", "recover", "cancel", "progress", "save", "finish", "fail"]
+)
+def test_removing_the_member_during_a_write_does_not_deadlock(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    assert URL is not None
+    run = rig.store.create(rig.alice, rig.new(), NOW)
+    if write != "claim":
+        rig.store.claim(NOW, "test")
+        rig.store.ensure_chunks(rig.alice, run.id, 1, [SPEC], "test")
+    later = NOW + timedelta(hours=1)
+    writes: dict[str, Callable[[], object]] = {
+        "claim": lambda: rig.store.claim(later, "test"),
+        "recover": lambda: rig.store.recover_stale(later, timedelta(minutes=10), 1),
+        "cancel": lambda: rig.store.cancel(rig.alice, run.id, later),
+        "progress": lambda: rig.store.chunk_progress(rig.alice, run.id, 1, 2024, 0.5, later),
+        "save": lambda: rig.store.save_chunk(
+            rig.alice, run.id, 1, 2024, ChunkOutput((), (), {}), "test", later
+        ),
+        "finish": lambda: rig.store.finish(rig.alice, run.id, 1, {}, later),
+        "fail": lambda: rig.store.fail(rig.alice, run.id, 1, "broke", later),
+    }
+    event = store_module._event
+    locked = threading.Event()
+
+    def slow_event(*args: Any, **payload: Any) -> None:
+        locked.set()
+        time.sleep(0.3)  # the removal arrives while the write holds its locks
+        event(*args, **payload)
+
+    monkeypatch.setattr(store_module, "_event", slow_event)
+
+    def remove() -> None:
+        assert locked.wait(5)
+        with psycopg.connect(URL) as conn:
+            conn.execute("delete from auth.users where id = %s", [rig.alice])
+
+    with ThreadPoolExecutor(2) as threads:
+        both: list[Future[object]] = [threads.submit(writes[write]), threads.submit(remove)]
+        for done in both:
+            done.result(timeout=20)

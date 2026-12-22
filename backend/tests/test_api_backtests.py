@@ -224,7 +224,11 @@ def seed_finished_run(client: TestClient, store: MemoryBacktestStore, trader: He
         at,
         False,
     )
-    summary = {"perp_first_minute": "2024-02-01T00:00:00+00:00"}
+    summary = {
+        "perp_first_minute": "2024-02-01T00:00:00+00:00",
+        "covered_days": 366.0,
+        "missing_minutes": {},
+    }
     store.save_chunk(TRADER_ID, 1, 1, 2024, ChunkOutput((result,), (count,), summary), "test", now)
     found = store.get(TRADER_ID, 1)
     assert found is not None
@@ -235,8 +239,8 @@ def seed_finished_run(client: TestClient, store: MemoryBacktestStore, trader: He
         chunks=found[1],
         settings=AnalysisSettings(),
         series=(
-            SeriesCoverage("w", month_spans(spec.record_start, spec.record_end), None),
-            SeriesCoverage("p", [], None),
+            SeriesCoverage("w", month_spans(spec.record_start, spec.record_end)),
+            SeriesCoverage("p", []),
         ),
     )
     store.finish(TRADER_ID, 1, 1, report, now)

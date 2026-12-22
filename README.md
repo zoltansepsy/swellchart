@@ -165,6 +165,27 @@ In production, apply `20261222002100_telegram_alerts.sql` with `supabase db push
 (it is older than a migration already on main) as soon as this code is deployed: alerts and the
 Telegram endpoints fail until it is in.
 
+## Railway services
+
+The three services build the same image from this repository. Their settings are set by hand in
+each service's **Settings** in Railway; there are no config files in the repository.
+
+| Setting | API | Worker | Backtest |
+|---|---|---|---|
+| Root directory | `/backend` | `/backend` | `/backend` |
+| Builder | Dockerfile (`Dockerfile`) | Dockerfile (`Dockerfile`) | Dockerfile (`Dockerfile`) |
+| Start command | `swellchart-api` | `swellchart-worker` | `swellchart-backtest drain` |
+| Health check path | `/health` | none | none |
+| Cron schedule | none | none | `*/5 * * * *` |
+| Restart policy | On failure | Always | Never |
+| Replicas | 1 | **1**, never more | 1 |
+| Automatic deployments | on | on | **off** (Settings › Source) |
+| vCPU and memory | as now | as now | 4 vCPU, 8 GB |
+
+The backtest service's variables: `DATABASE_URL` (direct or session pooler), `SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`, `BACKTEST_WORKERS` (4) and `BACKTEST_CHUNK_MAX_RSS_MB` (1536). The
+API's and the worker's are described with their features.
+
 ## Backtests
 
 `POST /backtests` queues a walk-forward backtest of the BTC wave series with the caller's own risk
@@ -182,25 +203,18 @@ with every timeframe takes about 13 hours and 2018 to today about a day and a ha
 Compute the CME gap and FVG ledgers for the range first (`swellchart-data gaps history`, `gaps
 fvg`, `gaps fills`): the replay reads them and does not build them.
 
-The `backtest` Railway service picks up queued runs and exits when none are left. It uses the same
-image as the API and the worker. A run can take more than a day, and **a redeploy stops it** (it
-resumes at its unfinished years, losing those under way), so it must not deploy on every merge.
+The `backtest` Railway service picks up queued runs and exits when none are left (its settings are
+under [Railway services](#railway-services)). A run can take more than a day, and **a redeploy stops
+it** (it resumes at its unfinished years, losing those under way), so it must not deploy on every
+merge.
 
 To create it:
 
 1. Apply migration `20261222002300` to the database. It sorts before `20261222002600`, so if that
    one is already applied, `supabase db push` needs `--include-all`.
-2. New service from this repository, branch `main`. Under Settings set the root directory to
-   `backend` and the config file to `/backend/railway.backtest.json` (the path is from the
-   repository root; Railway's config file does not follow the root directory). The file sets the
-   start command `swellchart-backtest drain`, the cron schedule (every 5 minutes), no restarts and
-   watch paths.
-3. Variables: `DATABASE_URL` (direct or session pooler), `SUPABASE_URL`,
-   `SUPABASE_SERVICE_ROLE_KEY`, `BACKTEST_WORKERS` (4) and `BACKTEST_CHUNK_MAX_RSS_MB` (1536).
-4. Resources: 4 vCPU, 8 GB.
-5. **Settings › Source: disable automatic deployments.** The config file cannot do this, and the
-   watch paths in it only skip merges that do not touch the backend.
-6. Deploy once by hand (Command Palette, "Deploy Latest Commit").
+2. New service from this repository, branch `main`, with the settings and variables in
+   [Railway services](#railway-services). Disable automatic deployments before the first run.
+3. Deploy once by hand (Command Palette, "Deploy Latest Commit").
 
 After a merge that changes `backend/` or adds a migration, deploy it by hand in the same way, when
 no run is `running` (`select id, started_at from backtest_run where status = 'running'`). Do not

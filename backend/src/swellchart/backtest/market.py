@@ -10,12 +10,13 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
 import numpy.typing as npt
 import polars as pl
 
+from swellchart.backtest.coverage import opens_of
 from swellchart.backtest.sources import ReplaySources
 from swellchart.data.archive import month_of, next_month
 from swellchart.data.frame import Candle, Instrument, empty_candles
@@ -86,6 +87,8 @@ class ReplayMarket:
         self._minute_start = minute_start
         self._proxies = dict(proxies or {})
         self._months_kept = months_kept
+        # The open times of every stored month loaded, for the coverage count.
+        self._opens: dict[tuple[int, datetime], npt.NDArray[np.datetime64]] = {}
         # Per instrument, its latest used months, oldest use first.
         self.cache: dict[int, OrderedDict[datetime, _Bars]] = {}
         self.horizon: datetime | None = None
@@ -219,9 +222,22 @@ class ReplayMarket:
             kept.move_to_end(month)
         return bars
 
+    def stored_opens(
+        self, instrument_id: int, months: Sequence[date]
+    ) -> Iterator[npt.NDArray[np.datetime64]]:
+        """The open times of the instrument's own 1m bars (no stand-in), a month at a time, horizon
+        or not. A month the replay has loaded is not read again."""
+        for day in months:
+            month = month_of(day)
+            if (instrument_id, month) not in self._opens:
+                self._stored_month(instrument_id, month)
+            yield self._opens[(instrument_id, month)]
+
     def _stored_month(self, instrument_id: int, month: datetime) -> pl.DataFrame:
         parts = list(self._minutes(self._by_id[instrument_id], month, next_month(month)))
-        return pl.concat(parts) if parts else empty_candles()
+        frame = pl.concat(parts) if parts else empty_candles()
+        self._opens[(instrument_id, month)] = opens_of(frame)
+        return frame
 
     def _load_month(self, instrument_id: int, month: datetime) -> pl.DataFrame:
         proxy = self._proxies.get(instrument_id)

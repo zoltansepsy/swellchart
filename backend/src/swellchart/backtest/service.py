@@ -16,6 +16,8 @@ from __future__ import annotations
 import logging
 import multiprocessing
 import os
+import signal
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
@@ -71,6 +73,7 @@ _INFRASTRUCTURE = (
     BrokenExecutor,  # a child was killed
     psycopg.OperationalError,
     psycopg.InterfaceError,
+    psycopg.errors.IdleInTransactionSessionTimeout,  # the runner froze mid-write
     PoolTimeout,
     ConnectionError,
     TimeoutError,
@@ -141,7 +144,33 @@ def chunk_jobs(run: RunRow, chunks: Sequence[ChunkSpec], max_rss_mb: int) -> lis
     ]
 
 
+def _exit_with_parent() -> None:
+    """A killed parent cannot stop its children: each watches for that itself, or a busy one would
+    replay on for hours and an idle one would never leave."""
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+
+    def watch() -> None:
+        parent.join()
+        os._exit(1)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def terminate_children_on_sigterm() -> None:
+    """A stopped service takes its workers with it; the run is left for stale recovery."""
+
+    def stop(signum: int, frame: object) -> None:
+        for child in multiprocessing.active_children():
+            child.terminate()
+        os._exit(128 + signum)  # not through the pool's shutdown, which waits for the years
+
+    signal.signal(signal.SIGTERM, stop)
+
+
 def child_init() -> None:
+    _exit_with_parent()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
 

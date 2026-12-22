@@ -166,12 +166,15 @@ Newest first. Each entry says what was decided, why, and what would change it.
   - Liquidation is not simulated: sizing keeps it at least the safety multiple beyond the stop.
 - **Holes in the 1m data.** A stretch of more than 60 minutes of trading time without a 1m bar is
   a long hole (`coverage.LONG_HOLE`, a constant: it says what the data can be trusted for, not a
-  preference). A plan is "unknown" when one in the plan instrument's bars starts before its result
+  preference): more than 60 counts, 60 does not. A plan is "unknown" when one in the plan instrument's bars starts before its result
   is known (the fill, the miss, the exit or the end of its window), since the price may have filled
   or stopped it there. A hole in the analysed series does the same while the order waits, because
   that series decides when it is cancelled; a filled trade needs only the plan instrument. Shorter
   gaps (a missing minute, a brief exchange outage) are read over: making every gap count would
-  turn nearly every long trade unknown. One hour is a judgement, not a measurement.
+  turn nearly every long trade unknown. 60 minutes is a judgement, not a measurement. Holes are
+  looked for from before a year's first plan to past its last order window (`HOLE_MARGIN`, over
+  four days, so CME closures do not shorten the reach), and the time after the analysed series'
+  last bar is a hole too.
 - **Costs as live.** Fees per side and slippage are the user's settings (#7's model: entry fee at
   the entry, exit fee plus slippage at the exit). An exit at the stop is -1 R and one at the
   target is the plan's net reward-to-risk. Funding is the stored Bybit history settled while in
@@ -207,12 +210,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
   stale recovery) is its only read across users.
 - **One queued or running run per user**, enforced by a partial unique index (409). The service
   runs one run at a time, oldest first.
-- **A Railway cron service** (`backend/railway.backtest.json`, every 5 minutes) is how the
+- **A Railway cron service** (every 5 minutes) is how the
   backtest service "starts on demand". It drains the queue and exits, costs nothing while idle,
   and Railway does not start it again while a run is still going. A crashed run is requeued after
   10 minutes without a heartbeat and resumes at its unfinished years. It fails after 3 attempts
   in a row that finished no year (an attempt that finished one starts the count again, so a run of
-  many hours survives a few restarts), and the message ends with the last interruption's error.
+  many hours survives a few restarts), and the message ends with the last recorded error and the
+  attempt it came from (a later attempt may have been killed without saying why).
   Because a redeploy stops the run, the service is set up not to deploy on every merge (README).
   When a chunk fails, no further chunk starts, the ones already running finish (and keep the
   heartbeat), and the run is marked failed with the first error.
@@ -226,6 +230,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   years and their rows under that lock. A runner that slept past the stale limit (a laptop running
   `drain --once` against the shared database) finds the run taken, stops its children within
   seconds and changes nothing.
+- **A frozen or stopped runner holds nothing.** `claim` and `recover_stale` skip a locked run, so
+  one frozen connection cannot block the queue. A runner's transactions set
+  `idle_in_transaction_session_timeout` to 60 s: they wait only on the runner's own code between
+  statements, for milliseconds, so a minute of silence means it is frozen. The server does not
+  count a client silent in the middle of a COPY as idle, so a year's rows are sent to temporary
+  tables before the run is locked. Writes that emit an event lock the member's row before the
+  run's, the order in which removing a member locks them. On SIGTERM `drain` terminates its
+  children, and each child exits by itself when its parent is gone.
 - **One engine per report.** Each year records the engine version that replayed it. A resumed run
   redoes every year another version replayed, and the report refuses to combine two. Mixing them
   with a label was the alternative: #29 would then calibrate on a mix.
@@ -236,11 +248,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   When a run is queued its range is trimmed to the first and last day that both the analysed
   series and the perpetual have 1m data (in Postgres or the archive); before the perpetual's
   first month the series alone is enough. A range with none is refused (422). The response and
-  the report give the range asked for, the range covered and why. The report counts each month's
-  1m bars against the minutes the market was open (crypto always; CME by its session calendar),
-  computes plans per month over that covered time only, gives each year's months with data,
-  missing minutes per series and closes without a basis, and warns per year and series when more
-  than an hour is missing.
+  the report give the range asked for, the range covered and why. That trim looks only at each
+  month's first and last bar. What the report says of the data is counted by each year's replay,
+  from the bars it loads, inside the run's own range: covered days are that time less the trading
+  time a needed series lacks a bar (the analysed series always, the perpetual from its first
+  minute), and missing minutes are given per series. Plans per month use the covered days. The
+  report also gives each year's months with data and closes without a basis, and warns per year
+  and series when more than 60 minutes are missing. Counting from the months' row counts in the
+  manifest was the alternative: it cannot tell where in a month the holes are.
 - **Cancelling.** `POST /backtests/{id}/cancel`, by the run's owner or an admin, for a queued or
   running run. Workers look every 10 s between bar closes, so a running one stops within a
   minute. An admin gets back only the id and status, never another member's results.
@@ -2308,7 +2323,7 @@ are the planner's, in place until the owner changes them.
   - **Failures.** A failing run is logged and the next bar runs normally; the failed one is retried
     under the backoff above.
 - **No overlapping runs.** Every job has `max_instances=1` and `coalesce=True`, and a lane refuses to
-  run twice at once. The worker must stay at one replica (`railway.worker.json`): the dispatcher's
+  run twice at once. The worker must stay at one replica (README, Railway services): the dispatcher's
   queue and the health lock live in memory.
 - **Stale detection.** Feeds record a bar only when it is newer than the last one, so re-stored
   overlap minutes never revive a stale feed. The check runs at hh:mm:40 under the same lock as the
@@ -2856,10 +2871,12 @@ are the planner's, in place until the owner changes them.
 - **CI** runs on GitHub Actions with three jobs: backend, web, and database. The database job applies
   every migration to a fresh Postgres, then lints the `public` and `private` schemas. Extensions are
   left out because pg_partman's own functions produce false errors.
-- **Deployment config is in the repo, but the projects themselves are not created yet.** Railway: set
-  each service's root directory to `backend` and its config file to `/backend/railway.api.json` or
-  `/backend/railway.worker.json`; the Dockerfile path inside them is relative to `backend`. Vercel uses `web/vercel.json` with root directory `web`. Creating the Vercel, Railway and
-  Supabase projects needs the owner's accounts, so it is left to the owner.
+- **Railway's settings live in Railway, not in the repository** (2026-12-22). Each service's root
+  directory, start command, schedule, health check and restart policy are set by hand in its
+  settings; the README's "Railway services" table is the record. The `railway.*.json` files were
+  removed: Railway's config as code is deprecated, new services cannot use it and existing files
+  stop being read on 2027-01-01. Railway's replacement (`.railway/railway.ts`) is not used yet.
+  Vercel uses `web/vercel.json` with root directory `web`.
 
 ### Settings
 

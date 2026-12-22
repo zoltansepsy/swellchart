@@ -40,7 +40,7 @@ from swellchart.backtest.model import (
     TradeResult,
 )
 from swellchart.backtest.replay import MemoryGuard, run_chunk
-from swellchart.backtest.service import BacktestService
+from swellchart.backtest.service import BacktestService, terminate_children_on_sigterm
 from swellchart.backtest.sources import ReplaySources
 from swellchart.backtest.store import BacktestStore, PostgresBacktestStore
 from swellchart.db import get_analysis_settings_store
@@ -78,6 +78,7 @@ def _positive_int(text: str) -> int:
 
 
 def _drain(args: argparse.Namespace, deps: BacktestCliDeps) -> int:
+    terminate_children_on_sigterm()
     env = get_env()
     service = BacktestService(
         deps.store(),

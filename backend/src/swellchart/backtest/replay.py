@@ -32,7 +32,14 @@ from swellchart.backtest.adapters import (
     frozen_clock,
 )
 from swellchart.backtest.chunks import bar_closes
-from swellchart.backtest.coverage import long_holes
+from swellchart.backtest.coverage import (
+    HOLE_MARGIN,
+    MinuteCount,
+    SeriesMinutes,
+    count_minutes,
+    long_holes,
+    months_in,
+)
 from swellchart.backtest.market import ReplayMarket
 from swellchart.backtest.model import (
     ChunkJob,
@@ -306,6 +313,21 @@ def _has_basis(ctx: ReplayContext, as_of: datetime) -> bool:
     return perp_basis(perp, spot) is not None
 
 
+def _count_minutes(ctx: ReplayContext, sources: ReplaySources) -> MinuteCount:
+    """The 1m data of the chunk's record range, from the months the replay loaded."""
+    lo, hi = ctx.job.chunk.record_start, ctx.job.chunk.record_end
+    lasts = [sources.last_minute(i) for i in (ctx.wave, ctx.perp)]
+    until = max((t for t in lasts if t is not None), default=None)
+    months = months_in(lo, hi if until is None else max(lo, min(hi, until)))
+    wave, perp = (
+        SeriesMinutes(
+            sources.hours(i), sources.first_minute(i), ctx.market.stored_opens(i.id, months)
+        )
+        for i in (ctx.wave, ctx.perp)
+    )
+    return count_minutes(wave, perp, lo, hi, until)
+
+
 def replay_chunk(
     job: ChunkJob,
     sources: ReplaySources,
@@ -362,6 +384,7 @@ def replay_chunk(
         if chunk.record_start <= p.draft.as_of < chunk.record_end
     )
     current = ctx.scenarios.list_current(ctx.wave.id, ctx.wave.key, settings.data.timeframes)
+    minutes = _count_minutes(ctx, sources)
     stats = ReplayStats(
         bar_closes=len(closes),
         searched=ran["searched"],
@@ -375,6 +398,11 @@ def replay_chunk(
         perp_first_minute=sources.first_minute(ctx.perp),
         closes_recorded=recorded,
         closes_without_basis=without_basis,
+        covered_days=minutes.covered_days,
+        missing_minutes={
+            ctx.wave.key: minutes.missing_wave,
+            ctx.perp.key: minutes.missing_perp,
+        },
     )
     log.info("replayed %s %d: %s", ctx.wave.key, chunk.year, stats)
     return ReplayOutput(plans, tracker.outcomes({s.id for s in current}), stats)
@@ -443,10 +471,15 @@ def run_chunk(
         # The whole history, so a settlement missing from it is told from one before it began.
         rates = sources.funding(perp, _HISTORY_START, end)
         funding = dataclasses.replace(funding, rates=tuple(rates))
-        # While an order waits, the analysed series has to be seen too: it cancels orders.
-        wave_end = min(max(t.window_end for t in trades), sources.last_minute(wave) or first)
+        # While an order waits, the analysed series has to be seen too: it cancels orders. Its
+        # holes are looked for past both ends, and after its last bar.
+        blind_start = first - HOLE_MARGIN
+        blind_end = max(t.window_end for t in trades) + HOLE_MARGIN
         blind = long_holes(
-            sources.minute_months(wave, first, wave_end), first, wave_end, sources.hours(wave)
+            sources.minute_months(wave, blind_start, blind_end),
+            blind_start,
+            blind_end,
+            sources.hours(wave),
         )
         results = simulate(
             trades,

@@ -450,3 +450,24 @@ def test_a_settlement_the_history_lacks_is_charged_at_the_baseline() -> None:
     )
     assert r.outcome is TradeOutcome.TARGET
     assert r.funding_filled == 7  # the settlements after the last stored rate
+
+
+@pytest.mark.parametrize("made", [45, 89])
+def test_a_plan_made_inside_a_long_hole_is_unknown(made: int) -> None:
+    rows = [QUIET] * 200
+    t = trade(made_at=T0 + made * MINUTE, window_end=T0 + timedelta(hours=3))
+    assert holed(rows, (0, 0), t).outcome is TradeOutcome.EXPIRED
+    before = minute_bars(T0 - 30 * MINUTE, [QUIET] * 30)  # the bars up to the hole
+    after = minute_bars(T0 + 90 * MINUTE, [QUIET] * 110)
+    (r,) = simulate(
+        [t],
+        # Like the real reader: only the range asked for.
+        lambda a, b: iter(
+            [pl.concat([before, after]).filter(pl.col("ts_open").is_between(a, b, "left"))]
+        ),
+        COSTS,
+        NO_FUNDING,
+        max_holding=timedelta(days=1),
+        data_end=T0 + 200 * MINUTE,
+    )
+    assert r.outcome is TradeOutcome.UNKNOWN

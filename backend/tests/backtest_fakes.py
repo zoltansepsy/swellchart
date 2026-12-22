@@ -29,7 +29,6 @@ from swellchart.data.archive import next_month
 from swellchart.data.exchanges import FundingRate
 from swellchart.data.frame import CANDLE_SCHEMA, Instrument
 from swellchart.data.history import OneMinuteHistory
-from swellchart.data.hours import ALWAYS_OPEN, TradingHours
 from swellchart.data.timeframes import DURATION, POLARS_EVERY
 from swellchart.domain import (
     BacktestStatus,
@@ -321,7 +320,7 @@ class MemoryBacktestStore:
         self.user_ids: list[uuid.UUID] = []
         self.instruments = {BINANCE.id: BINANCE.key, BYBIT.id: BYBIT.key}
         self.stalls: dict[int, int] = {}
-        self.interruptions: dict[int, str] = {}
+        self.interruptions: dict[int, tuple[int, str]] = {}
         self.workers: int | None = None
 
     def _event(self, user_id: uuid.UUID, run_id: int, kind: str, **payload: Any) -> None:
@@ -406,7 +405,10 @@ class MemoryBacktestStore:
                 error = f"The backtest service stopped {max_attempts} times in a row "
                 error += "without finishing a year"
                 if last := self.interruptions.get(run.id):
-                    error += f". Last error: {last}"
+                    error += (
+                        f". Last recorded error, from attempt {last[0]} of {run.attempts}: "
+                        f"{last[1]}"
+                    )
                 self.fail(run.user_id, run.id, run.attempts, error, now)
                 continue
             self.runs[run.id] = replace(run, status=BacktestStatus.QUEUED)
@@ -600,7 +602,7 @@ class MemoryBacktestStore:
     def interrupted(self, user_id: uuid.UUID, run_id: int, attempt: int, error: str) -> None:
         self.user_ids.append(user_id)
         if self._owned(user_id, run_id, attempt) is not None:
-            self.interruptions[run_id] = error[:2000]
+            self.interruptions[run_id] = (attempt, error[:2000])
 
     def fail(
         self, user_id: uuid.UUID, run_id: int, attempt: int, error: str, now: datetime
@@ -633,14 +635,9 @@ class MemoryCoverageReader:
         frame = self._candles.read_candles(
             ids[key], Timeframe.M1, start=None, end=None, limit=2**31 - 1
         )
-        spans = [
-            MonthSpan(ts.date().replace(day=1), ts, ts + _MINUTE, 1)
-            for ts in frame["ts_open"].to_list()
-        ]
-        return merge_spans(spans)
-
-    def trading_hours(self, key: str) -> TradingHours | None:
-        return ALWAYS_OPEN
+        return merge_spans(
+            [MonthSpan(ts.date().replace(day=1), ts, ts + _MINUTE) for ts in frame["ts_open"]]
+        )
 
 
 def month_spans(first: datetime, last: datetime) -> list[MonthSpan]:

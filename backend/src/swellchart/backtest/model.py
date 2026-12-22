@@ -60,6 +60,9 @@ class ReplayStats:
     perp_first_minute: datetime | None
     closes_recorded: int = 0  # closes inside the record range
     closes_without_basis: int = 0  # of those, without a minute both series have: no plan there
+    # The 1m data of the record range (`coverage.count_minutes`); missing minutes by instrument.
+    covered_days: float = 0.0
+    missing_minutes: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

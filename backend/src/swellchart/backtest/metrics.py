@@ -22,14 +22,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 import swellchart
-from swellchart.backtest.coverage import (
-    LONG_HOLE,
-    SeriesCoverage,
-    covered,
-    covered_days,
-    missing_minutes,
-    months_in,
-)
+from swellchart.backtest.coverage import LONG_HOLE, SeriesCoverage, covered, months_in
 from swellchart.backtest.model import ChunkRow, RunRow, ScenarioOutcome, TradeResult
 from swellchart.data.timeframes import ORDER
 from swellchart.domain import ScenarioEnd, SetupType, Timeframe, TradeOutcome
@@ -188,14 +181,14 @@ def _coverage(
     """The covered days of the run's range, and what each year of it had."""
     wave, perp = series
     spans = covered(wave.spans, perp.spans)
-    until = max((s.spans[-1].last for s in series if s.spans), default=None)
     total, years = 0.0, []
     for c in chunks:
-        days = covered_days(wave, perp, c.record_start, c.record_end)
+        summary = c.summary
+        assert summary is not None  # noqa: S101  # a report is built from finished years
+        days = summary["covered_days"]
         total += days
         months = months_in(c.record_start, c.record_end)
         have = {s.month for s in spans if s.last > c.record_start and s.first < c.record_end}
-        summary = c.summary or {}
         years.append(
             {
                 "year": c.year,
@@ -203,12 +196,7 @@ def _coverage(
                 "months_with_data": sum(1 for m in months if m in have),
                 "missing_months": [f"{m:%Y-%m}" for m in months if m not in have],
                 "covered_days": round(days, 2),
-                "missing_minutes": {
-                    s.key: missing_minutes(s, c.record_start, c.record_end, until)
-                    if until is not None
-                    else 0
-                    for s in series
-                },
+                "missing_minutes": summary["missing_minutes"],
                 "closes": summary.get("closes_recorded", 0),
                 "closes_without_basis": summary.get("closes_without_basis", 0),
             }
@@ -234,8 +222,8 @@ def _warnings(
             if minutes > long:
                 out.append(
                     f"{y['year']}: {minutes} minutes ({minutes / 1440:.1f} days) of 1m data are "
-                    f"missing for {key}. A plan is unknown when a hole over {long:.0f} minutes "
-                    "keeps its result from being known."
+                    f"missing for {key}. A plan is unknown when a hole of more than {long:.0f} "
+                    "minutes keeps its result from being known."
                 )
     if filled := sum(1 for x in trades if x.funding_filled):
         out.append(

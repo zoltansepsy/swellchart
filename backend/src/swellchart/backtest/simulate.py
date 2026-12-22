@@ -29,7 +29,7 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from swellchart.backtest.coverage import Hole, HoleFinder, opens_of
+from swellchart.backtest.coverage import HOLE_MARGIN, Hole, HoleFinder, opens_of
 from swellchart.backtest.model import PlannedTrade, TradeResult
 from swellchart.data.exchanges import FundingRate
 from swellchart.data.hours import ALWAYS_OPEN, TradingHours
@@ -326,10 +326,12 @@ def simulate(
     running = [_Running(t) for t in trades]
     pending = sorted(running, key=lambda r: (r.trade.made_at, r.trade.plan_id))
     first = pending[0].trade.made_at
-    end = min(data_end, max(t.window_end for t in trades) + max_holding)
-    finder = HoleFinder(first, hours)
+    # Holes are looked for from before the first plan to past the last one could still matter.
+    start = first - HOLE_MARGIN
+    end = min(data_end, max(t.window_end for t in trades) + max_holding + HOLE_MARGIN)
+    finder = HoleFinder(start, hours)
     if first < end:
-        for frame in months(first, end):
+        for frame in months(start, end):
             if frame.is_empty():
                 continue
             month = _Month.of(frame)
@@ -338,11 +340,11 @@ def simulate(
                 if r.result is not None or r.trade.made_at >= month.end:
                     continue
                 if r.filled_at is None:
-                    start = _wait(r, month, costs, funding)
+                    at = _wait(r, month, costs, funding)
                 else:
-                    start = month.index(r.filled_at, after=True)
-                if start is not None and r.result is None:
-                    _hold(r, month, start, max_holding, costs, funding)
+                    at = month.index(r.filled_at, after=True)
+                if at is not None and r.result is None:
+                    _hold(r, month, at, max_holding, costs, funding)
             pending = [r for r in pending if r.result is None]
             if not pending:
                 break

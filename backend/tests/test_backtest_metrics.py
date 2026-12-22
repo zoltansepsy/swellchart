@@ -16,7 +16,6 @@ from swellchart.backtest.metrics import (
     scenario_stats,
 )
 from swellchart.backtest.model import ChunkRow, RunRow, ScenarioOutcome, TradeResult
-from swellchart.data.hours import ALWAYS_OPEN
 from swellchart.domain import (
     BacktestStatus,
     ChunkStatus,
@@ -144,8 +143,8 @@ def series(
 ) -> tuple[SeriesCoverage, SeriesCoverage]:
     """The perpetual has the analysed series' data unless given."""
     return (
-        SeriesCoverage("BTCUSDT@binance-spot", wave, ALWAYS_OPEN),
-        SeriesCoverage("BTCUSDT@bybit-perp", wave if perp is None else perp, ALWAYS_OPEN),
+        SeriesCoverage("BTCUSDT@binance-spot", wave),
+        SeriesCoverage("BTCUSDT@bybit-perp", wave if perp is None else perp),
     )
 
 
@@ -175,6 +174,10 @@ def run_row() -> RunRow:
     )
 
 
+# What a finished year's summary says of its 1m data.
+COUNTED: dict[str, object] = {"covered_days": 0.0, "missing_minutes": {}}
+
+
 def test_the_report_groups_in_enum_order_and_leaves_empty_groups_out() -> None:
     run = run_row()
     trades = [
@@ -183,13 +186,24 @@ def test_the_report_groups_in_enum_order_and_leaves_empty_groups_out() -> None:
         result(TradeOutcome.EXPIRED, setup_type=SetupType.WAVE_3, confidence=0.4),
     ]
     chunk = ChunkRow(
-        2024, T0, T0 + H, ChunkStatus.SUCCEEDED, 1, {"perp_first_minute": None}, None, T0, T0
+        2024,
+        T0,
+        T0 + H,
+        ChunkStatus.SUCCEEDED,
+        1,
+        {**COUNTED, "perp_first_minute": None},
+        None,
+        T0,
+        T0,
     )
     report = build_report(
         run=run,
         trades=trades,
         scenarios=[outcome(tf=Timeframe.H4), outcome(tf=Timeframe.H1)],
-        chunks=[chunk, replace(chunk, year=2025, summary={"perp_first_minute": "2024-01-05"})],
+        chunks=[
+            chunk,
+            replace(chunk, year=2025, summary={**COUNTED, "perp_first_minute": "2024-01-05"}),
+        ],
         settings=AnalysisSettings.from_overrides(run.analysis_settings),
         series=series([]),
     )
@@ -215,7 +229,12 @@ def test_per_month_figures_use_the_covered_time_only_and_the_holes_are_reported(
         datetime(2025, 1, 1, tzinfo=UTC),
         ChunkStatus.SUCCEEDED,
         1,
-        {"closes_recorded": 100, "closes_without_basis": 40},
+        {
+            "closes_recorded": 100,
+            "closes_without_basis": 40,
+            "covered_days": 62.0,
+            "missing_minutes": {s.key: 29 * 1440 for s in series([])},
+        },
         None,
         year,
         year,
@@ -251,6 +270,7 @@ def test_per_month_figures_use_the_covered_time_only_and_the_holes_are_reported(
     assert "2024-02" in holes
     # February is missing from the middle of what both series have.
     assert only["missing_minutes"] == {s.key: 29 * 1440 for s in series([])}
+    assert "a hole of more than 60 minutes" in wave_gap
     assert wave_gap.startswith("2024: 41760 minutes (29.0 days)")
     assert "bybit-perp" in perp_gap
     assert basis.startswith("40 of 100 bar closes")

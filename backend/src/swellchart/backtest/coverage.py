@@ -3,14 +3,15 @@
 Without 1m bars of the analysed series there is no price basis, so no plan can be made or
 simulated; the same holds after the perpetual's history begins wherever its own bars are missing.
 Before that the analysed series stands in for it. A run is trimmed to the covered days when it is
-queued. The report counts each month's minutes against the ones that should exist (crypto trades
-all the time, CME by its session calendar), and the simulation marks a plan `unknown` when a long
-hole keeps its result from being known. The functions are pure; `PostgresCoverageReader` reads.
+queued, by the months' first and last bars. Each year's replay then counts, inside its own range,
+the minutes that have no bar but should (crypto trades all the time, CME by its session calendar),
+and the simulation marks a plan `unknown` when a long hole keeps its result from being known. The
+functions are pure; `PostgresCoverageReader` reads.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Protocol
@@ -23,9 +24,7 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.data.archive import next_month
 from swellchart.data.archive_store import PostgresArchiveStore
-from swellchart.data.frame import Instrument
-from swellchart.data.hours import TradingHours, trading_hours_for
-from swellchart.data.session_store import load_session_calendar
+from swellchart.data.hours import TradingHours
 from swellchart.data.store import PostgresCandleStore
 from swellchart.db import exact_connection, get_pool
 
@@ -34,6 +33,9 @@ _MINUTE = timedelta(minutes=1)
 # filled or stopped a plan, so its result is not known. Shorter gaps (a missing minute, a brief
 # exchange outage) are read over.
 LONG_HOLE = timedelta(minutes=60)
+# How far before the first plan and past the last order window holes are looked for, so one that
+# crosses either end is measured: `LONG_HOLE` of trading time, across the longest CME closure.
+HOLE_MARGIN = LONG_HOLE + timedelta(days=4)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,14 +45,12 @@ class MonthSpan:
     month: date
     first: datetime
     last: datetime
-    minutes: int | None = None  # how many bars; None: every minute between the two
 
 
 @dataclass(frozen=True, slots=True)
 class SeriesCoverage:
     key: str
     spans: list[MonthSpan]
-    hours: TradingHours | None  # None: unknown, so nothing counts as missing
 
 
 class CoverageReader(Protocol):
@@ -58,34 +58,21 @@ class CoverageReader(Protocol):
         """Every month with 1m bars of the instrument, in Postgres or archived, oldest first."""
         ...
 
-    def trading_hours(self, key: str) -> TradingHours | None: ...
-
 
 def series_coverage(
     reader: CoverageReader, wave: str, perp: str
 ) -> tuple[SeriesCoverage, SeriesCoverage]:
     """The analysed series and the perpetual, as `build_report` takes them."""
-    w, p = (
-        SeriesCoverage(k, reader.minute_spans(k), reader.trading_hours(k)) for k in (wave, perp)
-    )
+    w, p = (SeriesCoverage(k, reader.minute_spans(k)) for k in (wave, perp))
     return w, p
 
 
 def merge_spans(spans: Sequence[MonthSpan]) -> list[MonthSpan]:
-    """One span per month, from parts that share no minute."""
+    """One span per month."""
     by_month: dict[date, MonthSpan] = {}
     for s in spans:
-        old = by_month.get(s.month)
-        if old is None:
-            by_month[s.month] = s
-            continue
-        counted = old.minutes is not None and s.minutes is not None
-        by_month[s.month] = MonthSpan(
-            s.month,
-            min(old.first, s.first),
-            max(old.last, s.last),
-            (old.minutes or 0) + (s.minutes or 0) if counted else None,
-        )
+        old = by_month.get(s.month, s)
+        by_month[s.month] = MonthSpan(s.month, min(old.first, s.first), max(old.last, s.last))
     return [by_month[m] for m in sorted(by_month)]
 
 
@@ -93,59 +80,27 @@ class PostgresCoverageReader:
     def __init__(self, pool: ConnectionPool | None = None) -> None:
         self._given = pool
 
-    def _instrument(self, key: str) -> Instrument | None:
-        found = PostgresCandleStore(self._given).instruments()
-        return next((i for i in found if i.key == key), None)
-
-    def trading_hours(self, key: str) -> TradingHours | None:
-        instrument = self._instrument(key)
-        if instrument is None:
-            return None
-        if instrument.session_profile_id is None:
-            return trading_hours_for(instrument)
-        return load_session_calendar(self._given).hours_for(instrument)
-
     def minute_spans(self, key: str) -> list[MonthSpan]:
-        instrument = self._instrument(key)
+        found = PostgresCandleStore(self._given).instruments()
+        instrument = next((i for i in found if i.key == key), None)
         if instrument is None:
             return []
-        archived = {m.month: m for m in PostgresArchiveStore(self._given).archived(instrument.id)}
-        # A month can be in both places until its archived rows are deleted: of the rows in
-        # Postgres, the ones inside the archived range are the same minutes.
-        ranges = {"months": list(archived)}
-        ranges["firsts"] = [m.first_ts for m in archived.values()]
-        ranges["lasts"] = [m.last_ts for m in archived.values()]
+        spans = [
+            MonthSpan(m.month, m.first_ts, m.last_ts + _MINUTE)
+            for m in PostgresArchiveStore(self._given).archived(instrument.id)
+        ]
         with (
             exact_connection(self._given or get_pool()) as conn,
             conn.cursor(row_factory=dict_row) as cur,
         ):
             cur.execute(
-                "with a as (select * from unnest(%(months)s::date[], %(firsts)s::timestamptz[], "
-                "%(lasts)s::timestamptz[]) as t(month, first_ts, last_ts)), "
-                "live as (select date_trunc('month', ts_open at time zone 'UTC')::date as month, "
-                "ts_open from candle where instrument_id = %(id)s and tf = '1m') "
-                "select month, min(ts_open) as lo, max(ts_open) as hi, "
-                "count(*) filter (where a.month is not null "
-                "  and ts_open between a.first_ts and a.last_ts) as inside, "
-                "count(*) filter (where a.month is null "
-                "  or ts_open not between a.first_ts and a.last_ts) as outside "
-                "from live left join a using (month) group by month",
-                {"id": instrument.id, **ranges},
+                "select date_trunc('month', ts_open at time zone 'UTC')::date as month, "
+                "min(ts_open) as lo, max(ts_open) as hi from candle "
+                "where instrument_id = %s and tf = '1m' group by month",
+                [instrument.id],
             )
-            live = {r["month"]: r for r in cur.fetchall()}
-        out = []
-        for month in sorted({*archived, *live}):
-            a, r = archived.get(month), live.get(month)
-            firsts: list[datetime] = [a.first_ts] if a else []
-            lasts: list[datetime] = [a.last_ts] if a else []
-            inside = outside = 0
-            if r:
-                firsts.append(r["lo"])
-                lasts.append(r["hi"])
-                inside, outside = r["inside"], r["outside"]
-            minutes = max(a.row_count if a else 0, inside) + outside
-            out.append(MonthSpan(month, min(firsts), max(lasts) + _MINUTE, minutes))
-        return out
+            spans += [MonthSpan(r["month"], r["lo"], r["hi"] + _MINUTE) for r in cur.fetchall()]
+        return merge_spans(spans)
 
 
 def covered(wave: Sequence[MonthSpan], perp: Sequence[MonthSpan]) -> list[MonthSpan]:
@@ -184,54 +139,19 @@ def trim(spans: Sequence[MonthSpan], start: date, end: date) -> tuple[date, date
     return first, min(end, last)
 
 
-def _share(span: MonthSpan, hours: TradingHours | None) -> float:
-    """How much of the trading time between the month's first and last bar has its bar."""
-    if span.minutes is None or hours is None:
-        return 1.0
-    expected = hours.trading_time_between(span.first, span.last) / _MINUTE
-    return min(1.0, span.minutes / expected) if expected > 0 else 1.0
-
-
-def covered_days(wave: SeriesCoverage, perp: SeriesCoverage, lo: datetime, hi: datetime) -> float:
-    """The days of [lo, hi) with data, each month weighted by the share of its minutes there are
-    (the lesser of the two series', where both are needed)."""
-    shares = {s.month: _share(s, wave.hours) for s in wave.spans}
-    begins = perp.spans[0].month if perp.spans else None
-    for p in perp.spans:
-        if p.month in shares and begins is not None and p.month > begins:
-            shares[p.month] = min(shares[p.month], _share(p, perp.hours))
-    total = timedelta()
-    for s in covered(wave.spans, perp.spans):
-        overlap = min(hi, s.last) - max(lo, s.first)
-        if overlap > timedelta():
-            total += overlap * shares[s.month]
-    return total / timedelta(days=1)
-
-
-def missing_minutes(series: SeriesCoverage, lo: datetime, hi: datetime, until: datetime) -> int:
-    """Trading minutes of [lo, hi) without a bar, from the series' first bar to `until`."""
-    if series.hours is None or not series.spans:
-        return 0
-    a, b = max(lo, series.spans[0].first), min(hi, until)
-    if b <= a:
-        return 0
-    present = timedelta()
-    for s in series.spans:
-        x, y = max(a, s.first), min(b, s.last)
-        if x < y:
-            present += series.hours.trading_time_between(x, y) * _share(s, series.hours)
-    return max(0, round((series.hours.trading_time_between(a, b) - present) / _MINUTE))
-
-
 Hole = tuple[datetime, datetime]  # [the last bar's close, the next bar's open)
 
 
 class HoleFinder:
-    """The long holes of a 1m series read in order, from `start`."""
+    """The holes of a 1m series read in order, from `start`: those with more than `longer_than` of
+    trading time without a bar."""
 
-    def __init__(self, start: datetime, hours: TradingHours | None) -> None:
+    def __init__(
+        self, start: datetime, hours: TradingHours | None, *, longer_than: timedelta = LONG_HOLE
+    ) -> None:
         self._cursor = start
         self._hours = hours
+        self._longer_than = longer_than
         self.holes: list[Hole] = []
 
     def add(self, opens: npt.NDArray[np.datetime64]) -> None:
@@ -241,7 +161,7 @@ class HoleFinder:
         closes = opens + np.timedelta64(1, "m")
         start = np.datetime64(self._cursor.astimezone(UTC).replace(tzinfo=None), "us")
         before = np.concatenate((np.array([start], dtype=closes.dtype), closes[:-1]))
-        for i in np.nonzero(opens - before > np.timedelta64(LONG_HOLE))[0]:
+        for i in np.nonzero(opens - before > np.timedelta64(self._longer_than))[0]:
             self._check(_aware(before[i]), _aware(opens[i]))
         self._cursor = _aware(closes[-1])
 
@@ -252,7 +172,7 @@ class HoleFinder:
 
     def _check(self, a: datetime, b: datetime) -> None:
         assert self._hours is not None  # noqa: S101
-        if b > a and self._hours.trading_time_between(a, b) > LONG_HOLE:
+        if b > a and self._hours.trading_time_between(a, b) > self._longer_than:
             self.holes.append((a, b))
 
 
@@ -274,6 +194,76 @@ def long_holes(
         finder.add(opens_of(frame))
     finder.close(end)
     return finder.holes
+
+
+def _overlap(holes: Sequence[Hole], others: Sequence[Hole]) -> Iterator[Hole]:
+    """The parts two ordered hole lists share."""
+    i = j = 0
+    while i < len(holes) and j < len(others):
+        a, b = max(holes[i][0], others[j][0]), min(holes[i][1], others[j][1])
+        if a < b:
+            yield a, b
+        if holes[i][1] <= others[j][1]:
+            i += 1
+        else:
+            j += 1
+
+
+@dataclass(frozen=True, slots=True)
+class SeriesMinutes:
+    """One series for `count_minutes`: its stored 1m frames or their opens, oldest first."""
+
+    hours: TradingHours | None  # None: unknown, so nothing counts as missing
+    first: datetime | None  # the open of its first bar anywhere
+    opens: Iterable[npt.NDArray[np.datetime64]]  # ascending, naive UTC
+
+
+@dataclass(frozen=True, slots=True)
+class MinuteCount:
+    covered_days: float  # of the range, less the trading time a needed series has no bar for
+    missing_wave: int  # trading minutes without a bar, from the series' first bar on
+    missing_perp: int
+
+
+def count_minutes(
+    wave: SeriesMinutes, perp: SeriesMinutes, lo: datetime, hi: datetime, until: datetime | None
+) -> MinuteCount:
+    """The 1m data of [lo, hi). Plans need the analysed series, and the perpetual too from its
+    first minute on; `until` is the close of the newest bar of either."""
+    if wave.first is None or until is None:
+        return MinuteCount(0.0, 0, 0)
+    end = min(hi, until)
+    start = max(lo, wave.first)
+    if end <= start:
+        return MinuteCount(0.0, 0, 0)
+
+    def holes(series: SeriesMinutes, begins: datetime) -> list[Hole]:
+        if end <= begins:
+            return []
+        finder = HoleFinder(begins, series.hours, longer_than=timedelta())
+        upper = np.datetime64(end.astimezone(UTC).replace(tzinfo=None), "us")
+        lower = np.datetime64(begins.astimezone(UTC).replace(tzinfo=None), "us")
+        for opens in series.opens:
+            finder.add(opens[(opens >= lower) & (opens < upper)])
+        finder.close(end)
+        return finder.holes
+
+    def trading(found: Iterable[Hole], hours: TradingHours | None) -> timedelta:
+        if hours is None:
+            return timedelta()
+        return sum((hours.trading_time_between(a, b) for a, b in found), timedelta())
+
+    wave_holes = holes(wave, start)
+    perp_holes = [] if perp.first is None else holes(perp, max(start, perp.first))
+    lost_wave = trading(wave_holes, wave.hours)
+    lost_perp = trading(perp_holes, perp.hours)
+    # What both lack is one lost minute, not two.
+    lost = lost_wave + lost_perp - trading(_overlap(wave_holes, perp_holes), wave.hours)
+    return MinuteCount(
+        (end - start - lost) / timedelta(days=1),
+        round(lost_wave / _MINUTE),
+        round(lost_perp / _MINUTE),
+    )
 
 
 def months_in(lo: datetime, hi: datetime) -> list[date]:
