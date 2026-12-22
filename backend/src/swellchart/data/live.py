@@ -170,13 +170,17 @@ class CryptoFeed:
         return bars_between(self._client, self.source, start, end, now=self._clock())
 
     def repair(self, now: datetime) -> list[HoleRange]:
-        """Re-fetch, once, the missing minutes of the trailing window; returns the holes left."""
+        """Re-fetch, once, the missing minutes of the trailing window; returns the holes left.
+        A range that could not be fetched raises, but only after the others are stored,
+        recorded and dispatched."""
         window = timedelta(hours=self._settings.hole_check_hours)
         repaired = self._service.repair_holes(
-            self.instrument, now - window, now, self.refetch, now=now
+            self.instrument, now - window, now, self.refetch, now=now, keep_going=True
         )
         for ingest in repaired.ingests:
             self._sink.submit_result(ingest, now)
         if repaired.holes:
             log.info("%s: %d hole ranges remain", self.instrument.key, len(repaired.holes))
+        if repaired.failure is not None:
+            raise repaired.failure
         return repaired.holes

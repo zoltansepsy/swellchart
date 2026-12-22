@@ -11,8 +11,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
   hours were fetched again every ten minutes and saving the "holes" broke `candle_hole`'s
   whole-minute check. The service now cuts both ends down to the minute, for every caller. The
   memory store in the tests refuses such holes too, as Postgres does.
-- **Bybit's 10016 ("svc error") is transient.** ccxt files it under `ExchangeError`, so the first
-  one ended a backfill. It now counts as `FeedUnavailable` and is retried like a timeout.
+- **One failing range no longer blocks the worker's hole check.** The other missing ranges are
+  still fetched, recorded and dispatched; then the job reports the failure, and the failed range is
+  asked for again ten minutes later. After three failed ranges the run gives up, as the exchange is
+  probably down. A backfill step and `swellchart-data repair` still stop at the first failure.
+- **Bybit's 10000, 10016 and 10429 are transient** (server timeout, "svc error", system-wide rate
+  protection). ccxt reads them as permanent, so the first 10016 ended a backfill. They now count
+  as `FeedUnavailable` and are retried like a timeout.
 
 ## 2026-12-22 · Scenario overlays and the Scenarios screen (UI·5, #21)
 

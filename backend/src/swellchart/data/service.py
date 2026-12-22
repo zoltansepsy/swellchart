@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 import polars as pl
 
+from swellchart.data.exchanges import FeedError
 from swellchart.data.frame import CANDLE_COLUMNS, Instrument, conform
 from swellchart.data.hours import TradingHours, trading_hours_for
 from swellchart.data.quality import (
@@ -45,6 +46,7 @@ log = logging.getLogger(__name__)
 
 # Provided by #9 (ccxt) and #10 (Databento): bars for [start, end) of one instrument.
 Refetch = Callable[[Instrument, datetime, datetime], pl.DataFrame]
+_MAX_FAILED_RANGES = 3  # a `keep_going` repair stops here
 
 _MINUTE = timedelta(minutes=1)
 
@@ -67,6 +69,9 @@ class RepairResult:
     holes: list[HoleRange]  # the holes that remain
     # The ingests the re-fetches caused: dispatch their closed() and rechecked like any ingest.
     ingests: tuple[IngestResult, ...] = ()
+    # With `keep_going`: the first re-fetch that failed. Its minutes are neither filled nor
+    # recorded, so the next run asks for them again.
+    failure: FeedError | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,6 +452,7 @@ class CandleService:
         *,
         hours: TradingHours | None = None,
         now: datetime | None = None,
+        keep_going: bool = False,
     ) -> RepairResult:
         """Re-fetch the missing minutes of [start, end) once; returns the holes that remain and
         the ingests of the re-fetched bars (their changes must reach the pipeline).
@@ -456,7 +462,12 @@ class CandleService:
         re-fetched at most once, ever: those the re-fetch could not fill are recorded.
 
         `start` and `end` are cut down to whole minutes. The worker passes the wall clock, and a
-        grid that starts at 11:00:25 matches no stored bar: every minute would look missing."""
+        grid that starts at 11:00:25 matches no stored bar: every minute would look missing.
+
+        A failing re-fetch raises, and nothing is recorded. With `keep_going` the other ranges are
+        still fetched and recorded, and the first error is returned as `failure`: one range an
+        exchange keeps failing on does not block the rest. It gives up after a few failures, as
+        the exchange is then probably down."""
         if instrument.key not in self._settings.hole_check_instruments:
             return RepairResult([])
         hours = hours or trading_hours_for(instrument)
@@ -477,14 +488,32 @@ class CandleService:
         if refetch is None or not to_fetch:
             return RepairResult(self._remaining(instrument, span))
         ingests: list[IngestResult] = []
+        fetched_ranges: list[HoleRange] = []
+        failures: list[FeedError] = []
         for rng in to_ranges(to_fetch):
-            fetched = refetch(instrument, rng.start, rng.end)
+            try:
+                fetched = refetch(instrument, rng.start, rng.end)
+            except FeedError as exc:
+                if not keep_going:
+                    raise
+                failures.append(exc)
+                if len(failures) == _MAX_FAILED_RANGES:
+                    break
+                continue
+            fetched_ranges.append(rng)
             if not fetched.is_empty():
                 ingests.append(self.ingest(instrument, fetched, now=now))
         with self._store.session() as s:
-            still_missing = set(self._missing(s, instrument, span, hours))
-            s.record_holes(instrument.id, [m for m in to_fetch if m in still_missing])
-        return RepairResult(self._remaining(instrument, span), tuple(ingests))
+            still_missing = self._missing(s, instrument, span, hours)
+            s.record_holes(
+                instrument.id,
+                [m for m in still_missing if any(r.start <= m < r.end for r in fetched_ranges)],
+            )
+        return RepairResult(
+            self._remaining(instrument, span),
+            tuple(ingests),
+            failures[0] if failures else None,
+        )
 
     def _missing(
         self,

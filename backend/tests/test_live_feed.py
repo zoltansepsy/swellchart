@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 import polars as pl
 import pytest
 
-from swellchart.data.exchanges import source_for
+from swellchart.data.exchanges import FeedUnavailable, source_for
+from swellchart.data.frame import Instrument
 from swellchart.data.health import FeedHealth
 from swellchart.data.live import CryptoFeed, SerialFeedHealth
 from swellchart.data.service import CandleService
@@ -209,6 +210,32 @@ def test_repair_checks_whole_minutes_when_the_window_starts_inside_the_stored_ba
     assert [(h.start, h.end) for h in holes] == [(T0 + 7 * MIN, T0 + 8 * MIN)]
     assert rig.store.holes[BINANCE.id] == {T0 + 7 * MIN}
     assert len(ex.requests) == before + 1
+
+
+def test_a_range_that_fails_does_not_keep_the_repaired_bars_from_the_pipeline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rig = build(both(T0 - timedelta(hours=2), 240))
+    ex = rig.exchanges[BINANCE.key]
+    ex.hidden_once = {T0 + 2 * MIN, T0 + 7 * MIN}
+    rig.poll(BINANCE.key)
+    rig.run_lane(BINANCE.key, NOW + 60 * MIN)
+    feed = rig.feeds[BINANCE.key]
+    refetch = feed.refetch
+
+    def fails_first(instrument: Instrument, start: datetime, end: datetime) -> pl.DataFrame:
+        if start == T0 + 2 * MIN:
+            raise FeedUnavailable("svc error")
+        return refetch(instrument, start, end)
+
+    monkeypatch.setattr(feed, "refetch", fails_first)
+    with pytest.raises(FeedUnavailable, match="svc error"):
+        feed.repair(NOW)
+    stored = rig.store.frame(BINANCE, Timeframe.M1)["ts_open"].to_list()
+    assert T0 + 7 * MIN in stored
+    assert T0 + 2 * MIN not in stored
+    assert not rig.store.holes.get(BINANCE.id)
+    assert [b.as_of for b in rig.run_lane(BINANCE.key, NOW + 60 * MIN)][:1] == [T0 + 15 * MIN]
 
 
 def _spike_rig(bybit_spike: bool) -> Rig:
