@@ -659,13 +659,17 @@ does not. **This is not met.**
   feasible one with more matches, ties to 5-3-5-3-5).
 - **Waves that end at a triangle or combination.** Wave ends in the walk are extremes, but a
   triangle's E (and a sideways combination's Y) is not its wave's extreme. When the walk closes
-  a wave that may hold one, it also closes it at the latest checking-level pivots of the end's
-  kind after the extreme (suffix extremes, the first 2 tried, nearest the extreme first) whose
-  legs fit a triangle or combination, and only if the close at the extreme is valid (so the rules
-  still see the wave's real extreme, e.g. a triangle's A must not overlap wave 1). Deviation from
-  the plan's latest-first, 4 tries: the latest ends are sub-pivots of the next wave, and with 3 or
-  4 tries they gave an impulse a rival wave 4 that outscored the true one (impulse cut at 5: 5/6);
-  nearest-first, 2 tries keeps the v1 rigs whole and still finds a triangle's E.
+  a wave that may hold one, it also closes it at checking-level pivots of the end's kind after
+  the extreme (suffix extremes), and only if the close at the extreme is valid (so the rules
+  still see the wave's real extreme, e.g. a triangle's A must not overlap wave 1). Which ones:
+  the 8 nearest the extreme are fitted and the 2 whose leg ratios are closest to the
+  guidelines' are tried. This replaces "the 2 nearest": C's end and the inner lows of B and D
+  came before E, so a triangle with legs near 0.618 was almost never found. Still not found: an
+  E whose leg is under the checking level's ZigZag threshold (it is no pivot; at legs of 62%
+  and the acceptance thresholds that is three runs in four).
+- **Hard level for a wave in progress too.** A wave that starts at a finer pivot (after a
+  triangle or combination) can be crossed by a move too small to make a pivot on the proposing
+  level, so the finalization checks every count's hard level against the bars, complete or not.
 - **Guidelines (assumptions, calibrate in M7).** `triangle_legs`: each leg 0.618–0.8 of the
   previous (spec). `diagonal_retrace`: waves 2 and 4 retrace 0.66–0.81 (Frost & Prechter; the
   spec has none). `combination_legs`: Y vs W and Z vs Y near 0.618, 1, 1.618 (assumption).
@@ -687,48 +691,89 @@ does not. **This is not met.**
   rule window and dropped when nothing is left. After a triangle (the wave after a wave whose
   subwaves fit a triangle): "… = 1 × widest of …", the widest part projected from the B–D line
   at E's time. #22's clusters receive the same members.
-- **Triangle thrust data for #25.** `waves.thrust.TriangleThrust`: direction (against A), the
+- **Triangle thrust data for #66.** `waves.thrust.TriangleThrust`: direction (against A), the
   B, D and E ends, the widest part (the longer of A and B in the scale), `e_complete` (trigger:
   wave E completed), `line_at` / `broken` (entry: a close beyond the B–D line), `stop` (the
   extreme of wave E, equal to the complete triangle's hard level), `target_from(break)` (widest
   part from the break). `triangle_thrust(count)` builds it from a stored triangle count;
-  `Candidate.thrust` carries it in the run (not stored). #25 owns detection and alerts.
+  `Candidate.thrust` carries it in the run (not stored). Not in the planner yet: #66 detects, plans and
+  alerts the setup.
 - **Search.** v2 patterns are seeded from every anchor. Each family (impulse/zigzag/flat;
   diagonals; triangles; combinations) keeps its own best (`beam_width` 200 for the first,
-  `pattern_beam_width` 50 for each other) until the soft point of the budget; past it all share
-  the one beam of 20 as before, so overload degrades exactly as v1. A double combination with the
-  same points as a zigzag or flat that scores at least as well is dropped (the twin would only
-  split the confidence). Once the budget's soft point has passed, impulses, zigzags and flats take the narrowed beam
-  first, so overload degrades as before #23. Work on the v1 rigs: v2 = 2.38× the v1 `partial`
-  calls (638 against 1521; bound 2.5×); wall time per run 0.07 s on average, 0.3 s the slowest.
+  `pattern_beam_width` 50 for each other) until the soft point of the budget. Past it they share
+  the narrowed beam of 20, in which each new family keeps 2 places and impulses, zigzags and
+  flats the rest; without that the first family filled all 20. None are reserved in the hard
+  limit's 5. An overloaded search does **not** degrade as before #23: the v2 grammar does more
+  work per pivot, so on 15m random walks of 214 to 406 medium pivots it reaches the soft point
+  at about 30% of the pivots where v1 reaches it at 65%. The v1 top 5 survives about as well.
+  The new patterns can still die out (2 of 8 walks ended with none in the medium beam).
+  `Geometry.of` reuses its last answer and the guideline enum is no longer iterated per count:
+  17% less CPU on a 5000-bar 15m search, same output. Work on the v1 rigs: v2 = 2.41× the v1
+  `partial` calls (531 against 1279; bound 2.5×).
 - **Anchors (supersedes #20's "revisit with #23").** Unchanged. Every v2 pattern keeps its start
   as a suffix extreme except a running triangle whose B undercuts its start, which, like an
   expanded flat, is found only while its start is still one. What would change it: calibration
   showing such counts missed.
 - **Settings.** `waves.diagonals`, `waves.triangles`, `waves.combinations` (on), and
   `waves.pattern_beam_width` (50) in the Settings screen (Waves › Search).
-- **Ranking.** Scores are compared to the hundredth (noisy data moves a guideline mean by less
-  than that), and equal ones go to a complete count before the next wave it continues into, then
-  the count that explains more pivots, then the pattern order: a diagonal no longer loses to the
-  zigzag fragments that end at the same pivot. `diagonal_retrace` scores only once waves 2 and 4
-  are both complete (wave 2 alone made every in-progress diagonal fragment look as good as a
-  zigzag). In `merge_duplicates` the stored order is unchanged for scores that differ by more than
-  0.005.
-- **Acceptance.** v1 rigs 32/36 with the v2 grammar on (the v1 baseline was 30: impulse cut at 5
-  6/6, cut at 3 2/6 (was 0), zigzag 12/12, flat 12/12; floors 6/0/12/12 and 30 pooled). New rigs
-  (6 per group, same ZigZag thresholds and noise; a double combination is read 20 bars after its
-  end, a triangle at D; X retraces 85% so the count is no zigzag or flat twin): leading diagonal
-  5/6, ending diagonal 4/6, triangle 5/6, double zigzag 3/6, double three 5/6, impulse with a
-  triangle wave 4 4/6; pooled 26/36 (required 70%, each group at least half). The margin is
-  thin: the noisy ending diagonals and double zigzags are the first to slip.
+- **Ranking and twins.** By score, so rank 1 is always the count with the highest relative
+  likelihood. Only equal scores (to 1e-9, float noise) fall back to: a complete count before one
+  with a wave in progress, then the one that explains more pivots, the coarser level, the
+  pattern order. Merging and ranking use the same order, so a finished pattern is no longer
+  dropped for its "last wave in progress" twin. This replaces "compare to the hundredth": the
+  near-tie of owner question 5 (zigzag 0.75 against impulse 0.7497) is settled by the score,
+  as on main.
+  Counts with the same points take one place when they are of the same pattern or one is a
+  diagonal, triangle or combination (the best reading stays). Exception: a leading and an ending
+  diagonal of the same points both stay; the pivots cannot tell them apart, they say opposite
+  things, and only the parent wave can decide. Below the 5 shown places, a diagonal, triangle
+  or combination **in progress** is stored only when no other count is waiting: there they are
+  mostly weak readings of 3 or 4 pivots. `diagonal_retrace` scores only once waves 2 and 4 are
+  both complete.
+- **What the new patterns still cost v1 counts** (420 noisy impulse, zigzag and flat runs per
+  noise level, main against this change): ratio noise 0.10 / path noise 0.20: top 5 270 → 266,
+  stored 349 → 343. Ratio 0.15 / path 0.10: top 5 223 → 221, stored 321 → 309. Most of the
+  stored loss is an impulse cut at wave 4, pushed below rank 20 by complete combinations.
+- **Acceptance.** 40 runs per rig, alternating direction, the same ZigZag thresholds and noise.
+  Gate: top 3 in at least 28 of 40 where the search reaches it, else a floor a little under the
+  measured rate, so that a regression shows. A finished triangle is read after a 2% turn at
+  finer thresholds (3% / 1% / 0.4%). The second column is a rerun on seeds not used here.
+
+  **For the owner to accept** (top 3 of 40; gate seeds / other seeds):
+
+  | Rig | Gate seeds | Other seeds | Floor | Why it is under 70% |
+  | --- | --- | --- | --- | --- |
+  | impulse cut at 5 | 29 | 29 | 28 | |
+  | impulse cut at 3 | 0 | 0 | 0 | wave 3 in progress ranks under fragments; stored in 40 |
+  | zigzag | 40 | 40 | 39 | |
+  | flat | 39 | 40 | 38 | |
+  | triangle at D | 38 | 37 | 28 | |
+  | triangle after E | 40 | 40 | 28 | |
+  | impulse, triangle wave 4 | 35 | 34 | 28 | |
+  | impulse, triangle wave 4, legs 80% | 34 | 33 | 28 | |
+  | impulse, triangle wave 4, legs 62% | 7 | 10 | 5 | E is often no pivot at these thresholds |
+  | leading diagonal | 22 | 18 | 20 | zigzags of fewer pivots score higher |
+  | leading diagonal 3-3-3-3-3 | 25 | 20 | 23 | the same |
+  | ending diagonal | 22 | 15 | 20 | the same |
+  | double zigzag, X 85% | 23 | 25 | 21 | |
+  | double three, X 85% | 21 | 23 | 19 | |
+  | double zigzag, X 50% | 0 | 0 | 0 | the same four prices as a zigzag, which scores higher and takes the place (the points are top 3 in 39) |
+  | double three, X 60% | 0 | 0 | 0 | the legs guideline (0.618, 1, 1.618) scores Y = 0.9 × W near 0 |
+  | triple three | 0 | 0 | 0 | the same, with Y and Z = 0.8 × W |
+
+  The last two point at `combination_legs`, an assumption of ours with no source. It is left as
+  is rather than fitted to synthetic shapes; M7's calibration should decide it. What would
+  change the rest: real data showing which ambiguous reading is usually right.
 - **Deviations from the plan, found against #22's code.** `allowed_children` asks for the
   wave's contents with `last=False` before the parent's last wave (the plan passed `None` while in
   progress), so a triangle in a combination's Y is only a child when Y ends the count. A diagonal's
   wave 4 and a combination's second X are also clipped to P1 in the projections (the rules let
   them overlap, never pass it). A triangle's own thrust is not used for its own wave E. The soft
   level of a diagonal is wave 2 or 4 past 81%, the hard one stays the rule-bound level above.
-  The three web label rows for #21's breakdown are in the PR description (`breakdown.ts` is not
-  on main yet).
+  #21's `breakdown.ts` has the three new guideline labels. Parent and child targets are cut to
+  the count's own rule window, like its own. The v2 property tests run with `derandomize`
+  (the same examples in every run); one of them splits waves into finer legs and checks the
+  subwave rule with its own oracle.
 - **Engine version 0.3.0.** Stored beams restart.
 
 ## 2026-12-22 · First day of live data: the hole check and Bybit's internal error
@@ -987,8 +1032,8 @@ does not. **This is not met.**
     (max(0.5%, 0.5 × ATR)) of a C projection, and a lower-degree impulse in the other direction
     with its waves 1 and 2 under way: a stop beyond lower-degree wave 1. Stop beyond the
     correction's extreme. Gap confluence is not required (the spec says "ideally").
-  - Triangle thrust and wave Y wait for #23's patterns (a detector appended to
-    `planner.setups.SETUP_DETECTORS`).
+  - The triangle thrust setup is #66 (a detector appended to
+    `planner.setups.SETUP_DETECTORS`); a wave Y setup would be another one.
   - "Lower-degree" waves are the legs of the next finer pivot level after the wave's start (the
     level #20 checks subwaves on). An order already triggered at the bar close is not proposed.
   - The wave in progress's end is its live extreme (the stored provisional end, or a more extreme
