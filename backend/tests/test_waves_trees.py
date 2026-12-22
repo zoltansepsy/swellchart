@@ -201,3 +201,37 @@ def test_an_empty_timeframe_is_skipped() -> None:
 
 def test_timeframes_outside_the_list_are_ignored() -> None:
     assert find_conflicts(pair(UP_LEGS, DOWN_LEGS, nested=False), S, (D1,)) == []
+
+
+def test_a_nested_top_outside_the_best_tree_is_no_conflict() -> None:
+    top = node("h", D1, Degree.PRIMARY)  # moves up
+    a = node("a", H4, Degree.INTERMEDIATE, rank=1, score=0.40, parent="h", legs=DOWN_LEGS)
+    b = node("b", H4, Degree.INTERMEDIATE, rank=2, score=0.95, parent="h", legs=UP_LEGS)
+    forest = build_forest([top, a, b])
+    tree = best_tree_through(forest, "h", S)
+    assert tree is not None
+    assert tree.ids == ("h", "b")  # the best tree leaves the 4h top out, yet it is nested
+    assert find_conflicts(forest, S, ALL) == []
+
+
+def test_a_top_that_is_not_below_the_higher_top_is_still_a_conflict() -> None:
+    top = node("h", D1, Degree.PRIMARY)
+    a = node("a", H4, Degree.INTERMEDIATE, rank=1, score=0.40, legs=DOWN_LEGS)  # a root
+    b = node("b", H4, Degree.INTERMEDIATE, rank=2, score=0.95, parent="h", legs=UP_LEGS)
+    (c,) = find_conflicts(build_forest([top, a, b]), S, ALL)
+    assert (c.lower_id, c.lower_move) == ("a", Direction.DOWN)
+
+
+def test_ancestors_are_found_through_a_chain_and_a_cycle_ends_the_walk() -> None:
+    from swellchart.waves.trees import _is_ancestor
+
+    top = node("h", W1, Degree.CYCLE)
+    mid = node("m", D1, Degree.PRIMARY, parent="h")
+    low = node("l", H4, Degree.INTERMEDIATE, parent="m")
+    forest = build_forest([top, mid, low])
+    assert _is_ancestor(forest, "h", "l")
+    assert not _is_ancestor(forest, "l", "h")
+    assert not _is_ancestor(forest, "x", "l")
+    loop_a = node("p", D1, Degree.PRIMARY, parent="q")
+    loop_b = node("q", H4, Degree.INTERMEDIATE, parent="p")
+    assert not _is_ancestor(build_forest([loop_a, loop_b]), "z", "q")

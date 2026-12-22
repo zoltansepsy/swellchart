@@ -166,7 +166,7 @@ def find_conflicts(
     out: list[Conflict] = []
     for high, low in pairwise(tops):
         tree = best_tree_through(forest, high.id, settings)
-        if tree is not None and low.id in tree.ids:
+        if (tree is not None and low.id in tree.ids) or _is_ancestor(forest, high.id, low.id):
             continue  # one tree: an opposite move inside it is a lower-degree correction
         h, lo = high.timeframe.value, low.timeframe.value
         move_high = next_move(high)
@@ -193,6 +193,19 @@ def find_conflicts(
             )
         )
     return out
+
+
+def _is_ancestor(forest: Forest, ancestor: str, scenario_id: str) -> bool:
+    """Whether `ancestor` is on the `parent_id` chain above `scenario_id` (cycles and missing
+    nodes end the walk)."""
+    seen: set[str] = set()
+    current = forest.nodes.get(scenario_id)
+    while current is not None and current.parent_id is not None and current.parent_id not in seen:
+        if current.parent_id == ancestor:
+            return True
+        seen.add(current.parent_id)
+        current = forest.nodes.get(current.parent_id)
+    return False
 
 
 def _on_timeframe(forest: Forest, tree: Tree | None, tf: Timeframe) -> Snapshot | None:
