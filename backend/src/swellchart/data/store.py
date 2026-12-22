@@ -331,7 +331,7 @@ class _PgSession:
     def recorded_holes(self, instrument_id: int, start: datetime, end: datetime) -> list[datetime]:
         rows = self._conn.execute(
             "select ts_open from candle_hole where instrument_id = %s "
-            "and ts_open >= %s and ts_open < %s order by candle.ts_open",
+            "and ts_open >= %s and ts_open < %s order by ts_open",
             [instrument_id, start, end],
         ).fetchall()
         return [r[0] for r in rows]
