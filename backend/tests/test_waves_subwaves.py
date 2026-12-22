@@ -147,12 +147,6 @@ def _brute_three(y: Sequence[float], flat: bool) -> bool:
     return False
 
 
-def _legs(odd_only: bool = True) -> st.SearchStrategy[list[int]]:
-    return st.integers(min_value=0, max_value=6).flatmap(
-        lambda k: st.lists(st.integers(0, 20), min_size=2 * k + 1 + 1, max_size=2 * k + 2)
-    )
-
-
 @settings(max_examples=300, deadline=None)
 @given(y=st.lists(st.integers(0, 12), min_size=6, max_size=14).filter(lambda v: len(v) % 2 == 0))
 def test_impulse_five_agrees_with_brute_force(y: list[int]) -> None:
@@ -174,7 +168,7 @@ def _wave_pair(prices: tuple[float, float], direction: Direction = UP) -> tuple[
     return p[0], p[1]
 
 
-def _checker(start: Point, end: Point, inner: list[float], **kw: object) -> SubwaveChecker:
+def _checker(start: Point, end: Point, inner: Sequence[float], **kw: object) -> SubwaveChecker:
     """A checker over `inner` prices spread evenly between start and end."""
     pts = [start]
     step = (end.ts - start.ts) / (len(inner) + 1)
