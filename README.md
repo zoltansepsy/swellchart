@@ -114,6 +114,15 @@ higher-timeframe targets as named confluence. `GET /analysis/summary?instrument=
 timeframe at once (top counts, trees, conflicts, gaps in target zones, invalidation ladder); it is
 the copilot's main input.
 
+## Trade plans
+
+After the waves step, the `plans` step turns the BTC wave series' counts into trade plans for the
+Bybit BTCUSDT perpetual, once per user who follows either instrument, with that user's risk settings
+(Settings › Risk, Plan filters, Fees). A plan needs account equity. Levels come from spot and are
+converted to the perpetual with the current basis; both are kept. Read them with `GET /plans` (with
+the portfolio guard), `GET /plans/{id}`, `POST /plans/{id}/dismiss` and `POST /plans/{id}/journal`.
+`test_plan_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`.
+
 ## CME futures (Databento)
 
 With `DATABENTO_API_KEY` set, the worker also polls Databento's historical API every 15 minutes (at :02,
