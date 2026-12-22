@@ -1,0 +1,192 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { PlanCard } from '@/features/plans/PlanCard'
+import { fakeApi } from '@/test/fakeApi'
+import { resetStores } from '@/test/fixtures'
+import {
+  fixtureClosedPlan,
+  fixtureExpiredPlan,
+  fixturePlan,
+  fixtureReducedPlan,
+  fixtureShortPlan,
+  fixtureTakenPlan,
+} from '@/test/planFixtures'
+import { Providers } from '@/test/Providers'
+import { useUi } from '@/stores/ui'
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
+}))
+
+const NOW = Date.parse('2026-12-21T15:00:00Z')
+
+beforeEach(resetStores)
+afterEach(() => vi.unstubAllGlobals())
+
+function show(props: Partial<Parameters<typeof PlanCard>[0]> = {}) {
+  return render(
+    <Providers>
+      <PlanCard plan={fixturePlan()} variant="list" now={NOW} {...props} />
+    </Providers>,
+  )
+}
+
+const buttons = () => screen.getAllByRole('button').map((b) => b.textContent)
+const click = (name: string | RegExp) => userEvent.click(screen.getByRole('button', { name }))
+
+describe('PlanCard', () => {
+  it('shows every field of the plan, with the perpetual and spot prices', () => {
+    show()
+    const card = screen.getByRole('article', { name: 'Wave 3 after wave 2 · 1h' })
+    const text = card.textContent
+    for (const part of [
+      'Long',
+      'Proposed',
+      '#101',
+      'Impulse up · Minor',
+      'rank 1 · 41% relative likelihood when made',
+      'Limit 96,980.0 ≈ 96,912.35 spot',
+      'Zone 95,950.0–97,640.0',
+      '94,950.0 ≈ 94,882.35 spot',
+      '−2.09% from entry',
+      'Invalidation 95,120.0 (≈ 95,052.35 spot)',
+      'T1 101,200.0–101,900.0 · +4.35% · 2.0R',
+      '≈ 101,132.35–101,832.35 spot',
+      'Confluence: 4h target zone',
+      '2.03R to T1',
+      '0.047 BTC · $4,558.06 notional',
+      '3× · margin $1,519.35 of $2,000.00 budget, isolated',
+      '≈ 65,138.6 · −32.83% from entry · 15.7× the stop distance',
+      '$99.82 · 1.00% of equity ($10,000.00)',
+      '≈ $4.10 paid over 3 days at 0.0100% per 8 h',
+      '$5.01',
+      'Perp − spot +67.65',
+      'Expires in 18 bars',
+      'Analysis, not advice',
+    ]) {
+      expect(text).toContain(part)
+    }
+    expect(within(card).getByRole('img', { name: /^Risk ruler/ })).toBeInTheDocument()
+  })
+
+  it('shows warnings and why the risk was reduced', () => {
+    show({ plan: fixtureShortPlan() })
+    const warnings = screen.getByRole('list', { name: 'Warnings' })
+    expect(warnings).toHaveTextContent('Open gap beyond the stop.')
+    expect(warnings).toHaveTextContent('Conflicting timeframe.')
+    expect(screen.getAllByText('Counter-trend').length).toBeGreaterThan(0)
+  })
+
+  it('explains a reduced size', () => {
+    show({ plan: fixtureReducedPlan() })
+    expect(screen.getByRole('article')).toHaveTextContent(
+      'Requested 1.00%, reduced by your leverage cap',
+    )
+  })
+
+  it('opens the management hints', async () => {
+    show()
+    expect(screen.getByText(/Take 30–50%/)).not.toBeVisible()
+    await click(/Management hints/)
+    expect(screen.getByText(/Take 30–50%/)).toBeVisible()
+  })
+
+  it.each([
+    [fixturePlan(), ['Mark as taken', 'Add a note', 'Dismiss']],
+    [fixtureExpiredPlan(), ['Mark as taken', 'Add a note']],
+    [fixtureTakenPlan(), ['Log a fill', 'Log the exit', 'Add a note']],
+    [fixtureClosedPlan(), ['Add a note']],
+  ])('offers what the status allows', (plan, expected) => {
+    show({ plan })
+    const offered = buttons().filter((b) =>
+      ['Mark as taken', 'Log a fill', 'Log the exit', 'Add a note', 'Dismiss'].includes(b!),
+    )
+    expect(offered).toEqual(expected)
+  })
+
+  it('marks a plan taken with a fill and a note', async () => {
+    const calls = fakeApi({
+      'POST /plans/101/journal': [200, fixtureTakenPlan({ id: 101 })],
+    })
+    const changed = vi.fn()
+    show({ onStatusChange: changed })
+    await click('Mark as taken')
+    const price = screen.getByLabelText('Fill price (perpetual)')
+    expect(price).toHaveFocus()
+    await userEvent.type(price, 'x')
+    await click('Save')
+    expect(screen.getByText('Enter a price above 0')).toBeInTheDocument()
+    expect(price).toHaveAttribute('aria-invalid', 'true')
+    expect(calls).toEqual([])
+    await userEvent.clear(price)
+    await userEvent.type(price, '96950')
+    await userEvent.type(screen.getByLabelText('Notes'), 'went in')
+    await click('Save')
+    expect(await screen.findByText('Marked taken.')).toBeInTheDocument()
+    expect(calls[0]?.body).toEqual({ taken: true, fill_price: 96950, notes: 'went in' })
+    expect(changed).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'taken' }),
+      'Marked taken.',
+    )
+  })
+
+  it.each([
+    [fixturePlan(), false],
+    [fixtureTakenPlan(), true],
+  ])('sends a note as taken only on a taken plan', async (plan, taken) => {
+    const calls = fakeApi({ [`POST /plans/${plan.id}/journal`]: [200, plan] })
+    show({ plan })
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    expect(await screen.findByText('Saved to the journal.')).toBeInTheDocument()
+    expect(calls[0]?.body).toEqual({ taken, notes: 'hm' })
+  })
+
+  it('logs an exit', async () => {
+    const calls = fakeApi({ 'POST /plans/103/journal': [200, fixtureClosedPlan({ id: 103 })] })
+    show({ plan: fixtureTakenPlan() })
+    await click('Log the exit')
+    await userEvent.type(screen.getByLabelText('Exit price (perpetual)'), '101,350{Enter}')
+    expect(await screen.findByText('Exit logged: the plan is closed.')).toBeInTheDocument()
+    expect(calls[0]?.body).toEqual({ taken: true, exit_price: 101350 })
+  })
+
+  it('dismisses after a confirmation', async () => {
+    const calls = fakeApi({
+      'POST /plans/101/dismiss': [200, fixturePlan({ status: 'dismissed' })],
+    })
+    show()
+    await click('Dismiss')
+    expect(screen.getByRole('button', { name: 'Keep' })).toHaveFocus()
+    await click('Dismiss plan')
+    expect(await screen.findByText('Dismissed. It will not be proposed again.')).toBeInTheDocument()
+    expect(calls[0]?.method).toBe('POST')
+  })
+
+  it("shows the API's sentence on a conflict", async () => {
+    fakeApi({
+      'POST /plans/103/journal': [409, { detail: 'This plan is already closed' }],
+    })
+    show({ plan: fixtureTakenPlan() })
+    await click('Log the exit')
+    await userEvent.type(screen.getByLabelText('Exit price (perpetual)'), '1{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent('This plan is already closed')
+  })
+
+  it('cancels with Escape and returns focus', async () => {
+    show()
+    await click('Add a note')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByLabelText('Notes')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add a note' })).toHaveFocus()
+  })
+
+  it('opens the count from View count', async () => {
+    show()
+    await click('View count')
+    expect(useUi.getState().selection).toEqual({ kind: 'scenario', id: 'scn-1' })
+  })
+})
