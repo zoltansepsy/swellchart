@@ -9,7 +9,6 @@ import pytest
 
 from swellchart.data.frame import conform
 from swellchart.domain import Direction, Guideline, Pattern, Timeframe
-from swellchart.settings import WaveSettings
 from swellchart.waves.guidelines import (
     ACCEPT_BAND_SCORE,
     BarContext,
@@ -19,9 +18,9 @@ from swellchart.waves.guidelines import (
 from swellchart.waves.measure import Geometry
 from swellchart.waves.model import WaveCount
 from swellchart.waves.subwaves import SubwaveChecker
-from tests.wave_fakes import DOWN, T0, UP, finer, wave_count
+from tests.wave_fakes import ALL_FAMILIES, DOWN, T0, UP, finer, wave_count
 
-S = WaveSettings()
+S = ALL_FAMILIES
 IMP, ZIG, FLAT = Pattern.IMPULSE, Pattern.ZIGZAG, Pattern.FLAT
 G = Guideline
 
@@ -402,7 +401,9 @@ def test_the_new_guidelines_apply_their_weights() -> None:
 
     count = wave_count(TRI, [100, 110, 103, 108])
     base = evaluate(count, S)
-    weighted = evaluate(count, WaveSettings(guideline_weights={G.TRIANGLE_LEGS: 0.0}))
+    weighted = evaluate(
+        count, ALL_FAMILIES.model_copy(update={"guideline_weights": {G.TRIANGLE_LEGS: 0.0}})
+    )
     assert base.score is not None
     assert weighted.score is not None
     assert G.TRIANGLE_LEGS in base.score.breakdown

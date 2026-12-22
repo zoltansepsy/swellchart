@@ -9,9 +9,9 @@ from swellchart.settings import PriceScale, WaveSettings
 from swellchart.waves.model import FlatVariant
 from swellchart.waves.rules import RuleStatus, Validation, WaveRule, validate
 from swellchart.waves.subwaves import SubwaveChecker
-from tests.wave_fakes import DOWN, UP, finer, mirror_linear, wave_count
+from tests.wave_fakes import ALL_FAMILIES, DOWN, UP, finer, mirror_linear, wave_count
 
-S = WaveSettings()
+S = ALL_FAMILIES
 PASS, FAIL, PENDING = RuleStatus.PASS, RuleStatus.FAIL, RuleStatus.PENDING
 IMP, ZIG, FLAT = Pattern.IMPULSE, Pattern.ZIGZAG, Pattern.FLAT
 
@@ -168,7 +168,7 @@ def test_flat_b_min_and_max() -> None:
     lo, hi = WaveRule.FLAT_B_MIN, WaveRule.FLAT_B_MAX
     assert run(FLAT, BASE_FLAT).flat_variant is FlatVariant.REGULAR
     assert status(run(FLAT, [100, 110, 101.5, 111]), lo) is FAIL
-    neely = WaveSettings(flat_min_b_retracement=0.618)
+    neely = ALL_FAMILIES.model_copy(update={"flat_min_b_retracement": 0.618})
     assert status(run(FLAT, [100, 110, 101.5, 111], settings=neely), lo) is PASS
     assert status(run(FLAT, [100, 110, 101, 111]), lo) is PASS  # exactly 90%
     v = run(FLAT, [100, 110, 101.5], prog=True)

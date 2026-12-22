@@ -14,7 +14,6 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.data.frame import Instrument
 from swellchart.domain import ScenarioEventType, ScenarioStatus, Sensitivity
-from swellchart.settings import WaveSettings
 from swellchart.waves.lifecycle import TERMINAL, HeadRow, WaveWrite
 from swellchart.waves.store import (
     MemoryScenarioStore,
@@ -26,6 +25,7 @@ from tests.data_fakes import BINANCE
 from tests.scenario_fakes import T0
 from tests.test_waves_lifecycle import H4, IMPULSE, Harness
 from tests.test_waves_search import search
+from tests.wave_fakes import ALL_FAMILIES
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 
@@ -170,7 +170,7 @@ def test_a_departed_scenario_is_flagged_and_kept_out_of_the_status_lists(
     h = Harness(store=store, instrument=instrument)
     h.run(IMPULSE)
     before = {s.id for s in h.current()}
-    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.settings = ALL_FAMILIES.model_copy(update={"stored_per_timeframe": 2})
     h.run(IMPULSE, as_of_offset=10)
     gone = before - {s.id for s in h.current()}
     assert gone
@@ -203,7 +203,7 @@ def test_a_departed_scenario_whose_level_is_crossed_ends_and_stays_out_of_the_se
     store, instrument = env
     h = Harness(store=store, instrument=instrument)
     h.run(IMPULSE)
-    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.settings = ALL_FAMILIES.model_copy(update={"stored_per_timeframe": 2})
     h.run(IMPULSE)
     h.run(IMPULSE, extra=[(99.0, 99.5, 90.0, 91.0)])
     ended = [i for i, hd in _heads(store, instrument).items() if hd.status in TERMINAL]

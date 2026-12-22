@@ -43,7 +43,7 @@ from tests.scenario_fakes import (
     synthetic_levels,
 )
 from tests.test_waves_search import COARSE, STEP, as_of_after, candidates_for, search
-from tests.wave_fakes import moved_on, threes_in_diagonal, triangle_in_four
+from tests.wave_fakes import ALL_FAMILIES, moved_on, threes_in_diagonal, triangle_in_four
 
 THRESHOLDS = {Sensitivity.COARSE: "5%", Sensitivity.MEDIUM: "3%", Sensitivity.FINE: "1%"}
 
@@ -76,7 +76,7 @@ def _run(
         )
     )
     inp = synthetic_levels(wave, THRESHOLDS, wave.points[cut].ts + after * STEP)
-    s = settings or WaveSettings()
+    s = settings or ALL_FAMILIES
     anchors = select_anchors(dict(inp.levels), s.max_anchors_per_timeframe)
     out = run_search(inp, s, None, anchors, clock=lambda: 0.0, deadline=1e9)
     return out, wave
@@ -119,7 +119,7 @@ def test_each_new_pattern_is_recovered(
 
 
 def _basis(c: Candidate) -> list[str]:
-    zones = c.targets or target_zones(c.count, WaveSettings(), thrust=c.thrust)
+    zones = c.targets or target_zones(c.count, ALL_FAMILIES, thrust=c.thrust)
     return [b for z in zones for b in z.basis]
 
 
@@ -131,7 +131,7 @@ def test_the_impulse_with_a_triangle_in_four_carries_the_thrust() -> None:
     assert "5 = 1 × widest of 4" in _basis(c)
     zone = next(
         z
-        for z in c.targets or target_zones(c.count, WaveSettings(), thrust=c.thrust)
+        for z in c.targets or target_zones(c.count, ALL_FAMILIES, thrust=c.thrust)
         if "5 = 1 × widest of 4" in z.basis
     )
     assert zone.low == pytest.approx(c.thrust.projection(), abs=1e-9)
@@ -153,7 +153,7 @@ def test_a_triangle_in_progress_projects_its_next_wave() -> None:
 
 
 def _beam(prices: Sequence[float], settings: WaveSettings | None = None) -> list[Partial]:
-    out = search(list(prices), settings=settings or WaveSettings())
+    out = search(list(prices), settings=settings or ALL_FAMILIES)
     return list(out.levels[COARSE].beam)
 
 
@@ -172,7 +172,7 @@ def test_each_family_toggle_removes_its_seeds() -> None:
         ("combinations", {Pattern.COMBINATION}),
     ]:
         on = {e.pattern for e in _beam(prices)}
-        off = {e.pattern for e in _beam(prices, WaveSettings(**{field: False}))}
+        off = {e.pattern for e in _beam(prices, ALL_FAMILIES.model_copy(update={field: False}))}
         assert patterns <= on
         assert not patterns & off
 
@@ -189,7 +189,7 @@ def test_the_walk_closes_a_triangle_wave_at_its_own_end() -> None:
         Direction.UP,
         5,
         child=triangle_in_four,
-        settings=WaveSettings(triangles=False),
+        settings=ALL_FAMILIES.model_copy(update={"triangles": False}),
     )
     assert _rank(off, wave, Direction.UP, 5) is None
 
@@ -256,7 +256,7 @@ def _moved_on(
     fine = {Sensitivity.COARSE: "3%", Sensitivity.MEDIUM: "1%", Sensitivity.FINE: "0.4%"}
     levels = fine if isinstance(shape, TriangleShape) else THRESHOLDS
     inp = synthetic_levels(wave, levels, moved["ts_open"][-1])
-    s = WaveSettings()
+    s = ALL_FAMILIES
     anchors = select_anchors(dict(inp.levels), s.max_anchors_per_timeframe)
     return run_search(inp, s, None, anchors, clock=lambda: 0.0, deadline=1e9), wave
 
@@ -333,7 +333,7 @@ def test_no_count_in_progress_is_stored_past_its_hard_level(
     def run(bars: pl.DataFrame) -> set[Pattern]:
         inp = search_input({COARSE: level(COARSE, pivs)}, as_of, bars)
         out = run_search(
-            inp, WaveSettings(), None, {COARSE: (pivs[0],)}, clock=lambda: 0.0, deadline=1e9
+            inp, ALL_FAMILIES, None, {COARSE: (pivs[0],)}, clock=lambda: 0.0, deadline=1e9
         )
         return {c.count.pattern for c in out.candidates if c.count.last_in_progress}
 

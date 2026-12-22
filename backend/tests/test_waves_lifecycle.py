@@ -16,7 +16,6 @@ from swellchart.domain import (
     Sensitivity,
     Timeframe,
 )
-from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.waves.lifecycle import (
     RECENT_BARS,
@@ -30,6 +29,7 @@ from swellchart.waves.search import run_search
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.store import MemoryScenarioStore
 from tests.scenario_fakes import EMPTY_BARS, INSTRUMENT, T0, level, pivots, search_input
+from tests.wave_fakes import ALL_FAMILIES, wave_count
 
 COARSE = Sensitivity.COARSE
 STEP = timedelta(hours=4)
@@ -75,7 +75,7 @@ class Harness:
         instrument: Instrument = INSTRUMENT,
         **waves: object,
     ) -> None:
-        self.settings = WaveSettings(**waves)
+        self.settings = ALL_FAMILIES.model_copy(update=waves)
         self.store: Any = store or MemoryScenarioStore()
         self.instrument = instrument
         self.last: Reconciled | None = None
@@ -361,7 +361,7 @@ def test_an_out_ranked_count_leaves_the_set_without_ending() -> None:
     h.run([100, 110, 104, 130, 120, 140])
     first = {s.id: s.status for s in h.current()}
     assert len(first) > 3
-    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.settings = ALL_FAMILIES.model_copy(update={"stored_per_timeframe": 2})
     r = h.run([100, 110, 104, 130, 120, 140])
     assert not [e for e in r.write.events if e.type is ScenarioEventType.SUPERSEDED]
     assert len(h.current()) == 2
@@ -382,9 +382,9 @@ def test_a_count_that_comes_back_keeps_its_id() -> None:
     h = Harness()
     h.run([100, 110, 104, 130, 120, 140])
     ids = {s.id for s in h.current()}
-    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.settings = ALL_FAMILIES.model_copy(update={"stored_per_timeframe": 2})
     h.run([100, 110, 104, 130, 120, 140])
-    h.settings = WaveSettings()
+    h.settings = ALL_FAMILIES
     h.run([100, 110, 104, 130, 120, 140])
     assert {s.id for s in h.current()} == ids
     assert len(h.store.heads) == len(ids)
@@ -537,7 +537,7 @@ def _leave(h: Harness) -> list[str]:
     """Run, then run again with a smaller stored set: the ids that left."""
     h.run([100, 110, 104, 130, 120, 140])
     before = {s.id for s in h.current()}
-    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.settings = ALL_FAMILIES.model_copy(update={"stored_per_timeframe": 2})
     h.run([100, 110, 104, 130, 120, 140])
     return sorted(before - {s.id for s in h.current()})
 
@@ -577,7 +577,7 @@ def test_a_departed_scenario_ends_when_its_level_is_crossed() -> None:
     live = [sid for sid, s in snaps.items() if s is not None and s.in_progress]
     assert live
     # Price falls back below the start: every in-progress count that left is over.
-    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.settings = ALL_FAMILIES.model_copy(update={"stored_per_timeframe": 2})
     h.run([100, 110, 104, 130, 120, 140], extra=[(99.0, 99.5, 90.0, 91.0)])
     ended = [
         sid
@@ -600,12 +600,12 @@ def test_the_return_window_counts_from_when_the_count_left() -> None:
     ids = {s.id for s in h.current()}
     # Sit unchanged for a long time (nothing written), then leave, then return a bar later.
     h.run([100, 110, 104, 130, 120, 140], as_of_offset=300)
-    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.settings = ALL_FAMILIES.model_copy(update={"stored_per_timeframe": 2})
     h.run([100, 110, 104, 130, 120, 140], as_of_offset=301)
     left = ids - {s.id for s in h.current()}
     assert left
     assert all(h.store.heads[i].left_as_of is not None for i in left)
-    h.settings = WaveSettings()
+    h.settings = ALL_FAMILIES
     h.run([100, 110, 104, 130, 120, 140], as_of_offset=302)
     assert {s.id for s in h.current()} == ids
     assert all(h.store.heads[i].left_as_of is None for i in ids)
@@ -636,7 +636,7 @@ def test_a_wick_through_a_superseding_level_links_its_successor() -> None:
 def test_a_departed_count_is_followed_only_inside_the_return_window() -> None:
     h = Harness()
     h.run([100, 110, 104, 130, 120, 140])
-    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.settings = ALL_FAMILIES.model_copy(update={"stored_per_timeframe": 2})
     h.run([100, 110, 104, 130, 120, 140], as_of_offset=4)
     left = [i for i, hd in h.store.heads.items() if not hd.current]
     live = [i for i in left if (s := h.store.get(i)) is not None and s.in_progress]
@@ -663,9 +663,8 @@ def test_the_fallback_zones_include_the_triangle_thrust() -> None:
     from swellchart.waves.scoring import evaluate
     from swellchart.waves.search import Candidate, SearchOutput
     from swellchart.waves.thrust import TriangleThrust
-    from tests.wave_fakes import wave_count
 
-    settings = WaveSettings()
+    settings = ALL_FAMILIES
     count = wave_count(Pattern.ZIGZAG, [100, 120, 108, 125], in_progress=True)
     ev = evaluate(count, settings)
     assert ev.score is not None

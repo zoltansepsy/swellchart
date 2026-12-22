@@ -9,14 +9,14 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from swellchart.domain import Direction, PivotKind, Sensitivity
-from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.waves.rules import validate
 from swellchart.waves.search import run_search, select_anchors
 from swellchart.waves.subwaves import SubwaveChecker
 from tests.scenario_fakes import T0, level, pivots, search_input
+from tests.wave_fakes import ALL_FAMILIES
 
-S = WaveSettings()
+S = ALL_FAMILIES
 STEP = timedelta(hours=4)
 COARSE, MEDIUM = Sensitivity.COARSE, Sensitivity.MEDIUM
 

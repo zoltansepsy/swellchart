@@ -28,6 +28,7 @@ from swellchart.waves.subwaves import (
     zigzag_three,
 )
 from tests.wave_fakes import (
+    ALL_FAMILIES,
     DOWN,
     T0,
     UP,
@@ -42,7 +43,7 @@ from tests.wave_fakes import (
     triangle_holds,
 )
 
-S = WaveSettings()
+S = ALL_FAMILIES
 H, L = PivotKind.HIGH, PivotKind.LOW
 
 
@@ -453,7 +454,7 @@ def test_a_contracting_triangle_three_matches_with_its_flag() -> None:
     c = ch.check(s, e, Structure.THREE, "linear", triangle_ok=True)
     assert (c.status, c.fit) == (SubwaveStatus.MATCH, Pattern.CONTRACTING_TRIANGLE)
     assert ch.check(s, e, Structure.THREE, "linear").status is SubwaveStatus.UNRESOLVED
-    only_triangles_off = WaveSettings(triangles=False)
+    only_triangles_off = ALL_FAMILIES.model_copy(update={"triangles": False})
     off = _checker(s, e, inner, only_triangles_off).check(
         s, e, Structure.THREE, "linear", triangle_ok=True
     )
@@ -466,7 +467,7 @@ def test_a_combination_matches_with_its_flag() -> None:
     assert ch.check(s, e, Structure.THREE, "linear").status is SubwaveStatus.UNRESOLVED
     c = ch.check(s, e, Structure.THREE, "linear", combination_ok=True)
     assert (c.status, c.fit) == (SubwaveStatus.MATCH, Pattern.COMBINATION)
-    off = _checker(s, e, inner, WaveSettings(combinations=False)).check(
+    off = _checker(s, e, inner, ALL_FAMILIES.model_copy(update={"combinations": False})).check(
         s, e, Structure.THREE, "linear", combination_ok=True
     )
     assert off.status is SubwaveStatus.UNRESOLVED

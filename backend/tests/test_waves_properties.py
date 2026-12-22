@@ -34,9 +34,9 @@ from swellchart.waves import (
 )
 from swellchart.waves.model import PATTERN_WAVES, PivotLike, Structure, WaveCount
 from swellchart.waves.rules import RuleStatus, WaveRule
-from tests.wave_fakes import DOWN, T0, UP, brute_five, brute_three, finer, wave_count
+from tests.wave_fakes import ALL_FAMILIES, DOWN, T0, UP, brute_five, brute_three, finer, wave_count
 
-S = WaveSettings()
+S = ALL_FAMILIES
 
 
 def props(examples: int) -> Callable[[Callable[..., None]], Callable[..., None]]:
@@ -546,16 +546,22 @@ def test_time_shift_and_stretch_change_nothing(case: Case, hours: int, stretch: 
 @given(case=cases())
 def test_a_looser_flat_minimum_never_rejects_more(case: Case) -> None:
     count, fine = build(case)
-    strict = evaluate(count, WaveSettings(flat_min_b_retracement=0.9), subwaves=_checker(fine, 0.9))
+    strict = evaluate(
+        count,
+        ALL_FAMILIES.model_copy(update={"flat_min_b_retracement": 0.9}),
+        subwaves=_checker(fine, 0.9),
+    )
     loose = evaluate(
-        count, WaveSettings(flat_min_b_retracement=0.618), subwaves=_checker(fine, 0.618)
+        count,
+        ALL_FAMILIES.model_copy(update={"flat_min_b_retracement": 0.618}),
+        subwaves=_checker(fine, 0.618),
     )
     if strict.validation.accepted:
         assert loose.validation.accepted
 
 
 def _checker(fine: Sequence[PivotLike], min_b: float) -> SubwaveChecker:
-    return SubwaveChecker(fine, WaveSettings(flat_min_b_retracement=min_b))
+    return SubwaveChecker(fine, ALL_FAMILIES.model_copy(update={"flat_min_b_retracement": min_b}))
 
 
 TARGET_RULES = {

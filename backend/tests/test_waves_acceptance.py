@@ -56,7 +56,7 @@ from swellchart.waves.synthetic import (
 from tests.data_fakes import BINANCE, T0, minute_bars
 from tests.scenario_fakes import synthetic_levels
 from tests.swing_fakes import OhlcOrder
-from tests.wave_fakes import flat_in_y, moved_on, threes_in_diagonal, triangle_in_four
+from tests.wave_fakes import ALL_FAMILIES, flat_in_y, moved_on, threes_in_diagonal, triangle_in_four
 
 THRESHOLDS = {
     Sensitivity.COARSE: "5%",
@@ -251,7 +251,7 @@ def _measure(run: Run) -> tuple[bool, int | None, float]:
     direction, cut_wave = run[2], run[4]
     wave, inp = _input(run)
     truth = tuple(wave.points[: cut_wave + 1])
-    settings = WaveSettings()
+    settings = ALL_FAMILIES
     anchors = select_anchors(dict(inp.levels), settings.max_anchors_per_timeframe)
     started = time.perf_counter()
     out = run_search(inp, settings, None, anchors, clock=lambda: 0.0, deadline=1e9)
@@ -372,7 +372,7 @@ def _counting() -> Iterator[list[int]]:
 
 def test_the_v2_grammar_costs_at_most_two_and_a_half_times_the_v1_work() -> None:
     v1 = WaveSettings(diagonals=False, triangles=False, combinations=False)
-    v2 = WaveSettings()
+    v2 = ALL_FAMILIES
     firsts: dict[str, Run] = {}
     for run in _runs():
         firsts.setdefault(run[0], run)  # one run of each v1 rig
@@ -418,7 +418,7 @@ def _random_walk(seed: int, n: int = 5000) -> SearchInput:
 def test_the_new_patterns_keep_places_in_an_overloaded_search() -> None:
     inp = _random_walk(2)
     assert len(inp.levels[Sensitivity.MEDIUM].pivots) >= 300
-    settings = WaveSettings()
+    settings = ALL_FAMILIES
     anchors = select_anchors(dict(inp.levels), settings.max_anchors_per_timeframe)
     with _counting() as calls:
         run_search(inp, settings, None, anchors, clock=lambda: 0.0, deadline=1e18)
@@ -461,7 +461,7 @@ def test_every_stored_score_equals_its_stored_breakdown() -> None:
         f"finished triangle, E {e}": (TriangleShape(e=e), 5, default_child, 0, 0.02)
         for e in (0.6, 0.85, 0.9)
     }
-    settings = WaveSettings()
+    settings = ALL_FAMILIES
     inputs = [_input(run)[1] for run in _rig_runs(V1_RIGS | V2_RIGS | triangles, 1000, seeds=4)]
     inputs += [_random_walk(seed, n=500) for seed in range(700, 706)]
     wrong = []

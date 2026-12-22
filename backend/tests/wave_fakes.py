@@ -9,7 +9,7 @@ from itertools import combinations
 import polars as pl
 
 from swellchart.domain import Direction, Pattern, PivotKind
-from swellchart.settings import PriceScale
+from swellchart.settings import PriceScale, WaveSettings
 from swellchart.waves.model import Point, WaveCount
 from swellchart.waves.synthetic import (
     FlatShape,
@@ -22,6 +22,8 @@ from swellchart.waves.synthetic import (
 T0 = datetime(2025, 1, 6, tzinfo=UTC)
 UP = Direction.UP
 DOWN = Direction.DOWN
+# Some families are off by default, so the tests of the engine switch every one of them on.
+ALL_FAMILIES = WaveSettings(diagonals=True, triangles=True, combinations=True)
 
 
 def first_kind(direction: Direction) -> PivotKind:

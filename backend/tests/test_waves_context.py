@@ -30,9 +30,9 @@ from swellchart.waves.snapshot import Snapshot
 from tests.data_fakes import BINANCE
 from tests.nest_fakes import raw_gap, snap
 from tests.scenario_fakes import level, pivots, search_input
-from tests.wave_fakes import T0
+from tests.wave_fakes import ALL_FAMILIES, T0
 
-S = AnalysisSettings()
+S = AnalysisSettings.from_overrides({"waves": ALL_FAMILIES.model_dump()})
 H4, D1 = Timeframe.H4, Timeframe.D1
 AS_OF = T0 + timedelta(days=60)
 NO_BARS = pl.DataFrame()
@@ -127,7 +127,9 @@ def test_a_timeframe_without_a_parent_timeframe_has_no_fit() -> None:
 
 
 def test_a_parent_outside_the_analysed_timeframes_is_ignored() -> None:
-    narrow = AnalysisSettings.from_overrides({"data": {"timeframes": ["1w", "4h", "1h", "15m"]}})
+    narrow = AnalysisSettings.from_overrides(
+        {"data": {"timeframes": ["1w", "4h", "1h", "15m"]}, "waves": ALL_FAMILIES.model_dump()}
+    )
     out = ctx([parent_snap()], settings=narrow).rescore([cand()])[0]
     assert out.parent_id is None
     assert G.FIT_WITH_PARENT not in out.evaluation.score.breakdown  # type: ignore[union-attr]
