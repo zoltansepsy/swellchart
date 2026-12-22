@@ -64,7 +64,7 @@ export function PortfolioBanner({
       <div className="flex min-w-0 flex-col gap-1">
         <strong className="font-medium">Portfolio guard</strong>
         <p>{warning}</p>
-        <p className="price">
+        <p>
           Armed and taken plans risk {formatUsd(risk)} ({formatShare(share)}) of {formatUsd(equity)}{' '}
           equity; your limit is {percent(limit)}.
         </p>

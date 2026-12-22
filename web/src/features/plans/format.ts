@@ -124,7 +124,7 @@ export const warningTitle = (code: string) => WARNING_TITLES[code] ?? 'Warning'
 
 export const LIMIT_TEXT: Record<SizingLimit, string> = {
   max_leverage: 'your leverage cap',
-  liquidation_safety: 'the liquidation safety margin (2× the stop distance)',
+  liquidation_safety: 'the liquidation safety rule',
   exchange_max_leverage: "the exchange's maximum leverage for this size",
   exchange_risk_limit: "the exchange's risk limit",
 }

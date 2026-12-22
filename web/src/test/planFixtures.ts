@@ -263,7 +263,7 @@ export function fixturePortfolio(over: Partial<Portfolio> = {}): Portfolio {
 export const GUARD_PORTFOLIO = fixturePortfolio({
   risk_usd: 620,
   risk_pct: 0.062,
-  warning: 'Armed and taken plans risk 6.2% of equity, above your 5% limit',
+  warning: 'Armed plans risk 6.2% of equity, above your 5% limit',
 })
 
 export const allPlans = (): Plan[] => [
@@ -329,7 +329,8 @@ export function planFromBars(bars: readonly Bar[], tf: Timeframe, over: Partial<
     as_of: iso(asOf),
     created_at: iso(asOf),
     basis_at: iso(asOf),
-    expires_at: iso(asOf + 20 * step),
+    // Past the newest bar, as an open plan's is.
+    expires_at: iso(asOf + 40 * step),
     ...over,
   }
 }
