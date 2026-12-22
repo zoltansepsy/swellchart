@@ -1,13 +1,7 @@
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import {
-  decimalsFor,
-  formatDuration,
-  formatGapDate,
-  gapTitle,
-  marketLabel,
-} from '@/features/gaps/format'
+import { decimalsFor, formatDuration, formatGapDate, marketLabel } from '@/features/gaps/format'
 import { DistanceCell, FillCell, KindBadge, StatusLabel } from '@/features/gaps/ledger/parts'
 import { PAGE_ROWS } from '@/features/gaps/ledger/GapTable'
 import { formatPrice } from '@/lib/format'
@@ -36,7 +30,6 @@ export function GapCards({ gaps, selectedId, onSelect, instruments }: Props) {
             <li key={id}>
               <button
                 type="button"
-                aria-label={gapTitle(g, instruments)}
                 aria-current={selected ? 'true' : undefined}
                 onClick={() => onSelect(g)}
                 className={cn(

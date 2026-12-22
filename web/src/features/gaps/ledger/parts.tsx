@@ -73,16 +73,17 @@ export function DistanceCell({
 }) {
   if (gap.distance_pct === null) return <span className="text-muted-foreground">—</span>
   const above = gap.distance_pct > 0
+  const at = gap.distance_pct === 0
   const text = `${Math.abs(gap.distance_pct * 100).toFixed(decimals)}%`
   return (
     <span className="inline-flex items-center gap-1">
-      {above ? (
+      {at ? null : above ? (
         <ArrowUp className="size-3" aria-hidden />
       ) : (
         <ArrowDown className="size-3" aria-hidden />
       )}
       {text}
-      <span className="sr-only">{above ? ' above price' : ' below price'}</span>
+      <span className="sr-only">{at ? ' at price' : above ? ' above price' : ' below price'}</span>
     </span>
   )
 }

@@ -25,10 +25,13 @@ export function FillRateTable({
   series,
   untracked,
   trackedUntil,
+  marketName,
 }: {
   series: SurvivalSeries[]
   untracked: number
+  /** Only the markets of the population shown. */
   trackedUntil: Watermark[]
+  marketName: (instrument: string) => string
 }) {
   return (
     <div className="flex flex-col gap-2">
@@ -95,7 +98,10 @@ export function FillRateTable({
       <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
         {untracked > 0 && <p>{untracked} gaps are not tracked yet and are left out.</p>}
         {trackedUntil.map((w) => (
-          <p key={w.instrument}>Fill state as of {formatClock(w.tracked_until)}</p>
+          <p key={w.instrument}>
+            Fill state as of {formatClock(w.tracked_until)}
+            {trackedUntil.length > 1 && ` (${marketName(w.instrument)})`}
+          </p>
         ))}
         <p>
           Computed from this app&apos;s own ledger. Fill-rate figures that circulate online are

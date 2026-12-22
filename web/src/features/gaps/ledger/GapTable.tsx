@@ -43,22 +43,20 @@ interface Props {
 interface Column {
   id: LedgerColumn
   label: string
-  /** The accessible name of the sort button: "Sort by distance". */
-  name: string
   numeric?: boolean
   cmeOnly?: boolean
 }
 
 const COLUMNS: Column[] = [
-  { id: 'market', label: 'Market', name: 'market' },
-  { id: 'kind', label: 'Kind', name: 'kind' },
-  { id: 'date', label: 'Date', name: 'date' },
-  { id: 'level', label: 'Level', name: 'level', numeric: true },
-  { id: 'spot', label: 'Spot ≈', name: 'spot level', numeric: true, cmeOnly: true },
-  { id: 'distance', label: 'Distance', name: 'distance', numeric: true },
-  { id: 'status', label: 'Status', name: 'status' },
-  { id: 'fill', label: 'Fill', name: 'fill', numeric: true },
-  { id: 'age', label: 'Age', name: 'age', numeric: true },
+  { id: 'market', label: 'Market' },
+  { id: 'kind', label: 'Kind' },
+  { id: 'date', label: 'Date' },
+  { id: 'level', label: 'Level', numeric: true },
+  { id: 'spot', label: 'Spot ≈', numeric: true, cmeOnly: true },
+  { id: 'distance', label: 'Distance', numeric: true },
+  { id: 'status', label: 'Status' },
+  { id: 'fill', label: 'Fill', numeric: true },
+  { id: 'age', label: 'Age', numeric: true },
 ]
 
 function ariaSort(sort: LedgerSort, id: LedgerColumn) {
@@ -98,7 +96,8 @@ export function GapTable({
                   variant="ghost"
                   size="xs"
                   className={cn('-mx-1.5', c.numeric && 'flex-row-reverse')}
-                  aria-label={`Sort by ${c.name}`}
+                  // The visible label is in the name (WCAG 2.5.3): "Sort by cme level".
+                  aria-label={`Sort by ${(c.id === 'level' && kind === 'cme' ? 'CME level' : c.label).toLowerCase()}`}
                   onClick={() => onSort(c.id)}
                 >
                   {c.id === 'spot' ? (

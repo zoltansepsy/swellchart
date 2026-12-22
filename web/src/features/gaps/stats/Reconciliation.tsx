@@ -80,9 +80,17 @@ export function Reconciliation({ report }: { report: Report }) {
       return next
     })
 
+  const [failed, setFailed] = useState(false)
   const showGap = async (row: SeedRow) => {
     if (!row.matched) return
-    const page = await prefetchGapWeek(client, report.instrument, row.week_start, row.week_end)
+    setFailed(false)
+    let page
+    try {
+      page = await prefetchGapWeek(client, report.instrument, row.week_start, row.week_end)
+    } catch {
+      setFailed(true)
+      return
+    }
     const found = page.gaps.find((g) => g.id === row.matched!.id)
     const m = row.matched
     // Not in the page: select by id; the inspector looks it up.
@@ -135,6 +143,11 @@ export function Reconciliation({ report }: { report: Report }) {
         <Chip label="no verdict" value={s.no_verdict} />
         <Chip label="unmatched" value={s.unmatched} />
       </ul>
+      {failed && (
+        <p role="alert" className="text-sm text-destructive">
+          Could not load that gap. Try again.
+        </p>
+      )}
       <Table>
         <TableHeader>
           <TableRow>
@@ -200,14 +213,19 @@ export function Reconciliation({ report }: { report: Report }) {
                       variant="ghost"
                       size="xs"
                       aria-expanded={expanded}
-                      aria-controls={detailId}
+                      aria-controls={expanded ? detailId : undefined}
                       aria-label={`Details for the ${formatGapDate(row.seed.reopen_date, 'UTC')} level`}
                       onClick={() => toggle(i)}
                     >
                       Details
                     </Button>
                     {row.matched && (
-                      <Button variant="ghost" size="xs" onClick={() => void showGap(row)}>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        aria-label={`Show gap of the ${formatGapDate(row.seed.reopen_date, 'UTC')} level`}
+                        onClick={() => void showGap(row)}
+                      >
                         Show gap
                       </Button>
                     )}

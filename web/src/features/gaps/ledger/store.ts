@@ -49,12 +49,12 @@ export const useLedger = create<LedgerState>()(
     }),
     {
       name: 'swellchart-gap-ledger',
-      partialize: ({ kind, market, status, fvgTf, minor, sort }) => ({
+      // `minor` is a per-session override of the Settings switch, so it is not kept.
+      partialize: ({ kind, market, status, fvgTf, sort }) => ({
         kind,
         market,
         status,
         fvgTf,
-        minor,
         sort,
       }),
     },

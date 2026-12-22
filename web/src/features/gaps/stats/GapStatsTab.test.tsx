@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Outlet } from 'react-router'
+import { Outlet, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { gapKeys } from '@/features/gaps/api'
@@ -195,7 +195,88 @@ describe('GapStatsTab', () => {
   })
 })
 
+describe('the stats deep link and footer', () => {
+  it('applies a link that arrives while the tab is open', async () => {
+    const es = statsQuery(
+      'ES@cme-continuous',
+      populationsFor('ES@cme-continuous', markets)[1]!,
+      'none',
+    )
+    fakeApi({
+      [`GET ${gapStatsPath(normalizeStatsQuery(es))}`]: [200, fixtureStats('none')],
+    })
+    function Go() {
+      const navigate = useNavigate()
+      return (
+        <button
+          onClick={() => void navigate('/gaps?tab=stats&market=ES%40cme-continuous&type=saturday')}
+        >
+          go
+        </button>
+      )
+    }
+    render(
+      <Providers
+        path="/gaps?tab=stats"
+        screens={[
+          {
+            path: 'gaps',
+            element: (
+              <>
+                <GapStatsTab />
+                <Go />
+              </>
+            ),
+          },
+        ]}
+        seed={(c) => seedGapQueries(c)}
+      >
+        <Outlet />
+      </Providers>,
+    )
+    expect(await screen.findByRole('combobox', { name: 'Market' })).toHaveTextContent('BTC')
+    await userEvent.click(screen.getByRole('button', { name: 'go' }))
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Gap type' })).toHaveTextContent(
+        'Saturday-window gaps',
+      ),
+    )
+    expect(screen.getByRole('combobox', { name: 'Market' })).toHaveTextContent('ES')
+  })
+
+  it("shows only the population's markets in the fill-state footer", async () => {
+    const stats = fixtureStats('none')
+    stats.tracked_until = [
+      { instrument: 'BTC@cme-continuous', tracked_until: '2026-12-22T06:30:00Z' },
+      { instrument: 'ES@cme-continuous', tracked_until: '2026-12-22T06:31:00Z' },
+    ]
+    renderTab((c) =>
+      c.setQueryData(gapKeys.stats(statsQuery('BTC@cme-continuous', session, 'none')), stats),
+    )
+    await screen.findAllByText(/Fill state as of/)
+    expect(screen.getAllByText(/Fill state as of/)).toHaveLength(1)
+  })
+})
+
 describe('Reconciliation', () => {
+  it('does not point aria-controls at a row that is not there', async () => {
+    renderTab()
+    const button = (await screen.findAllByRole('button', { name: /^Details for the/ }))[0]!
+    expect(button).not.toHaveAttribute('aria-controls')
+    await userEvent.click(button)
+    expect(button).toHaveAttribute('aria-controls')
+  })
+
+  it('says so when the week cannot be loaded', async () => {
+    fakeApi({})
+    renderTab()
+    const buttons = await screen.findAllByRole('button', { name: /^Show gap of the / })
+    await act(async () => {
+      await userEvent.click(buttons[0]!)
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load that gap')
+  })
+
   it('shows the summary, verdict words and a details disclosure', async () => {
     renderTab()
     const report = fixtureReconciliation()
@@ -223,7 +304,7 @@ describe('Reconciliation', () => {
         [200, gapPage([fixtureGap({ id: row.matched!.id })])],
     })
     renderTab()
-    const buttons = await screen.findAllByRole('button', { name: 'Show gap' })
+    const buttons = await screen.findAllByRole('button', { name: /^Show gap of the / })
     await act(async () => {
       await userEvent.click(buttons[0]!)
     })

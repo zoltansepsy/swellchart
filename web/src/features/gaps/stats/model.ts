@@ -139,13 +139,16 @@ export function stepPoints(curve: CurvePoint[]): { x: number; y: number }[] {
   ]
 }
 
+/** How long a group was followed: its "to date" horizon, else its curve's last step. */
+export function followUp(group: GapStatsGroup): number {
+  const toDate = group.rates.find((r) => r.horizon === 'to_date')?.seconds
+  return toDate ?? group.curve?.at(-1)?.seconds ?? 0
+}
+
+/** The axis follows the data: the longest follow-up of the groups drawn, at least an hour. */
 export function xDomain(series: readonly SurvivalSeries[]): [number, number] {
-  let max = 86_400
-  for (const s of series) {
-    const last = s.group.curve?.at(-1)
-    if (last) max = Math.max(max, last.seconds)
-    for (const r of s.group.rates) if (r.seconds !== null) max = Math.max(max, r.seconds)
-  }
+  let max = 3600
+  for (const s of series) max = Math.max(max, followUp(s.group))
   return [MIN_SECONDS, max]
 }
 

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { Outlet } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { GapLedgerPanel } from '@/features/gaps/GapLedgerPanel'
 import { GapsScreen } from '@/features/gaps/GapsScreen'
 import { gapKeys } from '@/features/gaps/api'
 import { useLedger } from '@/features/gaps/ledger/store'
@@ -33,6 +34,49 @@ function renderScreen(seed: (c: QueryClient) => void = (c) => seedGapQueries(c),
     </Providers>,
   )
 }
+
+describe('the drawer ledger', () => {
+  it('lists the CME gaps even when the screen is on an FVG market', async () => {
+    useLedger.setState({ kind: 'fvg', market: 'BTCUSDT@binance-spot', fvgTf: '1h' })
+    const calls = fakeApi({
+      [`GET ${pathFor({ ...DEFAULT_LEDGER, kind: 'cme', market: 'all' })}`]: [
+        200,
+        gapPage(ledgerGaps().filter((g) => g.kind !== 'fvg')),
+      ],
+    })
+    render(
+      <Providers>
+        <GapLedgerPanel />
+      </Providers>,
+    )
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    const path = calls.find((c) => c.path.startsWith('/gaps'))!.path
+    expect(path).toContain('kind=cme_session')
+    expect(path).not.toContain('instrument=')
+  })
+
+  it('keeps a CME market of the shared filter', async () => {
+    useLedger.setState({ kind: 'fvg', market: 'BTC@cme-continuous' })
+    const calls = fakeApi({})
+    render(
+      <Providers>
+        <GapLedgerPanel />
+      </Providers>,
+    )
+    await waitFor(() => expect(calls.some((c) => c.path.startsWith('/gaps'))).toBe(true))
+    expect(calls.find((c) => c.path.startsWith('/gaps'))!.path).toContain(
+      'instrument=BTC%40cme-continuous',
+    )
+  })
+})
+
+describe('the ledger filters', () => {
+  it('does not keep the minor override between sessions', () => {
+    useLedger.setState({ minor: true })
+    const kept = JSON.parse(localStorage.getItem('swellchart-gap-ledger') ?? '{}')
+    expect(kept.state ? 'minor' in kept.state : false).toBe(false)
+  })
+})
 
 describe('GapsScreen ledger', () => {
   it('shows the open CME gaps', async () => {

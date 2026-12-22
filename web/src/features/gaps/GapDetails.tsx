@@ -15,7 +15,7 @@ import {
   gapTitle,
 } from '@/features/gaps/format'
 import { KindBadge, StatusLabel } from '@/features/gaps/ledger/parts'
-import { useShowGapOnChart } from '@/features/gaps/showOnChart'
+import { chartBlocker, useShowGapOnChart } from '@/features/gaps/showOnChart'
 import { instrumentName, useInstruments } from '@/features/instruments/instruments'
 import { formatClock, formatPct, formatPrice } from '@/lib/format'
 import type { Gap } from '@/lib/gaps'
@@ -69,6 +69,7 @@ export function GapDetails({ id }: { id: string }) {
   const market = instruments.find((i) => i.key === g.instrument)
   const spot = g.spot_equivalent
   const fvg = g.kind === 'fvg'
+  const blocker = chartBlocker(g)
   return (
     <article className="flex flex-col gap-3 p-3" aria-label={gapTitle(g, instruments)}>
       <header className="flex flex-col gap-1.5">
@@ -150,11 +151,20 @@ export function GapDetails({ id }: { id: string }) {
         )}
         {g.notes && <Row label="Notes">{g.notes}</Row>}
       </dl>
-      {!g.tracked && (
-        <p className="text-sm text-muted-foreground">Fill state is not tracked yet for this gap.</p>
+      {blocker && (
+        <p id={`gap-blocker-${g.id}`} className="text-sm text-muted-foreground">
+          {blocker}
+        </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={() => show(g)}>Show on chart</Button>
+        <Button
+          disabled={blocker !== null}
+          title={blocker ? `Not drawn on the chart: ${blocker}` : undefined}
+          aria-describedby={blocker ? `gap-blocker-${g.id}` : undefined}
+          onClick={() => show(g)}
+        >
+          Show on chart
+        </Button>
         <Button asChild variant="ghost">
           <Link
             to={`/gaps?tab=stats&market=${encodeURIComponent(g.instrument)}&type=${populationOf(g)}`}

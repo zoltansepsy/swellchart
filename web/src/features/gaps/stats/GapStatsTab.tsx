@@ -1,6 +1,6 @@
 import { Layers } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useEffect, useMemo, useState } from 'react'
+import { useLocation, useSearchParams } from 'react-router'
 
 import { useLayout } from '@/app/layout'
 import { EmptyState } from '@/components/EmptyState'
@@ -60,9 +60,23 @@ export function GapStatsTab() {
     return fromUrl === 'direction' || fromUrl === 'size' ? fromUrl : 'none'
   })
 
-  const stats = useGapStats(population ? statsQuery(market, population, split) : {}, {
-    enabled: population !== undefined,
-  })
+  // A link that arrives while the tab is open (the inspector's "Fill statistics") applies too.
+  const { key: navigation, search } = useLocation()
+  useEffect(() => {
+    const p = new URLSearchParams(search)
+    const m = p.get('market')
+    if (m) {
+      setMarket(m)
+      setType(p.get('type'))
+    } else if (p.get('type')) {
+      setType(p.get('type'))
+    }
+    const sp = p.get('split')
+    if (sp === 'direction' || sp === 'size' || sp === 'none') setSplit(sp)
+  }, [navigation, search])
+
+  const query = population ? statsQuery(market, population, split) : {}
+  const stats = useGapStats(query, { enabled: population !== undefined })
   const report = useReconciliation()
 
   const options = all.includes(market) ? all : [market, ...all]
@@ -150,7 +164,10 @@ export function GapStatsTab() {
                   <FillRateTable
                     series={series}
                     untracked={data.untracked}
-                    trackedUntil={data.tracked_until}
+                    trackedUntil={data.tracked_until.filter(
+                      (w) => !query.instrument || query.instrument.includes(w.instrument),
+                    )}
+                    marketName={(key) => marketLabel(key, instruments).symbol}
                   />
                 </div>
               </div>

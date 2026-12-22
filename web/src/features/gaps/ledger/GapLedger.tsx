@@ -37,9 +37,15 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
   const inspectorOpen = useUi((s) => s.inspectorOpen)
   const selection = useUi((s) => s.selection)
   const selectedId = selection?.kind === 'gap' ? selection.id : null
-  // The drawer is always the CME ledger.
+  // The drawer is always the CME ledger: a market of the screen's FVG view would list nothing.
   const effective =
-    variant === 'drawer' && filters.kind !== 'cme' ? { ...filters, kind: 'cme' as const } : filters
+    variant === 'drawer' && filters.kind !== 'cme'
+      ? {
+          ...filters,
+          kind: 'cme' as const,
+          market: markets.cme.includes(filters.market) ? filters.market : ('all' as const),
+        }
+      : filters
   const query = useGapList(ledgerQuery(effective, showMinor), { refetchInterval: 60_000 })
   const nameFor = useMemo(
     () => (key: string) => marketLabel(key, instruments).symbol,

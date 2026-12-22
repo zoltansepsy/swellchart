@@ -8,6 +8,7 @@ import { useId } from 'react'
 import { formatDuration } from '@/features/gaps/format'
 import {
   MIN_SECONDS,
+  followUp,
   stepPoints,
   xDomain,
   xTicks,
@@ -130,9 +131,11 @@ export function SurvivalChart({
               />
               {series.map((s) => {
                 const points = stepPoints(s.group.curve ?? [])
-                // The curve runs on to the right edge at its last level.
+                // The curve runs on at its last level to the end of its own follow-up, no further:
+                // Kaplan–Meier says nothing past it.
                 const last = points.at(-1)
-                if (last && last.x < domain[1]) points.push({ x: domain[1], y: last.y })
+                const end = Math.min(domain[1], followUp(s.group))
+                if (last && last.x < end) points.push({ x: end, y: last.y })
                 return (
                   <LinePath
                     key={s.key}

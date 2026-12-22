@@ -7,6 +7,7 @@ import {
   rateCell,
   statsQuery,
   stepPoints,
+  followUp,
   xDomain,
   xTicks,
   type Population,
@@ -99,10 +100,27 @@ describe('curve helpers', () => {
     ])
   })
 
-  it('runs the x domain to the longest curve, at least a day', () => {
+  it('runs the x domain to the longest follow-up, at least an hour', () => {
     const series = buildSeries(fixtureStats('none'), session, 'none')
     expect(xDomain(series)).toEqual([60, 400 * 86_400])
-    expect(xDomain([])).toEqual([60, 86_400])
+    expect(xDomain([])).toEqual([60, 3600])
+  })
+
+  it('follows the data: a population followed 20 days ends there, whatever the horizons', () => {
+    const stats = fixtureStats('none')
+    const g = stats.groups[0]!
+    const rates = g.rates.map((r) => (r.horizon === 'to_date' ? { ...r, seconds: 20 * 86_400 } : r))
+    const short = { ...stats, groups: [{ ...g, rates, curve: g.curve!.slice(0, 5) }] }
+    const series = buildSeries(short, session, 'none')
+    expect(followUp(series[0]!.group)).toBe(20 * 86_400)
+    expect(xDomain(series)).toEqual([60, 20 * 86_400])
+  })
+
+  it('a curve with no to-date horizon ends at its last step', () => {
+    const g = fixtureStats('none').groups[0]!
+    expect(followUp({ ...g, rates: g.rates.filter((r) => r.horizon !== 'to_date') })).toBe(
+      400 * 86_400,
+    )
   })
 
   it('ticks only inside the domain', () => {
