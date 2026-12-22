@@ -29,12 +29,12 @@ export function venueLabel(venue: string): string {
 }
 
 /** "Binance spot", "CME continuous". */
-export function instrumentLabel(i: Instrument): string {
+export function instrumentLabel(i: Pick<Instrument, 'venue' | 'kind'>): string {
   return `${venueLabel(i.venue)} ${i.kind}`
 }
 
 /** "BTCUSDT · Binance spot". */
-export function instrumentName(i: Instrument): string {
+export function instrumentName(i: Pick<Instrument, 'symbol' | 'venue' | 'kind'>): string {
   return `${i.symbol} · ${instrumentLabel(i)}`
 }
 

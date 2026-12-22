@@ -549,6 +549,10 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET | `/backtests/{id}` | Backtest report |
 | GET, PUT | `/settings` | Read and change the signed-in user's own settings |
 | GET, PUT | `/analysis-settings` | Read the shared analysis settings; change them (admin) |
+| GET | `/settings/defaults`, `/analysis-settings/defaults` | The code's default settings, for showing and resetting a field |
+| GET, PUT | `/watchlist` | The signed-in user's followed instruments (among the watched ones) |
+| GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
+| PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |
 | GET | `/me` | The signed-in member: role, and whether the one-time password is still to be replaced |
 | POST | `/me/password-changed` | Called by the web app once the user has chosen their own password |
 | GET, POST | `/admin/users` | List members; invite one with a one-time password (admin) |

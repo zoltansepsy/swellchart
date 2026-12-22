@@ -14,6 +14,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, ValidationError
 
 from swellchart.api.auth import AdminDep, SignedInDep, UserDep
+from swellchart.api.watchlist import REQUIRED_WATCHED, setting_value
+from swellchart.data.store import MarketReader, get_market_reader
 from swellchart.db import (
     AnalysisSettingsStore,
     UserSettingsStore,
@@ -72,6 +74,33 @@ def _apply[S: (AnalysisSettings, UserSettings)](
         ) from exc
 
 
+def _require_watched(
+    settings: AnalysisSettings, changes: dict[str, Any], reader: MarketReader
+) -> None:
+    """The plan instrument and the BTC wave series must be watched instruments: an unwatched one
+    could not be followed, and /admin/instruments would refuse to unwatch what names it."""
+    named = [
+        path
+        for path in REQUIRED_WATCHED
+        if isinstance(changes.get(path.split(".")[0]), dict)
+        and path.split(".")[1] in changes[path.split(".")[0]]
+    ]
+    if not named:
+        return
+    watched = {i.key for i in reader.instruments() if i.watched}
+    issues = [
+        {
+            "type": "value_error",
+            "loc": path.split("."),
+            "msg": f"Not a watched instrument: {setting_value(settings, path)}",
+        }
+        for path in named
+        if setting_value(settings, path) not in watched
+    ]
+    if issues:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, issues)
+
+
 # The signed-in user ---------------------------------------------------------------------------
 
 
@@ -115,6 +144,13 @@ def read_settings(member: UserDep, store: UserStoreDep) -> UserSettings:
     return UserSettings.from_overrides(store.load_overrides(member.user_id))
 
 
+@router.get("/settings/defaults", tags=["settings"])
+def read_settings_defaults(_: UserDep) -> UserSettings:
+    """The code's defaults. A client shows them and resets a field by PUTting the default back:
+    a saved value equal to its default is not stored, so the field follows the code again."""
+    return UserSettings()
+
+
 @router.put("/settings", tags=["settings"])
 def update_settings(
     member: UserDep, store: UserStoreDep, changes: Annotated[dict[str, Any], Body()]
@@ -135,11 +171,20 @@ def read_analysis_settings(_: UserDep, store: AnalysisStoreDep) -> AnalysisSetti
     return AnalysisSettings.from_overrides(store.load_overrides())
 
 
+@router.get("/analysis-settings/defaults", tags=["settings"])
+def read_analysis_settings_defaults(_: UserDep) -> AnalysisSettings:
+    return AnalysisSettings()
+
+
 @router.put("/analysis-settings", tags=["settings"])
 def update_analysis_settings(
-    _: AdminDep, store: AnalysisStoreDep, changes: Annotated[dict[str, Any], Body()]
+    _: AdminDep,
+    store: AnalysisStoreDep,
+    reader: Annotated[MarketReader, Depends(get_market_reader)],
+    changes: Annotated[dict[str, Any], Body()],
 ) -> AnalysisSettings:
     settings = _apply(AnalysisSettings, store.load_overrides(), changes)
+    _require_watched(settings, changes, reader)
     store.save_overrides(settings.model_dump(mode="json", exclude_defaults=True))
     return settings
 

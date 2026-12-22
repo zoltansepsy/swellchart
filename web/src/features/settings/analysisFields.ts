@@ -1,0 +1,376 @@
+/**
+ * The shared analysis settings form (admin). Mirrors SwingSettings, WaveSettings, GapSettings,
+ * DataSettings and CopilotSettings in backend/src/swellchart/settings.py, bounds included.
+ */
+import type { FormPage } from './form/fields'
+
+const SENSITIVITY = /^\d+(\.\d+)?(%|atr)$/
+
+export const ANALYSIS_PAGES: FormPage[] = [
+  {
+    id: 'swings',
+    label: 'Swings',
+    groups: [
+      {
+        fields: [
+          { path: 'swings.atr_period', label: 'ATR period', kind: 'integer', unit: 'bars', ge: 2 },
+          {
+            path: 'swings.atr_multiples',
+            label: 'ATR multiples',
+            help: 'ZigZag reversal sizes, coarse to fine.',
+            kind: 'numberList',
+            unit: '× ATR',
+            gt: 0,
+          },
+          {
+            path: 'swings.percent_levels',
+            label: 'Percent levels',
+            help: 'ZigZag reversal sizes on 1d and 1w.',
+            kind: 'percentList',
+            gt: 0,
+            lt: 1,
+          },
+          {
+            path: 'swings.sensitivity',
+            label: 'Sensitivity per timeframe',
+            help: 'Coarse, medium and fine: a reversal such as 10% or an ATR multiple such as 2.5atr.',
+            kind: 'record',
+            record: {
+              keys: 'timeframes',
+              item: 'triple',
+              pattern: SENSITIVITY,
+              patternHint: 'Use 10% or 2.5atr',
+            },
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'waves',
+    label: 'Waves',
+    groups: [
+      {
+        title: 'Search',
+        fields: [
+          {
+            path: 'waves.beam_width',
+            label: 'Beam width',
+            help: 'Partial counts kept at each search step.',
+            kind: 'integer',
+            ge: 1,
+          },
+          {
+            path: 'waves.stored_per_timeframe',
+            label: 'Counts stored per timeframe',
+            kind: 'integer',
+            ge: 1,
+          },
+          {
+            path: 'waves.shown_per_timeframe',
+            label: 'Counts shown per timeframe',
+            kind: 'integer',
+            ge: 1,
+          },
+          {
+            path: 'waves.max_anchors_per_timeframe',
+            label: 'Anchors per timeframe',
+            help: 'Starting pivots the search tries.',
+            kind: 'integer',
+            ge: 1,
+          },
+          {
+            path: 'waves.search_budget_seconds',
+            label: 'Search time budget',
+            kind: 'number',
+            unit: 's',
+            gt: 0,
+          },
+        ],
+      },
+      {
+        title: 'Scoring',
+        fields: [
+          {
+            path: 'waves.fib_sigma',
+            label: 'Fibonacci σ',
+            help: 'How closely ratios must match Fibonacci levels.',
+            kind: 'number',
+            gt: 0,
+            calibrate: true,
+          },
+          {
+            path: 'waves.confidence_temperature',
+            label: 'Confidence temperature',
+            kind: 'number',
+            gt: 0,
+            calibrate: true,
+          },
+          {
+            path: 'waves.flat_min_b_retracement',
+            label: 'Flat: minimum wave B retracement',
+            kind: 'percent',
+            ge: 0.5,
+            le: 1,
+          },
+          {
+            path: 'waves.guideline_weights',
+            label: 'Guideline weights',
+            help: 'Set by calibration runs (M7). Empty means equal weights.',
+            kind: 'readonly',
+            format: (value) =>
+              Object.keys((value ?? {}) as object).length === 0 ? 'Equal weights' : 'Calibrated',
+          },
+        ],
+      },
+      {
+        title: 'Invalidation and targets',
+        fields: [
+          {
+            path: 'waves.invalidation_trigger',
+            label: 'Invalidation trigger',
+            kind: 'select',
+            options: [
+              { value: 'trade_through', label: 'Trade through' },
+              { value: 'close_beyond', label: 'Close beyond' },
+            ],
+          },
+          {
+            path: 'waves.target_cluster_min_pct',
+            label: 'Target cluster width, minimum',
+            kind: 'percent',
+            ge: 0,
+          },
+          {
+            path: 'waves.target_cluster_atr_multiple',
+            label: 'Target cluster width, ATR',
+            help: 'The wider of the two is used.',
+            kind: 'number',
+            unit: '× ATR',
+            ge: 0,
+          },
+          {
+            path: 'waves.price_scale',
+            label: 'Price scale per degree',
+            kind: 'record',
+            record: {
+              keys: 'degrees',
+              item: 'select',
+              options: [
+                { value: 'log', label: 'Log' },
+                { value: 'linear', label: 'Linear' },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'gaps',
+    label: 'Gaps',
+    groups: [
+      {
+        title: 'CME gaps',
+        fields: [
+          {
+            path: 'gaps.markets',
+            label: 'Gap markets',
+            help: 'CME roots such as BTC, ES.',
+            kind: 'textList',
+            upper: true,
+          },
+          {
+            path: 'gaps.min_session_gap_pct',
+            label: 'Minimum weekend or holiday gap',
+            kind: 'percent',
+            ge: 0,
+            calibrate: true,
+          },
+          {
+            path: 'gaps.min_maintenance_gap_pct',
+            label: 'Minimum maintenance-window gap',
+            kind: 'percent',
+            ge: 0,
+            calibrate: true,
+          },
+          {
+            path: 'gaps.seed_match_tolerance_pct',
+            label: 'Seed match tolerance',
+            kind: 'percent',
+            ge: 0,
+          },
+        ],
+      },
+      {
+        title: 'Fair value gaps',
+        fields: [
+          {
+            path: 'gaps.min_fvg_atr_multiple',
+            label: 'Minimum FVG height',
+            kind: 'number',
+            unit: '× ATR(14)',
+            ge: 0,
+          },
+          { path: 'gaps.fvg_timeframes', label: 'FVG timeframes', kind: 'timeframeSet' },
+          {
+            path: 'gaps.fvg_max_age_bars',
+            label: 'Hide FVGs older than',
+            kind: 'record',
+            unit: 'bars',
+            record: { keys: 'timeframes', item: 'integer', ge: 1 },
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'data',
+    label: 'Data',
+    groups: [
+      {
+        title: 'Instruments and history',
+        fields: [
+          {
+            path: 'data.timeframes',
+            label: 'Analysis timeframes',
+            kind: 'timeframeSet',
+            minItems: 1,
+          },
+          {
+            path: 'data.wave_series_btc',
+            label: 'BTC wave series',
+            kind: 'instrument',
+            watchedOnly: true,
+          },
+          {
+            path: 'data.wave_series_btc_history',
+            label: 'BTC history before the wave series',
+            kind: 'instrument',
+          },
+          {
+            path: 'data.plan_instrument',
+            label: 'Plan instrument',
+            help: 'Must be watched: members follow it for plans.',
+            kind: 'instrument',
+            watchedOnly: true,
+          },
+          {
+            path: 'data.one_minute_days_in_postgres',
+            label: '1m bars kept in Postgres',
+            help: 'Older 1m history lives in Parquet.',
+            kind: 'integer',
+            unit: 'days',
+            ge: 1,
+          },
+          { path: 'data.backfill_start', label: 'Backfill start', kind: 'date' },
+          {
+            path: 'data.analysis_lookback_bars',
+            label: 'Analysis lookback',
+            kind: 'integer',
+            unit: 'bars',
+            ge: 100,
+          },
+        ],
+      },
+      {
+        title: 'Live feeds',
+        description: 'Applies when the worker restarts.',
+        fields: [
+          {
+            path: 'data.live_overlap_minutes',
+            label: 'Live overlap',
+            help: 'Each poll re-requests this many stored minutes, so a revised or late minute is stored again.',
+            kind: 'integer',
+            unit: 'min',
+            ge: 0,
+            le: 60,
+          },
+          {
+            path: 'data.hole_check_hours',
+            label: 'Hole check window',
+            help: 'Every 10 minutes the worker re-fetches the missing minutes of this trailing window once.',
+            kind: 'integer',
+            unit: 'hours',
+            ge: 1,
+            le: 336,
+          },
+          {
+            path: 'data.dispatch_settle_seconds',
+            label: 'Settle time before analysis',
+            help: "Wait after a bar closes so the other venue's same minute is in first.",
+            kind: 'number',
+            unit: 's',
+            ge: 0,
+            le: 120,
+          },
+        ],
+      },
+      {
+        title: 'Data quality',
+        description: 'Applies when the worker restarts.',
+        fields: [
+          {
+            path: 'data.spike_atr_multiple',
+            label: 'Spike threshold',
+            kind: 'number',
+            unit: '× ATR(14)',
+            gt: 0,
+          },
+          {
+            path: 'data.spike_confirm_ratio',
+            label: 'Spike confirmation',
+            help: "A peer's range must be at least this share of the bar's.",
+            kind: 'percent',
+            gt: 0,
+            le: 1,
+          },
+          {
+            path: 'data.spike_peers',
+            label: 'Spike peers',
+            kind: 'record',
+            record: { keys: 'own', item: 'textList', instrumentKeys: true },
+          },
+          {
+            path: 'data.hole_check_instruments',
+            label: 'Hole-checked instruments',
+            kind: 'textList',
+            instrumentKeys: true,
+          },
+          {
+            path: 'data.stale_after_bars',
+            label: 'Stale after',
+            kind: 'number',
+            unit: 'bars',
+            gt: 0,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'copilot',
+    label: 'Copilot',
+    groups: [
+      {
+        fields: [
+          { path: 'copilot.model', label: 'Model', kind: 'text' },
+          {
+            path: 'copilot.max_candles_per_tool_call',
+            label: 'Candles per tool call',
+            kind: 'integer',
+            unit: 'bars',
+            ge: 1,
+          },
+          {
+            path: 'copilot.max_messages_per_user_per_day',
+            label: 'Messages per user per day',
+            help: 'One shared cap, counted per user.',
+            kind: 'integer',
+            ge: 0,
+          },
+        ],
+      },
+    ],
+  },
+]

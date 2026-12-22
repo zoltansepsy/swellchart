@@ -13,4 +13,6 @@ export const queryKeys = {
   plans: ['plans'],
   alerts: ['alerts'],
   settings: ['settings'],
+  watchlist: ['watchlist'],
+  members: ['members'],
 } as const

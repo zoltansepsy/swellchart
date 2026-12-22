@@ -139,6 +139,97 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Owner questions settled with the defaults.** Run the first full backfill once per environment.
   Only the latest mark price is stored (no 1m mark-price bars).
 
+## 2026-12-21 · Settings screen (UI·2, #13)
+
+- **No separate mockup** (decided by the orchestrator): the screen is designed from the spec, the
+  tokens and shadcn/ui, and reviewed in Storybook and on the pull request's Vercel preview.
+- **Sections are sub-routes**, `/settings/:section`: account, risk, filters, fees, alerts,
+  display, instruments, telegram, and for admins analysis, watched and members. Desktop and tablet
+  show a section list beside the section (`/settings` opens Account); a phone shows the list at
+  `/settings` and one section per page with a back link. A trader never sees the admin sections;
+  their URLs and unknown ones go back to `/settings`. Traders do not see the shared analysis
+  settings, as the spec says, although the API lets every member read them.
+- **Forms are plain React state driven by one field table per section** (`personalFields.ts`,
+  `analysisFields.ts`), not react-hook-form and zod: the table holds labels, units, help and the
+  bounds of `settings.py`, and the API's 422 stays the authority. A test fails when a setting has
+  no field in the table, and a backend test keeps `web/src/test/settings-defaults.json` equal to
+  the code's defaults, so adding a setting means adding its field. To regenerate the JSON after a
+  setting changes, from `backend/`:
+  `uv run python -c "import json; from swellchart.settings import AnalysisSettings, UserSettings; print(json.dumps({'user': UserSettings().model_dump(mode='json'), 'analysis': AnalysisSettings().model_dump(mode='json')}, indent=2))" > ../web/src/test/settings-defaults.json`
+  then `corepack pnpm prettier --write src/test/settings-defaults.json` in `web/`.
+- **Each section saves with an explicit Save** and sends only the fields that changed. Nothing is
+  shown as saved before the server accepts it. A refetch (for example after a Realtime reconnect)
+  never overwrites an unsaved edit, and leaving a section with unsaved changes asks first.
+- **Units:** shares are stored as fractions and shown as percentages (risk, margin budget, fees,
+  slippage, gap thresholds); confidences stay decimals from 0 to 1, because they are rankings, not
+  probabilities. Conversions round to 12 significant digits. Inputs accept a comma as the decimal
+  separator (phone keypads in many locales); grouping commas are read only in Account equity and in
+  whole-number fields (`25,000`, `1,000`), see below. Lists are separated by commas or spaces and
+  use a full stop for decimals.
+- **Defaults come from the API:** `GET /settings/defaults` and `GET /analysis-settings/defaults`
+  return the code's defaults. Reset puts the default value back with PUT; a value equal to its
+  default is not stored, so the field follows the code again.
+- **A comma is a decimal point in every decimal field except Account equity**, where it may group
+  thousands (`25,000`, never a group after a leading zero). Whole-number fields have no decimal part,
+  so there `1,000` is 1000 while `1,5` and `0,055` are refused as not whole. Spaces inside a number
+  are ignored only where grouping is read (`25 000`); in a decimal field `0 055` is refused. Reading `0,055` as 55 would turn a 0.055% fee into
+  55%, so grouping is opt-in per field (`grouping` in the field table).
+- **A refused save moves you to the problem:** the Analysis tabs are controlled, a blocked or
+  refused save selects the first tab with an error and focuses that field, and an alert says what to
+  fix ("Fix 1 field on Waves"). A field disabled by its switch (`enabledWhen`) is not checked and
+  its edit is not sent.
+- **The plan instrument and the BTC wave series must be watched instruments:** `PUT
+  /analysis-settings` refuses (422, at `data.plan_instrument` or `data.wave_series_btc`) a key that
+  is not watched, and the UI offers only watched instruments for those two fields (all instruments
+  for `data.wave_series_btc_history`). Together with the 409 on unwatching, the two can never
+  disagree.
+- **Live-feed and data-quality settings apply when the worker restarts:** the worker reads the
+  analysis settings once at start, so those two groups say so. Reloading them live can be a later
+  issue.
+- **Dialogs that return a one-time password ignore closing while the request runs** (Escape, outside
+  click, Cancel, the close button), because closing would discard a password the server has
+  already created.
+- **Dict-valued settings merge key by key**, so a key can never be removed through PUT. The UI
+  edits the values of existing keys only (sensitivity, price scale, FVG age, spike peers), and
+  `waves.guideline_weights` is read-only (set by calibration, M7).
+- **UI-only checks** where the backend accepts any string: sensitivity thresholds (`10%` or
+  `2.5atr`), `data.backfill_start` (a date), instrument keys in lists (known instruments).
+- **The 2% cap:** the risk cap cannot exceed 2% and risk per trade cannot exceed the cap; both are
+  checked before saving, and the API checks again.
+- **Time zones:** the picker lists the browser's IANA zones plus UTC, with each zone's current
+  offset, and can take this device's zone. The API's tzdata list decides what is valid. Quiet hours
+  off is `null`; switched on they start at 23:00-07:00; they span midnight when the start is later
+  than the end, and equal times are refused.
+- **Followed instruments:** `GET /watchlist` and `PUT /watchlist` with `{"instruments": [keys]}`.
+  PUT replaces the user's set among the watched instruments; an unknown or unwatched key is a 422
+  `{"code": "not_watched", "message"}` and nothing changes. Each switch saves at once, one at a
+  time.
+- **Decided by the owner: a new member follows no instruments**, and Settings tells them they get
+  no plans or alerts until they pick some (a notice on Followed instruments). Reversible: seeding
+  default follows at invite time would be a small change in `users.invite`.
+- **Watched instruments:** `GET /admin/instruments` lists every instrument with `watched` and
+  `required_by`; `PUT /admin/instruments/{key}` with `{"watched": bool}` changes it (404 for an
+  unknown key). An instrument the analysis settings name (`data.wave_series_btc`,
+  `data.plan_instrument`) cannot be unwatched (409) until that setting changes. Unwatching asks
+  first. No event is written; members see the change at their next instruments refresh, and the
+  worker when it next reads the instruments (#9, #10).
+- **Decided by the owner: unwatching keeps who follows it.** The `user_watchlist` rows stay,
+  hidden (every read filters on `instrument.watched`), and come back if the instrument is watched
+  again, so an admin's shared change never deletes personal choices.
+- **Members in Settings:** invite (email, name, role), reset sign-in and remove, each confirmed.
+  The one-time password is shown once in a dialog that closes only with Done, with a Copy button;
+  it is never kept in the query or mutation cache. Admins, including yourself, have no actions:
+  they are reset or removed with `swellchart-admin`.
+- **Decided by the owner: an admin may invite another admin** from Settings (the API allows it),
+  with a warning ("Admins can only be reset or removed from the command line"); Trader is
+  preselected.
+- **The Account section states the spec's two limits** (the owner can see the database; a reset
+  gives the admin a working password), as Users and access asks.
+- **Telegram** is a placeholder until #26; the Bybit connection (#35-#37) will be one more section.
+- **Theme and palette stay settings of this device** (Display > This device); `show_minor_gaps`
+  is saved to the account.
+- **Postgres repository tests** are now every `tests/test_*_pg.py` file, in CI and the README.
+
 ## 2026-12-21 · App shell (UI·1, #8)
 
 - **No separate mockup for the shell** (decided by the orchestrator). It is designed straight from the

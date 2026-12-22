@@ -111,7 +111,7 @@ jobs:
         env:
           SWELLCHART_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: |
-          uv run pytest tests/test_data_store_pg.py tests/test_crypto_store_pg.py -v -rs | tee "$RUNNER_TEMP/pg-tests.log"
+          uv run pytest tests/test_*_pg.py -v -rs | tee "$RUNNER_TEMP/pg-tests.log"
           if grep -qi "skipped" "$RUNNER_TEMP/pg-tests.log"; then
             echo "The Postgres repository tests were skipped" >&2
             exit 1

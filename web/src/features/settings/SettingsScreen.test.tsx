@@ -1,0 +1,102 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { fakeApi } from '@/test/fakeApi'
+import { resetStores } from '@/test/fixtures'
+import { setViewport } from '@/test/media'
+import { seedError, seedPending } from '@/test/seed'
+import { SettingsHarness } from '@/test/SettingsHarness'
+import { settingsKeys } from '@/features/settings/queries'
+import { ApiError } from '@/lib/api'
+
+beforeEach(resetStores)
+afterEach(() => vi.unstubAllGlobals())
+
+describe('on desktop', () => {
+  it('shows Account at /settings and the personal sections only to a trader', async () => {
+    render(<SettingsHarness path="/settings" />)
+    const nav = await screen.findByRole('navigation', { name: 'Settings sections' })
+    expect(screen.getByRole('heading', { name: 'Account' })).toBeInTheDocument()
+    expect(within(nav).getByText('Your settings')).toBeInTheDocument()
+    expect(within(nav).queryByText('Admin')).not.toBeInTheDocument()
+    expect(within(nav).queryByRole('link', { name: 'Members' })).not.toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: 'Account' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+  })
+
+  it('sends a trader away from an admin section and from an unknown one', async () => {
+    render(<SettingsHarness path="/settings/members" />)
+    expect(await screen.findByRole('heading', { name: 'Account' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Invite member' })).not.toBeInTheDocument()
+  })
+
+  it('shows an admin the admin sections', async () => {
+    render(<SettingsHarness path="/settings" role="admin" />)
+    const nav = await screen.findByRole('navigation', { name: 'Settings sections' })
+    for (const name of ['Analysis settings', 'Watched instruments', 'Members'])
+      expect(within(nav).getByRole('link', { name })).toBeInTheDocument()
+    await userEvent.click(within(nav).getByRole('link', { name: 'Members' }))
+    expect(await screen.findByRole('button', { name: 'Invite member' })).toBeInTheDocument()
+  })
+
+  it('states the two limits on the Account page', async () => {
+    render(<SettingsHarness path="/settings/account" />)
+    expect(await screen.findByText(/technically see everything/)).toBeInTheDocument()
+    expect(screen.getByText(/you would notice/)).toBeInTheDocument()
+  })
+
+  it('asks before leaving a page with unsaved changes', async () => {
+    render(<SettingsHarness path="/settings/risk" />)
+    await userEvent.type(await screen.findByRole('textbox', { name: /^Max leverage/ }), '0')
+    await userEvent.click(screen.getByRole('link', { name: 'Fees and slippage' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Leave without saving?' })
+    expect(dialog).toHaveTextContent('Your changes to Risk and sizing will be lost.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }))
+    expect(screen.getByRole('textbox', { name: /^Max leverage/ })).toHaveValue('50')
+    await userEvent.click(screen.getByRole('link', { name: 'Fees and slippage' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
+    expect(await screen.findByRole('textbox', { name: /^Fee per side/ })).toBeInTheDocument()
+  })
+
+  it('shows loading and error states', async () => {
+    const { unmount } = render(
+      <SettingsHarness path="/settings/risk" seed={(c) => seedPending(c, settingsKeys.mine)} />,
+    )
+    expect(await screen.findByRole('status', { name: 'Loading settings' })).toBeInTheDocument()
+    unmount()
+    render(
+      <SettingsHarness
+        path="/settings/risk"
+        seed={(c) => seedError(c, settingsKeys.mine, new ApiError(503, 'Database is down'))}
+      />,
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent('Database is down')
+  })
+})
+
+describe('on a phone', () => {
+  beforeEach(() => setViewport({ width: 390, height: 844, coarse: true }))
+
+  it('lists the sections at /settings and shows one with a back link', async () => {
+    render(<SettingsHarness path="/settings" />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument()
+    expect(screen.getByText('Signed in as Trader · Trader')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: /Risk and sizing/ }))
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Risk and sizing' }),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('link', { name: /Settings/ }))
+    expect(await screen.findByRole('link', { name: /Risk and sizing/ })).toBeInTheDocument()
+  })
+
+  it('works without waiting for the network', async () => {
+    fakeApi({})
+    render(<SettingsHarness path="/settings/risk" />)
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: /^Max leverage/ })).toBeVisible(),
+    )
+  })
+})

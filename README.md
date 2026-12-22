@@ -71,7 +71,7 @@ uv run swellchart-admin remove <user id>   # deletes the account and all of its 
 
 Pass the one-time password on privately (not by email). At first sign-in the user enrolls an
 authenticator app and chooses their own password; until then the API answers only `/me` and the
-call that confirms the new password. The same actions are on the API under `/admin/users`, for
+call that confirms the new password. The same actions are in Settings → Members and on the API under `/admin/users`, for
 traders only: admins are reset or removed with this command.
 
 ## Market data
@@ -110,13 +110,13 @@ The same checks run in CI (`.github/workflows/ci.yml`):
 supabase db start && supabase db lint --schema public,private --level warning --fail-on error
 ```
 
-The repository tests (`backend/tests/test_data_store_pg.py`, `test_crypto_store_pg.py`) need a database and are skipped
+The repository tests (`backend/tests/test_*_pg.py`) need a database and are skipped
 without one. With `supabase db start` running, and the pgTAP tests alongside:
 
 ```sh
 supabase test db
 (cd backend && SWELLCHART_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
-  uv run pytest tests/test_data_store_pg.py tests/test_crypto_store_pg.py)
+  uv run pytest tests/test_*_pg.py)
 ```
 
 ## Visual tests

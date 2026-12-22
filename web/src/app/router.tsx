@@ -25,7 +25,7 @@ export const appScreens: RouteObject[] = [
     lazy: async () => ({ Component: (await import('@/features/gaps/GapsScreen')).GapsScreen }),
   },
   {
-    path: 'settings',
+    path: 'settings/:section?',
     lazy: async () => ({
       Component: (await import('@/features/settings/SettingsScreen')).SettingsScreen,
     }),

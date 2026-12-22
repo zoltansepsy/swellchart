@@ -1,0 +1,318 @@
+/**
+ * The personal settings forms. Mirrors RiskSettings, AlertSettings and DisplaySettings in
+ * backend/src/swellchart/settings.py (bounds included); a test fails when a setting has no field.
+ */
+import type { FormPage } from './form/fields'
+import { clean } from './form/units'
+
+export const RISK_PAGE: FormPage = {
+  id: 'risk',
+  label: 'Risk and sizing',
+  groups: [
+    {
+      title: 'Equity',
+      fields: [
+        {
+          path: 'risk.equity_source',
+          label: 'Equity source',
+          help: 'Manual. Your Bybit account equity becomes an option after v1.',
+          kind: 'readonly',
+          format: () => 'Manual',
+        },
+        {
+          path: 'risk.account_equity_usd',
+          label: 'Account equity',
+          help: "What plans are sized against. Plans can't be sized without it.",
+          kind: 'number',
+          unit: 'USD',
+          nullable: true,
+          grouping: true,
+          gt: 0,
+          hint: (get) => {
+            const equity = get('risk.account_equity_usd')
+            const risk = get('risk.risk_per_trade')
+            if (typeof equity !== 'number' || typeof risk !== 'number') return null
+            const usd = (equity * risk).toLocaleString('en-US', { maximumFractionDigits: 2 })
+            return `= ${usd} USD per plan at ${clean(risk * 100)}%`
+          },
+        },
+      ],
+    },
+    {
+      title: 'Risk per plan',
+      fields: [
+        {
+          path: 'risk.risk_per_trade',
+          label: 'Risk per trade',
+          help: 'Share of equity a plan loses if its stop is hit, fees and slippage included.',
+          kind: 'percent',
+          gt: 0,
+          maxFrom: 'risk.risk_per_trade_cap',
+        },
+        {
+          path: 'risk.risk_per_trade_cap',
+          label: 'Risk cap',
+          help: "Your own ceiling. Never more than 2%: Swellchart's hard cap.",
+          kind: 'percent',
+          gt: 0,
+          le: 0.02,
+        },
+        {
+          path: 'risk.portfolio_risk_warning',
+          label: 'Portfolio risk warning',
+          help: 'Warn when the risk of all armed plans together exceeds this.',
+          kind: 'percent',
+          gt: 0,
+        },
+      ],
+    },
+    {
+      title: 'Leverage and margin',
+      fields: [
+        {
+          path: 'risk.max_leverage',
+          label: 'Max leverage',
+          help: 'Sizing never uses more. Bybit allows up to 150× on BTCUSDT.',
+          kind: 'number',
+          unit: '×',
+          ge: 1,
+          le: 1000,
+        },
+        {
+          path: 'risk.margin_budget_per_trade',
+          label: 'Margin budget per trade',
+          help: 'Most of your equity one plan may tie up as margin.',
+          kind: 'percent',
+          gt: 0,
+          le: 1,
+        },
+        {
+          path: 'risk.liquidation_safety_multiple',
+          label: 'Liquidation safety',
+          help: 'Liquidation must be at least this many stop distances from entry.',
+          kind: 'number',
+          unit: '× stop distance',
+          ge: 1,
+        },
+        {
+          path: 'risk.margin_mode',
+          label: 'Margin mode',
+          help: 'Isolated. Plans assume isolated margin.',
+          kind: 'readonly',
+          format: () => 'Isolated',
+        },
+      ],
+    },
+    {
+      title: 'Stop and funding',
+      fields: [
+        {
+          path: 'risk.stop_buffer_atr_multiple',
+          label: 'Stop buffer',
+          help: 'The stop sits beyond the invalidation price by the larger of this and the minimum below.',
+          kind: 'number',
+          unit: '× ATR(14)',
+          ge: 0,
+        },
+        {
+          path: 'risk.stop_buffer_min_pct',
+          label: 'Stop buffer, minimum',
+          help: 'Of the invalidation price.',
+          kind: 'percent',
+          ge: 0,
+        },
+        {
+          path: 'risk.default_holding_days_for_funding',
+          label: 'Holding time for funding',
+          help: 'Used when a scenario has no time projection.',
+          kind: 'number',
+          unit: 'days',
+          gt: 0,
+        },
+      ],
+    },
+  ],
+}
+
+export const FILTERS_PAGE: FormPage = {
+  id: 'filters',
+  label: 'Plan filters',
+  groups: [
+    {
+      fields: [
+        {
+          path: 'risk.min_reward_to_risk',
+          label: 'Min reward-to-risk',
+          help: 'To the first target, net of fees and slippage.',
+          kind: 'number',
+          unit: 'R',
+          gt: 0,
+        },
+        {
+          path: 'risk.min_relative_confidence',
+          label: 'Min relative confidence',
+          help: 'A ranking from 0 to 1, not a probability.',
+          kind: 'number',
+          ge: 0,
+          le: 1,
+          calibrate: true,
+        },
+        {
+          path: 'risk.max_opposing_confidence',
+          label: 'Opposing scenario limit',
+          help: 'No plan while a higher-degree opposing scenario is above this, unless it is labelled counter-trend.',
+          kind: 'number',
+          ge: 0,
+          le: 1,
+        },
+      ],
+    },
+  ],
+}
+
+export const FEES_PAGE: FormPage = {
+  id: 'fees',
+  label: 'Fees and slippage',
+  groups: [
+    {
+      fields: [
+        {
+          path: 'risk.fee_per_side',
+          label: 'Fee per side',
+          help: 'Set it to your Bybit fee tier.',
+          kind: 'percent',
+          ge: 0,
+        },
+        {
+          path: 'risk.slippage',
+          label: 'Slippage',
+          help: "Assumed on the stop's market exit.",
+          kind: 'percent',
+          ge: 0,
+        },
+      ],
+    },
+  ],
+}
+
+export const ALERTS_PAGE: FormPage = {
+  id: 'alerts',
+  label: 'Alerts',
+  groups: [
+    {
+      title: 'What to alert',
+      fields: [
+        { path: 'alerts.new_plan', label: 'New trade plan', kind: 'toggle' },
+        {
+          path: 'alerts.plan_entry_zone',
+          label: "Price enters a plan's entry zone",
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.scenario_invalidated_top_n',
+          label: 'Scenario invalidated',
+          help: 'For the top N counts per timeframe. 0 turns it off.',
+          kind: 'integer',
+          unit: 'top per timeframe',
+          ge: 0,
+        },
+        { path: 'alerts.target_reached', label: 'Target zone reached', kind: 'toggle' },
+        { path: 'alerts.gap_filled', label: 'CME gap partly or fully filled', kind: 'toggle' },
+        { path: 'alerts.new_primary_gap', label: 'New primary gap', kind: 'toggle' },
+        {
+          path: 'alerts.minor_gaps',
+          label: 'Minor gaps',
+          help: 'Daily maintenance-break gaps.',
+          kind: 'toggle',
+        },
+      ],
+    },
+    {
+      title: 'Gap proximity',
+      fields: [
+        {
+          path: 'alerts.gap_proximity',
+          label: 'Price near an open BTC primary gap',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.gap_proximity_pct',
+          label: 'Near means within',
+          kind: 'percent',
+          ge: 0,
+          enabledWhen: (get) => get('alerts.gap_proximity') === true,
+        },
+        {
+          path: 'alerts.gap_proximity_rearm_pct',
+          label: 'Re-arm after moving away',
+          kind: 'percent',
+          ge: 0,
+          enabledWhen: (get) => get('alerts.gap_proximity') === true,
+        },
+      ],
+    },
+    {
+      title: 'Delivery',
+      fields: [
+        {
+          path: 'alerts.timezone',
+          label: 'Time zone',
+          help: 'Quiet hours and the daily brief use it.',
+          kind: 'timezone',
+        },
+        {
+          path: 'alerts.quiet_hours',
+          label: 'Quiet hours',
+          help: 'No alerts between these times, except feed and worker health. Spans midnight when From is later than Until.',
+          kind: 'timeRange',
+        },
+        {
+          path: 'alerts.dedupe_window_minutes',
+          label: 'Repeat window',
+          help: 'Identical alerts within this window are sent once.',
+          kind: 'integer',
+          unit: 'min',
+          ge: 0,
+        },
+      ],
+    },
+    {
+      title: 'Daily brief',
+      fields: [
+        {
+          path: 'alerts.daily_brief',
+          label: 'Daily brief',
+          help: 'A short summary by Telegram (from M8).',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.daily_brief_time',
+          label: 'Brief time',
+          kind: 'time',
+          enabledWhen: (get) => get('alerts.daily_brief') === true,
+        },
+      ],
+    },
+  ],
+}
+
+export const DISPLAY_PAGE: FormPage = {
+  id: 'display',
+  label: 'Display',
+  groups: [
+    {
+      title: 'Chart',
+      fields: [
+        { path: 'display.show_minor_gaps', label: 'Show minor gaps on the chart', kind: 'toggle' },
+      ],
+    },
+  ],
+}
+
+export const PERSONAL_PAGES: FormPage[] = [
+  RISK_PAGE,
+  FILTERS_PAGE,
+  FEES_PAGE,
+  ALERTS_PAGE,
+  DISPLAY_PAGE,
+]
