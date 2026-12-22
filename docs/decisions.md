@@ -39,8 +39,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
   Postgres gets one row a year. A failed upload never fails a year; the run then cannot be used for
   tuning. Files of a removed admin's runs stay until deleted by hand.
 - **Cost of a fit** on generated data, one process, tuning included: 3,600 counts and 720 plans
-  took 0.4 s and 219 MB of peak resident memory; 90,000 counts and 18,000 plans 5.8 s and 348 MB
-  (about 200 MB of it the interpreter and libraries). A full run holds more, and was not measured.
+  took 0.4 s and 219 MB of peak resident memory; 90,000 counts and 18,000 plans 5.8 s and 348 MB;
+  360,000 counts and 72,000 plans 20 s and 777 MB. About 200 MB of each is the interpreter and
+  libraries, and the two larger figures include the generated run held in memory (431 MB before the
+  largest fit). A real run was not measured.
 - **Shared, admin-applied, append-only.** `calibration` keeps every change with who, when, the run,
   range, engine version and weights. Applying and reverting add a row. Curves are not analysis
   settings, or `PUT /analysis-settings` could write them without a source. `GET /calibration` also
