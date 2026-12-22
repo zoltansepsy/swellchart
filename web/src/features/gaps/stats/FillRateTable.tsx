@@ -80,7 +80,9 @@ export function FillRateTable({
                 )
               })}
               <TableCell className="price text-right">
-                {s.group.median_seconds === null ? (
+                {s.group.n === 0 ? (
+                  <span className="text-muted-foreground">—</span>
+                ) : s.group.median_seconds === null ? (
                   <span className="text-muted-foreground">not reached</span>
                 ) : (
                   formatDuration(s.group.median_seconds)

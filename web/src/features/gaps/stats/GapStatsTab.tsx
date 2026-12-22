@@ -31,6 +31,11 @@ import { SurvivalChart } from '@/features/gaps/stats/SurvivalChart'
 import { useInstruments } from '@/features/instruments/instruments'
 import type { GapStats, Reconciliation as Report } from '@/lib/gaps'
 
+function untrackedNote(stats: GapStats | undefined): string | undefined {
+  const n = stats?.untracked ?? 0
+  return n > 0 ? `${n} gaps are not tracked yet and are left out.` : undefined
+}
+
 const DEFAULT_MARKET = 'BTC@cme-continuous'
 
 /** Fill statistics for one market and gap type, then the seed reconciliation. */
@@ -125,14 +130,22 @@ export function GapStatsTab() {
           query={stats}
           label="fill statistics"
           skeleton={<CardSkeleton label="fill statistics" />}
-          isEmpty={(s) => s.groups.length === 0}
-          empty={<EmptyState compact icon={Layers} title="No tracked gaps of this kind yet" />}
+          // Groups with nothing tracked (n = 0, only untracked gaps) have no curve to draw.
+          isEmpty={(s) => s.groups.every((g) => g.n === 0)}
+          empty={
+            <EmptyState compact icon={Layers} title="No tracked gaps of this kind yet">
+              {untrackedNote(stats.data)}
+            </EmptyState>
+          }
         >
           {(data) => {
             const series = population ? buildSeries(data, population, split) : []
             return (
               <div className="flex flex-col gap-4">
-                <SurvivalChart series={series} height={mode === 'phone' ? 200 : 240} />
+                <SurvivalChart
+                  series={series.filter((s) => s.group.n > 0)}
+                  height={mode === 'phone' ? 200 : 240}
+                />
                 <div className="overflow-x-auto">
                   <FillRateTable
                     series={series}

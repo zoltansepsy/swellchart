@@ -113,6 +113,60 @@ describe('GapStatsTab', () => {
     ).toBeInTheDocument()
   })
 
+  it('says so when every group is untracked, counting the untracked gaps', async () => {
+    const base = fixtureStats('none')
+    const empty = {
+      ...base,
+      untracked: 12,
+      groups: [
+        {
+          ...base.groups[0]!,
+          n: 0,
+          filled: 0,
+          open: 0,
+          untracked: 12,
+          median_seconds: null,
+          curve: null,
+          rates: base.groups[0]!.rates.map((r) => ({
+            ...r,
+            rate: null,
+            filled: 0,
+            censored: 0,
+            beyond: 0,
+          })),
+        },
+      ],
+    }
+    renderTab((c) =>
+      c.setQueryData(gapKeys.stats(statsQuery('BTC@cme-continuous', session, 'none')), empty),
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'No tracked gaps of this kind yet' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('12 gaps are not tracked yet and are left out.')).toBeInTheDocument()
+  })
+
+  it('draws only the groups with tracked gaps, and keeps an untracked-only group in the table', async () => {
+    const stats = fixtureStats('direction')
+    const down = stats.groups[1]!
+    stats.groups[0] = {
+      ...stats.groups[0]!,
+      n: 0,
+      filled: 0,
+      open: 0,
+      untracked: 5,
+      median_seconds: null,
+      curve: null,
+    }
+    expect(down.n).toBeGreaterThan(0)
+    renderTab((c) => {
+      c.setQueryData(gapKeys.stats(statsQuery('BTC@cme-continuous', session, 'direction')), stats)
+    }, '/gaps?tab=stats&split=direction')
+    const svg = await screen.findByRole('img', { name: /Share of gaps still open/ })
+    expect(svg.querySelector('desc')?.textContent).not.toMatch(/Up gaps/)
+    expect(screen.getByText('+5 untracked')).toBeInTheDocument()
+  })
+
   it('shows "Not built yet" on a 501', async () => {
     renderTab((c) =>
       seedError(

@@ -10,16 +10,16 @@ This document is written for a coding agent. Follow the milestones in order, use
 
 ### Decisions already taken
 
-| Topic | Decision |
-| --- | --- |
-| Chart input | OHLCV market data pulled from APIs and analysed in code. No screenshot or vision input in v1. |
-| Users | A small invite-only group: the owner as admin, plus traders the owner invites (first, a trader friend who tests it). Market analysis is shared; settings for risk and alerts, plans, journal, alerts, copilot chats and the exchange account are per user, and no user sees another's. No public sign-up, no billing (see Users and access). |
-| Execution | Suggest and alert only. No order placement, no exchange API keys with trade permission. This still holds once the Bybit account is connected. |
-| Exchange account | Bybit. The owner trades from their main account, in isolated margin mode; each invited user connects their own. After v1, a read-only Bybit integration syncs each user's equity, positions and fills (see Bybit account sync). Plans already target the Bybit BTCUSDT perpetual. |
-| Gap scope | Legacy open BTC CME gaps; gaps on CME markets that still close (ES, NQ, GC, CL and similar); gaps across CME crypto maintenance windows; fair value gaps (FVGs) on any chart. |
-| First instrument | BTC. CME BTC futures for gaps; spot and perpetual for wave analysis and trade plans. Everything else is instrument-agnostic. |
-| Interface | A professionally designed, responsive web app with polished charts, plus Telegram alerts. UX quality is a first-class requirement (see UI, alerts and API). |
-| Hosting | Vercel for the web app, Railway for the API and worker, Supabase for the database, sign-in, live updates and file storage. |
+| Topic            | Decision                                                                                                                                                                                                                                                                                                                                     |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Chart input      | OHLCV market data pulled from APIs and analysed in code. No screenshot or vision input in v1.                                                                                                                                                                                                                                                |
+| Users            | A small invite-only group: the owner as admin, plus traders the owner invites (first, a trader friend who tests it). Market analysis is shared; settings for risk and alerts, plans, journal, alerts, copilot chats and the exchange account are per user, and no user sees another's. No public sign-up, no billing (see Users and access). |
+| Execution        | Suggest and alert only. No order placement, no exchange API keys with trade permission. This still holds once the Bybit account is connected.                                                                                                                                                                                                |
+| Exchange account | Bybit. The owner trades from their main account, in isolated margin mode; each invited user connects their own. After v1, a read-only Bybit integration syncs each user's equity, positions and fills (see Bybit account sync). Plans already target the Bybit BTCUSDT perpetual.                                                            |
+| Gap scope        | Legacy open BTC CME gaps; gaps on CME markets that still close (ES, NQ, GC, CL and similar); gaps across CME crypto maintenance windows; fair value gaps (FVGs) on any chart.                                                                                                                                                                |
+| First instrument | BTC. CME BTC futures for gaps; spot and perpetual for wave analysis and trade plans. Everything else is instrument-agnostic.                                                                                                                                                                                                                 |
+| Interface        | A professionally designed, responsive web app with polished charts, plus Telegram alerts. UX quality is a first-class requirement (see UI, alerts and API).                                                                                                                                                                                  |
+| Hosting          | Vercel for the web app, Railway for the API and worker, Supabase for the database, sign-in, live updates and file storage.                                                                                                                                                                                                                   |
 
 ### Core loop
 
@@ -57,25 +57,25 @@ Seven facts shape the design. Getting any of them wrong produces levels that loo
 
 Two Railway services share one Supabase Postgres database: a worker that runs the analysis pipeline on every closed bar, and an API that serves results to the web app on Vercel and to the copilot.
 
-*Diagram: One worker pipeline produces everything the UI and copilot read (architecture · sources, worker pipeline, database, API and clients)*
+_Diagram: One worker pipeline produces everything the UI and copilot read (architecture · sources, worker pipeline, database, API and clients)_
 
 The worker writes every result to Postgres and adds a row to the event table; Supabase Realtime pushes those rows to the web app, so no WebSocket server of our own is needed. The backtester imports the same pipeline code, so live and historical results come from one implementation.
 
 ### Stack
 
-| Layer | Choice |
-| --- | --- |
-| Language | Python 3.12 for backend and engines; TypeScript for the frontend |
-| API | FastAPI, Pydantic v2 |
-| Worker | One process with APScheduler; one job per instrument and timeframe |
-| Database | Supabase Postgres 17 with native monthly partitions (pg\_partman); 1m history archived as Parquet in Supabase Storage |
-| Numerics | Polars or pandas, NumPy; Numba only where profiling shows a hot loop |
-| Market data | `ccxt`, `databento` Python client |
-| Frontend | React, TypeScript, Vite, Tailwind CSS, shadcn/ui, Lightweight Charts v5 (details under UI, alerts and API) |
-| Alerts | Telegram Bot API |
-| AI | Anthropic API with tool use |
-| Deployment | Vercel: web app, with a preview deployment per pull request. Railway: api and worker services (worker default 4 vCPU, 8 GB), plus a backtest service started on demand so backtests never slow live analysis. Supabase Pro: Postgres, Auth, Realtime, Storage and backups. Local development: Docker Compose plus the Supabase CLI. |
-| Secrets | Each platform’s own secret store: Railway variables hold the Databento, Anthropic, Telegram and Supabase service keys; Vercel holds only the Supabase URL and public anon key. No exchange keys in v1. The Bybit key that follows v1 is read-only, is held only by the worker, and is checked on every start (see Bybit account sync). |
+| Layer       | Choice                                                                                                                                                                                                                                                                                                                                 |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Language    | Python 3.12 for backend and engines; TypeScript for the frontend                                                                                                                                                                                                                                                                       |
+| API         | FastAPI, Pydantic v2                                                                                                                                                                                                                                                                                                                   |
+| Worker      | One process with APScheduler; one job per instrument and timeframe                                                                                                                                                                                                                                                                     |
+| Database    | Supabase Postgres 17 with native monthly partitions (pg\_partman); 1m history archived as Parquet in Supabase Storage                                                                                                                                                                                                                  |
+| Numerics    | Polars or pandas, NumPy; Numba only where profiling shows a hot loop                                                                                                                                                                                                                                                                   |
+| Market data | `ccxt`, `databento` Python client                                                                                                                                                                                                                                                                                                      |
+| Frontend    | React, TypeScript, Vite, Tailwind CSS, shadcn/ui, Lightweight Charts v5 (details under UI, alerts and API)                                                                                                                                                                                                                             |
+| Alerts      | Telegram Bot API                                                                                                                                                                                                                                                                                                                       |
+| AI          | Anthropic API with tool use                                                                                                                                                                                                                                                                                                            |
+| Deployment  | Vercel: web app, with a preview deployment per pull request. Railway: api and worker services (worker default 4 vCPU, 8 GB), plus a backtest service started on demand so backtests never slow live analysis. Supabase Pro: Postgres, Auth, Realtime, Storage and backups. Local development: Docker Compose plus the Supabase CLI.    |
+| Secrets     | Each platform’s own secret store: Railway variables hold the Databento, Anthropic, Telegram and Supabase service keys; Vercel holds only the Supabase URL and public anon key. No exchange keys in v1. The Bybit key that follows v1 is read-only, is held only by the worker, and is checked on every start (see Bybit account sync). |
 
 ## Data layer
 
@@ -83,13 +83,13 @@ Store 1-minute candles as the base and derive every higher timeframe from them, 
 
 ### Sources
 
-| Data | Source | Notes |
-| --- | --- | --- |
-| CME futures 1m OHLCV: BTC, ES, NQ, GC, CL | [Databento](https://databento.com/futures) dataset GLBX.MDP3, schema `ohlcv-1m` | Covers all CME Globex futures since June 2010 ([docs](https://databento.com/docs/venues-and-datasets/glbx-mdp3.md)). Pull per-contract series plus continuous symbology for the front month. Usage-based pricing: call the client’s cost estimate before each backfill and log it. Backfill every product from 2017-12-01. Use MBT only to fill minutes missing from BTC, never as a second source of gaps. |
-| Crypto spot and perpetual 1m OHLCV, funding rate, mark price, maintenance margin tiers | Exchanges through `ccxt` (Binance, Bybit) | Spot BTCUSDT from Aug 2017; perpetual from its listing date. |
-| Long BTC history for high-degree counts | Bitstamp daily through `ccxt` | Back to 2011, needed for cycle-degree counts. |
-| Live crypto prices | Exchange WebSocket through `ccxt` | Drives plan triggers and alerts. |
-| Live CME prices | Databento live if subscribed; otherwise poll the historical API every 15 minutes | Gap fills do not need sub-minute latency. |
+| Data                                                                                   | Source                                                                           | Notes                                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CME futures 1m OHLCV: BTC, ES, NQ, GC, CL                                              | [Databento](https://databento.com/futures) dataset GLBX.MDP3, schema `ohlcv-1m`  | Covers all CME Globex futures since June 2010 ([docs](https://databento.com/docs/venues-and-datasets/glbx-mdp3.md)). Pull per-contract series plus continuous symbology for the front month. Usage-based pricing: call the client’s cost estimate before each backfill and log it. Backfill every product from 2017-12-01. Use MBT only to fill minutes missing from BTC, never as a second source of gaps. |
+| Crypto spot and perpetual 1m OHLCV, funding rate, mark price, maintenance margin tiers | Exchanges through `ccxt` (Binance, Bybit)                                        | Spot BTCUSDT from Aug 2017; perpetual from its listing date.                                                                                                                                                                                                                                                                                                                                                |
+| Long BTC history for high-degree counts                                                | Bitstamp daily through `ccxt`                                                    | Back to 2011, needed for cycle-degree counts.                                                                                                                                                                                                                                                                                                                                                               |
+| Live crypto prices                                                                     | Exchange WebSocket through `ccxt`                                                | Drives plan triggers and alerts.                                                                                                                                                                                                                                                                                                                                                                            |
+| Live CME prices                                                                        | Databento live if subscribed; otherwise poll the historical API every 15 minutes | Gap fills do not need sub-minute latency.                                                                                                                                                                                                                                                                                                                                                                   |
 
 ### Storage
 
@@ -110,25 +110,25 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 
 ### Core tables
 
-| Table | Key columns |
-| --- | --- |
-| `instrument` | id, symbol, venue, kind (spot, perp, future, continuous), tick\_size, multiplier, session\_profile\_id |
-| `candle` | instrument\_id, tf, ts\_open, o, h, l, c, v, contract\_symbol |
-| `contract_roll` | continuous\_id, ts, from\_contract, to\_contract, last\_price\_from, first\_price\_to |
-| `session_profile` | id, valid\_from, valid\_to, break windows (weekday, start, end, timezone) |
-| `session_break` | instrument\_id, contract\_symbol, ts\_close, ts\_reopen, kind (weekend, daily\_maint, sat\_maint, holiday, unscheduled), last\_price\_before, first\_price\_after |
-| `gap` | id, instrument\_id, kind (cme\_session, maintenance, fvg), tier (primary, minor), tf, formed\_at, direction, zone\_low, zone\_high, fill\_target, contract\_symbol, basis\_at\_formation, status (open, partial, filled), fill\_pct, filled\_at, source (computed, seed), notes |
-| `pivot` | instrument\_id, tf, sensitivity\_id, ts, price, kind (H, L), confirmed\_at |
-| `scenario` | id, instrument\_id, tf, degree, pattern, direction, labels (jsonb), status, score, relative\_confidence, score\_breakdown (jsonb), invalidation (jsonb), targets (jsonb), parent\_id, as\_of, engine\_version, settings\_hash |
-| `scenario_event` | scenario\_id, ts, type (created, rescored, target\_hit, invalidated, completed, superseded), payload |
-| `trade_plan` | id, user\_id, scenario\_id, instrument\_id, side, setup\_type, entry (jsonb), stop, targets (jsonb), rr\_tp1, qty, leverage, liq\_price, risk\_usd, status, expires\_at |
-| `journal` | user\_id, trade\_plan\_id, taken, fill\_price, exit\_price, notes |
-| `alert` | id, user\_id, type, ref\_id, channel, sent\_at, payload |
-| `analysis_settings` | single JSON row of shared overrides (see config defaults) |
-| `user_settings` | user\_id, JSON overrides of that user's personal settings |
-| `user_watchlist` | user\_id, instrument\_id: which analysed instruments a user follows |
-| `private.app_user` | user\_id (a Supabase Auth user), role (admin, trader), display\_name, must\_change\_password, one\_time\_password\_digest |
-| event | id, ts, type (scenario, gap, plan, alert, health), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
+| Table               | Key columns                                                                                                                                                                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `instrument`        | id, symbol, venue, kind (spot, perp, future, continuous), tick\_size, multiplier, session\_profile\_id                                                                                                                                                                          |
+| `candle`            | instrument\_id, tf, ts\_open, o, h, l, c, v, contract\_symbol                                                                                                                                                                                                                   |
+| `contract_roll`     | continuous\_id, ts, from\_contract, to\_contract, last\_price\_from, first\_price\_to                                                                                                                                                                                           |
+| `session_profile`   | id, valid\_from, valid\_to, break windows (weekday, start, end, timezone)                                                                                                                                                                                                       |
+| `session_break`     | instrument\_id, contract\_symbol, ts\_close, ts\_reopen, kind (weekend, daily\_maint, sat\_maint, holiday, unscheduled), last\_price\_before, first\_price\_after                                                                                                               |
+| `gap`               | id, instrument\_id, kind (cme\_session, maintenance, fvg), tier (primary, minor), tf, formed\_at, direction, zone\_low, zone\_high, fill\_target, contract\_symbol, basis\_at\_formation, status (open, partial, filled), fill\_pct, filled\_at, source (computed, seed), notes |
+| `pivot`             | instrument\_id, tf, sensitivity\_id, ts, price, kind (H, L), confirmed\_at                                                                                                                                                                                                      |
+| `scenario`          | id, instrument\_id, tf, degree, pattern, direction, labels (jsonb), status, score, relative\_confidence, score\_breakdown (jsonb), invalidation (jsonb), targets (jsonb), parent\_id, as\_of, engine\_version, settings\_hash                                                   |
+| `scenario_event`    | scenario\_id, ts, type (created, rescored, target\_hit, invalidated, completed, superseded), payload                                                                                                                                                                            |
+| `trade_plan`        | id, user\_id, scenario\_id, instrument\_id, side, setup\_type, entry (jsonb), stop, targets (jsonb), rr\_tp1, qty, leverage, liq\_price, risk\_usd, status, expires\_at                                                                                                         |
+| `journal`           | user\_id, trade\_plan\_id, taken, fill\_price, exit\_price, notes                                                                                                                                                                                                               |
+| `alert`             | id, user\_id, type, ref\_id, channel, sent\_at, payload                                                                                                                                                                                                                         |
+| `analysis_settings` | single JSON row of shared overrides (see config defaults)                                                                                                                                                                                                                       |
+| `user_settings`     | user\_id, JSON overrides of that user's personal settings                                                                                                                                                                                                                       |
+| `user_watchlist`    | user\_id, instrument\_id: which analysed instruments a user follows                                                                                                                                                                                                             |
+| `private.app_user`  | user\_id (a Supabase Auth user), role (admin, trader), display\_name, must\_change\_password, one\_time\_password\_digest                                                                                                                                                       |
+| event               | id, ts, type (scenario, gap, plan, alert, health), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime.                                                                                                                     |
 
 Tables with a `user_id` hold one user's data (see Users and access); every other table is shared. Scenario rows are append-only snapshots keyed by `as_of`. Never update a snapshot in place; write a new one. Each snapshot records the engine version and a hash of the settings it ran with, which keeps history reproducible for the UI and the backtester.
 
@@ -162,8 +162,8 @@ At formation, store the basis (CME price minus spot price at the same minute). I
 
 ### Fair value gaps
 
-- Bullish FVG at candle *i*: high of candle *i−2* is below the low of candle *i*. Zone = \[high *i−2*, low *i*\].
-- Bearish FVG at candle *i*: low of candle *i−2* is above the high of candle *i*. Zone = \[high *i*, low *i−2*\].
+- Bullish FVG at candle _i_: high of candle _i−2_ is below the low of candle _i_. Zone = \[high _i−2_, low _i_\].
+- Bearish FVG at candle _i_: low of candle _i−2_ is above the high of candle _i_. Zone = \[high _i_, low _i−2_\].
 - Keep only zones at least 0.25 × ATR(14) tall. Track on 15m, 1h, 4h and 1d by default.
 - Fill rules as above, with the far edge as the fill target. Hide (do not delete) FVGs older than a per-timeframe bar limit.
 
@@ -175,22 +175,22 @@ Compute time-to-fill with a Kaplan–Meier survival curve, so open gaps count as
 
 The owner received this list of BTC CME gap levels from a trading contact a few months before December 2026. The contact marked two levels as no longer valid. Load it with `source = seed`, then produce a reconciliation report: for each seed level, the computed gap from the same week whose fill target is nearest, matched within 0.5%, its computed status, and whether they agree.
 
-| Date on list (Monday, the reopen day) | Level (USD) | Status per seed list |
-| --- | --- | --- |
-| 2018-12-17 | 3,145 | Open |
-| 2019-02-18 | 3,565 | Open |
-| 2020-07-27 | 9,615 | Open |
-| 2020-10-05 | 10,550 | Open |
-| 2020-10-12 | 11,110 | Open |
-| 2020-10-19 | 11,360 | Open |
-| 2023-01-09 | 16,895 | Open |
-| 2023-03-13 | 19,965 | Open |
-| 2023-10-16 | 26,840 | Open |
-| 2023-10-23 | 29,685 | Open |
-| 2024-02-12 | 47,770 | Filled (marked invalid) |
-| 2024-09-09 | 53,695 | Filled (marked invalid) |
-| 2025-10-13 | 116,990 | Open |
-| 2026-01-19 | 95,665 | Open |
+| Date on list (Monday, the reopen day) | Level (USD) | Status per seed list    |
+| ------------------------------------- | ----------- | ----------------------- |
+| 2018-12-17                            | 3,145       | Open                    |
+| 2019-02-18                            | 3,565       | Open                    |
+| 2020-07-27                            | 9,615       | Open                    |
+| 2020-10-05                            | 10,550      | Open                    |
+| 2020-10-12                            | 11,110      | Open                    |
+| 2020-10-19                            | 11,360      | Open                    |
+| 2023-01-09                            | 16,895      | Open                    |
+| 2023-03-13                            | 19,965      | Open                    |
+| 2023-10-16                            | 26,840      | Open                    |
+| 2023-10-23                            | 29,685      | Open                    |
+| 2024-02-12                            | 47,770      | Filled (marked invalid) |
+| 2024-09-09                            | 53,695      | Filled (marked invalid) |
+| 2025-10-13                            | 116,990     | Open                    |
+| 2026-01-19                            | 95,665      | Open                    |
 
 The seed gives one price per gap, presumably the fill target. Computed gaps carry both edges, the direction and the contract, which the seed lacks.
 
@@ -213,13 +213,13 @@ Run a ZigZag at several reversal thresholds per instrument and timeframe; each t
 
 Each timeframe runs three levels. The coarse level proposes waves at the timeframe’s higher default degree, the medium level at its lower degree, and the fine level only checks subwaves. ATR means ATR(14) on the same timeframe. All values are settings to calibrate.
 
-| Timeframe | Coarse | Medium | Fine |
-| --- | --- | --- | --- |
-| 1w | 35% | 20% | 10% |
-| 1d | 20% | 10% | 5% |
-| 4h | 6 × ATR | 4 × ATR | 2.5 × ATR |
-| 1h | 6 × ATR | 4 × ATR | 2.5 × ATR |
-| 15m | 4 × ATR | 2.5 × ATR | 1.5 × ATR |
+| Timeframe | Coarse  | Medium    | Fine      |
+| --------- | ------- | --------- | --------- |
+| 1w        | 35%     | 20%       | 10%       |
+| 1d        | 20%     | 10%       | 5%        |
+| 4h        | 6 × ATR | 4 × ATR   | 2.5 × ATR |
+| 1h        | 6 × ATR | 4 × ATR   | 2.5 × ATR |
+| 15m       | 4 × ATR | 2.5 × ATR | 1.5 × ATR |
 
 ## Elliott Wave engine
 
@@ -227,56 +227,56 @@ The engine enumerates every count that passes the hard rules, scores the survivo
 
 ### Pattern catalogue
 
-| Pattern | Structure | Allowed position | Release |
-| --- | --- | --- | --- |
-| Impulse | 5-3-5-3-5 | Waves 1, 3, 5, A, C | v1 |
-| Zigzag | 5-3-5 | Waves 2, 4, A, B, X, W, Y | v1 |
-| Flat: regular, expanded, running | 3-3-5 | Waves 2, 4, B, X, W, Y | v1 |
-| Leading diagonal | 5-3-5-3-5 or 3-3-3-3-3 | Waves 1, A | v2 |
-| Ending diagonal | 3-3-3-3-3 | Waves 5, C | v2 |
-| Contracting triangle | 3-3-3-3-3 | Waves 4, B, X, last leg of a combination | v2 |
-| Double zigzag, double and triple three | W-X-Y(-X-Z) | Corrective positions | v2 |
-| Expanding and barrier triangles | 3-3-3-3-3 | As contracting triangle | Later |
+| Pattern                                | Structure              | Allowed position                         | Release |
+| -------------------------------------- | ---------------------- | ---------------------------------------- | ------- |
+| Impulse                                | 5-3-5-3-5              | Waves 1, 3, 5, A, C                      | v1      |
+| Zigzag                                 | 5-3-5                  | Waves 2, 4, A, B, X, W, Y                | v1      |
+| Flat: regular, expanded, running       | 3-3-5                  | Waves 2, 4, B, X, W, Y                   | v1      |
+| Leading diagonal                       | 5-3-5-3-5 or 3-3-3-3-3 | Waves 1, A                               | v2      |
+| Ending diagonal                        | 3-3-3-3-3              | Waves 5, C                               | v2      |
+| Contracting triangle                   | 3-3-3-3-3              | Waves 4, B, X, last leg of a combination | v2      |
+| Double zigzag, double and triple three | W-X-Y(-X-Z)            | Corrective positions                     | v2      |
+| Expanding and barrier triangles        | 3-3-3-3-3              | As contracting triangle                  | Later   |
 
 ### Hard rules (reject the count)
 
 Written for an upward pattern; mirror them for downward ones. P0…P5 are the wave end points, P0 the start. Lengths and ratios use the scenario’s price scale: log for log-scale degrees, linear otherwise.
 
-| Pattern | Rule |
-| --- | --- |
-| Impulse | Wave 2 never moves below the start of wave 1 (P2 > P0). |
-| Impulse | Wave 3 is never the shortest of waves 1, 3 and 5. |
-| Impulse | Wave 4 never enters wave 1’s price territory (P4 > P1). |
-| Impulse | Wave 3 ends beyond the end of wave 1 (P3 > P1). |
-| Impulse | A truncated fifth (P5 below P3) is allowed only if wave 5 subdivides into five; otherwise reject. |
-| Contracting diagonal | Wave 3 shorter than wave 1, wave 5 shorter than wave 3, wave 4 shorter than wave 2; the 1–3 and 2–4 lines converge. |
-| Zigzag | Wave B retraces less than 100% of wave A; wave C ends beyond the end of wave A. |
-| Flat | Wave B retraces at least 90% of wave A (Prechter’s rule; a setting allows Neely’s 61.8%). Running flat (C ends short of A’s end) is allowed but heavily penalised. |
-| Contracting triangle | C does not pass A’s end, D does not pass B’s end, E does not pass C’s end; the A–C and B–D lines converge. |
-| All | Subwaves must match the structure column above when lower-sensitivity pivots exist to check them. When they do not, the check becomes a score penalty instead of a rejection. |
+| Pattern              | Rule                                                                                                                                                                          |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Impulse              | Wave 2 never moves below the start of wave 1 (P2 > P0).                                                                                                                       |
+| Impulse              | Wave 3 is never the shortest of waves 1, 3 and 5.                                                                                                                             |
+| Impulse              | Wave 4 never enters wave 1’s price territory (P4 > P1).                                                                                                                       |
+| Impulse              | Wave 3 ends beyond the end of wave 1 (P3 > P1).                                                                                                                               |
+| Impulse              | A truncated fifth (P5 below P3) is allowed only if wave 5 subdivides into five; otherwise reject.                                                                             |
+| Contracting diagonal | Wave 3 shorter than wave 1, wave 5 shorter than wave 3, wave 4 shorter than wave 2; the 1–3 and 2–4 lines converge.                                                           |
+| Zigzag               | Wave B retraces less than 100% of wave A; wave C ends beyond the end of wave A.                                                                                               |
+| Flat                 | Wave B retraces at least 90% of wave A (Prechter’s rule; a setting allows Neely’s 61.8%). Running flat (C ends short of A’s end) is allowed but heavily penalised.            |
+| Contracting triangle | C does not pass A’s end, D does not pass B’s end, E does not pass C’s end; the A–C and B–D lines converge.                                                                    |
+| All                  | Subwaves must match the structure column above when lower-sensitivity pivots exist to check them. When they do not, the check becomes a score penalty instead of a rejection. |
 
 ### Guideline scores
 
 Each guideline returns 0 to 1. Fibonacci closeness uses s = exp(−(Δ/σ)²), where Δ is the distance from the nearest preferred ratio and σ defaults to 0.05. Weights live in config and are tuned by the backtester.
 
-| Pattern | Guideline | Preferred values |
-| --- | --- | --- |
-| Impulse | Wave 2 retracement of wave 1 | 0.5, 0.618 (accept 0.382 to 0.786) |
-| Impulse | Wave 3 length vs wave 1 | 1.618, 2.618, 1.0 |
-| Impulse | Wave 4 retracement of wave 3 | 0.236, 0.382 |
-| Impulse | Wave 5 length | = wave 1; 0.618 × (wave 1 start to wave 3 end); 1.618 × wave 1 if wave 3 did not extend |
-| Impulse | Alternation of waves 2 and 4 | One deep and fast, the other shallow and slow (compare depth and duration) |
-| Impulse | Channel | Wave 5 ends near the parallel of the 2–4 line drawn through wave 3 (distance in ATR) |
-| Impulse | Momentum | RSI(14) and MACD histogram peak in wave 3; divergence at the end of wave 5 |
-| Impulse | Volume | Wave 3 volume at least wave 1 and wave 5 volume |
-| Zigzag | C vs A | 1.0, 0.618, 1.618 |
-| Zigzag | B retracement of A | 0.382 to 0.786 |
-| Flat | B retracement of A | 0.9 to 1.05 (regular), 1.236 to 1.382 (expanded) |
-| Flat | C vs A | 1.0 to 1.15 (regular), 1.618 (expanded) |
-| Triangle | Each leg vs the previous | 0.618 to 0.8 |
-| All | Subdivision quality | Internal pivot count fits 5 or 3 |
-| All | Fit with parent | The count fits as a subwave of an active higher-degree scenario |
-| All | Gap confluence | An open gap or FVG sits in a target zone |
+| Pattern  | Guideline                    | Preferred values                                                                        |
+| -------- | ---------------------------- | --------------------------------------------------------------------------------------- |
+| Impulse  | Wave 2 retracement of wave 1 | 0.5, 0.618 (accept 0.382 to 0.786)                                                      |
+| Impulse  | Wave 3 length vs wave 1      | 1.618, 2.618, 1.0                                                                       |
+| Impulse  | Wave 4 retracement of wave 3 | 0.236, 0.382                                                                            |
+| Impulse  | Wave 5 length                | = wave 1; 0.618 × (wave 1 start to wave 3 end); 1.618 × wave 1 if wave 3 did not extend |
+| Impulse  | Alternation of waves 2 and 4 | One deep and fast, the other shallow and slow (compare depth and duration)              |
+| Impulse  | Channel                      | Wave 5 ends near the parallel of the 2–4 line drawn through wave 3 (distance in ATR)    |
+| Impulse  | Momentum                     | RSI(14) and MACD histogram peak in wave 3; divergence at the end of wave 5              |
+| Impulse  | Volume                       | Wave 3 volume at least wave 1 and wave 5 volume                                         |
+| Zigzag   | C vs A                       | 1.0, 0.618, 1.618                                                                       |
+| Zigzag   | B retracement of A           | 0.382 to 0.786                                                                          |
+| Flat     | B retracement of A           | 0.9 to 1.05 (regular), 1.236 to 1.382 (expanded)                                        |
+| Flat     | C vs A                       | 1.0 to 1.15 (regular), 1.618 (expanded)                                                 |
+| Triangle | Each leg vs the previous     | 0.618 to 0.8                                                                            |
+| All      | Subdivision quality          | Internal pivot count fits 5 or 3                                                        |
+| All      | Fit with parent              | The count fits as a subwave of an active higher-degree scenario                         |
+| All      | Gap confluence               | An open gap or FVG sits in a target zone                                                |
 
 Score = weighted mean of the guideline scores minus penalties. Relative confidence among competing counts on the same timeframe = softmax(score / T) over the stored top 20 counts on that timeframe, with T = 0.1 by default, labelled in the UI as “relative likelihood among current counts” until calibrated.
 
@@ -294,13 +294,13 @@ Every check that uses confidence reads one scenario’s confidence on its own ti
 
 ### Degrees and timeframes
 
-| Timeframe | Default degrees | Label style |
-| --- | --- | --- |
-| 1w | Cycle, Primary | I II III IV V; circled 1–5 |
-| 1d | Primary, Intermediate | circled 1–5; (1)–(5) |
-| 4h | Intermediate, Minor | (1)–(5); 1–5 |
-| 1h | Minor, Minute | 1–5; i–v |
-| 15m | Minute, Minuette | i–v; (i)–(v) |
+| Timeframe | Default degrees       | Label style                |
+| --------- | --------------------- | -------------------------- |
+| 1w        | Cycle, Primary        | I II III IV V; circled 1–5 |
+| 1d        | Primary, Intermediate | circled 1–5; (1)–(5)       |
+| 4h        | Intermediate, Minor   | (1)–(5); 1–5               |
+| 1h        | Minor, Minute         | 1–5; i–v                   |
+| 15m       | Minute, Minuette      | i–v; (i)–(v)               |
 
 Corrective waves use A B C, W X Y Z and A B C D E in the matching style. A child scenario must lie inside one wave of its parent in time and price, and must be a pattern that wave allows: a motive parent wave takes an impulse or diagonal child, a corrective one takes a corrective child. A scenario tree’s score combines its nodes’ scores (weighted geometric mean, weights per degree). When the top trees on different timeframes imply opposite next moves, show the conflict explicitly instead of hiding it.
 
@@ -325,17 +325,35 @@ The UI, alerts, trade planner and copilot all read this shape. Values below are 
   "direction": "up",
   "position": "wave (3) in progress",
   "waves": [
-    {"label": "(1)", "start": {"ts": "<iso>", "price": 0}, "end": {"ts": "<iso>", "price": 0}, "confirmed": true},
-    {"label": "(2)", "start": {}, "end": {}, "confirmed": true},
-    {"label": "(3)", "start": {}, "end": {"provisional": true}}
+    {
+      "label": "(1)",
+      "start": { "ts": "<iso>", "price": 0 },
+      "end": { "ts": "<iso>", "price": 0 },
+      "confirmed": true
+    },
+    { "label": "(2)", "start": {}, "end": {}, "confirmed": true },
+    { "label": "(3)", "start": {}, "end": { "provisional": true } }
   ],
-  "invalidation": {"price": 0, "rule": "wave (2) below wave (1) start", "trigger": "trade_through"},
+  "invalidation": {
+    "price": 0,
+    "rule": "wave (2) below wave (1) start",
+    "trigger": "trade_through"
+  },
   "targets": [
-    {"zone": [0, 0], "basis": ["(3) = 1.618 x (1)", "(3) = 2.618 x (1)"], "strength": 0.0, "confluence": ["CME gap fill target, 2025-10-13"]}
+    {
+      "zone": [0, 0],
+      "basis": ["(3) = 1.618 x (1)", "(3) = 2.618 x (1)"],
+      "strength": 0.0,
+      "confluence": ["CME gap fill target, 2025-10-13"]
+    }
   ],
   "score": 0.0,
   "relative_confidence": 0.0,
-  "score_breakdown": {"w2_retrace": 0.0, "w3_extension": 0.0, "momentum": 0.0},
+  "score_breakdown": {
+    "w2_retrace": 0.0,
+    "w3_extension": 0.0,
+    "momentum": 0.0
+  },
   "parent_id": "btc-spot-1w-000045",
   "children": ["btc-spot-4h-000981"],
   "as_of": "<iso>"
@@ -350,17 +368,17 @@ Every active scenario carries one hard invalidation price, derived from its curr
 
 For upward patterns; mirror for downward ones.
 
-| Current position | Hard invalidation |
-| --- | --- |
-| Impulse, in wave 2 | Below the start of wave 1 |
-| Impulse, in wave 3 | Below the end of wave 2 |
-| Impulse, in wave 4 | Below the end of wave 1 (overlap) |
-| Impulse, in wave 5 | Below the end of wave 4 |
-| Contracting diagonal, in wave 4 | Below the end of wave 2 |
-| Downward zigzag, in wave B | Above the start of wave A |
-| Downward zigzag, in wave C | Above the end of wave B |
-| Flat, in wave B | Beyond 138.2% of wave A (practical limit; past it, recount as a new trend) |
-| Contracting triangle, in wave D / E | Beyond the end of wave B / wave C |
+| Current position                    | Hard invalidation                                                          |
+| ----------------------------------- | -------------------------------------------------------------------------- |
+| Impulse, in wave 2                  | Below the start of wave 1                                                  |
+| Impulse, in wave 3                  | Below the end of wave 2                                                    |
+| Impulse, in wave 4                  | Below the end of wave 1 (overlap)                                          |
+| Impulse, in wave 5                  | Below the end of wave 4                                                    |
+| Contracting diagonal, in wave 4     | Below the end of wave 2                                                    |
+| Downward zigzag, in wave B          | Above the start of wave A                                                  |
+| Downward zigzag, in wave C          | Above the end of wave B                                                    |
+| Flat, in wave B                     | Beyond 138.2% of wave A (practical limit; past it, recount as a new trend) |
+| Contracting triangle, in wave D / E | Beyond the end of wave B / wave C                                          |
 
 In waves 3 and 5 the listed level kills the labelled end of the previous wave, not the whole count. When it breaks, supersede the scenario with one where wave 2 (or 4) is still extending; that scenario’s hard limit is the start of wave 1 (or the end of wave 1).
 
@@ -382,13 +400,13 @@ A trade plan is a scenario turned into numbers: entry, a stop just beyond the sc
 
 ### Setup types
 
-| Setup | Condition | Entry | Stop beyond | Targets |
-| --- | --- | --- | --- | --- |
-| Wave 3 after wave 2 | Wave 2 inside its 0.5–0.786 zone and a lower-degree five-wave move started | Limit in the zone, or stop order above the lower-degree wave (i) high | Start of wave 1 | Wave 3 zones |
-| Wave 5 after wave 4 | Wave 4 at 0.236–0.382 with no overlap of wave 1 | Limit in the zone, or stop order on lower-degree breakout | End of wave 1 | Wave 5 zones |
-| Wave C | Wave B ended in its retracement zone | Break of the lower-degree structure in the C direction | End of wave B | C zones |
-| End of correction | Wave C or Y completed in a target cluster, ideally with gap confluence, and a lower-degree impulse has begun | After lower-degree waves 1 and 2 | Extreme of the correction | Next trend’s wave 1 and 3 projections |
-| Triangle thrust | Wave E completed | Break of the B–D line | Extreme of wave E | Widest part of the triangle, projected from the break |
+| Setup               | Condition                                                                                                    | Entry                                                                 | Stop beyond               | Targets                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- | ------------------------- | ----------------------------------------------------- |
+| Wave 3 after wave 2 | Wave 2 inside its 0.5–0.786 zone and a lower-degree five-wave move started                                   | Limit in the zone, or stop order above the lower-degree wave (i) high | Start of wave 1           | Wave 3 zones                                          |
+| Wave 5 after wave 4 | Wave 4 at 0.236–0.382 with no overlap of wave 1                                                              | Limit in the zone, or stop order on lower-degree breakout             | End of wave 1             | Wave 5 zones                                          |
+| Wave C              | Wave B ended in its retracement zone                                                                         | Break of the lower-degree structure in the C direction                | End of wave B             | C zones                                               |
+| End of correction   | Wave C or Y completed in a target cluster, ideally with gap confluence, and a lower-degree impulse has begun | After lower-degree waves 1 and 2                                      | Extreme of the correction | Next trend’s wave 1 and 3 projections                 |
+| Triangle thrust     | Wave E completed                                                                                             | Break of the B–D line                                                 | Extreme of wave E         | Widest part of the triangle, projected from the break |
 
 ### Filters
 
@@ -443,16 +461,16 @@ The UI is a core feature, not a wrapper: it should feel like a professional trad
 - 4 px spacing grid, 8 px corner radius, 1 px hairline borders, no heavy shadows or gradients.
 - Colour is semantic only: each colour means one thing and is defined once as a token.
 
-| Token | Used for |
-| --- | --- |
-| `bull` / `bear` | Candles, long and short plans, direction badges |
-| `invalidation` | Invalidation lines, stops, liquidation warnings |
-| `target` | Target zones and target price tags |
-| `gap-cme` | CME gap zones and their ledger badges |
-| `gap-fvg` | FVG zones, quieter than CME gaps |
-| `scenario-1` to `scenario-5` | One distinct hue per ranked scenario |
-| `warning` | Conflicting timeframes, low confidence, stale data |
-| `accent` | Selection, focus, primary actions |
+| Token                        | Used for                                           |
+| ---------------------------- | -------------------------------------------------- |
+| `bull` / `bear`              | Candles, long and short plans, direction badges    |
+| `invalidation`               | Invalidation lines, stops, liquidation warnings    |
+| `target`                     | Target zones and target price tags                 |
+| `gap-cme`                    | CME gap zones and their ledger badges              |
+| `gap-fvg`                    | FVG zones, quieter than CME gaps                   |
+| `scenario-1` to `scenario-5` | One distinct hue per ranked scenario               |
+| `warning`                    | Conflicting timeframes, low confidence, stale data |
+| `accent`                     | Selection, focus, primary actions                  |
 
 Include a colour-blind palette switch (blue and orange instead of green and red), and never rely on colour alone: direction also shows as an arrow or a word. All text meets WCAG 2.1 AA contrast in both themes.
 
@@ -473,11 +491,11 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 
 ### Layout
 
-| Viewport | Layout |
-| --- | --- |
+| Viewport                | Layout                                                                                                                                                                        |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Desktop, 1280 px and up | Left rail: watchlist and timeframes. Centre: chart. Right inspector: the selected scenario, plan or gap. Bottom drawer: gap ledger and plans. Copilot in a right-hand drawer. |
-| Tablet, 768 to 1279 px | Chart plus one collapsible side panel. |
-| Phone, under 768 px | Full-width chart; bottom tab bar (Chart, Scenarios, Plans, Gaps, Copilot); details in draggable bottom sheets; turning to landscape opens a full-screen chart. |
+| Tablet, 768 to 1279 px  | Chart plus one collapsible side panel.                                                                                                                                        |
+| Phone, under 768 px     | Full-width chart; bottom tab bar (Chart, Scenarios, Plans, Gaps, Copilot); details in draggable bottom sheets; turning to landscape opens a full-screen chart.                |
 
 ### Interaction
 
@@ -511,16 +529,16 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 
 ### Alerts (Telegram)
 
-| Event | Default |
-| --- | --- |
-| New trade plan passing filters | On |
-| Price enters a plan’s entry zone | On |
-| Scenario invalidated, with the new top count | On for the top 2 per timeframe |
-| Target zone reached | On |
-| CME gap partially or fully filled | On |
-| New primary gap formed (weekend, holiday or Saturday window) | On, above minimum size |
-| Price within 1% of an open BTC primary gap | On; re-arms only after price moves 2% away |
-| Worker heartbeat missed for 10 minutes, or a feed stale for more than two bars | Always on; ignores quiet hours |
+| Event                                                                          | Default                                    |
+| ------------------------------------------------------------------------------ | ------------------------------------------ |
+| New trade plan passing filters                                                 | On                                         |
+| Price enters a plan’s entry zone                                               | On                                         |
+| Scenario invalidated, with the new top count                                   | On for the top 2 per timeframe             |
+| Target zone reached                                                            | On                                         |
+| CME gap partially or fully filled                                              | On                                         |
+| New primary gap formed (weekend, holiday or Saturday window)                   | On, above minimum size                     |
+| Price within 1% of an open BTC primary gap                                     | On; re-arms only after price moves 2% away |
+| Worker heartbeat missed for 10 minutes, or a feed stale for more than two bars | Always on; ignores quiet hours             |
 
 After v1, the Bybit account sync adds position and key alerts (see Bybit account sync). Deduplicate identical alerts within 30 minutes, per user. Each alert links to the relevant screen. Alerts go to each user's own Telegram chat: plan, entry-zone and (after v1) position alerts only to the plan's or account's user; scenario, target and gap alerts to every user who follows the instrument. Alert rules, quiet hours and the time zone are per user. The heartbeat alert goes to admins.
 
@@ -530,36 +548,36 @@ The worker pings an external dead-man’s-switch service (for example Healthchec
 
 REST behind Supabase Auth. Each user signs in with email, password and TOTP; sign-ups are disabled; the API verifies the Supabase token, accepts only members (see Users and access) and limits every personal read and write to the signed-in user. Live events reach the web app through Supabase Realtime on the event table, and live prices come straight from the exchange’s public WebSocket.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/instruments` | Watched instruments |
-| GET | `/candles` | OHLCV by instrument, timeframe, range |
-| GET | `/pivots` | Swing pivots by instrument, timeframe and sensitivity, with confirmation times |
-| GET | `/gaps` | Gaps by instrument, kind, status |
-| GET | `/gaps/stats` | Fill statistics with sample sizes |
-| GET | `/gaps/reconciliation` | Seed list vs computed gaps |
-| GET | `/scenarios` | Scenarios by instrument, timeframe, status |
-| GET | `/scenarios/{id}` | One scenario with snapshot history and tree |
-| GET | `/analysis/summary` | All timeframes for one instrument, consolidated (copilot’s main input) |
-| GET | `/plans` | Trade plans by status |
-| POST | `/plans/{id}/dismiss` | Dismiss a plan |
-| POST | `/plans/{id}/journal` | Log taken, fill, exit, notes |
-| POST | `/sizing` | Deterministic size, leverage and liquidation for given inputs |
-| POST | `/copilot/chat` | Copilot conversation turn |
-| POST | `/backtests` | Start a backtest run |
-| GET | `/backtests/{id}` | Backtest report |
-| GET, PUT | `/settings` | Read and change the signed-in user's own settings |
-| GET, PUT | `/analysis-settings` | Read the shared analysis settings; change them (admin) |
-| GET | `/settings/defaults`, `/analysis-settings/defaults` | The code's default settings, for showing and resetting a field |
-| GET, PUT | `/watchlist` | The signed-in user's followed instruments (among the watched ones) |
-| GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
-| PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |
-| GET | `/me` | The signed-in member: role, and whether the one-time password is still to be replaced |
-| POST | `/me/password-changed` | Called by the web app once the user has chosen their own password |
-| GET, POST | `/admin/users` | List members; invite one with a one-time password (admin) |
-| POST | `/admin/users/{id}/reset` | New one-time password, every session signed out and TOTP removed, for a locked-out trader (admin) |
-| DELETE | `/admin/users/{id}` | Remove a trader and all of their personal data (admin) |
-| Realtime | `event table` | Shared scenario, gap and health events, and the user's own plan and alert events, pushed to the web app |
+| Method    | Path                                                | Purpose                                                                                                 |
+| --------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| GET       | `/instruments`                                      | Watched instruments                                                                                     |
+| GET       | `/candles`                                          | OHLCV by instrument, timeframe, range                                                                   |
+| GET       | `/pivots`                                           | Swing pivots by instrument, timeframe and sensitivity, with confirmation times                          |
+| GET       | `/gaps`                                             | Gaps by instrument, kind, status                                                                        |
+| GET       | `/gaps/stats`                                       | Fill statistics with sample sizes                                                                       |
+| GET       | `/gaps/reconciliation`                              | Seed list vs computed gaps                                                                              |
+| GET       | `/scenarios`                                        | Scenarios by instrument, timeframe, status                                                              |
+| GET       | `/scenarios/{id}`                                   | One scenario with snapshot history and tree                                                             |
+| GET       | `/analysis/summary`                                 | All timeframes for one instrument, consolidated (copilot’s main input)                                  |
+| GET       | `/plans`                                            | Trade plans by status                                                                                   |
+| POST      | `/plans/{id}/dismiss`                               | Dismiss a plan                                                                                          |
+| POST      | `/plans/{id}/journal`                               | Log taken, fill, exit, notes                                                                            |
+| POST      | `/sizing`                                           | Deterministic size, leverage and liquidation for given inputs                                           |
+| POST      | `/copilot/chat`                                     | Copilot conversation turn                                                                               |
+| POST      | `/backtests`                                        | Start a backtest run                                                                                    |
+| GET       | `/backtests/{id}`                                   | Backtest report                                                                                         |
+| GET, PUT  | `/settings`                                         | Read and change the signed-in user's own settings                                                       |
+| GET, PUT  | `/analysis-settings`                                | Read the shared analysis settings; change them (admin)                                                  |
+| GET       | `/settings/defaults`, `/analysis-settings/defaults` | The code's default settings, for showing and resetting a field                                          |
+| GET, PUT  | `/watchlist`                                        | The signed-in user's followed instruments (among the watched ones)                                      |
+| GET       | `/admin/instruments`                                | Every instrument with whether it is watched (admin)                                                     |
+| PUT       | `/admin/instruments/{key}`                          | Watch or unwatch an instrument (admin)                                                                  |
+| GET       | `/me`                                               | The signed-in member: role, and whether the one-time password is still to be replaced                   |
+| POST      | `/me/password-changed`                              | Called by the web app once the user has chosen their own password                                       |
+| GET, POST | `/admin/users`                                      | List members; invite one with a one-time password (admin)                                               |
+| POST      | `/admin/users/{id}/reset`                           | New one-time password, every session signed out and TOTP removed, for a locked-out trader (admin)       |
+| DELETE    | `/admin/users/{id}`                                 | Remove a trader and all of their personal data (admin)                                                  |
+| Realtime  | `event table`                                       | Shared scenario, gap and health events, and the user's own plan and alert events, pushed to the web app |
 
 ## Users and access
 
@@ -583,8 +601,8 @@ Roles are stored in `private.app_user`, which is also the list of members: a Sup
 
 ### Shared and personal data
 
-| Shared: one copy for everyone | Personal: one user's, nobody else sees it |
-| --- | --- |
+| Shared: one copy for everyone                                                                                                                                                                                                | Personal: one user's, nobody else sees it                                                                                                                                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, the analysis settings (admin, including the copilot's daily message cap), backtest calibration | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
 
 Personal settings and shared settings are separate models (`UserSettings` and `AnalysisSettings`) with no key in common, so a user's change can never alter the analysis another user sees.
@@ -703,15 +721,15 @@ After v1, each user can connect their own Bybit account with a read-only API key
 
 ### What it reads
 
-| Data | Bybit V5 source | Used for |
-| --- | --- | --- |
-| Wallet balance and equity (unified account) | `GET /v5/account/wallet-balance`, private `wallet` stream | Equity for sizing, portfolio guard |
-| Open positions | `GET /v5/position/list`, private `position` stream | Chart lines, plan warnings, portfolio guard |
-| Executions | `GET /v5/execution/list`, private `execution` stream | Journal fills |
-| Open orders, including conditional stops and partial TP/SL | `GET /v5/order/realtime`, private `order` stream | Finding a position's stop when it is not set on the position itself |
-| Account type and margin mode | `GET /v5/account/info` (`unifiedMarginStatus`, `marginMode`) | Checking that it is a unified account in isolated margin mode, which plans assume |
-| Fee tier | `GET /v5/account/fee-rate` | Fees per side in sizing and backtests |
-| Risk limit tiers | `GET /v5/market/risk-limit` (public, already read in M1) | Maintenance margin rate for liquidation |
+| Data                                                       | Bybit V5 source                                              | Used for                                                                          |
+| ---------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| Wallet balance and equity (unified account)                | `GET /v5/account/wallet-balance`, private `wallet` stream    | Equity for sizing, portfolio guard                                                |
+| Open positions                                             | `GET /v5/position/list`, private `position` stream           | Chart lines, plan warnings, portfolio guard                                       |
+| Executions                                                 | `GET /v5/execution/list`, private `execution` stream         | Journal fills                                                                     |
+| Open orders, including conditional stops and partial TP/SL | `GET /v5/order/realtime`, private `order` stream             | Finding a position's stop when it is not set on the position itself               |
+| Account type and margin mode                               | `GET /v5/account/info` (`unifiedMarginStatus`, `marginMode`) | Checking that it is a unified account in isolated margin mode, which plans assume |
+| Fee tier                                                   | `GET /v5/account/fee-rate`                                   | Fees per side in sizing and backtests                                             |
+| Risk limit tiers                                           | `GET /v5/market/risk-limit` (public, already read in M1)     | Maintenance margin rate for liquidation                                           |
 
 Private streams drive live updates; a REST reconciliation every 5 minutes catches anything a stream missed. Calls go through `ccxt` like the market data.
 
@@ -730,12 +748,12 @@ In isolated margin mode, Bybit's account-wide wallet fields do not apply, except
 
 ### Storage and API
 
-| Table | Key columns |
-| --- | --- |
+| Table              | Key columns                                                                                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `exchange_account` | id, user\_id (one account per user in v1), venue, label, sealed\_key, account\_type, margin\_mode, read\_only, ip\_bound, key\_expires\_at, last\_sync\_at, status |
-| `account_snapshot` | account\_id, ts, equity\_usd, coins (jsonb: per coin wallet balance, position and order initial margin) |
-| `position` | account\_id, instrument\_id, ts, side, qty, entry\_price, liq\_price, stop, take\_profit, auto\_add\_margin, unrealised\_pnl |
-| `execution` | account\_id, exec\_id (unique), instrument\_id, ts, side, qty, price, fee, order\_id, trade\_plan\_id |
+| `account_snapshot` | account\_id, ts, equity\_usd, coins (jsonb: per coin wallet balance, position and order initial margin)                                                            |
+| `position`         | account\_id, instrument\_id, ts, side, qty, entry\_price, liq\_price, stop, take\_profit, auto\_add\_margin, unrealised\_pnl                                       |
+| `execution`        | account\_id, exec\_id (unique), instrument\_id, ts, side, qty, price, fee, order\_id, trade\_plan\_id                                                              |
 
 The other tables reach their user through `account_id`, and every read is limited to the signed-in user's account. `execution.trade_plan_id` is the only link between fills and plans, and may only point at the same user's plan; the journal reads its fills through it. New endpoints: `PUT /account/key` (seal and store a key) and `DELETE /account` (disconnect), and the reads `GET /account` (equity, margin mode, sync status, key checks), `GET /positions` and `GET /executions`; `POST /executions/{id}/match` confirms or changes a journal match. The `event` table gains an `account` type for position, fill and sync changes, so the chart and plan cards update live. The copilot's `get_account_summary()` tool calls `GET /account` and `GET /positions`.
 
@@ -759,42 +777,42 @@ After v1:
 
 ## Config defaults and open questions
 
-Use these defaults until they are changed in Settings. *Personal* settings are each user's own; *shared* ones apply to everyone and only an admin changes them. Values marked *calibrate* should be revisited after the first backtest.
+Use these defaults until they are changed in Settings. _Personal_ settings are each user's own; _shared_ ones apply to everyone and only an admin changes them. Values marked _calibrate_ should be revisited after the first backtest.
 
-| Setting | Scope | Default | Note |
-| --- | --- | --- | --- |
-| Risk per trade | Personal | 1% of equity | Hard cap 2% |
-| Max leverage | Personal | 10× |  |
-| Liquidation safety multiple | Personal | 2.0 × stop distance |  |
-| Margin budget per trade | Personal | 20% of equity |  |
-| Stop buffer | Personal | max(0.25 × ATR(14), 0.1%) |  |
-| Min reward-to-risk to first target | Personal | 2.0 |  |
-| Min relative confidence for a plan | Personal | 0.35 | *calibrate* |
-| Fees per side / slippage | Personal | 0.05% / 0.02% | Set to the user’s exchange tier |
-| ZigZag ATR multiples | Shared | 1.5, 2.5, 4, 6 |  |
-| ZigZag percent levels (1d, 1w) | Shared | 5, 10, 20, 35% |  |
-| Beam width / stored / shown | Shared | 200 / 20 / 5 per timeframe |  |
-| Fibonacci σ | Shared | 0.05 | *calibrate* |
-| Target cluster width | Shared | max(0.5%, 0.5 × ATR) |  |
-| Min CME weekend or holiday gap | Shared | 0.2% of price | *calibrate* against the seed list |
-| Min maintenance-window gap | Shared | 0.15% of price | *calibrate* |
-| Min FVG height | Shared | 0.25 × ATR(14) |  |
-| Invalidation trigger | Shared | Trade through | Option: close beyond |
-| Price scale | Shared | Log for Primary degree and above on 1d/1w; linear below |  |
-| Timeframes | Shared | 1w, 1d, 4h, 1h, 15m |  |
-| Wave-analysis series for BTC | Shared | Binance BTCUSDT spot, Bitstamp daily before Aug 2017 |  |
-| Plan instrument | Shared | Bybit BTCUSDT perpetual |  |
-| Equity source | Personal | Manual | Option from M9: Bybit account equity |
-| Gap markets | Shared | CME BTC, ES, NQ, GC, CL | ETH and SOL later |
-| Alert dedupe window | Personal | 30 minutes |  |
-| Confidence temperature T | Shared | 0.1 | *calibrate* |
-| Flat: minimum wave B retracement | Shared | 90% | Option: 61.8% |
-| Margin mode | Personal | Isolated |  |
-| Default holding time for funding | Personal | 3 days | Used when the scenario has no time projection |
-| Gap-proximity alert | Personal | 1%, re-arm at 2% | BTC primary gaps only |
-| Copilot messages per user per day | Shared | 100 |  |
-| Alert time zone / quiet hours | Personal | UTC / off |  |
-| 1m bars kept in Postgres | Shared | 90 days | Older 1m history lives in Parquet |
+| Setting                            | Scope    | Default                                                 | Note                                          |
+| ---------------------------------- | -------- | ------------------------------------------------------- | --------------------------------------------- |
+| Risk per trade                     | Personal | 1% of equity                                            | Hard cap 2%                                   |
+| Max leverage                       | Personal | 10×                                                     |                                               |
+| Liquidation safety multiple        | Personal | 2.0 × stop distance                                     |                                               |
+| Margin budget per trade            | Personal | 20% of equity                                           |                                               |
+| Stop buffer                        | Personal | max(0.25 × ATR(14), 0.1%)                               |                                               |
+| Min reward-to-risk to first target | Personal | 2.0                                                     |                                               |
+| Min relative confidence for a plan | Personal | 0.35                                                    | _calibrate_                                   |
+| Fees per side / slippage           | Personal | 0.05% / 0.02%                                           | Set to the user’s exchange tier               |
+| ZigZag ATR multiples               | Shared   | 1.5, 2.5, 4, 6                                          |                                               |
+| ZigZag percent levels (1d, 1w)     | Shared   | 5, 10, 20, 35%                                          |                                               |
+| Beam width / stored / shown        | Shared   | 200 / 20 / 5 per timeframe                              |                                               |
+| Fibonacci σ                        | Shared   | 0.05                                                    | _calibrate_                                   |
+| Target cluster width               | Shared   | max(0.5%, 0.5 × ATR)                                    |                                               |
+| Min CME weekend or holiday gap     | Shared   | 0.2% of price                                           | _calibrate_ against the seed list             |
+| Min maintenance-window gap         | Shared   | 0.15% of price                                          | _calibrate_                                   |
+| Min FVG height                     | Shared   | 0.25 × ATR(14)                                          |                                               |
+| Invalidation trigger               | Shared   | Trade through                                           | Option: close beyond                          |
+| Price scale                        | Shared   | Log for Primary degree and above on 1d/1w; linear below |                                               |
+| Timeframes                         | Shared   | 1w, 1d, 4h, 1h, 15m                                     |                                               |
+| Wave-analysis series for BTC       | Shared   | Binance BTCUSDT spot, Bitstamp daily before Aug 2017    |                                               |
+| Plan instrument                    | Shared   | Bybit BTCUSDT perpetual                                 |                                               |
+| Equity source                      | Personal | Manual                                                  | Option from M9: Bybit account equity          |
+| Gap markets                        | Shared   | CME BTC, ES, NQ, GC, CL                                 | ETH and SOL later                             |
+| Alert dedupe window                | Personal | 30 minutes                                              |                                               |
+| Confidence temperature T           | Shared   | 0.1                                                     | _calibrate_                                   |
+| Flat: minimum wave B retracement   | Shared   | 90%                                                     | Option: 61.8%                                 |
+| Margin mode                        | Personal | Isolated                                                |                                               |
+| Default holding time for funding   | Personal | 3 days                                                  | Used when the scenario has no time projection |
+| Gap-proximity alert                | Personal | 1%, re-arm at 2%                                        | BTC primary gaps only                         |
+| Copilot messages per user per day  | Shared   | 100                                                     |                                               |
+| Alert time zone / quiet hours      | Personal | UTC / off                                               |                                               |
+| 1m bars kept in Postgres           | Shared   | 90 days                                                 | Older 1m history lives in Parquet             |
 
 ### Open questions for the owner
 
