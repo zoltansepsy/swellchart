@@ -307,6 +307,36 @@ export const ANALYSIS_PAGES: FormPage[] = [
         ],
       },
       {
+        title: 'CME futures (Databento)',
+        fields: [
+          {
+            path: 'data.cme_backfill_budget_usd',
+            label: 'Backfill budget per run',
+            help: 'A CME backfill refuses to start, or stops, above this estimated cost; the command line can raise it for one run.',
+            kind: 'number',
+            unit: 'USD',
+            ge: 0,
+          },
+          {
+            path: 'data.cme_live_monthly_budget_usd',
+            label: 'Live polling budget per month',
+            help: 'CME polling stops for the rest of the UTC month once its estimated cost reaches this. Applies when the worker restarts.',
+            kind: 'number',
+            unit: 'USD',
+            ge: 0,
+          },
+          {
+            path: 'data.cme_poll_overlap_minutes',
+            label: 'CME poll overlap',
+            help: 'Each 15-minute poll re-requests this many stored minutes, so late bars and fill-ins at the edge are reconsidered. Applies when the worker restarts.',
+            kind: 'integer',
+            unit: 'min',
+            ge: 0,
+            le: 120,
+          },
+        ],
+      },
+      {
         title: 'Data quality',
         description: 'Applies when the worker restarts.',
         fields: [
