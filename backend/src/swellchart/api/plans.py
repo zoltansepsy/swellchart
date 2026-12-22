@@ -16,7 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from pydantic import ValidationError as PydanticValidationError
 
 from swellchart.api.auth import UserDep
+from swellchart.api.gaps import NowDep
 from swellchart.data.store import MarketReader, get_market_reader
+from swellchart.data.timeframes import DURATION
 from swellchart.db import UserSettingsStore, get_user_settings_store
 from swellchart.domain import (
     Degree,
@@ -33,9 +35,11 @@ from swellchart.planner.lifecycle import (
     JournalEntry,
     PlanConflict,
     StoredPlan,
+    draft_now,
+    level_bar,
     management_hints,
 )
-from swellchart.planner.plans import Price2
+from swellchart.planner.plans import Price2, draft_at
 from swellchart.planner.sizing import SizingLimit, portfolio_guard
 from swellchart.planner.store import Guard, PlanStore, get_plan_store
 from swellchart.settings import UserSettings
@@ -54,11 +58,26 @@ class PricePairOut(BaseModel):
     spot: float  # the analysed series' equivalent, approximate
 
 
+class LinePointOut(BaseModel):
+    at: datetime  # ts_open of a bar (the pivot's bar for B and D)
+    price: PricePairOut
+
+
+class EntryLineOut(BaseModel):
+    """A moving entry: the B-D line it follows."""
+
+    b: LinePointOut
+    d: LinePointOut
+    at: datetime  # ts_open of the bar `entry.price` is for
+    levels: list[LinePointOut]  # the entry per bar, from the plan's first to its last
+
+
 class PlanEntryOut(BaseModel):
     kind: EntryKind
     price: PricePairOut
     zone: tuple[PricePairOut, PricePairOut] | None
     rule: str
+    line: EntryLineOut | None = None  # None for a fixed entry
 
 
 class PlanStopOut(BaseModel):
@@ -123,6 +142,34 @@ class JournalOut(BaseModel):
     created_at: datetime
 
 
+def _pair_out(p: Price2) -> PricePairOut:
+    return PricePairOut(perp=p.perp, spot=p.spot)
+
+
+def _line(plan: StoredPlan, now: datetime) -> EntryLineOut | None:
+    d = plan.draft
+    moving = d.entry.moving
+    if moving is None:
+        return None
+    line, basis = moving.line, d.basis.value
+    step = DURATION[d.timeframe]
+    levels = []
+    bar = d.as_of
+    while bar < d.expires_at:
+        levels.append(LinePointOut(at=bar, price=_pair_out(draft_at(d, bar).entry.price)))
+        bar += step
+
+    def pivot(at: datetime, price: float) -> LinePointOut:
+        return LinePointOut(at=at, price=PricePairOut(perp=price + basis, spot=price))
+
+    return EntryLineOut(
+        b=pivot(line.b_ts, line.b_price),
+        d=pivot(line.d_ts, line.d_price),
+        at=level_bar(plan, now),
+        levels=levels,
+    )
+
+
 class PlanOut(BaseModel):
     id: int
     status: PlanStatus
@@ -152,13 +199,9 @@ class PlanOut(BaseModel):
     journal: list[JournalOut]
 
     @classmethod
-    def of(cls, plan: StoredPlan, journal: list[JournalEntry]) -> PlanOut:
-        d = plan.draft
+    def of(cls, plan: StoredPlan, journal: list[JournalEntry], *, now: datetime) -> PlanOut:
+        d = draft_now(plan, now)  # a moving entry's figures are those of the bar in question
         ref = d.scenario
-
-        def pair(p: Price2) -> PricePairOut:
-            return PricePairOut(perp=p.perp, spot=p.spot)
-
         zone = d.entry.zone
         return cls(
             id=plan.id,
@@ -182,12 +225,15 @@ class PlanOut(BaseModel):
             counter_trend=d.counter_trend,
             entry=PlanEntryOut(
                 kind=d.entry.kind,
-                price=pair(d.entry.price),
-                zone=(pair(zone[0]), pair(zone[1])) if zone is not None else None,
+                price=_pair_out(d.entry.price),
+                zone=(_pair_out(zone[0]), _pair_out(zone[1])) if zone is not None else None,
                 rule=d.entry.rule,
+                line=_line(plan, now),
             ),
             stop=PlanStopOut(
-                price=pair(d.stop), invalidation=pair(d.invalidation), rule=d.invalidation_rule
+                price=_pair_out(d.stop),
+                invalidation=_pair_out(d.invalidation),
+                rule=d.invalidation_rule,
             ),
             targets=[
                 PlanTargetOut(
@@ -212,7 +258,10 @@ class PlanOut(BaseModel):
                 }
             ),
             warnings=[PlanWarningOut(code=w.code, message=w.message) for w in d.warnings],
-            hints=management_hints(d.side),
+            hints=management_hints(
+                d.side,
+                moving=d.entry.moving is not None and plan.status is PlanStatus.PROPOSED,
+            ),
             as_of=d.as_of,
             created_at=plan.created_at,
             expires_at=d.expires_at,
@@ -280,10 +329,10 @@ def _not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, "Plan not found")
 
 
-def _one(plans: PlanStore, user_id: UUID, plan: StoredPlan | None) -> PlanOut:
+def _one(plans: PlanStore, user_id: UUID, plan: StoredPlan | None, now: datetime) -> PlanOut:
     if plan is None:
         raise _not_found()
-    return PlanOut.of(plan, plans.journal(user_id, [plan.id])[plan.id])
+    return PlanOut.of(plan, plans.journal(user_id, [plan.id])[plan.id], now=now)
 
 
 @router.get("/plans")
@@ -292,6 +341,7 @@ def list_plans(
     plans: PlanStoreDep,
     users: UserStoreDep,
     market: MarketReaderDep,
+    now: NowDep,
     status_: Annotated[list[PlanStatus] | None, Query(alias="status")] = None,
     instrument: str | None = None,
     tf: Timeframe | None = None,
@@ -318,7 +368,7 @@ def list_plans(
     limit_ = settings.risk.portfolio_risk_warning
     warning = portfolio_guard([risk_usd], equity, limit=limit_) if equity is not None else None
     return PlanListOut(
-        plans=[PlanOut.of(p, journals.get(p.id, [])) for p in stored],
+        plans=[PlanOut.of(p, journals.get(p.id, []), now=now) for p in stored],
         portfolio=PortfolioOut(
             equity_usd=equity,
             risk_usd=risk_usd,
@@ -330,13 +380,13 @@ def list_plans(
 
 
 @router.get("/plans/{plan_id}")
-def get_plan(member: UserDep, plans: PlanStoreDep, plan_id: int) -> PlanOut:
-    return _one(plans, member.user_id, plans.get(member.user_id, plan_id))
+def get_plan(member: UserDep, plans: PlanStoreDep, now: NowDep, plan_id: int) -> PlanOut:
+    return _one(plans, member.user_id, plans.get(member.user_id, plan_id), now)
 
 
 @router.post("/plans/{plan_id}/dismiss")
 def dismiss_plan(
-    member: UserDep, plans: PlanStoreDep, users: UserStoreDep, plan_id: int
+    member: UserDep, plans: PlanStoreDep, users: UserStoreDep, now: NowDep, plan_id: int
 ) -> PlanOut:
     """Dismiss a proposed or armed plan; it is never proposed again."""
     guard = _guard(_settings(users, member.user_id))
@@ -344,12 +394,17 @@ def dismiss_plan(
         plan = plans.dismiss(member.user_id, plan_id, guard)
     except PlanConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, exc.message) from exc
-    return _one(plans, member.user_id, plan)
+    return _one(plans, member.user_id, plan, now)
 
 
 @router.post("/plans/{plan_id}/journal")
 def journal_plan(
-    member: UserDep, plans: PlanStoreDep, users: UserStoreDep, plan_id: int, body: JournalIn
+    member: UserDep,
+    plans: PlanStoreDep,
+    users: UserStoreDep,
+    now: NowDep,
+    plan_id: int,
+    body: JournalIn,
 ) -> PlanOut:
     """Record a journal entry: `taken` marks the plan taken (with `fill_price`), an `exit_price`
     closes it; `taken: false` is a note on a plan not taken. Prices are the perpetual's."""
@@ -366,4 +421,4 @@ def journal_plan(
         )
     except PlanConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, exc.message) from exc
-    return _one(plans, member.user_id, plan)
+    return _one(plans, member.user_id, plan, now)

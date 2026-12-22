@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from swellchart.api.analysis import analysis_summary
 from swellchart.api.gaps import StatsCache, gap_stats, list_gaps
-from swellchart.api.plans import get_plan, list_plans
+from swellchart.api.plans import PlanOut, get_plan, list_plans
 from swellchart.api.scenarios import get_scenario, list_scenarios
 from swellchart.api.sizing import SizingIn, get_funding_rate, get_perp_spec, sizing
 from swellchart.data.perps import PerpFacts
@@ -167,6 +167,12 @@ def _object(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
     }
 
 
+_MOVING = (
+    " A triangle thrust plan's entry follows the triangle's B-D line: entry.price is for the bar "
+    "opening at entry.line.at, and entry.line.levels also holds the next bar's."
+)
+
+
 def _tool(
     name: str, description: str, properties: dict[str, Any], required: list[str]
 ) -> dict[str, Any]:
@@ -224,14 +230,14 @@ TOOL_PARAMS: list[dict[str, Any]] = [
     _tool(
         "get_trade_plan",
         "One of the asking user's own trade plans by id: entry, stop, targets, sizing, "
-        "warnings, its scenario and journal. Other users' plans are never available.",
+        "warnings, its scenario and journal. Other users' plans are never available." + _MOVING,
         {"id": {"type": "integer"}},
         ["id"],
     ),
     _tool(
         "list_plans",
         "The asking user's own trade plans, newest first, at most 20, with their portfolio "
-        "risk. Optionally filtered by status.",
+        "risk. Optionally filtered by status." + _MOVING,
         {"status": _enum(*(s.value for s in PlanStatus))},
         [],
     ),
@@ -343,20 +349,33 @@ def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:
     )
 
 
+def _near_levels(plan: PlanOut) -> PlanOut:
+    """A moving entry with only the current and the next bar's level, to keep the result small."""
+    line = plan.entry.line
+    if line is None:
+        return plan
+    levels = [x for x in line.levels if x.at >= line.at][:2]
+    entry = plan.entry.model_copy(update={"line": line.model_copy(update={"levels": levels})})
+    return plan.model_copy(update={"entry": entry})
+
+
 def _plan(ctx: ToolContext, i: PlanIdIn) -> object:
-    return get_plan(member=ctx.member, plans=ctx.data.plans, plan_id=i.id)
+    d = ctx.data
+    return _near_levels(get_plan(member=ctx.member, plans=d.plans, now=d.now, plan_id=i.id))
 
 
 def _plans(ctx: ToolContext, i: ListPlansIn) -> object:
     d = ctx.data
-    return list_plans(
+    out = list_plans(
         member=ctx.member,
         plans=d.plans,
         users=d.users,
         market=d.market,
+        now=d.now,
         status_=[i.status] if i.status else None,
         limit=PLAN_LIST_LIMIT,
     )
+    return out.model_copy(update={"plans": [_near_levels(p) for p in out.plans]})
 
 
 def _candles(ctx: ToolContext, i: CandlesIn) -> object:
