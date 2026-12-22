@@ -144,12 +144,16 @@ class Marks:
         return dict(self.revisions)
 
     def save_revision(
-        self, instrument_id: int, tf: Timeframe, revised_from: datetime | None, now: datetime
+        self, instrument_id: int, tf: Timeframe, revised_from: datetime, now: datetime
     ) -> None:
-        if revised_from is None:
-            self.revisions.pop((instrument_id, tf), None)
-        else:
-            self.revisions[(instrument_id, tf)] = revised_from
+        key = (instrument_id, tf)
+        self.revisions[key] = min(revised_from, self.revisions.get(key, revised_from))
+
+    def clear_revision(
+        self, instrument_id: int, tf: Timeframe, ran: datetime, now: datetime
+    ) -> None:
+        if self.revisions.get((instrument_id, tf)) == ran:
+            del self.revisions[(instrument_id, tf)]
 
 
 def stored(minutes: int) -> MemoryCandleStore:
@@ -461,3 +465,173 @@ def test_submit_result_takes_closed_and_revised_bars_of_the_instrument_and_its_p
     assert d.submit_result(result, T0) == 2
     assert d.pending(BINANCE.key) == [(M15, B15)]
     assert d.pending(BYBIT.key) == [(M15, B15)]
+
+
+# Follow-ups of the round-3 review ----------------------------------------------------------
+
+B15_1045 = bucket(T0 + timedelta(minutes=45), M15)  # 10:45-11:00
+B15_1030 = bucket(T0 + timedelta(minutes=30), M15)
+B15_1100 = bucket(T0 + timedelta(minutes=60), M15)
+
+
+def as_ofs(runs: list[BarClose], tf: Timeframe = M15) -> list[datetime]:
+    return [b.as_of for b in runs if b.timeframe is tf]
+
+
+def _run_all(d: BarCloseDispatcher, start: datetime, steps: int = 40) -> None:
+    for i in range(steps):
+        d.run_due(BINANCE.key, start + i * 5 * SECOND)
+
+
+def test_a_batch_with_a_revision_and_a_newer_close_ends_on_the_newer_close() -> None:
+    d, runs = make()
+    d.submit(BINANCE.key, [(M15, B15_1045)], T0)
+    d.run_due(BINANCE.key, T0 + 10 * SECOND)
+    t = T0 + timedelta(minutes=60)
+    d.submit(BINANCE.key, [(M15, B15_1100)], t, revised=[(M15, B15_1030)])
+    _run_all(d, t + 10 * SECOND)
+    assert as_ofs(runs.bars) == [B15_1045.end, B15_1030.end, B15_1100.end]
+
+
+def test_after_a_restart_a_pending_revision_and_a_close_end_on_the_close() -> None:
+    marks = Marks()
+    marks.rows[(BINANCE.id, M15)] = B15_1045.end
+    marks.revisions[(BINANCE.id, M15)] = B15.end
+    store = stored(76)
+    runs = Runs()
+    d = BarCloseDispatcher(store, settings=AnalysisSettings, run=runs, watermarks=marks)
+    d.add_lane(BINANCE.key)
+    d.catch_up_all(T0 + timedelta(minutes=76))
+    _run_all(d, T0 + timedelta(minutes=78))
+    assert as_ofs(runs.bars) == [B15.end, B15_1100.end]
+
+
+def test_a_failed_rerun_of_the_newest_bar_is_retried_under_the_backoff() -> None:
+    store = stored(76)
+    marks = Marks()
+    fail_at: list[datetime] = []
+    calls: list[datetime] = []
+
+    def run(bar: BarClose) -> object:
+        if bar.timeframe is M15:
+            calls.append(bar.as_of)
+            if bar.as_of in fail_at:
+                raise RuntimeError("boom")
+        return bar
+
+    d = BarCloseDispatcher(store, settings=AnalysisSettings, run=run, watermarks=marks)
+    d.add_lane(BINANCE.key)
+    t = T0 + timedelta(minutes=76)
+    d.submit(BINANCE.key, [(M15, B15_1100)], t)
+    d.run_due(BINANCE.key, t + 10 * SECOND)
+    d.submit(BINANCE.key, [], t + 20 * SECOND, revised=[(M15, B15)])
+    fail_at.append(B15_1100.end)
+    d.run_due(BINANCE.key, t + 40 * SECOND)  # the revision runs; its re-run of 11:15 is queued
+    d.run_due(BINANCE.key, t + 45 * SECOND)  # the re-run fails
+    assert calls == [B15_1100.end, B15.end, B15_1100.end]
+    d.catch_up_all(t + 75 * SECOND)  # waiting out the first minute
+    assert (M15, B15_1100) not in d.pending(BINANCE.key)
+    fail_at.clear()
+    d.catch_up_all(t + 6 * 60 * SECOND)
+    assert (M15, B15_1100) in d.pending(BINANCE.key)
+    d.run_due(BINANCE.key, t + 6 * 60 * SECOND)
+    assert calls[-1] == B15_1100.end
+    assert len(calls) == 4
+
+
+def test_an_older_persisted_revision_waiting_out_its_backoff_is_not_replaced() -> None:
+    store = stored(31)
+    marks = Marks()
+    marks.rows[(BINANCE.id, M15)] = B15_NEXT.end
+    fail = [True]
+
+    def run(bar: BarClose) -> object:
+        if fail[0] and bar.as_of == B15.end:
+            raise RuntimeError("boom")
+        return bar
+
+    d = BarCloseDispatcher(store, settings=AnalysisSettings, run=run, watermarks=marks)
+    d.add_lane(BINANCE.key)
+    d.submit(BINANCE.key, [], T0, revised=[(M15, B15)])
+    d.run_due(BINANCE.key, T0 + 10 * SECOND)  # fails: off the queue, remembered
+    assert d.submit(BINANCE.key, [], T0 + 20 * SECOND, revised=[(M15, B15_NEXT)]) == 0
+    assert marks.revisions == {(BINANCE.id, M15): B15.end}
+    fail[0] = False
+    assert d.catch_up_all(T0 + timedelta(minutes=2)) >= 1
+    ran = d.run_due(BINANCE.key, T0 + timedelta(minutes=2, seconds=1))
+    assert B15.end in as_ofs(ran)
+    assert marks.revisions == {}
+
+
+def test_a_revision_arriving_during_another_revisions_run_is_kept() -> None:
+    store = stored(31)
+    marks = Marks()
+    marks.rows[(BINANCE.id, M15)] = B15_NEXT.end
+    holder: list[BarCloseDispatcher] = []
+
+    def run(bar: BarClose) -> object:
+        if bar.as_of == B15_NEXT.end and not bar.results:
+            bar.results["x"] = 1
+            holder[0].submit(BINANCE.key, [], T0 + 70 * SECOND, revised=[(M15, B15)])
+        return bar
+
+    d = BarCloseDispatcher(store, settings=AnalysisSettings, run=run, watermarks=marks)
+    holder.append(d)
+    d.add_lane(BINANCE.key)
+    d.submit(BINANCE.key, [], T0, revised=[(M15, B15_NEXT)])
+    d.run_due(BINANCE.key, T0 + 80 * SECOND)
+    assert marks.revisions == {(BINANCE.id, M15): B15.end}  # the finished run cleared only its own
+    d2 = BarCloseDispatcher(store, settings=AnalysisSettings, watermarks=marks)
+    d2.add_lane(BINANCE.key)
+    assert d2.catch_up_all(T0 + timedelta(minutes=5)) >= 1
+
+
+def test_catch_up_does_not_queue_a_bar_that_is_running() -> None:
+    store = stored(31)
+    marks = Marks()
+    seen: list[datetime] = []
+    holder: list[BarCloseDispatcher] = []
+
+    def run(bar: BarClose) -> object:
+        seen.append(bar.as_of)
+        if len(seen) == 1:
+            holder[0].catch_up_all(T0 + timedelta(minutes=40))  # the 5-minute job, mid-run
+        return bar
+
+    d = BarCloseDispatcher(store, settings=AnalysisSettings, run=run, watermarks=marks)
+    holder.append(d)
+    d.add_lane(BINANCE.key)
+    d.submit(BINANCE.key, [(M15, B15_NEXT)], T0)
+    d.run_due(BINANCE.key, T0 + 10 * SECOND)
+    assert d.pending(BINANCE.key) == []
+    _run_all(d, T0 + timedelta(minutes=45))
+    assert seen == [B15_NEXT.end]
+
+
+def test_a_success_resets_the_lanes_other_backoffs_and_forgets_older_failures() -> None:
+    store = stored(61)
+    marks = Marks()
+    fail = {B15_1030.end: True, H1_END: True}
+    calls: list[tuple[Timeframe, datetime]] = []
+
+    def run(bar: BarClose) -> object:
+        calls.append((bar.timeframe, bar.as_of))
+        if fail.get(bar.as_of) and bar.timeframe in (M15, H1):
+            raise RuntimeError("boom")
+        return bar
+
+    d = BarCloseDispatcher(store, settings=AnalysisSettings, run=run, watermarks=marks)
+    d.add_lane(BINANCE.key)
+    t = T0 + timedelta(minutes=31)
+    d.submit(BINANCE.key, [(M15, B15_1030), (H1, B1H)], t)
+    d.run_due(BINANCE.key, t + 10 * SECOND)
+    assert (BINANCE.key, M15, B15_1030.end) in d._failures
+    fail.clear()
+    # A newer 15m close succeeds: the older failure is obsolete, the 1h one may retry at once.
+    d.submit(BINANCE.key, [(M15, B15_1100)], t + 30 * SECOND)
+    d.run_due(BINANCE.key, t + 45 * SECOND)
+    assert (BINANCE.key, M15, B15_1030.end) not in d._failures
+    assert d.catch_up_all(t + 50 * SECOND) >= 1  # the 1h bar is no longer waiting out its backoff
+
+
+H1_END = B1H.end

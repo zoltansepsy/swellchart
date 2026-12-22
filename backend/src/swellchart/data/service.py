@@ -378,6 +378,7 @@ class CandleService:
         transaction; returns the number of weeks visited. A week without base bars is left as it
         is (its higher bars may outlive archived 1m bars). For backfills
         (`ingest(..., resample=False)`), and only for ranges whose 1m bars are all in Postgres.
+        A partly archived week keeps the higher bars that start before its first base bar.
         Dispatches nothing."""
         week = bucket_start(start, Timeframe.W1)
         weeks = 0
@@ -397,8 +398,24 @@ class CandleService:
                     weeks += 1
                     week = week_end
                     continue
+                first = base["ts_open"].min()
                 for higher in higher_timeframes(tf):
-                    s.replace_range(instrument.id, higher, week, week_end, resample(base, higher))
+                    lo = week
+                    if (
+                        isinstance(first, datetime)
+                        and first > week
+                        and not s.read_range(instrument.id, higher, week, first).is_empty()
+                    ):
+                        # Partly archived week: the earlier bars exist only as higher bars.
+                        # Replace the buckets that start at or after the first base bar; a
+                        # bucket that straddles it (the week's 1w bar) is left as it is.
+                        lo = bucket_start(first, higher)
+                        if lo < first:
+                            lo += DURATION[higher]
+                        if lo >= week_end:
+                            continue
+                    part = resample(base, higher).filter(pl.col("ts_open") >= lo)
+                    s.replace_range(instrument.id, higher, lo, week_end, part)
             weeks += 1
             week = week_end
         return weeks

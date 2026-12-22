@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 
 from swellchart.data.frame import Instrument, empty_candles
 from swellchart.data.quality import HoleRange
+from swellchart.data.resample import resample
 from swellchart.data.service import CandleService
 from swellchart.data.timeframes import Bucket, bucket_start
 from swellchart.domain import Timeframe
@@ -469,3 +470,41 @@ def test_rebuild_leaves_a_week_without_base_bars_alone() -> None:
     store.bars[(CME_ES.id, Timeframe.M1)] = empty_candles()  # the 1m bars were archived
     svc.rebuild(CME_ES, START, START + timedelta(days=1))
     assert store.frame(CME_ES, Timeframe.M15).equals(before)
+
+
+def _partly_archived(store: MemoryCandleStore, inst: Instrument, monday: datetime) -> None:
+    """Two days of 1m and higher bars from `monday`, then Monday's 1m bars archived."""
+    full = flat_bars(monday, 2 * 1440)
+    store.upsert(inst.id, Timeframe.M1, full)
+    for tf in (Timeframe.M15, Timeframe.H1, Timeframe.D1, Timeframe.W1):
+        store.upsert(inst.id, tf, resample(full, tf))
+    store.bars[(inst.id, Timeframe.M1)] = store.frame(inst, Timeframe.M1).filter(
+        pl.col("ts_open") >= monday + timedelta(days=1)
+    )
+
+
+def test_rebuild_of_a_partly_archived_week_keeps_the_archived_days_higher_bars() -> None:
+    svc, store = service()
+    monday = datetime(2026, 9, 21, tzinfo=UTC)
+    _partly_archived(store, CME_ES, monday)
+    before = {tf: store.frame(CME_ES, tf) for tf in (Timeframe.M15, Timeframe.D1, Timeframe.W1)}
+    svc.rebuild(CME_ES, monday, monday + timedelta(days=7))
+    for tf, frame in before.items():
+        assert store.frame(CME_ES, tf).equals(frame), tf  # unchanged data: same bars, none lost
+    assert store.frame(CME_ES, Timeframe.D1)["ts_open"].to_list() == [
+        monday,
+        monday + timedelta(days=1),
+    ]
+    # A changed Tuesday minute is rebuilt; Monday's bars and the straddling 1w bar stay.
+    changed = store.frame(CME_ES, Timeframe.M1).with_columns(
+        pl.when(pl.col("ts_open") == monday + timedelta(days=1, hours=3))
+        .then(500.0)
+        .otherwise(pl.col("h"))
+        .alias("h")
+    )
+    store.bars[(CME_ES.id, Timeframe.M1)] = changed
+    svc.rebuild(CME_ES, monday, monday + timedelta(days=7))
+    d1 = store.frame(CME_ES, Timeframe.D1)
+    assert d1["h"].to_list()[0] == before[Timeframe.D1]["h"].to_list()[0]
+    assert d1["h"].to_list()[1] == 500.0
+    assert store.frame(CME_ES, Timeframe.W1).equals(before[Timeframe.W1])

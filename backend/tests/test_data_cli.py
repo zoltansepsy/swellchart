@@ -199,3 +199,31 @@ def test_repair_keeps_higher_bars_of_weeks_without_1m_bars() -> None:
         == 0
     )
     assert store.frame(BINANCE, Timeframe.M15).equals(before)
+
+
+def test_repair_of_a_partly_archived_week_keeps_the_archived_days() -> None:
+    deps, exchanges = make_deps()
+    store = deps.candles
+    assert isinstance(store, MemoryCandleStore)
+    monday = datetime(2026, 9, 21, tzinfo=UTC)
+    full = flat_bars(monday, 2 * 1440)
+    hole = monday + timedelta(days=1, hours=5)
+    store.upsert(BINANCE.id, Timeframe.M1, full.filter(pl.col("ts_open") != hole))
+    for tf in (Timeframe.M15, Timeframe.D1, Timeframe.W1):
+        store.upsert(BINANCE.id, tf, resample(full, tf))
+    store.bars[(BINANCE.id, Timeframe.M1)] = store.frame(BINANCE, Timeframe.M1).filter(
+        pl.col("ts_open") >= monday + timedelta(days=1)
+    )
+    before_w1 = store.frame(BINANCE, Timeframe.W1)
+    exchanges["binance"].bars = full
+    args = ["repair", BINANCE.key, "--start", "2026-09-21", "--end", "2026-09-23"]
+    assert main(args, deps=lambda: deps) == 0
+    assert hole in store.frame(BINANCE, Timeframe.M1)["ts_open"].to_list()
+    assert store.frame(BINANCE, Timeframe.D1).height == 2
+    assert (
+        store.frame(BINANCE, Timeframe.M15)
+        .filter(pl.col("ts_open") < monday + timedelta(days=1))
+        .height
+        == 96
+    )
+    assert store.frame(BINANCE, Timeframe.W1).equals(before_w1)
