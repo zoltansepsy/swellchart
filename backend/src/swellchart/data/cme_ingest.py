@@ -273,7 +273,11 @@ class CmeIngest:
         *,
         now: datetime,
         resample: bool,
+        changed_only: bool = False,
     ) -> WindowResult:
+        """Store [start, end). With `changed_only` (the live poll) minutes already stored with the
+        same prices, volume and contract are not ingested again: re-storing an overlap minute
+        would mark its closed buckets revised and run the pipeline for nothing."""
         cont = self._instrument(product.key)
         filler = (
             product.fill_from
@@ -334,8 +338,13 @@ class CmeIngest:
         rolls: list[ContractRoll] = []
         filled: list[datetime] = []
         if not merged.is_empty():
-            result = self._service.ingest(cont, merged, now=now, resample=resample)
-            rejected = {r.ts_open for r in result.rejected}
+            fresh = self._changed(cont, merged) if changed_only else merged
+            result = (
+                self._service.ingest(cont, fresh, now=now, resample=resample)
+                if not fresh.is_empty()
+                else None
+            )
+            rejected = {r.ts_open for r in result.rejected} if result is not None else set()
             real = [ts for ts in cont_frame["ts_open"].to_list() if ts not in rejected]
             self._store.clear_fills(cont.id, real)
             if mbt is not None and not fills.is_empty():
@@ -360,9 +369,7 @@ class CmeIngest:
         for databento_id, group in own.group_by("instrument_id", maintain_order=True):
             inst = by_id[int(databento_id[0])]  # type: ignore[index]
             bars = conform(
-                group.select(*CANDLE_COLUMNS[:5], "v").with_columns(
-                    pl.lit(inst.symbol).alias("contract_symbol")
-                )
+                group.select(*_BARS).with_columns(pl.lit(inst.symbol).alias("contract_symbol"))
             )
             contracts.append((inst, self._service.ingest(inst, bars, now=now, resample=resample)))
         return WindowResult(
@@ -375,6 +382,19 @@ class CmeIngest:
             tuple(filled),
             raw.height,
         )
+
+    def _changed(self, inst: Instrument, bars: pl.DataFrame) -> pl.DataFrame:
+        """The bars that are not already stored with the same values."""
+        first, last = bars["ts_open"].min(), bars["ts_open"].max()
+        if not isinstance(first, datetime) or not isinstance(last, datetime):
+            return bars
+        stored = self._reader.read_candles(
+            inst.id, Timeframe.M1, start=first, end=last + _MINUTE, limit=bars.height + 1
+        )
+        if stored.is_empty():
+            return bars
+        same = [*_BARS, "contract_symbol"]
+        return bars.join(stored.select(same), on=same, how="anti", nulls_equal=True)
 
     def _before(self, cont: Instrument, start: datetime) -> Candle | None:
         frame = self._reader.read_candles(cont.id, Timeframe.M1, start=None, end=start, limit=1)
