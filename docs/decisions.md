@@ -3,6 +3,49 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Triangle thrust setup: an entry that moves (M6·4, #66)
+
+- **Which counts.** A complete contracting triangle, and a count whose last complete wave is a
+  triangle (wave 4, B or X). Both once wave E is a confirmed pivot. A triangle that ends a
+  combination is traded through its own count only.
+- **The entry is a stop order on the B–D line.** For each bar it stands one tick beyond the line's
+  value at that bar's open, so it is known before the bar starts. A touch fills it, as with every
+  other stop entry and in the backtester; a gap over the line fills at the open. This replaces "a
+  close beyond the line" of #23's notes.
+- **The plan's row never changes.** It keeps the line; the entry, target, reward to risk and money
+  figures are computed for the bar in question wherever they are read (`planner.plans.draft_at`).
+  No versions, no writes, events or alerts because the line moved. After the entry was reached they
+  stay at that bar's level.
+- **Size, leverage and stop are fixed when the plan is made.** D never passes B, so the line only
+  moves toward the stop: the risk shrinks and reward to risk grows. The first level is the
+  conservative one, and a member with an order placed changes only its trigger price. The portfolio
+  guard counts the first level's risk. For a short, the margin can pass its budget by at most the
+  stop distance's share.
+- **Target:** the widest part (the longer of A and B) from the bar's level, in the count's scale.
+  One target.
+- **Expiry:** as every plan, and when the line reaches the end of wave E. The triangle's apex is not
+  used: with legs of equal duration at the 0.618 ratio the lines cross before E ends.
+- **No plan when the line was already broken** by the time E is confirmed, and none when price has
+  gone beyond the end of wave E since E's bar: the stop would already have been hit. Measured on
+  #23's "triangle after E" rig (40 runs each, default wave settings, at the first close where the
+  finished triangle is a shown count), as found / already broken / never a shown count: legs 0.7 and
+  2% turn (the rig as it is) 40 / 0 / 0, E confirmed 3 bars after its end with a median 45% of the
+  way from E to the entry still ahead; legs 0.7 and 5% turn 30 / 10 / 0; legs 0.618 and 2% turn 3 /
+  2 / 35; legs 0.618 and 5% turn 0 / 4 / 36. So shallow triangles with a fast turn are often gone or
+  not counted by then.
+- **One plan per triangle.** The same triangle in two counts gives one plan, from the best-ranked
+  count that passes the member's filters. A dismissed plan blocks the other count's too, and so does
+  one that expired for the trade's own reasons (the line reached E, the target went first, or too
+  many bars passed). One that expired because its count went does not.
+- **Backtest.** The simulated order follows the line bar by bar. R is measured in the risk the size
+  was made for, so a thrust filled late and stopped loses less than 1 R. Other setups' results do
+  not change. The engine version stays, as counts do not change: do not merge while a backtest is
+  running, or its years mix planners.
+- **End of correction also after a combination** (wave Y or Z), as the spec's table says: the last
+  leg at a projection of the one before (0.618, 1, 1.618), the stop beyond the combination's extreme.
+- **What would change it:** backtests showing that touches of the line fail more often than closes
+  beyond it, or that most thrusts are gone before E is confirmed.
+
 ## 2026-12-22 · Daily brief by Telegram (M8·2, #33)
 
 - **Code writes the facts, the model writes only the opening.** Counts, levels, changes, gaps and
@@ -693,11 +736,10 @@ does not. **This is not met.**
   at E's time. #22's clusters receive the same members.
 - **Triangle thrust data for #66.** `waves.thrust.TriangleThrust`: direction (against A), the
   B, D and E ends, the widest part (the longer of A and B in the scale), `e_complete` (trigger:
-  wave E completed), `line_at` / `broken` (entry: a close beyond the B–D line), `stop` (the
+  wave E completed), `line_at` / `broken` (entry: a stop order on the B–D line, see #66), `stop` (the
   extreme of wave E, equal to the complete triangle's hard level), `target_from(break)` (widest
   part from the break). `triangle_thrust(count)` builds it from a stored triangle count;
-  `Candidate.thrust` carries it in the run (not stored). Not in the planner yet: #66 detects, plans and
-  alerts the setup.
+  `Candidate.thrust` carries it in the run (not stored). The planner uses it since #66.
 - **Search.** v2 patterns are seeded from every anchor. Each family (impulse/zigzag/flat;
   diagonals; triangles; combinations) keeps its own best (`beam_width` 200 for the first,
   `pattern_beam_width` 50 for each other) until the soft point of the budget. Past it they share
@@ -1085,8 +1127,8 @@ does not. **This is not met.**
     (max(0.5%, 0.5 × ATR)) of a C projection, and a lower-degree impulse in the other direction
     with its waves 1 and 2 under way: a stop beyond lower-degree wave 1. Stop beyond the
     correction's extreme. Gap confluence is not required (the spec says "ideally").
-  - The triangle thrust setup is #66 (a detector appended to
-    `planner.setups.SETUP_DETECTORS`); a wave Y setup would be another one.
+  - The triangle thrust and the end of a combination (wave Y or Z) came with #66 (see its
+    section).
   - "Lower-degree" waves are the legs of the next finer pivot level after the wave's start (the
     level #20 checks subwaves on). An order already triggered at the bar close is not proposed.
   - The wave in progress's end is its live extreme (the stored provisional end, or a more extreme

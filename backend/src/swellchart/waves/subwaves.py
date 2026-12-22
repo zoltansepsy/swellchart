@@ -89,7 +89,7 @@ def impulse_five(y: Sequence[float], settings: WaveSettings) -> tuple[int, ...] 
 
 def overlapping_five(y: Sequence[float], settings: WaveSettings) -> tuple[int, ...] | None:
     """Like `impulse_five` but wave 4 may overlap wave 1 (above the end of wave 2): a possible
-    diagonal, which v1 cannot confirm. #23 adds the diagonal fits."""
+    diagonal, which only v2 can confirm (`diagonal_five`)."""
     return _five(y, overlap=True)
 
 
