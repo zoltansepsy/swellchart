@@ -29,7 +29,7 @@ import polars as pl
 from swellchart.data.frame import Instrument
 from swellchart.data.step import BarData, history_series, load_closed_bars
 from swellchart.data.store import MarketReader, get_market_reader
-from swellchart.data.timeframes import bucket_end
+from swellchart.data.timeframes import bucket_end, bucket_start
 from swellchart.domain import PivotKind, Sensitivity, Timeframe
 from swellchart.settings import DataSettings
 from swellchart.swings.intrabar import DecidedOrders, MinuteOrder
@@ -158,12 +158,25 @@ class DetectSwings:
                         # Nothing new, and nothing the level used has changed.
                         done[spec.sensitivity] = _Done(None, (), False, True, level.state)
                         continue
+                    # Read now, after the version: bars written since the data step read its
+                    # window are in the stored version and must be in the feed.
+                    fresh = load_closed_bars(
+                        reader,
+                        instrument.key,
+                        tf,
+                        bar.as_of,
+                        bar.settings.data,
+                        lookback=None,
+                        after=through,
+                    ).bars
+                    if fresh.is_empty():
+                        done[spec.sensitivity] = _Done(None, (), False, True, level.state)
+                        continue
                     zz = ZigZag(spec, order, level.state)
-                    fresh = window.filter(pl.col("ts_open") > through)
                     cols = BarColumns.of(fresh)
                     new: list[Pivot] = []
                     points: list[Checkpoint] = []
-                    _feed(zz, cols, 0, len(cols), level.first_bar, keep_from, new, points)
+                    _feed(tf, zz, cols, 0, len(cols), level.first_bar, keep_from, new, points)
                     session.save(
                         instrument.id,
                         tf,
@@ -187,9 +200,8 @@ class DetectSwings:
                         zz.provisional, tuple(new), False, False, zz.state
                     )
                     continue
+                start = None if plan.checkpoint is None else plan.checkpoint.state.processed_through
                 if plan.checkpoint is not None:
-                    point = plan.checkpoint
-                    start = point.state.processed_through
                     if start is None:
                         raise RuntimeError("a checkpoint without a processed bar")
                     if start not in resumed:
@@ -204,6 +216,11 @@ class DetectSwings:
                         ).bars
                         part = BarColumns.of(after)
                         resumed[start] = (after, part, bisect_right(part.ts, last_window_bar))
+                    if resumed[start][0].is_empty():
+                        # The bars after the checkpoint were removed: nothing to replay.
+                        plan = _Plan("rebuild", "no bar after the checkpoint")
+                if plan.checkpoint is not None and start is not None:
+                    point = plan.checkpoint
                     after, part, cut = resumed[start]
                     log.info(
                         "swings resume %s %s %s from %s: %s",
@@ -216,9 +233,11 @@ class DetectSwings:
                     zz = ZigZag(spec, order, point.state)
                     confirmed: list[Pivot] = []
                     points = []
-                    _feed(zz, part, 0, cut, point.first_bar, keep_from, confirmed, points)
+                    _feed(tf, zz, part, 0, cut, point.first_bar, keep_from, confirmed, points)
                     as_of_provisional = zz.provisional
-                    _feed(zz, part, cut, len(part), point.first_bar, keep_from, confirmed, points)
+                    _feed(
+                        tf, zz, part, cut, len(part), point.first_bar, keep_from, confirmed, points
+                    )
                     session.save(
                         instrument.id,
                         tf,
@@ -259,9 +278,9 @@ class DetectSwings:
                 first_bar: datetime = full["ts_open"][0]
                 confirmed = []
                 points = []
-                _feed(zz, columns, 0, split, first_bar, keep_from, confirmed, points)
+                _feed(tf, zz, columns, 0, split, first_bar, keep_from, confirmed, points)
                 as_of_provisional = zz.provisional
-                _feed(zz, columns, split, len(columns), first_bar, keep_from, confirmed, points)
+                _feed(tf, zz, columns, split, len(columns), first_bar, keep_from, confirmed, points)
                 session.save(
                     instrument.id,
                     tf,
@@ -452,6 +471,7 @@ def _plan(
 
 
 def _feed(
+    tf: Timeframe,
     zz: ZigZag,
     cols: BarColumns,
     start: int,
@@ -476,7 +496,14 @@ def _feed(
         while j < stop and cols.ts[j].toordinal() == day:
             j += 1
         through = zz.state.processed_through
-        if through is not None and through.toordinal() != day and through >= keep_from:
+        # Never between two bars of one bucket (a roll week has two segments in one): a restore
+        # would split the bucket, and the replay's bar-by-bar feed would differ from a cold one.
+        if (
+            through is not None
+            and through.toordinal() != day
+            and through >= keep_from
+            and bucket_start(cols.ts[i], tf) != bucket_start(through, tf)
+        ):
             points.append(Checkpoint(first_bar, zz.state))
         confirmed.extend(zz.feed(cols.slice(i, j)))
         i = j

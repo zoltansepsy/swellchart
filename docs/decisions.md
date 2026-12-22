@@ -32,7 +32,12 @@ Newest first. Each entry says what was decided, why, and what would change it.
     newer checkpoints and replays the bars after it up to the newest bar it had reached. With no
     such checkpoint (a backfill, a revision over 30 days old) it rebuilds from the first bar.
     Consumers see `rebuilt`, as for a full rebuild.
-  - A rebuild also writes the checkpoints of its last 30 days.
+  - A rebuild also writes the checkpoints of its last 30 days. No checkpoint is taken between two
+    bars of one bucket (a futures roll week has two segments in one), and a restore with no bar
+    after it takes the rebuild path.
+  - The bars an incremental run feeds are read inside the session, after the version read.
+  - `read_candles` and `read_tail` order by `candle.ts_open`, not the output alias, so the primary
+    key's index order is used instead of a sort of the whole series.
 - **`candle_version` accepts `1d_session`,** like `candle`, so a write to that series can bump it.
 - **Every Postgres store opens its connections through `exact_connection`** now, #42's included
   (backfill progress, perp facts, dispatch watermarks, the settings stores).
@@ -101,10 +106,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
   change bars **behind the newest stored bar** of a series: an insert (a backfill, in any
   direction), a revised value or a delete. Appends and rewrites of the newest bar (a forming
   bucket) do not count, and a write that stores what is already there does not count. Each level
-  stores the version it was built from (summed over the BTC wave series and its Bitstamp history)
-  and a fingerprint of its last bar, which covers a revision of the newest bar. A different
-  version rebuilds. A burst of revisions (one spike recheck revises about 14 buckets) therefore
-  rebuilds once: the first dispatch rebuilds and the rest see the stored version.
+  stores the versions it was built from (the BTC wave series' and its Bitstamp history's) and a
+  fingerprint of its last bar, which covers a revision of the newest bar. A different version
+  makes the level look up where the oldest change is: after its last bar it feeds on, else it
+  resumes from a checkpoint, else it rebuilds (2026-12-22). A burst of revisions (one spike
+  recheck revises about 14 buckets) is handled once: the first dispatch replays, and the rest see
+  the stored version. The bars an incremental run feeds are read inside the session, after the
+  version, so a write between the data step and the session is fed and not lost.
 - **Dispatch as of an older bar.** The result is as of the dispatched bar, with no look-ahead. But
   the stored table never moves backwards: a rebuild keeps feeding to the newest bar the level had
   reached, and an unchanged older bucket changes nothing (its provisional extreme is derived from
@@ -125,7 +133,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   window, the provisional extreme, the pivots this run confirmed, and whether it rebuilt.
   `any_new_pivot` tells the wave search to rerun.
 - **For #9 and #10:** dispatch a bucket when it closes, and a revised older bucket as its own run.
-  Repeats and retries with unchanged data are free; a revision rebuilds once.
+  Repeats and retries with unchanged data are free; a revision replays once, from a checkpoint.
 - **`GET /pivots`** (new; added to the spec's API table).
   - It takes `instrument`, `tf` (15m and above), an optional `sensitivity`, `start`/`end`
     (half-open), `as_of` and `limit` (default 1000, max 5000; the latest ones, oldest first, with
@@ -287,7 +295,7 @@ are the planner's, in place until the owner changes them.
     `changes[tf].closed`, `changes[tf].revised` (late minutes, spike flags that flipped, holes
     filled by the re-fetch, `reflagged`), and the same for each `rechecked` peer and each ingest
     `repair_holes` returns. Closed and revised bars are dispatched, with `as_of` the bar's end;
-    unchanged bars never are (swing detection, #12, rebuilds on every revision).
+    unchanged bars never are (swing detection, #12, replays from a checkpoint on a revision).
   - **A revision is never folded into a newer bar.** Per instrument and timeframe a lane keeps the
     newest pending close and, separately, the oldest pending revision of an older bucket. The
     revision runs first with its own `as_of`, then the close: a step that works incrementally from

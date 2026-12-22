@@ -33,7 +33,14 @@ def settings(**swings: Any) -> AnalysisSettings:
 class Rig:
     """A candle store, a pivot store and the two steps, as the worker wires them."""
 
-    def __init__(self, n: int, *, seed: int = 1, config: AnalysisSettings | None = None) -> None:
+    def __init__(
+        self,
+        n: int,
+        *,
+        seed: int = 1,
+        config: AnalysisSettings | None = None,
+        real_order: bool = False,
+    ) -> None:
         self.candles = MemoryCandleStore()
         self.pivots = MemoryPivotStore()
         self.config = config or settings()
@@ -42,7 +49,9 @@ class Rig:
         self.add(n)
         self.steps: list[Step] = [
             LoadBars(self.candles),
-            DetectSwings(self.pivots, self.candles, order_factory=lambda *_: OhlcOrder()),
+            DetectSwings(self.pivots, self.candles)
+            if real_order  # the MinuteOrder, over whatever 1m bars are stored
+            else DetectSwings(self.pivots, self.candles, order_factory=lambda *_: OhlcOrder()),
         ]
 
     def add(self, n: int) -> None:
@@ -559,3 +568,59 @@ def test_a_late_minute_changes_the_order_decided_from_the_minutes() -> None:
     run_bar_close(BarClose(BINANCE.key, H1, close(4), config), steps)
     assert pivots.orders[(BINANCE.id, H1)][at(3)].first == "HL"
     assert served() == [(10, "L", 99.0), (13, "H", 112.0)]
+
+
+class WriteBetween:
+    """A step that writes once, between the data step and the swings step: a revision that lands
+    after the data step read its window."""
+
+    name = "write_between"
+
+    def __init__(self, write: Any) -> None:
+        self._write = write
+        self.done = False
+
+    def __call__(self, bar: BarClose) -> None:
+        if not self.done:
+            self.done = True
+            self._write()
+
+
+def test_a_revision_between_the_data_step_and_the_swings_session_is_fed() -> None:
+    rig = Rig(250)
+    rig.run(199)
+    # Bars 200..249 are stored: this run is as of bar 210, the revised bar 205 lies after what the
+    # level processed (bar 199), and the bump is read by the session, so the version is the new one.
+    writer = WriteBetween(lambda: rig.revise(205, high_by=60))
+    rig.steps.insert(1, writer)
+    rig.run(210)
+    assert writer.done
+    reference = cold(rig.rows, 211, rig.config)
+    for sens in Sensitivity:
+        assert rig.rows_of(sens) == reference.rows_of(sens)
+        assert rig.state_of(sens).state == reference.state_of(sens).state
+    # And the next close continues from the right state.
+    rig.run(211)
+    reference = cold(rig.rows, 212, rig.config)
+    for sens in Sensitivity:
+        assert rig.rows_of(sens) == reference.rows_of(sens)
+
+
+def test_removing_the_newest_bars_back_to_a_checkpoint_rebuilds(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = Rig(400)
+    rig.run(399)
+    # The newest bars back to the first one of a UTC day are removed: the checkpoint before that
+    # day is the last state, and no bar follows it.
+    first_of_day = next(i for i in range(399, 0, -1) if at(i).hour == 0 and i < 390)
+    with rig.candles.session() as s:
+        s.replace_range(BINANCE.id, H1, at(first_of_day), at(400), minute_bars(T0, [], tf=H1))
+    with caplog.at_level(logging.INFO):
+        result = rig.run(first_of_day - 1)
+    assert "no bar after the checkpoint" in caplog.text
+    assert "swings resume" not in caplog.text
+    assert all(lv.rebuilt for lv in result.levels.values())
+    reference = cold(rig.rows, first_of_day, rig.config)
+    for sens in Sensitivity:
+        assert rig.rows_of(sens) == reference.rows_of(sens)

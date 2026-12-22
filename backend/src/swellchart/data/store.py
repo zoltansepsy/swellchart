@@ -250,7 +250,7 @@ class _PgSession:
     ) -> pl.DataFrame:
         rows = self._conn.execute(
             f"{_SELECT} where instrument_id = %s and tf = %s and ts_open >= %s and ts_open < %s "
-            "order by ts_open",
+            "order by candle.ts_open",
             [instrument_id, tf.value, start, end],
         ).fetchall()
         return _frame(rows)
@@ -260,7 +260,7 @@ class _PgSession:
     ) -> pl.DataFrame:
         rows = self._conn.execute(
             f"{_SELECT} where instrument_id = %s and tf = %s and ts_open < %s "
-            "order by ts_open desc limit %s",
+            "order by candle.ts_open desc limit %s",
             [instrument_id, tf.value, before, n],
         ).fetchall()
         return _frame(rows[::-1])
@@ -268,7 +268,7 @@ class _PgSession:
     def read_head(self, instrument_id: int, tf: Timeframe, start: datetime, n: int) -> pl.DataFrame:
         rows = self._conn.execute(
             f"{_SELECT} where instrument_id = %s and tf = %s and ts_open >= %s "
-            "order by ts_open limit %s",
+            "order by candle.ts_open limit %s",
             [instrument_id, tf.value, start, n],
         ).fetchall()
         return _frame(rows)
@@ -331,7 +331,7 @@ class _PgSession:
     def recorded_holes(self, instrument_id: int, start: datetime, end: datetime) -> list[datetime]:
         rows = self._conn.execute(
             "select ts_open from candle_hole where instrument_id = %s "
-            "and ts_open >= %s and ts_open < %s order by ts_open",
+            "and ts_open >= %s and ts_open < %s order by candle.ts_open",
             [instrument_id, start, end],
         ).fetchall()
         return [r[0] for r in rows]
@@ -382,7 +382,7 @@ class PgMarketReader:
             params.append(end)
         params.append(limit)
         rows = self._conn.execute(
-            f"{_SELECT} where {' and '.join(where)} order by ts_open desc limit %s",
+            f"{_SELECT} where {' and '.join(where)} order by candle.ts_open desc limit %s",
             params,
         ).fetchall()
         return _frame(rows)

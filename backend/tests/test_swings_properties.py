@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
 import polars as pl
@@ -14,10 +14,12 @@ from swellchart.settings import PriceScale
 from swellchart.swings.levels import LevelSpec, ThresholdMode
 from swellchart.swings.model import Pivot, confirmed_by
 from swellchart.swings.zigzag import ZigZag, ZigZagRun, detect_pivots
+from tests.data_fakes import BINANCE, minute_bars
 from tests.swing_fakes import (
     CountingOrder,
     FixedOrder,
     OhlcOrder,
+    at,
     hl_bars,
     spec,
     walk_rows,
@@ -34,7 +36,7 @@ class Case:
     spikes: frozenset[int]
     level: LevelSpec
     tf: Timeframe
-    contracts: tuple[str, ...] | None = None  # one symbol per bar: rolls where it changes
+    contracts: tuple[str | None, ...] | None = None  # one symbol per bar: rolls where it changes
 
 
 @st.composite
@@ -47,19 +49,38 @@ def cases(draw: st.DrawFn, *, min_bars: int = 1, max_bars: int = 250) -> Case:
         price = max(price + draw(st.integers(-20, 20)), 10)
         up, down = draw(st.integers(0, 15)), draw(st.integers(0, 15))
         rows.append((o, max(o, price) + up, max(min(o, price) - down, 1), price))
-    spikes = frozenset(i for i in range(n) if draw(st.integers(0, 19)) == 0)
     threshold = draw(st.sampled_from(["10%", "3%", "2atr", "1.5atr"]))
     scale: PriceScale = draw(st.sampled_from(["linear", "log"]))
     period = draw(st.integers(2, 14))
     tf = draw(st.sampled_from([Timeframe.H1, Timeframe.H1, Timeframe.H4, Timeframe.W1]))
     level = spec(threshold, scale=scale, tf=tf, atr_period=period)
-    # A third of the cases are futures with a few rolls: a bar's contract is its segment's.
-    contracts: tuple[str, ...] | None = None
-    if draw(st.integers(0, 2)) == 0:
-        rolls = sorted(draw(st.sets(st.integers(1, max(n - 1, 1)), max_size=4)))
-        contracts = tuple(f"C{sum(i >= r for r in rolls)}" for i in range(n))
-    bars = hl_bars(rows, tf=tf, start=MONDAY, spikes=spikes, contract=list(contracts or ()) or None)
-    return Case(bars, spikes, level, tf, contracts)
+    # A third of the cases are futures: the contract changes at a few buckets, and in a few
+    # buckets (a roll week) it changes inside the bucket, which then holds two bars.
+    futures = draw(st.integers(0, 2)) == 0
+    rolls = draw(st.sets(st.integers(1, max(n - 1, 1)), max_size=4)) if futures else set()
+    inside = draw(st.sets(st.integers(0, n - 1), max_size=3)) if futures else set()
+    rows_out: list[tuple[float, float, float, float]] = []
+    offsets: list[timedelta] = []
+    contracts: list[str | None] = []
+    contract = 0
+    for i, row in enumerate(rows):
+        contract += i in rolls
+        rows_out.append(row)
+        offsets.append(i * DURATION[tf])
+        contracts.append(f"C{contract}")
+        if i in inside:
+            contract += 1
+            c = row[3]
+            rows_out.append((c, c + 5, max(c - 5, 1), c))
+            offsets.append(i * DURATION[tf] + DURATION[tf] / 3)
+            contracts.append(f"C{contract}")
+    spikes = frozenset(i for i in range(len(rows_out)) if draw(st.integers(0, 19)) == 0)
+    bars = hl_bars(
+        rows_out, tf=tf, start=MONDAY, spikes=spikes, contract=contracts if futures else None
+    )
+    stamps = [MONDAY + o for o in offsets]
+    bars = bars.with_columns(pl.Series("ts_open", stamps, dtype=bars.schema["ts_open"]))
+    return Case(bars, spikes, level, tf, tuple(contracts) if futures else None)
 
 
 def sequence(result: ZigZagRun) -> list[Pivot]:
@@ -171,25 +192,64 @@ def test_replaying_the_step_bar_by_bar_equals_a_cold_start(seed: int, n: int, st
         assert replay.state_of(sens) == reference.state_of(sens)
 
 
-@settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.too_slow])
-@given(st.integers(0, 10_000), st.integers(120, 400), st.integers(5, 40), st.data())
+def minutes_for(rows: list[tuple[float, ...]], picks: dict[int, tuple[int, int]]) -> pl.DataFrame:
+    """1m bars for the chosen hours: flat at the close, the low at one minute and the high at
+    another."""
+    parts = []
+    for i, (low_at, high_at) in sorted(picks.items()):
+        _, h, low, c = rows[i]
+        minutes = [(c, c, c, c)] * 60
+        minutes[low_at] = (c, c, low, c)
+        minutes[high_at] = (c, h, c, c) if high_at != low_at else (c, h, low, c)
+        parts.append(minute_bars(at(i), minutes))
+    return pl.concat(parts)
+
+
+@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(st.integers(0, 10_000), st.integers(120, 800), st.integers(5, 40), st.data())
 def test_resuming_from_a_checkpoint_after_a_random_revision_equals_a_full_recomputation(
     seed: int, n: int, step: int, data: st.DataObject
 ) -> None:
-    rig = Rig(0)
-    rig.rows = walk_rows(n, seed, step=step)
+    """Over series up to 33 days (so the 30-day checkpoint pruning runs), with bars added between
+    the revisions, and in a third of the cases with 1m bars deciding the ambiguous bars."""
+    real = data.draw(st.integers(0, 2), label="1m bars") == 0
+    rig = Rig(0, real_order=real)
+    rig.rows = walk_rows(n + 60, seed, step=step)
     rig.add(n)
+    stored = n
+    if real:
+        picks = {
+            i: (data.draw(st.integers(0, 59)), data.draw(st.integers(0, 59)))
+            for i in data.draw(st.sets(st.integers(max(n - 100, 0), n - 1), max_size=20))
+        }
+        if picks:
+            with rig.candles.session() as s:
+                s.upsert(BINANCE.id, Timeframe.M1, minutes_for(rig.rows, picks))
     rig.run(n - 1)
-    revised = sorted(
-        data.draw(st.sets(st.integers(0, n - 1), min_size=1, max_size=3), label="revised bars")
-    )
-    for i in revised:
-        rig.revise(i, high_by=data.draw(st.integers(1, 80), label="raise the high by"))
-    # As the dispatcher sends them: each revised bucket as its own run, then the newest close.
-    for i in revised:
-        rig.run(i)
-    rig.run(n - 1)
-    reference = cold(rig.rows, n, rig.config)
+    for _ in range(data.draw(st.integers(1, 3), label="rounds")):
+        revised = sorted(
+            data.draw(
+                st.sets(st.integers(0, stored - 1), min_size=1, max_size=3), label="revised bars"
+            )
+        )
+        for i in revised:
+            rig.revise(i, high_by=data.draw(st.integers(1, 80), label="raise the high by"))
+        grown = data.draw(st.integers(0, 6), label="bars added")
+        if grown:
+            rig.add(grown)
+            stored += grown
+        # As the dispatcher sends them: each revised bucket as its own run, then the newest close.
+        for i in revised:
+            rig.run(i)
+        rig.run(stored - 1)
+    reference = Rig(0, real_order=real)
+    reference.rows = rig.rows
+    reference.add(stored)
+    if real and Timeframe.M1 in {tf for _, tf in rig.candles.bars}:
+        reference.candles.bars[(BINANCE.id, Timeframe.M1)] = rig.candles.bars[
+            (BINANCE.id, Timeframe.M1)
+        ]
+    reference.run(stored - 1)
     for sens in Sensitivity:
         assert rig.rows_of(sens) == reference.rows_of(sens)
         assert rig.state_of(sens).state == reference.state_of(sens).state
