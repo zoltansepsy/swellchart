@@ -108,6 +108,9 @@ class PlannedTrade:
     qty: float
     risk_usd: float
     proxy: bool  # made before the perpetual's first 1m bar (spot stood in)
+    # A moving entry only: (entry, near target edge) per bar of the plan's timeframe from
+    # `made_at`; `entry` and `target` are the first. Not stored: only the simulation reads it.
+    steps: tuple[tuple[float, float], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
