@@ -119,9 +119,12 @@ class Snapshot:
     targets_hit: int
     engine_version: str
     settings_hash: str
-    # Whether the scenario is in the stored set (the head's flag, filled by the store; not part of
-    # the content). A departed scenario keeps its last status and shows no rank.
+    # Filled by the store, not part of the content. `current`: the head's flag, whether the
+    # scenario is in the stored set (a departed or ended one shows no rank). On a history row it
+    # is derived from the snapshot itself (not ended), so its stored rank is kept.
+    # `left_as_of`: when the head left the set, on the head's own row only.
     current: bool = True
+    left_as_of: datetime | None = None
 
     @property
     def complete_points(self) -> tuple[Pivot, ...]:
@@ -137,8 +140,10 @@ class Snapshot:
 
     def fingerprint(self) -> str:
         """Content hash without `as_of`, `current` and the in-progress end. The end moves every bar;
-        the chart extends the wave in progress from the candles (the non-spike extreme since the
-        wave began), which must equal the engine's provisional end on the same series."""
+        the chart extends the wave in progress from the candles: the non-spike extreme since the
+        stored end's bar (inclusive), which equals the engine's provisional end on the same series.
+        (Not the extreme since the wave began: a wave that groups finer legs can have an earlier
+        sub-leg extreme.)"""
         content = {
             "status": self.status.value,
             "rank": self.rank,
@@ -201,6 +206,7 @@ class Snapshot:
             status=self.status,
             rank=self.rank if self.current else None,
             current=self.current,
+            left_as_of=self.left_as_of if not self.current else None,
         )
 
     def to_row(self) -> dict[str, Any]:
@@ -288,6 +294,7 @@ class Snapshot:
             engine_version=row["engine_version"],
             settings_hash=row["settings_hash"],
             current=bool(row.get("head_current", True)),
+            left_as_of=row.get("head_left_as_of"),
         )
 
 

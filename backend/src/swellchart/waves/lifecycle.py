@@ -329,7 +329,7 @@ def reconcile(
             gone.append((old, final))
     # Link a wave-extended scenario to the new count that continues it (wave 2 or 4 extending).
     for old, final in gone:
-        if final is None or not _wave_extended(old, window, trigger):
+        if final is None or _extension_trigger(old, window, trigger) is None:
             continue
         want = old.complete_points[:-1]
         for i, c in enumerate(cands):
@@ -434,30 +434,35 @@ def reconcile(
                 head.first_as_of if head is not None else as_of,
                 as_of,
                 final.fingerprint(),
-                as_of,
+                head.left_as_of if head is not None else None,  # an ended count keeps it
             )
         )
         kind, payload = _final_event(old, final, window, trigger, successors.get(old.id), top_id)
         events.append(EventRow(old.id, as_of, kind, payload))
         if final.status is ScenarioStatus.INVALIDATED:
             marks.append(("invalidated", final))
-        elif payload["reason"] in ("wave_extended", "wick"):
+        elif payload["reason"] == "wave_extended":
             marks.append(("superseded", final))
+        elif payload["reason"] == "wick":
+            marks.append(("wick", final))
 
     # Realtime rows: one per important change, one summary per run that wrote snapshots.
     texts = {
         "invalidated": "count invalidated",
         "superseded": "count superseded (wave extended)",
+        "wick": "count superseded (wick through the level)",
         "target_hit": "target zone reached",
         "completed": "count completed",
     }
     for what, s in marks:
-        detail = f" ({s.invalidation.rule})" if what in ("invalidated", "superseded") else ""
+        detail = (
+            f" ({s.invalidation.rule})" if what in ("invalidated", "superseded", "wick") else ""
+        )
         feed.append(
             FeedRow(
                 s.id,
                 {
-                    "kind": what,
+                    "kind": "superseded" if what == "wick" else what,
                     "instrument": s.instrument,
                     "tf": timeframe.value,
                     "as_of": as_of.isoformat(),
@@ -510,6 +515,20 @@ def _wave_extended(old: Snapshot, window: pl.DataFrame, trigger: InvalidationTri
     if lv.outcome != "superseded" or crossed(lv, window, trigger) is None:
         return False
     return lv.fallback is None or crossed(lv.fallback, window, trigger) is None
+
+
+def _extension_trigger(
+    old: Snapshot, window: pl.DataFrame, trigger: InvalidationTrigger
+) -> InvalidationTrigger | None:
+    """How the count's superseding level was crossed (so a successor is looked for): by the
+    trigger, or, under close-beyond, by a wick (trade-through). None when it was not."""
+    if _wave_extended(old, window, trigger):
+        return trigger
+    if _wicked(old.invalidation, window, trigger) and _wave_extended(
+        old, window, InvalidationTrigger.TRADE_THROUGH
+    ):
+        return InvalidationTrigger.TRADE_THROUGH
+    return None
 
 
 def _wicked(lv: Level, window: pl.DataFrame, trigger: InvalidationTrigger) -> bool:
@@ -584,7 +603,7 @@ def _final_event(
     wick = crossed(lv, window, InvalidationTrigger.TRADE_THROUGH)
     return ScenarioEventType.SUPERSEDED, {
         "reason": "wick",
-        "by": None,
+        "by": by,
         "rule": lv.rule,
         "price": lv.price,
         "bar_ts": wick.isoformat() if wick is not None else None,

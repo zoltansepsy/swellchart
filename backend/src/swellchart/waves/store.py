@@ -208,8 +208,17 @@ _SELECT_SNAPSHOT = (
     "select s.id, s.as_of, s.instrument_id, s.tf, s.degree, s.pattern, s.direction, s.position, "
     "s.labels, s.status, s.rank, s.score, s.relative_confidence, s.score_breakdown, "
     "s.invalidation, s.targets, s.parent_id, s.engine_version, s.settings_hash, "
-    "i.key as instrument_key, h.current as head_current from scenario s "
+    "i.key as instrument_key, h.current as head_current, h.left_as_of as head_left_as_of "
+    "from scenario s "
     "join instrument i on i.id = s.instrument_id join scenario_head h on h.id = s.id"
+)
+
+
+# A history row is a record of one moment: it is "current" unless the snapshot itself ended the
+# scenario, so its stored rank is kept. (The head's flag is only for the latest row.)
+_HISTORY_SELECT = _SELECT_SNAPSHOT.replace(
+    "h.current as head_current, h.left_as_of as head_left_as_of",
+    "s.status not in ('invalidated', 'superseded') as head_current, null as head_left_as_of",
 )
 
 
@@ -440,7 +449,7 @@ class PostgresScenarioStore:
 
     def history(self, scenario_id: str, limit: int) -> tuple[list[Snapshot], bool]:
         rows = self._query(
-            _SELECT_SNAPSHOT + " where s.id = %s order by s.as_of desc limit %s",
+            _HISTORY_SELECT + " where s.id = %s order by s.as_of desc limit %s",
             [scenario_id, limit + 1],
         )
         snaps = [_snapshot(r) for r in rows]
@@ -548,7 +557,7 @@ class MemoryScenarioStore:
         yield _MemorySession(self)
 
     def _latest(self, h: HeadRow) -> Snapshot:
-        return replace(self.snapshots[(h.id, h.as_of)], current=h.current)
+        return replace(self.snapshots[(h.id, h.as_of)], current=h.current, left_as_of=h.left_as_of)
 
     def list_current(
         self, instrument_id: int, instrument: str, tfs: Sequence[Timeframe]
@@ -585,10 +594,9 @@ class MemoryScenarioStore:
         return self._latest(h) if h is not None else None
 
     def history(self, scenario_id: str, limit: int) -> tuple[list[Snapshot], bool]:
-        head = self.heads.get(scenario_id)
         snaps = sorted(
             (
-                replace(s, current=head.current) if head is not None else s
+                replace(s, current=s.status not in TERMINAL)
                 for (i, _), s in self.snapshots.items()
                 if i == scenario_id
             ),

@@ -24,7 +24,7 @@ create table scenario_head (
   first_as_of timestamptz not null,
   as_of timestamptz not null,
   -- When it left the stored set without ending (a count that returns keeps its id, within a
-  -- window of bars from this time); null while it is in the set.
+  -- window of bars from this time); null while it is in the set. An ended scenario keeps it.
   left_as_of timestamptz,
   -- Hash of the latest snapshot's content without as_of and the in-progress wave's end:
   -- a new snapshot is written only when it differs.
@@ -37,6 +37,9 @@ create table scenario_head (
 
 create index scenario_head_current_idx on scenario_head (instrument_id, tf, rank) where current;
 create index scenario_head_status_idx on scenario_head (instrument_id, tf, status, as_of desc);
+-- The departed scenarios a search looks at (left the set, not ended).
+create index scenario_head_departed_idx on scenario_head (instrument_id, tf, left_as_of)
+  where not current and status not in ('invalidated', 'superseded');
 
 alter table scenario_event
   add constraint scenario_event_scenario_fkey
