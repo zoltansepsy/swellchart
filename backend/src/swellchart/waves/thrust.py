@@ -1,8 +1,9 @@
 """The data for a triangle thrust setup (spec: Trade planner › Setup types, "Triangle thrust").
 
-Trigger: wave E has completed. Entry: the first close beyond the B-D line. Stop: the extreme of
-wave E. Target: the triangle's widest part, projected from the break. #66 adds the setup to the
-planner; here is only the geometry, in the count's scale (log or linear). Pure functions.
+Trigger: wave E has completed. Entry: a stop order one tick beyond the B-D line, whose value moves
+with every bar (`planner.line`). Stop: the extreme of wave E. Target: the triangle's widest part,
+projected from the break. The planner's `_triangle_thrust` uses it; here is only the geometry, in
+the count's scale (log or linear). Pure functions.
 """
 
 from __future__ import annotations
@@ -16,6 +17,26 @@ from swellchart.domain import Direction, Pattern
 from swellchart.settings import PriceScale
 from swellchart.waves.measure import from_scale, seconds, to_scale
 from swellchart.waves.model import PivotLike, WaveCount
+
+
+def line_price(
+    b_ts: datetime,
+    b_price: float,
+    d_ts: datetime,
+    d_price: float,
+    scale: PriceScale,
+    ts: datetime,
+) -> float:
+    """The line through B and D at `ts` (interpolated or extrapolated in `scale`), as a price."""
+    yb, yd = to_scale(b_price, scale), to_scale(d_price, scale)
+    slope = (yd - yb) / (seconds(d_ts) - seconds(b_ts))
+    return from_scale(yb + slope * (seconds(ts) - seconds(b_ts)), scale)
+
+
+def project(price: float, widest: float, up: bool, scale: PriceScale) -> float:
+    """`widest` (a length in `scale`) from `price`, up or down. In a linear scale the result can
+    be zero or negative."""
+    return from_scale(to_scale(price, scale) + (widest if up else -widest), scale)
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,9 +61,7 @@ class TriangleThrust:
     def line_at(self, ts: datetime) -> float:
         """The B-D line at `ts` (interpolated or extrapolated in the scale), as a price."""
         b, d = self.b_end, self.d_end
-        yb, yd = to_scale(b.price, self.scale), to_scale(d.price, self.scale)
-        slope = (yd - yb) / (seconds(d.ts) - seconds(b.ts))
-        return from_scale(yb + slope * (seconds(ts) - seconds(b.ts)), self.scale)
+        return line_price(b.ts, b.price, d.ts, d.price, self.scale, ts)
 
     def broken(self, price: float, ts: datetime) -> bool:
         """Whether `price` at `ts` is strictly beyond the B-D line, the thrust's way."""
@@ -52,8 +71,8 @@ class TriangleThrust:
     def target_from(self, price: float, ratio: float = 1.0) -> float | None:
         """`ratio` times the widest part from `price`, the thrust's way; None when that is not a
         positive price (a linear scale running below zero)."""
-        sign = 1.0 if self.direction is Direction.UP else -1.0
-        out = from_scale(to_scale(price, self.scale) + sign * ratio * self.widest, self.scale)
+        up = self.direction is Direction.UP
+        out = project(price, ratio * self.widest, up, self.scale)
         return out if math.isfinite(out) and out > 0 else None
 
     def projection(self) -> float | None:
@@ -89,4 +108,4 @@ def triangle_thrust(count: WaveCount) -> TriangleThrust | None:
     return thrust_of(count.points, count.scale, e_complete=not count.last_in_progress)
 
 
-__all__ = ["TriangleThrust", "thrust_of", "triangle_thrust"]
+__all__ = ["TriangleThrust", "line_price", "project", "thrust_of", "triangle_thrust"]
