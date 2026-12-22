@@ -387,6 +387,56 @@ def test_the_new_patterns_accept_exactly_what_the_price_rules_allow(case: Case) 
         assert violations, v.failures
 
 
+@st.composite
+def split_cases(draw: st.DrawFn) -> Case:
+    """A v2 count whose waves are each unsplit or split into three finer legs."""
+    case = draw(cases(patterns=V2_PATTERNS, with_finer=False))
+    inner = []
+    for w in range(1, len(case.prices)):
+        if draw(st.booleans()):
+            lo, hi = sorted((int(case.prices[w - 1]), int(case.prices[w])))
+            vals = draw(st.lists(st.integers(lo, hi), min_size=2, max_size=2))
+            inner.append((w, tuple(float(v) for v in vals)))
+    return replace(case, inner=tuple(inner))
+
+
+def oracle_three_violations(count: WaveCount, fine: Sequence[PivotLike], min_b: float) -> list[str]:
+    """Every complete wave of these four patterns may be a three (or, in a leading diagonal, a
+    five, which three finer legs cannot show): three legs must read as a zigzag or a flat."""
+
+    def t(p: float) -> float:
+        return math.log(p) if count.scale == "log" else p
+
+    out: list[str] = []
+    done = count.waves - 1 if count.last_in_progress else count.waves
+    for i in range(1, done + 1):
+        start, end = count.points[i - 1], count.points[i]
+        inner = [p for p in fine if start.ts < p.ts < end.ts]
+        if len(inner) != 2 or count.structure(i) is not Structure.THREE:
+            continue
+        sign = 1.0 if end.kind is PivotKind.HIGH else -1.0
+        y = [sign * t(p.price) for p in (start, *inner, end)]
+        if not (brute_three(y, False) or brute_three(y, True, min_b)):
+            out.append(f"wave {i} subwaves")
+    return out
+
+
+@props(300)
+@given(case=split_cases())
+def test_the_new_patterns_accept_exactly_what_the_rules_and_the_finer_legs_allow(
+    case: Case,
+) -> None:
+    count, fine = build(case)
+    v = validate(count, S, SubwaveChecker(fine, S))
+    violations = oracle_v2_violations(count) + oracle_three_violations(
+        count, fine, S.flat_min_b_retracement
+    )
+    if v.accepted:
+        assert not violations, violations
+    else:
+        assert violations, v.failures
+
+
 # ---- invariances -------------------------------------------------------------------------------
 
 
