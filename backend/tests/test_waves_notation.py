@@ -52,7 +52,8 @@ def test_the_table_equals_the_web_modules_when_it_is_in_the_tree() -> None:
     source = web.read_text()
     roman = re.search(r"const ROMAN = \[(.*?)\]", source)
     circled = re.search(r"const CIRCLED_NUMBER = \[(.*?)\]", source)
-    assert roman is not None and circled is not None
+    assert roman is not None
+    assert circled is not None
     assert re.findall(r"'([^']+)'", roman.group(1)) == TABLE[Degree.CYCLE][0]
     assert re.findall(r"'([^']+)'", circled.group(1)) == TABLE[Degree.PRIMARY][0]
     upper = re.findall(r"(\w): '(.)'", source)

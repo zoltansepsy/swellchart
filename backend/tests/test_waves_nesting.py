@@ -255,7 +255,9 @@ def test_best_parent_prefers_fit_then_rank_then_id() -> None:
         count(IMP, PARENT_LEGS, in_progress=True), tf=D1, degree=Degree.PRIMARY, rank=2, id="a"
     )
     chosen, fit, value = best_parent(child_in_wave_3(), [a, b, c], TICK, 5)
-    assert chosen is c and value == 1.0 and fit is not None
+    assert chosen is c
+    assert value == 1.0
+    assert fit is not None
     low = node(
         count(IMP, PARENT_LEGS, in_progress=True), tf=D1, degree=Degree.PRIMARY, rank=9, id="a"
     )
@@ -291,6 +293,7 @@ def test_best_child_is_the_best_ranked_in_its_last_wave() -> None:
     got = best_child(
         p, [early, last_wave_child(3, "c"), last_wave_child(2, "b"), last_wave_child(2, "a")], TICK
     )
-    assert got is not None and got.id == "a"
+    assert got is not None
+    assert got.id == "a"
     elsewhere = last_wave_child(1, "x", base=90)  # starts below the parent's wave start
     assert best_child(p, [elsewhere], TICK) is None

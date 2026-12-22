@@ -107,7 +107,7 @@ def test_downward_waves_mirror() -> None:
 def test_top_three_by_strength_then_nearest_first() -> None:
     members = [m(100, 1), m(110, 1), m(120, 3), m(130, 2), m(140, 0.5)]
     zones = run(members)
-    # 120 (3) and 130 (2) win; 100 and 110 tie at 1, the nearer one stays. Output runs nearest first.
+    # 120 (3) and 130 (2) win; 100 and 110 tie at 1 and the nearer stays. Nearest first.
     assert [(z.low, z.strength) for z in zones] == [(100.0, 1.0), (120.0, 3.0), (130.0, 2.0)]
 
 
@@ -116,7 +116,7 @@ def test_ties_are_deterministic() -> None:
     first = run(members)
     for seed in range(5):
         shuffled = members[:]
-        random.Random(seed).shuffle(shuffled)
+        random.Random(seed).shuffle(shuffled)  # noqa: S311
         assert run(shuffled) == first
 
 
