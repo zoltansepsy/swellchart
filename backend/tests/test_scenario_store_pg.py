@@ -168,8 +168,11 @@ def test_there_is_one_row_per_id_and_as_of(env: tuple[ScenarioStore, Instrument]
     h.run(IMPULSE)
     h.run([*IMPULSE, 126.0])
     h.run([*IMPULSE, 126.0])
+    for snap in h.current():
+        history, _ = store.history(snap.id, 100)
+        assert len({x.as_of for x in history}) == len(history)
     if not isinstance(store, PostgresScenarioStore):
-        pytest.skip("the primary key is a Postgres matter")
+        return  # the table's primary key is checked below, on Postgres
     with store._pool().connection() as conn:
         total, distinct = conn.execute(
             "select count(*), count(distinct (id, as_of)) from scenario where instrument_id = %s",
