@@ -8,7 +8,7 @@ from datetime import UTC
 from psycopg_pool import ConnectionPool
 
 from swellchart.data.sessions import HolidayRule, SessionCalendar, SessionSchedule, WindowRule
-from swellchart.db import get_pool
+from swellchart.db import exact_connection, get_pool
 from swellchart.domain import BreakKind, HolidayVerification
 
 _WINDOW_KINDS = (BreakKind.WEEKEND, BreakKind.DAILY_MAINT, BreakKind.SAT_MAINT)
@@ -19,7 +19,7 @@ def load_session_calendar(pool: ConnectionPool | None = None) -> SessionCalendar
     pool = pool or get_pool()
     windows: dict[str, list[WindowRule]] = defaultdict(list)
     holidays: dict[str, list[HolidayRule]] = defaultdict(list)
-    with pool.connection() as conn:
+    with exact_connection(pool) as conn:
         window_rows = conn.execute(
             """
             select profile_id, valid_from, valid_to, kind, weekday, start_time, end_weekday,

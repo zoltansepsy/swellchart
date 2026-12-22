@@ -21,7 +21,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   data-vendor notice (AMP, DTN), 254 against QuantConnect's Lean market-hours database and CME's
   pattern for that holiday, 3 inferred, and 22 provisional (the 2027 holidays, New Year's Day 2027
   included).
-  **Unverified, 279 rows:** every `lean`, `inferred` and `provisional` row
+  **Unverified, 279 closures (387 rows: 351 `lean`, 3 `inferred`, 33 `provisional`):** every `lean`, `inferred` and `provisional` row
   (`select * from session_holiday where verification in ('lean', 'inferred', 'provisional')`).
   - Inferred, no source found: crypto Presidents' Day 2018-02-19 halt at 12:00 CT; ES/NQ early close at
     12:15 CT on 2023-07-03 and 2024-07-03.
@@ -42,7 +42,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   - `ts_close`/`ts_reopen` are the scheduled times, which are stable keys; `last_bar_at`/`first_bar_at`
     say where the prices came from, and `notes` why a price is missing;
   - no look-ahead: a break is recorded only once its first trade after exists; until then it is
-    pending.
+    pending. Once the next closure has started with no trade in between, it is recorded without
+    one ("no trade in the session after"): that is still known without looking ahead.
 - **A roll across a break** is measured on the new contract's own per-contract series (#10's ranks 0
   and 1) in the session before. If that contract did not trade there, the break is stored with no
   prior price and a note, logged, and makes no gap.
@@ -62,6 +63,17 @@ Newest first. Each entry says what was decided, why, and what would change it.
   Size is `|after − before| / before`, and a size equal to the minimum counts. `formed_at` is the
   close of the first bar after the break. Minor gaps keep `hidden = false`: `hidden` is for old FVGs,
   and the ledger (#18) hides the minor tier by default.
+- **Fill scans (#16) start at `first_bar_at`.** `formed_at` is the close of the first bar after the
+  break, `session_break.first_bar_at` + 1 minute. #16's fill scan must include the bar at
+  `first_bar_at`, or a gap filled in its first minute is missed.
+- **History and the worker.**
+  - By default `gaps history` ends at the newest 1m bar minus the worker's 7-day rescan
+    (`LIVE_RESCAN`): the worker owns the live window, so a new primary gap there still gets its
+    `formed` event. An explicit `--end` overrides it.
+  - Run `gaps history` before the worker with this code is first deployed. Otherwise the worker's
+    first run emits `formed` for every primary gap of the past 7 days.
+  - A history chunk that starts inside a closure (1 January, a weekend 1st) reads from before the
+    closure, so history stores the same rows as the live path.
 - **Basis at formation** is the first price after minus spot at the same minute. Spot is the open of
   the `data.wave_series_btc` bar at that minute (BTCUSDT on Binance by default, so the basis includes
   the small USDT/USD spread), else the newest close in the 5 minutes before, else null. ES, NQ, GC and
@@ -104,7 +116,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   4. A holiday midday halt (such as MLK Day 12:00 to 17:00 CT) is a primary `cme_session` gap, like
      any holiday closure.
   5. Every empty stretch of 15 minutes or more is an `unscheduled` break, in every market and era.
-- **Unverified holiday dates** (279 of the 299 closures; a `GC/CL` closure is two rows, a
+- **Unverified holiday dates** (279 of the 299 closures, which are 387 rows; a `GC/CL` closure is two rows, a
   metals and an energy row). Close date per tag and profile group:
   - `inferred`:
     - ES/NQ (2): 2023-07-03, 2024-07-03

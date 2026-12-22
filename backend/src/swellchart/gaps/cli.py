@@ -24,7 +24,13 @@ from swellchart.data.frame import Instrument
 from swellchart.data.sessions import CT, SessionCalendar
 from swellchart.data.store import MarketReader
 from swellchart.domain import InstrumentKind, Timeframe
-from swellchart.gaps.job import RunReport, SessionGapDetector, history_chunks, run_history
+from swellchart.gaps.job import (
+    LIVE_RESCAN,
+    RunReport,
+    SessionGapDetector,
+    history_chunks,
+    run_history,
+)
 from swellchart.gaps.store import GapStore
 from swellchart.settings import AnalysisSettings
 
@@ -42,6 +48,8 @@ class GapsCliDeps:
 
 
 def default_gaps_deps() -> GapsCliDeps:
+    # TODO(#11): once the Parquet archive (#45) is merged, history ranges older than the 90 days in
+    # Postgres read through `history_from_env()` (never inside `apply` or a transaction).
     from swellchart.data.backfill import utcnow
     from swellchart.data.cme_store import PostgresCmeStore
     from swellchart.data.session_store import load_session_calendar
@@ -179,7 +187,6 @@ def _line(key: str, label: str, r: RunReport) -> str:
 def _history(deps: GapsCliDeps, instruments: list[Instrument], args: argparse.Namespace) -> int:
     calendar = deps.calendar()
     detector = deps.detector(calendar)
-    end = args.end or deps.clock()
     failed = False
     totals: Counter[str] = Counter()
     for inst in instruments:
@@ -192,7 +199,14 @@ def _history(deps: GapsCliDeps, instruments: list[Instrument], args: argparse.Na
         if latest is None:
             print(f"{inst.key}: no 1m data, nothing to do")
             continue
-        data_end = min(end, latest.ts_open + _MIN)
+        newest = latest.ts_open + _MIN
+        # By default history stops where the worker's rescan window begins: the worker owns the
+        # live window, so a new gap there still gets its `formed` event.
+        end = args.end or (min(deps.clock(), newest) - LIVE_RESCAN)
+        data_end = min(end, newest)
+        if end <= start:
+            print(f"{inst.key}: nothing before the live window, nothing to do")
+            continue
         chunks = history_chunks(start, end)
         try:
             reports = run_history(

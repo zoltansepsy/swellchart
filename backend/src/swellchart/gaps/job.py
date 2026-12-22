@@ -114,8 +114,10 @@ class SessionGapDetector:
             return _skipped(instrument.key, "not in gaps.markets")
         read_end = min(end + LOOKAHEAD, data_end)
         closures = schedule.closed_between(start - _PAD, read_end + _PAD)
-        first_in_scope = next((i for i, c in enumerate(closures) if c.start >= start), None)
-        read_start = closures[first_in_scope - 1].end if first_in_scope else start - _PAD
+        # Read from the end of the closure before the first one that is not over at `start`: when
+        # `start` falls inside a closure, the bars before it are needed too.
+        first_open = next((i for i, c in enumerate(closures) if c.end > start), None)
+        read_start = closures[first_open - 1].end if first_open else start - _PAD
         read_start = min(read_start, start)
         bars = self._minutes.read(instrument, read_start, read_end)
         if bars.is_empty():

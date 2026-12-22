@@ -182,7 +182,9 @@ schedules (session profiles, weekly windows and CME holidays 2017 to 2027) are i
 `session_profiles` migration. The worker loads them at start, so a schedule migration needs a worker
 restart.
 
-After a `cme backfill`, run the history once (it writes no events):
+After a `cme backfill`, run the history once (it writes no events, and by default stops 7 days before the
+newest bar: the worker owns that window). Run it before the worker with this code is first deployed,
+or the worker's first run sends a `formed` event for every primary gap of the past 7 days:
 
 ```sh
 cd backend

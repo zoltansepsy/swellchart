@@ -77,6 +77,9 @@ EQUITY_HOLIDAYS = [
         "Day after Thanksgiving",
         HolidayVerification.BROKER,
     ),
+    HolidayRule(
+        ct(2026, 12, 31, 16), ct(2027, 1, 3, 17), "New Year's Day", HolidayVerification.PROVISIONAL
+    ),
 ]
 CRYPTO_HOLIDAYS = [
     HolidayRule(

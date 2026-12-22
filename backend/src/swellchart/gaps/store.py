@@ -318,7 +318,7 @@ class PostgresGapStore:
         return int(row[0])
 
     def summary(self, instrument_id: int) -> GapSummary:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             kinds = conn.execute(
                 "select kind, count(*) from session_break where instrument_id = %s group by kind",
                 [instrument_id],

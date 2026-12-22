@@ -191,6 +191,36 @@ def test_retention_guard_leaves_rows_before_the_first_bar() -> None:
     assert old in [b.row for b in rig.gaps.breaks.values()]
 
 
+def _snapshot(rig: Rig) -> tuple[list[object], list[object], list[object]]:
+    breaks = sorted(
+        (b.row for b in rig.gaps.breaks.values()), key=lambda r: (r.ts_close, r.kind.value)
+    )
+    gaps = sorted((g.row for g in rig.gaps.gaps.values()), key=lambda r: r.formed_at)
+    bars = rig.gaps.session_bars.get(CME_ES_P.id)
+    return list(breaks), list(gaps), [] if bars is None else bars.rows()
+
+
+def _compare(frame: pl.DataFrame, start: datetime, end: datetime, reopen: datetime | None) -> None:
+    hist = Rig()
+    hist.put(CME_ES_P, frame)
+    reports = list(run_history(hist.detector, CME_ES_P, start, end, data_end=end, dry_run=False))
+    assert reports
+    assert not hist.gaps.events
+    live = Rig()
+    live.put(CME_ES_P, frame)
+    live.detector.run(CME_ES_P, start, end, data_end=end, emit_events=False)
+    assert _snapshot(hist) == _snapshot(live)
+    assert hist.gaps.summary(CME_ES_P.id).breaks == live.gaps.summary(CME_ES_P.id).breaks
+    if reopen is not None:
+        late = reopen + timedelta(minutes=20)
+        assert any(
+            b.row.kind is BreakKind.UNSCHEDULED
+            and (b.row.ts_close, b.row.ts_reopen) == (reopen, late)
+            for b in hist.gaps.breaks.values()
+        )
+        assert reopen in hist.gaps.session_bars[CME_ES_P.id]["ts_open"].to_list()
+
+
 def test_history_matches_one_live_run_and_writes_no_events() -> None:
     hist = Rig()
     hist.put(CME_ES_P, es_weeks())
@@ -198,17 +228,7 @@ def test_history_matches_one_live_run_and_writes_no_events() -> None:
         run_history(hist.detector, CME_ES_P, z(2026, 11, 29), END, data_end=END, dry_run=False)
     )
     assert len(reports) == 2  # November and December
-    assert not hist.gaps.events
-    live = Rig()
-    live.put(CME_ES_P, es_weeks())
-    live.detector.run(CME_ES_P, z(2026, 11, 29), END, data_end=END, emit_events=False)
-    assert sorted(b.row.stored()[:4] for b in hist.gaps.breaks.values()) == sorted(
-        b.row.stored()[:4] for b in live.gaps.breaks.values()
-    )
-    assert sorted(g.row.identity() for g in hist.gaps.gaps.values()) == sorted(
-        g.row.identity() for g in live.gaps.gaps.values()
-    )
-    assert hist.gaps.summary(CME_ES_P.id).breaks == live.gaps.summary(CME_ES_P.id).breaks
+    _compare(es_weeks(), z(2026, 11, 29), END, None)
     dry = Rig()
     dry.put(CME_ES_P, es_weeks())
     dry_reports = list(
@@ -217,6 +237,49 @@ def test_history_matches_one_live_run_and_writes_no_events() -> None:
     assert not dry.gaps.applied
     assert all(r.changes is None for r in dry_reports)
     assert sum(r.breaks.get(BreakKind.WEEKEND, 0) for r in dry_reports) >= 2
+
+
+@pytest.mark.parametrize(
+    ("before_end", "reopen", "after_end", "start", "end"),
+    [
+        # 1 November is inside the weekend closure; the first trade is 20 minutes after the reopen
+        (
+            z(2026, 10, 30, 21),
+            z(2026, 11, 1, 23),
+            z(2026, 11, 3),
+            z(2026, 10, 26),
+            z(2026, 11, 6, 21),
+        ),
+        # 1 March, the week before DST starts
+        (z(2026, 2, 27, 22), z(2026, 3, 1, 23), z(2026, 3, 3), z(2026, 2, 23), z(2026, 3, 6, 21)),
+        # 1 January is inside the New Year closure
+        (z(2026, 12, 31, 22), z(2027, 1, 3, 23), z(2027, 1, 5), z(2026, 12, 27, 23), z(2027, 1, 8)),
+    ],
+)
+def test_history_chunks_starting_inside_a_closure_match_one_run(
+    before_end: datetime, reopen: datetime, after_end: datetime, start: datetime, end: datetime
+) -> None:
+    s = es_schedule()
+    frame = pl.concat(
+        [
+            open_minutes(s, start, before_end, 100, "ESZ6"),
+            open_minutes(s, reopen + timedelta(minutes=20), after_end, 101, "ESZ6"),
+        ]
+    )
+    _compare(frame, start, end, reopen)
+
+
+def test_history_then_the_worker_still_emits_formed_for_a_live_window_gap() -> None:
+    rig = Rig()
+    rig.put(CME_ES_P, es_weeks())
+    list(
+        run_history(
+            rig.detector, CME_ES_P, z(2026, 11, 29), END - LIVE_RESCAN, data_end=END, dry_run=False
+        )
+    )
+    assert not rig.gaps.gaps
+    rig.job.after_poll([report(CME_ES_P.key, END)], END)
+    assert [e["action"] for e in rig.gaps.events] == ["formed"]
 
 
 def test_session_bars_are_replaced_not_duplicated() -> None:
