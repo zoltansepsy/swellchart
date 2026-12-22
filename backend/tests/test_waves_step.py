@@ -218,7 +218,4 @@ def test_a_revision_restarts_at_the_newest_as_of_and_replaces_its_snapshots() ->
     assert again.restarted
     assert again.reason == "pivots revised"
     assert len(rig.scenarios.snapshots) >= snapshots_before
-    # One row per (id, as_of): replaced, not duplicated.
-    assert len({(s.id, s.as_of) for s in rig.scenarios.snapshots.values()}) == len(
-        rig.scenarios.snapshots
-    )
+    # (The one-row-per-(id, as_of) rule is checked against Postgres in test_scenario_store_pg.)

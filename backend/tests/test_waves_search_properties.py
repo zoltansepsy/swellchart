@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import polars as pl
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
@@ -55,6 +56,34 @@ def alternate(prices: list[float]) -> list[float]:
     return [p + shift + 50.0 for p in out]
 
 
+def _bars_through(coarse: tuple[Pivot, ...], prov: Pivot | None) -> pl.DataFrame:
+    """One 4h bar per pivot (and the provisional), each holding its pivot as its extreme."""
+    pts = [*coarse, *([prov] if prov is not None else [])]
+    rows = []
+    for p in pts:
+        high = p.kind is PivotKind.HIGH
+        rows.append(
+            (
+                p.ts,
+                p.price - 0.5 if high else p.price + 0.5,
+                p.price if high else p.price + 1.0,
+                p.price - 1.0 if high else p.price,
+                p.price - 0.5 if high else p.price + 0.5,
+            )
+        )
+    return pl.DataFrame(
+        {
+            "ts_open": [r[0] for r in rows],
+            "o": [r[1] for r in rows],
+            "h": [r[2] for r in rows],
+            "l": [r[3] for r in rows],
+            "c": [r[4] for r in rows],
+            "v": [1.0] * len(rows),
+            "is_spike": [False] * len(rows),
+        }
+    ).with_columns(pl.col("ts_open").dt.cast_time_unit("us").dt.replace_time_zone("UTC"))
+
+
 @settings(max_examples=50, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(sequences())
 def test_every_candidate_passes_the_rules_again(
@@ -94,7 +123,7 @@ def test_every_candidate_passes_the_rules_again(
         prov = Pivot(last.ts + STEP, last.price + move, kind, None)
     as_of = coarse[-1].ts + 4 * STEP
     levels = {COARSE: level(COARSE, coarse, prov), MEDIUM: level(MEDIUM, fine)}
-    inp = search_input(levels, as_of)
+    inp = search_input(levels, as_of, _bars_through(coarse, prov))
     anchors = select_anchors(levels, S.max_anchors_per_timeframe)
     out = run_search(inp, S, None, anchors, clock=lambda: 0.0, deadline=1e18)
 
@@ -121,3 +150,11 @@ def test_every_candidate_passes_the_rules_again(
             later = [p for p in (*own.pivots, own.provisional) if p is not None and p.ts > start.ts]
             assert all((p.price >= start.price) if up else (p.price <= start.price) for p in later)
     assert as_of >= T0
+    # A complete count that price has gone past is over: nothing after its end goes beyond it.
+    for c in out.candidates:
+        if c.count.last_in_progress:
+            continue
+        end = c.count.points[-1]
+        end_up = c.count.wave_direction(c.count.waves) is Direction.UP
+        after = [q.price for q in (*coarse, prov) if q is not None and q.ts > end.ts]
+        assert all((x <= end.price) if end_up else (x >= end.price) for x in after)

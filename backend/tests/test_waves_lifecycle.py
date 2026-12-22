@@ -480,3 +480,18 @@ def test_a_soft_close_forces_a_search_once() -> None:
     assert crossed is not None
     assert crossed.soft_crossed
     assert rerun_reasons([crossed], soft, InvalidationTrigger.TRADE_THROUGH) == []
+
+
+def test_a_completed_count_price_has_passed_is_superseded_once_and_stays_gone() -> None:
+    h = Harness()
+    h.run([*IMPULSE, 126])
+    done = h.find(IMPULSE)
+    assert done is not None
+    assert done.status is ScenarioStatus.COMPLETED
+    h.run([*IMPULSE, 126], provisional=145.0)  # price went past the end of wave 5
+    assert h.find(IMPULSE) is None
+    assert h.events(done.id)[-1].type is ScenarioEventType.SUPERSEDED
+    assert h.store.heads[done.id].status is ScenarioStatus.SUPERSEDED
+    # It no longer triggers searches.
+    bars = bars_of(bar_rows([*IMPULSE]), 0)
+    assert rerun_reasons(h.current(), bars, InvalidationTrigger.TRADE_THROUGH) == []

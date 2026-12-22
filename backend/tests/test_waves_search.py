@@ -347,6 +347,21 @@ def test_over_budget_narrows_the_beam_and_still_returns_a_current_result(
     assert out.candidates  # the best found so far
 
 
+def test_the_budget_is_a_hard_limit(caplog: pytest.LogCaptureFixture) -> None:
+    prices = [100.0 + (i % 2) * 10 + i * 2 for i in range(60)]
+    settings = WaveSettings(stored_per_timeframe=8, shown_per_timeframe=3, beam_width=200)
+    with caplog.at_level(logging.WARNING, logger="swellchart.waves.search"):
+        out = search(prices, settings=settings, clock=Ticker(), deadline=3.5)
+    assert out.timed_out
+    # Past the budget the beam is a shown set, not the stored one, and the walk still reached as_of.
+    assert len(out.levels[COARSE].beam) <= 3
+    assert out.levels[COARSE].frontier == pivots(prices)[-1].ts
+    assert out.candidates  # the first entries are always read
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("hard limit" in m for m in messages)
+    assert any("overran" in m for m in messages)  # and the overrun is logged
+
+
 def test_within_budget_does_not_narrow() -> None:
     out = search([100, 110, 104, 130, 120, 140])
     assert not out.timed_out

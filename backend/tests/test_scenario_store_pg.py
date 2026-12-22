@@ -6,13 +6,15 @@ from __future__ import annotations
 import dataclasses
 import os
 from collections.abc import Iterator
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 from psycopg_pool import ConnectionPool
 
 from swellchart.data.frame import Instrument
-from swellchart.domain import ScenarioEventType, ScenarioStatus
+from swellchart.domain import ScenarioEventType, ScenarioStatus, Sensitivity
+from swellchart.waves.lifecycle import HeadRow, WaveWrite
 from swellchart.waves.store import (
     MemoryScenarioStore,
     PostgresScenarioStore,
@@ -22,6 +24,7 @@ from swellchart.waves.store import (
 from tests.data_fakes import BINANCE
 from tests.scenario_fakes import T0
 from tests.test_waves_lifecycle import H4, IMPULSE, Harness
+from tests.test_waves_search import search
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 
@@ -118,3 +121,59 @@ def test_the_wave_state_round_trips(env: tuple[ScenarioStore, Instrument]) -> No
         s.save_state(instrument.id, H4, state)
     with store.session(instrument.id, H4) as s:
         assert s.load_state(instrument.id, H4) == state
+
+
+def test_a_snapshot_at_the_same_as_of_is_replaced_not_duplicated(
+    env: tuple[ScenarioStore, Instrument],
+) -> None:
+    store, instrument = env
+    h = Harness(store=store, instrument=instrument)
+    h.run(IMPULSE)
+    top = h.current()[0]
+    changed = dataclasses.replace(top, score=top.score / 2)
+    head = HeadRow(top.id, top.status, top.rank, True, top.as_of, top.as_of, changed.fingerprint())
+    with store.session(instrument.id, H4) as s:
+        s.write(instrument.id, H4, WaveWrite((changed,), (head,), (), ()))
+    history, _ = store.history(top.id, 100)
+    assert [x.as_of for x in history].count(top.as_of) == 1
+    assert store.get(top.id) == changed
+
+
+def test_the_state_round_trips_with_a_beam(env: tuple[ScenarioStore, Instrument]) -> None:
+    store, instrument = env
+    out = search([100.0, 110.0, 104.0, 130.0, 120.0, 140.0, 126.1234567891])
+    assert out.levels[Sensitivity.COARSE].beam  # a real beam, with floats that must survive
+    state = WaveState(
+        as_of=T0 + timedelta(hours=8),
+        engine_version="t",
+        settings_hash="h",
+        restarted_on=T0.date(),
+        timed_out=True,
+        last_pivot={Sensitivity.COARSE: T0, Sensitivity.MEDIUM: None},
+        levels=out.levels,
+    )
+    with store.session(instrument.id, H4) as s:
+        s.save_state(instrument.id, H4, state)
+    with store.session(instrument.id, H4) as s:
+        assert s.load_state(instrument.id, H4) == state
+        s.touch_state(instrument.id, H4, T0 + timedelta(hours=12))
+    with store.session(instrument.id, H4) as s:
+        loaded = s.load_state(instrument.id, H4)
+    assert loaded == dataclasses.replace(state, as_of=T0 + timedelta(hours=12))
+
+
+def test_there_is_one_row_per_id_and_as_of(env: tuple[ScenarioStore, Instrument]) -> None:
+    store, instrument = env
+    h = Harness(store=store, instrument=instrument)
+    h.run(IMPULSE)
+    h.run([*IMPULSE, 126.0])
+    h.run([*IMPULSE, 126.0])
+    if not isinstance(store, PostgresScenarioStore):
+        pytest.skip("the primary key is a Postgres matter")
+    with store._pool().connection() as conn:
+        total, distinct = conn.execute(
+            "select count(*), count(distinct (id, as_of)) from scenario where instrument_id = %s",
+            [instrument.id],
+        ).fetchone() or (0, 0)
+    assert total > 0
+    assert total == distinct
