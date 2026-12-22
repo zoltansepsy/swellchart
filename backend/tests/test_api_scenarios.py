@@ -105,7 +105,10 @@ def test_a_scenario_that_left_the_set_is_not_current_and_has_no_rank(
         assert body["scenario"]["current"] is False
         assert body["scenario"]["rank"] is None
         assert body["scenario"]["status"] not in ("invalidated", "superseded")
-        assert all(h["current"] is False for h in body["history"])
+        assert body["scenario"]["left_as_of"] is not None
+        # Each history row keeps the rank it had when written.
+        assert all(h["current"] is True and h["rank"] is not None for h in body["history"])
+        assert all(h["left_as_of"] is None for h in body["history"])
     # The non-terminal status lists only hold the stored set.
     for status in ("active", "candidate", "target_hit", "completed"):
         listed = get(client, trader, tf="4h", status=status)[1]["scenarios"]

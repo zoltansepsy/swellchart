@@ -18,7 +18,14 @@ from swellchart.domain import (
 )
 from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
-from swellchart.waves.lifecycle import TERMINAL, EventRow, Reconciled, reconcile, rerun_reasons
+from swellchart.waves.lifecycle import (
+    RECENT_BARS,
+    TERMINAL,
+    EventRow,
+    Reconciled,
+    reconcile,
+    rerun_reasons,
+)
 from swellchart.waves.search import run_search
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.store import MemoryScenarioStore
@@ -81,6 +88,7 @@ class Harness:
         extra: Sequence[tuple[float, ...]] = (),
         as_of_offset: int = 3,
         prov_bar: tuple[float, ...] | None = None,
+        override: dict[int, tuple[float, ...]] | None = None,
     ) -> Reconciled:
         pivs = pivots(prices)
         prov = None
@@ -88,6 +96,8 @@ class Harness:
             kind = PivotKind.LOW if pivs[-1].kind is PivotKind.HIGH else PivotKind.HIGH
             prov = Pivot(pivs[-1].ts + STEP, provisional, kind, None)
         rows = bar_rows(prices)
+        for i, row in (override or {}).items():
+            rows[i] = row
         if prov is not None:
             rows.append(prov_bar or bar_rows([prov.price], prov.kind)[0])
         rows.extend(extra)
@@ -104,7 +114,7 @@ class Harness:
         )
         with self.store.session(self.instrument.id, H4) as s:
             current, heads = s.current(self.instrument.id, H4, self.instrument.key)
-            gone, gone_heads = s.departed(self.instrument.id, H4, T0)
+            gone, gone_heads = s.departed(self.instrument.id, H4, as_of - RECENT_BARS * STEP)
             result = reconcile(
                 current,
                 {**gone_heads, **heads},
@@ -548,8 +558,15 @@ def test_a_departed_scenario_is_not_current_and_has_no_rank() -> None:
     listed = h.store.list_by_status(h.instrument.id, h.instrument.key, [H4], statuses, 100)
     assert {s.id for s in listed}.isdisjoint(gone)
     assert all(s.current for s in listed)
+    # History keeps what each row was when written: stored in the set, with its rank then.
     history, _ = h.store.history(gone[0], 100)
-    assert not history[-1].current
+    assert all(x.current and x.rank is not None for x in history)
+    assert all(x.to_contract().rank == x.rank for x in history)
+    assert history[-1].left_as_of is None  # only the head's own row says when it left
+    latest = h.store.get(gone[0])
+    assert latest is not None
+    assert latest.left_as_of is not None
+    assert latest.to_contract().left_as_of == latest.left_as_of
 
 
 def test_a_departed_scenario_ends_when_its_level_is_crossed() -> None:
@@ -590,3 +607,46 @@ def test_the_return_window_counts_from_when_the_count_left() -> None:
     h.run([100, 110, 104, 130, 120, 140], as_of_offset=302)
     assert {s.id for s in h.current()} == ids
     assert all(h.store.heads[i].left_as_of is None for i in ids)
+
+
+def test_a_wick_through_a_superseding_level_links_its_successor() -> None:
+    h = Harness(invalidation_trigger=InvalidationTrigger.CLOSE_BEYOND)
+    h.run([100, 110, 104, 108])
+    old = h.find([100, 110, 104, 108])
+    assert old is not None
+    # A bar with low 102 and close 105 after the pivots: a wick through the end of wave 2 (104)
+    # that no close crossed. By the pivots it is wave 2 extending.
+    r = h.run([100, 110, 104, 108], provisional=102.0, prov_bar=(106.0, 107.0, 102.0, 105.0))
+    ev = h.events(old.id)[-1]
+    assert ev.type is ScenarioEventType.SUPERSEDED
+    assert ev.payload["reason"] == "wick"
+    by = ev.payload["by"]
+    assert by is not None
+    successor = h.store.get(by)
+    assert successor is not None
+    assert successor.in_progress
+    assert [p.price for p in successor.complete_points] == [100.0, 110.0]
+    lines = [f.payload["summary"] for f in r.write.feed if f.payload["kind"] == "superseded"]
+    assert any("wick through the level) (wave 3 below the end of wave 2)" in x for x in lines)
+    assert not any("wave extended" in x for x in lines)
+
+
+def test_a_departed_count_is_followed_only_inside_the_return_window() -> None:
+    h = Harness()
+    h.run([100, 110, 104, 130, 120, 140])
+    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.run([100, 110, 104, 130, 120, 140], as_of_offset=4)
+    left = [i for i, hd in h.store.heads.items() if not hd.current]
+    live = [i for i in left if (s := h.store.get(i)) is not None and s.in_progress]
+    assert live
+    # A crash 120 bars after they left: past the window, so they stay frozen, not ended.
+    h.run(
+        [100, 110, 104, 130, 120, 140],
+        extra=[(99.0, 99.5, 90.0, 91.0)],
+        as_of_offset=4 + RECENT_BARS + 20,
+    )
+    for sid in live:
+        head = h.store.heads[sid]
+        assert not head.current
+        assert head.status not in TERMINAL
+        assert h.events(sid)[-1].type is not ScenarioEventType.INVALIDATED

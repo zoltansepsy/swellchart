@@ -171,7 +171,7 @@ def test_a_departed_scenario_is_flagged_and_kept_out_of_the_status_lists(
     h.run(IMPULSE)
     before = {s.id for s in h.current()}
     h.settings = WaveSettings(stored_per_timeframe=2)
-    h.run(IMPULSE)
+    h.run(IMPULSE, as_of_offset=10)
     gone = before - {s.id for s in h.current()}
     assert gone
     for sid in gone:
@@ -180,7 +180,9 @@ def test_a_departed_scenario_is_flagged_and_kept_out_of_the_status_lists(
         assert not snap.current
         assert snap.to_contract().rank is None
         history, _ = store.history(sid, 100)
-        assert not history[-1].current
+        assert all(x.current and x.rank is not None for x in history)  # ranks as written
+        assert snap.left_as_of is not None
+        assert history[-1].left_as_of is None
     non_terminal = [ScenarioStatus.ACTIVE, ScenarioStatus.CANDIDATE, ScenarioStatus.TARGET_HIT]
     listed = store.list_by_status(instrument.id, instrument.key, [H4], non_terminal, 100)
     assert {s.id for s in listed}.isdisjoint(gone)
@@ -188,8 +190,11 @@ def test_a_departed_scenario_is_flagged_and_kept_out_of_the_status_lists(
         left, heads = s.departed(instrument.id, H4, T0)
         assert {x.id for x in left} == gone
         assert all(heads[i].left_as_of is not None and not heads[i].current for i in gone)
-        later = max(h.left_as_of for h in heads.values() if h.left_as_of) + timedelta(hours=1)
-        assert s.departed(instrument.id, H4, later)[0] == []
+        left_at = max(hd.left_as_of for hd in heads.values() if hd.left_as_of is not None)
+        # The window counts from when they left, not from their last snapshot (earlier).
+        assert all(heads[i].as_of < left_at for i in gone)
+        assert {x.id for x in s.departed(instrument.id, H4, left_at)[0]} == gone
+        assert s.departed(instrument.id, H4, left_at + timedelta(hours=1))[0] == []
 
 
 def test_a_departed_scenario_whose_level_is_crossed_ends_and_stays_out_of_the_set(
