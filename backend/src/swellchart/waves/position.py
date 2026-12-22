@@ -183,13 +183,15 @@ def soft_level(count: WaveCount, settings: WaveSettings) -> Level | None:
                 g.price(g.y[1] - SOFT_W2 * g.length(1)), "wave 2 deeper than 78.6% of wave 1"
             )
         if k == 3:
-            return level(pts[1].price, f"wave 3 back {_side(count)} the end of wave 1", pts[1].price)
+            rule = f"wave 3 back {_side(count)} the end of wave 1"
+            return level(pts[1].price, rule, pts[1].price)
         if k == 4:
             return level(
                 g.price(g.y[3] - SOFT_W4 * g.length(3)), "wave 4 deeper than 50% of wave 3"
             )
         if k == 5:
-            return level(pts[3].price, f"wave 5 back {_side(count)} the end of wave 3", pts[3].price)
+            rule = f"wave 5 back {_side(count)} the end of wave 3"
+            return level(pts[3].price, rule, pts[3].price)
         return None
     if count.pattern is Pattern.ZIGZAG:
         if k == 2:
