@@ -4,6 +4,7 @@ import { persist } from 'zustand/middleware'
 import type { LayoutMode } from '@/app/layout'
 import type { Timeframe } from '@/lib/contract'
 import type { Sensitivity } from '@/lib/pivots'
+import { useCopilot, type CopilotTopic } from '@/stores/copilot'
 
 export type Theme = 'dark' | 'light'
 export type Palette = 'standard' | 'colorblind'
@@ -18,13 +19,6 @@ export type SidePanel = 'closed' | 'watchlist' | 'details'
 export type PivotChoice = 'off' | Sensitivity
 /** One chart, or the 2 × 2 timeframe grid (desktop only; narrower layouts keep one chart). */
 export type ChartLayout = 'single' | 'grid'
-
-/** What the copilot drawer was opened to explain; its answer arrives with #32. */
-export interface CopilotTopic {
-  kind: 'scenario'
-  id: string
-  title: string
-}
 
 /** Keys 1 to 5 in this order (spec: Interaction). */
 export const TIMEFRAMES: readonly Timeframe[] = ['15m', '1h', '4h', '1d', '1w']
@@ -58,8 +52,8 @@ interface UiState {
   detailSheetOpen: boolean
   marketSheetOpen: boolean
   copilotOpen: boolean
-  /** Set by Explain; not persisted. */
-  copilotTopic: CopilotTopic | null
+  /** Desktop and tablet: the panel the copilot covers, brought back when it closes. Not persisted. */
+  underCopilot: 'inspector' | 'watchlist' | 'details' | null
   paletteOpen: boolean
   /** Swing pivots on the chart: off, or one sensitivity. */
   pivotSensitivity: PivotChoice
@@ -86,7 +80,9 @@ interface UiState {
   setDetailSheetOpen: (open: boolean) => void
   setMarketSheetOpen: (open: boolean) => void
   setCopilotOpen: (open: boolean) => void
-  /** Opens the copilot drawer on a topic. */
+  /** Puts the copilot back on top of whatever a selection just opened, without asking for focus. */
+  raiseCopilot: () => void
+  /** Opens the copilot on a topic, with a question ready to send. */
   explain: (topic: CopilotTopic) => void
   setPaletteOpen: (open: boolean) => void
   setPivotSensitivity: (choice: PivotChoice) => void
@@ -94,12 +90,29 @@ interface UiState {
 }
 
 /** Closes every details surface (inspector, side panel's details, phone sheet). */
-function closeDetails(state: Pick<UiState, 'sidePanel'>) {
+function closeDetails(state: Pick<UiState, 'sidePanel' | 'underCopilot'>) {
+  const covered = state.underCopilot
   return {
+    // A cleared selection must not come back when the copilot closes.
+    underCopilot: covered === 'watchlist' ? covered : null,
     inspectorOpen: false,
     detailSheetOpen: false,
     sidePanel: state.sidePanel === 'details' ? ('closed' as const) : state.sidePanel,
   }
+}
+
+/** The right edge shows one panel, the last one asked for: this closes the copilot without restoring. */
+const uncopilot = { copilotOpen: false, underCopilot: null }
+
+/** Desktop and tablet: the copilot takes the right edge; what it covers comes back when it closes. */
+function cover(s: Pick<UiState, 'layoutMode' | 'inspectorOpen' | 'sidePanel'>) {
+  if (s.layoutMode === 'desktop' && s.inspectorOpen) {
+    return { inspectorOpen: false, underCopilot: 'inspector' as const }
+  }
+  if (s.layoutMode === 'tablet' && s.sidePanel !== 'closed') {
+    return { sidePanel: 'closed' as const, underCopilot: s.sidePanel }
+  }
+  return {}
 }
 
 /** UI state only. Server state belongs to TanStack Query. */
@@ -125,7 +138,7 @@ export const useUi = create<UiState>()(
       detailSheetOpen: false,
       marketSheetOpen: false,
       copilotOpen: false,
-      copilotTopic: null,
+      underCopilot: null,
       paletteOpen: false,
       pivotSensitivity: 'off',
       chartLayout: 'single',
@@ -173,6 +186,8 @@ export const useUi = create<UiState>()(
                 ? 'closed'
                 : get().sidePanel,
           detailSheetOpen: mode === 'phone',
+          // On phone the sheets stack over the copilot; elsewhere they share the right edge.
+          ...(mode === 'phone' ? {} : uncopilot),
         })
       },
       clearSelection: () => set((s) => ({ selection: null, ...closeDetails(s) })),
@@ -194,18 +209,35 @@ export const useUi = create<UiState>()(
       // Closing a details surface closes the others too, so resizing the window never brings the
       // same details back in another surface.
       setInspectorOpen: (inspectorOpen) =>
-        set((s) => (inspectorOpen ? { inspectorOpen } : closeDetails(s))),
+        set((s) => (inspectorOpen ? { inspectorOpen, ...uncopilot } : closeDetails(s))),
       setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
       setDrawerTab: (drawerTab) => set({ drawerTab, drawerOpen: true }),
       setSidePanel: (sidePanel) =>
-        set((s) => (sidePanel === 'details' ? { sidePanel } : { ...closeDetails(s), sidePanel })),
+        set((s) => ({
+          ...(sidePanel === 'details' ? { sidePanel } : { ...closeDetails(s), sidePanel }),
+          ...(sidePanel === 'closed' ? {} : uncopilot),
+        })),
       setDetailSheetOpen: (detailSheetOpen) =>
         set((s) => (detailSheetOpen ? { detailSheetOpen } : closeDetails(s))),
       setMarketSheetOpen: (marketSheetOpen) => set({ marketSheetOpen }),
-      // Closing the drawer forgets what it was opened for.
-      setCopilotOpen: (copilotOpen) =>
-        set(copilotOpen ? { copilotOpen } : { copilotOpen, copilotTopic: null }),
-      explain: (copilotTopic) => set({ copilotTopic, copilotOpen: true }),
+      raiseCopilot: () => set((s) => ({ copilotOpen: true, ...cover(s) })),
+      setCopilotOpen: (open) => {
+        if (open) {
+          if (!get().copilotOpen) useCopilot.getState().requestFocus()
+          get().raiseCopilot()
+          return
+        }
+        // Closing the drawer forgets what Explain filled in, unless it was edited.
+        useCopilot.getState().settleDraftOnClose()
+        set(({ underCopilot: under }) => ({
+          ...uncopilot,
+          ...(under === 'inspector' ? { inspectorOpen: true } : under ? { sidePanel: under } : {}),
+        }))
+      },
+      explain: (topic) => {
+        useCopilot.getState().explain(topic)
+        get().setCopilotOpen(true)
+      },
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
       setPivotSensitivity: (pivotSensitivity) => set({ pivotSensitivity }),
       setChartLayout: (chartLayout) => set({ chartLayout }),

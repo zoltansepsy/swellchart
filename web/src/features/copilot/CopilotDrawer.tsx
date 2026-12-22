@@ -9,13 +9,14 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { useReturnFocus } from '@/hooks/useReturnFocus'
+import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
 /** Chat drawer available on every screen (spec: AI copilot). */
 export function CopilotDrawer() {
   const open = useUi((s) => s.copilotOpen)
   const setOpen = useUi((s) => s.setCopilotOpen)
-  const topic = useUi((s) => s.copilotTopic)
+  const topic = useCopilot((s) => s.drafts[s.active]?.topic)
   const returnFocus = useReturnFocus(open)
 
   return (
