@@ -635,3 +635,60 @@ def test_a_success_resets_the_lanes_other_backoffs_and_forgets_older_failures() 
 
 
 H1_END = B1H.end
+
+
+def test_a_newer_revision_queued_during_an_older_ones_run_is_saved() -> None:
+    store = stored(31)
+    marks = Marks()
+    marks.rows[(BINANCE.id, M15)] = B15_NEXT.end
+    holder: list[BarCloseDispatcher] = []
+    first = [True]
+
+    def run(bar: BarClose) -> object:
+        if bar.as_of == B15.end and first[0]:
+            first[0] = False
+            holder[0].submit(BINANCE.key, [], T0 + 70 * SECOND, revised=[(M15, B15_NEXT)])
+        return bar
+
+    d = BarCloseDispatcher(store, settings=AnalysisSettings, run=run, watermarks=marks)
+    holder.append(d)
+    d.add_lane(BINANCE.key)
+    d.submit(BINANCE.key, [], T0, revised=[(M15, B15)])
+    d.run_due(BINANCE.key, T0 + 60 * SECOND)
+    assert (M15, B15_NEXT) in d.pending(BINANCE.key)
+    assert marks.revisions == {(BINANCE.id, M15): B15_NEXT.end}
+    d2 = BarCloseDispatcher(store, settings=AnalysisSettings, watermarks=marks)
+    d2.add_lane(BINANCE.key)
+    d2.catch_up_all(T0 + timedelta(minutes=5))
+    assert (M15, B15_NEXT) in d2.pending(BINANCE.key)
+
+
+def test_a_bar_that_keeps_failing_keeps_its_backoff() -> None:
+    store = stored(61)
+    marks = Marks()
+    h1_runs: list[datetime] = []
+
+    def run(bar: BarClose) -> object:
+        if bar.timeframe is H1:
+            h1_runs.append(bar.as_of)
+            raise RuntimeError("always")
+        return bar
+
+    d = BarCloseDispatcher(store, settings=AnalysisSettings, run=run, watermarks=marks)
+    d.add_lane(BINANCE.key)
+    t = T0 + timedelta(minutes=61)
+    d.submit(BINANCE.key, [(H1, B1H)], t)
+    d.run_due(BINANCE.key, t + 10 * SECOND)  # fails (1st): not before +1 min
+    n = 0
+    clock = t + 20 * SECOND
+    for i in range(12):  # a 15m close succeeds every 15 minutes, a catch-up every 5
+        n += 1
+        d.submit(BINANCE.key, [(M15, bucket(T0 + timedelta(minutes=15 * (4 + i)), M15))], clock)
+        clock += timedelta(minutes=5)
+        d.run_due(BINANCE.key, clock)
+        d.catch_up_all(clock)
+        clock += timedelta(seconds=30)
+        d.run_due(BINANCE.key, clock)
+    # With one reset the 1h bar is retried a few times, not after every success.
+    assert len(h1_runs) < 1 + n
+    assert d._failures[(BINANCE.key, H1, B1H.end)][2] is True

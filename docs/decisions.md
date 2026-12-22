@@ -17,12 +17,19 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Running bars are not queued again.** The lane remembers the bars it is running; a catch-up
   skips them. After a successful run the lane's other failed bars may retry at once (the database
   is evidently back), and failures of the same timeframe's older bars are forgotten.
-- **`rebuild` of a partly archived week** (#11 relies on this): when a week has stored higher bars
-  that start before its first base bar, only the higher buckets that start at or after that bar
-  are replaced. A bucket that straddles it, such as the week's 1w bar, is left as it is, because the
-  earlier part exists only as higher bars. A week with no base bars at all is left alone. A week
-  that starts with its first base bar, or has no higher bars before it (a new listing), is rebuilt
-  whole.
+- **`rebuild` of a partly archived week** (#11 relies on this): a week counts as partly archived
+  only when a stored bar of the lowest higher timeframe lies wholly before the bucket of the
+  week's first base bar. Then only the higher buckets that start at or after that first bar are
+  replaced; a bucket that straddles it, such as the week's 1w bar, is left as it is, because the
+  earlier part exists only as higher bars. Otherwise the week is rebuilt whole, which covers a
+  new listing (first bar mid-day, nothing stored before it) and a week that only lacks its first
+  minutes (the stored 15m bar of that day is not before the first bar's bucket). A week with no
+  base bars at all is left alone.
+- **A restart can leave a lane on a revision's `as_of`.** The last run's `as_of` per timeframe is
+  kept in memory, so after a restart a lane whose last run was a revision is not re-run on the
+  newest bar until the next close of that timeframe.
+- **A failure's backoff is reset at most once** after a success (a flag in its entry), so a bar
+  that keeps failing keeps backing off instead of retrying after every success.
 
 ## 2026-12-21 · Crypto market data (M1, #9)
 

@@ -227,3 +227,22 @@ def test_repair_of_a_partly_archived_week_keeps_the_archived_days() -> None:
         == 96
     )
     assert store.frame(BINANCE, Timeframe.W1).equals(before_w1)
+
+
+def test_repair_of_a_week_missing_its_first_minutes_rebuilds_the_week() -> None:
+    deps, exchanges = make_deps()
+    store = deps.candles
+    assert isinstance(store, MemoryCandleStore)
+    monday = datetime(2026, 9, 21, tzinfo=UTC)
+    full = flat_bars(monday + timedelta(minutes=5), 3 * 1440)
+    hole = monday + timedelta(days=2, hours=1)
+    have = full.filter(pl.col("ts_open") != hole)
+    store.upsert(BINANCE.id, Timeframe.M1, have)
+    for tf in (Timeframe.M15, Timeframe.D1, Timeframe.W1):
+        store.upsert(BINANCE.id, tf, resample(have, tf))
+    exchanges["binance"].bars = full.with_columns(
+        pl.when(pl.col("ts_open") == hole).then(999.0).otherwise(pl.col("h")).alias("h")
+    )
+    args = ["repair", BINANCE.key, "--start", "2026-09-21", "--end", "2026-09-25"]
+    assert main(args, deps=lambda: deps) == 0
+    assert store.frame(BINANCE, Timeframe.W1)["h"][0] == 999.0

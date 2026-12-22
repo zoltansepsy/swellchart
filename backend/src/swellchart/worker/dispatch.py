@@ -157,8 +157,9 @@ class BarCloseDispatcher:
         self._guard = threading.Lock()
         self._lanes: dict[str, _Lane] = {}
         self._marks: dict[tuple[int, Timeframe], datetime] | None = None
-        # A bar whose run failed: (failures so far, not before). Never given up.
-        self._failures: dict[tuple[str, Timeframe, datetime], tuple[int, datetime]] = {}
+        # A bar whose run failed: (failures so far, not before, backoff already reset by a success).
+        # Never given up.
+        self._failures: dict[tuple[str, Timeframe, datetime], tuple[int, datetime, bool]] = {}
         self._revs: dict[tuple[int, Timeframe], datetime] | None = None
         self._ids: dict[str, int] = {}
         # The `as_of` of the last successful run per timeframe (not persisted).
@@ -450,7 +451,9 @@ class BarCloseDispatcher:
                 ):
                     if tf in settings.data.timeframes:
                         revised = queue is lane.revisions
-                        self._run_one(key, instrument.id, settings, tf, bucket, revised, now, ran)
+                        self._run_one(
+                            lane, key, instrument.id, settings, tf, bucket, revised, now, ran
+                        )
             finally:
                 self._finish(lane, due)
             self._end_at_newest(key, lane, instrument.id, {tf for tf, _, _ in due}, now)
@@ -467,6 +470,7 @@ class BarCloseDispatcher:
 
     def _run_one(
         self,
+        lane: _Lane,
         key: str,
         instrument_id: int,
         settings: AnalysisSettings,
@@ -488,6 +492,11 @@ class BarCloseDispatcher:
         self._succeeded(key, tf, bucket.end, now)
         if revised or self._load_revs().get((instrument_id, tf)) == bucket.end:
             self._clear_revision(key, tf, bucket.end, now)
+            with self._guard:
+                waiting = lane.revisions.get(tf)
+            if waiting is not None:
+                # A newer revision queued during this run: the cleared column forgot it.
+                self._persist_revision(key, tf, waiting.bucket.end, now)
         ran.append(bar)
 
     def _succeeded(self, key: str, tf: Timeframe, as_of: datetime, now: datetime) -> None:
@@ -500,8 +509,9 @@ class BarCloseDispatcher:
             if ftf is tf and fend < as_of:
                 del self._failures[fail_key]
             elif fail_key != (key, tf, as_of):
-                count, _ = self._failures[fail_key]
-                self._failures[fail_key] = (count, now)
+                count, _, reset = self._failures[fail_key]
+                if not reset:  # once: a bar that keeps failing keeps its backoff
+                    self._failures[fail_key] = (count, now, True)
         self._failures.pop((key, tf, as_of), None)
 
     def _failed(
@@ -510,8 +520,9 @@ class BarCloseDispatcher:
         """Remember the failure: the scheduled catch-up queues the bar again after a backoff,
         for as long as it is still the newest bar that did not run."""
         fail_key = (key, tf, bucket.end)
-        count = self._failures.get(fail_key, (0, now))[0] + 1
-        self._failures[fail_key] = (count, now + BACKOFF[min(count, len(BACKOFF)) - 1])
+        count, _, reset = self._failures.get(fail_key, (0, now, False))
+        count += 1
+        self._failures[fail_key] = (count, now + BACKOFF[min(count, len(BACKOFF)) - 1], reset)
         if revised:
             self._persist_revision(key, tf, bucket.end, now)
 

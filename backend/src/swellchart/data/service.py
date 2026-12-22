@@ -398,14 +398,20 @@ class CandleService:
                     weeks += 1
                     week = week_end
                     continue
-                first = base["ts_open"].min()
+                first_bar = base["ts_open"].min()
+                first = first_bar if isinstance(first_bar, datetime) else week
+                lowest = higher_timeframes(tf)[0]
+                # Partly archived: a stored higher bar lies wholly before the first base bar's
+                # bucket. A new listing, or minutes missing at the start, leave no such bar.
+                archived = (
+                    isinstance(first, datetime)
+                    and not s.read_range(
+                        instrument.id, lowest, week, bucket_start(first, lowest)
+                    ).is_empty()
+                )
                 for higher in higher_timeframes(tf):
                     lo = week
-                    if (
-                        isinstance(first, datetime)
-                        and first > week
-                        and not s.read_range(instrument.id, higher, week, first).is_empty()
-                    ):
+                    if archived:
                         # Partly archived week: the earlier bars exist only as higher bars.
                         # Replace the buckets that start at or after the first base bar; a
                         # bucket that straddles it (the week's 1w bar) is left as it is.
