@@ -3,6 +3,79 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Plans screen, risk ruler, journal and the plan overlay (UI·7, #27)
+
+- **Built on #25's API.** `lib/plans.ts` mirrors `api/plans.py` (`PlanOut`, `PortfolioOut`,
+  `PlanListOut`, `JournalIn`, the enums) field for field, next to the other API mirrors
+  (`lib/gaps.ts`, `lib/sizing.ts`, `lib/analysis.ts`); `contract.ts` stays the mirror of
+  `contract.py`. Plan ids are numbers; a selection holds `String(id)`, and an id that is not a whole
+  number reads "This plan was not found" without a request, as does a 404 (another member's plan
+  reads the same as none).
+- **Where a plan shows.** The Plans screen lists full cards (every field of the spec's card, the
+  risk ruler, the journal and its actions) at every width. The inspector, the tablet side panel and
+  the phone sheet show the same card for the selected plan. The desktop drawer's Plans tab is a
+  compact table; a row selects the plan, as a gap row does.
+- **Status filter:** Open (proposed and armed, the default), Taken, Closed, Expired, Dismissed and
+  All, kept in the URL (`/plans?status=taken`); the drawer has its own, not saved. The list asks for
+  the newest 100.
+- **Alert links** `/plans?plan=<id>` (#26) select the plan and drop the parameter. The screen waits
+  for the instrument to be chosen first, because choosing one clears the selection. Signing in now
+  returns to the path with its query, so the link survives it.
+- **No equity, no plans.** The Open and All views then say to add the account equity and link to
+  Settings › Risk; the other filters keep their own empty text, as ended plans stay listed.
+- **Risk ruler.** Liquidation, stop, entry (with its zone) and up to three target zones on one linear
+  scale that runs from the loss side to the profit side, so a short reads right to left in price and
+  both sides look alike. True proportion, except a liquidation farther beyond the stop than the whole
+  stop-to-last-target span: it sits at the left end behind a break mark, labelled off scale. With
+  the default 20% margin budget leverage is low, so this is the usual case; a close liquidation
+  (high leverage) is drawn to scale. Every mark is written (Liq, Stop, Entry, T1–T3) and has its own
+  line style, so colour is never the only cue; the ruler is an image with one sentence for screen
+  readers. Labels stack in up to three lanes from a fixed 280 px width estimate, so nothing is
+  measured.
+- **Distances on the card are from the entry**, the reference a plan is judged by; the liquidation
+  also shows as a multiple of the stop distance. The spot (or CME) equivalent stands beside every
+  perpetual level, marked ≈ and named after the analysis instrument's venue.
+- **Journal and dismiss are inline**, not dialogs (the card may already sit in the phone's sheet):
+  Mark as taken (fill price optional; the placeholder is the entry, nothing is pre-filled), Log a
+  fill and Log the exit (taken plans), Add a note. A note on a plan not taken is sent as
+  `taken: false` and needs text; on a taken or closed plan as `taken: true` without prices, which
+  keeps its status (#25's rules). Dismiss asks for an inline confirmation. No optimistic updates:
+  the server decides the status and the guard; its answer is written into the plan's own entry and
+  every cached list, then the lists refetch. A 409 shows the API's sentence.
+- **The chart draws only the selected plan** (one focus), on its perpetual or on the analysis series
+  (spot equivalents, marked ≈); other markets draw nothing, and the 2 × 2 grid and replay draw no
+  plans (a plan is about now). Entry (side colour, solid), stop (dashed) and liquidation (dotted)
+  lines, the entry zone and up to three target bands run from the bar the plan was made at to its
+  expiry (open plans), the right edge (taken) or the status change (ended). Like a selected gap, its
+  entry, stop and first target feed autoscale (not the liquidation or later targets), and selecting
+  it scrolls the chart to the plan's bar. Axis tags Entry, Stop, T1, Liq at priority 10; hit ids
+  `plan:<id>:<part>`; a click on a level reopens the details; hover shows a mouse-only card.
+- **Show on chart** keeps a chart that already shows the perpetual or the analysis series, else
+  switches to the perpetual (the instrument the plan trades), and switches to the plan's timeframe.
+  Because only the single live chart draws plans, it also ends a replay and leaves the 2 × 2 grid
+  (which saves the single layout).
+- **Live:** `plan` events already refresh every plan query; the tray now names the change ("New
+  long plan: wave 3 after wave 2 on 1h", "Long plan expired: bar limit reached"). Lists also poll
+  every 60 s while shown, as the gap ledger does. A plan that leaves the current filter disappears
+  after the refetch; when its own action moved it, focus goes to the screen's heading.
+- **Portfolio guard** comes from `GET /plans`'s `portfolio` (armed and taken plans, #25): a warning
+  banner with #25's sentence over the limit, a quiet line under it, and a Settings › Risk link when
+  there is no equity.
+- **Bundle:** the screen, the details view and the drawer tab load lazily; `features/plans` is in
+  the bundle test's forbidden directories. Main chunk 289.06 → 289.96 kB gzip; the Plans screen
+  is 1.20 kB gzip plus the card it shares with the details view, 6.02 kB.
+- **Performance** (`pnpm perf:chart`, the "with overlays" story now also draws one plan):
+  `plan:updateAllViews` 0.005–0.007 ms a call, `plan:draw` 0.03–0.05 ms a call; frames over 25 ms
+  66 of 169 (default panes) and 68 of 151 (all panes), p95 33.4 ms. Gates unchanged.
+- **Follow-ups:** plans in the grid and replay; fills and exits as chart markers; realised R in the
+  journal; highlighting the plan's count on the chart; plans in the command palette; instrument and
+  timeframe filters once there is more than one perpetual.
+- **Owner questions, answered with reversible defaults:** the ruler runs loss → profit for both
+  sides; a far liquidation is drawn off scale; only the selected plan is drawn on the chart; Show on
+  chart falls back to the perpetual; the default filter is Open (proposed and armed); the fill price
+  is not pre-filled; card distances are from the entry; journal and dismiss are inline; the selected
+  plan feeds autoscale.
+
 ## 2026-12-22 · Telegram alerts and chat linking (M6·3, #26)
 
 - **One bot, linked per user.** `TELEGRAM_BOT_TOKEN` is a worker variable only; the API never calls
