@@ -88,6 +88,7 @@ class GapTimeline:
         self._filling: list[tuple[datetime, int]] = []
         self.active: dict[int, RawGap] = {}
         self.as_of: datetime | None = None
+        self._sorted: tuple[RawGap, ...] | None = None
 
     def advance(self, as_of: datetime) -> None:
         if self.as_of is not None and as_of < self.as_of:
@@ -97,11 +98,20 @@ class GapTimeline:
             gap = self._coming[self._next]
             self._next += 1
             self.active[gap.gap_id] = gap
+            self._sorted = None
             if gap.filled_at is not None:
                 heapq.heappush(self._filling, (gap.filled_at, gap.gap_id))
         while self._filling and self._filling[0][0] <= as_of:
             _, gap_id = heapq.heappop(self._filling)
             del self.active[gap_id]
+            self._sorted = None
+
+    def open_gaps(self) -> tuple[RawGap, ...]:
+        """`active` by gap id, sorted again only after it changed: it is read at every close,
+        by two steps, and can hold thousands of gaps."""
+        if self._sorted is None:
+            self._sorted = tuple(sorted(self.active.values(), key=lambda g: g.gap_id))
+        return self._sorted
 
 
 class ReplayNestReader:
@@ -127,7 +137,7 @@ class ReplayNestReader:
         self._timeline.advance(as_of)
         return dataclasses.replace(
             base,
-            gaps=tuple(sorted(self._timeline.active.values(), key=lambda g: g.gap_id)),
+            gaps=self._timeline.open_gaps(),
             cme_ids=tuple(c.id for c in self._cme),
             basis={c.id: cme_basis(self._market, c, instrument, as_of) for c in self._cme},
         )
