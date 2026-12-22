@@ -171,3 +171,21 @@ def test_score_prior_weight_default_and_bounds() -> None:
     for bad in (-0.1, float("inf")):
         with pytest.raises(ValidationError):
             WaveSettings(score_prior_weight=bad)
+
+
+def test_size_bucket_defaults() -> None:
+    assert AnalysisSettings().gaps.size_buckets_pct == [0.001, 0.0025, 0.005, 0.01, 0.02, 0.05]
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [[], [0.01, 0.005], [0.01, 0.01], [0, 0.01], [0.01, 1], [-0.01, 0.01], [0.01, float("nan")]],
+)
+def test_size_buckets_must_be_ascending_fractions(bounds: list[float]) -> None:
+    with pytest.raises(ValidationError):
+        AnalysisSettings.from_overrides({"gaps": {"size_buckets_pct": bounds}})
+
+
+def test_size_buckets_can_be_changed() -> None:
+    s = AnalysisSettings.from_overrides({"gaps": {"size_buckets_pct": [0.01, 0.03]}})
+    assert s.gaps.size_buckets_pct == [0.01, 0.03]

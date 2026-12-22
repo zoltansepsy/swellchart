@@ -90,7 +90,8 @@
         "4h": 300,
         "1d": 200
       },
-      "seed_match_tolerance_pct": 0.005
+      "seed_match_tolerance_pct": 0.005,
+      "size_buckets_pct": [0.001, 0.0025, 0.005, 0.01, 0.02, 0.05]
     },
     "data": {
       "timeframes": ["1w", "1d", "4h", "1h", "15m"],

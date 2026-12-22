@@ -3,6 +3,92 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Gap statistics, seed reconciliation and the gap API (M2·3, #17)
+
+- **Kaplan–Meier time to fill** (spec: Fill statistics; domain fact 5). One observation per tracked
+  computed gap: time from `formed_at` to `filled_at` for a filled gap; for an open or partial gap,
+  censored at its instrument's fill watermark (`gap_fill_watermark.tracked_until`, capped at now; now
+  when the instrument has none). Calendar time, floored to whole seconds, never negative; a
+  first-minute fill is 0. S(t) = Π over distinct times t_j ≤ t of (1 − d_j / n_j), where n_j counts
+  every gap with time ≥ t_j: a gap censored at the same time as fills is still at risk then.
+  Fill rate at h = 1 − S(h), reported only when some gap was followed at least h or the curve has
+  reached 0; otherwise null. Each rate carries its sample sizes: filled by h, censored by h, followed
+  beyond h (they add up to n). "To date" is 1 − S at the longest observation. The median is the
+  first time S ≤ 0.5.
+- **Which gaps count.** Computed gaps with a fill state for their current identity (a `gap_fill`
+  row matching the gap, as #16's tracker checks). Gaps not tracked yet (formed before the 90 days of
+  1m in Postgres and `gaps fills` not run, or just revised by #15) are left out and counted as
+  `untracked`. Minor gaps and hidden FVGs count (#16 default 5); seed rows never do.
+- **Splits.** Any of instrument (the spec's market), kind, tier, FVG timeframe, direction and size
+  bucket; default instrument, kind, tier, timeframe, because `maintenance` mixes the primary Saturday
+  window with minor daily breaks and FVG timeframes fill at very different speeds. Filters for each,
+  and a formation-date range; no status filter, which would bias the estimate.
+- **Size buckets:** new shared setting `gaps.size_buckets_pct`, default 0.1, 0.25, 0.5, 1, 2, 5% (7
+  buckets). Size = zone height ÷ fill target (for a session gap |after − before| ÷ before, #15's
+  size). A size equal to a boundary (within 1e-9 relative) goes to the bucket above. Assigned at query
+  time, so a change applies at once.
+- **Performance.** One read-only projection query computes every duration in SQL; Kaplan–Meier runs
+  in Python per group. Each `/gaps/stats` response is cached in the API process per query for 60 s
+  and per data version (every watermark's `updated_at`, the computed-gap count and the newest gap
+  id: a fill run on any instrument, an insert or a deletion moves it). A gap revised in place
+  (`gaps history`, `gaps fvg`) leaves the version as it is; the 60 s limit bounds how stale a
+  response gets then.
+- **Seed rows** (`swellchart-data gaps seed`, idempotent: inserts, updates and deletes so the stored
+  rows equal `gaps/seed.py`). Instrument `BTC@cme-continuous`, kind `cme_session`, tier primary,
+  `formed_at` the list's Monday at 00:00 UTC, `fill_target` the level, no direction, zone, contract
+  or break; status as on the list (filled seeds: `fill_pct` 1, no `filled_at`); the note says
+  "marked no longer valid". A partial unique index (instrument, `formed_at`) for seeds and a check
+  that a seed is never an FVG or tied to a break (migration `20261222001200_gap_seed.sql`).
+  Run `gaps seed` once per environment; the reconciliation report does not need it.
+- **Reconciliation.** The report reads the list from code and the computed BTC session gaps (not
+  FVGs) from the database. Same week = from the Saturday before the list's Monday to the Saturday
+  after, 00:00 Chicago time (the Sunday 17:00 CT reopen belongs to Monday's trade date), by
+  `formed_at`. The match is the nearest fill target within `gaps.seed_match_tolerance_pct` (0.5%,
+  inclusive), weekend, holiday and daily-break gaps alike; ties go to primary, then earlier. List
+  "open" agrees with computed open or partial, "filled" with filled; status as of the BTC fill
+  watermark, not as of the list's date; an untracked match gets no verdict. Unmatched levels get a
+  reason (`no_history`, `no_break`, `no_gap`, `outside_tolerance`) and hints: a weekend break below
+  the minimum gap size and how far its prior close is, a break without a price and its note, the
+  other edge of a gap matching instead, and a match one week off.
+- **`GET /gaps`.** Newest first, `limit` 200 (max 2,000) and `offset`; filters for instrument, kind,
+  status, tier, FVG timeframe, hidden (`visible` by default, `hidden`, `all`), source (`computed` by
+  default, `seed`, `all`) and a formation range. Each gap carries its CME level (`fill_target`),
+  size and bucket, age, time to fill, whether its fill state is tracked, and its distance from the
+  instrument's newest non-spike 1m close, (level − price) ÷ price. BTC CME gaps also carry a spot
+  equivalent, level − current basis, flagged `approximate`. The current basis is the newest CME 1m
+  close minus spot at that bar's close, by #15's rule (spot = `data.wave_series_btc`). Other markets
+  have no spot series, and FVGs are already on spot or perpetual prices: no equivalent.
+- **`*_pct` fields are fractions** in the API, as in the settings.
+- **Web types** are in `web/src/lib/gaps.ts` (with path builders and fetchers), next to `market.ts`
+  and `sizing.ts`; `contract.ts` stays the scenario contract.
+- **The fill watermark** (`tracked_until`) moves even while the fill tracker skips gaps it cannot
+  cover, so an open gap is censored at it only when it has a `gap_fill` row for its current
+  version; every other gap is `untracked` (see "Which gaps count").
+  The watermark is approximate by up to one run for a gap whose live write the fill tracker's
+  compare-and-set skipped: it still advances, and the next run corrects the gap (that holds for a
+  gap that is still open, not for one a backfill found filled; next entry).
+- **A backfill behind the watermark still writes the row of a gap it found filled** (a change to
+  #16's `PostgresFillStore.save`, found in review). Such a gap's checkpoint is final and no live run
+  revisits it, so its `gap` row would have stayed `open` for good while the statistics counted it
+  as open and tracked. Non-final checkpoints keep the checkpoint-only rule, and these row writes
+  raise no events. As a safeguard the read side also treats a gap with a final checkpoint but a
+  row that is not `filled` as untracked.
+- **Survival curve:** fill times only (one point per distinct fill time), thinned to about 300
+  points with the last one kept; rates and the median always use the full curve. Clients prepend
+  (0, 1).
+- **`untracked` is counted per group** as well as in total, so a row's sample-size caveat says how
+  many of its own gaps are missing; a group with only untracked gaps is listed with `n = 0`.
+- **Not built:** the ledger screen, stats tab, survival-curve chart and overlays (#18); gap alerts
+  (#26), which must skip seed rows; confluence with wave targets (M5).
+- **Owner questions, answered with reversible defaults:**
+  1. Size bucket boundaries: 0.1, 0.25, 0.5, 1, 2, 5% (a setting).
+  2. When did the contact send the list? Today a seed "open" level that filled after the list was
+     made shows as a disagreement (with its fill date in the explanation); with the date, such
+     levels could count as agreeing.
+  3. May a seed level match a daily-break (minor) gap? Default yes, nearest wins, with a hint.
+  4. The list's convention (spec open question): matched on the fill target (prior close); a level
+     that matches the other edge is reported as a hint, not a match.
+
 ## 2026-12-22 · Swing confirmation times can tie (#12 follow-up)
 
 - **`confirmed_at` is non-decreasing along a level's pivots, not strictly increasing.** A
@@ -53,7 +139,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Backfills and the worker.** `gaps fills` without the archive reads Postgres's 1m bars only, so it
   leaves gaps that start before them alone (reported as needing the archive), as the live tracker
   does. A backfill is safe alongside the worker: its save, under the instrument's lock, writes only
-  checkpoints when a live run already moved the watermark past its end, and a live write is a
+  checkpoints when a live run already moved the watermark past its end (plus the row of a gap it
+  found filled, which no live run would revisit; #17), and a live write is a
   compare-and-set on the checkpoint it read, so the later writer never undoes the other's state or
   repeats an event. The live run announces fills of gaps formed within 7 days before the watermark
   (the window #15 announces `formed` and `revised` in), also for gaps #15 just revised; a deploy

@@ -468,3 +468,32 @@ def test_a_live_run_that_read_before_a_history_save_does_not_overwrite_it() -> N
     again = rig.track(at(21, 3))  # the next run redoes it from the backfill's checkpoint
     assert again.changed == 0
     assert rig.actions() == []
+
+
+def test_a_history_run_behind_the_watermark_writes_the_row_of_a_gap_it_found_filled() -> None:
+    rig = Rig()
+    # It fills before the history checkpoint (seven days before the data end), so that is final.
+    rig.load({at(13, 23, 30): (103.0, 104.0, 99.0, 100.0)})
+    gid = rig.store.add_session_gap(ES, FORMED)
+    rig.store.marks[ES.id] = at(22)  # the worker moved on without ever tracking this gap
+    track_history(rig.store, MonthSplitter(rig.candles), ES, at(21), since=None, dry_run=False)
+    row = rig.store.row(gid)
+    assert row.status is GapStatus.FILLED  # no live run would revisit it
+    assert row.filled_at is not None
+    assert rig.store.checkpoints[gid].state.filled_at == row.filled_at
+    assert rig.store.events == []
+    rig.track(at(22, 6))
+    assert rig.store.row(gid).status is GapStatus.FILLED
+    assert rig.store.trackable(ES.id) == []
+
+
+def test_a_history_run_behind_the_watermark_still_writes_only_a_checkpoint_for_an_open_gap() -> (
+    None
+):
+    rig = Rig()
+    rig.load()
+    gid = rig.store.add_session_gap(ES, FORMED)
+    rig.store.marks[ES.id] = at(22)
+    track_history(rig.store, MonthSplitter(rig.candles), ES, at(21), since=None, dry_run=False)
+    assert rig.store.row(gid).status is GapStatus.OPEN
+    assert gid in rig.store.checkpoints

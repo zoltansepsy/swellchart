@@ -13,6 +13,7 @@ them over these defaults. Values the spec marks *calibrate* are tuned after the 
 
 from __future__ import annotations
 
+import itertools
 import re
 from functools import cache
 from typing import Annotated, Any, Literal, Self
@@ -159,6 +160,23 @@ class GapSettings(_Section):
         }
     )
     seed_match_tolerance_pct: float = Field(default=0.005, ge=0)
+    # Boundaries between the size buckets of the fill statistics, as fractions of price, strictly
+    # ascending. A gap's size is its zone height over its fill target. Bucket 0 is below the first
+    # boundary; a size equal to a boundary (within 1e-9 relative) belongs to the bucket above it.
+    size_buckets_pct: list[float] = Field(
+        default_factory=lambda: [0.001, 0.0025, 0.005, 0.01, 0.02, 0.05],
+        min_length=1,
+        max_length=12,
+    )
+
+    @field_validator("size_buckets_pct")
+    @classmethod
+    def _ascending_buckets(cls, value: list[float]) -> list[float]:
+        if any(not 0 < b < 1 for b in value):
+            raise ValueError("size bucket boundaries must be between 0 and 1 (fractions of price)")
+        if any(a >= b for a, b in itertools.pairwise(value)):
+            raise ValueError("size bucket boundaries must be strictly ascending")
+        return value
 
 
 @cache

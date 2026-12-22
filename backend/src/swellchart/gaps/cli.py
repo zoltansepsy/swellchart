@@ -7,6 +7,7 @@ DATABASE_URL).
     uv run swellchart-data gaps status
     uv run swellchart-data gaps fvg [KEY...] [--tf 1h]               # FVGs over the stored history
     uv run swellchart-data gaps fills [KEY...] [--start 2026-01-01]  # fill state of every gap
+    uv run swellchart-data gaps seed [--dry-run]                     # load the seed list
 
 Exit codes: 0 done, 1 a run failed, 2 usage (unknown key, key without a session profile).
 """
@@ -43,6 +44,8 @@ from swellchart.gaps.job import (
     history_chunks,
     run_history,
 )
+from swellchart.gaps.seed import SEED_INSTRUMENT_KEY, seed_rows
+from swellchart.gaps.seed_store import SeedStore
 from swellchart.gaps.store import GapStore
 from swellchart.settings import AnalysisSettings
 
@@ -59,6 +62,7 @@ class GapsCliDeps:
     settings: Callable[[], AnalysisSettings]
     clock: Callable[[], datetime]
     fills: Callable[[], FillCliDeps] | None = None
+    seeds: Callable[[], SeedStore] | None = None
 
 
 def default_gaps_deps() -> GapsCliDeps:
@@ -121,6 +125,8 @@ def add_gaps_parser(
     sessions.add_argument("--end", type=when, required=True)
     status = sub.add_parser("status", help="stored breaks, gaps and session bars")
     status.add_argument("keys", nargs="*", metavar="KEY")
+    seed = sub.add_parser("seed", help="load the seed list of BTC CME gap levels (idempotent)")
+    seed.add_argument("--dry-run", action="store_true", help="report only, write nothing")
     add_fill_commands(sub, when)
 
 
@@ -133,6 +139,8 @@ def run_gaps(args: argparse.Namespace, deps: GapsCliDeps) -> int:
     if args.gaps_command in FILL_COMMANDS:
         return run_fill_command(args, (deps.fills or default_fill_deps)())
     instruments = {i.key: i for i in deps.reader.instruments()}
+    if args.gaps_command == "seed":
+        return _seed(deps, instruments, args)
     single = getattr(args, "key", None)
     keys: list[str] = [single] if single else list(getattr(args, "keys", []))
     for key in keys:
@@ -158,6 +166,30 @@ def run_gaps(args: argparse.Namespace, deps: GapsCliDeps) -> int:
     if args.gaps_command == "status":
         return _status(deps, chosen)
     return _history(deps, chosen, args)
+
+
+def _seed(deps: GapsCliDeps, instruments: dict[str, Instrument], args: argparse.Namespace) -> int:
+    btc = instruments.get(SEED_INSTRUMENT_KEY)
+    if btc is None:
+        return _usage(f"no instrument {SEED_INSTRUMENT_KEY}")
+    if deps.seeds is None:
+        from swellchart.gaps.seed_store import PostgresSeedStore
+
+        store: SeedStore = PostgresSeedStore()
+    else:
+        store = deps.seeds()
+    try:
+        result = store.sync(btc.id, seed_rows(), dry_run=args.dry_run)
+    except Exception as exc:
+        log.exception("seed list sync failed")
+        print(f"swellchart-data: {SEED_INSTRUMENT_KEY}: {exc}", file=sys.stderr)
+        return 1
+    prefix = "dry run: " if args.dry_run else ""
+    print(
+        f"{prefix}seed {SEED_INSTRUMENT_KEY}: {result.total} rows ({result.inserted} inserted, "
+        f"{result.updated} updated, {result.deleted} deleted)"
+    )
+    return 0
 
 
 def _ct(ts: datetime) -> str:

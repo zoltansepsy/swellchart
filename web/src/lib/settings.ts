@@ -88,6 +88,7 @@ export interface GapSettings {
   fvg_timeframes: CandleTimeframe[]
   fvg_max_age_bars: Partial<Record<CandleTimeframe, number>>
   seed_match_tolerance_pct: number
+  size_buckets_pct: number[]
 }
 
 export interface DataSettings {
