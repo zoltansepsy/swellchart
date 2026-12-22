@@ -265,3 +265,8 @@ def test_failed_tool_results_support_nothing(world: World) -> None:
 def test_a_very_long_answer_is_cut(world: World) -> None:
     result, _ = turn(world, [text_reply("word " * 10_000)])
     assert len(result.text) == MAX_REPLY_CHARS
+
+
+def test_a_nul_character_is_dropped(world: World) -> None:
+    result, _ = turn(world, [text_reply("Fine\x00.")])
+    assert result.text == "Fine."

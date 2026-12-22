@@ -185,7 +185,7 @@ class Copilot:
 
             if reply.stop_reason == "refusal":
                 return unfinished("refused", REFUSED_TEXT)
-            text = reply.text.strip()[:MAX_REPLY_CHARS]
+            text = reply.text.replace("\x00", "").strip()[:MAX_REPLY_CHARS]  # Postgres has no NUL
             if (
                 reply.stop_reason in ("max_tokens", "model_context_window_exceeded", "pause_turn")
                 or not text

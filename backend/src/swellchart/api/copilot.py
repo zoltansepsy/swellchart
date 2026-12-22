@@ -272,9 +272,8 @@ def _not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found")
 
 
-def _log(
-    user_id: UUID, conversation_id: int, result: TurnResult, started: float
-) -> None:  # names and counts only: never the question, the answer or what the tools returned
+def _log(user_id: UUID, conversation_id: int, result: TurnResult, started: float) -> None:
+    """Names and counts only: never the question, the answer or what the tools returned."""
     u = result.usage
     logger.info(
         "copilot turn user=%s conversation=%s model=%s status=%s check=%s calls=%d tools=%s "
