@@ -311,7 +311,13 @@ def drafts_for_events(events: Sequence[FeedEvent], ctx: RouteContext) -> list[Al
         route = _ROUTES.get(e.type)
         if route is None:
             continue
-        for alert in route(e, ctx):
+        try:
+            alerts = route(e, ctx)
+        except (KeyError, TypeError, ValueError):
+            # A row this code cannot read must not stop every later alert.
+            log.exception("alerts: event %s could not be read", e.id)
+            continue
+        for alert in alerts:
             for user_id in sorted(alert.users):
                 recipient = ctx.recipients.get(user_id)
                 if recipient is None:
