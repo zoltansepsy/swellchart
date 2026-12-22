@@ -133,7 +133,7 @@ def test_evaluate_as_of_checks_the_inputs() -> None:
 def test_the_mean_is_shrunk_toward_a_neutral_prior() -> None:
     s = WaveSettings()
     result = score_of(ZZ, s)
-    assert result.mean == pytest.approx((1 + C_SCORE + 0.5) / 3)
+    assert result.mean == pytest.approx((1 + C_SCORE + 2 * 0.5) / 4)  # w0 = 2
     heavy = score_of(ZZ, WaveSettings(score_prior_weight=3))
     assert heavy.mean == pytest.approx((1 + C_SCORE + 1.5) / 5)
     # no evidence at all scores the prior, not 0

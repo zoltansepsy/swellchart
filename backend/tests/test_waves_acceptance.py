@@ -1,9 +1,9 @@
-"""Acceptance: the true count of a synthetic wave ranks among the best of its own degree.
+"""Acceptance: the true count of a synthetic wave ranks in the top 3 of the ranked set.
 
 36 fixed runs (12 impulses, 12 zigzags, 12 flats, alternating direction) are cut part-way
-through the pattern. A run passes when the true count is one of the top 3 counts proposed
-for its sensitivity. The pooled list across degrees is not the measure: a lower-degree reading
-of the latest leg can outrank the true higher-degree count (an owner question in decisions.md).
+through the pattern. A run passes when the true count is one of the first 3 of the pooled list
+the search returns (the coarse and medium proposals together, as stored). The true points must
+be among the pivots of a proposing level (coarse or medium) in every run.
 """
 
 from __future__ import annotations
@@ -16,7 +16,8 @@ import pytest
 
 from swellchart.domain import Direction, Sensitivity, Timeframe
 from swellchart.settings import WaveSettings
-from swellchart.waves.search import run_search, select_anchors
+from swellchart.swings.model import Pivot
+from swellchart.waves.search import LevelInput, run_search, select_anchors
 from swellchart.waves.synthetic import (
     FlatShape,
     ImpulseShape,
@@ -41,8 +42,7 @@ class _Timed(Protocol):
 
 
 TOLERANCE = timedelta(hours=4)
-# Measured 23/36 with #19's score (0.5 prior); the target of 0.70 needs calibrated weights.
-REQUIRED_RATE = 0.60
+REQUIRED_RATE = 0.70
 
 Run = tuple[str, object, Direction, int, int]
 
@@ -65,8 +65,12 @@ def _near(a: _Timed, b: _Timed) -> bool:
     return abs(a.ts - b.ts) <= TOLERANCE and abs(a.price - b.price) <= 0.01
 
 
+def _pivots_of(level: LevelInput) -> list[Pivot]:
+    return list(level.pivots) + ([level.provisional] if level.provisional else [])
+
+
 def _measure(run: Run) -> tuple[bool, int | None, float]:
-    """(true points among the coarse pivots, rank within own degree, seconds)."""
+    """(true points among a proposing level's pivots, rank in the pooled list, seconds)."""
     _, shape, direction, seed, cut_wave = run
     wave = generate(
         SyntheticSpec(
@@ -89,15 +93,13 @@ def _measure(run: Run) -> tuple[bool, int | None, float]:
     out = run_search(inp, settings, None, anchors, clock=lambda: 0.0, deadline=1e9)
     seconds = time.perf_counter() - started
 
-    coarse = inp.levels[Sensitivity.COARSE]
-    available = list(coarse.pivots) + ([coarse.provisional] if coarse.provisional else [])
-    present = all(any(_near(p, q) for q in available) for p in truth)
+    present = any(
+        all(any(_near(p, q) for q in _pivots_of(inp.levels[sens])) for p in truth)
+        for sens in (Sensitivity.COARSE, Sensitivity.MEDIUM)
+    )
 
     rank: int | None = None
-    seen: dict[Sensitivity, int] = {}
-    for candidate in out.candidates:
-        sens = candidate.sensitivity
-        seen[sens] = seen.get(sens, 0) + 1
+    for i, candidate in enumerate(out.candidates, start=1):
         count = candidate.count
         if (
             count.pattern == wave.pattern
@@ -105,7 +107,7 @@ def _measure(run: Run) -> tuple[bool, int | None, float]:
             and len(count.points) == len(truth)
             and all(_near(p, q) for p, q in zip(count.points, truth, strict=True))
         ):
-            rank = seen[sens]
+            rank = i
             break
     return present, rank, seconds
 
@@ -119,20 +121,28 @@ def measured() -> list[tuple[Run, bool, int | None, float]]:
     return results
 
 
-def test_the_true_points_are_usually_among_the_coarse_pivots(
+def test_the_true_points_are_among_the_pivots_of_a_proposing_level(
     measured: list[tuple[Run, bool, int | None, float]],
 ) -> None:
-    present = sum(1 for _, p, _, _ in measured if p)
-    assert present / len(measured) >= 0.7, f"only {present}/{len(measured)} runs kept the truth"
+    missing = [(r[0], r[3]) for r, present, _, _ in measured if not present]
+    assert not missing, f"the truth is not among the pivots in {missing}"
 
 
-def test_the_true_count_ranks_in_the_top_three_of_its_degree(
+def test_the_true_count_ranks_in_the_top_three(
     measured: list[tuple[Run, bool, int | None, float]],
 ) -> None:
     top3 = sum(1 for _, _, r, _ in measured if r is not None and r <= 3)
     total = sum(s for *_, s in measured)
     slowest = max(s for *_, s in measured)
+    per_pattern = {
+        name: (
+            sum(1 for r, _, rank, _ in measured if r[0] == name and rank is not None and rank <= 3),
+            sum(1 for r, *_ in measured if r[0] == name),
+        )
+        for name in ("impulse", "zigzag", "flat")
+    }
     print(
-        f"acceptance: top-3 {top3}/{len(measured)}, search {total:.1f}s total, {slowest:.2f}s max"
+        f"acceptance: top-3 {top3}/{len(measured)} {per_pattern}, "
+        f"search {total:.1f}s total, {slowest:.2f}s max"
     )
     assert top3 / len(measured) >= REQUIRED_RATE, f"top-3 in {top3}/{len(measured)} runs"

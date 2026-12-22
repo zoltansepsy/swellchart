@@ -239,7 +239,7 @@ def test_subdivision() -> None:
     five = scores(imp(prices), inner={3: [110, 106, 118, 112]})
     assert five[G.SUBDIVISION] == 1.0
     nine = scores(imp(prices), inner={3: [108, 106, 111, 109, 118, 114, 120, 117]})
-    assert nine[G.SUBDIVISION] == 0.75
+    assert nine[G.SUBDIVISION] == 1.0  # more legs that group into the structure still match
     three_legs = scores(imp(prices), inner={3: [110, 106]})
     assert three_legs[G.SUBDIVISION] == 0.0
     assert G.SUBDIVISION not in scores(imp(prices))
@@ -313,6 +313,6 @@ def test_an_unresolved_five_does_not_outrank_a_verified_one() -> None:
     hint = scores(imp(prices), inner={5: [124, 121, 127, 123.5]})  # a possible diagonal
     assert G.SUBDIVISION not in hint
     verified = scores(imp(prices), inner={5: [122, 120, 127, 124, 126, 125]})  # 7 legs, matched
-    assert verified[G.SUBDIVISION] == 0.75
+    assert verified[G.SUBDIVISION] == 1.0  # verified and matched, like the exact five
     five = scores(imp(prices), inner={5: [122, 120, 127, 124]})
     assert five[G.SUBDIVISION] == 1.0

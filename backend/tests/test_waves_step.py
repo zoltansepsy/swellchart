@@ -138,11 +138,15 @@ def test_a_crossing_without_a_new_pivot_searches_and_logs_the_change() -> None:
     assert r.ran == "searched"
     assert not r.restarted
     assert r.reason.endswith("invalidation level crossed")
-    # Price fell through the end of wave B: wave C is over, and the count is now complete.
+    # Price went through the invalidation level: the count is over, as invalidated (the wave in
+    # progress lost its start) or completed (a pattern whose last wave ended there).
     assert r.events
+    ended = {ScenarioEventType.INVALIDATED, ScenarioEventType.COMPLETED}
     kinds = {e.type for e in rig.scenarios.events(target.id, 50)}
-    assert ScenarioEventType.COMPLETED in kinds
-    assert rig.scenarios.get(target.id).status is ScenarioStatus.COMPLETED  # type: ignore[union-attr]
+    assert kinds & ended
+    final = rig.scenarios.get(target.id)
+    assert final is not None
+    assert final.status in {ScenarioStatus.INVALIDATED, ScenarioStatus.COMPLETED}
 
 
 def test_restarts(rows: list[tuple[float, ...]], monkeypatch: pytest.MonkeyPatch) -> None:

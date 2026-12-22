@@ -76,7 +76,7 @@
       "guideline_weights": {},
       "running_flat_penalty": 0.25,
       "unresolved_subwave_penalty": 0.1,
-      "score_prior_weight": 1.0,
+      "score_prior_weight": 2.0,
       "instruments": ["BTCUSDT@binance-spot"],
       "soft_invalidation_penalty": 0.15
     },
