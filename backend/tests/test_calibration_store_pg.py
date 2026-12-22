@@ -16,9 +16,10 @@ from psycopg_pool import ConnectionPool
 
 from swellchart import ENGINE_VERSION
 from swellchart.backtest.model import ChunkOutput, ChunkSpec
-from swellchart.calibration.apply import CalibrationConflict
+from swellchart.calibration.apply import CalibrationConflict, stale_reasons
 from swellchart.calibration.features import FeatureFiles
 from swellchart.calibration.model import FeatureRow
+from swellchart.calibration.service import CalibrationService
 from swellchart.calibration.store import (
     MAX_ATTEMPTS,
     STALE_AFTER,
@@ -27,7 +28,9 @@ from swellchart.calibration.store import (
     PostgresCalibrationStore,
 )
 from swellchart.domain import CalibrationKind, CalibrationMethod, FitStatus
+from swellchart.settings import AnalysisSettings
 from swellchart.users import Member
+from swellchart.waves.step import settings_hash
 from tests.archive_fakes import MemoryStorage
 from tests.calibration_fakes import (
     PLANTED,
@@ -276,3 +279,35 @@ def test_removing_the_user_removes_fits_and_keeps_the_history(cal: Calibrations)
         None,
     )
     assert kept.curves == row.curves
+
+
+def test_from_a_stored_run_to_an_applied_calibration_and_back(cal: Calibrations) -> None:
+    store, base = cal.store, cal.rig
+    settings_before = cal.settings_row()
+    store.create_fit(base.alice, cal.run_id, True, ENGINE_VERSION, "h", NOW)
+    service = CalibrationService(store, base.store, lambda: cal.files, clock=lambda: NOW)
+    assert service.drain() == 1
+    (fit,) = store.list_fits(base.alice, 5)
+    assert fit.status is FitStatus.SUCCEEDED, fit.error
+    done = store.get_fit(base.alice, fit.id)
+    assert done is not None
+    assert done.report is not None
+    tuning = done.report["tuning"]
+    assert tuning["weights_tuned"][PLANTED.value] > 1
+    assert tuning["verdict"] == "better"
+
+    applied = cal.apply(fit.id, None, weights=True)
+    settings = AnalysisSettings.from_overrides(cal.settings_row())
+    assert settings.waves.guideline_weights[PLANTED] > 1
+    assert stale_reasons(applied, settings, ENGINE_VERSION) == []
+    assert applied.settings_hash == settings_hash(settings)
+
+    undone = store.revert(
+        cal.alice, before=None, expected_current=applied.id, keep_weights=False, now=NOW
+    )
+    assert undone.curves is None
+    assert cal.settings_row() == settings_before
+    assert [r.kind for r in store.history(5)] == [
+        CalibrationKind.REVERTED,
+        CalibrationKind.APPLIED,
+    ]

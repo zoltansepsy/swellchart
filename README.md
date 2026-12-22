@@ -200,19 +200,21 @@ as this code is deployed: until then the brief job logs an error every minute an
 
 ## Railway services
 
-The three services build the same image from this repository. Their settings are set by hand in
-each service's **Settings** in Railway; there are no config files in the repository.
+The three services build the same image from `backend/`. The API and the worker are connected to
+this repository; the backtest service has no source and is uploaded by hand
+([below](#backtests)). Their settings are set by hand in each service's **Settings** in Railway;
+there are no config files in the repository.
 
 | Setting | API | Worker | Backtest |
 |---|---|---|---|
-| Root directory | `/backend` | `/backend` | `/backend` |
+| Root directory | `/backend` | `/backend` | none: the upload is `backend/` |
 | Builder | Dockerfile (`Dockerfile`) | Dockerfile (`Dockerfile`) | Dockerfile (`Dockerfile`) |
 | Start command | `swellchart-api` | `swellchart-worker` | `swellchart-backtest drain` |
 | Health check path | `/health` | none | none |
 | Cron schedule | none | none | `*/5 * * * *` |
 | Restart policy | On failure | Always | Never |
 | Replicas | 1 | **1**, never more | 1 |
-| Automatic deployments | on | on | **off** (Settings › Source) |
+| Source | GitHub, `main` | GitHub, `main` | **none**: `railway up` by hand |
 | vCPU and memory | as now | as now | 4 vCPU, 8 GB |
 
 The backtest service's variables: `DATABASE_URL` (direct or session pooler), `SUPABASE_URL`,
@@ -236,31 +238,81 @@ with every timeframe takes about 13 hours and 2018 to today about a day and a ha
 Compute the CME gap and FVG ledgers for the range first (`swellchart-data gaps history`, `gaps
 fvg`, `gaps fills`): the replay reads them and does not build them.
 
-The `backtest` Railway service picks up queued runs and exits when none are left (its settings are
-under [Railway services](#railway-services)). A run can take more than a day, and **a redeploy stops
-it** (it resumes at its unfinished years, losing those under way), so it must not deploy on every
-merge.
+The `backtest` Railway service picks up queued runs and calibration fits and exits when none are
+left (its settings are under [Railway services](#railway-services)). A run can take more than a day,
+and **a redeploy stops it** (it resumes at its unfinished years, losing those under way). So the
+service is not connected to the repository: a merge never deploys it.
 
 To create it:
 
 1. Apply migration `20261222002300` to the database. It sorts before `20261222002600`, so if that
    one is already applied, `supabase db push` needs `--include-all`.
-2. New service from this repository, branch `main`, with the settings and variables in
-   [Railway services](#railway-services). Disable automatic deployments before the first run.
-3. Deploy once by hand (Command Palette, "Deploy Latest Commit").
+2. In Railway, add an empty service named `swellchart-backtest`, with no source, and the settings
+   and variables in [Railway services](#railway-services).
+3. Deploy it as below.
 
-After a merge that changes `backend/` or adds a migration, deploy it by hand in the same way, when
-no run is `running` (`select id, started_at from backtest_run where status = 'running'`). Do not
-leave it long: a run queued by a newer API can carry settings an older service rejects. A longer
-draining time would not save a run, as a year takes hours. Railway's cron does not start a second
-copy while one runs, and the service records how many years it replays at once, which the API's
-duration estimate uses.
+To deploy it, after a merge that changes `backend/` or adds a migration: apply the migration first,
+wait until no run is `running` (`select id, started_at from backtest_run where status =
+'running'`), and upload a clean copy of `backend/` from `main`:
+
+```sh
+git fetch origin
+dir=$(mktemp -d)
+git archive origin/main:backend | tar -x -C "$dir"
+cd "$dir" && railway link                     # choose the project and environment
+railway up --service swellchart-backtest
+```
+
+Do not leave it long: a run queued by a newer API can carry settings an older service rejects. A
+longer draining time would not save a run, as a year takes hours. Railway's cron does not start a
+second copy while one runs, and the service records how many years it replays at once, which the
+API's duration estimate uses.
 
 Locally, with the same `DATABASE_URL`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`:
 `cd backend && BACKTEST_WORKERS=1 uv run swellchart-backtest drain --once`, or, for a dry run that
 writes nothing and prints each year's runtime, memory and the report,
 `uv run swellchart-backtest replay --start 2024-01-01 --end 2024-02-01 --equity 10000`.
 `test_backtest_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`.
+
+## Calibration
+
+A relative likelihood becomes a calibrated probability, with its sample size, once an admin has
+fitted a calibration on a backtest of their own and applied it. Counts and plans have their own
+curves: of the past counts first shown (or plans made) with a similar likelihood, the share that
+reached the first target before invalidation (or the stop). The curves are fitted on 2018 to 2024
+and tested on 2025 on, so a run needs 1m data from those years. Admins use the API (there is no
+screen yet):
+
+1. `POST /calibration/fits` `{"backtest_id": 7}` queues a fit of your succeeded run of the current
+   engine version. `"tune": true` (the default) also tunes the guideline weights, which needs the
+   scoring data that runs started by an admin keep (the newest 3, in the private bucket
+   `backtest-features`). The backtest service works it off before its next run, so it waits while a
+   backtest runs.
+2. `GET /calibration/fits/{id}` shows the report: each curve with its test on 2025 on, what tuning
+   changed and whether it was better, worse or no clear difference, and `blocked`, why it cannot be
+   applied now.
+3. `POST /calibration/fits/{id}/apply` `{"weights": false, "expected_current": null}` puts it in
+   force for everyone. `"weights": true` also writes the tuned weights into the analysis settings;
+   counts then recalculate at each timeframe's next bar close. `expected_current` is
+   `latest_change_id` of `GET /calibration`.
+4. `POST /calibration/revert` `{"expected_current": 3}` undoes the newest change (`before` names an
+   earlier one, `keep_weights` leaves hand-edited weights alone). `GET /calibration/history` lists
+   who applied and undid what.
+
+A calibration is **stale** once the engine version or a setting that decides which counts exist or
+how they score differs from the run's: the figures disappear at once, `GET /calibration` says what
+changed, and changing it back brings them back. A count made under other settings shows none either.
+
+A fit costs no money beyond the service's few seconds of CPU; the backtest it reads is the
+expensive part. A new backtest to check tuned weights by replaying them is another full run.
+
+Migration `20261222002400` sorts before `20261222002600`, so push it with
+`supabase db push --include-all`, and do so before deploying the backtest service: the new service
+writes columns the migration adds.
+
+`uv run swellchart-backtest fits` works off queued fits alone, and
+`swellchart-backtest replay --features DIR` writes a dry run's scoring data to files.
+`test_calibration_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`.
 
 ## CME futures (Databento)
 
