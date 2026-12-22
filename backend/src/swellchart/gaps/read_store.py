@@ -308,11 +308,18 @@ class PostgresGapReader:
         wanted = sorted(set(ids))
         if not wanted:
             return set()
+        where, params = _where(
+            GapFilter(
+                ids=tuple(wanted),
+                statuses=(GapStatus.OPEN, GapStatus.PARTIAL),
+                hidden="all",
+                source=None,
+            )
+        )
         with exact_connection(self._pool()) as conn:
             rows = conn.execute(
-                "select id from gap where id = any(%s) and filled_at is null "
-                "and status <> 'filled'",
-                [wanted],
+                f"select g.id from gap g where {where} and g.filled_at is null",
+                params,
             ).fetchall()
         return {int(r[0]) for r in rows}
 
