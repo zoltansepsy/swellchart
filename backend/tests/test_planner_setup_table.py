@@ -277,10 +277,8 @@ def test_a_row_of_the_setup_table(row: Row, direction: Direction, scale: PriceSc
     sign = 1.0 if long else -1.0
     assert found.side is side
     prices = [p.price for p in s.points]
-    if isinstance(row.stop, int):
-        stop = prices[row.stop]
-    else:
-        stop = min(prices) if long else max(prices)
+    ends = min(prices) if long else max(prices)
+    stop = prices[row.stop] if isinstance(row.stop, int) else ends
     assert found.stop_level == pytest.approx(stop)
     assert found.stop_rule == row.stop_rule
     fine = _fine(row, s, direction, scale)
