@@ -117,6 +117,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Integration with #18 (gap overlays).** Both layers render in one fragment in `ChartScreen`.
   The gap click handler and hover card read `ChartState.hovered` when the library gives no hover
   info (touch taps), and band x positions use the shared `controller.timeToLogical`.
+
 ## 2026-12-22 · Trade planner per user and the plan API (M6·2, #25)
 
 - **A `plans` pipeline step after `waves`.** It runs only for the BTC wave series
