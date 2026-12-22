@@ -105,6 +105,10 @@ class MemoryGapReader:
             and (f.source is None or r.source is f.source)
             and (f.formed_from is None or r.formed_at >= f.formed_from)
             and (f.formed_to is None or r.formed_at < f.formed_to)
+            and (
+                f.filled_from is None or (r.filled_at is not None and r.filled_at >= f.filled_from)
+            )
+            and (f.filled_to is None or (r.filled_at is not None and r.filled_at < f.filled_to))
         )
 
     def fill_observations(self, f: GapFilter, now: datetime) -> list[StatsRow]:
