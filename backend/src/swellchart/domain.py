@@ -175,3 +175,22 @@ class CostOutcome(StrEnum):
     PENDING = "pending"  # requested, not finished
     FETCHED = "fetched"
     FAILED = "failed"
+
+
+class Guideline(StrEnum):
+    # Spec: Elliott Wave engine > Guideline scores. Keys of a scenario's `score_breakdown` and of
+    # `WaveSettings.guideline_weights`. #22 adds fit_with_parent and gap_confluence, #23 the
+    # triangle's. Definition order is the order scores are summed and shown.
+    W2_RETRACE = "w2_retrace"
+    W3_EXTENSION = "w3_extension"
+    W4_RETRACE = "w4_retrace"
+    W5_LENGTH = "w5_length"
+    ALTERNATION = "alternation"
+    CHANNEL = "channel"
+    MOMENTUM = "momentum"
+    VOLUME = "volume"
+    ZIGZAG_B_RETRACE = "zigzag_b_retrace"
+    ZIGZAG_C_VS_A = "zigzag_c_vs_a"
+    FLAT_B_RETRACE = "flat_b_retrace"
+    FLAT_C_VS_A = "flat_c_vs_a"
+    SUBDIVISION = "subdivision"

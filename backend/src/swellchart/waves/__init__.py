@@ -2,4 +2,61 @@
 
 Pattern grammar, hard rules, guideline scores, beam search, scenario lifecycle, multi-timeframe
 nesting, plus targets, invalidation and confluence.
+
+#19: model, hard rules, subwave check, guideline scores, score, synthetic generator: pure
+functions. The search, snapshots and API come in #20.
 """
+
+from swellchart.waves.guidelines import BarContext, fib_closeness
+from swellchart.waves.measure import Geometry, scale_for
+from swellchart.waves.model import (
+    ALLOWED_POSITIONS,
+    PATTERN_WAVES,
+    FlatVariant,
+    PivotLike,
+    Point,
+    Structure,
+    WaveCount,
+)
+from swellchart.waves.rules import RuleResult, RuleStatus, Validation, WaveRule, validate
+from swellchart.waves.scoring import Evaluation, Penalty, Score, evaluate, score
+from swellchart.waves.subwaves import SubwaveCheck, SubwaveChecker, SubwaveStatus
+from swellchart.waves.synthetic import (
+    FlatShape,
+    ImpulseShape,
+    SyntheticSpec,
+    ZigzagShape,
+    generate,
+)
+
+__all__ = [
+    "ALLOWED_POSITIONS",
+    "PATTERN_WAVES",
+    "BarContext",
+    "Evaluation",
+    "FlatShape",
+    "FlatVariant",
+    "Geometry",
+    "ImpulseShape",
+    "Penalty",
+    "PivotLike",
+    "Point",
+    "RuleResult",
+    "RuleStatus",
+    "Score",
+    "Structure",
+    "SubwaveCheck",
+    "SubwaveChecker",
+    "SubwaveStatus",
+    "SyntheticSpec",
+    "Validation",
+    "WaveCount",
+    "WaveRule",
+    "ZigzagShape",
+    "evaluate",
+    "fib_closeness",
+    "generate",
+    "scale_for",
+    "score",
+    "validate",
+]

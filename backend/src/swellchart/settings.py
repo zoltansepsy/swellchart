@@ -20,7 +20,7 @@ from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from swellchart.domain import Degree, InvalidationTrigger, Timeframe
+from swellchart.domain import Degree, Guideline, InvalidationTrigger, Timeframe
 
 PriceScale = Literal["log", "linear"]
 # A time of day, "HH:MM" on a 24-hour clock.
@@ -128,8 +128,17 @@ class WaveSettings(_Section):
     target_cluster_atr_multiple: float = Field(default=0.5, ge=0)
     # Log scale for Primary degree and above (used on 1d and 1w), linear below.
     price_scale: dict[Degree, PriceScale] = Field(default_factory=lambda: dict(_PRICE_SCALE))
-    # Guideline weights, tuned by the backtester. Empty means equal weights.
-    guideline_weights: dict[str, float] = Field(default_factory=dict)
+    # Guideline weights, tuned by the backtester. A guideline missing here weighs 1; 0 turns it off.
+    guideline_weights: dict[Guideline, Annotated[float, Field(ge=0, allow_inf_nan=False)]] = Field(
+        default_factory=dict
+    )
+    # Subtracted from the weighted mean of the guideline scores (spec: Hard rules).
+    running_flat_penalty: float = Field(default=0.25, ge=0, le=1)  # calibrate
+    # Scaled by the share of completed waves whose subwaves finer pivots could not check.
+    unresolved_subwave_penalty: float = Field(default=0.10, ge=0, le=1)  # calibrate
+    # Weight of a neutral 0.5 score added to the weighted mean, so a count with few complete waves
+    # (one guideline, or none) is pulled toward the middle instead of the extremes.
+    score_prior_weight: float = Field(default=1.0, ge=0, allow_inf_nan=False)  # calibrate
 
 
 class GapSettings(_Section):
