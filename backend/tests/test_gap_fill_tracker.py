@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -31,7 +32,7 @@ BASE = (111.5, 112.0, 110.5, 111.0)  # above an up gap's zone (100-110): no pene
 def series(
     start: datetime,
     end: datetime,
-    over: dict[datetime, tuple[float, ...]] | None = None,
+    over: Mapping[datetime, tuple[float, ...]] | None = None,
     *,
     contract: str = "Z",
     contract_from: dict[datetime, str] | None = None,
@@ -61,7 +62,7 @@ class Rig:
         with self.candles.session() as s:
             s.upsert(inst.id, Timeframe.M1, frame)
 
-    def load(self, over: dict[datetime, tuple[float, ...]] | None = None, **kw: Any) -> None:
+    def load(self, over: Mapping[datetime, tuple[float, ...]] | None = None, **kw: Any) -> None:
         self.put(series(self.start, self.end, over, **kw))
 
     def track(self, end: datetime, *, events: bool = True) -> FillReport:
@@ -82,7 +83,8 @@ def test_the_first_run_writes_a_checkpoint_and_the_result_and_a_repeat_writes_no
     r = rig.track(end)
     assert (r.tracked, r.partial, r.changed) == (1, 1, 1)
     row = rig.store.row(gid)
-    assert (row.status, row.fill_pct) == (GapStatus.PARTIAL, pytest.approx(0.5))
+    assert row.status is GapStatus.PARTIAL
+    assert row.fill_pct == pytest.approx(0.5)
     cp = rig.store.checkpoints[gid]
     assert cp.checkpoint_at == checkpoint_time(end) == at(15)
     assert rig.store.marks[ES.id] == end
