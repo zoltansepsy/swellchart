@@ -8,7 +8,8 @@ stores one window and `CmeBackfill` walks a range week by week, resumably, on #9
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
@@ -252,11 +253,23 @@ class CmeIngest:
         reader: MarketReader,
         store: CmeStore,
         resolver: ContractResolver,
+        *,
+        before: Callable[[Instrument, datetime], Candle | None] | None = None,
     ) -> None:
         self._service = service
         self._reader = reader
         self._store = store
         self._resolver = resolver
+        # The last 1m bar before a time, from the Parquet archive: used when Postgres no longer
+        # holds it (1m bars older than the retention). Called outside any session or lock.
+        self._archived_before = before
+
+    def lock_ids(self, product: CmeProduct) -> set[int]:
+        """The instruments a backfill step of `product` stores and rebuilds: the continuous series
+        and every stored contract of it (the 1m archive's retention delete skips them while the
+        step holds their backfill locks)."""
+        cont = self._instrument(product.key)
+        return {cont.id} | {c.instrument.id for c in self._store.contracts(cont.id)}
 
     def _instrument(self, key: str) -> Instrument:
         for inst in self._reader.instruments():
@@ -361,8 +374,6 @@ class CmeIngest:
                 stamps: list[datetime] = stored["ts_open"].to_list()
                 # Without the bar before the window a roll at its first bar cannot be seen, so
                 # the stored one is left alone, never deleted (it cannot be recomputed).
-                # TODO(#11): take `before` from #11's OneMinuteHistory (Postgres plus Parquet)
-                # once PR #45 is on main, outside any session or lock.
                 first = stamps[0] if before is not None else stamps[0] + timedelta(microseconds=1)
                 self._store.replace_rolls(cont.id, first, stamps[-1], rolls)
                 for roll in rolls:
@@ -403,7 +414,10 @@ class CmeIngest:
 
     def _before(self, cont: Instrument, start: datetime) -> Candle | None:
         frame = self._reader.read_candles(cont.id, Timeframe.M1, start=None, end=start, limit=1)
-        return None if frame.is_empty() else Candle(**frame.row(0, named=True))
+        if frame.is_empty():
+            # Older than the 1m retention: the bar is only in the archive.
+            return None if self._archived_before is None else self._archived_before(cont, start)
+        return Candle(**frame.row(0, named=True))
 
     @staticmethod
     def _log_roll(product: CmeProduct, roll: ContractRoll) -> None:
@@ -464,12 +478,16 @@ class CmeBackfill:
         reader: MarketReader,
         *,
         clock: Callable[[], datetime],
+        hold_locks: Callable[[Collection[int]], AbstractContextManager[object]] | None = None,
     ) -> None:
         self._ingest = ingest
         self._service = service
         self._progress = progress
         self._reader = reader
         self._clock = clock
+        # Held around each step: the 1m archive's retention delete skips the instruments whose
+        # backfill locks are held (swellchart.data.archive_store.hold_backfill_locks).
+        self._hold_locks = hold_locks or (lambda ids: nullcontext())
 
     def _continuous(self, product: CmeProduct) -> Instrument:
         for inst in self._reader.instruments():
@@ -542,24 +560,26 @@ class CmeBackfill:
         while lo < end:
             hi = min(bucket_start(lo, Timeframe.W1) + timedelta(days=7), end)
             spent_before = guard.spent_usd
-            # TODO(#11): hold `hold_backfill_lock(cont.id)` (backfill advisory lock, namespace 11)
-            # around this step once the Parquet archive (PR #45) is on main, so the nightly 1m
-            # retention delete cannot collide with it.
-            w = self._ingest.window(product, lo, hi, guard, now=now, resample=False)
-            self._service.rebuild(cont, lo, hi)
-            for inst, _ in w.contracts:
-                self._service.rebuild(inst, lo, hi)
-            if w.continuous is not None:
-                for update in w.continuous.rechecked:
-                    peer = instruments.get(update.instrument)
-                    if peer is not None and update.minutes:
-                        self._service.rebuild(
-                            peer, min(update.minutes), max(update.minutes) + _MINUTE
-                        )
-            merged = merged_progress(row, start, hi)
-            if merged is not None:
-                self._progress.save_progress(cont.id, Timeframe.M1, merged[0], merged[1], now)
-                row = self._progress.progress(cont.id, Timeframe.M1)
+            with self._hold_locks(self._ingest.lock_ids(product)):
+                w = self._ingest.window(product, lo, hi, guard, now=now, resample=False)
+                self._service.rebuild(cont, lo, hi)
+                for inst, _ in w.contracts:
+                    self._service.rebuild(inst, lo, hi)
+                if w.continuous is not None:
+                    for update in w.continuous.rechecked:
+                        peer = instruments.get(update.instrument)
+                        if peer is not None and update.minutes:
+                            self._service.rebuild(
+                                peer, min(update.minutes), max(update.minutes) + _MINUTE
+                            )
+                merged = merged_progress(row, start, hi)
+                if merged is not None:
+                    # The time of this step, not of the run's start: the archive's retention
+                    # delete reads it as a sign that the backfill is still going.
+                    self._progress.save_progress(
+                        cont.id, Timeframe.M1, merged[0], merged[1], self._clock()
+                    )
+                    row = self._progress.progress(cont.id, Timeframe.M1)
             report = CmeChunkReport(
                 lo,
                 hi,

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -161,11 +162,15 @@ class BarBackfill:
         instruments: Sequence[Instrument],
         *,
         clock: Callable[[], datetime] = utcnow,
+        guard: Callable[[Instrument], AbstractContextManager[object]] | None = None,
     ) -> None:
         self._service = service
         self._progress = progress
         self._by_key = {i.key: i for i in instruments}
         self._clock = clock
+        # Held around each step (ingest, hole repair, rebuilds): the 1m archive's retention delete
+        # skips an instrument while it is held (swellchart.data.archive_store.hold_backfill_locks).
+        self._guard = guard or (lambda instrument: nullcontext())
 
     def run(
         self,
@@ -236,6 +241,21 @@ class BarBackfill:
         refetch: Refetch | None,
         now: datetime,
     ) -> tuple[ChunkReport, Progress | None]:
+        with self._guard(instrument):
+            return self._locked_step(instrument, tf, fetch, lo, hi, run_start, row, refetch, now)
+
+    def _locked_step(
+        self,
+        instrument: Instrument,
+        tf: Timeframe,
+        fetch: ChunkFetch,
+        lo: datetime,
+        hi: datetime,
+        run_start: datetime,
+        row: Progress | None,
+        refetch: Refetch | None,
+        now: datetime,
+    ) -> tuple[ChunkReport, Progress | None]:
         bars = fetch(lo, hi)
         stored = rejected = spikes = 0
         peers: dict[str, list[datetime]] = {}
@@ -262,6 +282,9 @@ class BarBackfill:
             rebuilt.append(key)
         merged = merged_progress(row, run_start, hi)
         if merged is not None:
-            self._progress.save_progress(instrument.id, tf, merged[0], merged[1], now)
-            row = Progress(instrument.id, tf, merged[0], merged[1], now)
+            # The time of this step, not of the run's start: the archive's retention delete reads it
+            # as a sign that the backfill is still going.
+            stepped = self._clock()
+            self._progress.save_progress(instrument.id, tf, merged[0], merged[1], stepped)
+            row = Progress(instrument.id, tf, merged[0], merged[1], stepped)
         return ChunkReport(lo, hi, stored, rejected, spikes, holes, tuple(rebuilt)), row

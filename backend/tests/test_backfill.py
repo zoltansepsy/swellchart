@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
@@ -12,6 +14,7 @@ from swellchart.data.exchanges import (
     bars_between,
     source_for,
 )
+from swellchart.data.frame import Instrument
 from swellchart.data.resample import resample
 from swellchart.data.service import CandleService
 from swellchart.domain import Timeframe
@@ -234,3 +237,53 @@ def test_bitstamp_daily() -> None:
     assert not store.holes
     assert progress.rows[(BITSTAMP.id, Timeframe.D1)].done_until == end
     assert report.stored == d1.height
+
+
+def test_every_step_runs_inside_the_guard_and_stamps_its_own_time() -> None:
+    n = int((END - THU) / MIN)
+    ex = FakeExchange(flat_bars(THU, n + 90))
+    ticks = iter(NOW + timedelta(minutes=20 * i) for i in range(1000))
+    clock = lambda: next(ticks)  # noqa: E731
+    store = MemoryCandleStore()
+    stamps: list[datetime] = []
+
+    class Recording(MemoryProgressStore):
+        def save_progress(
+            self,
+            instrument_id: int,
+            tf: Timeframe,
+            start_at: datetime,
+            done_until: datetime,
+            now: datetime,
+        ) -> None:
+            assert inside, "progress saved outside the guard"
+            stamps.append(now)
+            super().save_progress(instrument_id, tf, start_at, done_until, now)
+
+    inside: list[int] = []
+    entered: list[str] = []
+
+    @contextmanager
+    def guard(instrument: Instrument) -> Iterator[None]:
+        entered.append(instrument.key)
+        inside.append(1)
+        try:
+            yield
+        finally:
+            inside.pop()
+
+    service = CandleService(store, AnalysisSettings().data)
+    backfill = BarBackfill(service, Recording(), INSTRUMENTS, clock=clock, guard=guard)
+    source = source_for(BINANCE.key)
+    client = RetryingClient(ex, attempts=2, sleep=lambda s: None)
+
+    def fetch(lo: datetime, hi: datetime) -> pl.DataFrame:
+        assert inside, "bars fetched outside the guard"
+        return bars_between(client, source, lo, hi, now=NOW)
+
+    report = backfill.run(BINANCE, source.tf, fetch, start=THU, end=END, chunk=source.chunk)
+    assert len(report.chunks) >= 3
+    assert entered == [BINANCE.key] * len(report.chunks)
+    assert not inside
+    assert len(stamps) == len(report.chunks)
+    assert stamps == sorted(set(stamps))  # a later time for every step, not the run's start

@@ -378,7 +378,8 @@ class CandleService:
         transaction; returns the number of weeks visited. A week without base bars is left as it
         is (its higher bars may outlive archived 1m bars). For backfills
         (`ingest(..., resample=False)`), and only for ranges whose 1m bars are all in Postgres.
-        A partly archived week keeps the higher bars that start before its first base bar.
+        A partly archived week (its 1m bars are gone at the start or at the end) keeps the
+        higher bars that the remaining base bars do not cover completely.
         Dispatches nothing."""
         week = bucket_start(start, Timeframe.W1)
         weeks = 0
@@ -399,29 +400,38 @@ class CandleService:
                     week = week_end
                     continue
                 first_bar = base["ts_open"].min()
+                last_bar = base["ts_open"].max()
                 first = first_bar if isinstance(first_bar, datetime) else week
+                last = last_bar if isinstance(last_bar, datetime) else week_end
                 lowest = higher_timeframes(tf)[0]
                 # Partly archived: a stored higher bar lies wholly before the first base bar's
-                # bucket. A new listing, or minutes missing at the start, leave no such bar.
-                archived = (
-                    isinstance(first, datetime)
-                    and not s.read_range(
-                        instrument.id, lowest, week, bucket_start(first, lowest)
-                    ).is_empty()
-                )
+                # bucket, or wholly after the last base bar's bucket (the later 1m bars are gone).
+                # A new listing, or minutes missing at either end, leave no such bar.
+                archived_before = not s.read_range(
+                    instrument.id, lowest, week, bucket_start(first, lowest)
+                ).is_empty()
+                archived_after = not s.read_range(
+                    instrument.id, lowest, bucket_end(last, lowest), week_end
+                ).is_empty()
+                covered_end = last + DURATION[tf]
                 for higher in higher_timeframes(tf):
-                    lo = week
-                    if archived:
-                        # Partly archived week: the earlier bars exist only as higher bars.
-                        # Replace the buckets that start at or after the first base bar; a
-                        # bucket that straddles it (the week's 1w bar) is left as it is.
+                    lo, hi = week, week_end
+                    if archived_before:
+                        # The earlier bars exist only as higher bars. Replace the buckets that
+                        # start at or after the first base bar; a bucket that straddles it (the
+                        # week's 1w bar) is left as it is.
                         lo = bucket_start(first, higher)
                         if lo < first:
                             lo += DURATION[higher]
-                        if lo >= week_end:
-                            continue
-                    part = resample(base, higher).filter(pl.col("ts_open") >= lo)
-                    s.replace_range(instrument.id, higher, lo, week_end, part)
+                    if archived_after:
+                        # Likewise at the end: only buckets that base bars cover completely.
+                        hi = bucket_start(covered_end, higher)
+                    if lo >= hi:
+                        continue
+                    part = resample(base, higher).filter(
+                        (pl.col("ts_open") >= lo) & (pl.col("ts_open") < hi)
+                    )
+                    s.replace_range(instrument.id, higher, lo, hi, part)
             weeks += 1
             week = week_end
         return weeks

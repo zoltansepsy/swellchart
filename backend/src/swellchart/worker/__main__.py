@@ -107,6 +107,9 @@ def main() -> None:
     if cme is not None:
         register_cme_jobs(scheduler, cme)
     heartbeat()
+    from swellchart.worker.archive_job import add_archive_job
+
+    add_archive_job(scheduler, get_env())
     log.info("worker started with jobs: %s", [job.id for job in scheduler.get_jobs()])
     scheduler.start()
 

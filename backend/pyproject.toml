@@ -25,6 +25,7 @@ dependencies = [
 ]
 
 [project.scripts]
+swellchart-archive = "swellchart.archive_cli:main"
 swellchart-api = "swellchart.api.__main__:main"
 swellchart-worker = "swellchart.worker.__main__:main"
 swellchart-admin = "swellchart.admin_cli:main"

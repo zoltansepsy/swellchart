@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import polars as pl
 import pytest
 
+from swellchart.data.archive import ArchiveError
 from swellchart.data.exchanges import ExchangeClient
 from swellchart.data.perps import PerpSync
 from swellchart.data.resample import resample
@@ -246,3 +250,51 @@ def test_repair_of_a_week_missing_its_first_minutes_rebuilds_the_week() -> None:
     args = ["repair", BINANCE.key, "--start", "2026-09-21", "--end", "2026-09-25"]
     assert main(args, deps=lambda: deps) == 0
     assert store.frame(BINANCE, Timeframe.W1)["h"][0] == 999.0
+
+
+def test_backfill_steps_and_repair_hold_the_archive_lock_for_the_instrument() -> None:
+    deps, _ = make_deps()
+    held: list[set[int]] = []
+    inside: list[int] = []
+
+    @contextmanager
+    def hold(ids: Collection[int]) -> Iterator[None]:
+        held.append(set(ids))
+        inside.append(1)
+        try:
+            yield
+        finally:
+            inside.pop()
+
+    deps.hold_locks = hold
+    assert isinstance(deps.candles, MemoryCandleStore)
+    original = deps.candles.read_range
+
+    def watched(*args: Any, **kwargs: Any) -> pl.DataFrame:
+        assert inside, "the store was used outside a step's lock"
+        return original(*args, **kwargs)
+
+    deps.candles.read_range = watched  # type: ignore[method-assign]
+    assert main(["backfill", BINANCE.key, "--start", "2026-12-21"], deps=lambda: deps) == 0
+    assert held
+    assert all(ids == {BINANCE.id} for ids in held)  # Binance
+    held.clear()
+    assert main(["repair", BINANCE.key, "--start", "2026-12-21"], deps=lambda: deps) == 0
+    assert held
+    assert all(ids == {BINANCE.id} for ids in held)
+    assert not inside
+
+
+def test_an_archive_error_is_a_message_not_a_traceback(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    deps, _ = make_deps()
+
+    @contextmanager
+    def pooler(ids: Collection[int]) -> Iterator[None]:
+        raise ArchiveError("DATABASE_URL uses port 6543: the archive needs session mode")
+        yield
+
+    deps.hold_locks = pooler
+    assert main(["backfill", BINANCE.key, "--start", "2026-12-21"], deps=lambda: deps) == 1
+    assert "swellchart-data: DATABASE_URL uses port 6543" in capsys.readouterr().err

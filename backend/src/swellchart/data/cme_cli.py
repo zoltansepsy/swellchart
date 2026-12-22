@@ -16,12 +16,14 @@ import argparse
 import logging
 import math
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
 
+from swellchart.data.archive import ArchiveError
 from swellchart.data.backfill import ProgressStore
 from swellchart.data.cme import CME_MBT, CME_PRODUCTS, CmeProduct, ContractInfo, product_for
 from swellchart.data.cme_costs import BudgetExceeded, CostGuard, plan_estimates
@@ -34,6 +36,7 @@ from swellchart.data.databento_client import (
     DatabentoRequest,
     RetryingDatabento,
 )
+from swellchart.data.frame import Candle, Instrument
 from swellchart.data.service import CandleService
 from swellchart.data.timeframes import bucket_start
 from swellchart.domain import CostPurpose, DatabentoSchema, DatabentoSType, Timeframe
@@ -57,9 +60,29 @@ class CmeCliDeps:
     progress: ProgressStore
     settings: Callable[[], AnalysisSettings]
     clock: Callable[[], datetime]
+    # Held around each backfill step (the 1m archive's backfill locks); none in tests.
+    hold_locks: Callable[[Collection[int]], AbstractContextManager[object]] = lambda ids: (
+        nullcontext()
+    )
+    # The last 1m bar before a time from the Parquet archive, for a window older than the 1m
+    # retention; none in tests.
+    archived_before: Callable[[Instrument, datetime], Candle | None] | None = None
+
+
+def archived_before(instrument: Instrument, ts: datetime) -> Candle | None:
+    """From the archive when the environment has Storage; otherwise as if there were none."""
+    from swellchart.data.history import history_from_env
+    from swellchart.data.storage import StorageError
+
+    try:
+        return history_from_env().last_before(instrument, ts)
+    except StorageError as exc:
+        log.warning("No archived bar before %s for %s: %s", ts, instrument.key, exc)
+        return None
 
 
 def default_cme_deps() -> CmeCliDeps:
+    from swellchart.data.archive_store import hold_backfill_locks
     from swellchart.data.backfill import PostgresProgressStore, utcnow
     from swellchart.data.cme_store import PostgresCmeStore
     from swellchart.data.store import PostgresCandleStore
@@ -78,6 +101,8 @@ def default_cme_deps() -> CmeCliDeps:
         PostgresProgressStore(),
         load_analysis_settings,
         utcnow,
+        hold_backfill_locks,
+        archived_before,
     )
 
 
@@ -137,7 +162,7 @@ def run_cme(args: argparse.Namespace, deps: CmeCliDeps) -> int:
     except BudgetExceeded as exc:
         print(f"swellchart-data: {exc}", file=sys.stderr)
         return 3
-    except (DatabentoError, LookupError) as exc:
+    except (DatabentoError, LookupError, ArchiveError) as exc:
         print(f"swellchart-data: {exc}", file=sys.stderr)
         return 1
 
@@ -147,7 +172,8 @@ def _components(
 ) -> tuple[CandleService, ContractResolver, CmeIngest]:
     service = CandleService(deps.candles, deps.settings().data)
     resolver = ContractResolver(client, deps.cme, deps.candles)
-    return service, resolver, CmeIngest(service, deps.candles, deps.cme, resolver)
+    ingest = CmeIngest(service, deps.candles, deps.cme, resolver, before=deps.archived_before)
+    return service, resolver, ingest
 
 
 def _backfill(deps: CmeCliDeps, products: list[CmeProduct], args: argparse.Namespace) -> int:
@@ -159,7 +185,14 @@ def _backfill(deps: CmeCliDeps, products: list[CmeProduct], args: argparse.Names
     available = client.available_end(DatabentoSchema.OHLCV_1M)
     end = _floor_minute(min(args.end or now, available))
     service, _, ingest = _components(deps, client)
-    backfill = CmeBackfill(ingest, service, deps.progress, deps.candles, clock=deps.clock)
+    backfill = CmeBackfill(
+        ingest,
+        service,
+        deps.progress,
+        deps.candles,
+        clock=deps.clock,
+        hold_locks=deps.hold_locks,
+    )
 
     todo: list[tuple[CmeProduct, list[tuple[datetime, datetime]]]] = []
     ranges: list[tuple[str, DatabentoRequest]] = []

@@ -16,12 +16,15 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
 
+from swellchart.data.archive import ArchiveError
+from swellchart.data.archive_store import hold_backfill_locks
 from swellchart.data.backfill import (
     BarBackfill,
     PostgresProgressStore,
@@ -59,6 +62,17 @@ class CliDeps:
     progress: ProgressStore
     settings: Callable[[], AnalysisSettings]
     clock: Callable[[], datetime]
+    # Holds the 1m archive's backfill lock for these instrument ids while a step runs.
+    hold_locks: Callable[[Collection[int]], AbstractContextManager[object]] = lambda ids: (
+        nullcontext()
+    )
+
+
+def _guard(deps: CliDeps, instrument: Instrument) -> AbstractContextManager[object]:
+    """The archive's backfill lock for the instrument a step stores. A step also rebuilds its
+    dependents (instruments that list it as a spike peer); their retention delete try-locks their
+    own peers, so it is skipped while this lock is held."""
+    return deps.hold_locks({instrument.id})
 
 
 def default_deps() -> CliDeps:
@@ -74,6 +88,7 @@ def default_deps() -> CliDeps:
         PostgresProgressStore(),
         load_analysis_settings,
         utcnow,
+        hold_backfill_locks,
     )
 
 
@@ -136,7 +151,13 @@ def cmd_backfill(deps: CliDeps, args: argparse.Namespace) -> int:
     settings = deps.settings()
     service = CandleService(deps.candles, settings.data)
     instruments = deps.candles.instruments()
-    backfill = BarBackfill(service, deps.progress, instruments, clock=deps.clock)
+    backfill = BarBackfill(
+        service,
+        deps.progress,
+        instruments,
+        clock=deps.clock,
+        guard=lambda instrument: _guard(deps, instrument),
+    )
     for source in _sources(args.keys):
         only = args.only
         if only in ("funding", "tiers") and not source.perp:
@@ -204,20 +225,21 @@ def cmd_repair(deps: CliDeps, args: argparse.Namespace) -> int:
     lo, total = args.start, 0
     while lo < end:
         hi = min(bucket_start(lo, Timeframe.W1) + timedelta(days=7), end)
-        result = service.repair_holes(instrument, lo, hi, refetch, now=now)
-        # Weeks older than the 1m retention are not resampled by the ingest: rebuild the weeks in
-        # which bars were stored (and the peers whose spike flags changed) while their 1m bars
-        # are in Postgres.
-        if any(ingest.stored for ingest in result.ingests):
-            service.rebuild(instrument, lo, hi)
-        peers: dict[str, list[datetime]] = {}
-        for ingest in result.ingests:
-            for update in ingest.rechecked:
-                peers.setdefault(update.instrument, []).extend(update.minutes)
-        for peer_key, minutes in sorted(peers.items()):
-            peer = by_key.get(peer_key)
-            if peer is not None:
-                service.rebuild(peer, min(minutes), max(minutes) + timedelta(minutes=1))
+        with _guard(deps, instrument):
+            result = service.repair_holes(instrument, lo, hi, refetch, now=now)
+            # Weeks older than the 1m retention are not resampled by the ingest: rebuild the weeks
+            # in which bars were stored (and the peers whose spike flags changed) while their 1m
+            # bars are in Postgres.
+            if any(ingest.stored for ingest in result.ingests):
+                service.rebuild(instrument, lo, hi)
+            peers: dict[str, list[datetime]] = {}
+            for ingest in result.ingests:
+                for update in ingest.rechecked:
+                    peers.setdefault(update.instrument, []).extend(update.minutes)
+            for peer_key, minutes in sorted(peers.items()):
+                peer = by_key.get(peer_key)
+                if peer is not None:
+                    service.rebuild(peer, min(minutes), max(minutes) + timedelta(minutes=1))
         remaining = sum(int((h.end - h.start) / timedelta(minutes=1)) for h in result.holes)
         total += remaining
         print(f"{lo:%Y-%m-%d} → {hi:%Y-%m-%d}: {remaining} minutes still missing")
@@ -300,7 +322,7 @@ def main(
     }
     try:
         return handlers[args.command]((deps or default_deps)(), args)
-    except FeedError as exc:
+    except (FeedError, ArchiveError) as exc:
         print(f"swellchart-data: {exc}", file=sys.stderr)
         return 1
 
