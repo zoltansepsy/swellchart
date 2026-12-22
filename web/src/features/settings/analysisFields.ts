@@ -248,6 +248,20 @@ export const ANALYSIS_PAGES: FormPage[] = [
           },
         ],
       },
+      {
+        title: 'Fill statistics',
+        fields: [
+          {
+            path: 'gaps.size_buckets_pct',
+            label: 'Size bucket boundaries',
+            help: 'Gap height as a % of its fill target, ascending, for example 0.25, 0.5, 1.',
+            kind: 'percentList',
+            gt: 0,
+            lt: 1,
+            minItems: 1,
+          },
+        ],
+      },
     ],
   },
   {
