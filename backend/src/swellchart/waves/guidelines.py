@@ -282,11 +282,12 @@ def _subdivision(count: WaveCount, validation: Validation) -> float | None:
         nominal = int(check.structure.value)
         if check.status is SubwaveStatus.MISMATCH:
             scores.append(0.0)
+        elif check.status is SubwaveStatus.UNRESOLVED:
+            if check.legs < nominal:
+                scores.append(0.0)  # a five showing three legs
+            # else: more legs that v1 cannot group (a possible diagonal or triangle): left out
         elif check.legs == nominal:
             scores.append(1.0)
-        elif check.status is SubwaveStatus.MATCH:
+        else:
             scores.append(SUBDIVISION_EXTRA_LEGS_SCORE)
-        elif check.legs < nominal:
-            scores.append(0.0)  # a five showing three legs
-        # else: more legs that v1 cannot group (a possible diagonal or triangle): not scored
     return sum(scores) / len(scores) if scores else None

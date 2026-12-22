@@ -205,7 +205,12 @@ def oracle_violations(count: WaveCount, fine: Sequence[PivotLike], min_b: float)
         needs = 5 if count.structure(i) is Structure.FIVE else 3
         # v1 cannot tell a diagonal (a five that only overlaps) or a triangle (a three of five
         # legs or more) from a mismatch: those stay unresolved, not rejected.
-        if needs == 5 and n >= 5 and not (brute_five(yy) or brute_five(yy, overlap=True)):
+        may_be_diagonal = not (pat is Pattern.IMPULSE and i == 3)
+        if (
+            needs == 5
+            and n >= 5
+            and not (brute_five(yy) or (may_be_diagonal and brute_five(yy, overlap=True)))
+        ):
             out.append(f"wave {i} subwaves")
         if needs == 3 and n == 3 and not (brute_three(yy, False) or brute_three(yy, True, min_b)):
             out.append(f"wave {i} subwaves")

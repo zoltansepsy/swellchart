@@ -306,3 +306,13 @@ def test_flat_scores_are_continuous_across_the_regular_expanded_split() -> None:
     a, b = scores(regular), scores(expanded)
     for gl in (G.FLAT_B_RETRACE, G.FLAT_C_VS_A):
         assert a[gl] == pytest.approx(b[gl], abs=0.01)
+
+
+def test_an_unresolved_five_does_not_outrank_a_verified_one() -> None:
+    prices = [100, 110, 104, 125, 118, 130]
+    hint = scores(imp(prices), inner={5: [124, 121, 127, 123.5]})  # a possible diagonal
+    assert G.SUBDIVISION not in hint
+    verified = scores(imp(prices), inner={5: [122, 120, 127, 124, 126, 125]})  # 7 legs, matched
+    assert verified[G.SUBDIVISION] == 0.75
+    five = scores(imp(prices), inner={5: [122, 120, 127, 124]})
+    assert five[G.SUBDIVISION] == 1.0

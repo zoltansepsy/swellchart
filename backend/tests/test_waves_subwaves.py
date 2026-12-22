@@ -223,8 +223,13 @@ def test_checker_caches() -> None:
 
 def test_a_five_that_only_overlaps_might_be_a_diagonal() -> None:
     s, e = _wave_pair((118, 130))
-    c = _checker(s, e, [124, 121, 127, 123.5]).check(s, e, Structure.FIVE, "linear")
+    ch = _checker(s, e, [124, 121, 127, 123.5])
+    c = ch.check(s, e, Structure.FIVE, "linear", diagonal_ok=True)
     assert (c.status, c.legs) == (SubwaveStatus.UNRESOLVED, 5)
+    # a wave that cannot be a diagonal (an impulse's wave 3) is rejected, and cached separately
+    no = ch.check(s, e, Structure.FIVE, "linear")
+    assert no.status is SubwaveStatus.MISMATCH
+    assert ch.check(s, e, Structure.FIVE, "linear", diagonal_ok=True) is c
     assert impulse_five([118, 124, 121, 127, 123.5, 130], S) is None
     assert overlapping_five([118, 124, 121, 127, 123.5, 130], S) == (1, 2, 3, 4)
     assert overlapping_five([0, 10, 5, 13, 11, 25], S) is None  # wave 3 shortest: still no

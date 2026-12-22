@@ -322,7 +322,15 @@ def validate(
     checker = subwaves if subwaves is not None else SubwaveChecker.empty(settings)
     mismatched: list[str] = []
     for i in count.complete_waves():
-        check = checker.check(count.points[i - 1], count.points[i], count.structure(i), count.scale)
+        # Every five but an impulse's wave 3 may be a diagonal (#23's diagonal fits use the flag).
+        diagonal_ok = not (count.pattern is Pattern.IMPULSE and i == 3)
+        check = checker.check(
+            count.points[i - 1],
+            count.points[i],
+            count.structure(i),
+            count.scale,
+            diagonal_ok=diagonal_ok,
+        )
         checks[i - 1] = check
         if check.status is SubwaveStatus.MISMATCH:
             mismatched.append(f"wave {count.labels[i - 1]}")

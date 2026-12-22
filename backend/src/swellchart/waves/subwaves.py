@@ -158,7 +158,7 @@ FIVE_HINTS: tuple[Fit, ...] = (overlapping_five,)
 THREE_HINT_MIN_LEGS = 5
 THREE_FITS: tuple[Fit, ...] = (zigzag_three, flat_three)  # #23 adds triangles, combinations
 
-_Key = tuple[datetime, float, datetime, float, Structure, PriceScale]
+_Key = tuple[datetime, float, datetime, float, Structure, PriceScale, bool]
 
 
 class SubwaveChecker:
@@ -198,18 +198,32 @@ class SubwaveChecker:
         return self._as_of
 
     def check(
-        self, start: PivotLike, end: PivotLike, structure: Structure, scale: PriceScale
+        self,
+        start: PivotLike,
+        end: PivotLike,
+        structure: Structure,
+        scale: PriceScale,
+        *,
+        diagonal_ok: bool = False,
     ) -> SubwaveCheck:
-        key: _Key = (start.ts, start.price, end.ts, end.price, structure, scale)
+        """`diagonal_ok`: the wave may be a diagonal (every five except an impulse's wave 3), so a
+        five that fits only with an overlap is unresolved, not rejected. #23's diagonal fits must
+        use the same flag."""
+        key: _Key = (start.ts, start.price, end.ts, end.price, structure, scale, diagonal_ok)
         hit = self._cache.get(key)
         if hit is not None:
             return hit
-        result = self._check(start, end, structure, scale)
+        result = self._check(start, end, structure, scale, diagonal_ok)
         self._cache[key] = result
         return result
 
     def _check(
-        self, start: PivotLike, end: PivotLike, structure: Structure, scale: PriceScale
+        self,
+        start: PivotLike,
+        end: PivotLike,
+        structure: Structure,
+        scale: PriceScale,
+        diagonal_ok: bool,
     ) -> SubwaveCheck:
         lo = bisect_right(self._ts, start.ts)
         hi = bisect_left(self._ts, end.ts)
@@ -227,7 +241,7 @@ class SubwaveChecker:
                 chosen = (pts[0], *(pts[i] for i in idx), pts[n])
                 return SubwaveCheck(structure, n, SubwaveStatus.MATCH, chosen)
         if structure is Structure.FIVE:
-            if any(hint(y, self._settings) is not None for hint in FIVE_HINTS):
+            if diagonal_ok and any(hint(y, self._settings) is not None for hint in FIVE_HINTS):
                 return SubwaveCheck(structure, n, SubwaveStatus.UNRESOLVED, None)
         elif n >= THREE_HINT_MIN_LEGS:
             return SubwaveCheck(structure, n, SubwaveStatus.UNRESOLVED, None)

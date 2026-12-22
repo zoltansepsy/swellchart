@@ -53,7 +53,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
     because wave 4 overlaps wave 1 (a possible diagonal), and a three of five legs or more with no
     zigzag or flat grouping (a possible triangle), are unresolved (the penalty), not rejected, so
     finer pivots cannot reject a count that is accepted without them. Such waves are left out of
-    the subdivision guideline.
+    the subdivision guideline. The overlap hint applies only where a diagonal is possible: every
+    five except an impulse's wave 3 (`diagonal_ok` in `SubwaveChecker.check`, set by `validate`;
+    #23's diagonal fits must use the same flag). Subdivision scoring: a mismatch 0; unresolved with
+    fewer legs than the structure 0 (a five showing three); other unresolved left out; exactly the
+    structure's legs 1; more legs that group 0.75.
   - Unresolved penalty = `waves.unresolved_subwave_penalty` (0.10) × the share of complete waves
     that are unresolved.
 - **A truncated fifth needs evidence.** P5 below P3 passes only when wave 5's finer legs group
@@ -87,7 +91,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   1.0 (*calibrate*). #20 ranks complete and in-progress counts together, and a count with one
   complete wave has one guideline (or none): without the prior it scored 1.0 or, with an empty
   breakdown, 0.0 (minus the penalty), topping or leaving the ranking for reasons unrelated to fit.
-  An empty breakdown now scores 0.5. Penalties are subtracted after.
+  An empty breakdown now scores 0.5 (also with a prior weight of 0). Penalties are subtracted after.
 - **Boundaries** that are a pivot's level (W2 start, wave 1's end, truncation's wave 3 end) are that
   pivot's raw price exactly, not recomputed through the scale.
 - **New settings:** `waves.running_flat_penalty` 0.25 ("heavily penalised", the owner's default)

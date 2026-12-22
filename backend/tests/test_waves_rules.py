@@ -250,3 +250,19 @@ def test_flat_boundaries_on_a_down_log_count() -> None:
     assert boundary(v, WaveRule.FLAT_B_MAX) == pytest.approx(1303.15, abs=0.01)
     t = run(IMP, [100, 110, 104, 125, 118, 123], prog=True)
     assert boundary(t, WaveRule.IMPULSE_TRUNCATION) == 125
+
+
+def test_wave_3_of_an_impulse_cannot_be_a_diagonal() -> None:
+    v = run(IMP, BASE_IMPULSE, inner={3: [112, 108, 118, 111]})  # overlaps, in wave 3
+    assert not v.accepted
+    (r,) = v.failures
+    assert "wave 3" in r.detail
+    assert run(IMP, BASE_IMPULSE, inner={5: [124, 121, 127, 123.5]}).accepted  # wave 5 may be
+
+
+def test_a_truncated_fifth_with_an_unresolved_wave_5_is_rejected() -> None:
+    v = run(IMP, [100, 110, 104, 125, 118, 123], inner={5: [121, 119.5, 122.5, 120]})
+    assert v.subwaves[4] is not None
+    assert v.subwaves[4].status.value == "unresolved"
+    assert not v.accepted
+    assert "truncated fifth without five subwaves" in v.failures[0].detail

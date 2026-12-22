@@ -63,7 +63,7 @@ def score(
         weighted += w * s
     # Shrink toward a neutral 0.5: few complete waves means little evidence either way.
     w0 = settings.score_prior_weight
-    mean = (weighted + w0 * NEUTRAL_SCORE) / (total + w0) if total + w0 > 0 else 0.0
+    mean = (weighted + w0 * NEUTRAL_SCORE) / (total + w0) if total + w0 > 0 else NEUTRAL_SCORE
 
     penalties: dict[Penalty, float] = {}
     if validation.flat_variant is FlatVariant.RUNNING and settings.running_flat_penalty > 0:

@@ -37,7 +37,7 @@ def test_weighted_mean() -> None:
             score_prior_weight=0, guideline_weights={G.ZIGZAG_C_VS_A: 0, G.ZIGZAG_B_RETRACE: 0}
         ),
     )
-    assert none.mean == 0.0
+    assert none.mean == 0.5  # no evidence at all: the neutral score
     triple = score_of(
         ZZ,
         WaveSettings(
