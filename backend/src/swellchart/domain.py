@@ -156,6 +156,13 @@ class TurnStatus(StrEnum):  # copilot_message.status: how an assistant turn ende
     INCOMPLETE = "incomplete"
 
 
+class BriefLeadStatus(StrEnum):  # brief_section.lead_status
+    WRITTEN = "written"
+    REJECTED = "rejected"  # failed the check twice
+    FAILED = "failed"  # the model did not answer
+    SKIPPED = "skipped"  # no key, or no counts to describe
+
+
 class EventType(StrEnum):
     SCENARIO = "scenario"
     GAP = "gap"
@@ -256,6 +263,7 @@ class AlertType(StrEnum):  # alert.type
     FEED_STALE = "feed_stale"
     FEED_RECOVERED = "feed_recovered"
     TEST = "test"
+    DAILY_BRIEF = "daily_brief"
 
 
 class AlertStatus(StrEnum):  # alert.status

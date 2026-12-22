@@ -7,7 +7,8 @@ after each poll (`swellchart.gaps.job`, `swellchart.gaps.fill_tracker`), so it n
 The CME session calendar is loaded at start: a migration that changes the sessions needs a worker
 restart. The worker also pings the dead-man's-switch every minute, so a crashed worker cannot
 silence its own warning (spec: Alerts). With TELEGRAM_BOT_TOKEN set it also turns events into
-Telegram alerts and runs the bot (`swellchart.worker.alert_jobs`). Run exactly one replica: the
+Telegram alerts and runs the bot (`swellchart.worker.alert_jobs`), and sends the daily brief
+(`swellchart.worker.brief_jobs`). Run exactly one replica: the
 dispatcher's queue lives in memory.
 """
 
@@ -40,6 +41,7 @@ from swellchart.worker.alert_jobs import (
     register_alert_jobs,
     start_bot_thread,
 )
+from swellchart.worker.brief_jobs import build_brief_job, register_brief_job
 from swellchart.worker.cme_jobs import (
     CmeWorker,
     build_cme_worker,
@@ -182,6 +184,9 @@ def main() -> None:
     alerts = build_alert_worker(get_env(), clock=market.clock)
     if alerts is not None:
         register_alert_jobs(scheduler, alerts, market.clock)
+        brief = build_brief_job(get_env(), clock=market.clock)
+        if brief is not None:
+            register_brief_job(scheduler, brief)
         start_bot_thread(alerts)
     heartbeat()
     from swellchart.worker.archive_job import add_archive_job

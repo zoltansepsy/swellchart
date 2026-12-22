@@ -60,6 +60,16 @@ class Recipient:
 
 
 @dataclass(frozen=True, slots=True)
+class BriefMember:
+    """A member who can receive messages, for the daily brief."""
+
+    user_id: UUID
+    settings: AlertSettings  # the defaults (brief off) when the stored ones do not validate
+    last_due_at: datetime | None  # when the last queued brief was due
+    valid: bool = True  # False: the stored settings do not validate
+
+
+@dataclass(frozen=True, slots=True)
 class AlertDraft:
     user_id: UUID
     type: AlertType

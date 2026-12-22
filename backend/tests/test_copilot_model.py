@@ -347,3 +347,23 @@ def test_the_key_never_shows(caplog: pytest.LogCaptureFixture) -> None:
     assert KEY not in str(vars(model))
     real = AnthropicChatModel(SecretStr(KEY))
     assert KEY not in repr(real)
+
+
+def test_a_request_without_tools_sends_no_tool_or_cache_parameters() -> None:
+    client = StubClient()
+    adapter(client).create(
+        ModelRequest(
+            model="claude-opus-5-5",
+            effort="low",
+            system="rules",
+            tools=(),
+            messages=[{"role": "user", "content": "q"}],
+            tool_choice="none",
+            deadline=1150.0,
+        )
+    )
+    p = client.params
+    assert "tools" not in p
+    assert "tool_choice" not in p
+    assert "cache_control" not in p
+    assert p["system"] == [{"type": "text", "text": "rules"}]

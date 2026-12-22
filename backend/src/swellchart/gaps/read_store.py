@@ -45,6 +45,8 @@ class GapFilter:
     source: GapSource | None = GapSource.COMPUTED  # None: both sources
     formed_from: datetime | None = None  # inclusive
     formed_to: datetime | None = None  # exclusive
+    filled_from: datetime | None = None  # inclusive
+    filled_to: datetime | None = None  # exclusive
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +146,12 @@ def _where(f: GapFilter) -> tuple[str, list[Any]]:
     if f.formed_to is not None:
         clauses.append("g.formed_at < %s")
         params.append(f.formed_to)
+    if f.filled_from is not None:
+        clauses.append("g.filled_at >= %s")
+        params.append(f.filled_from)
+    if f.filled_to is not None:
+        clauses.append("g.filled_at < %s")
+        params.append(f.filled_to)
     return (" and ".join(clauses) if clauses else "true"), params
 
 

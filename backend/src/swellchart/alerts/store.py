@@ -4,7 +4,8 @@
 Users and access › Isolation).
 
 The worker's loops read across users: `pending_events`, `followers`, `admin_ids`, `recipients`,
-`claim_due` and `proximity_fired`. Every method the API calls takes the user id and filters on it.
+`claim_due`, `proximity_fired` and `brief_members`. Every method the API calls takes the user id and
+filters on it.
 
 `PostgresAlertStore` opens one `exact_connection` per method and never a second one inside it; the
 multi-statement methods are one transaction each. `tests/alert_fakes.py` mirrors it in memory.
@@ -38,6 +39,7 @@ from swellchart.alerts.model import (
     TEST_ALERT_INTERVAL,
     UNHELD_ALERTS,
     AlertDraft,
+    BriefMember,
     Claimed,
     ClaimedAlert,
     CommitResult,
@@ -102,6 +104,22 @@ class AlertStore(Protocol):
 
     def finish(self, results: Sequence[Delivery], now: datetime) -> None: ...
 
+    def brief_members(self) -> list[BriefMember]:
+        """Every member who can receive messages, with their settings. A worker's loop."""
+        ...
+
+    def commit_brief(
+        self,
+        user_id: UUID,
+        previous: datetime | None,
+        due: datetime,
+        draft: AlertDraft,
+        now: datetime,
+    ) -> bool:
+        """One transaction: moves the user's last brief from `previous` to `due` and queues the
+        alert. False, with nothing written, when another worker already moved it."""
+        ...
+
     # The signed-in user (API) -----------------------------------------------------------------
     def recent(self, user_id: UUID, limit: int) -> list[StoredAlert]:
         """Newest first."""
@@ -155,14 +173,25 @@ def feed_delivery(
     return False, max(draft.deliver_after, same_at + window)
 
 
-def alert_settings(data: Mapping[str, Any] | None) -> AlertSettings:
-    """The user's alert settings, the defaults if the stored ones do not validate."""
+def _valid_alert_settings(data: Mapping[str, Any] | None) -> AlertSettings | None:
     try:
         settings = UserSettings.from_overrides(dict(data or {})).alerts
         ZoneInfo(settings.timezone)
     except (ValidationError, ValueError, KeyError):
-        return AlertSettings()
+        return None
     return settings
+
+
+def alert_settings(data: Mapping[str, Any] | None) -> AlertSettings:
+    """The user's alert settings, the defaults if the stored ones do not validate."""
+    return _valid_alert_settings(data) or AlertSettings()
+
+
+def brief_member(
+    user_id: UUID, data: Mapping[str, Any] | None, last_due_at: datetime | None
+) -> BriefMember:
+    settings = _valid_alert_settings(data)
+    return BriefMember(user_id, settings or AlertSettings(), last_due_at, settings is not None)
 
 
 def quiet_end(data: Mapping[str, Any] | None, now: datetime) -> datetime | None:
@@ -551,6 +580,39 @@ class PostgresAlertStore:
         with exact_connection(self._pool()) as conn, conn.transaction():
             for d in results:
                 _finish_one(conn, d, now)
+
+    def brief_members(self) -> list[BriefMember]:
+        rows = self._rows(
+            "select l.user_id, s.data, b.last_due_at from telegram_link l "
+            "join private.app_user m on m.user_id = l.user_id "
+            "left join user_settings s on s.user_id = l.user_id "
+            "left join daily_brief b on b.user_id = l.user_id "
+            "where l.blocked_at is null and not m.must_change_password order by l.user_id"
+        )
+        return [brief_member(r[0], r[1], r[2]) for r in rows]
+
+    def commit_brief(
+        self,
+        user_id: UUID,
+        previous: datetime | None,
+        due: datetime,
+        draft: AlertDraft,
+        now: datetime,
+    ) -> bool:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            # A second worker waits on the row, then finds it moved.
+            moved = conn.execute(
+                "insert into daily_brief (user_id, last_due_at, updated_at) values (%s, %s, %s) "
+                "on conflict (user_id) do update "
+                "set last_due_at = excluded.last_due_at, updated_at = excluded.updated_at "
+                "where daily_brief.last_due_at is not distinct from %s::timestamptz "
+                "returning user_id",
+                [user_id, due, now, previous],
+            ).fetchone()
+            if moved is None:
+                return False
+            _insert_drafts(conn, [draft], now)
+        return True
 
     def recent(self, user_id: UUID, limit: int) -> list[StoredAlert]:
         rows = self._rows(

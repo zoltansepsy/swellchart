@@ -165,6 +165,26 @@ In production, apply `20261222002100_telegram_alerts.sql` with `supabase db push
 (it is older than a migration already on main) as soon as this code is deployed: alerts and the
 Telegram endpoints fail until it is in.
 
+### Daily brief
+
+A member who switches on "Daily brief" in Settings › Alerts and picks a time gets one Telegram
+message a day at that time in their own zone: the top count per timeframe with its invalidation
+level, what changed in the last 24 hours, CME gaps filled, and their armed plans. A time inside
+quiet hours moves to when they end. A brief the worker could not send at its time still goes out up
+to 3 hours late, then is skipped until the next day (so switching it on shortly after the chosen time
+sends one at once). It needs no endpoint and no setting beyond the two above, and it uses the alert
+outbox, so the same delivery rules apply.
+
+With `ANTHROPIC_API_KEY` set on the **worker** (optional, the same key as the API's), each brief
+opens with one or two sentences the model writes per analysed market, without any figure. All
+members share them: one call per market and 15-minute bar at which someone's brief is due, about
+1–1.5 cents each. Without the key, or when the model fails, the brief goes out without them.
+
+`test_brief_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`. No test calls Telegram or the model.
+
+In production, apply `20261222002800_daily_brief.sql` with `supabase db push --include-all` as soon
+as this code is deployed: until then the brief job logs an error every minute and sends nothing.
+
 ## Railway services
 
 The three services build the same image from this repository. Their settings are set by hand in
@@ -377,7 +397,7 @@ at a time (429 `chat_in_progress`). A reply is one JSON body and can take a few 
 
 The API needs `ANTHROPIC_API_KEY`; without it `POST /copilot/chat` answers 503 and everything
 else works. In production, push the schema (`supabase db push`) and set `ANTHROPIC_API_KEY` on
-the API service (the worker does not use it).
+the API service and, for the opening of the daily brief, on the worker (optional).
 
 The 20 scripted questions run offline with a fake model in CI. To run them against the real
 model (this costs money):

@@ -12,6 +12,7 @@ const TYPES: Record<AlertType, string> = {
   feed_stale: 'Feed stale',
   feed_recovered: 'Feed recovered',
   test: 'Test',
+  daily_brief: 'Daily brief',
 }
 
 export const alertTypeLabel = (type: AlertType): string => TYPES[type]

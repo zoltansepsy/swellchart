@@ -66,7 +66,7 @@ class ModelRequest:
     model: str
     effort: EffortLevel
     system: str
-    tools: Sequence[Mapping[str, Any]]  # identical on every call of a turn
+    tools: Sequence[Mapping[str, Any]]  # identical on every call of a turn; may be empty
     messages: Sequence[Mapping[str, Any]]  # MessageParam-shaped dicts
     tool_choice: ToolChoice
     deadline: float  # monotonic seconds: the turn's deadline
@@ -223,16 +223,19 @@ class AnthropicChatModel:
         params: dict[str, Any] = {
             "model": request.model,
             "max_tokens": request.max_tokens,
-            "system": [
-                {"type": "text", "text": request.system, "cache_control": {"type": "ephemeral"}}
-            ],
-            "tools": list(request.tools),
-            "tool_choice": {"type": request.tool_choice},
+            "system": [{"type": "text", "text": request.system}],
             "messages": list(request.messages),
             "thinking": {"type": "adaptive"},
             "output_config": {"effort": request.effort},
-            "cache_control": {"type": "ephemeral"},  # auto-caches the growing prefix
         }
+        # A tool choice without tools is refused, and one short prompt has nothing to cache.
+        if request.tools:
+            params["system"][0]["cache_control"] = {"type": "ephemeral"}
+            params |= {
+                "tools": list(request.tools),
+                "tool_choice": {"type": request.tool_choice},
+                "cache_control": {"type": "ephemeral"},  # auto-caches the growing prefix
+            }
         if request.model in REFUSAL_FALLBACK_MODELS:
             params |= {"betas": [FALLBACK_BETA], "fallbacks": "default"}
         elif request.model not in self._without_fallback:

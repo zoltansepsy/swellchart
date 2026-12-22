@@ -32,6 +32,7 @@ describe('alert labels', () => {
       'feed_stale',
       'feed_recovered',
       'test',
+      'daily_brief',
     ]
     for (const type of types) expect(alertTypeLabel(type)).toBeTruthy()
   })

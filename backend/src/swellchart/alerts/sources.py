@@ -10,6 +10,7 @@ from typing import Protocol
 from uuid import UUID
 
 from swellchart.domain import Direction, EntryKind, Pattern, PlanStatus, SetupType, Side, Timeframe
+from swellchart.planner.lifecycle import StoredPlan
 from swellchart.planner.store import PlanStore
 from swellchart.waves.lifecycle import EventRow
 from swellchart.waves.snapshot import Snapshot
@@ -38,8 +39,10 @@ class PlanBrief:
 
 def plan_brief(plans: PlanStore, user_id: UUID, plan_id: int) -> PlanBrief | None:
     stored = plans.get(user_id, plan_id)
-    if stored is None:
-        return None
+    return None if stored is None else brief_of(stored)
+
+
+def brief_of(stored: StoredPlan) -> PlanBrief:
     d = stored.draft
     long = d.side is Side.LONG
     first = d.targets[0] if d.targets else None
