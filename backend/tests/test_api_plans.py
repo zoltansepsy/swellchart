@@ -238,7 +238,7 @@ def test_the_portfolio_guard(
     assert portfolio["risk_usd"] == 600.0
     assert portfolio["risk_pct"] == pytest.approx(0.06)
     assert portfolio["warning"] is not None
-    assert "6.0%" in portfolio["warning"]
+    assert portfolio["warning"].startswith("Armed and taken plans risk 6% of equity")
     user_store.overrides[TRADER_ID] = {"risk": {"account_equity_usd": 20_000}}
     assert client.get("/plans", headers=trader).json()["portfolio"]["warning"] is None
     user_store.overrides.pop(TRADER_ID)
