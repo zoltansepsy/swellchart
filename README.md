@@ -204,11 +204,27 @@ bars in Postgres. After `gaps history`, and after a crypto backfill, run once:
 ```sh
 uv run swellchart-data gaps fvg [KEY] [--tf 1h]                # FVGs over the stored history
 uv run swellchart-data gaps fills [KEY] [--start YYYY-MM-DD]   # fill state from formation, by month
+uv run swellchart-data gaps seed [--dry-run]                   # load the seed list of BTC gap levels
 ```
 
 `gaps fills` reads 1m bars older than 90 days from the archive (needs `SUPABASE_URL` and
 `SUPABASE_SERVICE_ROLE_KEY`; without it, gaps that start before Postgres's 1m bars are listed and left
 to a run with the archive). Neither writes events, and both are safe to run while the worker runs.
+
+Fill statistics are Kaplan–Meier time-to-fill curves over the computed gaps, with open gaps censored at
+the fill watermark: fill rates at 24 h, 7, 30 and 90 days and to date, each with its sample sizes, by
+instrument, kind, tier, FVG timeframe, direction and size bucket (`gaps.size_buckets_pct`). `gaps seed`
+loads the 14 seed levels as `source = 'seed'` rows (idempotent); the reconciliation report compares each
+with the computed BTC session gaps of the same week and works before `gaps seed` has run. The API:
+
+- `GET /gaps`: the ledger, newest first, with filters, size, age, distance from the price and, for BTC
+  CME levels, an approximate spot equivalent;
+- `GET /gaps/stats`: the fill statistics (`group_by`, filters, `curve=true` for the survival curve);
+- `GET /gaps/reconciliation`: the seed list against the computed gaps, each level matched, explained or
+  unmatched with a reason.
+
+Gaps whose fill state is not computed yet are left out of the statistics and counted as `untracked`: run
+`gaps fills` once.
 
 
 ## Checks
