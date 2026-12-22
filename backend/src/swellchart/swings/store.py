@@ -123,7 +123,9 @@ class PivotStore(Protocol):
 
 
 _PIVOT_COLUMNS = "instrument_id, tf, sensitivity, threshold, ts, price, kind, confirmed_at"
-_COPY_PIVOTS = f"copy pivot ({_PIVOT_COLUMNS}) from stdin"
+# A rebuilt level has tens of thousands of pivots: binary COPY, the fastest way in.
+_COPY_PIVOTS = f"copy pivot ({_PIVOT_COLUMNS}) from stdin (format binary)"
+_COPY_TYPES = ["int8", "text", "text", "text", "timestamptz", "float8", "text", "timestamptz"]
 _UPSERT_PIVOT = (
     f"insert into pivot ({_PIVOT_COLUMNS}) values (%s, %s, %s, %s, %s, %s, %s, %s) "  # noqa: S608
     "on conflict (instrument_id, tf, sensitivity, ts) do update set "
@@ -242,13 +244,22 @@ class _PgPivotSession:
     def save_orders(self, instrument_id: int, tf: Timeframe, orders: Sequence[StoredOrder]) -> None:
         if not orders:
             return
-        with self._conn.cursor() as cur:
-            cur.executemany(
-                "insert into bar_order (instrument_id, tf, ts_open, h, l, first) "
-                "values (%s, %s, %s, %s, %s, %s) on conflict (instrument_id, tf, ts_open) "
-                "do update set h = excluded.h, l = excluded.l, first = excluded.first",
-                [(instrument_id, tf.value, o.ts_open, o.h, o.l, o.first) for o in orders],
-            )
+        # One statement for any number of orders (a rebuild decides thousands).
+        self._conn.execute(
+            "insert into bar_order (instrument_id, tf, ts_open, h, l, first) "
+            "select %s, %s, ts_open, h, l, first from unnest("
+            "%s::timestamptz[], %s::float8[], %s::float8[], %s::text[]) as t(ts_open, h, l, first) "
+            "on conflict (instrument_id, tf, ts_open) "
+            "do update set h = excluded.h, l = excluded.l, first = excluded.first",
+            [
+                instrument_id,
+                tf.value,
+                [o.ts_open for o in orders],
+                [o.h for o in orders],
+                [o.l for o in orders],
+                [o.first for o in orders],
+            ],
+        )
 
     def load(self, instrument_id: int, tf: Timeframe) -> dict[Sensitivity, StoredLevel]:
         rows = self._conn.execute(
@@ -291,6 +302,7 @@ class _PgPivotSession:
                 cur.execute(f"delete from pivot {where}", params)  # noqa: S608
                 # Every row of the level is gone, so there are no conflicts to handle.
                 with cur.copy(_COPY_PIVOTS) as copy:
+                    copy.set_types(_COPY_TYPES)
                     for row in rows:
                         copy.write_row(row)
             else:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from itertools import pairwise
 
 import polars as pl
@@ -17,14 +18,13 @@ from tests.swing_fakes import (
     CountingOrder,
     FixedOrder,
     OhlcOrder,
-    close,
     hl_bars,
     spec,
     walk_rows,
 )
 from tests.test_swings_step import Rig, cold
 
-TF = Timeframe.H1
+MONDAY = datetime(2026, 12, 21, tzinfo=UTC)  # buckets of every timeframe start here
 PROPS = settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 
 
@@ -33,6 +33,7 @@ class Case:
     bars: pl.DataFrame
     spikes: frozenset[int]
     level: LevelSpec
+    tf: Timeframe
 
 
 @st.composite
@@ -49,8 +50,9 @@ def cases(draw: st.DrawFn, *, min_bars: int = 1, max_bars: int = 250) -> Case:
     threshold = draw(st.sampled_from(["10%", "3%", "2atr", "1.5atr"]))
     scale: PriceScale = draw(st.sampled_from(["linear", "log"]))
     period = draw(st.integers(2, 14))
-    level = spec(threshold, scale=scale, atr_period=period)
-    return Case(hl_bars(rows, spikes=spikes), spikes, level)
+    tf = draw(st.sampled_from([Timeframe.H1, Timeframe.H1, Timeframe.H4, Timeframe.W1]))
+    level = spec(threshold, scale=scale, tf=tf, atr_period=period)
+    return Case(hl_bars(rows, tf=tf, start=MONDAY, spikes=spikes), spikes, level, tf)
 
 
 def sequence(result: ZigZagRun) -> list[Pivot]:
@@ -71,7 +73,7 @@ def test_strict_alternation(case: Case) -> None:
     assert all(a < b for a, b in pairwise(confirmed))  # type: ignore[operator]
     for p in result.pivots:
         assert p.confirmed_at is not None
-        assert p.confirmed_at >= p.ts + DURATION[TF]
+        assert p.confirmed_at >= p.ts + DURATION[case.tf]
 
 
 @PROPS
@@ -127,7 +129,7 @@ def test_incremental_equals_full_recomputation(case: Case, data: st.DataObject) 
 @given(cases(min_bars=2), st.data())
 def test_no_look_ahead(case: Case, data: st.DataObject) -> None:
     n = data.draw(st.integers(1, case.bars.height - 1))
-    t = close(n - 1)
+    t = MONDAY + n * DURATION[case.tf]  # the close of bar n - 1
     prefix = detect_pivots(case.bars.head(n), case.level, OhlcOrder())
     full = detect_pivots(case.bars, case.level, OhlcOrder())
     assert prefix.pivots == tuple(confirmed_by(full.pivots, t))

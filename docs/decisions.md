@@ -40,8 +40,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   - When the 1m data cannot decide (missing, holes, both in one minute), the open's proximity
     decides: an open nearer the high means the high came first; with the open exactly in the
     middle, a bearish bar counts as high-first. This is a common backtesting convention.
-  - 1m bars stay in Postgres for 90 days, so older bars use this rule until #11's archive reader
-    exists.
+  - 1m bars stay in Postgres for 90 days; the order decided while they exist is stored (below), so
+    only bars that were never decided from 1m data use this rule until #11's archive reader exists.
 - **The start.** No pivot exists until the first reversal: the highest high and the lowest low are
   tracked, and the first one reversed becomes the first pivot. In ATR mode, the first 13 non-spike
   bars only warm up the ATR. Until the first pivot there is no provisional extreme.
@@ -55,18 +55,42 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **When a level is recomputed from the start:**
   - no state;
   - a changed threshold, scale, ATR period or algorithm version (`ZIGZAG_VERSION`);
-  - the same or an older bar dispatched again (a revision);
-  - the data window not reaching the last processed bar (downtime);
-  - bars older than the first one processed (a backfill; the BTC history series is checked too).
+  - the candle **data version** moved (see below), or the last processed bar's values changed;
+  - the data window not reaching the last processed bar (downtime).
 
-  Otherwise only the new bars are fed. A revision recomputes as of the revised bar, and the next
-  bar close catches up. A rebuild reads every closed bar up to `as_of`, not just the analysis
-  window.
+  Otherwise only the new bars are fed. A bucket dispatched again with unchanged data costs nothing.
+  A rebuild reads every closed bar up to the newest one the level had reached, not just the
+  analysis window.
+- **The candle data version** (new table `candle_version`, migration `20261222000701`, kept by
+  `CandleSession.upsert` and `replace_range`, so every writer is covered). It counts writes that
+  change bars **behind the newest stored bar** of a series: an insert (a backfill, in any
+  direction), a revised value or a delete. Appends and rewrites of the newest bar (a forming
+  bucket) do not count, and a write that stores what is already there does not count. Each level
+  stores the version it was built from (summed over the BTC wave series and its Bitstamp history)
+  and a fingerprint of its last bar, which covers a revision of the newest bar. A different
+  version rebuilds. A burst of revisions (one spike recheck revises about 14 buckets) therefore
+  rebuilds once: the first dispatch rebuilds and the rest see the stored version.
+- **Dispatch as of an older bar.** The result is as of the dispatched bar, with no look-ahead. But
+  the stored table never moves backwards: a rebuild keeps feeding to the newest bar the level had
+  reached, and an unchanged older bucket changes nothing (its provisional extreme is derived from
+  the last pivot confirmed by then).
+- **Locks and connections.** The swings step takes advisory lock (7, instrument × timeframe), one
+  per series, and does every read on the session's own connection, because a second pool
+  connection under a lock can starve the pool (as the ingest service already notes).
+- **Intrabar orders are persisted.** An order decided from stored 1m bars is saved in `bar_order`
+  (with the bar's high and low it was decided for) and read before anything else, so results as of
+  an earlier time stay the same after the 1m bars are deleted. A revised bar is decided again.
+  Bars with no 1m data use the OHLC rule and are not saved. 1m bars are read in one query for the
+  whole range a run feeds, not one per bar.
+- **Float reads.** Every Postgres store opens its connections through `db.exact_connection`, which
+  sets `extra_float_digits = 3` for the transaction: the local Supabase stack sends floats with 15
+  digits, so 100.00000000000001 came back as 100.0. Candle history reads are binary, which is
+  exact on any setting and faster.
 - **The `swings` step result:** per level, the pivots confirmed by `as_of` inside the analysis
   window, the provisional extreme, the pivots this run confirmed, and whether it rebuilt.
   `any_new_pivot` tells the wave search to rerun.
-- **For #9 and #10:** dispatch a bucket once when it closes, and again only when it is revised.
-  Every repeat makes the swings step rebuild (correct, but slower).
+- **For #9 and #10:** dispatch a bucket when it closes, and a revised older bucket as its own run.
+  Repeats and retries with unchanged data are free; a revision rebuilds once.
 - **`GET /pivots`** (new; added to the spec's API table).
   - It takes `instrument`, `tf` (15m and above), an optional `sensitivity`, `start`/`end`
     (half-open), `as_of` and `limit` (default 1000, max 5000; the latest ones, oldest first, with

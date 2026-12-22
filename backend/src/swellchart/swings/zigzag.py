@@ -160,6 +160,46 @@ def provisional_of(s: ZigZagState) -> Pivot | None:
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class BarColumns:
+    """The bars of a frame as Python lists. Converting a long history is slow, and the three
+    levels of one run read the same bars, so a run converts once and slices."""
+
+    ts: list[datetime]
+    o: list[float]
+    h: list[float]
+    low: list[float]
+    c: list[float]
+    contract: list[str | None]
+    spike: list[bool]
+
+    @classmethod
+    def of(cls, bars: pl.DataFrame) -> BarColumns:
+        return cls(
+            bars["ts_open"].to_list(),
+            bars["o"].to_list(),
+            bars["h"].to_list(),
+            bars["l"].to_list(),
+            bars["c"].to_list(),
+            bars["contract_symbol"].to_list(),
+            bars["is_spike"].to_list(),
+        )
+
+    def __len__(self) -> int:
+        return len(self.ts)
+
+    def slice(self, start: int, stop: int) -> BarColumns:
+        return BarColumns(
+            self.ts[start:stop],
+            self.o[start:stop],
+            self.h[start:stop],
+            self.low[start:stop],
+            self.c[start:stop],
+            self.contract[start:stop],
+            self.spike[start:stop],
+        )
+
+
 class ZigZag:
     def __init__(
         self, spec: LevelSpec, order: OrderSource, state: ZigZagState | None = None
@@ -176,10 +216,11 @@ class ZigZag:
     def provisional(self) -> Pivot | None:
         return provisional_of(self._state)
 
-    def feed(self, bars: pl.DataFrame) -> list[Pivot]:
+    def feed(self, bars: pl.DataFrame | BarColumns) -> list[Pivot]:
         """Bars in the candle schema, oldest first, each with ts_open > processed_through
         (otherwise ValueError). Returns the pivots these bars confirmed, in order."""
-        if bars.is_empty():
+        cols = bars if isinstance(bars, BarColumns) else BarColumns.of(bars)
+        if not cols.ts:
             return []
         spec = self._spec
         tf = spec.timeframe
@@ -194,9 +235,9 @@ class ZigZag:
         prev_close = s.prev_close
         use_log = measure is Measure.LOG
         out: list[Pivot] = []
-        columns = (bars[c].to_list() for c in ("ts_open", "o", "h", "l", "c"))
-        extra = (bars["contract_symbol"].to_list(), bars["is_spike"].to_list())
-        for ts, o, h, lo, c, contract, spike in zip(*columns, *extra, strict=True):
+        for ts, o, h, lo, c, contract, spike in zip(
+            cols.ts, cols.o, cols.h, cols.low, cols.c, cols.contract, cols.spike, strict=True
+        ):
             if last is not None and ts <= last:
                 raise ValueError(f"bar {ts} is not after the last processed bar {last}")
             last = ts
@@ -217,6 +258,16 @@ class ZigZag:
                 theta = k * value
             else:
                 theta = k
+            if trend is Direction.UP and high is not None:
+                # Most bars neither extend the leg's extreme nor reverse it.
+                if not _reversed_down(measure, high, lo):
+                    if h > high.price:
+                        high = Extreme(ts, h, theta)
+                    continue
+            elif trend is Direction.DOWN and low is not None and not _reversed_up(measure, low, h):
+                if lo < low.price:
+                    low = Extreme(ts, lo, theta)
+                continue
             core: _Core = (trend, high, low, None)
             if trend is None:
                 hl = _bar(measure, tf, "HL", core, ts, h, lo, theta)

@@ -14,6 +14,7 @@ lock, so it never waits for a second pool connection while it holds the lock.
 from __future__ import annotations
 
 import logging
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -37,7 +38,13 @@ from swellchart.swings.store import (
     StoredLevel,
     get_pivot_store,
 )
-from swellchart.swings.zigzag import OrderSource, ZigZag, ZigZagState, provisional_of
+from swellchart.swings.zigzag import (
+    BarColumns,
+    OrderSource,
+    ZigZag,
+    ZigZagState,
+    provisional_of,
+)
 
 if TYPE_CHECKING:
     from swellchart.pipeline import BarClose
@@ -134,6 +141,8 @@ class DetectSwings:
             decided = DecidedOrders(lambda: session.load_orders(instrument.id, tf))
             order = self._order_factory(reader, instrument, tf, decided, reach)
             full: pl.DataFrame | None = None
+            columns: BarColumns | None = None
+            split = 0
 
             for spec in specs:
                 level = stored.get(spec.sensitivity)
@@ -177,11 +186,13 @@ class DetectSwings:
                     full = load_closed_bars(
                         reader, instrument.key, tf, reach, bar.settings.data, lookback=None
                     ).bars
+                if columns is None:
+                    columns = BarColumns.of(full)
+                    split = bisect_right(columns.ts, last_window_bar)
                 zz = ZigZag(spec, order)
-                upto = full.filter(pl.col("ts_open") <= last_window_bar)
-                confirmed = zz.feed(upto)
+                confirmed = zz.feed(columns.slice(0, split))
                 as_of_provisional = zz.provisional
-                confirmed += zz.feed(full.filter(pl.col("ts_open") > last_window_bar))
+                confirmed += zz.feed(columns.slice(split, len(columns)))
                 session.save(
                     instrument.id,
                     tf,

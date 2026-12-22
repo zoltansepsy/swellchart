@@ -96,8 +96,9 @@ jobs:
       - run: supabase db lint --schema public,private --level warning --fail-on error
       # Database guarantees: row-level security per user, constraints and cascades (pgTAP).
       - run: supabase test db
-      # The Postgres repository tests (COPY upsert, replace_range, feed status and events). They
-      # are skipped without a database URL, so the step fails unless every one of them ran.
+      # The Postgres repository tests (COPY upsert, replace_range, feed status and events, the data
+      # version, the swing pivot and state store, and the swings step on one pool connection).
+      # They are skipped without a database URL, so the step fails unless every one of them ran.
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true

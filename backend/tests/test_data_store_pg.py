@@ -50,7 +50,7 @@ def inst(pool: ConnectionPool) -> Iterator[Instrument]:
     )
     yield instrument
     with pool.connection() as conn:
-        for table in ("candle", "candle_hole", "feed_status"):
+        for table in ("candle", "candle_hole", "feed_status", "candle_version"):
             conn.execute(f"delete from {table} where instrument_id = %s", [instrument.id])  # noqa: S608
         conn.execute("delete from event where ref_id = %s", [instrument.key])
         conn.execute("delete from instrument where id = %s", [instrument.id])
