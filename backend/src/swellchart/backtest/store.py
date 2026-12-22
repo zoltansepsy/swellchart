@@ -97,6 +97,10 @@ class BacktestStore(Protocol):
         """None: the service has not run yet."""
         ...
 
+    def busy(self) -> bool:
+        """A run, anyone's, is being replayed: a yes or no, for why a queued fit waits."""
+        ...
+
     def cancel(
         self, user_id: UUID, run_id: int, now: datetime, *, any_user: bool = False
     ) -> tuple[bool, BacktestStatus] | None:
@@ -625,6 +629,13 @@ class PostgresBacktestStore:
         with exact_connection(self._pool()) as conn:
             row = conn.execute("select workers from backtest_service").fetchone()
         return None if row is None else row[0]
+
+    def busy(self) -> bool:
+        with exact_connection(self._pool()) as conn:
+            row = conn.execute(
+                "select exists (select 1 from backtest_run where status = 'running')"
+            ).fetchone()
+        return row is not None and row[0]
 
     def heartbeat(self, user_id: UUID, run_id: int, attempt: int, now: datetime) -> None:
         with exact_connection(self._pool()) as conn:

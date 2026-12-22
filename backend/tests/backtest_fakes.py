@@ -425,6 +425,9 @@ class MemoryBacktestStore:
     def service_workers(self) -> int | None:
         return self.workers
 
+    def busy(self) -> bool:
+        return any(r.status is BacktestStatus.RUNNING for r in self.runs.values())
+
     def _owned(self, user_id: uuid.UUID, run_id: int, attempt: int) -> RunRow | None:
         run = self._mine(user_id, run_id)
         if run is None or run.attempts != attempt or run.status is not BacktestStatus.RUNNING:
