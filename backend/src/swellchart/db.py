@@ -6,8 +6,7 @@ or change another user's rows by forgetting a filter.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any, Protocol
@@ -170,7 +169,7 @@ class WatchlistStore(Protocol):
 
 class PostgresWatchlistStore:
     def followed(self, user_id: UUID) -> list[int]:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             rows = conn.execute(
                 "select w.instrument_id from user_watchlist w "
                 "join instrument i on i.id = w.instrument_id "
@@ -181,7 +180,7 @@ class PostgresWatchlistStore:
 
     def set_followed(self, user_id: UUID, instrument_ids: Sequence[int]) -> None:
         ids = list(instrument_ids)
-        with get_pool().connection() as conn, conn.transaction():
+        with exact_connection(get_pool()) as conn, conn.transaction():
             conn.execute(
                 "delete from user_watchlist w using instrument i "
                 "where w.user_id = %s and i.id = w.instrument_id and i.watched "
@@ -196,7 +195,7 @@ class PostgresWatchlistStore:
             )
 
     def set_watched(self, instrument_id: int, watched: bool) -> None:
-        with get_pool().connection() as conn:
+        with exact_connection(get_pool()) as conn:
             conn.execute(
                 "update instrument set watched = %s where id = %s", [watched, instrument_id]
             )

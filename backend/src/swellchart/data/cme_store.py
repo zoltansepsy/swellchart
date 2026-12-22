@@ -16,7 +16,7 @@ from psycopg_pool import ConnectionPool
 from swellchart.data.cme import CONTRACT_VENUE, ContractInfo, ContractRoll
 from swellchart.data.databento_client import DatabentoRequest
 from swellchart.data.frame import Instrument
-from swellchart.db import get_pool
+from swellchart.db import exact_connection, get_pool
 from swellchart.domain import CostOutcome, CostPurpose, InstrumentKind
 
 SPENT_OUTCOMES = (CostOutcome.PENDING, CostOutcome.FETCHED, CostOutcome.FAILED)
@@ -104,7 +104,7 @@ class PostgresCmeStore:
     # Contracts -----------------------------------------------------------------------------
 
     def contracts(self, continuous_id: int) -> list[StoredContract]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 "select i.id, i.key, i.symbol, i.venue, i.kind, i.tick_size, i.multiplier, "
                 "i.session_profile_id, i.watched, c.symbol, f.contract_symbol, f.raw_symbol, "
@@ -127,7 +127,7 @@ class PostgresCmeStore:
         multiplier = (
             info.multiplier if info.multiplier and info.multiplier > 0 else continuous.multiplier
         )
-        with self._pool().connection() as conn, conn.transaction():
+        with exact_connection(self._pool()) as conn, conn.transaction():
             row = conn.execute(
                 "insert into instrument (symbol, venue, kind, tick_size, multiplier, watched) "
                 "values (%s, %s, 'future', %s, %s, false) "
@@ -162,7 +162,7 @@ class PostgresCmeStore:
     def replace_rolls(
         self, continuous_id: int, first: datetime, last: datetime, rolls: Sequence[ContractRoll]
     ) -> None:
-        with self._pool().connection() as conn, conn.transaction():
+        with exact_connection(self._pool()) as conn, conn.transaction():
             conn.execute(
                 "delete from contract_roll where continuous_id = %s and ts >= %s and ts <= %s",
                 [continuous_id, first, last],
@@ -185,7 +185,7 @@ class PostgresCmeStore:
                 )
 
     def rolls(self, continuous_id: int, start: datetime, end: datetime) -> list[ContractRoll]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 "select ts, from_contract, to_contract, last_price_from, first_price_to "
                 "from contract_roll where continuous_id = %s and ts >= %s and ts < %s order by ts",
@@ -198,7 +198,7 @@ class PostgresCmeStore:
     ) -> int:
         if not fills:
             return 0
-        with self._pool().connection() as conn, conn.transaction():
+        with exact_connection(self._pool()) as conn, conn.transaction():
             rows = conn.execute(
                 "insert into candle_fill (instrument_id, ts_open, source_instrument_id, "
                 "source_contract) select %s, t.ts, %s, t.c "
@@ -215,14 +215,14 @@ class PostgresCmeStore:
 
     def clear_fills(self, instrument_id: int, minutes: Sequence[datetime]) -> None:
         if minutes:
-            with self._pool().connection() as conn:
+            with exact_connection(self._pool()) as conn:
                 conn.execute(
                     "delete from candle_fill where instrument_id = %s and ts_open = any(%s)",
                     [instrument_id, list(minutes)],
                 )
 
     def fills(self, instrument_id: int, start: datetime, end: datetime) -> list[datetime]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 "select ts_open from candle_fill where instrument_id = %s "
                 "and ts_open >= %s and ts_open < %s order by ts_open",
@@ -234,7 +234,7 @@ class PostgresCmeStore:
 
     def log_cost(self, entry: CostEntry) -> int:
         r = entry.request
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             row = conn.execute(
                 "insert into databento_cost (requested_at, purpose, outcome, dataset, "
                 "data_schema, stype_in, symbols, start_at, end_at, estimated_usd, budget_usd) "
@@ -260,7 +260,7 @@ class PostgresCmeStore:
     def finish_cost(
         self, entry_id: int, outcome: CostOutcome, records: int | None, at: datetime
     ) -> None:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             conn.execute(
                 "update databento_cost set outcome = %s, records = %s, finished_at = %s "
                 "where id = %s",
@@ -268,7 +268,7 @@ class PostgresCmeStore:
             )
 
     def cost_summary(self, since: datetime) -> dict[CostPurpose, float]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 "select purpose, coalesce(sum(estimated_usd), 0) from databento_cost "
                 "where requested_at >= %s and outcome = any(%s) group by purpose",
