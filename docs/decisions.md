@@ -26,14 +26,20 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Incremental search.** New confirmed pivots extend the stored beam. The search restarts from the
   anchors when the anchor set changes, the pivots it was built from changed (a revision; detected by
   a hash), the settings hash or engine version changed, or at the first run of a UTC day.
-- **Budget.** 5 s per instrument and timeframe for the whole search. When it runs out the beam
-  narrows to 20 for the rest of the walk, so the result still reaches `as_of`; a warning is logged
-  and `wave_state.timed_out` is set.
+- **Budget.** 5 s per instrument and timeframe for the whole search, as a hard limit. Past half of
+  it the beam narrows to 20 for the rest of the walk; past the whole budget it narrows to the shown
+  5 and finalization reads only the first entries (best first, at least 5 per level), so the walk
+  still reaches `as_of` and the search ends close to the budget. Merging and ranking count against
+  it; an overrun is logged as a warning and `wave_state.timed_out` is set.
 - **Duplicates** are counts with the same pattern, direction and number of points whose points lie
   within one bar and one tick; the higher score stays (then in progress over complete, then coarse).
 - **Statuses.** active = rank 1–5 of the stored 20 (shown), candidate = ranks 6–20, target_hit = the
   wave in progress reached its first target zone, completed = every wave closed (it stays in the set
-  while the search finds it, then leaves without an event), invalidated and superseded are final.
+  while the search finds it and price has not gone past its end), invalidated and superseded are
+  final. Leaving the top 20 is not final: the scenario gets `current = false`, keeps its status and
+  gets no snapshot or event, and a count with the same points that returns within 100 bars keeps
+  its id. A complete count whose end price has passed (a bar beyond it since) is not offered by the
+  search and is superseded (wave extended).
   Rank changes are `rescored` events (there is no separate "activated" event type).
 - **Invalidation by position** follows the spec's table; added rows: flat in wave C (beyond the end
   of B) and complete counts (beyond their last point, superseded). Levels from #19's strict rules
@@ -44,7 +50,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The trigger** (`waves.invalidation_trigger`) decides when price crosses a level: the low or high
   (trade through) or the close (close beyond). Counts themselves are built from pivots, which are
   bar extremes, so with close beyond a wick can still make the next search recount: the scenario is
-  then superseded (`dropped`) rather than invalidated.
+  then superseded rather than invalidated.
 - **Soft invalidation** (always on a close): wave 2 beyond 0.786 of wave 1, wave 3 back below the end
   of wave 1, wave 4 beyond 0.5 of wave 3, wave 5 back below the end of wave 3, zigzag B beyond 0.786
   of A, zigzag C back inside A, flat B beyond 1.236 of A. Crossing subtracts
@@ -84,19 +90,35 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Deviations while building.** Soft levels with `after_exceeding` (wave 3 back below the end of
   wave 1, wave 5 back below the end of wave 3, zigzag C back inside A) hold only while price has
   exceeded the level and the latest close is back past it, so a count that wiggled back and then
-  continued is not penalised for good. `event` rows carry `type`, `ref_id` and `payload` only (the
-  core table has no `user_id`). The successor link searches all candidates of the run.
-- **Acceptance measure.** The synthetic acceptance test (36 fixed runs: 12 impulses, 12 zigzags,
-  12 flats; ZigZag 5% / 3% / 1%) counts a run as passed when the true count is one of the top 3
-  counts proposed for its own sensitivity. Ranked across degrees the rate is far lower, because a
-  lower-degree reading of the latest leg (the five waves inside wave C, or a tiny count with few
-  guidelines) outranks the true higher-degree count. With #19's score including the 0.5 prior the
-  rate is 23 of 36 (zigzags and flats nearly always rank 1; the impulses, whose competing readings
-  are the sub-impulses inside them, are the weak spot), below the 70% target. The test requires 60%.
-  Other thresholds gave at most 26 of 36 and then fewer runs kept the true pivots. Closing the gap
-  is for the score's calibration (#19's weights and the backtester), not for the search. In 8 of 36
-  runs the true pivots are not among the coarse pivots within one bar and one tick, which no scoring
-  can fix.
+  continued is not penalised for good. `event` rows carry `type`, `ref_id` and `payload` only: the
+  core table has a `user_id`, left null because scenario events are shared by all members. The
+  successor link searches all candidates of the run. The "tracked" path (nothing new) updates only
+  `wave_state.as_of` and `updated_at`, not the stored search.
+- **Calibration changes made with the acceptance test (#19's values, set here).**
+  `SUBDIVISION_EXTRA_LEGS_SCORE` is 1.0 (was 0.75): finer legs that group into the right structure
+  are a match, and every true impulse has them because its legs are checked two degrees down, so
+  0.75 put each true impulse below its lower-degree competitors. `waves.score_prior_weight` is 2.0
+  (was 1.0, *calibrate*): with 1 a three-point zigzag reading with two perfect guidelines scores
+  0.833 and outranks a true impulse with a mixed score; a flat or zigzag with all guidelines at 1
+  now scores (3 + 2 × 0.5) / 5 = 0.8. Both are first values; the backtester recalibrates them.
+  The synthetic generator now keeps interior bars strictly inside each leg's range, so a labelled
+  point is the unique extreme of its legs: before, clamped bars printed exactly the end value two
+  or three bars before it, and the ZigZag, which keeps the first of equal extremes, put the pivot
+  early.
+- **Acceptance.** The synthetic acceptance test (36 fixed runs: 12 impulses, 12 zigzags, 12 flats;
+  ZigZag 5% / 3% / 1%) passes a run when the true count is one of the first 3 of the pooled ranked
+  list, as the spec stores it (coarse and medium proposals together), and requires 70% and the true
+  pivots among a proposing level's pivots in every run. Result: 30 of 36 (impulses 6 of 12,
+  zigzags 12, flats 12); on 60 fresh seeds (20 per pattern) 47 of 60. Earlier versions measured
+  within a sensitivity, which weakened the measure and changed nothing; the impulses ranked low
+  because of the scores above, not because the search missed the count (it stores the true count in
+  every run where the true pivots exist). Of the 8 runs once reported as missing pivots, 6 were
+  upward zigzags whose B leg (4.5%) is under the 5% coarse threshold (the medium level proposes
+  them) and 2 were the generator artefact above.
+- **Accepted: zigzag and impulse tie while wave 3 is in progress.** The true impulse
+  (0, 1, 2, wave 3 in progress) and the zigzag reading of the same points score the same at best,
+  because the spec scores zigzag B as a band and impulse wave 2 by preferred points. The pooled
+  list shows both; the impulse reading is not preferred by the score alone.
 - **Owner questions** (the defaults above stand until answered):
   1. Is "active = ranks 1 to 5, candidate = ranks 6 to 20" the right meaning of the two statuses?
   2. With close-beyond as the trigger, a wick can still cause a recount that supersedes (not
@@ -105,9 +127,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
      instruments, and when?
   4. The soft-invalidation levels and the 0.15 penalty are first values to calibrate. Any levels you
      want changed first?
-  5. The ranked list pools both degrees of a timeframe. Should the screen rank them together (the
-     current behaviour, where the interior of the latest leg can outrank the bigger count) or show
-     the higher degree first and the lower degree as its detail?
+  5. Should a zigzag's wave B be scored like an impulse's wave 2 (preferred points plus a
+     half-weight band), so that a true impulse with wave 3 in progress outranks the zigzag reading
+     of the same points instead of tying with it?
 
 ## 2026-12-22 · Gap statistics, seed reconciliation and the gap API (M2·3, #17)
 
