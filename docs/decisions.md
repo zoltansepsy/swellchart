@@ -719,21 +719,49 @@ does not. **This is not met.**
 - **Ranking and twins.** By score, so rank 1 is always the count with the highest relative
   likelihood. Only equal scores (to 1e-9, float noise) fall back to: a complete count before one
   with a wave in progress, then the one that explains more pivots, the coarser level, the
-  pattern order. Merging and ranking use the same order, so a finished pattern is no longer
-  dropped for its "last wave in progress" twin. This replaces "compare to the hundredth": the
-  near-tie of owner question 5 (zigzag 0.75 against impulse 0.7497) is settled by the score,
-  as on main.
+  pattern order. Merging and ranking use the same order. This replaces "compare to the
+  hundredth": the near-tie of owner question 5 (zigzag 0.75 against impulse 0.7497) is settled
+  by the score, as on main.
   Counts with the same points take one place when they are of the same pattern or one is a
   diagonal, triangle or combination (the best reading stays). Exception: a leading and an ending
   diagonal of the same points both stay; the pivots cannot tell them apart, they say opposite
-  things, and only the parent wave can decide. Below the 5 shown places, a diagonal, triangle
-  or combination **in progress** is stored only when no other count is waiting: there they are
-  mostly weak readings of 3 or 4 pivots. `diagonal_retrace` scores only once waves 2 and 4 are
-  both complete.
+  things, and only the parent wave can decide. `diagonal_retrace` scores only once waves 2 and
+  4 are both complete.
+- **A finished pattern against its "last wave in progress" reading** of the same points. A
+  contracting triangle: the complete reading always replaces the other, and takes its score
+  if that is higher (the breakdown stays the complete count's own). A wave E away from
+  0.7 × D scores worse once it is scored, and the thrust entry (#66) needs `e_complete`.
+  Every other pattern: the complete reading wins only at an equal or higher score, so a
+  finished pattern whose last wave scores badly is still stored as "in progress" (impulses and
+  zigzags as on main). A finished triangle can still be missing from the stored 20 when its
+  score is low and there was no unfinished reading to replace (wave E near 0.5 × D).
+- **Deviation from the spec: the stored set is not the 20 best by score.** The spec stores the
+  top 20 and takes the softmax over them. Below the 5 shown places, a diagonal, triangle or
+  combination **in progress** (mostly weak readings of 3 or 4 pivots) is stored only when no
+  other count is waiting. Size, on 30 random walks of 500 bars: 6.7 of the 20 best counts are
+  missing on average (15 at most), and rank 1's relative likelihood is 7% higher on average,
+  25% at most (0.062 to 0.078). The planner's 0.35 confidence filter reads this number. What
+  would undo it: taking the softmax over the 20 best by score, or storing them all.
 - **What the new patterns still cost v1 counts** (420 noisy impulse, zigzag and flat runs per
   noise level, main against this change): ratio noise 0.10 / path noise 0.20: top 5 270 → 266,
   stored 349 → 343. Ratio 0.15 / path 0.10: top 5 223 → 221, stored 321 → 309. Most of the
   stored loss is an impulse cut at wave 4, pushed below rank 20 by complete combinations.
+- **First place, by family** (400 runs at the acceptance noise: 200 impulses cut in wave 5,
+  100 zigzags, 100 flats; conflicts and the summary read first place). For the owner, who
+  decides which families are on by default; all three are on now, and nothing was tuned to
+  these numbers.
+
+  | Families on | First place | Top 3 | Stored | Impulse first / top 3 / stored (of 200) | Zigzag first (of 100) | Flat first (of 100) |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | none | 218 | 353 | 399 | 68 / 153 / 199 | 94 | 56 |
+  | diagonals only | 218 | 353 | 399 | 68 / 153 / 199 | 94 | 56 |
+  | triangles only | 207 | 346 | 394 | 58 / 146 / 194 | 94 | 55 |
+  | combinations only | 213 | 353 | 398 | 68 / 153 / 198 | 94 | 51 |
+  | all | 203 | 346 | 394 | 58 / 146 / 194 | 94 | 51 |
+
+  Zigzags and flats are top 3 and stored in all 100 in every row. Triangles cost impulses
+  their first place (10 of 200), combinations cost flats theirs (5 of 100), diagonals cost
+  nothing here.
 - **Acceptance.** 40 runs per rig, alternating direction, the same ZigZag thresholds and noise.
   Gate: top 3 in at least 28 of 40 where the search reaches it, else a floor a little under the
   measured rate, so that a regression shows. A finished triangle is read after a 2% turn at
@@ -758,8 +786,9 @@ does not. **This is not met.**
   | double zigzag, X 85% | 23 | 25 | 21 | |
   | double three, X 85% | 21 | 23 | 19 | |
   | double zigzag, X 50% | 0 | 0 | 0 | the same four prices as a zigzag, which scores higher and takes the place (the points are top 3 in 39) |
-  | double three, X 60% | 0 | 0 | 0 | the legs guideline (0.618, 1, 1.618) scores Y = 0.9 × W near 0 |
-  | triple three | 0 | 0 | 0 | the same, with Y and Z = 0.8 × W |
+  | double three, X 60% | 0 | 0 | 0 | stored as a zigzag (below); the legs guideline also scores Y = 0.9 × W near 0 |
+  | double three, X 60%, Y 100% | 0 | 0 | 0 | stored as a zigzag (below), with the legs guideline fully met |
+  | triple three | 0 | 0 | 0 | the legs guideline scores Y and Z = 0.8 × W near 0 |
 
   Ranking by the exact score costs the diagonals most. With the earlier "equal to the
   hundredth" rule the three diagonal rigs were 31, 31 and 24 on the gate seeds and 22, 28 and
@@ -767,9 +796,17 @@ does not. **This is not met.**
   a few thousandths more. The exact order keeps rank 1 the highest likelihood; calibrating the
   diagonal guidelines (M7) is the way to win these back.
 
-  The last two point at `combination_legs`, an assumption of ours with no source. It is left as
-  is rather than fitted to synthetic shapes; M7's calibration should decide it. What would
-  change the rest: real data showing which ambiguous reading is usually right.
+  **A double zigzag or double three with a normal X (38.2–78.6%) is stored as a zigzag.** The
+  zigzag reading of the same four points scores the same leg ratios plus one more guideline, so
+  its best is 0.80 against the combination's 0.75, and the two take one place. The levels are
+  the same (the invalidation price, the Y and C target ratios); only the name differs.
+  Calibrating `combination_legs` alone will not change it. The double rigs that pass have X at
+  85%, outside the app's own X target zone.
+
+  Triple threes are practically never shown. `combination_legs` (0.618, 1, 1.618) is an
+  assumption of ours with no source; it is left as is rather than fitted to synthetic shapes,
+  for M7's calibration. What would change the rest: real data showing which ambiguous reading
+  is usually right.
 - **Deviations from the plan, found against #22's code.** `allowed_children` asks for the
   wave's contents with `last=False` before the parent's last wave (the plan passed `None` while in
   progress), so a triangle in a combination's Y is only a child when Y ends the count. A diagonal's

@@ -1,7 +1,7 @@
 """Acceptance: the true count of a synthetic wave ranks in the top 3 of the ranked set.
 
 40 fixed runs per rig, alternating direction, cut part-way through the pattern or after it: four
-v1 rigs (impulses, zigzags, flats) and thirteen v2 rigs (the diagonals, triangles, combinations
+v1 rigs (impulses, zigzags, flats) and fourteen v2 rigs (the diagonals, triangles, combinations
 and impulses with a triangle wave 4). A run passes when the true count is one of the first 3 of
 the pooled list the search returns (the coarse and medium proposals together, as stored). For
 the v1 runs the true points must be among the pivots of a proposing level (coarse or medium); a
@@ -91,6 +91,7 @@ V2_FLOORS = {
     "impulse, triangle wave 4": REQUIRED,
     "impulse, triangle wave 4, legs 62%": 5,
     "impulse, triangle wave 4, legs 80%": REQUIRED,
+    "double three, X 60%, Y 100%": 0,  # the zigzag reading of the same points scores higher
 }
 
 # The finer levels of a finished triangle: its last legs are too small for THRESHOLDS.
@@ -182,6 +183,13 @@ V2_RIGS: dict[str, Rig] = {
     "impulse, triangle wave 4": (ImpulseShape(w4=0.236), 5, triangle_in_four, 0, 0),
     "impulse, triangle wave 4, legs 62%": (ImpulseShape(w4=0.236), 5, _legs(0.62), 0, 0),
     "impulse, triangle wave 4, legs 80%": (ImpulseShape(w4=0.236), 5, _legs(0.8), 0, 0),
+    "double three, X 60%, Y 100%": (
+        CombinationShape(kind="double_three", x=0.6, y=1.0),
+        3,
+        flat_in_y,
+        20,
+        0,
+    ),
 }
 
 
