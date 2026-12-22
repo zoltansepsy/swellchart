@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import math
+from datetime import timedelta
+
+import polars as pl
+import pytest
+
+from swellchart.data.frame import conform
+from swellchart.domain import Guideline, Pattern, Timeframe
+from swellchart.settings import WaveSettings
+from swellchart.waves.guidelines import BarContext
+from swellchart.waves.rules import validate
+from swellchart.waves.scoring import Penalty, Score, evaluate, score
+from swellchart.waves.subwaves import SubwaveChecker
+from tests.wave_fakes import T0, finer, wave_count
+
+G = Guideline
+ZIG, FLAT, IMP = Pattern.ZIGZAG, Pattern.FLAT, Pattern.IMPULSE
+ZZ = [100, 200, 150, 300]  # B 50% (score 1), C 150% of A (score exp(-5.57...))
+C_SCORE = math.exp(-(((1.5 - 1.618) / 0.05) ** 2))
+
+
+def test_weighted_mean() -> None:
+    s = score_of(ZZ, WaveSettings())
+    assert s.mean == pytest.approx((1 + C_SCORE) / 2)
+    assert list(s.breakdown) == [G.ZIGZAG_B_RETRACE, G.ZIGZAG_C_VS_A]
+    heavy = score_of(ZZ, WaveSettings(guideline_weights={G.ZIGZAG_C_VS_A: 3}))
+    assert heavy.mean == pytest.approx((1 + 3 * C_SCORE) / 4)
+    off = score_of(ZZ, WaveSettings(guideline_weights={G.ZIGZAG_C_VS_A: 0}))
+    assert off.mean == pytest.approx(1.0)
+    none = score_of(ZZ, WaveSettings(guideline_weights={G.ZIGZAG_C_VS_A: 0, G.ZIGZAG_B_RETRACE: 0}))
+    assert none.mean == 0.0
+    triple = score_of(
+        ZZ, WaveSettings(guideline_weights={G.ZIGZAG_C_VS_A: 3, G.ZIGZAG_B_RETRACE: 3})
+    )
+    assert triple.mean == pytest.approx(score_of(ZZ, WaveSettings()).mean)
+
+
+def score_of(prices: list[float], settings: WaveSettings, pattern: Pattern = ZIG) -> Score:
+    count = wave_count(pattern, prices)
+    return score(count, validate(count, settings), settings)
+
+
+def test_unresolved_penalty_scales_with_the_share_of_unchecked_waves() -> None:
+    s = WaveSettings()
+    full = score_of(ZZ, s)
+    assert full.penalties == {
+        Penalty.UNRESOLVED_SUBWAVES: pytest.approx(s.unresolved_subwave_penalty)
+    }
+    assert full.value == pytest.approx(full.mean - 0.10)
+    # Four complete waves, two of them (1 and 3) shown as a five: half unresolved.
+    count = wave_count(IMP, [100, 110, 104, 125, 118])
+    checker = SubwaveChecker(finer(count, {1: [103, 101, 108, 106], 3: [110, 106, 118, 112]}), s)
+    v = validate(count, s, checker)
+    assert score(count, v, s).penalties == {Penalty.UNRESOLVED_SUBWAVES: pytest.approx(0.05)}
+
+
+def test_running_flat_penalty() -> None:
+    s = WaveSettings()
+    result = score_of([100, 200, 80, 190], s, FLAT)
+    assert result.penalties[Penalty.RUNNING_FLAT] == 0.25
+    assert result.value == pytest.approx(result.mean - 0.25 - 0.10)
+    regular = score_of([100, 200, 105, 210], s, FLAT)
+    assert Penalty.RUNNING_FLAT not in regular.penalties
+
+
+def test_zero_penalties_are_not_listed_and_value_may_be_negative() -> None:
+    none = score_of(ZZ, WaveSettings(unresolved_subwave_penalty=0, running_flat_penalty=0))
+    assert none.penalties == {}
+    assert none.value == none.mean
+    heavy = WaveSettings(unresolved_subwave_penalty=1, running_flat_penalty=1)
+    assert score_of([100, 200, 80, 190], heavy, FLAT).value < 0
+
+
+def test_extra_guidelines() -> None:
+    s = WaveSettings()
+    count = wave_count(ZIG, ZZ)
+    v = validate(count, s)
+    base = score(count, v, s)
+    with_extra = score(count, v, s, extra={G.W2_RETRACE: 0.5})
+    assert with_extra.breakdown[G.W2_RETRACE] == 0.5
+    assert next(iter(with_extra.breakdown)) is G.W2_RETRACE  # enum order
+    assert with_extra.mean == pytest.approx((base.mean * 2 + 0.5) / 3)
+    for bad in (-0.01, 1.01):
+        with pytest.raises(ValueError, match="between 0 and 1"):
+            score(count, v, s, extra={G.W2_RETRACE: bad})
+
+
+def test_evaluate_rejected_and_accepted() -> None:
+    s = WaveSettings()
+    assert evaluate(wave_count(ZIG, [100, 110, 100, 116]), s).score is None
+    ev = evaluate(wave_count(ZIG, ZZ), s)
+    assert ev.validation.accepted
+    assert ev.score is not None
+
+
+def bars_ctx(as_of: object) -> BarContext:
+    rows = [
+        {"ts_open": T0 + timedelta(hours=4 * i), "o": 1.0, "h": 2.0, "l": 0.5, "c": 1.5, "v": 1.0}
+        for i in range(30)
+    ]
+    return BarContext.of(conform(pl.DataFrame(rows)), timeframe=Timeframe.H4, as_of=as_of)  # type: ignore[arg-type]
+
+
+def test_evaluate_as_of_checks_the_inputs() -> None:
+    s = WaveSettings()
+    count = wave_count(ZIG, ZZ)
+    last = count.points[-1].confirmed_at
+    assert last is not None
+    evaluate(count, s, as_of=last)
+    with pytest.raises(ValueError, match="confirmed after"):
+        evaluate(count, s, as_of=last - timedelta(microseconds=1))
+    checker = SubwaveChecker(finer(count, {}), s, as_of=last)
+    evaluate(count, s, subwaves=checker, as_of=last)
+    with pytest.raises(ValueError, match="subwave checker"):
+        evaluate(count, s, subwaves=SubwaveChecker.empty(s), as_of=last)
+    with pytest.raises(ValueError, match="bars"):
+        evaluate(count, s, bars=bars_ctx(None), as_of=last)
+    evaluate(count, s, bars=bars_ctx(last), as_of=last)
