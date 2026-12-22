@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import timedelta
+from typing import Any
 
 import polars as pl
 import pytest
 
+from swellchart.data.frame import Instrument
 from swellchart.domain import (
     InvalidationTrigger,
     PivotKind,
@@ -59,9 +61,16 @@ def bars_of(rows: Sequence[tuple[float, ...]], start: int = 0) -> pl.DataFrame:
 class Harness:
     """A scenario store and the run of one search plus reconcile per call, as the step does."""
 
-    def __init__(self, **waves: object) -> None:
+    def __init__(
+        self,
+        *,
+        store: Any = None,
+        instrument: Instrument = INSTRUMENT,
+        **waves: object,
+    ) -> None:
         self.settings = WaveSettings(**waves)
-        self.store = MemoryScenarioStore()
+        self.store: Any = store or MemoryScenarioStore()
+        self.instrument = instrument
         self.last: Reconciled | None = None
 
     def run(
@@ -92,28 +101,29 @@ class Harness:
             clock=lambda: 0.0,
             deadline=1e18,
         )
-        with self.store.session(INSTRUMENT.id, H4) as s:
-            current, heads = s.current(INSTRUMENT.id, H4, INSTRUMENT.key)
+        with self.store.session(self.instrument.id, H4) as s:
+            current, heads = s.current(self.instrument.id, H4, self.instrument.key)
             result = reconcile(
                 current,
                 heads,
                 out,
                 bars,
-                instrument=INSTRUMENT,
+                instrument=self.instrument,
                 timeframe=H4,
                 as_of=as_of,
                 settings=self.settings,
                 engine_version="t",
                 settings_hash="h",
-                next_id=lambda: s.next_id(INSTRUMENT.key, H4),
+                next_id=lambda: s.next_id(self.instrument.key, H4),
             )
-            s.write(INSTRUMENT.id, H4, result.write)
+            s.write(self.instrument.id, H4, result.write)
         self.last = result
         return result
 
     def current(self) -> list[Snapshot]:
-        with self.store.session(INSTRUMENT.id, H4) as s:
-            return s.current(INSTRUMENT.id, H4, INSTRUMENT.key)[0]
+        with self.store.session(self.instrument.id, H4) as s:
+            current: list[Snapshot] = s.current(self.instrument.id, H4, self.instrument.key)[0]
+        return current
 
     def find(self, prices: Sequence[float], pattern: str = "impulse") -> Snapshot | None:
         for s in self.current():
@@ -122,7 +132,8 @@ class Harness:
         return None
 
     def events(self, scenario_id: str) -> list[EventRow]:
-        return self.store.events(scenario_id, 100)
+        events: list[EventRow] = self.store.events(scenario_id, 100)
+        return events
 
 
 def types(events: Sequence[EventRow]) -> list[ScenarioEventType]:
