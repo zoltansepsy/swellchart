@@ -3,9 +3,10 @@
 The live worker and the backtester both call `run_bar_close`, so live and historical results come
 from one implementation. Each module adds its step to `STEPS` as it is built, in core-loop order:
 data (M1: loads the closed bars; quality checks and resampling run when bars are ingested), gaps
-and FVGs (M2), swings (M3), wave search and targets (M4, M5), plans (M6), alerts (M6). Steps up
-to the targets are shared by every user; plans and alerts then run once per user, with that user's
-settings.
+and FVGs (M2), swings (M3: stores the pivots and the ZigZag state per sensitivity and puts a
+`SwingResult` under `results["swings"]`), wave search and targets (M4, M5), plans (M6), alerts
+(M6). Steps up to the targets are shared by every user; plans and alerts then run once per user,
+with that user's settings.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typing import Any, Protocol
 from swellchart.data.step import LoadBars
 from swellchart.domain import Timeframe
 from swellchart.settings import AnalysisSettings
+from swellchart.swings.step import DetectSwings
 
 
 @dataclass(slots=True)
@@ -36,7 +38,7 @@ class Step(Protocol):
     def __call__(self, bar: BarClose) -> Any: ...
 
 
-STEPS: list[Step] = [LoadBars()]
+STEPS: list[Step] = [LoadBars(), DetectSwings()]
 
 
 def run_bar_close(bar: BarClose, steps: list[Step] | None = None) -> BarClose:

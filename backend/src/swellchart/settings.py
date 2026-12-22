@@ -13,6 +13,7 @@ them over these defaults. Values the spec marks *calibrate* are tuned after the 
 
 from __future__ import annotations
 
+import re
 from functools import cache
 from typing import Annotated, Any, Literal, Self
 from zoneinfo import available_timezones
@@ -24,6 +25,23 @@ from swellchart.domain import Degree, InvalidationTrigger, Timeframe
 PriceScale = Literal["log", "linear"]
 # A time of day, "HH:MM" on a 24-hour clock.
 ClockTime = Annotated[str, Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
+
+_THRESHOLD = re.compile(r"^(\d+(?:\.\d+)?)(%|atr)$")
+
+
+def threshold_parts(text: str) -> tuple[float, Literal["%", "atr"]]:
+    """'35%' -> (35.0, '%'); '2.5atr' -> (2.5, 'atr'). Raises ValueError for anything else, for a
+    value of 0 or less, and for a percent of 100 or more."""
+    match = _THRESHOLD.fullmatch(text)
+    if match is None:
+        raise ValueError(f"threshold {text!r} must look like '6atr' or '35%'")
+    value = float(match.group(1))
+    unit: Literal["%", "atr"] = "%" if match.group(2) == "%" else "atr"
+    if value <= 0:
+        raise ValueError(f"threshold {text!r} must be positive")
+    if unit == "%" and value >= 100:
+        raise ValueError(f"threshold {text!r} must be below 100%")
+    return value, unit
 
 
 _PRICE_SCALE: dict[Degree, PriceScale] = {
@@ -83,6 +101,17 @@ class SwingSettings(_Section):
             Timeframe.M15: ("4atr", "2.5atr", "1.5atr"),
         }
     )
+
+    @field_validator("sensitivity")
+    @classmethod
+    def _thresholds_parse(
+        cls, value: dict[Timeframe, tuple[str, str, str]]
+    ) -> dict[Timeframe, tuple[str, str, str]]:
+        # A bad value would fail every bar close in the worker, so refuse it when it is saved.
+        for texts in value.values():
+            for text in texts:
+                threshold_parts(text)
+        return value
 
 
 class WaveSettings(_Section):

@@ -19,7 +19,7 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.data.frame import CANDLE_COLUMNS, Candle, Instrument, empty_candles
 from swellchart.data.health import FeedRow
-from swellchart.db import get_pool
+from swellchart.db import exact_connection, get_pool
 from swellchart.domain import FeedState, InstrumentKind, Timeframe
 
 # Advisory-lock namespace for per-instrument ingest locks.
@@ -46,6 +46,25 @@ class MarketReader(Protocol):
         ...
 
     def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None: ...
+
+    def data_version(self, instrument_id: int, tf: Timeframe) -> int:
+        """Counts the writes that changed bars behind the newest one (inserts, revisions and
+        deletes). Appends, and rewrites of the newest bar (a forming bucket), do not count. A
+        reader that kept the version of the data it analysed knows by comparing it whether
+        anything it used was revised or filled in since. 0 for a series never written."""
+        ...
+
+    def changes_since(
+        self, instrument_id: int, tf: Timeframe, version: int
+    ) -> list[datetime] | None:
+        """Where each bump after `version` starts: the ts_open of the oldest bar it changed, one
+        entry per bump. None when the log does not cover them (pruned, or `version` is not one
+        this series had): the reader must then assume everything changed."""
+        ...
+
+    def first_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None:
+        """ts_open of the oldest stored bar of the series, None for an empty one."""
+        ...
 
 
 class CandleSession(Protocol):
@@ -122,6 +141,43 @@ _UPSERT = (
     "h = excluded.h, l = excluded.l, c = excluded.c, v = excluded.v, "
     "contract_symbol = excluded.contract_symbol, is_spike = excluded.is_spike"
 )
+# Volume is not part of "same": a volume-only write changes nothing the swings or the waves use.
+_ROW = "(%s.o, %s.h, %s.l, %s.c, %s.contract_symbol, %s.is_spike)"
+
+
+def _same(a: str, b: str) -> str:
+    return f"{_ROW % ((a,) * 6)} is not distinct from {_ROW % ((b,) * 6)}"
+
+
+# The first bar of the loaded batch that is new or different, behind the newest stored bar
+# (%s = its ts); null when there is none.
+_BEHIND_CHANGED = (
+    "select min(l.ts_open) from candle_load l where l.ts_open < %s and not exists ("  # noqa: S608
+    "select 1 from candle c where c.instrument_id = %s and c.tf = %s and c.ts_open = l.ts_open "
+    f"and {_same('c', 'l')})"
+)
+# The first stored bar of [start, end) behind the newest stored bar that the loaded batch does not
+# repeat; null when there is none.
+_BEHIND_DROPPED = (
+    "select min(c.ts_open) from candle c "  # noqa: S608
+    "where c.instrument_id = %s and c.tf = %s and c.ts_open >= %s "
+    "and c.ts_open < %s and c.ts_open < %s and not exists ("
+    f"select 1 from candle_load l where l.ts_open = c.ts_open and {_same('c', 'l')})"
+)
+_BUMP_VERSION = (
+    "insert into candle_version (instrument_id, tf, version) values (%s, %s, 1) "
+    "on conflict (instrument_id, tf) do update set version = candle_version.version + 1 "
+    "returning version"
+)
+# Where each bump starts: the oldest bar it changed. A reader that kept a version reads the
+# changes since to find how far back its analysis is invalid. Kept 30 days.
+_LOG_CHANGE = (
+    "insert into candle_change (instrument_id, tf, version, first_ts) values (%s, %s, %s, %s)"
+)
+_PRUNE_CHANGES = (
+    "delete from candle_change where instrument_id = %s and tf = %s "
+    "and created_at < now() - interval '30 days'"
+)
 _FEED_COLUMNS = "instrument_id, cadence, last_bar_close, last_received_at, status, status_since"
 _RECORD_BAR = (
     "insert into feed_status (instrument_id, cadence, last_bar_close, last_received_at, "  # noqa: S608
@@ -131,6 +187,11 @@ _RECORD_BAR = (
     "last_received_at = excluded.last_received_at "
     f"returning {_FEED_COLUMNS}"
 )
+
+
+def _first(cur: Cursor[Any]) -> datetime | None:
+    row = cur.fetchone()
+    return None if row is None else row[0]
 
 
 def _frame(rows: list[tuple[Any, ...]]) -> pl.DataFrame:
@@ -189,7 +250,7 @@ class _PgSession:
     ) -> pl.DataFrame:
         rows = self._conn.execute(
             f"{_SELECT} where instrument_id = %s and tf = %s and ts_open >= %s and ts_open < %s "
-            "order by ts_open",
+            "order by candle.ts_open",
             [instrument_id, tf.value, start, end],
         ).fetchall()
         return _frame(rows)
@@ -199,7 +260,7 @@ class _PgSession:
     ) -> pl.DataFrame:
         rows = self._conn.execute(
             f"{_SELECT} where instrument_id = %s and tf = %s and ts_open < %s "
-            "order by ts_open desc limit %s",
+            "order by candle.ts_open desc limit %s",
             [instrument_id, tf.value, before, n],
         ).fetchall()
         return _frame(rows[::-1])
@@ -207,30 +268,57 @@ class _PgSession:
     def read_head(self, instrument_id: int, tf: Timeframe, start: datetime, n: int) -> pl.DataFrame:
         rows = self._conn.execute(
             f"{_SELECT} where instrument_id = %s and tf = %s and ts_open >= %s "
-            "order by ts_open limit %s",
+            "order by candle.ts_open limit %s",
             [instrument_id, tf.value, start, n],
         ).fetchall()
         return _frame(rows)
 
+    def _bump(
+        self, cur: Cursor[Any], instrument_id: int, tf: Timeframe, first_ts: datetime
+    ) -> None:
+        row = cur.execute(_BUMP_VERSION, [instrument_id, tf.value]).fetchone()
+        if row is None:
+            raise RuntimeError("the candle version was not bumped")
+        cur.execute(_LOG_CHANGE, [instrument_id, tf.value, row[0], first_ts])
+        cur.execute(_PRUNE_CHANGES, [instrument_id, tf.value])
+
     def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int:
         if bars.is_empty():
             return 0
+        newest = self.latest_ts(instrument_id, tf)
         with self._conn.cursor() as cur:
             n = _load(cur, bars)
+            if newest is not None:
+                first = _first(cur.execute(_BEHIND_CHANGED, [newest, instrument_id, tf.value]))
+                if first is not None:
+                    self._bump(cur, instrument_id, tf, first)
             cur.execute(_UPSERT, [instrument_id, tf.value])
         return n
 
     def replace_range(
         self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime, bars: pl.DataFrame
     ) -> None:
+        newest = self.latest_ts(instrument_id, tf)
         with self._conn.cursor() as cur:
+            if bars.is_empty():
+                cur.execute(_LOAD_TABLE)
+                cur.execute("truncate candle_load")
+            else:
+                _load(cur, bars)
+            if newest is not None:
+                changed = _first(cur.execute(_BEHIND_CHANGED, [newest, instrument_id, tf.value]))
+                dropped = _first(
+                    cur.execute(_BEHIND_DROPPED, [instrument_id, tf.value, start, end, newest])
+                )
+                found = [t for t in (changed, dropped) if t is not None]
+                if found:
+                    self._bump(cur, instrument_id, tf, min(found))
             cur.execute(
                 "delete from candle where instrument_id = %s and tf = %s "
                 "and ts_open >= %s and ts_open < %s",
                 [instrument_id, tf.value, start, end],
             )
             if not bars.is_empty():
-                _load(cur, bars)
                 cur.execute(_INSERT, [instrument_id, tf.value])
 
     def clear_holes(self, instrument_id: int, minutes: Sequence[datetime]) -> None:
@@ -257,34 +345,22 @@ class _PgSession:
             )
 
 
-class PostgresCandleStore:
-    """`MarketReader`, `CandleStore` and `FeedStore` on Postgres. The pool is looked up lazily, so
-    integration tests can pass their own."""
+class PgMarketReader:
+    """The `MarketReader` queries on one connection, so a caller that holds a transaction (the
+    swings step) reads on it and never takes a second connection from the pool."""
 
-    def __init__(self, pool: ConnectionPool | None = None) -> None:
-        self._given = pool
-
-    def _pool(self) -> ConnectionPool:
-        return self._given or get_pool()
-
-    @contextmanager
-    def session(self) -> Iterator[_PgSession]:
-        with self._pool().connection() as conn, conn.transaction():
-            yield _PgSession(conn)
-
-    # Reads ---------------------------------------------------------------------------------
+    def __init__(self, conn: Connection[Any]) -> None:
+        self._conn = conn
 
     def instruments(self) -> list[Instrument]:
-        with self._pool().connection() as conn:
-            rows = conn.execute(
-                "select id, key, symbol, venue, kind, tick_size, multiplier, session_profile_id, "
-                "watched from instrument order by id"
-            ).fetchall()
+        rows = self._conn.execute(
+            "select id, key, symbol, venue, kind, tick_size, multiplier, session_profile_id, "
+            "watched from instrument order by id"
+        ).fetchall()
         return [_instrument(r) for r in rows]
 
     def feed_states(self) -> dict[int, FeedRow]:
-        with self._pool().connection() as conn:
-            rows = conn.execute(f"select {_FEED_COLUMNS} from feed_status").fetchall()  # noqa: S608
+        rows = self._conn.execute(f"select {_FEED_COLUMNS} from feed_status").fetchall()  # noqa: S608
         return {r[0]: _feed_row(r) for r in rows}
 
     def read_candles(
@@ -305,11 +381,10 @@ class PostgresCandleStore:
             where.append("ts_open < %s")
             params.append(end)
         params.append(limit)
-        with self._pool().connection() as conn:
-            rows = conn.execute(
-                f"{_SELECT} where {' and '.join(where)} order by ts_open desc limit %s",
-                params,
-            ).fetchall()
+        rows = self._conn.execute(
+            f"{_SELECT} where {' and '.join(where)} order by candle.ts_open desc limit %s",
+            params,
+        ).fetchall()
         return _frame(rows)
 
     def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None:
@@ -317,6 +392,92 @@ class PostgresCandleStore:
         if frame.is_empty():
             return None
         return Candle(**frame.row(0, named=True))
+
+    def data_version(self, instrument_id: int, tf: Timeframe) -> int:
+        row = self._conn.execute(
+            "select version from candle_version where instrument_id = %s and tf = %s",
+            [instrument_id, tf.value],
+        ).fetchone()
+        return 0 if row is None else int(row[0])
+
+    def first_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None:
+        row = self._conn.execute(
+            "select min(ts_open) from candle where instrument_id = %s and tf = %s",
+            [instrument_id, tf.value],
+        ).fetchone()
+        return None if row is None else row[0]
+
+    def changes_since(
+        self, instrument_id: int, tf: Timeframe, version: int
+    ) -> list[datetime] | None:
+        rows = self._conn.execute(
+            "select version, first_ts from candle_change where instrument_id = %s and tf = %s "
+            "and version > %s order by version",
+            [instrument_id, tf.value, version],
+        ).fetchall()
+        if [r[0] for r in rows] != list(range(version + 1, version + 1 + len(rows))):
+            return None
+        if version + len(rows) != self.data_version(instrument_id, tf):
+            return None
+        return [r[1] for r in rows]
+
+
+class PostgresCandleStore:
+    """`MarketReader`, `CandleStore` and `FeedStore` on Postgres. The pool is looked up lazily, so
+    integration tests can pass their own."""
+
+    def __init__(self, pool: ConnectionPool | None = None) -> None:
+        self._given = pool
+
+    def _pool(self) -> ConnectionPool:
+        return self._given or get_pool()
+
+    @contextmanager
+    def session(self) -> Iterator[_PgSession]:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            yield _PgSession(conn)
+
+    # Reads ---------------------------------------------------------------------------------
+
+    def instruments(self) -> list[Instrument]:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).instruments()
+
+    def feed_states(self) -> dict[int, FeedRow]:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).feed_states()
+
+    def read_candles(
+        self,
+        instrument_id: int,
+        tf: Timeframe,
+        *,
+        start: datetime | None,
+        end: datetime | None,
+        limit: int,
+    ) -> pl.DataFrame:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).read_candles(
+                instrument_id, tf, start=start, end=end, limit=limit
+            )
+
+    def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).latest_bar(instrument_id, tf)
+
+    def data_version(self, instrument_id: int, tf: Timeframe) -> int:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).data_version(instrument_id, tf)
+
+    def first_ts(self, instrument_id: int, tf: Timeframe) -> datetime | None:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).first_ts(instrument_id, tf)
+
+    def changes_since(
+        self, instrument_id: int, tf: Timeframe, version: int
+    ) -> list[datetime] | None:
+        with exact_connection(self._pool()) as conn:
+            return PgMarketReader(conn).changes_since(instrument_id, tf, version)
 
     # Feed status ---------------------------------------------------------------------------
 
@@ -327,7 +488,7 @@ class PostgresCandleStore:
         cadence: timedelta,
         received_at: datetime,
     ) -> FeedRow:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             row = conn.execute(
                 _RECORD_BAR,
                 [instrument_id, cadence, last_bar_close, received_at, received_at],
@@ -344,7 +505,7 @@ class PostgresCandleStore:
         ref_id: str,
         payload: dict[str, Any],
     ) -> bool:
-        with self._pool().connection() as conn, conn.transaction():
+        with exact_connection(self._pool()) as conn, conn.transaction():
             changed = conn.execute(
                 "update feed_status set status = %s, status_since = %s "
                 "where instrument_id = %s and status <> %s returning 1",

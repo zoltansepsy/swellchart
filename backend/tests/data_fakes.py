@@ -10,7 +10,14 @@ from typing import Any
 
 import polars as pl
 
-from swellchart.data.frame import CANDLE_SCHEMA, Candle, Instrument, conform, empty_candles
+from swellchart.data.frame import (
+    CANDLE_COLUMNS,
+    CANDLE_SCHEMA,
+    Candle,
+    Instrument,
+    conform,
+    empty_candles,
+)
 from swellchart.data.health import FeedRow
 from swellchart.data.timeframes import DURATION
 from swellchart.domain import FeedState, InstrumentKind, Timeframe
@@ -99,6 +106,11 @@ class MemoryCandleStore:
         self.range_reads: list[tuple[int, datetime, datetime]] = []
         self.head_reads: list[tuple[int, datetime]] = []
         self.writes: list[tuple[int, list[datetime]]] = []
+        self.versions: dict[tuple[int, Timeframe], int] = {}
+        # The first changed bar of each bump, oldest bump first (the `candle_change` log).
+        self.change_log: dict[tuple[int, Timeframe], list[datetime]] = {}
+        # Rows `read_candles` returned, per timeframe: tests that bound the work read it.
+        self.rows_read: dict[Timeframe, int] = {}
 
     def add_instrument(self, inst: Instrument) -> None:
         self._instruments.append(inst)
@@ -128,11 +140,61 @@ class MemoryCandleStore:
             frame = frame.filter(pl.col("ts_open") >= start)
         if end is not None:
             frame = frame.filter(pl.col("ts_open") < end)
-        return frame.sort("ts_open", descending=True).head(limit)
+        out = frame.sort("ts_open", descending=True).head(limit)
+        self.rows_read[tf] = self.rows_read.get(tf, 0) + out.height
+        return out
 
     def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None:
         frame = self.read_candles(instrument_id, tf, start=None, end=None, limit=1)
         return None if frame.is_empty() else Candle(**frame.row(0, named=True))
+
+    def data_version(self, instrument_id: int, tf: Timeframe) -> int:
+        return self.versions.get((instrument_id, tf), 0)
+
+    def changes_since(
+        self, instrument_id: int, tf: Timeframe, version: int
+    ) -> list[datetime] | None:
+        log = self.change_log.get((instrument_id, tf), [])
+        if not 0 <= version <= len(log):
+            return None
+        return log[version:]
+
+    def _rows(self, frame: pl.DataFrame) -> dict[datetime, tuple[Any, ...]]:
+        # Volume does not count as a change.
+        return {
+            row[0]: row
+            for row in frame.select(*[c for c in CANDLE_COLUMNS if c != "v"]).iter_rows()
+        }
+
+    def _note_changes(
+        self,
+        instrument_id: int,
+        tf: Timeframe,
+        new: pl.DataFrame,
+        window: tuple[datetime, datetime] | None,
+    ) -> None:
+        """Bump the version when a write changes bars behind the newest stored one (the rule of
+        PostgresCandleStore): `window` is the replaced range, or None for an upsert."""
+        old = self.bars.get((instrument_id, tf), empty_candles())
+        if old.is_empty():
+            return
+        newest = old["ts_open"].max()
+        before, after = self._rows(old), self._rows(conform(new)) if not new.is_empty() else {}
+        changed = [
+            ts
+            for ts, row in after.items()
+            if ts < newest and before.get(ts) != row  # type: ignore[operator]
+        ]
+        if window is not None:
+            changed += [
+                ts
+                for ts in before
+                if ts < newest and window[0] <= ts < window[1] and ts not in after  # type: ignore[operator]
+            ]
+        if changed:
+            key = (instrument_id, tf)
+            self.versions[key] = self.versions.get(key, 0) + 1
+            self.change_log.setdefault(key, []).append(min(changed))
 
     # CandleStore / CandleSession -----------------------------------------------------------
 
@@ -172,6 +234,7 @@ class MemoryCandleStore:
         return frame.filter(pl.col("ts_open") < before).tail(n)
 
     def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int:
+        self._note_changes(instrument_id, tf, bars, None)
         old = self.bars.get((instrument_id, tf), empty_candles())
         if tf is Timeframe.M1:
             self.writes.append((instrument_id, bars["ts_open"].to_list()))
@@ -181,6 +244,7 @@ class MemoryCandleStore:
     def replace_range(
         self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime, bars: pl.DataFrame
     ) -> None:
+        self._note_changes(instrument_id, tf, bars, (start, end))
         old = self.bars.get((instrument_id, tf), empty_candles())
         keep = old.filter((pl.col("ts_open") < start) | (pl.col("ts_open") >= end))
         self.bars[(instrument_id, tf)] = conform(pl.concat([keep, conform(bars)]))

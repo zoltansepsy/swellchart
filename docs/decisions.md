@@ -3,6 +3,147 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Swing detection, review round 2 (#12)
+
+- **1m bars are read in bounded windows.** `MinuteOrder` reads the 1m bars of the asked bar and
+  the 7 days after it, and replaces that window when a bar outside it is asked, so a feed over
+  years of 1m history holds one week of it at a time (10,080 rows) instead of all of it. Each
+  decision is kept for the run, so the second and third level read nothing. The series' first
+  stored 1m bar is read once per run: bars before it never query (the minutes are gone) and use
+  the stored order, else the OHLC rule. #11 will move older 1m bars out of Postgres; this stays
+  correct when it does.
+- **The minutes win over a stored order.** When a bar's minutes are stored they decide, and the
+  order is saved again if it changed (`bar_order`). The stored order is for bars whose minutes
+  are gone. A late minute that reaches a bar's high or low changes no candle value, so it moves
+  no version, but a later rebuild now sees it.
+- **A revision resumes from a checkpoint, not from the start.**
+  - `candle_change (instrument_id, tf, version, first_ts)` (migration `20261222000701`) records,
+    for every version bump, the oldest bar the write changed. Only a different o, h, l, c, spike
+    flag or contract counts: volume-only writes bump nothing, so they cost swings nothing. The
+    log keeps 30 days; a reader whose version is older than the log starts over.
+  - `swing_checkpoint` (migration `20261222000702`) holds a level's whole state after the last bar
+    of each UTC day, written when the next day's first bar is fed, kept 30 days behind the level's
+    last bar.
+  - A level whose stored version differs takes `first` = the oldest change since that version
+    (for BTC on 1d and 1w, of the Bitstamp history series too: the level stores both versions).
+    If `first` is after the last processed bar, nothing it used changed: it goes on incrementally.
+    Otherwise it restores the latest checkpoint before `first` (and not after the dispatched bar),
+    deletes its pivots confirmed after that checkpoint's bucket end and its provisional, drops the
+    newer checkpoints and replays the bars after it up to the newest bar it had reached. With no
+    such checkpoint (a backfill, a revision over 30 days old) it rebuilds from the first bar.
+    Consumers see `rebuilt`, as for a full rebuild.
+  - A rebuild also writes the checkpoints of its last 30 days. No checkpoint is taken between two
+    bars of one bucket (a futures roll week has two segments in one), and a restore with no bar
+    after it takes the rebuild path.
+  - The bars an incremental run feeds are read inside the session, after the version read.
+  - `read_candles` and `read_tail` order by `candle.ts_open`, not the output alias, so the primary
+    key's index order is used instead of a sort of the whole series.
+- **`candle_version` accepts `1d_session`,** like `candle`, so a write to that series can bump it.
+- **Every Postgres store opens its connections through `exact_connection`** now, #42's included
+  (backfill progress, perp facts, dispatch watermarks, the settings stores).
+
+## 2026-12-21 · Swing detection (M3·1, #12)
+
+- **Sensitivity → degree → price scale.** Coarse uses the timeframe's higher default degree and
+  medium its lower one (spec: Degrees and timeframes). Fine checks subwaves, so it sits one degree
+  below medium, with Minuette as the floor (the owner confirmed this default). The scale is
+  `waves.price_scale[degree]`. By default only 1w coarse and medium and 1d coarse are log.
+- **Thresholds.**
+  - The ZigZag reads only `swings.sensitivity` (per timeframe). `swings.atr_multiples` and
+    `swings.percent_levels` are the spec's menu and are not read.
+  - Values are validated ("6atr", "35%": positive, percent below 100), so a bad value cannot stop
+    the worker.
+- **Percent thresholds are not log-symmetric (owner decision).** A threshold of X% means price
+  moves X% from the extreme, in price terms, in either direction: a high is confirmed after a fall
+  to `high × (1 − X)` or lower, a low after a rise to `low × (1 + X)` or higher. This is the usual
+  ZigZag convention, and it is the same on a log level and a linear one. So a 35% level confirms a
+  high after a 35% fall, not after a 25.9% fall. The degree's scale still applies to ATR-mode
+  thresholds and to every length and ratio measured from the pivots later (Fibonacci, #19).
+- **ATR mode measures in the level's scale.** A linear level uses ATR(14) of prices and compares
+  price differences. A log level uses ATR(14) of ln prices (TR from ln h, ln l and the previous
+  ln close) and compares ln-price moves.
+- **The ATR threshold is fixed when an extreme is set (owner decision).** It is k × ATR(14)
+  including the bar that set the extreme, so a later ATR change neither confirms nor delays it. The
+  alternative, the current bar's ATR, could confirm a pivot without price moving. Reversals are
+  inclusive, with a relative tolerance of 1e-9 for float noise.
+- **One pivot per bar, confirmed only by a later bar.**
+  - `confirmed_at` is the confirming bar's close time (its bucket end), not its open. That is when
+    the worker knows, so `confirmed_at <= T` is safe at any T, also inside a higher bar.
+  - A swing that starts and ends inside one bar is dropped: it is below the timeframe's resolution.
+- **Intrabar order.**
+  - It is used only when the order changes the result: a bar that extends the provisional extreme
+    and also reverses it by the threshold (before the first pivot, a bar where the two orders
+    differ).
+  - The order comes from the bar's 1m data: non-spike minutes of the bar's contract run, comparing
+    the first minute at the bar's high with the first at its low.
+  - When the 1m data cannot decide (missing, holes, both in one minute), the open's proximity
+    decides: an open nearer the high means the high came first; with the open exactly in the
+    middle, a bearish bar counts as high-first. This is a common backtesting convention.
+  - 1m bars stay in Postgres for 90 days; the order decided while they exist is stored (below), so
+    only bars that were never decided from 1m data use this rule until #11's archive reader exists.
+- **The start.** No pivot exists until the first reversal: the highest high and the lowest low are
+  tracked, and the first one reversed becomes the first pivot. In ATR mode, the first 13 non-spike
+  bars only warm up the ATR. Until the first pivot there is no provisional extreme.
+- **Spike bars** are skipped completely: no extremes, no confirmations, no ATR update.
+- **Storage.**
+  - `pivot` holds every confirmed pivot and one provisional row (`confirmed_at` null) per level.
+  - The new `swing_state` table (migration `20261222000700`) holds the ZigZag state in float
+    columns, so the incremental update resumes bit-exactly. Connections ask for
+    `extra_float_digits = 3`, because a server may send floats with only 15 digits.
+  - Writes take advisory lock (7, instrument × timeframe).
+- **When a level is recomputed from the start:**
+  - no state;
+  - a changed threshold, scale, ATR period or algorithm version (`ZIGZAG_VERSION`);
+  - the candle **data version** moved (see below) or the last processed bar's values changed, and
+    no checkpoint lies before the oldest change (otherwise the level resumes from one: 2026-12-22);
+  - the data window not reaching the last processed bar (downtime).
+
+  Otherwise only the new bars are fed. A bucket dispatched again with unchanged data costs nothing.
+  A rebuild reads every closed bar up to the newest one the level had reached, not just the
+  analysis window.
+- **The candle data version** (new table `candle_version`, migration `20261222000701`, kept by
+  `CandleSession.upsert` and `replace_range`, so every writer is covered). It counts writes that
+  change bars **behind the newest stored bar** of a series: an insert (a backfill, in any
+  direction), a revised value or a delete. Appends and rewrites of the newest bar (a forming
+  bucket) do not count, and a write that stores what is already there does not count. Each level
+  stores the versions it was built from (the BTC wave series' and its Bitstamp history's) and a
+  fingerprint of its last bar, which covers a revision of the newest bar. A different version
+  makes the level look up where the oldest change is: after its last bar it feeds on, else it
+  resumes from a checkpoint, else it rebuilds (2026-12-22). A burst of revisions (one spike
+  recheck revises about 14 buckets) is handled once: the first dispatch replays, and the rest see
+  the stored version. The bars an incremental run feeds are read inside the session, after the
+  version, so a write between the data step and the session is fed and not lost.
+- **Dispatch as of an older bar.** The result is as of the dispatched bar, with no look-ahead. But
+  the stored table never moves backwards: a rebuild keeps feeding to the newest bar the level had
+  reached, and an unchanged older bucket changes nothing (its provisional extreme is derived from
+  the last pivot confirmed by then).
+- **Locks and connections.** The swings step takes advisory lock (7, instrument × timeframe), one
+  per series, and does every read on the session's own connection, because a second pool
+  connection under a lock can starve the pool (as the ingest service already notes).
+- **Intrabar orders are persisted.** An order decided from stored 1m bars is saved in `bar_order`
+  (with the bar's high and low it was decided for) and used when the bar's 1m bars are gone, so results as of
+  an earlier time stay the same after the 1m bars are deleted. A revised bar is decided again.
+  Bars with no 1m data and no stored order use the OHLC rule and are not saved. The 1m bars are
+  read in bounded windows (see 2026-12-22).
+- **Float reads.** Every Postgres store opens its connections through `db.exact_connection`, which
+  sets `extra_float_digits = 3` for the transaction: the local Supabase stack sends floats with 15
+  digits, so 100.00000000000001 came back as 100.0. Reads stay text, which is exact with that
+  setting; only the pivot `COPY` of a rebuild is binary (the fastest way in).
+- **The `swings` step result:** per level, the pivots confirmed by `as_of` inside the analysis
+  window, the provisional extreme, the pivots this run confirmed, and whether it rebuilt.
+  `any_new_pivot` tells the wave search to rerun.
+- **For #9 and #10:** dispatch a bucket when it closes, and a revised older bucket as its own run.
+  Repeats and retries with unchanged data are free; a revision replays once, from a checkpoint.
+- **`GET /pivots`** (new; added to the spec's API table).
+  - It takes `instrument`, `tf` (15m and above), an optional `sensitivity`, `start`/`end`
+    (half-open), `as_of` and `limit` (default 1000, max 5000; the latest ones, oldest first, with
+    `has_more`).
+  - Without `as_of` it includes the provisional extreme, flagged. With `as_of` it returns only
+    pivots confirmed by then.
+  - Each level carries the threshold its pivots were computed with, its degree and its scale.
+- **No Realtime event for pivots** yet: the chart refetches `/pivots` when its timeframe gets a new
+  bar. #18 can add a `pivot` event type if that is not enough.
+
 ## 2026-12-22 · Dispatch follow-ups (#9)
 
 - **A batch of runs ends at the newest `as_of`.** After a lane's batch, a timeframe whose last
@@ -154,7 +295,7 @@ are the planner's, in place until the owner changes them.
     `changes[tf].closed`, `changes[tf].revised` (late minutes, spike flags that flipped, holes
     filled by the re-fetch, `reflagged`), and the same for each `rechecked` peer and each ingest
     `repair_holes` returns. Closed and revised bars are dispatched, with `as_of` the bar's end;
-    unchanged bars never are (swing detection, #12, rebuilds on every revision).
+    unchanged bars never are (swing detection, #12, replays from a checkpoint on a revision).
   - **A revision is never folded into a newer bar.** Per instrument and timeframe a lane keeps the
     newest pending close and, separately, the oldest pending revision of an older bucket. The
     revision runs first with its own `as_of`, then the close: a step that works incrementally from

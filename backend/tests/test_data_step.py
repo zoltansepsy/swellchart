@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import polars as pl
 import pytest
 
-from swellchart.data.step import BarData, LoadBars, compose_history
+from swellchart.data.step import BarData, LoadBars, compose_history, load_closed_bars
 from swellchart.domain import Timeframe
 from swellchart.pipeline import BarClose, run_bar_close
 from swellchart.settings import AnalysisSettings
@@ -47,6 +47,18 @@ def test_at_most_the_lookback_is_loaded() -> None:
     data = LoadBars(reader=store)(bar_close(BINANCE.key, Timeframe.H1, T0 + 200 * HOUR, settings))
     assert data.bars.height == 100
     assert data.bars["ts_open"][-1] == T0 + 149 * HOUR
+
+
+def test_no_lookback_loads_every_closed_bar() -> None:
+    store = MemoryCandleStore()
+    bars = minute_bars(T0, [(1.0, 2.0, 1.0, 1.5)] * 150, tf=Timeframe.H1)
+    with store.session() as s:
+        s.upsert(BINANCE.id, Timeframe.H1, bars)
+    settings = AnalysisSettings.from_overrides({"data": {"analysis_lookback_bars": 100}})
+    as_of = T0 + 150 * HOUR
+    kept = load_closed_bars(store, BINANCE.key, Timeframe.H1, as_of, settings.data, lookback=100)
+    every = load_closed_bars(store, BINANCE.key, Timeframe.H1, as_of, settings.data, lookback=None)
+    assert (kept.bars.height, every.bars.height) == (100, 150)
 
 
 def test_a_roll_segment_inside_a_bucket_closes_with_its_bucket() -> None:

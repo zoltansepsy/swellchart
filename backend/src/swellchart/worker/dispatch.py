@@ -16,7 +16,7 @@ from swellchart.data.resample import BarChanges
 from swellchart.data.service import IngestResult
 from swellchart.data.store import MarketReader
 from swellchart.data.timeframes import DURATION, ORDER, Bucket, bucket_start
-from swellchart.db import get_pool
+from swellchart.db import exact_connection, get_pool
 from swellchart.domain import Timeframe
 from swellchart.pipeline import BarClose, run_bar_close
 from swellchart.settings import AnalysisSettings
@@ -61,14 +61,14 @@ class PostgresWatermarkStore:
         return self._given or get_pool()
 
     def load(self) -> dict[tuple[int, Timeframe], datetime]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 "select instrument_id, tf, as_of from dispatch_watermark where as_of is not null"
             ).fetchall()
         return {(r[0], Timeframe(r[1])): r[2] for r in rows}
 
     def save(self, instrument_id: int, tf: Timeframe, as_of: datetime, now: datetime) -> None:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             conn.execute(
                 "insert into dispatch_watermark (instrument_id, tf, as_of, updated_at) "
                 "values (%s, %s, %s, %s) on conflict (instrument_id, tf) do update set "
@@ -78,7 +78,7 @@ class PostgresWatermarkStore:
             )
 
     def load_revisions(self) -> dict[tuple[int, Timeframe], datetime]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 "select instrument_id, tf, revised_from from dispatch_watermark "
                 "where revised_from is not null"
@@ -88,7 +88,7 @@ class PostgresWatermarkStore:
     def save_revision(
         self, instrument_id: int, tf: Timeframe, revised_from: datetime, now: datetime
     ) -> None:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             conn.execute(
                 "insert into dispatch_watermark (instrument_id, tf, revised_from, updated_at) "
                 "values (%s, %s, %s, %s) on conflict (instrument_id, tf) do update set "
@@ -100,7 +100,7 @@ class PostgresWatermarkStore:
     def clear_revision(
         self, instrument_id: int, tf: Timeframe, ran: datetime, now: datetime
     ) -> None:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             conn.execute(
                 "update dispatch_watermark set revised_from = null, updated_at = %s "
                 "where instrument_id = %s and tf = %s and revised_from = %s",

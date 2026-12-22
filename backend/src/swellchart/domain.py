@@ -65,6 +65,14 @@ class PivotKind(StrEnum):
     LOW = "L"
 
 
+class Sensitivity(StrEnum):
+    # A ZigZag reversal threshold per timeframe (spec: Sensitivity levels per timeframe). The
+    # definition order is the order of the tuples in `SwingSettings.sensitivity`.
+    COARSE = "coarse"
+    MEDIUM = "medium"
+    FINE = "fine"
+
+
 class Degree(StrEnum):
     CYCLE = "Cycle"
     PRIMARY = "Primary"
