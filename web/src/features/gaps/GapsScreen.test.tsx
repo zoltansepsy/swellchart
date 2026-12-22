@@ -55,18 +55,60 @@ describe('the drawer ledger', () => {
     expect(path).not.toContain('instrument=')
   })
 
-  it('keeps a CME market of the shared filter', async () => {
-    useLedger.setState({ kind: 'fvg', market: 'BTC@cme-continuous' })
-    const calls = fakeApi({})
+  it('has its own filters: picking a market there leaves the screen alone, reset resets only them', async () => {
+    useLedger.setState({ kind: 'fvg', market: 'BTCUSDT@binance-spot', fvgTf: '1h' })
+    const before = useLedger.getState()
+    const calls = fakeApi({
+      [`GET ${pathFor({ ...DEFAULT_LEDGER, kind: 'cme', market: 'all' })}`]: [
+        200,
+        gapPage(ledgerGaps().filter((g) => g.kind !== 'fvg')),
+      ],
+      [`GET ${pathFor({ ...DEFAULT_LEDGER, kind: 'cme', market: 'ES@cme-continuous' })}`]: [
+        200,
+        gapPage([]),
+      ],
+    })
     render(
       <Providers>
         <GapLedgerPanel />
       </Providers>,
     )
-    await waitFor(() => expect(calls.some((c) => c.path.startsWith('/gaps'))).toBe(true))
-    expect(calls.find((c) => c.path.startsWith('/gaps'))!.path).toContain(
-      'instrument=BTC%40cme-continuous',
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Market' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'ES' }))
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.path.startsWith('/gaps') && c.path.includes('instrument=ES%40cme-continuous'),
+        ),
+      ).toBe(true),
     )
+    expect(useLedger.getState().market).toBe(before.market)
+    expect(useLedger.getState().kind).toBe('fvg')
+    // Nothing it shows is off its default except the market: Reset puts that back, not the screen's.
+    await userEvent.click(await screen.findByRole('button', { name: 'Reset filters' }))
+    expect(useLedger.getState().kind).toBe('fvg')
+    expect(useLedger.getState().fvgTf).toBe('1h')
+  })
+
+  it('does not call the drawer filtered when only the screen is on a non-default FVG timeframe', async () => {
+    useLedger.setState({ kind: 'fvg', fvgTf: '1h' })
+    fakeApi({ [`GET ${pathFor({ ...DEFAULT_LEDGER, kind: 'cme' })}`]: [200, gapPage([])] })
+    render(
+      <Providers>
+        <GapLedgerPanel />
+      </Providers>,
+    )
+    expect(await screen.findByRole('heading', { name: 'No gaps yet' })).toBeInTheDocument()
+  })
+})
+
+describe('the screen ledger', () => {
+  it('falls back to all when the stored market is not one of the kind’s markets', async () => {
+    useLedger.setState({ kind: 'fvg', market: 'ES@cme-continuous' })
+    const calls = fakeApi({})
+    renderScreen(() => {})
+    await waitFor(() => expect(calls.some((c) => c.path.startsWith('/gaps?'))).toBe(true))
+    expect(calls.find((c) => c.path.startsWith('/gaps?'))!.path).not.toContain('instrument=')
   })
 })
 

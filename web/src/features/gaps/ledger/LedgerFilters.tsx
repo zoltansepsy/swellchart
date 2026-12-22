@@ -102,6 +102,8 @@ interface Props {
   markets: GapMarkets
   instruments: readonly Instrument[]
   showMinorSetting: boolean
+  /** Where changes go: the shared store on the screen, the drawer's own state in the drawer. */
+  onChange: (patch: Partial<Filters>) => void
 }
 
 export function LedgerFilters({
@@ -112,8 +114,8 @@ export function LedgerFilters({
   markets,
   instruments,
   showMinorSetting,
+  onChange: set,
 }: Props) {
-  const set = useLedger((s) => s.setFilters)
   const setColumn = useLedger((s) => s.setSort)
   const setDir = useLedger((s) => s.setSortDir)
   const minorId = useId()

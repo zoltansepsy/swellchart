@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Layers } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 
 import { useLayout } from '@/app/layout'
 import { EmptyState } from '@/components/EmptyState'
@@ -12,8 +12,14 @@ import { selectGap, useGapList } from '@/features/gaps/api'
 import { marketLabel } from '@/features/gaps/format'
 import { GapCards } from '@/features/gaps/ledger/GapCards'
 import { GapTable } from '@/features/gaps/ledger/GapTable'
-import { LedgerFilters } from '@/features/gaps/ledger/LedgerFilters'
-import { isDefaultLedger, ledgerQuery, sortGaps } from '@/features/gaps/ledger/model'
+import { LedgerFilters as LedgerFiltersBar } from '@/features/gaps/ledger/LedgerFilters'
+import {
+  DEFAULT_LEDGER,
+  isDefaultLedger,
+  ledgerQuery,
+  sortGaps,
+  type LedgerFilters,
+} from '@/features/gaps/ledger/model'
 import { useLedger } from '@/features/gaps/ledger/store'
 import { useGapMarkets, useShowMinorGaps } from '@/features/gaps/settings'
 import { formatClock } from '@/lib/format'
@@ -27,7 +33,7 @@ const NUMBER = new Intl.NumberFormat('en-US')
 export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
   const client = useQueryClient()
   const filters = useLedger()
-  const { sort, reset } = filters
+  const { sort, reset, setFilters } = filters
   const showMinor = useShowMinorGaps()
   const markets = useGapMarkets()
   const instrumentList = useInstruments().data
@@ -37,15 +43,34 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
   const inspectorOpen = useUi((s) => s.inspectorOpen)
   const selection = useUi((s) => s.selection)
   const selectedId = selection?.kind === 'gap' ? selection.id : null
-  // The drawer is always the CME ledger: a market of the screen's FVG view would list nothing.
-  const effective =
-    variant === 'drawer' && filters.kind !== 'cme'
-      ? {
-          ...filters,
-          kind: 'cme' as const,
-          market: markets.cme.includes(filters.market) ? filters.market : ('all' as const),
-        }
-      : filters
+  // The drawer is always the CME ledger, with its own market, status and minor filters (not kept,
+  // never written to the screen's): a market of the screen's FVG view would list nothing there.
+  const [local, setLocal] = useState<Pick<LedgerFilters, 'market' | 'status' | 'minor'>>({
+    market: DEFAULT_LEDGER.market,
+    status: DEFAULT_LEDGER.status,
+    minor: DEFAULT_LEDGER.minor,
+  })
+  const drawer = variant === 'drawer'
+  const kind = drawer ? 'cme' : filters.kind
+  // A stored market that is not one of this kind's markets falls back to all.
+  const known = kind === 'cme' ? markets.cme : markets.fvg
+  const base = drawer ? { ...DEFAULT_LEDGER, ...local } : filters
+  const effective: LedgerFilters = {
+    ...base,
+    kind,
+    market: base.market === 'all' || known.includes(base.market) ? base.market : 'all',
+  }
+  const onChange = drawer
+    ? (patch: Partial<LedgerFilters>) => setLocal((l) => ({ ...l, ...patch }))
+    : setFilters
+  const resetFilters = drawer
+    ? () =>
+        setLocal({
+          market: DEFAULT_LEDGER.market,
+          status: DEFAULT_LEDGER.status,
+          minor: DEFAULT_LEDGER.minor,
+        })
+    : reset
   const query = useGapList(ledgerQuery(effective, showMinor), { refetchInterval: 60_000 })
   const nameFor = useMemo(
     () => (key: string) => marketLabel(key, instruments).symbol,
@@ -66,7 +91,7 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
       title={defaults ? 'No gaps yet' : 'No gaps match these filters'}
       action={
         defaults ? undefined : (
-          <Button variant="outline" onClick={reset}>
+          <Button variant="outline" onClick={resetFilters}>
             Reset filters
           </Button>
         )
@@ -85,7 +110,7 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
         variant === 'screen' && inspectorOpen && 'xl:pr-84',
       )}
     >
-      <LedgerFilters
+      <LedgerFiltersBar
         variant={variant}
         filters={effective}
         sort={sort}
@@ -93,6 +118,7 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
         markets={markets}
         instruments={instruments}
         showMinorSetting={showMinor}
+        onChange={onChange}
       />
       <QueryStates<GapPage>
         query={query}
