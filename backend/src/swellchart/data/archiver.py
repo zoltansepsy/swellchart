@@ -135,11 +135,16 @@ class OneMinuteArchiver:
             self._storage.check_bucket()
             instruments = self._candles.instruments()
             ids = {i.key: i.id for i in instruments}
+            continuous = self._store.continuous_ids()
             reports: list[MonthReport] = []
             for inst in instruments:
                 if keys is not None and inst.key not in keys:
                     continue
                 guard = {inst.id} | {ids[k] for k in s.spike_peers.get(inst.key, []) if k in ids}
+                if inst.id in continuous:
+                    # A CME backfill step locks the continuous series and every contract; a
+                    # contract first created during a step is only reached through the series.
+                    guard.add(continuous[inst.id])
                 reports.extend(
                     self._instrument(inst, limit, cutoff, guard, delete, replace_corrupt, s)
                 )

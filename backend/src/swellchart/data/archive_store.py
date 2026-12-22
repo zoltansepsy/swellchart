@@ -17,14 +17,14 @@ from typing import Any, Protocol
 
 import polars as pl
 import psycopg
-from psycopg import Connection, sql
+from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 from psycopg_pool import ConnectionPool
 
 from swellchart.data.archive import ArchivedMonth, ArchiveError, covers, month_of
 from swellchart.data.frame import empty_candles
 from swellchart.data.store import LOCK_NAMESPACE
-from swellchart.db import get_pool
+from swellchart.db import exact_connection, get_pool
 from swellchart.env import get_env
 
 BACKFILL_LOCK_NAMESPACE = 11  # held by a running backfill step
@@ -61,6 +61,10 @@ class DeleteOutcome:
 class ArchiveStore(Protocol):
     def run_lock(self) -> AbstractContextManager[bool]:
         """True when this run holds the (single) archive lock."""
+        ...
+
+    def continuous_ids(self) -> dict[int, int]:
+        """Instrument id of each per-contract series -> id of its continuous series."""
         ...
 
     def first_minute(self, instrument_id: int) -> datetime | None: ...
@@ -110,15 +114,6 @@ def _minute_frame(rows: list[tuple[Any, ...]]) -> pl.DataFrame:
 
 def _archived(row: tuple[Any, ...]) -> ArchivedMonth:
     return ArchivedMonth(*row)
-
-
-@contextmanager
-def _exact(pool: ConnectionPool) -> Iterator[Connection[Any]]:
-    """One connection and transaction with floats sent exactly: the local Supabase stack runs with
-    extra_float_digits = 0, which rounds prices to 15 digits."""
-    with pool.connection() as conn, conn.transaction():
-        conn.execute("set local extra_float_digits = 3")
-        yield conn
 
 
 def _database_url() -> str:
@@ -220,8 +215,15 @@ class PostgresArchiveStore:
 
     # Reads ---------------------------------------------------------------------------------
 
+    def continuous_ids(self) -> dict[int, int]:
+        with exact_connection(self._pool()) as conn:
+            rows = conn.execute(
+                "select instrument_id, continuous_id from futures_contract"
+            ).fetchall()
+        return {int(r[0]): int(r[1]) for r in rows}
+
     def first_minute(self, instrument_id: int) -> datetime | None:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             row = conn.execute(
                 "select min(ts_open) from candle where instrument_id = %s and tf = '1m'",
                 [instrument_id],
@@ -229,7 +231,7 @@ class PostgresArchiveStore:
         return None if row is None else row[0]
 
     def count_minutes(self, instrument_id: int, start: datetime | None, end: datetime) -> int:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             row = conn.execute(
                 "select count(*) from candle where instrument_id = %s and tf = '1m' "
                 "and (%s::timestamptz is null or ts_open >= %s) and ts_open < %s",
@@ -238,12 +240,12 @@ class PostgresArchiveStore:
         return 0 if row is None else int(row[0])
 
     def read_minutes(self, instrument_id: int, start: datetime, end: datetime) -> pl.DataFrame:
-        with _exact(self._pool()) as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(_SELECT_MINUTES, [instrument_id, start, end]).fetchall()
         return _minute_frame(rows)
 
     def archived(self, instrument_id: int) -> list[ArchivedMonth]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 f"select {_ARCHIVE_COLUMNS} from candle_archive "  # noqa: S608
                 "where instrument_id = %s order by month",
@@ -252,7 +254,7 @@ class PostgresArchiveStore:
         return [_archived(r) for r in rows]
 
     def archived_month(self, instrument_id: int, month: date) -> ArchivedMonth | None:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             row = conn.execute(
                 f"select {_ARCHIVE_COLUMNS} from candle_archive "  # noqa: S608
                 "where instrument_id = %s and month = %s",
@@ -273,7 +275,7 @@ class PostgresArchiveStore:
             row.content_sha256,
             row.verified_at,
         ]
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             if replaces is None:
                 done = conn.execute(
                     "insert into candle_archive (instrument_id, month, object_path, row_count, "
@@ -304,7 +306,7 @@ class PostgresArchiveStore:
         quiet_minutes: int,
     ) -> DeleteOutcome:
         start = month_of(month)
-        with _exact(self._pool()) as conn:
+        with exact_connection(self._pool()) as conn:
             # Serialise with every ingest and rebuild of this instrument.
             conn.execute(
                 "select pg_advisory_xact_lock(%s::int, %s::int)", [LOCK_NAMESPACE, instrument_id]
@@ -369,7 +371,7 @@ class PostgresArchiveStore:
     # Compaction ----------------------------------------------------------------------------
 
     def months_to_compact(self, before: datetime) -> list[date]:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 "select month from candle_compaction "
                 "where (month + interval '1 month') at time zone 'UTC' <= %s "
@@ -380,7 +382,7 @@ class PostgresArchiveStore:
 
     def compact_month(self, month: date, *, lock_timeout_s: float) -> bool:
         refuse_transaction_pooler(_conninfo(self._pool()))
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             found = conn.execute(
                 "select partition_schema, partition_table, table_exists "
                 "from partman.show_partition_name('public.candle', %s)",

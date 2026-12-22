@@ -116,10 +116,14 @@ class MemoryArchiveStore:
         self.compaction: dict[date, tuple[int, int | None]] = {}
         self.compactions: list[date] = []
         self.busy_partitions: set[date] = set()
+        self.continuous: dict[int, int] = {}
 
     @contextmanager
     def run_lock(self) -> Iterator[bool]:
         yield self.run_lock_free
+
+    def continuous_ids(self) -> dict[int, int]:
+        return dict(self.continuous)
 
     def _frame(self, instrument_id: int) -> pl.DataFrame:
         return self.candles.bars.get((instrument_id, Timeframe.M1), empty_candles())

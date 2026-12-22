@@ -329,6 +329,21 @@ def test_a_backfill_of_a_peer_blocks_the_delete_but_not_the_archive() -> None:
     assert scene.minutes()["ts_open"].min() == CUTOFF
 
 
+def test_a_contract_is_not_deleted_while_its_continuous_series_is_backfilled() -> None:
+    scene = make_scene()
+    scene.candles.bars[(CME_ES.id, Timeframe.M1)] = hourly_bars(START, NOW, price=5000)
+    scene.store.continuous = {CME_ES.id: BYBIT.id}
+    scene.store.busy = {BYBIT.id}
+    run = scene.run(keys=[CME_ES.key])
+    es = [r for r in run.months if r.instrument == CME_ES.key]
+    assert es
+    assert sum(r.deleted for r in es) == 0
+    assert any(r.note == "backfill running" for r in es)
+    scene.store.busy = set()
+    scene.run(keys=[CME_ES.key])
+    assert scene.candles.bars[(CME_ES.id, Timeframe.M1)]["ts_open"].min() == CUTOFF
+
+
 def test_an_instrument_without_peers_is_deleted_normally() -> None:
     scene = make_scene()
     scene.candles.bars[(CME_ES.id, Timeframe.M1)] = hourly_bars(START, NOW, price=5000)

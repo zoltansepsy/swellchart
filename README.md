@@ -134,9 +134,12 @@ Once a key exists, in this order:
 2. `cme check` compares each contract's tick size and multiplier with the instruments. Fix any `MISMATCH`
    with a migration before going on. It also shows where Databento's data ends.
 3. `cme backfill --estimate` prints and logs the cost. Record the figure in `docs/decisions.md`.
-4. Decide the budget, then `cme backfill --max-cost <total>`, ideally after the Parquet archive (#11) trims
-   1m bars: five products' continuous and per-contract 1m series since 2017 are roughly 30 to 40 million
-   rows, 4 to 6 GB with indexes. It takes hours and can be stopped and resumed.
+4. Decide the budget, then `cme backfill --max-cost <total>`. Backfill `BTC@cme-continuous` first, before
+   the first Parquet archive run (#11) deletes Binance's and Bybit's old 1m bars: its spike check reads
+   those peers from Postgres, and CME BTC minutes older than 90 days are not spike-checked otherwise. The
+   other products can be backfilled after the archive trims 1m bars: five products' continuous and
+   per-contract 1m series since 2017 are roughly 30 to 40 million rows, 4 to 6 GB with indexes. It takes
+   hours and can be stopped and resumed.
 5. Deploy the worker with the key, and check `cme status`.
 
 ## 1m archive

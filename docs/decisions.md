@@ -40,7 +40,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   of the lowest higher timeframe lies wholly after the last base bar's bucket (the later 1m bars
   are gone), only the buckets that the remaining base bars cover completely are replaced. Together
   with the Monday cutoff this keeps a rebuild from destroying higher bars whose 1m bars are
-  archived, as long as the delete leaves no gap: a run deletes no month of an instrument after
+  archived, as long as nothing re-inserts minutes around a gap: a run deletes no month of an instrument after
   one in which rows older than the cutoff remain (a failed upload, a corrupt archive, a skipped
   delete); later months are still archived, and the next run catches up. Without that rule a
   failed August would leave the week of Aug 31 with only its Aug 31 minutes while September was
@@ -68,16 +68,27 @@ Newest first. Each entry says what was decided, why, and what would change it.
   continuous series and of every stored contract of the product, which it also stores and rebuilds.
   A step rebuilds its dependents too (instruments that list it as a spike peer); their delete is
   covered because it try-locks the instrument's own peers, so it is skipped while the step holds
-  the lock. The retention delete skips an instrument while any of its locks is held. A contract
+  the lock. Do not end a backfill or repair inside an archived week at a month boundary (an
+  explicit `--end` in the middle of a week whose earlier part is archived): the week is then
+  rebuilt whole from the minutes on both sides of the gap and loses that part's higher bars. A
+  normal run walks whole weeks up to now. The retention delete skips an instrument while any of
+  its locks is held. A contract
   first created during a step is not locked by it (a delete needs an archived month first, so only
   a night's run right inside the step could meet it). As a second guard
   `backfill_progress.updated_at` is stamped with the time of each step (it used to be the run's
   start), and the delete also skips an instrument stored to within
   `data.archive_backfill_quiet_minutes` (60). Archiving itself still runs. `CmeIngest` takes the
-  bar before a window from `OneMinuteHistory.last_before` when Postgres no longer has it (outside
-  any session or lock), so a roll at the first bar of an old window is still seen.
+  bar before a window from `OneMinuteHistory.last_before` when Postgres no longer has it (inside
+  the step's backfill lock, which sits on its own connection, but never inside a `CandleSession`),
+  so a roll at the first bar of an old window is still seen.
 - **Backfill every venue first.** A peer backfilled after its partner's minutes were archived cannot
   recheck their spike flags, and `swellchart-data repair` sees only minutes still in Postgres.
+  **`BTC@cme-continuous` is backfilled before the first archive run** deletes Binance's and
+  Bybit's old 1m bars: its spike check reads those peers from Postgres only (a bar no peer can
+  check is not flagged). If it is backfilled after the archive anyway, its minutes older than
+  90 days are not spike-checked, and a bad print stays in the 15m to 1w bars (buying that history
+  again from Databento is the only fix). The other CME series have no such peers and can be
+  backfilled after the archive.
 - **One archive run at a time** (advisory lock (12, 0)): the worker's job and `swellchart-archive
   run` never overlap.
 - **Direct or session-mode connection required.** Everything else in the repo uses only
@@ -103,8 +114,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   a minute. A missing object makes it re-read the row once; a corrupt file raises instead of
   returning partial data. `iter_months` gives one month at a time (backtester, gap backfills); the
   last 3 months read are cached in memory. It opens its own pool connections, so it must not be
-  called inside a session or advisory lock (for example #12's swing session, which holds one pool
-  connection in a transaction): read before opening the session, or add a variant that takes the
+  called while the caller holds a pool connection in a transaction (a `CandleSession`, or #12's
+  swing session); an advisory lock on a dedicated connection (`hold_backfill_locks`) is fine:
+  read before opening the session, or add a variant that takes the
   caller's connection when a reader inside a session needs it.
 - **Storage access** through Supabase Storage's REST API with the service-role key from the
   environment, as `swellchart-admin` uses Auth; never in the browser, and no Storage policy exists.
@@ -116,18 +128,25 @@ Newest first. Each entry says what was decided, why, and what would change it.
   After the first full backfill, run `swellchart-archive run` from a terminal once (years per
   instrument).
 - **`swellchart-archive`:** `run`, `status`, `verify` (downloads and checks every file), `read`.
-- **A corrupt archive** of a month still whole in Postgres is rebuilt from Postgres. When part of the
-  month exists only in the file, the month fails and no later month of that instrument is deleted that night (the earlier ones
-  already were); re-backfill it and run `swellchart-archive run KEY --replace-corrupt`. A rewrite of a damaged file is refused unless the
-  month in Postgres covers the old record (at least its row count, starting no later than its first
-  minute), so a replacement can never shrink the archive. A damaged object is never deleted: it is
+- **A corrupt archive** of a month still whole in Postgres is rebuilt from Postgres. When part of
+  the month exists only in the file, the month fails and no later month of that instrument is
+  deleted until it is fixed (the earlier ones already were); re-backfill it and run
+  `swellchart-archive run KEY --replace-corrupt`. A rewrite of a damaged file is refused unless
+  the month in Postgres covers the old record (at least its row count, starting no later than its
+  first minute), so a replacement can never shrink the archive. A damaged object is never deleted: it is
   moved under `corrupt/` in the same bucket (also a bad leftover of a crashed upload).
 - **Left out:** `candle_hole` rows stay in Postgres; objects orphaned by a crash between upload and
   record are not cleaned up (a retry with the same rows reuses them).
 - **Tests:** CI's database job runs `tests/test_archive_pg.py` with the other `tests/test_*_pg.py`.
   `tests/test_archive_supabase.py` runs only against a local stack.
-- **Follow-ups (2026-12-22).** TODO: switch `_exact` in `archive_store.py` to `db.exact_connection`
-  once #12 (#41) is on `main`.
+- **Swing detection (#12).** `MinuteOrder` reads 1m bars from Postgres only and must stay inside
+  the swing session, which holds one pool connection in a transaction; `OneMinuteHistory` opens its
+  own pool connections and so cannot be called there. Wiring `MinuteOrder` to the archive reader
+  is left for later (a variant of the reader that takes the session's connection, or a read before
+  the session opens). Until then a bar older than 90 days with no stored order uses the OHLC rule
+  (the order decided while its minutes existed is kept in `bar_order`).
+- **Float reads.** Every read of `PostgresArchiveStore` goes through `db.exact_connection`
+  (#41), as the other stores do.
 ## 2026-12-22 · Swing detection, review round 2 (#12)
 
 - **1m bars are read in bounded windows.** `MinuteOrder` reads the 1m bars of the asked bar and
@@ -135,8 +154,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   years of 1m history holds one week of it at a time (10,080 rows) instead of all of it. Each
   decision is kept for the run, so the second and third level read nothing. The series' first
   stored 1m bar is read once per run: bars before it never query (the minutes are gone) and use
-  the stored order, else the OHLC rule. #11 will move older 1m bars out of Postgres; this stays
-  correct when it does.
+  the stored order, else the OHLC rule. #11 moves older 1m bars out of Postgres; this stays
+  correct, and reading them back from the archive is left for later (see the 1m archive entry).
 - **The minutes win over a stored order.** When a bar's minutes are stored they decide, and the
   order is saved again if it changed (`bar_order`). The stored order is for bars whose minutes
   are gone. A late minute that reaches a bar's high or low changes no candle value, so it moves
@@ -205,7 +224,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
     decides: an open nearer the high means the high came first; with the open exactly in the
     middle, a bearish bar counts as high-first. This is a common backtesting convention.
   - 1m bars stay in Postgres for 90 days; the order decided while they exist is stored (below), so
-    only bars that were never decided from 1m data use this rule until #11's archive reader exists.
+    only bars that were never decided from 1m data use this rule. Wiring `MinuteOrder` to #11's
+    archive reader is left for later, so until then a bar older than 90 days with no stored order
+    uses it too.
 - **The start.** No pivot exists until the first reversal: the highest high and the lowest low are
   tracked, and the first one reversed becomes the first pivot. In ATR mode, the first 13 non-spike
   bars only warm up the ATR. Until the first pivot there is no provisional extreme.

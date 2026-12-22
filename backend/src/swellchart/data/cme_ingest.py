@@ -261,7 +261,8 @@ class CmeIngest:
         self._store = store
         self._resolver = resolver
         # The last 1m bar before a time, from the Parquet archive: used when Postgres no longer
-        # holds it (1m bars older than the retention). Called outside any session or lock.
+        # holds it (1m bars older than the retention). Never call it while a pool connection is
+        # held in a transaction (a CandleSession); the step's advisory lock has its own connection.
         self._archived_before = before
 
     def lock_ids(self, product: CmeProduct) -> set[int]:

@@ -6,10 +6,10 @@ Postgres wins for a minute that is in both. A damaged or missing archive file ra
 returns partial data silently.
 
 It opens its own pool connections (and, for the archive's manifest, takes no lock), so it must not
-be called inside a session or advisory lock: a caller that holds a pool connection in a transaction
-(for example the swing session of #12, which holds lock namespace 7) would need a second connection
-from the same pool. Read before opening the session, or add a variant that takes the caller's
-connection.
+be called while the caller holds a pool connection in a transaction (a `CandleSession`, or the swing
+session of #12, which holds lock namespace 7): that would need a second connection from the same
+pool. An advisory lock on a dedicated connection (`hold_backfill_locks`) is fine. Read before
+opening the session, or add a variant that takes the caller's connection.
 """
 
 from __future__ import annotations
