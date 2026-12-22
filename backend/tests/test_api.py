@@ -133,7 +133,7 @@ def test_every_member_reads_the_shared_analysis_settings(
     for headers in (admin, trader):
         body = client.get("/analysis-settings", headers=headers).json()
         assert body["waves"]["beam_width"] == 150
-        assert set(body) == {"swings", "waves", "gaps", "data", "copilot"}
+        assert set(body) == {"swings", "waves", "gaps", "data", "copilot", "backtest"}
 
 
 def test_analysis_settings_defaults_are_the_code_defaults(
@@ -287,20 +287,3 @@ def test_admin_cannot_remove_their_own_account(
     response = client.delete(f"/admin/users/{ADMIN_ID}", headers=admin)
     assert response.status_code == 409
     assert members.get(ADMIN_ID) is not None
-
-
-# Not built yet ----------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("method", "path"),
-    [
-        ("POST", "/backtests"),
-        ("GET", "/backtests/abc"),
-    ],
-)
-def test_spec_endpoints_exist_and_need_sign_in(
-    client: TestClient, trader: Headers, method: str, path: str
-) -> None:
-    assert client.request(method, path).status_code == 401
-    assert client.request(method, path, headers=trader).status_code == 501

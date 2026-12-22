@@ -7,7 +7,7 @@ Endpoints whose module is not built yet answer 501 and name the milestone that d
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, status
@@ -56,10 +56,6 @@ def get_auth_admin() -> Iterator[AuthAdmin]:
 
 
 AuthAdminDep = Annotated[AuthAdmin, Depends(get_auth_admin)]
-
-
-def _not_built(milestone: str) -> NoReturn:
-    raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, f"Not built yet: arrives in {milestone}")
 
 
 def _apply[S: (AnalysisSettings, UserSettings)](
@@ -249,16 +245,3 @@ def remove_user(
         remove(user_id, admin.user_id, auth_admin, members)
     except UserError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-
-
-# Not built yet ----------------------------------------------------------------------------------
-
-
-@router.post("/backtests", tags=["backtests"])
-def start_backtest(_: UserDep) -> None:
-    _not_built("M7 Backtester")
-
-
-@router.get("/backtests/{backtest_id}", tags=["backtests"])
-def get_backtest(_: UserDep, backtest_id: str) -> None:
-    _not_built("M7 Backtester")
