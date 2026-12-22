@@ -1,9 +1,12 @@
 import { QueryClient } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CommandPalette } from '@/components/CommandPalette'
+import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
+import { seedCopilot } from '@/test/copilotFixtures'
+import { fakeApi } from '@/test/fakeApi'
 import { fixtureBars } from '@/test/candles'
 import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
@@ -53,5 +56,58 @@ describe('command palette wave counts', () => {
     renderPalette()
     await userEvent.click(await screen.findByRole('option', { name: /Scenarios off/ }))
     expect(useUi.getState().showScenarios).toBe(false)
+  })
+})
+
+describe('asking the copilot from the palette', () => {
+  const options = () => screen.getAllByRole('option')
+  const ask = () => screen.getByRole('option', { name: /^Ask the copilot/ })
+  const type = async (text: string) => userEvent.type(await screen.findByRole('combobox'), text)
+
+  it('puts a question first and selected', async () => {
+    renderPalette()
+    await type('why is rank one first?')
+    expect(options()[0]).toBe(ask())
+    expect(ask()).toHaveAttribute('aria-selected', 'true')
+    expect(ask()).toHaveTextContent('Ask the copilot: "why is rank one first?"')
+  })
+
+  it('stays last for a search, which keeps its own first match', async () => {
+    renderPalette()
+    await type('btc')
+    expect(options().at(-1)).toBe(ask())
+    expect(options()[0]).toHaveAttribute('aria-selected', 'true')
+    expect(options()[0]).toHaveTextContent('BTC')
+  })
+
+  it('is the plain item for its own name', async () => {
+    renderPalette()
+    await type('copilot')
+    expect(ask()).toHaveTextContent(/^Ask the copilot$/)
+  })
+
+  it('fills the composer, which gets the focus, and sends nothing', async () => {
+    const calls = fakeApi({})
+    useUi.setState({ paletteOpen: false })
+    render(
+      <Providers
+        seed={(client) => {
+          seedScenarioQueries(client, { instrument: INSTRUMENT, tf: '1d', scenarios })
+          seedCopilot(client)
+        }}
+      >
+        <button onClick={() => useUi.getState().setPaletteOpen(true)}>Search</button>
+        <CommandPalette />
+        <CopilotDrawer mode="desktop" />
+      </Providers>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Search' }))
+    await type('what is gap 4?')
+    await userEvent.keyboard('{Enter}')
+    const field = await screen.findByRole('textbox', { name: 'Question for the copilot' })
+    await vi.waitFor(() => expect(field).toHaveFocus())
+    expect(field).toHaveValue('what is gap 4?')
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+    vi.unstubAllGlobals()
   })
 })

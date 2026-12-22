@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 
 import { SCREENS } from '@/app/nav'
@@ -15,18 +15,21 @@ import {
   CommandShortcut,
 } from '@/components/ui/command'
 import { useReturnFocus } from '@/hooks/useReturnFocus'
+import { paletteFilter } from '@/features/copilot/ask'
+import { AskItem } from '@/features/copilot/AskItem'
 import { selectGap, useGapList } from '@/features/gaps/api'
 import { formatGapDate, marketLabel, decimalsFor } from '@/features/gaps/format'
 import { instrumentLabel, useInstruments } from '@/features/instruments/instruments'
 import { formatPct, formatPrice } from '@/lib/format'
+import { useCopilot } from '@/stores/copilot'
 import type { PivotChoice } from '@/stores/ui'
 import { SHOWN_COUNTS, useScenarios } from '@/features/scenarios/api'
 import { likelihoodText, scenarioTitle } from '@/features/scenarios/format'
 import { TIMEFRAMES, useUi } from '@/stores/ui'
 
 /**
- * Ctrl or ⌘ + K (spec: Interaction). Jumps to instruments, timeframes, overlays and screens;
- * scenarios, gaps and copilot questions join as their modules land.
+ * Ctrl or ⌘ + K (spec: Interaction). Jumps to instruments, timeframes, counts, gaps, overlays and
+ * screens, and hands a typed question to the copilot.
  */
 export function CommandPalette() {
   const open = useUi((s) => s.paletteOpen)
@@ -76,15 +79,23 @@ export function CommandPalette() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  /** The copilot's field takes focus then: the palette must not pull it back. */
+  const asked = useRef(false)
+  const onCloseAutoFocus = (event: Event) => {
+    if (!asked.current) return returnFocus(event)
+    asked.current = false
+    event.preventDefault()
+  }
+
   const run = (action: () => void) => {
     setOpen(false)
     action()
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen} onCloseAutoFocus={returnFocus}>
-      <Command>
-        <CommandInput placeholder="Jump to an instrument, timeframe or screen…" />
+    <CommandDialog open={open} onOpenChange={setOpen} onCloseAutoFocus={onCloseAutoFocus}>
+      <Command filter={paletteFilter}>
+        <CommandInput placeholder="Jump to a screen, or ask the copilot…" />
         <CommandList>
           <CommandEmpty>Nothing found.</CommandEmpty>
           <CommandGroup heading="Instruments">
@@ -149,9 +160,17 @@ export function CommandPalette() {
                 {label}
               </CommandItem>
             ))}
-            <CommandItem onSelect={() => run(() => setCopilotOpen(true))}>
-              Ask the copilot
-            </CommandItem>
+          </CommandGroup>
+          <CommandGroup heading="Copilot">
+            <AskItem
+              onAsk={(question) => {
+                asked.current = true
+                run(() => {
+                  useCopilot.getState().ask(question ?? '')
+                  setCopilotOpen(true)
+                })
+              }}
+            />
           </CommandGroup>
           <CommandGroup heading="Pivots">
             {(['off', 'coarse', 'medium', 'fine'] as PivotChoice[]).map((choice) => (
