@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import timedelta
+from collections.abc import Callable
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -27,7 +28,7 @@ STEP = timedelta(hours=4)
 NEVER = 1e18
 
 
-def as_of_after(pivs: tuple[Pivot, ...], extra: int = 3):
+def as_of_after(pivs: tuple[Pivot, ...], extra: int = 3) -> datetime:
     return pivs[-1].ts + extra * STEP
 
 
@@ -38,7 +39,7 @@ def search(
     anchors_at: tuple[int, ...] = (0,),
     settings: WaveSettings = S,
     previous: dict[Sensitivity, LevelState] | None = None,
-    clock=lambda: 0.0,
+    clock: Callable[[], float] = lambda: 0.0,
     deadline: float = NEVER,
 ) -> SearchOutput:
     """One coarse level over `prices` (alternating from a low), anchors at the given indices."""
