@@ -65,3 +65,22 @@ for (const { story, viewports, themes, palette = 'standard', noReady } of SHOTS)
     }
   }
 }
+
+// A stored bar replacing a streamed one, zoomed out below 1 px per bar (conflation on): the chart
+// must reload the series instead of making a historical update, which Lightweight Charts rejects.
+test('replacing a streamed bar while zoomed out does not throw', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.setViewportSize(VIEWPORTS.desktop)
+  await openStory(page, 'chart-chartview--patch-older-bar-zoomed-out')
+  await page.locator('[data-chart-ready="true"]').waitFor()
+  await page.waitForFunction(
+    () => (window as unknown as { __patchProbe?: unknown }).__patchProbe !== undefined,
+  )
+  const result = await page.evaluate(() =>
+    (window as unknown as { __patchProbe: () => Promise<string> }).__patchProbe(),
+  )
+  expect(result).toBe('ok')
+  expect(errors).toEqual([])
+  await expect(page.getByTestId('probe-result')).toHaveText('ok')
+})

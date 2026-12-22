@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { ChartView } from '@/features/chart/ChartView'
 import type { Bar } from '@/features/chart/candles'
@@ -223,3 +223,76 @@ function DemoOverlays({ bars }: { bars: readonly Bar[] }) {
 export const WithOverlays = meta.story({
   render: () => <ChartStory candles={state(daily)} overlays={<DemoOverlays bars={daily} />} />,
 })
+
+declare global {
+  interface Window {
+    /** Zooms out below 1 px per bar, then replaces a streamed bar by a stored one. */
+    __patchProbe?: () => Promise<string>
+  }
+}
+
+function PatchProbe({ store }: { store: ReturnType<typeof createLiveTailStore> }) {
+  const { chart } = useChart()
+  const [result, setResult] = useState('waiting')
+  useEffect(() => {
+    window.__patchProbe = async () => {
+      chart.timeScale().applyOptions({ barSpacing: 0.5 })
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const last = longHistory.at(-1)!
+      const step = 86_400
+      const at = (n: number, close: number): Bar => ({
+        ...last,
+        time: (last.time + n * step) as Bar['time'],
+        close,
+        high: Math.max(last.high, close),
+      })
+      try {
+        // T+1 and T+2 stream in; then T+1 is replaced (a stored bar corrects the streamed one):
+        // a change to a bar before the last, while zoomed out far enough for conflation.
+        store.dispatch({ type: 'kline', bar: at(1, last.close + 10) })
+        store.dispatch({ type: 'kline', bar: at(2, last.close + 20) })
+        store.dispatch({
+          type: 'kline',
+          bar: { ...at(1, last.close + 12), volume: last.volume + 5 },
+        })
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+        setResult('ok')
+        return 'ok'
+      } catch (error) {
+        const text = `error: ${error instanceof globalThis.Error ? error.message : String(error)}`
+        setResult(text)
+        return text
+      }
+    }
+    return () => {
+      delete window.__patchProbe
+    }
+  }, [chart, store])
+  return (
+    <div data-testid="probe-result" className="absolute right-20 bottom-12 z-10 text-xs">
+      {result}
+    </div>
+  )
+}
+
+const longHistory = fixtureBars({ count: 3000, tf: '1d' })
+
+function PatchStory() {
+  const [store] = useState(createLiveTailStore)
+  return (
+    <div className="h-dvh">
+      <ChartView
+        instrument={BTC}
+        timeframe="1d"
+        candles={state(longHistory)}
+        live={{ store, status: 'live' }}
+        panes={{ volume: true, rsi: true, macd: true }}
+        feedStale={false}
+        overlays={<PatchProbe store={store} />}
+      />
+    </div>
+  )
+}
+
+/** Not screenshotted: `visual/chart.spec.ts` runs the probe and expects no error. */
+export const PatchOlderBarZoomedOut = meta.story({ render: () => <PatchStory /> })

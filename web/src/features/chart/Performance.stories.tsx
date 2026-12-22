@@ -20,6 +20,15 @@ export interface BenchResult {
   medianFrameMs: number
   p95FrameMs: number
   framesOver25Ms: number
+  /** Frames with the bar spacing under 1 px (conflation on). */
+  zoomedOutFrames: number
+  zoomedOutMedianFrameMs: number
+  zoomedOutP95FrameMs: number
+  zoomedOutFramesOver25Ms: number
+  /** Live ticks applied during the run. */
+  ticks: number
+  tickMeanMs: number
+  tickMaxMs: number
   longTasks: number
   longTaskMs: number
 }
@@ -56,8 +65,9 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
       controller.setData('bench-1', [...history], [])
       const firstSetDataMs = performance.now() - t
 
+      const full = [...older, ...history]
       t = performance.now()
-      controller.setData('bench-1', [...older, ...history], [])
+      controller.setData('bench-1', full, [])
       const prependMs = performance.now() - t
 
       const longTasks: number[] = []
@@ -70,39 +80,87 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
         // Not supported: no long-task numbers.
       }
 
+      // Pan every frame; zoom between 2 and 12 px for the first 40% of the run, ramp down to
+      // 0.5 px (conflation: about 2,000 bars per 1,000 px) by 50% and stay there. A live tick
+      // arrives every 10 frames (the forming bar changes), and a new bar every 120.
       const time = chart.timeScale()
       const start = time.scrollPosition()
-      const deltas: number[] = []
+      const frames: { delta: number; spacing: number }[] = []
+      const ticks: number[] = []
+      let tail = full[full.length - 1]!
+      const tick = (frame: number) => {
+        if (frame % 120 === 0) {
+          tail = { ...tail, time: (tail.time + 900) as Bar['time'], open: tail.close }
+        }
+        tail = {
+          ...tail,
+          close: tail.close * (1 + Math.sin(frame) * 0.0005),
+          volume: tail.volume + 1,
+        }
+        const t0 = performance.now()
+        controller.setData('bench-1', full, [tail])
+        ticks.push(performance.now() - t0)
+      }
       await new Promise<void>((resolve) => {
         let last = performance.now()
         const begin = last
         let frame = 0
         const step = (now: number) => {
-          deltas.push(now - last)
+          const progress = (now - begin) / (seconds * 1000)
+          const spacing =
+            progress < 0.4
+              ? 7 + 5 * Math.sin(frame / 30)
+              : progress < 0.5
+                ? 0.5 + (3 - 0.5) * (1 - (progress - 0.4) / 0.1)
+                : 0.5
+          frames.push({ delta: now - last, spacing })
           last = now
           frame++
           time.scrollToPosition(start - frame * 2, false)
-          time.applyOptions({ barSpacing: 7 + 5 * Math.sin(frame / 30) - 0 })
-          if (now - begin < seconds * 1000) requestAnimationFrame(step)
+          time.applyOptions({ barSpacing: spacing })
+          if (frame % 10 === 0) tick(frame)
+          if (progress < 1) requestAnimationFrame(step)
           else resolve()
         }
         requestAnimationFrame(step)
       })
       observer.disconnect()
 
-      const sorted = deltas.slice(1).sort((a, b) => a - b)
+      const stats = (deltas: number[]) => {
+        const sorted = [...deltas].sort((a, b) => a - b)
+        return {
+          frames: sorted.length,
+          median: percentile(sorted, 0.5),
+          p95: percentile(sorted, 0.95),
+          over25: sorted.filter((d) => d > 25).length,
+        }
+      }
+      const overall = stats(frames.slice(1).map((f) => f.delta))
+      const out = stats(
+        frames
+          .slice(1)
+          .filter((f) => f.spacing < 1)
+          .map((f) => f.delta),
+      )
       const r: BenchResult = {
         bars: controller.barCount,
         firstSetDataMs,
         indicatorsMs,
         prependMs,
         prependedBars: older.length,
-        frames: sorted.length,
-        medianFrameMs: percentile(sorted, 0.5),
-        p95FrameMs: percentile(sorted, 0.95),
-        framesOver25Ms: sorted.filter((d) => d > 25).length,
+        frames: overall.frames,
+        medianFrameMs: overall.median,
+        p95FrameMs: overall.p95,
+        framesOver25Ms: overall.over25,
+        zoomedOutFrames: out.frames,
+        zoomedOutMedianFrameMs: out.median,
+        zoomedOutP95FrameMs: out.p95,
+        zoomedOutFramesOver25Ms: out.over25,
+        ticks: ticks.length,
+        tickMeanMs: ticks.reduce((x, y) => x + y, 0) / Math.max(1, ticks.length),
+        tickMaxMs: Math.max(0, ...ticks),
         longTasks: longTasks.length,
-        longTaskMs: longTasks.reduce((a, b) => a + b, 0),
+        longTaskMs: longTasks.reduce((x, y) => x + y, 0),
       }
       setResult(r)
       return r

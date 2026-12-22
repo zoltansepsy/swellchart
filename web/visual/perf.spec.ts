@@ -3,7 +3,9 @@ import { expect, test } from '@playwright/test'
 import { openStory, VIEWPORTS } from './helpers.ts'
 
 interface Bench {
-  run(options: { seconds: number }): Promise<{ bars: number; medianFrameMs: number }>
+  run(options: {
+    seconds: number
+  }): Promise<{ bars: number; medianFrameMs: number; zoomedOutMedianFrameMs: number }>
 }
 type BenchWindow = { __chartBench?: Bench }
 
@@ -27,4 +29,5 @@ test('pan and zoom 50,000 bars', async ({ page }) => {
   expect(result.bars).toBeGreaterThanOrEqual(50_000)
   // Headless Docker rasterises in software, so the bar is looser than the 16.7 ms target.
   expect.soft(result.medianFrameMs).toBeLessThanOrEqual(18)
+  expect.soft(result.zoomedOutMedianFrameMs).toBeLessThanOrEqual(18)
 })
