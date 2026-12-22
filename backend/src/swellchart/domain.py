@@ -140,6 +140,11 @@ class PlanStatus(StrEnum):
     CLOSED = "closed"
 
 
+class EntryKind(StrEnum):
+    LIMIT = "limit"
+    STOP = "stop"
+
+
 class EventType(StrEnum):
     SCENARIO = "scenario"
     GAP = "gap"
