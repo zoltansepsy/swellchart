@@ -17,6 +17,7 @@ from swellchart.waves.subwaves import (
     flat_three,
     impulse_five,
     leg_points,
+    overlapping_five,
     zigzag_three,
 )
 from tests.wave_fakes import DOWN, T0, UP, brute_five, brute_three, other, points
@@ -156,7 +157,7 @@ def test_check_unresolved_and_match_and_mismatch() -> None:
     assert ok.status is SubwaveStatus.MATCH
     assert ok.points is not None
     assert [p.price for p in ok.points] == [100, 110, 105, 120, 114, 125]
-    bad = _checker(s, e, [110, 105, 120, 109]).check(s, e, Structure.FIVE, "linear")
+    bad = _checker(s, e, [110, 105, 109, 107]).check(s, e, Structure.FIVE, "linear")
     assert bad.status is SubwaveStatus.MISMATCH
     t = _checker(s, e, [110, 105]).check(s, e, Structure.THREE, "linear")
     assert t.status is SubwaveStatus.MATCH
@@ -218,3 +219,27 @@ def test_checker_caches() -> None:
     ch = _checker(s, e, [110, 105, 120, 114])
     first = ch.check(s, e, Structure.FIVE, "linear")
     assert ch.check(s, e, Structure.FIVE, "linear") is first
+
+
+def test_a_five_that_only_overlaps_might_be_a_diagonal() -> None:
+    s, e = _wave_pair((118, 130))
+    c = _checker(s, e, [124, 121, 127, 123.5]).check(s, e, Structure.FIVE, "linear")
+    assert (c.status, c.legs) == (SubwaveStatus.UNRESOLVED, 5)
+    assert impulse_five([118, 124, 121, 127, 123.5, 130], S) is None
+    assert overlapping_five([118, 124, 121, 127, 123.5, 130], S) == (1, 2, 3, 4)
+    assert overlapping_five([0, 10, 5, 13, 11, 25], S) is None  # wave 3 shortest: still no
+    assert overlapping_five([0, 10, 5, 20, 3, 25], S) is None  # wave 4 below wave 2
+
+
+def test_a_three_of_five_legs_without_a_grouping_might_be_a_triangle() -> None:
+    s, e = _wave_pair((125, 120), DOWN)
+    c = _checker(s, e, [117, 123, 119, 122]).check(s, e, Structure.THREE, "linear")
+    assert (c.status, c.legs) == (SubwaveStatus.UNRESOLVED, 5)
+    s3, e3 = _wave_pair((100, 108))
+    three = _checker(s3, e3, [110, 105]).check(s3, e3, Structure.THREE, "linear")
+    assert three.status is SubwaveStatus.MISMATCH  # three legs: no triangle possible
+
+
+def test_a_subwave_five_ending_level_with_its_third_wave_is_not_truncated() -> None:
+    assert impulse_five([0, 10, 5, 20, 14, 20], S) is not None
+    assert impulse_five([0, 10, 5, 20, 14, 19.9], S) is None

@@ -297,3 +297,12 @@ def test_scoring_a_rejected_count_with_equal_prices_does_not_divide_by_zero() ->
     s = scores(imp([100, 100, 100, 100, 100]))
     assert G.W2_RETRACE not in s
     assert G.ALTERNATION not in s
+
+
+def test_flat_scores_are_continuous_across_the_regular_expanded_split() -> None:
+    regular = wave_count(FLAT, [9000, 10000, 8950, 10100])  # B = 105.0% of A
+    expanded = wave_count(FLAT, [9000, 10000, 8949, 10099])  # B = 105.1%
+    assert scores(regular)[G.FLAT_B_RETRACE] == pytest.approx(1.0)
+    a, b = scores(regular), scores(expanded)
+    for gl in (G.FLAT_B_RETRACE, G.FLAT_C_VS_A):
+        assert a[gl] == pytest.approx(b[gl], abs=0.01)

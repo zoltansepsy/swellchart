@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 import pytest
-from hypothesis import HealthCheck, assume, given, settings
+from hypothesis import HealthCheck, assume, example, given, settings
 from hypothesis import strategies as st
 
 from swellchart.data.timeframes import DURATION
@@ -167,7 +167,8 @@ def oracle_violations(count: WaveCount, fine: Sequence[PivotLike], min_b: float)
     done = k - 1 if count.last_in_progress else k  # waves 1..done are complete
     out: list[str] = []
     for i in range(1, done + 1):
-        if (y[i] > y[i - 1]) != (i % 2 == 1):
+        ok = y[i] > y[i - 1] if i % 2 == 1 else y[i] < y[i - 1]
+        if not ok:
             out.append(f"wave {i} does not move its way")
     pat = count.pattern
     if pat is Pattern.IMPULSE:
@@ -202,20 +203,21 @@ def oracle_violations(count: WaveCount, fine: Sequence[PivotLike], min_b: float)
         yy = [wave_sign * t(p.price) for p in legs]
         n = len(legs) - 1
         needs = 5 if count.structure(i) is Structure.FIVE else 3
-        if n >= needs and (n != 3 or needs == 3):
-            ok = (
-                brute_five(yy)
-                if needs == 5
-                else brute_three(yy, False) or brute_three(yy, True, min_b)
-            )
-            if not ok:
-                out.append(f"wave {i} subwaves")
+        # v1 cannot tell a diagonal (a five that only overlaps) or a triangle (a three of five
+        # legs or more) from a mismatch: those stay unresolved, not rejected.
+        if needs == 5 and n >= 5 and not (brute_five(yy) or brute_five(yy, overlap=True)):
+            out.append(f"wave {i} subwaves")
+        if needs == 3 and n == 3 and not (brute_three(yy, False) or brute_three(yy, True, min_b)):
+            out.append(f"wave {i} subwaves")
         if i == 5 and y[5] < y[3] and (n < 5 or not brute_five(yy)):
             out.append("truncated fifth without five subwaves")
     return out
 
 
 @props(300)
+@example(
+    Case(Pattern.IMPULSE, UP, "linear", (1000.0, 1001.0, 1001.0, 1000.0), True, ())
+)  # a zero-length even wave
 @given(case=cases())
 def test_no_accepted_count_breaks_a_hard_rule(case: Case) -> None:
     count, fine = build(case)

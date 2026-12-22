@@ -72,7 +72,18 @@ def _more_extreme(p: PivotLike, than: PivotLike) -> bool:
 
 def impulse_five(y: Sequence[float], settings: WaveSettings) -> tuple[int, ...] | None:
     """Exact search for an impulse inside the legs: P2 above the start, wave 3 beyond wave 1, no
-    overlap of wave 4 with wave 1, wave 3 not the shortest, no truncated wave 5."""
+    overlap of wave 4 with wave 1, wave 3 not the shortest, no truncated wave 5 (P5 level with P3
+    is not truncated, as at the top level)."""
+    return _five(y, overlap=False)
+
+
+def overlapping_five(y: Sequence[float], settings: WaveSettings) -> tuple[int, ...] | None:
+    """Like `impulse_five` but wave 4 may overlap wave 1 (above the end of wave 2): a possible
+    diagonal, which v1 cannot confirm. #23 adds the diagonal fits."""
+    return _five(y, overlap=True)
+
+
+def _five(y: Sequence[float], *, overlap: bool) -> tuple[int, ...] | None:
     n = len(y) - 1
     y0, y5 = y[0], y[n]
     for i2 in range(2, n - 2, 2):
@@ -81,13 +92,13 @@ def impulse_five(y: Sequence[float], settings: WaveSettings) -> tuple[int, ...] 
             continue
         for i3 in range(i2 + 1, n - 1, 2):
             y3 = y[i3]
-            if y3 <= y2 or y5 <= y3:
+            if y3 <= y2 or y5 < y3:
                 continue
             # The lowest wave-1 end and the highest wave-4 end loosen every other constraint.
             i1 = _pick(y, range(1, i2, 2), max(y0, y2), y3, lowest=True)
             if i1 is None:
                 continue
-            i4 = _pick(y, range(i3 + 1, n, 2), y[i1], min(y3, y5), lowest=False)
+            i4 = _pick(y, range(i3 + 1, n, 2), y2 if overlap else y[i1], min(y3, y5), lowest=False)
             if i4 is None:
                 continue
             l1, l3, l5 = y[i1] - y0, y3 - y2, y5 - y[i4]
@@ -141,6 +152,10 @@ def flat_three(y: Sequence[float], settings: WaveSettings) -> tuple[int, ...] | 
 
 
 FIVE_FITS: tuple[Fit, ...] = (impulse_five,)  # #23 adds diagonal fits
+# A five that fits only with the overlap allowed might be a diagonal: unresolved, not rejected.
+FIVE_HINTS: tuple[Fit, ...] = (overlapping_five,)
+# A three of five legs or more that is no zigzag or flat might be a triangle (v1 has no fit).
+THREE_HINT_MIN_LEGS = 5
 THREE_FITS: tuple[Fit, ...] = (zigzag_three, flat_three)  # #23 adds triangles, combinations
 
 _Key = tuple[datetime, float, datetime, float, Structure, PriceScale]
@@ -211,4 +226,9 @@ class SubwaveChecker:
             if idx is not None:
                 chosen = (pts[0], *(pts[i] for i in idx), pts[n])
                 return SubwaveCheck(structure, n, SubwaveStatus.MATCH, chosen)
+        if structure is Structure.FIVE:
+            if any(hint(y, self._settings) is not None for hint in FIVE_HINTS):
+                return SubwaveCheck(structure, n, SubwaveStatus.UNRESOLVED, None)
+        elif n >= THREE_HINT_MIN_LEGS:
+            return SubwaveCheck(structure, n, SubwaveStatus.UNRESOLVED, None)
         return SubwaveCheck(structure, n, SubwaveStatus.MISMATCH, None)

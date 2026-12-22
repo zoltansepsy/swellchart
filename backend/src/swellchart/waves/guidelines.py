@@ -18,7 +18,7 @@ from swellchart.domain import Direction, Guideline, Pattern, Timeframe
 from swellchart.indicators import atr, macd, rsi
 from swellchart.settings import PriceScale, WaveSettings
 from swellchart.waves.measure import Geometry
-from swellchart.waves.model import FlatVariant, WaveCount
+from swellchart.waves.model import WaveCount
 from swellchart.waves.rules import Validation
 from swellchart.waves.subwaves import SubwaveStatus
 
@@ -182,22 +182,20 @@ def guideline_scores(
                 length(3) / length(1), ZIGZAG_C_PREFERRED, sigma
             )
     elif count.pattern is Pattern.FLAT:
+        # The variant is only a label: B and C are scored against the nearer of the regular and
+        # expanded targets, so the score is continuous where the variants meet.
         variant = validation.flat_variant
         if done >= 2 and variant is not None and length(1) > 0:
             b = length(2) / length(1)
-            expanded = fib_closeness(b, [FLAT_EXPANDED_B], sigma)
-            regular = fib_closeness(b, [FLAT_REGULAR_B], sigma)
-            scores[Guideline.FLAT_B_RETRACE] = {
-                FlatVariant.REGULAR: regular,
-                FlatVariant.EXPANDED: expanded,
-                FlatVariant.RUNNING: max(regular, expanded),
-            }[variant]
+            scores[Guideline.FLAT_B_RETRACE] = max(
+                fib_closeness(b, [FLAT_REGULAR_B], sigma),
+                fib_closeness(b, [FLAT_EXPANDED_B], sigma),
+            )
         if done >= 3 and variant is not None and length(1) > 0:
             c = length(3) / length(1)
-            scores[Guideline.FLAT_C_VS_A] = (
-                fib_closeness(c, [FLAT_EXPANDED_C], sigma)
-                if variant is FlatVariant.EXPANDED
-                else fib_closeness(c, [FLAT_REGULAR_C], sigma)
+            scores[Guideline.FLAT_C_VS_A] = max(
+                fib_closeness(c, [FLAT_REGULAR_C], sigma),
+                fib_closeness(c, [FLAT_EXPANDED_C], sigma),
             )
     scores[Guideline.SUBDIVISION] = _subdivision(count, validation)
     return {gl: scores[gl] for gl in Guideline if scores.get(gl) is not None}  # type: ignore[misc]
@@ -288,6 +286,7 @@ def _subdivision(count: WaveCount, validation: Validation) -> float | None:
             scores.append(1.0)
         elif check.status is SubwaveStatus.MATCH:
             scores.append(SUBDIVISION_EXTRA_LEGS_SCORE)
-        else:
+        elif check.legs < nominal:
             scores.append(0.0)  # a five showing three legs
+        # else: more legs that v1 cannot group (a possible diagonal or triangle): not scored
     return sum(scores) / len(scores) if scores else None

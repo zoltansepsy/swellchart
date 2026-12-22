@@ -134,7 +134,7 @@ def test_shape() -> None:
 
 
 def test_subwaves_rule() -> None:
-    v = run(IMP, BASE_IMPULSE, inner={3: [110, 106, 118, 109]})
+    v = run(IMP, BASE_IMPULSE, inner={3: [110, 106, 109, 107]})
     assert status(v, WaveRule.SUBWAVES) is FAIL
     (r,) = v.failures
     assert "wave 3" in r.detail
@@ -216,3 +216,16 @@ def test_first_failure_stops_early_with_the_same_verdict(
 def test_down_direction_and_log_scale_base_cases() -> None:
     assert run(IMP, [300 - p for p in BASE_IMPULSE], direction=DOWN).accepted
     assert run(IMP, BASE_IMPULSE, scale="log").accepted
+
+
+def test_diagonals_and_triangles_in_the_finer_pivots_are_not_rejected() -> None:
+    ending = run(IMP, BASE_IMPULSE, inner={5: [124, 121, 127, 123.5]})
+    assert ending.accepted
+    assert ending.subwaves[4] is not None
+    assert ending.subwaves[4].status.value == "unresolved"
+    triangle = run(IMP, [100, 110, 104, 125, 120, 135], inner={4: [117, 123, 119, 122]})
+    assert triangle.accepted
+
+
+def test_a_subwave_tie_at_the_end_of_a_five_is_accepted() -> None:
+    assert run(IMP, [100, 120, 110, 140, 130, 150], inner={1: [110, 105, 120, 114]}).accepted
