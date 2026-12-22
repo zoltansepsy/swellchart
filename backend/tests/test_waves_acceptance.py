@@ -41,8 +41,7 @@ class _Timed(Protocol):
 
 
 TOLERANCE = timedelta(hours=4)
-# Measured 24/36 on the #19 scoring this branch was built on. Raise to 0.70 once the
-# post-review score (0.5 prior, w0) is on the branch: the emulated prior gave 29/36.
+# Measured 23/36 with #19's score (0.5 prior); the target of 0.70 needs calibrated weights.
 REQUIRED_RATE = 0.60
 
 Run = tuple[str, object, Direction, int, int]

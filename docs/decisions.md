@@ -90,10 +90,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
   12 flats; ZigZag 5% / 3% / 1%) counts a run as passed when the true count is one of the top 3
   counts proposed for its own sensitivity. Ranked across degrees the rate is far lower, because a
   lower-degree reading of the latest leg (the five waves inside wave C, or a tiny count with few
-  guidelines) outranks the true higher-degree count. On #19's scoring at the time of writing the
-  rate is 24 of 36; the test requires 60% and should go back to 70% once #19's 0.5 prior (`w0`) is
-  on the branch (emulated: 29 of 36). In 8 of 36 runs the true pivots are not among the coarse
-  pivots within one bar and one tick, which no scoring can fix.
+  guidelines) outranks the true higher-degree count. With #19's score including the 0.5 prior the
+  rate is 23 of 36 (zigzags and flats nearly always rank 1; the impulses, whose competing readings
+  are the sub-impulses inside them, are the weak spot), below the 70% target. The test requires 60%.
+  Other thresholds gave at most 26 of 36 and then fewer runs kept the true pivots. Closing the gap
+  is for the score's calibration (#19's weights and the backtester), not for the search. In 8 of 36
+  runs the true pivots are not among the coarse pivots within one bar and one tick, which no scoring
+  can fix.
 - **Owner questions** (the defaults above stand until answered):
   1. Is "active = ranks 1 to 5, candidate = ranks 6 to 20" the right meaning of the two statuses?
   2. With close-beyond as the trigger, a wick can still cause a recount that supersedes (not
