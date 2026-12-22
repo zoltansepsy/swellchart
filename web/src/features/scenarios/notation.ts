@@ -58,9 +58,13 @@ export function formatBasis(basis: string, degree: Degree): string {
   if (!m) return basis
   const [, label, coefficient, reference] = m as unknown as [string, string, string, string]
   const span = /^\(0→(\d)\)$/.exec(reference)
+  // The triangle thrust: the widest part of that wave's triangle.
+  const widest = /^widest of (\S+)$/.exec(reference)
   const ref = span
     ? `${degreeLabel('1', degree)}–${degreeLabel(span[1]!, degree)}`
-    : degreeLabel(reference, degree)
+    : widest
+      ? `widest of ${degreeLabel(widest[1]!, degree)}`
+      : degreeLabel(reference, degree)
   return `${degreeLabel(label, degree)} = ${coefficient} × ${ref}`
 }
 

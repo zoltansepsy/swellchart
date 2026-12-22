@@ -104,7 +104,7 @@ def test_position_text() -> None:
     diag = wave_count(Pattern.ENDING_DIAGONAL, [100, 110, 103, 111.5, 105.5, 112.5])
     assert notation.position(diag, None, Degree.MINOR) == "ending diagonal complete"
     # Basis text with a thrust keeps the "name = coefficient × reference" shape.
-    assert notation.basis("5 = 1 × widest of 4", Degree.INTERMEDIATE) == "(5) = 1 × widest of 4"
+    assert notation.basis("5 = 1 × widest of 4", Degree.INTERMEDIATE) == "(5) = 1 × widest of (4)"
     assert notation.basis("Y = 0.618 × W", Degree.INTERMEDIATE) == "(Y) = 0.618 × (W)"
 
 

@@ -72,6 +72,8 @@ describe('formatBasis', () => {
     expect(formatBasis('C = 1.618 × A', 'Primary')).toBe('Ⓒ = 1.618 × Ⓐ')
     expect(formatBasis('2 = 0.5–0.786 × 1', 'Minute')).toBe('ii = 0.5–0.786 × i')
     expect(formatBasis('B = 0.9–1.05 × A', 'Intermediate')).toBe('(B) = 0.9–1.05 × (A)')
+    expect(formatBasis('5 = 1 × widest of 4', 'Intermediate')).toBe('(5) = 1 × widest of (4)')
+    expect(formatBasis('C = 1 × widest of B', 'Primary')).toBe('Ⓒ = 1 × widest of Ⓑ')
   })
   it('never touches the coefficient', () => {
     expect(formatBasis('C = 1 × A', 'Cycle')).toBe('c = 1 × a')

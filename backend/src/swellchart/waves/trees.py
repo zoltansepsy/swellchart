@@ -150,7 +150,7 @@ def describe(s: Snapshot) -> str:
     if s.in_progress:
         label = notation.label(s.count().labels[-1], s.degree)
         return f"wave {label} in progress"
-    return f"{s.pattern.value} complete"
+    return f"{s.pattern.value.replace('_', ' ')} complete"
 
 
 def find_conflicts(
