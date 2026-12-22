@@ -305,10 +305,15 @@ class BacktestService:
                 self.execute(run)
             except Exception as exc:  # one bad run must not stop the queue
                 self._ended_badly(run, exc)
+            if run.request.get("features"):  # however it ended
+                _quietly("delete old scoring data", partial(self._prune, run.user_id))
             done += 1
             if once:
                 break
         return done
+
+    def _prune(self, user_id: UUID) -> None:
+        self._features().prune(user_id)
 
     def _cpu_workers(self) -> int:
         return max(1, min(self._workers, os.cpu_count() or 1))
@@ -356,8 +361,6 @@ class BacktestService:
             series=series_coverage(self._coverage, run.instrument, run.plan_instrument),
         )
         self._store.finish(run.user_id, run.id, run.attempts, report, self._clock())
-        if run.request.get("features"):
-            _quietly("delete old scoring data", lambda: self._features().prune(run.user_id))
 
     def _replay(self, run: RunRow, pending: Sequence[ChunkSpec]) -> bool:
         """Replays the years. False: the run is no longer this runner's to report or to end."""

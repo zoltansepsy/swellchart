@@ -39,6 +39,7 @@ from swellchart.calibration.store import (
 from swellchart.domain import (
     BacktestStatus,
     ChunkStatus,
+    CountResolution,
     Degree,
     Direction,
     EntryKind,
@@ -162,6 +163,9 @@ def synthetic_run(
                         resolved,
                         False,
                         True,
+                        CountResolution.TARGET if hit else CountResolution.BROKEN,
+                        resolved,
+                        False,
                     )
                 )
                 plans: list[int] = []
@@ -278,6 +282,8 @@ def flipped_count(s: ScenarioOutcome) -> ScenarioOutcome:
         target_hit_at=s.ended_at if hit else None,
         invalidated_at=None if hit else s.ended_at,
         ended=ScenarioEnd.DROPPED if hit else ScenarioEnd.INVALIDATED,
+        resolution=CountResolution.TARGET if hit else CountResolution.BROKEN,
+        resolved_at=s.ended_at,
     )
 
 

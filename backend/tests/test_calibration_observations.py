@@ -13,6 +13,7 @@ from swellchart.calibration.observations import (
     reliability,
 )
 from swellchart.domain import (
+    CountResolution,
     Degree,
     Direction,
     Pattern,
@@ -28,17 +29,13 @@ H = timedelta(hours=1)
 
 
 def count(
-    target: int | None = None,
-    invalidated: int | None = None,
-    ended: int | None = None,
+    resolution: CountResolution | None = CountResolution.UNRESOLVED,
+    after: int | None = None,
     *,
-    open_: bool = False,
+    away: bool = False,
     open_target: bool | None = True,
     sid: str = "s",
 ) -> ScenarioOutcome:
-    def when(hours: int | None) -> object:
-        return None if hours is None else SHOWN + hours * H
-
     return ScenarioOutcome(
         sid,
         Timeframe.H1,
@@ -49,32 +46,33 @@ def count(
         SHOWN,
         0.4,
         1,
-        when(target),  # type: ignore[arg-type]
-        when(invalidated),  # type: ignore[arg-type]
         None,
-        None if ended is None else ScenarioEnd.SUPERSEDED,
-        when(ended),  # type: ignore[arg-type]
-        open_,
+        None,
+        None,
+        None,
+        None,
+        False,
         open_target,
+        resolution,
+        None if after is None else SHOWN + after * H,
+        None if after is None else away,
     )
 
 
-def test_every_count_ending() -> None:
+def test_every_way_a_count_resolves() -> None:
     cases = {
-        "target": count(2, open_=True),
-        "target_then_invalidated": count(2, 3, 3),
-        "invalidated": count(None, 2, 2),
-        "tie": count(2, 2, 2),
-        "superseded": count(None, None, 5),
+        "target": count(CountResolution.TARGET, 2),
+        "broken": count(CountResolution.BROKEN, 3),
+        "followed_to_target": count(CountResolution.TARGET, 4, away=True),
+        "followed_to_a_break": count(CountResolution.BROKEN, 5, away=True),
     }
     found, excluded = count_observations([replace(s, scenario_id=k) for k, s in cases.items()])
     assert not excluded
-    assert {o.key: (o.hit, o.resolved_at - SHOWN) for o in found} == {
-        "target": (True, 2 * H),
-        "target_then_invalidated": (True, 2 * H),
-        "invalidated": (False, 2 * H),
-        "tie": (False, 2 * H),
-        "superseded": (False, 5 * H),
+    assert {o.key: (o.hit, o.resolved_at - SHOWN, o.away) for o in found} == {
+        "target": (True, 2 * H, False),
+        "broken": (False, 3 * H, False),
+        "followed_to_target": (True, 4 * H, True),
+        "followed_to_a_break": (False, 5 * H, True),
     }
     # The chunk that recorded it is the year it was created in.
     assert {o.year for o in found} == {2023}
@@ -84,20 +82,20 @@ def test_every_count_ending() -> None:
 def test_counts_that_cannot_tell_are_left_out_by_reason() -> None:
     found, excluded = count_observations(
         [
-            count(2, open_target=None),
-            count(2, open_target=False),
-            count(0),
-            count(-1),
-            count(open_=True),
+            count(CountResolution.TARGET, 2, open_target=None),
+            count(CountResolution.TARGET, 2, open_target=False),
+            replace(count(), target_hit_at=SHOWN),
+            replace(count(), target_hit_at=SHOWN - H),
+            count(None),  # recorded before the backtest kept it
             count(),
         ]
     )
     assert not found
     assert excluded == {
-        "not_recorded": 1,
+        "not_recorded": 2,
         "no_open_target": 1,
         "target_before_shown": 2,
-        "unresolved": 2,
+        "unresolved": 1,
     }
 
 
@@ -119,7 +117,16 @@ def test_plans_are_the_closed_ones() -> None:
 
 
 def test_reliability_agrees_with_the_report() -> None:
-    counts = [count(2, sid="a"), count(None, 2, 2, sid="b"), count(None, None, 3, sid="c")]
+    """For counts that were never dropped, the two say the same."""
+    counts = [
+        replace(count(CountResolution.TARGET, 2, sid="a"), target_hit_at=SHOWN + 2 * H),
+        replace(
+            count(CountResolution.BROKEN, 2, sid="b"),
+            invalidated_at=SHOWN + 2 * H,
+            ended=ScenarioEnd.INVALIDATED,
+        ),
+        replace(count(CountResolution.BROKEN, 3, sid="c"), ended=ScenarioEnd.SUPERSEDED),
+    ]
     found = reliability(*count_observations(counts))
     stats = scenario_stats(counts)
     assert (found.n, found.hits) == (stats.resolved, stats.target_first)

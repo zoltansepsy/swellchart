@@ -160,3 +160,27 @@ def test_prune_keeps_the_newest_three_runs() -> None:
     f.files.prune(ALICE)
     assert sorted({i for i, _ in f.store.features}) == runs[-3:]
     assert len(f.storage.objects) == 3
+
+
+def test_runs_that_failed_or_were_cancelled_push_nothing_out() -> None:
+    f = Files()
+
+    def saved() -> int:
+        run_id = f.run()
+        f.save(run_id, 2024, recorded(str(run_id)))
+        return run_id
+
+    good = saved()
+    f.finish(good)
+    for end in ("cancel", "fail", "cancel"):
+        run_id = saved()
+        if end == "cancel":
+            f.store.cancel(ALICE, run_id, T0)
+        else:
+            f.store.fail(ALICE, run_id, 1, "boom", T0)
+    newest = saved()
+    f.finish(newest)
+    running = saved()
+    f.files.prune(ALICE, keep=2)
+    assert sorted(i for i, _ in f.store.features) == [good, newest, running]
+    assert len(f.storage.objects) == 3

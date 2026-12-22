@@ -35,7 +35,9 @@ from swellchart.db import exact_connection, get_pool
 from swellchart.domain import CalibrationKind, CalibrationMethod, FitStatus, Guideline
 from swellchart.users import Member
 
-STALE_AFTER = timedelta(minutes=60)  # a fit running this long lost its process
+# A fit takes seconds to minutes. One `running` longer than this lost the whole service with it
+# (a drain fails its fit itself when only the fit's process dies).
+STALE_AFTER = timedelta(minutes=10)
 MAX_ATTEMPTS = 3
 ERROR_MAX = 2000
 _CURVES: TypeAdapter[list[Curve]] = TypeAdapter(list[Curve])

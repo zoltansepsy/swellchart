@@ -158,7 +158,8 @@ class FeatureRows(Protocol):
     def feature_rows(self, user_id: UUID, run_id: int) -> list[FeatureRow]: ...
 
     def features_beyond(self, user_id: UUID, keep: int) -> list[FeatureRow]:
-        """The rows of the user's runs older than their newest `keep` with scoring data."""
+        """The rows of the user's failed and cancelled runs, and of their succeeded runs older
+        than the newest `keep` with scoring data."""
         ...
 
     def delete_features(self, user_id: UUID, run_id: int) -> None: ...
@@ -210,7 +211,8 @@ class FeatureFiles:
         return pl.concat(frames)
 
     def prune(self, user_id: UUID, keep: int = KEEP_RUNS) -> None:
-        """Keeps the scoring data of the user's newest `keep` runs."""
+        """Keeps the scoring data of the user's newest `keep` succeeded runs; a failed or
+        cancelled run's goes."""
         old = self._rows.features_beyond(user_id, keep)
         for run_id in sorted({r.run_id for r in old}):
             # The objects first: a row left behind is deleted next time, an object without one

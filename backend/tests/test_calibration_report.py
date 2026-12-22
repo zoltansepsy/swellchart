@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
-from swellchart.calibration.model import FitReport
+import polars as pl
+import pytest
+
+from swellchart.calibration import report as report_module
+from swellchart.calibration.model import FitReport, Observation
 from swellchart.calibration.report import build_fit_report
-from swellchart.domain import CalibrationBasis, CalibrationMethod
+from swellchart.domain import CalibrationBasis, CalibrationMethod, Timeframe
 from tests.calibration_fakes import SyntheticRun, at, spliced, synthetic_run, without_target
 
 
@@ -96,5 +101,49 @@ def test_counts_without_an_open_target_are_no_observations() -> None:
 
 def test_the_report_holds_nothing_personal() -> None:
     text = fit(synthetic_run()).model_dump_json()
-    for word in ("equity", "risk", "min_relative_confidence", "user"):
+    # One plan filter is kept on purpose: plans below it have no figure.
+    assert text.count("risk") == text.count('"min_reward_to_risk"') == 1
+    for word in ("equity", "min_relative_confidence", "user"):
         assert word not in text
+
+
+def test_the_tuning_groups_come_from_the_training_years_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """4h has plenty of counts, but only from 2023 on: it must not shape what tuning scores."""
+    run = synthetic_run()
+    scenarios = [
+        s for s in run.inputs.scenarios if s.timeframe is Timeframe.H1 or s.shown_at.year >= 2023
+    ]
+    late = SyntheticRun(replace(run.inputs, scenarios=scenarios), run.years)
+    found: list[dict[Timeframe, int]] = []
+    real = report_module.training_groups
+
+    def spy(train: Sequence[Observation]) -> dict[Timeframe, int]:
+        found.append(real(train))
+        return found[-1]
+
+    monkeypatch.setattr(report_module, "training_groups", spy)
+    fit(late)
+    assert found == [{Timeframe.H1: 0}]
+
+
+def test_scoring_data_that_does_not_reproduce_leaves_only_the_tuning_out() -> None:
+    run = synthetic_run()
+    features = run.features.with_columns(confidence=pl.col("confidence") * 0.5)
+    report = build_fit_report(run.inputs, features, tune_weights=True, earlier_fits=0)
+    assert report.replayed == fit(run, tune=False).replayed
+    assert report.rescored is None
+    assert report.tuning is not None
+    assert (report.tuning.status, report.tuning.weights_tuned) == ("unavailable", None)
+    assert "only the curves were fitted" in report.tuning.detail
+
+
+def test_how_many_were_decided_after_the_count_had_left_is_reported() -> None:
+    run = synthetic_run()
+    scenarios = [replace(s, resolved_away=i < 7) for i, s in enumerate(run.inputs.scenarios)]
+    assert fit(run).decided_after_left == 0
+    assert (
+        fit(SyntheticRun(replace(run.inputs, scenarios=scenarios), run.years)).decided_after_left
+        == 7
+    )

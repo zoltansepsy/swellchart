@@ -9,6 +9,16 @@
 -- Whether the count could still reach its first target when it was first shown. Null: recorded
 -- before this column existed.
 alter table backtest_scenario add column open_target boolean;
+-- For a count with an open target: what price decided first after it was shown (followed on after
+-- it left the stored set), when, and whether it had left by then. Null: not such a count, or
+-- recorded before these columns existed.
+alter table backtest_scenario add column resolution text
+  check (resolution in ('target', 'broken', 'unresolved'));
+alter table backtest_scenario add column resolved_at timestamptz;
+alter table backtest_scenario add column resolved_away boolean;
+alter table backtest_scenario add constraint backtest_scenario_resolution check (
+  num_nulls(resolved_at, resolved_away) = case
+    when resolution in ('target', 'broken') then 0 else 2 end);
 
 -- One row per year of a run whose scoring data is kept (a Parquet file in Storage).
 create table backtest_features (

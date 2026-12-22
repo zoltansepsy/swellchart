@@ -6,7 +6,7 @@ or change another user's rows by forgetting a filter.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
 from typing import Any, Protocol
@@ -48,6 +48,11 @@ class AnalysisSettingsStore(Protocol):
 
     def save_overrides(self, overrides: dict[str, Any]) -> None: ...
 
+    def change_overrides(self, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """Replaces the stored overrides with what `change` makes of them, with nothing else
+        writing in between: not another change, and not a calibration being applied."""
+        ...
+
 
 class UserSettingsStore(Protocol):
     def load_overrides(self, user_id: UUID) -> dict[str, Any]: ...
@@ -58,13 +63,32 @@ class UserSettingsStore(Protocol):
 class PostgresAnalysisSettingsStore:
     """The `analysis_settings` table holds one row (id = 1) of shared overrides."""
 
+    def __init__(self, pool: ConnectionPool | None = None) -> None:
+        self._given = pool
+
+    def change_overrides(self, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        with exact_connection(self._given or get_pool()) as conn, conn.transaction():
+            conn.execute(
+                "insert into analysis_settings (id, data) values (1, '{}') "
+                "on conflict (id) do nothing"
+            )
+            # The row lock `calibration.store` takes to apply or undo.
+            row = conn.execute(
+                "select data from analysis_settings where id = 1 for update"
+            ).fetchone()
+            assert row is not None  # noqa: S101
+            conn.execute(
+                "update analysis_settings set data = %s, updated_at = now() where id = 1",
+                [Jsonb(change(dict(row[0])))],
+            )
+
     def load_overrides(self) -> dict[str, Any]:
-        with exact_connection(get_pool()) as conn:
+        with exact_connection(self._given or get_pool()) as conn:
             row = conn.execute("select data from analysis_settings where id = 1").fetchone()
         return dict(row[0]) if row else {}
 
     def save_overrides(self, overrides: dict[str, Any]) -> None:
-        with exact_connection(get_pool()) as conn:
+        with exact_connection(self._given or get_pool()) as conn:
             conn.execute(
                 "insert into analysis_settings (id, data) values (1, %s) "
                 "on conflict (id) do update set data = excluded.data, updated_at = now()",

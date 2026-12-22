@@ -48,7 +48,7 @@ from tests.copilot_fakes import copilot_world
 from tests.data_fakes import BINANCE, MemoryCandleStore
 from tests.gap_read_fakes import MemoryGapReader
 from tests.plan_fakes import HOUR, T0, draft, snapshot
-from tests.test_waves_lifecycle import IMPULSE, Harness
+from tests.test_waves_lifecycle import Harness
 
 SHOWN = AnalysisSettings().waves.shown_per_timeframe
 
@@ -76,6 +76,7 @@ def row(
         engine_version=version,
         settings_hash=hashed,
         context=analysis_context(settings),
+        min_reward_to_risk=2.0,
         periods={},
     )
     counts, plans = CalibrationBasis.COUNTS, CalibrationBasis.PLANS
@@ -153,27 +154,43 @@ def test_no_figure_outside_the_curve_or_for_a_timeframe_without_one() -> None:
     assert calibrator_for(s, curves=[low]).for_snapshot(s) is None
 
 
+def test_the_interval_is_clipped_with_the_figure() -> None:
+    s = count()
+    rare = curve(CalibrationBasis.COUNTS, hits=0, n=1000)
+    figure = calibrator_for(s, curves=[rare]).for_snapshot(s)
+    assert figure is not None
+    assert rare.blocks[0].ci_high < 0.01
+    assert (figure.low, figure.probability, figure.high) == (0.01, 0.01, 0.01)
+    sure = curve(CalibrationBasis.COUNTS, hits=1000, n=1000)
+    figure = calibrator_for(s, curves=[sure]).for_snapshot(s)
+    assert figure is not None
+    assert (figure.low, figure.probability, figure.high) == (0.99, 0.99, 0.99)
+
+
 def test_a_plan_is_shown_the_plans_curve_and_an_old_plan_none() -> None:
     d = draft()
     ref = d.scenario
     assert ref.engine_version is not None
     assert ref.settings_hash is not None
     calibrator = Calibrator(row(ref.engine_version, ref.settings_hash), SHOWN)
-    figure = calibrator.for_plan(ref)
+    figure = calibrator.for_plan(d)
     assert figure is not None
     assert (figure.basis, figure.probability, figure.sample_size) == (
         CalibrationBasis.PLANS,
         0.5,
         60,
     )
-    assert calibrator.for_plan(replace(ref, engine_version=None, settings_hash=None)) is None
+    old = replace(ref, engine_version=None, settings_hash=None)
+    assert calibrator.for_plan(replace(d, scenario=old)) is None
+    assert calibrator.for_plan(replace(d, rr_tp1=1.5)) is None  # below the fitted filter
+    assert calibrator.for_plan(replace(d, rr_tp1=2.0)) is not None
 
     stored = draft_to_row(d)
     stored["scenario_id"], stored["scenario_as_of"] = ref.id, ref.as_of
     assert draft_from_row(stored).scenario == ref
     for name in ("engine_version", "settings_hash"):  # a plan stored before they were kept
         del stored["detail"]["scenario"][name]
-    assert calibrator.for_plan(draft_from_row(stored).scenario) is None
+    assert calibrator.for_plan(draft_from_row(stored)) is None
 
 
 # get_calibrator ------------------------------------------------------------------------------
@@ -211,10 +228,14 @@ def test_the_read_endpoints_work_before_the_migration_is_pushed() -> None:
 # The endpoints and the copilot --------------------------------------------------------------
 
 
+# More than one shown count with a target still ahead, whichever wave families are switched on.
+SERIES = [100.0, 110.0, 104.0, 130.0, 120.0]
+
+
 @pytest.fixture
 def harness(client: TestClient) -> Harness:
     h = Harness()
-    h.run(IMPULSE)
+    h.run(SERIES)
     app = cast(FastAPI, client.app)
     app.dependency_overrides[get_market_reader] = lambda: MemoryCandleStore()
     app.dependency_overrides[get_gap_reader] = lambda: MemoryGapReader()

@@ -742,3 +742,24 @@ def test_a_finished_run_prunes_older_scoring_data() -> None:
     assert pruned == [ALICE]
     assert [rig.run(r.id).status for r in (kept, plain)] == [BacktestStatus.SUCCEEDED] * 2
     assert all(j.features == (j.run_id == kept.id) for j in rig.jobs)
+
+
+def test_a_run_that_ends_badly_still_prunes_scoring_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    rig = Rig()
+    pruned: list[uuid.UUID] = []
+
+    class Pruner:
+        def prune(self, user_id: uuid.UUID) -> None:
+            pruned.append(user_id)
+
+    service = rig.service()
+    service._features = Pruner  # type: ignore[assignment]
+
+    def broken(run: RunRow) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(service, "execute", broken)
+    run = rig.store.create(ALICE, replace(new_run(), request={"features": True}), NOW)
+    service.drain()
+    assert rig.run(run.id).status is BacktestStatus.FAILED
+    assert pruned == [ALICE]

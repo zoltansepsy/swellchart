@@ -24,7 +24,7 @@ from swellchart.domain import (
 )
 
 Verdict = Literal["better", "worse", "no_clear_difference", "not_enough_data"]
-TuningStatus = Literal["tuned", "kept", "not_enough_data"]
+TuningStatus = Literal["tuned", "kept", "not_enough_data", "unavailable"]
 PeriodName = Literal["train", "validation", "test"]
 
 
@@ -43,6 +43,7 @@ class Observation:
     year: int = 0
     key: str = ""
     proxy: bool = False  # a plan priced on the wave series, before the perpetual's history
+    away: bool = False  # a count decided only after it had left the stored set
 
 
 class _Model(BaseModel):
@@ -135,6 +136,8 @@ class FittedOn(_Model):
     engine_version: str
     settings_hash: str
     context: dict[str, Any]  # `apply.analysis_context` of the run's settings
+    # The run's own plan filter: the plans curve says nothing about plans below it.
+    min_reward_to_risk: float
     periods: dict[CalibrationBasis, PeriodCounts]
 
 
@@ -178,6 +181,8 @@ class FitReport(_Model):
     version: int = 1
     fitted_on: FittedOn
     earlier_fits: int  # fits that looked at the same test years before this one
+    # Of the counts observations, those price decided only after the count had left the set.
+    decided_after_left: int
     replayed: CurveSet
     tuning: Tuning | None
     rescored: CurveSet | None

@@ -101,8 +101,9 @@ def test_pooling_rule() -> None:
     assert (own.pooled, own.covers, own.n) == (False, [Timeframe.H1], 100)
     assert pooled.pooled
     assert pooled.covers == [Timeframe.H4, Timeframe.D1]
-    assert pooled.timeframes == replayed
-    assert pooled.samples == {Timeframe.H1: 100, Timeframe.H4: 99, Timeframe.D1: 0}
+    # Only the timeframes that gave the pooled curve data; it still covers the one that gave none.
+    assert pooled.timeframes == [Timeframe.H1, Timeframe.H4]
+    assert pooled.samples == {Timeframe.H1: 100, Timeframe.H4: 99}
     assert pooled.n == 199
     assert curve_for(curves, CalibrationBasis.COUNTS, Timeframe.H1) == own
     assert curve_for(curves, CalibrationBasis.COUNTS, Timeframe.D1) == pooled

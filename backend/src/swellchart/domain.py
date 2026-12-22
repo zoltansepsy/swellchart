@@ -309,6 +309,15 @@ class CalibrationMethod(StrEnum):  # calibration.method
     RESCORED = "rescored"  # of its stored sets, scored again with tuned weights
 
 
+class CountResolution(StrEnum):  # backtest_scenario.resolution
+    """What price decided about a count first, after it was shown: its first target, or breaking
+    the count (its hard or superseding level). Followed on after it left the stored set."""
+
+    TARGET = "target"
+    BROKEN = "broken"
+    UNRESOLVED = "unresolved"  # neither before the replay ended
+
+
 class CalibrationBasis(StrEnum):
     COUNTS = "counts"  # what became of the counts that were shown
     PLANS = "plans"  # of the plans that closed

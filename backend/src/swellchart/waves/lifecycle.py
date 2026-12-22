@@ -127,6 +127,16 @@ def _soft_state(s: Snapshot, bars_new: pl.DataFrame) -> bool | None:
     return exceeded and (last < level.price if below else last > level.price)
 
 
+def target_reached(s: Snapshot, bars: pl.DataFrame) -> bool:
+    """Whether `bars` reach the next target zone of the count's wave in progress."""
+    if not (s.in_progress and s.targets):
+        return False
+    count = s.count()
+    up = count.wave_direction(count.waves) is Direction.UP
+    ext = _extreme(bars, up)
+    return ext is not None and targets_reached(s.targets, count, ext) > s.targets_hit
+
+
 def rerun_reasons(
     current: Sequence[Snapshot], bars_new: pl.DataFrame, trigger: InvalidationTrigger
 ) -> list[str]:
@@ -141,13 +151,9 @@ def rerun_reasons(
         if crossed(s.invalidation, bars_new, trigger) is not None:
             reasons.append(f"{s.id}: invalidation level crossed")
             continue
-        if s.in_progress and s.targets:
-            count = s.count()
-            up = count.wave_direction(count.waves) is Direction.UP
-            ext = _extreme(bars_new, up)
-            if ext is not None and targets_reached(s.targets, count, ext) > s.targets_hit:
-                reasons.append(f"{s.id}: target zone reached")
-                continue
+        if target_reached(s, bars_new):
+            reasons.append(f"{s.id}: target zone reached")
+            continue
         state = _soft_state(s, bars_new)
         if state is not None and state != s.soft_crossed:
             reasons.append(f"{s.id}: soft invalidation level {'crossed' if state else 'left'}")
@@ -320,14 +326,14 @@ def reconcile(
     for old in current:
         if old.id in used:
             continue
-        final = _final_state(old, window, trigger, as_of)
+        final = final_state(old, window, trigger, as_of)
         gone.append((old, final))
     # A departed scenario is not in the set but is not over either: if price crossed its level
     # since, it ends now.
     for old in departed:
         if old.id in used:
             continue
-        final = _final_state(old, window, trigger, as_of)
+        final = final_state(old, window, trigger, as_of)
         if final is not None:
             gone.append((old, final))
     # Link a wave-extended scenario to the new count that continues it (wave 2 or 4 extending).
@@ -545,11 +551,12 @@ def _wicked(lv: Level, window: pl.DataFrame, trigger: InvalidationTrigger) -> bo
     )
 
 
-def _final_state(
+def final_state(
     old: Snapshot, window: pl.DataFrame, trigger: InvalidationTrigger, as_of: datetime
 ) -> Snapshot | None:
     """The terminal snapshot of a scenario no candidate continues; None when it leaves the stored
-    set silently: price crossed nothing, so it is not over (it may come back)."""
+    set silently: price crossed nothing, so it is not over (it may come back). The backtester asks
+    this about the counts it follows after they left."""
     lv = old.invalidation
     hit = crossed(lv, window, trigger)
     status = ScenarioStatus.SUPERSEDED

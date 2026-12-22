@@ -66,7 +66,8 @@ class TargetZone(_Model):
 
 class CalibratedLikelihood(_Model):
     """Of `sample_size` past counts (or closed plans) with a similar relative likelihood when first
-    shown (or made), the share that reached the first target before invalidation (or the stop)."""
+    shown (or made), the share that reached the first target before price broke the count (or hit
+    the stop). A count breaks through its hard level or its superseding one."""
 
     probability: float = Field(ge=0.01, le=0.99)
     sample_size: int = Field(ge=1)
@@ -74,7 +75,7 @@ class CalibratedLikelihood(_Model):
     high: float
     basis: CalibrationBasis
     pooled: bool  # fitted on several timeframes together
-    timeframes: list[Timeframe]  # the ones it was fitted on
+    timeframes: list[Timeframe]  # the ones that gave it data
     method: CalibrationMethod
 
 

@@ -114,12 +114,13 @@ def _curve(
 ) -> Curve:
     confidence = np.array([o.confidence for o in observations], dtype=np.float64)
     hit = np.array([o.hit for o in observations], dtype=np.bool_)
+    samples = {tf: sum(1 for o in observations if o.timeframe is tf) for tf in timeframes}
     return Curve(
         basis=basis,
         pooled=pooled,
-        timeframes=list(timeframes),
+        timeframes=[tf for tf in timeframes if samples[tf]],  # the ones that gave it data
         covers=list(covers),
-        samples={tf: sum(1 for o in observations if o.timeframe is tf) for tf in timeframes},
+        samples={tf: n for tf, n in samples.items() if n},
         n=len(observations),
         hits=int(hit.sum()),
         blocks=list(fit_blocks(confidence, hit)),

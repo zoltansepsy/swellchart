@@ -12,6 +12,7 @@ import polars as pl
 from swellchart.domain import (
     BacktestStatus,
     ChunkStatus,
+    CountResolution,
     Degree,
     Direction,
     EntryKind,
@@ -90,6 +91,12 @@ class ScenarioOutcome:
     # Whether it could still reach its first target when first shown: in progress, with target
     # zones and none reached. None: recorded before this was kept.
     open_target: bool | None = None
+    # For a count shown with an open target: what price decided first, when (the close of that
+    # bar), and whether the count had left the stored set by then. None: not such a count, or
+    # recorded before this was kept.
+    resolution: CountResolution | None = None
+    resolved_at: datetime | None = None
+    resolved_away: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)

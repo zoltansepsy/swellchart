@@ -63,7 +63,7 @@ export interface TargetZone {
 
 /**
  * Of `sample_size` past counts (or closed plans) with a similar relative likelihood when first shown
- * (or made), the share that reached the first target before invalidation (or the stop).
+ * (or made), the share that reached the first target before price broke the count (or hit the stop).
  */
 export interface CalibratedLikelihood {
   probability: number

@@ -6,8 +6,10 @@ backtest, while every shown count has a figure:
 
 - plans: a closed trade, a hit when it reached the target. Missed, expired, open and unknown plans
   never resolved.
-- counts: the first target before any invalidation (a tie is a miss); superseded or dropped with
-  neither is a miss. Only counts that still had a target ahead when first shown.
+- counts: the first target before price broke the count, through its hard level or its superseding
+  one (both on one bar is a miss). A count that left the stored set is followed on by price until
+  one of the two happens (`replay.ScenarioTracker`); with neither when the replay ends it is left
+  out. Only counts that still had a target ahead when first shown.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from swellchart.backtest.model import ScenarioOutcome, TradeResult
 from swellchart.calibration.isotonic import wilson
 from swellchart.calibration.model import Bin, Observation, Reliability
 from swellchart.data.timeframes import ORDER
-from swellchart.domain import TradeOutcome
+from swellchart.domain import CountResolution, TradeOutcome
 
 BINS = 20  # 0.05 wide
 
@@ -64,11 +66,10 @@ def count_observations(
         if s.target_hit_at is not None and s.target_hit_at <= s.shown_at:
             excluded["target_before_shown"] += 1
             continue
-        hit = s.target_hit_at is not None and (
-            s.invalidated_at is None or s.target_hit_at < s.invalidated_at
-        )
-        ends = [t for t in (s.target_hit_at, s.invalidated_at, s.ended_at) if t is not None]
-        if not ends or (s.open and not hit and s.invalidated_at is None):
+        if s.resolution is None:
+            excluded["not_recorded"] += 1
+            continue
+        if s.resolved_at is None:
             excluded["unresolved"] += 1
             continue
         # The year whose replay recorded it is the year it was created in, not first shown in.
@@ -76,11 +77,12 @@ def count_observations(
             Observation(
                 s.timeframe,
                 s.confidence,
-                hit,
+                s.resolution is CountResolution.TARGET,
                 s.shown_at,
-                min(ends),
+                s.resolved_at,
                 s.created_at.year,
                 s.scenario_id,
+                away=bool(s.resolved_away),
             )
         )
     return out, excluded

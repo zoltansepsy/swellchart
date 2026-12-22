@@ -49,6 +49,9 @@ class MemoryAnalysisSettingsStore:
     def save_overrides(self, overrides: dict[str, Any]) -> None:
         self.overrides = overrides
 
+    def change_overrides(self, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        self.overrides = change(dict(self.overrides))
+
 
 class MemoryUserSettingsStore:
     def __init__(self) -> None:

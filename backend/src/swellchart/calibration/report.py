@@ -30,7 +30,12 @@ from swellchart.calibration.observations import (
     plan_observations,
 )
 from swellchart.calibration.periods import TEST, VALIDATION, Split, split
-from swellchart.calibration.rescore import ScoreRows, check_reproduces, rescorer
+from swellchart.calibration.rescore import (
+    RescoreMismatch,
+    ScoreRows,
+    check_reproduces,
+    rescorer,
+)
 from swellchart.domain import CalibrationBasis, CalibrationMethod, Guideline, Timeframe
 from swellchart.settings import AnalysisSettings, UserSettings, WaveSettings
 from swellchart.waves.step import settings_hash
@@ -267,15 +272,30 @@ def _tune(
     return tuning, rescored
 
 
+def _unavailable(reason: str, weights: dict[Guideline, float]) -> Tuning:
+    return Tuning(
+        status="unavailable",
+        detail=f"The weights could not be tuned, so only the curves were fitted: {reason}",
+        weights_run=weights,
+        weights_tuned=None,
+        candidates=[],
+        training=0,
+        validation=0,
+        test=0,
+    )
+
+
 def build_fit_report(
     inputs: ReportInputs,
     features: pl.DataFrame | None,
     *,
     tune_weights: bool,
     earlier_fits: int,
+    unusable: str | None = None,
 ) -> FitReport:
     """`features`: the run's scoring data (`FeatureFiles.load`), needed to tune. `earlier_fits`:
-    how many succeeded before, each having looked at the same test years."""
+    how many succeeded before, each having looked at the same test years. `unusable`: why the
+    scoring data could not be read."""
     run = inputs.run
     settings = AnalysisSettings.from_overrides(run.analysis_settings)
     replayed = settings.data.timeframes
@@ -291,9 +311,15 @@ def build_fit_report(
     tuning: Tuning | None = None
     rescored: CurveSet | None = None
     if tune_weights:
-        if features is None:
+        if features is None and unusable is None:
             raise ValueError("tuning needs the run's scoring data")
-        tuning, rescored = _tune(inputs, features, settings.waves, observations, replayed)
+        if features is not None:
+            try:
+                tuning, rescored = _tune(inputs, features, settings.waves, observations, replayed)
+            except RescoreMismatch as exc:
+                unusable = str(exc)
+        if unusable is not None:  # the replayed curves do not need the scoring data
+            tuning = _unavailable(unusable, tune.canonical(settings.waves.guideline_weights))
     engines = {c.engine_version for c in inputs.chunks if c.engine_version is not None}
     notes = [*NOTES, *(TUNED_NOTES if rescored is not None else ())]
     if earlier_fits:
@@ -311,9 +337,13 @@ def build_fit_report(
             engine_version=next(iter(engines), run.engine_version),
             settings_hash=settings_hash(settings),
             context=analysis_context(settings),
+            min_reward_to_risk=UserSettings.from_overrides(
+                run.user_settings
+            ).risk.min_reward_to_risk,
             periods={b: _period_counts(split(o)) for b, o in observations.items()},
         ),
         earlier_fits=earlier_fits,
+        decided_after_left=sum(o.away for o in counts),
         replayed=replayed_set,
         tuning=tuning,
         rescored=rescored,

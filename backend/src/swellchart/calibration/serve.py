@@ -14,7 +14,7 @@ from swellchart.calibration.isotonic import clip, curve_for, lookup
 from swellchart.calibration.model import CalibrationRow
 from swellchart.contract import CalibratedLikelihood
 from swellchart.domain import CalibrationBasis, Timeframe
-from swellchart.planner.plans import ScenarioRef
+from swellchart.planner.plans import PlanDraft
 from swellchart.waves.snapshot import Snapshot
 
 
@@ -43,8 +43,13 @@ class Calibrator:
             s.settings_hash,
         )
 
-    def for_plan(self, ref: ScenarioRef) -> CalibratedLikelihood | None:
-        """Plans made before the version and hash were kept with them have none."""
+    def for_plan(self, plan: PlanDraft) -> CalibratedLikelihood | None:
+        """The curve was fitted on plans that passed the run's reward-to-risk filter, so a plan
+        below it has none. Nor have plans made before the version and hash were kept with them."""
+        fitted = None if self.row is None else self.row.fitted_on
+        if fitted is None or plan.rr_tp1 < fitted.min_reward_to_risk:
+            return None
+        ref = plan.scenario
         return self._figure(
             CalibrationBasis.PLANS,
             ref.timeframe,
@@ -73,8 +78,8 @@ class Calibrator:
         return CalibratedLikelihood(
             probability=clip(block.rate),
             sample_size=block.n,
-            low=block.ci_low,
-            high=block.ci_high,
+            low=clip(block.ci_low),  # as the figure, which must lie inside it
+            high=clip(block.ci_high),
             basis=basis,
             pooled=curve.pooled,
             timeframes=curve.timeframes,

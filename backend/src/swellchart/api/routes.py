@@ -69,20 +69,19 @@ def _apply[S: (AnalysisSettings, UserSettings)](
         ) from exc
 
 
-def _require_watched(
-    settings: AnalysisSettings, changes: dict[str, Any], reader: MarketReader
-) -> None:
-    """The plan instrument and the BTC wave series must be watched instruments: an unwatched one
-    could not be followed, and /admin/instruments would refuse to unwatch what names it."""
-    named = [
+def _named_watched(changes: dict[str, Any]) -> list[str]:
+    """The settings among `changes` that must name a watched instrument."""
+    return [
         path
         for path in REQUIRED_WATCHED
         if isinstance(changes.get(path.split(".")[0]), dict)
         and path.split(".")[1] in changes[path.split(".")[0]]
     ]
-    if not named:
-        return
-    watched = {i.key for i in reader.instruments() if i.watched}
+
+
+def _require_watched(settings: AnalysisSettings, named: list[str], watched: set[str]) -> None:
+    """The plan instrument and the BTC wave series must be watched instruments: an unwatched one
+    could not be followed, and /admin/instruments would refuse to unwatch what names it."""
     issues = [
         {
             "type": "value_error",
@@ -178,10 +177,19 @@ def update_analysis_settings(
     reader: Annotated[MarketReader, Depends(get_market_reader)],
     changes: Annotated[dict[str, Any], Body()],
 ) -> AnalysisSettings:
-    settings = _apply(AnalysisSettings, store.load_overrides(), changes)
-    _require_watched(settings, changes, reader)
-    store.save_overrides(settings.model_dump(mode="json", exclude_defaults=True))
-    return settings
+    named = _named_watched(changes)
+    # Read before the settings are locked: no second connection is taken under the lock.
+    watched = {i.key for i in reader.instruments() if i.watched} if named else set()
+    saved: list[AnalysisSettings] = []
+
+    def change(stored: dict[str, Any]) -> dict[str, Any]:
+        settings = _apply(AnalysisSettings, stored, changes)
+        _require_watched(settings, named, watched)
+        saved.append(settings)
+        return settings.model_dump(mode="json", exclude_defaults=True)
+
+    store.change_overrides(change)
+    return saved[0]
 
 
 # Members (admin) --------------------------------------------------------------------------------

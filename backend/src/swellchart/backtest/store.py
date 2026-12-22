@@ -47,6 +47,7 @@ from swellchart.db import exact_connection, get_pool
 from swellchart.domain import (
     BacktestStatus,
     ChunkStatus,
+    CountResolution,
     Degree,
     Direction,
     EntryKind,
@@ -238,6 +239,9 @@ SCENARIO_COLUMNS = (
     "ended_at",
     "open",
     "open_target",
+    "resolution",
+    "resolved_at",
+    "resolved_away",
 )
 
 
@@ -333,6 +337,9 @@ def scenario_row(s: ScenarioOutcome, run_id: int, user_id: UUID, year: int) -> t
         s.ended_at,
         s.open,
         s.open_target,
+        None if s.resolution is None else s.resolution.value,
+        s.resolved_at,
+        s.resolved_away,
     )
 
 
@@ -354,6 +361,9 @@ def scenario_from_row(r: dict[str, Any]) -> ScenarioOutcome:
         r["ended_at"],
         r["open"],
         r["open_target"],
+        None if r["resolution"] is None else CountResolution(r["resolution"]),
+        r["resolved_at"],
+        r["resolved_away"],
     )
 
 
@@ -824,13 +834,19 @@ class PostgresBacktestStore:
         return [FeatureRow(**r) for r in rows]
 
     def features_beyond(self, user_id: UUID, keep: int) -> list[FeatureRow]:
+        # A failed or cancelled run stays so: nothing writes to its scoring data any more. A
+        # queued or running one is left alone and counts for nothing.
         with exact_connection(self._pool()) as conn:
             rows = _rows(
                 conn,
-                f"{_FEATURE_SELECT} where user_id = %s and run_id not in "
-                "(select distinct run_id from backtest_features where user_id = %s "
-                "order by run_id desc limit %s) order by run_id, year",
-                [user_id, user_id, keep],
+                f"{_FEATURE_SELECT} where user_id = %s and (run_id in "
+                "(select id from backtest_run where user_id = %s "
+                "and status in ('failed', 'cancelled')) or run_id in "
+                "(select distinct f.run_id from backtest_features f "
+                "join backtest_run r on r.id = f.run_id and r.user_id = f.user_id "
+                "where f.user_id = %s and r.status = 'succeeded' "
+                "order by f.run_id desc offset %s)) order by run_id, year",
+                [user_id, user_id, user_id, keep],
             )
         return [FeatureRow(**r) for r in rows]
 

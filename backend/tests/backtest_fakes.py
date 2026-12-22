@@ -584,8 +584,14 @@ class MemoryBacktestStore:
 
     def features_beyond(self, user_id: uuid.UUID, keep: int) -> list[FeatureRow]:
         self.user_ids.append(user_id)
-        mine = {i for i, _ in self.features if self._mine(user_id, i) is not None}
-        old = set(sorted(mine, reverse=True)[keep:])
+        status = {
+            i: run.status for i, _ in self.features if (run := self._mine(user_id, i)) is not None
+        }
+        succeeded = sorted(
+            (i for i, s in status.items() if s is BacktestStatus.SUCCEEDED), reverse=True
+        )
+        ended = (BacktestStatus.FAILED, BacktestStatus.CANCELLED)
+        old = {i for i, s in status.items() if s in ended} | set(succeeded[keep:])
         return [r for (i, _), r in sorted(self.features.items()) if i in old]
 
     def delete_features(self, user_id: uuid.UUID, run_id: int) -> None:

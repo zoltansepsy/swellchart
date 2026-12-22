@@ -16,8 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from pydantic import ValidationError as PydanticValidationError
 
 from swellchart.api.auth import UserDep
-from swellchart.api.gaps import NowDep
 from swellchart.api.calibrated import CalibratorDep
+from swellchart.api.gaps import NowDep
 from swellchart.calibration.serve import Calibrator
 from swellchart.contract import CalibratedLikelihood
 from swellchart.data.store import MarketReader, get_market_reader
@@ -353,7 +353,7 @@ def _one(
         raise _not_found()
     journal = plans.journal(user_id, [plan.id])[plan.id]
     # The figure is that of the plan as it was made, also when its entry has moved since.
-    return PlanOut.of(plan, journal, calibrator.for_plan(plan.draft.scenario), now=now)
+    return PlanOut.of(plan, journal, calibrator.for_plan(plan.draft), now=now)
 
 
 @router.get("/plans")
@@ -391,7 +391,7 @@ def list_plans(
     warning = portfolio_guard([risk_usd], equity, limit=limit_) if equity is not None else None
     return PlanListOut(
         plans=[
-            PlanOut.of(p, journals.get(p.id, []), calibrator.for_plan(p.draft.scenario), now=now)
+            PlanOut.of(p, journals.get(p.id, []), calibrator.for_plan(p.draft), now=now)
             for p in stored
         ],
         portfolio=PortfolioOut(

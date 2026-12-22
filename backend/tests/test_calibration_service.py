@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import signal
+import time
+from concurrent.futures.process import BrokenProcessPool
+from functools import partial
 from typing import Any
 
 import pytest
@@ -9,7 +14,13 @@ import pytest
 from swellchart import ENGINE_VERSION
 from swellchart.backtest.__main__ import BacktestCliDeps, main
 from swellchart.calibration.features import FeatureFiles
-from swellchart.calibration.service import CalibrationService
+from swellchart.calibration.model import FitRow
+from swellchart.calibration.service import (
+    PROCESS_DIED,
+    STOPPED,
+    CalibrationService,
+    in_child,
+)
 from swellchart.calibration.store import MAX_ATTEMPTS
 from swellchart.data.storage import StorageError
 from swellchart.domain import FitStatus
@@ -90,13 +101,72 @@ def test_one_bad_fit_does_not_stop_the_next() -> None:
     assert fits.status(good) is FitStatus.SUCCEEDED
 
 
-def test_missing_scoring_data_fails_the_fit() -> None:
+def test_missing_scoring_data_leaves_only_the_tuning_out() -> None:
     fits = Fits()
     fits.backtests.features.clear()
     fit = fits.queue()
     fits.service.drain()
+    assert fits.status(fit) is FitStatus.SUCCEEDED
+    report = fits.store.fits[fit].report
+    assert report is not None
+    assert report["tuning"]["status"] == "unavailable"
+    assert "no scoring data for 2018" in report["tuning"]["detail"]
+
+
+def test_a_child_that_dies_fails_the_fit_and_the_next_one_runs() -> None:
+    fits = Fits()
+    dead = fits.queue()
+    next_one = fits.queue(fits.seed(BOB), BOB)
+    calls: list[int] = []
+    compute = fits.service._compute
+
+    def dies_first(fit: FitRow, earlier: int) -> dict[str, Any]:
+        calls.append(fit.id)
+        if len(calls) == 1:
+            raise BrokenProcessPool("killed")
+        return compute(fit, earlier)
+
+    fits.service._compute = dies_first
+    assert fits.service.drain() == 2
+    assert (fits.status(dead), fits.status(next_one)) == (FitStatus.FAILED, FitStatus.SUCCEEDED)
+    assert fits.store.fits[dead].error == PROCESS_DIED
+
+
+def die(fit: FitRow, earlier_fits: int) -> dict[str, Any]:
+    os._exit(9)
+
+
+def stop_the_parent(fit: FitRow, earlier_fits: int) -> dict[str, Any]:
+    os.kill(os.getppid(), signal.SIGTERM)
+    time.sleep(60)
+    return {}
+
+
+def test_a_real_child_that_dies_breaks_the_pool() -> None:
+    fits = Fits()
+    fit = fits.queue()
+    fits.service._compute = partial(in_child, die)
+    assert fits.service.drain() == 1
+    assert fits.store.fits[fit].error == PROCESS_DIED
+
+
+def test_sigterm_marks_the_fit_failed_and_still_stops_the_process() -> None:
+    fits = Fits()
+    fit = fits.queue()
+    seen: list[int] = []
+    before = signal.signal(signal.SIGTERM, lambda signum, frame: seen.append(signum))
+    fits.service._compute = partial(in_child, stop_the_parent)
+    started = time.monotonic()
+    try:
+        with pytest.raises(BaseException) as stopped:  # noqa: PT011 (not an Exception)
+            fits.service.drain()
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert not isinstance(stopped.value, Exception)
     assert fits.status(fit) is FitStatus.FAILED
-    assert "no scoring data for 2018" in (fits.store.fits[fit].error or "")
+    assert fits.store.fits[fit].error == STOPPED
+    assert seen == [signal.SIGTERM]  # delivered again to the handler that was there
+    assert time.monotonic() - started < 30  # the child was not waited for
 
 
 def test_the_backtest_service_works_off_fits_before_it_claims() -> None:

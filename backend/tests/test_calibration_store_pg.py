@@ -12,6 +12,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from swellchart import ENGINE_VERSION
@@ -27,6 +28,7 @@ from swellchart.calibration.store import (
     FitNotFound,
     PostgresCalibrationStore,
 )
+from swellchart.db import PostgresAnalysisSettingsStore
 from swellchart.domain import CalibrationKind, CalibrationMethod, FitStatus
 from swellchart.settings import AnalysisSettings
 from swellchart.users import Member
@@ -146,6 +148,30 @@ def test_prune_keeps_the_newest_runs(cal: Calibrations) -> None:
     assert len(cal.storage.objects) == len(cal.run.years)
 
 
+def test_runs_that_did_not_succeed_are_pruned_and_push_nothing_out(cal: Calibrations) -> None:
+    store, alice = cal.rig.store, cal.rig.alice
+    ids = []
+    for year, end in ((2024, "cancel"), (2025, "fail"), (2026, "running")):
+        run = store.create(alice, cal.rig.new(), NOW)
+        claimed = store.claim(NOW, "test")
+        assert claimed is not None
+        spec = ChunkSpec(year, at(year), at(year + 1), at(year - 1))
+        store.ensure_chunks(alice, run.id, claimed.attempts, [spec], "test")
+        row = FeatureRow(run.id, year, f"runs/{run.id}/a", "a" * 64, 1, 0, 0)
+        assert store.save_features(alice, run.id, claimed.attempts, row) == []
+        if end == "cancel":
+            store.cancel(alice, run.id, NOW)
+        elif end == "fail":
+            store.fail(alice, run.id, claimed.attempts, "boom", NOW)
+        ids.append(run.id)
+    cancelled, failed, running = ids
+    # The one succeeded run is the oldest of them, and the only one kept: the others do not count.
+    assert {r.run_id for r in store.features_beyond(alice, 1)} == {cancelled, failed}
+    assert {r.run_id for r in store.features_beyond(alice, 0)} == {cal.run_id, cancelled, failed}
+    assert running not in {r.run_id for r in store.features_beyond(alice, 0)}
+    assert store.features_beyond(cal.rig.bob, 0) == []
+
+
 def test_the_queue(cal: Calibrations) -> None:
     store, base = cal.store, cal.rig
     assert not store.waiting(NOW)
@@ -262,6 +288,37 @@ def test_two_applies_at_once_one_wins(cal: Calibrations) -> None:
             won = [f.result() for f in [threads.submit(apply), threads.submit(apply)]]
     assert sorted(won) == [False, True]
     assert len(cal.store.history(10)) == 1
+
+
+def test_a_settings_change_waits_for_an_apply_and_keeps_its_weights(cal: Calibrations) -> None:
+    """The test holds the settings row as `apply` does while another setting is being changed."""
+    with ConnectionPool(str(URL), min_size=2, max_size=2, timeout=30, open=True) as two:
+        settings = PostgresAnalysisSettingsStore(two)
+
+        def widen(overrides: dict[str, Any]) -> dict[str, Any]:
+            return overrides | {"gaps": {"min_size_atr": 0.5}}
+
+        with ThreadPoolExecutor(1) as threads:
+            with two.connection() as conn, conn.transaction():
+                conn.execute("select data from analysis_settings where id = 1 for update")
+                change = threads.submit(settings.change_overrides, widen)
+                with pytest.raises(TimeoutError):
+                    change.result(timeout=1)
+                conn.execute(
+                    "update analysis_settings set data = data || %s where id = 1",
+                    [Jsonb({"waves": {"confidence_temperature": 0.5}})],
+                )
+            change.result(timeout=30)
+    after = cal.settings_row()
+    assert after["waves"] == {"confidence_temperature": 0.5}
+    assert after["gaps"] == {"min_size_atr": 0.5}
+
+
+def test_a_first_settings_change_makes_the_row(cal: Calibrations) -> None:
+    with cal.rig.pool.connection() as conn:
+        conn.execute("delete from analysis_settings")
+    PostgresAnalysisSettingsStore(cal.rig.pool).change_overrides(lambda old: old | {"a": 1})
+    assert cal.settings_row() == {"a": 1}
 
 
 def test_removing_the_user_removes_fits_and_keeps_the_history(cal: Calibrations) -> None:
