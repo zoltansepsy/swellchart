@@ -1,0 +1,176 @@
+"""The shapes of calibration: the observation everything is fitted on, and the fit's report.
+
+The report's models are stored as they are (`model_dump(mode="json")`) and returned by the API
+unchanged, so there is one definition. None holds an equity or a personal setting: a report is
+shared once it is applied.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from swellchart.domain import CalibrationBasis, CalibrationMethod, Guideline, Timeframe
+
+Verdict = Literal["better", "worse", "no_clear_difference", "not_enough_data"]
+TuningStatus = Literal["tuned", "kept", "not_enough_data"]
+PeriodName = Literal["train", "validation", "test"]
+
+
+@dataclass(frozen=True, slots=True)
+class Observation:
+    """One past count or plan: the relative likelihood it had, and whether it reached the first
+    target."""
+
+    timeframe: Timeframe
+    confidence: float  # when first shown (a count) or made (a plan)
+    hit: bool
+    made_at: datetime  # first shown, or made
+    resolved_at: datetime
+    # Where its row is in the run's scoring data: the year's file, and the scenario id (counts) or
+    # the plan id (plans).
+    year: int = 0
+    key: str = ""
+    proxy: bool = False  # a plan priced on the wave series, before the perpetual's history
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class CurveBlock(_Model):
+    """A step of the curve: of the `n` past observations with a confidence from `low` to `high`,
+    `hits` reached the target."""
+
+    low: float
+    high: float
+    n: int
+    hits: int
+    rate: float
+    ci_low: float  # 95% Wilson interval
+    ci_high: float
+
+
+class Curve(_Model):
+    basis: CalibrationBasis
+    pooled: bool  # fitted on several timeframes together
+    timeframes: list[Timeframe]  # the ones its observations come from
+    covers: list[Timeframe]  # the ones it is used for
+    samples: dict[Timeframe, int]
+    n: int
+    hits: int
+    blocks: list[CurveBlock]
+
+
+class Bin(_Model):
+    low: float
+    high: float
+    n: int
+    hits: int
+    mean_confidence: float
+    rate: float
+    ci_low: float
+    ci_high: float
+
+
+class Reliability(_Model):
+    n: int
+    hits: int
+    proxies: int
+    excluded: dict[str, int]  # left out, by reason
+    bins: list[Bin]
+    by_timeframe: dict[Timeframe, list[Bin]]
+
+
+class CurveTest(_Model):
+    """A curve on the observations of the test period, which it was not fitted on."""
+
+    basis: CalibrationBasis
+    covers: list[Timeframe]
+    n: int
+    months: int
+    brier: float | None
+    base_brier: float | None  # of always saying the fit sample's rate
+    difference: float | None  # brier - base_brier: below 0 is better
+    low: float | None  # difference -/+ two standard errors
+    high: float | None
+    verdict: Verdict
+    bins: list[Bin]
+
+
+class CurveSet(_Model):
+    method: CalibrationMethod
+    weights: dict[Guideline, float]
+    curves: list[Curve]
+    tests: list[CurveTest]
+    missing: dict[CalibrationBasis, str]  # why a basis has no curve
+
+
+class PeriodCounts(_Model):
+    train: int
+    validation: int
+    test: int
+    train_to_validation: int  # made in train, resolved in validation
+    purged: int  # made before the test period, resolved in it: in no period
+    before: int  # made before the train period: in no period
+
+
+class FittedOn(_Model):
+    run_id: int
+    instrument: str
+    start: date
+    end: date
+    timeframes: list[Timeframe]
+    engine_version: str
+    settings_hash: str
+    context: dict[str, Any]  # `apply.analysis_context` of the run's settings
+    periods: dict[CalibrationBasis, PeriodCounts]
+
+
+class Candidate(_Model):
+    strength: float  # the cost per change (lambda)
+    weights: dict[Guideline, float]
+    training_loss: float
+    validation_loss: float
+
+
+class PlanEffect(_Model):
+    """The run's plans against those the tuned weights would still have made. New plans they would
+    have opened are unknown."""
+
+    period: PeriodName
+    plans_before: int
+    plans_after: int
+    expectancy_before: float | None  # R per plan
+    expectancy_after: float | None
+
+
+class Tuning(_Model):
+    status: TuningStatus
+    detail: str
+    weights_run: dict[Guideline, float]
+    weights_tuned: dict[Guideline, float] | None
+    candidates: list[Candidate]
+    training: int
+    validation: int
+    test: int
+    test_brier_run: float | None = None
+    test_brier_tuned: float | None = None
+    difference: float | None = None
+    low: float | None = None
+    high: float | None = None
+    verdict: Verdict | None = None
+    plan_effect: list[PlanEffect] = []
+
+
+class FitReport(_Model):
+    version: int = 1
+    fitted_on: FittedOn
+    earlier_fits: int  # fits that looked at the same test years before this one
+    replayed: CurveSet
+    tuning: Tuning | None
+    rescored: CurveSet | None
+    notes: list[str]
