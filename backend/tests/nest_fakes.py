@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+from swellchart.data.frame import Instrument
+from swellchart.data.timeframes import bucket_start
 from swellchart.domain import (
     Degree,
     Direction,
@@ -25,7 +27,7 @@ from swellchart.waves.model import PATTERN_WAVES
 from swellchart.waves.position import Level, Zone, hard_level, position_text
 from swellchart.waves.refs import GapRef, RawGap
 from swellchart.waves.snapshot import Snapshot
-from swellchart.waves.store import MemoryScenarioStore, WaveState
+from swellchart.waves.store import ScenarioStore, WaveState
 from tests.data_fakes import BINANCE
 from tests.wave_fakes import T0
 
@@ -51,6 +53,7 @@ def snap(
     as_of: datetime | None = None,
     current: bool = True,
     breakdown: dict[str, float] | None = None,
+    instrument: Instrument = BINANCE,
 ) -> Snapshot:
     """A snapshot from (hours since T0, price) legs; kinds alternate from the direction."""
     kind = PivotKind.LOW if direction is Direction.UP else PivotKind.HIGH
@@ -66,8 +69,8 @@ def snap(
     s = Snapshot(
         id=sid,
         as_of=as_of or T0 + timedelta(days=60),
-        instrument_id=BINANCE.id,
-        instrument=BINANCE.key,
+        instrument_id=instrument.id,
+        instrument=instrument.key,
         timeframe=tf,
         sensitivity=Sensitivity.COARSE,
         degree=degree,
@@ -104,7 +107,7 @@ T0_LEVEL = Level(0.0, "below", False, "", "invalidated", T0)  # replaced by the 
 
 
 def seed_set(
-    store: MemoryScenarioStore,
+    store: ScenarioStore,
     tf: Timeframe,
     snaps: Sequence[Snapshot],
     as_of: datetime,
@@ -132,6 +135,33 @@ def seed_set(
 
 def _with(s: Snapshot, as_of: datetime) -> Snapshot:
     return replace(s, as_of=as_of)
+
+
+def parents_for(
+    top: Snapshot, as_of: datetime, *, rank: int = 1, instrument: Instrument = BINANCE
+) -> list[Snapshot]:
+    """Two 4h parents (one per 4h degree) whose wave 3 starts where `top`, a 1h impulse, starts,
+    so that count nests in it, aligned."""
+    p0 = top.points[0]
+    hours = (bucket_start(p0.ts, Timeframe.H4) - T0).total_seconds() / 3600
+    legs = [
+        (hours - 200, p0.price - 100),
+        (hours - 100, p0.price - 10),
+        (hours, p0.price),
+        (hours + 60, p0.price + 1000),
+    ]
+    return [
+        snap(
+            f"{instrument.key.split('@')[0].lower()}-4h-00000{i}",
+            Timeframe.H4,
+            degree,
+            legs,
+            rank=rank,
+            as_of=as_of,
+            instrument=instrument,
+        )
+        for i, degree in ((1, Degree.INTERMEDIATE), (2, Degree.MINOR))
+    ]
 
 
 def raw_gap(

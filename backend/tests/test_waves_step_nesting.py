@@ -7,16 +7,14 @@ from datetime import timedelta
 
 import pytest
 
-from swellchart.data.timeframes import bucket_start
-from swellchart.domain import Degree, Direction, Guideline, Timeframe
+from swellchart.domain import Direction, Guideline, Timeframe
 from swellchart.waves.nest_store import MemoryNestReader, NestReader, nest_reader_for
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.step import SearchWaves, WaveResult
 from swellchart.waves.synthetic import ImpulseShape, SyntheticSpec, generate
-from tests.nest_fakes import raw_gap, seed_set, snap
+from tests.nest_fakes import parents_for, raw_gap, seed_set
 from tests.scenario_fakes import H1, INSTRUMENT, WaveRig, impulse_rows
 from tests.swing_fakes import close
-from tests.wave_fakes import T0
 
 H4 = Timeframe.H4
 N = 330
@@ -47,26 +45,12 @@ def rig_with(rows: list[tuple[float, ...]], reader: NestReader | None = None) ->
 
 
 def parents_from(rig: WaveRig, rank: int = 1) -> list[Snapshot]:
-    """Two 4h parents (one per 4h degree) whose wave 3 starts where the best live 1h impulse
-    starts, so that count nests in it, aligned."""
     top = next(
         s
         for s in rig.scenarios.list_current(INSTRUMENT.id, INSTRUMENT.key, [H1])
         if s.in_progress and s.pattern.value == "impulse"
     )
-    p0 = top.points[0]
-    start = bucket_start(p0.ts, H4)
-    hours = (start - T0).total_seconds() / 3600
-    legs = [
-        (hours - 200, p0.price - 100),
-        (hours - 100, p0.price - 10),
-        (hours, p0.price),
-        (hours + 60, p0.price + 1000),
-    ]
-    return [
-        snap(f"btc-4h-00000{i}", H4, degree, legs, rank=rank, as_of=close(N))
-        for i, degree in ((1, Degree.INTERMEDIATE), (2, Degree.MINOR))
-    ]
+    return parents_for(top, close(N), rank=rank)
 
 
 def nested(result: WaveResult) -> list[Snapshot]:
@@ -83,7 +67,7 @@ def test_children_get_a_parent_and_the_fit_guideline(rows: list[tuple[float, ...
     assert (again.ran, again.reason, again.restarted) == ("searched", "nesting changed", False)
     kids = nested(again)
     assert kids
-    assert {s.parent_id for s in kids} <= {"btc-4h-000001", "btc-4h-000002"}
+    assert {s.parent_id for s in kids} <= {"btcusdt-4h-000001", "btcusdt-4h-000002"}
     fits = {s.breakdown[Guideline.FIT_WITH_PARENT.value] for s in kids}
     assert 1.0 in fits
     for s in again.scenarios:
