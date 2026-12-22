@@ -279,15 +279,19 @@ writes nothing and prints each year's runtime, memory and the report,
 A relative likelihood becomes a calibrated probability, with its sample size, once an admin has
 fitted a calibration on a backtest of their own and applied it. Counts and plans have their own
 curves: of the past counts first shown (or plans made) with a similar likelihood, the share that
-reached the first target before invalidation (or the stop). The curves are fitted on 2018 to 2024
+reached the first target before price broke the count (or the stop). A count the backtest stops
+storing is followed on by price until one of the two happens. A plan below the reward-to-risk
+minimum of the fitted run has no figure. The curves are fitted on 2018 to 2024
 and tested on 2025 on, so a run needs 1m data from those years. Admins use the API (there is no
 screen yet):
 
 1. `POST /calibration/fits` `{"backtest_id": 7}` queues a fit of your succeeded run of the current
    engine version. `"tune": true` (the default) also tunes the guideline weights, which needs the
-   scoring data that runs started by an admin keep (the newest 3, in the private bucket
-   `backtest-features`). The backtest service works it off before its next run, so it waits while a
-   backtest runs.
+   scoring data that runs started by an admin keep (the newest 3 succeeded, in the private bucket
+   `backtest-features`); without usable data the curves are still fitted and the report says why
+   tuning is unavailable. The backtest service works it off before its next run, so it waits while a
+   backtest runs. A fit whose process dies or that the service is stopped during fails with the
+   reason: queue it again.
 2. `GET /calibration/fits/{id}` shows the report: each curve with its test on 2025 on, what tuning
    changed and whether it was better, worse or no clear difference, and `blocked`, why it cannot be
    applied now.
@@ -301,7 +305,12 @@ screen yet):
 
 A calibration is **stale** once the engine version or a setting that decides which counts exist or
 how they score differs from the run's: the figures disappear at once, `GET /calibration` says what
-changed, and changing it back brings them back. A count made under other settings shows none either.
+changed, and changing it back brings them back. A count or plan made under another engine version
+or other swing or wave settings shows none either; one made under other gap settings or timeframes
+can, until it is made again.
+
+A run recorded before this version has no record of what price did after each count, so its counts
+are left out as `not_recorded`: fit on a run made after deploying.
 
 A fit costs no money beyond the service's few seconds of CPU; the backtest it reads is the
 expensive part. A new backtest to check tuned weights by replaying them is another full run.

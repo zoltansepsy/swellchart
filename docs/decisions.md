@@ -10,11 +10,24 @@ Newest first. Each entry says what was decided, why, and what would change it.
   second curve is fitted on the counts that were shown, with the same rules; counts show that one,
   plans the spec's. Change it if one figure is wanted everywhere.
 - **What counts as reaching the target.** Plans: closed trades only (target or stop); missed,
-  expired, open and unknown plans are left out and counted. Counts: the first target before any
-  invalidation, a tie is a miss, and counts superseded or dropped with neither are misses, as in the
-  backtest report. Counts with no target left when first shown are left out
-  (`backtest_scenario.open_target`). `target_hit_at` is the first target event, which can belong to
-  a later wave of the same count; the backtest report uses the same rule.
+  expired, open and unknown plans are left out and counted. Counts: the first target before price
+  broke the count, a tie is a miss. Price breaks a count through its hard level or through its
+  superseding one, so a count the engine ends as superseded is a miss. Counts with no target left
+  when first shown are left out (`backtest_scenario.open_target`). `target_hit_at` is the first
+  target event, which can belong to a later wave of the same count; the backtest report uses the
+  same rule.
+- **A count that leaves the stored set is followed on by price**, because the engine stops reporting
+  on it and "dropped" says only that other counts scored higher. The replay checks it at every close
+  of its timeframe, the run-out included, with the engine's own crossing and target-hit functions,
+  against the targets and levels it last had while stored. A target first is a hit; a broken level
+  first, or both on one bar, a miss; neither before the replay ends is `unresolved`, left out and
+  counted. It resolves at the close of the deciding bar, so a replay cut off at any time gives the
+  same observations up to then. The first decision stands if the count comes back. This is kept
+  beside `ended` (`resolution`, `resolved_at`, `resolved_away`), and the backtest report's numbers
+  are unchanged: they still count a superseded or dropped count with no target as not reaching it,
+  so its figures and a calibration's differ. Rows recorded before have no value and count as
+  `not_recorded`. The fit's report says how many observations were decided only after the count had
+  left (`decided_after_left`).
 - **Isotonic, as steps.** Pool-adjacent-violators, then blocks under 30 merged into the nearer
   neighbour. The shown figure is one block's hits over its size, not an interpolation, so its sample
   size is exact. Outside the fitted range there is no figure. A timeframe has its own curve from 100
@@ -33,11 +46,15 @@ Newest first. Each entry says what was decided, why, and what would change it.
   Validation must prefer a change by more than one standard error, clustered by month, or the
   weights stay. The verdict on the test years is better, worse or no clear difference.
 - **Scoring data** is kept for runs an admin starts: one Parquet file per replayed year in the
-  private bucket `backtest-features`, newest 3 runs. Estimated 8 to 10 MB a year (at most 30).
-  Measured on synthetic data: 44 bytes a row on a week of the synthetic replay (242 rows, mostly
-  file overhead) and 26 bytes a row on 90,000 generated rows; nothing was measured on real data.
-  Postgres gets one row a year. A failed upload never fails a year; the run then cannot be used for
-  tuning. Files of a removed admin's runs stay until deleted by hand.
+  private bucket `backtest-features`, the newest 3 succeeded runs. Failed and cancelled runs do not
+  count towards the 3 and lose theirs. Pruning happens when a run ends; a run failed as stale loses
+  its files at the end of the user's next run. Estimated 8 to 10 MB a year (at most 30). Measured on
+  synthetic data: 44 bytes a row on a week of the synthetic replay (242 rows, mostly file overhead)
+  and 26 bytes a row on 90,000 generated rows; nothing was measured on real data. Postgres gets one
+  row a year. A failed upload never fails a year; the run then cannot be used for tuning. Files of a
+  removed admin's runs stay until deleted by hand.
+- **Tuning can be unavailable.** Scoring data that is missing, or that rescoring cannot reproduce
+  exactly, fails only the tuning: the curves are fitted and the report says why.
 - **Cost of a fit** on generated data, one process, tuning included: 3,600 counts and 720 plans
   took 0.4 s and 219 MB of peak resident memory; 90,000 counts and 18,000 plans 5.8 s and 348 MB;
   360,000 counts and 72,000 plans 20 s and 777 MB. About 200 MB of each is the interpreter and
@@ -53,16 +70,30 @@ Newest first. Each entry says what was decided, why, and what would change it.
   once. The read endpoints serve no figure while the calibration tables are missing.
 - **Fits run in the backtest service**, in a child process before each claim of a run, so a queued
   fit waits for a running backtest; `FitOut.detail` says so (`BacktestStore.busy`, a yes or no
-  across users). The scoring data's rows are part of the backtest store, so that writing them uses
-  the runner's ownership check and lock order.
+  across users). The service's process does every write of the queue: it fails the fit when the
+  child dies or the service gets SIGTERM, and requeues it on a storage or database error (3
+  attempts). A fit left running by a service that died outright is taken over after 10 minutes. The
+  scoring data's rows are part of the backtest store, so that writing them uses the runner's
+  ownership check and lock order.
 - **The backtest service has no GitHub source** and is uploaded with `railway up` (README).
+- **A plan below the fitted filter has no figure.** The plans curve saw only plans at or above the
+  run's own reward-to-risk minimum, which is kept with the calibration
+  (`fitted_on.min_reward_to_risk`), the one value of the admin's settings everyone can read.
 - **Wording.** "Relative likelihood" stays the word everywhere. A calibrated figure is always one
-  object with its sample size. Suggested sentence for #30: "Of 214 past counts first shown at a
-  similar likelihood, 43% reached their first target before being invalidated."
+  object with its sample size; its interval is clipped to 1% and 99% as the figure is, and the
+  copilot names no confidence level for it. Suggested sentence for #30: "Of 214 past counts first
+  shown at a similar likelihood, 43% reached their first target before price broke the count." #30
+  also shows the tuning verdict and advises against applying weights judged worse; the API does not
+  refuse them.
+- **Tuning on noise.** On data with no signal at all, tuning still changed the weights in 15 of 200
+  seeds, and in 18 of 200 with a shared monthly regime (measured by the review of this change, on
+  generated data). The test years then said "no clear difference" in 14 and 17 of those.
 - **Known limits.** Counts overlap in time, so the 95% intervals are too narrow. A count's
   likelihood today is looked up on a curve fitted on likelihoods at first showing. Purging at period
-  ends favours counts that resolve fast. `PUT /analysis-settings` does not lock the row an apply
-  locks: a race can restore older weights, and the calibration then shows as stale.
+  ends favours counts that resolve fast. A figure is checked against the count's engine version and
+  settings hash, which covers swing and wave settings and the window length, not gap settings or
+  the enabled timeframes: a count or plan made under others of those can show a figure until it is
+  made again. The reward-to-risk minimum is the only plan filter checked.
 
 ## 2026-12-22 · Triangle thrust setup: an entry that moves (M6·4, #66)
 
