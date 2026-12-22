@@ -17,6 +17,9 @@ from pydantic import ValidationError as PydanticValidationError
 
 from swellchart.api.auth import UserDep
 from swellchart.api.gaps import NowDep
+from swellchart.api.calibrated import CalibratorDep
+from swellchart.calibration.serve import Calibrator
+from swellchart.contract import CalibratedLikelihood
 from swellchart.data.store import MarketReader, get_market_reader
 from swellchart.data.timeframes import DURATION
 from swellchart.db import UserSettingsStore, get_user_settings_store
@@ -131,6 +134,7 @@ class PlanScenarioOut(BaseModel):
     position: str
     rank: int | None
     relative_confidence: float
+    calibrated: CalibratedLikelihood | None = None  # measured on closed plans
 
 
 class JournalOut(BaseModel):
@@ -199,7 +203,14 @@ class PlanOut(BaseModel):
     journal: list[JournalOut]
 
     @classmethod
-    def of(cls, plan: StoredPlan, journal: list[JournalEntry], *, now: datetime) -> PlanOut:
+    def of(
+        cls,
+        plan: StoredPlan,
+        journal: list[JournalEntry],
+        calibrated: CalibratedLikelihood | None = None,
+        *,
+        now: datetime,
+    ) -> PlanOut:
         d = draft_now(plan, now)  # a moving entry's figures are those of the bar in question
         ref = d.scenario
         zone = d.entry.zone
@@ -219,6 +230,7 @@ class PlanOut(BaseModel):
                 position=ref.position,
                 rank=ref.rank,
                 relative_confidence=ref.relative_confidence,
+                calibrated=calibrated,
             ),
             setup_type=d.setup_type,
             side=d.side,
@@ -330,10 +342,18 @@ def _not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, "Plan not found")
 
 
-def _one(plans: PlanStore, user_id: UUID, plan: StoredPlan | None, now: datetime) -> PlanOut:
+def _one(
+    plans: PlanStore,
+    user_id: UUID,
+    plan: StoredPlan | None,
+    now: datetime,
+    calibrator: Calibrator,
+) -> PlanOut:
     if plan is None:
         raise _not_found()
-    return PlanOut.of(plan, plans.journal(user_id, [plan.id])[plan.id], now=now)
+    journal = plans.journal(user_id, [plan.id])[plan.id]
+    # The figure is that of the plan as it was made, also when its entry has moved since.
+    return PlanOut.of(plan, journal, calibrator.for_plan(plan.draft.scenario), now=now)
 
 
 @router.get("/plans")
@@ -343,6 +363,7 @@ def list_plans(
     users: UserStoreDep,
     market: MarketReaderDep,
     now: NowDep,
+    calibrator: CalibratorDep,
     status_: Annotated[list[PlanStatus] | None, Query(alias="status")] = None,
     instrument: str | None = None,
     tf: Timeframe | None = None,
@@ -369,7 +390,10 @@ def list_plans(
     limit_ = settings.risk.portfolio_risk_warning
     warning = portfolio_guard([risk_usd], equity, limit=limit_) if equity is not None else None
     return PlanListOut(
-        plans=[PlanOut.of(p, journals.get(p.id, []), now=now) for p in stored],
+        plans=[
+            PlanOut.of(p, journals.get(p.id, []), calibrator.for_plan(p.draft.scenario), now=now)
+            for p in stored
+        ],
         portfolio=PortfolioOut(
             equity_usd=equity,
             risk_usd=risk_usd,
@@ -381,13 +405,20 @@ def list_plans(
 
 
 @router.get("/plans/{plan_id}")
-def get_plan(member: UserDep, plans: PlanStoreDep, now: NowDep, plan_id: int) -> PlanOut:
-    return _one(plans, member.user_id, plans.get(member.user_id, plan_id), now)
+def get_plan(
+    member: UserDep, plans: PlanStoreDep, now: NowDep, calibrator: CalibratorDep, plan_id: int
+) -> PlanOut:
+    return _one(plans, member.user_id, plans.get(member.user_id, plan_id), now, calibrator)
 
 
 @router.post("/plans/{plan_id}/dismiss")
 def dismiss_plan(
-    member: UserDep, plans: PlanStoreDep, users: UserStoreDep, now: NowDep, plan_id: int
+    member: UserDep,
+    plans: PlanStoreDep,
+    users: UserStoreDep,
+    now: NowDep,
+    calibrator: CalibratorDep,
+    plan_id: int,
 ) -> PlanOut:
     """Dismiss a proposed or armed plan; it is never proposed again."""
     guard = _guard(_settings(users, member.user_id))
@@ -395,7 +426,7 @@ def dismiss_plan(
         plan = plans.dismiss(member.user_id, plan_id, guard)
     except PlanConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, exc.message) from exc
-    return _one(plans, member.user_id, plan, now)
+    return _one(plans, member.user_id, plan, now, calibrator)
 
 
 @router.post("/plans/{plan_id}/journal")
@@ -404,6 +435,7 @@ def journal_plan(
     plans: PlanStoreDep,
     users: UserStoreDep,
     now: NowDep,
+    calibrator: CalibratorDep,
     plan_id: int,
     body: JournalIn,
 ) -> PlanOut:
@@ -422,4 +454,4 @@ def journal_plan(
         )
     except PlanConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, exc.message) from exc
-    return _one(plans, member.user_id, plan, now)
+    return _one(plans, member.user_id, plan, now, calibrator)

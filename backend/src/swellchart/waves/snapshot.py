@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any
 
 from swellchart.contract import (
+    CalibratedLikelihood,
     Invalidation,
     InvalidationGap,
     ScenarioOut,
@@ -185,7 +186,9 @@ class Snapshot:
         text = json.dumps(content, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
 
-    def to_contract(self, children: Sequence[str] = ()) -> ScenarioOut:
+    def to_contract(
+        self, children: Sequence[str] = (), calibrated: CalibratedLikelihood | None = None
+    ) -> ScenarioOut:
         count = self.count()
         wave = self.wave
         waves: list[Wave] = []
@@ -244,6 +247,7 @@ class Snapshot:
             rank=self.rank if self.current else None,
             current=self.current,
             left_as_of=self.left_as_of if not self.current else None,
+            calibrated=calibrated,
         )
 
     def to_row(self) -> dict[str, Any]:

@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from swellchart import ENGINE_VERSION
 from swellchart.api.auth import UserDep
+from swellchart.api.calibrated import CalibratorDep
 from swellchart.api.open_gaps import drop_closed_in, open_ids, snapshot_gap_ids
 from swellchart.contract import InvalidationGap, ScenarioOut
 from swellchart.data.store import MarketReader, get_market_reader
@@ -56,6 +57,9 @@ AsOfReaderDep = Annotated[AsOfReader, Depends(get_as_of_reader)]
 
 NOTE = (
     "Scores and likelihoods rank the current counts; they are not probabilities until calibrated."
+)
+CALIBRATED_NOTE = (
+    " A `calibrated` figure is measured on past counts: a probability, with its sample size."
 )
 
 
@@ -301,6 +305,7 @@ def analysis_summary(
     gap_reader: GapReaderDep,
     analysis: AnalysisStoreDep,
     as_of_reader: AsOfReaderDep,
+    calibrator: CalibratorDep,
     instrument: str,
     as_of: Annotated[
         datetime | None,
@@ -380,7 +385,9 @@ def analysis_summary(
     index = children_index(current)
 
     def contract(s: Snapshot) -> ScenarioOut:
-        return s.to_contract(children=index.get(s.id, []))
+        # A replay shows what was said then: today's calibration was not known.
+        figure = calibrator.for_snapshot(s) if at is None else None
+        return s.to_contract(children=index.get(s.id, []), calibrated=figure)
 
     summaries: list[TimeframeSummaryOut] = []
     shown_all: list[Snapshot] = []
@@ -425,7 +432,13 @@ def analysis_summary(
     for summary in summaries:
         drop_closed_in(summary.scenarios, open_gaps)
     newest = [states[t].as_of for t in tfs if t in states]
+    focused = _focus(forest, current, focus, focus_tf, settings, contract)
+    listed = [s for t in summaries for s in t.scenarios]
+    if focused is not None:
+        listed += focused.scenarios
+    note = NOTE + CALIBRATED_NOTE if any(s.calibrated for s in listed) else NOTE
     return AnalysisSummaryOut(
+        note=note,
         instrument=found.key,
         analysed=True,
         as_of=max(newest) if newest else None,
@@ -439,5 +452,5 @@ def analysis_summary(
         conflicts=conflicts,
         zone_gaps=_zone_gaps(shown_all, price, open_gaps),
         invalidations=_levels(shown_all, price, open_gaps),
-        focus=_focus(forest, current, focus, focus_tf, settings, contract),
+        focus=focused,
     )

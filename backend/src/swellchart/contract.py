@@ -9,6 +9,8 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from swellchart.domain import (
+    CalibrationBasis,
+    CalibrationMethod,
     Degree,
     Direction,
     GapKind,
@@ -62,6 +64,20 @@ class TargetZone(_Model):
     confluence: list[str] = Field(default_factory=list)
 
 
+class CalibratedLikelihood(_Model):
+    """Of `sample_size` past counts (or closed plans) with a similar relative likelihood when first
+    shown (or made), the share that reached the first target before invalidation (or the stop)."""
+
+    probability: float = Field(ge=0.01, le=0.99)
+    sample_size: int = Field(ge=1)
+    low: float  # 95% Wilson interval
+    high: float
+    basis: CalibrationBasis
+    pooled: bool  # fitted on several timeframes together
+    timeframes: list[Timeframe]  # the ones it was fitted on
+    method: CalibrationMethod
+
+
 class ScenarioOut(_Model):
     scenario_id: str
     instrument: str
@@ -89,6 +105,8 @@ class ScenarioOut(_Model):
     current: bool = True
     # When a departed scenario left the stored set; null while it is in it and on history rows.
     left_as_of: datetime | None = None
+    # Only while a calibration is valid for this count; never on history rows or replays.
+    calibrated: CalibratedLikelihood | None = None
 
     @field_validator("timeframe")
     @classmethod

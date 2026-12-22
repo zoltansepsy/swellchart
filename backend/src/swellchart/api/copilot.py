@@ -35,6 +35,7 @@ from swellchart.api.analysis import (
     ScenarioStoreDep,
 )
 from swellchart.api.auth import UserDep
+from swellchart.api.calibrated import CalibratorDep
 from swellchart.api.gaps import NowDep, StatsCacheDep
 from swellchart.api.plans import PlanStoreDep, UserStoreDep
 from swellchart.api.sizing import PerpReaderDep, get_perp_facts
@@ -105,6 +106,7 @@ def get_copilot_data(
     stats: StatsCacheDep,
     now: NowDep,
     as_of: AsOfReaderDep,
+    calibrator: CalibratorDep,
 ) -> CopilotData:
     return CopilotData(
         market,
@@ -118,6 +120,7 @@ def get_copilot_data(
         stats,
         now,
         as_of,
+        calibrator,
     )
 
 

@@ -23,6 +23,7 @@ from swellchart.api.gaps import StatsCache, gap_stats, list_gaps
 from swellchart.api.plans import PlanOut, get_plan, list_plans
 from swellchart.api.scenarios import get_scenario, list_scenarios
 from swellchart.api.sizing import SizingIn, get_funding_rate, get_perp_spec, sizing
+from swellchart.calibration.serve import NO_CALIBRATION, Calibrator
 from swellchart.data.perps import PerpFacts
 from swellchart.data.store import MarketReader
 from swellchart.db import AnalysisSettingsStore, UserSettingsStore
@@ -61,6 +62,7 @@ class CopilotData:
     stats_cache: StatsCache
     now: datetime
     as_of: AsOfReader  # the analysis summary takes one, for replays the copilot does not ask
+    calibrator: Calibrator = NO_CALIBRATION
 
 
 @dataclass(frozen=True)
@@ -287,6 +289,7 @@ def _summary(ctx: ToolContext, i: InstrumentIn) -> object:
         gap_reader=d.gaps,
         analysis=d.analysis,
         as_of_reader=d.as_of,
+        calibrator=d.calibrator,
         instrument=i.instrument,
     )
 
@@ -299,6 +302,7 @@ def _scenario(ctx: ToolContext, i: ScenarioIdIn) -> object:
         analysis=d.analysis,
         gaps=d.gaps,
         scenario_id=i.id,
+        calibrator=d.calibrator,
         history_limit=SCENARIO_HISTORY,
     )
     return out.model_copy(update={"events": out.events[-SCENARIO_EVENTS:]})  # oldest first
@@ -311,6 +315,7 @@ def _scenarios(ctx: ToolContext, i: ListScenariosIn) -> object:
         reader=d.market,
         store=d.scenarios,
         gaps=d.gaps,
+        calibrator=d.calibrator,
         instrument=i.instrument,
         tf=Timeframe(i.timeframe),
     )
@@ -361,7 +366,9 @@ def _near_levels(plan: PlanOut) -> PlanOut:
 
 def _plan(ctx: ToolContext, i: PlanIdIn) -> object:
     d = ctx.data
-    return _near_levels(get_plan(member=ctx.member, plans=d.plans, now=d.now, plan_id=i.id))
+    return _near_levels(
+        get_plan(member=ctx.member, plans=d.plans, now=d.now, calibrator=d.calibrator, plan_id=i.id)
+    )
 
 
 def _plans(ctx: ToolContext, i: ListPlansIn) -> object:
@@ -372,6 +379,7 @@ def _plans(ctx: ToolContext, i: ListPlansIn) -> object:
         users=d.users,
         market=d.market,
         now=d.now,
+        calibrator=d.calibrator,
         status_=[i.status] if i.status else None,
         limit=PLAN_LIST_LIMIT,
     )
