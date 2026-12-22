@@ -5,18 +5,19 @@ fractions (0.01 = 1%)."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from swellchart import ENGINE_VERSION
 from swellchart.api.auth import UserDep
-from swellchart.api.open_gaps import drop_closed_in, open_ids
+from swellchart.api.open_gaps import drop_closed_in, open_ids, snapshot_gap_ids
 from swellchart.contract import InvalidationGap, ScenarioOut
 from swellchart.data.store import MarketReader, get_market_reader
-from swellchart.data.timeframes import ORDER
+from swellchart.data.timeframes import ORDER, bucket_start
 from swellchart.db import AnalysisSettingsStore, get_analysis_settings_store
 from swellchart.domain import Degree, Direction, GapKind, Pattern, Timeframe
 from swellchart.gaps.ledger import latest_price
@@ -24,6 +25,7 @@ from swellchart.gaps.read_store import GapReader, get_gap_reader
 from swellchart.settings import AnalysisSettings
 from swellchart.swings.levels import TIMEFRAME_DEGREES
 from swellchart.waves import notation
+from swellchart.waves.as_of import AsOfReader, get_as_of_reader
 from swellchart.waves.nest_store import NestReader, StateInfo, get_nest_reader
 from swellchart.waves.refs import ConfluenceRef
 from swellchart.waves.snapshot import Snapshot
@@ -47,6 +49,7 @@ MarketReaderDep = Annotated[MarketReader, Depends(get_market_reader)]
 NestReaderDep = Annotated[NestReader, Depends(get_nest_reader)]
 GapReaderDep = Annotated[GapReader, Depends(get_gap_reader)]
 AnalysisStoreDep = Annotated[AnalysisSettingsStore, Depends(get_analysis_settings_store)]
+AsOfReaderDep = Annotated[AsOfReader, Depends(get_as_of_reader)]
 
 NOTE = (
     "Scores and likelihoods rank the current counts; they are not probabilities until calibrated."
@@ -127,6 +130,16 @@ class LevelOut(BaseModel):
     gaps_beyond: list[InvalidationGap]
 
 
+class FocusOut(BaseModel):
+    """The best tree through one count (UI·6: the selected count's tree on every chart)."""
+
+    scenario_id: str | None  # the count the tree runs through
+    requested: bool  # False: `focus` is not stored (at as_of), so focus_tf's top count stands in
+    tree: TreeOut | None
+    scenarios: list[ScenarioOut]  # the tree's counts (any rank), highest timeframe first; just
+    # the count itself when it has no tree
+
+
 class AnalysisSummaryOut(BaseModel):
     instrument: str
     analysed: bool  # in waves.instruments
@@ -139,6 +152,7 @@ class AnalysisSummaryOut(BaseModel):
     conflicts: list[ConflictOut]  # higher timeframe first
     zone_gaps: list[ZoneGapOut]  # nearest to the price first
     invalidations: list[LevelOut] = Field(default_factory=list)  # price descending
+    focus: FocusOut | None = None  # only when `focus` or `focus_tf` is asked for
 
 
 def _tree_out(tree: Tree, forest: Forest, settings: AnalysisSettings) -> TreeOut:
@@ -165,6 +179,34 @@ def _tree_out(tree: Tree, forest: Forest, settings: AnalysisSettings) -> TreeOut
         next_move=tree.next_move,
         timeframes=[n.timeframe for n in nodes],
         nodes=nodes,
+    )
+
+
+def _focus(
+    forest: Forest,
+    current: list[Snapshot],
+    focus: str | None,
+    focus_tf: Timeframe | None,
+    settings: AnalysisSettings,
+    contract: Callable[[Snapshot], ScenarioOut],
+) -> FocusOut | None:
+    if focus is None and focus_tf is None:
+        return None
+    requested = focus is not None and focus in forest.nodes
+    target = focus if requested else None
+    if target is None and focus_tf is not None:
+        top = next((s for s in current if s.timeframe is focus_tf and s.rank == 1), None)
+        target = top.id if top is not None and top.id in forest.nodes else None
+    if target is None:
+        return FocusOut(scenario_id=None, requested=False, tree=None, scenarios=[])
+    tree = best_tree_through(forest, target, settings.waves)
+    ids = tree.ids if tree is not None else (target,)
+    nodes = sorted((forest.nodes[i] for i in ids), key=lambda s: -ORDER.index(s.timeframe))
+    return FocusOut(
+        scenario_id=target,
+        requested=requested,
+        tree=_tree_out(tree, forest, settings) if tree is not None else None,
+        scenarios=[contract(s) for s in nodes],
     )
 
 
@@ -255,18 +297,48 @@ def analysis_summary(
     nest: NestReaderDep,
     gap_reader: GapReaderDep,
     analysis: AnalysisStoreDep,
+    as_of_reader: AsOfReaderDep,
     instrument: str,
+    as_of: Annotated[
+        datetime | None,
+        Query(description="Replay: the counts as stored at this time (UTC, with a time zone)"),
+    ] = None,
+    focus: Annotated[
+        str | None,
+        Query(max_length=200, description="A scenario id: return the best tree through it"),
+    ] = None,
+    focus_tf: Annotated[
+        Timeframe | None,
+        Query(description="Fallback for `focus`: the top count of this timeframe"),
+    ] = None,
 ) -> AnalysisSummaryOut:
     """Every analysed timeframe of an instrument: the shown counts with their parents, children
     and notated positions, the best tree and next move per timeframe, the top trees across
     timeframes, conflicts between timeframes' top counts, open gaps in the shown counts' target
     zones, and the ladder of invalidation levels with the gaps just beyond them. Scores rank
-    counts; they are not probabilities until calibrated."""
+    counts; they are not probabilities until calibrated.
+
+    `as_of` replays: the counts, trees, conflicts and price as stored at that time (floored to the
+    minute), each timeframe's `as_of` clamped to it. `focus` / `focus_tf` add `focus`: the best
+    tree through one count."""
+    if as_of is not None and as_of.tzinfo is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "as_of needs a time zone")
+    if focus_tf is Timeframe.M1:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "focus_tf must be an analysed timeframe"
+        )
+    at = as_of.astimezone(UTC).replace(second=0, microsecond=0) if as_of is not None else None
     settings = AnalysisSettings.from_overrides(analysis.load_overrides())
     found = next((i for i in reader.instruments() if i.key == instrument), None)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown instrument")
-    got = latest_price(reader.read_candles(found.id, Timeframe.M1, start=None, end=None, limit=10))
+    got = latest_price(
+        reader.read_candles(found.id, Timeframe.M1, start=None, end=None, limit=10)
+        if at is None
+        else reader.read_candles(
+            found.id, Timeframe.M1, start=at - timedelta(days=1), end=at, limit=10
+        )
+    )
     price = PriceOut(price=got.price, at=got.at) if got is not None else None
     if found.key not in settings.waves.instruments:
         return AnalysisSummaryOut(
@@ -286,8 +358,14 @@ def analysis_summary(
         key=ORDER.index,
         reverse=True,
     )
-    current = store.list_current(found.id, found.key, tfs)
     states: dict[Timeframe, StateInfo] = nest.states(found.id)
+    if at is None:
+        current = store.list_current(found.id, found.key, tfs)
+    else:
+        current = as_of_reader.list_as_of(found.id, found.key, tfs, at)
+        states = {
+            tf: StateInfo(min(st.as_of, bucket_start(at, tf)), False) for tf, st in states.items()
+        }
     waves = settings.waves
     forest = build_forest(current)
     index = children_index(current)
@@ -332,7 +410,9 @@ def analysis_summary(
         )
         for c in find_conflicts(forest, waves, tfs)
     ]
-    open_gaps = open_ids(gap_reader, shown_all)
+    # A replay cannot ask which gaps are open now (a later fill would leak): it keeps what the
+    # stored counts named.
+    open_gaps = open_ids(gap_reader, shown_all) if at is None else snapshot_gap_ids(shown_all)
     for summary in summaries:
         drop_closed_in(summary.scenarios, open_gaps)
     newest = [states[t].as_of for t in tfs if t in states]
@@ -350,4 +430,5 @@ def analysis_summary(
         conflicts=conflicts,
         zone_gaps=_zone_gaps(shown_all, price, open_gaps),
         invalidations=_levels(shown_all, price, open_gaps),
+        focus=_focus(forest, current, focus, focus_tf, settings, contract),
     )
