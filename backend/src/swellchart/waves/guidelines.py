@@ -41,7 +41,7 @@ FLAT_REGULAR_B = (0.9, 1.05)
 FLAT_REGULAR_C = (1.0, 1.15)
 FLAT_EXPANDED_B = (1.236, 1.382)
 FLAT_EXPANDED_C = 1.618
-SUBDIVISION_EXTRA_LEGS_SCORE = 0.75  # more legs than the structure, but they group
+SUBDIVISION_EXTRA_LEGS_SCORE = 1.0  # finer legs that group into the right structure are a match
 
 Target = float | tuple[float, float]
 

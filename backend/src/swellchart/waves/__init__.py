@@ -4,7 +4,8 @@ Pattern grammar, hard rules, guideline scores, beam search, scenario lifecycle, 
 nesting, plus targets, invalidation and confluence.
 
 #19: model, hard rules, subwave check, guideline scores, score, synthetic generator: pure
-functions. The search, snapshots and API come in #20.
+functions. #20: search (`search`), invalidation and targets (`position`), snapshots, lifecycle and
+the pipeline step; modules are imported where they are used, not re-exported here.
 """
 
 from swellchart.waves.guidelines import BarContext, fib_closeness

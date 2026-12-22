@@ -13,6 +13,7 @@ from swellchart.domain import (
     Direction,
     InvalidationTrigger,
     Pattern,
+    ScenarioStatus,
     Timeframe,
 )
 
@@ -65,6 +66,14 @@ class ScenarioOut(_Model):
     parent_id: str | None = None
     children: list[str] = Field(default_factory=list)
     as_of: datetime
+    status: ScenarioStatus | None = None
+    # 1 = the best stored count of its timeframe; None once it left the stored set.
+    rank: int | None = Field(default=None, ge=1)
+    # In the stored set (the top 20 of its timeframe). False for a scenario that left it without
+    # ending (it keeps its last status) and for an ended one; neither has a rank on its latest row.
+    current: bool = True
+    # When a departed scenario left the stored set; null while it is in it and on history rows.
+    left_as_of: datetime | None = None
 
     @field_validator("timeframe")
     @classmethod

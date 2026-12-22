@@ -280,6 +280,10 @@ def generate(spec: SyntheticSpec) -> SyntheticWave:
     for (a, ya), (b, yb) in pairwise(way):
         lo_leg, hi_leg = min(ya, yb), max(ya, yb)
         move, n = abs(yb - ya), b - a
+        # Interior bars stay strictly inside the leg's range, so each labelled point is the
+        # unique extreme of its legs (a clamp at the end value would tie it and the ZigZag
+        # would keep the first of the equal extremes, a few bars early).
+        inner = 1e-3 * move
         sigma = spec.path_noise * move / math.sqrt(n)  # a Brownian bridge: zero at both ends
         walk = [0.0]
         for _ in range(n):
@@ -287,11 +291,13 @@ def generate(spec: SyntheticSpec) -> SyntheticWave:
         for j in range(a + 1, b + 1):
             frac = (j - a) / n
             value = ya + (yb - ya) * frac + walk[j - a] - frac * walk[n]
-            c[j] = yb if j == b else min(max(value, lo_leg), hi_leg)
+            c[j] = yb if j == b else min(max(value, lo_leg + inner), hi_leg - inner)
             wick = spec.path_noise * move / n * path_rng.random()
             o = c[j - 1]
-            hi[j] = min(max(o, c[j]) + wick, hi_leg)
-            lo[j] = max(min(o, c[j]) - wick, lo_leg)
+            top = hi_leg if j == b else hi_leg - inner
+            bottom = lo_leg if j == b else lo_leg + inner
+            hi[j] = min(max(o, c[j]) + wick, top)
+            lo[j] = max(min(o, c[j]) - wick, bottom)
     wave_of = [0] * n_bars
     for w in range(1, len(top_bars)):
         for j in range(top_bars[w - 1] + 1, top_bars[w] + 1):

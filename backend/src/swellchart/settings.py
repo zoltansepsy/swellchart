@@ -139,7 +139,11 @@ class WaveSettings(_Section):
     unresolved_subwave_penalty: float = Field(default=0.10, ge=0, le=1)  # calibrate
     # Weight of a neutral 0.5 score added to the weighted mean, so a count with few complete waves
     # (one guideline, or none) is pulled toward the middle instead of the extremes.
-    score_prior_weight: float = Field(default=1.0, ge=0, allow_inf_nan=False)  # calibrate
+    score_prior_weight: float = Field(default=2.0, ge=0, allow_inf_nan=False)  # calibrate
+    # Instruments the wave engine analyses; the pipeline skips the step for others (worker CPU).
+    instruments: list[str] = Field(default_factory=lambda: ["BTCUSDT@binance-spot"])
+    # Subtracted from a count's score once price closes beyond its soft invalidation level.
+    soft_invalidation_penalty: float = Field(default=0.15, ge=0, le=1)  # calibrate
 
 
 class GapSettings(_Section):
