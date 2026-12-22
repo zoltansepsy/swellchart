@@ -1,0 +1,139 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { Layers } from 'lucide-react'
+import { useMemo } from 'react'
+
+import { useLayout } from '@/app/layout'
+import { EmptyState } from '@/components/EmptyState'
+import { QueryStates } from '@/components/QueryStates'
+import { ListSkeleton, TableSkeleton } from '@/components/Skeletons'
+import { Button } from '@/components/ui/button'
+import { useInstruments } from '@/features/instruments/instruments'
+import { selectGap, useGapList } from '@/features/gaps/api'
+import { marketLabel } from '@/features/gaps/format'
+import { GapCards } from '@/features/gaps/ledger/GapCards'
+import { GapTable } from '@/features/gaps/ledger/GapTable'
+import { LedgerFilters } from '@/features/gaps/ledger/LedgerFilters'
+import { isDefaultLedger, ledgerQuery, sortGaps } from '@/features/gaps/ledger/model'
+import { useLedger } from '@/features/gaps/ledger/store'
+import { useGapMarkets, useShowMinorGaps } from '@/features/gaps/settings'
+import { formatClock } from '@/lib/format'
+import type { Gap, GapPage } from '@/lib/gaps'
+import { cn } from '@/lib/utils'
+import { useUi } from '@/stores/ui'
+
+const NUMBER = new Intl.NumberFormat('en-US')
+
+/** Filters, the query and its four states, then the table (or cards on a phone) and a footer. */
+export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
+  const client = useQueryClient()
+  const filters = useLedger()
+  const { sort, reset } = filters
+  const showMinor = useShowMinorGaps()
+  const markets = useGapMarkets()
+  const instrumentList = useInstruments().data
+  const instruments = useMemo(() => instrumentList ?? [], [instrumentList])
+  const { mode } = useLayout()
+  const phone = mode === 'phone'
+  const inspectorOpen = useUi((s) => s.inspectorOpen)
+  const selection = useUi((s) => s.selection)
+  const selectedId = selection?.kind === 'gap' ? selection.id : null
+  // The drawer is always the CME ledger.
+  const effective =
+    variant === 'drawer' && filters.kind !== 'cme' ? { ...filters, kind: 'cme' as const } : filters
+  const query = useGapList(ledgerQuery(effective, showMinor), { refetchInterval: 60_000 })
+  const nameFor = useMemo(
+    () => (key: string) => marketLabel(key, instruments).symbol,
+    [instruments],
+  )
+  const sorted = useMemo(
+    () => (query.data ? sortGaps(query.data.gaps, sort, nameFor) : []),
+    [query.data, sort, nameFor],
+  )
+  const onSelect = (gap: Gap) => selectGap(client, gap)
+  const onSort = useLedger((s) => s.setSort)
+
+  const defaults = isDefaultLedger(effective)
+  const empty = (
+    <EmptyState
+      compact
+      icon={Layers}
+      title={defaults ? 'No gaps yet' : 'No gaps match these filters'}
+      action={
+        defaults ? undefined : (
+          <Button variant="outline" onClick={reset}>
+            Reset filters
+          </Button>
+        )
+      }
+    >
+      {defaults ? 'Gaps appear here once CME data is in and the fill tracker has run.' : undefined}
+    </EmptyState>
+  )
+
+  return (
+    <div
+      className={cn(
+        'flex min-h-0 flex-col gap-3',
+        variant === 'screen' && 'p-4',
+        variant === 'drawer' && 'p-2',
+        variant === 'screen' && inspectorOpen && 'xl:pr-84',
+      )}
+    >
+      <LedgerFilters
+        variant={variant}
+        filters={effective}
+        sort={sort}
+        phone={phone}
+        markets={markets}
+        instruments={instruments}
+        showMinorSetting={showMinor}
+      />
+      <QueryStates<GapPage>
+        query={query}
+        label="gap ledger"
+        compact
+        isEmpty={(page) => page.gaps.length === 0}
+        empty={empty}
+        skeleton={
+          phone ? (
+            <ListSkeleton label="gap ledger" />
+          ) : (
+            <TableSkeleton label="gap ledger" columns={8} />
+          )
+        }
+      >
+        {(page) => (
+          <div className="flex flex-col gap-2">
+            {phone ? (
+              <GapCards
+                gaps={sorted}
+                selectedId={selectedId}
+                onSelect={onSelect}
+                instruments={instruments}
+              />
+            ) : (
+              <GapTable
+                gaps={sorted}
+                kind={effective.kind}
+                density={variant === 'drawer' ? 'compact' : 'comfortable'}
+                sort={sort}
+                onSort={onSort}
+                selectedId={selectedId}
+                onSelect={onSelect}
+                instruments={instruments}
+                caption={`${effective.kind === 'cme' ? 'CME gaps' : 'Fair value gaps'}, ${NUMBER.format(sorted.length)} shown`}
+              />
+            )}
+            <p className="px-1 text-xs text-muted-foreground">
+              {NUMBER.format(page.gaps.length)} gaps
+              {page.has_more &&
+                ` (newest ${NUMBER.format(page.gaps.length)} of ${NUMBER.format(page.total)}: narrow the filters to see older ones)`}
+              . Distances from each market&apos;s last 1m close at {formatClock(page.as_of)}. Spot ≈
+              uses the current basis, so it is approximate.
+            </p>
+          </div>
+        )}
+      </QueryStates>
+    </div>
+  )
+}

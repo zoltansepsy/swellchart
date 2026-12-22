@@ -20,6 +20,7 @@ describe('ui store', () => {
       inspectorOpen: false,
       drawerOpen: false,
       drawerTab: 'gaps',
+      pivotSensitivity: 'off',
       sidePanel: 'closed',
       detailSheetOpen: false,
       marketSheetOpen: false,
@@ -41,6 +42,7 @@ describe('ui store', () => {
         'panes',
         'drawerOpen',
         'drawerTab',
+        'pivotSensitivity',
       ].sort(),
     )
   })

@@ -1,0 +1,411 @@
+import type {
+  IChartApi,
+  IPrimitivePaneRenderer,
+  ISeriesPrimitive,
+  Logical,
+  SeriesAttachedParameter,
+  SeriesType,
+  Time,
+  UTCTimestamp,
+} from 'lightweight-charts'
+
+import { currentBarSpacing } from '@/features/chart/barSpacing'
+import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
+import type { Band } from '@/features/gaps/chart/model'
+
+type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
+
+export interface BandLook {
+  tone: 'gap-cme' | 'gap-fvg'
+  fillAlpha: number
+  /** Bands are hidden below this bar spacing (zoomed far out). */
+  minBarSpacing: number
+  /** Labels are hidden below this bar spacing. */
+  labelMinBarSpacing: number
+  labelSize: number
+}
+
+export const CME_LOOK: BandLook = {
+  tone: 'gap-cme',
+  fillAlpha: 0.14,
+  minBarSpacing: 0,
+  labelMinBarSpacing: 0,
+  labelSize: 11,
+}
+export const FVG_LOOK: BandLook = {
+  tone: 'gap-fvg',
+  fillAlpha: 0.08,
+  minBarSpacing: 3,
+  labelMinBarSpacing: 8,
+  labelSize: 10,
+}
+
+export const FADE_MS = 600
+const OPACITY = { open: 1, minor: 0.6, filled: 0.35 } as const
+const MAX_LABELS = 80
+const ESTIMATED_CHAR = 7
+
+interface Rect {
+  band: Band
+  x1: number
+  x2: number
+  /** The smaller y (screen top) and the larger. */
+  top: number
+  bottom: number
+  /** The target edge's y. */
+  edge: number
+  /** 0: not fading; else the time the fade started (ms). */
+  fadeStart: number
+}
+
+interface Label {
+  band: Band
+  rect: Rect
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+function sameBands(a: readonly Band[], b: readonly Band[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const p = a[i]!
+    const q = b[i]!
+    if (
+      p.id !== q.id ||
+      p.from !== q.from ||
+      p.to !== q.to ||
+      p.low !== q.low ||
+      p.high !== q.high ||
+      p.target !== q.target ||
+      p.fillPct !== q.fillPct ||
+      p.status !== q.status ||
+      p.style !== q.style ||
+      p.label !== q.label ||
+      p.direction !== q.direction
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function reducedMotion(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+/**
+ * Gap and FVG bands: a translucent price band from the bar a gap formed in, running right until it
+ * is filled, with a label, a faded look once filled, and an outline for the selected one. Fills
+ * and edges draw at 'bottom' (under the candles); labels and the outline at 'normal'. Coordinates
+ * are computed in updateAllViews; nothing is allocated per frame after warm-up.
+ */
+export class GapBandPrimitive implements ISeriesPrimitive<Time> {
+  private bands: readonly Band[] = []
+  private selected: string | null = null
+  private selectedBand: Band | null = null
+  private colors: ChartColors | null = null
+  private param: SeriesAttachedParameter<Time, SeriesType> | null = null
+  private rects: Rect[] = []
+  private rectCount = 0
+  private labels: Label[] = []
+  private labelCount = 0
+  private readonly widths = new Map<string, number>()
+  private readonly fades = new Map<string, number>()
+  private readonly colorCache = new Map<string, string>()
+  private frame = 0
+
+  private readonly look: BandLook
+
+  constructor(look: BandLook) {
+    this.look = look
+  }
+
+  /** Redraws only when the bands changed (by value). */
+  setBands(bands: readonly Band[]): void {
+    if (sameBands(this.bands, bands)) return
+    const motion = !reducedMotion()
+    if (motion) {
+      const before = new Map(this.bands.map((b) => [b.id, b.status]))
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      for (const b of bands) {
+        const was = before.get(b.id)
+        if (was !== undefined && was !== 'filled' && b.status === 'filled')
+          this.fades.set(b.id, now)
+      }
+    }
+    this.bands = bands
+    this.selectedBand = this.findSelected()
+    this.param?.requestUpdate()
+  }
+
+  setSelected(id: string | null): void {
+    if (id === this.selected) return
+    this.selected = id
+    this.selectedBand = this.findSelected()
+    this.param?.requestUpdate()
+  }
+
+  applyColors(colors: ChartColors): void {
+    this.colors = colors
+    this.colorCache.clear()
+    this.param?.requestUpdate()
+  }
+
+  attached(param: SeriesAttachedParameter<Time, SeriesType>): void {
+    this.param = param
+  }
+
+  detached(): void {
+    this.param = null
+    this.rects = []
+    this.rectCount = 0
+    this.labelCount = 0
+    this.fades.clear()
+    if (this.frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.frame)
+    this.frame = 0
+  }
+
+  private findSelected(): Band | null {
+    if (this.selected === null) return null
+    return this.bands.find((b) => b.id === this.selected) ?? null
+  }
+
+  private color(alpha: number): string {
+    const key = alpha.toFixed(3)
+    let c = this.colorCache.get(key)
+    if (c === undefined) {
+      c = this.colors ? this.colors.tone(this.look.tone, alpha) : 'transparent'
+      this.colorCache.set(key, c)
+    }
+    return c
+  }
+
+  private opacityOf(r: Rect, now: number): number {
+    const base = OPACITY[r.band.style]
+    if (r.fadeStart === 0) return base
+    const t = Math.min(1, (now - r.fadeStart) / FADE_MS)
+    return 1 + (OPACITY.filled - 1) * t
+  }
+
+  updateAllViews(): void {
+    const param = this.param
+    this.rectCount = 0
+    this.labelCount = 0
+    if (!param) return
+    const chart = param.chart as IChartApi
+    const time = chart.timeScale()
+    const spacing = currentBarSpacing(chart)
+    if (spacing < this.look.minBarSpacing) return
+    const width = time.width()
+    const series = param.series
+    const toX = (t: UTCTimestamp): number | null => {
+      const index = time.timeToIndex(t, true)
+      return index === null
+        ? null
+        : (time.logicalToCoordinate(index as unknown as Logical) as number | null)
+    }
+    for (const band of this.bands) {
+      const x1 = toX(band.from) ?? 0
+      const x2 = band.to === null ? width : (toX(band.to) ?? width)
+      if (x2 < 0 || x1 > width) continue
+      const yHigh = series.priceToCoordinate(band.high)
+      const yLow = series.priceToCoordinate(band.low)
+      const yTarget = series.priceToCoordinate(band.target)
+      if (yHigh === null || yLow === null || yTarget === null) continue
+      let rect = this.rects[this.rectCount]
+      if (!rect) {
+        rect = { band, x1: 0, x2: 0, top: 0, bottom: 0, edge: 0, fadeStart: 0 }
+        this.rects[this.rectCount] = rect
+      }
+      this.rectCount++
+      rect.band = band
+      rect.x1 = x1
+      rect.x2 = x2
+      rect.top = Math.min(yHigh, yLow)
+      rect.bottom = Math.max(yHigh, yLow)
+      rect.edge = yTarget
+      rect.fadeStart = this.fades.get(band.id) ?? 0
+    }
+    if (spacing >= this.look.labelMinBarSpacing) this.placeLabels()
+  }
+
+  /** Selected first, then open, minor and filled; a label that would overlap one placed is dropped. */
+  private placeLabels(): void {
+    const h = this.look.labelSize + 4
+    for (let pass = 0; pass < 4; pass++) {
+      for (let i = 0; i < this.rectCount && this.labelCount < MAX_LABELS; i++) {
+        const r = this.rects[i]!
+        const b = r.band
+        const rank =
+          b.id === this.selected ? 0 : b.style === 'open' ? 1 : b.style === 'minor' ? 2 : 3
+        if (rank !== pass) continue
+        const w = this.widths.get(b.label) ?? b.label.length * ESTIMATED_CHAR
+        if (b.style === 'filled' && r.x2 - Math.max(r.x1, 0) < w + 12) continue
+        const x = Math.max(r.x1, 0) + 6
+        const height = r.bottom - r.top
+        const inside = height >= 16
+        const up = b.direction === 'up'
+        // The label sits at the target edge: inside the band when it is tall enough, else outside.
+        const y = inside ? (up ? r.bottom - 8 : r.top + 8) : up ? r.bottom + 8 : r.top - 8
+        let clash = false
+        for (let j = 0; j < this.labelCount; j++) {
+          const o = this.labels[j]!
+          if (
+            x < o.x + o.w &&
+            o.x < x + w &&
+            y - h / 2 < o.y + o.h / 2 &&
+            o.y - o.h / 2 < y + h / 2
+          ) {
+            clash = true
+            break
+          }
+        }
+        if (clash) continue
+        let label = this.labels[this.labelCount]
+        if (!label) {
+          label = { band: b, rect: r, x, y, w, h }
+          this.labels[this.labelCount] = label
+        }
+        this.labelCount++
+        label.band = b
+        label.rect = r
+        label.x = x
+        label.y = y
+        label.w = w
+        label.h = h
+      }
+    }
+  }
+
+  private readonly fillRenderer: IPrimitivePaneRenderer = {
+    draw: (target: DrawTarget) => {
+      if (!this.colors) return
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      let fading = false
+      target.useBitmapCoordinateSpace(
+        ({ context, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+          const px = Math.max(1, Math.round(vr))
+          for (let i = 0; i < this.rectCount; i++) {
+            const r = this.rects[i]!
+            const b = r.band
+            if (r.fadeStart !== 0 && now - r.fadeStart < FADE_MS) fading = true
+            const opacity = this.opacityOf(r, now)
+            const left = Math.round(r.x1 * hr)
+            const w = Math.max(1, Math.round((r.x2 - r.x1) * hr))
+            const top = Math.round(r.top * vr)
+            const bottom = Math.round(r.bottom * vr)
+            const height = Math.max(1, bottom - top)
+            context.fillStyle = this.color(this.look.fillAlpha * opacity)
+            context.fillRect(left, top, w, height)
+            const up = b.direction === 'up'
+            if (b.status === 'partial' && b.fillPct > 0) {
+              // The penetrated part, from the near edge towards the target.
+              const part = Math.max(1, Math.round(height * Math.min(1, b.fillPct)))
+              context.fillStyle = this.color(this.look.fillAlpha * 0.4 * opacity)
+              context.fillRect(left, up ? top : bottom - part, w, part)
+            }
+            // The near edge is faint, the target edge solid.
+            context.fillStyle = this.color(0.4 * opacity)
+            context.fillRect(left, up ? top : bottom - px, w, px)
+            context.fillStyle = this.color(opacity)
+            context.fillRect(left, up ? bottom - px : top, w, px)
+          }
+        },
+      )
+      if (fading && this.param && !this.frame) {
+        this.frame = requestAnimationFrame(() => {
+          this.frame = 0
+          this.param?.requestUpdate()
+        })
+      }
+    },
+  }
+
+  private readonly labelRenderer: IPrimitivePaneRenderer = {
+    draw: (target: DrawTarget) => {
+      const colors = this.colors
+      if (!colors) return
+      const selectedRect = this.selected === null ? null : this.findRect(this.selected)
+      if (selectedRect) {
+        target.useBitmapCoordinateSpace(
+          ({ context, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+            context.strokeStyle = colors.tone('accent')
+            context.lineWidth = Math.max(1, 1.5 * hr)
+            context.strokeRect(
+              Math.round(selectedRect.x1 * hr) + 0.5,
+              Math.round(selectedRect.top * vr) + 0.5,
+              Math.max(1, Math.round((selectedRect.x2 - selectedRect.x1) * hr)),
+              Math.max(1, Math.round((selectedRect.bottom - selectedRect.top) * vr)),
+            )
+          },
+        )
+      }
+      if (this.labelCount === 0) return
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      target.useMediaCoordinateSpace(({ context }) => {
+        context.font = `${this.look.labelSize}px ${CHART_FONT}`
+        context.textBaseline = 'middle'
+        for (let i = 0; i < this.labelCount; i++) {
+          const l = this.labels[i]!
+          if (!this.widths.has(l.band.label)) {
+            this.widths.set(l.band.label, context.measureText(l.band.label).width)
+          }
+          context.fillStyle = this.color(this.opacityOf(l.rect, now))
+          context.fillText(l.band.label, l.x, l.y)
+        }
+      })
+    },
+  }
+
+  private findRect(id: string): Rect | null {
+    for (let i = 0; i < this.rectCount; i++)
+      if (this.rects[i]!.band.id === id) return this.rects[i]!
+    return null
+  }
+
+  private readonly fillView = { zOrder: () => 'bottom' as const, renderer: () => this.fillRenderer }
+  private readonly labelView = {
+    zOrder: () => 'normal' as const,
+    renderer: () => this.labelRenderer,
+  }
+  private readonly views = [this.fillView, this.labelView]
+
+  paneViews() {
+    return this.views
+  }
+
+  hitTest(x: number, y: number) {
+    for (let i = 0; i < this.labelCount; i++) {
+      const l = this.labels[i]!
+      if (x >= l.x && x <= l.x + l.w && y >= l.y - l.h / 2 && y <= l.y + l.h / 2) {
+        return {
+          externalId: l.band.id,
+          zOrder: 'normal' as const,
+          cursorStyle: 'pointer',
+          hitTestPriority: 1,
+        }
+      }
+    }
+    for (let i = 0; i < this.rectCount; i++) {
+      const r = this.rects[i]!
+      if (x >= r.x1 && x <= r.x2 && y >= r.top && y <= r.bottom) {
+        return {
+          externalId: r.band.id,
+          zOrder: 'bottom' as const,
+          cursorStyle: 'pointer',
+          hitTestPriority: 0,
+        }
+      }
+    }
+    return null
+  }
+
+  /** Only the selected gap moves the price scale. */
+  autoscaleInfo() {
+    const b = this.selectedBand
+    return b ? { priceRange: { minValue: b.low, maxValue: b.high } } : null
+  }
+}

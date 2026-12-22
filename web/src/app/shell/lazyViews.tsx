@@ -1,0 +1,30 @@
+import { lazy, Suspense } from 'react'
+
+import { CardSkeleton, TableSkeleton } from '@/components/Skeletons'
+
+// The gap ledger and the gap inspector load with their first use, so they stay out of the main
+// bundle. Each brings its own Suspense, so the shell's surfaces need no change.
+
+const LazyLedger = lazy(() =>
+  import('@/features/gaps/GapLedgerPanel').then((m) => ({ default: m.GapLedgerPanel })),
+)
+
+export function GapLedgerTab() {
+  return (
+    <Suspense fallback={<TableSkeleton label="gap ledger" />}>
+      <LazyLedger />
+    </Suspense>
+  )
+}
+
+const LazyDetails = lazy(() =>
+  import('@/features/gaps/GapDetails').then((m) => ({ default: m.GapDetails })),
+)
+
+export function GapDetailsView({ id }: { id: string }) {
+  return (
+    <Suspense fallback={<CardSkeleton label="gap" />}>
+      <LazyDetails id={id} />
+    </Suspense>
+  )
+}

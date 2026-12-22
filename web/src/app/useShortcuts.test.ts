@@ -12,6 +12,18 @@ function key(init: KeyboardEventInit & { target?: EventTarget }): KeyboardEvent 
   return event
 }
 
+describe('shortcutFor inside list widgets', () => {
+  it.each(['listbox', 'combobox', 'menu'])('ignores G inside role=%s', (role) => {
+    const host = document.createElement('div')
+    host.setAttribute('role', role)
+    const inner = document.createElement('span')
+    host.append(inner)
+    document.body.append(host)
+    expect(shortcutFor(key({ key: 'g', target: inner }))).toBeNull()
+    host.remove()
+  })
+})
+
 describe('shortcutFor', () => {
   it.each(['1', '2', '3', '4', '5'])('key %s picks a timeframe', (k) => {
     expect(shortcutFor(key({ key: k }))).toEqual({ kind: 'timeframe', index: Number(k) - 1 })

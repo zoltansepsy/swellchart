@@ -1,4 +1,4 @@
-import { Layers, ListChecks, Waves } from 'lucide-react'
+import { ListChecks, Waves } from 'lucide-react'
 
 import { EmptyState } from '@/components/EmptyState'
 
@@ -24,22 +24,6 @@ export function PlanDetailsPlaceholder({ id }: { id: string }) {
   return (
     <EmptyState compact icon={ListChecks} title="Plan details">
       <Selected id={id} /> Plan details arrive with M6.
-    </EmptyState>
-  )
-}
-
-export function GapDetailsPlaceholder({ id }: { id: string }) {
-  return (
-    <EmptyState compact icon={Layers} title="Gap details">
-      <Selected id={id} /> Gap details arrive with M2.
-    </EmptyState>
-  )
-}
-
-export function GapLedgerPlaceholder() {
-  return (
-    <EmptyState compact icon={Layers} title="Gap ledger">
-      Open gaps and fill status arrive with M2.
     </EmptyState>
   )
 }

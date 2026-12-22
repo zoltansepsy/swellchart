@@ -1,0 +1,35 @@
+import type { IChartApi, ISeriesApi, Logical, UTCTimestamp } from 'lightweight-charts'
+
+import type { Band } from '@/features/gaps/chart/model'
+
+export type RevealResult = 'shown' | 'scrolled' | 'older'
+
+/**
+ * Brings a band into view: re-applies autoscale (so a selected band's range is in), then scrolls
+ * so its formation sits a quarter from the left, unless it is already on screen. A band older
+ * than the loaded bars scrolls to the oldest bar, which makes the chart load older pages.
+ */
+export function revealBand(
+  chart: IChartApi,
+  series: ISeriesApi<'Candlestick'>,
+  band: Band,
+): RevealResult {
+  series.priceScale().setAutoScale(true)
+  const time = chart.timeScale()
+  const range = time.getVisibleLogicalRange()
+  if (!range) return 'shown'
+  const width = range.to - range.from
+  const first = series.dataByIndex(0)?.time as UTCTimestamp | undefined
+  if (first !== undefined && band.from < first) {
+    time.setVisibleLogicalRange({ from: 0 as Logical, to: width as Logical })
+    return 'older'
+  }
+  const index = time.timeToIndex(band.from, true)
+  if (index === null) return 'shown'
+  if (index >= range.from + 1 && index <= range.to - 1) return 'shown'
+  time.setVisibleLogicalRange({
+    from: (index - 0.25 * width) as Logical,
+    to: (index + 0.75 * width) as Logical,
+  })
+  return 'scrolled'
+}

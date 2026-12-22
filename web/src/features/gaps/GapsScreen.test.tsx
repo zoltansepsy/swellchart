@@ -1,0 +1,161 @@
+import { QueryClient } from '@tanstack/react-query'
+import { render, screen, waitFor, within, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { Outlet } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { GapsScreen } from '@/features/gaps/GapsScreen'
+import { gapKeys } from '@/features/gaps/api'
+import { useLedger } from '@/features/gaps/ledger/store'
+import { ledgerQuery, DEFAULT_LEDGER } from '@/features/gaps/ledger/model'
+import { ApiError } from '@/lib/api'
+import { fakeApi } from '@/test/fakeApi'
+import { resetStores } from '@/test/fixtures'
+import { setViewport, DEFAULT_VIEWPORT } from '@/test/media'
+import { Providers } from '@/test/Providers'
+import { seedError, seedPending } from '@/test/seed'
+import { filterLedger, gapPage, ledgerGaps, seedGapQueries } from '@/test/gapFixtures'
+import { useUi } from '@/stores/ui'
+
+beforeEach(() => {
+  resetStores()
+  useLedger.setState(useLedger.getInitialState(), true)
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  act(() => setViewport(DEFAULT_VIEWPORT))
+})
+
+function renderScreen(seed: (c: QueryClient) => void = (c) => seedGapQueries(c), path = '/gaps') {
+  return render(
+    <Providers path={path} screens={[{ path: 'gaps', element: <GapsScreen /> }]} seed={seed}>
+      <Outlet />
+    </Providers>,
+  )
+}
+
+describe('GapsScreen ledger', () => {
+  it('shows the open CME gaps', async () => {
+    renderScreen()
+    expect(await screen.findByRole('heading', { name: 'Gaps' })).toBeInTheDocument()
+    const table = await screen.findByRole('table')
+    const expected = filterLedger(ledgerGaps(), DEFAULT_LEDGER, false).length
+    expect(within(table).getAllByRole('row')).toHaveLength(expected + 1)
+    expect(screen.getByText(/gaps\. Distances from each market/)).toBeInTheDocument()
+  })
+
+  it('requests the new filters when they change', async () => {
+    const calls = fakeApi({
+      [`GET ${pathFor({ ...DEFAULT_LEDGER, status: 'filled' })}`]: [
+        200,
+        gapPage(ledgerGaps().filter((g) => g.status === 'filled')),
+      ],
+    })
+    renderScreen()
+    await userEvent.click(await screen.findByRole('radio', { name: 'Filled' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]!.path).toContain('status=filled')
+    expect(useLedger.getState().status).toBe('filled')
+  })
+
+  it('follows the minor setting, then its override', async () => {
+    renderScreen((c) => seedGapQueries(c, { showMinor: true }))
+    const toggle = await screen.findByRole('switch', { name: /Show minor gaps/ })
+    expect(toggle).toBeChecked()
+    const calls = fakeApi({
+      [`GET ${pathFor({ ...DEFAULT_LEDGER, minor: false }, true)}`]: [200, gapPage([])],
+    })
+    await userEvent.click(toggle)
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]!.path).toContain('tier=primary')
+    expect(useLedger.getState().minor).toBe(false)
+  })
+
+  it('switches to FVGs', async () => {
+    const fvgFilters = { ...DEFAULT_LEDGER, kind: 'fvg' as const }
+    const calls = fakeApi({
+      [`GET ${pathFor(fvgFilters)}`]: [200, gapPage(ledgerGaps().filter((g) => g.kind === 'fvg'))],
+    })
+    renderScreen()
+    await userEvent.click(await screen.findByRole('radio', { name: 'FVGs' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]!.path).toContain('kind=fvg')
+    expect(await screen.findByText('FVG 1h')).toBeInTheDocument()
+  })
+
+  it('shows a skeleton while loading', async () => {
+    renderScreen((c) => {
+      seedGapQueries(c)
+      seedPending(c, gapKeys.list(ledgerQuery(DEFAULT_LEDGER, false)))
+    })
+    expect(await screen.findByRole('status', { name: 'Loading gap ledger' })).toBeInTheDocument()
+  })
+
+  it('says "No gaps yet" for an empty default ledger', async () => {
+    renderScreen((c) => seedGapQueries(c, { gaps: [] }))
+    expect(await screen.findByRole('heading', { name: 'No gaps yet' })).toBeInTheDocument()
+  })
+
+  it('offers a reset when filters match nothing', async () => {
+    useLedger.setState({ status: 'filled' })
+    renderScreen((c) =>
+      seedGapQueries(c, { gaps: [], filters: { ...DEFAULT_LEDGER, status: 'filled' } }),
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'No gaps match these filters' }),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+    expect(useLedger.getState().status).toBe('open')
+  })
+
+  it('shows "Not built yet" on a 501', async () => {
+    renderScreen((c) => {
+      seedGapQueries(c)
+      seedError(
+        c,
+        gapKeys.list(ledgerQuery(DEFAULT_LEDGER, false)),
+        new ApiError(501, 'Not built yet'),
+      )
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not built yet/i)
+  })
+
+  it('notes when there are more gaps than shown', async () => {
+    renderScreen((c) => seedGapQueries(c, { total: 4321 }))
+    await screen.findByRole('table')
+    // total is on the page, has_more is not: the note is only for has_more.
+    expect(screen.queryByText(/narrow the filters/)).toBeNull()
+  })
+
+  it('selects a gap and opens the inspector', async () => {
+    renderScreen()
+    const rows = await screen.findAllByRole('button', { name: /^BTC session gap up of / })
+    await userEvent.click(rows[0]!)
+    expect(useUi.getState().selection?.kind).toBe('gap')
+  })
+
+  it('renders cards and a sort picker on a phone', async () => {
+    act(() => setViewport({ width: 390, height: 844, coarse: true }))
+    renderScreen()
+    expect(await screen.findByRole('combobox', { name: 'Sort by' })).toBeInTheDocument()
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getAllByRole('listitem').length).toBeGreaterThan(3)
+    expect(screen.getByRole('button', { name: 'Descending' })).toBeInTheDocument()
+  })
+
+  it('opens Statistics from ?tab=stats', async () => {
+    renderScreen((c) => seedGapQueries(c), '/gaps?tab=stats')
+    expect(
+      await screen.findByRole('tab', { name: 'Statistics', selected: true }),
+    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Seed list check' })).toBeInTheDocument()
+  })
+})
+
+import { gapsPath } from '@/lib/gaps'
+import { normalizeGapQuery } from '@/features/gaps/api'
+import type { LedgerFilters } from '@/features/gaps/ledger/model'
+
+function pathFor(filters: LedgerFilters, showMinor = false): string {
+  return gapsPath(normalizeGapQuery(ledgerQuery(filters, showMinor)))
+}

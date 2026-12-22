@@ -12,7 +12,13 @@ import { describe, expect, it } from 'vitest'
  */
 const ROOT = join(import.meta.dirname, '..')
 const ENTRY = join(ROOT, 'main.tsx')
-const FORBIDDEN_DIRS = ['features/chart', 'features/prices'].map((d) => join(ROOT, d) + '/')
+const FORBIDDEN_DIRS = [
+  'features/chart',
+  'features/prices',
+  'features/gaps/chart',
+  'features/gaps/stats',
+  'features/pivots/chart',
+].map((d) => join(ROOT, d) + '/')
 
 const STATIC_IMPORT =
   /^(?:import|export)\s+(?!type\b)(?:[\w*${},\s]|\n)*?\bfrom\s*['"]([^'"]+)['"]|^import\s*['"]([^'"]+)['"]/gm
@@ -51,7 +57,11 @@ export function findLeak(
     if (seen.has(file)) return null
     seen.add(file)
     for (const spec of staticImports(read(file))) {
-      if (spec === 'lightweight-charts' || spec.startsWith('lightweight-charts/')) {
+      if (
+        spec === 'lightweight-charts' ||
+        spec.startsWith('lightweight-charts/') ||
+        spec.startsWith('@visx/')
+      ) {
         return [...chain, spec]
       }
       const target = resolve(file, spec, has)
