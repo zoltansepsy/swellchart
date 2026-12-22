@@ -37,8 +37,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   wave in progress reached its first target zone, completed = every wave closed (it stays in the set
   while the search finds it and price has not gone past its end), invalidated and superseded are
   final. Leaving the top 20 is not final: the scenario gets `current = false`, keeps its status and
-  gets no snapshot or event, and a count with the same points that returns within 100 bars keeps
-  its id. A complete count whose end price has passed (a bar beyond it since) is not offered by the
+  gets no snapshot or event, and a count with the same points that returns within 100 bars of
+  leaving (`scenario_head.left_as_of`) keeps its id. The API marks such a scenario `current: false`
+  with `rank: null`; `GET /scenarios?status=` with a non-terminal status lists only scenarios in the
+  stored set, while `invalidated` and `superseded` list ended ones. A departed count whose level is
+  crossed later gets its terminal snapshot and event like any other. A complete count whose end price has passed (a bar beyond it since) is not offered by the
   search and is superseded (wave extended).
   Rank changes are `rescored` events (there is no separate "activated" event type).
 - **Invalidation by position** follows the spec's table; added rows: flat in wave C (beyond the end
@@ -50,7 +53,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The trigger** (`waves.invalidation_trigger`) decides when price crosses a level: the low or high
   (trade through) or the close (close beyond). Counts themselves are built from pivots, which are
   bar extremes, so with close beyond a wick can still make the next search recount: the scenario is
-  then superseded rather than invalidated.
+  then superseded rather than invalidated: the event reason is `wick`, for a count whose level only
+  a wick crossed (the search no longer finds it, so it can never come back).
 - **Soft invalidation** (always on a close): wave 2 beyond 0.786 of wave 1, wave 3 back below the end
   of wave 1, wave 4 beyond 0.5 of wave 3, wave 5 back below the end of wave 3, zigzag B beyond 0.786
   of A, zigzag C back inside A, flat B beyond 1.236 of A. Crossing subtracts
@@ -87,7 +91,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **API.** `GET /scenarios?instrument&tf&status&limit`: without `status` the current stored set by
   timeframe and rank; with it the latest snapshots of scenarios in those statuses, newest first.
   `GET /scenarios/{id}?history_limit`: the latest snapshot, its history oldest first and its events.
-- **Deviations while building.** Soft levels with `after_exceeding` (wave 3 back below the end of
+- **Deviations while building.** The chart extends the wave in progress from the candles (the
+  non-spike extreme since the wave began); that must equal the engine's provisional end on the same
+  series, which is why the fingerprint leaves the end out. Soft levels with `after_exceeding` (wave 3 back below the end of
   wave 1, wave 5 back below the end of wave 3, zigzag C back inside A) hold only while price has
   exceeded the level and the latest close is back past it, so a count that wiggled back and then
   continued is not penalised for good. `event` rows carry `type`, `ref_id` and `payload` only: the
@@ -108,17 +114,23 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Acceptance.** The synthetic acceptance test (36 fixed runs: 12 impulses, 12 zigzags, 12 flats;
   ZigZag 5% / 3% / 1%) passes a run when the true count is one of the first 3 of the pooled ranked
   list, as the spec stores it (coarse and medium proposals together), and requires 70% and the true
-  pivots among a proposing level's pivots in every run. Result: 30 of 36 (impulses 6 of 12,
-  zigzags 12, flats 12); on 60 fresh seeds (20 per pattern) 47 of 60. Earlier versions measured
-  within a sensitivity, which weakened the measure and changed nothing; the impulses ranked low
-  because of the scores above, not because the search missed the count (it stores the true count in
-  every run where the true pivots exist). Of the 8 runs once reported as missing pivots, 6 were
-  upward zigzags whose B leg (4.5%) is under the 5% coarse threshold (the medium level proposes
-  them) and 2 were the generator artefact above.
-- **Accepted: zigzag and impulse tie while wave 3 is in progress.** The true impulse
-  (0, 1, 2, wave 3 in progress) and the zigzag reading of the same points score the same at best,
-  because the spec scores zigzag B as a band and impulse wave 2 by preferred points. The pooled
-  list shows both; the impulse reading is not preferred by the score alone.
+  pivots among a proposing level's pivots in every run. Result: 30 of 36, and on 60 fresh seeds
+  (20 per pattern) 47 of 60. By pattern and cut: impulses cut at wave 5 pass 6 of 6 (fresh 7 of
+  10), impulses cut at wave 3 pass 0 of 6 (fresh 0 of 10), zigzags 12 of 12 (20 of 20), flats 12 of
+  12 (20 of 20). Earlier versions measured within a sensitivity, which weakened the measure and
+  changed nothing; the impulses ranked low because of the scores above, not because the search
+  missed the count (it stores the true count in every run where the true pivots exist). Of the 8
+  runs once reported as missing pivots, 6 were upward zigzags whose B leg (4.5%) is under the 5%
+  coarse threshold (the medium level proposes them) and 2 were the generator artefact above.
+- **Accepted: an impulse with wave 3 in progress ranks behind the zigzag readings of its points.**
+  The true count never ties with them. Wave 2 is scored by its preferred points, which gives a
+  little under 1, while zigzag B is scored as a band at exactly 1.0 (the spec's scoring), so the
+  zigzag readings of the same points score 0.75 and the true impulse 0.7497. Measured on the
+  runs cut at wave 3 (6 fixed, 10 fresh): 0 of 16 reach the top 3; the true count ranks 5 to 9,
+  behind up to four band-scoring zigzags of the medium pivots, and is outside the shown five in
+  half the runs; the zigzag twin ranks 1 or 2 in all of them. The count is stored and shown in
+  the full list, so nothing is lost, but the screen's top five is not the impulse. The scoring
+  stays as the spec has it; the owner decides (question 5).
 - **Owner questions** (the defaults above stand until answered):
   1. Is "active = ranks 1 to 5, candidate = ranks 6 to 20" the right meaning of the two statuses?
   2. With close-beyond as the trigger, a wick can still cause a recount that supersedes (not
@@ -128,8 +140,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   4. The soft-invalidation levels and the 0.15 penalty are first values to calibrate. Any levels you
      want changed first?
   5. Should a zigzag's wave B be scored like an impulse's wave 2 (preferred points plus a
-     half-weight band), so that a true impulse with wave 3 in progress outranks the zigzag reading
-     of the same points instead of tying with it?
+     half-weight band)? Today, with wave 3 of an impulse in progress, the true impulse ranks 5 to 9
+     behind up to four zigzag readings of the same points (0 of 16 synthetic runs in the top 3,
+     half outside the shown five), because the band scores exactly 1.0.
 
 ## 2026-12-22 · Gap statistics, seed reconciliation and the gap API (M2·3, #17)
 
