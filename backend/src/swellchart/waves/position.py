@@ -20,6 +20,7 @@ from swellchart.waves.measure import Geometry
 from swellchart.waves.model import PivotLike, WaveCount
 from swellchart.waves.refs import ConfluenceRef
 from swellchart.waves.rules import FLAT_MAX_B_RETRACEMENT
+from swellchart.waves.subwaves import TRIANGLE_LEG_BAND
 from swellchart.waves.thrust import TriangleThrust
 
 Side = Literal["below", "above"]
@@ -44,7 +45,6 @@ FLAT_B_REGULAR_MAX = 1.05
 FLAT_B_EXPANDED_BAND = (1.236, 1.382)
 DIAGONAL_RETRACE_BAND = (0.66, 0.81)  # waves 2 and 4 of a diagonal, as a share of the wave before
 DIAGONAL_THIRD_RATIOS = (0.618, 0.786)  # waves 3 and 5 of a diagonal, as a share of wave 1 / 3
-TRIANGLE_LEG_BAND = (0.618, 0.8)  # each triangle leg against the previous
 COMBINATION_X_BAND = (0.382, 0.786)  # an X against the wave before
 COMBINATION_RATIOS = (0.618, 1.0, 1.618)  # Y against W, Z against Y
 MAX_ZONES = 3

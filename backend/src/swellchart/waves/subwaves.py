@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from itertools import pairwise
 
 from swellchart.domain import Direction, Pattern, PivotKind
 from swellchart.settings import PriceScale, WaveSettings
@@ -24,6 +25,10 @@ from swellchart.waves.model import PivotLike, Structure
 RULE_RTOL = 1e-9
 # Spec: Invalidation by position, "Flat, in wave B": past 138.2% of A, recount as a new trend.
 FLAT_MAX_B_RETRACEMENT = 1.382
+# Spec: Triangle, each leg against the previous one.
+TRIANGLE_LEG_BAND = (0.618, 0.8)
+# Assumption: a combination's Y against W and Z against Y.
+COMBINATION_PREFERRED = (0.618, 1.0, 1.618)
 
 
 class SubwaveStatus(StrEnum):
@@ -296,8 +301,10 @@ _NAMED: dict[Fit, Pattern] = {
 }
 
 # Of the later checking-level pivots a wave's extreme may be followed by, how many `corrective_ends`
-# tries as the real end of a triangle or combination (earliest first).
-CORRECTIVE_TRIES = 2
+# fits as the real end of a triangle or combination (earliest first), and how many of the fits it
+# keeps (the best by their wave ratios).
+CORRECTIVE_CANDIDATES = 8
+CORRECTIVE_KEPT = 2
 
 _Key = tuple[datetime, float, datetime, float, Structure, PriceScale, bool, bool, bool]
 _CorrKey = tuple[datetime, float, datetime, float, PriceScale, bool, bool]
@@ -487,9 +494,9 @@ class SubwaveChecker:
         """Where a wave from `start` whose extreme is `extreme` may really end, if it is a
         triangle or a combination: checking-level pivots q of the extreme's kind with
         extreme.ts < q.ts < before, not beyond `extreme`, each the most extreme of its kind among
-        the window's pivots after it (a suffix extreme). Tried earliest first (the ends nearest
-        the extreme: later ones belong to the next wave), at most CORRECTIVE_TRIES; returns those
-        that `corrective` fits, earliest first."""
+        the window's pivots after it (a suffix extreme). The CORRECTIVE_CANDIDATES nearest the
+        extreme are fitted (later ones belong to the next wave) and the CORRECTIVE_KEPT whose
+        wave ratios are closest to the guidelines' are returned, earliest first."""
         key = (start.ts, start.price, extreme.ts, before, scale, triangle_ok, combination_ok)
         hit = self._ends.get(key)
         if hit is not None:
@@ -497,7 +504,6 @@ class SubwaveChecker:
         lo = bisect_right(self._ts, extreme.ts)
         hi = bisect_left(self._ts, before)
         high = extreme.kind is PivotKind.HIGH
-        out: list[tuple[PivotLike, Pattern]] = []
         best: float | None = None  # the most extreme price of its kind after the pivot looked at
         ends: list[PivotLike] = []
         for q in reversed(self._pivots[lo:hi]):
@@ -509,12 +515,33 @@ class SubwaveChecker:
                 best = q.price
             if not beyond and suffix:
                 ends.append(q)
-        for q in list(reversed(ends))[:CORRECTIVE_TRIES]:
+        fitted: list[tuple[float, int, PivotLike, Pattern]] = []
+        for i, q in enumerate(list(reversed(ends))[:CORRECTIVE_CANDIDATES]):
             c = self.corrective(
                 start, q, scale, triangle_ok=triangle_ok, combination_ok=combination_ok
             )
             if c is not None and c.fit is not None:
-                out.append((q, c.fit))
+                # (a fit without its points, only from a test's checker, counts as on the mark)
+                miss = 0.0 if c.points is None else _ratio_miss(c.points, c.fit, scale)
+                fitted.append((miss, i, q, c.fit))
+        kept = sorted(sorted(fitted, key=lambda f: f[:2])[:CORRECTIVE_KEPT], key=lambda f: f[1])
+        out = [(q, fit) for _, _, q, fit in kept]
         got = tuple(out)
         self._ends[key] = got
         return got
+
+
+def _ratio_miss(points: Sequence[PivotLike], fit: Pattern, scale: PriceScale) -> float:
+    """How far a fitted triangle's or combination's waves are from the guideline ratios, on
+    average (0: all of them on the mark)."""
+    y = [to_scale(p.price, scale) for p in points]
+    lengths = [abs(b - a) for a, b in pairwise(y)]
+    if fit is Pattern.CONTRACTING_TRIANGLE:
+        lo, hi = TRIANGLE_LEG_BAND
+        misses = [max(lo - b / a, 0.0, b / a - hi) for a, b in pairwise(lengths)]
+    else:
+        misses = [
+            min(abs(lengths[i + 2] / lengths[i] - r) for r in COMBINATION_PREFERRED)
+            for i in range(0, len(lengths) - 2, 2)
+        ]
+    return sum(misses) / len(misses)

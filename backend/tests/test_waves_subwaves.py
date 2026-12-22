@@ -12,7 +12,8 @@ from swellchart.domain import Direction, Pattern, PivotKind
 from swellchart.settings import WaveSettings
 from swellchart.waves.model import PivotLike, Point, Structure
 from swellchart.waves.subwaves import (
-    CORRECTIVE_TRIES,
+    CORRECTIVE_CANDIDATES,
+    CORRECTIVE_KEPT,
     MAX_FIT_LEGS,
     SubwaveCheck,
     SubwaveChecker,
@@ -574,19 +575,18 @@ def test_corrective_ends_tries_at_most_the_limit_and_skips_pivots_beyond_the_ext
     start = pt(0, 100, L)
     extreme = pt(1, 120, H)
     later: list[Point] = []
-    for i, high in enumerate([119, 118, 117, 116, 115, 114]):
-        later += [pt(2 + 2 * i, 100 + i, L), pt(3 + 2 * i, high, H)]
-    beyond = pt(20, 121, L)  # a low: never a candidate for a wave ending at a high
+    for i, high in enumerate(range(119, 108, -1)):
+        later += [pt(2 + 2 * i, 90 + i, L), pt(3 + 2 * i, high, H)]
+    beyond = pt(28, 121, L)  # a low: never a candidate for a wave ending at a high
     spy = _Spy([extreme, *later, beyond], set())
     spy.corrective_ends(
-        start, extreme, T0 + timedelta(days=30), "linear", triangle_ok=True, combination_ok=True
+        start, extreme, T0 + timedelta(days=40), "linear", triangle_ok=True, combination_ok=True
     )
-    assert spy.asked == [119.0 - i for i in range(CORRECTIVE_TRIES)]
-    assert len(spy.asked) == CORRECTIVE_TRIES
+    assert spy.asked == [119.0 - i for i in range(CORRECTIVE_CANDIDATES)]
     higher = pt(13, 125, H)
     spy2 = _Spy([extreme, *later[:4], higher], set())
     spy2.corrective_ends(
-        start, extreme, T0 + timedelta(days=30), "linear", triangle_ok=True, combination_ok=True
+        start, extreme, T0 + timedelta(days=40), "linear", triangle_ok=True, combination_ok=True
     )
     assert 125.0 not in spy2.asked  # beyond the extreme
 
@@ -629,3 +629,42 @@ def test_corrective_finds_a_real_triangle_end() -> None:
     )
     # A leg too few: no triangle.
     assert ch.corrective(start, pivots[2], "linear", triangle_ok=True, combination_ok=True) is None
+
+
+def test_corrective_ends_keeps_the_fits_closest_to_the_leg_ratios() -> None:
+    """Of the ends that fit, the two whose legs sit best in 0.618 to 0.8 are kept."""
+
+    class Fits(_Spy):
+        def corrective(
+            self,
+            start: PivotLike,
+            end: PivotLike,
+            scale: str,
+            *,
+            triangle_ok: bool,
+            combination_ok: bool,
+        ) -> SubwaveCheck:
+            ratio = {119.0: 0.3, 118.0: 0.7, 117.0: 0.95, 116.0: 0.65}[end.price]
+            legs = [10.0 * ratio**i for i in range(5)]
+            prices = [100.0]
+            for i, leg in enumerate(legs):
+                prices.append(prices[-1] + leg if i % 2 == 0 else prices[-1] - leg)
+            pts = tuple(pt(i, p, L) for i, p in enumerate(prices))
+            return SubwaveCheck(
+                Structure.THREE, 5, SubwaveStatus.MATCH, pts, Pattern.CONTRACTING_TRIANGLE
+            )
+
+    later: list[Point] = []
+    for i, high in enumerate([119, 118, 117, 116]):
+        later += [pt(2 + 2 * i, 90 + i, L), pt(3 + 2 * i, high, H)]
+    spy = Fits([pt(1, 120, H), *later], set())
+    out = spy.corrective_ends(
+        pt(0, 100, L),
+        pt(1, 120, H),
+        T0 + timedelta(days=30),
+        "linear",
+        triangle_ok=True,
+        combination_ok=False,
+    )
+    assert CORRECTIVE_KEPT == 2
+    assert [q.price for q, _ in out] == [118.0, 116.0]
