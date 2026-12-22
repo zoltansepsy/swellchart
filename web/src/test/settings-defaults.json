@@ -43,44 +43,14 @@
   "analysis": {
     "swings": {
       "atr_period": 14,
-      "atr_multiples": [
-        1.5,
-        2.5,
-        4.0,
-        6.0
-      ],
-      "percent_levels": [
-        0.05,
-        0.1,
-        0.2,
-        0.35
-      ],
+      "atr_multiples": [1.5, 2.5, 4.0, 6.0],
+      "percent_levels": [0.05, 0.1, 0.2, 0.35],
       "sensitivity": {
-        "1w": [
-          "35%",
-          "20%",
-          "10%"
-        ],
-        "1d": [
-          "20%",
-          "10%",
-          "5%"
-        ],
-        "4h": [
-          "6atr",
-          "4atr",
-          "2.5atr"
-        ],
-        "1h": [
-          "6atr",
-          "4atr",
-          "2.5atr"
-        ],
-        "15m": [
-          "4atr",
-          "2.5atr",
-          "1.5atr"
-        ]
+        "1w": ["35%", "20%", "10%"],
+        "1d": ["20%", "10%", "5%"],
+        "4h": ["6atr", "4atr", "2.5atr"],
+        "1h": ["6atr", "4atr", "2.5atr"],
+        "15m": ["4atr", "2.5atr", "1.5atr"]
       }
     },
     "waves": {
@@ -107,28 +77,15 @@
       "running_flat_penalty": 0.25,
       "unresolved_subwave_penalty": 0.1,
       "score_prior_weight": 1.0,
-      "instruments": [
-        "BTCUSDT@binance-spot"
-      ],
+      "instruments": ["BTCUSDT@binance-spot"],
       "soft_invalidation_penalty": 0.15
     },
     "gaps": {
-      "markets": [
-        "BTC",
-        "ES",
-        "NQ",
-        "GC",
-        "CL"
-      ],
+      "markets": ["BTC", "ES", "NQ", "GC", "CL"],
       "min_session_gap_pct": 0.002,
       "min_maintenance_gap_pct": 0.0015,
       "min_fvg_atr_multiple": 0.25,
-      "fvg_timeframes": [
-        "15m",
-        "1h",
-        "4h",
-        "1d"
-      ],
+      "fvg_timeframes": ["15m", "1h", "4h", "1d"],
       "fvg_max_age_bars": {
         "15m": 500,
         "1h": 500,
@@ -139,13 +96,7 @@
       "size_buckets_pct": [0.001, 0.0025, 0.005, 0.01, 0.02, 0.05]
     },
     "data": {
-      "timeframes": [
-        "1w",
-        "1d",
-        "4h",
-        "1h",
-        "15m"
-      ],
+      "timeframes": ["1w", "1d", "4h", "1h", "15m"],
       "wave_series_btc": "BTCUSDT@binance-spot",
       "wave_series_btc_history": "BTCUSD@bitstamp-spot",
       "plan_instrument": "BTCUSDT@bybit-perp",
@@ -156,21 +107,11 @@
       "spike_atr_multiple": 10.0,
       "spike_confirm_ratio": 0.5,
       "spike_peers": {
-        "BTCUSDT@binance-spot": [
-          "BTCUSDT@bybit-perp"
-        ],
-        "BTCUSDT@bybit-perp": [
-          "BTCUSDT@binance-spot"
-        ],
-        "BTC@cme-continuous": [
-          "BTCUSDT@binance-spot",
-          "BTCUSDT@bybit-perp"
-        ]
+        "BTCUSDT@binance-spot": ["BTCUSDT@bybit-perp"],
+        "BTCUSDT@bybit-perp": ["BTCUSDT@binance-spot"],
+        "BTC@cme-continuous": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"]
       },
-      "hole_check_instruments": [
-        "BTCUSDT@binance-spot",
-        "BTCUSDT@bybit-perp"
-      ],
+      "hole_check_instruments": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"],
       "stale_after_bars": 2.0,
       "analysis_lookback_bars": 5000,
       "live_overlap_minutes": 2,

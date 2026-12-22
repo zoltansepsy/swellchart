@@ -19,12 +19,7 @@ export type Pattern =
 export type Direction = 'up' | 'down'
 
 export type ScenarioStatus =
-  | 'candidate'
-  | 'active'
-  | 'target_hit'
-  | 'invalidated'
-  | 'completed'
-  | 'superseded'
+  'candidate' | 'active' | 'target_hit' | 'invalidated' | 'completed' | 'superseded'
 
 export interface WavePoint {
   ts?: string | null

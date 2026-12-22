@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 import polars as pl
 import pytest
 
 from swellchart.domain import Direction, InvalidationTrigger, Pattern
-from swellchart.settings import WaveSettings
+from swellchart.settings import PriceScale, WaveSettings
 from swellchart.waves import WaveRule, validate
-from swellchart.waves.model import Point
+from swellchart.waves.model import Point, WaveCount
 from swellchart.waves.position import (
     Level,
     crossed,
@@ -31,13 +32,18 @@ FL = Pattern.FLAT
 IMPULSE = [100.0, 110.0, 104.0, 130.0, 120.0, 140.0]
 
 
-def count_in(pattern: Pattern, prices: list[float], direction: Direction = UP, scale="linear"):
+def count_in(
+    pattern: Pattern,
+    prices: list[float],
+    direction: Direction = UP,
+    scale: PriceScale = "linear",
+) -> WaveCount:
     return wave_count(pattern, prices, direction, scale, in_progress=True)
 
 
 @pytest.mark.parametrize("direction", [UP, DOWN])
 def test_hard_levels_by_position(direction: Direction) -> None:
-    def build(pattern: Pattern, prices: list[float]):
+    def build(pattern: Pattern, prices: list[float]) -> WaveCount:
         c = count_in(pattern, prices)
         return c if direction is UP else mirror_linear(c, 300.0)
 
@@ -106,7 +112,7 @@ def test_a_complete_count_is_superseded_beyond_its_end() -> None:
 
 
 def test_hard_prices_match_the_rule_boundaries() -> None:
-    def boundary(count, rule: WaveRule) -> float:
+    def boundary(count: WaveCount, rule: WaveRule) -> float:
         v = validate(count, S)
         return next(r.boundary for r in v.results if r.rule is rule and r.boundary is not None)
 
@@ -171,7 +177,8 @@ def test_projections_have_exact_prices() -> None:
 
 def test_corrective_waves_project_bands() -> None:
     (w2,) = projections(count_in(IMP, IMPULSE[:3]), S)
-    assert (w2.price, w2.end) == (pytest.approx(105.0), pytest.approx(110 - 7.86))
+    assert w2.price == pytest.approx(105.0)
+    assert w2.end == pytest.approx(110 - 7.86)
     assert w2.basis == "2 = 0.5–0.786 × 1"
     assert len(projections(count_in(FL, [100.0, 120.0, 110.0]), S)) == 2
     assert projections(wave_count(IMP, IMPULSE), S) == ()
@@ -224,7 +231,7 @@ def bars(rows: list[tuple[float, float, float]], spike: set[int] | None = None) 
     ).with_columns(pl.col("ts_open").dt.cast_time_unit("us").dt.replace_time_zone("UTC"))
 
 
-def level(price: float, side: str = "below", **kw) -> Level:
+def level(price: float, side: str = "below", **kw: Any) -> Level:
     base = {
         "inclusive": False,
         "rule": "r",
