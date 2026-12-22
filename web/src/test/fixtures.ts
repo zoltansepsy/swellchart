@@ -1,6 +1,7 @@
 import type { Me } from '@/features/auth/me'
 import type { EventRow } from '@/features/live/events'
 import type { Instrument } from '@/lib/market'
+import { useCopilot } from '@/stores/copilot'
 import { useLive } from '@/stores/live'
 import { useUi } from '@/stores/ui'
 
@@ -99,6 +100,8 @@ export const member: Me = {
 /** Back to a fresh app: default UI state, empty live store, nothing saved. */
 export function resetStores() {
   localStorage.clear()
+  useCopilot.getState().reset()
+  sessionStorage.clear()
   useUi.setState(useUi.getInitialState(), true)
   useLive.getState().reset()
 }
