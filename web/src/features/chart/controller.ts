@@ -51,6 +51,11 @@ export interface ControllerOptions {
   onAnnounce: (text: string) => void
 }
 
+/** A forming bar's volume, RSI and MACD are pushed at most this often (the candles always are). */
+const TAIL_THROTTLE_MS = 5000
+/** More changed bars than this are reloaded with `setData` instead of historical updates. */
+const MAX_HISTORICAL_UPDATES = 64
+
 const PANE = { price: 0, volume: 1, rsi: 2, macd: 3 } as const
 const MAX_BAR_SPACING = 50
 const SUMMARY_BARS = 50
@@ -94,6 +99,11 @@ export class ChartController {
   private rsiState: RsiState | null = null
   private macdState: MacdState | null = null
   private legendBottom = 0
+  private appliedTop = -1
+  /** Volume, RSI and MACD updates for the forming bar wait here (see `deferTail`). */
+  private pendingFrom: number | null = null
+  private pendingTimer: ReturnType<typeof setTimeout> | null = null
+  private lastTailFlush = 0
   private cursorTime: number | null = null
   private crosshairPrice: number | null = null
   private pending: MouseEventParams | null = null
@@ -233,6 +243,12 @@ export class ChartController {
       this.titles.push(title)
       pane.attachPrimitive(title)
     }
+    // The price pane's height changes with the window and with separator drags; the top margin
+    // is a fraction of it, so it is re-derived whenever the pane is laid out again.
+    panes[PANE.price]?.attachPrimitive({
+      paneViews: () => [],
+      updateAllViews: () => this.applyTopMargin(),
+    })
     this.applyPaneVisibility()
 
     this.tags = new PriceTagLayer(
@@ -344,7 +360,7 @@ export class ChartController {
     // Per-item colours depend on the theme.
     if (this.hasData) {
       this.setCandleData()
-      this.setVolumeData()
+      if (this.panes.volume) this.setVolumeData()
       if (this.panes.macd) this.setMacdData()
     }
   }
@@ -399,9 +415,11 @@ export class ChartController {
     const height = this.chart.paneSize(PANE.price).height
     if (height <= 0) return
     const top = this.legendBottom > 0 ? (this.legendBottom + 8) / height : 0.18
-    this.candles.priceScale().applyOptions({
-      scaleMargins: { top: Math.min(0.6, Math.max(0.1, top)), bottom: 0.08 },
-    })
+    const clamped = Math.min(0.6, Math.max(0.1, top))
+    // Applying options re-lays the pane out, which calls this again: stop when nothing changed.
+    if (Math.abs(clamped - this.appliedTop) < 0.0005) return
+    this.appliedTop = clamped
+    this.candles.priceScale().applyOptions({ scaleMargins: { top: clamped, bottom: 0.08 } })
   }
 
   private applyPaneVisibility() {
@@ -426,6 +444,7 @@ export class ChartController {
 
   private applyFull(change: Extract<FeedChange, { kind: 'full' }>) {
     if (change.keyChanged) this.cursorTime = null
+    this.cancelPending()
     this.setCandleData()
     if (this.panes.volume) this.setVolumeData()
     if (this.panes.rsi) {
@@ -444,38 +463,94 @@ export class ChartController {
   }
 
   /**
-   * A patch updates the last bar and appends new ones with `update`. A change to an older bar
-   * (a stored bar replacing a streamed one) reloads the series: `update(…, true)` throws while
-   * conflation is on (zoomed out), and this happens about once per bar close.
+   * A patch updates the last bar and appends new ones with `update`; only the candles are pushed
+   * on a tick of the forming bar, the other series wait (`deferTail`). A change to an older bar
+   * (a stored bar replacing a streamed one, about once per bar close) is a historical update
+   * while the chart is not conflating, and reloads the affected series while it is:
+   * `update(…, true)` throws once bar spacing is under 1/devicePixelRatio.
    */
   private applyPatch(change: Extract<FeedChange, { kind: 'patch' }>) {
     const data = this.feed.data()
     const { changed, appendedFrom, oldLength } = change
     const older = changed.some((i) => i < oldLength - 1)
-    const push = (index: number) => {
-      const bar = data[index]
-      if (!bar) return
-      this.candles.update(candleItem(bar, this.colors))
-      if (this.panes.volume) this.volume.update(volumeItem(bar, this.colors))
-    }
-    if (older) {
+    const from = Math.min(changed[0] ?? Infinity, appendedFrom ?? Infinity)
+    // The indicator state is always kept current; only the series updates are deferred.
+    if (this.panes.rsi) this.updateRsi(from)
+    if (this.panes.macd) this.updateMacd(from)
+    const indices = [...changed]
+    if (appendedFrom !== null) for (let i = appendedFrom; i < data.length; i++) indices.push(i)
+
+    if (older && this.conflating()) {
+      this.cancelPending()
       this.setCandleData()
       if (this.panes.volume) this.setVolumeData()
-    } else {
-      for (const i of changed) push(i)
-      if (appendedFrom !== null) for (let i = appendedFrom; i < data.length; i++) push(i)
+      if (this.panes.rsi) this.setRsiData()
+      if (this.panes.macd) this.setMacdData()
+      return
     }
+    for (const i of indices) {
+      const bar = data[i]
+      if (bar) this.candles.update(candleItem(bar, this.colors), older)
+    }
+    if (!older && appendedFrom === null) {
+      this.deferTail(from)
+      return
+    }
+    // A bar closed or an older bar changed: bring the other series up to date now.
+    this.pendingFrom = Math.min(this.pendingFrom ?? Infinity, from)
+    this.flushTail(older)
+  }
 
-    const from = Math.min(changed[0] ?? Infinity, appendedFrom ?? Infinity)
+  /** True while the chart draws under 1 px a bar on a physical pixel: no historical updates. */
+  private conflating(): boolean {
+    return currentBarSpacing(this.chart) < 1 / (globalThis.devicePixelRatio || 1)
+  }
+
+  /** Volume, RSI and MACD take a forming bar's ticks at most every `TAIL_THROTTLE_MS`. */
+  private deferTail(from: number) {
+    if (!this.panes.volume && !this.panes.rsi && !this.panes.macd) return
+    this.pendingFrom = Math.min(this.pendingFrom ?? Infinity, from)
+    const wait = this.lastTailFlush + TAIL_THROTTLE_MS - Date.now()
+    if (wait <= 0) {
+      this.flushTail(false)
+    } else if (this.pendingTimer === null) {
+      this.pendingTimer = setTimeout(() => {
+        this.pendingTimer = null
+        if (!this.destroyed) this.flushTail(false)
+      }, wait)
+    }
+  }
+
+  private cancelPending() {
+    if (this.pendingTimer !== null) clearTimeout(this.pendingTimer)
+    this.pendingTimer = null
+    this.pendingFrom = null
+  }
+
+  /** Pushes the bars from `pendingFrom` on to volume, RSI and MACD. */
+  private flushTail(historical: boolean) {
+    const from = this.pendingFrom
+    this.cancelPending()
+    if (from === null || !Number.isFinite(from)) return
+    this.lastTailFlush = Date.now()
+    const data = this.feed.data()
+    // Far more bars than a bar close can move: a reload is cheaper than that many updates.
+    const reload = historical && data.length - from > MAX_HISTORICAL_UPDATES
+    if (this.panes.volume) {
+      if (reload) this.setVolumeData()
+      else
+        for (let i = from; i < data.length; i++) {
+          const bar = data[i]
+          if (bar) this.volume.update(volumeItem(bar, this.colors), historical)
+        }
+    }
     if (this.panes.rsi) {
-      this.updateRsi(from)
-      if (older) this.setRsiData()
-      else for (let i = from; i < data.length; i++) this.updateRsiAt(i)
+      if (reload) this.setRsiData()
+      else for (let i = from; i < data.length; i++) this.updateRsiAt(i, historical)
     }
     if (this.panes.macd) {
-      this.updateMacd(from)
-      if (older) this.setMacdData()
-      else for (let i = from; i < data.length; i++) this.updateMacdAt(i)
+      if (reload) this.setMacdData()
+      else for (let i = from; i < data.length; i++) this.updateMacdAt(i, historical)
     }
   }
 
@@ -544,27 +619,28 @@ export class ChartController {
     this.macdHist.setData(hist)
   }
 
-  private updateRsiAt(index: number) {
+  private updateRsiAt(index: number, historical = false) {
     const time = this.feed.data()[index]?.time
     const v = this.rsiState?.values[index]
     if (time !== undefined && v !== undefined && !Number.isNaN(v)) {
-      this.rsiLine.update({ time, value: v })
+      this.rsiLine.update({ time, value: v }, historical)
     }
   }
 
-  private updateMacdAt(index: number) {
+  private updateMacdAt(index: number, historical = false) {
     const time = this.feed.data()[index]?.time
     const m = this.macdState
     if (time === undefined || !m) return
-    if (!Number.isNaN(m.macd[index]!)) this.macdLine.update({ time, value: m.macd[index]! })
-    if (!Number.isNaN(m.signal[index]!)) this.signalLine.update({ time, value: m.signal[index]! })
+    if (!Number.isNaN(m.macd[index]!))
+      this.macdLine.update({ time, value: m.macd[index]! }, historical)
+    if (!Number.isNaN(m.signal[index]!))
+      this.signalLine.update({ time, value: m.signal[index]! }, historical)
     const h = m.hist[index]!
     if (!Number.isNaN(h)) {
-      this.macdHist.update({
-        time,
-        value: h,
-        color: h >= 0 ? this.colors.bullFill : this.colors.bearFill,
-      })
+      this.macdHist.update(
+        { time, value: h, color: h >= 0 ? this.colors.bullFill : this.colors.bearFill },
+        historical,
+      )
     }
   }
 
@@ -828,6 +904,7 @@ export class ChartController {
     if (this.destroyed) return
     this.destroyed = true
     if (this.frame) cancelAnimationFrame(this.frame)
+    this.cancelPending()
     this.chart.unsubscribeCrosshairMove(this.onCrosshair)
     this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(this.onRange)
     this.chart.remove()

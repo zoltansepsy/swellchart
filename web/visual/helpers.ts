@@ -16,10 +16,15 @@ export type Palette = 'standard' | 'colorblind'
 export async function openStory(
   page: Page,
   id: string,
-  { theme = 'dark', palette = 'standard' }: { theme?: Theme; palette?: Palette } = {},
+  {
+    theme = 'dark',
+    palette = 'standard',
+    fakeClock = true,
+  }: { theme?: Theme; palette?: Palette; fakeClock?: boolean } = {},
 ) {
   // Times such as "no new bar since 13:58" depend on today's date; fix the clock for every run.
-  await page.clock.setFixedTime(FIXED_NOW)
+  // (Performance runs keep the real clock: the fake one quantises animation frames.)
+  if (fakeClock) await page.clock.setFixedTime(FIXED_NOW)
   await page.goto(`/iframe.html?id=${id}&viewMode=story&globals=theme:${theme};palette:${palette}`)
   // Attached, not visible: a story that is only a portal (a sheet) leaves the root empty.
   await page.locator('#storybook-root > *').first().waitFor({ state: 'attached' })

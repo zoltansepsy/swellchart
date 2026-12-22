@@ -26,6 +26,7 @@ const fake = vi.hoisted(() => ({
   chart: null as unknown,
   paneHeight: 400,
   visibleRange: { from: 0, to: 50 } as { from: number; to: number } | null,
+  panes: [] as { attachPrimitive: ReturnType<typeof vi.fn> }[],
 }))
 
 vi.mock('lightweight-charts', () => {
@@ -56,7 +57,8 @@ vi.mock('lightweight-charts', () => {
     unsubscribeVisibleLogicalRangeChange: vi.fn(),
     applyOptions: vi.fn(),
     resetTimeScale: vi.fn(),
-    getVisibleLogicalRange: () => fake.visibleRange,
+    // 800 px over 5,000 bars is 0.16 px a bar: conflation is on.
+    getVisibleLogicalRange: () => (fake.conflating ? { from: 0, to: 5000 } : fake.visibleRange),
     setVisibleLogicalRange: vi.fn(),
     scrollToPosition: vi.fn(),
     scrollPosition: () => 0,
@@ -65,9 +67,11 @@ vi.mock('lightweight-charts', () => {
     options: () => ({ barSpacing: 7, minBarSpacing: 0.5 }),
   }
   const pane = () => ({ setStretchFactor: vi.fn(), attachPrimitive: vi.fn(), setVisible: vi.fn() })
+  const panes = [pane(), pane(), pane(), pane()]
+  fake.panes = panes
   const chart = {
     addSeries: (def: { kind: string }) => makeSeries(def.kind),
-    panes: () => [pane(), pane(), pane(), pane()],
+    panes: () => panes,
     paneSize: () => ({ width: 800, height: fake.paneHeight }),
     timeScale: () => timeScale,
     applyOptions: vi.fn(),
@@ -163,7 +167,7 @@ describe('ChartController patches', () => {
     controller.setData('k', history, [revised(last), next(last)])
     expect(candles.setData).not.toHaveBeenCalled()
     expect(candles.update).toHaveBeenCalledTimes(2)
-    for (const call of candles.update.mock.calls) expect(call[1]).toBeUndefined()
+    for (const call of candles.update.mock.calls) expect(call[1]).toBe(false)
     expect(volume.update).toHaveBeenCalledTimes(2)
   })
 
@@ -183,6 +187,31 @@ describe('ChartController patches', () => {
     expect(volume.setData).toHaveBeenCalledTimes(1)
     expect(candles.setData.mock.calls[0]![0]).toHaveLength(122)
     expect(candles.update).not.toHaveBeenCalled()
+  })
+
+  it('patches an older bar with historical updates while not conflating', () => {
+    const { controller, candles, volume, rsiLine } = setup({ volume: true, rsi: true, macd: false })
+    controller.setData('k', history, [])
+    const last = history.at(-1)!
+    const t1 = next(last)
+    const t2 = next(t1)
+    controller.setData('k', history, [t1, t2])
+    for (const s of [candles, volume, rsiLine]) {
+      s.setData.mockClear()
+      s.update.mockClear()
+    }
+    controller.setData('k', history, [revised(t1, t1.close + 5), t2])
+    expect(candles.setData).not.toHaveBeenCalled()
+    expect(volume.setData).not.toHaveBeenCalled()
+    expect(rsiLine.setData).not.toHaveBeenCalled()
+    expect(candles.update.mock.calls.map((c) => c[1])).toEqual([true])
+    expect(volume.update.mock.calls.length).toBeGreaterThan(0)
+    for (const call of [...volume.update.mock.calls, ...rsiLine.update.mock.calls]) {
+      expect(call[1]).toBe(true)
+    }
+    const closes = [...history.map((b) => b.close), t1.close + 5, t2.close]
+    const expected = rsi(closes)
+    expect(rsiLine.update.mock.calls.at(-1)![0].value).toBeCloseTo(expected.at(-1)!, 9)
   })
 
   it('does the same for RSI and MACD, and keeps their values equal to a full computation', () => {
@@ -225,6 +254,68 @@ describe('ChartController patches', () => {
     controller.setData('k', history, [])
     controller.setData('k', history, [revised(history.at(-1)!)])
     expect(history).toEqual(copy)
+  })
+})
+
+describe('ChartController tick throttle', () => {
+  it('updates only the candles on a tick, the other series every 5 s and on a new bar', () => {
+    vi.useFakeTimers()
+    try {
+      const { controller, candles, volume, rsiLine, macdLine } = setup({
+        volume: true,
+        rsi: true,
+        macd: true,
+      })
+      controller.setData('k', history, [])
+      const last = history.at(-1)!
+      const tick = (n: number) => controller.setData('k', history, [revised(last, last.close + n)])
+      const counts = () =>
+        [candles, volume, rsiLine, macdLine].map((s) => s.update.mock.calls.length)
+      tick(1) // the first tick passes the throttle
+      expect(counts()).toEqual([1, 1, 1, 1])
+      vi.advanceTimersByTime(1000)
+      tick(2)
+      vi.advanceTimersByTime(1000)
+      tick(3)
+      expect(counts()).toEqual([3, 1, 1, 1])
+      vi.advanceTimersByTime(3000) // 5 s after the first flush: the last tick is applied
+      expect(counts()).toEqual([3, 2, 2, 2])
+      const closes = [...history.slice(0, -1).map((b) => b.close), last.close + 3]
+      expect(rsiLine.update.mock.calls.at(-1)![0].value).toBeCloseTo(rsi(closes).at(-1)!, 9)
+      expect(volume.update.mock.calls.at(-1)![0].value).toBe(last.volume + 7)
+      // A new bar closes the old one: everything is pushed at once.
+      vi.advanceTimersByTime(500)
+      controller.setData('k', history, [revised(last, last.close + 3), next(last)])
+      expect(counts()).toEqual([4, 3, 3, 3])
+      vi.advanceTimersByTime(10_000)
+      expect(counts()).toEqual([4, 3, 3, 3])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not push to hidden panes, and stops its timer on destroy', () => {
+    vi.useFakeTimers()
+    try {
+      const { controller, volume } = setup({ volume: false, rsi: false, macd: false })
+      const base = vi.getTimerCount()
+      controller.setData('k', history, [])
+      const last = history.at(-1)!
+      controller.setData('k', history, [revised(last, last.close + 1)])
+      controller.setData('k', history, [revised(last, last.close + 2)])
+      expect(vi.getTimerCount()).toBe(base)
+      expect(volume.update).not.toHaveBeenCalled()
+      const live = setup()
+      const liveBase = vi.getTimerCount()
+      live.controller.setData('k', history, [])
+      live.controller.setData('k', history, [revised(last, last.close + 1)])
+      live.controller.setData('k', history, [revised(last, last.close + 2)])
+      expect(vi.getTimerCount()).toBe(liveBase + 1)
+      live.controller.destroy()
+      expect(vi.getTimerCount()).toBe(liveBase)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -281,6 +372,22 @@ describe('ChartController layout', () => {
     controller.setLegendBottom(40)
     const last = candles.scale.applyOptions.mock.calls.at(-1)![0]
     expect(last.scaleMargins.top).toBeCloseTo(0.1, 5)
+  })
+
+  it('follows the price pane height without the legend changing', () => {
+    const { controller, candles } = setup()
+    controller.setLegendBottom(112)
+    candles.scale.applyOptions.mockClear()
+    const primitive = fake.panes[0]!.attachPrimitive.mock.calls.map(
+      (c) => c[0] as { updateAllViews?: () => void },
+    ).findLast((p) => p.updateAllViews)!
+    primitive.updateAllViews!() // same height: nothing to apply (and no layout loop)
+    expect(candles.scale.applyOptions).not.toHaveBeenCalled()
+    fake.paneHeight = 280
+    primitive.updateAllViews!()
+    expect(candles.scale.applyOptions).toHaveBeenLastCalledWith({
+      scaleMargins: { top: expect.closeTo(0.4286, 3), bottom: 0.08 },
+    })
   })
 
   it('destroys once', () => {

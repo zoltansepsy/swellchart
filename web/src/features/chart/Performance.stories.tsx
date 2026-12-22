@@ -10,32 +10,42 @@ import { instruments, resetStores } from '@/test/fixtures'
 import { useUi } from '@/stores/ui'
 import preview from '../../../.storybook/preview'
 
+export interface FrameStats {
+  frames: number
+  medianMs: number
+  p95Ms: number
+  over25Ms: number
+}
+
 export interface BenchResult {
+  panes: 'default' | 'all'
   bars: number
   firstSetDataMs: number
   indicatorsMs: number
   prependMs: number
   prependedBars: number
-  frames: number
-  medianFrameMs: number
-  p95FrameMs: number
-  framesOver25Ms: number
-  /** Frames with the bar spacing under 1 px (conflation on). */
-  zoomedOutFrames: number
-  zoomedOutMedianFrameMs: number
-  zoomedOutP95FrameMs: number
-  zoomedOutFramesOver25Ms: number
-  /** Live ticks applied during the run. */
-  ticks: number
-  tickMeanMs: number
-  tickMaxMs: number
+  /** Panning and zooming, no live ticks: the frames after the first. */
+  pan: FrameStats
+  /** The part of it under 1 px a bar (conflation on). */
+  panZoomedOut: FrameStats
+  /** Live ticks while the view is still: `setData` itself, and the frame that drew it. */
+  tick: { count: number; syncMeanMs: number; frameMeanMs: number; frameMaxMs: number }
+  /** A stored bar replacing an older one: sync time and the frame that drew it. */
+  olderPatch: {
+    notConflatedSyncMs: number
+    notConflatedFrameMs: number
+    conflatedSyncMs: number
+    conflatedFrameMs: number
+  }
   longTasks: number
   longTaskMs: number
 }
 
 declare global {
   interface Window {
-    __chartBench?: { run(options?: { seconds?: number }): Promise<BenchResult> }
+    __chartBench?: {
+      run(options?: { seconds?: number; panes?: 'default' | 'all' }): Promise<BenchResult>
+    }
   }
 }
 
@@ -47,28 +57,75 @@ function percentile(sorted: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0
 }
 
-/** Registers `window.__chartBench`: sync timings, then ~5 s of scripted pan and zoom. */
+function stats(deltas: number[]): FrameStats {
+  const sorted = [...deltas].sort((x, y) => x - y)
+  return {
+    frames: sorted.length,
+    medianMs: percentile(sorted, 0.5),
+    p95Ms: percentile(sorted, 0.95),
+    over25Ms: sorted.filter((d) => d > 25).length,
+  }
+}
+
+const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
+
+/** Calls `step(frame, delta)` on every animation frame for `ms`. */
+function frames(ms: number, step: (frame: number, delta: number) => void): Promise<void> {
+  return new Promise((resolve) => {
+    const begin = performance.now()
+    let last = begin
+    let frame = 0
+    const loop = (now: number) => {
+      step(frame++, now - last)
+      last = now
+      if (now - begin < ms) requestAnimationFrame(loop)
+      else resolve()
+    }
+    requestAnimationFrame(loop)
+  })
+}
+
+let runs = 0
+
+/**
+ * Registers `window.__chartBench`: sync timings, then a pan/zoom run without ticks, a run of live
+ * ticks on a still view, and an older-bar patch with and without conflation. It must run on the
+ * real clock (not Playwright's fake one): frame times are the point.
+ */
 function Bench({ history, older }: { history: readonly Bar[]; older: readonly Bar[] }) {
   const { controller, chart } = useChart()
   const [result, setResult] = useState<BenchResult | null>(null)
 
   useEffect(() => {
-    const run = async ({ seconds = 5 }: { seconds?: number } = {}): Promise<BenchResult> => {
+    const run = async ({
+      seconds = 4,
+      panes = 'all',
+    }: { seconds?: number; panes?: 'default' | 'all' } = {}): Promise<BenchResult> => {
+      const key = `bench-${++runs}`
+      useUi.setState({
+        panes:
+          panes === 'all'
+            ? { volume: true, rsi: true, macd: true }
+            : { volume: true, rsi: false, macd: false },
+      })
+      await nextFrame()
+      await nextFrame()
+
       const closes = history.map((b) => b.close)
       let t = performance.now()
       rsi(closes)
       macd(closes)
       const indicatorsMs = performance.now() - t
 
-      // A full sync with every pane on: candles, volume, RSI and MACD.
       t = performance.now()
-      controller.setData('bench-1', [...history], [])
+      controller.setData(key, [...history], [])
       const firstSetDataMs = performance.now() - t
 
-      const full = [...older, ...history]
+      let full = [...older, ...history]
       t = performance.now()
-      controller.setData('bench-1', full, [])
+      controller.setData(key, full, [])
       const prependMs = performance.now() - t
+      await nextFrame()
 
       const longTasks: number[] = []
       const observer = new PerformanceObserver((list) => {
@@ -81,15 +138,51 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
       }
 
       // Pan every frame; zoom between 2 and 12 px for the first 40% of the run, ramp down to
-      // 0.5 px (conflation: about 2,000 bars per 1,000 px) by 50% and stay there. A live tick
-      // arrives every 10 frames (the forming bar changes), and a new bar every 120.
+      // 0.5 px (conflation: about 2,000 bars per 1,000 px) by 50% and stay there. Bar spacing is
+      // only set when it changes, as a real pan does not touch it.
       const time = chart.timeScale()
       const start = time.scrollPosition()
-      const frames: { delta: number; spacing: number }[] = []
-      const ticks: number[] = []
+      const deltas: { delta: number; spacing: number }[] = []
+      const begin = performance.now()
+      let applied = -1
+      await frames(seconds * 1000, (frame, delta) => {
+        const progress = (performance.now() - begin) / (seconds * 1000)
+        const spacing =
+          progress < 0.4
+            ? 7 + 5 * Math.sin(frame / 30)
+            : progress < 0.5
+              ? 0.5 + (3 - 0.5) * (1 - (progress - 0.4) / 0.1)
+              : 0.5
+        deltas.push({ delta, spacing })
+        time.scrollToPosition(start - frame * 2, false)
+        if (Math.abs(spacing - applied) > 0.005) {
+          time.applyOptions({ barSpacing: spacing })
+          applied = spacing
+        }
+      })
+      const pan = stats(deltas.slice(1).map((f) => f.delta))
+      const panZoomedOut = stats(
+        deltas
+          .slice(1)
+          .filter((f) => f.spacing < 1)
+          .map((f) => f.delta),
+      )
+
+      // Live ticks on a still view, at 3 px a bar: every 30 frames the forming bar changes (a new
+      // bar every 4th tick). The first tick pushes every series; later ones only the candles,
+      // until the throttle (5 s) lets the others follow.
+      time.applyOptions({ barSpacing: 3 })
+      time.scrollToRealTime()
+      await nextFrame()
       let tail = full[full.length - 1]!
-      const tick = (frame: number) => {
-        if (frame % 120 === 0) {
+      const sync: number[] = []
+      const tickFrames: number[] = []
+      let tickAt = -1
+      await frames(7000, (frame, delta) => {
+        if (tickAt >= 0) tickFrames.push(delta)
+        tickAt = -1
+        if (frame % 30 !== 10) return
+        if (frame % 120 === 10) {
           tail = { ...tail, time: (tail.time + 900) as Bar['time'], open: tail.close }
         }
         tail = {
@@ -98,67 +191,53 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
           volume: tail.volume + 1,
         }
         const t0 = performance.now()
-        controller.setData('bench-1', full, [tail])
-        ticks.push(performance.now() - t0)
-      }
-      await new Promise<void>((resolve) => {
-        let last = performance.now()
-        const begin = last
-        let frame = 0
-        const step = (now: number) => {
-          const progress = (now - begin) / (seconds * 1000)
-          const spacing =
-            progress < 0.4
-              ? 7 + 5 * Math.sin(frame / 30)
-              : progress < 0.5
-                ? 0.5 + (3 - 0.5) * (1 - (progress - 0.4) / 0.1)
-                : 0.5
-          frames.push({ delta: now - last, spacing })
-          last = now
-          frame++
-          time.scrollToPosition(start - frame * 2, false)
-          time.applyOptions({ barSpacing: spacing })
-          if (frame % 10 === 0) tick(frame)
-          if (progress < 1) requestAnimationFrame(step)
-          else resolve()
-        }
-        requestAnimationFrame(step)
+        controller.setData(key, full, [tail])
+        sync.push(performance.now() - t0)
+        tickAt = frame
       })
+      full = [...full, tail]
+
+      // A stored bar replacing an older one (as when the closed bar arrives from the server).
+      const patchOlder = async (spacing: number) => {
+        time.applyOptions({ barSpacing: spacing })
+        await nextFrame()
+        await nextFrame()
+        const target = full.length - 3
+        const old = full[target]!
+        full = full.map((b, i) => (i === target ? { ...old, close: old.close * 1.001 } : b))
+        const t0 = performance.now()
+        controller.setData(key, full, [])
+        const syncMs = performance.now() - t0
+        const frameStart = performance.now()
+        await nextFrame()
+        return { syncMs, frameMs: performance.now() - frameStart }
+      }
+      const open = await patchOlder(3)
+      const closed = await patchOlder(0.5)
       observer.disconnect()
 
-      const stats = (deltas: number[]) => {
-        const sorted = [...deltas].sort((a, b) => a - b)
-        return {
-          frames: sorted.length,
-          median: percentile(sorted, 0.5),
-          p95: percentile(sorted, 0.95),
-          over25: sorted.filter((d) => d > 25).length,
-        }
-      }
-      const overall = stats(frames.slice(1).map((f) => f.delta))
-      const out = stats(
-        frames
-          .slice(1)
-          .filter((f) => f.spacing < 1)
-          .map((f) => f.delta),
-      )
+      const mean = (xs: number[]) => xs.reduce((x, y) => x + y, 0) / Math.max(1, xs.length)
       const r: BenchResult = {
+        panes,
         bars: controller.barCount,
         firstSetDataMs,
         indicatorsMs,
         prependMs,
         prependedBars: older.length,
-        frames: overall.frames,
-        medianFrameMs: overall.median,
-        p95FrameMs: overall.p95,
-        framesOver25Ms: overall.over25,
-        zoomedOutFrames: out.frames,
-        zoomedOutMedianFrameMs: out.median,
-        zoomedOutP95FrameMs: out.p95,
-        zoomedOutFramesOver25Ms: out.over25,
-        ticks: ticks.length,
-        tickMeanMs: ticks.reduce((x, y) => x + y, 0) / Math.max(1, ticks.length),
-        tickMaxMs: Math.max(0, ...ticks),
+        pan,
+        panZoomedOut,
+        tick: {
+          count: sync.length,
+          syncMeanMs: mean(sync),
+          frameMeanMs: mean(tickFrames),
+          frameMaxMs: Math.max(0, ...tickFrames),
+        },
+        olderPatch: {
+          notConflatedSyncMs: open.syncMs,
+          notConflatedFrameMs: open.frameMs,
+          conflatedSyncMs: closed.syncMs,
+          conflatedFrameMs: closed.frameMs,
+        },
         longTasks: longTasks.length,
         longTaskMs: longTasks.reduce((x, y) => x + y, 0),
       }

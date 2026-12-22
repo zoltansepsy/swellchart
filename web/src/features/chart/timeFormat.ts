@@ -9,8 +9,17 @@ export function usesUtcDates(tf: Timeframe): boolean {
   return !INTRADAY.has(tf)
 }
 
+const formatters = new Map<string, Intl.DateTimeFormat>()
+
+/** One formatter per zone and option set: building one per label is the app's costliest step. */
 function parts(seconds: number, timeZone: string | undefined, options: Intl.DateTimeFormatOptions) {
-  return new Intl.DateTimeFormat('en-GB', { timeZone, ...options }).format(new Date(seconds * 1000))
+  const id = `${timeZone ?? ''}|${JSON.stringify(options)}`
+  let format = formatters.get(id)
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-GB', { timeZone, ...options })
+    formatters.set(id, format)
+  }
+  return format.format(new Date(seconds * 1000))
 }
 
 const time = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const
