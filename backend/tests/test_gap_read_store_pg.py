@@ -301,3 +301,11 @@ def test_open_gap_ids_keeps_only_the_gaps_that_are_open(
     assert reader.open_gap_ids([filled]) == set()
     assert reader.open_gap_ids([]) == set()
     assert reader.open_gap_ids([open_one, open_one]) == {open_one}
+
+
+def test_the_filled_window(pool: ConnectionPool, reader: PostgresGapReader, es: Instrument) -> None:
+    add_gap(pool, es, T0)
+    first = add_gap(pool, es, T0 + H, status="filled", filled_at=T0 + 5 * H)
+    add_gap(pool, es, T0 + 2 * H, status="filled", filled_at=T0 + 9 * H)
+    f = only(es, filled_from=T0 + 5 * H, filled_to=T0 + 9 * H)
+    assert [r.id for r in reader.list_gaps(f, limit=9, offset=0).rows] == [first]

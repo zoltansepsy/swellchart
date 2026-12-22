@@ -6,9 +6,10 @@ The pool holds one connection, so a method that opened a second inside a transac
 
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -18,7 +19,9 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.alerts.model import AlertDraft
 from swellchart.alerts.store import PostgresAlertStore
-from swellchart.domain import AlertType
+from swellchart.copilot.brief.facts import CountFacts, Lead, Section
+from swellchart.copilot.brief.store import PostgresSectionStore
+from swellchart.domain import AlertType, BriefLeadStatus, Timeframe
 from tests.test_alert_store_pg import (
     NOW,
     URL,
@@ -101,3 +104,54 @@ def test_two_workers_at_once_have_one_winner(world: World) -> None:
             )
     assert sorted(won) == [False, True]
     assert len(statuses(world, world.trader)) == 1
+
+
+def stored(w: World, bar_close: datetime, **kw: Any) -> Section:
+    facts = CountFacts(
+        instrument_id=w.instrument,
+        instrument="T@test-spot",
+        name="T · Test spot",
+        tick_size=0.01,
+        bar_close=bar_close,
+        compared_with=bar_close - timedelta(days=1),
+        price=1.5,
+        counts=(),
+        without_count=(Timeframe.D1,),
+        compared=False,
+        changes=(),
+        conflicts=(),
+    )
+    return Section(facts, Lead(**{"status": BriefLeadStatus.WRITTEN, "text": "a", **kw}))
+
+
+def test_sections_round_trip_first_writer_wins_and_prune(world: World) -> None:
+    store = PostgresSectionStore(world.pool)
+    assert store.get(world.instrument, NOW) is None
+    mine = stored(world, NOW, model="m", input_tokens=5, output_tokens=6)
+    assert store.save(mine) == mine
+    assert store.save(stored(world, NOW, text="b")) == mine
+    assert store.get(world.instrument, NOW) == mine
+    old = stored(world, NOW - timedelta(days=40), status=BriefLeadStatus.FAILED, text=None)
+    store.save(old)
+    assert store.prune(NOW - timedelta(days=30)) >= 1
+    assert store.get(world.instrument, old.facts.bar_close) is None
+    assert store.get(world.instrument, NOW) == mine
+
+
+def test_unreadable_facts_read_as_missing(world: World) -> None:
+    run(
+        world.pool,
+        "insert into brief_section (instrument_id, bar_close, facts, lead_status) "
+        "values (%s, %s, '{\"nope\": 1}', 'skipped')",
+        [world.instrument, NOW],
+    )
+    assert PostgresSectionStore(world.pool).get(world.instrument, NOW) is None
+
+
+def test_the_lead_status_check_mirrors_the_enum(pool: ConnectionPool) -> None:
+    definition = one(
+        pool,
+        "select pg_get_constraintdef(oid) from pg_constraint where conname = %s",
+        ["brief_section_lead_status_known"],
+    )
+    assert set(re.findall(r"'([a-z_]+)'", definition)) == {m.value for m in BriefLeadStatus}
