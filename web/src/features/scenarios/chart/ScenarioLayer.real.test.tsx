@@ -1,0 +1,167 @@
+import { act, render } from '@testing-library/react'
+import type { UTCTimestamp } from 'lightweight-charts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { Bar } from '@/features/chart/candles'
+import { createChartStore } from '@/features/chart/chartStore'
+import type { ChartColors } from '@/features/chart/colors'
+import { ChartController } from '@/features/chart/controller'
+import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
+import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
+import { WavePrimitive } from '@/features/scenarios/chart/WavePrimitive'
+import { Providers } from '@/test/Providers'
+import { fixtureBars } from '@/test/candles'
+import { resetStores } from '@/test/fixtures'
+import { fixtureScenarios } from '@/test/scenarioFixtures'
+import { useUi } from '@/stores/ui'
+
+// The layer on the real Lightweight Charts in jsdom (a stub 2D context), as controller.real.test.ts.
+function stubCanvas() {
+  const context = new Proxy(
+    { measureText: () => ({ width: 10 }), canvas: null },
+    {
+      get: (target, key) => (key in target ? target[key as keyof typeof target] : () => undefined),
+    },
+  )
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    context as unknown as CanvasRenderingContext2D,
+  )
+}
+
+const colors = {
+  background: '#000',
+  text: '#fff',
+  grid: '#111',
+  border: '#222',
+  crosshair: '#333',
+  crosshairLabel: '#444',
+  bull: '#0f0',
+  bear: '#f00',
+  bullFill: '#0f08',
+  bearFill: '#f008',
+  warning: '#ff0',
+  indicator: '#888',
+  indicatorSignal: '#777',
+  guide: '#666',
+  accent: '#00f',
+  tone: () => '#abc',
+} as ChartColors
+
+const bars = fixtureBars({ count: 300, tf: '1d' })
+const scenarios = fixtureScenarios({ bars, tf: '1d' }).slice(0, 5)
+const highlighted = scenarios[0]!
+
+let controller: ChartController
+let container: HTMLElement
+
+/** Builds the chart, lets `before` hook into it, then renders the layer inside its context. */
+function mount(before?: (c: ChartController) => void) {
+  const store = createChartStore()
+  container = document.createElement('div')
+  Object.defineProperty(container, 'clientWidth', { value: 800 })
+  Object.defineProperty(container, 'clientHeight', { value: 600 })
+  document.body.append(container)
+  controller = new ChartController({
+    container,
+    colors,
+    config: { decimals: 2, tickSize: 0.01, timeframe: '1d' },
+    store,
+    onNearStart: vi.fn(),
+    onAnnounce: vi.fn(),
+  })
+  controller.setData('k', bars, [])
+  before?.(controller)
+  const value: ChartContextValue = {
+    controller,
+    chart: controller.chart,
+    candles: controller.candles,
+    colors,
+    decimals: 2,
+    timeframe: '1d',
+    store,
+    readoutSlots: controller.readoutSlots,
+    summaryLines: controller.summaryLines,
+    tags: controller.tags,
+    timeToX: (t) => controller.timeToX(t),
+  }
+  const view = render(
+    <Providers>
+      <ChartContext.Provider value={value}>
+        <ScenarioLayer shown={scenarios} highlighted={highlighted} total={8} />
+      </ChartContext.Provider>
+    </Providers>,
+  )
+  return { view, store }
+}
+
+beforeEach(() => {
+  resetStores()
+  stubCanvas()
+  vi.stubGlobal('requestAnimationFrame', () => 0)
+  vi.stubGlobal('cancelAnimationFrame', () => undefined)
+})
+afterEach(() => {
+  controller.destroy()
+  container.remove()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+type ClickHandler = Parameters<ChartController['chart']['subscribeClick']>[0]
+type ClickParam = Parameters<ClickHandler>[0]
+
+describe('ScenarioLayer on the real library', () => {
+  it('selects the count under a click, and ignores clicks on anything else', () => {
+    let handler: ClickHandler | undefined
+    mount((c) => {
+      vi.spyOn(c.chart, 'subscribeClick').mockImplementation((h) => {
+        handler = h
+      })
+    })
+    expect(handler).toBeDefined()
+    const click = (id: unknown) =>
+      act(() => handler!({ hoveredInfo: { objectId: id } } as unknown as ClickParam))
+    const id = scenarios[2]!.scenario_id
+    click(`scn|${id}|line`)
+    expect(useUi.getState().selection).toEqual({ kind: 'scenario', id })
+    // A click on another overlay's object, or on nothing, leaves the selection alone.
+    useUi.getState().select({ kind: 'scenario', id: scenarios[1]!.scenario_id })
+    click('gap|x|y')
+    click(undefined)
+    expect(useUi.getState().selection).toEqual({
+      kind: 'scenario',
+      id: scenarios[1]!.scenario_id,
+    })
+  })
+
+  it('moves the live end when a tick makes a new extreme', () => {
+    const setLiveEnds = vi.spyOn(WavePrimitive.prototype, 'setLiveEnds')
+    const { store } = mount()
+    const before = setLiveEnds.mock.calls.length
+    expect(before).toBeGreaterThan(0)
+    const last = bars.at(-1)!
+    const tick: Bar = {
+      ...last,
+      time: (last.time + 86_400) as UTCTimestamp,
+      high: last.high * 50,
+      low: last.low / 50,
+    }
+    act(() => controller.setData('k', bars, [tick]))
+    expect(store.getState().latest?.bar.time).toBe(tick.time)
+    expect(setLiveEnds.mock.calls.length).toBeGreaterThan(before)
+    expect(setLiveEnds.mock.calls.at(-1)![0].get(highlighted.scenario_id)).toBeDefined()
+  })
+
+  it('removes its primitive and click handler when it unmounts', () => {
+    let detach: ReturnType<typeof vi.spyOn> | undefined
+    let unsubscribe: ReturnType<typeof vi.spyOn> | undefined
+    const { view } = mount((c) => {
+      detach = vi.spyOn(c.candles, 'detachPrimitive')
+      unsubscribe = vi.spyOn(c.chart, 'unsubscribeClick')
+    })
+    expect(detach).not.toHaveBeenCalled()
+    view.unmount()
+    expect(detach).toHaveBeenCalledWith(expect.any(WavePrimitive))
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+})

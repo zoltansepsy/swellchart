@@ -520,6 +520,37 @@ describe('click and the status line', () => {
     m.unmount()
   })
 
+  it('selects the band the pointer was last over when a tap arrives without hover info', () => {
+    const { cme } = chartGapFixtures({ bars, tf: '1d', count: 3 })
+    const target = { ...cme[0]!, id: 556 }
+    const handlers: ((p: unknown) => void)[] = []
+    const m = mount({
+      seed: (c) =>
+        c.setQueryData(
+          gapKeys.list({
+            instrument: ['BTC@cme-continuous'],
+            kind: ['cme_session', 'maintenance'],
+            tier: ['primary'],
+            hidden: 'visible',
+            limit: 2000,
+          }),
+          gapPage([target]),
+        ),
+      before: (c) => {
+        const real = c.chart.subscribeClick.bind(c.chart)
+        vi.spyOn(c.chart, 'subscribeClick').mockImplementation((h) => {
+          handlers.push(h as (p: unknown) => void)
+          real(h)
+        })
+      },
+    })
+    // No hoveredInfo and no hoveredObjectId: only ChartState.hovered knows what was touched.
+    act(() => m.store.setState({ hovered: { id: 'gap:556', x: 10, y: 10 } }))
+    act(() => handlers.forEach((h) => h({})))
+    expect(useUi.getState().selection).toEqual({ kind: 'gap', id: '556' })
+    m.unmount()
+  })
+
   it('keeps the live region in the page and sets its text afterwards', async () => {
     useGapNotice.setState({ text: 'Showing 1d: this gap formed before the 15m history reaches.' })
     const m = mount()

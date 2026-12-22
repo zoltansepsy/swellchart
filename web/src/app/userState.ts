@@ -5,5 +5,11 @@ import { useUi } from '@/stores/ui'
 export function resetUserScopedState() {
   useLive.getState().reset()
   useUi.getState().clearSelection()
-  useUi.setState({ scenarioOrder: [], copilotOpen: false, paletteOpen: false })
+  useUi.setState({
+    scenarioOrder: [],
+    scenarioImplicit: null,
+    copilotOpen: false,
+    copilotTopic: null,
+    paletteOpen: false,
+  })
 }

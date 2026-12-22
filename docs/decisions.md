@@ -3,6 +3,121 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Scenario overlays and the Scenarios screen (UI·5, #21)
+
+- **Built on #50's contract.** `Scenario` has `status`, `rank`, `current` and `left_as_of`, and
+  the response types (`features/scenarios/api.ts`) mirror `api/scenarios.py`. Tests use `fakeApi`
+  and seeded caches, not MSW. The picker shows "Wave counts are not available yet" only for a 501.
+  `HISTORY_LIMIT` is 100 (the detail asks for `history_limit=100`;
+  the backend default is 200 and the cap 1000): a count's story is read in the inspector, not
+  paged, and 100 snapshots cover weeks of rescoring.
+- **One focus.** The highlighted count is the selected one when it is among the current counts,
+  else rank 1. Only it gets pills, an invalidation line and target bands; the other four are
+  ghosted lines at 35 % with their rank digit. `[` / `]` start from the highlighted count, so `]`
+  from rank 1 goes to rank 2 (`scenarioImplicit` in the UI store). A selected count below the top
+  five (picked on the Scenarios screen) is drawn too, with a sixth chip.
+- **Degree notation in the UI, idempotent.** Bare engine labels (1–5, A–E, W–Z) are drawn in the
+  spec's degree notation; anything else passes through, so #22's backend labels need no change.
+  Rules, positions and target bases are reworded the same way; screen readers get the plain
+  labels ("wave 3") through a visually hidden twin.
+- **Provisional is hollow; the live end is the market's.** A pivot without `confirmed_at`, or the
+  end of the wave in progress, is a hollow pill. The engine's fingerprint leaves out the
+  in-progress end, so the chart extends that wave to the most extreme non-spike bar since the
+  stored end's bar when the market has gone further than the stored end. This is the same end the engine's
+  provisional pivot has on the same series (the extreme since the stored end's bar, spikes skipped;
+  measured on 540 counts it matched all of them, whereas an extreme since the wave began is wrong
+  for waves that group sub-legs); the
+  scan runs on every tick (every `latest.bar` change), not only on new bars, and is cheap.
+- **The % distance is drawn in the pane, not in the axis tag.** Axis tags hold the price and a
+  short name ("Inv", "T1"); a tag whose text changed on every tick would resize the price scale.
+- **Target tags sit on the zone edge nearer the wave's start**, which the snapshot fixes, so tags
+  never jump on ticks. At most three targets are drawn.
+- **Likelihood bars show the share itself**, not a share of the best: 41 % fills 41 %. The caption
+  is always "Relative likelihood among current counts"; bars are hidden on phones (the % stays).
+- **Distances away from the chart are from the last close** (the chart's recent-candles query),
+  and say so.
+- **Overlays don't move the price scale.** No autoscale info from scenarios: zones and pills
+  outside the visible range stay off-screen rather than squashing the candles.
+- **Clicking a count on the chart selects it**; hovering shows a card (mouse only; every fact is
+  also in the inspector and the screen-reader summary). Old points are placed with a new
+  `timeToLogical` (exact, interpolated or extrapolated), not `timeToX`, which clamps to the first
+  bar.
+- **A "Scenarios" toggle, without a shortcut.** It sits with Gaps and FVGs in the rail and the
+  palette and is persisted; the spec's shortcut list has no letter for it.
+- **The inspector's scenario view is lazy-loaded**, because it reads the last close through the
+  chart's candle module, which must stay out of the main bundle.
+- **Explain stores a topic and opens the copilot drawer**; the copilot answers it in #32.
+- **Colour-blind palette unchanged.** Scenario 2 and 5 share hues with the colour-blind bull and
+  bear; ranks are always written and invalidation is dashed, so colour is never the only cue.
+- **The picker is a radio group** (one tab stop, arrows select), so arrows typed in it no longer
+  move the chart cursor (`PriceChart` ignores keys whose target is not the chart itself).
+- **Owner questions, answered with the defaults** (reversible; the owner may change any of them):
+  colour-blind scenario colours 2 and 5 match bull and bear; ghosted counts are plain lines with a
+  rank number (no levels); the picker sits in the chart legend; inspector distances are measured
+  from the last close; clicking a count selects it; the Scenarios toggle has no shortcut.
+- **"Current" comes from the server, with a safety net.** A count that drops out of the top 20
+  without crossing a level writes no snapshot and no event (#50), so its latest snapshot keeps the
+  old rank and status. #50 therefore sends `current` on every scenario (true when absent) and
+  serves a non-current one with `rank: null`. The inspector shows "Not among the current counts"
+  with the reason, and hides the rank badge and "Show on chart", when `current` is false **or** the
+  id is missing from `useScenarios(instrument, tf)` once that list has loaded. The earlier reading
+  "null rank means it left the set" is superseded: an ended count (invalidated or superseded) is
+  non-current too, and says it has ended. A completed count stays ranked and current while the
+  search still finds it (#50), and when it leaves the top 20 it reads like any other departed
+  count. A 404 on `GET /scenarios/{id}` only means
+  an unknown id: "This count was not found".
+- **History wording.** A snapshot that ends a count (invalidated or superseded) has no
+  rank, so the rank change is left out next to "Status changed to Invalidated". A superseded event
+  reads "Replaced" (with the rule for `wave_extended`, "Replaced (wick through the level)" for
+  `wick`); leaving the top 20 writes no event, so the timeline adds "Left the top 20" at the head's
+  `left_as_of` (a non-current count only). When `history_has_more`, the oldest snapshot shown
+  is only a baseline: it lists no changes, since the older state is cut off.
+- **Markets without wave analysis say so.** #50 runs only on `waves.instruments` (default
+  BTCUSDT · Binance spot). On any other market the picker and the Scenarios screen read the list
+  from the analysis settings and say "Wave counts run on BTCUSDT · Binance spot", the name being a
+  link that switches to it. When the setting is unreadable (older server, not an admin), they keep
+  "No wave counts on 1d yet".
+- **The legend keeps off the price axis.** Its maximum width is the chart minus the real width of
+  the price scale (`priceScale('right').width()`, re-read on every render and on every resize of
+  the time scale: tags such as "Inv 92,506.51" widen it), not a fixed 6rem. On phones the picker is
+  one row of chips; its caption is read by screen readers only and an info button explains the bars.
+- **`ChartView.legendExtra` is a list of slots keyed by owner** (`{ owner, node }[]`), so #18's
+  gap, FVG and pivot toggles can add a slot beside the picker instead of replacing it. The
+  `test/ChartHarness.tsx` (`ChartStory`) and `test/candles.ts` exports stay as they are.
+- **Ghost rank digits are drawn at full tone with a background halo**; only the ghost's line is
+  faded to 35 %. The digit is the ghost's only non-colour cue and has to pass AA text contrast.
+- **A complete count draws its levels from the end of its last wave**, not from wave 1. Target
+  bands have no minimum bar spacing (the spec hides only FVGs on zoom-out), so they stay on screen
+  when the chart is zoomed out.
+- **Hover cards give the distance too**: "· −7.1% from the last close" on the invalidation and
+  target cards (the target's near edge; none when the last close is inside the band). The card in
+  the Scenarios list measures the target's near edge as well, as the chart's readout does.
+- **The screen-reader sentence counts the stored counts** ("Wave count 7 of 8"), not the six
+  drawn.
+- **Rule texts are #50's, shown as they come.** #50 mirrors them for downward counts ("above"), and
+  so do the fixtures. `useScenario` uses the app's retry policy (network errors and 502–504; a 404
+  is not retried).
+- **A replaced count links to its successor.** A `superseded` event with `by` (wave_extended or
+  wick) shows "Replaced by another count", a button that selects the successor; the inspector
+  fetches it, and the 404 copy covers a successor that is gone.
+- **`]` from a count that left the top 20** steps from the count the chart highlights (rank 1),
+  not from nothing, so it moves to rank 2.
+- **Test seeds are opt-in.** `Providers` no longer seeds `scn-1`; tests and stories that open the
+  inspector pass `seed={withSelectedScenario()}`.
+- **Performance with overlays**: `pnpm perf:chart` runs the 50k-bar chart without any overlay
+  (`FiftyThousandBarsNoOverlays`) and with five counts plus the gap, FVG and pivot layers
+  (`FiftyThousandBars`) in the same run, and the layer times its own work as User Timing measures
+  (`scenario:updateAllViews`, `scenario:draw`, on when `window.__scenarioPerf` is set). One run on
+  the shared VPS, frames over 25 ms while panning (p95 33.4 ms in all four runs): default panes
+  39 of 195 without and 54 of 178 with; all panes 66 of 160 without and 71 of 151 with. The
+  scenario layer's own cost: `updateAllViews` 0.02 ms a call (28 to 34 ms in all), `draw` 0.09 to
+  0.10 ms a call (27 to 37 ms in all, max 0.3 ms). The gates (80 % and 50 ms) are unchanged. The
+  in-progress ends are found with a scan from the wave's start on every tick, which is not visible
+  in these numbers.
+- **Integration with #18 (gap overlays).** Both layers render in one fragment in `ChartScreen`.
+  The gap click handler and hover card read `ChartState.hovered` when the library gives no hover
+  info (touch taps), and band x positions use the shared `controller.timeToLogical`.
+
 ## 2026-12-22 · Multi-timeframe nesting, target clusters, confluence and the analysis summary (M5·1, #22)
 
 - **Inside the waves step, not a new step.** The fit-with-parent and gap-confluence guidelines
@@ -189,10 +304,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
   the inspector can find any gap, whatever its age, that a `gap` event refers to. It looks in any
   cached gap list first; selecting a row also stores it under `['gaps', 'one', id]`; otherwise it
   asks `/gaps?id=X&hidden=all&source=all`.
-- **Taps on bands.** Both handlers read only `param.hoveredInfo`/`hoveredObjectId`. #54 adds
-  `ChartState.hovered` for touch taps that arrive without hover info; whichever of #54 and #55 merges
-  second adopts it for the click handler (`GapBandsLayer`) and the hover card and drops the duplicate
-  crosshair subscription.
+- **Taps on bands.** The click handler reads `param.hoveredInfo`/`hoveredObjectId` and falls back
+  to `ChartState.hovered` (#21) for touch taps that arrive without hover info; the hover card reads
+  `hovered` too, so it has no crosshair subscription of its own. The bands' x positions use the
+  chart's shared `controller.timeToLogical` (exact, interpolated or extrapolated).
 - **Limits of the chart overlays:** the CME list is the newest 2,000 gaps of the market (`has_more` is
   ignored; with minor gaps on, older primary gaps can drop off); pivots are the latest 1,000 (on 15m
   that covers far less than 50,000 bars); the palette's "Open gaps" are the nearest 8 of the newest

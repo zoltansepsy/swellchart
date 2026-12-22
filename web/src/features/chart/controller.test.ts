@@ -388,6 +388,80 @@ describe('ChartController cursor', () => {
   })
 })
 
+describe('ChartController time mapping', () => {
+  const step = 3600
+  it('timeToLogical: exact, between bars, before the first and after the last', () => {
+    const { controller } = setup()
+    expect(controller.timeToLogical(history[0]!.time)).toBeNull()
+    controller.setData('k', history, [])
+    const t = (i: number) => history[i]!.time
+    expect(controller.timeToLogical(t(10))).toBe(10)
+    expect(controller.timeToLogical(t(10) + step / 4)).toBeCloseTo(10.25)
+    expect(controller.timeToLogical(t(0) - 5 * step)).toBeCloseTo(-5)
+    expect(controller.timeToLogical(t(119) + 2.5 * step)).toBeCloseTo(121.5)
+  })
+
+  it('extremeSince: skips spikes and takes the earliest of equal extremes', () => {
+    const { controller } = setup()
+    const bars = history.map((b) => ({ ...b, high: 100, low: 90 }))
+    bars[50] = { ...bars[50]!, high: 200, spike: true }
+    bars[60] = { ...bars[60]!, high: 150, low: 80 }
+    bars[70] = { ...bars[70]!, high: 150, low: 80 }
+    controller.setData('k', bars, [])
+    expect(controller.extremeSince(bars[40]!.time, 'high')).toEqual({
+      time: bars[60]!.time,
+      price: 150,
+    })
+    expect(controller.extremeSince(bars[40]!.time, 'low')).toEqual({
+      time: bars[60]!.time,
+      price: 80,
+    })
+    // From a time inside a bar: that bar counts.
+    expect(controller.extremeSince(bars[60]!.time + 10, 'high')?.price).toBe(150)
+    expect(controller.extremeSince(bars[61]!.time, 'high')?.time).toBe(bars[70]!.time)
+    expect(controller.extremeSince(bars.at(-1)!.time + 10 * step, 'high')).toBeNull()
+  })
+
+  it('lastClose is the newest bar close', () => {
+    const { controller } = setup()
+    expect(controller.lastClose).toBeNull()
+    controller.setData('k', history, [])
+    expect(controller.lastClose).toBe(history.at(-1)!.close)
+  })
+})
+
+describe('ChartController hover', () => {
+  function crosshair(chart: Record<string, ReturnType<typeof vi.fn>>) {
+    return chart.subscribeCrosshairMove!.mock.calls[0]![0] as (p: unknown) => void
+  }
+  it('mirrors the hovered overlay id and point into the store, and clears it', () => {
+    // A frame callback that runs at once and leaves no frame pending.
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
+      cb()
+      return 0
+    })
+    const { controller, chart, store } = setup()
+    controller.setData('k', history, [])
+    const move = crosshair(chart)
+    const base = { logical: 10, time: history[10]!.time, paneIndex: 0 }
+    move({ ...base, point: { x: 5, y: 6 }, hoveredInfo: { objectId: 'scn|a|w1' } })
+    expect(store.getState().hovered).toEqual({ id: 'scn|a|w1', x: 5, y: 6 })
+    // Same bar and price, new point on the same object: still tracked.
+    move({ ...base, point: { x: 7, y: 6 }, hoveredObjectId: 'scn|a|w1' })
+    expect(store.getState().hovered).toEqual({ id: 'scn|a|w1', x: 7, y: 6 })
+    const before = store.getState().hovered
+    move({ ...base, point: { x: 7, y: 6 }, hoveredObjectId: 'scn|a|w1' })
+    expect(store.getState().hovered).toBe(before)
+    move({ ...base, point: { x: 7, y: 6 } })
+    expect(store.getState().hovered).toBeNull()
+    move({ ...base, point: { x: 7, y: 6 }, hoveredObjectId: 42 })
+    expect(store.getState().hovered).toBeNull()
+    move({ ...base, point: { x: 7, y: 6 }, hoveredObjectId: 'scn|a|inv' })
+    controller.clearCursor()
+    expect(store.getState().hovered).toBeNull()
+  })
+})
+
 describe('ChartController layout', () => {
   it('derives the price pane top margin from the legend height', () => {
     const { controller, candles } = setup()

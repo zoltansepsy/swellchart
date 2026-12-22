@@ -1,0 +1,267 @@
+import type { UTCTimestamp } from 'lightweight-charts'
+import { describe, expect, it } from 'vitest'
+
+import {
+  buildDrawing,
+  describeObject,
+  liveEnds,
+  nearestTarget,
+  parseObjectId,
+  summarySentence,
+  toTime,
+} from '@/features/scenarios/chart/drawing'
+import type { Scenario } from '@/lib/contract'
+import { fixtureBars } from '@/test/candles'
+import { fixtureScenarios } from '@/test/scenarioFixtures'
+
+const scenarios = fixtureScenarios({ bars: fixtureBars({ count: 300, tf: '1d' }), tf: '1d' })
+const top5 = scenarios.slice(0, 5)
+const first = scenarios[0]!
+
+function withWaves(s: Scenario, direction: 'up' | 'down'): Scenario {
+  const path = direction === 'up' ? [100, 120, 110, 140] : [100, 80, 90, 60]
+  return {
+    ...s,
+    direction,
+    waves: s.waves.map((w, i) => ({
+      ...w,
+      start: { ...w.start, price: path[i] },
+      end: { ...w.end, price: path[i + 1] },
+    })),
+  }
+}
+
+describe('buildDrawing', () => {
+  it('draws the ghosts first and the highlighted count last', () => {
+    const d = buildDrawing(top5, top5[2]!)
+    expect(d.counts).toHaveLength(5)
+    expect(d.counts.map((c) => c.highlighted)).toEqual([false, false, false, false, true])
+    expect(d.counts.at(-1)!.id).toBe(top5[2]!.scenario_id)
+    expect(d.counts[0]!.tone).toBe('scenario-1')
+    expect(d.counts.at(-1)!.tone).toBe('scenario-3')
+  })
+
+  it('takes the invalidation and targets only from the highlighted count', () => {
+    const d = buildDrawing(top5, first)
+    expect(d.invalidation).toMatchObject({
+      id: `scn|${first.scenario_id}|inv`,
+      price: first.invalidation.price,
+      label: 'Inv',
+    })
+    expect(d.zones.map((z) => z.id)).toEqual(
+      first.targets.map((_, i) => `scn|${first.scenario_id}|t${i}`),
+    )
+    expect(d.tags.map((t) => t.id)).toEqual(['scn-inv', 'scn-t0', 'scn-t1'])
+    expect(d.tags.map((t) => t.priority)).toEqual([40, 20, 19])
+    expect(d.zones[0]).toMatchObject({ tone: 'target', fillAlpha: 0.1, to: null })
+    expect(d.zones[0]!.label).toMatch(/^T1 · \(3\) = 1.618 × \(1\)$/)
+  })
+
+  it('has no levels without a highlighted count', () => {
+    const d = buildDrawing(top5, null)
+    expect(d.counts.every((c) => !c.highlighted)).toBe(true)
+    expect(d.invalidation).toBeNull()
+    expect(d.zones).toEqual([])
+    expect(d.tags).toEqual([])
+  })
+
+  it('draws at most three targets and tags the edge nearer the wave start', () => {
+    const s: Scenario = {
+      ...first,
+      targets: [10, 20, 30, 40].map((n) => ({
+        zone: [n + 2, n] as [number, number],
+        basis: ['3 = 1.618 × 1'],
+        strength: 0.5,
+        confluence: [],
+      })),
+    }
+    const d = buildDrawing([s], s)
+    expect(d.zones).toHaveLength(3)
+    expect(d.zones[0]).toMatchObject({ low: 10, high: 12 })
+    const start = s.waves.at(-1)!.start.price!
+    const expected = Math.abs(10 - start) <= Math.abs(12 - start) ? 10 : 12
+    expect(d.tags.find((t) => t.id === 'scn-t0')!.price).toBe(expected)
+  })
+
+  it('puts pills above rising waves and below falling ones', () => {
+    const up = buildDrawing([withWaves(first, 'up')], null).counts[0]!
+    expect(up.points.map((p) => p.side)).toEqual(['above', 'below', 'above'])
+    const down = buildDrawing([withWaves(first, 'down')], null).counts[0]!
+    expect(down.points.map((p) => p.side)).toEqual(['below', 'above', 'below'])
+  })
+
+  it('marks the provisional end and the wave in progress as hollow', () => {
+    const c = buildDrawing([first], first).counts[0]!
+    expect(c.points.map((p) => p.hollow)).toEqual([false, false, true])
+    expect(c.live).toBe(2)
+    expect(c.points[0]!.label).toBe('(1)')
+    expect(c.points[0]!.plain).toBe('1')
+    const done = {
+      ...first,
+      waves: first.waves.map((w) => ({
+        ...w,
+        confirmed: true,
+        end: { ...w.end, provisional: false },
+      })),
+    }
+    const d = buildDrawing([done], done).counts[0]!
+    expect(d.live).toBeNull()
+    expect(d.points.every((p) => !p.hollow)).toBe(true)
+  })
+
+  it('skips a count whose points are incomplete', () => {
+    const broken: Scenario = {
+      ...first,
+      waves: [{ ...first.waves[0]!, end: { ts: null, price: null } }],
+    }
+    expect(buildDrawing([broken], broken).counts).toEqual([])
+  })
+})
+
+describe('liveEnds', () => {
+  it('extends the wave in progress only when the market went further', () => {
+    const d = buildDrawing([first], first)
+    const end = d.counts[0]!.points.at(-1)!
+    const further = end.side === 'above' ? end.price + 50 : end.price - 50
+    const nearer = end.side === 'above' ? end.price - 50 : end.price + 50
+    const at = 5 as UTCTimestamp
+    const calls: [number, string][] = []
+    const more = liveEnds(d, (t, side) => {
+      calls.push([t, side])
+      return { time: at, price: further }
+    })
+    expect(more.get(first.scenario_id)).toEqual({ time: at, price: further })
+    expect(calls[0]![1]).toBe(end.side === 'above' ? 'high' : 'low')
+    expect(calls[0]![0]).toBe(end.time)
+    expect(liveEnds(d, () => ({ time: at, price: nearer })).size).toBe(0)
+    expect(liveEnds(d, () => null).size).toBe(0)
+    expect(liveEnds(d, () => ({ time: at, price: end.price })).size).toBe(0)
+  })
+})
+
+describe('liveEnds starts at the stored end', () => {
+  it('ignores an extreme from before the stored end, as the engine does', () => {
+    const d = buildDrawing([first], first)
+    const end = d.counts[0]!.points.at(-1)!
+    const wave = d.counts[0]!.points[d.counts[0]!.live! - 1]!
+    const beyond = end.side === 'above' ? end.price + 500 : end.price - 500
+    // A bar between the wave's start and the stored end went further than the stored end; the
+    // candle series only reports it when asked from before the stored end.
+    const extremeSince = (time: number) =>
+      time <= wave.time ? { time: wave.time, price: beyond } : null
+    expect(liveEnds(d, extremeSince).size).toBe(0)
+  })
+})
+
+describe('object ids', () => {
+  it('round-trips the ids the drawing makes', () => {
+    const d = buildDrawing([first], first)
+    expect(parseObjectId(d.invalidation!.id)).toEqual({
+      scenarioId: first.scenario_id,
+      part: 'inv',
+    })
+    expect(parseObjectId(d.zones[1]!.id)).toEqual({ scenarioId: first.scenario_id, part: 't1' })
+    expect(parseObjectId(d.counts[0]!.points[2]!.id)).toEqual({
+      scenarioId: first.scenario_id,
+      part: 'w2',
+    })
+  })
+  it('rejects other ids', () => {
+    for (const id of [undefined, 42, 'gap-1', 'scn|x', 'scn||line', 'scn|x|nope', 'scn-inv'])
+      expect(parseObjectId(id)).toBeNull()
+  })
+})
+
+describe('levels of a complete count', () => {
+  it('start where the last wave ended, not at the start of wave 1', () => {
+    const done: Scenario = {
+      ...first,
+      waves: first.waves.map((w) => ({
+        ...w,
+        confirmed: true,
+        end: { ...w.end, provisional: false },
+      })),
+    }
+    const d = buildDrawing([done], done)
+    const end = toTime(done.waves.at(-1)!.end.ts!)
+    expect(d.invalidation!.from).toBe(end)
+    expect(d.zones.every((z) => z.from === end)).toBe(true)
+    expect(d.counts[0]!.live).toBeNull()
+  })
+  it('start at the wave in progress for a count still forming', () => {
+    const d = buildDrawing([first], first)
+    const live = first.waves.findIndex((w) => w.confirmed === false)
+    expect(d.invalidation!.from).toBe(toTime(first.waves[live]!.start.ts!))
+  })
+  it('draw their target bands at every zoom (no minimum bar spacing)', () => {
+    const d = buildDrawing([first], first)
+    expect(d.zones.length).toBeGreaterThan(0)
+    for (const z of d.zones) expect(z.minBarSpacing).toBeUndefined()
+  })
+})
+
+describe('texts', () => {
+  const D = (id: string) => describeObject(id, [first], 2)
+  it('describes each part of a count', () => {
+    expect(D(`scn|${first.scenario_id}|w2`)).toMatch(/^Wave \(3\) · [\d,.]+ · provisional$/)
+    expect(D(`scn|${first.scenario_id}|w0`)).toMatch(/^Wave \(1\) · [\d,.]+$/)
+    expect(D(`scn|${first.scenario_id}|line`)).toMatch(
+      /^1 · Impulse (up|down) · \d+% · click to inspect$/,
+    )
+    expect(D(`scn|${first.scenario_id}|inv`)).toMatch(
+      /^Invalidation [\d,.]+ · wave \(3\) (below|above) the end of wave \(2\) · trade through$/,
+    )
+    expect(D(`scn|${first.scenario_id}|t0`)).toMatch(
+      /^T1 [\d,.]+–[\d,.]+ · \(3\) = 1\.618 × \(1\)$/,
+    )
+  })
+  it('adds the distance from the last close to the invalidation and target cards', () => {
+    const inv = first.invalidation.price
+    const close = inv * 1.1
+    const text = describeObject(`scn|${first.scenario_id}|inv`, [first], 2, close)!
+    expect(text).toMatch(/ · −9\.1% from the last close$/)
+    const zone = first.targets[0]!.zone
+    const lo = Math.min(...zone)
+    const hi = Math.max(...zone)
+    const below = describeObject(`scn|${first.scenario_id}|t0`, [first], 2, lo * 0.9)!
+    expect(below).toMatch(/from the last close$/)
+    // Inside the band there is no distance to give.
+    const inside = describeObject(`scn|${first.scenario_id}|t0`, [first], 2, (lo + hi) / 2)!
+    expect(inside).not.toMatch(/from the last close/)
+    // Without a last close, the plain card.
+    expect(describeObject(`scn|${first.scenario_id}|inv`, [first], 2, null)).not.toMatch(
+      /last close/,
+    )
+  })
+  it('returns null for unknown ids', () => {
+    expect(D('scn|other|line')).toBeNull()
+    expect(D(`scn|${first.scenario_id}|w9`)).toBeNull()
+    expect(D('gap')).toBeNull()
+  })
+  it('summarises the highlighted count with plain labels', () => {
+    const text = summarySentence(first, 5, 2)!
+    expect(text).toMatch(
+      /^Wave count 1 of 5: impulse (up|down), wave 3 in progress, subwave 3 of 5\./,
+    )
+    expect(text).toMatch(/Invalidation [\d,.]+ \(trade through\)\./)
+    expect(text).toMatch(/Target 1: [\d,.]+ to [\d,.]+\./)
+    expect(text).not.toMatch(/[()]\d|\(3\)/)
+    expect(summarySentence(null, 5, 2)).toBeNull()
+  })
+  it('finds the nearest target and its near edge', () => {
+    const s: Scenario = {
+      ...first,
+      targets: [
+        { zone: [110, 120], basis: [], strength: 1, confluence: [] },
+        { zone: [150, 160], basis: [], strength: 1, confluence: [] },
+      ],
+    }
+    expect(nearestTarget(s, 100)).toEqual({ price: 110, label: 'T1' })
+    expect(nearestTarget(s, 140)).toEqual({ price: 150, label: 'T2' })
+    expect(nearestTarget(s, 115)).toEqual({ price: 115, label: 'T1' })
+    expect(nearestTarget({ ...s, targets: [] }, 1)).toBeNull()
+  })
+  it('toTime reads an ISO string as seconds', () => {
+    expect(toTime('2026-12-21T00:00:00Z')).toBe(1797811200)
+  })
+})

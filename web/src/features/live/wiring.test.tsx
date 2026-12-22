@@ -97,6 +97,8 @@ describe('resetUserScopedState', () => {
     expect(useUi.getState()).toMatchObject({
       selection: null,
       scenarioOrder: [],
+      scenarioImplicit: null,
+      copilotTopic: null,
       copilotOpen: false,
       paletteOpen: false,
       inspectorOpen: false,

@@ -20,6 +20,8 @@ import { formatGapDate, marketLabel, decimalsFor } from '@/features/gaps/format'
 import { instrumentLabel, useInstruments } from '@/features/instruments/instruments'
 import { formatPct, formatPrice } from '@/lib/format'
 import type { PivotChoice } from '@/stores/ui'
+import { SHOWN_COUNTS, useScenarios } from '@/features/scenarios/api'
+import { likelihoodText, scenarioTitle } from '@/features/scenarios/format'
 import { TIMEFRAMES, useUi } from '@/stores/ui'
 
 /**
@@ -34,10 +36,14 @@ export function CommandPalette() {
   const instrument = useUi((s) => s.instrument)
   const showGaps = useUi((s) => s.showGaps)
   const showFvgs = useUi((s) => s.showFvgs)
+  const showScenarios = useUi((s) => s.showScenarios)
+  const timeframe = useUi((s) => s.timeframe)
+  const select = useUi((s) => s.select)
   const setInstrument = useUi((s) => s.setInstrument)
   const setTimeframe = useUi((s) => s.setTimeframe)
   const toggleGaps = useUi((s) => s.toggleGaps)
   const toggleFvgs = useUi((s) => s.toggleFvgs)
+  const toggleScenarios = useUi((s) => s.toggleScenarios)
   const setCopilotOpen = useUi((s) => s.setCopilotOpen)
   const { data: instruments, isPending } = useInstruments()
   const client = useQueryClient()
@@ -57,6 +63,7 @@ export function CommandPalette() {
     .filter((g) => g.distance_pct !== null)
     .sort((a, b) => Math.abs(a.distance_pct!) - Math.abs(b.distance_pct!))
     .slice(0, 8)
+  const counts = useScenarios(instrument, timeframe, { enabled: open })
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -102,6 +109,26 @@ export function CommandPalette() {
               </CommandItem>
             ))}
           </CommandGroup>
+          {instrument !== null && (counts.isPending || counts.data?.length) ? (
+            <CommandGroup heading="Wave counts">
+              {counts.isPending && counts.fetchStatus !== 'idle' && (
+                <CommandItem disabled>Loading wave counts…</CommandItem>
+              )}
+              {counts.data?.slice(0, SHOWN_COUNTS).map((s) => (
+                <CommandItem
+                  key={s.scenario_id}
+                  value={`count ${s.rank} ${scenarioTitle(s)} ${s.scenario_id}`}
+                  onSelect={() => run(() => select({ kind: 'scenario', id: s.scenario_id }))}
+                >
+                  <span className="price">{s.rank}</span>
+                  {scenarioTitle(s)}
+                  <span className="price ml-auto text-muted-foreground">
+                    {likelihoodText(s.relative_confidence)}
+                  </span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ) : null}
           <CommandGroup heading="Overlays">
             <CommandItem onSelect={() => run(toggleGaps)}>
               Gaps {showGaps ? 'off' : 'on'}
@@ -110,6 +137,9 @@ export function CommandPalette() {
             <CommandItem onSelect={() => run(toggleFvgs)}>
               FVGs {showFvgs ? 'off' : 'on'}
               <CommandShortcut>F</CommandShortcut>
+            </CommandItem>
+            <CommandItem onSelect={() => run(toggleScenarios)}>
+              Scenarios {showScenarios ? 'off' : 'on'}
             </CommandItem>
           </CommandGroup>
           <CommandGroup heading="Screens">

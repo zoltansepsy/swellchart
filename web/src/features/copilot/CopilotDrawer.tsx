@@ -15,6 +15,7 @@ import { useUi } from '@/stores/ui'
 export function CopilotDrawer() {
   const open = useUi((s) => s.copilotOpen)
   const setOpen = useUi((s) => s.setCopilotOpen)
+  const topic = useUi((s) => s.copilotTopic)
   const returnFocus = useReturnFocus(open)
 
   return (
@@ -24,6 +25,12 @@ export function CopilotDrawer() {
           <SheetTitle>Copilot</SheetTitle>
           <SheetDescription>Answers come only from the engine&apos;s own output.</SheetDescription>
         </SheetHeader>
+        {topic && (
+          <p className="px-4 text-sm">
+            <span className="text-muted-foreground">Explaining: </span>
+            {topic.title}
+          </p>
+        )}
         <EmptyState icon={Bot} title="Not connected yet">
           The copilot arrives with M8.
         </EmptyState>

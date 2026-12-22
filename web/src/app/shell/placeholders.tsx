@@ -1,4 +1,4 @@
-import { ListChecks, Waves } from 'lucide-react'
+import { ListChecks } from 'lucide-react'
 
 import { EmptyState } from '@/components/EmptyState'
 
@@ -10,14 +10,6 @@ import { EmptyState } from '@/components/EmptyState'
 
 function Selected({ id }: { id: string }) {
   return <span className="price rounded-sm bg-muted px-1.5 py-0.5 text-xs">{id}</span>
-}
-
-export function ScenarioDetailsPlaceholder({ id }: { id: string }) {
-  return (
-    <EmptyState compact icon={Waves} title="Scenario details">
-      <Selected id={id} /> Scenario details arrive with M4.
-    </EmptyState>
-  )
 }
 
 export function PlanDetailsPlaceholder({ id }: { id: string }) {

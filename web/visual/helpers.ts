@@ -44,3 +44,14 @@ export function shotName(
 ) {
   return `${name}-${viewport}-${theme}${palette === 'colorblind' ? '-colorblind' : ''}.png`
 }
+
+/** The chart has drawn its data, colours and font, and no crosshair is on it (the mouse has not moved, so none is drawn). */
+export async function settle(page: Page, noReady = false) {
+  if (!noReady) await page.locator('[data-chart-ready="true"]').waitFor()
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  )
+}

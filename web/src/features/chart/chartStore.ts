@@ -21,6 +21,8 @@ export interface ChartState {
   stats: SummaryStats | null
   /** The first data, the colours and the font are in. */
   ready: boolean
+  /** The overlay object under the pointer (a primitive's hit-test id) and where, in pane pixels. */
+  hovered: { id: string; x: number; y: number } | null
 }
 
 /** One store per chart (several charts can coexist, e.g. the 2×2 grid). */
@@ -31,5 +33,6 @@ export function createChartStore(): StoreApi<ChartState> {
     crosshairPrice: null,
     stats: null,
     ready: false,
+    hovered: null,
   }))
 }

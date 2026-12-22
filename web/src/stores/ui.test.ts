@@ -39,6 +39,7 @@ describe('ui store', () => {
         'timeframe',
         'showGaps',
         'showFvgs',
+        'showScenarios',
         'panes',
         'drawerOpen',
         'drawerTab',
@@ -169,6 +170,14 @@ describe('ui store', () => {
       get().cycleScenario(-1)
       expect(get().selection?.id).toBe('c')
     })
+    it('steps from the highlighted count when the selection left the order', () => {
+      // The chart highlights rank 1 ('a') for a selection that is no longer current, so `]` goes
+      // to 'b', not back to 'a'.
+      get().setScenarioOrder(['a', 'b', 'c'], 'a')
+      get().select({ kind: 'scenario', id: 'departed' })
+      get().cycleScenario(1)
+      expect(get().selection?.id).toBe('b')
+    })
     it('treats an unknown or non-scenario selection as nothing selected', () => {
       get().setScenarioOrder(['a', 'b'])
       get().select({ kind: 'scenario', id: 'zzz' })
@@ -177,6 +186,50 @@ describe('ui store', () => {
       get().select({ kind: 'gap', id: 'a' })
       get().cycleScenario(-1)
       expect(get().selection).toEqual({ kind: 'scenario', id: 'b' })
+    })
+  })
+
+  describe('wave counts', () => {
+    it('cycles from the implicit (highlighted) count when nothing is selected', () => {
+      get().setScenarioOrder(['a', 'b', 'c', 'd', 'e'], 'a')
+      get().cycleScenario(1)
+      expect(get().selection?.id).toBe('b')
+      get().clearSelection()
+      get().cycleScenario(-1)
+      expect(get().selection?.id).toBe('e')
+    })
+    it('a selection wins over the implicit count', () => {
+      get().setScenarioOrder(['a', 'b', 'c'], 'a')
+      get().select({ kind: 'scenario', id: 'c' })
+      get().cycleScenario(1)
+      expect(get().selection?.id).toBe('a')
+    })
+    it('setScenarioOrder without an implicit clears it; instrument and timeframe reset it', () => {
+      get().setScenarioOrder(['a', 'b'], 'a')
+      expect(get().scenarioImplicit).toBe('a')
+      get().setScenarioOrder(['a', 'b'])
+      expect(get().scenarioImplicit).toBeNull()
+      get().setScenarioOrder(['a', 'b'], 'a')
+      get().setTimeframe('4h')
+      expect(get().scenarioImplicit).toBeNull()
+      get().setScenarioOrder(['a', 'b'], 'a')
+      get().setInstrument('ES@cme-continuous')
+      expect(get().scenarioImplicit).toBeNull()
+    })
+    it('explain opens the copilot on a topic, and closing it forgets the topic', () => {
+      get().explain({ kind: 'scenario', id: 'a', title: 'Impulse up (1d)' })
+      expect(get()).toMatchObject({ copilotOpen: true, copilotTopic: { id: 'a' } })
+      get().setCopilotOpen(false)
+      expect(get()).toMatchObject({ copilotOpen: false, copilotTopic: null })
+    })
+    it('showScenarios is on, toggles and is saved', () => {
+      expect(get().showScenarios).toBe(true)
+      get().toggleScenarios()
+      expect(get().showScenarios).toBe(false)
+      const saved = JSON.parse(localStorage.getItem('swellchart-ui')!).state
+      expect(saved.showScenarios).toBe(false)
+      expect(saved).not.toHaveProperty('copilotTopic')
+      expect(saved).not.toHaveProperty('scenarioImplicit')
     })
   })
 

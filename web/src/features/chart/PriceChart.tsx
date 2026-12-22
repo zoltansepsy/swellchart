@@ -163,6 +163,8 @@ export function PriceChart({
   ])
 
   const onKeyDown = (e: KeyboardEvent) => {
+    // Keys typed in a control inside the chart (the scenario picker) are not the chart's.
+    if (e.target !== e.currentTarget) return
     const action = chartKeyAction(e)
     if (!action || !controller) return
     e.preventDefault()

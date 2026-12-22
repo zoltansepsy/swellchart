@@ -1,0 +1,93 @@
+import type { QueryClient } from '@tanstack/react-query'
+
+import { scenarioKeys } from '@/features/scenarios/api'
+import { ScenarioDetails } from '@/features/scenarios/ScenarioDetails'
+import { ApiError } from '@/lib/api'
+import { fixtureBars } from '@/test/candles'
+import { instruments, resetStores } from '@/test/fixtures'
+import { Providers } from '@/test/Providers'
+import {
+  fixtureDetail,
+  fixtureScenarios,
+  fixtureTerminal,
+  seedLastClose,
+  seedScenarioQueries,
+} from '@/test/scenarioFixtures'
+import { seedError, seedPending } from '@/test/seed'
+import { useUi } from '@/stores/ui'
+import preview from '../../../.storybook/preview'
+
+const BTC = instruments[0]!
+const daily = fixtureBars({ count: 300, tf: '1d' })
+const scenarios = fixtureScenarios({ bars: daily, tf: '1d' })
+const count = scenarios[2]!
+const id = count.scenario_id
+
+function Details({ seed }: { seed: (client: QueryClient) => void }) {
+  return (
+    <Providers
+      path="/scenarios"
+      seed={(client) => {
+        seedLastClose(client, { instrument: BTC.key, tf: '1d', bars: daily })
+        seed(client)
+      }}
+    >
+      {/* The inspector's width. */}
+      <div className="h-dvh w-[22.5rem] overflow-y-auto border-r bg-card p-3">
+        <ScenarioDetails id={id} />
+      </div>
+    </Providers>
+  )
+}
+
+const meta = preview.meta({
+  title: 'Scenarios/Details',
+  component: ScenarioDetails,
+  parameters: { layout: 'fullscreen' },
+  beforeEach: () => {
+    resetStores()
+    useUi.setState({ instrument: BTC.key, timeframe: '1d' })
+  },
+})
+
+export const Default = meta.story({
+  render: () => (
+    <Details seed={(c) => c.setQueryData(scenarioKeys.detail(id), fixtureDetail(count))} />
+  ),
+})
+
+/** The current snapshot is known from the list; the history is still on its way. */
+export const HistoryLoading = meta.story({
+  render: () => (
+    <Details
+      seed={(c) => {
+        seedScenarioQueries(c, { instrument: BTC.key, tf: '1d', scenarios })
+        seedPending(c, scenarioKeys.detail(id))
+      }}
+    />
+  ),
+})
+
+export const Invalidated = meta.story({
+  render: () => (
+    <Details
+      seed={(c) => c.setQueryData(scenarioKeys.detail(id), fixtureTerminal(count, 'invalidated'))}
+    />
+  ),
+})
+
+export const NotFound = meta.story({
+  render: () => (
+    <Details
+      seed={(c) => seedError(c, scenarioKeys.detail(id), new ApiError(404, 'Unknown scenario'))}
+    />
+  ),
+})
+
+export const Error = meta.story({
+  render: () => (
+    <Details
+      seed={(c) => seedError(c, scenarioKeys.detail(id), new ApiError(500, 'Store unavailable'))}
+    />
+  ),
+})

@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowDown, ArrowUp } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
 import { LivePrice } from '@/components/LivePrice'
@@ -23,6 +23,8 @@ interface ChartLegendProps {
   name: string
   stream: LiveStatus
   feedStale: boolean
+  /** Extra rows under the readout (the scenario picker); interactive. */
+  children?: ReactNode
 }
 
 const CHIPS: { pane: ChartPane; label: string }[] = [
@@ -51,8 +53,8 @@ function Change({ pct }: { pct: number | null }) {
 }
 
 /** The chart's legend and readout (DOM over the price pane): identity, status, price, toggles, values. */
-export function ChartLegend({ name, stream, feedStale }: ChartLegendProps) {
-  const { controller, store, decimals, timeframe, readoutSlots } = useChart()
+export function ChartLegend({ name, stream, feedStale, children }: ChartLegendProps) {
+  const { chart, controller, store, decimals, timeframe, readoutSlots } = useChart()
   const latest = useStore(store, (s) => s.latest)
   const crosshair = useStore(store, (s) => s.crosshair)
   const crosshairPrice = useStore(store, (s) => s.crosshairPrice)
@@ -73,6 +75,19 @@ export function ChartLegend({ name, stream, feedStale }: ChartLegendProps) {
     observer.observe(el)
     return () => observer.disconnect()
   }, [controller, inset])
+
+  // The legend never reaches under the price axis: its room is the chart minus the axis as wide
+  // as it really is (axis tags such as "Inv 92,506.51" widen it), kept current on every render.
+  const axisWidth = useSyncExternalStore(
+    (notify) => {
+      // The time scale resizes whenever the axis does (a tag widens it, the window changes).
+      // The library fires this before it stores the new axis width: read it after the layout.
+      const later = () => queueMicrotask(notify)
+      chart.timeScale().subscribeSizeChange(later)
+      return () => chart.timeScale().unsubscribeSizeChange(later)
+    },
+    () => chart.priceScale('right').width(),
+  )
 
   const shown = crosshair ?? latest
   const p = (v: number) => formatPrice(v, decimals)
@@ -110,8 +125,9 @@ export function ChartLegend({ name, stream, feedStale }: ChartLegendProps) {
   return (
     <div
       ref={box}
-      className="pointer-events-none absolute left-2 z-10 max-w-[calc(100%-6rem)]"
-      style={{ top: 8 + inset }}
+      data-testid="chart-legend"
+      className="pointer-events-none absolute left-2 z-10"
+      style={{ top: 8 + inset, maxWidth: `calc(100% - ${Math.max(axisWidth, 64) + 16}px)` }}
     >
       <div className="inline-flex max-w-full flex-col gap-0.5 rounded-md bg-chart-background/85 px-2 py-1 text-xs">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -180,6 +196,8 @@ export function ChartLegend({ name, stream, feedStale }: ChartLegendProps) {
             ))}
           </div>
         )}
+
+        {children && <div className="pointer-events-auto min-w-0">{children}</div>}
       </div>
     </div>
   )

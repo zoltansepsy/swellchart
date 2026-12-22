@@ -64,13 +64,35 @@ the bar that contains `time` (the last bar opening at or before it), so charts o
 can follow one crosshair: call it from the others' crosshair callbacks. It leaves the view alone;
 pass `{ scroll: true }` (the keyboard does) to scroll the bar into view.
 
+## Hover, click and time mapping
+
+- **Hit-test ids.** A primitive's `hitTest` returns `externalId`; the library hands it back as
+  `param.hoveredInfo.objectId` (5.4, older: `param.hoveredObjectId`) on crosshair and click events.
+  Scenario objects use `scn|<scenario id>|<part>` with part `line`, `inv`, `w<i>` (a wave pill) or
+  `t<i>` (a target band). Give every id a prefix so owners can tell theirs apart.
+- **`store.hovered`.** The controller copies the hovered id and the pointer position (pane pixels)
+  to `ChartState.hovered` (`{ id, x, y }`, null when nothing is hovered or the pointer leaves).
+  DOM hover cards read it with `useStore(store, s => s.hovered)`. It only changes when the id or the
+  point does.
+- **Clicks.** `chart.subscribeClick(handler)` (clean up with `unsubscribeClick`). Read
+  `param.hoveredInfo?.objectId ?? param.hoveredObjectId`, and fall back to `store.getState().hovered`:
+  a touch tap may arrive without hover info.
+- **`timeToLogical(t)` versus `timeToX(t)`.** `timeToX` snaps to the nearest bar and clamps before
+  the first, which draws old points at the first bar. `timeToLogical` is exact for a loaded bar,
+  interpolates between bars and extrapolates by the timeframe step outside the data; pass it to
+  `timeScale().logicalToCoordinate(...)` (fractional and negative logicals are fine) for anything
+  that may lie outside the loaded history.
+- **`extremeSince(t, 'high' | 'low')`.** The most extreme non-spike high or low from the bar
+  containing `t` to the newest bar; use it to extend a drawing to what the market has done since a
+  stored snapshot. `lastClose` is the newest bar's close.
+
 ## Gaps, FVGs and pivots (#18)
 
 `features/gaps/chart` and `features/pivots/chart`; `ChartMarketOverlays` is the container the chart screen passes as `overlays`.
 
 - The bands draw at `'bottom'` (fills and edges); labels (on a plate of the chart background) and the selected outline at `'top'`.
 - `updateAllViews` is called about 18 times a frame: `ViewKey` keeps the computed views while the range, size, scale and bands are the same.
-- Taps: both handlers read only `hoveredInfo`/`hoveredObjectId`. When #54's `ChartState.hovered` is on main, whichever of #54/#55 merges second should fall back to it in the click handler and reuse it in the hover card.
+- Taps: the click handler reads `hoveredInfo`/`hoveredObjectId` and falls back to `ChartState.hovered` (a touch tap may arrive without hover info); the hover card reads `hovered` too.
 - Only the selected gap feeds `autoscaleInfo`, so one far gap moves the price scale and the rest never do. Selecting re-applies autoscale (`reveal.ts`).
 - Hit ids are `gap:<id>` and `fvg:<id>`; each layer ignores the others' ids.
 - `barOpen` anchors minute timestamps (`formed_at`, `filled_at`) to the bar that contains them.
