@@ -3,6 +3,34 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Dispatch follow-ups (#9)
+
+- **A batch of runs ends at the newest `as_of`.** After a lane's batch, a timeframe whose last
+  successful run was an older bar than its newest run (a revision ran last) runs the newest bar
+  again. The decision is made after the whole batch, so a revision and a newer close in one batch
+  end on the close. The last run's `as_of` per timeframe is kept in memory next to the watermark;
+  if the re-run fails, the 5-minute catch-up queues the newest bar again under the backoff.
+- **A pending revision keeps its oldest value.** `dispatch_watermark.revised_from` takes the older
+  of the stored and the new value, and is cleared only by the run of that very value
+  (`where revised_from = ran`). A newer revision is not queued while an older one waits out a
+  backoff (it runs first and covers the newer one), but is while the older one is running.
+- **Running bars are not queued again.** The lane remembers the bars it is running; a catch-up
+  skips them. After a successful run the lane's other failed bars may retry at once (the database
+  is evidently back), and failures of the same timeframe's older bars are forgotten.
+- **`rebuild` of a partly archived week** (#11 relies on this): a week counts as partly archived
+  only when a stored bar of the lowest higher timeframe lies wholly before the bucket of the
+  week's first base bar. Then only the higher buckets that start at or after that first bar are
+  replaced; a bucket that straddles it, such as the week's 1w bar, is left as it is, because the
+  earlier part exists only as higher bars. Otherwise the week is rebuilt whole, which covers a
+  new listing (first bar mid-day, nothing stored before it) and a week that only lacks its first
+  minutes (the stored 15m bar of that day is not before the first bar's bucket). A week with no
+  base bars at all is left alone.
+- **A restart can leave a lane on a revision's `as_of`.** The last run's `as_of` per timeframe is
+  kept in memory, so after a restart a lane whose last run was a revision is not re-run on the
+  newest bar until the next close of that timeframe.
+- **A failure's backoff is reset at most once** after a success (a flag in its entry), so a bar
+  that keeps failing keeps backing off instead of retrying after every success.
+
 ## 2026-12-21 · Crypto market data (M1, #9)
 
 - **Sources and history starts**, read from the public endpoints on 2026-12-21: Binance BTCUSDT

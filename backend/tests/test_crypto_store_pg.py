@@ -179,12 +179,20 @@ def test_watermark_keeps_the_greater_as_of(pool: ConnectionPool, inst: Instrumen
     assert marks[(inst.id, Timeframe.H1)] == NOW
 
 
-def test_pending_revision_round_trip(pool: ConnectionPool, inst: Instrument) -> None:
+def test_pending_revision_keeps_the_older_value_and_clears_only_what_ran(
+    pool: ConnectionPool, inst: Instrument
+) -> None:
     store = PostgresWatermarkStore(pool)
     store.save_revision(inst.id, Timeframe.M15, NOW, NOW)
     assert store.load_revisions()[(inst.id, Timeframe.M15)] == NOW
     assert (inst.id, Timeframe.M15) not in store.load()  # no as_of yet
+    store.save_revision(inst.id, Timeframe.M15, NOW + 15 * MIN, NOW)  # newer: the older is kept
+    assert store.load_revisions()[(inst.id, Timeframe.M15)] == NOW
+    store.save_revision(inst.id, Timeframe.M15, NOW - 15 * MIN, NOW)  # older: replaces
+    assert store.load_revisions()[(inst.id, Timeframe.M15)] == NOW - 15 * MIN
+    store.clear_revision(inst.id, Timeframe.M15, NOW, NOW)  # not the one pending: no change
+    assert store.load_revisions()[(inst.id, Timeframe.M15)] == NOW - 15 * MIN
     store.save(inst.id, Timeframe.M15, NOW + MIN, NOW)
-    store.save_revision(inst.id, Timeframe.M15, None, NOW)
+    store.clear_revision(inst.id, Timeframe.M15, NOW - 15 * MIN, NOW)
     assert (inst.id, Timeframe.M15) not in store.load_revisions()
     assert store.load()[(inst.id, Timeframe.M15)] == NOW + MIN
