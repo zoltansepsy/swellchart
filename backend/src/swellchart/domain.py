@@ -170,6 +170,7 @@ class BacktestStatus(StrEnum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class ChunkStatus(StrEnum):
@@ -185,6 +186,7 @@ class TradeOutcome(StrEnum):
     OPEN = "open"
     EXPIRED = "expired"
     MISSED = "missed"
+    UNKNOWN = "unknown"  # the data does not say: still waiting at its end, or no bars
 
 
 class ScenarioEnd(StrEnum):

@@ -12,11 +12,14 @@ create table backtest_run (
   id bigint generated always as identity primary key,
   user_id uuid not null references private.app_user (user_id) on delete cascade,
   status text not null default 'queued'
-    check (status in ('queued', 'running', 'succeeded', 'failed')),
+    check (status in ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
   instrument_id bigint not null references instrument (id),
   plan_instrument_id bigint not null references instrument (id),
+  -- The range the run covers. What was asked for, why it differs and the estimated duration are
+  -- in `request`.
   range_start date not null,
   range_end date not null,
+  request jsonb not null default '{}',
   equity_usd double precision not null check (equity_usd > 0),
   -- The settings the run uses, taken when it was started (full models).
   analysis_settings jsonb not null,
@@ -39,7 +42,8 @@ create table backtest_run (
   constraint backtest_run_succeeded check (
     status <> 'succeeded' or (report is not null and finished_at is not null)),
   constraint backtest_run_failed check (
-    status <> 'failed' or (error is not null and finished_at is not null))
+    status <> 'failed' or (error is not null and finished_at is not null)),
+  constraint backtest_run_cancelled check (status <> 'cancelled' or finished_at is not null)
 );
 
 -- At most one queued or running run per user; the service runs one at a time, oldest first.
@@ -58,6 +62,7 @@ create table backtest_chunk (
     check (status in ('pending', 'running', 'succeeded', 'failed')),
   progress double precision not null default 0 check (progress >= 0 and progress <= 1),
   summary jsonb,
+  engine_version text,               -- what replayed the year; set when it succeeds
   error text check (error is null or char_length(error) <= 2000),
   started_at timestamptz,
   finished_at timestamptz,
@@ -66,7 +71,8 @@ create table backtest_chunk (
   foreign key (run_id, user_id) references backtest_run (id, user_id) on delete cascade,
   constraint backtest_chunk_range check (record_end > record_start),
   constraint backtest_chunk_succeeded check (
-    status <> 'succeeded' or (summary is not null and progress = 1 and finished_at is not null))
+    status <> 'succeeded' or (summary is not null and engine_version is not null
+                              and progress = 1 and finished_at is not null))
 );
 
 create table backtest_trade (
@@ -93,7 +99,8 @@ create table backtest_trade (
   rr_planned double precision not null check (rr_planned > 0),
   qty double precision not null check (qty > 0),
   risk_usd double precision not null check (risk_usd >= 0),
-  outcome text not null check (outcome in ('target', 'stop', 'open', 'expired', 'missed')),
+  outcome text not null check (outcome in (
+    'target', 'stop', 'open', 'expired', 'missed', 'unknown')),
   filled_at timestamptz,
   exit_at timestamptz,
   exit_price double precision check (exit_price is null or exit_price > 0),

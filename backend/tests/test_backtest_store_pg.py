@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import pytest
 from psycopg_pool import ConnectionPool
 
+from swellchart.backtest.coverage import PostgresCoverageReader
 from swellchart.backtest.model import ChunkOutput, ChunkSpec, NewRun, ScenarioOutcome, TradeResult
 from swellchart.backtest.store import ActiveRunExists, PostgresBacktestStore
 from swellchart.domain import (
@@ -199,23 +200,23 @@ def results() -> tuple[tuple[TradeResult, ...], tuple[ScenarioOutcome, ...]]:
 def test_chunks_save_replace_and_report(rig: Rig) -> None:
     run = rig.store.create(rig.alice, rig.new(), NOW)
     rig.store.claim(NOW, "test")
-    (chunk,) = rig.store.ensure_chunks(rig.alice, run.id, [SPEC])
+    (chunk,) = rig.store.ensure_chunks(rig.alice, run.id, [SPEC], "test")
     assert chunk.status is ChunkStatus.PENDING
     rig.store.chunk_failed(rig.alice, run.id, 2024, "boom", NOW)
-    (chunk,) = rig.store.ensure_chunks(rig.alice, run.id, [SPEC])
+    (chunk,) = rig.store.ensure_chunks(rig.alice, run.id, [SPEC], "test")
     assert (chunk.status, chunk.error) == (ChunkStatus.PENDING, None)
     rig.store.chunk_progress(rig.alice, run.id, 2024, 0.5, NOW)
     trades, scenarios = results()
     out = ChunkOutput(trades, scenarios, {"seconds": 1.0})
-    rig.store.save_chunk(rig.alice, run.id, 2024, out, NOW)
-    rig.store.save_chunk(rig.alice, run.id, 2024, out, NOW)  # redone: replaced, not added
+    rig.store.save_chunk(rig.alice, run.id, 2024, out, "test", NOW)
+    rig.store.save_chunk(rig.alice, run.id, 2024, out, "test", NOW)  # redone: replaced, not added
     assert rig.store.results(rig.alice, run.id) == (list(trades), list(scenarios))
     assert rig.store.results(rig.bob, run.id) == ([], [])
     got = rig.store.get(rig.alice, run.id)
     assert got is not None
     assert (got[0].chunks_total, got[0].chunks_done) == (1, 1)
     assert got[1][0].summary == {"seconds": 1.0}
-    (kept,) = rig.store.ensure_chunks(rig.alice, run.id, [SPEC])
+    (kept,) = rig.store.ensure_chunks(rig.alice, run.id, [SPEC], "test")
     assert kept.status is ChunkStatus.SUCCEEDED
     rig.store.finish(rig.alice, run.id, {"version": 1}, NOW)
     rig.store.fail(rig.alice, run.id, "too late", NOW)  # compare-and-set from running only
@@ -246,7 +247,7 @@ def test_a_long_error_is_cut(rig: Rig) -> None:
 def test_stale_runs_are_requeued_then_failed(rig: Rig) -> None:
     run = rig.store.create(rig.alice, rig.new(), NOW)
     rig.store.claim(NOW, "test")
-    rig.store.ensure_chunks(rig.alice, run.id, [SPEC])
+    rig.store.ensure_chunks(rig.alice, run.id, [SPEC], "test")
     rig.store.chunk_progress(rig.alice, run.id, 2024, 0.5, NOW)
     stale = timedelta(minutes=10)
     assert rig.store.recover_stale(NOW + timedelta(minutes=5), stale, 2) == 0
@@ -265,9 +266,9 @@ def test_stale_runs_are_requeued_then_failed(rig: Rig) -> None:
 def test_removing_the_user_removes_everything(rig: Rig) -> None:
     run = rig.store.create(rig.alice, rig.new(), NOW)
     rig.store.claim(NOW, "test")
-    rig.store.ensure_chunks(rig.alice, run.id, [SPEC])
+    rig.store.ensure_chunks(rig.alice, run.id, [SPEC], "test")
     trades, scenarios = results()
-    rig.store.save_chunk(rig.alice, run.id, 2024, ChunkOutput(trades, scenarios, {}), NOW)
+    rig.store.save_chunk(rig.alice, run.id, 2024, ChunkOutput(trades, scenarios, {}), "test", NOW)
     with rig.pool.connection() as conn:
         conn.execute("delete from auth.users where id = %s", [rig.alice])
         for table in ("backtest_run", "backtest_chunk", "backtest_trade", "backtest_scenario"):
@@ -276,3 +277,79 @@ def test_removing_the_user_removes_everything(rig: Rig) -> None:
                 [rig.alice],
             ).fetchone()
             assert row == (0,), table
+
+
+def test_cancelling_is_for_the_owner_or_an_admin(rig: Rig) -> None:
+    run = rig.store.create(rig.alice, rig.new(), NOW)
+    rig.store.claim(NOW, "test")
+    rig.store.ensure_chunks(rig.alice, run.id, [SPEC], "test")
+    assert rig.store.cancel(rig.bob, run.id, NOW) is None
+    assert rig.store.status(rig.bob, run.id) is None
+    assert rig.store.cancel(rig.bob, run.id, NOW, any_user=True) == (
+        True,
+        BacktestStatus.CANCELLED,
+    )
+    assert rig.store.cancel(rig.alice, run.id, NOW) == (False, BacktestStatus.CANCELLED)
+    assert rig.store.status(rig.alice, run.id) is BacktestStatus.CANCELLED
+    # A worker that is still running can no longer change the run or its years.
+    trades, scenarios = results()
+    rig.store.chunk_progress(rig.alice, run.id, 2024, 0.5, NOW)
+    rig.store.save_chunk(rig.alice, run.id, 2024, ChunkOutput(trades, scenarios, {}), "test", NOW)
+    rig.store.fail(rig.alice, run.id, "late", NOW)
+    got = rig.store.get(rig.alice, run.id)
+    assert got is not None
+    assert (got[0].status, got[1][0].status) == (BacktestStatus.CANCELLED, ChunkStatus.FAILED)
+    assert rig.store.results(rig.alice, run.id) == ([], [])
+    assert rig.kinds(rig.alice)[-1] == "cancelled"
+    # The member may queue again.
+    rig.store.create(rig.alice, rig.new(), NOW)
+
+
+def test_another_engines_years_are_redone(rig: Rig) -> None:
+    run = rig.store.create(rig.alice, rig.new(), NOW)
+    rig.store.claim(NOW, "old")
+    rig.store.ensure_chunks(rig.alice, run.id, [SPEC], "old")
+    rig.store.save_chunk(rig.alice, run.id, 2024, ChunkOutput((), (), {}), "old", NOW)
+    (kept,) = rig.store.ensure_chunks(rig.alice, run.id, [SPEC], "old")
+    assert (kept.status, kept.engine_version) == (ChunkStatus.SUCCEEDED, "old")
+    (redo,) = rig.store.ensure_chunks(rig.alice, run.id, [SPEC], "new")
+    assert (redo.status, redo.engine_version, redo.summary) == (ChunkStatus.PENDING, None, None)
+    got = rig.store.get(rig.alice, run.id)
+    assert got is not None
+    assert got[0].chunks_done == 0
+
+
+def test_a_failed_run_leaves_no_year_running_and_the_list_is_light(rig: Rig) -> None:
+    new = replace(rig.new(), request={"requested_start": "2018-01-01"})
+    run = rig.store.create(rig.alice, new, NOW)
+    rig.store.claim(NOW, "test")
+    rig.store.ensure_chunks(rig.alice, run.id, [SPEC], "test")
+    rig.store.chunk_progress(rig.alice, run.id, 2024, 0.5, NOW)
+    rig.store.fail(rig.alice, run.id, "boom", NOW)
+    got = rig.store.get(rig.alice, run.id)
+    assert got is not None
+    assert got[1][0].status is ChunkStatus.FAILED
+    assert got[0].analysis_settings == {"a": 1}
+    (listed,) = rig.store.list_runs(rig.alice, 10)
+    assert (listed.analysis_settings, listed.user_settings, listed.report) == ({}, {}, None)
+    assert listed.request == {"requested_start": "2018-01-01"}
+
+
+def test_coverage_reads_postgres_and_the_archive(rig: Rig) -> None:
+    with rig.pool.connection() as conn:
+        key = conn.execute("select key from instrument where id = %s", [rig.spot]).fetchone()
+        assert key is not None
+        for at in ("2025-01-31 23:59+00", "2025-03-01 00:00+00", "2025-03-05 12:00+00"):
+            conn.execute(
+                "insert into candle (instrument_id, tf, ts_open, o, h, l, c, v) "
+                "values (%s, '1m', %s, 1, 1, 1, 1, 1)",
+                [rig.spot, at],
+            )
+    spans = PostgresCoverageReader(rig.pool).minute_spans(key[0])
+    assert [(s.month, s.first.day, s.last) for s in spans] == [
+        (date(2025, 1, 1), 31, datetime(2025, 2, 1, tzinfo=UTC)),
+        (date(2025, 3, 1), 1, datetime(2025, 3, 5, 12, 1, tzinfo=UTC)),
+    ]
+    assert PostgresCoverageReader(rig.pool).minute_spans("NOPE@x-spot") == []
+    with rig.pool.connection() as conn:
+        conn.execute("delete from candle where instrument_id = %s", [rig.spot])

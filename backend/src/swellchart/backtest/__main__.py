@@ -24,6 +24,7 @@ from uuid import UUID
 
 from swellchart import ENGINE_VERSION
 from swellchart.backtest.chunks import plan_chunks
+from swellchart.backtest.coverage import CoverageReader, PostgresCoverageReader, covered, trim
 from swellchart.backtest.metrics import build_report
 from swellchart.backtest.model import (
     ChunkJob,
@@ -50,6 +51,7 @@ _NOBODY = UUID(int=0)
 class BacktestCliDeps:
     store: Callable[[], BacktestStore]
     sources: Callable[[], ReplaySources]
+    coverage: Callable[[], CoverageReader]
     overrides: Callable[[], dict[str, Any]]  # the shared analysis settings
 
 
@@ -57,6 +59,7 @@ def default_deps() -> BacktestCliDeps:
     return BacktestCliDeps(
         store=PostgresBacktestStore,
         sources=ReplaySources.from_env,
+        coverage=PostgresCoverageReader,
         overrides=lambda: get_analysis_settings_store().load_overrides(),
     )
 
@@ -74,10 +77,16 @@ def _drain(args: argparse.Namespace, deps: BacktestCliDeps) -> int:
         deps.store(),
         workers=args.workers or env.backtest_workers,
         max_rss_mb=env.backtest_chunk_max_rss_mb,
+        coverage=deps.coverage(),
     )
     count = service.drain(once=args.once)
-    logging.getLogger(__name__).info("ran %d backtest(s), %d failed", count, service.failed)
-    return 1 if service.failed else 0
+    logging.getLogger(__name__).info(
+        "ran %d backtest(s), %d failed, %d interrupted",
+        count,
+        service.failed,
+        service.interrupted,
+    )
+    return 1 if service.failed or service.interrupted else 0
 
 
 def _settings(args: argparse.Namespace, overrides: dict[str, Any]) -> AnalysisSettings:
@@ -101,14 +110,25 @@ def _replay(args: argparse.Namespace, deps: BacktestCliDeps) -> int:
     user = UserSettings.model_validate({"risk": {"account_equity_usd": args.equity}})
     analysis = settings.model_dump(mode="json")
     now = datetime.now(UTC)
+    reader = deps.coverage()
+    spans = covered(reader.minute_spans(instrument), reader.minute_spans(perp))
+    cut = trim(spans, args.start, args.end)
+    if cut is None:
+        print("there is no 1m data in that range", file=sys.stderr)
+        return 2
+    start, end = cut
+    reason = None
+    if cut != (args.start, args.end):
+        reason = f"The 1m data covers {start} to {end} of the range asked for."
+        print(reason, file=sys.stderr)
     run = RunRow(
         id=0,
         user_id=_NOBODY,
         status=BacktestStatus.RUNNING,
         instrument=instrument,
         plan_instrument=perp,
-        start=args.start,
-        end=args.end,
+        start=start,
+        end=end,
         equity_usd=args.equity,
         analysis_settings=analysis,
         user_settings=user.model_dump(mode="json"),
@@ -122,12 +142,17 @@ def _replay(args: argparse.Namespace, deps: BacktestCliDeps) -> int:
         started_at=now,
         heartbeat_at=now,
         finished_at=None,
+        request={
+            "requested_start": args.start.isoformat(),
+            "requested_end": args.end.isoformat(),
+            "trim_reason": reason,
+        },
     )
     sources = deps.sources()
     trades: list[TradeResult] = []
     scenarios: list[ScenarioOutcome] = []
     chunks: list[ChunkRow] = []
-    for spec in plan_chunks(args.start, args.end, settings.backtest):
+    for spec in plan_chunks(start, end, settings.backtest):
         job = ChunkJob(
             0,
             _NOBODY,
@@ -153,10 +178,16 @@ def _replay(args: argparse.Namespace, deps: BacktestCliDeps) -> int:
                 None,
                 now,
                 datetime.now(UTC),
+                ENGINE_VERSION,
             )
         )
     report = build_report(
-        run=run, trades=trades, scenarios=scenarios, chunks=chunks, settings=settings
+        run=run,
+        trades=trades,
+        scenarios=scenarios,
+        chunks=chunks,
+        settings=settings,
+        spans=spans,
     )
     print(json.dumps(report, indent=2))
     return 0

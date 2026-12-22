@@ -1,12 +1,16 @@
 """Every recorded plan on later 1m bars of the plan instrument (spec: Walk-forward replay; Trade
 planner › cost model and statuses). Pure: the caller supplies the months of 1m bars.
 
-- Entry: fills at the entry price when a bar touches it, while the order is valid.
+- Entry: fills at the entry price when a bar touches it, while the order is valid. A stop entry
+  that a bar opens beyond fills at that open (the same rule as a gapped stop exit), and is missed
+  when the open is already at or beyond the target.
 - The first target trading before the entry: the plan is missed.
 - In the trade: the stop or the first target; both in one bar, the stop came first. In the fill bar
   only the stop counts. A bar that opens beyond the stop exits at its open.
 - Spike-flagged bars neither fill nor exit. Liquidation is not simulated: sizing keeps it beyond
   the stop.
+- A plan still waiting when the data ends, or without a single 1m bar while it was valid, is
+  unknown: the data does not say whether it would have filled.
 """
 
 from __future__ import annotations
@@ -111,6 +115,8 @@ def funding_per_unit(
 class _Running:
     trade: PlannedTrade
     filled_at: datetime | None = None
+    price: float = 0.0  # what it filled at
+    seen: bool = False  # a 1m bar fell inside the order's window
     mark: float = 0.0  # the last close seen in the trade
     last: datetime | None = None  # its bar's ts_open
     result: TradeResult | None = None
@@ -158,8 +164,8 @@ def _closed(
 ) -> TradeResult:
     t = r.trade
     assert r.filled_at is not None  # noqa: S101
-    funding = funding_per_unit(t.side, t.entry, r.filled_at, at, m)
-    net = pnl_per_unit(t.side, t.entry, price, costs) - funding
+    funding = funding_per_unit(t.side, r.price, r.filled_at, at, m)
+    net = pnl_per_unit(t.side, r.price, price, costs) - funding
     return TradeResult(
         t,
         outcome,
@@ -170,6 +176,7 @@ def _closed(
         t.qty * funding,
         t.qty * net,
         None,
+        r.price,
     )
 
 
@@ -180,8 +187,8 @@ def _unfilled(t: PlannedTrade, outcome: TradeOutcome) -> TradeResult:
 def _open(r: _Running, costs: Costs, m: FundingModel) -> TradeResult:
     t = r.trade
     assert r.filled_at is not None  # noqa: S101
-    funding = funding_per_unit(t.side, t.entry, r.filled_at, r.last or r.filled_at, m)
-    net = pnl_per_unit(t.side, t.entry, r.mark, costs) - funding
+    funding = funding_per_unit(t.side, r.price, r.filled_at, r.last or r.filled_at, m)
+    net = pnl_per_unit(t.side, r.price, r.mark, costs) - funding
     return TradeResult(
         t,
         TradeOutcome.OPEN,
@@ -192,6 +199,7 @@ def _open(r: _Running, costs: Costs, m: FundingModel) -> TradeResult:
         t.qty * funding,
         None,
         net / risk_per_unit(t.entry, t.stop, costs),
+        r.price,
     )
 
 
@@ -201,6 +209,7 @@ def _wait(r: _Running, month: _Month, costs: Costs, m: FundingModel) -> int | No
     long = t.side is Side.LONG
     start, stop = month.index(t.made_at), month.index(t.window_end)
     if start < stop:
+        r.seen = True
         h, low = month.h[start:stop], month.l[start:stop]
         if t.entry_kind is EntryKind.LIMIT:
             touch = low <= t.entry if long else h >= t.entry
@@ -213,6 +222,13 @@ def _wait(r: _Running, month: _Month, costs: Costs, m: FundingModel) -> int | No
             return None
         if i_e is not None:
             i = start + i_e
+            r.price = t.entry
+            if t.entry_kind is EntryKind.STOP:
+                opened = float(month.o[i])
+                if opened >= t.target if long else opened <= t.target:
+                    r.result = _unfilled(t, TradeOutcome.MISSED)
+                    return None
+                r.price = max(t.entry, opened) if long else min(t.entry, opened)
             r.filled_at = r.last = month.time(i)
             r.mark = float(month.c[i])
             # In the fill bar only the stop counts (stop first).
@@ -220,7 +236,7 @@ def _wait(r: _Running, month: _Month, costs: Costs, m: FundingModel) -> int | No
                 r.result = _closed(r, TradeOutcome.STOP, r.filled_at, t.stop, costs, m)
             return i + 1
     if month.end >= t.window_end:
-        r.result = _unfilled(t, TradeOutcome.EXPIRED)
+        r.result = _unfilled(t, TradeOutcome.EXPIRED if r.seen else TradeOutcome.UNKNOWN)
     return None
 
 
@@ -289,7 +305,12 @@ def simulate(
                 break
     for r in pending:
         r.result = (
-            _unfilled(r.trade, TradeOutcome.EXPIRED)
+            _unfilled(
+                r.trade,
+                TradeOutcome.EXPIRED
+                if r.seen and r.trade.window_end <= data_end
+                else TradeOutcome.UNKNOWN,
+            )
             if r.filled_at is None
             else _open(r, costs, funding)
         )

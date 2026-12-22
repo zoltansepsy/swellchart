@@ -28,7 +28,6 @@ from swellchart.backtest.replay import (
     run_chunk,
 )
 from swellchart.backtest.sources import ReplaySources
-from swellchart.data.exchanges import FundingRate
 from swellchart.data.step import LoadBars
 from swellchart.data.timeframes import DURATION
 from swellchart.domain import (
@@ -40,13 +39,13 @@ from swellchart.domain import (
     Timeframe,
     TradeOutcome,
 )
-from swellchart.pipeline import Step
+from swellchart.pipeline import BarClose, Step
 from swellchart.planner.plans import net_reward_to_risk
 from swellchart.planner.step import PlanStepError, PlanTrades
 from swellchart.settings import AnalysisSettings, UserSettings
-from swellchart.swings.step import DetectSwings
+from swellchart.swings.step import DetectSwings, SwingResult
 from swellchart.waves.refs import RawGap
-from swellchart.waves.step import SearchWaves
+from swellchart.waves.step import SearchWaves, WaveResult
 from swellchart.waves.synthetic import SyntheticSpec, generate
 from tests.backtest_fakes import (
     ALICE,
@@ -172,7 +171,9 @@ def test_a_small_synthetic_replay_has_known_outcomes() -> None:
         T0,
         None,
     )
-    report = build_report(run=run, trades=out.trades, scenarios=[], chunks=[], settings=analysis)
+    report = build_report(
+        run=run, trades=out.trades, scenarios=[], chunks=[], settings=analysis, spans=[]
+    )
     everything = report["plans"]["all"]
     assert (everything["plans"], everything["wins"], everything["losses"]) == (5, 1, 2)
     assert (everything["expired"], everything["missed"]) == (1, 1)
@@ -293,53 +294,135 @@ def made_by(out: ReplayOutput, t: datetime) -> tuple[Any, ...]:
 
 
 def test_no_look_ahead() -> None:
-    cut = START + timedelta(days=3)
-    full = synthetic_store()
-    truncated = synthetic_store()
-    for key, frame in list(truncated.bars.items()):
-        truncated.bars[key] = frame.filter(pl.col("ts_open") < cut)
-    crashed = synthetic_store()
-    for key, frame in list(crashed.bars.items()):
-        # Everything after the cut mirrored around the price there: a different future.
-        pivot = float(frame.filter(pl.col("ts_open") < cut)["c"][-1])
+    """All five timeframes with nesting and FVGs: everything after one moment is replaced, and
+    nothing the steps produced up to it may change."""
+    cut = LOOK_CUT
+    worlds = [look_ahead_world(cut, crashed=False), look_ahead_world(cut, crashed=True)]
+    assert worlds[0].gaps != worlds[1].gaps
+    job_ = job(
+        record_start=cut - timedelta(days=1),
+        record_end=cut,
+        warmup_days=1,
+        timeframes=ALL_TIMEFRAMES,
+        analysis={"data": {"analysis_lookback_bars": 200}, "waves": {"beam_width": 5}},
+        min_relative_confidence=0,
+        min_reward_to_risk=0.5,
+    )
+    runs = []
+    for world in worlds:
+        seen: list[tuple[Any, ...]] = []
+        out = replay_chunk(
+            job_,
+            sources(world.candles, gaps=world.gaps),
+            steps_factory=recording(seen),
+        )
+        runs.append((seen, out))
+    (seen, out), (seen_crashed, out_crashed) = runs
+    assert {entry[0] for entry in seen} == {Timeframe(t) for t in ALL_TIMEFRAMES}
+    searched = {e[0] for e in seen if e[2] == "searched" and e[4]}  # with counts
+    assert {Timeframe.M15, Timeframe.H1, Timeframe.H4, Timeframe.D1} <= searched
+    assert seen_crashed == seen
+    assert made_by(out_crashed, cut) == made_by(out, cut)
+    assert out.plans, "the run makes plans before the cut"
+
+
+ALL_TIMEFRAMES = ("15m", "1h", "4h", "1d", "1w")
+# A Monday, one hour in: the daily and the weekly bar both closed just before it.
+LOOK_CUT = datetime(2025, 3, 3, 1, 0, tzinfo=UTC)
+
+
+@dataclasses.dataclass
+class World:
+    candles: MemoryCandleStore
+    gaps: list[RawGap]
+
+
+def look_ahead_world(cut: datetime, *, crashed: bool) -> World:
+    """Eight weeks of history and a day after `cut`, every timeframe built from the same minutes,
+    and the FVGs of those bars. `crashed` mirrors every price after `cut` around the price there."""
+    wave = generate(
+        SyntheticSpec(
+            timeframe=Timeframe.H1,
+            bars=1500,
+            depth=3,
+            start_price=20_000,
+            size=0.3,
+            seed=3,
+            path_noise=1.0,
+            start=START,
+        )
+    )
+    minutes = minutes_of_bars(wave.bars, Timeframe.H1)
+    assert minutes["ts_open"][-1] > cut + timedelta(days=1)
+    minutes = minutes.filter(pl.col("ts_open") < cut + timedelta(days=1))
+    if crashed:
+        pivot = float(minutes.filter(pl.col("ts_open") < cut)["c"][-1])
         after = pl.col("ts_open") >= cut
-        crashed.bars[key] = frame.with_columns(
-            o=pl.when(after).then(2 * pivot - pl.col("o")).otherwise(pl.col("o")),
-            h=pl.when(after).then(2 * pivot - pl.col("l")).otherwise(pl.col("h")),
-            l=pl.when(after).then(2 * pivot - pl.col("h")).otherwise(pl.col("l")),
-            c=pl.when(after).then(2 * pivot - pl.col("c")).otherwise(pl.col("c")),
-        )
-    # The gap ledger and the funding history also hold the future in the full data.
-    price = float(full.frame(BINANCE, Timeframe.H1).filter(pl.col("ts_open") < cut)["c"][-1])
 
-    def fvg(gap_id: int, formed: datetime, filled: datetime | None) -> RawGap:
-        return RawGap(
-            gap_id,
-            BINANCE.id,
-            GapKind.FVG,
-            GapTier.PRIMARY,
-            Timeframe.H1,
-            formed,
-            filled,
-            price * 0.97,
-            price * 0.969,
-            price * 0.971,
-        )
+        def mirror(column: str, source: str) -> pl.Expr:
+            flipped = 2 * pivot - pl.col(source)
+            return pl.when(after).then(flipped).otherwise(pl.col(column)).alias(column)
 
-    known = [fvg(1, cut - timedelta(days=2), None)]
-    later = [fvg(1, cut - timedelta(days=2), cut + H), fvg(2, cut + H, None)]
-    early = [FundingRate(cut - timedelta(hours=h), 0.0001) for h in (16, 8)]
-    worlds = [
-        sources(full, gaps=later, funding={BYBIT.id: [*early, FundingRate(cut + 8 * H, 0.05)]}),
-        sources(truncated, gaps=known, funding={BYBIT.id: early}),
-        sources(crashed, gaps=later, funding={BYBIT.id: [*early, FundingRate(cut + 8 * H, -0.05)]}),
-    ]
-    job_ = pipeline_job(cut, runout_days=0)
-    runs = [replay_chunk(job_, world) for world in worlds]
-    reference = made_by(runs[0], cut)
-    assert reference[0], "the run makes plans before the cut"
-    assert made_by(runs[1], cut) == reference
-    assert made_by(runs[2], cut) == reference
+        minutes = minutes.with_columns(
+            mirror("o", "o"), mirror("h", "l"), mirror("l", "h"), mirror("c", "c")
+        )
+    candles = MemoryCandleStore()
+    candles.upsert(BINANCE.id, Timeframe.M1, minutes)
+    candles.upsert(BYBIT.id, Timeframe.M1, shifted(minutes, 10))
+    gaps: list[RawGap] = []
+    for name in ALL_TIMEFRAMES:
+        tf = Timeframe(name)
+        bars = bars_from_minutes(minutes, tf)
+        candles.upsert(BINANCE.id, tf, bars)
+        if tf is not Timeframe.W1:
+            gaps += fvgs(bars, tf, first_id=ALL_TIMEFRAMES.index(name) * 100_000)
+    return World(candles, gaps)
+
+
+def fvgs(bars: pl.DataFrame, tf: Timeframe, *, first_id: int) -> list[RawGap]:
+    """The bullish three-bar gaps of `bars`, with when price came back to each."""
+    rows = bars.select("ts_open", "h", "l").rows()
+    out: list[RawGap] = []
+    for i in range(2, len(rows)):
+        low, high = rows[i - 2][1], rows[i][2]
+        if high <= low:
+            continue
+        back = next((t for t, _, lo in rows[i + 1 :] if lo <= low), None)
+        out.append(
+            RawGap(
+                first_id + i,  # by the bar, so a different future cannot renumber the past
+                BINANCE.id,
+                GapKind.FVG,
+                GapTier.PRIMARY,
+                tf,
+                rows[i][0] + DURATION[tf],
+                None if back is None else back + DURATION[tf],
+                low,
+                low,
+                high,
+            )
+        )
+    return out
+
+
+def recording(seen: list[tuple[Any, ...]]) -> Callable[[ReplayContext], list[Step]]:
+    """The real steps, noting what the swings and waves steps gave at every close."""
+
+    class Recorded:
+        def __init__(self, step: Step) -> None:
+            self.step, self.name = step, step.name
+
+        def __call__(self, bar: BarClose) -> Any:
+            out = self.step(bar)
+            if isinstance(out, SwingResult):
+                seen.append((bar.timeframe, bar.as_of, "swings", out.levels))
+            elif isinstance(out, WaveResult):
+                seen.append(
+                    (bar.timeframe, bar.as_of, out.ran, out.reason, out.scenarios, out.events)
+                )
+            return out
+
+    return lambda ctx: [Recorded(s) for s in replay_steps(ctx)]
 
 
 def test_replay_covers_every_pipeline_step(monkeypatch: pytest.MonkeyPatch) -> None:

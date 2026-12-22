@@ -2,15 +2,16 @@
 
 Plans are grouped per setup type, confidence bucket and timeframe. A group's metrics:
 
-- `plans_per_month`: every plan made, over the run's months;
+- `plans_per_month`: every plan made, over the months the 1m data covers;
 - `win_rate`: trades that reached the first target, over closed trades (target or stop);
 - `avg_r`: the mean R of closed trades;
-- `expectancy_r`: R per plan made, counting plans that never filled as 0 and leaving open ones
-  out (their result is unknown);
+- `expectancy_r`: R per plan made, counting plans that never filled as 0 and leaving out the
+  open and the unknown ones (their result is not known);
 - `max_drawdown_r`: over closed trades in exit order.
 
 Counts are those that were ever shown: the share invalidated, and the share whose first target
-came before any invalidation (a tie counts as invalidated).
+came before any invalidation (a tie counts as invalidated). Both are shares of the resolved
+counts, which include counts superseded or dropped with neither outcome; `neither` says how many.
 """
 
 from __future__ import annotations
@@ -21,13 +22,15 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 import swellchart
+from swellchart.backtest.coverage import MonthSpan, covered_days, months_in
 from swellchart.backtest.model import ChunkRow, RunRow, ScenarioOutcome, TradeResult
 from swellchart.data.timeframes import ORDER
-from swellchart.domain import SetupType, Timeframe, TradeOutcome
+from swellchart.domain import ScenarioEnd, SetupType, Timeframe, TradeOutcome
 from swellchart.settings import AnalysisSettings, UserSettings
 
 REPORT_VERSION = 1
 _DAYS_PER_MONTH = 30.436875
+NO_BASIS_WARNING = 0.01  # the share of closes without a basis above which the report warns
 _CLOSED = (TradeOutcome.TARGET, TradeOutcome.STOP)
 
 
@@ -67,6 +70,7 @@ class PlanStats:
     open: int
     expired: int
     missed: int
+    unknown: int
     wins: int
     losses: int
     win_rate: float | None
@@ -102,7 +106,7 @@ def plan_stats(results: Sequence[TradeResult], months: float) -> PlanStats:
     ]
     count = {o: sum(1 for x in results if x.outcome is o) for o in TradeOutcome}
     total = sum(rs)
-    known = len(results) - count[TradeOutcome.OPEN]
+    known = len(results) - count[TradeOutcome.OPEN] - count[TradeOutcome.UNKNOWN]
     return PlanStats(
         plans=len(results),
         plans_per_month=len(results) / months if months > 0 else 0.0,
@@ -111,6 +115,7 @@ def plan_stats(results: Sequence[TradeResult], months: float) -> PlanStats:
         open=count[TradeOutcome.OPEN],
         expired=count[TradeOutcome.EXPIRED],
         missed=count[TradeOutcome.MISSED],
+        unknown=count[TradeOutcome.UNKNOWN],
         wins=len(wins),
         losses=len(losses),
         win_rate=len(wins) / len(closed) if closed else None,
@@ -135,10 +140,13 @@ class ScenarioStats:
     target_first: int
     share_invalidated: float | None
     share_target_first: float | None
+    superseded: int
+    dropped: int
+    neither: int  # resolved with neither outcome
 
 
 def scenario_stats(rows: Sequence[ScenarioOutcome]) -> ScenarioStats:
-    invalidated = target_first = unresolved = 0
+    invalidated = target_first = unresolved = neither = 0
     for s in rows:
         reached = s.target_hit_at is not None and (
             s.invalidated_at is None or s.target_hit_at < s.invalidated_at
@@ -147,6 +155,7 @@ def scenario_stats(rows: Sequence[ScenarioOutcome]) -> ScenarioStats:
         invalidated += invalid
         target_first += reached
         unresolved += s.open and not reached and not invalid
+        neither += not s.open and not reached and not invalid
     resolved = len(rows) - unresolved
     return ScenarioStats(
         scenarios=len(rows),
@@ -156,7 +165,59 @@ def scenario_stats(rows: Sequence[ScenarioOutcome]) -> ScenarioStats:
         target_first=target_first,
         share_invalidated=invalidated / resolved if resolved else None,
         share_target_first=target_first / resolved if resolved else None,
+        superseded=sum(1 for s in rows if s.ended is ScenarioEnd.SUPERSEDED),
+        dropped=sum(1 for s in rows if s.ended is ScenarioEnd.DROPPED),
+        neither=neither,
     )
+
+
+class MixedEnginesError(RuntimeError):
+    """The chunks of a run were replayed by different engine versions: they are not combined."""
+
+
+def _coverage(
+    run: RunRow, chunks: Sequence[ChunkRow], spans: Sequence[MonthSpan]
+) -> tuple[float, list[dict[str, Any]]]:
+    """The covered days of the run's range, and what each year of it had."""
+    total, years = 0.0, []
+    for c in chunks:
+        days = covered_days(spans, c.record_start, c.record_end)
+        total += days
+        months = months_in(c.record_start, c.record_end)
+        have = {s.month for s in spans if s.last > c.record_start and s.first < c.record_end}
+        summary = c.summary or {}
+        years.append(
+            {
+                "year": c.year,
+                "months_in_range": len(months),
+                "months_with_data": sum(1 for m in months if m in have),
+                "missing_months": [f"{m:%Y-%m}" for m in months if m not in have],
+                "covered_days": round(days, 2),
+                "closes": summary.get("closes_recorded", 0),
+                "closes_without_basis": summary.get("closes_without_basis", 0),
+            }
+        )
+    return total, years
+
+
+def _warnings(run: RunRow, years: Sequence[dict[str, Any]]) -> list[str]:
+    out = []
+    if reason := run.request.get("trim_reason"):
+        out.append(str(reason))
+    if missing := [m for y in years for m in y["missing_months"]]:
+        shown = ", ".join(missing[:12]) + (f" and {len(missing) - 12} more" if missing[12:] else "")
+        out.append(
+            f"No 1m data for {shown}: no plan could be made or simulated there, and plans per "
+            "month leaves that time out."
+        )
+    closes = sum(y["closes"] for y in years)
+    without = sum(y["closes_without_basis"] for y in years)
+    if without > closes * NO_BASIS_WARNING:
+        out.append(
+            f"{without} of {closes} bar closes had no price basis (no recent 1m bar of both "
+            "series): no plan could be made there."
+        )
+    return out
 
 
 def build_report(
@@ -166,9 +227,16 @@ def build_report(
     scenarios: Sequence[ScenarioOutcome],
     chunks: Sequence[ChunkRow],
     settings: AnalysisSettings,
+    spans: Sequence[MonthSpan],
 ) -> dict[str, Any]:
-    """The `backtest_run.report` JSON. Groups with no rows are left out."""
-    months = (run.end - run.start).days / _DAYS_PER_MONTH
+    """The `backtest_run.report` JSON. Groups with no rows are left out. `spans` are the covered
+    1m data (`coverage.covered`)."""
+    versions = {c.engine_version for c in chunks}
+    if len(versions) > 1:
+        names = ", ".join(sorted(str(v) for v in versions))
+        raise MixedEnginesError(f"the years were replayed by different engines: {names}")
+    days, years = _coverage(run, chunks, spans)
+    months = days / _DAYS_PER_MONTH
     bounds = settings.backtest.confidence_buckets
     labels = bucket_labels(bounds)
     risk = UserSettings.from_overrides(run.user_settings).risk
@@ -197,6 +265,11 @@ def build_report(
         for tf in timeframes
         if (group := [x for x in trades if x.trade.timeframe is tf])
     }
+    by_confidence = {
+        label: plans(group)
+        for label in labels
+        if (group := [x for x in trades if bucket_label(x.trade.confidence, bounds) == label])
+    }
 
     scen_tf: dict[str, Any] = {}
     scen_tf_conf: dict[str, Any] = {}
@@ -219,14 +292,22 @@ def build_report(
     proxy_times = [c.summary.get("perp_first_minute") for c in chunks if c.summary is not None]
     return {
         "version": REPORT_VERSION,
-        "engine_version": swellchart.ENGINE_VERSION,
+        "engine_version": next(iter(versions), None) or swellchart.ENGINE_VERSION,
         "instrument": run.instrument,
         "plan_instrument": run.plan_instrument,
         "range": {
             "start": run.start.isoformat(),
             "end": run.end.isoformat(),
-            "months": round(months, 2),
+            "months": round(months, 2),  # of covered data
+            "covered_days": round(days, 2),
         },
+        "requested": {
+            "start": run.request.get("requested_start", run.start.isoformat()),
+            "end": run.request.get("requested_end", run.end.isoformat()),
+        },
+        "trim_reason": run.request.get("trim_reason"),
+        "coverage": years,
+        "warnings": _warnings(run, years),
         "equity_usd": run.equity_usd,
         "costs": {"fee_per_side": risk.fee_per_side, "slippage": risk.slippage},
         "confidence_buckets": list(bounds),
@@ -236,6 +317,7 @@ def build_report(
             "by_setup": by_setup,
             "by_setup_and_confidence": by_setup_and_confidence,
             "by_timeframe": by_timeframe,
+            "by_confidence": by_confidence,
             "proxy": plans([x for x in trades if x.trade.proxy]),
         },
         "scenarios": {
@@ -245,6 +327,12 @@ def build_report(
             "by_timeframe_and_confidence": scen_tf_conf,
         },
         "chunks": [
-            {"year": c.year, "status": c.status.value, "summary": c.summary} for c in chunks
+            {
+                "year": c.year,
+                "status": c.status.value,
+                "engine_version": c.engine_version,
+                "summary": c.summary,
+            }
+            for c in chunks
         ],
     }

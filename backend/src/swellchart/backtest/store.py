@@ -77,10 +77,22 @@ class BacktestStore(Protocol):
     # One run -----------------------------------------------------------------------------------
     def heartbeat(self, user_id: UUID, run_id: int, now: datetime) -> None: ...
 
+    def status(self, user_id: UUID, run_id: int) -> BacktestStatus | None:
+        """What the run's workers poll to notice a cancellation."""
+        ...
+
+    def cancel(
+        self, user_id: UUID, run_id: int, now: datetime, *, any_user: bool = False
+    ) -> tuple[bool, BacktestStatus] | None:
+        """Cancel a queued or running run of `user_id` (`any_user`: an admin, anyone's). Returns
+        (cancelled now, the run's status), or None when the caller has no such run."""
+        ...
+
     def ensure_chunks(
-        self, user_id: UUID, run_id: int, chunks: Sequence[ChunkSpec]
+        self, user_id: UUID, run_id: int, chunks: Sequence[ChunkSpec], engine_version: str
     ) -> list[ChunkRow]:
-        """Create the missing chunks and reset the unfinished ones; succeeded ones are kept."""
+        """Create the missing chunks and reset the others. A succeeded one is kept only when
+        `engine_version` replayed it: one report never combines two engines."""
         ...
 
     def chunk_progress(
@@ -88,7 +100,13 @@ class BacktestStore(Protocol):
     ) -> None: ...
 
     def save_chunk(
-        self, user_id: UUID, run_id: int, year: int, out: ChunkOutput, now: datetime
+        self,
+        user_id: UUID,
+        run_id: int,
+        year: int,
+        out: ChunkOutput,
+        engine_version: str,
+        now: datetime,
     ) -> None:
         """Replaces the chunk's rows as a whole, so a redone chunk is not duplicated."""
         ...
@@ -194,7 +212,7 @@ def trade_row(x: TradeResult, run_id: int, user_id: UUID, year: int) -> tuple[An
         x.r,
         x.funding_usd,
         x.pnl_usd,
-        Jsonb({"mark_r": x.mark_r}),
+        Jsonb({"mark_r": x.mark_r, "fill_price": x.fill_price}),
     )
 
 
@@ -229,6 +247,7 @@ def trade_from_row(r: dict[str, Any]) -> TradeResult:
         r["funding_usd"],
         r["pnl_usd"],
         r["detail"].get("mark_r"),
+        r["detail"].get("fill_price"),
     )
 
 
@@ -275,16 +294,21 @@ def scenario_from_row(r: dict[str, Any]) -> ScenarioOutcome:
     )
 
 
-_RUN_SELECT = (
+_RUN_COLUMNS = (
     "select r.id, r.user_id, r.status, i.key as instrument, p.key as plan_instrument, "
-    "r.range_start, r.range_end, r.equity_usd, r.analysis_settings, r.user_settings, "
-    "r.engine_version, r.chunks_total, r.chunks_done, r.attempts, r.report, r.error, "
-    "r.created_at, r.started_at, r.heartbeat_at, r.finished_at from backtest_run r "
+    "r.range_start, r.range_end, r.equity_usd, {heavy}, r.engine_version, r.chunks_total, "
+    "r.chunks_done, r.attempts, r.request, r.error, r.created_at, r.started_at, "
+    "r.heartbeat_at, r.finished_at from backtest_run r "
     "join instrument i on i.id = r.instrument_id join instrument p on p.id = r.plan_instrument_id"
+)
+_RUN_SELECT = _RUN_COLUMNS.format(heavy="r.analysis_settings, r.user_settings, r.report")
+# The list shows neither the settings snapshots nor the report, which are large.
+_LIST_SELECT = _RUN_COLUMNS.format(
+    heavy="'{}'::jsonb as analysis_settings, '{}'::jsonb as user_settings, null::jsonb as report"
 )
 _CHUNK_SELECT = (
     "select year, record_start, record_end, status, progress, summary, error, started_at, "
-    "finished_at from backtest_chunk"
+    "finished_at, engine_version from backtest_chunk"
 )
 
 
@@ -310,6 +334,7 @@ def _run(r: dict[str, Any]) -> RunRow:
         started_at=r["started_at"],
         heartbeat_at=r["heartbeat_at"],
         finished_at=r["finished_at"],
+        request=r["request"],
     )
 
 
@@ -324,6 +349,7 @@ def _chunk(r: dict[str, Any]) -> ChunkRow:
         r["error"],
         r["started_at"],
         r["finished_at"],
+        r["engine_version"],
     )
 
 
@@ -331,6 +357,22 @@ def _rows(conn: Connection[Any], sql: str, params: list[Any]) -> list[dict[str, 
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(sql, params)
         return cur.fetchall()
+
+
+# A chunk's row may change only while its run is running: never after a cancellation or failure.
+_RUNNING = (
+    "exists (select 1 from backtest_run r where r.id = backtest_chunk.run_id "
+    "and r.status = 'running')"
+)
+
+
+def _close_chunks(conn: Connection[Any], run_ids: list[int], error: str, now: datetime) -> None:
+    """No year of a run that ended unsuccessfully stays pending or running."""
+    conn.execute(
+        "update backtest_chunk set status = 'failed', error = %s, finished_at = %s, "
+        "updated_at = %s where run_id = any(%s::bigint[]) and status in ('pending', 'running')",
+        [error, now, now, run_ids],
+    )
 
 
 def _event(conn: Connection[Any], user_id: UUID, run_id: int, kind: str, **payload: Any) -> None:
@@ -359,8 +401,8 @@ class PostgresBacktestStore:
                 row = conn.execute(
                     "insert into backtest_run (user_id, instrument_id, plan_instrument_id, "
                     "range_start, range_end, equity_usd, analysis_settings, user_settings, "
-                    "engine_version, created_at) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-                    "returning id",
+                    "engine_version, created_at, request) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
                     [
                         user_id,
                         new.instrument_id,
@@ -372,6 +414,7 @@ class PostgresBacktestStore:
                         Jsonb(new.user_settings),
                         new.engine_version,
                         now,
+                        Jsonb(new.request),
                     ],
                 ).fetchone()
                 assert row is not None  # noqa: S101
@@ -400,7 +443,7 @@ class PostgresBacktestStore:
         with exact_connection(self._pool()) as conn:
             rows = _rows(
                 conn,
-                f"{_RUN_SELECT} where r.user_id = %s order by r.created_at desc, r.id desc "
+                f"{_LIST_SELECT} where r.user_id = %s order by r.created_at desc, r.id desc "
                 "limit %s",
                 [user_id, limit],
             )
@@ -443,6 +486,7 @@ class PostgresBacktestStore:
                 "returning id, user_id",
                 [error, now, cutoff, max_attempts],
             ).fetchall()
+            _close_chunks(conn, [r[0] for r in failed], error, now)
             for run_id, user_id in failed:
                 _event(conn, user_id, run_id, "failed", error=error)
         return len(requeued) + len(failed)
@@ -455,8 +499,38 @@ class PostgresBacktestStore:
                 [now, run_id, user_id],
             )
 
+    def status(self, user_id: UUID, run_id: int) -> BacktestStatus | None:
+        with exact_connection(self._pool()) as conn:
+            row = conn.execute(
+                "select status from backtest_run where id = %s and user_id = %s",
+                [run_id, user_id],
+            ).fetchone()
+        return None if row is None else BacktestStatus(row[0])
+
+    def cancel(
+        self, user_id: UUID, run_id: int, now: datetime, *, any_user: bool = False
+    ) -> tuple[bool, BacktestStatus] | None:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            row = conn.execute(
+                "select user_id, status from backtest_run "
+                "where id = %s and (%s or user_id = %s) for update",
+                [run_id, any_user, user_id],
+            ).fetchone()
+            if row is None:
+                return None
+            owner, status = row[0], BacktestStatus(row[1])
+            if status not in (BacktestStatus.QUEUED, BacktestStatus.RUNNING):
+                return False, status
+            conn.execute(
+                "update backtest_run set status = 'cancelled', finished_at = %s where id = %s",
+                [now, run_id],
+            )
+            _close_chunks(conn, [run_id], "The run was cancelled", now)
+            _event(conn, owner, run_id, "cancelled")
+        return True, BacktestStatus.CANCELLED
+
     def ensure_chunks(
-        self, user_id: UUID, run_id: int, chunks: Sequence[ChunkSpec]
+        self, user_id: UUID, run_id: int, chunks: Sequence[ChunkSpec], engine_version: str
     ) -> list[ChunkRow]:
         with exact_connection(self._pool()) as conn, conn.transaction():
             for c in chunks:
@@ -467,13 +541,16 @@ class PostgresBacktestStore:
                 )
             conn.execute(
                 "update backtest_chunk set status = 'pending', progress = 0, error = null, "
-                "started_at = null, finished_at = null, updated_at = now() "
-                "where run_id = %s and user_id = %s and status <> 'succeeded'",
-                [run_id, user_id],
+                "summary = null, engine_version = null, started_at = null, finished_at = null, "
+                "updated_at = now() where run_id = %s and user_id = %s "
+                "and (status <> 'succeeded' or engine_version <> %s)",
+                [run_id, user_id, engine_version],
             )
             conn.execute(
-                "update backtest_run set chunks_total = %s where id = %s and user_id = %s",
-                [len(chunks), run_id, user_id],
+                "update backtest_run set chunks_total = %s, chunks_done = (select count(*) "
+                "from backtest_chunk where run_id = %s and status = 'succeeded') "
+                "where id = %s and user_id = %s",
+                [len(chunks), run_id, run_id, user_id],
             )
             rows = _rows(
                 conn,
@@ -489,17 +566,32 @@ class PostgresBacktestStore:
             done = conn.execute(
                 "update backtest_chunk set status = 'running', progress = %s, "
                 "started_at = coalesce(started_at, %s), updated_at = %s "
-                "where run_id = %s and user_id = %s and year = %s and status <> 'succeeded'",
+                "where run_id = %s and user_id = %s and year = %s and status <> 'succeeded' "
+                f"and {_RUNNING}",
                 [fraction, now, now, run_id, user_id, year],
             )
             if done.rowcount:
                 _event(conn, user_id, run_id, "progress", year=year, chunk_progress=fraction)
 
     def save_chunk(
-        self, user_id: UUID, run_id: int, year: int, out: ChunkOutput, now: datetime
+        self,
+        user_id: UUID,
+        run_id: int,
+        year: int,
+        out: ChunkOutput,
+        engine_version: str,
+        now: datetime,
     ) -> None:
         key = [run_id, user_id, year]
         with exact_connection(self._pool()) as conn, conn.transaction():
+            # Locked so that a cancellation cannot land between this check and the writes.
+            running = conn.execute(
+                "select 1 from backtest_run where id = %s and user_id = %s "
+                "and status = 'running' for update",
+                [run_id, user_id],
+            ).fetchone()
+            if running is None:
+                return
             for table in ("backtest_trade", "backtest_scenario"):
                 conn.execute(
                     f"delete from {table} where run_id = %s and user_id = %s and year = %s", key
@@ -517,9 +609,10 @@ class PostgresBacktestStore:
                         copy.write_row(scenario_row(s, run_id, user_id, year))
             conn.execute(
                 "update backtest_chunk set status = 'succeeded', progress = 1, summary = %s, "
-                "error = null, started_at = coalesce(started_at, %s), finished_at = %s, "
-                "updated_at = %s where run_id = %s and user_id = %s and year = %s",
-                [Jsonb(out.summary), now, now, now, *key],
+                "engine_version = %s, error = null, started_at = coalesce(started_at, %s), "
+                "finished_at = %s, updated_at = %s "
+                "where run_id = %s and user_id = %s and year = %s",
+                [Jsonb(out.summary), engine_version, now, now, now, *key],
             )
             row = conn.execute(
                 "update backtest_run set chunks_done = (select count(*) from backtest_chunk "
@@ -546,7 +639,7 @@ class PostgresBacktestStore:
             conn.execute(
                 "update backtest_chunk set status = 'failed', error = %s, finished_at = %s, "
                 "updated_at = %s where run_id = %s and user_id = %s and year = %s "
-                "and status <> 'succeeded'",
+                f"and status <> 'succeeded' and {_RUNNING}",
                 [error[:ERROR_MAX], now, now, run_id, user_id, year],
             )
 
@@ -587,6 +680,7 @@ class PostgresBacktestStore:
                 [error, now, run_id, user_id],
             )
             if done.rowcount:
+                _close_chunks(conn, [run_id], "The run failed before this year finished", now)
                 _event(conn, user_id, run_id, "failed", error=error)
 
 

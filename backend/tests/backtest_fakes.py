@@ -6,11 +6,12 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import polars as pl
 
+from swellchart.backtest.coverage import MonthSpan, merge_spans, months_in
 from swellchart.backtest.model import (
     ChunkJob,
     ChunkOutput,
@@ -23,6 +24,7 @@ from swellchart.backtest.model import (
 )
 from swellchart.backtest.sources import ReplaySources
 from swellchart.backtest.store import ActiveRunExists
+from swellchart.data.archive import next_month
 from swellchart.data.exchanges import FundingRate
 from swellchart.data.frame import CANDLE_SCHEMA, Instrument
 from swellchart.data.history import OneMinuteHistory
@@ -349,6 +351,7 @@ class MemoryBacktestStore:
             None,
             None,
             None,
+            new.request,
         )
         self.runs[run.id] = run
         self._event(user_id, run.id, "queued", status="queued")
@@ -364,7 +367,8 @@ class MemoryBacktestStore:
     def list_runs(self, user_id: uuid.UUID, limit: int) -> list[RunRow]:
         self.user_ids.append(user_id)
         mine = [r for r in self.runs.values() if r.user_id == user_id]
-        return sorted(mine, key=lambda r: (r.created_at, r.id), reverse=True)[:limit]
+        newest = sorted(mine, key=lambda r: (r.created_at, r.id), reverse=True)[:limit]
+        return [replace(r, analysis_settings={}, user_settings={}, report=None) for r in newest]
 
     def claim(self, now: datetime, engine_version: str) -> RunRow | None:
         queued = [r for r in self.runs.values() if r.status is BacktestStatus.QUEUED]
@@ -407,13 +411,50 @@ class MemoryBacktestStore:
         if run is not None and run.status is BacktestStatus.RUNNING:
             self.runs[run_id] = replace(run, heartbeat_at=now)
 
+    def status(self, user_id: uuid.UUID, run_id: int) -> BacktestStatus | None:
+        self.user_ids.append(user_id)
+        run = self._mine(user_id, run_id)
+        return None if run is None else run.status
+
+    def cancel(
+        self, user_id: uuid.UUID, run_id: int, now: datetime, *, any_user: bool = False
+    ) -> tuple[bool, BacktestStatus] | None:
+        self.user_ids.append(user_id)
+        run = self.runs.get(run_id) if any_user else self._mine(user_id, run_id)
+        if run is None:
+            return None
+        if run.status not in (BacktestStatus.QUEUED, BacktestStatus.RUNNING):
+            return False, run.status
+        self.runs[run_id] = replace(run, status=BacktestStatus.CANCELLED, finished_at=now)
+        self._close_chunks(run_id, "The run was cancelled", now)
+        self._event(run.user_id, run_id, "cancelled")
+        return True, BacktestStatus.CANCELLED
+
+    def _close_chunks(self, run_id: int, error: str, now: datetime) -> None:
+        for key, c in list(self.chunks.items()):
+            if key[0] == run_id and c.status in (ChunkStatus.PENDING, ChunkStatus.RUNNING):
+                self.chunks[key] = replace(
+                    c, status=ChunkStatus.FAILED, error=error, finished_at=now
+                )
+
+    def _running(self, run_id: int) -> bool:
+        return self.runs[run_id].status is BacktestStatus.RUNNING
+
     def ensure_chunks(
-        self, user_id: uuid.UUID, run_id: int, chunks: Sequence[ChunkSpec]
+        self,
+        user_id: uuid.UUID,
+        run_id: int,
+        chunks: Sequence[ChunkSpec],
+        engine_version: str,
     ) -> list[ChunkRow]:
         self.user_ids.append(user_id)
         for c in chunks:
             old = self.chunks.get((run_id, c.year))
-            if old is None or old.status is not ChunkStatus.SUCCEEDED:
+            if (
+                old is None
+                or old.status is not ChunkStatus.SUCCEEDED
+                or old.engine_version != engine_version
+            ):
                 self.chunks[(run_id, c.year)] = ChunkRow(
                     c.year,
                     c.record_start,
@@ -425,7 +466,12 @@ class MemoryBacktestStore:
                     None,
                     None,
                 )
-        self.runs[run_id] = replace(self.runs[run_id], chunks_total=len(chunks))
+        done = sum(
+            1
+            for (i, _), c in self.chunks.items()
+            if i == run_id and c.status is ChunkStatus.SUCCEEDED
+        )
+        self.runs[run_id] = replace(self.runs[run_id], chunks_total=len(chunks), chunks_done=done)
         return [c for (i, _), c in sorted(self.chunks.items()) if i == run_id]
 
     def chunk_progress(
@@ -433,16 +479,24 @@ class MemoryBacktestStore:
     ) -> None:
         self.user_ids.append(user_id)
         c = self.chunks[(run_id, year)]
-        if c.status is not ChunkStatus.SUCCEEDED:
+        if c.status is not ChunkStatus.SUCCEEDED and self._running(run_id):
             self.chunks[(run_id, year)] = replace(
                 c, status=ChunkStatus.RUNNING, progress=fraction, started_at=c.started_at or now
             )
             self._event(user_id, run_id, "progress", year=year, chunk_progress=fraction)
 
     def save_chunk(
-        self, user_id: uuid.UUID, run_id: int, year: int, out: ChunkOutput, now: datetime
+        self,
+        user_id: uuid.UUID,
+        run_id: int,
+        year: int,
+        out: ChunkOutput,
+        engine_version: str,
+        now: datetime,
     ) -> None:
         self.user_ids.append(user_id)
+        if not self._running(run_id):
+            return
         self.trades[(run_id, year)] = out.trades
         self.scenarios[(run_id, year)] = out.scenarios
         c = self.chunks[(run_id, year)]
@@ -451,6 +505,7 @@ class MemoryBacktestStore:
             status=ChunkStatus.SUCCEEDED,
             progress=1,
             summary=out.summary,
+            engine_version=engine_version,
             error=None,
             finished_at=now,
         )
@@ -476,7 +531,7 @@ class MemoryBacktestStore:
     ) -> None:
         self.user_ids.append(user_id)
         c = self.chunks[(run_id, year)]
-        if c.status is not ChunkStatus.SUCCEEDED:
+        if c.status is not ChunkStatus.SUCCEEDED and self._running(run_id):
             self.chunks[(run_id, year)] = replace(
                 c, status=ChunkStatus.FAILED, error=error, finished_at=now
             )
@@ -511,4 +566,43 @@ class MemoryBacktestStore:
             self.runs[run_id] = replace(
                 run, status=BacktestStatus.FAILED, error=error[:2000], finished_at=now
             )
+            self._close_chunks(run_id, "The run failed before this year finished", now)
             self._event(user_id, run_id, "failed", error=error[:2000])
+
+
+class MemoryCoverageReader:
+    """`CoverageReader` over the memory candle store's 1m bars, or over spans given by key."""
+
+    def __init__(
+        self,
+        candles: MemoryCandleStore | None = None,
+        spans: Mapping[str, Sequence[MonthSpan]] | None = None,
+    ) -> None:
+        self._candles = candles
+        self._spans = spans
+
+    def minute_spans(self, key: str) -> list[MonthSpan]:
+        if self._spans is not None:
+            return list(self._spans.get(key, ()))
+        assert self._candles is not None
+        ids = {i.key: i.id for i in self._candles.instruments()}
+        frame = self._candles.read_candles(
+            ids[key], Timeframe.M1, start=None, end=None, limit=2**31 - 1
+        )
+        spans = [
+            MonthSpan(ts.date().replace(day=1), ts, ts + _MINUTE)
+            for ts in frame["ts_open"].to_list()
+        ]
+        return merge_spans(spans)
+
+
+def month_spans(first: datetime, last: datetime) -> list[MonthSpan]:
+    """Unbroken 1m data from `first` to `last`."""
+    return [
+        MonthSpan(
+            month,
+            max(first, datetime(month.year, month.month, 1, tzinfo=UTC)),
+            min(last, next_month(datetime(month.year, month.month, 1, tzinfo=UTC))),
+        )
+        for month in months_in(first, last)
+    ]

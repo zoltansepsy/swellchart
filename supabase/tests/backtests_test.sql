@@ -1,7 +1,7 @@
 -- Backtests (#28): what the database itself guarantees (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(44);
+select plan(49);
 
 insert into auth.users (id, instance_id, aud, role, email, encrypted_password) values
   ('11111111-1111-4111-8111-111111111111', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'owner@example.com', 'h'),
@@ -121,6 +121,12 @@ select lives_ok($q$insert into backtest_trade (run_id, user_id, year, plan_id, s
 select id, '11111111-1111-4111-8111-111111111111', 2024, 2, 's1', '1h', 'wave_3', 'long', 'limit', false, 0.5, false,
   '2024-01-01', '2024-03-01', 100, 90, 120, 2, 1, 10, 'open', '2024-02-01', null, null, null, null
 from backtest_run where user_id = '11111111-1111-4111-8111-111111111111'$q$, 'an open trade');
+select lives_ok($q$insert into backtest_trade (run_id, user_id, year, plan_id, scenario_id, tf, setup_type, side,
+  entry_kind, counter_trend, confidence, proxy, made_at, window_end, entry, stop, target, rr_planned,
+  qty, risk_usd, outcome)
+select id, '11111111-1111-4111-8111-111111111111', 2024, 3, 's1', '1h', 'wave_3', 'long', 'limit', false, 0.5, false,
+  '2024-01-01', '2024-03-01', 100, 90, 120, 2, 1, 10, 'unknown'
+from backtest_run where user_id = '11111111-1111-4111-8111-111111111111'$q$, 'an unknown outcome was never filled');
 select throws_ok($q$insert into backtest_scenario (run_id, user_id, year, scenario_id, tf, degree, pattern, direction,
   created_at, shown_at, confidence, best_rank, ended, ended_at, open)
 select id, '11111111-1111-4111-8111-111111111111', 2024, 's2', '1h', 'Minor', 'impulse', 'up', '2024-01-02', '2024-01-02', 0.5, 1,
@@ -152,5 +158,18 @@ select is_empty($$select 1 from backtest_run where user_id = '11111111-1111-4111
 select is_empty($$select 1 from backtest_chunk where user_id = '11111111-1111-4111-8111-111111111111'$$, 'removing the user removes their backtest_chunk');
 select is_empty($$select 1 from backtest_trade where user_id = '11111111-1111-4111-8111-111111111111'$$, 'removing the user removes their backtest_trade');
 select is_empty($$select 1 from backtest_scenario where user_id = '11111111-1111-4111-8111-111111111111'$$, 'removing the user removes their backtest_scenario');
+-- Cancellation, unknown outcomes and the engine of a finished year -----------------------------
+
+select lives_ok($q$update backtest_run set status = 'cancelled', finished_at = now()
+  where user_id = '22222222-2222-4222-8222-222222222222'$q$, 'a run can be cancelled');
+select throws_ok($q$update backtest_run set finished_at = null
+  where user_id = '22222222-2222-4222-8222-222222222222'$q$, '23514', null, 'a cancelled run has ended');
+select lives_ok($q$insert into backtest_chunk (run_id, user_id, year, record_start, record_end)
+select id, user_id, 2024, '2024-01-01', '2024-06-01' from backtest_run
+where user_id = '22222222-2222-4222-8222-222222222222'$q$, 'a pending year');
+select throws_ok($q$update backtest_chunk set status = 'succeeded', progress = 1, summary = '{}',
+  finished_at = now() where user_id = '22222222-2222-4222-8222-222222222222'$q$, '23514', null,
+  'a finished year records its engine');
+
 select * from finish();
 rollback;

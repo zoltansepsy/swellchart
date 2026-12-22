@@ -21,12 +21,13 @@ from swellchart.domain import (
     Degree,
     Direction,
     Pattern,
+    ScenarioEnd,
     SetupType,
     Timeframe,
     TradeOutcome,
 )
 from swellchart.settings import AnalysisSettings, UserSettings
-from tests.backtest_fakes import ALICE
+from tests.backtest_fakes import ALICE, month_spans
 from tests.test_backtest_simulate import trade
 
 T0 = datetime(2024, 1, 1, tzinfo=UTC)
@@ -178,6 +179,7 @@ def test_the_report_groups_in_enum_order_and_leaves_empty_groups_out() -> None:
         scenarios=[outcome(tf=Timeframe.H4), outcome(tf=Timeframe.H1)],
         chunks=[chunk, replace(chunk, year=2025, summary={"perp_first_minute": "2024-01-05"})],
         settings=AnalysisSettings.from_overrides(run.analysis_settings),
+        spans=[],
     )
     assert report["version"] == 1
     assert report["proxy_until"] == "2024-01-05"
@@ -189,3 +191,67 @@ def test_the_report_groups_in_enum_order_and_leaves_empty_groups_out() -> None:
     assert list(report["scenarios"]["by_timeframe"]) == ["1h", "4h"]
     assert report["scenarios"]["by_confidence"]["0.35-0.5"]["scenarios"] == 2
     assert [c["year"] for c in report["chunks"]] == [2024, 2025]
+
+
+def test_per_month_figures_use_the_covered_time_only_and_the_holes_are_reported() -> None:
+    year = datetime(2024, 1, 1, tzinfo=UTC)
+    run = replace(run_row(), start=date(2024, 1, 1), end=date(2025, 1, 1),
+                  request={"requested_start": "2018-01-01", "trim_reason": "Trimmed."})  # fmt: skip
+    chunk = ChunkRow(
+        2024,
+        year,
+        datetime(2025, 1, 1, tzinfo=UTC),
+        ChunkStatus.SUCCEEDED,
+        1,
+        {"closes_recorded": 100, "closes_without_basis": 40},
+        None,
+        year,
+        year,
+        "test",
+    )
+    # January and March only.
+    spans = [
+        *month_spans(year, datetime(2024, 2, 1, tzinfo=UTC)),
+        *month_spans(datetime(2024, 3, 1, tzinfo=UTC), datetime(2024, 4, 1, tzinfo=UTC)),
+    ]
+    trades = [result(TradeOutcome.STOP, -1), result(TradeOutcome.UNKNOWN)]
+    report = build_report(
+        run=run,
+        trades=trades,
+        scenarios=[],
+        chunks=[chunk],
+        settings=AnalysisSettings(),
+        spans=spans,
+    )
+    everything = report["plans"]["all"]
+    assert report["range"]["covered_days"] == 62
+    assert everything["plans_per_month"] == pytest.approx(2 / (62 / 30.436875))
+    # The unknown plan is counted and left out of expectancy.
+    assert (everything["plans"], everything["unknown"], everything["expectancy_r"]) == (2, 1, -1)
+    assert report["plans"]["by_confidence"]["0.5-0.65"]["plans"] == 2
+    (only,) = report["coverage"]
+    assert (only["months_in_range"], only["months_with_data"]) == (12, 2)
+    assert only["missing_months"][:2] == ["2024-02", "2024-04"]
+    assert (only["closes"], only["closes_without_basis"]) == (100, 40)
+    assert report["requested"] == {"start": "2018-01-01", "end": "2025-01-01"}
+    trimmed, holes, basis = report["warnings"]
+    assert trimmed == "Trimmed."
+    assert "2024-02" in holes
+    assert basis.startswith("40 of 100 bar closes")
+
+
+def test_superseded_dropped_and_neither_are_counted() -> None:
+    def ended(how: ScenarioEnd, at: datetime | None = None) -> ScenarioOutcome:
+        return replace(
+            outcome(), ended=how, ended_at=T0, open=False, target_hit_at=None, invalidated_at=at
+        )
+
+    stats = scenario_stats(
+        [
+            ended(ScenarioEnd.SUPERSEDED),
+            ended(ScenarioEnd.DROPPED),
+            ended(ScenarioEnd.INVALIDATED, T0),
+        ]
+    )
+    assert (stats.resolved, stats.superseded, stats.dropped, stats.neither) == (3, 1, 1, 2)
+    assert stats.share_invalidated == pytest.approx(1 / 3)

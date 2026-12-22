@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
@@ -57,6 +57,8 @@ class ReplayStats:
     peak_rss_mb: int
     replay_end: datetime
     perp_first_minute: datetime | None
+    closes_recorded: int = 0  # closes inside the record range
+    closes_without_basis: int = 0  # of those, without a minute both series have: no plan there
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +117,7 @@ class TradeResult:
     funding_usd: float | None
     pnl_usd: float | None
     mark_r: float | None  # open only: R at the last close seen
+    fill_price: float | None = None  # filled only: the entry, or the open that gapped past it
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +144,8 @@ class NewRun:
     analysis_settings: dict[str, Any]
     user_settings: dict[str, Any]
     engine_version: str
+    # What was asked for, why the range differs from it and the estimated duration.
+    request: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +170,7 @@ class RunRow:
     started_at: datetime | None
     heartbeat_at: datetime | None
     finished_at: datetime | None
+    request: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,3 +184,4 @@ class ChunkRow:
     error: str | None
     started_at: datetime | None
     finished_at: datetime | None
+    engine_version: str | None = None

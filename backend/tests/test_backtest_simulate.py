@@ -17,6 +17,7 @@ from swellchart.backtest.simulate import (
     FundingModel,
     funding_per_unit,
     planned_trades,
+    pnl_per_unit,
     risk_per_unit,
     simulate,
 )
@@ -137,7 +138,8 @@ def test_the_target_before_the_entry_is_missed() -> None:
 def test_no_touch_before_the_window_ends_is_expired() -> None:
     r = run([QUIET, QUIET, FILL], trade(window_end=T0 + 2 * MINUTE))
     assert r.outcome is TradeOutcome.EXPIRED
-    assert run([QUIET, QUIET]).outcome is TradeOutcome.EXPIRED
+    # The data ends while the order still waits: whether it would have filled is not known.
+    assert run([QUIET, QUIET]).outcome is TradeOutcome.UNKNOWN
 
 
 def test_a_short_stop_entry() -> None:
@@ -153,7 +155,7 @@ def test_a_short_stop_entry() -> None:
 
 
 def test_spike_bars_neither_fill_nor_exit() -> None:
-    r = run([FILL, QUIET], spikes=[0])
+    r = run([FILL, QUIET], trade(window_end=T0 + 2 * MINUTE), spikes=[0])
     assert r.outcome is TradeOutcome.EXPIRED
     r = run([FILL, (100.0, 100.0, 90.0, 95.0), UP], spikes=[1])
     assert r.outcome is TradeOutcome.TARGET
@@ -271,3 +273,55 @@ def test_random_paths_keep_the_rules(
             assert r.r == pytest.approx(rr, rel=1e-12)
         else:
             assert r.r <= -1 + 1e-9
+
+
+def stop_entry(side: Side) -> PlannedTrade:
+    if side is Side.LONG:
+        return trade(entry_kind=EntryKind.STOP)
+    return trade(side=side, entry_kind=EntryKind.STOP, entry=100.0, stop=105.0, target=88.0)
+
+
+def mirrored(row: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    o, h, low, c = (200 - x for x in row)
+    return o, low, h, c
+
+
+@pytest.mark.parametrize("side", [Side.LONG, Side.SHORT])
+def test_a_gapped_stop_entry_fills_at_the_open(side: Side) -> None:
+    rows = [(99.0, 99.5, 98.0, 99.0), (104.0, 105.0, 103.0, 104.0), (104.0, 113.0, 104.0, 112.0)]
+    if side is Side.SHORT:
+        rows = [mirrored(r) for r in rows]
+    r = run(rows, stop_entry(side))
+    assert r.outcome is TradeOutcome.TARGET
+    assert r.fill_price == (104 if side is Side.LONG else 96)
+    # 8 points won instead of the plan's 12, over the planned risk; fees on the real fill.
+    exit_price = 112.0 if side is Side.LONG else 88.0
+    assert r.r == pytest.approx(
+        pnl_per_unit(side, r.fill_price, exit_price, COSTS)
+        / risk_per_unit(100, 95 if side is Side.LONG else 105, COSTS)
+    )
+    assert r.r is not None
+    assert r.r < RR
+
+
+@pytest.mark.parametrize("side", [Side.LONG, Side.SHORT])
+def test_a_stop_entry_gapped_beyond_the_target_is_missed(side: Side) -> None:
+    rows = [(99.0, 99.5, 98.0, 99.0), (113.0, 114.0, 112.5, 113.0)]
+    if side is Side.SHORT:
+        rows = [mirrored(r) for r in rows]
+    r = run(rows, stop_entry(side))
+    assert r.outcome is TradeOutcome.MISSED
+    assert r.filled_at is None
+
+
+def test_a_window_without_a_single_bar_is_unknown() -> None:
+    later = minute_bars(T0 + timedelta(hours=5), [QUIET])
+    (r,) = simulate(
+        [trade()],
+        lambda a, b: iter([later]),
+        COSTS,
+        NO_FUNDING,
+        max_holding=timedelta(days=1),
+        data_end=T0 + timedelta(hours=6),
+    )
+    assert r.outcome is TradeOutcome.UNKNOWN

@@ -49,6 +49,7 @@ from swellchart.data.timeframes import DURATION, ORDER
 from swellchart.domain import InstrumentKind, ScenarioEnd, ScenarioEventType, Timeframe
 from swellchart.gaps.session_gaps import spot_key_for
 from swellchart.pipeline import BarClose, Step, run_bar_close
+from swellchart.planner.plans import BASIS_WINDOW, perp_basis
 from swellchart.planner.step import PlanTrades
 from swellchart.planner.store import MemoryPlanStore
 from swellchart.settings import AnalysisSettings, UserSettings
@@ -292,6 +293,15 @@ def _context(job: ChunkJob, sources: ReplaySources) -> tuple[ReplayContext, date
     return ctx, replay_end
 
 
+def _has_basis(ctx: ReplayContext, as_of: datetime) -> bool:
+    """Whether the planner found a perpetual-to-spot basis at this close (its own rule)."""
+    perp, spot = (
+        ctx.market.read_candles(i, Timeframe.M1, start=as_of - BASIS_WINDOW, end=as_of, limit=60)
+        for i in (ctx.perp.id, ctx.wave.id)
+    )
+    return perp_basis(perp, spot) is not None
+
+
 def replay_chunk(
     job: ChunkJob,
     sources: ReplaySources,
@@ -299,6 +309,7 @@ def replay_chunk(
     progress: ProgressFn | None = None,
     guard: MemoryGuard | None = None,
     steps_factory: Callable[[ReplayContext], list[Step]] = replay_steps,
+    checkpoint: Callable[[], None] | None = None,
 ) -> ReplayOutput:
     started = time.perf_counter()
     guard = guard or MemoryGuard(job.max_rss_mb)
@@ -313,12 +324,18 @@ def replay_chunk(
     )
     ran = {"searched": 0, "tracked": 0, "skipped": 0}
     month = (closes[0][0].year, closes[0][0].month) if closes else None
+    recorded = without_basis = 0
     for as_of, tf in closes:
+        if checkpoint is not None:
+            checkpoint()  # raises when the run was cancelled
         ctx.market.advance(as_of)
         try:
             bar = run_bar_close(BarClose(ctx.wave.key, tf, as_of, settings), steps)
         except Exception as exc:
             raise RuntimeError(f"replay {ctx.wave.key} {tf.value} as of {as_of}: {exc}") from exc
+        if chunk.record_start <= as_of < chunk.record_end:
+            recorded += 1
+            without_basis += not _has_basis(ctx, as_of)
         waves = bar.results.get("waves")
         if isinstance(waves, WaveResult):
             ran[waves.ran] += 1
@@ -352,6 +369,8 @@ def replay_chunk(
         peak_rss_mb=peak,
         replay_end=replay_end,
         perp_first_minute=sources.first_minute(ctx.perp),
+        closes_recorded=recorded,
+        closes_without_basis=without_basis,
     )
     log.info("replayed %s %d: %s", ctx.wave.key, chunk.year, stats)
     return ReplayOutput(plans, tracker.outcomes({s.id for s in current}), stats)
@@ -390,9 +409,19 @@ def run_chunk(
     progress: ProgressFn | None = None,
     guard: MemoryGuard | None = None,
     steps_factory: Callable[[ReplayContext], list[Step]] = replay_steps,
+    checkpoint: Callable[[], None] | None = None,
 ) -> ChunkOutput:
     """`replay_chunk`, then every recorded plan simulated."""
-    output = replay_chunk(job, sources, progress=progress, guard=guard, steps_factory=steps_factory)
+    output = replay_chunk(
+        job,
+        sources,
+        progress=progress,
+        guard=guard,
+        steps_factory=steps_factory,
+        checkpoint=checkpoint,
+    )
+    if checkpoint is not None:
+        checkpoint()
     settings = AnalysisSettings.from_overrides(job.analysis_settings)
     user = UserSettings.from_overrides(job.user_settings)
     by_key = {i.key: i for i in sources.instruments()}

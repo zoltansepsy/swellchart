@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from swellchart.api.backtests import get_today
+from swellchart.api.backtests import get_coverage_reader, get_today
 from swellchart.backtest.metrics import build_report
 from swellchart.backtest.model import ChunkOutput, ChunkSpec, ScenarioOutcome, TradeResult
 from swellchart.backtest.store import get_backtest_store
@@ -24,7 +24,7 @@ from swellchart.domain import (
     TradeOutcome,
 )
 from swellchart.settings import AnalysisSettings
-from tests.backtest_fakes import MemoryBacktestStore
+from tests.backtest_fakes import MemoryBacktestStore, MemoryCoverageReader, month_spans
 from tests.conftest import (
     ADMIN_ID,
     TRADER_ID,
@@ -45,6 +45,9 @@ def store(client: TestClient, user_store: MemoryUserSettingsStore) -> MemoryBack
     app.dependency_overrides[get_backtest_store] = lambda: runs
     app.dependency_overrides[get_market_reader] = lambda: MemoryCandleStore()
     app.dependency_overrides[get_today] = lambda: TODAY
+    spans = month_spans(datetime(2017, 8, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC))
+    data = {key: spans for key in ("BTCUSDT@binance-spot", "BTCUSDT@bybit-perp")}
+    app.dependency_overrides[get_coverage_reader] = lambda: MemoryCoverageReader(spans=data)
     user_store.overrides[TRADER_ID] = {"risk": {"account_equity_usd": 10_000, "max_leverage": 4}}
     user_store.overrides[ADMIN_ID] = {"risk": {"account_equity_usd": 99, "max_leverage": 9}}
     return runs
@@ -52,7 +55,12 @@ def store(client: TestClient, user_store: MemoryUserSettingsStore) -> MemoryBack
 
 @pytest.mark.parametrize(
     ("method", "path"),
-    [("POST", "/backtests"), ("GET", "/backtests"), ("GET", "/backtests/1")],
+    [
+        ("POST", "/backtests"),
+        ("GET", "/backtests"),
+        ("GET", "/backtests/1"),
+        ("POST", "/backtests/1/cancel"),
+    ],
 )
 def test_every_endpoint_needs_sign_in(
     client: TestClient, store: MemoryBacktestStore, method: str, path: str
@@ -87,6 +95,50 @@ def test_queueing_snapshots_the_callers_settings(
     assert store.events == [(TRADER_ID, {"kind": "queued", "run_id": run.id, "status": "queued"})]
 
 
+def test_the_range_is_trimmed_to_the_1m_data(
+    client: TestClient, store: MemoryBacktestStore, trader: Headers
+) -> None:
+    spans = month_spans(datetime(2025, 12, 22, tzinfo=UTC), datetime(2026, 12, 23, tzinfo=UTC))
+    data = {key: spans for key in ("BTCUSDT@binance-spot", "BTCUSDT@bybit-perp")}
+    app = cast("FastAPI", client.app)
+    app.dependency_overrides[get_coverage_reader] = lambda: MemoryCoverageReader(spans=data)
+    body = client.post("/backtests", json={}, headers=trader).json()
+    assert (body["start"], body["end"]) == ("2025-12-22", "2026-12-22")
+    assert (body["requested_start"], body["requested_end"]) == ("2018-01-01", "2026-12-22")
+    assert "2025-12-22" in body["trim_reason"]
+    assert store.runs[body["id"]].start == date(2025, 12, 22)
+    nothing = {"start": "2019-01-01", "end": "2020-01-01"}
+    store.cancel(TRADER_ID, body["id"], datetime(2026, 12, 22, tzinfo=UTC))
+    refused = client.post("/backtests", json=nothing, headers=trader)
+    assert refused.status_code == 422
+    assert "no 1m price data" in refused.json()["detail"]
+
+
+def test_choosing_timeframes_shortens_the_estimate(
+    client: TestClient, store: MemoryBacktestStore, trader: Headers, admin: Headers
+) -> None:
+    everything = client.post("/backtests", json={}, headers=trader).json()
+    few = client.post("/backtests", json={"timeframes": ["1d", "4h"]}, headers=admin).json()
+    assert len(everything["timeframes"]) == 5
+    assert set(few["timeframes"]) == {"4h", "1d"}
+    assert store.runs[few["id"]].analysis_settings["data"]["timeframes"] == few["timeframes"]
+    assert 0 < few["estimated_seconds"] < everything["estimated_seconds"] / 10
+
+
+def test_the_owner_or_an_admin_cancels(
+    client: TestClient, store: MemoryBacktestStore, trader: Headers, admin: Headers
+) -> None:
+    mine = client.post("/backtests", json={}, headers=admin).json()["id"]
+    assert client.post(f"/backtests/{mine}/cancel", headers=trader).status_code == 404
+    theirs = client.post("/backtests", json={}, headers=trader).json()["id"]
+    response = client.post(f"/backtests/{theirs}/cancel", headers=admin)
+    assert response.json() == {"id": theirs, "status": "cancelled"}
+    assert client.post(f"/backtests/{theirs}/cancel", headers=trader).status_code == 409
+    assert client.get(f"/backtests/{theirs}", headers=trader).json()["status"] == "cancelled"
+    assert client.post("/backtests/999/cancel", headers=trader).status_code == 404
+    assert client.post("/backtests", json={}, headers=trader).status_code == 202
+
+
 def test_the_bodys_equity_wins_and_one_is_needed(
     client: TestClient,
     store: MemoryBacktestStore,
@@ -111,6 +163,8 @@ def test_the_bodys_equity_wins_and_one_is_needed(
         {"surprise": 1},
         {"equity_usd": 0},
         {"equity_usd": "NaN"},
+        {"timeframes": []},
+        {"timeframes": ["5m"]},
     ],
 )
 def test_bad_requests(
@@ -137,7 +191,7 @@ def seed_finished_run(client: TestClient, store: MemoryBacktestStore, trader: He
     client.post("/backtests", json={"start": "2024-01-01", "end": "2025-01-01"}, headers=trader)
     store.claim(now, "test")
     spec = ChunkSpec(2024, datetime(2024, 1, 1, tzinfo=UTC), datetime(2025, 1, 1, tzinfo=UTC), now)
-    store.ensure_chunks(TRADER_ID, 1, [spec])
+    store.ensure_chunks(TRADER_ID, 1, [spec], "test")
     at = datetime(2024, 3, 1, tzinfo=UTC)
     result = TradeResult(
         trade(made_at=at, window_end=at, proxy=True),
@@ -168,7 +222,7 @@ def seed_finished_run(client: TestClient, store: MemoryBacktestStore, trader: He
         False,
     )
     summary = {"perp_first_minute": "2024-02-01T00:00:00+00:00"}
-    store.save_chunk(TRADER_ID, 1, 2024, ChunkOutput((result,), (count,), summary), now)
+    store.save_chunk(TRADER_ID, 1, 2024, ChunkOutput((result,), (count,), summary), "test", now)
     found = store.get(TRADER_ID, 1)
     assert found is not None
     report = build_report(
@@ -177,6 +231,7 @@ def seed_finished_run(client: TestClient, store: MemoryBacktestStore, trader: He
         scenarios=[count],
         chunks=found[1],
         settings=AnalysisSettings(),
+        spans=month_spans(spec.record_start, spec.record_end),
     )
     store.finish(TRADER_ID, 1, report, now)
 

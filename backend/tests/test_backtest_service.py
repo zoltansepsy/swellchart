@@ -8,23 +8,44 @@ import threading
 import uuid
 from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
+from swellchart import ENGINE_VERSION
+from swellchart.backtest import service as service_module
 from swellchart.backtest.__main__ import BacktestCliDeps, main
+from swellchart.backtest.chunks import plan_chunks
+from swellchart.backtest.metrics import MixedEnginesError, build_report
 from swellchart.backtest.model import ChunkJob, ChunkOutput, NewRun, RunRow
-from swellchart.backtest.service import BacktestService, _spawn_pool
+from swellchart.backtest.service import (
+    BacktestService,
+    InfrastructureError,
+    RunStopped,
+    _spawn_pool,
+    cancel_check,
+    chunk_jobs,
+    replay_year,
+)
 from swellchart.domain import BacktestStatus, ChunkStatus
-from tests.backtest_fakes import ALICE, MemoryBacktestStore
+from swellchart.settings import AnalysisSettings, BacktestSettings
+from tests.backtest_fakes import ALICE, MemoryBacktestStore, MemoryCoverageReader, month_spans
 from tests.backtest_fakes import sources as replay_sources
 from tests.data_fakes import BINANCE, BYBIT
 from tests.test_backtest_replay import START, synthetic_store
 
 BOB = uuid.UUID(int=2)
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+
+
+SPANS = {
+    key: month_spans(datetime(2020, 1, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC))
+    for key in (BINANCE.key, BYBIT.key)
+}
 
 
 def new_run(start: date = date(2023, 6, 1), end: date = date(2026, 2, 1)) -> NewRun:
@@ -46,7 +67,12 @@ class Rig:
             raise ValueError("no bars")
         summary = {"bar_closes": 1, "year": job.chunk.year}
         self.store.save_chunk(
-            job.user_id, job.run_id, job.chunk.year, ChunkOutput((), (), summary), self.clock
+            job.user_id,
+            job.run_id,
+            job.chunk.year,
+            ChunkOutput((), (), summary),
+            ENGINE_VERSION,
+            self.clock,
         )
         return summary
 
@@ -66,6 +92,7 @@ class Rig:
             executor=self.executor,
             run_chunk=run_chunk or self.chunk,
             heartbeat=0.01,
+            coverage=MemoryCoverageReader(spans=SPANS),
         )
 
     def run(self, run_id: int) -> RunRow:
@@ -192,7 +219,12 @@ def test_the_run_is_heartbeated_while_a_chunk_runs() -> None:
 
 def test_the_command_line_drains_and_exits_1_when_a_run_failed() -> None:
     rig = Rig()
-    deps = BacktestCliDeps(lambda: rig.store, lambda: pytest.fail("unused"), dict)
+    deps = BacktestCliDeps(
+        lambda: rig.store,
+        lambda: pytest.fail("unused"),
+        lambda: MemoryCoverageReader(spans=SPANS),
+        dict,
+    )
     assert main([], deps=lambda: deps) == 0
     # A snapshot that no longer validates fails before any child process starts.
     run = rig.store.create(ALICE, new_run(), NOW)
@@ -203,7 +235,10 @@ def test_the_command_line_drains_and_exits_1_when_a_run_failed() -> None:
 
 def test_replay_refuses_a_bad_range_or_instrument(capsys: pytest.CaptureFixture[str]) -> None:
     deps = BacktestCliDeps(
-        lambda: pytest.fail("replay writes nothing"), lambda: pytest.fail("unused"), dict
+        lambda: pytest.fail("replay writes nothing"),
+        lambda: pytest.fail("unused"),
+        lambda: MemoryCoverageReader(spans=SPANS),
+        dict,
     )
     bad_range = ["replay", "--start", "2025-01-01", "--end", "2025-01-01"]
     assert main(bad_range, deps=lambda: deps) == 2
@@ -218,6 +253,7 @@ def test_replay_prints_each_year_and_the_report_and_writes_nothing(
     deps = BacktestCliDeps(
         lambda: pytest.fail("replay writes nothing"),
         lambda: replay_sources(synthetic_store()),
+        lambda: MemoryCoverageReader(synthetic_store()),
         lambda: {"data": {"timeframes": ["1h"]}, "waves": {"beam_width": 20}},
     )
     day = (START + timedelta(days=1)).date()
@@ -227,3 +263,206 @@ def test_replay_prints_each_year_and_the_report_and_writes_nothing(
     assert json.loads(first)["year"] == day.year
     covered = json.loads(report)["range"]
     assert (covered["start"], covered["end"]) == (args[2], args[4])
+
+
+class Flaky:
+    """Makes one store method raise a connection error the first `times` it is called."""
+
+    def __init__(self, store: MemoryBacktestStore, name: str, times: int = 1) -> None:
+        self.calls = 0
+        original = getattr(store, name)
+
+        def call(*args: Any, **kw: Any) -> Any:
+            self.calls += 1
+            if self.calls <= times:
+                raise psycopg.OperationalError("the connection was lost")
+            return original(*args, **kw)
+
+        setattr(store, name, call)
+
+
+def test_a_failed_heartbeat_does_not_fail_the_run() -> None:
+    rig = Rig()
+    run = rig.store.create(ALICE, new_run(date(2025, 1, 1)), NOW)
+    flaky = Flaky(rig.store, "heartbeat")
+
+    def slow(job: ChunkJob) -> dict[str, Any]:
+        threading.Event().wait(0.05)
+        return rig.chunk(job)
+
+    service = rig.service(run_chunk=slow)
+    service.drain()
+    assert flaky.calls > 1
+    assert (rig.run(run.id).status, service.failed) == (BacktestStatus.SUCCEEDED, 0)
+
+
+def test_a_failed_final_write_leaves_the_run_for_stale_recovery() -> None:
+    rig = Rig()
+    run = rig.store.create(ALICE, new_run(date(2025, 1, 1)), NOW)
+    Flaky(rig.store, "finish")
+    service = rig.service()
+    service.drain()
+    assert (rig.run(run.id).status, service.failed, service.interrupted) == (
+        BacktestStatus.RUNNING,
+        0,
+        1,
+    )
+    rig.jobs.clear()
+    rig.clock = NOW + timedelta(minutes=11)
+    rig.service().drain()
+    assert rig.jobs == []  # every year was stored: only the report was left to write
+    assert rig.run(run.id).status is BacktestStatus.SUCCEEDED
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        InfrastructureError("OperationalError: gone"),
+        BrokenProcessPool("a child was killed"),
+    ],
+)
+def test_a_chunk_lost_to_the_machinery_is_replayed_later(error: Exception) -> None:
+    rig = Rig()
+    run = rig.store.create(ALICE, new_run(date(2025, 1, 1)), NOW)
+
+    def lose(job: ChunkJob) -> dict[str, Any]:
+        raise error
+
+    rig.service(run_chunk=lose).drain()
+    assert rig.run(run.id).status is BacktestStatus.RUNNING
+    assert "failed" not in rig.kinds(ALICE)
+    rig.clock = NOW + timedelta(minutes=11)
+    rig.service().drain()
+    assert rig.run(run.id).status is BacktestStatus.SUCCEEDED
+
+
+def child(
+    monkeypatch: pytest.MonkeyPatch, rig: Rig, run_chunk: Callable[..., ChunkOutput]
+) -> ChunkJob:
+    """A claimed one-year run and its job, with `run_chunk` standing in for the replay."""
+    monkeypatch.setattr(service_module, "run_chunk", run_chunk)
+    rig.store.create(ALICE, new_run(date(2025, 1, 1), date(2025, 2, 1)), NOW)
+    claimed = rig.store.claim(NOW, ENGINE_VERSION)
+    assert claimed is not None
+    chunks = plan_chunks(claimed.start, claimed.end, BacktestSettings())
+    rig.store.ensure_chunks(ALICE, claimed.id, chunks, ENGINE_VERSION)
+    (job,) = chunk_jobs(claimed, chunks, 512)
+    return job
+
+
+def test_a_failed_progress_write_does_not_fail_the_chunk(monkeypatch: pytest.MonkeyPatch) -> None:
+    rig = Rig()
+
+    def replay(job: ChunkJob, sources: object, *, progress: Any, **_: Any) -> ChunkOutput:
+        progress(0.5, NOW)
+        return ChunkOutput((), (), {})
+
+    job = child(monkeypatch, rig, replay)
+    flaky = Flaky(rig.store, "chunk_progress", times=2)
+    replay_year(job, rig.store, lambda: None)  # type: ignore[arg-type, return-value]
+    assert flaky.calls == 2
+    assert rig.store.chunks[(job.run_id, 2025)].status is ChunkStatus.SUCCEEDED
+
+
+@pytest.mark.parametrize(
+    ("error", "raised", "status"),
+    [
+        (psycopg.OperationalError("gone"), InfrastructureError, ChunkStatus.RUNNING),
+        (ValueError("no bars"), ValueError, ChunkStatus.FAILED),
+    ],
+)
+def test_a_child_tells_its_own_failure_from_the_machinerys(
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    raised: type[Exception],
+    status: ChunkStatus,
+) -> None:
+    rig = Rig()
+
+    def replay(job: ChunkJob, sources: object, **_: Any) -> ChunkOutput:
+        raise RuntimeError("replay as of then") from error  # as `replay_chunk` wraps it
+
+    job = child(monkeypatch, rig, replay)
+    expected: type[Exception] = raised if raised is InfrastructureError else RuntimeError
+    with pytest.raises(expected):
+        replay_year(job, rig.store, lambda: None)  # type: ignore[arg-type, return-value]
+    assert rig.store.chunks[(job.run_id, 2025)].status is status
+
+
+def test_a_new_engine_redoes_every_year(monkeypatch: pytest.MonkeyPatch) -> None:
+    rig = Rig()
+    run = rig.store.create(ALICE, new_run(), NOW)
+    rig.failing.add((run.id, 2023))
+    rig.store.claim(NOW, ENGINE_VERSION)
+    with pytest.raises(RuntimeError):
+        rig.service().execute(rig.run(run.id))
+    rig.failing.clear()
+    rig.jobs.clear()
+    monkeypatch.setattr(service_module, "ENGINE_VERSION", "next")
+
+    def newer(job: ChunkJob) -> dict[str, Any]:
+        rig.jobs.append(job)
+        rig.store.save_chunk(
+            job.user_id, job.run_id, job.chunk.year, ChunkOutput((), (), {}), "next", NOW
+        )
+        return {}
+
+    rig.clock = NOW + timedelta(minutes=11)
+    rig.service(run_chunk=newer).drain()
+    assert sorted(j.chunk.year for j in rig.jobs) == [2023, 2024, 2025, 2026]
+    report = rig.run(run.id).report
+    assert report is not None
+    assert report["engine_version"] == "next"
+    assert {c["engine_version"] for c in report["chunks"]} == {"next"}
+
+
+def test_a_report_never_combines_two_engines() -> None:
+    rig = Rig()
+    run = rig.store.create(ALICE, new_run(date(2024, 1, 1)), NOW)
+    rig.service().drain()
+    found = rig.store.get(ALICE, run.id)
+    assert found is not None
+    mixed = [replace(found[1][0], engine_version="old"), *found[1][1:]]
+    with pytest.raises(MixedEnginesError):
+        build_report(
+            run=found[0],
+            trades=[],
+            scenarios=[],
+            chunks=mixed,
+            settings=AnalysisSettings(),
+            spans=[],
+        )
+
+
+def test_a_cancelled_run_stops_and_stays_cancelled() -> None:
+    rig = Rig()
+    run = rig.store.create(ALICE, new_run(), NOW)
+    started = threading.Event()
+
+    def cancel_midway(job: ChunkJob) -> dict[str, Any]:
+        rig.jobs.append(job)
+        rig.store.cancel(ALICE, job.run_id, NOW)
+        check = cancel_check(rig.store, job.user_id, job.run_id, every=0)
+        started.set()
+        check()
+        raise AssertionError("the checkpoint let a cancelled run go on")
+
+    service = rig.service(run_chunk=cancel_midway)
+    service.drain()
+    assert started.is_set()
+    assert (service.failed, service.interrupted) == (0, 0)
+    assert rig.run(run.id).status is BacktestStatus.CANCELLED
+    assert rig.run(run.id).report is None
+    assert {c.status for c in rig.store.chunks.values()} == {ChunkStatus.FAILED}
+    assert rig.kinds(ALICE)[-1] == "cancelled"
+
+
+def test_the_checkpoint_looks_every_so_often() -> None:
+    rig = Rig()
+    run = rig.store.create(ALICE, new_run(), NOW)
+    now = [0.0]
+    check = cancel_check(rig.store, ALICE, run.id, every=10, clock=lambda: now[0])
+    check()  # queued, but not looked at yet
+    now[0] = 10
+    with pytest.raises(RunStopped):
+        check()
