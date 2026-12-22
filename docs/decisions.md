@@ -360,14 +360,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   names (`domain.Guideline`, also the `score_breakdown` keys), and a weight must be finite and
   not negative.
 - **Neutral prior.** mean = (sum(w*s) + w0*0.5) / (sum(w) + w0), `waves.score_prior_weight` w0 =
-  1.0 (_calibrate_). #20 ranks complete and in-progress counts together, and a count with one
+  1.0 (*calibrate*). #20 ranks complete and in-progress counts together, and a count with one
   complete wave has one guideline (or none): without the prior it scored 1.0 or, with an empty
   breakdown, 0.0 (minus the penalty), topping or leaving the ranking for reasons unrelated to fit.
   An empty breakdown now scores 0.5 (also with a prior weight of 0). Penalties are subtracted after.
 - **Boundaries** that are a pivot's level (W2 start, wave 1's end, truncation's wave 3 end) are that
   pivot's raw price exactly, not recomputed through the scale.
 - **New settings:** `waves.running_flat_penalty` 0.25 ("heavily penalised", the owner's default)
-  `waves.unresolved_subwave_penalty` 0.10 and `waves.score_prior_weight` 1.0, all _calibrate_. The settings screen shows all
+  `waves.unresolved_subwave_penalty` 0.10 and `waves.score_prior_weight` 1.0, all *calibrate*. The settings screen shows all
   three in the Waves page, Scoring group (`analysisFields.ts`, defaults JSON regenerated).
 - **Synthetic generator** (`waves/synthetic.py`): Fibonacci-shaped impulses, zigzags and flats,
   subdivided to any depth (wave 2 a zigzag and wave 4 a flat, for alternation), with ratio noise
@@ -446,7 +446,6 @@ Newest first. Each entry says what was decided, why, and what would change it.
   Size is `|after − before| / before`, and a size equal to the minimum counts. `formed_at` is the
   close of the first bar after the break. Minor gaps keep `hidden = false`: `hidden` is for old FVGs,
   and the ledger (#18) hides the minor tier by default.
-
 - **Fill scans (#16) start at `first_bar_at`.** `formed_at` is the close of the first bar after the
   break, `session_break.first_bar_at` + 1 minute. #16's fill scan must include the bar at
   `first_bar_at`, or a gap filled in its first minute is missed.
@@ -611,7 +610,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   again from Databento is the only fix). The other CME series have no such peers and can be
   backfilled after the archive.
 - **One archive run at a time** (advisory lock (12, 0)): the worker's job and `swellchart-archive
-run` never overlap.
+  run` never overlap.
 - **Direct or session-mode connection required.** Everything else in the repo uses only
   transaction-scoped state (`pg_advisory_xact_lock`, `set local`) and works behind any pooler; the
   archive keeps session state across statements (the run lock (12, 0), the backfill locks (11, id),
@@ -769,7 +768,6 @@ run` never overlap.
   Otherwise only the new bars are fed. A bucket dispatched again with unchanged data costs nothing.
   A rebuild reads every closed bar up to the newest one the level had reached, not just the
   analysis window.
-
 - **The candle data version** (new table `candle_version`, migration `20261222000701`, kept by
   `CandleSession.upsert` and `replace_range`, so every writer is covered). It counts writes that
   change bars **behind the newest stored bar** of a series: an insert (a backfill, in any
@@ -852,21 +850,21 @@ are the planner's, in place until the owner changes them.
   fills on the series traders see (BTC1!). Databento's `v` ranks contracts by the previous day's
   volume, so the series switches the day after the next contract out-trades the old one. Prices are
   unadjusted. This replaces #6's assumption of a calendar front month. Changing the rule (`c`, by
-  expiry) means a new, paid backfill. _Owner default; the owner may change it._
+  expiry) means a new, paid backfill. *Owner default; the owner may change it.*
 - **Per-contract series are ranks 0 and 1** (`ROOT.v.0`, `ROOT.v.1`), kept for the whole history: the
   front month and the next contract, the two that matter at a roll (gap detection step 5 needs the
   new contract's prices before the break). They are unwatched `future` instruments
   (`BTCZ2026@cme-future`) listed in `futures_contract`; the continuous instrument holds rank 0 with
   `contract_symbol` on every bar. Rank 1 adds about half again to the cost and rows; keeping it only
-  around rolls would change this. _Owner default; the owner may change it._
+  around rolls would change this. *Owner default; the owner may change it.*
 - **Budgets: $25 per backfill run, $10 per month of live polling.** Invented defaults that protect
   the owner until they set a budget (spec: open question "Budget for Databento"): small runs pass,
-  the full history needs an explicit `--max-cost`. _Owner default; the owner may change it._
+  the full history needs an explicit `--max-cost`. *Owner default; the owner may change it.*
 - **No Databento Live.** The spec uses it only if subscribed, and gap fills need no sub-minute
-  latency, so CME data arrives through the 15-minute poll. _Owner default; revisit if they subscribe._
+  latency, so CME data arrives through the 15-minute poll. *Owner default; revisit if they subscribe.*
 - **The full backfill runs after #11** (Parquet archive, 90-day 1m limit): about 30 to 40 million rows,
   4 to 6 GB with indexes, would otherwise sit in Postgres. Check the Supabase disk first if it runs
-  earlier. _Owner default._
+  earlier. *Owner default.*
 - **`contract_symbol` is root + month code + four-digit year** (`ESZ2027`), as on TradingView. CME's raw
   symbols use one digit (`ESZ7`), and our range holds both the 2017 and the 2027 contract with that
   name. The raw symbol is kept in `futures_contract`. A one-digit year is read as the first year, not
@@ -1205,7 +1203,7 @@ are the planner's, in place until the owner changes them.
   fix ("Fix 1 field on Waves"). A field disabled by its switch (`enabledWhen`) is not checked and
   its edit is not sent.
 - **The plan instrument and the BTC wave series must be watched instruments:** `PUT
-/analysis-settings` refuses (422, at `data.plan_instrument` or `data.wave_series_btc`) a key that
+  /analysis-settings` refuses (422, at `data.plan_instrument` or `data.wave_series_btc`) a key that
   is not watched, and the UI offers only watched instruments for those two fields (all instruments
   for `data.wave_series_btc_history`). Together with the 409 on unwatching, the two can never
   disagree.
@@ -1431,18 +1429,17 @@ are the planner's, in place until the owner changes them.
     - Multiplier 1 for all three.
   - CME tick sizes and contract units, from CME's published contract specifications:
 
-    | Contract | Tick                 | Contract unit (multiplier) |
-    | -------- | -------------------- | -------------------------- |
-    | BTC      | $5 per bitcoin       | 5                          |
-    | MBT      | $5 per bitcoin       | 0.1                        |
-    | ES       | 0.25 index points    | 50                         |
-    | NQ       | 0.25 index points    | 20                         |
-    | GC       | $0.10 per troy ounce | 100                        |
-    | CL       | $0.01 per barrel     | 1,000                      |
+    | Contract | Tick | Contract unit (multiplier) |
+    | --- | --- | --- |
+    | BTC | $5 per bitcoin | 5 |
+    | MBT | $5 per bitcoin | 0.1 |
+    | ES | 0.25 index points | 50 |
+    | NQ | 0.25 index points | 20 |
+    | GC | $0.10 per troy ounce | 100 |
+    | CL | $0.01 per barrel | 1,000 |
 
     cmegroup.com refused scripted requests (HTTP 403), so recheck these against Databento's
     `definition` records (`min_price_increment`, unit of measure) in #10.
-
   - CME continuous series are keyed `<root>@cme-continuous`: BTC, MBT, ES, NQ, GC, CL. The roll
     rule (a calendar front month, matching TradingView's BTC1!) is #10's choice.
   - `watched` is false for Bitstamp (history for the wave series) and MBT (fill-in only).
@@ -1460,7 +1457,6 @@ are the planner's, in place until the owner changes them.
   - duplicates keep the last row
 
   Rejected bars are logged, never stored, so they become holes and get the one re-fetch.
-
 - **Spike rule.** "Range" is h − l of the bar. The comparison is with ATR(14) of the same 1m series
   up to the previous bar, and spike bars never update that ATR, so one bad print cannot hide the
   next.
@@ -1501,7 +1497,7 @@ are the planner's, in place until the owner changes them.
   - Hours come from `trading_hours_for`: crypto spot and perpetuals are 24/7; CME instruments have
     no checks until #15 links their session profiles.
 - **`health` event payload:** `{"kind": "feed", "instrument", "status": "live" | "stale",
-"last_bar_close", "since"}`, with `ref_id` the instrument key and `user_id` null.
+  "last_bar_close", "since"}`, with `ref_id` the instrument key and `user_id` null.
 - **`/instruments` also returns `feed_status` and `last_bar_close`**, so the stale banner has a
   state at page load.
 - **`/candles` semantics.** `start` is inclusive and `end` exclusive. The response holds the latest

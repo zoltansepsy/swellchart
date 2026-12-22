@@ -277,6 +277,7 @@ def list_gaps(
     market: MarketReaderDep,
     analysis: AnalysisStoreDep,
     now: NowDep,
+    id_: Annotated[list[int] | None, Query(alias="id", max_length=100)] = None,
     instrument: Annotated[list[str] | None, Query()] = None,
     kind: Annotated[list[GapKind] | None, Query()] = None,
     status_: Annotated[list[GapStatus] | None, Query(alias="status")] = None,
@@ -291,11 +292,13 @@ def list_gaps(
 ) -> GapsOut:
     """The gap ledger, newest first, with each gap's size, age, time to fill, distance from the
     newest price and, for BTC CME levels, an approximate spot equivalent. Seed rows only with
-    source=seed or all. The fill state is the stored one (`tracked` says whether it is computed)."""
+    source=seed or all; `id` (repeatable, at most 100) looks gaps up by id. The fill state is the
+    stored one (`tracked` says whether it is computed)."""
     _check_range(formed_from, formed_to)
     by_key = _instruments(market)
     settings = AnalysisSettings.from_overrides(analysis.load_overrides())
     f = GapFilter(
+        ids=tuple(id_ or ()),
         instrument_ids=_ids(instrument, by_key),
         kinds=tuple(kind or ()),
         tiers=tuple(tier or ()),

@@ -118,9 +118,20 @@ def test_each_filter_reaches_the_reader(client: TestClient, gaps: Env, trader: H
     assert gaps.reader.list_calls[-1][0].source is GapSource.SEED
 
 
+def test_gaps_can_be_looked_up_by_id(client: TestClient, gaps: Env, trader: Headers) -> None:
+    code, _ = get(client, trader, "/gaps", id=[7, 9], hidden="all", source="all")
+    assert code == 200
+    f, _, _ = gaps.reader.list_calls[-1]
+    assert f.ids == (7, 9)
+    assert get(client, trader, "/gaps")[0] == 200
+    assert gaps.reader.list_calls[-1][0].ids == ()
+
+
 @pytest.mark.parametrize(
     "params",
     [
+        {"id": list(range(101))},
+        {"id": "x"},
         {"instrument": "NOPE@x-spot"},
         {"formed_from": "2026-12-02T00:00:00Z", "formed_to": "2026-12-02T00:00:00Z"},
         {"formed_from": "2026-12-02T00:00:00"},
