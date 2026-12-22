@@ -10,12 +10,12 @@ orders. The analysis is shared; each user's settings, plans, journal and alerts 
 
 ## Layout
 
-| Path | What | Deployed to |
-| --- | --- | --- |
-| `backend/` | Python 3.12 package `swellchart`: FastAPI app, APScheduler worker, engines | Railway (api, worker) |
-| `web/` | React, TypeScript, Vite, Tailwind, shadcn/ui, Lightweight Charts, Storybook | Vercel |
-| `supabase/` | Supabase CLI project: config and SQL migrations | Supabase |
-| `docs/` | Specification and decision log | |
+| Path        | What                                                                        | Deployed to           |
+| ----------- | --------------------------------------------------------------------------- | --------------------- |
+| `backend/`  | Python 3.12 package `swellchart`: FastAPI app, APScheduler worker, engines  | Railway (api, worker) |
+| `web/`      | React, TypeScript, Vite, Tailwind, shadcn/ui, Lightweight Charts, Storybook | Vercel                |
+| `supabase/` | Supabase CLI project: config and SQL migrations                             | Supabase              |
+| `docs/`     | Specification and decision log                                              |                       |
 
 The engine modules follow the spec's sections and milestones: `data` (M1), `gaps` (M2), `swings`
 (M3), `waves` (M4, M5), `planner` and `alerts` (M6), `backtest` (M7), `copilot` (M8), and after
@@ -212,8 +212,8 @@ and states), in both themes and once in the colour-blind palette. The stories ne
 
 `cd web && corepack pnpm perf:chart` builds Storybook and runs `visual/perf.spec.ts` in the Playwright
 image: 50,000 15m bars with every pane on, a 5,000-bar prepend and about 5 s of scripted pan and
-zoom. It prints the timings (`CHART_PERF {...}`: median and p95 frame time, frames over 25 ms, long
-tasks) and soft-fails above an 18 ms median (software rendering in the container is slower than a
+zoom down to 0.5 px a bar with a live tick every 10 frames. It prints the timings (`CHART_PERF {...}`: median and p95 frame time, frames over 25 ms, long
+tasks) and soft-fails above an 18 ms median (25 ms while zoomed out; software rendering in the container is slower than a
 real GPU). The same benchmark runs by hand from the "Chart/Performance" story. Numbers are in
 `docs/decisions.md`.
 
