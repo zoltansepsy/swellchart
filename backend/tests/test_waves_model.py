@@ -11,10 +11,13 @@ from swellchart.settings import WaveSettings
 from swellchart.waves.measure import Geometry, from_scale, orient, scale_for, to_scale
 from swellchart.waves.model import (
     ALLOWED_POSITIONS,
+    COMPLETE_AT,
+    PATTERN_STRUCTURE,
     PATTERN_WAVES,
     Point,
     Structure,
     WaveCount,
+    wave_contents,
 )
 from tests.wave_fakes import DOWN, T0, UP, points, wave_count
 
@@ -26,9 +29,87 @@ def test_every_pattern_has_waves_and_positions() -> None:
     assert [lab for lab, _ in PATTERN_WAVES[Pattern.FLAT]] == ["A", "B", "C"]
 
 
-def test_unsupported_pattern() -> None:
-    with pytest.raises(ValueError, match="not supported"):
-        WaveCount(Pattern.CONTRACTING_TRIANGLE, UP, points([1, 2, 1.5]), "linear")
+def test_every_pattern_is_supported() -> None:
+    assert set(PATTERN_WAVES) == set(Pattern)
+    assert set(PATTERN_STRUCTURE) == set(Pattern)
+    for pattern, waves in PATTERN_WAVES.items():
+        count = wave_count(pattern, [10, 20, 15, 25, 18, 28][: len(waves) + 1])
+        assert count.waves == len(waves)
+
+
+def test_a_three_wave_combination_is_complete() -> None:
+    c = wave_count(Pattern.COMBINATION, [100, 110, 105, 118])
+    assert c.labels == ("W", "X", "Y")
+    assert list(c.complete_waves()) == [1, 2, 3]
+    assert COMPLETE_AT[Pattern.COMBINATION] == frozenset({3, 5})
+
+
+def test_complete_at_is_the_last_wave_but_for_combinations() -> None:
+    for pattern, waves in PATTERN_WAVES.items():
+        if pattern is not Pattern.COMBINATION:
+            assert COMPLETE_AT[pattern] == frozenset({len(waves)})
+
+
+def test_pattern_structure() -> None:
+    five = {Pattern.IMPULSE, Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL}
+    for pattern, structure in PATTERN_STRUCTURE.items():
+        assert structure is (Structure.FIVE if pattern in five else Structure.THREE)
+
+
+IMP, LD, ED = Pattern.IMPULSE, Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL
+ZZ, FL, TRI, CMB = (
+    Pattern.ZIGZAG,
+    Pattern.FLAT,
+    Pattern.CONTRACTING_TRIANGLE,
+    Pattern.COMBINATION,
+)
+
+# The grammar written out once more, by hand (parent, wave) -> patterns.
+CONTENTS = {
+    (IMP, 1): {IMP, LD},
+    (IMP, 2): {ZZ, FL, CMB},
+    (IMP, 3): {IMP},
+    (IMP, 4): {ZZ, FL, TRI, CMB},
+    (IMP, 5): {IMP, ED},
+    (ZZ, 1): {IMP, LD},
+    (ZZ, 2): {ZZ, FL, TRI, CMB},
+    (ZZ, 3): {IMP, ED},
+    (FL, 1): {ZZ},
+    (FL, 2): {ZZ, FL, TRI, CMB},
+    (FL, 3): {IMP, ED},
+    (LD, 1): {IMP, ZZ},
+    (LD, 2): {ZZ},
+    (LD, 3): {IMP, ZZ},
+    (LD, 4): {ZZ},
+    (LD, 5): {IMP, ZZ},
+    **{(ED, w): {ZZ} for w in range(1, 6)},
+    **{(TRI, w): {ZZ, FL} for w in range(1, 6)},
+    (CMB, 1): {ZZ, FL},
+    (CMB, 2): {ZZ, FL, TRI},
+    (CMB, 3): {ZZ, FL, TRI},
+    (CMB, 4): {ZZ, FL, TRI},
+    (CMB, 5): {ZZ, FL, TRI},
+}
+
+
+@pytest.mark.parametrize(("key", "held"), sorted(CONTENTS.items(), key=str))
+def test_wave_contents_table(key: tuple[Pattern, int], held: set[Pattern]) -> None:
+    assert wave_contents(*key) == held
+
+
+def test_a_combination_y_is_a_triangle_only_when_it_ends_the_count() -> None:
+    assert TRI in wave_contents(CMB, 3)
+    assert TRI in wave_contents(CMB, 3, last=True)
+    assert TRI not in wave_contents(CMB, 3, last=False)
+    assert TRI in wave_contents(CMB, 5, last=False)
+
+
+def test_allowed_positions_are_derived_from_the_grammar() -> None:
+    assert {"1", "A"} <= ALLOWED_POSITIONS[LD]
+    assert {"5", "C"} <= ALLOWED_POSITIONS[ED]
+    assert ALLOWED_POSITIONS[TRI] == {"4", "B", "X", "Y", "Z"}
+    assert ALLOWED_POSITIONS[CMB] == {"2", "4", "B"}
+    assert ALLOWED_POSITIONS[IMP] >= {"1", "3", "5", "A", "C"}
 
 
 def test_too_many_or_too_few_points() -> None:

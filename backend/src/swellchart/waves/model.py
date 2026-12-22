@@ -43,8 +43,8 @@ class Point:
 
 
 class Structure(StrEnum):
-    FIVE = "5"  # motive: impulse (v1); diagonals from #23
-    THREE = "3"  # corrective: zigzag, flat (v1); triangles, combinations from #23
+    FIVE = "5"  # motive: impulse; the leading diagonal's nominal structure
+    THREE = "3"  # corrective: zigzag, flat, ending diagonal, triangle, combination
 
 
 class FlatVariant(StrEnum):
@@ -53,7 +53,8 @@ class FlatVariant(StrEnum):
     RUNNING = "running"
 
 
-# Spec: Pattern catalogue, Structure column. #23 adds its patterns.
+# Spec: Pattern catalogue, Structure column. A leading diagonal's nominal structure is 5-3-5-3-5;
+# `validate` also reads its 3-3-3-3-3 variant.
 PATTERN_WAVES: dict[Pattern, tuple[tuple[str, Structure], ...]] = {
     Pattern.IMPULSE: (
         ("1", Structure.FIVE),
@@ -64,15 +65,98 @@ PATTERN_WAVES: dict[Pattern, tuple[tuple[str, Structure], ...]] = {
     ),
     Pattern.ZIGZAG: (("A", Structure.FIVE), ("B", Structure.THREE), ("C", Structure.FIVE)),
     Pattern.FLAT: (("A", Structure.THREE), ("B", Structure.THREE), ("C", Structure.FIVE)),
+    Pattern.LEADING_DIAGONAL: (
+        ("1", Structure.FIVE),
+        ("2", Structure.THREE),
+        ("3", Structure.FIVE),
+        ("4", Structure.THREE),
+        ("5", Structure.FIVE),
+    ),
+    Pattern.ENDING_DIAGONAL: tuple((str(i), Structure.THREE) for i in range(1, 6)),
+    Pattern.CONTRACTING_TRIANGLE: tuple((label, Structure.THREE) for label in "ABCDE"),
+    Pattern.COMBINATION: tuple((label, Structure.THREE) for label in "WXYXZ"),
 }
 
-# Spec: Pattern catalogue, Allowed position column (#20's grammar reads it). A parent's wave
-# decides the actual structure: a motive wave takes a FIVE child, a corrective one a THREE.
-ALLOWED_POSITIONS: dict[Pattern, frozenset[str]] = {
-    Pattern.IMPULSE: frozenset({"1", "3", "5", "A", "C"}),
-    Pattern.ZIGZAG: frozenset({"2", "4", "A", "B", "X", "W", "Y"}),
-    Pattern.FLAT: frozenset({"2", "4", "B", "X", "W", "Y"}),
+# The structure of a pattern's own waves, as the wave that holds it must have it.
+PATTERN_STRUCTURE: dict[Pattern, Structure] = {
+    Pattern.IMPULSE: Structure.FIVE,
+    Pattern.LEADING_DIAGONAL: Structure.FIVE,
+    Pattern.ENDING_DIAGONAL: Structure.FIVE,
+    Pattern.ZIGZAG: Structure.THREE,
+    Pattern.FLAT: Structure.THREE,
+    Pattern.CONTRACTING_TRIANGLE: Structure.THREE,
+    Pattern.COMBINATION: Structure.THREE,
 }
+
+# The wave counts at which a pattern may end: its last wave, and for a combination after Y (a
+# double) or after Z (a triple).
+COMPLETE_AT: dict[Pattern, frozenset[int]] = {
+    p: frozenset({len(waves)}) for p, waves in PATTERN_WAVES.items()
+}
+COMPLETE_AT[Pattern.COMBINATION] = frozenset({3, 5})
+
+_I, _LD, _ED = Pattern.IMPULSE, Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL
+_ZZ, _FL, _TRI, _CMB = (
+    Pattern.ZIGZAG,
+    Pattern.FLAT,
+    Pattern.CONTRACTING_TRIANGLE,
+    Pattern.COMBINATION,
+)
+
+
+def _row(*patterns: Pattern) -> frozenset[Pattern]:
+    return frozenset(patterns)
+
+
+# What each wave (1-based, in order) of a pattern may hold (spec: Pattern catalogue, Allowed
+# position). Not in v2 (spec "Later"): expanding diagonals, expanding and barrier triangles, a
+# triangle as a triangle's E, a combination as an X or a triangle leg.
+_WAVE_CONTENTS: dict[Pattern, tuple[frozenset[Pattern], ...]] = {
+    _I: (
+        _row(_I, _LD),
+        _row(_ZZ, _FL, _CMB),
+        _row(_I),
+        _row(_ZZ, _FL, _TRI, _CMB),
+        _row(_I, _ED),
+    ),
+    _ZZ: (_row(_I, _LD), _row(_ZZ, _FL, _TRI, _CMB), _row(_I, _ED)),
+    _FL: (_row(_ZZ), _row(_ZZ, _FL, _TRI, _CMB), _row(_I, _ED)),
+    _LD: (_row(_I, _ZZ), _row(_ZZ), _row(_I, _ZZ), _row(_ZZ), _row(_I, _ZZ)),
+    _ED: tuple(_row(_ZZ) for _ in range(5)),
+    _TRI: tuple(_row(_ZZ, _FL) for _ in range(5)),
+    # W, X, Y, X, Z: a triangle may close a combination (X, Z, and Y when it is the last wave).
+    _CMB: (
+        _row(_ZZ, _FL),
+        _row(_ZZ, _FL, _TRI),
+        _row(_ZZ, _FL, _TRI),
+        _row(_ZZ, _FL, _TRI),
+        _row(_ZZ, _FL, _TRI),
+    ),
+}
+
+
+def wave_contents(pattern: Pattern, wave: int, *, last: bool | None = None) -> frozenset[Pattern]:
+    """The patterns wave `wave` (1-based) of `pattern` may hold. `last`: whether this wave ends
+    the count (True), more waves follow (False), or unknown (None, permissive)."""
+    held = _WAVE_CONTENTS[pattern][wave - 1]
+    if pattern is _CMB and wave == 3 and last is False:
+        return held - {_TRI}  # a triangle only closes a combination: Y before an X cannot be one
+    return held
+
+
+def _positions() -> dict[Pattern, frozenset[str]]:
+    found: dict[Pattern, set[str]] = {p: set() for p in PATTERN_WAVES}
+    for parent, waves in PATTERN_WAVES.items():
+        for i, (label, _) in enumerate(waves, start=1):
+            for child in wave_contents(parent, i):
+                found[child].add(label)
+    return {p: frozenset(labels) for p, labels in found.items()}
+
+
+# Spec: Pattern catalogue, Allowed position column, as the labels of the waves that may hold each
+# pattern. `wave_contents` is the authority (it knows the parent, the wave and whether it is
+# last); this is its label view.
+ALLOWED_POSITIONS: dict[Pattern, frozenset[str]] = _positions()
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +176,7 @@ class WaveCount:
 
     def __post_init__(self) -> None:
         if self.pattern not in PATTERN_WAVES:
-            raise ValueError(f"pattern {self.pattern.value} is not supported until #23")
+            raise ValueError(f"pattern {self.pattern.value} is not supported")
         most = len(PATTERN_WAVES[self.pattern]) + 1
         if not 2 <= len(self.points) <= most:
             raise ValueError(

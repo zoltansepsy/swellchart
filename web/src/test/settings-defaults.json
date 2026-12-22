@@ -94,7 +94,11 @@
       "confluence_weight_cme_gap": 1.0,
       "confluence_weight_fvg": 0.5,
       "confluence_weight_higher_tf": 0.5,
-      "invalidation_gap_warning_pct": 0.01
+      "invalidation_gap_warning_pct": 0.01,
+      "diagonals": false,
+      "triangles": true,
+      "combinations": false,
+      "pattern_beam_width": 50
     },
     "gaps": {
       "markets": ["BTC", "ES", "NQ", "GC", "CL"],

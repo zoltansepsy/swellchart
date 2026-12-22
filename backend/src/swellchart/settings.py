@@ -173,6 +173,14 @@ class WaveSettings(_Section):
     # An open gap whose fill target lies this close beyond a count's invalidation level is flagged
     # (the same 1% as the gap proximity alert).
     invalidation_gap_warning_pct: float = Field(default=0.01, ge=0, allow_inf_nan=False)
+    # Pattern families the search proposes and the subwave check fits (#23). Off: the family is
+    # neither seeded nor fitted (its waves stay unresolved, as in v1). Diagonals and combinations
+    # miss the acceptance rate and are off until calibrated (M7).
+    diagonals: bool = False
+    triangles: bool = True
+    combinations: bool = False
+    # Beam width of each of those families, next to beam_width for impulses, zigzags and flats.
+    pattern_beam_width: int = Field(default=50, ge=1)  # calibrate
 
 
 class GapSettings(_Section):

@@ -275,7 +275,7 @@ def reconcile(
         prev = matched.get(i)
         sid = prev.id if prev is not None else next_id()
         count = c.count
-        zones = c.targets if c.targets is not None else target_zones(count, waves)
+        zones = c.targets if c.targets is not None else target_zones(count, waves, thrust=c.thrust)
         hit = targets_reached(zones, count, count.points[-1].price) if count.last_in_progress else 0
         built.append(
             Snapshot(

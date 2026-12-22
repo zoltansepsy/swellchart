@@ -5,7 +5,14 @@ from datetime import timedelta
 import pytest
 
 import swellchart
-from swellchart.domain import Direction, ScenarioEventType, ScenarioStatus, Sensitivity, Timeframe
+from swellchart.domain import (
+    Direction,
+    Pattern,
+    ScenarioEventType,
+    ScenarioStatus,
+    Sensitivity,
+    Timeframe,
+)
 from swellchart.pipeline import STEPS, BarClose, run_bar_close
 from swellchart.waves.step import SearchWaves, settings_hash
 from swellchart.waves.synthetic import ImpulseShape, SyntheticSpec, generate
@@ -125,7 +132,7 @@ def test_a_crossing_without_a_new_pivot_searches_and_logs_the_change() -> None:
     cut = 240
     rig = WaveRig(rows[:cut])
     first = rig.run(cut - 1)
-    live = [s for s in first.scenarios if s.in_progress]
+    live = [s for s in first.scenarios if s.in_progress and s.pattern is Pattern.ZIGZAG]
     assert live
     target = live[0]
     level = target.invalidation

@@ -23,6 +23,20 @@ describe('breakdownRows', () => {
     expect(guidelines[0]!.label).toBe('Wave 2 retracement')
     expect(penalties.map((r) => r.label)).toEqual(['Running flat', 'Soft invalidation'])
   })
+  it('labels the guidelines of the diagonals, triangles and combinations', () => {
+    const { guidelines } = breakdownRows({
+      combination_legs: 0.4,
+      triangle_legs: 0.9,
+      diagonal_retrace: 0.7,
+      subdivision: 1,
+    })
+    expect(guidelines.map((r) => [r.key, r.label])).toEqual([
+      ['subdivision', 'Subwave structure'],
+      ['triangle_legs', 'Triangle legs'],
+      ['diagonal_retrace', 'Diagonal waves 2 and 4'],
+      ['combination_legs', 'Combination legs'],
+    ])
+  })
   it('humanises unknown keys and puts them last, alphabetically', () => {
     const { guidelines, penalties } = breakdownRows({
       zeta_thing: 0.1,

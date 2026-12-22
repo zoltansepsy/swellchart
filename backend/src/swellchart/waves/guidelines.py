@@ -20,7 +20,7 @@ from swellchart.settings import PriceScale, WaveSettings
 from swellchart.waves.measure import Geometry
 from swellchart.waves.model import WaveCount
 from swellchart.waves.rules import Validation
-from swellchart.waves.subwaves import SubwaveStatus
+from swellchart.waves.subwaves import COMBINATION_PREFERRED, TRIANGLE_LEG_BAND, SubwaveStatus
 
 # Constants the spec leaves open; all to calibrate in M7.
 W2_PREFERRED = (0.5, 0.618)  # wave 2 retraces half to 61.8% of wave 1
@@ -41,6 +41,8 @@ FLAT_REGULAR_B = (0.9, 1.05)
 FLAT_REGULAR_C = (1.0, 1.15)
 FLAT_EXPANDED_B = (1.236, 1.382)
 FLAT_EXPANDED_C = 1.618
+_GUIDELINES = tuple(Guideline)  # iterating the enum itself is slow, and this is per count
+DIAGONAL_RETRACE_BAND = (0.66, 0.81)  # assumption (Frost & Prechter): diagonal waves 2 and 4
 SUBDIVISION_EXTRA_LEGS_SCORE = 1.0  # finer legs that group into the right structure are a match
 
 Target = float | tuple[float, float]
@@ -197,8 +199,34 @@ def guideline_scores(
                 fib_closeness(c, [FLAT_REGULAR_C], sigma),
                 fib_closeness(c, [FLAT_EXPANDED_C], sigma),
             )
+    elif count.pattern in (Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL):
+        # Both retracements or none: wave 2 alone says too little to tell a diagonal from the
+        # impulses and zigzags that fit the same pivots.
+        retraces = [
+            fib_closeness(length(w) / length(w - 1), [DIAGONAL_RETRACE_BAND], sigma)
+            for w in (2, 4)
+            if done >= 4 and length(w - 1) > 0
+        ]
+        if retraces:
+            scores[Guideline.DIAGONAL_RETRACE] = sum(retraces) / len(retraces)
+    elif count.pattern is Pattern.CONTRACTING_TRIANGLE:
+        legs = [
+            fib_closeness(length(w) / length(w - 1), [TRIANGLE_LEG_BAND], sigma)
+            for w in range(2, 6)
+            if done >= w and length(w - 1) > 0
+        ]
+        if legs:
+            scores[Guideline.TRIANGLE_LEGS] = sum(legs) / len(legs)
+    elif count.pattern is Pattern.COMBINATION:
+        parts = [
+            fib_closeness(length(w) / length(w - 2), COMBINATION_PREFERRED, sigma)
+            for w in (3, 5)
+            if done >= w and length(w - 2) > 0
+        ]
+        if parts:
+            scores[Guideline.COMBINATION_LEGS] = sum(parts) / len(parts)
     scores[Guideline.SUBDIVISION] = _subdivision(count, validation)
-    return {gl: scores[gl] for gl in Guideline if scores.get(gl) is not None}  # type: ignore[misc]
+    return {gl: scores[gl] for gl in _GUIDELINES if scores.get(gl) is not None}  # type: ignore[misc]
 
 
 def _alternation(g: Geometry) -> float:

@@ -5,8 +5,8 @@ the analysed series' bars. Every price here is in the analysed series (spot); `p
 them to the perpetual. Nothing is personal: the same setups serve every user.
 
 Patterns that exist in v1 (impulse, zigzag, flat) give four setup types: wave 3 after wave 2,
-wave 5 after wave 4, wave C and the end of a correction. #23 adds the triangle thrust and wave Y by
-appending a detector to `SETUP_DETECTORS`.
+wave 5 after wave 4, wave C and the end of a correction. #66 adds the triangle thrust by appending a
+detector to `SETUP_DETECTORS`; wave Y would be another one.
 """
 
 from __future__ import annotations
@@ -430,7 +430,7 @@ def _end_of_correction(inp: SetupInput) -> Setup | None:
     )
 
 
-# One detector per setup type and entry kind, in output order. #23 appends the triangle thrust.
+# One detector per setup type and entry kind, in output order. #66 appends the triangle thrust.
 SETUP_DETECTORS: tuple[Callable[[SetupInput], Setup | None], ...] = (
     _wave_3_limit,
     _wave_3_stop,

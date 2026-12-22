@@ -10,12 +10,12 @@ from fastapi.testclient import TestClient
 
 from swellchart.data.store import get_market_reader
 from swellchart.gaps.read_store import get_gap_reader
-from swellchart.settings import WaveSettings
 from swellchart.waves.store import MemoryScenarioStore, get_scenario_store
 from tests.conftest import Headers
 from tests.data_fakes import BINANCE, MemoryCandleStore
 from tests.gap_read_fakes import MemoryGapReader
 from tests.test_waves_lifecycle import IMPULSE, Harness
+from tests.wave_fakes import ALL_FAMILIES
 
 
 @pytest.fixture
@@ -95,7 +95,7 @@ def test_a_scenario_that_left_the_set_is_not_current_and_has_no_rank(
     harness.run(IMPULSE)
     before = {s["scenario_id"] for s in get(client, trader, tf="4h")[1]["scenarios"]}
     assert all(s["current"] is True for s in get(client, trader, tf="4h")[1]["scenarios"])
-    harness.settings = WaveSettings(stored_per_timeframe=2)
+    harness.settings = ALL_FAMILIES.model_copy(update={"stored_per_timeframe": 2})
     harness.run(IMPULSE)
     stored = get(client, trader, tf="4h")[1]["scenarios"]
     assert len(stored) == 2

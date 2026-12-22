@@ -234,7 +234,8 @@ class CostOutcome(StrEnum):
 class Guideline(StrEnum):
     # Spec: Elliott Wave engine > Guideline scores. Keys of a scenario's `score_breakdown` and of
     # `WaveSettings.guideline_weights`. #22 adds fit_with_parent and gap_confluence, #23 the
-    # triangle's. Definition order is the order scores are summed and shown.
+    # triangle, diagonal and combination ones. Definition order is the order scores are summed
+    # and shown.
     W2_RETRACE = "w2_retrace"
     W3_EXTENSION = "w3_extension"
     W4_RETRACE = "w4_retrace"
@@ -250,6 +251,9 @@ class Guideline(StrEnum):
     SUBDIVISION = "subdivision"
     FIT_WITH_PARENT = "fit_with_parent"  # #22
     GAP_CONFLUENCE = "gap_confluence"  # #22
+    TRIANGLE_LEGS = "triangle_legs"  # #23
+    DIAGONAL_RETRACE = "diagonal_retrace"  # #23
+    COMBINATION_LEGS = "combination_legs"  # #23
 
 
 class AlertType(StrEnum):  # alert.type

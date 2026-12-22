@@ -371,10 +371,11 @@ def make_plan(
         if ctx.timeframe in (c.higher, c.lower):
             warnings.append(PlanWarning(PlanWarningCode.CONFLICTING_TIMEFRAME.value, c.summary))
     if opp is not None:
+        against = opp.pattern.value.replace("_", " ")
         warnings.append(
             PlanWarning(
                 PlanWarningCode.COUNTER_TREND.value,
-                f"Against the {opp.timeframe.value} count {opp.id} ({opp.pattern.value}, "
+                f"Against the {opp.timeframe.value} count {opp.id} ({against}, "
                 f"confidence {opp.relative_confidence:.2f}), which implies "
                 f"{next_move(opp).value}",
             )

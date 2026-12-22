@@ -53,6 +53,7 @@ def label(raw: str, degree: Degree | None) -> str:
 
 _BASIS = re.compile(r"^(\S+) = (.+?) × (.+)$")
 _SPAN = re.compile(r"^\(0→(\d)\)$")
+_WIDEST = "widest of "
 
 
 def basis(text: str, degree: Degree) -> str:
@@ -62,18 +63,21 @@ def basis(text: str, degree: Degree) -> str:
         return text
     name, coefficient, reference = m.groups()
     span = _SPAN.match(reference)
-    ref = (
-        f"{label('1', degree)}–{label(span.group(1), degree)}"
-        if span is not None
-        else label(reference, degree)
-    )
+    widest = reference.removeprefix(_WIDEST)
+    if span is not None:
+        ref = f"{label('1', degree)}–{label(span.group(1), degree)}"
+    elif widest != reference:  # the triangle thrust: the widest part of that wave's triangle
+        ref = f"{_WIDEST}{label(widest, degree)}"
+    else:
+        ref = label(reference, degree)
     return f"{label(name, degree)} = {coefficient} × {ref}"
 
 
 def position(count: WaveCount, subwave: tuple[int, int] | None, degree: Degree) -> str:
-    """ "wave 3 of (3) in progress", "wave (3) in progress" or "zigzag complete"."""
+    """ "wave 3 of (3) in progress", "wave (3) in progress" or "zigzag complete" ("contracting
+    triangle complete")."""
     if not count.last_in_progress:
-        return f"{count.pattern.value} complete"
+        return f"{count.pattern.value.replace('_', ' ')} complete"
     wave = label(count.labels[-1], degree)
     if subwave is None:
         return f"wave {wave} in progress"

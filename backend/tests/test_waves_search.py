@@ -11,6 +11,7 @@ from swellchart.domain import Direction, Pattern, PivotKind, Sensitivity
 from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.waves.search import (
+    FAMILY,
     Candidate,
     LevelState,
     SearchOutput,
@@ -21,8 +22,9 @@ from swellchart.waves.search import (
     softmax,
 )
 from tests.scenario_fakes import INSTRUMENT, level, pivots, search_input
+from tests.wave_fakes import ALL_FAMILIES
 
-S = WaveSettings()
+S = ALL_FAMILIES
 COARSE, MEDIUM, FINE = Sensitivity.COARSE, Sensitivity.MEDIUM, Sensitivity.FINE
 STEP = timedelta(hours=4)
 NEVER = 1e18
@@ -266,7 +268,7 @@ def test_softmax_sums_to_one_and_follows_the_temperature() -> None:
 
 
 def test_candidates_are_ranked_and_limited() -> None:
-    small = WaveSettings(stored_per_timeframe=3)
+    small = ALL_FAMILIES.model_copy(update={"stored_per_timeframe": 3})
     out = search([100, 110, 104, 130, 120, 140, 126, 150, 140], settings=small)
     assert len(out.candidates) <= 3
     scores = [c.score for c in out.candidates]
@@ -276,9 +278,13 @@ def test_candidates_are_ranked_and_limited() -> None:
 
 
 def test_the_beam_width_is_honoured() -> None:
-    narrow = WaveSettings(beam_width=2)
+    narrow = ALL_FAMILIES.model_copy(update={"beam_width": 2, "pattern_beam_width": 1})
     out = search([100, 110, 104, 130, 120, 140, 126, 150, 140], settings=narrow)
-    assert len(out.levels[COARSE].beam) <= 2
+    beam = out.levels[COARSE].beam
+    assert sum(FAMILY[e.pattern] == 0 for e in beam) <= 2
+    for family in (1, 2, 3):
+        assert sum(FAMILY[e.pattern] == family for e in beam) <= 1
+    assert len(beam) <= 5
 
 
 # ---- incremental ----
@@ -288,7 +294,7 @@ def test_feeding_one_pivot_at_a_time_equals_one_restart() -> None:
     prices = [100.0, 110, 104, 130, 120, 140, 126, 150, 138, 160]
     pivs = pivots(prices)
     anchors = {COARSE: (pivs[0],)}
-    big = WaveSettings(beam_width=10_000)
+    big = ALL_FAMILIES.model_copy(update={"beam_width": 10_000})
     state: dict[Sensitivity, LevelState] | None = None
     for n in range(2, len(pivs) + 1):
         part = pivs[:n]
@@ -334,7 +340,7 @@ def test_over_budget_narrows_the_beam_and_still_returns_a_current_result(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     prices = [100.0 + (i % 2) * 10 + i * 2 for i in range(30)]
-    settings = WaveSettings(stored_per_timeframe=4, beam_width=200)
+    settings = ALL_FAMILIES.model_copy(update={"stored_per_timeframe": 4, "beam_width": 200})
     with caplog.at_level(logging.WARNING, logger="swellchart.waves.search"):
         out = search(prices, settings=settings, clock=Ticker(), deadline=2.5)
     assert out.timed_out
@@ -349,7 +355,9 @@ def test_over_budget_narrows_the_beam_and_still_returns_a_current_result(
 
 def test_the_budget_is_a_hard_limit(caplog: pytest.LogCaptureFixture) -> None:
     prices = [100.0 + (i % 2) * 10 + i * 2 for i in range(60)]
-    settings = WaveSettings(stored_per_timeframe=8, shown_per_timeframe=3, beam_width=200)
+    settings = ALL_FAMILIES.model_copy(
+        update={"stored_per_timeframe": 8, "shown_per_timeframe": 3, "beam_width": 200}
+    )
     with caplog.at_level(logging.WARNING, logger="swellchart.waves.search"):
         out = search(prices, settings=settings, clock=Ticker(), deadline=3.5)
     assert out.timed_out

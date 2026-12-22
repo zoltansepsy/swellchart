@@ -23,6 +23,9 @@ const GUIDELINES: [string, string][] = [
   ['subdivision', 'Subwave structure'],
   ['fit_with_parent', 'Fit with the larger count'],
   ['gap_confluence', 'Gap confluence'],
+  ['triangle_legs', 'Triangle legs'],
+  ['diagonal_retrace', 'Diagonal waves 2 and 4'],
+  ['combination_legs', 'Combination legs'],
 ]
 const PENALTIES: Record<string, string> = {
   penalty_running_flat: 'Running flat',

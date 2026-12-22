@@ -16,9 +16,11 @@ from swellchart.data.sessions import CT
 from swellchart.domain import Degree, Direction, GapKind, Pattern, Timeframe
 from swellchart.settings import WaveSettings
 from swellchart.waves import notation
-from swellchart.waves.measure import Geometry
+from swellchart.waves.measure import Geometry, orient, to_scale
 from swellchart.waves.model import WaveCount
 from swellchart.waves.position import (
+    COMBINATION_RATIOS,
+    DIAGONAL_THIRD_RATIOS,
     IMPULSE_W3_RATIOS,
     IMPULSE_W5_FROM_03,
     IMPULSE_W5_RATIOS,
@@ -26,8 +28,11 @@ from swellchart.waves.position import (
     WAVE_C_RATIOS,
     Level,
     Zone,
+    in_window,
+    pattern_window,
 )
 from swellchart.waves.refs import ConfluenceKind, ConfluenceRef, GapLevel, GapRef, RawGap
+from swellchart.waves.thrust import TriangleThrust
 
 MemberSource = Literal["own", "parent", "child"]
 _SOURCE_ORDER: dict[MemberSource, int] = {"own": 0, "parent": 1, "child": 2}
@@ -35,11 +40,24 @@ _KIND_ORDER: dict[ConfluenceKind, int] = {"cme_gap": 0, "fvg": 1, "higher_tf": 2
 _REL = 1e-9
 
 # Retracement projections as (ratio, preference weight) (spec: Target zones, step 1: "0.236 to
-# 0.786 retracements"). #23 extends it.
+# 0.786 retracements"). The diagonal, triangle and combination bands are sampled at their ends and
+# in between.
+_DIAGONAL_RETRACE = ((0.66, 1.0), (0.786, 1.0), (0.81, 0.5))
+_TRIANGLE_LEGS = ((0.618, 1.0), (0.7, 1.0), (0.8, 1.0))
+_COMBINATION_X = ((0.382, 1.0), (0.5, 1.0), (0.618, 1.0), (0.786, 1.0))
 RETRACEMENTS: dict[tuple[Pattern, int], tuple[tuple[float, float], ...]] = {
     (Pattern.IMPULSE, 2): ((0.382, 0.5), (0.5, 1.0), (0.618, 1.0), (0.786, 0.5)),
     (Pattern.IMPULSE, 4): ((0.236, 1.0), (0.382, 1.0), (0.5, 0.5)),
     (Pattern.ZIGZAG, 2): ((0.382, 1.0), (0.5, 1.0), (0.618, 1.0), (0.786, 1.0)),
+    **{
+        (p, k): _DIAGONAL_RETRACE
+        for p in (Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL)
+        for k in (2, 4)
+    },
+    (Pattern.COMBINATION, 2): _COMBINATION_X,
+    (Pattern.COMBINATION, 4): _COMBINATION_X,
+    (Pattern.CONTRACTING_TRIANGLE, 2): _TRIANGLE_LEGS,
+    (Pattern.CONTRACTING_TRIANGLE, 4): _TRIANGLE_LEGS,
 }
 FLAT_B_EXTRA = ((1.0, 1.0), (1.236, 0.5), (1.382, 0.5))
 
@@ -71,30 +89,47 @@ class Item:
 
 
 def own_members(
-    count: WaveCount, settings: WaveSettings, source: MemberSource = "own"
+    count: WaveCount,
+    settings: WaveSettings,
+    source: MemberSource = "own",
+    *,
+    thrust: TriangleThrust | None = None,
 ) -> list[Member]:
     """The projections of the wave in progress, with their preference weights. Prices follow
-    the count's scale like `position.projections`."""
+    the count's scale like `position.projections`; a diagonal's, triangle's or combination's are
+    clipped to the window its rules leave. `thrust` adds the wave after a triangle."""
     if not count.last_in_progress:
         return []
     k = count.waves
     g = Geometry.of(count)
     y = g.y
     out: list[Member] = []
+    window = pattern_window(count, g)
 
-    def add(price: float, weight: float, basis: str) -> None:
-        out.append(Member(price, weight, basis, source))
+    def add(value: float, weight: float, basis: str) -> None:
+        if in_window(value, window):
+            out.append(Member(g.price(value), weight, basis, source))
 
     def forward(base: float, ratio: float, length: float, basis: str) -> None:
-        add(g.price(base + ratio * length), 1.0, basis)
+        add(base + ratio * length, 1.0, basis)
 
     def retrace(
         base: float, length: float, label: str, ref: str, ratios: Sequence[tuple[float, float]]
     ) -> None:
         for ratio, weight in ratios:
-            add(g.price(base - ratio * length), weight, f"{label} = {ratio:g} × {ref}")
+            add(base - ratio * length, weight, f"{label} = {ratio:g} × {ref}")
 
-    if count.pattern is Pattern.IMPULSE:
+    def finish() -> list[Member]:
+        # A triangle's own thrust is for the wave after it, not a target of its own wave E.
+        if thrust is not None and k >= 2 and count.pattern is not Pattern.CONTRACTING_TRIANGLE:
+            price = thrust.projection()
+            if price is not None:
+                basis = f"{count.labels[-1]} = 1 × widest of {count.labels[-2]}"
+                out.append(Member(price, 1.0, basis, source))
+        return within_rules(count, out)
+
+    pattern = count.pattern
+    if pattern is Pattern.IMPULSE:
         if k == 3:
             for r in IMPULSE_W3_RATIOS:
                 forward(y[2], r, g.length(1), f"3 = {r:g} × 1")
@@ -107,17 +142,56 @@ def own_members(
             retrace(y[1], g.length(1), "2", "1", RETRACEMENTS[(Pattern.IMPULSE, 2)])
         elif k == 4:
             retrace(y[3], g.length(3), "4", "3", RETRACEMENTS[(Pattern.IMPULSE, 4)])
-        return out
+        return finish()
+    if pattern in (Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL):
+        if k in (2, 4):
+            retrace(y[k - 1], g.length(k - 1), str(k), str(k - 1), RETRACEMENTS[(pattern, k)])
+        elif k in (3, 5):
+            for r in DIAGONAL_THIRD_RATIOS:
+                forward(y[k - 1], r, g.length(k - 2), f"{k} = {r:g} × {k - 2}")
+        return finish()
+    if pattern is Pattern.CONTRACTING_TRIANGLE:
+        label, ref = count.labels[-1], count.labels[-2]
+        if k in (2, 4):
+            retrace(y[k - 1], g.length(k - 1), label, ref, RETRACEMENTS[(pattern, k)])
+        elif k in (3, 5):
+            for r, _ in _TRIANGLE_LEGS:
+                forward(y[k - 1], r, g.length(k - 1), f"{label} = {r:g} × {ref}")
+        return finish()
+    if pattern is Pattern.COMBINATION:
+        if k == 2:
+            retrace(y[1], g.length(1), "X", "W", RETRACEMENTS[(pattern, 2)])
+        elif k == 4:
+            retrace(y[3], g.length(3), "X", "Y", RETRACEMENTS[(pattern, 4)])
+        elif k == 3:
+            for r in COMBINATION_RATIOS:
+                forward(y[2], r, g.length(1), f"Y = {r:g} × W")
+        elif k == 5:
+            for r in COMBINATION_RATIOS:
+                forward(y[4], r, g.length(3), f"Z = {r:g} × Y")
+        return finish()
     if k == 3:
         for r in WAVE_C_RATIOS:
             forward(y[2], r, g.length(1), f"C = {r:g} × A")
-    elif k == 2 and count.pattern is Pattern.ZIGZAG:
+    elif k == 2 and pattern is Pattern.ZIGZAG:
         retrace(y[1], g.length(1), "B", "A", RETRACEMENTS[(Pattern.ZIGZAG, 2)])
-    elif k == 2 and count.pattern is Pattern.FLAT:
+    elif k == 2 and pattern is Pattern.FLAT:
         low = settings.flat_min_b_retracement
         ratios = [(low, 1.0), *(r for r in FLAT_B_EXTRA if not math.isclose(r[0], low))]
         retrace(y[1], g.length(1), "B", "A", ratios)
-    return out
+    return finish()
+
+
+def within_rules(count: WaveCount, members: Sequence[Member]) -> list[Member]:
+    """The members the rules of the count's own wave in progress can still reach: another
+    timeframe's projection (or a triangle's thrust) may lie beyond a diagonal's, triangle's or
+    combination's limit."""
+    window = pattern_window(count, Geometry.of(count))
+    return [
+        m
+        for m in members
+        if in_window(orient(to_scale(m.price, count.scale), count.direction), window)
+    ]
 
 
 def foreign_members(

@@ -14,6 +14,7 @@ from swellchart.waves.trees import (
     build_forest,
     chains,
     children_index,
+    describe,
     find_conflicts,
     next_move,
     top_trees,
@@ -235,3 +236,15 @@ def test_ancestors_are_found_through_a_chain_and_a_cycle_ends_the_walk() -> None
     loop_a = node("p", D1, Degree.PRIMARY, parent="q")
     loop_b = node("q", H4, Degree.INTERMEDIATE, parent="p")
     assert not _is_ancestor(build_forest([loop_a, loop_b]), "z", "q")
+
+
+def test_a_complete_count_is_described_with_its_patterns_name_in_words() -> None:
+    done = snap(
+        "z",
+        D1,
+        Degree.PRIMARY,
+        [(0, 100), (10, 110), (20, 103), (30, 111.5), (40, 105.5), (50, 112.5)],
+        pattern=Pattern.ENDING_DIAGONAL,
+        in_progress=False,
+    )
+    assert describe(done) == "ending diagonal complete"

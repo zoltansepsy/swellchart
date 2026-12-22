@@ -30,9 +30,9 @@ from swellchart.waves.snapshot import Snapshot
 from tests.data_fakes import BINANCE
 from tests.nest_fakes import raw_gap, snap
 from tests.scenario_fakes import level, pivots, search_input
-from tests.wave_fakes import T0
+from tests.wave_fakes import ALL_FAMILIES, T0
 
-S = AnalysisSettings()
+S = AnalysisSettings.from_overrides({"waves": ALL_FAMILIES.model_dump()})
 H4, D1 = Timeframe.H4, Timeframe.D1
 AS_OF = T0 + timedelta(days=60)
 NO_BARS = pl.DataFrame()
@@ -127,7 +127,9 @@ def test_a_timeframe_without_a_parent_timeframe_has_no_fit() -> None:
 
 
 def test_a_parent_outside_the_analysed_timeframes_is_ignored() -> None:
-    narrow = AnalysisSettings.from_overrides({"data": {"timeframes": ["1w", "4h", "1h", "15m"]}})
+    narrow = AnalysisSettings.from_overrides(
+        {"data": {"timeframes": ["1w", "4h", "1h", "15m"]}, "waves": ALL_FAMILIES.model_dump()}
+    )
     out = ctx([parent_snap()], settings=narrow).rescore([cand()])[0]
     assert out.parent_id is None
     assert G.FIT_WITH_PARENT not in out.evaluation.score.breakdown  # type: ignore[union-attr]
@@ -421,3 +423,72 @@ def test_run_search_logs_the_candidates_left_unrescored(
         )  # fmt: skip
     assert isinstance(out, SearchOutput)
     assert any("kept their scores" in r.getMessage() for r in caplog.records)
+
+
+# The triangle thrust (#23) ---------------------------------------------------------------------
+
+
+def test_the_thrust_reaches_the_target_zones() -> None:
+    from swellchart.domain import PivotKind
+    from swellchart.waves.model import Point
+    from swellchart.waves.thrust import TriangleThrust
+
+    def flat_line_thrust(level: float, widest: float) -> TriangleThrust:
+        def pt(day: int) -> Point:
+            ts = T0 + timedelta(days=day)
+            return Point(ts, level, PivotKind.HIGH, ts + timedelta(hours=1))
+
+        return TriangleThrust(Direction.UP, "linear", pt(1), pt(3), pt(4), widest, True)
+
+    # A combination in wave Y from 105: Y = 0.618 / 1 / 1.618 x W (111.18, 115, 121.18); a thrust
+    # that projects 115 as well lands in the same zone, which is then the strongest.
+    legs = [(0, 100), (24, 110), (48, 105), (96, 112)]
+    c = replace(cand(legs, pattern=Pattern.COMBINATION), thrust=flat_line_thrust(110.0, 5.0))
+    out = ctx().rescore([c])[0]
+    assert out.targets is not None
+    zone = next(z for z in out.targets if "Y = 1 × W" in z.basis)
+    assert "Y = 1 × widest of X" in zone.basis
+    assert zone.strength == 2.0
+    plain = ctx().rescore([cand(legs, pattern=Pattern.COMBINATION)])[0]
+    assert plain.targets is not None
+    assert all("widest" not in b for z in plain.targets for b in z.basis)
+
+
+@pytest.mark.parametrize(
+    ("parent_legs", "legs", "pattern", "direction", "limit"),
+    [
+        (
+            # A 4h triangle in wave E down, inside a 1d wave 4 that projects below C's end.
+            [(0, 100), (240, 120), (480, 112), (720, 152), (900, 142.4)],
+            [(720, 152), (760, 142), (790, 149), (810, 144), (825, 147.6), (835, 146)],
+            Pattern.CONTRACTING_TRIANGLE,
+            Direction.DOWN,
+            144.0,
+        ),
+        (
+            # A 4h ending diagonal in wave 5, inside a 1d wave 5 that projects past its cap.
+            [(0, 100), (240, 120), (480, 112), (720, 152), (900, 140), (1000, 146)],
+            [(900, 140), (930, 150), (950, 143), (975, 151.5), (990, 145.61), (1000, 150)],
+            Pattern.ENDING_DIAGONAL,
+            Direction.UP,
+            154.11,
+        ),
+    ],
+    ids=["triangle", "ending_diagonal"],
+)
+def test_no_zone_of_a_nested_count_lies_beyond_its_own_rules(
+    parent_legs: list[tuple[float, float]],
+    legs: list[tuple[float, float]],
+    pattern: Pattern,
+    direction: Direction,
+    limit: float,
+) -> None:
+    parent = snap("btc-1d-000001", D1, Degree.PRIMARY, parent_legs, rank=1)
+    out = ctx([parent]).rescore([cand(legs, pattern=pattern, direction=direction)])[0]
+    assert out.parent_id == parent.id
+    zones = out.targets or ()
+    assert zones
+    if direction is Direction.UP:
+        assert max(z.high for z in zones) <= limit
+    else:
+        assert min(z.low for z in zones) >= limit

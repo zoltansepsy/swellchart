@@ -10,7 +10,13 @@ from dataclasses import dataclass
 from swellchart.data.timeframes import DURATION, bucket_start
 from swellchart.domain import Degree, Direction, Pattern, Timeframe
 from swellchart.waves import notation
-from swellchart.waves.model import ALLOWED_POSITIONS, PATTERN_WAVES, PivotLike, Structure, WaveCount
+from swellchart.waves.model import (
+    COMPLETE_AT,
+    PATTERN_STRUCTURE,
+    PivotLike,
+    WaveCount,
+    wave_contents,
+)
 from swellchart.waves.snapshot import Snapshot
 
 PARENT_TIMEFRAME: dict[Timeframe, Timeframe] = {
@@ -20,12 +26,8 @@ PARENT_TIMEFRAME: dict[Timeframe, Timeframe] = {
     Timeframe.D1: Timeframe.W1,
 }
 CHILD_TIMEFRAME: dict[Timeframe, Timeframe] = {v: k for k, v in PARENT_TIMEFRAME.items()}
-# The structure of each pattern's own waves, as the parent's wave must have it (#23 extends).
-STRUCTURE_OF: dict[Pattern, Structure] = {
-    Pattern.IMPULSE: Structure.FIVE,
-    Pattern.ZIGZAG: Structure.THREE,
-    Pattern.FLAT: Structure.THREE,
-}
+# The structure of each pattern's own waves, as the parent's wave must have it.
+STRUCTURE_OF = PATTERN_STRUCTURE
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,19 +52,19 @@ class Fit:
 
 
 def allowed_children(parent: WaveCount, wave: int) -> frozenset[Pattern]:
-    """The patterns wave `wave` of the parent may hold: allowed at that position (the catalogue)
-    and of the structure that wave has (a motive wave holds an impulse, a corrective wave a
-    zigzag or flat)."""
-    label = parent.labels[wave - 1]
-    structure = parent.structure(wave)
-    return frozenset(
-        p for p in STRUCTURE_OF if label in ALLOWED_POSITIONS[p] and STRUCTURE_OF[p] is structure
-    )
+    """The patterns wave `wave` of the parent may hold (`model.wave_contents`: the parent, the
+    wave, and whether it is the last of a count that ends there)."""
+    if wave < parent.waves:
+        last: bool | None = False
+    else:
+        last = None if parent.last_in_progress else True
+    return wave_contents(parent.pattern, wave, last=last)
 
 
 def in_last_wave(count: WaveCount) -> bool:
-    """In progress in its pattern's last wave (5 or C)."""
-    return count.last_in_progress and count.waves == len(PATTERN_WAVES[count.pattern])
+    """In progress in the last wave of a count that may end there (5, C, E, Z, or a combination's
+    Y)."""
+    return count.last_in_progress and count.waves in COMPLETE_AT[count.pattern]
 
 
 def nest_in(child: Node, parent: Node, tick: float) -> Fit | None:

@@ -24,6 +24,7 @@ from swellchart.waves.synthetic import SyntheticWave
 from tests.data_fakes import BINANCE, MemoryCandleStore, minute_bars
 from tests.data_fakes import T0 as RIG_T0
 from tests.swing_fakes import OhlcOrder, at, close, spec
+from tests.wave_fakes import ALL_FAMILIES
 
 T0 = datetime(2025, 1, 6, tzinfo=UTC)
 
@@ -125,8 +126,8 @@ def wave_settings(lookback: int = 400, **waves: object) -> AnalysisSettings:
         "data": {"analysis_lookback_bars": lookback},
         "swings": {"sensitivity": {"1h": list(PERCENT)}},
     }
-    if waves:
-        overrides["waves"] = waves
+    # The rigs search every family; some are off by default.
+    overrides["waves"] = {**ALL_FAMILIES.model_dump(), **waves}
     return AnalysisSettings.from_overrides(overrides)
 
 

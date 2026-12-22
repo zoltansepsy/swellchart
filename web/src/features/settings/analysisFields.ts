@@ -69,6 +69,31 @@ export const ANALYSIS_PAGES: FormPage[] = [
             ge: 1,
           },
           {
+            path: 'waves.pattern_beam_width',
+            label: 'Pattern family beam width',
+            help: 'Partial counts kept for each of diagonals, triangles and combinations.',
+            kind: 'integer',
+            ge: 1,
+          },
+          {
+            path: 'waves.diagonals',
+            label: 'Diagonals',
+            help: 'Propose leading and ending diagonals.',
+            kind: 'toggle',
+          },
+          {
+            path: 'waves.triangles',
+            label: 'Triangles',
+            help: 'Propose contracting triangles.',
+            kind: 'toggle',
+          },
+          {
+            path: 'waves.combinations',
+            label: 'Combinations',
+            help: 'Propose double and triple threes.',
+            kind: 'toggle',
+          },
+          {
             path: 'waves.stored_per_timeframe',
             label: 'Counts stored per timeframe',
             kind: 'integer',

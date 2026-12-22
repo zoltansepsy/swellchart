@@ -71,27 +71,46 @@ def child_in_wave_3(
     return node(count(IMP, legs, in_progress=True), tf=H4, degree=degree, rank=rank)
 
 
+LD, ED, TRI, CMB = (
+    Pattern.LEADING_DIAGONAL,
+    Pattern.ENDING_DIAGONAL,
+    Pattern.CONTRACTING_TRIANGLE,
+    Pattern.COMBINATION,
+)
+
+
 def test_allowed_children_follow_the_catalogue() -> None:
     imp = count(IMP, [(0, 100), (10, 120), (20, 110), (30, 140), (40, 130), (50, 160)])
     assert [allowed_children(imp, i) for i in range(1, 6)] == [
+        frozenset({IMP, LD}),
+        frozenset({ZIG, FLAT, CMB}),
         frozenset({IMP}),
-        frozenset({ZIG, FLAT}),
-        frozenset({IMP}),
-        frozenset({ZIG, FLAT}),
-        frozenset({IMP}),
+        frozenset({ZIG, FLAT, TRI, CMB}),
+        frozenset({IMP, ED}),
     ]
     zig = count(ZIG, [(0, 100), (10, 120), (20, 110), (30, 140)])
     assert [allowed_children(zig, i) for i in range(1, 4)] == [
-        frozenset({IMP}),
-        frozenset({ZIG, FLAT}),
-        frozenset({IMP}),
+        frozenset({IMP, LD}),
+        frozenset({ZIG, FLAT, TRI, CMB}),
+        frozenset({IMP, ED}),
     ]
     flat = count(FLAT, [(0, 100), (10, 120), (20, 105), (30, 130)])
     assert [allowed_children(flat, i) for i in range(1, 4)] == [
         frozenset({ZIG}),  # a flat is not allowed in wave A
-        frozenset({ZIG, FLAT}),
-        frozenset({IMP}),
+        frozenset({ZIG, FLAT, TRI, CMB}),
+        frozenset({IMP, ED}),
     ]
+
+
+def test_a_combination_y_holds_a_triangle_only_when_it_ends_the_count() -> None:
+    legs = [(0, 100), (10, 120), (20, 110), (30, 130), (40, 120), (50, 135)]
+    done = count(CMB, legs[:4])
+    assert TRI in allowed_children(done, 3)
+    going = count(CMB, legs[:4], in_progress=True)
+    assert TRI in allowed_children(going, 3)  # unknown yet: permissive
+    triple = count(CMB, legs)
+    assert TRI not in allowed_children(triple, 3)  # more waves follow
+    assert TRI in allowed_children(triple, 5)
 
 
 def test_in_last_wave() -> None:
@@ -101,6 +120,11 @@ def test_in_last_wave() -> None:
     assert not in_last_wave(count(IMP, [(0, 1), (1, 3), (2, 2), (3, 5)], in_progress=True))
     assert in_last_wave(count(ZIG, [(0, 100), (1, 120), (2, 110), (3, 130)], in_progress=True))
     assert not in_last_wave(count(ZIG, [(0, 100), (1, 120), (2, 110), (3, 130)]))
+    # A combination may end at Y (3) or Z (5).
+    legs = [(0, 100), (1, 120), (2, 110), (3, 130), (4, 120), (5, 135)]
+    assert in_last_wave(count(CMB, legs[:4], in_progress=True))
+    assert not in_last_wave(count(CMB, legs[:3], in_progress=True))
+    assert in_last_wave(count(CMB, legs, in_progress=True))
 
 
 def test_an_aligned_child_in_the_wave_in_progress() -> None:

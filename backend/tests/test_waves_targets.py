@@ -311,3 +311,87 @@ def test_gap_names_carry_no_price() -> None:
     assert higher_name(Timeframe.D1, Degree.INTERMEDIATE, "3 = 1.618 × 1", "btc-1d-000004") == (
         "1d target (3) = 1.618 × (1) (btc-1d-000004)"
     )
+
+
+# ---- v2 patterns (#23) -------------------------------------------------------------------------
+
+
+def test_diagonal_members() -> None:
+    w2 = wave_count(Pattern.LEADING_DIAGONAL, [100, 110, 103], in_progress=True)
+    assert by_basis(own_members(w2, S)) == {
+        "2 = 0.66 × 1": (round(110 - 6.6, 6), 1.0),
+        "2 = 0.786 × 1": (round(110 - 7.86, 6), 1.0),
+        "2 = 0.81 × 1": (round(110 - 8.1, 6), 0.5),
+    }
+    # Wave 3 from 103: 0.618 x 10 stays short of wave 1's end (110) and is dropped.
+    w3 = wave_count(Pattern.ENDING_DIAGONAL, [100, 110, 103, 111], in_progress=True)
+    assert by_basis(own_members(w3, S)) == {"3 = 0.786 × 1": (round(103 + 7.86, 6), 1.0)}
+    w4 = wave_count(Pattern.LEADING_DIAGONAL, [100, 110, 103, 111.5, 106], in_progress=True)
+    assert set(by_basis(own_members(w4, S))) == {"4 = 0.66 × 3", "4 = 0.786 × 3", "4 = 0.81 × 3"}
+    w5 = wave_count(Pattern.LEADING_DIAGONAL, [100, 110, 103, 111.5, 105.5, 110], in_progress=True)
+    assert set(by_basis(own_members(w5, S))) == {"5 = 0.786 × 3"}
+
+
+def test_a_diagonal_member_outside_its_window_is_dropped() -> None:
+    # Wave 4 from 112 may not become as long as wave 2 (7): 0.81 x 9 = 7.29 would pass 105.
+    w4 = wave_count(Pattern.LEADING_DIAGONAL, [100, 110, 103, 112, 106], in_progress=True)
+    got = by_basis(own_members(w4, S))
+    assert "4 = 0.81 × 3" not in got
+    assert got["4 = 0.66 × 3"][0] == pytest.approx(112 - 0.66 * 9)
+
+
+def test_triangle_members() -> None:
+    tri = Pattern.CONTRACTING_TRIANGLE
+    b = wave_count(tri, [100, 110, 103], in_progress=True)
+    assert set(by_basis(own_members(b, S))) == {"B = 0.618 × A", "B = 0.7 × A", "B = 0.8 × A"}
+    c = wave_count(tri, [100, 110, 103, 108], in_progress=True)
+    assert by_basis(own_members(c, S)) == {
+        "C = 0.618 × B": (round(103 + 0.618 * 7, 6), 1.0),
+        "C = 0.7 × B": (round(103 + 4.9, 6), 1.0),
+        "C = 0.8 × B": (round(103 + 5.6, 6), 1.0),
+    }
+    d = wave_count(tri, [100, 110, 103, 109, 106], in_progress=True)
+    assert set(by_basis(own_members(d, S))) == {"D = 0.618 × C", "D = 0.7 × C", "D = 0.8 × C"}
+    e = wave_count(tri, [100, 110, 103, 109, 105, 107], in_progress=True)
+    assert by_basis(own_members(e, S))["E = 0.8 × D"] == (round(105 + 0.8 * 4, 6), 1.0)
+
+
+def test_combination_members() -> None:
+    cmb = Pattern.COMBINATION
+    x = wave_count(cmb, [100, 110, 105], in_progress=True)
+    assert set(by_basis(own_members(x, S))) == {
+        "X = 0.382 × W",
+        "X = 0.5 × W",
+        "X = 0.618 × W",
+        "X = 0.786 × W",
+    }
+    y = wave_count(cmb, [100, 110, 105, 112], in_progress=True)
+    assert by_basis(own_members(y, S))["Y = 1 × W"] == (115.0, 1.0)
+    x2 = wave_count(cmb, [100, 110, 105, 115, 111], in_progress=True)
+    got = by_basis(own_members(x2, S))
+    assert set(got) == {"X = 0.618 × Y", "X = 0.786 × Y", "X = 0.5 × Y"} | (
+        {"X = 0.382 × Y"} if 115 - 3.82 <= 110 else set()
+    )
+    z = wave_count(cmb, [100, 110, 105, 115, 109, 112], in_progress=True)
+    assert set(by_basis(own_members(z, S))) == {"Z = 0.618 × Y", "Z = 1 × Y", "Z = 1.618 × Y"}
+
+
+def test_the_thrust_is_one_more_member() -> None:
+    from swellchart.waves.thrust import triangle_thrust
+
+    thrust = triangle_thrust(
+        wave_count(Pattern.CONTRACTING_TRIANGLE, [135, 125, 132, 127, 130, 128], DOWN)
+    )
+    assert thrust is not None
+    count = wave_count(Pattern.ZIGZAG, [100, 120, 108, 125], in_progress=True)
+    got = by_basis(own_members(count, S, thrust=thrust))
+    projection = thrust.projection()
+    assert projection is not None
+    assert got["C = 1 × widest of B"] == (round(projection, 6), 1.0)
+    assert len(got) == 4
+    assert "C = 1 × widest of B" not in by_basis(own_members(count, S))
+    # A triangle's own thrust adds nothing to its own wave.
+    tri = wave_count(Pattern.CONTRACTING_TRIANGLE, [100, 110, 103, 109, 105, 107], in_progress=True)
+    own = triangle_thrust(tri)
+    assert own is not None
+    assert own_members(tri, S, thrust=own) == own_members(tri, S)
