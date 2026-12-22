@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from swellchart.alerts.model import LATE_AFTER, TELEGRAM_TEXT_LIMIT, ClaimedAlert
 from swellchart.alerts.sources import PlanBrief, ScenarioBrief
 from swellchart.data.frame import Instrument
-from swellchart.domain import Direction, Pattern, SetupType, Side
+from swellchart.domain import Direction, Pattern, PlanStatus, SetupType, Side
 
 _VENUES = {"binance": "Binance", "bybit": "Bybit", "bitstamp": "Bitstamp", "cme": "CME"}
 
@@ -89,8 +89,10 @@ def _levels(market: Instrument, p: PlanBrief) -> list[str]:
 
 
 def new_plan(market: Instrument, p: PlanBrief) -> Text:
+    moves = p.moving and p.status is PlanStatus.PROPOSED
+    until = f" until the next {p.timeframe.value} bar close" if moves else ""
     levels = [
-        f"Entry {format_price(p.entry, market.tick_size)}",
+        f"Entry {format_price(p.entry, market.tick_size)}{until}",
         *_levels(market, p),
         f"R:R {p.rr:.1f}",
         f"Risk ${p.risk_usd:,.0f} ({p.risk_pct:.1%})",
@@ -99,6 +101,10 @@ def new_plan(market: Instrument, p: PlanBrief) -> Text:
     return _text(
         _plan_title("New plan", market, p),
         f"{SETUP_LABELS[p.setup_type]} ({p.entry_kind.value}). " + " · ".join(levels),
+        "The entry follows the triangle's B–D line: move the order at every bar close. "
+        "Size and stop stay the same."
+        if moves
+        else "",
         "Entry already reached." if p.armed_on_creation else "",
         "Counter-trend." if p.counter_trend else "",
     )
@@ -106,9 +112,10 @@ def new_plan(market: Instrument, p: PlanBrief) -> Text:
 
 def plan_entry_zone(market: Instrument, p: PlanBrief, tz: ZoneInfo, now: datetime) -> Text:
     at = local_time(p.armed_at or now, tz)
+    where = " (the B–D line at that bar)" if p.moving else ""
     return _text(
         _plan_title("Entry reached", market, p),
-        f"Entry {format_price(p.entry, market.tick_size)} reached at {at}. "
+        f"Entry {format_price(p.entry, market.tick_size)}{where} reached at {at}. "
         + " · ".join(_levels(market, p))
         + ".",
     )
