@@ -378,9 +378,15 @@ export class ChartController {
     }
   }
 
-  /** Re-measures the canvas text once the real font has loaded. */
+  /**
+   * Re-measures the canvas text once the real font has loaded. The library keeps its measured
+   * text widths until the font string changes, so the same stack is given with one more
+   * fallback: applying the same string again would keep the widths of the fallback font, and a
+   * price-scale tag would be cut off.
+   */
   reapplyFont() {
-    if (!this.destroyed) this.chart.applyOptions({ layout: { fontFamily: CHART_FONT } })
+    if (this.destroyed) return
+    this.chart.applyOptions({ layout: { fontFamily: `${CHART_FONT}, monospace` } })
   }
 
   // ---- panes ---------------------------------------------------------------------------------

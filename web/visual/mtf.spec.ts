@@ -34,8 +34,9 @@ const charts = (n: number) => async (page: Page) => {
       ),
   )
 }
-const landmark = (name: string) => async (page: Page) => {
-  await page.getByRole('heading', { name }).first().waitFor()
+/** The inspector scrolled to its end: the whole tree, its score and its two buttons. */
+const tree = async (page: Page) => {
+  await page.getByRole('button', { name: 'Replay this count' }).scrollIntoViewIfNeeded()
 }
 
 const SHOTS: Shot[] = [
@@ -136,13 +137,13 @@ const SHOTS: Shot[] = [
     story: 'scenarios-details--with-tree',
     viewports: DESKTOP,
     themes: THEMES,
-    ready: landmark('Tree'),
+    ready: tree,
   },
   {
     story: 'scenarios-details--with-tree',
     viewports: ['phone'],
     themes: ['dark'],
-    ready: landmark('Tree'),
+    ready: tree,
   },
 ]
 

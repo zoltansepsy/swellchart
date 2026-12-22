@@ -6,6 +6,7 @@ import { realChart } from '@/test/realChart'
 // The real library in jsdom, with a canvas that measures text as 7 px a character, so the price
 // scale's width depends on what it has to show.
 const CHAR = 7
+let charWidth = CHAR
 let frames: FrameRequestCallback[] = []
 async function paint() {
   for (let i = 0; i < 5; i++) {
@@ -17,10 +18,11 @@ async function paint() {
 }
 
 beforeEach(() => {
+  charWidth = CHAR
   const context = new Proxy(
     {
       measureText: (s: string) => ({
-        width: s.length * CHAR,
+        width: s.length * charWidth,
         actualBoundingBoxAscent: 8,
         actualBoundingBoxDescent: 2,
       }),
@@ -69,6 +71,20 @@ describe('price tags on the real chart', () => {
     chart.controller.tags.set('counts', [{ ...tag }])
     await paint()
     expect(update).not.toHaveBeenCalled()
+    chart.destroy()
+  })
+
+  it('measures the tags again once the real font has loaded', async () => {
+    const chart = realChart('1h', bars)
+    chart.controller.tags.set('counts', [tag])
+    await paint()
+    const scale = chart.controller.chart.priceScale('right')
+    const fallback = scale.width()
+    // The real font is wider than the fallback the first measurements were made with.
+    charWidth = 9
+    chart.controller.reapplyFont()
+    await paint()
+    expect(scale.width()).toBeGreaterThan(fallback)
     chart.destroy()
   })
 })

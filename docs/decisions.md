@@ -93,7 +93,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   `features/mtf` is in the bundle test's list of directories the main chunk must not contain.
 - **Price-scale width follows the tags.** Lightweight Charts measures the price scale on a full
   update only, so tags set after the last data change (replay) were cut off. The shared tag layer
-  asks for one when its tags' texts change, never on an ordinary tick.
+  asks for one when its tags' texts change, never on an ordinary tick. It also keeps
+  measured text widths until the font string changes, so tags measured before the web font loaded
+  stayed cut off: `reapplyFont` now passes a different string (one more fallback).
 - **Performance** (`pnpm perf:grid`, Playwright image, software rendering, worst of three runs).
   Four charts at once, volume pane only, counts off (the counts' own cost is `perf:chart`'s): 50,000
   bars on the 1h and 4h charts, 7,000 on 1d and 1,000 on 1w (more would start before 1970).
