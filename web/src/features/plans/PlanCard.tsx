@@ -15,6 +15,7 @@ import {
   LIMIT_TEXT,
   liqMultiple,
   nearEdge,
+  planTitle,
   spotLabel,
   warningTitle,
   type PlanAction,
@@ -28,6 +29,7 @@ import {
 import { PlanActions, PlanJournal } from '@/features/plans/PlanJournal'
 import { RiskRuler } from '@/features/plans/RiskRuler'
 import { chartInstrumentFor, useShowPlanOnChart } from '@/features/plans/showOnChart'
+import { useNow } from '@/features/plans/useNow'
 import { likelihoodText, patternName } from '@/features/scenarios/format'
 import { formatBasis } from '@/features/scenarios/notation'
 import { WaveText } from '@/features/scenarios/WaveText'
@@ -42,6 +44,7 @@ interface Props {
   variant: 'list' | 'panel'
   selected?: boolean
   onStatusChange?: (plan: Plan, message: string) => void
+  onFormChange?: (plan: Plan, open: boolean) => void
   now?: number
   initialAction?: PlanAction
 }
@@ -60,11 +63,19 @@ const Sub = ({ children }: { children: ReactNode }) => (
 )
 
 /** One trade plan in full (spec: Trade planner › Plan card). Analysis, not advice. */
-export function PlanCard({ plan, variant, selected, onStatusChange, now, initialAction }: Props) {
+export function PlanCard({
+  plan,
+  variant,
+  selected,
+  onStatusChange,
+  onFormChange,
+  now,
+  initialAction,
+}: Props) {
+  const clock = useNow()
   const instruments = useInstruments().data
   const instrument = useUi((s) => s.instrument)
   const showOnChart = useShowPlanOnChart()
-  const titleId = useId()
   const hintsId = useId()
   const [hintsOpen, setHintsOpen] = useState(false)
 
@@ -92,7 +103,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, now, initial
 
   return (
     <article
-      aria-labelledby={titleId}
+      aria-label={planTitle(plan)}
       aria-current={selected ? 'true' : undefined}
       className={cn(
         'flex flex-col gap-3',
@@ -102,7 +113,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, now, initial
     >
       <header className="flex flex-wrap items-center gap-2">
         <SideBadge side={side} />
-        <Title id={titleId} className="text-base font-medium">
+        <Title className="text-base font-medium">
           {SETUP_NAMES[plan.setup_type]} · {plan.timeframe}
         </Title>
         <PlanStatusBadge status={plan.status} />
@@ -233,8 +244,9 @@ export function PlanCard({ plan, variant, selected, onStatusChange, now, initial
           <Row label="Funding">
             <span className="price">{fundingText(sizing)}</span>
           </Row>
-          <Row label="Fees">
+          <Row label="Fees and slippage">
             <span className="price">{formatUsd(sizing.fees_usd)}</span>
+            <Sub>At the stop, included in the risk</Sub>
           </Row>
           <Row label="Basis">
             <span className="price">
@@ -261,7 +273,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, now, initial
       <div className="flex flex-col gap-0.5 text-sm">
         <p className="flex items-center gap-1.5">
           <Clock aria-hidden className="size-3.5 text-muted-foreground" />
-          {expiryText(plan, now)}
+          {expiryText(plan, now ?? clock)}
         </p>
         <p className="text-xs text-muted-foreground">
           Made at the {formatClock(plan.as_of)} bar close
@@ -292,6 +304,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, now, initial
         plan={plan}
         decimals={decimals}
         onStatusChange={onStatusChange}
+        onFormChange={onFormChange}
         initialAction={initialAction}
       >
         {chartInstrumentFor(plan, instrument, instruments ?? []) !== null && (

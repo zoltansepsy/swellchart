@@ -263,7 +263,7 @@ export function fixturePortfolio(over: Partial<Portfolio> = {}): Portfolio {
 export const GUARD_PORTFOLIO = fixturePortfolio({
   risk_usd: 620,
   risk_pct: 0.062,
-  warning: 'Armed plans risk 6.2% of equity, above your 5% limit',
+  warning: 'Armed and taken plans risk 6.2% of equity, above your 5% limit',
 })
 
 export const allPlans = (): Plan[] => [

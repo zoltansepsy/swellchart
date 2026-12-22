@@ -70,7 +70,7 @@ function mount(instrument: Instrument = PERP) {
     onNearStart: vi.fn(),
     onAnnounce: vi.fn(),
   })
-  controller.setData('k', bars, [])
+  controller.setData(`${instrument.key}|1h`, bars, [])
   store.setState({ ready: true })
   // jsdom has no layout, so the chart reports no visible range: one far from the plan's bar.
   vi.spyOn(controller.chart.timeScale(), 'getVisibleLogicalRange').mockReturnValue({
@@ -112,13 +112,32 @@ function mount(instrument: Instrument = PERP) {
   return { view, controller, attach, detach, attached, scroll, clicks }
 }
 
-const select = () => act(() => useUi.getState().select({ kind: 'plan', id: String(plan.id) }))
+// Animation frames are queued and run by hand, in the order asked for, as a browser does.
+let frames = new Map<number, FrameRequestCallback>()
+let nextFrame = 0
+const flush = () =>
+  act(() => {
+    while (frames.size > 0) {
+      const due = [...frames]
+      frames = new Map()
+      for (const [, run] of due) run(0)
+    }
+  })
+
+const select = () => {
+  act(() => useUi.getState().select({ kind: 'plan', id: String(plan.id) }))
+  flush()
+}
 
 beforeEach(() => {
   resetStores()
   stubCanvas()
-  vi.stubGlobal('requestAnimationFrame', () => 0)
-  vi.stubGlobal('cancelAnimationFrame', () => undefined)
+  frames = new Map()
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => {
+    frames.set(++nextFrame, run)
+    return nextFrame
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => void frames.delete(id))
 })
 afterEach(() => {
   cleanup()
@@ -165,6 +184,31 @@ describe('PlanLayer on the real library', () => {
     select()
     const tags = set.mock.calls.find(([owner]) => owner === 'plans')![1]
     expect(tags[0]).toMatchObject({ price: plan.entry.price.spot, label: 'Entry ≈' })
+  })
+
+  it.each([
+    ['are cached', false],
+    ['are still loading', true],
+  ])('waits for the new timeframe’s bars when they %s', (_, loading) => {
+    const m = mount(PERP)
+    // The chart still holds another timeframe's bars, as when "Show on chart" changes it.
+    act(() => m.controller.setData('BTCUSDT@bybit-perp|1d', bars.slice(), []))
+    flush()
+    select()
+    expect(m.scroll).not.toHaveBeenCalled()
+    const reset = vi.spyOn(m.controller.chart.timeScale(), 'resetTimeScale')
+    if (loading) {
+      act(() => m.controller.setData('BTCUSDT@bybit-perp|1h', [], []))
+      flush()
+      expect(m.scroll).not.toHaveBeenCalled()
+    }
+    act(() => m.controller.setData('BTCUSDT@bybit-perp|1h', bars.slice(), []))
+    expect(m.scroll).not.toHaveBeenCalled()
+    flush()
+    expect(m.scroll).toHaveBeenCalledTimes(1)
+    expect(m.scroll.mock.invocationCallOrder[0]).toBeGreaterThan(
+      reset.mock.invocationCallOrder.at(-1)!,
+    )
   })
 
   it('draws nothing on another market', () => {

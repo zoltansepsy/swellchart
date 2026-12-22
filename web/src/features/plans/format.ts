@@ -1,5 +1,6 @@
 import { TF_SECONDS } from '@/features/chart/candles'
 import { pctFrom } from '@/features/scenarios/format'
+import { parseNumber } from '@/features/settings/form/units'
 import { decimalsForTick, formatClock, formatPct, formatPrice } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
 import { SETUP_NAMES, type Journal, type JournalIn, type Plan, type PlanStatus } from '@/lib/plans'
@@ -187,6 +188,23 @@ export function actionsFor(status: PlanStatus): PlanAction[] {
 
 export const NOTES_MAX = 2000
 
+/**
+ * A typed fill or exit price; null when empty, NaN when it is not a number. A comma groups only
+ * before exactly three digits ("101,350"), otherwise it is the decimal point ("101350,5").
+ */
+export const parsePrice = (text: string) => parseNumber(text, { grouping: true })
+
+/** The number that will be saved, never rounded to the tick. */
+export function formatExactPrice(value: number, decimals: number): string {
+  return new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: 8,
+  }).format(value)
+}
+
+/** A price this far from the entry (a share of it) is confirmed before it is saved. */
+export const FAR_FROM_ENTRY = 0.2
+
 export type JournalResult =
   { ok: true; body: JournalIn } | { ok: false; field: 'price' | 'notes'; message: string }
 
@@ -204,10 +222,9 @@ export function journalBody(
     if (!notes) return { ok: false, field: 'notes', message: 'Write a note' }
     return { ok: true, body: { taken: status === 'taken' || status === 'closed', notes } }
   }
-  const text = input.price.replace(/[,\s]/g, '')
+  const price = parsePrice(input.price)
   const body: JournalIn = { taken: true }
-  if (text) {
-    const price = Number(text)
+  if (price !== null) {
     if (!Number.isFinite(price) || price <= 0) {
       return { ok: false, field: 'price', message: 'Enter a price above 0' }
     }

@@ -50,14 +50,16 @@ export function PlanOverlay({
 
   const revealed = useRef<unknown>(null)
   const from = drawing.from
+  const dataKey = `${series === 'perp' ? plan.instrument : plan.analysis_instrument}|${timeframe}`
   useEffect(() => {
     if (revealKey === null) return
     const attempt = () => {
       const state = store.getState()
-      if (revealed.current === revealKey || !state.ready) return
-      const newest = state.latest?.bar.time
-      const reachable =
-        newest === undefined || from >= newest - MAX_LOADED_BARS * TF_SECONDS[timeframe]
+      // Not before the chart holds this timeframe's bars: on a change the old ones are still on it.
+      if (revealed.current === revealKey || !state.ready || state.dataKey !== dataKey) return
+      if (state.latest === null) return
+      const newest = state.latest.bar.time
+      const reachable = from >= newest - MAX_LOADED_BARS * TF_SECONDS[timeframe]
       const result = revealBand(
         chart,
         candles,
@@ -67,11 +69,27 @@ export function PlanOverlay({
       // 'older': the view went to the oldest bar; try again once the next page is in.
       if (result !== 'older') revealed.current = revealKey
     }
-    attempt()
-    return store.subscribe((state, prev) => {
-      if (state.stats?.firstTime !== prev.stats?.firstTime || state.ready !== prev.ready) attempt()
+    // A frame later: the chart applies its reset for new data in its own frame, which would undo
+    // an earlier scroll.
+    let frame = 0
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(attempt)
+    }
+    schedule()
+    const unsubscribe = store.subscribe((state, prev) => {
+      if (
+        state.stats?.firstTime !== prev.stats?.firstTime ||
+        state.ready !== prev.ready ||
+        state.dataKey !== prev.dataKey
+      )
+        schedule()
     })
-  }, [chart, candles, store, controller, timeframe, revealKey, from])
+    return () => {
+      cancelAnimationFrame(frame)
+      unsubscribe()
+    }
+  }, [chart, candles, store, controller, timeframe, revealKey, from, dataKey])
 
   // A click on a level opens the details again.
   const planId = plan.id

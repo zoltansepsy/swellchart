@@ -119,3 +119,20 @@ describe('mutations', () => {
     expect(client.getQueryState(planKeys.list(planListQuery('all')))?.isInvalidated).toBe(true)
   })
 })
+
+describe('usePlan polling', () => {
+  it('reads the selected plan again every minute, as the lists do', async () => {
+    vi.useFakeTimers()
+    try {
+      const calls = fakeApi({ 'GET /plans/101': [200, fixturePlan()] })
+      const { wrapper } = setup()
+      renderHook(() => usePlan('101'), { wrapper })
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      expect(calls).toHaveLength(1)
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      expect(calls).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

@@ -1,7 +1,8 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { BottomSheet } from '@/components/BottomSheet'
 import { PlanCard } from '@/features/plans/PlanCard'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
@@ -39,7 +40,7 @@ const click = (name: string | RegExp) => userEvent.click(screen.getByRole('butto
 describe('PlanCard', () => {
   it('shows every field of the plan, with the perpetual and spot prices', () => {
     show()
-    const card = screen.getByRole('article', { name: 'Wave 3 after wave 2 · 1h' })
+    const card = screen.getByRole('article', { name: 'Long · Wave 3 after wave 2 · 1h' })
     const text = card.textContent
     for (const part of [
       'Long',
@@ -172,7 +173,7 @@ describe('PlanCard', () => {
     })
     show({ plan: fixtureTakenPlan() })
     await click('Log the exit')
-    await userEvent.type(screen.getByLabelText('Exit price (perpetual)'), '1{Enter}')
+    await userEvent.type(screen.getByLabelText('Exit price (perpetual)'), '101350{Enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('This plan is already closed')
   })
 
@@ -188,5 +189,106 @@ describe('PlanCard', () => {
     show()
     await click('View count')
     expect(useUi.getState().selection).toEqual({ kind: 'scenario', id: 'scn-1' })
+  })
+})
+
+describe('PlanCard after review', () => {
+  it('names the side', () => {
+    show({ plan: fixtureShortPlan() })
+    expect(screen.getByRole('article')).toHaveAccessibleName(/^Short · /)
+  })
+
+  it('says the fees include slippage and are part of the risk', () => {
+    show()
+    expect(screen.getByText('Fees and slippage').nextElementSibling).toHaveTextContent(
+      '$5.01At the stop, included in the risk',
+    )
+  })
+
+  it('counts the expiry down while the data does not change', () => {
+    vi.useFakeTimers({ now: NOW })
+    try {
+      show({ now: undefined })
+      expect(screen.getByRole('article')).toHaveTextContent('Expires in 18 bars')
+      act(() => void vi.advanceTimersByTime(6 * 3_600_000))
+      expect(screen.getByRole('article')).toHaveTextContent('Expires in 12 bars')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows the number that will be saved', async () => {
+    show({ plan: fixtureTakenPlan() })
+    await click('Log the exit')
+    const price = screen.getByLabelText('Exit price (perpetual)')
+    expect(price).not.toHaveAttribute('aria-describedby')
+    await userEvent.type(price, '101350,5')
+    expect(screen.getByText(/^Saves/)).toHaveTextContent('Saves 101,350.5')
+    expect(price).toHaveAccessibleDescription('Saves 101,350.5')
+  })
+
+  it('asks before saving a price far from the entry', async () => {
+    const calls = fakeApi({ 'POST /plans/103/journal': [200, fixtureClosedPlan({ id: 103 })] })
+    show({ plan: fixtureTakenPlan() })
+    await click('Log the exit')
+    const price = screen.getByLabelText('Exit price (perpetual)')
+    await userEvent.type(price, '1,5{Enter}{Enter}')
+    await click('Save')
+    expect(screen.getByRole('alert')).toHaveTextContent('1.5 is 100% from the plan’s entry')
+    expect(calls).toEqual([])
+    // Another price asks again.
+    await userEvent.type(price, '5')
+    expect(screen.queryByRole('alert')).toBeNull()
+    await userEvent.type(price, '{Enter}')
+    await click('Save 1.55 anyway')
+    expect(await screen.findByText('Exit logged: the plan is closed.')).toBeInTheDocument()
+    expect(calls.map((c) => c.body)).toEqual([{ taken: true, exit_price: 1.55 }])
+  })
+
+  it('locks the form while it saves', async () => {
+    const calls = fakeApi({ 'POST /plans/101/journal': () => new Promise(() => {}) })
+    show()
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled())
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add a note' })).toBeDisabled()
+    await userEvent.type(screen.getByLabelText('Notes'), '{Escape}')
+    expect(screen.getByLabelText('Notes')).toBeInTheDocument()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('locks the confirmation while it dismisses', async () => {
+    fakeApi({ 'POST /plans/101/dismiss': () => new Promise(() => {}) })
+    show()
+    await click('Dismiss')
+    await click('Dismiss plan')
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Keep' })).toBeDisabled())
+    screen.getByRole('group').focus()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Keep' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['Add a note', 'Notes'],
+    ['Dismiss', null],
+  ])('closes the form, not the phone sheet, on Escape (%s)', async (action, field) => {
+    const onOpenChange = vi.fn()
+    render(
+      <Providers>
+        <BottomSheet open onOpenChange={onOpenChange} title="Plan">
+          <PlanCard plan={fixturePlan()} variant="panel" now={NOW} />
+        </BottomSheet>
+      </Providers>,
+    )
+    await click(action)
+    if (field) expect(screen.getByLabelText(field)).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /^(Cancel|Keep)$/ })).toBeNull()
+    // Outside a form Escape still closes the sheet.
+    await userEvent.keyboard('{Escape}')
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })

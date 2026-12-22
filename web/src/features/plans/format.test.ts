@@ -13,6 +13,7 @@ import {
   fundingText,
   journalBody,
   journalLabels,
+  parsePrice,
   liqMultiple,
   nearEdge,
   planTitle,
@@ -151,5 +152,30 @@ describe('journalBody', () => {
     expect(actionsFor('expired')).toEqual(['take', 'note'])
     expect(actionsFor('taken')).toEqual(['fill', 'exit', 'note'])
     expect(actionsFor('closed')).toEqual(['note'])
+  })
+})
+
+describe('a typed price', () => {
+  it.each([
+    ['101350,5', 101350.5],
+    ['101350,50', 101350.5],
+    ['101 350,5', 101350.5],
+    ['101,350.5', 101350.5],
+    ['1,5', 1.5],
+    // Ambiguous: three digits after the comma group thousands. The form shows the number.
+    ['101,350', 101350],
+  ])('reads %s', (text, price) => {
+    expect(parsePrice(text)).toBe(price)
+    expect(journalBody('exit', 'taken', { price: text, notes: '' })).toEqual({
+      ok: true,
+      body: { taken: true, exit_price: price },
+    })
+  })
+
+  it.each(['', '  ', 'abc', '101.350,5', '1,013,50', '0', '-5'])('refuses "%s"', (text) => {
+    expect(journalBody('exit', 'taken', { price: text, notes: '' })).toMatchObject({
+      ok: false,
+      field: 'price',
+    })
   })
 })

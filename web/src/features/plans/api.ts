@@ -75,16 +75,18 @@ export interface PlanLookup {
 
 /**
  * One plan by id. An id that is not a whole number, or one the API answers 404 to (another
- * member's plan reads the same as none), is `missing`.
+ * member's plan reads the same as none), is `missing`. It polls like the lists; `fresh` also reads
+ * it again at once.
  */
-export function usePlan(id: string | null): PlanLookup {
+export function usePlan(id: string | null, { fresh = false } = {}): PlanLookup {
   const client = useQueryClient()
   const n = id !== null && /^\d+$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : null
   const query = useQuery({
     queryKey: planKeys.one(id ?? ''),
     queryFn: ({ signal }) => fetchPlan(n!, signal),
     enabled: n !== null,
-    staleTime: 30_000,
+    staleTime: fresh ? 0 : 30_000,
+    refetchInterval: 60_000,
     placeholderData: () => (n === null ? undefined : findCachedPlan(client, n)),
   })
   const retry = () => void query.refetch()

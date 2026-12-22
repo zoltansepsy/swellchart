@@ -39,7 +39,11 @@ export function useSaveUserSettings() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (change: SettingsChange) => putUserSettings(change),
-    onSuccess: (data) => client.setQueryData(settingsKeys.mine, data),
+    onSuccess: (data) => {
+      client.setQueryData(settingsKeys.mine, data)
+      // Equity and the portfolio limit are read with the plans.
+      void client.invalidateQueries({ queryKey: queryKeys.plans })
+    },
   })
 }
 

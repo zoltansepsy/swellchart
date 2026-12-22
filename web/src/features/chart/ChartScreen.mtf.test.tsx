@@ -1,4 +1,5 @@
 import { act, render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ChartScreen } from '@/features/chart/ChartScreen'
@@ -27,7 +28,15 @@ vi.mock('@/features/scenarios/chart/useChartScenarios', () => ({
   useChartScenarios: () => ({ status: 'pending', all: [], shown: [], highlighted: [] }),
 }))
 vi.mock('@/features/chart/ChartView', () => ({
-  ChartView: () => <div role="group" aria-label="single chart" />,
+  ChartView: ({ overlays }: { overlays?: ReactNode }) => (
+    <div role="group" aria-label="single chart">
+      {overlays}
+    </div>
+  ),
+}))
+vi.mock('@/features/gaps/chart/ChartMarketOverlays', () => ({ ChartMarketOverlays: () => null }))
+vi.mock('@/features/plans/chart/PlanLayer', () => ({
+  PlanLayer: () => <div role="group" aria-label="plan layer" />,
 }))
 vi.mock('@/features/mtf/ChartModes', () => ({
   default: ({ grid }: { grid: boolean }) => (
@@ -54,6 +63,22 @@ describe('ChartScreen modes', () => {
     view()
     expect(await screen.findByRole('group', { name: 'single chart' })).toBeInTheDocument()
     expect(candlesHook.mock.lastCall?.[0]).toBe(MTF_INSTRUMENT)
+  })
+
+  it('draws the selected plan on the live chart', async () => {
+    view()
+    const chart = await screen.findByRole('group', { name: 'single chart' })
+    expect(chart).toContainElement(screen.getByRole('group', { name: 'plan layer' }))
+  })
+
+  it.each([
+    ['grid', () => useUi.setState({ chartLayout: 'grid' })],
+    ['replay', () => useReplay.getState().start(MTF_INSTRUMENT, 1_000)],
+  ])('draws no plan in %s', async (mode, enter) => {
+    enter()
+    view()
+    expect(await screen.findByRole('group', { name: `${mode} mode` })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'plan layer' })).toBeNull()
   })
 
   it('shows the grid on a desktop, and its own chart loads nothing', async () => {

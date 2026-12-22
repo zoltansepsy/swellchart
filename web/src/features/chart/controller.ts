@@ -120,6 +120,7 @@ export class ChartController {
   private pendingUser = false
   private hasOlder = true
   private hasData = false
+  private dataKey: string | null = null
   private readonly onNearStart: () => void
   private readonly onAnnounce: (text: string) => void
 
@@ -455,6 +456,7 @@ export class ChartController {
     if (this.destroyed) return
     const change = this.feed.sync(key, history, tail)
     if (change.kind === 'none') return
+    this.dataKey = key
     if (change.kind === 'full') this.applyFull(change)
     else this.applyPatch(change)
     this.hasData = this.feed.data().length > 0
@@ -744,6 +746,7 @@ export class ChartController {
     const data = this.feed.data()
     const crosshairIndex = this.cursorTime === null ? -1 : this.indexOfTime(this.cursorTime)
     this.store.setState({
+      dataKey: this.dataKey,
       latest: this.snapshotAt(data.length - 1),
       crosshair: crosshairIndex >= 0 ? this.snapshotAt(crosshairIndex) : null,
       crosshairPrice: crosshairIndex >= 0 ? this.crosshairPrice : null,

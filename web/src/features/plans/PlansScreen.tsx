@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { useLayout } from '@/app/layout'
@@ -6,7 +6,7 @@ import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton } from '@/components/Skeletons'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { pickInstrument, useInstruments } from '@/features/instruments/instruments'
-import { usePlanList } from '@/features/plans/api'
+import { usePlan, usePlanList } from '@/features/plans/api'
 import {
   inFilter,
   parseFilter,
@@ -50,6 +50,35 @@ function usePlanLink(params: URLSearchParams, setParams: ReturnType<typeof useSe
   }, [id, settled, mode, setParams])
 }
 
+/**
+ * One card of the list. `gone`: the list no longer holds the plan but its form is open, so it is
+ * read by id instead.
+ */
+function ListedPlan({
+  plan,
+  gone,
+  ...card
+}: { plan: Plan; gone: boolean } & Omit<ComponentProps<typeof PlanCard>, 'plan' | 'variant'>) {
+  const lookup = usePlan(gone ? String(plan.id) : null, { fresh: true })
+  return <PlanCard variant="list" plan={(gone && lookup.plan) || plan} {...card} />
+}
+
+interface Pin {
+  plan: Plan
+  index: number
+}
+
+/** The list, with the plans whose form is open put back where they were. */
+function withPinned(plans: readonly Plan[], pins: readonly Pin[]) {
+  const entries = plans.map((plan) => ({ plan, gone: false }))
+  for (const pin of [...pins].sort((a, b) => a.index - b.index)) {
+    if (!entries.some((e) => e.plan.id === pin.plan.id)) {
+      entries.splice(Math.min(pin.index, entries.length), 0, { plan: pin.plan, gone: true })
+    }
+  }
+  return entries
+}
+
 /** The trade plans, filtered by status, with the portfolio guard. Analysis, not advice. */
 export function PlansScreen() {
   const [params, setParams] = useSearchParams()
@@ -70,6 +99,18 @@ export function PlansScreen() {
   }
 
   const page = query.data
+  const [pinned, setPinned] = useState<{ filter: PlanFilter; pins: Pin[] }>({ filter, pins: [] })
+  if (pinned.filter !== filter) setPinned({ filter, pins: [] })
+  const entries = withPinned(page?.plans ?? [], pinned.filter === filter ? pinned.pins : [])
+  const onFormChange = (plan: Plan, open: boolean) => {
+    const index = entries.findIndex((e) => e.plan.id === plan.id)
+    // The card is about to leave with its form: keep the focus on the page.
+    if (!open && !page?.plans.some((p) => p.id === plan.id)) heading.current?.focus()
+    setPinned((prev) => {
+      const others = prev.pins.filter((p) => p.plan.id !== plan.id)
+      return { filter, pins: open ? [...others, { plan, index }] : others }
+    })
+  }
   return (
     <div className="h-full overflow-y-auto">
       <div className={cn('mx-auto flex max-w-3xl flex-col gap-4 p-4', inspectorOpen && 'xl:pr-84')}>
@@ -108,7 +149,7 @@ export function PlansScreen() {
           query={query}
           label="trade plans"
           skeleton={<ListSkeleton rows={3} label="trade plans" />}
-          isEmpty={(data) => data.plans.length === 0}
+          isEmpty={() => entries.length === 0}
           empty={
             page && (
               <PlansEmpty
@@ -122,13 +163,14 @@ export function PlansScreen() {
           {(data) => (
             <>
               <ul className="flex flex-col gap-3">
-                {data.plans.map((plan) => (
+                {entries.map(({ plan, gone }) => (
                   <li key={plan.id}>
-                    <PlanCard
-                      variant="list"
+                    <ListedPlan
                       plan={plan}
+                      gone={gone}
                       selected={selection?.kind === 'plan' && selection.id === String(plan.id)}
                       onStatusChange={onStatusChange}
+                      onFormChange={onFormChange}
                     />
                   </li>
                 ))}

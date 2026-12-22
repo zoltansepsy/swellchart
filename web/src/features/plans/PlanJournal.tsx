@@ -9,16 +9,32 @@ import { useDismissPlan, useJournalPlan } from '@/features/plans/api'
 import {
   ACTION_LABELS,
   actionsFor,
+  FAR_FROM_ENTRY,
+  formatExactPrice,
   journalBody,
   journalLabels,
   nearEdge,
   NOTES_MAX,
+  parsePrice,
   type JournalMode,
   type PlanAction,
 } from '@/features/plans/format'
 import { errorMessage } from '@/features/settings/messages'
 import { formatClock, formatPrice } from '@/lib/format'
 import type { Plan } from '@/lib/plans'
+
+/** What happened to a plan under an open form. */
+function changedText(status: Plan['status']): string {
+  const what = {
+    proposed: 'changed',
+    armed: 'was armed',
+    taken: 'was marked taken',
+    closed: 'was closed',
+    expired: 'expired',
+    dismissed: 'was dismissed',
+  }[status]
+  return `This plan ${what} while you were writing.`
+}
 
 export function JournalHistory({ plan, decimals }: { plan: Plan; decimals: number }) {
   if (plan.journal.length === 0) {
@@ -87,12 +103,15 @@ export function PlanActions({
   plan,
   decimals,
   onStatusChange,
+  onFormChange,
   initialAction,
   children,
 }: {
   plan: Plan
   decimals: number
   onStatusChange?: (plan: Plan, message: string) => void
+  /** A form or the confirmation opened or closed: the list keeps the card meanwhile. */
+  onFormChange?: (plan: Plan, open: boolean) => void
   /** Opens a form or the confirmation on mount, for stories and tests. */
   initialAction?: PlanAction
   children?: ReactNode
@@ -102,8 +121,11 @@ export function PlanActions({
   const dismiss = useDismissPlan()
   const journal = useJournalPlan()
   const actions = actionsFor(plan.status)
-  // A status that changed under the open form (a live event) closes it.
-  const open = chosen !== null && actions.includes(chosen) ? chosen : null
+  // A status that changes under the open form (a live event) leaves it open, so nothing typed is
+  // lost; a line says what happened.
+  const open = chosen
+  const [openedStatus, setOpenedStatus] = useState(plan.status)
+  const pending = dismiss.isPending || journal.isPending
 
   const buttons = useRef(new Map<PlanAction, HTMLButtonElement>())
   const status = useRef<HTMLParagraphElement>(null)
@@ -114,20 +136,24 @@ export function PlanActions({
     returnTo.current = null
     // Only when focus was lost with the form: the screen may have moved it to its heading.
     if (document.activeElement && document.activeElement !== document.body) return
-    ;(buttons.current.get(from) ?? status.current)?.focus()
+    const fallback = buttons.current.values().next().value
+    ;(buttons.current.get(from) ?? status.current ?? fallback)?.focus()
   }, [open, done])
 
   const toggle = (action: PlanAction) => {
     dismiss.reset()
     journal.reset()
     setDone(null)
+    setOpenedStatus(plan.status)
     setChosen(open === action ? null : action)
+    onFormChange?.(plan, open !== action)
   }
   const close = () => {
     returnTo.current = open
     dismiss.reset()
     journal.reset()
     setChosen(null)
+    onFormChange?.(plan, false)
   }
   const succeeded = (mode: PlanAction) => (next: Plan) => {
     const message = doneMessage(mode, next.status)
@@ -135,6 +161,7 @@ export function PlanActions({
     setChosen(null)
     setDone(message)
     onStatusChange?.(next, message)
+    onFormChange?.(next, false)
   }
   const error = dismiss.error ?? journal.error
 
@@ -152,12 +179,18 @@ export function PlanActions({
             size="sm"
             variant={action === 'dismiss' ? 'ghost' : 'outline'}
             aria-expanded={open === action}
+            disabled={pending}
             onClick={() => toggle(action)}
           >
             {ACTION_LABELS[action]}
           </Button>
         ))}
       </div>
+      {open !== null && plan.status !== openedStatus && (
+        <p role="status" className="text-sm text-warning">
+          {changedText(plan.status)}
+        </p>
+      )}
       {open === 'dismiss' && (
         <DismissConfirm
           pending={dismiss.isPending}
@@ -211,11 +244,12 @@ function DismissConfirm({
     <div
       role="group"
       aria-labelledby={id}
+      data-inline-form
       className="flex flex-wrap items-center gap-2 rounded-lg border p-2"
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation()
-          onCancel()
+          if (!pending) onCancel()
         }
       }}
     >
@@ -226,7 +260,7 @@ function DismissConfirm({
         {pending && <Loader2 aria-hidden className="animate-spin" />}
         Dismiss plan
       </Button>
-      <Button ref={keep} size="sm" variant="outline" onClick={onCancel}>
+      <Button ref={keep} size="sm" variant="outline" disabled={pending} onClick={onCancel}>
         Keep
       </Button>
     </div>
@@ -253,6 +287,13 @@ function JournalForm({
   const [notes, setNotes] = useState('')
   const [problem, setProblem] = useState<{ field: 'price' | 'notes'; message: string } | null>(null)
   const form = useRef<HTMLFormElement>(null)
+  // The text whose far-from-the-entry price was asked about; editing it asks again.
+  const [asked, setAsked] = useState<string | null>(null)
+  const parsed = mode === 'note' ? null : parsePrice(price)
+  const typed = parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null
+  const entry = plan.entry.price.perp
+  const away = typed === null ? 0 : Math.abs(typed - entry) / entry
+  const confirming = asked === price && away > FAR_FROM_ENTRY
   useEffect(() => form.current?.querySelector<HTMLElement>('input, textarea')?.focus(), [])
 
   const exit = mode === 'exit'
@@ -260,8 +301,7 @@ function JournalForm({
   const suggested = exit
     ? firstTarget && nearEdge(firstTarget.zone, plan.side)
     : plan.entry.price.perp
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
+  const save = (confirmed: boolean) => {
     if (pending) return
     const result = journalBody(mode, plan.status, { price, notes })
     if (!result.ok) {
@@ -269,7 +309,16 @@ function JournalForm({
       return
     }
     setProblem(null)
+    if (away > FAR_FROM_ENTRY && !confirmed) {
+      // Only the confirmation's own button saves it: a repeated Enter or click does not.
+      setAsked(price)
+      return
+    }
     onSave(result.body)
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    save(false)
   }
   const errorFor = (field: 'price' | 'notes') =>
     problem?.field === field ? (
@@ -277,22 +326,31 @@ function JournalForm({
         {problem.message}
       </p>
     ) : null
-  const invalid = (field: 'price' | 'notes') => ({
-    'aria-invalid': problem?.field === field ? true : undefined,
-    'aria-describedby': problem?.field === field ? `${id}-${field}-error` : `${id}-${field}-hint`,
-  })
+  const invalid = (field: 'price' | 'notes') => {
+    // Only hints that are rendered: fill and exit prices have no "Optional" line.
+    const hints = [
+      field === 'notes' || mode === 'take' ? `${id}-${field}-hint` : null,
+      field === 'price' && typed !== null ? `${id}-saved` : null,
+    ].filter(Boolean)
+    return {
+      'aria-invalid': problem?.field === field ? true : undefined,
+      'aria-describedby':
+        problem?.field === field ? `${id}-${field}-error` : hints.join(' ') || undefined,
+    }
+  }
 
   return (
     <form
       ref={form}
       noValidate
       aria-label={ACTION_LABELS[mode]}
+      data-inline-form
       className="flex flex-col gap-2 rounded-lg border p-2"
       onSubmit={submit}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation()
-          onCancel()
+          if (!pending) onCancel()
         }
       }}
     >
@@ -332,14 +390,39 @@ function JournalForm({
         </p>
         {errorFor('notes')}
       </div>
-      <div className="flex gap-2">
+      {confirming && typed !== null && (
+        <div role="alert" className="flex flex-col gap-2 text-sm">
+          <p>
+            <span className="price">{formatExactPrice(typed, decimals)}</span> is{' '}
+            {Math.round(away * 100)}% from the plan’s entry of{' '}
+            <span className="price">{formatPrice(entry, decimals)}</span>. A journal entry cannot be
+            changed.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            className="self-start"
+            disabled={pending}
+            onClick={() => save(true)}
+          >
+            Save {formatExactPrice(typed, decimals)} anyway
+          </Button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" size="sm" disabled={pending}>
           {pending && <Loader2 aria-hidden className="animate-spin" />}
           Save
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+        <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={onCancel}>
           Cancel
         </Button>
+        {typed !== null && (
+          <p id={`${id}-saved`} className="text-xs text-muted-foreground">
+            Saves <span className="price">{formatExactPrice(typed, decimals)}</span>
+          </p>
+        )}
       </div>
     </form>
   )

@@ -40,6 +40,8 @@ export class PlanPrimitive implements ISeriesPrimitive {
   private x1 = 0
   private x2 = 0
   private paneWidth = 0
+  /** Scrolled out of view: nothing is drawn, so no label is left pinned to the pane's edge. */
+  private offScreen = false
   private lineY = new Float64Array(0)
   private bandTop = new Float64Array(0)
   private bandBottom = new Float64Array(0)
@@ -104,6 +106,7 @@ export class PlanPrimitive implements ISeriesPrimitive {
     }
     this.x1 = toX(drawing.from) ?? 0
     this.x2 = drawing.to === null ? this.paneWidth : (toX(drawing.to) ?? this.paneWidth)
+    this.offScreen = this.x2 < 0 || this.x1 > this.paneWidth
     const y = (price: number) => param.series.priceToCoordinate(price) ?? NaN
     for (let i = 0; i < drawing.lines.length; i++) this.lineY[i] = y(drawing.lines[i]!.price)
     for (let i = 0; i < drawing.bands.length; i++) {
@@ -114,7 +117,7 @@ export class PlanPrimitive implements ISeriesPrimitive {
 
   private drawBands(target: DrawTarget) {
     const { colors, drawing } = this
-    if (!colors || !drawing) return
+    if (!colors || !drawing || this.offScreen) return
     target.useBitmapCoordinateSpace(
       ({ context, horizontalPixelRatio: h, verticalPixelRatio: v }) => {
         const left = Math.round(this.x1 * h)
@@ -137,7 +140,7 @@ export class PlanPrimitive implements ISeriesPrimitive {
 
   private drawLines(target: DrawTarget) {
     const { colors, drawing } = this
-    if (!colors || !drawing) return
+    if (!colors || !drawing || this.offScreen) return
     target.useBitmapCoordinateSpace(
       ({ context, horizontalPixelRatio: h, verticalPixelRatio: v }) => {
         for (let i = 0; i < drawing.lines.length; i++) {
@@ -159,7 +162,7 @@ export class PlanPrimitive implements ISeriesPrimitive {
 
   private drawLabels(target: DrawTarget) {
     const { colors, drawing } = this
-    if (!colors || !drawing) return
+    if (!colors || !drawing || this.offScreen) return
     target.useMediaCoordinateSpace(({ context }) => {
       context.font = `${FONT_SIZE}px ${CHART_FONT}`
       context.textBaseline = 'middle'

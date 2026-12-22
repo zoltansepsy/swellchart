@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/table'
 import { decimalsOf, expiryShort, formatShare, nearEdge, planTitle } from '@/features/plans/format'
 import { PlanStatusBadge, SideBadge } from '@/features/plans/parts'
+import { useNow } from '@/features/plans/useNow'
 import { formatPrice } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
 import { SETUP_NAMES, type Plan } from '@/lib/plans'
@@ -29,6 +30,7 @@ export function PlanTable({
   onSelect: (plan: Plan) => void
   instruments: readonly Instrument[] | undefined
 }) {
+  const now = useNow()
   return (
     <Table>
       <TableCaption className="sr-only">Trade plans, {plans.length} shown</TableCaption>
@@ -81,7 +83,7 @@ export function PlanTable({
                   {value}
                 </TableCell>
               ))}
-              <TableCell className="py-1.5">{expiryShort(plan)}</TableCell>
+              <TableCell className="py-1.5">{expiryShort(plan, now)}</TableCell>
             </TableRow>
           )
         })}

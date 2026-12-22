@@ -12,6 +12,8 @@ export interface Snapshot {
 }
 
 export interface ChartState {
+  /** The series the data on the chart belongs to (`instrument|timeframe`). */
+  dataKey: string | null
   /** The newest bar. */
   latest: Snapshot | null
   /** The bar under the crosshair, or null when there is none. */
@@ -28,6 +30,7 @@ export interface ChartState {
 /** One store per chart (several charts can coexist, e.g. the 2×2 grid). */
 export function createChartStore(): StoreApi<ChartState> {
   return createStore<ChartState>(() => ({
+    dataKey: null,
     latest: null,
     crosshair: null,
     crosshairPrice: null,

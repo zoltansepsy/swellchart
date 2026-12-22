@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react'
+import type { QueryClient } from '@tanstack/react-query'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, type ComponentProps } from 'react'
 import { Outlet, useLocation } from 'react-router'
@@ -10,6 +11,7 @@ import { planKeys } from '@/features/plans/api'
 import { planListQuery } from '@/features/plans/filters'
 import { useReplay } from '@/features/mtf/replay/replayStore'
 import { ApiError } from '@/lib/api'
+import type { PlanList } from '@/lib/plans'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
 import { setViewport } from '@/test/media'
@@ -41,6 +43,12 @@ function Spy() {
     location = l.pathname + l.search
   }, [l])
   return <Outlet />
+}
+
+let client: QueryClient
+const capture = (c: QueryClient) => {
+  client = c
+  seedPlanQueries(c)
 }
 
 function show(path = '/plans', seed: ComponentProps<typeof Providers>['seed'] = seedPlanQueries) {
@@ -85,7 +93,9 @@ describe('PlansScreen', () => {
       .getAllByRole('status')
       .find((n) => n.textContent?.includes('Portfolio guard'))!
     expect(banner).toHaveTextContent('above your 5% limit')
-    expect(banner).toHaveTextContent('$620.00 (6.20%) of $10,000.00 equity')
+    expect(banner).toHaveTextContent('Armed and taken plans risk 6.2% of equity')
+    expect(banner).toHaveTextContent('$620.00 at risk of $10,000.00 equity')
+    expect(banner.textContent.match(/Armed and taken/g)).toHaveLength(1)
   })
 
   it('asks for the equity when there is none', () => {
@@ -193,5 +203,50 @@ describe('PlansScreen', () => {
     await userEvent.click(within(card).getByRole('button', { name: 'Dismiss plan' }))
     expect(await screen.findByRole('heading', { name: 'No trade plans yet' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+  })
+})
+
+describe('a plan that leaves the filter under an open form', () => {
+  // The bar closed: the plan expired and the open list no longer holds it.
+  function expire() {
+    const plan = fixturePlan({ status: 'expired' })
+    const key = planKeys.list(planListQuery('open'))
+    act(() => {
+      client.setQueryData(planKeys.one('101'), plan)
+      const page = client.getQueryData<PlanList>(key)!
+      client.setQueryData(key, { ...page, plans: page.plans.filter((p) => p.id !== 101) })
+    })
+  }
+  const card = () => screen.getByRole('article', { name: /^Long · Wave 3/ })
+
+  it('keeps the card, the text and the focus until the form closes', async () => {
+    fakeApi({ 'GET /plans/101': [200, fixturePlan({ status: 'expired' })] })
+    show('/plans', capture)
+    await userEvent.click(within(card()).getByRole('button', { name: 'Mark as taken' }))
+    await userEvent.type(screen.getByLabelText('Notes'), 'half written')
+    expire()
+    await vi.waitFor(() =>
+      expect(card()).toHaveTextContent('This plan expired while you were writing.'),
+    )
+    expect(screen.getByLabelText('Notes')).toHaveValue('half written')
+    expect(screen.getByLabelText('Notes')).toHaveFocus()
+    expect(cards()).toHaveLength(2)
+    expect(cards()[0]).toBe(card())
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(cards()).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+  })
+
+  it('does so for the last card in the list', async () => {
+    fakeApi({ 'GET /plans/101': [200, fixturePlan({ status: 'expired' })] })
+    show('/plans', (c) => {
+      client = c
+      seedPlanQueries(c, { plans: [fixturePlan()] })
+    })
+    await userEvent.click(within(card()).getByRole('button', { name: 'Add a note' }))
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    expire()
+    expect(screen.getByLabelText('Notes')).toHaveValue('hm')
   })
 })

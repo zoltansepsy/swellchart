@@ -63,10 +63,9 @@ export function PortfolioBanner({
       <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
       <div className="flex min-w-0 flex-col gap-1">
         <strong className="font-medium">Portfolio guard</strong>
-        <p>{warning}</p>
+        <p>{warning}.</p>
         <p>
-          Armed and taken plans risk {formatUsd(risk)} ({formatShare(share)}) of {formatUsd(equity)}{' '}
-          equity; your limit is {percent(limit)}.
+          {formatUsd(risk)} at risk of {formatUsd(equity)} equity.
         </p>
         <Link to="/settings/risk" className={`${link} self-start`}>
           Change the limit
