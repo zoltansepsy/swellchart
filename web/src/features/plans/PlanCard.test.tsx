@@ -9,12 +9,14 @@ import { PlanCard } from '@/features/plans/PlanCard'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
 import {
+  fixtureArmedThrustPlan,
   fixtureClosedPlan,
   fixtureExpiredPlan,
   fixturePlan,
   fixtureReducedPlan,
   fixtureShortPlan,
   fixtureTakenPlan,
+  fixtureThrustPlan,
 } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
 import { useUi } from '@/stores/ui'
@@ -448,5 +450,38 @@ describe('PlanCard: one write per press', () => {
     expect(screen.getByText('At most 8 decimals')).toBeVisible()
     expect(screen.queryByText(/^Saves/)).toBeNull()
     expect(screen.queryByRole('button', { name: /anyway/ })).toBeNull()
+  })
+})
+
+describe('PlanCard with an entry that moves', () => {
+  const text = () => screen.getByRole('article').textContent
+
+  it('says how long the price holds and what comes next', () => {
+    show({ plan: fixtureThrustPlan() })
+    expect(text()).toContain('Stop order 97,400.0')
+    expect(text()).toMatch(/Follows the B–D line: this price until \d\d:00, then 97,360\.0/)
+    expect(text()).toMatch(/First 97,480\.0 at \d\d:00/)
+    expect(text()).toContain('T1 102,000.0 ·')
+  })
+
+  it('has no next price in the last bar', () => {
+    const plan = fixtureThrustPlan()
+    const line = plan.entry.line!
+    const last = { ...line, at: line.levels.at(-1)!.at }
+    show({ plan: { ...plan, entry: { ...plan.entry, line: last } } })
+    expect(text()).toMatch(/this price until 22 Dec \d\d:00/)
+    expect(text()).not.toContain(', then ')
+  })
+
+  it('names the bar an armed or ended plan’s price is from', () => {
+    const view = show({ plan: fixtureArmedThrustPlan() })
+    expect(text()).toMatch(/The B–D line at the \d\d:00 bar, which reached it/)
+    expect(text()).not.toContain('Follows the B–D line')
+    view.unmount()
+    const taken = show({ plan: fixtureThrustPlan({ status: 'taken' }) })
+    expect(text()).toContain('The B–D line when you took it')
+    taken.unmount()
+    show({ plan: fixtureThrustPlan({ status: 'expired' }) })
+    expect(text()).toContain('The B–D line when the plan ended')
   })
 })

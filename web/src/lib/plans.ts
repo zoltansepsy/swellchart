@@ -19,11 +19,29 @@ export interface PricePair {
   spot: number
 }
 
+export interface LinePoint {
+  /** The open of the bar (for B and D, the pivot's bar). */
+  at: string
+  price: PricePair
+}
+
+/** A moving entry: the triangle's B–D line it follows. */
+export interface EntryLine {
+  b: LinePoint
+  d: LinePoint
+  /** The open of the bar `entry.price` is for. */
+  at: string
+  /** The entry per bar, from the plan's first to its last. */
+  levels: LinePoint[]
+}
+
 export interface PlanEntry {
   kind: EntryKind
   price: PricePair
   zone: [PricePair, PricePair] | null
   rule: string
+  /** Null or absent: a fixed entry (the web can be deployed before the API). */
+  line?: EntryLine | null
 }
 
 export interface PlanStop {

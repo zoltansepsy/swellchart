@@ -1,6 +1,7 @@
 import { formatPct, formatPrice } from '@/lib/format'
 import { pctFrom } from '@/features/scenarios/format'
-import { liqMultiple } from '@/features/plans/format'
+import { liqMultiple, priceRange } from '@/features/plans/format'
+import { lineView } from '@/features/plans/line'
 import type { Plan } from '@/lib/plans'
 import type { Side } from '@/lib/sizing'
 
@@ -79,14 +80,14 @@ function description(plan: Plan, decimals: number, liqOffScale: boolean): string
   const targets = plan.targets.slice(0, 3).map((t, i) => {
     const near = plan.side === 'long' ? Math.min(...t.zone) : Math.max(...t.zone)
     const far = plan.side === 'long' ? Math.max(...t.zone) : Math.min(...t.zone)
-    return `target ${i + 1} ${p(near)} to ${p(far)} (${pct(near)})`
+    return `target ${i + 1} ${priceRange(near, far, p, ' to ')} (${pct(near)})`
   })
   return (
     `Risk ruler, ${plan.side}, loss side to profit side: ` +
     [
       `liquidation ≈${p(liq)} (${pct(liq)} from entry${liqOffScale ? ', off scale' : ''})`,
       `stop ${p(plan.stop.price.perp)} (${pct(plan.stop.price.perp)})`,
-      `entry ${p(e)}`,
+      `entry ${p(e)}${lineView(plan)?.moving ? ', moving with the B–D line' : ''}`,
       ...targets,
     ].join(', ') +
     `. The liquidation is ${liqMultiple(plan).toFixed(1)} times as far as the stop.`

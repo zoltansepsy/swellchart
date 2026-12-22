@@ -1,6 +1,6 @@
 import { RiskRuler } from '@/features/plans/RiskRuler'
 import type { Plan } from '@/lib/plans'
-import { fixturePlan, fixtureShortPlan, pair } from '@/test/planFixtures'
+import { fixturePlan, fixtureShortPlan, fixtureThrustPlan, pair } from '@/test/planFixtures'
 import preview from '../../../.storybook/preview'
 
 const long = fixturePlan()
@@ -40,6 +40,20 @@ export const Gallery = meta.story({
             ))}
           </div>
         </section>
+      ))}
+    </div>
+  ),
+})
+
+/** A triangle thrust: the entry moves, the target is a single price. */
+export const Moving = meta.story({
+  args: { plan: fixtureThrustPlan(), decimals: 1 },
+  render: (args) => (
+    <div className="flex flex-wrap gap-4 p-4">
+      {[320, 640].map((width) => (
+        <div key={width} className="rounded-lg border bg-card p-3" style={{ width }}>
+          <RiskRuler {...args} />
+        </div>
       ))}
     </div>
   ),

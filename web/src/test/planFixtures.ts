@@ -4,7 +4,7 @@ import { TF_SECONDS, type Bar } from '@/features/chart/candles'
 import { planKeys } from '@/features/plans/api'
 import { inFilter, PLAN_FILTERS, planListQuery } from '@/features/plans/filters'
 import type { Timeframe } from '@/lib/contract'
-import type { Journal, Plan, PlanTarget, Portfolio, PricePair } from '@/lib/plans'
+import type { Journal, LinePoint, Plan, PlanTarget, Portfolio, PricePair } from '@/lib/plans'
 
 /** Perpetual minus spot in every fixture. */
 const BASIS = 67.65
@@ -332,5 +332,149 @@ export function planFromBars(bars: readonly Bar[], tf: Timeframe, over: Partial<
     // Past the newest bar, as an open plan's is.
     expires_at: iso(asOf + 40 * step),
     ...over,
+  }
+}
+
+/** A thrust plan's levels: `count` hourly (or `step`) bars from `from`, each `fall` lower. */
+function levelsFrom(
+  from: number,
+  step: number,
+  count: number,
+  price: (i: number) => number,
+  basis: number,
+): LinePoint[] {
+  return Array.from({ length: count }, (_, i) => ({
+    at: new Date((from + i * step) * 1000).toISOString(),
+    price: pair(price(i), basis),
+  }))
+}
+
+/**
+ * A proposed triangle thrust long on 1h, made at 13:00 and read at 15:00: its entry falls 40 an
+ * hour along the B–D line, so the first level was 97,480 and the current one is 97,400.
+ */
+export function fixtureThrustPlan(over: Partial<Plan> = {}): Plan {
+  const base = fixturePlan()
+  const made = Date.parse('2026-12-21T13:00:00Z') / 1000
+  return {
+    ...base,
+    id: 108,
+    setup_type: 'triangle_thrust',
+    scenario: {
+      ...base.scenario,
+      scenario_id: 'scn-3',
+      pattern: 'contracting_triangle',
+      direction: 'down',
+      position: 'wave E complete',
+    },
+    entry: {
+      kind: 'stop',
+      price: pair(97_400),
+      zone: null,
+      rule: 'Buy stop one tick beyond the triangle’s B–D line, which moves every bar',
+      line: {
+        b: { at: '2026-12-19T09:00:00Z', price: pair(99_560) },
+        d: { at: '2026-12-21T01:00:00Z', price: pair(97_960) },
+        at: '2026-12-21T15:00:00Z',
+        levels: levelsFrom(made, 3600, 20, (i) => 97_480 - 40 * i, BASIS),
+      },
+    },
+    stop: { price: pair(95_900), invalidation: pair(95_996), rule: 'end of wave E' },
+    targets: [target(102_000, 102_000, '1 × widest part of the triangle', 2.77)],
+    reward_to_risk: 2.77,
+    sizing: {
+      ...base.sizing,
+      qty: 0.058,
+      notional_usd: 5649.2,
+      leverage: 3,
+      margin_usd: 1883.07,
+      liquidation_price: 65_420.3,
+      risk_usd: 93.72,
+      risk_pct: 0.009372,
+      fees_usd: 6.72,
+    },
+    hints: [
+      'Until it fills, move the order to the new entry at every bar close. Size, stop and ' +
+        'leverage stay the same.',
+      ...hints('lows'),
+    ],
+    expires_at: '2026-12-22T09:00:00Z',
+    ...over,
+  }
+}
+
+/** The same, reached by the 14:00 bar: the level froze there. */
+export function fixtureArmedThrustPlan(over: Partial<Plan> = {}): Plan {
+  const base = fixtureThrustPlan()
+  return fixtureThrustPlan({
+    status: 'armed',
+    armed_at: '2026-12-21T15:00:00Z',
+    status_changed_at: '2026-12-21T15:00:00Z',
+    entry: {
+      ...base.entry,
+      price: pair(97_440),
+      line: { ...base.entry.line!, at: '2026-12-21T14:00:00Z' },
+    },
+    hints: hints('lows'),
+    ...over,
+  })
+}
+
+/**
+ * A thrust plan made 30 bars before the newest one, its line passing through levels around the
+ * last close, for the chart's stories and tests. A short is the long mirrored about its entry.
+ */
+export function thrustPlanFromBars(
+  bars: readonly Bar[],
+  tf: Timeframe,
+  side: 'long' | 'short' = 'long',
+): Plan {
+  const step = TF_SECONDS[tf]
+  const made = bars[bars.length - 30]!
+  const asOf = made.time + step
+  const basis = 60
+  const dir = side === 'long' ? 1 : -1
+  const E = round(bars.at(-1)!.close * (1 + dir * 0.004))
+  // The line moves 0.03% of the price a bar, toward the stop; bar 29 after `asOf` is the newest.
+  const level = (i: number) => round(E * (1 + dir * 0.0003 * (29 - i)))
+  const point = (i: number) => ({
+    at: new Date((asOf + i * step) * 1000).toISOString(),
+    price: pair(level(i), basis),
+  })
+  const at = (f: number) => round(E * (1 + dir * f))
+  const zoneTarget = at(0.045)
+  const iso = (s: number) => new Date(s * 1000).toISOString()
+  const base = fixtureThrustPlan()
+  return {
+    ...base,
+    timeframe: tf,
+    side,
+    scenario: {
+      ...base.scenario,
+      timeframe: tf,
+      direction: side === 'long' ? 'down' : 'up',
+    },
+    entry: {
+      ...base.entry,
+      price: pair(E, basis),
+      line: {
+        b: point(-60),
+        d: point(-20),
+        at: point(29).at,
+        levels: levelsFrom(asOf, step, 40, level, basis),
+      },
+    },
+    stop: {
+      price: pair(at(-0.02), basis),
+      invalidation: pair(at(-0.018), basis),
+      rule: base.stop.rule,
+    },
+    targets: [target(zoneTarget, zoneTarget, '1 × widest part of the triangle', 2.1, [], basis)],
+    basis,
+    sizing: { ...base.sizing, liquidation_price: at(-0.3) },
+    as_of: iso(asOf),
+    created_at: iso(asOf),
+    basis_at: iso(asOf),
+    expires_at: iso(asOf + 40 * step),
   }
 }

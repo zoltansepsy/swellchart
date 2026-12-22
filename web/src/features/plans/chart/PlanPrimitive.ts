@@ -45,6 +45,12 @@ export class PlanPrimitive implements ISeriesPrimitive {
   private lineY = new Float64Array(0)
   private bandTop = new Float64Array(0)
   private bandBottom = new Float64Array(0)
+  // A moving entry's path (at most one line has one) and its guide.
+  private pathX = new Float64Array(0)
+  private pathY = new Float64Array(0)
+  private pathLine = -1
+  private guideX = new Float64Array(0)
+  private guideY = new Float64Array(0)
 
   private readonly timeToLogical: (time: number) => Logical | null
 
@@ -74,6 +80,12 @@ export class PlanPrimitive implements ISeriesPrimitive {
     this.lineY = new Float64Array(drawing?.lines.length ?? 0).fill(NaN)
     this.bandTop = new Float64Array(drawing?.bands.length ?? 0).fill(NaN)
     this.bandBottom = new Float64Array(drawing?.bands.length ?? 0).fill(NaN)
+    this.pathLine = drawing?.lines.findIndex((l) => l.path?.length) ?? -1
+    const points = drawing?.lines[this.pathLine]?.path?.length ?? 0
+    this.pathX = new Float64Array(points).fill(NaN)
+    this.pathY = new Float64Array(points).fill(NaN)
+    this.guideX = new Float64Array(drawing?.guide?.length ?? 0).fill(NaN)
+    this.guideY = new Float64Array(drawing?.guide?.length ?? 0).fill(NaN)
     this.param?.requestUpdate()
   }
 
@@ -113,6 +125,29 @@ export class PlanPrimitive implements ISeriesPrimitive {
       this.bandTop[i] = y(drawing.bands[i]!.high)
       this.bandBottom[i] = y(drawing.bands[i]!.low)
     }
+    const path = drawing.lines[this.pathLine]?.path
+    for (let i = 0; i < this.pathX.length; i++) {
+      this.pathX[i] = toX(path![i]!.time) ?? NaN
+      this.pathY[i] = y(path![i]!.price)
+    }
+    for (let i = 0; i < this.guideX.length; i++) {
+      this.guideX[i] = toX(drawing.guide![i]!.time) ?? NaN
+      this.guideY[i] = y(drawing.guide![i]!.price)
+    }
+  }
+
+  /** A line's height at `x`: its level, or for a path the height interpolated along it. */
+  private heightAt(line: number, x: number): number {
+    if (line !== this.pathLine) return this.lineY[line]!
+    const { pathX, pathY } = this
+    const last = pathX.length - 1
+    for (let i = 1; i <= last; i++) {
+      if (x < pathX[i]!) {
+        const share = Math.max(0, (x - pathX[i - 1]!) / (pathX[i]! - pathX[i - 1]!))
+        return pathY[i - 1]! + share * (pathY[i]! - pathY[i - 1]!)
+      }
+    }
+    return pathY[last]!
   }
 
   private drawBands(target: DrawTarget) {
@@ -143,6 +178,19 @@ export class PlanPrimitive implements ISeriesPrimitive {
     if (!colors || !drawing || this.offScreen) return
     target.useBitmapCoordinateSpace(
       ({ context, horizontalPixelRatio: h, verticalPixelRatio: v }) => {
+        if (this.guideX.length > 0 && this.pathLine >= 0) {
+          context.strokeStyle = colors.tone(drawing.lines[this.pathLine]!.tone, 0.7)
+          context.lineWidth = Math.max(1, Math.round(v))
+          context.setLineDash([3 * h, 3 * h])
+          context.beginPath()
+          for (let i = 0; i < this.guideX.length; i++) {
+            const x = Math.round(this.guideX[i]! * h)
+            const y = Math.round(this.guideY[i]! * v)
+            if (i === 0) context.moveTo(x, y)
+            else context.lineTo(x, y)
+          }
+          context.stroke()
+        }
         for (let i = 0; i < drawing.lines.length; i++) {
           const y = this.lineY[i]!
           if (Number.isNaN(y)) continue
@@ -151,8 +199,20 @@ export class PlanPrimitive implements ISeriesPrimitive {
           context.lineWidth = Math.max(1, Math.round(line.width * v))
           context.setLineDash(line.dash.map((d) => d * h))
           context.beginPath()
-          context.moveTo(Math.round(this.x1 * h), Math.round(y * v))
-          context.lineTo(Math.round(this.x2 * h), Math.round(y * v))
+          if (i === this.pathLine) {
+            for (let j = 0; j < this.pathX.length; j++) {
+              const x = Math.round(this.pathX[j]! * h)
+              const at = Math.round(this.pathY[j]! * v)
+              if (j === 0) context.moveTo(x, at)
+              else context.lineTo(x, at)
+            }
+            // The last level holds to the end of its bar, or of the drawing.
+            const end = Math.round(this.pathY[this.pathY.length - 1]! * v)
+            context.lineTo(Math.round(this.x2 * h), end)
+          } else {
+            context.moveTo(Math.round(this.x1 * h), Math.round(y * v))
+            context.lineTo(Math.round(this.x2 * h), Math.round(y * v))
+          }
           context.stroke()
         }
         context.setLineDash([])
@@ -166,10 +226,12 @@ export class PlanPrimitive implements ISeriesPrimitive {
     target.useMediaCoordinateSpace(({ context }) => {
       context.font = `${FONT_SIZE}px ${CHART_FONT}`
       context.textBaseline = 'middle'
+      // Kept inside the pane, also for a plan made at the newest bar.
+      const labelX = (width: number) =>
+        Math.max(0, Math.min(Math.max(this.x1, 0) + 6, this.paneWidth - width - 4))
       const write = (text: string, y: number, tone: PlanDrawing['lines'][number]['tone']) => {
         const width = context.measureText(text).width
-        // Kept inside the pane, also for a plan made at the newest bar.
-        const x = Math.max(0, Math.min(Math.max(this.x1, 0) + 6, this.paneWidth - width - 4))
+        const x = labelX(width)
         // A plate of the chart background keeps candles from showing through the text.
         context.fillStyle = colors.background
         context.globalAlpha = PLATE_ALPHA
@@ -179,8 +241,10 @@ export class PlanPrimitive implements ISeriesPrimitive {
         context.fillText(text, x, y)
       }
       for (let i = 0; i < drawing.lines.length; i++) {
-        const y = this.lineY[i]!
-        if (!Number.isNaN(y)) write(drawing.lines[i]!.label, y - 8, drawing.lines[i]!.tone)
+        const { label, tone } = drawing.lines[i]!
+        const x = i === this.pathLine ? labelX(context.measureText(label).width) : 0
+        const y = this.heightAt(i, x)
+        if (!Number.isNaN(y)) write(label, y - 8, tone)
       }
       for (let i = 0; i < drawing.bands.length; i++) {
         const { label, tone } = drawing.bands[i]!
@@ -205,7 +269,7 @@ export class PlanPrimitive implements ISeriesPrimitive {
     const drawing = this.drawing
     if (!drawing || x < this.x1 || x > this.x2) return null
     for (let i = 0; i < drawing.lines.length; i++) {
-      if (Math.abs(y - this.lineY[i]!) <= HIT) {
+      if (Math.abs(y - this.heightAt(i, x)) <= HIT) {
         return {
           externalId: drawing.lines[i]!.id,
           zOrder: 'normal' as const,
@@ -215,7 +279,11 @@ export class PlanPrimitive implements ISeriesPrimitive {
       }
     }
     for (let i = 0; i < drawing.bands.length; i++) {
-      if (y >= this.bandTop[i]! && y <= this.bandBottom[i]!) {
+      const top = this.bandTop[i]!
+      const bottom = this.bandBottom[i]!
+      // A band thinner than the pointer's reach (a single-price target) still takes it.
+      const slack = bottom - top < 2 * HIT ? HIT : 0
+      if (y >= top - slack && y <= bottom + slack) {
         return {
           externalId: drawing.bands[i]!.id,
           zOrder: 'bottom' as const,

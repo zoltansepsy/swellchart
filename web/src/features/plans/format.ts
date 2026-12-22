@@ -33,6 +33,16 @@ export function fromEntry(level: number, entry: number): string {
   return formatPct(pctFrom(level, entry), 2)
 }
 
+/** Two prices as a range, or one when they are the same (a thrust's target is a single price). */
+export function priceRange(
+  a: number,
+  b: number,
+  format: (n: number) => string,
+  join = '–',
+): string {
+  return a === b ? format(a) : `${format(a)}${join}${format(b)}`
+}
+
 /** The target zone's edge nearer the entry. */
 export function nearEdge(zone: readonly [number, number], side: Side): number {
   return side === 'long' ? Math.min(...zone) : Math.max(...zone)

@@ -1,4 +1,6 @@
 import type { PriceTag, Tone } from '@/features/chart/overlays/types'
+import { priceRange } from '@/features/plans/format'
+import { lineView } from '@/features/plans/line'
 import { formatBasis } from '@/features/scenarios/notation'
 import { pctFrom } from '@/features/scenarios/format'
 import { formatPct, formatPrice } from '@/lib/format'
@@ -27,6 +29,12 @@ export function planEnd(plan: Plan): number | null {
   }
 }
 
+export interface PathPoint {
+  /** Unix seconds of a bar's open. */
+  time: number
+  price: number
+}
+
 export interface PlanLine {
   id: string
   kind: 'entry' | 'stop' | 'liq'
@@ -35,6 +43,8 @@ export interface PlanLine {
   dash: readonly number[]
   width: number
   label: string
+  /** A line that is not level: a moving entry. The last price holds to the drawing's end. */
+  path?: readonly PathPoint[]
 }
 
 export interface PlanBand {
@@ -52,6 +62,8 @@ export interface PlanDrawing {
   from: number
   to: number | null
   lines: PlanLine[]
+  /** B, D and the first level: where a moving entry's line comes from. Not hoverable. */
+  guide: readonly PathPoint[] | null
   bands: PlanBand[]
   tags: PriceTag[]
   /** Entry, stop and first target; not the liquidation or later targets. */
@@ -84,6 +96,24 @@ function levels(plan: Plan, series: PlanSeries): Levels {
   }
 }
 
+/** The entry per bar: all of them while it moves, else up to the bar it stopped at. */
+function entryPath(plan: Plan, series: PlanSeries): PathPoint[] | undefined {
+  const line = plan.entry.line
+  if (!line || !lineView(plan)) return undefined
+  const moving = plan.status === 'proposed'
+  const last = Date.parse(line.at)
+  return line.levels
+    .filter((l) => moving || Date.parse(l.at) <= last)
+    .map((l) => ({ time: seconds(l.at), price: l.price[series] }))
+}
+
+function guidePath(plan: Plan, series: PlanSeries): PathPoint[] | null {
+  const line = plan.entry.line
+  const first = lineView(plan)?.first
+  if (!line || !first) return null
+  return [line.b, line.d, first].map((l) => ({ time: seconds(l.at), price: l.price[series] }))
+}
+
 export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
   const l = levels(plan, series)
   const approximate = series === 'spot'
@@ -100,6 +130,7 @@ export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
       dash: [],
       width: 1.5,
       label: about('Entry'),
+      path: entryPath(plan, series),
     },
     {
       id: id('stop'),
@@ -162,12 +193,14 @@ export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
     priority: 10,
   })
 
-  const inView = [l.entry, l.stop, ...(l.zone ?? []), ...(first ?? [])]
+  const path = lines[0]!.path?.map((point) => point.price) ?? []
+  const inView = [l.entry, l.stop, ...(l.zone ?? []), ...(first ?? []), ...path]
   return {
     planId: plan.id,
     from: seconds(plan.as_of),
     to: planEnd(plan),
     lines,
+    guide: guidePath(plan, series),
     bands,
     tags,
     autoscale: { min: Math.min(...inView), max: Math.max(...inView) },
@@ -181,12 +214,12 @@ export function planSummary(plan: Plan, series: PlanSeries, decimals: number): s
   const p = (n: number) => formatPrice(n, decimals)
   const setup = SETUP_NAMES[plan.setup_type]
   const first = l.targets[0]
-  const target = first
-    ? `, first target ${p(plan.side === 'long' ? first[0] : first[1])} to ${p(plan.side === 'long' ? first[1] : first[0])}`
-    : ''
+  const [near, far] = first ? (plan.side === 'long' ? first : [first[1], first[0]]) : []
+  const target = first ? `, first target ${priceRange(near!, far!, p, ' to ')}` : ''
+  const moving = lineView(plan)?.moving ? ', moving with the B–D line' : ''
   return (
     `Trade plan ${plan.id} drawn: ${plan.side}, ${setup.charAt(0).toLowerCase()}${setup.slice(1)}, ` +
-    `entry ${p(l.entry)}, stop ${p(l.stop)}${target}, liquidation about ${p(l.liq)}.` +
+    `entry ${p(l.entry)}${moving}, stop ${p(l.stop)}${target}, liquidation about ${p(l.liq)}.` +
     (series === 'spot' ? ' Levels are the approximate spot equivalents.' : '')
   )
 }
@@ -212,7 +245,7 @@ export function describePlanHit(
   const otherName = other === 'spot' ? 'spot' : 'perpetual'
   const both = (a: number, b: number) => `${p(a)} (≈ ${p(b)} ${otherName})`
   const zone = (a: [number, number], b: [number, number]) =>
-    `${p(a[0])}–${p(a[1])} (≈ ${p(b[0])}–${p(b[1])} ${otherName})`
+    `${priceRange(a[0], a[1], p)} (≈ ${priceRange(b[0], b[1], p)} ${otherName})`
 
   let name: string
   let price: string
@@ -249,6 +282,9 @@ export function describePlanHit(
     level = here.targets[i][plan.side === 'long' ? 0 : 1]
   }
   const lines = [`Plan #${plan.id} · ${name}`, price, why]
+  if (part === 'entry' && lineView(plan)?.moving) {
+    lines.push('This is the price for the current bar')
+  }
   if (lastClose) lines.push(`${formatPct(pctFrom(level, lastClose), 1)} from the last close`)
   return lines
 }

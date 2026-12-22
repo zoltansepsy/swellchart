@@ -9,10 +9,12 @@ import {
   seriesFor,
 } from '@/features/plans/chart/drawing'
 import {
+  fixtureArmedThrustPlan,
   fixtureClosedPlan,
   fixturePlan,
   fixtureShortPlan,
   fixtureTakenPlan,
+  fixtureThrustPlan,
 } from '@/test/planFixtures'
 
 const s = (iso: string) => Date.parse(iso) / 1000
@@ -86,5 +88,50 @@ describe('hits and text', () => {
       'Trade plan 101 drawn: long, wave 3 after wave 2, entry 96,980.0, stop 94,950.0, first target 101,200.0 to 101,900.0, liquidation about 65,138.6.',
     )
     expect(planSummary(plan, 'spot', 2)).toMatch(/approximate spot equivalents\.$/)
+  })
+})
+
+describe('a moving entry', () => {
+  const thrust = fixtureThrustPlan()
+
+  it('is drawn along every level, with a guide from B and D', () => {
+    const drawn = planDrawing(thrust, 'perp')
+    const path = drawn.lines[0]!.path!
+    expect(path).toHaveLength(20)
+    expect(path[0]).toEqual({ time: s('2026-12-21T13:00:00Z'), price: 97_480 })
+    expect(path.at(-1)!.price).toBe(96_720)
+    expect(drawn.lines[0]!.price).toBe(97_400)
+    expect(drawn.guide!.map((p) => p.price)).toEqual([99_560, 97_960, 97_480])
+    expect(drawn.autoscale.max).toBe(102_000)
+    expect(drawn.autoscale.min).toBe(95_900)
+  })
+
+  it('uses the spot equivalents on the spot chart', () => {
+    const drawn = planDrawing(thrust, 'spot')
+    expect(drawn.lines[0]!.path![0]!.price).toBe(97_412.35)
+    expect(drawn.guide![0]!.price).toBe(99_492.35)
+  })
+
+  it('stops at the bar that reached it', () => {
+    const path = planDrawing(fixtureArmedThrustPlan(), 'perp').lines[0]!.path!
+    expect(path.map((p) => p.price)).toEqual([97_480, 97_440])
+  })
+
+  it('has no path or guide for a fixed entry', () => {
+    const drawn = planDrawing(plan, 'perp')
+    expect(drawn.lines[0]!.path).toBeUndefined()
+    expect(drawn.guide).toBeNull()
+  })
+
+  it('is said to move, in the summary and on hover', () => {
+    expect(planSummary(thrust, 'perp', 1)).toContain(
+      'entry 97,400.0, moving with the B–D line, stop 95,900.0, first target 102,000.0, ',
+    )
+    const lines = describePlanHit(thrust, 'perp', 'entry', null, 1)
+    expect(lines).toContain('This is the price for the current bar')
+    expect(describePlanHit(thrust, 'perp', 't1', null, 1)[1]).toBe('102,000.0 (≈ 101,932.4 spot)')
+    expect(describePlanHit(fixtureArmedThrustPlan(), 'perp', 'entry', null, 1)).not.toContain(
+      'This is the price for the current bar',
+    )
   })
 })
