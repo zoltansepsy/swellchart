@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 
-from swellchart.alerts.model import AlertDraft
+from swellchart.alerts.model import AlertDraft, Claimed
 from swellchart.alerts.ratelimit import RateLimiter
 from swellchart.alerts.sender import AlertSender
 from swellchart.alerts.telegram import ErrorKind, TelegramError
@@ -417,6 +417,7 @@ class Limited:
     def __init__(self, telegram: FakeTelegram, clock: FakeClock) -> None:
         self.limits: dict[int, float] = {}
         self.got: list[tuple[float, int]] = []
+        self.texts: list[str] = []
         self.tried = 0
         self.clock = clock
         telegram.send_message = self.send  # type: ignore[method-assign]
@@ -426,6 +427,7 @@ class Limited:
         if chat_id in self.limits:
             raise error("retry_after", self.limits[chat_id])
         self.got.append((self.clock.now, chat_id))
+        self.texts.append(text)
         return len(self.got)
 
 
@@ -492,14 +494,15 @@ def test_a_bot_wide_limit_pauses_briefly_and_everything_arrives_afterwards() -> 
     assert h.clock.slept == []
     h.run(29)
     assert h.bot.tried == 2
-    h.run(30)  # the pause is capped: the two chats not yet refused are tried
-    assert h.bot.tried == 3
-    h.run(61)
+    h.run(30)  # the pause is capped, and there is no second one: the other two chats are tried
     assert h.bot.tried == 4
+    for second in range(35, 600, 5):
+        h.run(second)
+    assert h.bot.tried == 4  # each waits out its own back-off: nothing hammers Telegram
     due = sorted((r.deliver_after - NOW).total_seconds() for r in h.store.rows)
-    assert due == [600, 600, 630, 661]  # each chat keeps its own back-off
+    assert due == [600, 600, 630, 630]  # each chat keeps its own back-off
     h.bot.limits = {}
-    for second in (600, 630, 661):
+    for second in (600, 630):
         h.run(second)
     assert sorted(chat for _, chat in h.bot.got) == [1, 2, 3, 4]
 
@@ -586,3 +589,42 @@ def test_more_than_a_claim_of_alerts_keeps_its_order() -> None:
     mine = "\n".join(text for chat, text in telegram.sent if chat == CHAT)
     assert [int(w) for w in re.findall(r"\b\d{3}(?= x)", mine)] == list(range(150))
     assert store.links[ADMIN_ID].chat_id in [chat for chat, _ in telegram.sent[:2]]
+
+
+@pytest.mark.parametrize("limited", [2, 3, 10, 20])
+def test_limited_chats_that_sort_first_delay_the_others_by_one_pause_at_most(limited: int) -> None:
+    h = Hour()
+    h.store.links.clear()
+    for n in range(1, limited + 3):
+        h.store.link(UUID(int=n), n)
+    h.bot.limits = dict.fromkeys(range(1, limited + 1), 300.0)
+    for chat in range(1, limited + 3):
+        h.queue(chat, 0)
+    for second in range(0, 45, 5):
+        h.run(second)
+    assert sorted(chat for _, chat in h.bot.got) == [limited + 1, limited + 2]
+    assert max(at for at, _ in h.bot.got) <= 40
+    assert h.bot.tried == limited + 2
+
+
+def test_a_back_off_that_ends_during_a_run_does_not_let_newer_alerts_overtake() -> None:
+    h = Hour()
+    h.bot.limits = {1: 10}
+    h.queue(1, 0)
+    h.run(0)
+    h.bot.limits = {}
+    h.queue(1, 5)
+    claim = h.store.claim_due
+
+    def slow(now: datetime, limit: int) -> list[Claimed]:
+        claimed = claim(now, limit)
+        h.clock.now = 11  # the back-off ends between the claim and the chat's turn
+        return claimed
+
+    h.store.claim_due = slow  # type: ignore[method-assign]
+    h.run(9)
+    assert h.bot.got == []
+    h.store.claim_due = claim  # type: ignore[method-assign]
+    h.run(12)
+    [sent] = h.bot.texts
+    assert sent.index("k1") < sent.index("k2")

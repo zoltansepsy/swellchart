@@ -2,7 +2,8 @@
 
 A gap's state is folded over the instrument's 1m bars, oldest first, spike bars dropped. The fold is
 order-preserving min/max/compare, so splitting the bars anywhere (a checkpoint, a month boundary)
-gives exactly the state of one pass. A fill counts only inside one contract: the fold keeps the
+gives exactly the state of one pass (`entered_at` apart: it is not stored, and for a filled gap it
+depends on the split). A fill counts only inside one contract: the fold keeps the
 range traded by the current contract segment (a run of one `contract_symbol`), and the gap fills at
 the first bar after which that range reaches the target.
 """
@@ -94,8 +95,9 @@ class FillState:
     deepest: float  # nearest the target any segment on the gap side came
     farthest: float  # furthest from the zone (highest high of an up gap, lowest low of a down gap)
     filled_at: datetime | None = None
-    # When price first entered the zone (the close of that 1m bar). None if it has not, or did
-    # before this was kept. Not part of what a fill is, so two states compare without it.
+    # When price first entered the zone (the close of that 1m bar), for the `partial` event. Not
+    # stored: None if it has not, or did before the bars folded since the stored state. Not part
+    # of what a fill is, so two states compare without it.
     entered_at: datetime | None = field(default=None, compare=False)
 
     @classmethod

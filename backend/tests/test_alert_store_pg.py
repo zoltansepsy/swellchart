@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -557,3 +558,35 @@ def test_the_floor_stays_below_an_event_still_waiting(world: World) -> None:
     assert one(world.pool, "select floor_id from alert_cursor") < waiting
     assert [e.id for e in world.store.pending_events(10)] == [waiting]
     assert world.store.pending_events(10, after=waiting) == []
+
+
+def test_the_floor_waits_for_an_event_that_commits_late(world: World) -> None:
+    run(world.pool, "delete from alert_event_done")  # no marker is older than the grace
+    assert URL is not None
+    with psycopg.connect(URL) as slow:  # a writer outside the store's pool
+        row = slow.execute("insert into event (type) values ('health') returning id").fetchone()
+        assert row is not None
+        late = row[0]  # not committed until this block ends
+        done = world.event()
+        meanwhile = world.event()  # committed while the engine works on `done`
+        world.store.commit_events([done], [], NOW)
+        world.store.settle(NOW)
+    world.events.append(late)
+    assert [e.id for e in world.store.pending_events(10)] == [late, meanwhile]
+
+
+def test_quiet_hours_are_stored_and_an_unchanged_end_is_not_rewritten(world: World) -> None:
+    world.link(world.trader, 2001)
+    end = (NOW + timedelta(hours=2)).replace(second=0, microsecond=0)
+    queue(world, world.trader, key="made", deliver_after=end, held=True)
+    q = "select held_until from alert where user_id = %s and dedupe_key = %s"
+    assert one(world.pool, q, [world.trader, "made"]) == end
+    quiet = [f"{NOW - timedelta(hours=1):%H:%M}", f"{end:%H:%M}"]
+    set_settings(world, world.trader, {"timezone": "UTC", "quiet_hours": quiet})
+    queue(world, world.trader, key="due")
+    assert world.store.claim_due(NOW, 10) == []
+    assert one(world.pool, q, [world.trader, "due"]) == end
+    versions = "select string_agg(xmin::text, ',' order by id) from alert where user_id = %s"
+    before = one(world.pool, versions, [world.trader])
+    world.store.claim_due(NOW + timedelta(seconds=5), 10)
+    assert one(world.pool, versions, [world.trader]) == before

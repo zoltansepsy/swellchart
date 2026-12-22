@@ -134,8 +134,7 @@ _SELECT = (
     "(f.gap_id is not null and f.formed_at = g.formed_at and f.direction = g.direction "
     "and f.zone_low = g.zone_low and f.zone_high = g.zone_high and f.fill_target = g.fill_target "
     "and f.contract_symbol is not distinct from g.contract_symbol) as valid, "
-    "f.checkpoint_at, f.seg_contract, f.seg_low, f.seg_high, f.deepest, f.farthest, f.filled_at, "
-    "f.entered_at "
+    "f.checkpoint_at, f.seg_contract, f.seg_low, f.seg_high, f.deepest, f.farthest, f.filled_at "
     "from gap g left join gap_fill f on f.gap_id = g.id "
     "left join session_break b on b.id = g.session_break_id "
     "where g.instrument_id = %s and g.source = 'computed' and g.direction is not null "
@@ -146,7 +145,7 @@ def _tracked(r: Sequence[Any], *, with_checkpoint: bool) -> TrackedGap:
     gap = FillGap(r[0], GapKind(r[1]), GapTier(r[2]), Direction(r[3]), r[4], r[5], r[6], r[7], r[8])
     checkpoint = None
     if with_checkpoint and r[10]:
-        checkpoint = (r[11], FillState(r[12], r[13], r[14], r[15], r[16], r[17], r[18]))
+        checkpoint = (r[11], FillState(r[12], r[13], r[14], r[15], r[16], r[17]))
     return TrackedGap(gap, BreakKind(r[9]) if r[9] else None, checkpoint)
 
 
@@ -296,7 +295,7 @@ class PostgresFillStore:
                     [
                         g.id, g.formed_at, g.direction.value, g.zone_low, g.zone_high,
                         g.fill_target, g.contract_symbol, w.checkpoint_at, s.seg_contract,
-                        s.seg_low, s.seg_high, s.deepest, s.farthest, s.filled_at, s.entered_at,
+                        s.seg_low, s.seg_high, s.deepest, s.farthest, s.filled_at,
                     ]
                 )  # fmt: skip
         with conn.cursor() as cur:
@@ -310,8 +309,8 @@ class PostgresFillStore:
                 cur.executemany(
                     "insert into gap_fill (gap_id, formed_at, direction, zone_low, zone_high, "
                     "fill_target, contract_symbol, checkpoint_at, seg_contract, seg_low, "
-                    "seg_high, deepest, farthest, filled_at, entered_at) "
-                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                    "seg_high, deepest, farthest, filled_at) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                     "on conflict (gap_id) do update set formed_at = excluded.formed_at, "
                     "direction = excluded.direction, zone_low = excluded.zone_low, "
                     "zone_high = excluded.zone_high, fill_target = excluded.fill_target, "
@@ -319,7 +318,7 @@ class PostgresFillStore:
                     "checkpoint_at = excluded.checkpoint_at, seg_contract = excluded.seg_contract, "
                     "seg_low = excluded.seg_low, seg_high = excluded.seg_high, "
                     "deepest = excluded.deepest, farthest = excluded.farthest, "
-                    "filled_at = excluded.filled_at, entered_at = excluded.entered_at",
+                    "filled_at = excluded.filled_at",
                     checkpoints,
                 )
             if events:

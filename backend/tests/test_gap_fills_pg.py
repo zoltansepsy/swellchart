@@ -341,7 +341,10 @@ def test_end_to_end_fvg_step_then_a_filling_minute(pool: ConnectionPool, btc: In
     assert isinstance(res, FvgResult)
     assert res.changes is not None
     assert res.changes.inserted == 1
-    q = "select status, filled_at from gap where instrument_id = %s and kind = 'fvg'"
+    q = (
+        "select status, filled_at from gap where instrument_id = %s and kind = 'fvg' "
+        "order by formed_at"  # the second FVG is inserted before the first one's row is updated
+    )
     assert rows(pool, q, btc.id) == [("open", None)]
     # The bridge hour's first minute reaches the target.
     with candles.session() as s:

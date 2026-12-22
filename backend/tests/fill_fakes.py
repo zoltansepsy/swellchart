@@ -226,7 +226,7 @@ class MemoryFillStore:
                 changed += 1
             if w.new_checkpoint:
                 self.checkpoints[row.id] = CheckpointRow(
-                    w.gap.identity(), w.checkpoint_at, w.checkpoint
+                    w.gap.identity(), w.checkpoint_at, replace(w.checkpoint, entered_at=None)
                 )
                 checkpoints += 1
         self.marks[instrument.id] = max(self.marks.get(instrument.id, tracked_until), tracked_until)

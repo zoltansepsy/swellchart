@@ -161,8 +161,9 @@ use this bot's token: the worker reads the bot's updates.
 `test_alert_store_pg.py` and `test_telegram_store_pg.py` need `SWELLCHART_TEST_DATABASE_URL`. No test
 calls Telegram.
 
-In production, apply `20261222002100_telegram_alerts.sql` (`supabase db push`) as soon as this code
-is deployed: besides the alerts, gap fill tracking needs its `gap_fill.entered_at` column.
+In production, apply `20261222002100_telegram_alerts.sql` with `supabase db push --include-all`
+(it is older than a migration already on main) as soon as this code is deployed: alerts and the
+Telegram endpoints fail until it is in.
 
 ## CME futures (Databento)
 

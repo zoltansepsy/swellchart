@@ -95,12 +95,16 @@ class AlertSender:
         self._unauthorized_logged: datetime | None = None
         self._counts = {"sent": 0, "retried": 0, "failed": 0}
         self._bad_token = False
+        self._backed_off: set[int] = set()
 
     def run(self, now: datetime) -> SendReport:
         if self._limiter.paused():
             return SendReport()
         self._counts = {"sent": 0, "retried": 0, "failed": 0}
         self._bad_token = False
+        # Taken before the claim: a back-off that ends during the run still holds for it, so
+        # what is newer cannot overtake the older alerts moved to the back-off's end.
+        self._backed_off = self._limiter.backed_off_chats()
         chats = [
             _Chat(c, deque(render_batch(c.alerts, _zone(c.tz), now)))
             for c in self._store.claim_due(now, self._max)
@@ -130,7 +134,8 @@ class AlertSender:
             self._record(chat.delivery(chat.rest(), "unauthorized"), now)
             return
         wait = self._limiter.backed_off(chat_id)
-        if wait:  # this chat's alerts move to the end of its own back-off
+        # A chat's alerts move to the end of its own back-off.
+        if wait or chat_id in self._backed_off:
             self._record(chat.delivery(chat.rest(), "retry_after", retry_after=wait), now)
             return
         if self._limiter.paused():  # the others stay due

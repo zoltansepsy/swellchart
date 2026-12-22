@@ -116,7 +116,8 @@ class AlertEngine:
         except _AWAY:
             raise
         except DatabaseError:
-            log.exception("alerts: a batch could not be stored, storing its events one by one")
+            if not self._failing.intersection(ids):
+                log.exception("alerts: a batch could not be stored, storing its events one by one")
         handled = alerts = suppressed = held = 0
         for event_id in ids:
             mine = [d for d in drafts if d.event_id == event_id]
@@ -129,7 +130,9 @@ class AlertEngine:
             except _AWAY:
                 raise
             except DatabaseError:
-                log.exception("alerts: event %s could not be stored, will retry", event_id)
+                if event_id not in self._failing:
+                    self._failing.add(event_id)
+                    log.exception("alerts: event %s could not be stored, will retry", event_id)
                 continue
             handled += 1
             alerts += result.alerts
@@ -258,7 +261,7 @@ def _too_old(e: FeedEvent, now: datetime) -> bool:
     if key is None:
         return False
     if action == "partial" and not e.payload.get(key):
-        return True  # entered before the time was kept: it may be long ago
+        return True  # entered before the bars the run rescanned: at least 7 days ago
     try:
         return datetime.fromisoformat(str(e.payload[key])) < now - MAX_GAP_AGE
     except (KeyError, TypeError, ValueError):

@@ -32,9 +32,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   row is as new as the run that found it. That happens after an outage, a backfill or a newly added
   market, when a run reads days of history at once; an hour would be too short a limit after a
   short outage. (It does not cover a CME data delay: above 30 minutes the CME feed is stale and
-  gap alerts pause.) `gap_fill.entered_at` keeps the time price first entered a gap across runs. A
-  `partial` event without it (stored before the column existed, or a gap already entered then) is
-  of unknown age and is not alerted. The worker logs a warning with the number of events skipped.
+  gap alerts pause.) The fill fold works out `entered_at`, when price first entered a gap, and puts it
+  in the event, but `gap_fill` does not store it: a live run rescans at least 7 days from its stored
+  state, so an entry older than that state is at least 7 days old and too old to alert anyway. A
+  `partial` event without the time is therefore not alerted, and gap fill tracking does not wait for
+  this migration. The worker logs a warning with the number of events skipped.
   Events before this migration are never alerted.
   Supabase Realtime was not used: the worker reads Postgres directly, and a polled outbox survives
   restarts.
@@ -51,7 +53,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   next. A 429 is never slept through: that chat's alerts move to the end of its back-off (all of
   `retry_after`) and count no attempt. Telegram does not say whether a 429 is for one chat or the
   whole bot: it is taken as the bot's only when a second chat is limited with no message delivered
-  to anyone since the first. Then all sending pauses for `retry_after`, at most 30 seconds. Chats
+  to anyone since the first. Then all sending pauses for `retry_after`, at most 30 seconds, once:
+  there is no other pause until something is delivered. Chats
   whose last answer was a 429 are tried after the others, so two of them cannot keep the pause
   going. The bot waits for a rate-limit slot only to confirm a link or unlink; other replies are
   dropped when the slot is taken, and a chat that is not linked is answered only on `/start` and

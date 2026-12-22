@@ -336,7 +336,7 @@ def test_a_record_that_can_never_be_read_is_marked_handled(store: MemoryAlertSto
     [(errors.CharacterNotInRepertoire("nul"), True), (errors.UndefinedColumn("x"), False)],
 )
 def test_an_alert_the_database_will_not_store_holds_up_no_other(
-    store: MemoryAlertStore, refusal: Exception, handled: bool
+    store: MemoryAlertStore, refusal: Exception, handled: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     feed(store, 1, NOW, gap=1)
     feed(store, 2, NOW, gap=2)
@@ -350,7 +350,10 @@ def test_an_alert_the_database_will_not_store_holds_up_no_other(
         return commit(event_ids, drafts, now)
 
     store.commit_events = picky  # type: ignore[method-assign]
-    engine(store).run(NOW)
+    worker = engine(store)
+    for second in (0, 5, 10):
+        worker.run(NOW + timedelta(seconds=second))
+    assert len([r for r in caplog.records if r.exc_info]) == 2  # the batch and the event, once
     assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["2"]
     assert (1 in store.done) is handled
 

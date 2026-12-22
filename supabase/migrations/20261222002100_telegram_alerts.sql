@@ -168,10 +168,6 @@ create table alert_gap_proximity (
 );
 create index alert_gap_proximity_gap_idx on alert_gap_proximity (gap_id);
 
--- When price first entered a gap, so that a `partial` gap event carries its own time. Null for a
--- gap entered before this column existed: its age is unknown and it is not alerted.
-alter table gap_fill add column entered_at timestamptz;
-
 -- Access -----------------------------------------------------------------------------------------
 
 alter table telegram_link enable row level security;

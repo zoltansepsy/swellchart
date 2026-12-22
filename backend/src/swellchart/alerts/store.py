@@ -228,8 +228,8 @@ def _follow_quiet_hours(conn: Connection[Any], now: datetime) -> None:
         until = quiet_end(data, now) or now
         conn.execute(
             "update alert a set deliver_after = %s, held_until = %s "
-            f"where a.user_id = %s and {held}",
-            [until, until, user_id, now],
+            f"where a.user_id = %s and {held} and a.deliver_after <> %s",
+            [until, until, user_id, now, until],
         )
 
 
@@ -311,10 +311,12 @@ def _feed_draft(conn: Connection[Any], d: AlertDraft, now: datetime) -> tuple[Al
 
 def _settle(conn: Connection[Any], now: datetime) -> None:
     conn.execute(
-        "update alert_cursor c set floor_id = greatest(c.floor_id, coalesce(least("
-        "(select max(event_id) from alert_event_done where done_at < %s), "
+        "update alert_cursor c set floor_id = greatest(c.floor_id, least("
+        # No marker old enough means the floor stays: least() would skip a null and jump past
+        # an event whose transaction has not committed yet.
+        "coalesce((select max(event_id) from alert_event_done where done_at < %s), c.floor_id), "
         "(select min(e.id) - 1 from event e where e.id > c.floor_id and not exists "
-        "(select 1 from alert_event_done d where d.event_id = e.id))), c.floor_id)), "
+        "(select 1 from alert_event_done d where d.event_id = e.id)))), "
         "updated_at = %s where c.id = 1",
         [now - DONE_GRACE, now],
     )

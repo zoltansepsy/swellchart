@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import polars as pl
@@ -510,16 +510,19 @@ def test_a_partial_event_says_when_price_first_entered_the_gap() -> None:
     assert rig.store.events[-1]["entered_at"] == at(19, 3, 1).isoformat()
 
 
-def test_a_history_run_keeps_when_price_entered_and_an_old_state_does_not_guess() -> None:
+def test_an_entry_older_than_the_stored_state_is_left_unknown() -> None:
     rig = Rig(end=at(30, 14))
     rig.load({at(15, 3): (106.0, 106.0, 105.0, 105.5), at(29, 9): (103.0, 104.0, 103.0, 104.0)})
     gid = rig.store.add_session_gap(ES, FORMED)
+    rig.store.marks[ES.id] = at(29, 12)  # a live run got ahead: history writes checkpoints only
     track_history(rig.store, MonthSplitter(rig.candles), ES, at(29), since=None, dry_run=False)
-    checkpoint = rig.store.checkpoints[gid]
-    assert checkpoint.state.entered_at == at(15, 3, 1)
-    # A checkpoint from before the time was kept: inside the gap already, so it stays unknown.
-    rig.store.checkpoints[gid] = replace(
-        checkpoint, state=replace(checkpoint.state, entered_at=None)
-    )
+    assert rig.store.checkpoints[gid].state.entered_at is None  # not stored
     rig.track(at(30))
-    assert rig.store.checkpoints[gid].state.entered_at is None
+    assert rig.store.row(gid).status is GapStatus.PARTIAL
+    assert [e["entered_at"] for e in rig.store.events] == [None]
+
+
+def test_fill_tracking_needs_nothing_from_the_alerts_migration() -> None:
+    migrations = Path(__file__).parents[2] / "supabase" / "migrations"
+    [alerts] = migrations.glob("*_telegram_alerts.sql")
+    assert "table gap_fill" not in alerts.read_text()  # the worker runs before it is applied

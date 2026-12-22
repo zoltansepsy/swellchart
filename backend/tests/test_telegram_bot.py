@@ -261,3 +261,13 @@ def test_a_linked_chat_gets_help_for_anything_else() -> None:
     s.code()
     s.say(f"/start {CODE}")
     assert "/stop removes it" in (s.say("hello") or "")
+
+
+def test_a_delivered_reply_shows_the_bot_is_not_limited() -> None:
+    s = Setup()
+    limiter = RateLimiter(clock=lambda: s.seconds, sleep=lambda _: None)
+    s.bot = TelegramBot(s.telegram, s.store, limiter, clock=s.clock, web_url=WEB)
+    limiter.back_off(1, 60)
+    s.say("/status")  # delivered in between: the two refusals are each chat's own
+    limiter.back_off(2, 60)
+    assert limiter.paused() == 0

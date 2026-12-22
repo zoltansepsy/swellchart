@@ -33,6 +33,7 @@ class RateLimiter:
         self._paused_until = 0.0
         self._limited: set[int] = set()  # chats whose last answer was a 429
         self._since_success: set[int] = set()  # chats limited since anything was last delivered
+        self._paused_since_success = False
 
     def wait(self, chat_id: int) -> None:
         """Sleeps until both limits allow one message to the chat."""
@@ -64,20 +65,23 @@ class RateLimiter:
         """After a 429: nothing more to this chat for that long. Telegram does not say whether
         the limit is the chat's or the bot's: it is taken as the bot's only when a second chat is
         limited with nothing delivered to anyone since the first, and then everything pauses,
-        for `MAX_PAUSE` at most."""
+        for `MAX_PAUSE` at most. One pause only until something is delivered: further refusals
+        may be more chats with their own limit, and each keeps its own back-off anyway."""
         with self._lock:
             now = self._clock()
             self._backed_off[chat_id] = max(self._backed_off.get(chat_id, 0.0), now + seconds)
             self._limited.add(chat_id)
             self._since_success.add(chat_id)
-            if len(self._since_success) > 1:
-                self._paused_until = max(self._paused_until, now + min(seconds, MAX_PAUSE))
+            if len(self._since_success) > 1 and not self._paused_since_success:
+                self._paused_since_success = True
+                self._paused_until = now + min(seconds, MAX_PAUSE)
 
     def succeeded(self, chat_id: int) -> None:
         """A message was delivered: the bot as a whole is not limited."""
         with self._lock:
             self._limited.discard(chat_id)
             self._since_success.clear()
+            self._paused_since_success = False
 
     def was_limited(self, chat_id: int) -> bool:
         """Whether the chat's last answer was a 429: such chats are tried after the others."""
@@ -88,6 +92,11 @@ class RateLimiter:
         """Seconds until the chat's own back-off ends, 0 if it has none."""
         with self._lock:
             return max(0.0, self._backed_off.get(chat_id, 0.0) - self._clock())
+
+    def backed_off_chats(self) -> set[int]:
+        with self._lock:
+            now = self._clock()
+            return {chat for chat, until in self._backed_off.items() if until > now}
 
     def paused(self) -> float:
         """Seconds until anything may be sent again, 0 if now."""
