@@ -297,12 +297,13 @@ export const ALERTS_PAGE: FormPage = {
         {
           path: 'alerts.daily_brief',
           label: 'Daily brief',
-          help: 'A short summary by Telegram (from M8).',
+          help: 'Once a day by Telegram: top counts, what changed, CME gaps filled and your armed plans. Needs a linked chat.',
           kind: 'toggle',
         },
         {
           path: 'alerts.daily_brief_time',
           label: 'Brief time',
+          help: 'In your time zone. A time inside quiet hours moves to when they end.',
           kind: 'time',
           enabledWhen: (get) => get('alerts.daily_brief') === true,
         },
