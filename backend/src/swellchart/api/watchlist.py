@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -56,19 +56,22 @@ class AdminInstrumentOut(BaseModel):
     required_by: list[str]  # analysis settings naming it, e.g. ["data.plan_instrument"]
 
 
-# The analysis settings that name an instrument which must stay watched.
-_REQUIRED = {
+# The analysis settings that name an instrument which must stay watched. One list serves both
+# rules: such an instrument cannot be unwatched, and such a setting cannot name an unwatched one.
+REQUIRED_WATCHED = {
     "data.wave_series_btc": "the BTC wave series",
     "data.plan_instrument": "the plan instrument",
 }
 
 
+def setting_value(settings: AnalysisSettings, path: str) -> Any:
+    """The value of "section.key" in the analysis settings."""
+    section, key = path.split(".")
+    return getattr(getattr(settings, section), key)
+
+
 def _required_by(key: str, settings: AnalysisSettings) -> list[str]:
-    values = {
-        "data.wave_series_btc": settings.data.wave_series_btc,
-        "data.plan_instrument": settings.data.plan_instrument,
-    }
-    return [path for path, value in values.items() if value == key]
+    return [path for path in REQUIRED_WATCHED if setting_value(settings, path) == key]
 
 
 def _followed_keys(user_id: UUID, reader: MarketReader, store: WatchlistStore) -> WatchlistOut:
@@ -141,7 +144,7 @@ def set_instrument_watched(
     if not body.watched and required:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            f"{key} is {_REQUIRED[required[0]]} ({required[0]}) in the analysis settings: "
+            f"{key} is {REQUIRED_WATCHED[required[0]]} ({required[0]}) in the analysis settings: "
             "change that first",
         )
     store.set_watched(found.id, body.watched)

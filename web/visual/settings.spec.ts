@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 import { openStory, shotName, VIEWPORTS, type Theme, type ViewportName } from './helpers.ts'
 
@@ -17,6 +17,12 @@ const THEMES: Theme[] = ['dark', 'light']
 
 const loaded = (name: string | RegExp) => async (page: Page) => {
   await page.getByRole('heading', { name }).first().waitFor()
+}
+/** A lazy section: its skeleton is gone and its content is there, not just the heading. */
+const lazySection = (name: string, content: (page: Page) => Locator) => async (page: Page) => {
+  await page.getByRole('heading', { name }).first().waitFor()
+  await page.getByRole('status', { name: 'Loading settings' }).waitFor({ state: 'detached' })
+  await content(page).first().waitFor()
 }
 const dialog = async (page: Page) => {
   await page.getByRole('dialog').waitFor()
@@ -46,15 +52,20 @@ const SHOTS: Shot[] = [
     story: 'settings-screen--analysis',
     viewports: BOTH,
     themes: DARK,
-    ready: loaded('Analysis settings'),
+    ready: lazySection('Analysis settings', (page) => page.getByRole('tablist')),
   },
   {
     story: 'settings-screen--analysis',
     viewports: DESKTOP,
     themes: ['light'],
-    ready: loaded('Analysis settings'),
+    ready: lazySection('Analysis settings', (page) => page.getByRole('tablist')),
   },
-  { story: 'settings-screen--members', viewports: BOTH, themes: THEMES, ready: loaded('Members') },
+  {
+    story: 'settings-screen--members',
+    viewports: BOTH,
+    themes: THEMES,
+    ready: lazySection('Members', (page) => page.getByRole('button', { name: 'Invite member' })),
+  },
   {
     story: 'settings-screen--followed-instruments',
     viewports: BOTH,
@@ -65,7 +76,7 @@ const SHOTS: Shot[] = [
     story: 'settings-screen--watched-instruments',
     viewports: DESKTOP,
     themes: DARK,
-    ready: loaded('Watched instruments'),
+    ready: lazySection('Watched instruments', (page) => page.getByRole('switch')),
   },
   {
     story: 'settings-screen--loading',

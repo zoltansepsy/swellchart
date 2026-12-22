@@ -261,7 +261,8 @@ export function toRaw(spec: FieldSpec, value: unknown): unknown {
 }
 
 function parseNumberText(spec: FieldSpec, text: string, integer: boolean): Parsed {
-  const n = parseNumber(text, { grouping: spec.grouping })
+  // A whole number has no decimal part, so a comma in it can only group: 1,000 is 1000.
+  const n = parseNumber(text, { grouping: spec.grouping || integer })
   if (n === null) return spec.nullable ? ok(null) : fail('Enter a number')
   if (Number.isNaN(n) || !Number.isFinite(n))
     return fail(integer ? 'Enter a whole number' : 'Enter a number')
@@ -309,7 +310,7 @@ function parseRecord(spec: FieldSpec, raw: Record<string, unknown>, ctx: ParseCo
     let parsed: Parsed
     switch (rs.item) {
       case 'integer': {
-        const n = parseNumber(String(item))
+        const n = parseNumber(String(item), { grouping: true })
         if (n === null || Number.isNaN(n) || !Number.isInteger(n)) {
           parsed = fail('Enter a whole number')
         } else if (rs.ge !== undefined && n < rs.ge) {

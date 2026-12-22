@@ -275,6 +275,7 @@ export const ANALYSIS_PAGES: FormPage[] = [
       },
       {
         title: 'Live feeds',
+        description: 'Applies when the worker restarts.',
         fields: [
           {
             path: 'data.live_overlap_minutes',
@@ -307,6 +308,7 @@ export const ANALYSIS_PAGES: FormPage[] = [
       },
       {
         title: 'Data quality',
+        description: 'Applies when the worker restarts.',
         fields: [
           {
             path: 'data.spike_atr_multiple',

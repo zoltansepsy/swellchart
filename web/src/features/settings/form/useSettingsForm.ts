@@ -107,6 +107,8 @@ export function useSettingsForm({ fields, values, defaults, context, initial }: 
     setDraft((d) => ({ ...d, [path]: value }))
     setServerErrors(({ [path]: _gone, ...rest }) => rest)
     setSaved(false)
+    // The summary of a refused save is not repeated while the user types.
+    setAttempted(false)
   }, [])
 
   const reset = useCallback(
@@ -196,15 +198,23 @@ export function useSettingsForm({ fields, values, defaults, context, initial }: 
       } finally {
         setSaving(false)
       }
+      // Drop what was sent, and the edits of fields that are disabled now: they were not sent, and
+      // would come back as stale unsaved changes.
+      const disabled = (path: string) => {
+        const spec = byPath.get(path)
+        return spec?.enabledWhen !== undefined && !spec.enabledWhen(analysis.get)
+      }
       setDraft((d) =>
-        Object.fromEntries(Object.entries(d).filter(([path]) => !sent.includes(path))),
+        Object.fromEntries(
+          Object.entries(d).filter(([path]) => !sent.includes(path) && !disabled(path)),
+        ),
       )
       setServerErrors({})
       setAttempted(false)
       setSaved(true)
       return true
     },
-    [fields, analysis.errors, dirtyPaths, changes, mapIssues],
+    [fields, analysis.errors, analysis.get, byPath, dirtyPaths, changes, mapIssues],
   )
 
   return {

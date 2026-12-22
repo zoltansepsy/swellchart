@@ -317,3 +317,59 @@ describe('the plan instrument and wave series', () => {
     expect(await screen.findByRole('option', { name: /Bitstamp/ })).toBeInTheDocument()
   })
 })
+
+describe('after a refused save', () => {
+  it('focuses the first control of a record field on another tab', async () => {
+    const calls = fakeApi({})
+    renderAt('/settings/analysis', 'admin')
+    const cell = await screen.findByRole('textbox', {
+      name: 'Sensitivity per timeframe, 1w, coarse',
+    })
+    await userEvent.clear(cell)
+    await userEvent.type(cell, 'abc')
+    await userEvent.click(screen.getByRole('tab', { name: /Waves/ }))
+    const beam = await field(/^Beam width/)
+    await userEvent.clear(beam)
+    await userEvent.type(beam, '160')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Fix 1 field on Swings')
+    await waitFor(() =>
+      expect(
+        screen.getByRole('textbox', { name: /^Sensitivity per timeframe, 15m, coarse/ }),
+      ).toHaveFocus(),
+    )
+    expect(calls).toHaveLength(0)
+  })
+
+  it('does not repeat the summary while the user types', async () => {
+    renderAt('/settings/risk')
+    const leverage = await field(/^Max leverage/)
+    await userEvent.clear(leverage)
+    await userEvent.type(leverage, 'x')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Fix 1 field')
+    await userEvent.type(leverage, '{Backspace}2')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await userEvent.type(await field(/^Margin budget per trade/), '-')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('drops the edits of fields that are disabled when a save succeeds', async () => {
+    fakeApi({
+      'PUT /settings': [
+        200,
+        { ...userSettings, alerts: { ...userSettings.alerts, gap_proximity: false } },
+      ],
+    })
+    renderAt('/settings/alerts')
+    const near = await field(/^Near means within/)
+    await userEvent.clear(near)
+    await userEvent.type(near, '1.5')
+    await userEvent.click(
+      screen.getByRole('switch', { name: 'Price near an open BTC primary gap' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText('Changes saved.', { selector: 'p' })
+    expect(screen.getByRole('textbox', { name: /^Near means within/ })).toHaveValue('1')
+  })
+})

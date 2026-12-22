@@ -54,7 +54,11 @@ export function SettingsForm({
     const focus = () => {
       const element = document.getElementById(fieldId(focusPath))
       if (element) {
-        element.focus()
+        // A group of inputs (a record field) is not focusable itself: take its first control.
+        const target = element.matches('input, button, select, textarea, [tabindex]')
+          ? element
+          : element.querySelector<HTMLElement>('input, button, [tabindex]:not([tabindex="-1"])')
+        target?.focus()
         clearFocus()
       } else if (tries++ < 10) {
         frame = requestAnimationFrame(focus)
@@ -75,7 +79,12 @@ export function SettingsForm({
           className="overflow-hidden rounded-lg border bg-card"
         >
           {group.title && (
-            <h3 className="border-b px-4 py-2.5 text-sm font-medium">{group.title}</h3>
+            <div className="border-b px-4 py-2.5">
+              <h3 className="text-sm font-medium">{group.title}</h3>
+              {group.description && (
+                <p className="text-xs text-muted-foreground">{group.description}</p>
+              )}
+            </div>
           )}
           <div className="divide-y">
             {group.fields.map((spec) => (

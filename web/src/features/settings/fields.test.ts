@@ -86,6 +86,24 @@ describe('bound messages', () => {
     })
   })
 
+  it('read a grouped thousand in a whole-number field and refuse a decimal there', () => {
+    expect(parse(specOf('copilot.max_messages_per_user_per_day'), '1,000', ctx)).toEqual({
+      ok: true,
+      value: 1000,
+    })
+    for (const text of ['1,5', '0,055', '2,50'])
+      expect(parse(specOf('waves.beam_width'), text, ctx)).toEqual({
+        ok: false,
+        error: 'Enter a whole number',
+      })
+    const age = specOf('gaps.fvg_max_age_bars')
+    expect(parse(age, { '15m': '1,000' }, ctx)).toEqual({ ok: true, value: { '15m': 1000 } })
+  })
+
+  it('refuse a space inside a decimal number', () => {
+    expect(parse(specOf('risk.fee_per_side'), '0 055', ctx).ok).toBe(false)
+  })
+
   it('allow an empty equity and refuse an empty leverage', () => {
     expect(parse(specOf('risk.account_equity_usd'), '', ctx)).toEqual({ ok: true, value: null })
     expect(message('risk.max_leverage', '')).toBe('Enter a number')

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, ValidationError
 
 from swellchart.api.auth import AdminDep, SignedInDep, UserDep
+from swellchart.api.watchlist import REQUIRED_WATCHED, setting_value
 from swellchart.data.store import MarketReader, get_market_reader
 from swellchart.db import (
     AnalysisSettingsStore,
@@ -73,20 +74,16 @@ def _apply[S: (AnalysisSettings, UserSettings)](
         ) from exc
 
 
-# The data settings that name an instrument members must be able to follow.
-_WATCHED_SETTINGS = ("plan_instrument", "wave_series_btc")
-
-
 def _require_watched(
     settings: AnalysisSettings, changes: dict[str, Any], reader: MarketReader
 ) -> None:
     """The plan instrument and the BTC wave series must be watched instruments: an unwatched one
     could not be followed, and /admin/instruments would refuse to unwatch what names it."""
-    data_changes = changes.get("data")
     named = [
-        name
-        for name in _WATCHED_SETTINGS
-        if isinstance(data_changes, dict) and name in data_changes
+        path
+        for path in REQUIRED_WATCHED
+        if isinstance(changes.get(path.split(".")[0]), dict)
+        and path.split(".")[1] in changes[path.split(".")[0]]
     ]
     if not named:
         return
@@ -94,11 +91,11 @@ def _require_watched(
     issues = [
         {
             "type": "value_error",
-            "loc": ["data", name],
-            "msg": f"Not a watched instrument: {getattr(settings.data, name)}",
+            "loc": path.split("."),
+            "msg": f"Not a watched instrument: {setting_value(settings, path)}",
         }
-        for name in named
-        if getattr(settings.data, name) not in watched
+        for path in named
+        if setting_value(settings, path) not in watched
     ]
     if issues:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, issues)
