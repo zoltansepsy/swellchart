@@ -96,8 +96,8 @@ def cold(rows: list[tuple[float, ...]], n: int, config: AnalysisSettings) -> Rig
     return rig
 
 
-def test_the_steps_are_data_then_swings() -> None:
-    assert [s.name for s in STEPS] == ["data", "swings"]
+def test_the_steps_are_data_fvgs_then_swings() -> None:
+    assert [s.name for s in STEPS] == ["data", "fvgs", "swings"]
 
 
 def test_a_cold_start_reads_the_whole_history() -> None:

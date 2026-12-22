@@ -19,6 +19,15 @@ from swellchart.gaps.fill_store import (
     fill_event_payload,
 )
 from swellchart.gaps.fills import FillGap, FillState, fill_action
+from swellchart.gaps.fvg import FoundFvg
+from swellchart.gaps.fvg_store import (
+    FvgChanges,
+    FvgScope,
+    Hide,
+    StoredFvg,
+    diff_fvgs,
+    is_hidden,
+)
 from swellchart.gaps.job import history_chunks
 from tests.data_fakes import MemoryCandleStore
 
@@ -242,3 +251,68 @@ class MonthSplitter:
                 frame = s.read_range(instrument.id, Timeframe.M1, lo, hi)
             if not frame.is_empty():
                 yield frame
+
+
+class MemoryFvgStore:
+    """FvgStore over a MemoryFillStore's gap rows (one set of rows, as in one database)."""
+
+    def __init__(self, rows: MemoryFillStore) -> None:
+        self.rows = rows
+        self.calls: list[tuple[int, Timeframe, FvgScope, int, Hide | None]] = []
+
+    def reconcile(
+        self,
+        instrument: Instrument,
+        tf: Timeframe,
+        scope: FvgScope,
+        desired: Sequence[FoundFvg],
+        hide: Hide | None,
+    ) -> FvgChanges:
+        self.calls.append((instrument.id, tf, scope, len(desired), hide))
+        gaps = self.rows.gaps
+        inside = [
+            r
+            for r in gaps.values()
+            if r.instrument_id == instrument.id
+            and r.kind is GapKind.FVG
+            and r.tf is tf
+            and (scope.after is None or r.formed_at > scope.after)
+            and r.formed_at <= scope.through
+        ]
+        d = diff_fvgs([StoredFvg(r.id, r.formed_at, r.identity()[1:]) for r in inside], desired)
+        for gid in d.delete:
+            self.rows.delete(gid)
+        for gid, f in d.revise:
+            self.rows.revise(
+                gid,
+                direction=f.direction,
+                zone_low=f.zone_low,
+                zone_high=f.zone_high,
+                fill_target=f.fill_target,
+                contract_symbol=f.contract_symbol,
+            )
+            self.rows.checkpoints.pop(gid, None)
+        for f in d.insert:
+            self.rows.add_fvg(
+                instrument,
+                tf,
+                f.formed_at,
+                direction=f.direction,
+                zone_low=f.zone_low,
+                zone_high=f.zone_high,
+                contract=f.contract_symbol,
+                hidden=is_hidden(f.formed_at, hide),
+            )
+        hidden = shown = 0
+        if hide is not None:
+            for r in gaps.values():
+                if (
+                    r.instrument_id == instrument.id
+                    and r.kind is GapKind.FVG
+                    and r.tf is tf
+                    and r.formed_at <= scope.through
+                    and r.hidden != is_hidden(r.formed_at, hide)
+                ):
+                    r.hidden = not r.hidden
+                    hidden, shown = hidden + r.hidden, shown + (not r.hidden)
+        return FvgChanges(len(d.insert), len(d.revise), len(d.delete), hidden, shown)
