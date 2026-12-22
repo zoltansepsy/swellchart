@@ -5,10 +5,10 @@ from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
 import polars as pl
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 
-from swellchart.data.timeframes import DURATION
+from swellchart.data.timeframes import DURATION, bucket_end, bucket_start
 from swellchart.domain import PivotKind, Sensitivity, Timeframe
 from swellchart.settings import PriceScale
 from swellchart.swings.levels import LevelSpec, ThresholdMode
@@ -157,7 +157,11 @@ def test_incremental_equals_full_recomputation(case: Case, data: st.DataObject) 
 @given(cases(min_bars=2), st.data())
 def test_no_look_ahead(case: Case, data: st.DataObject) -> None:
     n = data.draw(st.integers(1, case.bars.height - 1))
-    t = MONDAY + n * DURATION[case.tf]  # the close of bar n - 1
+    stamps = case.bars["ts_open"]
+    # The prefix ends at a bucket boundary (a roll week has two bars in one bucket), and t is the
+    # close of its last bucket.
+    assume(bucket_start(stamps[n], case.tf) > bucket_start(stamps[n - 1], case.tf))
+    t = bucket_end(stamps[n - 1], case.tf)
     prefix = detect_pivots(case.bars.head(n), case.level, OhlcOrder())
     full = detect_pivots(case.bars, case.level, OhlcOrder())
     assert prefix.pivots == tuple(confirmed_by(full.pivots, t))
