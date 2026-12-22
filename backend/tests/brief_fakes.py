@@ -146,3 +146,17 @@ def brief_world(bar_close: datetime = BAR) -> BriefWorld:
 
 def user(n: int) -> UUID:
     return UUID(int=n)
+
+
+class AnyTimeAsOf(FakeAsOf):
+    """The same set whenever it is asked for."""
+
+    def __init__(self, counts: list[Snapshot]) -> None:
+        super().__init__()
+        self.counts = counts
+
+    def list_as_of(
+        self, instrument_id: int, instrument: str, tfs: Sequence[Timeframe], as_of: datetime
+    ) -> list[Snapshot]:
+        self.sets[as_of] = self.counts
+        return super().list_as_of(instrument_id, instrument, tfs, as_of)

@@ -97,13 +97,22 @@ class SectionBuilder:
         if not section.complete:
             return section
         if self._writer is not None and facts.counts:
-            section = Section(facts, self._writer.write(facts, now))
+            section = Section(facts, self._write(self._writer, facts, now))
         try:
             section = self._store.save(section)
         except Exception:
             log.exception("daily brief: a section could not be saved")
         self._memo[instrument.id] = section
         return section
+
+    @staticmethod
+    def _write(writer: LeadWriter, facts: CountFacts, now: datetime) -> Lead:
+        try:
+            return writer.write(facts, now)
+        except Exception:
+            # Stored as failed, or every run of this bar would pay for another try.
+            log.exception("daily brief: the opening could not be written")
+            return Lead(BriefLeadStatus.FAILED)
 
     def _facts(
         self,
