@@ -182,7 +182,7 @@ def test_a_week_without_bars_advances_the_progress() -> None:
     end = start + timedelta(days=7)
     report = bf.run(ES, r.guard(), start=start, end=end)
     cont = r.by_key("ES@cme-continuous")
-    assert [c.stored for c in report.chunks] == [0]
+    assert [c.stored for c in report.chunks] == [0, 0]
     assert r.candles.frame(cont, M1).is_empty()
     row = progress.progress(cont.id, M1)
     assert row is not None
