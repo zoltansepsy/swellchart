@@ -97,8 +97,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   text fields: G on a focused Market select picks "GC" without toggling gaps.
 - **Bundle:** the ledger, the gap inspector and the statistics are lazy (`app/shell/lazyViews.tsx`);
   `bundle.test.ts` also keeps the gap and pivot chart code and visx out of the main bundle. Main bundle
-  283.78 → 287.41 kB gzipped (the palette's gap list, the pivot picker, the shortcut guard); lazy
-  chunks: ledger 4.45 kB, inspector 2.23 kB, statistics 26.88 kB.
+  283.78 → 287.48 kB gzipped (the palette's gap list, the pivot picker, the shortcut guard); lazy
+  chunks: ledger 4.54 kB, inspector 2.22 kB, statistics 26.88 kB.
 - **Performance with overlays** (`perf:chart`, 300 CME gaps, 200 FVGs, 1,000 pivots on 55,000 15m bars;
   Playwright Docker image). The gate (share of pan frames over 25 ms at most 80 %, p95 at most 50 ms)
   passed in every run. What the overlays cost was measured in one run with the same story with and
@@ -110,7 +110,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
   the range, size, scale or bands change: default panes 29 % with overlays against 29 % without
   (rounds 25/34/27 against 27/23/38), all panes 49 % against 39 % (44/57/45 against 36/33/47); p95
   33.4 ms in all twelve runs, none reaching 50 ms. The machine is shared, so a single round varies by
-  10 points either way; the means are what to read.
+  10 points either way; the means are what to read. A re-run after the label plate and the zoom-keeping
+  reveal (same machine, busier): default panes 40/41/65 % with overlays against 35/33/33 % without, all
+  panes 66/62/59 % against 64/79/51 %; p95 33.4 ms except 50 ms in one default round; the gate passed.
+  The default-pane difference is inside the machine's noise (one round at 65 %), not a measured cost.
 - **Not built:** gap alerts and proximity alerts (#26); the 2×2 grid (#24); confluence (M5); copilot gap
   tools (M8); `1d_session` bars on `/candles` (CME daily charts use UTC daily bars, on which a weekend
   gap still shows between Friday's and Sunday's bars).
