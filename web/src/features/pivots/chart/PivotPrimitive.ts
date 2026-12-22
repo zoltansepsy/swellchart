@@ -55,6 +55,9 @@ function lowerBound(marks: readonly PivotMark[], t: number): number {
 }
 
 /** The swing pivots as a thin zigzag with dots and H/L letters; the provisional extreme is hollow. */
+const DASH = [4, 3]
+const NO_DASH: number[] = []
+
 export class PivotPrimitive implements ISeriesPrimitive<Time> {
   private marks: readonly PivotMark[] = []
   private param: SeriesAttachedParameter<Time, SeriesType> | null = null
@@ -131,40 +134,59 @@ export class PivotPrimitive implements ISeriesPrimitive<Time> {
       const chart = this.param?.chart as IChartApi | undefined
       const spacing = chart ? currentBarSpacing(chart) : 0
       target.useMediaCoordinateSpace(({ context }) => {
+        // Two paths: the solid segments, then the dashed (provisional) ones; one stroke each.
         context.strokeStyle = colors.tone('muted', 0.7)
         context.lineWidth = 1
+        context.beginPath()
         for (let i = 1; i < n; i++) {
-          const a = this.points[i - 1]!
           const b = this.points[i]!
-          context.setLineDash(b.provisional ? [4, 3] : [])
-          context.beginPath()
+          if (b.provisional) continue
+          const a = this.points[i - 1]!
           context.moveTo(a.x, a.y)
           context.lineTo(b.x, b.y)
-          context.stroke()
         }
-        context.setLineDash([])
+        context.stroke()
+        context.setLineDash(DASH)
+        context.beginPath()
+        for (let i = 1; i < n; i++) {
+          const b = this.points[i]!
+          if (!b.provisional) continue
+          const a = this.points[i - 1]!
+          context.moveTo(a.x, a.y)
+          context.lineTo(b.x, b.y)
+        }
+        context.stroke()
+        context.setLineDash(NO_DASH)
         const dot = colors.tone('muted')
         context.font = `10px ${CHART_FONT}`
-        context.textAlign = 'center'
         let lastHigh = -Infinity
         let lastLow = -Infinity
+        context.fillStyle = dot
+        context.beginPath()
         for (let i = 0; i < n; i++) {
           const p = this.points[i]!
-          context.beginPath()
+          if (p.provisional) continue
+          context.moveTo(p.x + 2.5, p.y)
           context.arc(p.x, p.y, 2.5, 0, Math.PI * 2)
-          if (p.provisional) {
-            context.strokeStyle = dot
-            context.stroke()
-          } else {
-            context.fillStyle = dot
-            context.fill()
-          }
-          if (spacing < LETTER_MIN_SPACING) continue
+        }
+        context.fill()
+        context.strokeStyle = dot
+        context.beginPath()
+        for (let i = 0; i < n; i++) {
+          const p = this.points[i]!
+          if (!p.provisional) continue
+          context.moveTo(p.x + 2.5, p.y)
+          context.arc(p.x, p.y, 2.5, 0, Math.PI * 2)
+        }
+        context.stroke()
+        context.textAlign = 'center'
+        for (let i = 0; i < n; i++) {
+          if (spacing < LETTER_MIN_SPACING) break
+          const p = this.points[i]!
           const high = p.kind === 'H'
           if (p.x - (high ? lastHigh : lastLow) < LETTER_GAP) continue
           if (high) lastHigh = p.x
           else lastLow = p.x
-          context.fillStyle = dot
           context.textBaseline = high ? 'bottom' : 'top'
           context.fillText(p.kind, p.x, p.y + (high ? -5 : 5))
         }

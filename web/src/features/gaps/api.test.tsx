@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   findCachedGap,
   gapKeys,
-  LOOKUP_QUERY,
   normalizeGapQuery,
   prefetchGapWeek,
   selectGap,
@@ -95,21 +94,20 @@ describe('useGap', () => {
     expect(calls).toHaveLength(0)
   })
 
-  it('looks in the newest primary gaps otherwise', async () => {
+  it('looks the gap up by id otherwise', async () => {
     const calls = fakeApi({
-      'GET /gaps?tier=primary&hidden=all&limit=500': [200, gapPage([fixtureGap({ id: 9 })])],
+      'GET /gaps?id=9&hidden=all&source=all': [200, gapPage([fixtureGap({ id: 9 })])],
     })
     const { wrapper } = setup()
     const { result } = renderHook(() => useGap('9'), { wrapper })
     expect(result.current.status).toBe('pending')
     await waitFor(() => expect(result.current.gap?.id).toBe(9))
     expect(calls).toHaveLength(1)
-    expect(LOOKUP_QUERY.limit).toBe(500)
   })
 
   it('says missing when the gap is not there', async () => {
     fakeApi({
-      'GET /gaps?tier=primary&hidden=all&limit=500': [200, gapPage([fixtureGap({ id: 9 })])],
+      'GET /gaps?id=404&hidden=all&source=all': [200, gapPage([])],
     })
     const { wrapper } = setup()
     const { result } = renderHook(() => useGap('404'), { wrapper })
@@ -117,7 +115,7 @@ describe('useGap', () => {
   })
 
   it('reports an error for a failed lookup', async () => {
-    fakeApi({ 'GET /gaps?tier=primary&hidden=all&limit=500': [500, { detail: 'boom' }] })
+    fakeApi({ 'GET /gaps?id=1&hidden=all&source=all': [500, { detail: 'boom' }] })
     const { wrapper } = setup()
     const { result } = renderHook(() => useGap('1'), { wrapper })
     await waitFor(() => expect(result.current.status).toBe('error'))

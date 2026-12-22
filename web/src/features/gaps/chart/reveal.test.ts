@@ -43,4 +43,13 @@ describe('revealBand', () => {
     expect(revealBand(f.chart as never, f.series as never, band(2))).toBe('older')
     expect(f.calls.setRange).toEqual([{ from: 0, to: 40 }])
   })
+
+  it('leaves the view alone for an older band when no page can be loaded', () => {
+    const f = fakeChart({
+      range: { from: 60, to: 100 },
+      times: Array.from({ length: 100 }, (_, i) => (i + 10) * 3600),
+    })
+    expect(revealBand(f.chart as never, f.series as never, band(2), false)).toBe('unreachable')
+    expect(f.calls.setRange).toEqual([])
+  })
 })

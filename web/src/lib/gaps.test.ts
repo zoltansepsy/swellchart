@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { gapStatsPath, gapsPath } from '@/lib/gaps'
 
 describe('gapsPath', () => {
+  it('repeats id', () => {
+    expect(gapsPath({ id: [7, 9], hidden: 'all' })).toBe('/gaps?id=7&id=9&hidden=all')
+  })
+
   it('is the bare path without parameters', () => {
     expect(gapsPath()).toBe('/gaps')
     expect(gapsPath({})).toBe('/gaps')

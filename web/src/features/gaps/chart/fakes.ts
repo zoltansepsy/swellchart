@@ -7,12 +7,17 @@ export function fakeChart(
     range?: { from: number; to: number } | null
     /** Bar open times, index = position. */
     times?: number[]
+    /** The pane's height in pixels. */
+    height?: number
   } = {},
 ) {
   const width = o.width ?? 800
   const times = o.times ?? Array.from({ length: 100 }, (_, i) => i * 3600)
   let range = o.range === undefined ? { from: 0, to: 100 } : o.range
-  const calls = { setRange: [] as { from: number; to: number }[] }
+  const calls = {
+    setRange: [] as { from: number; to: number }[],
+    setTimeRange: [] as { from: number; to: number }[],
+  }
   const timeScale = {
     width: () => width,
     getVisibleLogicalRange: () => range,
@@ -34,6 +39,16 @@ export function fakeChart(
       return ((i - r.from) / (r.to - r.from)) * width
     },
     options: () => ({ barSpacing: 8 }),
+    getVisibleRange: () =>
+      range
+        ? {
+            from: times[Math.max(0, Math.min(times.length - 1, Math.round(range.from)))],
+            to: times[Math.max(0, Math.min(times.length - 1, Math.round(range.to)))],
+          }
+        : null,
+    setVisibleRange: (r: { from: number; to: number }) => {
+      calls.setTimeRange.push(r)
+    },
   }
   const priceScale = { setAutoScale: vi.fn() }
   const series = {
@@ -48,6 +63,7 @@ export function fakeChart(
       return { time: times[idx] }
     },
     priceScale: () => priceScale,
+    getPane: () => ({ getHeight: () => o.height ?? 1000 }),
   }
   const chart = { timeScale: () => timeScale }
   const requestUpdate = vi.fn()

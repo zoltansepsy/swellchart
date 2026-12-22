@@ -86,24 +86,31 @@ export function cmeBands(
   return bands.sort((a, b) => a.from - b.from)
 }
 
-/** FVG zones: tracked and still open or partial, from the middle candle of the three. */
-export function fvgBands(gaps: readonly Gap[], o: { tf: Timeframe; decimals: number }): Band[] {
+/**
+ * FVG zones: tracked and still open or partial, from the middle candle of the three. A filled one
+ * is drawn only when it is `keep` (the selected gap), to the bar it filled in.
+ */
+export function fvgBands(
+  gaps: readonly Gap[],
+  o: { tf: Timeframe; decimals: number; keep?: number | null },
+): Band[] {
   const bands: Band[] = []
   for (const g of gaps) {
     if (!g.tracked || g.direction === null || g.zone_low === null || g.zone_high === null) continue
-    if (g.status === 'filled') continue
+    const filled = g.status === 'filled'
+    if (filled && g.id !== o.keep) continue
     bands.push({
       id: `fvg:${g.id}`,
       gapId: g.id,
       from: barOpen(seconds(g.formed_at) - 2 * TF_SECONDS[o.tf], o.tf),
-      to: null,
+      to: filled && g.filled_at ? barOpen(seconds(g.filled_at), o.tf) : null,
       low: g.zone_low,
       high: g.zone_high,
       target: g.fill_target,
       fillPct: g.fill_pct,
       direction: g.direction,
       status: g.status,
-      style: 'minor',
+      style: filled ? 'filled' : 'minor',
       label: `FVG ${DIRECTION_ARROW[g.direction]}`,
       approximate: false,
     })
@@ -176,6 +183,7 @@ export function gapSummary(
 }
 
 export function fvgSummary(bands: readonly Band[], tf: Timeframe): string | null {
-  if (bands.length === 0) return null
-  return `Fair value gaps on ${tf}: ${bands.length} open, drawn when zoomed in.`
+  const open = bands.filter((b) => b.style !== 'filled').length
+  if (open === 0) return null
+  return `Fair value gaps on ${tf}: ${open} open, drawn when zoomed in.`
 }

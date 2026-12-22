@@ -2,17 +2,24 @@ import type { IChartApi, ISeriesApi, Logical, UTCTimestamp } from 'lightweight-c
 
 import type { Band } from '@/features/gaps/chart/model'
 
-export type RevealResult = 'shown' | 'scrolled' | 'older'
+/**
+ * shown: in view (autoscale is back on); scrolled: moved to it; older: older than the loaded bars,
+ * the view went to the oldest bar so the chart loads a page; unreachable: older than the loaded
+ * bars and no page can be loaded, the view was left alone.
+ */
+export type RevealResult = 'shown' | 'scrolled' | 'older' | 'unreachable'
 
 /**
  * Brings a band into view: re-applies autoscale (so a selected band's range is in), then scrolls
  * so its formation sits a quarter from the left, unless it is already on screen. A band older
- * than the loaded bars scrolls to the oldest bar, which makes the chart load older pages.
+ * than the loaded bars scrolls to the oldest bar, which makes the chart load older pages, but
+ * only when `canPage`; otherwise the view stays where it is.
  */
 export function revealBand(
   chart: IChartApi,
   series: ISeriesApi<'Candlestick'>,
   band: Band,
+  canPage = true,
 ): RevealResult {
   series.priceScale().setAutoScale(true)
   const time = chart.timeScale()
@@ -21,6 +28,7 @@ export function revealBand(
   const width = range.to - range.from
   const first = series.dataByIndex(0)?.time as UTCTimestamp | undefined
   if (first !== undefined && band.from < first) {
+    if (!canPage) return 'unreachable'
     time.setVisibleLogicalRange({ from: 0 as Logical, to: width as Logical })
     return 'older'
   }

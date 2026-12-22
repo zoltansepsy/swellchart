@@ -214,6 +214,7 @@ export interface Reconciliation {
 // Requests ------------------------------------------------------------------------------------
 
 export interface GapQuery {
+  id?: number[] // at most 100
   instrument?: string[]
   kind?: GapKind[]
   status?: GapStatus[]

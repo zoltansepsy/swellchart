@@ -8,13 +8,16 @@ import {
   useSeriesPrimitive,
   useSummaryLine,
 } from '@/features/chart/overlays/hooks'
+import { MAX_LOADED_BARS, TF_SECONDS } from '@/features/chart/candles'
 import type { PriceTag } from '@/features/chart/overlays/types'
 import { selectGap } from '@/features/gaps/api'
 import { GapBandPrimitive, type BandLook } from '@/features/gaps/chart/GapBandPrimitive'
 import { GapHoverCard } from '@/features/gaps/chart/GapHoverCard'
 import { nearestOpen, type Band } from '@/features/gaps/chart/model'
 import { revealBand } from '@/features/gaps/chart/reveal'
+import { useGapNotice } from '@/features/gaps/notice'
 import type { Gap } from '@/lib/gaps'
+import type { Time } from 'lightweight-charts'
 import { useUi } from '@/stores/ui'
 
 const NO_TAGS: PriceTag[] = []
@@ -32,11 +35,12 @@ interface Props {
 
 /** Draws one set of bands on the chart and wires selection, click, hover and the tag. */
 export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Props) {
-  const { chart, candles, store } = useChart()
+  const { chart, candles, store, controller, timeframe } = useChart()
   const client = useQueryClient()
   const primitive = useSeriesPrimitive(useMemo(() => new GapBandPrimitive(look), [look]))
 
   useEffect(() => primitive.setBands(bands), [primitive, bands])
+  useEffect(() => primitive.setStep(TF_SECONDS[timeframe]), [primitive, timeframe])
 
   const selection = useUi((s) => s.selection)
   const selectedId =
@@ -45,24 +49,46 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
       : null
   useEffect(() => primitive.setSelected(selectedId), [primitive, selectedId])
 
-  // Reveal: scroll to the selected band once per selection; an older one waits for older pages.
+  // Reveal: scroll to the selected band once per selection. An older one waits for older pages,
+  // one page at a time, until the band is in or no page can bring it in: then the view goes back
+  // to where it was and a status line says so.
   const revealedFor = useRef<unknown>(null)
+  const origin = useRef<{ from: Time; to: Time } | null>(null)
   useEffect(() => {
     if (selectedId === null) {
       revealedFor.current = null
+      origin.current = null
       return
     }
     const band = bands.find((b) => b.id === selectedId)
     if (!band) return
     const attempt = () => {
-      if (revealedFor.current === selection || !store.getState().ready) return
-      if (revealBand(chart, candles, band) !== 'older') revealedFor.current = selection
+      const state = store.getState()
+      if (revealedFor.current === selection || !state.ready) return
+      const newest = state.latest?.bar.time
+      const reachable =
+        newest === undefined || band.from >= newest - MAX_LOADED_BARS * TF_SECONDS[timeframe]
+      const result = revealBand(chart, candles, band, reachable && controller.canLoadOlder)
+      if (result === 'older') {
+        return
+      }
+      revealedFor.current = selection
+      if (result === 'unreachable') {
+        if (origin.current) chart.timeScale().setVisibleRange(origin.current)
+        useGapNotice.getState().set('This gap formed before the loaded history.')
+      }
+      origin.current = null
     }
+    // Remember the view before the first jump to the oldest bar.
+    const remember = () => {
+      if (origin.current === null) origin.current = chart.timeScale().getVisibleRange()
+    }
+    remember()
     attempt()
     return store.subscribe((state, prev) => {
       if (state.stats?.firstTime !== prev.stats?.firstTime || state.ready !== prev.ready) attempt()
     })
-  }, [chart, candles, store, selection, selectedId, bands])
+  }, [chart, candles, store, controller, timeframe, selection, selectedId, bands])
 
   // Click selects.
   useEffect(() => {
@@ -87,10 +113,15 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
       const near = price === undefined ? null : nearestOpen(bands, price)
       setTags((cur) => {
         if (!near) return cur.length === 0 ? cur : NO_TAGS
-        if (cur[0]?.id === 'gap-nearest' && cur[0].price === near.target) return cur
-        return [
-          { id: 'gap-nearest', price: near.target, tone: 'gap-cme', label: 'Gap', priority: 30 },
-        ]
+        const label = near.approximate ? 'Gap ≈' : 'Gap'
+        if (
+          cur[0]?.id === 'gap-nearest' &&
+          cur[0].price === near.target &&
+          cur[0].label === label
+        ) {
+          return cur
+        }
+        return [{ id: 'gap-nearest', price: near.target, tone: 'gap-cme', label, priority: 30 }]
       })
     }
     update()

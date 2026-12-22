@@ -23,6 +23,8 @@ function unique<T extends string | number>(values: readonly T[] | undefined): T[
 /** Defined fields only; arrays sorted, deduped and dropped when empty, so equal filters share a key. */
 export function normalizeGapQuery(q: GapQuery): GapQuery {
   const out: GapQuery = {}
+  const id = unique(q.id)
+  if (id) out.id = id
   const instrument = unique(q.instrument)
   if (instrument) out.instrument = instrument
   const kind = unique(q.kind)
@@ -104,8 +106,8 @@ export function useReconciliation() {
   })
 }
 
-/** The newest 500 primary gaps: what `gap` events refer to (only primary session gaps raise events). */
-export const LOOKUP_QUERY: GapQuery = { tier: ['primary'], hidden: 'all', limit: 500 }
+/** One gap by id, whatever its age, kind, source or visibility (`gap` events refer to any of them). */
+export const lookupQuery = (id: number): GapQuery => ({ id: [id], hidden: 'all', source: 'all' })
 
 export class GapNotFoundError extends Error {
   constructor(id: string) {
@@ -158,11 +160,9 @@ export function useGap(id: string | null): GapLookup {
   const query = useQuery({
     queryKey: gapKeys.one(id ?? ''),
     queryFn: async () => {
-      const page = await client.fetchQuery({
-        queryKey: gapKeys.list(LOOKUP_QUERY),
-        queryFn: () => fetchGaps(normalizeGapQuery(LOOKUP_QUERY)),
-        staleTime: 30_000,
-      })
+      const n = Number(id)
+      if (!Number.isInteger(n)) throw new GapNotFoundError(id ?? '')
+      const page = await fetchGaps(normalizeGapQuery(lookupQuery(n)))
       const found = page.gaps.find((g) => String(g.id) === id)
       if (!found) throw new GapNotFoundError(id ?? '')
       return found
