@@ -259,7 +259,6 @@ def reconcile(
     heads_out: list[HeadRow] = []
     events: list[EventRow] = []
     feed: list[FeedRow] = []
-    new_ids: dict[int, str] = {}  # candidate index -> id, for the new ones
 
     # The new snapshot of every candidate, in rank order.
     built: list[Snapshot] = []
@@ -267,8 +266,6 @@ def reconcile(
         rank = i + 1
         prev = matched.get(i)
         sid = prev.id if prev is not None else next_id()
-        if prev is None:
-            new_ids[i] = sid
         count = c.count
         zones = target_zones(count, waves)
         hit = targets_reached(zones, count, count.points[-1].price) if count.last_in_progress else 0
@@ -319,8 +316,8 @@ def reconcile(
         if final is None or not _wave_extended(old, window, trigger):
             continue
         want = old.complete_points[:-1]
-        for i, sid in new_ids.items():
-            c = cands[i]
+        for i, c in enumerate(cands):
+            sid = built[i].id
             if (
                 c.sensitivity is old.sensitivity
                 and c.count.pattern is old.pattern
