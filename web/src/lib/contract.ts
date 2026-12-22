@@ -18,6 +18,9 @@ export type Pattern =
 
 export type Direction = 'up' | 'down'
 
+export type ScenarioStatus =
+  'candidate' | 'active' | 'target_hit' | 'invalidated' | 'completed' | 'superseded'
+
 export interface WavePoint {
   ts?: string | null
   price?: number | null
@@ -62,4 +65,15 @@ export interface Scenario {
   parent_id: string | null
   children: string[]
   as_of: string
+  status?: ScenarioStatus | null
+  /** 1 = the best stored count of its timeframe; null once it left the stored set. */
+  rank?: number | null
+  /**
+   * In the stored set (the top 20 of its timeframe). False for a scenario that left it without
+   * ending (it keeps its last status) and for an ended one; neither has a rank on its latest row. The API always
+   * sends it; true when absent.
+   */
+  current?: boolean
+  /** When a departed scenario left the stored set; null while it is in it and on history rows. */
+  left_as_of?: string | null
 }

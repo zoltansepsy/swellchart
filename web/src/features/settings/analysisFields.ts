@@ -54,6 +54,13 @@ export const ANALYSIS_PAGES: FormPage[] = [
         title: 'Search',
         fields: [
           {
+            path: 'waves.instruments',
+            label: 'Analysed instruments',
+            help: 'The wave engine runs only on these.',
+            kind: 'textList',
+            instrumentKeys: true,
+          },
+          {
             path: 'waves.beam_width',
             label: 'Beam width',
             help: 'Partial counts kept at each search step.',
@@ -91,6 +98,15 @@ export const ANALYSIS_PAGES: FormPage[] = [
       {
         title: 'Scoring',
         fields: [
+          {
+            path: 'waves.soft_invalidation_penalty',
+            label: 'Soft invalidation penalty',
+            help: 'Subtracted from a count once price closes beyond its soft level.',
+            kind: 'number',
+            ge: 0,
+            le: 1,
+            calibrate: true,
+          },
           {
             path: 'waves.fib_sigma',
             label: 'Fibonacci σ',

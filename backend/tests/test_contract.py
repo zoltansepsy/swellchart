@@ -60,3 +60,16 @@ def test_seed_list_matches_the_spec() -> None:
 def test_scenarios_never_run_on_1m() -> None:
     with pytest.raises(ValidationError):
         ScenarioOut.model_validate({**EXAMPLE, "timeframe": "1m"})
+
+
+def test_a_scenario_carries_its_status_and_rank() -> None:
+    scenario = ScenarioOut.model_validate({**EXAMPLE, "status": "active", "rank": 1})
+    assert scenario.status is not None
+    assert scenario.status.value == "active"
+    assert scenario.rank == 1
+    assert ScenarioOut.model_validate({**EXAMPLE, "rank": None}).rank is None
+
+
+def test_a_rank_starts_at_one() -> None:
+    with pytest.raises(ValidationError):
+        ScenarioOut.model_validate({**EXAMPLE, "rank": 0})

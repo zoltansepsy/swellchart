@@ -3,6 +3,165 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Wave search, snapshots and lifecycle (M4·2, #20)
+
+- **Two proposal levels per timeframe.** The coarse pivots propose counts at the timeframe's higher
+  degree (subwaves checked on the medium pivots), the medium pivots at its lower degree (subwaves on
+  the fine pivots); the fine level only checks subwaves (spec: Sensitivity levels). Both feed one
+  ranked set per timeframe: the top 20 after merging, softmax over those 20.
+- **Anchors.** Only suffix extremes can start a count that is still valid now (a low with nothing
+  lower after it, a high with nothing higher). They are ranked by the log ratio to the farthest
+  price after them ("largest swings"); the window's high and low are among them. At most 8 per
+  timeframe across both levels, from confirmed pivots only (so they change only when a pivot is
+  confirmed, not on every bar). An expanded flat whose B undercuts its start is found only while its
+  start is still a suffix extreme (revisit with #23).
+- **The walk.** Pivots are fed in time order to a beam of partial counts (impulse, zigzag, flat from
+  every anchor). A pivot in the wave's direction extends the wave or is an inner pivot; a pivot
+  against it is either an inner retrace (only while it stays on its side of the wave's start, equal
+  allowed) or ends the wave and starts the next. Hard rules run after every new label (#19's
+  `validate`, first failure). The beam keeps the 200 best by #19's score without bars. At `as_of`
+  the provisional extreme is applied once more, so the last wave is read both as in progress and,
+  for the pattern's last wave, as complete; complete counts live only during the first leg after
+  them. A count with no closed wave (wave 1 or A in progress) is not emitted.
+- **Incremental search.** New confirmed pivots extend the stored beam. The search restarts from the
+  anchors when the anchor set changes, the pivots it was built from changed (a revision; detected by
+  a hash), the settings hash or engine version changed, or at the first run of a UTC day.
+- **Budget.** 5 s per instrument and timeframe for the whole search, as a hard limit. Past half of
+  it the beam narrows to 20 for the rest of the walk; past the whole budget it narrows to the shown
+  5 and finalization reads only the first entries (best first, at least 5 per level), so the walk
+  still reaches `as_of` and the search ends close to the budget. Merging and ranking count against
+  it; an overrun is logged as a warning and `wave_state.timed_out` is set.
+- **Duplicates** are counts with the same pattern, direction and number of points whose points lie
+  within one bar and one tick; the higher score stays (then in progress over complete, then coarse).
+- **Statuses.** active = rank 1–5 of the stored 20 (shown), candidate = ranks 6–20, target_hit = the
+  wave in progress reached its first target zone, completed = every wave closed (it stays in the set
+  while the search finds it and price has not gone past its end), invalidated and superseded are
+  final. Leaving the top 20 is not final: the scenario gets `current = false`, keeps its status and
+  gets no snapshot or event, and a count with the same points that returns within 100 bars of
+  leaving (`scenario_head.left_as_of`) keeps its id. The API marks such a scenario `current: false`
+  with `rank: null`; `GET /scenarios?status=` with a non-terminal status lists only scenarios in the
+  stored set, while `invalidated` and `superseded` list ended ones. `ScenarioOut.current` is false
+  for
+  a departed and for an ended scenario, and `left_as_of` (head's row only) says when a departed one
+  left. History rows keep what they were when written: in the set, with their rank then.
+  A departed count is followed only while it is inside the 100-bar return window: its level is
+  checked against the bars then, and if crossed it ends (invalidated, or superseded for a wick)
+  like any other scenario. Crossing a departed count's level does not by itself start a search; the
+  next search, for whatever reason, ends it. After the window it is frozen for good:
+  `current = false`, its last status kept, no rank, never ended (a stored set of 20 per timeframe
+  and a few counts per bar leaving make these rows accumulate; they are cheap to keep, and a
+  maintenance job may archive them later). A complete count whose end price has passed (a bar
+  beyond it since) is not offered by the search and is superseded (wave extended).
+  Rank changes are `rescored` events (there is no separate "activated" event type).
+- **Invalidation by position** follows the spec's table; added rows: flat in wave C (beyond the end
+  of B) and complete counts (beyond their last point, superseded). Levels from #19's strict rules
+  (P2 > P0, P4 > P1, zigzag B < 100%) are crossed on a touch; the start of the wave in progress and
+  flat B's 138.2% only when passed. In waves 3 and 5 crossing supersedes the count (wave 2 or 4
+  still
+  extending) unless P0 (or P1) is crossed too, which invalidates it; the successor found on the same
+  run is linked (`by`, `supersedes`).
+- **The trigger** (`waves.invalidation_trigger`) decides when price crosses a level: the low or high
+  (trade through) or the close (close beyond). Counts themselves are built from pivots, which are
+  bar extremes, so with close beyond a wick can still make the next search recount: the scenario is
+  then superseded rather than invalidated: the event reason is `wick`, for a count whose level only
+  a wick crossed (the search no longer finds it, so it can never come back).
+- **Soft invalidation** (always on a close): wave 2 beyond 0.786 of wave 1, wave 3 back below the
+  end
+  of wave 1, wave 4 beyond 0.5 of wave 3, wave 5 back below the end of wave 3, zigzag B beyond 0.786
+  of A, zigzag C back inside A, flat B beyond 1.236 of A. Crossing subtracts
+  `waves.soft_invalidation_penalty` (0.15, new, *calibrate*); momentum is not used yet.
+- **Targets on one timeframe** (until #22 clusters them): wave 3 at 1.0, 1.618, 2.618 × wave 1 from
+  the end of wave 2; wave 5 at 0.618, 1.0, 1.618 × wave 1 and 0.382, 0.618 × (start of 1 to end of
+  3)
+  from the end of wave 4; C at 0.618, 1.0, 1.618 × A from the end of B; corrective waves as bands
+  that
+  match the planner's setups and #19's bands (wave 2: 0.5–0.786, wave 4: 0.236–0.382, zigzag B:
+  0.382–0.786, flat B: minimum–1.05 and 1.236–1.382). The three nearest from the wave's start are
+  returned, strength 1 each.
+- **When something is written.** On each closed bar the step checks the stored counts against the
+  new bars (invalidation, targets, soft levels). It searches again only when a pivot is confirmed at
+  any level or one of those checks fires. A snapshot is written only when its content changed; the
+  end of the wave in progress moving is not a change (the chart draws it from `/pivots`).
+- **Order and repeats** (#9's dispatcher): a repeated `as_of` with the same inputs writes nothing;
+  an
+  older `as_of` (a revision) is skipped, and the newest `as_of` that the dispatcher runs again
+  afterwards restarts the search. At that same `as_of` the existing snapshots are replaced: the one
+  exception to append-only, limited to the newest `as_of` and to revised data.
+- **Storage.** `scenario_head` (one row per scenario: latest snapshot, status, rank, whether it is
+  in
+  the current set, the content fingerprint) and `wave_state` (the beam, anchors, frontier, hashes)
+  are new (migration `20261222001500`); `scenario.rank` is added. Snapshot details the contract does
+  not carry (points with confirmation times, sensitivity, scale, pending rules, soft level, targets
+  reached) are in `labels` and `invalidation` jsonb. Ids are `<instrument slug>-<tf>-<number>`
+  (`btcusdt-binance-spot-1d-000123`). Writes hold advisory lock (20, instrument × timeframe).
+- **Events.** Every state change is a `scenario_event` row. Realtime `event` rows (type `scenario`)
+  go out once per invalidation, wave-extended supersession, target hit and completion, plus one
+  summary per run that wrote snapshots, so a re-ranking of 20 counts is one tray line.
+- **Only `waves.instruments` are analysed** (new setting, default the BTC wave series,
+  `BTCUSDT@binance-spot`), to keep the worker's CPU for the wave series. Spec: wave-analysis series.
+- **Contract.** `ScenarioOut` gains optional `status` and `rank` (also in
+  `web/src/lib/contract.ts`).
+  `score_breakdown` holds the guideline scores, `penalty_<name>` and `soft_invalidation` as negative
+  amounts. Labels are plain (1–5, A–C) and the position reads "wave 3 in progress, subwave 3 of 5"
+  until #22 adds degree notation and nesting; `parent_id` and `children` stay empty until then.
+- **API.** `GET /scenarios?instrument&tf&status&limit`: without `status` the current stored set by
+  timeframe and rank; with it the latest snapshots of scenarios in those statuses, newest first.
+  `GET /scenarios/{id}?history_limit`: the latest snapshot, its history oldest first and its events.
+- **Deviations while building.** The chart extends the wave in progress from the candles: the
+  non-spike extreme since the stored end's bar (inclusive), which equals the engine's provisional
+  end on the same series (540 of 540 on the test rig). It is not the extreme since the wave began:
+  a wave that groups finer legs can have an earlier sub-leg extreme. That is why the fingerprint
+  leaves the end out. Soft levels with `after_exceeding` (wave 3 back below the end of
+  wave 1, wave 5 back below the end of wave 3, zigzag C back inside A) hold only while price has
+  exceeded the level and the latest close is back past it, so a count that wiggled back and then
+  continued is not penalised for good. `event` rows carry `type`, `ref_id` and `payload` only: the
+  core table has a `user_id`, left null because scenario events are shared by all members. The
+  successor link searches all candidates of the run. The "tracked" path (nothing new) updates only
+  `wave_state.as_of` and `updated_at`, not the stored search.
+- **Calibration changes made with the acceptance test (#19's values, set here).**
+  `SUBDIVISION_EXTRA_LEGS_SCORE` is 1.0 (was 0.75): finer legs that group into the right structure
+  are a match, and every true impulse has them because its legs are checked two degrees down, so
+  0.75 put each true impulse below its lower-degree competitors. `waves.score_prior_weight` is 2.0
+  (was 1.0, *calibrate*): with 1 a three-point zigzag reading with two perfect guidelines scores
+  0.833 and outranks a true impulse with a mixed score; a flat or zigzag with all guidelines at 1
+  now scores (3 + 2 × 0.5) / 5 = 0.8. Both are first values; the backtester recalibrates them.
+  The synthetic generator now keeps interior bars strictly inside each leg's range, so a labelled
+  point is the unique extreme of its legs: before, clamped bars printed exactly the end value two
+  or three bars before it, and the ZigZag, which keeps the first of equal extremes, put the pivot
+  early.
+- **Acceptance.** The synthetic acceptance test (36 fixed runs: 12 impulses, 12 zigzags, 12 flats;
+  ZigZag 5% / 3% / 1%) passes a run when the true count is one of the first 3 of the pooled ranked
+  list, as the spec stores it (coarse and medium proposals together), and requires 70% and the true
+  pivots among a proposing level's pivots in every run. Result: 30 of 36, and on 60 fresh seeds
+  (20 per pattern) 47 of 60. By pattern and cut: impulses cut at wave 5 pass 6 of 6 (fresh 7 of
+  10), impulses cut at wave 3 pass 0 of 6 (fresh 0 of 10), zigzags 12 of 12 (20 of 20), flats 12 of
+  12 (20 of 20). Earlier versions measured within a sensitivity, which weakened the measure and
+  changed nothing; the impulses ranked low because of the scores above, not because the search
+  missed the count (it stores the true count in every run where the true pivots exist). Of the 8
+  runs once reported as missing pivots, 6 were upward zigzags whose B leg (4.5%) is under the 5%
+  coarse threshold (the medium level proposes them) and 2 were the generator artefact above.
+- **Accepted: an impulse with wave 3 in progress ranks behind the zigzag readings of its points.**
+  The true count never ties with them. Wave 2 is scored by its preferred points, which gives a
+  little under 1, while zigzag B is scored as a band at exactly 1.0 (the spec's scoring), so the
+  zigzag readings of the same points score 0.75 and the true impulse 0.7497. Measured on the
+  runs cut at wave 3 (6 fixed, 10 fresh): 0 of 16 reach the top 3; the true count ranks 5 to 9,
+  behind up to four band-scoring zigzags of the medium pivots, and is outside the shown five in
+  half the runs; the zigzag twin ranks 1 or 2 in all of them. The count is stored and shown in
+  the full list, so nothing is lost, but the screen's top five is not the impulse. The scoring
+  stays as the spec has it; the owner decides (question 5).
+- **Owner questions** (the defaults above stand until answered):
+  1. Is "active = ranks 1 to 5, candidate = ranks 6 to 20" the right meaning of the two statuses?
+  2. With close-beyond as the trigger, a wick can still cause a recount that supersedes (not
+     invalidates) the scenario. Is that wanted, or should a wick never end a count?
+  3. Wave counts only for the BTC series on Binance spot (`waves.instruments`). Which other
+     instruments, and when?
+  4. The soft-invalidation levels and the 0.15 penalty are first values to calibrate. Any levels you
+     want changed first?
+  5. Should a zigzag's wave B be scored like an impulse's wave 2 (preferred points plus a
+     half-weight band)? Today, with wave 3 of an impulse in progress, the true impulse ranks 5 to 9
+     behind up to four zigzag readings of the same points (0 of 16 synthetic runs in the top 3,
+     half outside the shown five), because the band scores exactly 1.0.
+
 ## 2026-12-22 · Gap statistics, seed reconciliation and the gap API (M2·3, #17)
 
 - **Kaplan–Meier time to fill** (spec: Fill statistics; domain fact 5). One observation per tracked
