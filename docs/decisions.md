@@ -115,9 +115,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **No look-ahead, by construction.** The replay market returns only bars closed by the bar
   being analysed (1m bars closed by it too). It is stricter than live: a stored "forming" bar is
   final future data in a replay. Gap state, funding quotes and gap-open answers are as of the
-  same time. Pivots keep their confirmation rule, and nesting its `split_by_state`. Tested by
-  replaying with the data after T removed or replaced: the plans and counts made by T don't
-  change.
+  same time. Pivots keep their confirmation rule, and nesting its `split_by_state`. Tested on
+  all five timeframes with nesting and FVGs: with every price after T replaced, the swings,
+  counts, events and plans made by T don't change.
 - **The wave search's time budget does not apply in a replay** (its clock is frozen), so results
   depend only on data and settings, not on machine load. Live searches that hit the 5 s budget
   are narrower than the replay's. The service also fixes `PYTHONHASHSEED`. A replay is
@@ -151,12 +151,15 @@ Newest first. Each entry says what was decided, why, and what would change it.
     bars).
   - After the fill: the stop or the first target. When both fall in one 1m bar, the stop came
     first. In the fill bar only the stop counts. A bar that opens beyond the stop exits at its
-    open.
+    open, and a stop entry that a bar opens beyond fills at that open. If that open is already at
+    or beyond the target, the plan is "missed". R is still measured in the planned risk.
   - The whole position exits at the first target. The management hints (partial take, break-even,
     trailing) are not simulated.
   - Spike-flagged 1m bars neither fill nor exit.
   - A trade still open after `backtest.max_holding_days` (365), or at the end of the data, is
     "open" and excluded from closed-trade metrics.
+  - A plan still waiting when the data ends, or without a single 1m bar while it was valid, is
+    "unknown": the data does not say whether it would have filled. It is counted on its own.
   - Liquidation is not simulated: sizing keeps it at least the safety multiple beyond the stop.
 - **Costs as live.** Fees per side and slippage are the user's settings (#7's model: entry fee at
   the entry, exit fee plus slippage at the exit). An exit at the stop is -1 R and one at the
@@ -167,20 +170,24 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Equity** is the user's account equity (or the run's `equity_usd`), constant over the run: R
   metrics don't depend on it, and sizing only decides which plans pass the exchange's minimum.
 - **Metrics.**
-  - Per setup type, per setup type and confidence bucket, and per timeframe, with
+  - Per setup type, per setup type and confidence bucket, per confidence bucket and per
+    timeframe, with
     `backtest.confidence_buckets` (0.2, 0.35, 0.5, 0.65, 0.8) and the confidence of the plan's
     count when the plan was made:
-    - plans per month (made plans over the run's months);
+    - plans per month (made plans over the months the 1m data covers, not the calendar range);
     - win rate (first target reached, over closed trades);
     - average R (closed trades);
-    - expectancy: R per plan made, counting plans that never filled as 0 and leaving open ones
-      out, so it differs from average R;
+    - expectancy: R per plan made, counting plans that never filled as 0 and leaving out open
+      and unknown ones, so it differs from average R;
     - maximum drawdown in R (closed trades in exit order);
     - mean and median hours in trade.
   - Per scenario, over counts created in the range that were ever in the shown top 5 (at the
     confidence they had when first shown): the share invalidated, and the share whose first
     target was reached before any invalidation (a tie counts as invalidated). Counts still open
-    with neither outcome when the replay ends are left out of both shares and counted.
+    with neither outcome when the replay ends are left out of both shares and counted. A count
+    superseded or dropped with neither outcome stays in the shares' denominator, so the report
+    also gives `superseded`, `dropped` and `neither`: a low share invalidated beside a high
+    `neither` does not mean counts rarely fail (a superseded count's level often did break).
 - **Runs are personal.** A run stores snapshots of the shared analysis settings and the starting
   user's settings (with the equity) when it is queued. A later change affects only later runs. The
   replay's settings store answers only for the run's user, so a chunk cannot read another user's
@@ -194,9 +201,30 @@ Newest first. Each entry says what was decided, why, and what would change it.
   10 minutes without a heartbeat and resumes at its unfinished years; after 3 attempts it fails.
   When a chunk fails, no further chunk starts, the ones already running finish (and keep the
   heartbeat), and the run is marked failed with the first error.
+- **A lost connection never fails a run.** A heartbeat or progress write that fails is logged and
+  ignored. When a child is killed, or the database or storage fails under a chunk or under the
+  report's write, the run stays `running` and stale recovery resumes it, within the same 3
+  attempts. Only the run's own errors (bad data, a bug) mark it `failed`, and that closes its
+  unfinished years.
+- **One engine per report.** Each year records the engine version that replayed it. A resumed run
+  redoes every year another version replayed, and the report refuses to combine two. Mixing them
+  with a label was the alternative: #29 would then calibrate on a mix.
 - **Progress** goes in `backtest` events with the run's user id (personal, like plan events):
   queued, started, progress (at most once per replayed month per chunk), chunk, succeeded,
-  failed. The web ignores them until the report screen (#30) adds the type.
+  failed, cancelled. The web ignores them until the report screen (#30) adds the type.
+- **A run covers the days with 1m data.** Without 1m bars there is no price basis, so no plan.
+  When a run is queued its range is trimmed to the first and last day that both the analysed
+  series and the perpetual have 1m data (in Postgres or the archive); before the perpetual's
+  first month the series alone is enough. A range with none is refused (422). The response and
+  the report give the range asked for, the range covered and why. The report also gives each
+  year's months with data and the closes without a basis, computes plans per month over covered
+  time only, and warns about holes inside the range.
+- **Cancelling.** `POST /backtests/{id}/cancel`, by the run's owner or an admin, for a queued or
+  running run. Workers look every 10 s between bar closes, so a running one stops within a
+  minute. An admin gets back only the id and status, never another member's results.
+- **Timeframes and the estimate.** A request may name a subset of the analysed timeframes (the
+  others are then absent from nesting too). The response gives `estimated_seconds` from the
+  measured cost per bar close (`backtest/estimate.py`), without the time in the queue.
 - **API.** `POST /backtests` takes `instrument` (default: the BTC wave series, the only one with a
   plan instrument in v1), `start` (default 2018-01-01), `end` (default today, UTC) and
   `equity_usd` (default the user's equity; required if they have none), and answers 202 with the
@@ -209,10 +237,37 @@ Newest first. Each entry says what was decided, why, and what would change it.
   policies, and composite keys to the run's user. A trade row that ended at a target or a stop
   must have its exit, R and result, and any other outcome must have none. A chunk's rows are replaced as a whole when it
   is redone. `event.type` gains `backtest`, which needs a user.
-- **Left out:** cancelling or deleting a run, a trade list endpoint, calibration (#29) and the
-  report screen (#30).
+- **Left out:** deleting a run, a trade list endpoint, calibration (#29) and the report screen
+  (#30).
 - **History on 1d and 1w.** The longer history that stands behind the daily and weekly bars
   (Bitstamp) is loaded only for timeframes that are analysed, and the data step watches it then.
+
+### For the owner to accept: a full run misses the 6-hour target
+
+The spec wants a full run from 2018 to take under 6 hours on 4 vCPU. With all five timeframes it
+does not. **This is not met.**
+
+- **Measured** (synthetic data, a shared and busy 6-core Haswell, one process): three weeks, all
+  five timeframes, FVGs and nesting, 2,670 bar closes. Before the speedups 1,607 CPU-seconds
+  (0.60 s per close), after 1,298 (0.49 s), with identical stored counts, events, plans and
+  outcomes. Two days run back to back, twice each, agree: 148 s before, 117 to 124 s after (19%
+  less). The review measured 0.36 s per close before them on other synthetic data.
+- **The wave search is about 90% of it, and 15m about 80%.** Per close: 15m about 0.5 s, 1h
+  0.35 s, 4h 0.18 s, 1d under 0.1 s.
+- **Extrapolated:** about 5 to 6 CPU-hours per replayed year with 15m, so a chunk (a year's
+  warm-up, the year and the run-out) takes 10 to 12 hours, and 2018 to today roughly a day with 4
+  workers. Without 15m a chunk is about 2 hours, and the whole range would likely fit the target.
+  Neither was run over a real year: there is no real data here. Time one with `swellchart-backtest
+  replay` on the Railway service.
+- **What softens it now:** the run can be cancelled, a member can leave out 15m, the response
+  says how long to expect, a member has one queued or running run, and production has 1m data
+  from 2025-12-22 only, so today's longest run is one year.
+- **What would meet it needs the wave engine** (not changed here beyond two loops in
+  `waves/guidelines.py`, while #23 is changing the search): replace the per-bar Polars filters of
+  `lifecycle.rerun_reasons` and `position.crossed` (about 8% of a replay), cache per-segment
+  guideline and timestamp values across the candidates of one search, and search 15m less often or
+  with a narrower beam (the last changes results, so it is the owner's call). More vCPUs help
+  only up to one chunk per year.
 
 ## 2026-12-22 · Telegram alerts and chat linking (M6·3, #26)
 

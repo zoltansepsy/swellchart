@@ -172,6 +172,11 @@ settings and the shared analysis settings as they are at that moment. `GET /back
 its progress and, when done, the report (plans per setup, confidence and timeframe, and what became
 of the wave counts); `GET /backtests` lists your runs. Runs are personal.
 
+The body may set `start`, `end`, `equity_usd` and `timeframes` (a subset of the analysed ones).
+The range is trimmed to the days with 1m data, and the response says what it covers and roughly
+how long it will take. 15m is most of that time: a full year with every timeframe takes hours.
+`POST /backtests/{id}/cancel` stops a queued or running run (its owner or an admin).
+
 Compute the CME gap and FVG ledgers for the range first (`swellchart-data gaps history`, `gaps
 fvg`, `gaps fills`): the replay reads them and does not build them.
 

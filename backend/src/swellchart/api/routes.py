@@ -1,7 +1,6 @@
 """REST endpoints (spec: UI, alerts and API).
 
-Every endpoint the spec lists is declared here so the API surface is visible from day one.
-Endpoints whose module is not built yet answer 501 and name the milestone that delivers them.
+Members, settings and data endpoints; each module's own endpoints are in its own router.
 """
 
 from __future__ import annotations
