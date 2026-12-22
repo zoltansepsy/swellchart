@@ -302,3 +302,23 @@ def test_scenario_status_does_not_change_the_plan() -> None:
     setup = long_setup()
     candidate = replace(setup, scenario=replace(setup.scenario, status=ScenarioStatus.CANDIDATE))
     assert isinstance(plan(candidate), PlanDraft)
+
+
+def test_the_counter_trend_warning_writes_the_patterns_name_in_words() -> None:
+    opp = snapshot(
+        Pattern.CONTRACTING_TRIANGLE,
+        Direction.UP,
+        [100, 130, 110],
+        tf=Timeframe.H4,
+        confidence=0.6,
+        rank=1,
+        scenario_id="p1",
+    )
+    allowed = make_plan(
+        long_setup(),
+        risk(account_equity_usd=10_000, propose_counter_trend=True),
+        10_000,
+        context(parent=(opp,)),
+    )
+    assert isinstance(allowed, PlanDraft)
+    assert "(contracting triangle, " in allowed.warnings[0].message

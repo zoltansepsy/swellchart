@@ -22,6 +22,7 @@ from swellchart.waves.search import (
     run_search,
     select_anchors,
 )
+from swellchart.waves.search import _rank as stored_set
 from swellchart.waves.synthetic import (
     CombinationShape,
     DiagonalShape,
@@ -359,3 +360,26 @@ def test_a_finished_triangle_wins_over_its_unfinished_reading_whatever_the_score
     assert [c.count.last_in_progress for c in readings] == [False]
     assert readings[0].thrust is not None
     assert readings[0].thrust.e_complete
+
+
+def _reading(pattern: Pattern, score: float, *, in_progress: bool) -> Candidate:
+    """A candidate with that pattern, score and state; only those matter to the ranking."""
+    zig = next(c for c in candidates_for([100, 120, 108, 130]) if c.count.pattern is Pattern.ZIGZAG)
+    count = replace(zig.count, pattern=pattern, last_in_progress=in_progress)
+    return replace(zig, count=count, score=score)
+
+
+def test_a_new_pattern_in_progress_goes_last_below_the_shown_places() -> None:
+    top = _reading(Pattern.ZIGZAG, 0.9, in_progress=True)
+    weak = _reading(Pattern.COMBINATION, 0.8, in_progress=True)
+    done = _reading(Pattern.COMBINATION, 0.75, in_progress=False)
+    low = _reading(Pattern.IMPULSE, 0.7, in_progress=True)
+    cands = [low, done, weak, top]
+    assert stored_set(cands, limit=3, shown=1) == [top, done, low]
+    assert stored_set(cands, limit=3, shown=2) == [top, weak, done]  # shown: by score alone
+
+
+def test_counts_a_few_thousandths_apart_rank_by_score() -> None:
+    higher = _reading(Pattern.ZIGZAG, 0.754, in_progress=True)
+    lower = _reading(Pattern.IMPULSE, 0.75, in_progress=False)
+    assert stored_set([lower, higher], limit=2, shown=2) == [higher, lower]
