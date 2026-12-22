@@ -9,6 +9,7 @@ import { instrumentName, useInstruments } from '@/features/instruments/instrumen
 import { ConnectionStatus } from '@/features/live/ConnectionStatus'
 import { NotificationTray } from '@/features/live/NotificationTray'
 import { modKeyLabel } from '@/lib/platform'
+import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
 function Logo({ withName }: { withName: boolean }) {
@@ -82,16 +83,22 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
   const setSidePanel = useUi((s) => s.setSidePanel)
   const selection = useUi((s) => s.selection)
   const setMarketSheetOpen = useUi((s) => s.setMarketSheetOpen)
+  const copilotOpen = useUi((s) => s.copilotOpen)
   const setCopilotOpen = useUi((s) => s.setCopilotOpen)
+  const unread = useCopilot((s) => s.unread.length > 0)
 
   const copilot = (
     <Button
-      variant="ghost"
+      variant={copilotOpen ? 'secondary' : 'ghost'}
       size="icon-sm"
-      aria-label="Open copilot"
-      onClick={() => setCopilotOpen(true)}
+      className="relative"
+      aria-label={unread ? 'Copilot, new answer' : 'Copilot'}
+      data-panel-toggle="copilot"
+      aria-pressed={copilotOpen}
+      onClick={() => setCopilotOpen(!copilotOpen)}
     >
       <Bot />
+      {unread && <span className="absolute top-1 right-1 size-2 rounded-full bg-primary" />}
     </Button>
   )
 

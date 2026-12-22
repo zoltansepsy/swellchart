@@ -13,6 +13,7 @@ import { seedPlanQueries } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
 import { withSelectedScenario } from '@/test/scenarioFixtures'
 import { standInScreens } from '@/test/StandIns'
+import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
 // The Realtime channel is covered by features/live/realtime.test.ts.
@@ -113,6 +114,49 @@ describe('AppShell on desktop', () => {
     expect(
       await within(drawer).findByRole('heading', { name: 'No trade plans yet' }),
     ).toBeInTheDocument()
+  })
+})
+
+describe('AppShell with the copilot', () => {
+  const main = () => document.getElementById('main')!
+  const banner = () => document.getElementById('stale-banner-slot')!
+
+  it('toggles from the header, which says when an answer is new', async () => {
+    renderAt('/gaps')
+    const toggle = await screen.findByRole('button', { name: 'Copilot' })
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByRole('complementary', { name: 'Copilot' })).toBeInTheDocument()
+    await userEvent.click(toggle)
+    expect(useUi.getState().copilotOpen).toBe(false)
+    act(() => useCopilot.setState({ unread: ['17'] }))
+    expect(toggle).toHaveAccessibleName('Copilot, new answer')
+  })
+
+  it('makes room for the panel on lists, not under the chart', async () => {
+    renderAt('/gaps')
+    const heading = await screen.findByRole('heading', { name: 'No gaps yet' })
+    act(() => useUi.getState().setDrawerOpen(true))
+    act(() => useUi.getState().setCopilotOpen(true))
+    expect(main()).toHaveClass('pr-112')
+    expect(banner()).toHaveClass('right-[28.5rem]')
+    expect(screen.getByRole('region', { name: 'Gaps and plans' })).toHaveClass('right-112')
+    // The same node: the screen did not remount.
+    expect(heading).toBeInTheDocument()
+    act(() => useUi.getState().setCopilotOpen(false))
+    expect(main()).not.toHaveClass('pr-112')
+    expect(screen.getByRole('region', { name: 'Gaps and plans' })).toHaveClass('right-0')
+  })
+
+  it('overlays the chart', async () => {
+    render(
+      <Providers path="/chart" screens={standInScreens}>
+        <ShellLayout layout={{ mode: 'desktop', fullscreenChart: false }} />
+      </Providers>,
+    )
+    await screen.findByRole('navigation', { name: 'Screens' })
+    act(() => useUi.getState().setCopilotOpen(true))
+    expect(main()).not.toHaveClass('pr-112')
   })
 })
 

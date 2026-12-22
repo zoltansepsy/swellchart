@@ -4,6 +4,7 @@ import { NavLink } from 'react-router'
 import { SCREENS } from '@/app/nav'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
 /** Desktop: the screens as header tabs. Settings is the gear on the right. */
@@ -62,6 +63,7 @@ export function NavRail() {
 /** Phone: the bottom tab bar. The copilot is a drawer, so its tab is a button. */
 export function TabBar() {
   const setCopilotOpen = useUi((s) => s.setCopilotOpen)
+  const unread = useCopilot((s) => s.unread.length > 0)
   const item =
     'flex h-14 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground outline-none focus-visible:bg-accent'
   return (
@@ -82,8 +84,12 @@ export function TabBar() {
         </NavLink>
       ))}
       <button type="button" className={item} onClick={() => setCopilotOpen(true)}>
-        <Bot className="size-5" aria-hidden />
+        <span className="relative">
+          <Bot className="size-5" aria-hidden />
+          {unread && <span className="absolute -top-0.5 -right-1 size-2 rounded-full bg-primary" />}
+        </span>
         Copilot
+        {unread && <span className="sr-only">, new answer</span>}
       </button>
     </nav>
   )

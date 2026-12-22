@@ -6,6 +6,7 @@ import { DRAWER_TABS } from '@/app/shell/drawerTabs'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useFocusToggleOnClose } from '@/hooks/useReturnFocus'
+import { cn } from '@/lib/utils'
 import { useUi, type DrawerTab } from '@/stores/ui'
 
 /**
@@ -14,6 +15,7 @@ import { useUi, type DrawerTab } from '@/stores/ui'
  */
 export function BottomDrawer() {
   const open = useUi((s) => s.drawerOpen)
+  const copilotOpen = useUi((s) => s.copilotOpen)
   const tab = useUi((s) => s.drawerTab)
   const setTab = useUi((s) => s.setDrawerTab)
   const setOpen = useUi((s) => s.setDrawerOpen)
@@ -25,7 +27,11 @@ export function BottomDrawer() {
         <motion.section
           ref={ref}
           aria-label="Gaps and plans"
-          className="absolute inset-x-0 bottom-0 z-30 flex flex-col border-t bg-card"
+          // Beside the copilot, so neither covers the other.
+          className={cn(
+            'absolute bottom-0 left-0 z-30 flex flex-col border-t bg-card',
+            copilotOpen ? 'right-112' : 'right-0',
+          )}
           initial={{ y: '100%' }}
           animate={{ y: 0 }}
           exit={{ y: '100%' }}

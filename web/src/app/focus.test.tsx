@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BottomDrawer } from '@/app/shell/BottomDrawer'
 import { Inspector } from '@/app/shell/Inspector'
@@ -65,18 +65,57 @@ describe('focus returns on close', () => {
     expect(opener).toHaveFocus()
   })
 
-  it('copilot sheet: to the button that opened it', async () => {
+  it('copilot sheet on phone: to the button that opened it', async () => {
     render(
-      <>
+      <Providers>
         <button onClick={() => useUi.getState().setCopilotOpen(true)}>Ask</button>
-        <CopilotDrawer />
-      </>,
+        <CopilotDrawer mode="phone" />
+      </Providers>,
     )
-    const opener = screen.getByRole('button', { name: 'Ask' })
+    const opener = await screen.findByRole('button', { name: 'Ask' })
     await userEvent.click(opener)
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
     expect(opener).toHaveFocus()
+  })
+
+  it('copilot panel: Escape gives focus back to what opened it, else to its button', async () => {
+    function Host() {
+      const [shown, setShown] = useState(true)
+      return (
+        <>
+          <ShellHeader mode="desktop" />
+          {shown && <button onClick={() => useUi.getState().setCopilotOpen(true)}>Ask</button>}
+          <button onClick={() => setShown(false)}>Remove opener</button>
+          <CopilotDrawer mode="desktop" />
+        </>
+      )
+    }
+    render(
+      <Providers>
+        <Host />
+      </Providers>,
+    )
+    const opener = await screen.findByRole('button', { name: 'Ask' })
+    const field = () => screen.findByRole('textbox', { name: 'Question for the copilot' })
+
+    await userEvent.click(opener)
+    await vi.waitFor(async () => expect(await field()).toHaveFocus())
+    await userEvent.keyboard('{Escape}')
+    expect(opener).toHaveFocus()
+
+    await userEvent.click(opener)
+    await vi.waitFor(async () => expect(await field()).toHaveFocus())
+    act(() => screen.getByRole('button', { name: 'Remove opener' }).click())
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Copilot' })).toHaveFocus()
+
+    // Closed from outside: focus that is not in the panel stays where it is.
+    act(() => useUi.getState().setCopilotOpen(true))
+    const elsewhere = screen.getByRole('button', { name: 'Remove opener' })
+    act(() => elsewhere.focus())
+    act(() => useUi.getState().setCopilotOpen(false))
+    expect(elsewhere).toHaveFocus()
   })
 
   it('inspector: to its header button', async () => {
