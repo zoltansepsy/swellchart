@@ -74,8 +74,11 @@ class World:
 @pytest.fixture
 def world(pool: ConnectionPool) -> Iterator[World]:
     admin, trader, pending = uuid4(), uuid4(), uuid4()
-    for user, role, must in ((admin, "admin", False), (trader, "trader", False),
-                             (pending, "trader", True)):
+    for user, role, must in (
+        (admin, "admin", False),
+        (trader, "trader", False),
+        (pending, "trader", True),
+    ):
         run(
             pool,
             "insert into auth.users (id, instance_id, aud, role, email) values "
@@ -203,7 +206,8 @@ def test_followers_admins_and_recipients(world: World) -> None:
     found = world.store.recipients([world.trader, world.admin, world.pending])
     assert list(found) == [world.trader]
     settings = found[world.trader].settings
-    assert settings is not None and settings.timezone == "Europe/Budapest"
+    assert settings is not None
+    assert settings.timezone == "Europe/Budapest"
 
 
 def test_claim_skips_held_and_stale_recovers_and_fails_unlinked(world: World) -> None:
@@ -222,8 +226,14 @@ def test_claim_skips_held_and_stale_recovers_and_fails_unlinked(world: World) ->
     ]
     events = [world.event() for _ in drafts]
     drafts = [
-        draft(d.user_id, key=d.dedupe_key, event_id=e, feeds=d.feeds, deliver_after=d.deliver_after,
-              held=d.held)
+        draft(
+            d.user_id,
+            key=d.dedupe_key,
+            event_id=e,
+            feeds=d.feeds,
+            deliver_after=d.deliver_after,
+            held=d.held,
+        )
         for d, e in zip(drafts, events, strict=True)
     ]
     world.store.commit_events(events, drafts, NOW)
@@ -239,7 +249,9 @@ def test_claim_skips_held_and_stale_recovers_and_fails_unlinked(world: World) ->
     assert again.alerts[0].attempts == 2
     world.store.claim_due(NOW + timedelta(hours=7), 10)
     assert ("expired", "feed_stale") in statuses(world, world.trader)
-    run(world.pool, "update telegram_link set blocked_at = now() where user_id = %s", [world.trader])
+    run(
+        world.pool, "update telegram_link set blocked_at = now() where user_id = %s", [world.trader]
+    )
     world.store.claim_due(NOW + timedelta(hours=8), 10)
     assert ("failed", "chat_blocked") in statuses(world, world.trader)
 
@@ -295,8 +307,10 @@ def test_finish_blocked_marks_the_link(world: World) -> None:
     world.link(world.trader, 3001)
     alert_id = claim_one(world)
     world.store.finish([delivery(world, alert_id, "blocked")], NOW)
-    assert one(world.pool, "select blocked_at from telegram_link where user_id = %s",
-               [world.trader]) == NOW
+    assert (
+        one(world.pool, "select blocked_at from telegram_link where user_id = %s", [world.trader])
+        == NOW
+    )
     kind = one(
         world.pool,
         "select payload ->> 'kind' from event where user_id = %s and type = 'alert'",

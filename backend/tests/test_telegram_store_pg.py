@@ -103,7 +103,8 @@ def test_updates_link_once_move_the_chat_and_advance_the_offset(
     assert store.status(one).link is None
     status = store.status(two)
     assert status.bot_username == "SwellBot"
-    assert status.link is not None and status.link.username == "ann"
+    assert status.link is not None
+    assert status.link.username == "ann"
     assert store.chat_user(7) == (two, "User 1")
     assert events(pool, two) == ["telegram_linked"]
 
@@ -116,10 +117,12 @@ def test_block_unblock_and_unlink(
     store.apply_update(1, link("a"), NOW)
     store.apply_update(2, Block(7), NOW)
     status = store.status(one)
-    assert status.link is not None and status.link.blocked_at == NOW
+    assert status.link is not None
+    assert status.link.blocked_at == NOW
     store.apply_update(3, Unblock(7), NOW)
     status = store.status(one)
-    assert status.link is not None and status.link.blocked_at is None
+    assert status.link is not None
+    assert status.link.blocked_at is None
     store.apply_update(4, Unlink(7), NOW)
     assert store.status(one).link is None
     assert store.unlink(one, NOW) is False

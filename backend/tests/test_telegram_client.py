@@ -20,7 +20,7 @@ from swellchart.alerts.telegram import (
     redact,
 )
 
-TOKEN = "123456:TEST-TOKEN-abc"  # noqa: S105
+TOKEN = "123456:TEST-TOKEN-abc"
 
 
 def client(handler: Callable[[httpx.Request], httpx.Response]) -> HttpTelegramClient:

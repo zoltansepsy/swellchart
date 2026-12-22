@@ -182,9 +182,7 @@ def _insert_drafts(
     written = suppressed = held = 0
     for d, duplicate in dedupe(drafts, latest, now):
         status = AlertStatus.SUPPRESSED if duplicate else AlertStatus.PENDING
-        reason = (
-            AlertReason.DUPLICATE if duplicate else AlertReason.QUIET_HOURS if d.held else None
-        )
+        reason = AlertReason.DUPLICATE if duplicate else AlertReason.QUIET_HOURS if d.held else None
         row = conn.execute(
             "insert into alert (user_id, type, ref_id, dedupe_key, payload, created_at, status, "
             "reason, event_id, summary, message, link, feed_instrument_ids, deliver_after) "
@@ -256,7 +254,8 @@ class PostgresAlertStore:
             "select w.instrument_id, w.user_id from user_watchlist w "
             "join instrument i on i.id = w.instrument_id "
             "join private.app_user m on m.user_id = w.user_id "
-            "where i.watched and not m.must_change_password and w.instrument_id = any(%s::bigint[])",
+            "where i.watched and not m.must_change_password "
+            "and w.instrument_id = any(%s::bigint[])",
             [list(instrument_ids)],
         )
         out: dict[int, set[UUID]] = {}
@@ -338,9 +337,7 @@ class PostgresAlertStore:
                 "and g.instrument_id = %s and not (g.id = any(%s::bigint[]))",
                 [instrument_id, list(open_gap_ids)],
             )
-            return _insert_drafts(
-                conn, [d for d in drafts if (d.user_id, d.ref_id) in fired], now
-            )
+            return _insert_drafts(conn, [d for d in drafts if (d.user_id, d.ref_id) in fired], now)
 
     def claim_due(self, now: datetime, limit: int) -> list[Claimed]:
         with exact_connection(self._pool()) as conn, conn.transaction():
@@ -527,8 +524,7 @@ def _finish_one(conn: Connection[Any], d: Delivery, now: datetime) -> None:
         case "blocked" | "rejected":
             reason = "chat_blocked" if d.outcome == "blocked" else "rejected"
             conn.execute(
-                "update alert set status = 'failed', reason = %s, last_error = %s "
-                f"where {mine}",
+                f"update alert set status = 'failed', reason = %s, last_error = %s where {mine}",
                 [reason, error, ids, d.user_id],
             )
             if d.outcome == "blocked":

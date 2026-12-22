@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
-from swellchart.alerts.rules import drafts_for_events
+from swellchart.alerts.model import Recipient
+from swellchart.alerts.rules import RouteContext, drafts_for_events
 from swellchart.domain import AlertType, PlanStatus
 from tests.alert_fakes import (
     NOW,
@@ -77,9 +79,7 @@ def test_a_plan_armed_on_creation_gives_one_alert_in_any_batching() -> None:
 
 
 def test_entry_zone_alert() -> None:
-    ctx = context(
-        [recipient(timezone="Europe/Budapest")], plans={(TRADER_ID, 7): plan_brief_of()}
-    )
+    ctx = context([recipient(timezone="Europe/Budapest")], plans={(TRADER_ID, 7): plan_brief_of()})
     [d] = drafts_for_events([plan_event(2, "armed")], ctx)
     assert (d.type, d.dedupe_key) == (AlertType.PLAN_ENTRY_ZONE, "plan:7:armed")
     assert "Entry 104,250.0 reached at 14:05 CET. Stop 101,900.0 · T1 108,300.0." in d.message
@@ -87,7 +87,7 @@ def test_entry_zone_alert() -> None:
     assert drafts_for_events([plan_event(2, "armed")], off) == []
 
 
-def scenario_context(rank: int | None = 1, **recipient_settings):  # type: ignore[no-untyped-def]
+def scenario_context(rank: int | None = 1, **recipient_settings: Any) -> RouteContext:
     return context(
         [
             recipient(**recipient_settings),
@@ -114,18 +114,14 @@ def test_an_invalidated_count_reaches_followers_of_the_series_and_the_plan_instr
 
 def test_the_top_n_setting_limits_invalidations() -> None:
     for rank, expected in ((1, 2), (2, 2), (3, 0), (None, 0)):
-        drafts = drafts_for_events(
-            [scenario_event(1, "invalidated")], scenario_context(rank=rank)
-        )
+        drafts = drafts_for_events([scenario_event(1, "invalidated")], scenario_context(rank=rank))
         assert len(drafts) == expected, rank
     none = scenario_context(scenario_invalidated_top_n=0)
     assert drafts_for_events([scenario_event(1, "invalidated")], none) == []
 
 
 def test_no_count_left_and_superseded() -> None:
-    drafts = drafts_for_events(
-        [scenario_event(1, "invalidated", top_id=None)], scenario_context()
-    )
+    drafts = drafts_for_events([scenario_event(1, "invalidated", top_id=None)], scenario_context())
     assert "No count is left on this timeframe." in drafts[0].message
     assert drafts_for_events([scenario_event(1, "superseded")], scenario_context()) == []
 
@@ -152,7 +148,7 @@ def test_targets_give_one_alert_per_zone_for_shown_counts() -> None:
     assert drafts_for_events(events[:1], off) == []
 
 
-def gap_context(*recipients_):  # type: ignore[no-untyped-def]
+def gap_context(*recipients_: Recipient) -> RouteContext:
     return context(
         list(recipients_),
         followers=followers((CME_BTC.id, TRADER_ID), (CME_BTC.id, ADMIN_ID)),

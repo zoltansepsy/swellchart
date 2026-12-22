@@ -12,7 +12,6 @@ from swellchart.data.health import FeedRow
 from swellchart.domain import (
     AlertReason,
     AlertStatus,
-    Direction,
     FeedState,
     GapKind,
     GapStatus,

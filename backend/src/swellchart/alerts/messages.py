@@ -34,7 +34,7 @@ class Text:
 
 
 def instrument_name(i: Instrument) -> str:
-    """"BTCUSDT · Bybit perp", as the web app shows it."""
+    """ "BTCUSDT · Bybit perp", as the web app shows it."""
     venue = _VENUES.get(i.venue, i.venue[:1].upper() + i.venue[1:])
     return f"{i.symbol} · {venue} {i.kind.value}"
 

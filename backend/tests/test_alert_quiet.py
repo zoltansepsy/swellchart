@@ -14,8 +14,10 @@ from swellchart.alerts.quiet import in_quiet_hours, quiet_until
 BUDAPEST = ZoneInfo("Europe/Budapest")
 
 
-def utc(*args: int) -> datetime:
-    return datetime(*args, tzinfo=UTC)
+def utc(
+    year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0
+) -> datetime:
+    return datetime(year, month, day, hour, minute, second, tzinfo=UTC)
 
 
 def test_off_and_empty_windows() -> None:
@@ -84,9 +86,7 @@ def test_fall_back_repeats_the_window() -> None:
         ("Australia/Lord_Howe", ("23:00", "07:00"), utc(2027, 4, 3, 14), utc(2027, 4, 3, 20, 30)),
     ],
 )
-def test_other_zones(
-    zone: str, quiet: tuple[str, str], at: datetime, until: datetime
-) -> None:
+def test_other_zones(zone: str, quiet: tuple[str, str], at: datetime, until: datetime) -> None:
     assert quiet_until(at, quiet, ZoneInfo(zone)) == until
 
 

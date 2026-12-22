@@ -361,15 +361,9 @@ class MemoryAlertStore:
                 continue
             status = AlertStatus.SUPPRESSED if duplicate else AlertStatus.PENDING
             reason = (
-                AlertReason.DUPLICATE
-                if duplicate
-                else AlertReason.QUIET_HOURS
-                if d.held
-                else None
+                AlertReason.DUPLICATE if duplicate else AlertReason.QUIET_HOURS if d.held else None
             )
-            self.rows.append(
-                Row(len(self.rows) + 1, d, now, status, reason, d.deliver_after)
-            )
+            self.rows.append(Row(len(self.rows) + 1, d, now, status, reason, d.deliver_after))
             written += 1
             suppressed += duplicate
             held += not duplicate and d.held
@@ -421,9 +415,9 @@ class MemoryAlertStore:
 
     def claim_due(self, now: datetime, limit: int) -> list[Claimed]:
         for r in self.rows:
-            if r.status is AlertStatus.SENDING and r.claimed_at is not None:
-                if r.claimed_at < now - CLAIM_TIMEOUT:
-                    r.status = AlertStatus.PENDING
+            claimed = r.claimed_at
+            if r.status is AlertStatus.SENDING and claimed and claimed < now - CLAIM_TIMEOUT:
+                r.status = AlertStatus.PENDING
             if r.status is not AlertStatus.PENDING:
                 continue
             if r.deliver_after < now - PAUSE_MAX_AGE and self._paused(r):
@@ -466,11 +460,7 @@ class MemoryAlertStore:
     def finish(self, results: Sequence[Delivery], now: datetime) -> None:
         self._boom("finish")
         for d in results:
-            mine = [
-                r
-                for r in self.rows
-                if r.id in d.alert_ids and r.status is AlertStatus.SENDING
-            ]
+            mine = [r for r in self.rows if r.id in d.alert_ids and r.status is AlertStatus.SENDING]
             for r in mine:
                 r.last_error = d.error
                 match d.outcome:

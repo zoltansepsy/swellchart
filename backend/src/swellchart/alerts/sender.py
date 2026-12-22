@@ -125,9 +125,7 @@ class AlertSender:
                     self._limiter.back_off(claimed.chat_id, exc.retry_after or 0)
                 if outcome in ("retry_after", "blocked", "unauthorized"):
                     stop = (outcome, exc.description, exc.retry_after)
-                results.append(
-                    result(outcome, error=exc.description, retry_after=exc.retry_after)
-                )
+                results.append(result(outcome, error=exc.description, retry_after=exc.retry_after))
             else:
                 results.append(result("sent", message_id=message_id))
         return results
