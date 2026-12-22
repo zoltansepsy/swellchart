@@ -321,6 +321,31 @@ class CopilotSettings(_Section):
     max_messages_per_user_per_day: int = Field(default=100, ge=0)
 
 
+class BacktestSettings(_Section):
+    # Each yearly chunk first replays this many days before its year, recording nothing (spec:
+    # "each with a one-year warm-up").
+    warmup_days: int = Field(default=365, ge=0, le=730)
+    # After its year, a chunk's replay goes on this long so the counts and plans it recorded can
+    # be invalidated, reach targets or expire; nothing made then is recorded.
+    runout_days: int = Field(default=30, ge=0, le=365)
+    # A filled plan still open this long after its fill is reported as open.
+    max_holding_days: int = Field(default=365, ge=1, le=3650)
+    # Boundaries of the relative-confidence buckets in the report, strictly ascending, each in
+    # (0, 1). A value equal to a boundary (within 1e-9) belongs to the bucket above it.
+    confidence_buckets: list[float] = Field(
+        default_factory=lambda: [0.2, 0.35, 0.5, 0.65, 0.8], min_length=1, max_length=12
+    )
+
+    @field_validator("confidence_buckets")
+    @classmethod
+    def _ascending_confidence(cls, value: list[float]) -> list[float]:
+        if any(not 0 < b < 1 for b in value):
+            raise ValueError("confidence bucket boundaries must be between 0 and 1")
+        if any(a >= b for a, b in itertools.pairwise(value)):
+            raise ValueError("confidence bucket boundaries must be strictly ascending")
+        return value
+
+
 class _Root(_Section):
     @classmethod
     def from_overrides(cls, overrides: dict[str, Any] | None) -> Self:
@@ -336,6 +361,7 @@ class AnalysisSettings(_Root):
     gaps: GapSettings = Field(default_factory=GapSettings)
     data: DataSettings = Field(default_factory=DataSettings)
     copilot: CopilotSettings = Field(default_factory=CopilotSettings)
+    backtest: BacktestSettings = Field(default_factory=BacktestSettings)
 
 
 class UserSettings(_Root):

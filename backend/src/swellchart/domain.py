@@ -162,6 +162,35 @@ class EventType(StrEnum):
     PLAN = "plan"
     ALERT = "alert"
     HEALTH = "health"
+    BACKTEST = "backtest"
+
+
+class BacktestStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class ChunkStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class TradeOutcome(StrEnum):
+    TARGET = "target"
+    STOP = "stop"
+    OPEN = "open"
+    EXPIRED = "expired"
+    MISSED = "missed"
+
+
+class ScenarioEnd(StrEnum):
+    INVALIDATED = "invalidated"
+    SUPERSEDED = "superseded"
+    DROPPED = "dropped"
 
 
 class FeedState(StrEnum):

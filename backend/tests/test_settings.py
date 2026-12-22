@@ -220,3 +220,17 @@ def test_size_buckets_must_be_ascending_fractions(bounds: list[float]) -> None:
 def test_size_buckets_can_be_changed() -> None:
     s = AnalysisSettings.from_overrides({"gaps": {"size_buckets_pct": [0.01, 0.03]}})
     assert s.gaps.size_buckets_pct == [0.01, 0.03]
+
+
+def test_backtest_defaults() -> None:
+    b = AnalysisSettings().backtest
+    assert (b.warmup_days, b.runout_days, b.max_holding_days) == (365, 30, 365)
+    assert b.confidence_buckets == [0.2, 0.35, 0.5, 0.65, 0.8]
+
+
+@pytest.mark.parametrize(
+    "bounds", [[], [0.5, 0.2], [0.2, 0.2], [0, 0.5], [0.5, 1], [0.5, float("nan")]]
+)
+def test_backtest_confidence_buckets_must_be_ascending_shares(bounds: list[float]) -> None:
+    with pytest.raises(ValidationError):
+        AnalysisSettings.from_overrides({"backtest": {"confidence_buckets": bounds}})
