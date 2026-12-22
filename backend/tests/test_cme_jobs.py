@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -7,6 +8,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
 from swellchart.data.cme import CME_PRODUCTS
+from swellchart.data.cme_live import CmePollReport
 from swellchart.data.health import FeedHealth
 from swellchart.data.live import SerialFeedHealth
 from swellchart.env import Env
@@ -94,5 +96,28 @@ def test_no_jobs_without_a_key(
     monkeypatch.setattr(worker_main, "get_env", lambda: Env(_env_file=None))
     market = object()
     with caplog.at_level("INFO"):
-        assert worker_main.cme_worker(market) is None  # type: ignore[arg-type]
+        assert worker_main.cme_worker(market, None) is None  # type: ignore[arg-type]
     assert "CME polling off" in caplog.text
+
+
+def test_after_poll_gets_the_reports_and_now() -> None:
+    worker = make()
+    seen: list[tuple[list[CmePollReport], datetime]] = []
+    worker.after_poll = lambda reports, now: seen.append((list(reports), now))
+    reports = worker.poll_all(NOW)
+    assert seen == [(list(reports), NOW)]
+
+
+def test_a_failing_after_poll_is_logged_and_the_reports_still_come_back(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    worker = make()
+
+    def boom(reports: list[CmePollReport], now: datetime) -> None:
+        raise RuntimeError("gaps broke")
+
+    worker.after_poll = boom
+    with caplog.at_level(logging.ERROR):
+        reports = worker.poll_all(NOW)
+    assert isinstance(reports, list)
+    assert "session gaps failed" in caplog.text

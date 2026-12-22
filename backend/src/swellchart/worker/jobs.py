@@ -13,7 +13,9 @@ from apscheduler.schedulers.base import BaseScheduler
 
 from swellchart.data.backfill import utcnow
 from swellchart.data.exchanges import CRYPTO_SOURCES, ExchangeClient, FeedUnavailable
+from swellchart.data.frame import Instrument
 from swellchart.data.health import FeedHealth, FeedStore
+from swellchart.data.hours import TradingHours, trading_hours_for
 from swellchart.data.live import CryptoFeed, SerialFeedHealth
 from swellchart.data.perps import DEFAULT_PERP_SPECS, PerpStore, PerpSync
 from swellchart.data.service import CandleService
@@ -71,9 +73,12 @@ def build_market_worker(
     settings_loader: Callable[[], AnalysisSettings],
     clock: Callable[[], datetime] = utcnow,
     watermarks: WatermarkStore | None = None,
+    hours: Callable[[Instrument], TradingHours | None] = trading_hours_for,
 ) -> MarketWorker:
     service = CandleService(store, settings.data)
-    health = SerialFeedHealth(FeedHealth(store, after_bars=settings.data.stale_after_bars))
+    health = SerialFeedHealth(
+        FeedHealth(store, after_bars=settings.data.stale_after_bars, hours=hours)
+    )
     dispatcher = BarCloseDispatcher(
         store,
         settings=settings_loader,

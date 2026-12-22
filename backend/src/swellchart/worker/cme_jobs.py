@@ -35,6 +35,8 @@ class CmeWorker:
     feeds: Sequence[CmeFeed]
     dispatcher: BarCloseDispatcher
     clock: Callable[[], datetime]
+    # Runs after every poll with its reports (session gap detection, #15).
+    after_poll: Callable[[list[CmePollReport], datetime], None] | None = None
 
     def poll_all(self, now: datetime) -> list[CmePollReport]:
         """Each feed in `CME_PRODUCTS` order. A failing product is logged and the next one still
@@ -50,6 +52,11 @@ class CmeWorker:
                 log.error("cme_poll:%s: monthly budget reached: %s", key, exc)
             except Exception:
                 log.exception("cme_poll:%s failed", key)
+        if self.after_poll is not None:
+            try:
+                self.after_poll(reports, now)
+            except Exception:
+                log.exception("cme_poll: session gaps failed")
         return reports
 
 
@@ -70,6 +77,7 @@ def build_cme_worker(
     dispatcher: BarCloseDispatcher,
     health: SerialFeedHealth,
     clock: Callable[[], datetime],
+    after_poll: Callable[[list[CmePollReport], datetime], None] | None = None,
 ) -> CmeWorker:
     service = CandleService(store, settings.data)
     resolver = ContractResolver(client, cme, store)
@@ -104,7 +112,7 @@ def build_cme_worker(
                 clock=clock,
             )
         )
-    return CmeWorker(feeds, dispatcher, clock)
+    return CmeWorker(feeds, dispatcher, clock, after_poll)
 
 
 def register_cme_jobs(scheduler: BaseScheduler, worker: CmeWorker) -> None:
