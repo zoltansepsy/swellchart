@@ -450,3 +450,43 @@ def test_the_thrust_reaches_the_target_zones() -> None:
     plain = ctx().rescore([cand(legs, pattern=Pattern.COMBINATION)])[0]
     assert plain.targets is not None
     assert all("widest" not in b for z in plain.targets for b in z.basis)
+
+
+@pytest.mark.parametrize(
+    ("parent_legs", "legs", "pattern", "direction", "limit"),
+    [
+        (
+            # A 4h triangle in wave E down, inside a 1d wave 4 that projects below C's end.
+            [(0, 100), (240, 120), (480, 112), (720, 152), (900, 142.4)],
+            [(720, 152), (760, 142), (790, 149), (810, 144), (825, 147.6), (835, 146)],
+            Pattern.CONTRACTING_TRIANGLE,
+            Direction.DOWN,
+            144.0,
+        ),
+        (
+            # A 4h ending diagonal in wave 5, inside a 1d wave 5 that projects past its cap.
+            [(0, 100), (240, 120), (480, 112), (720, 152), (900, 140), (1000, 146)],
+            [(900, 140), (930, 150), (950, 143), (975, 151.5), (990, 145.61), (1000, 150)],
+            Pattern.ENDING_DIAGONAL,
+            Direction.UP,
+            154.11,
+        ),
+    ],
+    ids=["triangle", "ending_diagonal"],
+)
+def test_no_zone_of_a_nested_count_lies_beyond_its_own_rules(
+    parent_legs: list[tuple[float, float]],
+    legs: list[tuple[float, float]],
+    pattern: Pattern,
+    direction: Direction,
+    limit: float,
+) -> None:
+    parent = snap("btc-1d-000001", D1, Degree.PRIMARY, parent_legs, rank=1)
+    out = ctx([parent]).rescore([cand(legs, pattern=pattern, direction=direction)])[0]
+    assert out.parent_id == parent.id
+    zones = out.targets or ()
+    assert zones
+    if direction is Direction.UP:
+        assert max(z.high for z in zones) <= limit
+    else:
+        assert min(z.low for z in zones) >= limit

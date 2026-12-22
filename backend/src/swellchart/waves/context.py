@@ -47,6 +47,7 @@ from swellchart.waves.targets import (
     higher_name,
     own_members,
     wave_goes_up,
+    within_rules,
 )
 
 _ENDED = frozenset({ScenarioStatus.INVALIDATED, ScenarioStatus.SUPERSEDED})
@@ -174,7 +175,7 @@ class NestContext:
                     kid.count, kid.degree, kid.timeframe, "child", w.target_weight_child, w
                 )
             zones = cluster_targets(
-                members,
+                within_rules(count, members),
                 self._items(used_parent),
                 start=count.points[-2].price,
                 up=wave_goes_up(count),

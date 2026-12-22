@@ -16,7 +16,7 @@ from swellchart.data.sessions import CT
 from swellchart.domain import Degree, Direction, GapKind, Pattern, Timeframe
 from swellchart.settings import WaveSettings
 from swellchart.waves import notation
-from swellchart.waves.measure import Geometry
+from swellchart.waves.measure import Geometry, orient, to_scale
 from swellchart.waves.model import WaveCount
 from swellchart.waves.position import (
     COMBINATION_RATIOS,
@@ -126,7 +126,7 @@ def own_members(
             if price is not None:
                 basis = f"{count.labels[-1]} = 1 × widest of {count.labels[-2]}"
                 out.append(Member(price, 1.0, basis, source))
-        return out
+        return within_rules(count, out)
 
     pattern = count.pattern
     if pattern is Pattern.IMPULSE:
@@ -180,6 +180,18 @@ def own_members(
         ratios = [(low, 1.0), *(r for r in FLAT_B_EXTRA if not math.isclose(r[0], low))]
         retrace(y[1], g.length(1), "B", "A", ratios)
     return finish()
+
+
+def within_rules(count: WaveCount, members: Sequence[Member]) -> list[Member]:
+    """The members the rules of the count's own wave in progress can still reach: another
+    timeframe's projection (or a triangle's thrust) may lie beyond a diagonal's, triangle's or
+    combination's limit."""
+    window = pattern_window(count, Geometry.of(count))
+    return [
+        m
+        for m in members
+        if in_window(orient(to_scale(m.price, count.scale), count.direction), window)
+    ]
 
 
 def foreign_members(
