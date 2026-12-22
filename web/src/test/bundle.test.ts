@@ -20,6 +20,7 @@ const FORBIDDEN_DIRS = [
   'features/pivots/chart',
   'features/mtf',
   'features/plans',
+  'features/copilot/panel',
 ].map((d) => join(ROOT, d) + '/')
 
 const STATIC_IMPORT =
@@ -62,7 +63,9 @@ export function findLeak(
       if (
         spec === 'lightweight-charts' ||
         spec.startsWith('lightweight-charts/') ||
-        spec.startsWith('@visx/')
+        spec.startsWith('@visx/') ||
+        spec === 'react-markdown' ||
+        spec === 'remark-gfm'
       ) {
         return [...chain, spec]
       }
@@ -80,7 +83,7 @@ export function findLeak(
 }
 
 describe('bundle boundaries', () => {
-  it('keeps the chart out of the main bundle', () => {
+  it('keeps the chart and the copilot panel out of the main bundle', () => {
     expect(findLeak(ENTRY)).toBeNull()
   })
 
