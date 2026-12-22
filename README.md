@@ -165,6 +165,70 @@ In production, apply `20261222002100_telegram_alerts.sql` with `supabase db push
 (it is older than a migration already on main) as soon as this code is deployed: alerts and the
 Telegram endpoints fail until it is in.
 
+## Railway services
+
+The three services build the same image from this repository. Their settings are set by hand in
+each service's **Settings** in Railway; there are no config files in the repository.
+
+| Setting | API | Worker | Backtest |
+|---|---|---|---|
+| Root directory | `/backend` | `/backend` | `/backend` |
+| Builder | Dockerfile (`Dockerfile`) | Dockerfile (`Dockerfile`) | Dockerfile (`Dockerfile`) |
+| Start command | `swellchart-api` | `swellchart-worker` | `swellchart-backtest drain` |
+| Health check path | `/health` | none | none |
+| Cron schedule | none | none | `*/5 * * * *` |
+| Restart policy | On failure | Always | Never |
+| Replicas | 1 | **1**, never more | 1 |
+| Automatic deployments | on | on | **off** (Settings › Source) |
+| vCPU and memory | as now | as now | 4 vCPU, 8 GB |
+
+The backtest service's variables: `DATABASE_URL` (direct or session pooler), `SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`, `BACKTEST_WORKERS` (4) and `BACKTEST_CHUNK_MAX_RSS_MB` (1536). The
+API's and the worker's are described with their features.
+
+## Backtests
+
+`POST /backtests` queues a walk-forward backtest of the BTC wave series with the caller's own risk
+settings and the shared analysis settings as they are at that moment. `GET /backtests/{id}` shows
+its progress and, when done, the report (plans per setup, confidence and timeframe, and what became
+of the wave counts); `GET /backtests` lists your runs. Runs are personal.
+
+The body may set `start`, `end`, `equity_usd` and `timeframes` (a subset of the analysed ones).
+The range is trimmed to the days with 1m data, and the response says what it covers and roughly
+how long it will take. 15m is most of that time: by extrapolation from synthetic data, a year
+with every timeframe takes about 13 hours and 2018 to today about a day and a half on 4 workers
+(about 6 hours without 15m). See `docs/decisions.md`: nothing was timed on real data.
+`POST /backtests/{id}/cancel` stops a queued or running run (its owner or an admin).
+
+Compute the CME gap and FVG ledgers for the range first (`swellchart-data gaps history`, `gaps
+fvg`, `gaps fills`): the replay reads them and does not build them.
+
+The `backtest` Railway service picks up queued runs and exits when none are left (its settings are
+under [Railway services](#railway-services)). A run can take more than a day, and **a redeploy stops
+it** (it resumes at its unfinished years, losing those under way), so it must not deploy on every
+merge.
+
+To create it:
+
+1. Apply migration `20261222002300` to the database. It sorts before `20261222002600`, so if that
+   one is already applied, `supabase db push` needs `--include-all`.
+2. New service from this repository, branch `main`, with the settings and variables in
+   [Railway services](#railway-services). Disable automatic deployments before the first run.
+3. Deploy once by hand (Command Palette, "Deploy Latest Commit").
+
+After a merge that changes `backend/` or adds a migration, deploy it by hand in the same way, when
+no run is `running` (`select id, started_at from backtest_run where status = 'running'`). Do not
+leave it long: a run queued by a newer API can carry settings an older service rejects. A longer
+draining time would not save a run, as a year takes hours. Railway's cron does not start a second
+copy while one runs, and the service records how many years it replays at once, which the API's
+duration estimate uses.
+
+Locally, with the same `DATABASE_URL`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`:
+`cd backend && BACKTEST_WORKERS=1 uv run swellchart-backtest drain --once`, or, for a dry run that
+writes nothing and prints each year's runtime, memory and the report,
+`uv run swellchart-backtest replay --start 2024-01-01 --end 2024-02-01 --equity 10000`.
+`test_backtest_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`.
+
 ## CME futures (Databento)
 
 With `DATABENTO_API_KEY` set, the worker also polls Databento's historical API every 15 minutes (at :02,
@@ -296,7 +360,6 @@ with the computed BTC session gaps of the same week and works before `gaps seed`
 
 Gaps whose fill state is not computed yet are left out of the statistics and counted as `untracked`: run
 `gaps fills` once.
-
 
 ## Copilot
 

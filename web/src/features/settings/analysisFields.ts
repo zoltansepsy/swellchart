@@ -1,6 +1,7 @@
 /**
  * The shared analysis settings form (admin). Mirrors SwingSettings, WaveSettings, GapSettings,
- * DataSettings and CopilotSettings in backend/src/swellchart/settings.py, bounds included.
+ * DataSettings, CopilotSettings and BacktestSettings in backend/src/swellchart/settings.py,
+ * bounds included.
  */
 import type { FormPage } from './form/fields'
 
@@ -509,6 +510,48 @@ export const ANALYSIS_PAGES: FormPage[] = [
             kind: 'number',
             unit: 'bars',
             gt: 0,
+          },
+        ],
+      },
+      {
+        title: 'Backtests',
+        description: 'Used by backtest runs started after a change.',
+        fields: [
+          {
+            path: 'backtest.warmup_days',
+            label: 'Warm-up',
+            help: 'Each yearly chunk first replays this many days before its year, recording nothing.',
+            kind: 'integer',
+            unit: 'days',
+            ge: 0,
+            le: 730,
+          },
+          {
+            path: 'backtest.runout_days',
+            label: 'Run-out',
+            help: 'After its year, a chunk replays this long more so its counts and plans can finish.',
+            kind: 'integer',
+            unit: 'days',
+            ge: 0,
+            le: 365,
+          },
+          {
+            path: 'backtest.max_holding_days',
+            label: 'Longest simulated trade',
+            help: 'A filled plan still open after this long is reported as open.',
+            kind: 'integer',
+            unit: 'days',
+            ge: 1,
+            le: 3650,
+          },
+          {
+            path: 'backtest.confidence_buckets',
+            label: 'Confidence buckets',
+            help: 'Boundaries of the relative-likelihood buckets in the report, ascending, for example 0.35, 0.5, 0.65.',
+            kind: 'numberList',
+            gt: 0,
+            lt: 1,
+            minItems: 1,
           },
         ],
       },

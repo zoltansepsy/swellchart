@@ -7,7 +7,7 @@ wave's current extent is not. A guideline whose inputs are missing is absent fro
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -226,31 +226,38 @@ def _channel(count: WaveCount, g: Geometry, bars: BarContext) -> float | None:
 
 
 def _momentum(count: WaveCount, bars: BarContext, done: int) -> float | None:
-    sign = 1.0 if count.direction is Direction.UP else -1.0
-    rsi_o = [None if v is None else (v if sign > 0 else 100.0 - v) for v in bars.rsi]
-    hist_o = [None if v is None else sign * v for v in bars.macd_hist]
+    up = count.direction is Direction.UP
 
-    def peak(series: Sequence[float | None], w: int) -> float | None:
+    # Only the values a wave covers are oriented: this runs for every candidate.
+    def rsi_o(v: float) -> float:
+        return v if up else 100.0 - v
+
+    def hist_o(v: float) -> float:
+        return v if up else -v
+
+    def peak(
+        series: Sequence[float | None], orient: Callable[[float], float], w: int
+    ) -> float | None:
         rng = bars.wave_bars(count.points[w - 1].ts, count.points[w].ts)
         if rng is None:
             return None
-        values = [v for i in rng if (v := series[i]) is not None]
+        values = [orient(v) for v in series[rng.start : rng.stop] if v is not None]
         return max(values) if values else None
 
     parts: list[float] = []
-    for series in (rsi_o, hist_o):
-        p1, p3 = peak(series, 1), peak(series, 3)
-        p5 = peak(series, 5) if done >= 5 else None
+    for series, orient in ((bars.rsi, rsi_o), (bars.macd_hist, hist_o)):
+        p1, p3 = peak(series, orient, 1), peak(series, orient, 3)
+        p5 = peak(series, orient, 5) if done >= 5 else None
         if p1 is None or p3 is None or (done >= 5 and p5 is None):
             continue
         parts.append(1.0 if p3 >= max(p1, p5 if p5 is not None else p1) else 0.0)
     if done >= 5:
         i3, i5 = bars.index(count.points[3].ts), bars.index(count.points[5].ts)
         if i3 is not None and i5 is not None:
-            a, b = rsi_o[i5], rsi_o[i3]
+            a, b = bars.rsi[i5], bars.rsi[i3]
             if a is not None and b is not None:
-                parts.append(1.0 if a < b else 0.0)
-        h3, h5 = peak(hist_o, 3), peak(hist_o, 5)
+                parts.append(1.0 if rsi_o(a) < rsi_o(b) else 0.0)
+        h3, h5 = peak(bars.macd_hist, hist_o, 3), peak(bars.macd_hist, hist_o, 5)
         if h3 is not None and h5 is not None:
             parts.append(1.0 if h5 < h3 else 0.0)
     return sum(parts) / len(parts) if parts else None
@@ -261,7 +268,7 @@ def _volume(count: WaveCount, bars: BarContext, done: int) -> float | None:
         rng = bars.wave_bars(count.points[w - 1].ts, count.points[w].ts)
         if not rng:
             return None
-        return sum(bars.volume[i] for i in rng) / len(rng)
+        return sum(bars.volume[rng.start : rng.stop]) / len(rng)
 
     v1, v3 = mean_volume(1), mean_volume(3)
     v5 = mean_volume(5) if done >= 5 else None

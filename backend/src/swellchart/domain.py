@@ -162,6 +162,37 @@ class EventType(StrEnum):
     PLAN = "plan"
     ALERT = "alert"
     HEALTH = "health"
+    BACKTEST = "backtest"
+
+
+class BacktestStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ChunkStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class TradeOutcome(StrEnum):
+    TARGET = "target"
+    STOP = "stop"
+    OPEN = "open"
+    EXPIRED = "expired"
+    MISSED = "missed"
+    UNKNOWN = "unknown"  # the data does not say: still waiting at its end, or no bars
+
+
+class ScenarioEnd(StrEnum):
+    INVALIDATED = "invalidated"
+    SUPERSEDED = "superseded"
+    DROPPED = "dropped"
 
 
 class FeedState(StrEnum):

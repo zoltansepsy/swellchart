@@ -51,6 +51,11 @@ class Env(BaseSettings):
     # for example https://data-api.binance.vision. Unset or empty: ccxt's default.
     binance_api_url: str | None = None
 
+    # The backtest service's size, infrastructure rather than analysis settings: chunks run at
+    # once (also capped by the CPUs), and the memory one chunk's process may use before it fails.
+    backtest_workers: int = Field(default=4, ge=1, le=32)
+    backtest_chunk_max_rss_mb: int = Field(default=1536, ge=256)
+
     @property
     def jwt_issuer(self) -> str | None:
         if self.supabase_jwt_issuer:
