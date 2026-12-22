@@ -301,7 +301,7 @@ describe('the selected gap', () => {
         from: 200,
         to: 300,
       } as never)
-      jumps = vi.spyOn(c.chart.timeScale(), 'setVisibleLogicalRange')
+      jumps = vi.spyOn(c.chart.timeScale(), 'scrollToPosition')
     }
 
     it('retries after an older page and stops when the gap is in view', () => {
@@ -318,6 +318,82 @@ describe('the selected gap', () => {
       m.store.setState({ ready: false })
       m.store.setState({ ready: true })
       expect(jumps).toHaveBeenCalledTimes(1)
+      m.unmount()
+    })
+
+    it('restores nothing when the reveal never moved the view (unreachable at once)', () => {
+      let restore: ReturnType<typeof vi.spyOn>
+      const m = mount({
+        seed: (c) => selectGap(c, oldGap),
+        before: (c) => {
+          withRange(c)
+          c.setHasOlder(false)
+          restore = vi.spyOn(c.chart.timeScale(), 'setVisibleRange')
+        },
+      })
+      expect(jumps).not.toHaveBeenCalled()
+      expect(restore!).not.toHaveBeenCalled()
+      expect(useGapNotice.getState().text).toBe('This gap formed before the loaded history.')
+      m.unmount()
+    })
+
+    it('does not restore an earlier view when a later selection is unreachable', () => {
+      const inView = fixtureGap({
+        id: 779,
+        formed_at: new Date(bars[250]!.time * 1000).toISOString(),
+      })
+      let restore: ReturnType<typeof vi.spyOn>
+      const list = gapKeys.list({
+        instrument: ['BTC@cme-continuous'],
+        kind: ['cme_session', 'maintenance'],
+        tier: ['primary'],
+        hidden: 'visible',
+        limit: 2000,
+      })
+      const m = mount({
+        seed: (c) => selectGap(c, inView),
+        before: (c) => {
+          withRange(c)
+          vi.spyOn(c.chart.timeScale(), 'getVisibleRange').mockReturnValue({
+            from: 1,
+            to: 2,
+          } as never)
+          restore = vi.spyOn(c.chart.timeScale(), 'setVisibleRange')
+        },
+      })
+      // The list changes while the first selection is done: the effect runs again.
+      act(() => {
+        m.client.setQueryData(list, gapPage([inView]))
+      })
+      act(() => {
+        m.controller.setHasOlder(false)
+        selectGap(m.client, oldGap)
+      })
+      expect(restore!).not.toHaveBeenCalled()
+      expect(useGapNotice.getState().text).toBe('This gap formed before the loaded history.')
+      m.unmount()
+    })
+
+    it('puts the view back when the reveal jumped and then found no page', () => {
+      let restore: ReturnType<typeof vi.spyOn>
+      const m = mount({
+        seed: (c) => selectGap(c, oldGap),
+        before: (c) => {
+          withRange(c)
+          vi.spyOn(c.chart.timeScale(), 'getVisibleRange').mockReturnValue({
+            from: 1,
+            to: 2,
+          } as never)
+          restore = vi.spyOn(c.chart.timeScale(), 'setVisibleRange')
+        },
+      })
+      expect(jumps).toHaveBeenCalled()
+      act(() => {
+        m.controller.setHasOlder(false)
+        m.store.setState({ ready: false })
+        m.store.setState({ ready: true })
+      })
+      expect(restore!).toHaveBeenCalledWith({ from: 1, to: 2 })
       m.unmount()
     })
 
@@ -405,6 +481,52 @@ describe('the nearest-gap tag and the summary', () => {
     // A new instrument's chart has no price yet: the old price must not be used.
     act(() => m.store.setState({ ready: false }))
     expect(lines.at(-1)).not.toMatch(/the last price/)
+    m.unmount()
+  })
+})
+
+describe('click and the status line', () => {
+  it('selects the clicked band by its hit id', () => {
+    const { cme } = chartGapFixtures({ bars, tf: '1d', count: 3 })
+    const target = { ...cme[0]!, id: 555 }
+    const handlers: ((p: unknown) => void)[] = []
+    const m = mount({
+      seed: (c) =>
+        c.setQueryData(
+          gapKeys.list({
+            instrument: ['BTC@cme-continuous'],
+            kind: ['cme_session', 'maintenance'],
+            tier: ['primary'],
+            hidden: 'visible',
+            limit: 2000,
+          }),
+          gapPage([target]),
+        ),
+      before: (c) => {
+        const real = c.chart.subscribeClick.bind(c.chart)
+        vi.spyOn(c.chart, 'subscribeClick').mockImplementation((h) => {
+          handlers.push(h as (p: unknown) => void)
+          real(h)
+        })
+      },
+    })
+    expect(handlers.length).toBeGreaterThan(0)
+    act(() => handlers.forEach((h) => h({ hoveredObjectId: 'gap:555' })))
+    expect(useUi.getState().selection).toEqual({ kind: 'gap', id: '555' })
+    // Another layer's id does nothing.
+    useUi.getState().clearSelection()
+    act(() => handlers.forEach((h) => h({ hoveredObjectId: 'scn|1' })))
+    expect(useUi.getState().selection).toBeNull()
+    m.unmount()
+  })
+
+  it('keeps the live region in the page and sets its text afterwards', async () => {
+    useGapNotice.setState({ text: 'Showing 1d: this gap formed before the 15m history reaches.' })
+    const m = mount()
+    const region = document.querySelector('[role="status"]')!
+    expect(region).toBeTruthy()
+    expect(region.textContent).toBe('')
+    await vi.waitFor(() => expect(region.textContent).toContain('Showing 1d'))
     m.unmount()
   })
 })

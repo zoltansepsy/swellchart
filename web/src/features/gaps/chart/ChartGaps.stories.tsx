@@ -128,13 +128,57 @@ export const CmeChart = meta.story({
 // An old open gap, some 240 bars back: outside the view when the chart opens.
 const OLD_GAP = fixtures.cme[6]!
 
+/**
+ * Selects a gap once the chart has laid out (ready, fonts, two frames), so the reveal scrolls at the
+ * real pane width, and marks the story when it has drawn: the screenshot waits for the mark.
+ */
+function SelectAfterLayout({ id }: { id: string }) {
+  const { store } = useChart()
+  const [done, setDone] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    let unsubscribe = () => {}
+    const frames = (n: number) =>
+      new Promise<void>((resolve) => {
+        const step = (left: number) =>
+          left === 0 ? resolve() : requestAnimationFrame(() => step(left - 1))
+        step(n)
+      })
+    const go = async () => {
+      await document.fonts.ready
+      await frames(2)
+      if (cancelled) return
+      useUi.setState({ selection: { kind: 'gap', id } })
+      await frames(3)
+      if (!cancelled) setDone(true)
+    }
+    if (store.getState().ready) void go()
+    else {
+      unsubscribe = store.subscribe((state) => {
+        if (!state.ready) return
+        unsubscribe()
+        void go()
+      })
+    }
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [store, id])
+  return done ? <span data-gap-selected="true" hidden /> : null
+}
+
 /** An old open gap outside the view is selected: the chart scrolls to it and fits it. */
 export const SelectedGap = meta.story({
   beforeEach: () => {
     seed()
-    useUi.setState({ selection: { kind: 'gap', id: String(OLD_GAP.id) }, pivotSensitivity: 'off' })
+    useUi.setState({ pivotSensitivity: 'off' })
   },
-  render: () => <ChartStory />,
+  render: () => (
+    <ChartStory>
+      <SelectAfterLayout id={String(OLD_GAP.id)} />
+    </ChartStory>
+  ),
 })
 
 /** Bar spacing 1.5: FVGs and their labels are hidden. */

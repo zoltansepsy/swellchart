@@ -5,7 +5,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 
 ## 2026-12-22 · Gap ledger, statistics and chart overlays for gaps, FVGs and pivots (UI·4, #18)
 
-- **Built on #17's API.** `web/src/lib/gaps.ts` is #17's file, not changed here (the work began on its
+- **Built on #17's API.** `web/src/lib/gaps.ts` is #17's file; the only change here is the `id` field of `GapQuery` (the work began on its
   branch, before it merged); tests use `fakeApi` and seeded query caches, not MSW (as #14 and #21 do).
   A 501 from an older server shows "Not built yet" and the chart draws no gaps.
 - **No mockup** (as for #14 and #21): the stories in both themes and the screenshots stand in for it.
@@ -21,7 +21,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   switch overrides it for the ledger only, for the session: it does not change the setting and is not
   kept, so a later change in Settings reaches the ledger. FVGs (tier minor, #16)
   appear when the FVG view is chosen, whatever the switch.
-- **Three versions.** Desktop and tablet: a table (the drawer's is compact and CME only). Phones: a card
+- **Three versions.** Desktop and tablet: a table (the drawer's is compact and CME only, with its own market, status and minor filters: component
+  state, not kept, never written to the screen's, and its Reset resets only those; the screen falls
+  back to all markets when the stored one is not a market of the chosen kind). Phones: a card
   list with a "Sort by" picker. The table makes room for an open inspector instead of lying under it.
 - **Statistics** use visx (the spec allows visx or ECharts; visx is a far smaller chunk; 4.0.0, the
   latest, which supports React 19), loaded only with the Statistics tab: Kaplan–Meier "still open" step
@@ -44,11 +46,16 @@ Newest first. Each entry says what was decided, why, and what would change it.
   to the bar containing `filled_at` once filled, drawn at 35 % opacity. A gap that fills while watched
   fades over 600 ms (no fade with reduced motion). The penetrated part of a partial gap is lighter;
   the fill-target edge is solid. Labels: "CME 17 Dec 2018 · 3,145.00 · 62%" (CME Sat, CME daily for the
-  maintenance kinds), placed by priority, kept inside the pane and dropped when they would overlap.
+  maintenance kinds), placed by priority and dropped when they would overlap. A label that does not
+  fit right of the band's start is shortened ("CME 17 Dec · 49%"); if even that does not fit it sits
+  at the pane's right edge. Labels are drawn at the top, on a plate of the chart background (85 %),
+  so candles never cover them.
   Label text is always drawn at the full tone (WCAG AA); only the fills and edges fade. Bands of one
   style are painted as one path, so where two overlap the colour is not doubled. A gap formed before
   the first loaded bar starts at an extrapolated x, not at the first bar. Untracked gaps are not
-  drawn (the ledger lists them, and "Show on chart" is off for them, saying why).
+  drawn. Zoomed out below an FVG's 3 px a bar, only the selected band is still drawn (its zone and
+  outline match the autoscale). The ledger lists untracked gaps; "Show on chart" is off for them,
+  saying why.
 - **FVG zones** are quieter (`gap-fvg`, lighter fill), only open or partial ones, start at the middle
   candle, hide below 3 px a bar and drop their labels below 8 px.
 - **Pivots** are a thin neutral zigzag with H and L letters; the provisional extreme is hollow and
@@ -75,6 +82,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
   the inspector can find any gap, whatever its age, that a `gap` event refers to. It looks in any
   cached gap list first; selecting a row also stores it under `['gaps', 'one', id]`; otherwise it
   asks `/gaps?id=X&hidden=all&source=all`.
+- **Taps on bands.** Both handlers read only `param.hoveredInfo`/`hoveredObjectId`. #54 adds
+  `ChartState.hovered` for touch taps that arrive without hover info; whichever of #54 and #55 merges
+  second adopts it for the click handler (`GapBandsLayer`) and the hover card and drops the duplicate
+  crosshair subscription.
 - **Limits of the chart overlays:** the CME list is the newest 2,000 gaps of the market (`has_more` is
   ignored; with minor gaps on, older primary gaps can drop off); pivots are the latest 1,000 (on 15m
   that covers far less than 50,000 bars); the palette's "Open gaps" are the nearest 8 of the newest
@@ -86,8 +97,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   text fields: G on a focused Market select picks "GC" without toggling gaps.
 - **Bundle:** the ledger, the gap inspector and the statistics are lazy (`app/shell/lazyViews.tsx`);
   `bundle.test.ts` also keeps the gap and pivot chart code and visx out of the main bundle. Main bundle
-  283.78 → 287.37 kB gzipped (the palette's gap list, the pivot picker, the shortcut guard); lazy
-  chunks: ledger 4.46 kB, inspector 1.86 kB, statistics 26.64 kB.
+  283.78 → 287.41 kB gzipped (the palette's gap list, the pivot picker, the shortcut guard); lazy
+  chunks: ledger 4.45 kB, inspector 2.23 kB, statistics 26.88 kB.
 - **Performance with overlays** (`perf:chart`, 300 CME gaps, 200 FVGs, 1,000 pivots on 55,000 15m bars;
   Playwright Docker image). The gate (share of pan frames over 25 ms at most 80 %, p95 at most 50 ms)
   passed in every run. What the overlays cost was measured in one run with the same story with and

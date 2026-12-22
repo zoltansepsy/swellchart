@@ -19,6 +19,7 @@ function band(over: Partial<Band> = {}): Band {
     status: 'open',
     style: 'open',
     label: 'CME 14 Dec 2026 · 100.00 · 0%',
+    shortLabel: 'CME 14 Dec · 0%',
     approximate: false,
     ...over,
   }
@@ -153,6 +154,40 @@ describe('GapBandPrimitive', () => {
     expect(placed.x2 - placed.x1).toBeCloseTo(40, 0)
   })
 
+  it('uses the short label when the full one does not fit, then the right edge', () => {
+    const labelOf = (p: GapBandPrimitive) =>
+      (inside(p) as unknown as { labels: { text: string; x: number; w: number }[] }).labels[0]!
+    // 800 px for 100 bars: the band starts at bar 10 (x 80). The full label is about 230 px.
+    const room = attach()
+    room.p.setBands([band()])
+    room.p.updateAllViews()
+    expect(labelOf(room.p).text).toBe('CME 14 Dec 2026 · 100.00 · 0%')
+    // A band that starts at bar 95 (x 760): neither fits to its right; the short one sits at the edge.
+    const tight = attach()
+    tight.p.setBands([band({ from: (95 * 3600) as UTCTimestamp })])
+    tight.p.updateAllViews()
+    const l = labelOf(tight.p)
+    expect(l.text).toBe('CME 14 Dec · 0%')
+    expect(l.x + l.w).toBeLessThanOrEqual(800 - 6 + 0.001)
+    // Starts at bar 60 (x 480): the full one does not fit (480 + 6 + 230 < 794 does), so it does.
+    const mid = attach()
+    mid.p.setBands([band({ from: (75 * 3600) as UTCTimestamp })])
+    mid.p.updateAllViews()
+    expect(labelOf(mid.p).text).toBe('CME 14 Dec · 0%')
+  })
+
+  it('always draws the selected band, even zoomed out where FVGs are hidden', () => {
+    const { p } = attach(FVG_LOOK, { range: { from: 0, to: 800 } })
+    p.setBands([band({ id: 'fvg:1', gapId: 1 }), band({ id: 'fvg:2', gapId: 2 })])
+    p.updateAllViews()
+    expect(inside(p).rectCount).toBe(0)
+    p.setSelected('fvg:2')
+    p.updateAllViews()
+    expect(inside(p).rectCount).toBe(1)
+    expect(inside(p).rects[0]!.band.id).toBe('fvg:2')
+    expect(p.autoscaleInfo()).toEqual({ priceRange: { minValue: 100, maxValue: 160 } })
+  })
+
   it('hides FVGs below 3 px a bar', () => {
     const { p, fake } = attach(FVG_LOOK, { width: 800, range: { from: 0, to: 400 } })
     p.setBands([band({ id: 'fvg:1' })])
@@ -172,7 +207,7 @@ describe('GapBandPrimitive', () => {
     const hit = p.hitTest(r.x2 - 5, r.top + 1)
     expect(hit).toMatchObject({ externalId: 'gap:1', zOrder: 'bottom' })
     const onLabel = p.hitTest(r.x1 + 10, r.bottom - 8)
-    expect(onLabel).toMatchObject({ externalId: 'gap:1', zOrder: 'normal', hitTestPriority: 1 })
+    expect(onLabel).toMatchObject({ externalId: 'gap:1', zOrder: 'top', hitTestPriority: 1 })
     expect(p.hitTest(-50, -50)).toBeNull()
   })
 
@@ -189,7 +224,7 @@ describe('GapBandPrimitive', () => {
   it('returns the same pane views every time', () => {
     const { p } = attach()
     expect(p.paneViews()).toBe(p.paneViews())
-    expect(p.paneViews().map((v) => v.zOrder())).toEqual(['bottom', 'normal'])
+    expect(p.paneViews().map((v) => v.zOrder())).toEqual(['bottom', 'top'])
   })
 
   it('drops labels that would overlap, keeping the open band over a filled one', () => {

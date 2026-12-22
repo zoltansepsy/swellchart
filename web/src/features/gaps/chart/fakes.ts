@@ -17,6 +17,7 @@ export function fakeChart(
   const calls = {
     setRange: [] as { from: number; to: number }[],
     setTimeRange: [] as { from: number; to: number }[],
+    scroll: [] as number[],
   }
   const timeScale = {
     width: () => width,
@@ -37,6 +38,9 @@ export function fakeChart(
     logicalToCoordinate: (i: number) => {
       const r = range ?? { from: 0, to: 100 }
       return ((i - r.from) / (r.to - r.from)) * width
+    },
+    scrollToPosition: (position: number) => {
+      calls.scroll.push(position)
     },
     options: () => ({ barSpacing: 8 }),
     getVisibleRange: () =>
@@ -63,6 +67,7 @@ export function fakeChart(
       return { time: times[idx] }
     },
     priceScale: () => priceScale,
+    data: () => times.map((time) => ({ time })),
     getPane: () => ({ getHeight: () => o.height ?? 1000 }),
   }
   const chart = { timeScale: () => timeScale }

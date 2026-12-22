@@ -42,6 +42,8 @@ export interface Band {
   status: GapStatus
   style: BandStyle
   label: string
+  /** The label without the level and the year, for when the full one does not fit. */
+  shortLabel: string
   approximate: boolean
 }
 
@@ -81,6 +83,7 @@ export function cmeBands(
       style: filled ? 'filled' : g.tier === 'minor' ? 'minor' : 'open',
       label: `${kindShort(g)} ${formatGapDate(g.formed_at, o.timeZone)} · ${o.approximate ? '≈' : ''}${formatPrice(target, o.decimals)} · ${formatFillPct(g.fill_pct)}`,
       approximate: o.approximate,
+      shortLabel: `${kindShort(g)} ${formatGapDate(g.formed_at, o.timeZone).replace(/ \d{4}$/, '')} · ${formatFillPct(g.fill_pct)}`,
     })
   }
   return bands.sort((a, b) => a.from - b.from)
@@ -112,6 +115,7 @@ export function fvgBands(
       status: g.status,
       style: filled ? 'filled' : 'minor',
       label: `FVG ${DIRECTION_ARROW[g.direction]}`,
+      shortLabel: `FVG ${DIRECTION_ARROW[g.direction]}`,
       approximate: false,
     })
   }

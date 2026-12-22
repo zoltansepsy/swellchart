@@ -51,6 +51,7 @@ describe('cmeBands', () => {
       approximate: false,
     })
     expect(b!.label).toBe('CME 14 Dec 2026 · 96,150.00 · 0%')
+    expect(b!.shortLabel).toBe('CME 14 Dec · 0%')
   })
 
   it('ends a filled gap at the bar of its fill', () => {

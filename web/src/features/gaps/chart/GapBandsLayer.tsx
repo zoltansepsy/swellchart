@@ -53,7 +53,12 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
   // one page at a time, until the band is in or no page can bring it in: then the view goes back
   // to where it was and a status line says so.
   const revealedFor = useRef<unknown>(null)
-  const origin = useRef<{ from: Time; to: Time } | null>(null)
+  // The view before this selection's reveal jumped to the oldest bar; one per selection.
+  const origin = useRef<{
+    selection: unknown
+    range: { from: Time; to: Time } | null
+    jumped: boolean
+  } | null>(null)
   useEffect(() => {
     if (selectedId === null) {
       revealedFor.current = null
@@ -65,25 +70,27 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
     const attempt = () => {
       const state = store.getState()
       if (revealedFor.current === selection || !state.ready) return
+      if (origin.current?.selection !== selection) {
+        origin.current = { selection, range: chart.timeScale().getVisibleRange(), jumped: false }
+      }
       const newest = state.latest?.bar.time
       const reachable =
         newest === undefined || band.from >= newest - MAX_LOADED_BARS * TF_SECONDS[timeframe]
       const result = revealBand(chart, candles, band, reachable && controller.canLoadOlder)
       if (result === 'older') {
+        origin.current.jumped = true
         return
       }
       revealedFor.current = selection
       if (result === 'unreachable') {
-        if (origin.current) chart.timeScale().setVisibleRange(origin.current)
+        // Back to where the user was, but only if the reveal moved the view.
+        if (origin.current.jumped && origin.current.range) {
+          chart.timeScale().setVisibleRange(origin.current.range)
+        }
         useGapNotice.getState().set('This gap formed before the loaded history.')
       }
       origin.current = null
     }
-    // Remember the view before the first jump to the oldest bar.
-    const remember = () => {
-      if (origin.current === null) origin.current = chart.timeScale().getVisibleRange()
-    }
-    remember()
     attempt()
     return store.subscribe((state, prev) => {
       if (state.stats?.firstTime !== prev.stats?.firstTime || state.ready !== prev.ready) attempt()

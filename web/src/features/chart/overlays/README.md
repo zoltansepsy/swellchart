@@ -68,7 +68,9 @@ pass `{ scroll: true }` (the keyboard does) to scroll the bar into view.
 
 `features/gaps/chart` and `features/pivots/chart`; `ChartMarketOverlays` is the container the chart screen passes as `overlays`.
 
-- The bands draw at `'bottom'` (fills and edges); labels and the selected outline at `'normal'`, above the candles.
+- The bands draw at `'bottom'` (fills and edges); labels (on a plate of the chart background) and the selected outline at `'top'`.
+- `updateAllViews` is called about 18 times a frame: `ViewKey` keeps the computed views while the range, size, scale and bands are the same.
+- Taps: both handlers read only `hoveredInfo`/`hoveredObjectId`. When #54's `ChartState.hovered` is on main, whichever of #54/#55 merges second should fall back to it in the click handler and reuse it in the hover card.
 - Only the selected gap feeds `autoscaleInfo`, so one far gap moves the price scale and the rest never do. Selecting re-applies autoscale (`reveal.ts`).
 - Hit ids are `gap:<id>` and `fvg:<id>`; each layer ignores the others' ids.
 - `barOpen` anchors minute timestamps (`formed_at`, `filled_at`) to the bar that contains them.

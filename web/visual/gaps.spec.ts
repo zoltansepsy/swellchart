@@ -68,7 +68,16 @@ const SHOTS: Shot[] = [
     palette: 'colorblind',
     ready: chart,
   },
-  { story: 'chart-gaps--selected-gap', viewports: DESKTOP, themes: DARK, ready: chart },
+  {
+    story: 'chart-gaps--selected-gap',
+    viewports: DESKTOP,
+    themes: DARK,
+    ready: async (page) => {
+      await chart(page)
+      // Selected after layout; the mark says the reveal has drawn.
+      await page.locator('[data-gap-selected="true"]').waitFor({ state: 'attached' })
+    },
+  },
   { story: 'chart-gaps--zoomed-out', viewports: DESKTOP, themes: DARK, ready: chart },
   { story: 'chart-gaps--cme-chart', viewports: DESKTOP, themes: ['light'], ready: chart },
 ]
