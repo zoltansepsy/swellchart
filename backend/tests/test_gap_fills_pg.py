@@ -16,6 +16,7 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.data.frame import Instrument
 from swellchart.data.step import LoadBars
+from swellchart.db import exact_connection
 from swellchart.data.store import PostgresCandleStore
 from swellchart.domain import (
     Direction,
@@ -99,7 +100,7 @@ def btc(pool: ConnectionPool) -> Iterator[Instrument]:
 
 
 def rows(pool: ConnectionPool, sql: str, *params: object) -> list[tuple[Any, ...]]:
-    with pool.connection() as conn:
+    with exact_connection(pool) as conn:
         return conn.execute(sql, list(params)).fetchall()
 
 
@@ -134,15 +135,16 @@ def write(
     zone: tuple[float, float] = (100.0, 110.0),
     filled_at: datetime | None = None,
     cp_at: datetime | None = None,
+    contract: str | None = "Z",
     may_emit: bool = True,
     pct: float = 0.5,
 ) -> FillWrite:
     g = FillGap(
         gap_id, GapKind.CME_SESSION, GapTier.PRIMARY, Direction.UP, zone[0], zone[1], zone[0],
-        "Z", formed_at,
+        contract, formed_at,
     )  # fmt: skip
     state = FillState("Z", 105.0, 112.0, 105.0, 112.0, filled_at)
-    cp = cp_at or formed_at
+    cp = cp_at or filled_at or formed_at
     return FillWrite(
         g, None, FillResult(status, 1.0 if filled_at else pct, filled_at, 2.0), cp, state, True,
         may_emit,
@@ -187,14 +189,17 @@ def test_a_gap_revised_by_the_session_gap_store_is_dropped_as_stale_and_tracked_
     scope = Scope(z(2026, 12, 1), z(2026, 12, 20))
     gaps.apply(es, scope, [Desired(brk(), gap())], None, emit_events=False)
     (t,) = store.trackable(es.id)
-    w = write(t.gap.id, t.gap.formed_at, GapStatus.PARTIAL, zone=(t.gap.zone_low, t.gap.zone_high))
+    w = write(
+        t.gap.id, t.gap.formed_at, GapStatus.PARTIAL, zone=(t.gap.zone_low, t.gap.zone_high),
+        contract=t.gap.contract_symbol,
+    )  # fmt: skip
     store.save(es, [w], z(2026, 12, 20), emit_events=False)
     assert store.trackable(es.id)[0].checkpoint is not None
     (t2,) = store.trackable(es.id)
     # #15 revises the gap between our read and our write.
     gaps.apply(es, scope, [Desired(brk(after=6090.0), gap(after=6090.0))], None, emit_events=False)
     w2 = write(t2.gap.id, t2.gap.formed_at, GapStatus.FILLED, filled_at=z(2026, 12, 14),
-               zone=(t2.gap.zone_low, t2.gap.zone_high))  # fmt: skip
+               zone=(t2.gap.zone_low, t2.gap.zone_high), contract=t2.gap.contract_symbol)  # fmt: skip
     out = store.save(es, [w2], z(2026, 12, 21), emit_events=False)
     assert out.stale == 1
     assert rows(pool, "select status from gap where id = %s", t.gap.id) == [("open",)]
@@ -202,7 +207,8 @@ def test_a_gap_revised_by_the_session_gap_store_is_dropped_as_stale_and_tracked_
     assert [x.checkpoint for x in again] == [None]  # the identity changed: tracked from the start
     # A gap deleted by #15 takes its checkpoint along.
     store.save(es, [write(t.gap.id, again[0].gap.formed_at, GapStatus.PARTIAL,
-                          zone=(again[0].gap.zone_low, again[0].gap.zone_high))],
+                          zone=(again[0].gap.zone_low, again[0].gap.zone_high),
+                          contract=again[0].gap.contract_symbol)],
                z(2026, 12, 22), emit_events=False)  # fmt: skip
     gaps.apply(es, scope, [], None, emit_events=False)
     assert rows(pool, "select count(*) from gap_fill where gap_id = %s", t.gap.id) == [(0,)]
@@ -269,7 +275,10 @@ def test_the_fvg_store_inserts_revises_deletes_and_hides(
     # Track one so it has a checkpoint, then revise it: the fill state and checkpoint reset.
     (t,) = [x for x in fills.trackable(btc.id) if x.gap.formed_at == b]
     fills.save(
-        btc, [write(t.gap.id, b, GapStatus.PARTIAL, zone=(101.0, 109.0))], c, emit_events=False
+        btc,
+        [write(t.gap.id, b, GapStatus.PARTIAL, zone=(101.0, 109.0), contract=None)],
+        c,
+        emit_events=False,
     )
     assert rows(pool, "select count(*) from gap_fill where gap_id = %s", t.gap.id) == [(1,)]
     out = store.reconcile(btc, H1, FvgScope(a, c), [found(b, high=108.0)], Hide(b))
