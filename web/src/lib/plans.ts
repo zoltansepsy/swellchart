@@ -7,13 +7,7 @@
  * The notification tray reads this file, so it imports nothing from features/.
  */
 import { api } from '@/lib/api'
-import type {
-  CalibratedLikelihood,
-  Degree,
-  Direction,
-  Pattern,
-  Timeframe,
-} from '@/lib/contract'
+import type { CalibratedLikelihood, Degree, Direction, Pattern, Timeframe } from '@/lib/contract'
 import type { Side, SizingLimit } from '@/lib/sizing'
 
 export type PlanStatus = 'proposed' | 'armed' | 'taken' | 'dismissed' | 'expired' | 'closed'
