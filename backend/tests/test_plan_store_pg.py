@@ -448,4 +448,6 @@ def test_another_line_or_timeframe_is_another_triangle(rig: Rig) -> None:
     line = replace(moved.entry.moving.line, b_ts=T0 - HOUR)
     other = replace(moved.entry, moving=replace(moved.entry.moving, line=line))
     assert len(apply(rig, rig.alice, replace(moved, entry=other))) == 1
-    assert len(apply(rig, rig.alice, thrust(rig, 1, timeframe=Timeframe.H4))) == 1
+    # Another user for the timeframe: a scenario gives one live plan per setup.
+    apply(rig, rig.bob, thrust(rig))
+    assert len(apply(rig, rig.bob, thrust(rig, 1, timeframe=Timeframe.H4))) == 1
