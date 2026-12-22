@@ -430,6 +430,8 @@ def _finalize(
         # provisional as one more pivot.
         entries = [e for e in beam if e.complete] + stepped
     out: list[Candidate] = []
+    # Many counts share a soft level: look at the bars once per level.
+    crossed_cache: dict[tuple[float, str, datetime, float | None], bool] = {}
     for e in entries:
         if not e.complete and len(e.points) < 2:
             continue  # wave 1 / A in progress from an anchor carries no evidence
@@ -443,7 +445,12 @@ def _finalize(
         if not ev.validation.accepted or ev.score is None:
             continue
         soft = soft_level(count, settings)
-        hit = soft is not None and soft_crossed(soft, inp.bars)
+        hit = False
+        if soft is not None:
+            key = (soft.price, soft.side, soft.since, soft.after_exceeding)
+            if key not in crossed_cache:
+                crossed_cache[key] = soft_crossed(soft, inp.bars)
+            hit = crossed_cache[key]
         value = ev.score.value - (settings.soft_invalidation_penalty if hit else 0.0)
         sub = None
         if count.last_in_progress and checker_level is not None:
