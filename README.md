@@ -107,6 +107,13 @@ them with `GET /scenarios?instrument=...&tf=...` and `GET /scenarios/{id}`. A fu
 at 5 s per instrument and timeframe. The Postgres tests (`tests/test_*_pg.py`, among them
 `test_scenario_store_pg.py`) skip unless `SWELLCHART_TEST_DATABASE_URL` is set.
 
+Each timeframe's counts are nested in the next higher timeframe's (`parent_id`; `children` are the
+current counts that name a scenario as parent). Target zones cluster the count's own, its parent's
+and its child's Fibonacci projections within max(0.5%, 0.5 × ATR), with open CME gaps, FVGs and
+higher-timeframe targets as named confluence. `GET /analysis/summary?instrument=...` serves every
+timeframe at once (top counts, trees, conflicts, gaps in target zones, invalidation ladder); it is
+the copilot's main input.
+
 ## CME futures (Databento)
 
 With `DATABENTO_API_KEY` set, the worker also polls Databento's historical API every 15 minutes (at :02,

@@ -3,6 +3,98 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Multi-timeframe nesting, target clusters, confluence and the analysis summary (M5·1, #22)
+
+- **Inside the waves step, not a new step.** The fit-with-parent and gap-confluence guidelines
+  change scores, which decide ranks and the softmax, so they run in #20's `waves` step: a hook on
+  `run_search` rescores the candidate pool before duplicates are merged and the top 20 are kept.
+  The beam, anchors and partial scores are unchanged, so #20's acceptance (which calls `run_search`
+  without the hook) is unaffected. No new advisory lock: everything #22 writes is in #20's snapshots
+  under lock 20.
+- **Inputs are read before the step's locked session**, on their own pooled connection (no second
+  connection under a lock): the other timeframes' current sets and `wave_state.as_of`, open gaps and
+  the CME basis. Another timeframe's set is used only when its `as_of` is at or before this run's;
+  gaps are those open at `as_of` (formed by then, not filled by then); FVG hiding is recomputed as of
+  `as_of` by time; the basis is the newest CME minute before `as_of` (within 7 days) against spot at
+  that minute, #17's rule; outside Postgres's 90 days of 1m the raw CME level is used.
+- **Re-runs and lag.** A hash of those inputs (parents', children's and higher timeframes' counts by
+  id, rank and complete points; eligible gaps by id and raw levels; not ATR or the basis) is kept in
+  `wave_state.search.nest_fingerprint`. When it changes the timeframe re-runs at its next bar close
+  ("nesting changed": no new pivots, so only finalize, rescore and reconcile). Because the dispatcher
+  runs lower timeframes first, a parent's change reaches its children at their next bar: up to a day
+  for 1w → 1d. A cascade, or higher-first dispatch, would remove the lag; not done here.
+- **Nesting.** The parent timeframe is the next one up (15m → 1h → 4h → 1d → 1w). A child nests in
+  wave i of a parent when it is exactly one degree lower (coarse in coarse, medium in medium with the
+  default degrees), its pattern is one that wave allows (the catalogue's allowed positions
+  intersected with the wave's structure: a motive wave takes an impulse, a corrective one a zigzag or
+  flat; a flat's A takes only a zigzag), it runs in that wave's direction, starts at or after the
+  wave's start bar, and stays on the wave's side of its start price (one tick of tolerance); a closed
+  wave also bounds its end (bar and price). The parent's wave in progress has no far bound, because
+  the stored end lags (#20 leaves it out of the fingerprint).
+- **Fit with parent** = 1.0 for a child that starts at the wave's start inside a parent ranked in the
+  shown five, 0.5 if only one of the two holds, 0.25 if neither, 0 when no parent admits it. It is
+  absent (the score is #20's) on 1w and when the parent timeframe has no current count at the degree
+  above. The parent is the best fit, then the better rank; its id is the snapshot's `parent_id`.
+  `children` are not stored: they are the current counts that name the scenario as parent.
+- **Gap confluence is a bonus**: 1.0 when an open CME primary gap or an open FVG is listed in one of
+  the returned zones, otherwise absent (never 0).
+- **Target zones.** Projections are point levels: waves 3, 5 and C as #20 had them, and corrections
+  as Fibonacci retracements (wave 2: 0.382 and 0.786 at half weight, 0.5 and 0.618 full; wave 4:
+  0.236 and 0.382 full, 0.5 half; zigzag B 0.382–0.786; flat B the minimum and 1.0 full, 1.236 and
+  1.382 half), replacing #20's bands. The parent's projections join when the count is in its last
+  wave and lies in the parent's wave in progress (same end point); the best-ranked child's when that
+  child is in its last wave inside the count's wave in progress. Clusters: strongest window first,
+  each spanning at most max(0.5% of price, 0.5 × ATR(14)) ("within … of each other"), so a chain of
+  close levels does not grow without bound. Confluence: a CME gap's fill target or a higher-timeframe
+  projection counts when it would have clustered with the zone; an FVG when its zone reaches the
+  cluster (step 4's "open FVG zones"). The three strongest zones are returned, nearest first, so T1
+  and target_hit keep #20's meaning.
+- **Weights** (all *calibrate*, new settings): own projection 1 (corrections by preference), the
+  parent's 1, a child's 0.5, CME gap 1, FVG 0.5, higher-timeframe target 0.5; strength is their sum,
+  not normalised. Higher-timeframe targets are the own projections of each higher timeframe's top
+  count, not its stored zones, so zones never feed on themselves; the parent is not counted twice.
+- **Eligible gaps**: computed (not seed) CME session and maintenance gaps of tier primary on the
+  continuous series whose spot series is the wave instrument (`spot_key_for`), basis-adjusted; FVGs
+  of the wave instrument on the count's timeframe and above (1w counts use 1d FVGs). Names carry no
+  price: "CME gap fill target, <CME trade date> (gap <id>)", "<tf> FVG <UTC time> (gap <id>)",
+  "<tf> target <basis> (<scenario id>)".
+- **Gaps beyond invalidation**: open gaps whose fill target lies beyond the hard level by at most
+  `waves.invalidation_gap_warning_pct` (1%, the gap-proximity alert's distance), stored with the
+  snapshot's invalidation and served as `invalidation.gaps_beyond`, for the planner's warning (#25).
+- **Degree notation** follows the spec's table and #21's web notation exactly (Cycle I–V and
+  lower-case a b c, Primary circled, Intermediate (1) and (A), Minor 1 and A, Minute i and a,
+  Minuette (i) and (a)); a backend test pins the strings to the web module's. Stored labels,
+  positions, rules and own bases stay plain (#21 notates them and needs the plain text for screen
+  readers); the API adds `Wave.notation` and `position_notation` ("wave 3 of (3) in progress"), and
+  foreign bases are written notated with their timeframe ("1d: (5) = 1.618 × (1)").
+- **Trees** are root-to-leaf chains of current counts linked by `parent_id`; score = weighted
+  geometric mean of node scores clamped to [0.01, 1], with `waves.degree_weights` (Cycle 2.0 down to
+  Minuette 1.0, *calibrate*). A chain that stops early is not penalised. Plan filters still read one
+  scenario's confidence on its own timeframe (spec).
+- **Conflicts**: for each pair of adjacent timeframes that have counts (empty ones skipped), when the
+  lower timeframe's top count is not in the best tree through the higher one's top count and the two
+  imply opposite next moves (the next move of an in-progress wave is its direction, of a complete
+  count the opposite of its pattern). The higher side's move is that of its tree's node on the lower
+  timeframe when it has one. Computed at read time.
+- **`GET /analysis/summary`**: per timeframe the shown counts with parents and children, the best
+  tree and the next move; the top trees; conflicts; open gaps in target zones; the invalidation
+  ladder with distances; the price. Computed per request from the stored sets (no cache; the
+  copilot may cache per bar close). `/scenarios/{id}` gains `tree`. A zone gap's `kind` is `cme_gap`
+  or `fvg` (the stored confluence does not say session or maintenance), an FVG's `level` is the
+  middle of its zone, and a confluence reference carries the FVG's timeframe.
+- **Migration** `20261222001700_wave_nesting.sql`: a check that a snapshot is never its own parent
+  and a column comment. No foreign key to `scenario_head`, which already references `scenario`:
+  the two would reference each other.
+- **Engine version** bumped to 0.2.0: targets and scores change, so every scenario gets one
+  rescored snapshot after deploy.
+- **Owner questions, answered** (the first six by the orchestrator, with reversible defaults):
+  (1) degree weights Cycle 2.0 … Minuette 1.0; (2) target weights (parent 1, child 0.5, CME gap 1,
+  FVG 0.5, higher timeframe 0.5); (3) only primary CME gaps count, not daily-maintenance gaps or
+  seed levels; (4) fit-with-parent values, and a count that fits no parent scores 0 on it;
+  (5) Cycle letters are written as #21 writes them, lower case a b c (the planner's capitals were
+  dropped); (6) no penalty for trees that stop early; (7) the 1% distance for gaps beyond
+  invalidation.
+
 ## 2026-12-22 · Gap ledger, statistics and chart overlays for gaps, FVGs and pivots (UI·4, #18)
 
 - **Built on #17's API.** `web/src/lib/gaps.ts` is #17's file; the only change here is the `id` field of `GapQuery` (the work began on its
@@ -126,6 +218,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   5. The ledger's minor switch does not change the saved setting.
   6. Survival curves on a log time axis.
   7. CME daily charts on UTC bars, not CME session bars (`1d_session`).
+
 
 ## 2026-12-22 · Wave search, snapshots and lifecycle (M4·2, #20)
 
