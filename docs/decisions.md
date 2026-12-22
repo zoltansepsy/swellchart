@@ -394,6 +394,84 @@ are the planner's, in place until the owner changes them.
 - **Not built:** session profiles and gap detection (#15), fills across rolls (#16), the archive
   (#11), a chart screen (#14).
 
+## 2026-12-22 · Chart screen (UI·3, #14)
+
+- **No separate mockup** (decided by the orchestrator): the chart is designed from the spec; its stories
+  in both themes and the screenshots stand in for the mockup.
+- **Pickers are the shell's.** The watchlist and timeframe picker (rail, header, market sheet) already
+  set `useUi`; the chart reads them and adds no second picker. The scenario picker comes with #21.
+- **Candles load in two queries.** History is an infinite query (`['candles', key, tf, 'history']`):
+  the latest 1,000 bars first, then 5,000 older bars per page with `end` = the oldest `ts_open` loaded,
+  when the view comes within 200 bars of the oldest one; at most **50,000 bars per chart** (owner
+  decision), after which the left edge is fixed. A small query (`[…, 'recent']`, latest 200 bars) is
+  polled every minute without a live stream and every 5 minutes with one, and after the stream
+  reconnects. If more than 200 bars arrived since the first page, history is reloaded from its first
+  page. Stored bars win over stream bars for closed bars.
+- **A Realtime rejoin skips the history query** (`meta.refetchOnRealtimeReconnect: false`, honoured in
+  `features/live/realtime.ts`): refetching every page of 50,000 bars on each phone wake-up is wasteful;
+  the recent query covers what changed.
+- **Live candles come from public kline streams, no key**, behind one `LiveSource` interface
+  (`features/prices/sources.ts`):
+  - Binance spot (`BTCUSDT@binance-spot`, the wave series):
+    `wss://data-stream.binance.vision/ws/btcusdt@kline_<tf>`; our interval names equal Binance's.
+  - **Bybit perpetual** (owner decision, overriding the plan's "Closed bars"):
+    `wss://stream.bybit.com/v5/public/linear`; after the socket opens we send
+    `{"op":"subscribe","args":["kline.<interval>.BTCUSDT"]}` and `{"op":"ping"}` every 20 s (Bybit
+    drops idle connections). Intervals: 15m→`15`, 1h→`60`, 4h→`240`, 1d→`D`, 1w→`W`. Checked against
+    Bybit's v5 docs (message shape: `topic`, `data[]` with `start`, `open`, `high`, `low`, `close`,
+    `volume`, `confirm`) and against live `/v5/market/kline` data: the `W` bar opens Monday 00:00 UTC,
+    like ours, so 1w is streamed too. Acks and pongs have no kline topic and are ignored.
+  - CME and Bitstamp stay on "Closed bars" (polled every minute).
+  Reconnects back off from 1 s to 30 s with jitter; 30 s without a kline counts as a dead socket; a
+  tab hidden for 60 s closes the socket and showing the tab reopens it; after any reconnect the recent
+  bars are refetched. Trade streams were rejected (tens of messages a second on a phone).
+- **Indicators are computed in the browser**, with the same TradingView definitions as
+  `swellchart/indicators.py` (EMA/RMA seeded with the mean; RSI 50 on a flat market) and the same
+  test vectors. They include the forming bar and cover only the loaded bars, so values near the
+  oldest loaded bar are warm-up and shift when older pages load, as on TradingView. 50,000 bars cost
+  about 11 ms (RSI and MACD).
+- **Panes:** volume (bull or bear at half opacity), RSI(14) on a fixed 0–100 scale with dashed 70 and
+  30 guides, MACD(12,26,9) as line, dashed signal and histogram. **Volume on, RSI and MACD off by
+  default** (owner decision), saved in the browser. Heights are set by dragging the separators
+  (price 3 : 1 each) and are not saved; the separators are not keyboard-operable, the toggles are.
+- **New tokens `indicator` and `indicator-signal`**: neutral greys (owner decision), so indicator
+  lines reuse no colour that already has a meaning (blue and orange are bull and bear in the
+  colour-blind palette); the signal line is also dashed. Both reach 3:1 on the chart background.
+- **Crosshair readout:** OHLC, change % from the previous close, volume, the RSI and MACD values when
+  those panes are on, and "Spike" on a flagged bar (also drawn in the warning colour). Distances to
+  the nearest invalidation, target and gap are measured from the crosshair's price when it is in the
+  price pane, else from the current price (owner decision). The readout moves below the stale banner
+  while it shows, so the banner never covers it and the chart itself never moves.
+- **The current-price tag is the candle series' own last-value label**; the 300 ms flash is on the
+  price in the legend. Other tags go through `PriceTagLayer`: Lightweight Charts' label alignment
+  stacks overlapping tags around the current price, equal prices merge into one tag, and only as
+  many as fit are shown, by priority (invalidation, nearest gap, targets, plan levels).
+- **Times:** intraday bars are labelled in the browser's time zone (24 h); daily and weekly bars by
+  their UTC date, so a bar keeps its own date everywhere.
+- **Overlay layer** (`web/src/features/chart/overlays/README.md`): overlays are React children of the
+  chart that attach series or pane primitives, register readout slots, price tags and summary
+  sentences, and redraw only when their data changes.
+- **Keyboard:** the chart is one tab stop; arrows read bars (announced politely), Shift+arrows
+  scroll, + and − zoom, Home and End jump, Esc clears. A text summary describes the loaded bars.
+- **Theme changes are noticed on `<html>`** (a MutationObserver on `class` and `data-palette`), not
+  through the store, so the chart also follows Storybook's toolbar.
+- **The API compresses responses over 1 kB** (gzip): a synthetic 5,000-bar 15m page drops from about
+  815 kB to 117 kB.
+- **Performance, measured** with `pnpm perf:chart` (Docker, headless Chromium with software
+  rendering, 1440×900, 50,000 15m bars, all panes on, conflation on): first full `setData` (candles,
+  volume, RSI, MACD) 551 ms; a 5,000-bar prepend (full resync of 55,000 bars) 975 ms; scripted pan
+  and zoom for 5 s: median frame 16 ms, p95 22 ms, 5 of 286 frames over 25 ms, one 209 ms long task
+  (the prepend's neighbour). That meets 60 fps (median at the 16.7 ms vsync interval) in this
+  environment; the two full-resync costs are the weak spot and would be the first thing to optimise
+  (for example appending older bars to the indicator series in chunks) if loading older history on
+  a slow phone feels janky.
+- **The chart stays lazy:** a unit test (`src/test/bundle.test.ts`) fails if the shell, stores or lib
+  import the chart, Lightweight Charts or the price streams. Main bundle 282.13 kB gzipped before,
+  282.84 kB after (+0.7 kB: the new store field, tokens and the banner id); chart chunk 53.6 kB →
+  68.5 kB.
+- **Deviation from the plan's screenshot recipe:** the screenshot helper does not move the mouse to
+  (0, 0): Playwright's mouse starts without hovering, and moving it there drew a crosshair.
+
 ## 2026-12-21 · Crypto market data (M1, #9)
 
 - **Sources and history starts**, read from the public endpoints on 2026-12-21: Binance BTCUSDT
