@@ -40,6 +40,9 @@ export interface InstrumentConfig {
   timeframe: Timeframe
 }
 
+/** A crosshair move made by the user on one chart; `null` when it was cleared. */
+export type UserCursorListener = (time: number | null, price: number | null) => void
+
 export interface ControllerOptions {
   container: HTMLElement
   colors: ChartColors
@@ -111,6 +114,10 @@ export class ChartController {
   private frame = 0
   private destroyed = false
   private keyboardCursor = false
+  private readonly userCursorListeners = new Set<UserCursorListener>()
+  private userCursorShown = false
+  /** A user move (it carries `sourceEvent`) is waiting in the frame's coalesced crosshair event. */
+  private pendingUser = false
   private hasOlder = true
   private hasData = false
   private readonly onNearStart: () => void
@@ -740,6 +747,10 @@ export class ChartController {
 
   private readonly onCrosshair = (param: MouseEventParams) => {
     this.pending = param
+    // Lightweight Charts also re-fires crosshairMove after model updates, with a point but no
+    // `sourceEvent`; only a move that carries one is the user's. Remember it across the frame's
+    // coalescing, so a later re-fire cannot hide it.
+    this.pendingUser = this.pendingUser || param.sourceEvent !== undefined
     if (this.frame) return
     this.frame = requestAnimationFrame(() => {
       this.frame = 0
@@ -764,6 +775,8 @@ export class ChartController {
   }
 
   private applyCrosshair(param: MouseEventParams) {
+    const byUser = this.pendingUser
+    this.pendingUser = false
     // Before the early returns below: the pointer can move over an overlay without changing bar.
     this.setHovered(this.hoverOf(param))
     const data = this.feed.data()
@@ -781,6 +794,44 @@ export class ChartController {
     this.cursorTime = time
     this.crosshairPrice = price
     this.keyboardCursor = false
+    this.refreshSnapshots()
+    if (byUser) this.emitUser(time, price)
+    else if (param.point === undefined && this.userCursorShown) this.emitUser(null, null)
+  }
+
+  /**
+   * Crosshair moves made by the user on this chart (pointer or keyboard), at most one per frame;
+   * `null` when the pointer leaves or Escape clears it. Never fired for `followCursor`.
+   */
+  subscribeUserCursor(listener: UserCursorListener): () => void {
+    this.userCursorListeners.add(listener)
+    return () => this.userCursorListeners.delete(listener)
+  }
+
+  private emitUser(time: number | null, price: number | null) {
+    this.userCursorShown = time !== null
+    for (const listener of this.userCursorListeners) listener(time, price)
+  }
+
+  /**
+   * Follows another chart's crosshair: the bar containing `time` (the last bar opening at or
+   * before it), at `price` (or that bar's close). Clears when `time` is null, before the first
+   * bar, or when the bar is outside the visible range (Lightweight Charts would clamp it to the
+   * edge). Never scrolls and never notifies user listeners, so linked charts cannot loop.
+   */
+  followCursor(time: number | null, price: number | null) {
+    if (this.destroyed) return
+    if (time === null) return this.clearCursor()
+    const index = this.indexAtOrBefore(time)
+    const range = this.chart.timeScale().getVisibleLogicalRange()
+    const bar = this.feed.data()[index]
+    if (!bar || !range || index < Math.floor(range.from) || index > Math.ceil(range.to)) {
+      return this.clearCursor()
+    }
+    this.keyboardCursor = true
+    this.cursorTime = bar.time
+    this.crosshairPrice = price
+    this.chart.setCrosshairPosition(price ?? bar.close, bar.time, this.candles)
     this.refreshSnapshots()
   }
 
@@ -841,6 +892,7 @@ export class ChartController {
         const bar = data[next]
         if (!bar) return
         this.showCursorAt(bar.time, { scroll: true })
+        this.emitUser(this.cursorTime, null)
         this.announce(next)
         return
       }
@@ -864,6 +916,7 @@ export class ChartController {
         const visible = range ? range.to - range.from : 50
         time.setVisibleLogicalRange({ from: 0, to: visible })
         this.showCursorAt(data[0]!.time)
+        this.emitUser(this.cursorTime, null)
         this.announce(0)
         return
       }
@@ -871,10 +924,12 @@ export class ChartController {
         if (data.length === 0) return
         time.scrollToRealTime()
         this.showCursorAt(data[data.length - 1]!.time)
+        this.emitUser(this.cursorTime, null)
         this.announce(data.length - 1)
         return
       case 'escape':
         this.clearCursor()
+        this.emitUser(null, null)
         return
     }
   }
