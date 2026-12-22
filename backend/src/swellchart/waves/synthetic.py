@@ -80,7 +80,9 @@ def default_child(pattern: Pattern, wave: int) -> Shape:
     a flat (alternation); a zigzag's A and C impulses, B a zigzag; a flat's A and B zigzags, C an
     impulse."""
     if pattern is Pattern.IMPULSE:
-        return {2: ZigzagShape(), 4: FlatShape()}.get(wave, ImpulseShape())
+        if wave == 2:
+            return ZigzagShape()
+        return FlatShape() if wave == 4 else ImpulseShape()
     if pattern is Pattern.ZIGZAG:
         return ZigzagShape() if wave == 2 else ImpulseShape()
     return ImpulseShape() if wave == 3 else ZigzagShape()

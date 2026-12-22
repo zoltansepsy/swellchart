@@ -251,12 +251,15 @@ def _ratios(count: WaveCount) -> list[float]:
     return d
 
 
+def near(a: float, b: float) -> bool:
+    return abs(a - b) <= 1e-9 * max(abs(a), abs(b), 1e-300)
+
+
 def clear_of_ties(count: WaveCount) -> bool:
     """False when two compared quantities are within 1e-9 of each other (a float coin toss)."""
     y = [math.log(p.price) for p in count.points]
     lens = [y[i] - y[i - 1] for i in range(1, len(y))]
     l1 = lens[0]
-    near = lambda a, b: abs(a - b) <= 1e-9 * max(abs(a), abs(b), 1e-300)  # noqa: E731
     # lengths of the odd waves (rule: wave 3 shortest) and the ratio checks
     odd = lens[0::2]
     if any(near(odd[i], odd[j]) for i in range(len(odd)) for j in range(i + 1, len(odd))):

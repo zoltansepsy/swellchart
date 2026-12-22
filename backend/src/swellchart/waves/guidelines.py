@@ -165,7 +165,7 @@ def guideline_scores(
             if length(3) / l1 < W3_EXTENDED_FROM:
                 best = max(best, fib_closeness(l5 / l1, [W5_EXTENDED], sigma))
             scores[Guideline.W5_LENGTH] = best
-        if done >= 4:
+        if done >= 4 and length(1) > 0 and length(3) > 0:
             scores[Guideline.ALTERNATION] = _alternation(g)
         if done >= 5 and bars is not None:
             scores[Guideline.CHANNEL] = _channel(count, g, bars)

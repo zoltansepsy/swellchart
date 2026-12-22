@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from datetime import timedelta
 
 import polars as pl
@@ -37,7 +38,7 @@ def test_weighted_mean() -> None:
     assert triple.mean == pytest.approx(score_of(ZZ, WaveSettings()).mean)
 
 
-def score_of(prices: list[float], settings: WaveSettings, pattern: Pattern = ZIG) -> Score:
+def score_of(prices: Sequence[float], settings: WaveSettings, pattern: Pattern = ZIG) -> Score:
     count = wave_count(pattern, prices)
     return score(count, validate(count, settings), settings)
 

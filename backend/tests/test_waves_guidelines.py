@@ -291,3 +291,9 @@ def test_bar_context_drops_spikes_and_cuts_at_as_of() -> None:
     assert cut.as_of == T0 + timedelta(hours=40)
     early = BarContext.of(frame, timeframe=Timeframe.H4, as_of=T0 + timedelta(hours=40, minutes=-1))
     assert early.ts[-1] == T0 + timedelta(hours=4 * 8)
+
+
+def test_scoring_a_rejected_count_with_equal_prices_does_not_divide_by_zero() -> None:
+    s = scores(imp([100, 100, 100, 100, 100]))
+    assert G.W2_RETRACE not in s
+    assert G.ALTERNATION not in s
