@@ -14,11 +14,11 @@ import preview from '../../../../.storybook/preview'
 
 const CME = instruments.find((i) => i.key === MTF_INSTRUMENT)!
 
-/** A replay time 60 bars before the end of the step timeframe's domain. */
-function startReplay(stepTf: Timeframe) {
+/** A replay time `back` points before the end of the step timeframe's domain. */
+function startReplay(stepTf: Timeframe, back: number) {
   const bars = mtfBars()[stepTf]
   const domain = replayDomain(withTail(bars, []), stepTf, FIXED_NOW_SECONDS)
-  const time = domain[domain.length - 60]!
+  const time = domain[domain.length - back]!
   useReplay.getState().start(MTF_INSTRUMENT, FIXED_NOW_SECONDS)
   useReplay.getState().setTime(time)
   return time
@@ -35,11 +35,12 @@ const meta = preview.meta({
   },
 })
 
-/** The grid 60 bars before now: the counts are as they stood then, nothing after is drawn. */
+/** The grid four days before now: the counts are as they stood then, nothing after is drawn. */
 export const GridReplay = meta.story({
   beforeEach: () => {
     useUi.setState({ chartLayout: 'grid' })
-    startReplay('1h')
+    // The grid steps on its main timeframe (1d): the time is one of that domain's closes.
+    startReplay('1d', 4)
   },
   render: () => (
     <Providers
@@ -57,7 +58,7 @@ export const GridReplay = meta.story({
 export const SingleReplay = meta.story({
   beforeEach: () => {
     useUi.setState({ layoutMode: 'tablet', chartLayout: 'single', timeframe: '1h' })
-    startReplay('1h')
+    startReplay('1h', 60)
   },
   render: () => (
     <Providers
@@ -74,7 +75,7 @@ export const SingleReplay = meta.story({
 export const SingleReplayPhone = meta.story({
   beforeEach: () => {
     useUi.setState({ layoutMode: 'phone', chartLayout: 'single', timeframe: '1h' })
-    startReplay('1h')
+    startReplay('1h', 60)
   },
   render: () => (
     <Providers

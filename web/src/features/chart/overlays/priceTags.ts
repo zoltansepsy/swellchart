@@ -62,6 +62,7 @@ export class PriceTagLayer implements ISeriesPrimitive {
   private views: readonly ISeriesPrimitiveAxisView[] = []
   private viewKey = ''
   private dirty = true
+  private texts = ''
 
   private readonly getColors: () => ChartColors
   private readonly getFormat: () => (price: number) => string
@@ -113,14 +114,29 @@ export class PriceTagLayer implements ISeriesPrimitive {
     const selected = selectTags(all, maxTagCount(height), current, this.getFormat())
     const format = this.getFormat()
     const colors = this.getColors()
+    const text = (tag: PriceTag) =>
+      tag.label ? `${tag.label} ${format(tag.price)}` : format(tag.price)
+    this.relayout(selected.map(text).join('|'))
     this.views = selected.map((tag) => ({
       coordinate: () => param.series.priceToCoordinate(tag.price) ?? -1,
-      text: () => (tag.label ? `${tag.label} ${format(tag.price)}` : format(tag.price)),
+      text: () => text(tag),
       backColor: () => colors.tone(tag.tone),
       textColor: () => colors.background,
       visible: () => param.series.priceToCoordinate(tag.price) !== null,
       tickVisible: () => true,
     }))
+  }
+
+  /**
+   * Lightweight Charts measures the price scale's width on a full update only, and a primitive's
+   * `requestUpdate` is not one: tags set after the last data change (a replay chart) would be cut
+   * off. So when the tags' texts change, and only then (never on an ordinary tick), ask for a full
+   * update, after this paint.
+   */
+  private relayout(texts: string) {
+    if (texts === this.texts) return
+    this.texts = texts
+    queueMicrotask(() => this.param?.chart.applyOptions({}))
   }
 
   priceAxisViews() {

@@ -2,7 +2,8 @@ import { useCountActions } from '@/features/scenarios/actions'
 import type { ScenarioDetail } from '@/features/scenarios/api'
 import { DIRECTION_ARROW, scenarioTitle } from '@/features/scenarios/format'
 import { RankBadge } from '@/features/scenarios/RankBadge'
-import { treeRows } from '@/features/scenarios/tree'
+import { WaveText } from '@/features/scenarios/WaveText'
+import { nextMove, treeRows } from '@/features/scenarios/tree'
 import { Button } from '@/components/ui/button'
 import { useReplay } from '@/features/mtf/replay/replayStore'
 import { cn } from '@/lib/utils'
@@ -22,6 +23,8 @@ export function ScenarioTreeSection({
   const score = detail.tree?.score ?? null
   const empty = rows.length === 1
   const s = detail.scenario
+  // A backend older than #22 sends no tree: there is nothing to say about one.
+  if (detail.tree === undefined) return null
 
   return (
     <section aria-labelledby="scenario-tree" className="flex flex-col gap-2">
@@ -50,16 +53,24 @@ export function ScenarioTreeSection({
                 )}
               >
                 <RankBadge rank={scenario.rank} />
-                <span className="min-w-0 flex-1 truncate">
-                  {scenarioTitle(scenario)}{' '}
-                  <span aria-hidden className="text-muted-foreground">
-                    {DIRECTION_ARROW[scenario.direction]}
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate">{scenarioTitle(scenario)}</span>
+                    <span className="price text-xs text-muted-foreground">
+                      {scenario.timeframe}
+                    </span>
+                    {role === 'self' && (
+                      <span className="text-xs text-muted-foreground">this count</span>
+                    )}
+                  </span>
+                  <span className="text-xs font-normal text-muted-foreground">
+                    <WaveText text={scenario.position} degree={scenario.degree} capital />
+                  </span>
+                  <span className="text-xs font-normal">
+                    next <span aria-hidden>{DIRECTION_ARROW[nextMove(scenario)]}</span>{' '}
+                    {nextMove(scenario)}
                   </span>
                 </span>
-                <span className="price text-xs text-muted-foreground">{scenario.timeframe}</span>
-                {role === 'self' && (
-                  <span className="text-xs text-muted-foreground">this count</span>
-                )}
               </button>
             </li>
           ))}

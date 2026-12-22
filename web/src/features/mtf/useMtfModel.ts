@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { TF_SECONDS } from '@/features/chart/candles'
-import { stepTimeframe } from '@/features/mtf/replay/domain'
+import { effectiveTime, stepTimeframe } from '@/features/mtf/replay/domain'
 import { replayActiveFor, useReplay } from '@/features/mtf/replay/replayStore'
 import { useReplayDomain } from '@/features/mtf/replay/useReplayDomain'
 import { gridTimeframes } from '@/features/mtf/timeframes'
@@ -25,17 +25,21 @@ import { TIMEFRAMES, useUi } from '@/stores/ui'
 const SCRUB_MS = 150
 
 /**
- * The time to ask the analysis for: a step to the next bar at once, a drag once it rests. The
- * counts drawn are still guarded by the real replay time (`usableAt`).
+ * The time to ask the analysis for: a step to the next bar or a change of step timeframe at once,
+ * a drag once it rests. The counts drawn are still guarded by the real replay time (`usableAt`).
  */
-function useScrubTime(time: number | null, stepSeconds: number): number | null {
-  const [settled, setSettled] = useState(time)
-  const immediate = time === null || settled === null || Math.abs(time - settled) <= stepSeconds
+function useScrubTime(time: number | null, stepTf: Timeframe): number | null {
+  const [settled, setSettled] = useState({ time, stepTf })
+  const immediate =
+    time === null ||
+    settled.time === null ||
+    settled.stepTf !== stepTf ||
+    Math.abs(time - settled.time) <= TF_SECONDS[stepTf]
   useEffect(() => {
-    const id = setTimeout(() => setSettled(time), immediate ? 0 : SCRUB_MS)
+    const id = setTimeout(() => setSettled({ time, stepTf }), immediate ? 0 : SCRUB_MS)
     return () => clearTimeout(id)
-  }, [time, immediate])
-  return immediate ? time : settled
+  }, [time, stepTf, immediate])
+  return immediate ? time : settled.time
 }
 
 /** The selected count, from what is already cached (nothing is fetched for it). */
@@ -89,7 +93,7 @@ export function useMtfModel(instrument: Instrument, grid: boolean): MtfModel {
   const selectedId = selection?.kind === 'scenario' ? selection.id : null
   const tfs = useMemo(() => (grid ? gridTimeframes(main) : [main]), [grid, main])
   const replayActive = useReplay(replayActiveFor(key))
-  const time = useReplay((s) => (replayActive ? s.time : null))
+  const stored = useReplay((s) => (replayActive ? s.time : null))
 
   const stepTf = stepTimeframe({
     selected: findCached(client, key, selectedId),
@@ -97,7 +101,9 @@ export function useMtfModel(instrument: Instrument, grid: boolean): MtfModel {
     main,
   })
   const domain = useReplayDomain(replayActive ? key : null, stepTf, selectedId)
-  const asked = useScrubTime(time, TF_SECONDS[stepTf])
+  // The one replay time everything uses: charts, summary, labels (the replay bar derives the same).
+  const time = stored === null ? null : effectiveTime(domain, stored)
+  const asked = useScrubTime(time, stepTf)
 
   const query = useAnalysisSummary(key, {
     asOf: replayActive ? asked : null,

@@ -49,6 +49,9 @@ MarketReaderDep = Annotated[MarketReader, Depends(get_market_reader)]
 NestReaderDep = Annotated[NestReader, Depends(get_nest_reader)]
 GapReaderDep = Annotated[GapReader, Depends(get_gap_reader)]
 AnalysisStoreDep = Annotated[AnalysisSettingsStore, Depends(get_analysis_settings_store)]
+# How far ahead of the server's clock an `as_of` may be: it is then read as now.
+_CLOCK_SKEW = timedelta(seconds=60)
+
 AsOfReaderDep = Annotated[AsOfReader, Depends(get_as_of_reader)]
 
 NOTE = (
@@ -319,7 +322,8 @@ def analysis_summary(
     counts; they are not probabilities until calibrated.
 
     `as_of` replays: the counts, trees, conflicts and price as stored at that time (floored to the
-    minute), each timeframe's `as_of` clamped to it. `focus` / `focus_tf` add `focus`: the best
+    minute), each timeframe's `as_of` clamped to it. A time more than 60 s ahead of the server's
+    clock is refused (422); one within that is read as now. `focus` / `focus_tf` add `focus`: the best
     tree through one count."""
     if as_of is not None and as_of.tzinfo is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "as_of needs a time zone")
@@ -327,7 +331,12 @@ def analysis_summary(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "focus_tf must be an analysed timeframe"
         )
-    at = as_of.astimezone(UTC).replace(second=0, microsecond=0) if as_of is not None else None
+    at = None
+    if as_of is not None:
+        now = datetime.now(UTC)
+        if as_of > now + _CLOCK_SKEW:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "as_of is in the future")
+        at = min(as_of.astimezone(UTC), now).replace(second=0, microsecond=0)
     settings = AnalysisSettings.from_overrides(analysis.load_overrides())
     found = next((i for i in reader.instruments() if i.key == instrument), None)
     if found is None:

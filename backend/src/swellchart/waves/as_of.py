@@ -44,6 +44,9 @@ _AS_OF_SQL = (
     "and h.tf = any(%(tfs)s) "
     "and h.first_as_of <= %(as_of)s "
     "and (h.left_as_of is null or h.left_as_of > %(as_of)s) "
+    # A count that ended (not current, no `left_as_of`) ended at `h.as_of` with a rank-less
+    # snapshot: from then on it cannot show, so its history is not probed.
+    "and (h.current or h.left_as_of is not null or h.as_of > %(as_of)s) "
     "and s.rank is not null"
 )
 
@@ -117,6 +120,8 @@ class MemoryAsOfReader:
                 continue
             if h.left_as_of is not None and h.left_as_of <= as_of:
                 continue
+            if not h.current and h.left_as_of is None and h.as_of <= as_of:
+                continue  # ended by `as_of`
             times = [t for (i, t) in s.snapshots if i == h.id and t <= as_of]
             if not times:
                 continue

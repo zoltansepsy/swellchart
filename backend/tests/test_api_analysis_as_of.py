@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from urllib.parse import quote
 
@@ -202,3 +202,17 @@ def test_a_not_analysed_instrument_with_as_of(
     body = response.json()
     assert body["analysed"] is False
     assert body["focus"] is None
+
+
+def test_an_as_of_in_the_future_is_422_and_small_clock_skew_reads_as_now(
+    client: TestClient, store: MemoryScenarioStore, trader: Headers
+) -> None:
+    seed(store)
+    path = f"/analysis/summary?instrument={quote(BINANCE.key)}"
+    later = datetime.now(UTC) + timedelta(hours=1)
+    refused = client.get(f"{path}&as_of={iso(later)}", headers=trader)
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "as_of is in the future"
+    skewed = get(client, trader, f"&as_of={iso(datetime.now(UTC) + timedelta(seconds=30))}")
+    now = get(client, trader, f"&as_of={iso(datetime.now(UTC))}")
+    assert skewed["timeframes"] == now["timeframes"]

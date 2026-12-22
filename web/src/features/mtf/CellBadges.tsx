@@ -1,7 +1,7 @@
 import { AlertTriangle } from 'lucide-react'
 
-import { formatBarTime } from '@/features/chart/timeFormat'
 import { conflictLabel, otherSide } from '@/features/mtf/conflicts'
+import { countsText } from '@/features/mtf/replay/text'
 import type { CellCounts } from '@/features/mtf/summary'
 import { DIRECTION_ARROW } from '@/features/scenarios/format'
 import type { Timeframe } from '@/lib/contract'
@@ -42,12 +42,12 @@ export function CellBadges({ tf, main, counts, replayTime, onMakeMain }: CellBad
         </span>
       )}
       {partners.length > 0 && counts && (
-        <span
-          className="inline-flex items-center gap-1 text-xs"
-          aria-label={counts.conflicts.map((c) => conflictLabel(c, tf)).join('. ')}
-        >
+        <span className="inline-flex items-center gap-1 text-xs">
           <AlertTriangle className="size-3 text-warning" aria-hidden />
           <span aria-hidden>vs {partners.join(', ')}</span>
+          <span className="sr-only">
+            {counts.conflicts.map((c) => conflictLabel(c, tf)).join('. ')}
+          </span>
         </span>
       )}
       {counts && !counts.inTree && (
@@ -55,10 +55,7 @@ export function CellBadges({ tf, main, counts, replayTime, onMakeMain }: CellBad
       )}
       {counts === null && <span className="text-xs text-muted-foreground">Not analysed</span>}
       {stale && countsAt !== null && (
-        <span className="text-xs text-muted-foreground">
-          Counts as of {formatBarTime(countsAt, tf, 'UTC')}
-          {tf === '1d' || tf === '1w' ? '' : ' UTC'}
-        </span>
+        <span className="text-xs text-muted-foreground">{countsText(countsAt, tf)}</span>
       )}
     </div>
   )

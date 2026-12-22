@@ -47,7 +47,12 @@ Newest first. Each entry says what was decided, why, and what would change it.
   accompany the icon and the warning colour. Conflicts are #22's (adjacent timeframes only).
 - **Replay cuts at bar closes.** The slider walks the closes of the last 1,000 closed bars of the
   step timeframe (the selected count's timeframe when it is on screen, else the main one), starting
-  at the selected count's first stored snapshot when it is cached, else 100 bars back. At time T
+  where the selected count was first stored when its detail is cached, else 100 bars back. The
+  detail returns the latest 200 snapshots; past that, replay starts at the `created` event, and if
+  that too is older than the latest 200 events, at the oldest snapshot returned (not the count's
+  first). One time T is shown everywhere: the last point of the current step's domain at or before
+  the stored time, so changing the step (another main timeframe or selection) never leaves the
+  charts ahead of the label. At time T
   every chart shows only bars that closed at or before T: **a higher timeframe's bar still forming
   at T is hidden** (its stored OHLC includes later prices); building it from lower-timeframe bars
   is a follow-up. No live tail, at most 5,000 bars before T, and older pages load as needed.
@@ -55,7 +60,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   `GET /analysis/summary?as_of=T`; a cached summary is drawn only if it was asked for a time at or
   before T (so scrubbing back never shows a later one); the forming-bar and feed rules above; gaps,
   FVGs and pivots are not drawn in replay (their stored state is current); the legend says "Replay:
-  bars up to …". Panels, lists and the inspector stay live; only the chart replays.
+  bars up to …" with the instant, or for 1d and 1w steps "bars through …" with the last bar
+  included (a close instant would read as the next day, whose bar is hidden). Panels, lists and the inspector stay live; only the chart replays.
 - **As-of reads need no migration.** `waves/as_of.py` takes, per scenario, the newest snapshot at or
   before T (snapshots are append-only and rank is in the fingerprint), drops counts that ended
   (terminal snapshots have no rank), that had not started, or that had left the top 20 by T, and
@@ -68,6 +74,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   non-spike 1m close before T. The models live next to #22's in `api/analysis.py` and
   `web/src/lib/analysis.ts` (that endpoint's convention), not in `contract.py`. In as-of mode the
   open gaps are those the stored snapshots reference, not a live gap query (which would look ahead).
+  An `as_of` more than 60 s ahead of the server's clock is a 422; within that it is read as now.
 - **Caching.** The live summary: 30 s fresh, refreshed every minute and on scenario events. Replay
   summaries live under their own `replay` key (not invalidated by realtime events, history does not
   change): 5 min fresh, 2 min after last use; the next step is prefetched while playing and
@@ -77,13 +84,16 @@ Newest first. Each entry says what was decided, why, and what would change it.
   and arrow keys work too. The chart surface keeps its own pan and pinch: a swipe there would fight
   them.
 - **The tree in the inspector.** Ancestors (root first), the count, its children (by timeframe and
-  rank, 8 at most), each with its next move in words, and the tree score labelled "a ranking, not a
+  rank, 8 at most), each with its position and next move (arrow and word), and the tree score labelled "a ranking, not a
   probability". From there: "Show on the 2 × 2 grid" (desktop) and "Replay this count".
 - **Bundle.** The grid and replay load as one lazy chunk (`ChartModes`, 16.8 kB, 6.2 kB gzip; the
   inspector's tree adds 2.4 kB raw to the `ScenarioDetails` chunk). Against main, the chart chunk
   (`ChartScreen`) grows by 8.2 kB (2.8 kB gzip: the conflict chip, the mode buttons, the phone
   strip, the summary hook and the replay store) and the main chunk by 0.3 kB (0.1 kB gzip).
   `features/mtf` is in the bundle test's list of directories the main chunk must not contain.
+- **Price-scale width follows the tags.** Lightweight Charts measures the price scale on a full
+  update only, so tags set after the last data change (replay) were cut off. The shared tag layer
+  asks for one when its tags' texts change, never on an ordinary tick.
 - **Performance** (`pnpm perf:grid`, Playwright image, software rendering, worst of three runs).
   Four charts at once, volume pane only, counts off (the counts' own cost is `perf:chart`'s): 50,000
   bars on the 1h and 4h charts, 7,000 on 1d and 1,000 on 1w (more would start before 1970).

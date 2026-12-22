@@ -84,4 +84,23 @@ describe('ScenarioTreeSection', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Replay this count' }))
     expect(useReplay.getState().instrument).toBe(day.instrument)
   })
+
+  it('shows each position and the next move, which can be against the count', () => {
+    // In wave 4 of an upward impulse: the count points up, the next move is down.
+    const wave4 = {
+      ...day,
+      direction: 'up' as const,
+      waves: day.waves.map((w, i) => ({ ...w, confirmed: i < 3 })).slice(0, 4),
+      position: 'Wave 4 in progress',
+    }
+    view(detail({ scenario: wave4 }))
+    const row = within(screen.getByRole('list')).getAllByRole('listitem')[1]!
+    expect(row).toHaveTextContent('next ↓ down')
+    expect(row).toHaveTextContent(/in progress/)
+  })
+
+  it('renders nothing when the backend sends no tree', () => {
+    view(detail({ tree: undefined }))
+    expect(screen.queryByRole('heading', { name: 'Tree' })).not.toBeInTheDocument()
+  })
 })

@@ -1,7 +1,10 @@
 import { AlertTriangle } from 'lucide-react'
-import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
+import { useMemo, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 
+import { withTail } from '@/features/chart/candles'
+import { useCandles } from '@/features/chart/useCandles'
 import { conflictPartners } from '@/features/mtf/conflicts'
+import { effectiveTime, replayDomain } from '@/features/mtf/replay/domain'
 import { replayActiveFor, useReplay } from '@/features/mtf/replay/replayStore'
 import { swipeDirection, type SwipePoint } from '@/features/mtf/swipe'
 import { useAnalysisSummary, usableAt } from '@/features/mtf/summary'
@@ -21,7 +24,16 @@ export function TimeframeSwiper({ instrument }: { instrument: string }) {
   const setTimeframe = useUi((s) => s.setTimeframe)
   const showScenarios = useUi((s) => s.showScenarios)
   const replayActive = useReplay(replayActiveFor(instrument))
-  const time = useReplay((s) => (replayActive ? s.time : null))
+  const stored = useReplay((s) => (replayActive ? s.time : null))
+  const now = useReplay((s) => s.now)
+  // The chart's replay time: a phone steps on the timeframe it shows (the chart's cached bars).
+  const candles = useCandles(replayActive ? instrument : null, timeframe, { live: false })
+  const domain = useMemo(
+    () =>
+      now === null ? [] : replayDomain(withTail(candles.history, candles.recent), timeframe, now),
+    [candles.history, candles.recent, timeframe, now],
+  )
+  const time = stored === null ? null : effectiveTime(domain, stored)
   const query = useAnalysisSummary(instrument, {
     asOf: time,
     focus: null,

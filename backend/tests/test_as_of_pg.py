@@ -20,11 +20,11 @@ def pg(
     env: tuple[ScenarioStore, Instrument],  # noqa: F811
 ) -> tuple[PostgresScenarioStore, Instrument]:
     store, instrument = env
-    if not isinstance(store, PostgresScenarioStore):
-        pytest.skip("the memory variant of the store fixture")
+    assert isinstance(store, PostgresScenarioStore)
     return store, instrument
 
 
+@pytest.mark.parametrize("env", ["postgres"], indirect=True)
 def test_the_postgres_reader_matches_the_memory_reader(
     pg: tuple[PostgresScenarioStore, Instrument],
 ) -> None:
@@ -50,3 +50,20 @@ def test_the_postgres_reader_matches_the_memory_reader(
         assert [(s.id, s.rank, s.as_of) for s in got] == [(s.id, s.rank, s.as_of) for s in want]
         seen += len(got)
     assert seen > 0
+
+    # A count that ended: both readers agree just before and after, and only before shows it.
+    ended = [h for h in mem.heads.values() if not h.current and h.left_as_of is None]
+    assert ended
+    shown_before = 0
+    for head in ended:
+        for t in (head.as_of - STEP, head.as_of, head.as_of + STEP):
+            got = reader.list_as_of(instrument.id, instrument.key, [H4], t)
+            want = memory.list_as_of(instrument.id, instrument.key, [H4], t)
+            assert [(s.id, s.rank, s.as_of) for s in got] == [
+                (s.id, s.rank, s.as_of) for s in want
+            ]
+            if t < head.as_of:
+                shown_before += any(s.as_of < head.as_of for s in got)
+            else:
+                assert head.id not in [s.id for s in got]
+    assert shown_before

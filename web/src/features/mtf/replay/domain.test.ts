@@ -4,6 +4,7 @@ import { TF_SECONDS } from '@/features/chart/candles'
 import {
   REPLAY_DOMAIN_BARS,
   cutIndex,
+  effectiveTime,
   initialReplayTime,
   replayDomain,
   snapIndex,
@@ -99,5 +100,40 @@ describe('initialReplayTime', () => {
   it('has no start for an empty domain, and starts at the first point for a short one', () => {
     expect(initialReplayTime([], undefined)).toBeNull()
     expect(initialReplayTime([5, 6], undefined)).toBe(5)
+  })
+})
+
+describe('effectiveTime', () => {
+  const domain = [100, 200, 300]
+  it('is the last domain point at or before the stored time, never later', () => {
+    expect(effectiveTime(domain, 200)).toBe(200)
+    expect(effectiveTime(domain, 299)).toBe(200)
+    expect(effectiveTime(domain, 9_999)).toBe(300)
+  })
+  it('keeps the stored time when the domain has no point at or before it', () => {
+    expect(effectiveTime(domain, 50)).toBe(50)
+    expect(effectiveTime([], 50)).toBe(50)
+    expect(stepTime(domain, 50, 1)).toBe(100)
+  })
+})
+
+describe('initialReplayTime with a long history', () => {
+  const domain = Array.from({ length: 300 }, (_, i) => 1000 + i * 100)
+  const iso = (seconds: number) => new Date(seconds * 1000).toISOString()
+  const base = fixtureDetail(mtfScenarios()['4h'][0]!)
+  const long = {
+    ...base,
+    history: [{ ...base.history[0]!, as_of: iso(domain[150]!) }],
+    history_has_more: true,
+  }
+  it('starts when the count was created, not at the oldest snapshot returned', () => {
+    const detail = {
+      ...long,
+      events: [{ ts: iso(domain[20]!), type: 'created' as const, payload: {} }],
+    }
+    expect(initialReplayTime(domain, detail)).toBe(domain[20])
+  })
+  it('uses the oldest snapshot returned when the created event is not', () => {
+    expect(initialReplayTime(domain, { ...long, events: [] })).toBe(domain[150])
   })
 })

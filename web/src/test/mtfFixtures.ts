@@ -21,7 +21,9 @@ export function resample(bars: readonly Bar[], tf: Timeframe): Bar[] {
   const step = TF_SECONDS[tf]
   const out: Bar[] = []
   for (const bar of bars) {
-    const time = (Math.floor(bar.time / step) * step) as Bar['time']
+    // Weekly bars open on Monday, as the backend's do (the epoch was a Thursday).
+    const offset = tf === '1w' ? 4 * 86_400 : 0
+    const time = (Math.floor((bar.time - offset) / step) * step + offset) as Bar['time']
     const last = out[out.length - 1]
     if (last && last.time === time) {
       last.high = Math.max(last.high, bar.high)

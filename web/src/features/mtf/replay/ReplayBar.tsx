@@ -2,9 +2,9 @@ import { ChevronLeft, ChevronRight, Pause, Play, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { snapIndex, stepTime } from '@/features/mtf/replay/domain'
+import { effectiveTime, snapIndex, stepTime } from '@/features/mtf/replay/domain'
 import { useReplay, type ReplaySpeed } from '@/features/mtf/replay/replayStore'
-import { replayTimeText } from '@/features/mtf/replay/text'
+import { replayAnnouncement, replayTimeText } from '@/features/mtf/replay/text'
 import { usePlayback } from '@/features/mtf/replay/usePlayback'
 import type { Timeframe } from '@/lib/contract'
 
@@ -42,7 +42,7 @@ export function ReplayBarView({
 }: ReplayBarViewProps) {
   const ready = time !== null && domain.length > 0
   const index = ready ? snapIndex(domain, time) : 0
-  const text = ready ? replayTimeText(domain[index]!, stepTf) : 'Loading…'
+  const text = ready ? replayTimeText(time, stepTf) : 'Loading…'
   const atStart = !ready || index === 0
   const atEnd = !ready || index === domain.length - 1
 
@@ -144,17 +144,18 @@ interface ReplayBarProps {
 
 /** The replay controls on the replay store; the live region speaks after a step or a pause. */
 export function ReplayBar({ domain, stepTf, note, prefetch }: ReplayBarProps) {
-  const time = useReplay((s) => s.time)
+  const stored = useReplay((s) => s.time)
+  const time = stored === null ? null : effectiveTime(domain, stored)
   const playing = useReplay((s) => s.playing)
   const speed = useReplay((s) => s.speed)
   usePlayback(domain, prefetch)
 
   // Spoken after a step and when paused, not on every tick while playing.
-  const at = domain.length > 0 && time !== null ? domain[snapIndex(domain, time)]! : null
+  const at = domain.length > 0 ? time : null
   const announcement =
     playing || at === null
       ? ''
-      : `Replay at ${replayTimeText(at, stepTf)}.${at === domain[domain.length - 1] ? ' End of replay.' : ''}`
+      : `${replayAnnouncement(at, stepTf)}${at >= domain[domain.length - 1]! ? ' End of replay.' : ''}`
 
   return (
     <ReplayBarView

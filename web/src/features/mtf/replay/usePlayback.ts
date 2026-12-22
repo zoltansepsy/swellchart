@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-import { stepTime } from '@/features/mtf/replay/domain'
+import { effectiveTime, stepTime } from '@/features/mtf/replay/domain'
 import { useReplay } from '@/features/mtf/replay/replayStore'
 
 /**
@@ -23,8 +23,9 @@ export function usePlayback(domain: readonly number[], prefetch: (t: number) => 
       const { time, setTime, setPlaying } = useReplay.getState()
       const list = domainRef.current
       if (time === null || list.length === 0) return
-      const next = stepTime(list, time, 1)
-      if (next === time) {
+      const at = effectiveTime(list, time)
+      const next = stepTime(list, at, 1)
+      if (next === at) {
         setPlaying(false)
         return
       }
