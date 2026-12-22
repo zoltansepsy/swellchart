@@ -752,7 +752,7 @@ does not. **This is not met.**
   | impulse, triangle wave 4 | 35 | 34 | 28 | |
   | impulse, triangle wave 4, legs 80% | 34 | 33 | 28 | |
   | impulse, triangle wave 4, legs 62% | 7 | 10 | 5 | E is often no pivot at these thresholds |
-  | leading diagonal | 22 | 18 | 20 | zigzags of fewer pivots score higher |
+  | leading diagonal | 22 | 18 | 20 | zigzags of fewer pivots score higher, often by under 0.005 (see below) |
   | leading diagonal 3-3-3-3-3 | 25 | 20 | 23 | the same |
   | ending diagonal | 22 | 15 | 20 | the same |
   | double zigzag, X 85% | 23 | 25 | 21 | |
@@ -760,6 +760,12 @@ does not. **This is not met.**
   | double zigzag, X 50% | 0 | 0 | 0 | the same four prices as a zigzag, which scores higher and takes the place (the points are top 3 in 39) |
   | double three, X 60% | 0 | 0 | 0 | the legs guideline (0.618, 1, 1.618) scores Y = 0.9 × W near 0 |
   | triple three | 0 | 0 | 0 | the same, with Y and Z = 0.8 × W |
+
+  Ranking by the exact score costs the diagonals most. With the earlier "equal to the
+  hundredth" rule the three diagonal rigs were 31, 31 and 24 on the gate seeds and 22, 28 and
+  24 on the others: a diagonal is capped at 0.75 and a zigzag of some of its pivots often scores
+  a few thousandths more. The exact order keeps rank 1 the highest likelihood; calibrating the
+  diagonal guidelines (M7) is the way to win these back.
 
   The last two point at `combination_legs`, an assumption of ours with no source. It is left as
   is rather than fitted to synthetic shapes; M7's calibration should decide it. What would
