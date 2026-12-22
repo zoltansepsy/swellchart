@@ -12,6 +12,7 @@ Exit codes: 0 done, 1 a run failed, 2 usage (unknown key, key without a session 
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from collections import Counter
 from collections.abc import Callable
@@ -22,18 +23,21 @@ from zoneinfo import ZoneInfo
 from swellchart.data.cme import CME_MBT, product_for
 from swellchart.data.frame import Instrument
 from swellchart.data.sessions import CT, SessionCalendar
-from swellchart.data.store import MarketReader
+from swellchart.data.store import MarketReader, PostgresCandleStore
 from swellchart.domain import InstrumentKind, Timeframe
 from swellchart.gaps.job import (
     LIVE_RESCAN,
+    MinuteSource,
     RunReport,
     SessionGapDetector,
+    StoreMinutes,
     history_chunks,
     run_history,
 )
 from swellchart.gaps.store import GapStore
 from swellchart.settings import AnalysisSettings
 
+log = logging.getLogger(__name__)
 _MIN = timedelta(minutes=1)
 
 
@@ -48,32 +52,42 @@ class GapsCliDeps:
 
 
 def default_gaps_deps() -> GapsCliDeps:
-    # TODO(#11): once the Parquet archive (#45) is merged, history ranges older than the 90 days in
-    # Postgres read through `history_from_env()` (never inside `apply` or a transaction).
     from swellchart.data.backfill import utcnow
     from swellchart.data.cme_store import PostgresCmeStore
     from swellchart.data.session_store import load_session_calendar
     from swellchart.data.store import PostgresCandleStore
-    from swellchart.gaps.job import StoreMinutes
     from swellchart.gaps.store import PostgresGapStore
     from swellchart.worker.jobs import load_analysis_settings
 
     candles, cme, store = PostgresCandleStore(), PostgresCmeStore(), PostgresGapStore()
-    return GapsCliDeps(
-        load_session_calendar,
-        candles,
-        lambda calendar: SessionGapDetector(
+
+    def detector(calendar: SessionCalendar) -> SessionGapDetector:
+        return SessionGapDetector(
             calendar,
-            StoreMinutes(candles),
+            _history_minutes(candles),
             cme,
             store,
             load_analysis_settings,
             candles.instruments,
-        ),
-        store,
-        load_analysis_settings,
-        utcnow,
+        )
+
+    return GapsCliDeps(
+        load_session_calendar, candles, detector, store, load_analysis_settings, utcnow
     )
+
+
+def _history_minutes(candles: PostgresCandleStore) -> MinuteSource:
+    """Postgres plus the Parquet archive (#11), so ranges older than the 90 days in Postgres read
+    too. The detector reads before it writes and never inside a transaction, which is what
+    `OneMinuteHistory` requires (it opens its own pool connections). Without the archive's storage
+    settings it falls back to Postgres only."""
+    from swellchart.data.history import history_from_env
+
+    try:
+        return history_from_env()
+    except Exception as exc:
+        log.warning("The 1m archive is not available (%s): reading Postgres only", exc)
+        return StoreMinutes(candles)
 
 
 def add_gaps_parser(

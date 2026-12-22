@@ -74,6 +74,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
     first run emits `formed` for every primary gap of the past 7 days.
   - A history chunk that starts inside a closure (1 January, a weekend 1st) reads from before the
     closure, so history stores the same rows as the live path.
+- **`gaps history` reads the Parquet archive** (#11, `OneMinuteHistory`: Postgres first, then the
+  archive) so ranges older than the 90 days in Postgres work; without the archive's storage
+  settings it logs a warning and reads Postgres only. The worker keeps reading Postgres (its window
+  is 7 days). The detector reads before it writes, never inside a transaction.
 - **Basis at formation** is the first price after minus spot at the same minute. Spot is the open of
   the `data.wave_series_btc` bar at that minute (BTCUSDT on Binance by default, so the basis includes
   the small USDT/USD spread), else the newest close in the 5 minutes before, else null. ES, NQ, GC and
