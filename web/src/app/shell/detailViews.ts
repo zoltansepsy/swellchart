@@ -1,7 +1,6 @@
 import { lazy, type ComponentType } from 'react'
 
 import { GapDetailsView } from '@/app/shell/lazyViews'
-import { PlanDetailsPlaceholder } from '@/app/shell/placeholders'
 import type { SelectionKind } from '@/stores/ui'
 
 export interface DetailView {
@@ -16,8 +15,12 @@ const ScenarioDetails = lazy(() =>
   import('@/features/scenarios/ScenarioDetails').then((m) => ({ default: m.ScenarioDetails })),
 )
 
+const PlanDetails = lazy(() =>
+  import('@/features/plans/PlanDetails').then((m) => ({ default: m.PlanDetails })),
+)
+
 export const DETAIL_VIEWS: Record<SelectionKind, DetailView> = {
   scenario: { title: 'Scenario', Component: ScenarioDetails }, // #21
-  plan: { title: 'Trade plan', Component: PlanDetailsPlaceholder }, // #27
+  plan: { title: 'Trade plan', Component: PlanDetails }, // #27
   gap: { title: 'Gap', Component: GapDetailsView }, // #18
 }
