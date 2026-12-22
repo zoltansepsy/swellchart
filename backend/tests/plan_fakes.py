@@ -12,15 +12,19 @@ import polars as pl
 from swellchart.domain import (
     Degree,
     Direction,
+    EntryKind,
     InvalidationTrigger,
     Pattern,
     PivotKind,
     ScenarioStatus,
     Sensitivity,
+    SetupType,
+    Side,
     Timeframe,
 )
 from swellchart.planner.exchange import BYBIT_BTCUSDT_PERP
-from swellchart.planner.plans import Basis, PlanContext
+from swellchart.planner.plans import Basis, PlanContext, PlanDraft, Skip, make_plan
+from swellchart.planner.setups import Setup
 from swellchart.settings import PriceScale, RiskSettings
 from swellchart.swings.model import Pivot
 from swellchart.waves.model import WaveCount
@@ -184,3 +188,41 @@ def context(**overrides: Any) -> PlanContext:
 
 
 TICK = Decimal("0.1")
+
+
+def long_setup(
+    *,
+    confidence: float = 0.6,
+    entry: float = 103.82,
+    stop_level: float = 100.0,
+    zones: tuple[Zone, ...] = (Zone(113.82, 114.5, ("3 = 1 × 1",), 1.0),),
+    kind: EntryKind = EntryKind.LIMIT,
+    gaps: tuple[GapRef, ...] = (),
+) -> Setup:
+    s = snapshot(
+        Pattern.IMPULSE, Direction.UP, [100, 110, 104], confidence=confidence, gaps_beyond=gaps
+    )
+    return Setup(
+        s,
+        SetupType.WAVE_3,
+        Side.LONG,
+        kind,
+        entry,
+        (102.14, 105.0) if kind is EntryKind.LIMIT else None,
+        "rule",
+        stop_level,
+        "start of wave 1",
+        zones,
+        2 if kind is EntryKind.LIMIT else None,
+        3,
+    )
+
+
+def plan(setup: Setup | None = None, **ctx: object) -> PlanDraft | Skip:
+    return make_plan(setup or long_setup(), risk(account_equity_usd=10_000), 10_000, context(**ctx))
+
+
+def draft(setup: Setup | None = None, **ctx: object) -> PlanDraft:
+    result = plan(setup, **ctx)
+    assert isinstance(result, PlanDraft), result
+    return result

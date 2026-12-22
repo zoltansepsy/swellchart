@@ -14,7 +14,6 @@ from swellchart.domain import (
     GapKind,
     Pattern,
     ScenarioStatus,
-    SetupType,
     Side,
     Timeframe,
 )
@@ -29,52 +28,25 @@ from swellchart.planner.plans import (
     perp_basis,
     to_tick,
 )
-from swellchart.planner.setups import Setup
 from swellchart.planner.sizing import stop_price
 from swellchart.waves.position import Zone
 from swellchart.waves.refs import GapRef
 from swellchart.waves.trees import Conflict
-from tests.plan_fakes import HOUR, T0, bars, context, flat_rows, minutes, risk, snapshot
+from tests.plan_fakes import (
+    HOUR,
+    T0,
+    bars,
+    context,
+    draft,
+    flat_rows,
+    long_setup,
+    minutes,
+    plan,
+    risk,
+    snapshot,
+)
 
 END = T0 + 40 * HOUR
-
-
-def long_setup(
-    *,
-    confidence: float = 0.6,
-    entry: float = 103.82,
-    stop_level: float = 100.0,
-    zones: tuple[Zone, ...] = (Zone(113.82, 114.5, ("3 = 1 × 1",), 1.0),),
-    kind: EntryKind = EntryKind.LIMIT,
-    gaps: tuple[GapRef, ...] = (),
-) -> Setup:
-    s = snapshot(
-        Pattern.IMPULSE, Direction.UP, [100, 110, 104], confidence=confidence, gaps_beyond=gaps
-    )
-    return Setup(
-        s,
-        SetupType.WAVE_3,
-        Side.LONG,
-        kind,
-        entry,
-        (102.14, 105.0) if kind is EntryKind.LIMIT else None,
-        "rule",
-        stop_level,
-        "start of wave 1",
-        zones,
-        2 if kind is EntryKind.LIMIT else None,
-        3,
-    )
-
-
-def plan(setup: Setup | None = None, **ctx: object) -> PlanDraft | Skip:
-    return make_plan(setup or long_setup(), risk(account_equity_usd=10_000), 10_000, context(**ctx))
-
-
-def draft(setup: Setup | None = None, **ctx: object) -> PlanDraft:
-    result = plan(setup, **ctx)
-    assert isinstance(result, PlanDraft), result
-    return result
 
 
 def test_the_basis_is_the_newest_common_minute() -> None:
