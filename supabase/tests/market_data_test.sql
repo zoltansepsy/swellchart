@@ -18,9 +18,11 @@ select results_eq(
   'the nine v1 instruments are loaded with checked tick sizes and multipliers'
 );
 
-select is_empty(
-  $$select 1 from instrument where session_profile_id is not null$$,
-  'no instrument has a session profile before M2'
+select results_eq(
+  $$select key from instrument where session_profile_id is not null order by key$$,
+  $$values ('BTC@cme-continuous'::text), ('CL@cme-continuous'), ('ES@cme-continuous'),
+    ('GC@cme-continuous'), ('MBT@cme-continuous'), ('NQ@cme-continuous')$$,
+  'only the six CME continuous series have session profiles (#15)'
 );
 
 select ok(
