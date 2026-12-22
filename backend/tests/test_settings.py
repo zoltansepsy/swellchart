@@ -173,6 +173,35 @@ def test_score_prior_weight_default_and_bounds() -> None:
             WaveSettings(score_prior_weight=bad)
 
 
+def test_nesting_and_confluence_defaults_and_bounds() -> None:
+    w = WaveSettings()
+    assert w.degree_weights == {
+        Degree.CYCLE: 2.0,
+        Degree.PRIMARY: 1.8,
+        Degree.INTERMEDIATE: 1.6,
+        Degree.MINOR: 1.4,
+        Degree.MINUTE: 1.2,
+        Degree.MINUETTE: 1.0,
+    }
+    assert (w.target_weight_parent, w.target_weight_child) == (1.0, 0.5)
+    assert (w.confluence_weight_cme_gap, w.confluence_weight_fvg) == (1.0, 0.5)
+    assert w.confluence_weight_higher_tf == 0.5
+    assert w.invalidation_gap_warning_pct == 0.01
+    for field in (
+        "target_weight_parent",
+        "target_weight_child",
+        "confluence_weight_cme_gap",
+        "confluence_weight_fvg",
+        "confluence_weight_higher_tf",
+        "invalidation_gap_warning_pct",
+    ):
+        for bad in (-0.1, float("inf"), float("nan")):
+            with pytest.raises(ValidationError):
+                WaveSettings(**{field: bad})
+    with pytest.raises(ValidationError):
+        WaveSettings(degree_weights={Degree.CYCLE: -1.0})
+
+
 def test_size_bucket_defaults() -> None:
     assert AnalysisSettings().gaps.size_buckets_pct == [0.001, 0.0025, 0.005, 0.01, 0.02, 0.05]
 

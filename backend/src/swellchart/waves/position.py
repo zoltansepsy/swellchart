@@ -18,6 +18,7 @@ from swellchart.domain import Direction, InvalidationTrigger, Pattern, PivotKind
 from swellchart.settings import WaveSettings
 from swellchart.waves.measure import Geometry
 from swellchart.waves.model import PivotLike, WaveCount
+from swellchart.waves.refs import ConfluenceRef
 from swellchart.waves.rules import FLAT_MAX_B_RETRACEMENT
 
 Side = Literal["below", "above"]
@@ -66,7 +67,8 @@ class Zone:
     low: float
     high: float
     basis: tuple[str, ...]
-    strength: float = 1.0  # one per zone until #22 weights clusters
+    strength: float = 1.0  # the sum of the member and confluence weights (#22)
+    confluence: tuple[ConfluenceRef, ...] = ()  # open gaps and higher-timeframe targets in it
 
 
 def _side(count: WaveCount) -> Side:

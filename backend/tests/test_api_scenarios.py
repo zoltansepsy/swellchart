@@ -9,10 +9,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from swellchart.data.store import get_market_reader
+from swellchart.gaps.read_store import get_gap_reader
 from swellchart.settings import WaveSettings
 from swellchart.waves.store import MemoryScenarioStore, get_scenario_store
 from tests.conftest import Headers
 from tests.data_fakes import BINANCE, MemoryCandleStore
+from tests.gap_read_fakes import MemoryGapReader
 from tests.test_waves_lifecycle import IMPULSE, Harness
 
 
@@ -22,6 +24,7 @@ def harness(client: TestClient) -> Harness:
     app.dependency_overrides[get_market_reader] = lambda: MemoryCandleStore()
     h = Harness()
     store: MemoryScenarioStore = h.store
+    app.dependency_overrides[get_gap_reader] = lambda: MemoryGapReader()
     app.dependency_overrides[get_scenario_store] = lambda: store
     return h
 

@@ -1,0 +1,297 @@
+"""Target zones: every projection of the wave in progress (the count's own, its parent's and its
+child's) clustered into zones, with named confluence (spec: Targets, invalidation and confluence).
+Pure functions; prices are written once for an upward wave and mirrored by `up`.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from swellchart.data.sessions import CT
+from swellchart.domain import Degree, Direction, GapKind, Pattern, Timeframe
+from swellchart.settings import WaveSettings
+from swellchart.waves import notation
+from swellchart.waves.measure import Geometry
+from swellchart.waves.model import WaveCount
+from swellchart.waves.position import (
+    IMPULSE_W3_RATIOS,
+    IMPULSE_W5_FROM_03,
+    IMPULSE_W5_RATIOS,
+    MAX_ZONES,
+    WAVE_C_RATIOS,
+    Level,
+    Zone,
+)
+from swellchart.waves.refs import ConfluenceKind, ConfluenceRef, GapLevel, GapRef, RawGap
+
+MemberSource = Literal["own", "parent", "child"]
+_SOURCE_ORDER: dict[MemberSource, int] = {"own": 0, "parent": 1, "child": 2}
+_KIND_ORDER: dict[ConfluenceKind, int] = {"cme_gap": 0, "fvg": 1, "higher_tf": 2}
+_REL = 1e-9
+
+# Retracement projections as (ratio, preference weight) (spec: Target zones, step 1: "0.236 to
+# 0.786 retracements"). #23 extends it.
+RETRACEMENTS: dict[tuple[Pattern, int], tuple[tuple[float, float], ...]] = {
+    (Pattern.IMPULSE, 2): ((0.382, 0.5), (0.5, 1.0), (0.618, 1.0), (0.786, 0.5)),
+    (Pattern.IMPULSE, 4): ((0.236, 1.0), (0.382, 1.0), (0.5, 0.5)),
+    (Pattern.ZIGZAG, 2): ((0.382, 1.0), (0.5, 1.0), (0.618, 1.0), (0.786, 1.0)),
+}
+FLAT_B_EXTRA = ((1.0, 1.0), (1.236, 0.5), (1.382, 0.5))
+
+
+@dataclass(frozen=True, slots=True)
+class Member:
+    """One projected price with its weight."""
+
+    price: float
+    weight: float
+    basis: str
+    source: MemberSource
+
+
+@dataclass(frozen=True, slots=True)
+class Item:
+    """A confluence candidate: a gap level or a higher timeframe's projection."""
+
+    kind: ConfluenceKind
+    ref: str
+    name: str
+    weight: float
+    price: float | None
+    low: float | None
+    high: float | None
+    raw_price: float | None
+    tf: Timeframe | None = None  # an FVG's timeframe
+    gap_kind: GapKind | None = None
+
+
+def own_members(
+    count: WaveCount, settings: WaveSettings, source: MemberSource = "own"
+) -> list[Member]:
+    """The projections of the wave in progress, with their preference weights. Prices follow
+    the count's scale like `position.projections`."""
+    if not count.last_in_progress:
+        return []
+    k = count.waves
+    g = Geometry.of(count)
+    y = g.y
+    out: list[Member] = []
+
+    def add(price: float, weight: float, basis: str) -> None:
+        out.append(Member(price, weight, basis, source))
+
+    def forward(base: float, ratio: float, length: float, basis: str) -> None:
+        add(g.price(base + ratio * length), 1.0, basis)
+
+    def retrace(
+        base: float, length: float, label: str, ref: str, ratios: Sequence[tuple[float, float]]
+    ) -> None:
+        for ratio, weight in ratios:
+            add(g.price(base - ratio * length), weight, f"{label} = {ratio:g} × {ref}")
+
+    if count.pattern is Pattern.IMPULSE:
+        if k == 3:
+            for r in IMPULSE_W3_RATIOS:
+                forward(y[2], r, g.length(1), f"3 = {r:g} × 1")
+        elif k == 5:
+            for r in IMPULSE_W5_RATIOS:
+                forward(y[4], r, g.length(1), f"5 = {r:g} × 1")
+            for r in IMPULSE_W5_FROM_03:
+                forward(y[4], r, y[3] - y[0], f"5 = {r:g} × (0→3)")
+        elif k == 2:
+            retrace(y[1], g.length(1), "2", "1", RETRACEMENTS[(Pattern.IMPULSE, 2)])
+        elif k == 4:
+            retrace(y[3], g.length(3), "4", "3", RETRACEMENTS[(Pattern.IMPULSE, 4)])
+        return out
+    if k == 3:
+        for r in WAVE_C_RATIOS:
+            forward(y[2], r, g.length(1), f"C = {r:g} × A")
+    elif k == 2 and count.pattern is Pattern.ZIGZAG:
+        retrace(y[1], g.length(1), "B", "A", RETRACEMENTS[(Pattern.ZIGZAG, 2)])
+    elif k == 2 and count.pattern is Pattern.FLAT:
+        low = settings.flat_min_b_retracement
+        ratios = [(low, 1.0), *(r for r in FLAT_B_EXTRA if not math.isclose(r[0], low))]
+        retrace(y[1], g.length(1), "B", "A", ratios)
+    return out
+
+
+def foreign_members(
+    count: WaveCount,
+    degree: Degree,
+    tf: Timeframe,
+    source: MemberSource,
+    weight: float,
+    settings: WaveSettings,
+) -> list[Member]:
+    """Another timeframe's projections: notated in their own degree and prefixed with their
+    timeframe (so the web's own-basis formatter leaves them as written)."""
+    return [
+        Member(m.price, m.weight * weight, f"{tf.value}: {notation.basis(m.basis, degree)}", source)
+        for m in own_members(count, settings, source)
+    ]
+
+
+def cluster_width(price: float, atr: float | None, settings: WaveSettings) -> float:
+    """max(min_pct × price, atr_multiple × ATR); the percent term alone without an ATR."""
+    width = settings.target_cluster_min_pct * price
+    if atr is not None:
+        width = max(width, settings.target_cluster_atr_multiple * atr)
+    return width
+
+
+def _within(span: float, width: float) -> bool:
+    return span <= width * (1 + _REL) + 1e-12
+
+
+@dataclass(frozen=True, slots=True)
+class _Cluster:
+    low: float
+    high: float
+    members: tuple[Member, ...]
+
+
+def _windows(
+    members: Sequence[Member], atr: float | None, settings: WaveSettings
+) -> list[list[Member]]:
+    return [
+        [
+            m
+            for m in members
+            if m.price >= a.price
+            and _within(m.price - a.price, cluster_width(a.price, atr, settings))
+        ]
+        for a in members
+    ]
+
+
+def _clusters(
+    members: Sequence[Member], start: float, up: bool, atr: float | None, settings: WaveSettings
+) -> list[_Cluster]:
+    """Strongest window first; every cluster spans at most the cluster width."""
+    remaining = sorted(members, key=lambda m: (m.price, m.basis))
+    out: list[_Cluster] = []
+
+    def near(window: Sequence[Member]) -> float:
+        edge = window[0].price if up else window[-1].price
+        return abs(edge - start)
+
+    while remaining:
+        best = min(
+            _windows(remaining, atr, settings),
+            key=lambda w: (-round(sum(m.weight for m in w), 9), -len(w), near(w), w[0].price),
+        )
+        out.append(_Cluster(best[0].price, best[-1].price, tuple(best)))
+        gone = {id(m) for m in best}
+        remaining = [m for m in remaining if id(m) not in gone]
+    return out
+
+
+def _matches(item: Item, c: _Cluster, atr: float | None, settings: WaveSettings) -> bool:
+    if item.kind == "fvg":
+        if item.low is None or item.high is None:
+            return False
+        width = cluster_width(c.low, atr, settings)
+        return item.low <= c.low + width * (1 + _REL) and item.high >= c.high - width * (1 + _REL)
+    if item.price is None:
+        return False
+    low = min(c.low, item.price)
+    return _within(max(c.high, item.price) - low, cluster_width(low, atr, settings))
+
+
+def _ref(item: Item) -> ConfluenceRef:
+    return ConfluenceRef(
+        item.kind,
+        item.ref,
+        item.name,
+        item.weight,
+        item.price,
+        item.low,
+        item.high,
+        item.raw_price,
+        item.tf,
+        item.gap_kind,
+    )
+
+
+def _confluence_key(r: ConfluenceRef) -> tuple[int, float, str]:
+    price = r.price if r.price is not None else (r.low if r.low is not None else 0.0)
+    return (_KIND_ORDER[r.kind], price, r.ref)
+
+
+def cluster_targets(
+    members: Sequence[Member],
+    items: Sequence[Item],
+    *,
+    start: float,
+    up: bool,
+    atr: float | None,
+    settings: WaveSettings,
+) -> tuple[Zone, ...]:
+    """Up to `MAX_ZONES` zones, the strongest chosen first and then ordered nearest first."""
+    ahead = [m for m in members if (m.price > start if up else m.price < start)]
+    scored: list[tuple[float, int, float, float, Zone]] = []
+    for c in _clusters(ahead, start, up, atr, settings):
+        refs = sorted(
+            (_ref(i) for i in items if _matches(i, c, atr, settings)), key=_confluence_key
+        )
+        strength = round(sum(m.weight for m in c.members) + sum(r.weight for r in refs), 6)
+        ordered = sorted(c.members, key=lambda m: (_SOURCE_ORDER[m.source], m.price, m.basis))
+        zone = Zone(c.low, c.high, tuple(m.basis for m in ordered), strength, tuple(refs))
+        distance = abs((c.low if up else c.high) - start)
+        scored.append((strength, len(c.members), distance, c.low, zone))
+    top = sorted(scored, key=lambda t: (-t[0], -t[1], t[2], t[3]))[:MAX_ZONES]
+    top.sort(key=lambda t: (t[2], t[3]))
+    return tuple(t[4] for t in top)
+
+
+# Names and gaps -------------------------------------------------------------------------------
+
+
+def cme_trade_date(formed_at: datetime) -> str:
+    """The CME trade date of a gap's formation: Sunday's 17:00 CT reopen belongs to Monday."""
+    return (formed_at.astimezone(ZoneInfo(CT)) + timedelta(hours=7)).date().isoformat()
+
+
+def gap_name(gap: RawGap) -> str:
+    """ "CME gap fill target, 2025-10-13 (gap 12)", "1h FVG 2025-10-13 08:00 UTC (gap 12)". No
+    price in it: the basis drifts, the name must not."""
+    if gap.kind.value == "fvg":
+        tf = gap.tf.value if gap.tf is not None else "?"
+        stamp = gap.formed_at.strftime("%Y-%m-%d %H:%M")
+        return f"{tf} FVG {stamp} UTC (gap {gap.gap_id})"
+    return f"CME gap fill target, {cme_trade_date(gap.formed_at)} (gap {gap.gap_id})"
+
+
+def higher_name(tf: Timeframe, degree: Degree, basis: str, scenario_id: str) -> str:
+    return f"{tf.value} target {notation.basis(basis, degree)} ({scenario_id})"
+
+
+def gaps_beyond(level: Level, gaps: Sequence[GapLevel], pct: float) -> tuple[GapRef, ...]:
+    """Open gaps whose fill target lies beyond the hard invalidation level, within `pct` of it
+    (spec: Gap module › Links to the wave engine). Nearest first."""
+    out: list[GapRef] = []
+    for g in gaps:
+        gap = g.gap
+        if level.side == "below":
+            beyond = g.price < level.price
+            inside = g.price >= level.price * (1 - pct) * (1 - _REL)
+        else:
+            beyond = g.price > level.price
+            inside = g.price <= level.price * (1 + pct) * (1 + _REL)
+        if beyond and inside:
+            out.append(
+                GapRef(
+                    gap.gap_id, gap.kind, g.name, g.price, abs(g.price - level.price) / level.price
+                )
+            )
+    out.sort(key=lambda r: (r.distance_pct, r.gap_id))
+    return tuple(out)
+
+
+def wave_goes_up(count: WaveCount) -> bool:
+    return count.wave_direction(count.waves) is Direction.UP

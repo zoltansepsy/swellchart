@@ -12,7 +12,7 @@ from swellchart.domain import Guideline, Pattern, Timeframe
 from swellchart.settings import WaveSettings
 from swellchart.waves.guidelines import BarContext
 from swellchart.waves.rules import validate
-from swellchart.waves.scoring import Penalty, Score, evaluate, score
+from swellchart.waves.scoring import Penalty, Score, combine, evaluate, score, with_extra
 from swellchart.waves.subwaves import SubwaveChecker
 from tests.wave_fakes import T0, finer, wave_count
 
@@ -95,6 +95,28 @@ def test_extra_guidelines() -> None:
     for bad in (-0.01, 1.01):
         with pytest.raises(ValueError, match="between 0 and 1"):
             score(count, v, s, extra={G.W2_RETRACE: bad})
+
+
+def test_with_extra_is_the_same_as_scoring_with_extra() -> None:
+    s = WaveSettings()
+    count = wave_count(ZIG, ZZ)
+    v = validate(count, s)
+    extra = {G.FIT_WITH_PARENT: 0.25, G.GAP_CONFLUENCE: 1.0}
+    assert with_extra(score(count, v, s), extra, s) == score(count, v, s, extra=extra)
+    base = score(count, v, s)
+    assert with_extra(base, {}, s) == base
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        with_extra(base, {G.FIT_WITH_PARENT: 1.5}, s)
+
+
+def test_combine_numbers_with_the_prior() -> None:
+    s = WaveSettings(score_prior_weight=2)
+    assert combine({G.W2_RETRACE: 0.8}, {}, s).value == pytest.approx(0.6)
+    assert combine({G.W2_RETRACE: 0.8, G.FIT_WITH_PARENT: 1.0}, {}, s).value == pytest.approx(0.7)
+    assert combine({G.W2_RETRACE: 0.8, G.FIT_WITH_PARENT: 0.0}, {}, s).value == pytest.approx(0.45)
+    penalised = combine({G.W2_RETRACE: 0.8}, {Penalty.RUNNING_FLAT: 0.25}, s)
+    assert penalised.value == pytest.approx(0.35)
+    assert penalised.mean == pytest.approx(0.6)
 
 
 def test_evaluate_rejected_and_accepted() -> None:

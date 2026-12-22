@@ -32,12 +32,26 @@ export interface Wave {
   start: WavePoint
   end: WavePoint
   confirmed?: boolean
+  /** `label` in the degree's notation, e.g. "(3)". Absent on older payloads. */
+  notation?: string | null
+}
+
+/** An open gap whose fill target lies just beyond the invalidation price (backend: InvalidationGap). */
+export interface InvalidationGap {
+  gap_id: number
+  kind: 'cme_session' | 'maintenance' | 'fvg'
+  name: string
+  /** The fill target; the spot equivalent for CME gaps (approximate). */
+  price: number
+  /** Beyond the invalidation price, as a fraction of it. */
+  distance_pct: number
 }
 
 export interface Invalidation {
   price: number
   rule: string
   trigger: 'trade_through' | 'close_beyond'
+  gaps_beyond?: InvalidationGap[]
 }
 
 export interface TargetZone {
@@ -55,6 +69,8 @@ export interface Scenario {
   pattern: Pattern
   direction: Direction
   position: string
+  /** The position in the degree's notation, e.g. "wave 3 of (3) in progress". */
+  position_notation?: string | null
   waves: Wave[]
   invalidation: Invalidation
   targets: TargetZone[]

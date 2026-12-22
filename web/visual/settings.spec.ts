@@ -61,6 +61,14 @@ const SHOTS: Shot[] = [
     ready: lazySection('Analysis settings', (page) => page.getByRole('tablist')),
   },
   {
+    story: 'settings-screen--analysis-waves',
+    viewports: DESKTOP,
+    themes: DARK,
+    ready: async (page) => {
+      await page.getByText('Nesting and confluence').first().waitFor()
+    },
+  },
+  {
     story: 'settings-screen--members',
     viewports: BOTH,
     themes: THEMES,

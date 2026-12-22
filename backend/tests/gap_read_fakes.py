@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 
 from swellchart.gaps.seed import SeedRow, diff_seed
@@ -83,6 +83,7 @@ class MemoryGapReader:
         self.list_calls: list[tuple[GapFilter, int, int]] = []
         self.observation_calls: list[tuple[GapFilter, datetime]] = []
         self.seed_calls: list[tuple[int, datetime, datetime]] = []
+        self.open_calls: list[set[int]] = []
 
     def list_gaps(self, f: GapFilter, *, limit: int, offset: int) -> GapPage:
         self.list_calls.append((f, limit, offset))
@@ -119,3 +120,11 @@ class MemoryGapReader:
     def seed_inputs(self, instrument_id: int, start: datetime, end: datetime) -> SeedInputs:
         self.seed_calls.append((instrument_id, start, end))
         return self.inputs or SeedInputs((), (), None, {}, None)
+
+    def open_gap_ids(self, ids: Collection[int]) -> set[int]:
+        self.open_calls.append(set(ids))
+        return {
+            r.id
+            for r in self.rows
+            if r.id in ids and r.filled_at is None and r.status is not GapStatus.FILLED
+        }

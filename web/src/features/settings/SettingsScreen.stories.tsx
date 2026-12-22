@@ -40,6 +40,13 @@ export const Telegram = meta.story({ render: () => <SettingsHarness path="/setti
 export const Analysis = meta.story({
   render: () => <SettingsHarness path="/settings/analysis" role="admin" />,
 })
+/** The Waves tab, which holds the "Nesting and confluence" group. */
+export const AnalysisWaves = meta.story({
+  render: () => <SettingsHarness path="/settings/analysis" role="admin" />,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('tab', { name: 'Waves' }, { timeout: 10000 }))
+  },
+})
 export const WatchedInstruments = meta.story({
   render: () => <SettingsHarness path="/settings/watched" role="admin" />,
 })

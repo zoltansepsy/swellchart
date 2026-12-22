@@ -289,3 +289,15 @@ def test_a_final_checkpoint_with_an_open_row_is_not_tracked(
             [T0 + H, gid],
         )
     assert [r.tracked for r in reader.list_gaps(only(es), limit=9, offset=0).rows] == [True]
+
+
+def test_open_gap_ids_keeps_only_the_gaps_that_are_open(
+    pool: ConnectionPool, reader: PostgresGapReader, es: Instrument
+) -> None:
+    open_one = add_gap(pool, es, T0)
+    filled = add_gap(pool, es, T0 + H, status="filled", filled_at=T0 + 3 * H)
+    partial = add_gap(pool, es, T0 + 2 * H, status="partial")
+    assert reader.open_gap_ids([open_one, filled, partial, 99_999_999]) == {open_one, partial}
+    assert reader.open_gap_ids([filled]) == set()
+    assert reader.open_gap_ids([]) == set()
+    assert reader.open_gap_ids([open_one, open_one]) == {open_one}

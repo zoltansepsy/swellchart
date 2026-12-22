@@ -50,6 +50,8 @@ class WaveState:
     timed_out: bool
     last_pivot: dict[Sensitivity, datetime | None]  # newest confirmed pivot ts per level
     levels: dict[Sensitivity, LevelState]  # coarse, medium
+    # Hash of the other timeframes' counts and the open gaps the last search read (#22).
+    nest_fingerprint: str | None = None
 
 
 class WaveSession(Protocol):
@@ -153,6 +155,7 @@ def _ts(raw: str | None) -> datetime | None:
 
 def state_to_json(state: WaveState) -> dict[str, Any]:
     return {
+        "nest_fingerprint": state.nest_fingerprint,
         "last_pivot": {s.value: _iso(ts) for s, ts in state.last_pivot.items()},
         "levels": {
             s.value: {
@@ -193,6 +196,7 @@ def state_from_json(
         timed_out,
         {Sensitivity(k): _ts(v) for k, v in search["last_pivot"].items()},
         levels,
+        search.get("nest_fingerprint"),
     )
 
 
@@ -397,6 +401,11 @@ class PostgresScenarioStore:
 
     def _pool(self) -> ConnectionPool:
         return self._given or get_pool()
+
+    @property
+    def pool(self) -> ConnectionPool | None:
+        """The pool given at construction (None: the shared one, looked up on use)."""
+        return self._given
 
     @contextmanager
     def session(self, instrument_id: int, tf: Timeframe) -> Iterator[_PgSession]:

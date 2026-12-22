@@ -78,7 +78,21 @@
       "unresolved_subwave_penalty": 0.1,
       "score_prior_weight": 2.0,
       "instruments": ["BTCUSDT@binance-spot"],
-      "soft_invalidation_penalty": 0.15
+      "soft_invalidation_penalty": 0.15,
+      "degree_weights": {
+        "Cycle": 2.0,
+        "Primary": 1.8,
+        "Intermediate": 1.6,
+        "Minor": 1.4,
+        "Minute": 1.2,
+        "Minuette": 1.0
+      },
+      "target_weight_parent": 1.0,
+      "target_weight_child": 0.5,
+      "confluence_weight_cme_gap": 1.0,
+      "confluence_weight_fvg": 0.5,
+      "confluence_weight_higher_tf": 0.5,
+      "invalidation_gap_warning_pct": 0.01
     },
     "gaps": {
       "markets": ["BTC", "ES", "NQ", "GC", "CL"],

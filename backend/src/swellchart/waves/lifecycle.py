@@ -275,7 +275,7 @@ def reconcile(
         prev = matched.get(i)
         sid = prev.id if prev is not None else next_id()
         count = c.count
-        zones = target_zones(count, waves)
+        zones = c.targets if c.targets is not None else target_zones(count, waves)
         hit = targets_reached(zones, count, count.points[-1].price) if count.last_in_progress else 0
         built.append(
             Snapshot(
@@ -307,6 +307,8 @@ def reconcile(
                 targets_hit=hit,
                 engine_version=engine_version,
                 settings_hash=settings_hash,
+                parent_id=c.parent_id,
+                gaps_beyond=c.gaps_beyond,
             )
         )
     top_id = built[0].id if built else None

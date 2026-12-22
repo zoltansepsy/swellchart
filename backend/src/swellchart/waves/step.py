@@ -32,7 +32,9 @@ from swellchart.domain import Sensitivity, Timeframe
 from swellchart.settings import AnalysisSettings
 from swellchart.swings.model import Pivot
 from swellchart.swings.step import SwingResult
+from swellchart.waves.context import build_context
 from swellchart.waves.lifecycle import RECENT_BARS, EventRow, reconcile, rerun_reasons
+from swellchart.waves.nest_store import NestReader, nest_reader_for
 from swellchart.waves.search import (
     PROPOSERS,
     SearchInput,
@@ -83,10 +85,14 @@ class SearchWaves:
     name: str = "waves"
 
     def __init__(
-        self, store: ScenarioStore | None = None, clock: Callable[[], float] = time.monotonic
+        self,
+        store: ScenarioStore | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        nest: NestReader | None = None,
     ) -> None:
         self._store = store
         self._clock = clock
+        self._nest = nest
 
     def __call__(self, bar: BarClose) -> WaveResult:
         data = bar.results.get("data")
@@ -102,6 +108,13 @@ class SearchWaves:
             return _skipped(bar, "no swing levels")
         store = self._store or get_scenario_store()
         instrument = data.instrument
+        # What the other timeframes and the open gaps say, read before the locked session: the
+        # reader takes its own pooled connections one at a time and returns them, so none is ever
+        # taken under the lock.
+        nest = self._nest or nest_reader_for(store)
+        context = build_context(
+            nest.load(instrument, tf, as_of, settings), instrument, tf, as_of, data.bars, settings
+        )
         with store.session(instrument.id, tf) as s:
             state = s.load_state(instrument.id, tf)
             if state is not None and as_of < state.as_of:
@@ -127,7 +140,8 @@ class SearchWaves:
                 _bars_since(data.bars, tf, state.as_of if state is not None else None),
                 waves.invalidation_trigger,
             )
-            if restart is None and not new_pivot and not reasons:
+            nest_changed = state is not None and state.nest_fingerprint != context.fingerprint
+            if restart is None and not new_pivot and not reasons and not nest_changed:
                 if state is not None and as_of > state.as_of:
                     s.touch_state(instrument.id, tf, as_of)
                 return WaveResult(
@@ -141,7 +155,9 @@ class SearchWaves:
                     tuple(current),
                     (),
                 )
-            reason = restart or ("new pivot" if new_pivot else reasons[0])
+            reason = restart or (
+                "new pivot" if new_pivot else reasons[0] if reasons else "nesting changed"
+            )
             started = self._clock()
             output = run_search(
                 inp,
@@ -150,6 +166,7 @@ class SearchWaves:
                 anchors,
                 clock=self._clock,
                 deadline=started + waves.search_budget_seconds,
+                rescore=context.rescore_within,
             )
             walked = self._clock() - started
             gone, gone_heads = s.departed(instrument.id, tf, as_of - RECENT_BARS * DURATION[tf])
@@ -179,6 +196,7 @@ class SearchWaves:
                     output.timed_out,
                     dict(newest),
                     output.levels,
+                    context.fingerprint,
                 ),
             )
         log.info(

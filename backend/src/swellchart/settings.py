@@ -45,6 +45,15 @@ def threshold_parts(text: str) -> tuple[float, Literal["%", "atr"]]:
     return value, unit
 
 
+_DEGREE_WEIGHTS: dict[Degree, float] = {
+    Degree.CYCLE: 2.0,
+    Degree.PRIMARY: 1.8,
+    Degree.INTERMEDIATE: 1.6,
+    Degree.MINOR: 1.4,
+    Degree.MINUTE: 1.2,
+    Degree.MINUETTE: 1.0,
+}
+
 _PRICE_SCALE: dict[Degree, PriceScale] = {
     Degree.CYCLE: "log",
     Degree.PRIMARY: "log",
@@ -144,6 +153,20 @@ class WaveSettings(_Section):
     instruments: list[str] = Field(default_factory=lambda: ["BTCUSDT@binance-spot"])
     # Subtracted from a count's score once price closes beyond its soft invalidation level.
     soft_invalidation_penalty: float = Field(default=0.15, ge=0, le=1)  # calibrate
+    # Weight of each degree in a tree's score, a weighted geometric mean of its counts' scores
+    # (spec: Degrees and timeframes). A degree missing here weighs 1.
+    degree_weights: dict[Degree, Annotated[float, Field(ge=0, allow_inf_nan=False)]] = Field(
+        default_factory=lambda: dict(_DEGREE_WEIGHTS)
+    )  # calibrate
+    # Added to a target zone's strength (spec: Targets, invalidation and confluence).
+    target_weight_parent: float = Field(default=1.0, ge=0, allow_inf_nan=False)  # calibrate
+    target_weight_child: float = Field(default=0.5, ge=0, allow_inf_nan=False)  # calibrate
+    confluence_weight_cme_gap: float = Field(default=1.0, ge=0, allow_inf_nan=False)  # calibrate
+    confluence_weight_fvg: float = Field(default=0.5, ge=0, allow_inf_nan=False)  # calibrate
+    confluence_weight_higher_tf: float = Field(default=0.5, ge=0, allow_inf_nan=False)  # calibrate
+    # An open gap whose fill target lies this close beyond a count's invalidation level is flagged
+    # (the same 1% as the gap proximity alert).
+    invalidation_gap_warning_pct: float = Field(default=0.01, ge=0, allow_inf_nan=False)
 
 
 class GapSettings(_Section):
