@@ -235,10 +235,12 @@ def portfolio_guard(
     allowed)."""
     total = sum(risks_usd)
     if total > limit * equity_usd:
+        share, cap = _percent(total / equity_usd), _percent(limit)
+        # Barely over, both round to the same figure.
+        above = "just above" if share == cap else "above"
         return SizingWarning(
             SizingWarningCode.PORTFOLIO_RISK,
-            f"Armed and taken plans risk {_percent(total / equity_usd)} of equity, "
-            f"above your {_percent(limit)} limit",
+            f"Armed and taken plans risk {share} of equity, {above} your {cap} limit",
         )
     return None
 

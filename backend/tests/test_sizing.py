@@ -294,6 +294,9 @@ def test_portfolio_guard() -> None:
     assert warning is not None
     assert warning.code is SizingWarningCode.PORTFOLIO_RISK
     assert warning.message == "Armed and taken plans risk 5.01% of equity, above your 5% limit"
+    barely = portfolio_guard([500.4], 10_000, limit=0.05)
+    assert barely is not None
+    assert barely.message == "Armed and taken plans risk 5% of equity, just above your 5% limit"
     half = portfolio_guard([620], 10_000, limit=0.025)
     assert half is not None
     assert half.message == "Armed and taken plans risk 6.2% of equity, above your 2.5% limit"
