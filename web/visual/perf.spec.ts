@@ -16,6 +16,7 @@ interface Bench {
     bars: number
     pan: Frames
     scenarioMarks: { updateAllViews: unknown; draw: unknown } | null
+    planMarks: { updateAllViews: unknown; draw: unknown } | null
   }>
 }
 type BenchWindow = { __chartBench?: Bench }
@@ -27,7 +28,7 @@ type BenchWindow = { __chartBench?: Bench }
  */
 test.skip(!process.env.CHART_PERF, 'Run with pnpm perf:chart')
 
-// The same chart with and without every overlay (wave counts, gaps, FVGs, pivots), in one run: the difference is the layer's
+// The same chart with and without every overlay (wave counts, gaps, FVGs, pivots, a plan), in one run: the difference is the layer's
 // cost, free of the day-to-day noise of a shared machine. `marks` are the layer's own User Timing
 // measures (updateAllViews and draw) during the pan run.
 const STORIES = [
