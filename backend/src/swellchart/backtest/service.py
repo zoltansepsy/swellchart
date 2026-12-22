@@ -271,6 +271,7 @@ class BacktestService:
         run_chunk: Callable[[ChunkJob], dict[str, Any]] = run_chunk_job,
         heartbeat: float = HEARTBEAT,
         features: Callable[[], FeatureFiles] | None = None,
+        fits: Callable[[], object] | None = None,  # works off the queued calibration fits
     ) -> None:
         self._store = store
         self._coverage = coverage or PostgresCoverageReader()
@@ -281,17 +282,21 @@ class BacktestService:
         self._run_chunk = run_chunk
         self._heartbeat = heartbeat
         self._features = features or partial(feature_files, store)
+        self._fits = fits
         self.failed = 0  # runs this service marked failed
         self.interrupted = 0  # runs it left for stale recovery
 
     def drain(self, *, once: bool = False) -> int:
-        """Runs queued runs, oldest first, until none is left (or after one). Returns how many."""
+        """Runs queued runs, oldest first, until none is left (or after one). Returns how many.
+        Calibration fits are worked off before each: they take minutes, a run can take days."""
         _quietly(
             "record the service's workers",
             lambda: self._store.record_service(self._cpu_workers(), self._clock()),
         )
         done = 0
         while True:
+            if self._fits is not None:
+                _quietly("work off the calibration fits", self._fits)
             self._store.recover_stale(self._clock(), STALE_AFTER, MAX_ATTEMPTS)
             run = self._store.claim(self._clock(), ENGINE_VERSION)
             if run is None:

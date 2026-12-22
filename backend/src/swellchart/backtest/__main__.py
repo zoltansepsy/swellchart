@@ -3,9 +3,11 @@
 Needs DATABASE_URL, SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
 
     uv run swellchart-backtest drain [--once] [--workers N]
+    uv run swellchart-backtest fits
     uv run swellchart-backtest replay --start 2024-01-01 --end 2025-01-01 [--equity 10000]
 
-`drain` (the default) is what the Railway service runs. `replay` replays in this process with the
+`drain` (the default) is what the Railway service runs; it also works off the calibration fits
+before each backtest, which `fits` does on its own. `replay` replays in this process with the
 stored shared settings and writes nothing: it prints each year's summary and the report, to measure
 the runtime.
 """
@@ -45,6 +47,7 @@ from swellchart.backtest.service import BacktestService, terminate_children_on_s
 from swellchart.backtest.sources import ReplaySources
 from swellchart.backtest.store import BacktestStore, PostgresBacktestStore
 from swellchart.calibration.features import encode
+from swellchart.calibration.service import drain_fits, fits_in_child
 from swellchart.db import get_analysis_settings_store
 from swellchart.domain import BacktestStatus, ChunkStatus
 from swellchart.env import get_env
@@ -61,6 +64,9 @@ class BacktestCliDeps:
     sources: Callable[[], ReplaySources]
     coverage: Callable[[], CoverageReader]
     overrides: Callable[[], dict[str, Any]]  # the shared analysis settings
+    # The calibration fits: all of them in this process, and the drain's look before each run.
+    fits: Callable[[], int] | None = None
+    fits_in_child: Callable[[], object] | None = None
 
 
 def default_deps() -> BacktestCliDeps:
@@ -69,6 +75,8 @@ def default_deps() -> BacktestCliDeps:
         sources=ReplaySources.from_env,
         coverage=PostgresCoverageReader,
         overrides=lambda: get_analysis_settings_store().load_overrides(),
+        fits=drain_fits,
+        fits_in_child=fits_in_child,
     )
 
 
@@ -87,6 +95,7 @@ def _drain(args: argparse.Namespace, deps: BacktestCliDeps) -> int:
         workers=args.workers or env.backtest_workers,
         max_rss_mb=env.backtest_chunk_max_rss_mb,
         coverage=deps.coverage(),
+        fits=deps.fits_in_child,
     )
     count = service.drain(once=args.once)
     logging.getLogger(__name__).info(
@@ -219,6 +228,7 @@ def main(
     drain = commands.add_parser("drain", help="run the queued backtests, then exit (default)")
     drain.add_argument("--once", action="store_true", help="stop after one run")
     drain.add_argument("--workers", type=_positive_int, help="default: BACKTEST_WORKERS")
+    commands.add_parser("fits", help="work off the queued calibration fits here, then exit")
     replay = commands.add_parser("replay", help="replay a range here and print it; writes nothing")
     replay.add_argument("--start", type=date.fromisoformat, required=True, help="YYYY-MM-DD")
     replay.add_argument("--end", type=date.fromisoformat, required=True, help="YYYY-MM-DD")
@@ -231,6 +241,10 @@ def main(
     )
     args = parser.parse_args(argv)
     built = (deps or default_deps)()
+    if args.command == "fits":
+        assert built.fits is not None  # noqa: S101
+        logging.getLogger(__name__).info("worked off %d calibration fit(s)", built.fits())
+        return 0
     if args.command == "replay":
         return _replay(args, built)
     if args.command is None:

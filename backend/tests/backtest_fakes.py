@@ -603,11 +603,22 @@ class MemoryBacktestStore:
                 c, status=ChunkStatus.FAILED, error=error, finished_at=now
             )
 
+    def results(self, user_id: uuid.UUID, run_id: int) -> ReportInputs | None:
+        self.user_ids.append(user_id)
+        run = self._mine(user_id, run_id)
+        if run is None or run.status is not BacktestStatus.SUCCEEDED:
+            return None
+        return self._inputs(run)
+
     def report_inputs(self, user_id: uuid.UUID, run_id: int, attempt: int) -> ReportInputs | None:
         self.user_ids.append(user_id)
         run = self._owned(user_id, run_id, attempt)
         if run is None:
             return None
+        return self._inputs(run)
+
+    def _inputs(self, run: RunRow) -> ReportInputs:
+        run_id = run.id
         keys = sorted(k for k in self.trades if k[0] == run_id)
         return ReportInputs(
             run,

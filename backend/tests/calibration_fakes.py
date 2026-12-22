@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import numpy as np
@@ -12,21 +13,36 @@ import polars as pl
 
 from swellchart import ENGINE_VERSION
 from swellchart.backtest.model import (
+    ChunkJob,
+    ChunkOutput,
     ChunkRow,
+    ChunkSpec,
+    NewRun,
     PlannedTrade,
     ReportInputs,
     RunRow,
     ScenarioOutcome,
     TradeResult,
 )
-from swellchart.calibration.features import feature_schema
-from swellchart.calibration.model import Observation
+from swellchart.backtest.store import BacktestStore
+from swellchart.calibration.apply import prepare_apply, prepare_revert
+from swellchart.calibration.features import FeatureFiles, feature_schema
+from swellchart.calibration.model import CalibrationRow, Change, FitRow, Observation
+from swellchart.calibration.report import build_fit_report
+from swellchart.calibration.store import (
+    MAX_ATTEMPTS,
+    STALE_AFTER,
+    ActiveFitExists,
+    FitNotFound,
+    check_expected,
+)
 from swellchart.domain import (
     BacktestStatus,
     ChunkStatus,
     Degree,
     Direction,
     EntryKind,
+    FitStatus,
     Guideline,
     Pattern,
     ScenarioEnd,
@@ -36,9 +52,11 @@ from swellchart.domain import (
     TradeOutcome,
 )
 from swellchart.settings import AnalysisSettings, UserSettings
+from swellchart.users import Member
 from swellchart.waves.scoring import combine
 from swellchart.waves.search import softmax
 from tests.backtest_fakes import ALICE
+from tests.conftest import MemoryAnalysisSettingsStore
 
 PLANTED = Guideline.CHANNEL
 _USED = (Guideline.W2_RETRACE, PLANTED, Guideline.MOMENTUM, Guideline.VOLUME)
@@ -272,3 +290,259 @@ def spliced(base: SyntheticRun, other: SyntheticRun, since: int) -> SyntheticRun
     trades += [flipped(x) for x in other.inputs.trades if x.trade.made_at.year >= since]
     years = {y: (f if y < since else other.years[y]) for y, f in base.years.items()}
     return SyntheticRun(replace(inputs, scenarios=scenarios, trades=trades), years)
+
+
+class MemoryCalibrationStore:
+    """`CalibrationStore` in memory, with the same rules: `prepare_apply` and `prepare_revert`
+    decide, one active fit per admin, per-user filtering."""
+
+    def __init__(self, analysis: MemoryAnalysisSettingsStore) -> None:
+        self.analysis = analysis
+        self.fits: dict[int, FitRow] = {}
+        self.rows: list[CalibrationRow] = []
+        self.events: list[tuple[UUID, int, FitStatus]] = []
+
+    def _event(self, fit: FitRow) -> None:
+        self.events.append((fit.user_id, fit.id, fit.status))
+
+    def _set(self, fit: FitRow) -> FitRow:
+        self.fits[fit.id] = fit
+        self._event(fit)
+        return fit
+
+    def create_fit(
+        self,
+        user_id: UUID,
+        run_id: int,
+        tune: bool,
+        engine_version: str,
+        settings_hash: str,
+        now: datetime,
+    ) -> FitRow:
+        active = (FitStatus.QUEUED, FitStatus.RUNNING)
+        if any(f.user_id == user_id and f.status in active for f in self.fits.values()):
+            raise ActiveFitExists
+        fit = FitRow(
+            len(self.fits) + 1,
+            user_id,
+            run_id,
+            tune,
+            FitStatus.QUEUED,
+            engine_version,
+            settings_hash,
+            0,
+            None,
+            None,
+            now,
+            None,
+            None,
+        )
+        return self._set(fit)
+
+    def list_fits(self, user_id: UUID, limit: int) -> list[FitRow]:
+        mine = [replace(f, report=None) for f in self.fits.values() if f.user_id == user_id]
+        return sorted(mine, key=lambda f: (f.created_at, f.id), reverse=True)[:limit]
+
+    def get_fit(self, user_id: UUID, fit_id: int) -> FitRow | None:
+        fit = self.fits.get(fit_id)
+        return fit if fit is not None and fit.user_id == user_id else None
+
+    def _waiting(self, now: datetime) -> list[FitRow]:
+        return sorted(
+            (
+                f
+                for f in self.fits.values()
+                if f.status is FitStatus.QUEUED
+                or (
+                    f.status is FitStatus.RUNNING
+                    and f.started_at is not None
+                    and f.started_at < now - STALE_AFTER
+                )
+            ),
+            key=lambda f: (f.created_at, f.id),
+        )
+
+    def waiting(self, now: datetime) -> bool:
+        return bool(self._waiting(now))
+
+    def claim_fit(self, now: datetime) -> FitRow | None:
+        for fit in self._waiting(now):
+            if fit.attempts >= MAX_ATTEMPTS:
+                self._set(replace(fit, status=FitStatus.FAILED, error="lost", finished_at=now))
+                continue
+            return self._set(
+                replace(fit, status=FitStatus.RUNNING, started_at=now, attempts=fit.attempts + 1)
+            )
+        return None
+
+    def _own(self, fit: FitRow) -> FitRow | None:
+        found = self.fits.get(fit.id)
+        if found is None or found.status is not FitStatus.RUNNING:
+            return None
+        return found if found.attempts == fit.attempts else None
+
+    def finish_fit(self, fit: FitRow, report: dict[str, Any], now: datetime) -> None:
+        if (mine := self._own(fit)) is not None:
+            self._set(
+                replace(
+                    mine,
+                    status=FitStatus.SUCCEEDED,
+                    report=report,
+                    error=None,
+                    finished_at=now,
+                )
+            )
+
+    def requeue_fit(self, fit: FitRow, error: str, now: datetime) -> None:
+        if (mine := self._own(fit)) is not None:
+            self._set(replace(mine, status=FitStatus.QUEUED, error=error))
+
+    def fail_fit(self, fit: FitRow, error: str, now: datetime) -> None:
+        if (mine := self._own(fit)) is not None:
+            self._set(replace(mine, status=FitStatus.FAILED, error=error, finished_at=now))
+
+    def succeeded_before(self, fit_id: int) -> int:
+        return sum(
+            1 for f in self.fits.values() if f.status is FitStatus.SUCCEEDED and f.id != fit_id
+        )
+
+    def current(self) -> CalibrationRow | None:
+        return self.rows[-1] if self.rows else None
+
+    def history(self, limit: int) -> list[CalibrationRow]:
+        return self.rows[::-1][:limit]
+
+    def _insert(self, member: Member, change: Change, now: datetime) -> CalibrationRow:
+        if change.overrides is not None:
+            self.analysis.save_overrides(change.overrides)
+        row = CalibrationRow(
+            len(self.rows) + 1,
+            change.kind,
+            now,
+            member.user_id,
+            member.display_name,
+            change.fit_id,
+            change.undoes_id,
+            change.curves,
+            change.method,
+            change.engine_version,
+            change.settings_hash,
+            change.fitted_on,
+            change.weights_before,
+            change.weights_after,
+        )
+        self.rows.append(row)
+        return row
+
+    def _newest(self) -> int | None:
+        return self.rows[-1].id if self.rows else None
+
+    def apply(
+        self,
+        member: Member,
+        fit_id: int,
+        *,
+        weights: bool,
+        expected_current: int | None,
+        engine_version: str,
+        now: datetime,
+    ) -> CalibrationRow:
+        check_expected(self._newest(), expected_current)
+        fit = self.get_fit(member.user_id, fit_id)
+        if fit is None:
+            raise FitNotFound
+        change = prepare_apply(
+            fit, self.analysis.load_overrides(), weights=weights, engine_version=engine_version
+        )
+        return self._insert(member, change, now)
+
+    def revert(
+        self,
+        member: Member,
+        *,
+        before: int | None,
+        expected_current: int | None,
+        keep_weights: bool,
+        now: datetime,
+    ) -> CalibrationRow:
+        check_expected(self._newest(), expected_current)
+        change = prepare_revert(
+            self.rows, before, self.analysis.load_overrides(), keep_weights=keep_weights
+        )
+        return self._insert(member, change, now)
+
+
+def succeeded_fit(
+    run: SyntheticRun, *, fit_id: int = 1, user_id: UUID = ALICE, tune_weights: bool = True
+) -> FitRow:
+    report = build_fit_report(run.inputs, run.features, tune_weights=tune_weights, earlier_fits=0)
+    now = at(2026, 12, 22)
+    return FitRow(
+        fit_id,
+        user_id,
+        run.inputs.run.id,
+        tune_weights,
+        FitStatus.SUCCEEDED,
+        ENGINE_VERSION,
+        report.fitted_on.settings_hash,
+        1,
+        report.model_dump(mode="json"),
+        None,
+        now,
+        now,
+        now,
+    )
+
+
+def stored_run(
+    store: BacktestStore,
+    files: FeatureFiles | None,
+    run: SyntheticRun,
+    user_id: UUID,
+    instrument_id: int,
+    plan_instrument_id: int,
+) -> int:
+    """`run` as a succeeded run of the user, written the way the service writes one."""
+    now = at(2026, 12, 1)
+    source = run.inputs.run
+    new = NewRun(
+        instrument_id,
+        plan_instrument_id,
+        source.start,
+        source.end,
+        source.equity_usd,
+        source.analysis_settings,
+        source.user_settings,
+        ENGINE_VERSION,
+        {"features": files is not None},
+    )
+    run_id = store.create(user_id, new, now).id
+    claimed = store.claim(now, ENGINE_VERSION)
+    assert claimed is not None
+    assert claimed.id == run_id
+    specs = [ChunkSpec(c.year, c.record_start, c.record_end, c.record_start)
+             for c in run.inputs.chunks]  # fmt: skip
+    store.ensure_chunks(user_id, run_id, claimed.attempts, specs, ENGINE_VERSION)
+    for chunk in run.inputs.chunks:
+        out = ChunkOutput(
+            tuple(x for x in run.inputs.trades if x.trade.made_at.year == chunk.year),
+            tuple(s for s in run.inputs.scenarios if s.created_at.year == chunk.year),
+            chunk.summary or {},
+        )
+        store.save_chunk(user_id, run_id, claimed.attempts, chunk.year, out, ENGINE_VERSION, now)
+        if files is not None:
+            job = ChunkJob(
+                run_id,
+                user_id,
+                claimed.attempts,
+                ChunkSpec(chunk.year, chunk.record_start, chunk.record_end, now),
+                source.instrument,
+                source.plan_instrument,
+                {},
+                {},
+                0,
+                features=True,
+            )
+            files.save(job, run.years[chunk.year])
+    store.finish(user_id, run_id, claimed.attempts, {"version": 2}, now)
+    return run_id

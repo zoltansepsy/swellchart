@@ -169,6 +169,11 @@ class BacktestStore(Protocol):
         self, user_id: UUID, run_id: int, attempt: int, report: dict[str, Any], now: datetime
     ) -> None: ...
 
+    def results(self, user_id: UUID, run_id: int) -> ReportInputs | None:
+        """A succeeded run of the user with its rows, as `report_inputs` orders them: what a
+        calibration is fitted on."""
+        ...
+
     def interrupted(self, user_id: UUID, run_id: int, attempt: int, error: str) -> None:
         """Keep why an attempt was left for stale recovery, for the message if the run fails."""
         ...
@@ -839,28 +844,39 @@ class PostgresBacktestStore:
             )
 
     def report_inputs(self, user_id: UUID, run_id: int, attempt: int) -> ReportInputs | None:
-        key = [run_id, user_id]
         # The run's lock holds off every writer, so the four reads see one state.
         with exact_connection(self._pool()) as conn, conn.transaction():
             if not _own(conn, user_id, run_id, attempt):
                 return None
+            return self._inputs(conn, user_id, run_id)
+
+    def results(self, user_id: UUID, run_id: int) -> ReportInputs | None:
+        # Nothing writes to a succeeded run's rows.
+        with exact_connection(self._pool()) as conn, conn.transaction():
             run = self._read_run(conn, user_id, run_id)
-            assert run is not None  # noqa: S101
-            chunks = _rows(
-                conn, f"{_CHUNK_SELECT} where run_id = %s and user_id = %s order by year", key
-            )
-            trades = _rows(
-                conn,
-                f"select {', '.join(TRADE_COLUMNS)} from backtest_trade "
-                "where run_id = %s and user_id = %s order by year, plan_id",
-                key,
-            )
-            scenarios = _rows(
-                conn,
-                f"select {', '.join(SCENARIO_COLUMNS)} from backtest_scenario "
-                "where run_id = %s and user_id = %s order by year, created_at, scenario_id",
-                key,
-            )
+            if run is None or run.status is not BacktestStatus.SUCCEEDED:
+                return None
+            return self._inputs(conn, user_id, run_id)
+
+    def _inputs(self, conn: Connection[Any], user_id: UUID, run_id: int) -> ReportInputs:
+        key = [run_id, user_id]
+        run = self._read_run(conn, user_id, run_id)
+        assert run is not None  # noqa: S101
+        chunks = _rows(
+            conn, f"{_CHUNK_SELECT} where run_id = %s and user_id = %s order by year", key
+        )
+        trades = _rows(
+            conn,
+            f"select {', '.join(TRADE_COLUMNS)} from backtest_trade "
+            "where run_id = %s and user_id = %s order by year, plan_id",
+            key,
+        )
+        scenarios = _rows(
+            conn,
+            f"select {', '.join(SCENARIO_COLUMNS)} from backtest_scenario "
+            "where run_id = %s and user_id = %s order by year, created_at, scenario_id",
+            key,
+        )
         return ReportInputs(
             run,
             [_chunk(c) for c in chunks],

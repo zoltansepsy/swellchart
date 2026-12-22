@@ -10,10 +10,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from swellchart.domain import CalibrationBasis, CalibrationMethod, Guideline, Timeframe
+from swellchart.domain import (
+    CalibrationBasis,
+    CalibrationKind,
+    CalibrationMethod,
+    FitStatus,
+    Guideline,
+    Timeframe,
+)
 
 Verdict = Literal["better", "worse", "no_clear_difference", "not_enough_data"]
 TuningStatus = Literal["tuned", "kept", "not_enough_data"]
@@ -187,3 +195,56 @@ class FeatureRow:
     byte_size: int
     set_count: int
     row_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class FitRow:
+    id: int
+    user_id: UUID
+    run_id: int
+    tune: bool
+    status: FitStatus
+    engine_version: str
+    settings_hash: str
+    attempts: int  # the claim that owns it while it is running
+    report: dict[str, Any] | None  # a `FitReport`
+    error: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    """A new row of the shared history, and the settings it changes."""
+
+    kind: CalibrationKind
+    fit_id: int | None
+    undoes_id: int | None
+    # The five are None together: no calibration in force.
+    curves: list[Curve] | None
+    method: CalibrationMethod | None
+    engine_version: str | None
+    settings_hash: str | None
+    fitted_on: FittedOn | None
+    weights_before: dict[Guideline, float]
+    weights_after: dict[Guideline, float]
+    overrides: dict[str, Any] | None  # the analysis settings to store; None: unchanged
+
+
+@dataclass(frozen=True, slots=True)
+class CalibrationRow:
+    id: int
+    kind: CalibrationKind
+    applied_at: datetime
+    applied_by: UUID | None
+    applied_by_name: str | None
+    fit_id: int | None
+    undoes_id: int | None
+    curves: list[Curve] | None
+    method: CalibrationMethod | None
+    engine_version: str | None
+    settings_hash: str | None
+    fitted_on: FittedOn | None
+    weights_before: dict[Guideline, float]
+    weights_after: dict[Guideline, float]
