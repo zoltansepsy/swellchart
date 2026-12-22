@@ -6,6 +6,7 @@ import uuid
 from dataclasses import replace
 from datetime import datetime
 
+import polars as pl
 import pytest
 
 from swellchart.domain import Direction, EntryKind, Pattern, PlanStatus, ScenarioStatus, Side
@@ -40,7 +41,7 @@ def stored(
     return StoredPlan(1, USER, d, status, MADE, None, None, None)
 
 
-def after(*rows: tuple[float, float, float, float]):
+def after(*rows: tuple[float, float, float, float]) -> pl.DataFrame:
     """Bars from the plan's bar close on, one hour apart."""
     return bars(list(rows), t0=MADE)
 

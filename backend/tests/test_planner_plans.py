@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -31,6 +32,7 @@ from swellchart.planner.plans import (
 from swellchart.planner.sizing import stop_price
 from swellchart.waves.position import Zone
 from swellchart.waves.refs import GapRef
+from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.trees import Conflict
 from tests.plan_fakes import (
     HOUR,
@@ -140,7 +142,13 @@ def test_reward_to_risk_below_the_minimum_is_skipped() -> None:
     assert result.reason == "reward_to_risk"
 
 
-def parent(confidence: float, direction: Direction, *, rank: int = 1, prices=None):
+def parent(
+    confidence: float,
+    direction: Direction,
+    *,
+    rank: int = 1,
+    prices: Sequence[float] | None = None,
+) -> Snapshot:
     prices = prices or ([100, 130, 110] if direction is Direction.UP else [130, 100, 120])
     return snapshot(
         Pattern.IMPULSE,

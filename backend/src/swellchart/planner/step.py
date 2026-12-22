@@ -1,0 +1,345 @@
+"""The pipeline's `plans` step: trade plans per user, after the shared steps (spec: Trade planner;
+Users and access › Engine, alerts and copilot).
+
+Shared once per bar: setup detection, the perpetual's basis, the ATR, the parent timeframe's counts
+and #22's conflicts. Then, for each user who follows the analysed series or the perpetual, that
+user's own settings filter, size and store their plans in one transaction. The follower query is
+the only read across users.
+
+Every read finishes (and returns its connection) before the next one starts, and each user's write
+is one connection: the step never holds a connection while it asks for another. A user whose stored
+settings fail validation is skipped; any other per-user failure is logged and the loop goes on, then
+the step fails so the dispatcher retries the bar. Every write is idempotent.
+
+There is no clock: times are the bar's `as_of`. The perpetual's contract spec and funding quote are
+the stored live values (a backtest supplies its own readers).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Literal
+from uuid import UUID
+
+import polars as pl
+from pydantic import ValidationError
+
+from swellchart.data.perps import (
+    DEFAULT_PERP_SPECS,
+    PerpReader,
+    get_perp_reader,
+    live_funding_rate,
+    live_perp_spec,
+)
+from swellchart.data.step import BarData
+from swellchart.data.store import MarketReader, get_market_reader
+from swellchart.db import UserSettingsStore, get_user_settings_store
+from swellchart.domain import Timeframe
+from swellchart.gaps.read_store import GapReader, get_gap_reader
+from swellchart.planner.lifecycle import Advance, advance
+from swellchart.planner.plans import (
+    BASIS_WINDOW,
+    PlanContext,
+    PlanDraft,
+    Skip,
+    atr_value,
+    make_plan,
+    perp_basis,
+)
+from swellchart.planner.setups import FINER, Setup, detect_setups, eligible
+from swellchart.planner.store import Guard, PlanStore, get_plan_store
+from swellchart.settings import AnalysisSettings, UserSettings
+from swellchart.swings.step import SwingResult
+from swellchart.waves.nesting import PARENT_TIMEFRAME
+from swellchart.waves.snapshot import Snapshot
+from swellchart.waves.step import WaveResult
+from swellchart.waves.store import ScenarioStore, get_scenario_store
+from swellchart.waves.trees import build_forest, find_conflicts
+
+if TYPE_CHECKING:
+    from swellchart.pipeline import BarClose
+
+log = logging.getLogger(__name__)
+
+_ALL_BARS = 2**31 - 1
+
+
+@dataclass(frozen=True, slots=True)
+class PlanResult:
+    instrument: str
+    timeframe: Timeframe
+    as_of: datetime
+    ran: Literal["skipped", "planned"]
+    reason: str
+    setups: tuple[Setup, ...]  # detected this bar (shared by every user)
+    users: int
+    proposed: int
+    armed: int
+    expired: int
+
+
+class PlanStepError(RuntimeError):
+    """A user's plans failed; the other users were planned. The dispatcher retries the bar."""
+
+
+def plan_instrument_for(key: str, settings: AnalysisSettings) -> str | None:
+    """The perpetual that plans from `key`'s counts target. Only the BTC wave series has one with
+    a contract spec in v1."""
+    data = settings.data
+    return data.plan_instrument if key == data.wave_series_btc else None
+
+
+def _skipped(bar: BarClose, reason: str) -> PlanResult:
+    return PlanResult(bar.instrument, bar.timeframe, bar.as_of, "skipped", reason, (), 0, 0, 0, 0)
+
+
+class PlanTrades:
+    name: str = "plans"
+
+    def __init__(
+        self,
+        plans: PlanStore | None = None,
+        scenarios: ScenarioStore | None = None,
+        market: MarketReader | None = None,
+        perps: PerpReader | None = None,
+        user_settings: UserSettingsStore | None = None,
+        gaps: GapReader | None = None,
+    ) -> None:
+        self._plans = plans
+        self._scenarios = scenarios
+        self._market = market
+        self._perps = perps
+        self._user_settings = user_settings
+        self._gaps = gaps
+
+    def __call__(self, bar: BarClose) -> PlanResult:
+        waves = bar.results.get("waves")
+        data = bar.results.get("data")
+        swings = bar.results.get("swings")
+        if (
+            not isinstance(waves, WaveResult)
+            or not isinstance(data, BarData)
+            or not isinstance(swings, SwingResult)
+        ):
+            raise RuntimeError("the plans step needs the data, swings and waves steps' results")
+        if waves.ran == "skipped":
+            return _skipped(bar, waves.reason)
+        settings = bar.settings
+        perp_key = plan_instrument_for(bar.instrument, settings)
+        if perp_key is None:
+            return _skipped(bar, "no plan instrument")
+        plans = self._plans or get_plan_store()
+        market = self._market or get_market_reader()
+        tf, as_of = bar.timeframe, bar.as_of
+        analysis = data.instrument
+
+        perp = next((i for i in market.instruments() if i.key == perp_key), None)
+        if perp is None or not perp.watched:
+            return _skipped(bar, "plan instrument not watched")
+        default_spec = DEFAULT_PERP_SPECS.get(perp.key)
+        if default_spec is None:
+            log.warning("plans: no contract spec for %s", perp.key)
+            return _skipped(bar, "no contract spec")
+        followers = plans.followers([analysis.id, perp.id])
+        if not followers:
+            log.debug("plans %s %s: no followers", bar.instrument, tf.value)
+            return _skipped(bar, "no followers")
+
+        # Shared reads, one at a time.
+        scenarios = self._scenarios or get_scenario_store()
+        current_all = scenarios.list_current(analysis.id, analysis.key, settings.data.timeframes)
+        facts = (self._perps or get_perp_reader()).perp_facts(perp.key)
+        start = as_of - BASIS_WINDOW
+        perp_minutes = market.read_candles(perp.id, Timeframe.M1, start=start, end=as_of, limit=60)
+        spot_minutes = market.read_candles(
+            analysis.id, Timeframe.M1, start=start, end=as_of, limit=60
+        )
+
+        spec = live_perp_spec(default_spec, facts)
+        basis = perp_basis(perp_minutes, spot_minutes)
+        atr = atr_value(data.bars, settings.swings.atr_period)
+        last_close = _last_close(data.bars)
+        forest = build_forest(current_all)
+        parent_tf = PARENT_TIMEFRAME.get(tf)
+        parent = (
+            tuple(s for s in forest.nodes.values() if s.timeframe is parent_tf)
+            if parent_tf is not None and parent_tf in settings.data.timeframes
+            else ()
+        )
+        conflicts = tuple(
+            c
+            for c in find_conflicts(forest, settings.waves, settings.data.timeframes)
+            if tf in (c.higher, c.lower)
+        )
+        current_by_id = {s.id: s for s in waves.scenarios}
+        setups = (
+            self._detect(waves.scenarios, swings, data, last_close, atr, settings)
+            if last_close is not None
+            else []
+        )
+        gap_ids = {g.gap_id for st in setups for g in st.scenario.gaps_beyond}
+        open_gaps = (
+            frozenset((self._gaps or get_gap_reader()).open_gap_ids(gap_ids)) if gap_ids else None
+        )
+        ctx = (
+            PlanContext(
+                analysis,
+                perp,
+                spec,
+                tf,
+                as_of,
+                basis,
+                atr,
+                last_close,
+                live_funding_rate(facts, now=as_of),
+                parent,
+                conflicts,
+                open_gaps,
+            )
+            if basis is not None and last_close is not None
+            else None
+        )
+
+        ended_cache: dict[str, Snapshot | None] = {}
+
+        def ended(plan_scenario_id: str) -> Snapshot | None:
+            if plan_scenario_id not in current_by_id and plan_scenario_id not in ended_cache:
+                ended_cache[plan_scenario_id] = scenarios.get(plan_scenario_id)
+            return ended_cache.get(plan_scenario_id)
+
+        store = self._user_settings or get_user_settings_store()
+        proposed = armed = expired = failed = 0
+        for user in followers:
+            try:
+                outcome = self._plan_user(
+                    user,
+                    plans,
+                    store,
+                    setups,
+                    ctx,
+                    current_by_id,
+                    ended,
+                    data.bars,
+                    analysis.id,
+                    bar,
+                )
+            except Exception:
+                log.exception("plans %s %s: user %s failed", bar.instrument, tf.value, user)
+                failed += 1
+                continue
+            if outcome is not None:
+                proposed += outcome[0]
+                armed += outcome[1]
+                expired += outcome[2]
+        log.info(
+            "plans %s %s as of %s: %d users, %d setups, %d proposed, %d armed, %d expired",
+            bar.instrument,
+            tf.value,
+            as_of,
+            len(followers),
+            len(setups),
+            proposed,
+            armed,
+            expired,
+        )
+        if failed:
+            raise PlanStepError(f"plans failed for {failed} of {len(followers)} users")
+        return PlanResult(
+            bar.instrument,
+            tf,
+            as_of,
+            "planned",
+            "planned",
+            tuple(setups),
+            len(followers),
+            proposed,
+            armed,
+            expired,
+        )
+
+    def _detect(
+        self,
+        scenarios: tuple[Snapshot, ...],
+        swings: SwingResult,
+        data: BarData,
+        last_close: float,
+        atr: float | None,
+        settings: AnalysisSettings,
+    ) -> list[Setup]:
+        out: list[Setup] = []
+        shown = settings.waves.shown_per_timeframe
+        for s in scenarios:
+            if not eligible(s, shown):
+                continue
+            finer_sens = FINER.get(s.sensitivity)
+            level = swings.levels.get(finer_sens) if finer_sens is not None else None
+            out += detect_setups(
+                s,
+                finer=level.pivots if level is not None else (),
+                finer_provisional=level.provisional if level is not None else None,
+                bars=data.bars,
+                last_close=last_close,
+                atr=atr,
+                tick=data.instrument.tick_size,
+                settings=settings.waves,
+            )
+        return out
+
+    def _plan_user(
+        self,
+        user: UUID,
+        plans: PlanStore,
+        store: UserSettingsStore,
+        setups: list[Setup],
+        ctx: PlanContext | None,
+        current_by_id: dict[str, Snapshot],
+        ended: Callable[[str], Snapshot | None],
+        bars: pl.DataFrame,
+        analysis_id: int,
+        bar: BarClose,
+    ) -> tuple[int, int, int] | None:
+        try:
+            settings = UserSettings.from_overrides(store.load_overrides(user))
+        except ValidationError:
+            log.warning("plans: user %s has invalid stored settings, skipped", user)
+            return None
+        risk = settings.risk
+        equity = risk.account_equity_usd
+        open_plans = plans.open_plans(user, analysis_id, bar.timeframe)
+        advances: list[Advance] = []
+        for p in open_plans:
+            found = advance(
+                p,
+                current_by_id.get(p.draft.scenario.id),
+                ended(p.draft.scenario.id),
+                bars,
+                bar.as_of,
+            )
+            if found is not None:
+                advances.append(found)
+        drafts: list[PlanDraft] = []
+        skips: dict[str, int] = {}
+        if ctx is not None and equity is not None:
+            for st in setups:
+                made = make_plan(st, risk, equity, ctx)
+                if isinstance(made, Skip):
+                    skips[made.reason] = skips.get(made.reason, 0) + 1
+                else:
+                    drafts.append(made)
+        if skips:
+            log.debug("plans: user %s skipped setups: %s", user, skips)
+        if not advances and not drafts:
+            return 0, 0, 0
+        guard = Guard(equity, risk.portfolio_risk_warning) if equity is not None else None
+        applied = plans.apply(user, advances, drafts, bar.as_of, guard)
+        return len(applied.inserted), applied.armed, applied.expired
+
+
+def _last_close(bars: pl.DataFrame) -> float | None:
+    rows = bars
+    if "is_spike" in rows.columns:
+        rows = rows.filter(~pl.col("is_spike").fill_null(False))
+    return float(rows["c"][-1]) if rows.height else None

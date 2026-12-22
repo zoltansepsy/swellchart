@@ -226,3 +226,25 @@ def draft(setup: Setup | None = None, **ctx: object) -> PlanDraft:
     result = plan(setup, **ctx)
     assert isinstance(result, PlanDraft), result
     return result
+
+
+class FakeScenarios:
+    """The two `ScenarioStore` reads the plans step makes."""
+
+    def __init__(self) -> None:
+        self.current: list[Snapshot] = []
+        self.by_id: dict[str, Snapshot] = {}
+        self.gets: list[str] = []
+
+    def set(self, *current: Snapshot, ended: Sequence[Snapshot] = ()) -> None:
+        self.current = list(current)
+        self.by_id = {s.id: s for s in [*current, *ended]}
+
+    def list_current(
+        self, instrument_id: int, instrument: str, tfs: Sequence[Timeframe]
+    ) -> list[Snapshot]:
+        return [s for s in self.current if s.timeframe in tfs]
+
+    def get(self, scenario_id: str) -> Snapshot | None:
+        self.gets.append(scenario_id)
+        return self.by_id.get(scenario_id)

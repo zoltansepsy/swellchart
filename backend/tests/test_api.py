@@ -295,9 +295,6 @@ def test_admin_cannot_remove_their_own_account(
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("GET", "/plans"),
-        ("POST", "/plans/abc/dismiss"),
-        ("POST", "/plans/abc/journal"),
         ("POST", "/copilot/chat"),
         ("POST", "/backtests"),
         ("GET", "/backtests/abc"),

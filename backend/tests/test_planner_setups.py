@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import pytest
 
 from swellchart.domain import (
@@ -49,7 +51,7 @@ def detect(
     s: Snapshot,
     *,
     fine: tuple[tuple[Pivot, ...], Pivot | None] = ((), None),
-    rows: list[tuple[float, float, float, float]] | None = None,
+    rows: Sequence[tuple[float, float, float, float]] | None = None,
     last_close: float = 100.0,
     atr: float | None = None,
     tick: float = 0.01,
@@ -324,4 +326,3 @@ def test_other_positions_give_no_setups() -> None:
     assert detect(snapshot(IMP, UP, [100, 110, 104, 125, 118, 130], in_progress=False)) == []
     assert detect(snapshot(IMP, UP, [100, 105])) == []  # wave 1 in progress
     assert FINER[Sensitivity.COARSE] is Sensitivity.MEDIUM
-    assert Zone

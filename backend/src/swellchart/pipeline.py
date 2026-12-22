@@ -7,8 +7,9 @@ and FVGs (M2: FVGs per timeframe and every gap's fill state, `results["fvgs"]`; 
 after each CME poll), swings (M3: stores the pivots and the ZigZag state per sensitivity and puts a
 `SwingResult` under `results["swings"]`), waves (M4: searches counts on a new pivot, tracks
 invalidation and targets on every bar, puts a `WaveResult` under `results["waves"]`), targets (M5),
-plans (M6), alerts (M6). Steps up to the targets are shared by every user; plans and alerts then
-run once per user, with that user's settings.
+plans (M6: once per user who follows the instrument, after the shared steps; puts a `PlanResult`
+under `results["plans"]`), alerts (M6). Steps up to the targets are shared by every user; plans and
+alerts then run once per user, with that user's settings.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any, Protocol
 from swellchart.data.step import LoadBars
 from swellchart.domain import Timeframe
 from swellchart.gaps.fvg_step import DetectFvgs
+from swellchart.planner.step import PlanTrades
 from swellchart.settings import AnalysisSettings
 from swellchart.swings.step import DetectSwings
 from swellchart.waves.step import SearchWaves
@@ -42,7 +44,7 @@ class Step(Protocol):
     def __call__(self, bar: BarClose) -> Any: ...
 
 
-STEPS: list[Step] = [LoadBars(), DetectFvgs(), DetectSwings(), SearchWaves()]
+STEPS: list[Step] = [LoadBars(), DetectFvgs(), DetectSwings(), SearchWaves(), PlanTrades()]
 
 
 def run_bar_close(bar: BarClose, steps: list[Step] | None = None) -> BarClose:
