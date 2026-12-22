@@ -1,5 +1,6 @@
 import { TimeframePicker } from '@/app/shell/TimeframePicker'
 import { OverlayToggles } from '@/app/shell/OverlayToggles'
+import { PivotPicker } from '@/app/shell/PivotPicker'
 import { WatchList } from '@/features/instruments/WatchList'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -31,6 +32,7 @@ export function MarketPanel({
       )}
       <Section title="Overlays">
         <OverlayToggles />
+        <PivotPicker />
       </Section>
     </div>
   )

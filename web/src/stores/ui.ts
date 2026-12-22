@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware'
 
 import type { LayoutMode } from '@/app/layout'
 import type { Timeframe } from '@/lib/contract'
+import type { Sensitivity } from '@/lib/pivots'
 
 export type Theme = 'dark' | 'light'
 export type Palette = 'standard' | 'colorblind'
@@ -14,6 +15,7 @@ export interface Selection {
 export type ChartPane = 'volume' | 'rsi' | 'macd'
 export type DrawerTab = 'gaps' | 'plans'
 export type SidePanel = 'closed' | 'watchlist' | 'details'
+export type PivotChoice = 'off' | Sensitivity
 
 /** Keys 1 to 5 in this order (spec: Interaction). */
 export const TIMEFRAMES: readonly Timeframe[] = ['15m', '1h', '4h', '1d', '1w']
@@ -44,6 +46,8 @@ interface UiState {
   marketSheetOpen: boolean
   copilotOpen: boolean
   paletteOpen: boolean
+  /** Swing pivots on the chart: off, or one sensitivity. */
+  pivotSensitivity: PivotChoice
 
   setLayoutMode: (mode: LayoutMode) => void
   setTheme: (theme: Theme) => void
@@ -66,6 +70,7 @@ interface UiState {
   setMarketSheetOpen: (open: boolean) => void
   setCopilotOpen: (open: boolean) => void
   setPaletteOpen: (open: boolean) => void
+  setPivotSensitivity: (choice: PivotChoice) => void
 }
 
 /** Closes every details surface (inspector, side panel's details, phone sheet). */
@@ -99,6 +104,7 @@ export const useUi = create<UiState>()(
       marketSheetOpen: false,
       copilotOpen: false,
       paletteOpen: false,
+      pivotSensitivity: 'off',
 
       setLayoutMode: (layoutMode) => set({ layoutMode }),
       setTheme: (theme) => set({ theme }),
@@ -158,6 +164,7 @@ export const useUi = create<UiState>()(
       setMarketSheetOpen: (marketSheetOpen) => set({ marketSheetOpen }),
       setCopilotOpen: (copilotOpen) => set({ copilotOpen }),
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
+      setPivotSensitivity: (pivotSensitivity) => set({ pivotSensitivity }),
     }),
     {
       name: 'swellchart-ui',
@@ -171,6 +178,7 @@ export const useUi = create<UiState>()(
         panes,
         drawerOpen,
         drawerTab,
+        pivotSensitivity,
       }) => ({
         theme,
         palette,
@@ -181,6 +189,7 @@ export const useUi = create<UiState>()(
         panes,
         drawerOpen,
         drawerTab,
+        pivotSensitivity,
       }),
     },
   ),

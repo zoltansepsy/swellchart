@@ -93,7 +93,8 @@ class MemoryGapReader:
     @staticmethod
     def _keep(r: GapRow, f: GapFilter) -> bool:
         return (
-            (not f.instrument_ids or r.instrument_id in f.instrument_ids)
+            (not f.ids or r.id in f.ids)
+            and (not f.instrument_ids or r.instrument_id in f.instrument_ids)
             and (not f.kinds or r.kind in f.kinds)
             and (not f.tiers or r.tier in f.tiers)
             and (not f.statuses or r.status in f.statuses)

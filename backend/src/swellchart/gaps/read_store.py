@@ -33,6 +33,7 @@ HiddenFilter = Literal["visible", "hidden", "all"]
 
 @dataclass(frozen=True, slots=True)
 class GapFilter:
+    ids: tuple[int, ...] = ()  # empty: every gap
     instrument_ids: tuple[int, ...] = ()  # empty: every instrument
     kinds: tuple[GapKind, ...] = ()
     tiers: tuple[GapTier, ...] = ()
@@ -114,6 +115,7 @@ def _where(f: GapFilter) -> tuple[str, list[Any]]:
             clauses.append(f"{column} = any(%s)")
             params.append([getattr(v, "value", v) for v in values])
 
+    any_of("g.id", f.ids)
     any_of("g.instrument_id", f.instrument_ids)
     any_of("g.kind", f.kinds)
     any_of("g.tier", f.tiers)

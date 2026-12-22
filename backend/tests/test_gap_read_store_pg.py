@@ -147,6 +147,10 @@ def test_list_gaps_filters_order_and_total(
     assert ids(directions=(Direction.DOWN,)) == []
     assert ids(formed_from=T0 + H, formed_to=T0 + 2 * H) == [c]
     assert ids(source=GapSource.SEED) == [d]
+    assert ids(ids=(a, c), source=None) == [c, a]
+    assert ids(ids=(d,)) == []
+    assert ids(ids=(d,), source=None) == [d]
+    assert ids(ids=(999_999,), source=None) == []
 
 
 def test_tracked_follows_the_checkpoint_identity(

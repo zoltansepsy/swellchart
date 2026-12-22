@@ -7,6 +7,7 @@ import { appScreens } from '@/app/router'
 import { ShellLayout } from '@/app/shell/ShellLayout'
 import { resetStores, withStale } from '@/test/fixtures'
 import { setViewport } from '@/test/media'
+import { seedGapQueries } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
 import { standInScreens } from '@/test/StandIns'
 import { useUi } from '@/stores/ui'
@@ -16,7 +17,11 @@ vi.mock('@/features/live/useRealtimeEvents', () => ({ useRealtimeEvents: () => {
 
 function renderAt(path: string) {
   return render(
-    <Providers path={path} screens={appScreens}>
+    <Providers
+      path={path}
+      screens={appScreens}
+      seed={(client) => seedGapQueries(client, { gaps: [] })}
+    >
       <AppShell />
     </Providers>,
   )
@@ -89,7 +94,10 @@ describe('AppShell on desktop', () => {
     await screen.findByRole('heading', { name: 'No gaps yet' })
     await userEvent.click(screen.getByRole('button', { name: 'Gaps and plans' }))
     const drawer = await screen.findByRole('region', { name: 'Gaps and plans' })
-    expect(within(drawer).getByRole('heading', { name: 'Gap ledger' })).toBeInTheDocument()
+    expect(
+      await within(drawer).findByRole('link', { name: 'Open the Gaps screen' }),
+    ).toBeInTheDocument()
+    expect(within(drawer).getByRole('heading', { name: 'No gaps yet' })).toBeInTheDocument()
     await userEvent.click(within(drawer).getByRole('tab', { name: 'Plans' }))
     expect(await within(drawer).findByRole('heading', { name: 'Plan list' })).toBeInTheDocument()
   })

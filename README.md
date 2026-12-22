@@ -261,7 +261,7 @@ supabase test db
 
 Playwright takes screenshots of the Storybook stories (the app shell at phone, tablet and desktop widths,
 the loading, empty and error states, the notification tray, a bottom sheet, the chart with its panes, overlays
-and states), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+and states, the gap ledger, statistics, inspector and gap overlays), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:
@@ -274,7 +274,7 @@ and states), in both themes and once in the colour-blind palette. The stories ne
 ## Chart performance
 
 `cd web && corepack pnpm perf:chart` builds Storybook and runs `visual/perf.spec.ts` in the Playwright
-image on the real clock (not the fake one the screenshots use): 55,000 15m bars, with the default
+image on the real clock (not the fake one the screenshots use): 55,000 15m bars with 300 CME gaps, 200 FVGs and 1,000 pivots drawn on them, with the default
 panes and then with every pane on. It pans and zooms down to 0.5 px a bar for 4 s without ticks, then
 applies live ticks on a still view, then patches an older bar with and without conflation, and prints
 `CHART_PERF {...}`. Only the pan and zoom frames are gated (at most 80% of frames over 25 ms, p95 at most 50 ms; the

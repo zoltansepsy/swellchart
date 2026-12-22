@@ -15,4 +15,5 @@ export const queryKeys = {
   settings: ['settings'],
   watchlist: ['watchlist'],
   members: ['members'],
+  pivots: ['pivots'],
 } as const

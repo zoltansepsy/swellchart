@@ -7,12 +7,18 @@ export type Shortcut =
   | { kind: 'cycle'; step: 1 | -1 }
   | { kind: 'overlay'; overlay: 'gaps' | 'fvgs' }
 
+/**
+ * Text fields, and the widgets that take letter typeahead (Radix Select's list box, menus and
+ * combo boxes): a G typed to pick "GC" must not also toggle gaps.
+ */
 function isTyping(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
     (target.isContentEditable ||
       ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
-      target.closest('[contenteditable="true"]') !== null)
+      target.closest(
+        '[contenteditable="true"], [role="listbox"], [role="menu"], [role="combobox"]',
+      ) !== null)
   )
 }
 

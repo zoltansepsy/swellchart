@@ -3,6 +3,130 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Gap ledger, statistics and chart overlays for gaps, FVGs and pivots (UI·4, #18)
+
+- **Built on #17's API.** `web/src/lib/gaps.ts` is #17's file; the only change here is the `id` field of `GapQuery` (the work began on its
+  branch, before it merged); tests use `fakeApi` and seeded query caches, not MSW (as #14 and #21 do).
+  A 501 from an older server shows "Not built yet" and the chart draws no gaps.
+- **No mockup** (as for #14 and #21): the stories in both themes and the screenshots stand in for it.
+- **Ledger.** Columns: market, kind with direction, date, CME level (the fill target), spot ≈ (the CME
+  level minus the current basis, always marked approximate; BTC only), distance from each market's last
+  1m close (signed; sorted by its absolute value), status (untracked gaps say so), fill % and age. It
+  loads the newest 1,000 gaps matching the filters (kind, market, status, FVG timeframe, minor) and
+  sorts them in the browser; more than that shows a note asking for narrower filters. Default: open CME
+  gaps (open and partial), all markets, newest first. It refetches every minute while shown, so
+  distances stay current. Filters and sort are kept in the browser (`swellchart-gap-ledger`) and shared
+  by the screen and the drawer.
+- **Minor gaps.** `display.show_minor_gaps` sets the default for the ledger and the chart; the ledger's
+  switch overrides it for the ledger only, for the session: it does not change the setting and is not
+  kept, so a later change in Settings reaches the ledger. FVGs (tier minor, #16)
+  appear when the FVG view is chosen, whatever the switch.
+- **Three versions.** Desktop and tablet: a table (the drawer's is compact and CME only, with its own market, status and minor filters: component
+  state, not kept, never written to the screen's, and its Reset resets only those; the screen falls
+  back to all markets when the stored one is not a market of the chosen kind). Phones: a card
+  list with a "Sort by" picker. The table makes room for an open inspector instead of lying under it.
+- **Statistics** use visx (the spec allows visx or ECharts; visx is a far smaller chunk; 4.0.0, the
+  latest, which supports React 19), loaded only with the Statistics tab: Kaplan–Meier "still open" step
+  curves on a log time axis from 1 minute, with dashed guides at 24 h, 7 d, 30 d and 90 d, one
+  population at a time (market and gap type: weekend and holiday, Saturday window, daily breaks, FVGs
+  per timeframe), optionally split by direction (bull and bear with a dashed second line) or size
+  bucket (one hue, rising opacity). Each rate shows the gaps it rests on: filled by the horizon plus
+  those followed past it (n at "to date"); the full split is in its tooltip. Untracked gaps are
+  counted per group (next to the sample size) and left out, as #17 does; a group with nothing tracked
+  (n = 0) stays in the table and is not drawn, and a population with no tracked gap at all shows an
+  empty state that says how many are untracked.
+- **Reconciliation** shows #17's report: summary, a verdict as an icon and a word, and the explanation
+  and hints behind a Details disclosure. "Show gap" loads that week's gaps and selects the match.
+- **Which chart shows which gaps.** A CME chart shows its own gaps at CME prices. A BTC spot or
+  perpetual chart shows BTC CME gaps at the basis-adjusted level from `/gaps`, labelled "≈" (the
+  current basis; approximate because it drifts). FVGs show on their own instrument and timeframe
+  (not on CME charts, not on 1w). Pivots show for the chart's instrument and timeframe at one chosen
+  sensitivity.
+- **CME gap bands** run from the bar containing `formed_at` to the right edge while open or partial, and
+  to the bar containing `filled_at` once filled, drawn at 35 % opacity. A gap that fills while watched
+  fades over 600 ms (no fade with reduced motion). The penetrated part of a partial gap is lighter;
+  the fill-target edge is solid. Labels: "CME 17 Dec 2018 · 3,145.00 · 62%" (CME Sat, CME daily for the
+  maintenance kinds), placed by priority and dropped when they would overlap. A label that does not
+  fit right of the band's start is shortened ("CME 17 Dec · 49%"); if even that does not fit it sits
+  at the pane's right edge. Labels are drawn at the top, on a plate of the chart background (85 %),
+  so candles never cover them.
+  Label text is always drawn at the full tone (WCAG AA); only the fills and edges fade. Bands of one
+  style are painted as one path, so where two overlap the colour is not doubled. A gap formed before
+  the first loaded bar starts at an extrapolated x, not at the first bar. Untracked gaps are not
+  drawn. Zoomed out below an FVG's 3 px a bar, only the selected band is still drawn (its zone and
+  outline match the autoscale). The ledger lists untracked gaps; "Show on chart" is off for them,
+  saying why.
+- **FVG zones** are quieter (`gap-fvg`, lighter fill), only open or partial ones, start at the middle
+  candle, hide below 3 px a bar and drop their labels below 8 px.
+- **Pivots** are a thin neutral zigzag with H and L letters; the provisional extreme is hollow and
+  dashed. Off by default (calm by default; #21's wave labels sit on the same pivots); the choice (off,
+  coarse, medium, fine) is saved in the browser and sits under Overlays and in the palette. No letter
+  shortcut (the spec lists only G and F).
+- **Tag and readout.** The nearest open CME gap gets the price tag (priority 30, as the overlay README
+  says) and fills the readout's "Gap" distance; FVGs do neither. The tag is recomputed only when the
+  nearest gap changes, not on every tick.
+- **Selecting a gap** (ledger, chart click, palette, tray) shows it in the inspector, side panel or
+  phone sheet. When the chart is mounted and draws that gap, the chart scrolls so the gap's formation
+  sits a quarter from the left (unless it is already in view) and the price scale includes the gap:
+  only the selected gap feeds autoscale, and autoscale is switched back on. A gap older than the
+  loaded bars scrolls to the oldest bar, which loads one older page at a time and tries again, until
+  the gap is in view or no page can bring it in (no older bars, or the 50,000-bar cap): then the view
+  goes back to where it was and a status line says "This gap formed before the loaded history."
+  "Show on chart" turns on the layer the gap needs (G or F), switches to an instrument that shows the
+  gap (and the FVG's timeframe), opens the chart and selects it; on a phone it closes the sheet. A CME
+  gap that formed beyond 50,000 bars of the current timeframe moves the chart to 1d (1w if 1d cannot
+  reach it) and a status line says so. The chart draws the selected gap even when its own query did
+  not return it (a minor gap with the setting off, a filled FVG, one beyond the newest 2,000), taking
+  it from the cache or a lookup by id.
+- **Lookup by id.** `GET /gaps` takes a repeatable `id` (at most 100; the only backend change), so
+  the inspector can find any gap, whatever its age, that a `gap` event refers to. It looks in any
+  cached gap list first; selecting a row also stores it under `['gaps', 'one', id]`; otherwise it
+  asks `/gaps?id=X&hidden=all&source=all`.
+- **Taps on bands.** Both handlers read only `param.hoveredInfo`/`hoveredObjectId`. #54 adds
+  `ChartState.hovered` for touch taps that arrive without hover info; whichever of #54 and #55 merges
+  second adopts it for the click handler (`GapBandsLayer`) and the hover card and drops the duplicate
+  crosshair subscription.
+- **Limits of the chart overlays:** the CME list is the newest 2,000 gaps of the market (`has_more` is
+  ignored; with minor gaps on, older primary gaps can drop off); pivots are the latest 1,000 (on 15m
+  that covers far less than 50,000 bars); the palette's "Open gaps" are the nearest 8 of the newest
+  200 open primary gaps, untracked included. The selected gap is always added.
+- **Live updates:** `gap` events already refresh every `['gaps']` query (250 ms batches). FVGs and
+  pivots have no events: the chart refetches them 45 s after its newest bar changes (the worker's
+  steps run after the bar closes), with a 10-minute safety net.
+- **Shortcuts are ignored inside list boxes, menus and combo boxes** (Radix Select's typeahead), besides
+  text fields: G on a focused Market select picks "GC" without toggling gaps.
+- **Bundle:** the ledger, the gap inspector and the statistics are lazy (`app/shell/lazyViews.tsx`);
+  `bundle.test.ts` also keeps the gap and pivot chart code and visx out of the main bundle. Main bundle
+  283.78 → 287.48 kB gzipped (the palette's gap list, the pivot picker, the shortcut guard); lazy
+  chunks: ledger 4.54 kB, inspector 2.22 kB, statistics 26.88 kB.
+- **Performance with overlays** (`perf:chart`, 300 CME gaps, 200 FVGs, 1,000 pivots on 55,000 15m bars;
+  Playwright Docker image). The gate (share of pan frames over 25 ms at most 80 %, p95 at most 50 ms)
+  passed in every run. What the overlays cost was measured in one run with the same story with and
+  without them, interleaved over three rounds (`CHART_PERF_COMPARE=1`, test "overlay cost, on and
+  off"): a first version (every `updateAllViews` call recomputed 500 bands; Lightweight Charts calls it
+  about 18 times a frame) cost 17 points of frames over 25 ms on the default panes (52 % against
+  35 %). After culling bands outside the visible prices, one path and one fill per style, precomputed
+  colour strings, cheaper label placement, batched pivot strokes and computing the views only when
+  the range, size, scale or bands change: default panes 29 % with overlays against 29 % without
+  (rounds 25/34/27 against 27/23/38), all panes 49 % against 39 % (44/57/45 against 36/33/47); p95
+  33.4 ms in all twelve runs, none reaching 50 ms. The machine is shared, so a single round varies by
+  10 points either way; the means are what to read. A re-run after the label plate and the zoom-keeping
+  reveal (same machine, busier): default panes 40/41/65 % with overlays against 35/33/33 % without, all
+  panes 66/62/59 % against 64/79/51 %; p95 33.4 ms except 50 ms in one default round; the gate passed.
+  The default-pane difference is inside the machine's noise (one round at 65 %), not a measured cost.
+- **Not built:** gap alerts and proximity alerts (#26); the 2×2 grid (#24); confluence (M5); copilot gap
+  tools (M8); `1d_session` bars on `/candles` (CME daily charts use UTC daily bars, on which a weekend
+  gap still shows between Friday's and Sunday's bars).
+- **Owner questions, answered with reversible defaults:**
+  1. BTC CME gaps on the BTC spot and perpetual charts at the basis-adjusted level (alternative: only
+     on the CME chart).
+  2. Filled CME gaps stay on the chart, faded, between formation and fill (alternative: hide them).
+  3. Pivots off by default.
+  4. Selecting a far gap rescales the price axis to include it.
+  5. The ledger's minor switch does not change the saved setting.
+  6. Survival curves on a log time axis.
+  7. CME daily charts on UTC bars, not CME session bars (`1d_session`).
+
 ## 2026-12-22 · Wave search, snapshots and lifecycle (M4·2, #20)
 
 - **Two proposal levels per timeframe.** The coarse pivots propose counts at the timeframe's higher

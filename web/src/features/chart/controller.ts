@@ -327,6 +327,11 @@ export class ChartController {
     }
   }
 
+  /** Whether older bars can still be loaded (false at the start of history or the bar cap). */
+  get canLoadOlder(): boolean {
+    return this.hasOlder
+  }
+
   setHasOlder(hasOlder: boolean) {
     this.hasOlder = hasOlder
     this.chart.timeScale().applyOptions({ fixLeftEdge: !hasOlder })

@@ -4,6 +4,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { ChartSkeleton } from '@/components/Skeletons'
 import { ChartView } from '@/features/chart/ChartView'
+import { ChartMarketOverlays } from '@/features/gaps/chart/ChartMarketOverlays'
 import { useCandles } from '@/features/chart/useCandles'
 import { useInstruments } from '@/features/instruments/instruments'
 import { liveSourceFor } from '@/features/prices/sources'
@@ -48,6 +49,7 @@ export function ChartScreen() {
       live={live}
       panes={panes}
       feedStale={instrument.feed_status === 'stale'}
+      overlays={<ChartMarketOverlays instrument={instrument} timeframe={timeframe} />}
     />
   )
 }
