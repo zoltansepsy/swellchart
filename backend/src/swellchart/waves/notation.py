@@ -56,7 +56,7 @@ _SPAN = re.compile(r"^\(0→(\d)\)$")
 
 
 def basis(text: str, degree: Degree) -> str:
-    """"5 = 0.382 × (0→3)" -> "(5) = 0.382 × (1)–(3)" at Intermediate. Other text is unchanged."""
+    """ "5 = 0.382 × (0→3)" -> "(5) = 0.382 × (1)–(3)" at Intermediate. Other text is unchanged."""
     m = _BASIS.match(text)
     if m is None:
         return text
@@ -71,7 +71,7 @@ def basis(text: str, degree: Degree) -> str:
 
 
 def position(count: WaveCount, subwave: tuple[int, int] | None, degree: Degree) -> str:
-    """"wave 3 of (3) in progress", "wave (3) in progress" or "zigzag complete"."""
+    """ "wave 3 of (3) in progress", "wave (3) in progress" or "zigzag complete"."""
     if not count.last_in_progress:
         return f"{count.pattern.value} complete"
     wave = label(count.labels[-1], degree)
