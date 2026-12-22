@@ -23,7 +23,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Chat state is per tab** (`sessionStorage`): open chat, drafts, pending questions. Cleared when the user changes.
 - **Citations** are buttons with short labels ("1d #123", "Gap 4512"). Ids are looked up only when pressed, as the
   backend does not check them. Unknown ids say so; an ended count or untracked gap says why it is not drawn and offers
-  its details. A gap also ends a replay and leaves the 2 × 2 grid, which draw no gaps.
+  its details. A gap also ends a replay and leaves the 2 × 2 grid, which draw no gaps. A plan of a market that is not
+  watched is not drawn either. Plan cards have Explain too.
 - **The web reads more citation forms than the API's `citations` field.** The real model also writes `[Gap 4520]`,
   lists (`[scenario a, b, c]`, `[scenario a, gap 4512]`) and ids followed by words. The word is read in any case,
   every id in a list gets its own chip, an id without a word takes the kind before it, and whatever is not an id stays

@@ -10,6 +10,7 @@ import { fakeApi } from '@/test/fakeApi'
 import { fixtureBars } from '@/test/candles'
 import { resetStores } from '@/test/fixtures'
 import { fixtureGap } from '@/test/gapFixtures'
+import { fixturePlan } from '@/test/planFixtures'
 import { fixtureDetail, fixtureScenarios } from '@/test/scenarioFixtures'
 import { useUi } from '@/stores/ui'
 
@@ -98,6 +99,33 @@ describe('pressing a citation', () => {
     await open('See [gap 7].')
     await userEvent.click(chip('Gap 7'))
     expect(await screen.findByText(/Fill state is not tracked/)).toBeInTheDocument()
+  })
+
+  it('shows a plan on its chart', async () => {
+    const plan = fixturePlan()
+    fakeApi({ 'GET /plans/101': [200, plan] })
+    await open('See [plan 101].')
+    await userEvent.click(chip('Plan 101'))
+    await waitFor(() => expect(useUi.getState().selection).toEqual({ kind: 'plan', id: '101' }))
+    expect(useUi.getState()).toMatchObject({
+      instrument: plan.instrument,
+      timeframe: plan.timeframe,
+      copilotOpen: true,
+    })
+  })
+
+  it('says why a plan of an unwatched market is not drawn, and when there is no such plan', async () => {
+    const plan = fixturePlan({ instrument: 'X@y-perp', analysis_instrument: 'X@y-spot' })
+    fakeApi({
+      'GET /plans/101': [200, plan],
+      'GET /plans/9': [404, { detail: 'Unknown plan' }],
+    })
+    await open('See [plan 101] and [plan 9].')
+    await userEvent.click(chip('Plan 101'))
+    expect(await screen.findByText(/not on the watchlist/)).toBeInTheDocument()
+    expect(useUi.getState().selection).toBeNull()
+    await userEvent.click(chip('Plan 9'))
+    expect(await screen.findByText(/This plan was not found/)).toBeInTheDocument()
   })
 
   it('says when an id does not exist, without asking for one that cannot', async () => {

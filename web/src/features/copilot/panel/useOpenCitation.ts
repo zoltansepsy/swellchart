@@ -4,13 +4,17 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { refKey, type Citations } from '@/features/copilot/panel/citationContext'
 import { fetchGap, findCachedGap, gapKeys, GapNotFoundError } from '@/features/gaps/api'
 import { chartBlocker, useShowGapOnChart } from '@/features/gaps/showOnChart'
+import { useInstruments } from '@/features/instruments/instruments'
 import { useReplay } from '@/features/mtf/replay/replayStore'
+import { planKeys } from '@/features/plans/api'
+import { chartInstrumentFor, useShowPlanOnChart } from '@/features/plans/showOnChart'
 import { useCountActions } from '@/features/scenarios/actions'
 import { scenarioDetailPath, scenarioKeys, type ScenarioDetail } from '@/features/scenarios/api'
 import { api, ApiError } from '@/lib/api'
 import type { CopilotRef } from '@/lib/copilot'
 import { describeError } from '@/lib/errors'
 import type { Gap } from '@/lib/gaps'
+import { fetchPlan } from '@/lib/plans'
 import { useUi } from '@/stores/ui'
 
 /** Why a citation could not be shown on the chart. */
@@ -20,6 +24,7 @@ export type CitationProblem =
   | { kind: 'error'; ref: CopilotRef; text: string }
 
 const ENDED = 'This count is no longer current, so the chart does not draw it.'
+const NOT_WATCHED = "This plan's market is not on the watchlist, so the chart does not draw it."
 
 /** After a selection: the chat stays on top beside the chart; on phone it makes way for the chart. */
 function makeWay() {
@@ -35,6 +40,8 @@ export function useOpenCitation() {
   const client = useQueryClient()
   const count = useCountActions()
   const showGap = useShowGapOnChart()
+  const showPlan = useShowPlanOnChart()
+  const instruments = useInstruments().data ?? []
   const [busy, setBusy] = useState<string | null>(null)
   const [missing, setMissing] = useState<ReadonlySet<string>>(new Set())
   const [problem, setProblem] = useState<CitationProblem | null>(null)
@@ -50,7 +57,19 @@ export function useOpenCitation() {
   async function show(ref: CopilotRef): Promise<CitationProblem | null> {
     const { id } = ref
     if (ref.kind === 'plan') {
-      useUi.getState().select({ kind: 'plan', id })
+      const n = Number(id)
+      if (!/^\d+$/.test(id) || !Number.isSafeInteger(n)) return { kind: 'missing', ref }
+      const plan = await client.fetchQuery({
+        queryKey: planKeys.one(id),
+        queryFn: ({ signal }) => fetchPlan(n, signal),
+        staleTime: 30_000,
+        retry: false,
+      })
+      if (!alive.current) return null
+      if (chartInstrumentFor(plan, useUi.getState().instrument, instruments) === null) {
+        return { kind: 'not-drawn', ref, reason: NOT_WATCHED }
+      }
+      showPlan(plan)
       makeWay()
       return null
     }
