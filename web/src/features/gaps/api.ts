@@ -127,20 +127,30 @@ function indexOf(gaps: Gap[]): Map<string, Gap> {
   return index
 }
 
-/** The gap from any cached list (the most recently updated copy), else from its `one` entry. */
-export function findCachedGap(client: QueryClient, id: string): Gap | undefined {
+/**
+ * The gap from the most recently updated copy: any cached list (only active ones with
+ * `activeOnly`) or its own `one` entry.
+ */
+export function findCachedGap(
+  client: QueryClient,
+  id: string,
+  activeOnly = false,
+): Gap | undefined {
   let best: Gap | undefined
   let bestAt = -1
   for (const query of client.getQueryCache().findAll({ queryKey: gapKeys.lists })) {
     const page = query.state.data as GapPage | undefined
     if (!page || query.state.dataUpdatedAt <= bestAt) continue
+    if (activeOnly && query.getObserversCount() === 0) continue
     const found = indexOf(page.gaps).get(id)
     if (found) {
       best = found
       bestAt = query.state.dataUpdatedAt
     }
   }
-  return best ?? client.getQueryData<Gap>(gapKeys.one(id))
+  if (activeOnly) return best
+  const one = client.getQueryState<Gap>(gapKeys.one(id))
+  return one?.data && one.dataUpdatedAt > bestAt ? one.data : (best ?? one?.data)
 }
 
 export interface GapLookup {
@@ -157,6 +167,12 @@ export function useGap(id: string | null): GapLookup {
     (notify) => cache.subscribe(notify),
     () => (id === null ? undefined : findCachedGap(client, id)),
   )
+  // An active list that holds the gap keeps it current; otherwise the lookup stays active, so a
+  // `gap` event (which invalidates ['gaps']) refetches it too.
+  const held = useSyncExternalStore(
+    (notify) => cache.subscribe(notify),
+    () => id !== null && findCachedGap(client, id, true) !== undefined,
+  )
   const query = useQuery({
     queryKey: gapKeys.one(id ?? ''),
     queryFn: async () => {
@@ -167,7 +183,8 @@ export function useGap(id: string | null): GapLookup {
       if (!found) throw new GapNotFoundError(id ?? '')
       return found
     },
-    enabled: id !== null && cached === undefined,
+    enabled: id !== null && !held,
+    initialData: cached,
     retry: false,
     staleTime: Infinity,
   })

@@ -121,6 +121,42 @@ describe('useGap', () => {
     await waitFor(() => expect(result.current.status).toBe('error'))
   })
 
+  it('refetches a gap that only the lookup found when a gap event arrives', async () => {
+    let fill = 0.4
+    const calls = fakeApi({
+      'GET /gaps?id=42&hidden=all&source=all': () => [
+        200,
+        gapPage([fixtureGap({ id: 42, status: 'partial', fill_pct: fill })]),
+      ],
+    })
+    const { client, wrapper } = setup()
+    const { result } = renderHook(() => useGap('42'), { wrapper })
+    await waitFor(() => expect(result.current.gap?.fill_pct).toBe(0.4))
+    expect(calls).toHaveLength(1)
+    fill = 1
+    const batcher = createInvalidationBatcher(client, 0)
+    batcher.add('gap')
+    batcher.flush()
+    await waitFor(() => expect(result.current.gap?.fill_pct).toBe(1))
+    expect(calls).toHaveLength(2)
+  })
+
+  it('does not look a gap up that an active list holds', async () => {
+    const calls = fakeApi({})
+    const { client, wrapper } = setup()
+    client.setQueryData(gapKeys.list({ limit: 5 }), gapPage([fixtureGap({ id: 7 })]))
+    const { result } = renderHook(
+      () => {
+        useGapList({ limit: 5 })
+        return useGap('7')
+      },
+      { wrapper },
+    )
+    expect(result.current.gap?.id).toBe(7)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(calls.filter((c) => c.path.includes('id=7'))).toHaveLength(0)
+  })
+
   it('follows the list when a live event refreshes it', async () => {
     const { client, wrapper } = setup()
     client.setQueryData(gapKeys.list({ limit: 5 }), gapPage([fixtureGap({ id: 7, fill_pct: 0.1 })]))
