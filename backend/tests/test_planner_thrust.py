@@ -264,7 +264,7 @@ def test_a_synthetic_triangle_is_counted_and_gives_a_thrust_when_e_is_confirmed(
             settings=settings,
             engine_version="test",
             settings_hash="test",
-            next_id=lambda: str(next(ids)),  # noqa: B023
+            next_id=lambda: str(next(ids)),
         ).current
         finished = [
             s
