@@ -136,3 +136,22 @@ class TelegramLink:
 class TelegramStatus:
     bot_username: str | None  # None: the worker has no bot token
     link: TelegramLink | None
+
+
+@dataclass(frozen=True, slots=True)
+class Fire:
+    """A gap proximity alert fired for a user: the pair is disarmed."""
+
+    user_id: UUID
+    gap_id: int
+    distance: float
+
+
+@dataclass(frozen=True, slots=True)
+class Rearm:
+    user_id: UUID
+    gap_id: int
+
+
+class NotLinked(Exception):  # noqa: N818
+    """The user has no chat that can receive messages."""

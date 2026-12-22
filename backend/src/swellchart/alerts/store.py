@@ -1,0 +1,556 @@
+# ruff: noqa: S608
+# The f-strings below splice in only module constants; every value goes through query parameters.
+"""Where alerts are stored and how the worker reads what to alert (spec: Core tables › alert;
+Users and access › Isolation).
+
+The worker's loops read across users: `pending_events`, `followers`, `admin_ids`, `recipients`,
+`claim_due` and `proximity_fired`. Every method the API calls takes the user id and filters on it.
+
+`PostgresAlertStore` opens one `exact_connection` per method and never a second one inside it; the
+multi-statement methods are one transaction each. `tests/alert_fakes.py` mirrors it in memory.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from datetime import datetime, timedelta
+from typing import Any, Protocol
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from psycopg import Connection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+from pydantic import ValidationError
+
+from swellchart.alerts.model import (
+    CLAIM_TIMEOUT,
+    DONE_GRACE,
+    MAX_ATTEMPTS,
+    PAUSE_MAX_AGE,
+    RETRY_DELAYS,
+    TEST_ALERT_INTERVAL,
+    AlertDraft,
+    Claimed,
+    ClaimedAlert,
+    CommitResult,
+    Delivery,
+    FeedEvent,
+    Fire,
+    NotLinked,
+    Rearm,
+    Recipient,
+    StoredAlert,
+)
+from swellchart.db import exact_connection, get_pool
+from swellchart.domain import AlertReason, AlertStatus, AlertType, EventType
+from swellchart.settings import UserSettings
+
+log = logging.getLogger(__name__)
+
+ERROR_LIMIT = 500
+
+
+class AlertStore(Protocol):
+    # The worker -----------------------------------------------------------------------------
+    def pending_events(self, limit: int) -> list[FeedEvent]:
+        """Events not yet handled, oldest first."""
+        ...
+
+    def followers(self, instrument_ids: Collection[int]) -> dict[int, frozenset[UUID]]: ...
+
+    def admin_ids(self) -> frozenset[UUID]: ...
+
+    def recipients(self, user_ids: Collection[UUID]) -> dict[UUID, Recipient]: ...
+
+    def commit_events(
+        self, event_ids: Sequence[int], drafts: Sequence[AlertDraft], now: datetime
+    ) -> CommitResult:
+        """One transaction: marks the events handled and writes the alerts of those this call
+        marked (another worker may have handled some)."""
+        ...
+
+    def settle(self, now: datetime) -> None:
+        """Moves the cursor's floor past events handled long ago and forgets their markers."""
+        ...
+
+    def proximity_fired(self, gap_ids: Collection[int]) -> dict[tuple[UUID, int], float]: ...
+
+    def commit_proximity(
+        self,
+        changes: Sequence[Fire | Rearm],
+        drafts: Sequence[AlertDraft],
+        open_gap_ids: Collection[int],
+        instrument_id: int,
+        now: datetime,
+    ) -> CommitResult:
+        """One transaction: fires and re-arms, forgets the instrument's gaps that are no longer
+        open, and writes the alerts of the fires this call made."""
+        ...
+
+    def claim_due(self, now: datetime, limit: int) -> list[Claimed]: ...
+
+    def finish(self, results: Sequence[Delivery], now: datetime) -> None: ...
+
+    # The signed-in user (API) -----------------------------------------------------------------
+    def recent(self, user_id: UUID, limit: int) -> list[StoredAlert]:
+        """Newest first."""
+        ...
+
+    def enqueue_test(self, user_id: UUID, draft: AlertDraft, now: datetime) -> int | None:
+        """NotLinked without a chat that can receive; None within a minute of the last test."""
+        ...
+
+
+def dedupe(
+    drafts: Sequence[AlertDraft], latest: Mapping[tuple[UUID, str], datetime], now: datetime
+) -> list[tuple[AlertDraft, bool]]:
+    """Each draft with whether it is a duplicate: an alert with its user and key newer than its
+    window, or an earlier draft of this batch. A window of 0 turns dedupe off."""
+    seen: set[tuple[UUID, str]] = set()
+    out: list[tuple[AlertDraft, bool]] = []
+    for d in drafts:
+        key = (d.user_id, d.dedupe_key)
+        previous = latest.get(key)
+        duplicate = d.dedupe_window > timedelta(0) and (
+            key in seen or (previous is not None and previous > now - d.dedupe_window)
+        )
+        if not duplicate:
+            seen.add(key)
+        out.append((d, duplicate))
+    return out
+
+
+def sent_summary(summaries: Sequence[str]) -> str:
+    what = summaries[0] if len(summaries) == 1 else f"{len(summaries)} alerts"
+    return f"Sent to Telegram: {what}"
+
+
+def time_zone(data: Mapping[str, Any] | None) -> str:
+    try:
+        return UserSettings.from_overrides(dict(data or {})).alerts.timezone
+    except ValidationError:
+        return "UTC"
+
+
+def parse_recipient(
+    user_id: UUID, chat_id: int, role: str, data: Mapping[str, Any] | None
+) -> Recipient:
+    try:
+        settings = UserSettings.from_overrides(dict(data or {})).alerts
+        ZoneInfo(settings.timezone)
+    except (ValidationError, ValueError, KeyError):
+        log.warning("The settings of user %s do not validate: only feed alerts for them", user_id)
+        settings = None
+    return Recipient(user_id, chat_id, role == "admin", settings)
+
+
+def write_event(conn: Connection[Any], user_id: UUID, ref_id: str, payload: dict[str, Any]) -> None:
+    """An `alert` event: the web app's tray and Settings page refresh on it."""
+    conn.execute(
+        "insert into event (type, ref_id, user_id, payload) values ('alert', %s, %s, %s)",
+        [ref_id, user_id, Jsonb(payload)],
+    )
+
+
+_PAUSED = (
+    "exists (select 1 from feed_status f where f.instrument_id = any(a.feed_instrument_ids) "
+    "and f.status = 'stale')"
+)
+
+
+def _insert_drafts(
+    conn: Connection[Any], drafts: Sequence[AlertDraft], now: datetime
+) -> CommitResult:
+    if not drafts:
+        return CommitResult()
+    latest: dict[tuple[UUID, str], datetime] = {}
+    by_user: dict[UUID, list[AlertDraft]] = {}
+    for d in drafts:
+        by_user.setdefault(d.user_id, []).append(d)
+    for user_id, mine in by_user.items():
+        oldest = now - max(d.dedupe_window for d in mine)
+        rows = conn.execute(
+            "select dedupe_key, max(created_at) from alert where user_id = %s "
+            "and dedupe_key = any(%s) and status in ('pending', 'sending', 'sent') "
+            "and created_at > %s group by dedupe_key",
+            [user_id, sorted({d.dedupe_key for d in mine}), oldest],
+        ).fetchall()
+        latest.update({(user_id, key): at for key, at in rows})
+    written = suppressed = held = 0
+    for d, duplicate in dedupe(drafts, latest, now):
+        status = AlertStatus.SUPPRESSED if duplicate else AlertStatus.PENDING
+        reason = (
+            AlertReason.DUPLICATE if duplicate else AlertReason.QUIET_HOURS if d.held else None
+        )
+        row = conn.execute(
+            "insert into alert (user_id, type, ref_id, dedupe_key, payload, created_at, status, "
+            "reason, event_id, summary, message, link, feed_instrument_ids, deliver_after) "
+            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::bigint[], %s) "
+            "on conflict (event_id, user_id, dedupe_key) where event_id is not null do nothing "
+            "returning id",
+            [
+                d.user_id,
+                d.type.value,
+                d.ref_id,
+                d.dedupe_key,
+                Jsonb(dict(d.payload)),
+                now,
+                status.value,
+                reason.value if reason else None,
+                d.event_id,
+                d.summary,
+                d.message,
+                d.link,
+                list(d.feeds),
+                d.deliver_after,
+            ],
+        ).fetchone()
+        if row is None:
+            continue
+        written += 1
+        suppressed += duplicate
+        held += not duplicate and d.held
+    return CommitResult(written, suppressed, held)
+
+
+def _settle(conn: Connection[Any], now: datetime) -> None:
+    conn.execute(
+        "update alert_cursor set floor_id = greatest(floor_id, coalesce((select max(event_id) "
+        "from alert_event_done where done_at < %s), floor_id)), updated_at = %s where id = 1",
+        [now - DONE_GRACE, now],
+    )
+    conn.execute(
+        "delete from alert_event_done where event_id <= "
+        "(select floor_id from alert_cursor where id = 1)"
+    )
+
+
+class PostgresAlertStore:
+    """`AlertStore` on Postgres. The pool is looked up lazily, so tests can pass their own."""
+
+    def __init__(self, pool: ConnectionPool | None = None) -> None:
+        self._given = pool
+
+    def _pool(self) -> ConnectionPool:
+        return self._given or get_pool()
+
+    def _rows(self, sql: str, params: Iterable[Any] = ()) -> list[tuple[Any, ...]]:
+        with exact_connection(self._pool()) as conn:
+            return conn.execute(sql, list(params)).fetchall()
+
+    def pending_events(self, limit: int) -> list[FeedEvent]:
+        rows = self._rows(
+            "select e.id, e.ts, e.type, e.ref_id, e.user_id, e.payload from event e "
+            "where e.id > (select floor_id from alert_cursor where id = 1) "
+            "and not exists (select 1 from alert_event_done d where d.event_id = e.id) "
+            "order by e.id limit %s",
+            [limit],
+        )
+        return [FeedEvent(r[0], r[1], EventType(r[2]), r[3], r[4], r[5]) for r in rows]
+
+    def followers(self, instrument_ids: Collection[int]) -> dict[int, frozenset[UUID]]:
+        rows = self._rows(
+            "select w.instrument_id, w.user_id from user_watchlist w "
+            "join instrument i on i.id = w.instrument_id "
+            "join private.app_user m on m.user_id = w.user_id "
+            "where i.watched and not m.must_change_password and w.instrument_id = any(%s::bigint[])",
+            [list(instrument_ids)],
+        )
+        out: dict[int, set[UUID]] = {}
+        for instrument_id, user_id in rows:
+            out.setdefault(instrument_id, set()).add(user_id)
+        return {k: frozenset(v) for k, v in out.items()}
+
+    def admin_ids(self) -> frozenset[UUID]:
+        rows = self._rows(
+            "select user_id from private.app_user where role = 'admin' and not must_change_password"
+        )
+        return frozenset(r[0] for r in rows)
+
+    def recipients(self, user_ids: Collection[UUID]) -> dict[UUID, Recipient]:
+        rows = self._rows(
+            "select l.user_id, l.chat_id, m.role, s.data from telegram_link l "
+            "join private.app_user m on m.user_id = l.user_id "
+            "left join user_settings s on s.user_id = l.user_id "
+            "where l.user_id = any(%s::uuid[]) and l.blocked_at is null "
+            "and not m.must_change_password",
+            [list(user_ids)],
+        )
+        return {r[0]: parse_recipient(r[0], r[1], r[2], r[3]) for r in rows}
+
+    def commit_events(
+        self, event_ids: Sequence[int], drafts: Sequence[AlertDraft], now: datetime
+    ) -> CommitResult:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            claimed = {
+                r[0]
+                for r in conn.execute(
+                    "insert into alert_event_done (event_id, done_at) "
+                    "select unnest(%s::bigint[]), %s on conflict do nothing returning event_id",
+                    [list(event_ids), now],
+                ).fetchall()
+            }
+            result = _insert_drafts(conn, [d for d in drafts if d.event_id in claimed], now)
+            _settle(conn, now)
+        return result
+
+    def settle(self, now: datetime) -> None:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            _settle(conn, now)
+
+    def proximity_fired(self, gap_ids: Collection[int]) -> dict[tuple[UUID, int], float]:
+        rows = self._rows(
+            "select user_id, gap_id, distance from alert_gap_proximity "
+            "where gap_id = any(%s::bigint[])",
+            [list(gap_ids)],
+        )
+        return {(r[0], r[1]): r[2] for r in rows}
+
+    def commit_proximity(
+        self,
+        changes: Sequence[Fire | Rearm],
+        drafts: Sequence[AlertDraft],
+        open_gap_ids: Collection[int],
+        instrument_id: int,
+        now: datetime,
+    ) -> CommitResult:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            fired: set[tuple[UUID, str]] = set()
+            for c in changes:
+                if isinstance(c, Rearm):
+                    conn.execute(
+                        "delete from alert_gap_proximity where user_id = %s and gap_id = %s",
+                        [c.user_id, c.gap_id],
+                    )
+                    continue
+                row = conn.execute(
+                    "insert into alert_gap_proximity (user_id, gap_id, fired_at, distance) "
+                    "values (%s, %s, %s, %s) on conflict do nothing returning gap_id",
+                    [c.user_id, c.gap_id, now, c.distance],
+                ).fetchone()
+                if row is not None:
+                    fired.add((c.user_id, str(c.gap_id)))
+            conn.execute(
+                "delete from alert_gap_proximity p using gap g where p.gap_id = g.id "
+                "and g.instrument_id = %s and not (g.id = any(%s::bigint[]))",
+                [instrument_id, list(open_gap_ids)],
+            )
+            return _insert_drafts(
+                conn, [d for d in drafts if (d.user_id, d.ref_id) in fired], now
+            )
+
+    def claim_due(self, now: datetime, limit: int) -> list[Claimed]:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            conn.execute(
+                "update alert set status = 'pending' where status = 'sending' and claimed_at < %s",
+                [now - CLAIM_TIMEOUT],
+            )
+            conn.execute(
+                "update alert a set status = 'expired', reason = 'feed_stale' "
+                f"where a.status = 'pending' and a.deliver_after < %s and {_PAUSED}",
+                [now - PAUSE_MAX_AGE],
+            )
+            conn.execute(
+                "update alert a set status = 'failed', reason = 'not_linked' "
+                "where a.status = 'pending' and a.deliver_after <= %s "
+                "and not exists (select 1 from telegram_link l where l.user_id = a.user_id)",
+                [now],
+            )
+            conn.execute(
+                "update alert a set status = 'failed', reason = 'chat_blocked' "
+                "from telegram_link l where l.user_id = a.user_id and l.blocked_at is not null "
+                "and a.status = 'pending' and a.deliver_after <= %s",
+                [now],
+            )
+            with conn.cursor(row_factory=dict_row) as cur:
+                rows = cur.execute(
+                    "with due as (select a.id from alert a where a.status = 'pending' "
+                    f"and a.deliver_after <= %s and not {_PAUSED} "
+                    "order by a.deliver_after, a.id limit %s for update skip locked) "
+                    "update alert a set status = 'sending', claimed_at = %s, "
+                    "attempts = a.attempts + 1 from due where a.id = due.id "
+                    "returning a.id, a.user_id, a.type, a.summary, a.message, a.created_at, "
+                    "a.attempts",
+                    [now, limit, now],
+                ).fetchall()
+            if not rows:
+                return []
+            users = sorted({r["user_id"] for r in rows})
+            chats = {
+                r[0]: (r[1], time_zone(r[2]))
+                for r in conn.execute(
+                    "select l.user_id, l.chat_id, s.data from telegram_link l "
+                    "left join user_settings s on s.user_id = l.user_id "
+                    "where l.user_id = any(%s::uuid[])",
+                    [users],
+                ).fetchall()
+            }
+        rows.sort(key=lambda r: (r["created_at"], r["id"]))
+        out: list[Claimed] = []
+        for user_id in users:
+            chat_id, tz = chats[user_id]
+            alerts = tuple(
+                ClaimedAlert(
+                    r["id"],
+                    AlertType(r["type"]),
+                    r["summary"],
+                    r["message"],
+                    r["created_at"],
+                    r["attempts"],
+                )
+                for r in rows
+                if r["user_id"] == user_id
+            )
+            out.append(Claimed(user_id, chat_id, tz, alerts))
+        return out
+
+    def finish(self, results: Sequence[Delivery], now: datetime) -> None:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            for d in results:
+                _finish_one(conn, d, now)
+
+    def recent(self, user_id: UUID, limit: int) -> list[StoredAlert]:
+        rows = self._rows(
+            "select a.id, a.type, a.status, a.reason, "
+            f"a.status = 'pending' and {_PAUSED}, a.summary, a.link, a.created_at, "
+            "a.deliver_after, a.sent_at from alert a where a.user_id = %s "
+            "order by a.created_at desc, a.id desc limit %s",
+            [user_id, limit],
+        )
+        return [
+            StoredAlert(
+                r[0],
+                AlertType(r[1]),
+                AlertStatus(r[2]),
+                None if r[3] is None else AlertReason(r[3]),
+                r[4],
+                r[5],
+                r[6],
+                r[7],
+                r[8],
+                r[9],
+            )
+            for r in rows
+        ]
+
+    def enqueue_test(self, user_id: UUID, draft: AlertDraft, now: datetime) -> int | None:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            # The row lock serialises two requests of one user.
+            link = conn.execute(
+                "select 1 from telegram_link where user_id = %s and blocked_at is null for update",
+                [user_id],
+            ).fetchone()
+            if link is None:
+                raise NotLinked
+            recent = conn.execute(
+                "select 1 from alert where user_id = %s and type = 'test' and created_at > %s",
+                [user_id, now - TEST_ALERT_INTERVAL],
+            ).fetchone()
+            if recent is not None:
+                return None
+            row = conn.execute(
+                "insert into alert (user_id, type, dedupe_key, created_at, summary, message, "
+                "link, deliver_after) values (%s, 'test', %s, %s, %s, %s, %s, %s) returning id",
+                [user_id, draft.dedupe_key, now, draft.summary, draft.message, draft.link, now],
+            ).fetchone()
+        if row is None:
+            raise RuntimeError("alert insert returned no row")
+        return int(row[0])
+
+
+def _finish_one(conn: Connection[Any], d: Delivery, now: datetime) -> None:
+    ids = list(d.alert_ids)
+    error = d.error[:ERROR_LIMIT] if d.error else None
+    # Only alerts still claimed: a claim recovered and sent again elsewhere is not rewritten.
+    mine = "id = any(%s::bigint[]) and user_id = %s and status = 'sending'"
+    match d.outcome:
+        case "sent":
+            rows = conn.execute(
+                "update alert set status = 'sent', sent_at = %s, chat_id = %s, "
+                "telegram_message_id = %s, reason = null, last_error = null "
+                f"where {mine} returning id, summary",
+                [now, d.chat_id, d.message_id, ids, d.user_id],
+            ).fetchall()
+            if rows:
+                rows.sort()
+                write_event(
+                    conn,
+                    d.user_id,
+                    str(rows[0][0]),
+                    {
+                        "kind": "sent",
+                        "alert_ids": [r[0] for r in rows],
+                        "count": len(rows),
+                        "summary": sent_summary([r[1] for r in rows]),
+                    },
+                )
+        case "retry_after":
+            conn.execute(
+                "update alert set status = 'pending', reason = 'retry', deliver_after = %s, "
+                f"last_error = %s where {mine}",
+                [now + timedelta(seconds=d.retry_after or 0), error, ids, d.user_id],
+            )
+        case "transient":
+            rows = conn.execute(
+                f"select id, attempts from alert where {mine} order by id", [ids, d.user_id]
+            ).fetchall()
+            failed: list[int] = []
+            for alert_id, attempts in rows:
+                if attempts >= MAX_ATTEMPTS:
+                    failed.append(alert_id)
+                    conn.execute(
+                        "update alert set status = 'failed', reason = 'too_many_attempts', "
+                        "last_error = %s where id = %s",
+                        [error, alert_id],
+                    )
+                    continue
+                conn.execute(
+                    "update alert set status = 'pending', reason = 'retry', deliver_after = %s, "
+                    "last_error = %s where id = %s",
+                    [now + RETRY_DELAYS[max(attempts, 1) - 1], error, alert_id],
+                )
+            if failed:
+                write_event(
+                    conn,
+                    d.user_id,
+                    str(failed[0]),
+                    {
+                        "kind": "failed",
+                        "alert_ids": failed,
+                        "count": len(failed),
+                        "summary": "An alert could not be delivered",
+                    },
+                )
+        case "blocked" | "rejected":
+            reason = "chat_blocked" if d.outcome == "blocked" else "rejected"
+            conn.execute(
+                "update alert set status = 'failed', reason = %s, last_error = %s "
+                f"where {mine}",
+                [reason, error, ids, d.user_id],
+            )
+            if d.outcome == "blocked":
+                blocked = conn.execute(
+                    "update telegram_link set blocked_at = %s where user_id = %s and chat_id = %s "
+                    "and blocked_at is null returning 1",
+                    [now, d.user_id, d.chat_id],
+                ).fetchone()
+                if blocked is not None:
+                    write_event(
+                        conn,
+                        d.user_id,
+                        "telegram",
+                        {"kind": "telegram_blocked", "summary": "Telegram cannot reach your chat"},
+                    )
+        case "unauthorized":
+            # A bad bot token is not the alert's fault: no attempt counted.
+            conn.execute(
+                f"update alert set status = 'pending', attempts = attempts - 1 where {mine}",
+                [ids, d.user_id],
+            )
+
+
+def get_alert_store() -> AlertStore:
+    return PostgresAlertStore()

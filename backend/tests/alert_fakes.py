@@ -2,15 +2,43 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from collections import deque
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from swellchart.alerts.model import FeedEvent, Recipient
+from swellchart.alerts.links import Block, Link, LinkChange, Unblock, Unlink, UpdateOutcome
+from swellchart.alerts.model import (
+    CLAIM_TIMEOUT,
+    DONE_GRACE,
+    MAX_ATTEMPTS,
+    PAUSE_MAX_AGE,
+    RETRY_DELAYS,
+    TEST_ALERT_INTERVAL,
+    AlertDraft,
+    Claimed,
+    ClaimedAlert,
+    CommitResult,
+    Delivery,
+    FeedEvent,
+    Fire,
+    NotLinked,
+    Rearm,
+    Recipient,
+    StoredAlert,
+    TelegramLink,
+    TelegramStatus,
+)
 from swellchart.alerts.rules import RouteContext
 from swellchart.alerts.sources import PlanBrief, ScenarioBrief
+from swellchart.alerts.store import dedupe, parse_recipient, sent_summary, time_zone
+from swellchart.alerts.telegram import TelegramError, Update
 from swellchart.domain import (
+    AlertReason,
+    AlertStatus,
+    AlertType,
     Direction,
     EntryKind,
     EventType,
@@ -203,3 +231,403 @@ def context(
         scenario_events=scenario_events or {},
         web_url=WEB,
     )
+
+
+class FakeTelegram:
+    """Records what is sent; `failures` are raised by the next sends, `updates` are returned by
+    the next `get_updates`."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[int, str]] = []
+        self.updates: list[Update] = []
+        self.failures: deque[TelegramError] = deque()
+        self.poll_failures: deque[Exception] = deque()
+        self.webhook_deleted = False
+        self.offsets: list[int] = []
+
+    def get_me(self) -> str:
+        return "SwellBot"
+
+    def delete_webhook(self) -> None:
+        self.webhook_deleted = True
+
+    def get_updates(self, offset: int, timeout: int) -> list[Update]:
+        self.offsets.append(offset)
+        if self.poll_failures:
+            raise self.poll_failures.popleft()
+        return [u for u in self.updates if u.update_id >= offset]
+
+    def send_message(self, chat_id: int, text: str) -> int:
+        if self.failures:
+            raise self.failures.popleft()
+        self.sent.append((chat_id, text))
+        return len(self.sent)
+
+
+@dataclass
+class Row:
+    id: int
+    draft: AlertDraft
+    created_at: datetime
+    status: AlertStatus
+    reason: AlertReason | None
+    deliver_after: datetime
+    attempts: int = 0
+    claimed_at: datetime | None = None
+    sent_at: datetime | None = None
+    chat_id: int | None = None
+    message_id: int | None = None
+    last_error: str | None = None
+
+
+@dataclass
+class Linked:
+    chat_id: int
+    link: TelegramLink
+
+
+@dataclass
+class MemoryAlertStore:
+    """`AlertStore` and `TelegramStore` in memory, with the rules of the SQL."""
+
+    events: list[FeedEvent] = field(default_factory=list)
+    links: dict[UUID, Linked] = field(default_factory=dict)
+    settings: dict[UUID, dict[str, Any]] = field(default_factory=dict)
+    admins: set[UUID] = field(default_factory=lambda: {ADMIN_ID})
+    follows: dict[int, set[UUID]] = field(default_factory=dict)
+    names: dict[UUID, str] = field(default_factory=dict)
+    stale: set[int] = field(default_factory=set)
+    rows: list[Row] = field(default_factory=list)
+    done: dict[int, datetime] = field(default_factory=dict)
+    floor: int = 0
+    fired: dict[tuple[UUID, int], float] = field(default_factory=dict)
+    gap_instruments: dict[int, int] = field(default_factory=dict)
+    codes: dict[bytes, tuple[UUID, datetime, bool]] = field(default_factory=dict)
+    bot_username: str | None = "SwellBot"
+    offset: int = 0
+    written: list[tuple[UUID, str, dict[str, Any]]] = field(default_factory=list)
+    fail_next: str | None = None  # a method name that raises once
+
+    def link(self, user_id: UUID, chat_id: int | None = None, **changes: Any) -> None:
+        values: dict[str, Any] = {
+            "username": None,
+            "first_name": None,
+            "linked_at": NOW,
+            "blocked_at": None,
+        }
+        chat = chat_id if chat_id is not None else user_id.int % 100_000
+        self.links[user_id] = Linked(chat, TelegramLink(**{**values, **changes}))
+
+    def _boom(self, name: str) -> None:
+        if self.fail_next == name:
+            self.fail_next = None
+            raise RuntimeError(f"{name} failed")
+
+    # AlertStore ------------------------------------------------------------------------------
+
+    def pending_events(self, limit: int) -> list[FeedEvent]:
+        found = [e for e in self.events if e.id > self.floor and e.id not in self.done]
+        return sorted(found, key=lambda e: e.id)[:limit]
+
+    def followers(self, instrument_ids: Collection[int]) -> dict[int, frozenset[UUID]]:
+        return {i: frozenset(self.follows[i]) for i in instrument_ids if i in self.follows}
+
+    def admin_ids(self) -> frozenset[UUID]:
+        return frozenset(self.admins)
+
+    def recipients(self, user_ids: Collection[UUID]) -> dict[UUID, Recipient]:
+        out = {}
+        for u in user_ids:
+            linked = self.links.get(u)
+            if linked is None or linked.link.blocked_at is not None:
+                continue
+            role = "admin" if u in self.admins else "trader"
+            out[u] = parse_recipient(u, linked.chat_id, role, self.settings.get(u))
+        return out
+
+    def _insert(self, drafts: Sequence[AlertDraft], now: datetime) -> CommitResult:
+        latest: dict[tuple[UUID, str], datetime] = {}
+        for r in self.rows:
+            if r.status in (AlertStatus.PENDING, AlertStatus.SENDING, AlertStatus.SENT):
+                key = (r.draft.user_id, r.draft.dedupe_key)
+                latest[key] = max(latest.get(key, r.created_at), r.created_at)
+        written = suppressed = held = 0
+        for d, duplicate in dedupe(drafts, latest, now):
+            if d.event_id is not None and any(
+                (r.draft.event_id, r.draft.user_id, r.draft.dedupe_key)
+                == (d.event_id, d.user_id, d.dedupe_key)
+                for r in self.rows
+            ):
+                continue
+            status = AlertStatus.SUPPRESSED if duplicate else AlertStatus.PENDING
+            reason = (
+                AlertReason.DUPLICATE
+                if duplicate
+                else AlertReason.QUIET_HOURS
+                if d.held
+                else None
+            )
+            self.rows.append(
+                Row(len(self.rows) + 1, d, now, status, reason, d.deliver_after)
+            )
+            written += 1
+            suppressed += duplicate
+            held += not duplicate and d.held
+        return CommitResult(written, suppressed, held)
+
+    def commit_events(
+        self, event_ids: Sequence[int], drafts: Sequence[AlertDraft], now: datetime
+    ) -> CommitResult:
+        self._boom("commit_events")
+        claimed = {i for i in event_ids if i not in self.done}
+        self.done.update({i: now for i in claimed})
+        result = self._insert([d for d in drafts if d.event_id in claimed], now)
+        self.settle(now)
+        return result
+
+    def settle(self, now: datetime) -> None:
+        old = [i for i, at in self.done.items() if at < now - DONE_GRACE]
+        self.floor = max([self.floor, *old])
+        self.done = {i: at for i, at in self.done.items() if i > self.floor}
+
+    def proximity_fired(self, gap_ids: Collection[int]) -> dict[tuple[UUID, int], float]:
+        return {k: v for k, v in self.fired.items() if k[1] in gap_ids}
+
+    def commit_proximity(
+        self,
+        changes: Sequence[Fire | Rearm],
+        drafts: Sequence[AlertDraft],
+        open_gap_ids: Collection[int],
+        instrument_id: int,
+        now: datetime,
+    ) -> CommitResult:
+        new: set[tuple[UUID, str | None]] = set()
+        for c in changes:
+            if isinstance(c, Rearm):
+                self.fired.pop((c.user_id, c.gap_id), None)
+            elif (c.user_id, c.gap_id) not in self.fired:
+                self.fired[(c.user_id, c.gap_id)] = c.distance
+                self.gap_instruments[c.gap_id] = instrument_id
+                new.add((c.user_id, str(c.gap_id)))
+        self.fired = {
+            k: v
+            for k, v in self.fired.items()
+            if self.gap_instruments.get(k[1]) != instrument_id or k[1] in open_gap_ids
+        }
+        return self._insert([d for d in drafts if (d.user_id, d.ref_id) in new], now)
+
+    def _paused(self, r: Row) -> bool:
+        return bool(self.stale.intersection(r.draft.feeds))
+
+    def claim_due(self, now: datetime, limit: int) -> list[Claimed]:
+        for r in self.rows:
+            if r.status is AlertStatus.SENDING and r.claimed_at is not None:
+                if r.claimed_at < now - CLAIM_TIMEOUT:
+                    r.status = AlertStatus.PENDING
+            if r.status is not AlertStatus.PENDING:
+                continue
+            if r.deliver_after < now - PAUSE_MAX_AGE and self._paused(r):
+                r.status, r.reason = AlertStatus.EXPIRED, AlertReason.FEED_STALE
+            elif r.deliver_after <= now:
+                linked = self.links.get(r.draft.user_id)
+                if linked is None:
+                    r.status, r.reason = AlertStatus.FAILED, AlertReason.NOT_LINKED
+                elif linked.link.blocked_at is not None:
+                    r.status, r.reason = AlertStatus.FAILED, AlertReason.CHAT_BLOCKED
+        due = sorted(
+            (
+                r
+                for r in self.rows
+                if r.status is AlertStatus.PENDING
+                and r.deliver_after <= now
+                and not self._paused(r)
+            ),
+            key=lambda r: (r.deliver_after, r.id),
+        )[:limit]
+        for r in due:
+            r.status, r.claimed_at, r.attempts = AlertStatus.SENDING, now, r.attempts + 1
+        out = []
+        for u in sorted({r.draft.user_id for r in due}):
+            alerts = tuple(
+                ClaimedAlert(
+                    r.id,
+                    r.draft.type,
+                    r.draft.summary,
+                    r.draft.message,
+                    r.created_at,
+                    r.attempts,
+                )
+                for r in sorted(due, key=lambda r: (r.created_at, r.id))
+                if r.draft.user_id == u
+            )
+            out.append(Claimed(u, self.links[u].chat_id, time_zone(self.settings.get(u)), alerts))
+        return out
+
+    def finish(self, results: Sequence[Delivery], now: datetime) -> None:
+        self._boom("finish")
+        for d in results:
+            mine = [
+                r
+                for r in self.rows
+                if r.id in d.alert_ids and r.status is AlertStatus.SENDING
+            ]
+            for r in mine:
+                r.last_error = d.error
+                match d.outcome:
+                    case "sent":
+                        r.status, r.reason, r.sent_at = AlertStatus.SENT, None, now
+                        r.chat_id, r.message_id = d.chat_id, d.message_id
+                    case "retry_after":
+                        r.status, r.reason = AlertStatus.PENDING, AlertReason.RETRY
+                        r.deliver_after = now + timedelta(seconds=d.retry_after or 0)
+                    case "transient" if r.attempts >= MAX_ATTEMPTS:
+                        r.status, r.reason = AlertStatus.FAILED, AlertReason.TOO_MANY_ATTEMPTS
+                        self.written.append(
+                            (d.user_id, str(r.id), {"kind": "failed", "alert_ids": [r.id]})
+                        )
+                    case "transient":
+                        r.status, r.reason = AlertStatus.PENDING, AlertReason.RETRY
+                        r.deliver_after = now + RETRY_DELAYS[max(r.attempts, 1) - 1]
+                    case "blocked":
+                        r.status, r.reason = AlertStatus.FAILED, AlertReason.CHAT_BLOCKED
+                    case "rejected":
+                        r.status, r.reason = AlertStatus.FAILED, AlertReason.REJECTED
+                    case "unauthorized":
+                        r.status, r.attempts = AlertStatus.PENDING, r.attempts - 1
+            if d.outcome == "sent" and mine:
+                self.written.append(
+                    (
+                        d.user_id,
+                        str(mine[0].id),
+                        {
+                            "kind": "sent",
+                            "alert_ids": [r.id for r in mine],
+                            "count": len(mine),
+                            "summary": sent_summary([r.draft.summary for r in mine]),
+                        },
+                    )
+                )
+            linked = self.links.get(d.user_id)
+            if (
+                d.outcome == "blocked"
+                and linked is not None
+                and linked.chat_id == d.chat_id
+                and linked.link.blocked_at is None
+            ):
+                linked.link = replace(linked.link, blocked_at=now)
+                self.written.append((d.user_id, "telegram", {"kind": "telegram_blocked"}))
+
+    def recent(self, user_id: UUID, limit: int) -> list[StoredAlert]:
+        mine = sorted(
+            (r for r in self.rows if r.draft.user_id == user_id),
+            key=lambda r: (r.created_at, r.id),
+            reverse=True,
+        )
+        return [
+            StoredAlert(
+                r.id,
+                r.draft.type,
+                r.status,
+                r.reason,
+                r.status is AlertStatus.PENDING and self._paused(r),
+                r.draft.summary,
+                r.draft.link,
+                r.created_at,
+                r.deliver_after,
+                r.sent_at,
+            )
+            for r in mine[:limit]
+        ]
+
+    def enqueue_test(self, user_id: UUID, draft: AlertDraft, now: datetime) -> int | None:
+        linked = self.links.get(user_id)
+        if linked is None or linked.link.blocked_at is not None:
+            raise NotLinked
+        if any(
+            r.draft.user_id == user_id
+            and r.draft.type is AlertType.TEST
+            and r.created_at > now - TEST_ALERT_INTERVAL
+            for r in self.rows
+        ):
+            return None
+        self.rows.append(Row(len(self.rows) + 1, draft, now, AlertStatus.PENDING, None, now))
+        return len(self.rows)
+
+    # TelegramStore ---------------------------------------------------------------------------
+
+    def set_bot_username(self, username: str | None) -> None:
+        self.bot_username = username
+
+    def update_offset(self) -> int:
+        return self.offset
+
+    def _chat(self, chat_id: int) -> UUID | None:
+        return next((u for u, v in self.links.items() if v.chat_id == chat_id), None)
+
+    def apply_update(
+        self, update_id: int, change: LinkChange | None, now: datetime
+    ) -> UpdateOutcome:
+        self._boom("apply_update")  # before any change: the transaction rolled back
+        if update_id < self.offset:
+            return UpdateOutcome(False)
+        self.offset = update_id + 1
+        user: UUID | None = None
+        event = None
+        match change:
+            case Link():
+                code = self.codes.get(change.digest)
+                if code is not None and not code[2] and code[1] > now:
+                    user = code[0]
+                    self.codes[change.digest] = (code[0], code[1], True)
+                    other = self._chat(change.chat_id)
+                    if other is not None and other != user:
+                        del self.links[other]
+                    self.link(
+                        user,
+                        change.chat_id,
+                        username=change.username,
+                        first_name=change.first_name,
+                        linked_at=now,
+                    )
+                    event = "telegram_linked"
+            case Unlink():
+                user = self._chat(change.chat_id)
+                if user is not None:
+                    del self.links[user]
+                    event = "telegram_unlinked"
+            case Block() | Unblock():
+                found = self._chat(change.chat_id)
+                if found is not None:
+                    blocked = self.links[found].link.blocked_at is not None
+                    if blocked != isinstance(change, Block):
+                        user = found
+                        link = self.links[found].link
+                        at = now if isinstance(change, Block) else None
+                        self.links[found].link = replace(link, blocked_at=at)
+                        event = (
+                            "telegram_blocked" if isinstance(change, Block) else "telegram_linked"
+                        )
+        if user is None:
+            return UpdateOutcome(True)
+        if event is not None:
+            self.written.append((user, "telegram", {"kind": event}))
+        return UpdateOutcome(True, user, self.names.get(user), linked=isinstance(change, Link))
+
+    def chat_user(self, chat_id: int) -> tuple[UUID, str | None] | None:
+        user = self._chat(chat_id)
+        return None if user is None else (user, self.names.get(user))
+
+    def status(self, user_id: UUID) -> TelegramStatus:
+        linked = self.links.get(user_id)
+        return TelegramStatus(self.bot_username, None if linked is None else linked.link)
+
+    def create_code(self, user_id: UUID, digest: bytes, expires_at: datetime) -> None:
+        self.codes = {d: v for d, v in self.codes.items() if v[0] != user_id}
+        self.codes[digest] = (user_id, expires_at, False)
+
+    def unlink(self, user_id: UUID, now: datetime) -> bool:
+        self.codes = {d: v for d, v in self.codes.items() if v[0] != user_id}
+        if self.links.pop(user_id, None) is None:
+            return False
+        self.written.append((user_id, "telegram", {"kind": "telegram_unlinked"}))
+        return True
