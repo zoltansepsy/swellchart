@@ -103,9 +103,10 @@ class Harness:
         )
         with self.store.session(self.instrument.id, H4) as s:
             current, heads = s.current(self.instrument.id, H4, self.instrument.key)
+            gone, gone_heads = s.departed(self.instrument.id, H4, T0)
             result = reconcile(
                 current,
-                heads,
+                {**gone_heads, **heads},
                 out,
                 bars,
                 instrument=self.instrument,
@@ -115,6 +116,7 @@ class Harness:
                 engine_version="t",
                 settings_hash="h",
                 next_id=lambda: s.next_id(self.instrument.key, H4),
+                departed=gone,
             )
             s.write(self.instrument.id, H4, result.write)
         self.last = result
@@ -342,27 +344,38 @@ def test_crossing_in_wave_five_into_wave_one_invalidates() -> None:
     assert ev.payload["rule"] == "wave 4 overlaps wave 1"
 
 
-def test_an_out_ranked_count_is_superseded_as_dropped() -> None:
+def test_an_out_ranked_count_leaves_the_set_without_ending() -> None:
     h = Harness()
     h.run([100, 110, 104, 130, 120, 140])
-    first = {s.id for s in h.current()}
+    first = {s.id: s.status for s in h.current()}
     assert len(first) > 3
     h.settings = WaveSettings(stored_per_timeframe=2)
     r = h.run([100, 110, 104, 130, 120, 140])
-    gone = [e for e in r.write.events if e.type is ScenarioEventType.SUPERSEDED]
-    assert len(gone) == len(first) - 2
-    for e in gone:
-        assert e.payload["reason"] == "dropped"
-        assert e.payload["by"] is None
-        assert e.payload["last_rank"] > 2
-        snap = h.store.get(e.scenario_id)
-        assert snap is not None
-        assert snap.status is ScenarioStatus.SUPERSEDED
-        assert snap.rank is None
-        assert snap.relative_confidence == 0.0
+    assert not [e for e in r.write.events if e.type is ScenarioEventType.SUPERSEDED]
     assert len(h.current()) == 2
-    # Dropped counts make no tray lines of their own, only the run's summary.
+    kept = {s.id for s in h.current()}
+    for sid, status in first.items():
+        if sid in kept:
+            continue
+        head = h.store.heads[sid]
+        assert not head.current
+        assert head.rank is None
+        assert head.status is status  # not terminal: it may come back
+        assert h.events(sid)[-1].type is not ScenarioEventType.SUPERSEDED
+    # Leaving the set makes no tray lines of their own, only the run's summary.
     assert [f.payload["kind"] for f in r.write.feed] == ["update"]
+
+
+def test_a_count_that_comes_back_keeps_its_id() -> None:
+    h = Harness()
+    h.run([100, 110, 104, 130, 120, 140])
+    ids = {s.id for s in h.current()}
+    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.run([100, 110, 104, 130, 120, 140])
+    h.settings = WaveSettings()
+    h.run([100, 110, 104, 130, 120, 140])
+    assert {s.id for s in h.current()} == ids
+    assert len(h.store.heads) == len(ids)
 
 
 # ---- completion ----

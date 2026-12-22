@@ -19,7 +19,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
@@ -32,7 +32,7 @@ from swellchart.domain import Sensitivity, Timeframe
 from swellchart.settings import AnalysisSettings
 from swellchart.swings.model import Pivot
 from swellchart.swings.step import SwingResult
-from swellchart.waves.lifecycle import EventRow, reconcile, rerun_reasons
+from swellchart.waves.lifecycle import RECENT_BARS, EventRow, reconcile, rerun_reasons
 from swellchart.waves.search import (
     PROPOSERS,
     SearchInput,
@@ -129,7 +129,7 @@ class SearchWaves:
             )
             if restart is None and not new_pivot and not reasons:
                 if state is not None and as_of > state.as_of:
-                    s.save_state(instrument.id, tf, replace(state, as_of=as_of))
+                    s.touch_state(instrument.id, tf, as_of)
                 return WaveResult(
                     bar.instrument,
                     tf,
@@ -152,9 +152,10 @@ class SearchWaves:
                 deadline=started + waves.search_budget_seconds,
             )
             walked = self._clock() - started
+            gone, gone_heads = s.departed(instrument.id, tf, as_of - RECENT_BARS * DURATION[tf])
             result = reconcile(
                 current,
-                heads,
+                {**gone_heads, **heads},
                 output,
                 data.bars,
                 instrument=instrument,
@@ -164,6 +165,7 @@ class SearchWaves:
                 engine_version=swellchart.ENGINE_VERSION,
                 settings_hash=shash,
                 next_id=lambda: s.next_id(instrument.key, tf),
+                departed=gone,
             )
             s.write(instrument.id, tf, result.write)
             s.save_state(

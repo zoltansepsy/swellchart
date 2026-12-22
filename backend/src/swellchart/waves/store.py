@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any, Protocol
 
@@ -59,10 +59,21 @@ class WaveSession(Protocol):
 
     def save_state(self, instrument_id: int, tf: Timeframe, state: WaveState) -> None: ...
 
+    def touch_state(self, instrument_id: int, tf: Timeframe, as_of: datetime) -> None:
+        """Only the as_of moved (nothing was searched); the stored search is not rewritten."""
+        ...
+
     def current(
         self, instrument_id: int, tf: Timeframe, instrument: str
     ) -> tuple[list[Snapshot], dict[str, HeadRow]]:
         """The stored set (rank order) and its heads."""
+        ...
+
+    def departed(
+        self, instrument_id: int, tf: Timeframe, since: datetime
+    ) -> tuple[list[Snapshot], dict[str, HeadRow]]:
+        """Scenarios that left the stored set without ending (not current, not invalidated or
+        superseded) and whose latest snapshot is `since` or newer, with their heads."""
         ...
 
     def next_id(self, instrument: str, tf: Timeframe) -> str: ...
@@ -246,6 +257,37 @@ class _PgSession:
             ],
         )
 
+    def touch_state(self, instrument_id: int, tf: Timeframe, as_of: datetime) -> None:
+        self._conn.execute(
+            "update wave_state set as_of = %s, updated_at = now() "
+            "where instrument_id = %s and tf = %s",
+            [as_of, instrument_id, tf.value],
+        )
+
+    def departed(
+        self, instrument_id: int, tf: Timeframe, since: datetime
+    ) -> tuple[list[Snapshot], dict[str, HeadRow]]:
+        where = (
+            "h.instrument_id = %s and h.tf = %s and not h.current and h.as_of >= %s "
+            "and h.status not in ('invalidated', 'superseded')"
+        )
+        with self._conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                _SELECT_SNAPSHOT
+                + " join scenario_head h on (h.id, h.as_of) = (s.id, s.as_of) where "
+                + where
+                + " order by h.as_of desc, s.id",
+                [instrument_id, tf.value, since],
+            )
+            snapshots = [_snapshot(r) for r in cur.fetchall()]
+            cur.execute(
+                "select h.id, h.status, h.rank, h.current, h.first_as_of, h.as_of, h.fingerprint "
+                "from scenario_head h where " + where,
+                [instrument_id, tf.value, since],
+            )
+            heads = {r["id"]: _head(r) for r in cur.fetchall()}
+        return snapshots, heads
+
     def current(
         self, instrument_id: int, tf: Timeframe, instrument: str
     ) -> tuple[list[Snapshot], dict[str, HeadRow]]:
@@ -420,6 +462,26 @@ class _MemorySession:
 
     def save_state(self, instrument_id: int, tf: Timeframe, state: WaveState) -> None:
         self._s.states[(instrument_id, tf)] = state
+
+    def touch_state(self, instrument_id: int, tf: Timeframe, as_of: datetime) -> None:
+        state = self._s.states.get((instrument_id, tf))
+        if state is not None:
+            self._s.states[(instrument_id, tf)] = replace(state, as_of=as_of)
+
+    def departed(
+        self, instrument_id: int, tf: Timeframe, since: datetime
+    ) -> tuple[list[Snapshot], dict[str, HeadRow]]:
+        s = self._s
+        gone = {
+            h.id: h
+            for h in s.heads.values()
+            if not h.current
+            and h.as_of >= since
+            and h.status not in (ScenarioStatus.INVALIDATED, ScenarioStatus.SUPERSEDED)
+            and s.series[h.id] == (instrument_id, tf)
+        }
+        snaps = sorted((s.snapshots[(h.id, h.as_of)] for h in gone.values()), key=lambda x: x.id)
+        return snaps, gone
 
     def current(
         self, instrument_id: int, tf: Timeframe, instrument: str

@@ -26,7 +26,14 @@ from swellchart.swings.model import Pivot
 from swellchart.swings.step import SwingResult
 from swellchart.waves.guidelines import BarContext
 from swellchart.waves.model import PATTERN_WAVES, WaveCount
-from swellchart.waves.position import Level, soft_crossed, soft_level, subwave_position
+from swellchart.waves.position import (
+    Level,
+    crossed,
+    hard_level,
+    soft_crossed,
+    soft_level,
+    subwave_position,
+)
 from swellchart.waves.rules import validate
 from swellchart.waves.scoring import Evaluation, evaluate, score
 from swellchart.waves.subwaves import SubwaveChecker
@@ -325,7 +332,7 @@ def run_search(
 
     Once the clock passes `deadline` the beam narrows to `stored_per_timeframe` for the rest of the
     walk, so the result still reaches as_of (the best found with the time given)."""
-    state = _Budget(settings, clock, deadline)
+    state = _Budget.start(settings, clock, deadline)
     bars = BarContext.of(inp.bars, timeframe=inp.timeframe, as_of=inp.as_of)
     levels: dict[Sensitivity, LevelState] = {}
     pool: list[Candidate] = []
@@ -351,28 +358,58 @@ def run_search(
             history_hash(level, checker_level, start, end),
             tuple(beam),
         )
-        pool.extend(_finalize(inp, settings, level, checker_level, checker, beam, bars))
+        pool.extend(_finalize(inp, settings, level, checker_level, checker, beam, bars, state))
     ranked = _rank(
         merge_duplicates(pool, DURATION[inp.timeframe], inp.instrument.tick_size),
         settings.stored_per_timeframe,
     )
     conf = softmax([c.score for c in ranked], settings.confidence_temperature)
+    over = clock() - deadline
+    if over > 0:
+        log.warning(
+            "wave search overran its %.1f s budget by %.2f s: %s %s",
+            settings.search_budget_seconds,
+            over,
+            inp.instrument.key,
+            inp.timeframe.value,
+        )
     return SearchOutput(tuple(ranked), conf, levels, state.timed_out)
 
 
 @dataclass(slots=True)
 class _Budget:
+    """The search's time. Past the soft point (half the budget) the beam narrows to
+    `stored_per_timeframe`; past the budget it narrows to `shown_per_timeframe` and finalization
+    stops after the entries it has (best first), so the whole search ends close to the budget."""
+
     settings: WaveSettings
     clock: Callable[[], float]
+    soft: float
     deadline: float
     timed_out: bool = False
+    hard: bool = False
+
+    @classmethod
+    def start(cls, settings: WaveSettings, clock: Callable[[], float], deadline: float) -> _Budget:
+        now = clock()
+        return cls(settings, clock, now + 0.5 * max(deadline - now, 0.0), deadline)
 
     @property
     def width(self) -> int:
+        if self.hard:
+            return max(
+                1, min(self.settings.shown_per_timeframe, self.settings.stored_per_timeframe)
+            )
         return self.settings.stored_per_timeframe if self.timed_out else self.settings.beam_width
 
+    def expired(self) -> bool:
+        if not self.hard and self.clock() > self.deadline:
+            self.hard = self.timed_out = True
+        return self.hard
+
     def check(self, label: str, done: int, total: int) -> None:
-        if not self.timed_out and self.clock() > self.deadline:
+        now = self.clock()
+        if not self.timed_out and now > self.soft:
             self.timed_out = True
             log.warning(
                 "wave search over budget: %s after %d of %d pivots; beam narrowed to %d",
@@ -380,6 +417,15 @@ class _Budget:
                 done,
                 total,
                 self.settings.stored_per_timeframe,
+            )
+        if not self.hard and now > self.deadline:
+            self.hard = True
+            log.warning(
+                "wave search at its hard limit: %s after %d of %d pivots; beam narrowed to %d",
+                label,
+                done,
+                total,
+                self.width,
             )
 
 
@@ -420,6 +466,7 @@ def _finalize(
     checker: SubwaveChecker,
     beam: Sequence[Partial],
     bars: BarContext,
+    budget: _Budget,
 ) -> list[Candidate]:
     """The beam read at as_of: the provisional extreme is applied once more (never saved)."""
     walk = _Walk(settings, level.scale, checker)
@@ -432,7 +479,13 @@ def _finalize(
     out: list[Candidate] = []
     # Many counts share a soft level: look at the bars once per level.
     crossed_cache: dict[tuple[float, str, datetime, float | None], bool] = {}
-    for e in entries:
+    end_crossed: dict[tuple[float, str, datetime], bool] = {}
+    trigger = settings.invalidation_trigger
+    for n, e in enumerate(entries):
+        # Out of time: the entries are best first, so the first few (a shown set) are the best
+        # found and are always read; the rest only while there is time.
+        if n >= settings.shown_per_timeframe and budget.expired():
+            break
         if not e.complete and len(e.points) < 2:
             continue  # wave 1 / A in progress from an anchor carries no evidence
         count = _make_count(e.pattern, e.direction, e.count_points(), level.scale, not e.complete)
@@ -444,6 +497,13 @@ def _finalize(
             continue
         if not ev.validation.accepted or ev.score is None:
             continue
+        if not count.last_in_progress:
+            end = hard_level(count)
+            end_key = (end.price, end.side, end.since)
+            if end_key not in end_crossed:
+                end_crossed[end_key] = crossed(end, inp.bars, trigger) is not None
+            if end_crossed[end_key]:
+                continue  # price has gone past the end of a complete count: it is over
         soft = soft_level(count, settings)
         hit = False
         if soft is not None:

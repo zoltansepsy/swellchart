@@ -38,6 +38,9 @@ from swellchart.waves.position import (
 from swellchart.waves.search import Candidate, SearchOutput
 from swellchart.waves.snapshot import Snapshot
 
+# A scenario that left the stored set is still recognised (and keeps its id) this many bars on.
+RECENT_BARS = 100
+
 TERMINAL = frozenset({ScenarioStatus.INVALIDATED, ScenarioStatus.SUPERSEDED})
 
 
@@ -247,12 +250,23 @@ def reconcile(
     engine_version: str,
     settings_hash: str,
     next_id: Callable[[], str],
+    departed: Sequence[Snapshot] = (),
 ) -> Reconciled:
+    """`departed` are recent scenarios that left the stored set without ending: a count that
+    comes back keeps its id (and the head in `heads`)."""
     waves = settings
     trigger = waves.invalidation_trigger
     bar, tick = DURATION[timeframe], instrument.tick_size
     cands = output.candidates
-    matched = _match(current, cands, bar, tick)
+    matched = _match([*current, *departed], cands, bar, tick)
+    # A complete count that price has gone past is over, whatever the search says.
+    for i in [
+        i
+        for i in matched
+        if not cands[i].count.last_in_progress
+        and crossed(hard_level(cands[i].count), window, trigger) is not None
+    ]:
+        del matched[i]
     used = {s.id for s in matched.values()}
 
     snapshots: list[Snapshot] = []
@@ -363,7 +377,12 @@ def reconcile(
     for i, s in enumerate(built):
         prev = matched.get(i)
         head = heads.get(s.id)
-        if head is not None and head.fingerprint == s.fingerprint() and prev is not None:
+        if (
+            head is not None
+            and head.current
+            and head.fingerprint == s.fingerprint()
+            and prev is not None
+        ):
             continue  # unchanged: nothing written
         snapshots.append(s)
         heads_out.append(
@@ -386,7 +405,9 @@ def reconcile(
     for old, final in gone:
         head = heads.get(old.id)
         if final is None:
-            # A complete count the search no longer finds: leaves the set without a trace.
+            # Not in the top set any more and nothing ended it: it leaves the set, keeps its
+            # status and writes no snapshot or event (a count that returns keeps its id).
+            dropped += 1
             if head is not None:
                 heads_out.append(
                     HeadRow(
@@ -491,8 +512,8 @@ def _wave_extended(old: Snapshot, window: pl.DataFrame, trigger: InvalidationTri
 def _final_state(
     old: Snapshot, window: pl.DataFrame, trigger: InvalidationTrigger, as_of: datetime
 ) -> Snapshot | None:
-    """The terminal snapshot of a scenario no candidate continues; None when it leaves silently
-    (a completed count the search no longer finds, price not past its end)."""
+    """The terminal snapshot of a scenario no candidate continues; None when it leaves the stored
+    set silently: price crossed nothing, so it is not over (it may come back)."""
     lv = old.invalidation
     hit = crossed(lv, window, trigger)
     status = ScenarioStatus.SUPERSEDED
@@ -502,7 +523,7 @@ def _final_state(
     elif hit is not None and lv.fallback is not None and crossed(lv.fallback, window, trigger):
         status = ScenarioStatus.INVALIDATED
         level = lv.fallback
-    elif hit is None and old.status is ScenarioStatus.COMPLETED:
+    elif hit is None:
         return None
     return replace(
         old,
