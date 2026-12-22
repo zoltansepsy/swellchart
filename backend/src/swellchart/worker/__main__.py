@@ -1,8 +1,9 @@
 """Worker entry point. Run locally with `uv run swellchart-worker`.
 
-One process with APScheduler (spec: Stack). Per instrument and timeframe pipeline jobs are added
-in M1, when there is data to run on. From day one the worker pings the dead-man's-switch every
-minute, so a crashed worker cannot silence its own warning (spec: Alerts).
+One process with APScheduler (spec: Stack): the live crypto feeds, funding and risk tiers, stale
+checks and the bar-close dispatch (see `swellchart.worker.jobs`), so it needs DATABASE_URL. The
+worker also pings the dead-man's-switch every minute, so a crashed worker cannot silence its own
+warning (spec: Alerts). Run exactly one replica: the dispatcher's queue lives in memory.
 """
 
 from __future__ import annotations
@@ -10,9 +11,22 @@ from __future__ import annotations
 import logging
 
 import httpx
+from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 
+from swellchart.data.backfill import utcnow
+from swellchart.data.exchanges import ExchangeClient
+from swellchart.data.perps import PostgresPerpStore
+from swellchart.data.store import PostgresCandleStore
 from swellchart.env import get_env
+from swellchart.worker.dispatch import PostgresWatermarkStore
+from swellchart.worker.jobs import (
+    MarketWorker,
+    build_market_worker,
+    load_analysis_settings,
+    quiet_lane_skips,
+    register_market_jobs,
+)
 
 log = logging.getLogger("swellchart.worker")
 
@@ -28,15 +42,39 @@ def heartbeat() -> None:
         log.warning("heartbeat ping failed", exc_info=True)
 
 
-def build_scheduler() -> BlockingScheduler:
-    scheduler = BlockingScheduler(timezone="UTC")
+def build_scheduler(market: MarketWorker | None = None) -> BlockingScheduler:
+    scheduler = BlockingScheduler(
+        timezone="UTC", executors={"default": ThreadPoolExecutor(max_workers=16)}
+    )
     scheduler.add_job(heartbeat, "interval", minutes=1, id="heartbeat")
+    if market is not None:
+        register_market_jobs(scheduler, market)
     return scheduler
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    scheduler = build_scheduler()
+    # One line per job run (the dispatch lanes run every 5 s) buries everything else.
+    logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
+    from swellchart.data.ccxt_client import make_ccxt_client
+
+    def client_for(venue: str) -> ExchangeClient:
+        return make_ccxt_client(venue, binance_api_url=get_env().binance_api_url)
+
+    market = build_market_worker(
+        PostgresCandleStore(),
+        PostgresPerpStore(),
+        load_analysis_settings(),
+        client_for,
+        settings_loader=load_analysis_settings,
+        watermarks=PostgresWatermarkStore(),
+    )
+    quiet_lane_skips()
+    try:
+        market.dispatcher.catch_up_all(utcnow())
+    except Exception:
+        log.exception("Could not queue the bar closes missed while the worker was down")
+    scheduler = build_scheduler(market)
     heartbeat()
     log.info("worker started with jobs: %s", [job.id for job in scheduler.get_jobs()])
     scheduler.start()

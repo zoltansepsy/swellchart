@@ -196,6 +196,14 @@ class DataSettings(_Section):
     stale_after_bars: float = Field(default=2.0, gt=0)
     # Closed bars the pipeline's data step loads per instrument and timeframe.
     analysis_lookback_bars: int = Field(default=5000, ge=100)
+    # Live crypto feeds (#9). Each poll re-requests this many already-stored minutes, so a minute
+    # an exchange revised or published late is stored again.
+    live_overlap_minutes: int = Field(default=2, ge=0, le=60)
+    # Every 10 minutes the worker re-fetches, once, the missing minutes of this trailing window.
+    hole_check_hours: int = Field(default=72, ge=1, le=336)
+    # Wait this long after a bar closes before analysing it, so the other venue's same minute
+    # (and the spike check it triggers) is in first.
+    dispatch_settle_seconds: float = Field(default=10.0, ge=0, le=120)
 
 
 class CopilotSettings(_Section):

@@ -74,6 +74,30 @@ authenticator app and chooses their own password; until then the API answers onl
 call that confirms the new password. The same actions are on the API under `/admin/users`, for
 traders only: admins are reset or removed with this command.
 
+## Market data
+
+The worker (`uv run swellchart-worker`, needs `DATABASE_URL`) polls the exchanges' public endpoints,
+no keys: closed 1m bars of Binance BTCUSDT spot and Bybit BTCUSDT perpetual every minute, Bybit's
+mark price and current funding every minute, funding settlements hourly and risk-limit tiers daily.
+Bars are validated, stored and resampled; each closed (or revised) 15m to 1w bar of a watched
+instrument then runs `pipeline.run_bar_close`. Run exactly one worker replica.
+
+History comes from `swellchart-data`, from a terminal with the environment's `DATABASE_URL`:
+
+```sh
+cd backend
+uv run swellchart-data check              # latest bar, mark price, funding and tiers; no database
+uv run swellchart-data backfill           # Bitstamp, Binance, Bybit; resumes where it stopped
+uv run swellchart-data backfill BTCUSDT@binance-spot --start 2026-12-01 [--restart] [--only bars|funding|tiers]
+uv run swellchart-data repair BTCUSDT@binance-spot --start 2026-01-01   # missing minutes, older than 72 h; rebuilds the 15m-1w bars, dispatches nothing to the pipeline
+uv run swellchart-data status
+```
+
+Run the first full backfill once per environment (one to two hours; until the archive job exists, about
+1 to 1.5 GB of 1m bars stay in Postgres). Run the worker in a European region: Binance refuses US
+addresses (HTTP 451; set `BINANCE_API_URL=https://data-api.binance.vision` if only Binance fails) and
+Bybit reportedly does too. Check with `swellchart-data check` after deploying.
+
 ## Checks
 
 The same checks run in CI (`.github/workflows/ci.yml`):
@@ -86,13 +110,13 @@ The same checks run in CI (`.github/workflows/ci.yml`):
 supabase db start && supabase db lint --schema public,private --level warning --fail-on error
 ```
 
-The repository tests (`backend/tests/test_data_store_pg.py`) need a database and are skipped
+The repository tests (`backend/tests/test_data_store_pg.py`, `test_crypto_store_pg.py`) need a database and are skipped
 without one. With `supabase db start` running, and the pgTAP tests alongside:
 
 ```sh
 supabase test db
 (cd backend && SWELLCHART_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
-  uv run pytest tests/test_data_store_pg.py)
+  uv run pytest tests/test_data_store_pg.py tests/test_crypto_store_pg.py)
 ```
 
 ## Visual tests

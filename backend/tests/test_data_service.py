@@ -7,7 +7,7 @@ import polars as pl
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from swellchart.data.frame import Instrument
+from swellchart.data.frame import Instrument, empty_candles
 from swellchart.data.quality import HoleRange
 from swellchart.data.service import CandleService
 from swellchart.data.timeframes import Bucket, bucket_start
@@ -458,3 +458,14 @@ def test_a_peer_chunk_that_flips_nothing_touches_only_its_own_minutes() -> None:
     assert all(r[1] >= T0 + 10 * MIN and r[2] <= T0 + 13 * MIN for r in binance_reads)
     assert [h for h in store.head_reads[heads:] if h[0] == BINANCE.id] == []
     assert [w for w in store.writes[writes:] if w[0] == BINANCE.id] == []
+
+
+def test_rebuild_leaves_a_week_without_base_bars_alone() -> None:
+    svc, store = service()
+    bars = flat_bars(START, 120)
+    svc.ingest(CME_ES, bars, now=START + timedelta(days=30))
+    before = store.frame(CME_ES, Timeframe.M15)
+    assert not before.is_empty()
+    store.bars[(CME_ES.id, Timeframe.M1)] = empty_candles()  # the 1m bars were archived
+    svc.rebuild(CME_ES, START, START + timedelta(days=1))
+    assert store.frame(CME_ES, Timeframe.M15).equals(before)
