@@ -204,6 +204,16 @@ class DataSettings(_Section):
     # Wait this long after a bar closes before analysing it, so the other venue's same minute
     # (and the spike check it triggers) is in first.
     dispatch_settle_seconds: float = Field(default=10.0, ge=0, le=120)
+    # CME futures through Databento (#10). Every Databento data request is first estimated
+    # (metadata.get_cost) and logged in `databento_cost`. A backfill run refuses to start, or
+    # stops, once its estimates exceed this; `swellchart-data cme backfill --max-cost` raises it
+    # for one run.
+    cme_backfill_budget_usd: float = Field(default=25.0, ge=0)
+    # The 15-minute CME polls stop for the rest of the UTC month once their estimates reach this.
+    cme_live_monthly_budget_usd: float = Field(default=10.0, ge=0)
+    # Each poll asks again for this many minutes before the newest stored bar, so late bars and
+    # MBT fill-ins at the window's edge are reconsidered.
+    cme_poll_overlap_minutes: int = Field(default=15, ge=0, le=120)
 
 
 class CopilotSettings(_Section):

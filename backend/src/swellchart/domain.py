@@ -135,3 +135,27 @@ class EventType(StrEnum):
 class FeedState(StrEnum):
     LIVE = "live"
     STALE = "stale"
+
+
+class DatabentoSchema(StrEnum):
+    OHLCV_1M = "ohlcv-1m"
+    DEFINITION = "definition"
+
+
+class DatabentoSType(StrEnum):
+    CONTINUOUS = "continuous"
+    INSTRUMENT_ID = "instrument_id"
+
+
+class CostPurpose(StrEnum):
+    BACKFILL = "backfill"
+    LIVE = "live"
+    CHECK = "check"
+
+
+class CostOutcome(StrEnum):
+    ESTIMATED = "estimated"  # a whole-range estimate before a backfill; nothing requested
+    REFUSED = "refused"  # over budget; nothing requested
+    PENDING = "pending"  # requested, not finished
+    FETCHED = "fetched"
+    FAILED = "failed"

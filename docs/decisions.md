@@ -31,6 +31,82 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A failure's backoff is reset at most once** after a success (a flag in its entry), so a bar
   that keeps failing keeps backing off instead of retrying after every success.
 
+## 2026-12-22 · CME futures through Databento (M1, #10)
+
+Written without a Databento key: nothing here has run against the real API. The owner's `swellchart-data
+cme check` is the first real test (README, "CME futures (Databento)"). The first five defaults below
+are the planner's, in place until the owner changes them.
+
+- **Roll rule: volume, Databento's `v`** (`ES.v.0`). TradingView's support page says its continuous
+  futures switch when the next contract's daily volume exceeds the current one's, and the spec tracks
+  fills on the series traders see (BTC1!). Databento's `v` ranks contracts by the previous day's
+  volume, so the series switches the day after the next contract out-trades the old one. Prices are
+  unadjusted. This replaces #6's assumption of a calendar front month. Changing the rule (`c`, by
+  expiry) means a new, paid backfill. *Owner default; the owner may change it.*
+- **Per-contract series are ranks 0 and 1** (`ROOT.v.0`, `ROOT.v.1`), kept for the whole history: the
+  front month and the next contract, the two that matter at a roll (gap detection step 5 needs the
+  new contract's prices before the break). They are unwatched `future` instruments
+  (`BTCZ2026@cme-future`) listed in `futures_contract`; the continuous instrument holds rank 0 with
+  `contract_symbol` on every bar. Rank 1 adds about half again to the cost and rows; keeping it only
+  around rolls would change this. *Owner default; the owner may change it.*
+- **Budgets: $25 per backfill run, $10 per month of live polling.** Invented defaults that protect
+  the owner until they set a budget (spec: open question "Budget for Databento"): small runs pass,
+  the full history needs an explicit `--max-cost`. *Owner default; the owner may change it.*
+- **No Databento Live.** The spec uses it only if subscribed, and gap fills need no sub-minute
+  latency, so CME data arrives through the 15-minute poll. *Owner default; revisit if they subscribe.*
+- **The full backfill runs after #11** (Parquet archive, 90-day 1m limit): about 30 to 40 million rows,
+  4 to 6 GB with indexes, would otherwise sit in Postgres. Check the Supabase disk first if it runs
+  earlier. *Owner default.*
+- **`contract_symbol` is root + month code + four-digit year** (`ESZ2027`), as on TradingView. CME's raw
+  symbols use one digit (`ESZ7`), and our range holds both the 2017 and the 2027 contract with that
+  name. The raw symbol is kept in `futures_contract`. A one-digit year is read as the first year, not
+  before the month the symbol was seen in, that ends in the digit.
+- **Contracts come from Databento's definitions**, fetched by instrument id the first time an id
+  appears, from the day before it. The free symbology endpoint is the fallback; such contracts get the
+  root's tick and multiplier and are not checked. CME may reuse ids, so a stored contract matches an
+  id only until a day after its expiration.
+- **Tick sizes and multipliers are checked against the definitions** (`min_price_increment`,
+  `unit_of_measure_qty`) for every new contract, which #6 asked for. A mismatch is logged and shown by
+  `swellchart-data cme check` (exit 1), and the contract takes Databento's values. The continuous
+  instruments change only by migration, after the owner looks at the mismatch.
+- **Contract rolls.** A `contract_roll` row is written for every change of `contract_symbol` in the
+  continuous 1m series: `ts` is the new contract's first bar, the prices are the old contract's last
+  close and the new one's first open. Rolls are recomputed and replaced for every window stored, so
+  re-runs add none twice. With the volume rule the series can roll back to an earlier contract; such a
+  roll is stored and logged as a warning.
+- **MBT fill-in.** MBT's front month fills a minute missing from BTC's continuous series only when the
+  MBT contract has the same expiry as the BTC contract around it (before and after, or before on the
+  same UTC date at the edge of a window: Databento's mapping changes only between dates). The bar is
+  stored under the BTC contract's symbol with MBT's prices and zero volume, and every filled minute is
+  in `candle_fill`. A real BTC bar replaces a fill-in (and its row is deleted). Per-contract series
+  are never filled and MBT is never stored. #15 must skip `candle_fill` minutes when it takes the
+  prices around a break, so MBT is never a source of gaps.
+- **Every Databento data request is estimated first** (`metadata.get_cost`, free) and logged in
+  `databento_cost`, with purpose, budget and outcome. Budgets add up the estimates of pending, fetched
+  and failed requests: Databento's estimate, not its invoice. A backfill estimates the whole range
+  before its first request (`--estimate` stops there, free); it then stops if its requests go over.
+  Definition requests are not in that plan (they cost cents), so a run may spend up to $0.10 beyond its
+  budget on them. A retried request is estimated and logged once, not per attempt: the retry sits
+  inside the guard.
+- **Live CME data is a 15-minute poll of the historical API**, at :02, :17, :32 and :47 UTC. Each poll
+  asks from 15 minutes before the newest stored bar up to the dataset's available end, at most 3 days
+  (older holes need the backfill). Minutes already stored with the same values are not ingested again
+  (as for crypto), so the overlap revises no closed bar. Closed 15m and higher bars of the continuous
+  series go through #9's dispatcher, one lane per watched CME key; the feed's cadence is 15 minutes;
+  stale checks for CME wait for #15's trading hours.
+- **Backfill.** `swellchart-data cme backfill` works one UTC week per step and records progress in
+  #9's `backfill_progress` for the continuous instrument. It does not use #9's `BarBackfill`, which
+  stores one instrument per request; a CME request fills the continuous series, its contracts, fills
+  and rolls. Starts: BTC 2017-12-17, its first session; the others 2017-12-01; MBT from 2021-05-02.
+  It is kept apart from the crypto `backfill` because it costs money. Exit code 3 means over the budget.
+- **Nothing runs without `DATABENTO_API_KEY`.** The worker skips the CME job, and the paid commands exit
+  with an error. `cme status` reads only the database.
+- **Negative prices are rejected.** CL traded below zero on 2020-04-20; #6's data-quality rules (and
+  the `candle` check `l > 0`) reject those bars, so CL has missing minutes there. They are logged, as
+  every rejected bar is.
+- **Not built:** session profiles and gap detection (#15), fills across rolls (#16), the archive
+  (#11), a chart screen (#14).
+
 ## 2026-12-21 · Crypto market data (M1, #9)
 
 - **Sources and history starts**, read from the public endpoints on 2026-12-21: Binance BTCUSDT

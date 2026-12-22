@@ -98,6 +98,47 @@ Run the first full backfill once per environment (one to two hours; until the ar
 addresses (HTTP 451; set `BINANCE_API_URL=https://data-api.binance.vision` if only Binance fails) and
 Bybit reportedly does too. Check with `swellchart-data check` after deploying.
 
+## CME futures (Databento)
+
+With `DATABENTO_API_KEY` set, the worker also polls Databento's historical API every 15 minutes (at :02,
+:17, :32 and :47 UTC) for BTC, ES, NQ, GC and CL (`GLBX.MDP3`, `ohlcv-1m`), stores and resamples the new
+minutes and sends each closed 15m to 1w bar of the continuous series through the same dispatcher as the
+crypto feeds. Without a key the worker logs "CME polling off" and `swellchart-data cme` refuses to run
+(except `status`). What is stored, from 2017-12-01 (BTC from 2017-12-17):
+
+- `ROOT@cme-continuous`: the unadjusted front month by Databento's volume roll (`ROOT.v.0`), with
+  `contract_symbol` on every bar (`ESZ2026`); `contract_roll` has a row for every change.
+- `ESZ2026@cme-future`, ...: each contract's own 1m series while it is the front month or the next one
+  (`ROOT.v.0` and `ROOT.v.1`), as unwatched instruments listed in `futures_contract`.
+- MBT's front month fills the minutes BTC lacks, under the BTC contract of the same expiry, with zero
+  volume. Each filled minute is in `candle_fill`; MBT itself is never stored.
+- Every data request is estimated first (`metadata.get_cost`, free) and logged in `databento_cost`.
+  A backfill run refuses to start, or stops, above `data.cme_backfill_budget_usd` ($25) unless
+  `--max-cost` raises it; live polls stop for the month above `data.cme_live_monthly_budget_usd` ($10).
+  The worker reads these settings at start.
+
+```sh
+cd backend
+uv run swellchart-data cme check                       # costs cents: tick sizes and multipliers, latest bars
+uv run swellchart-data cme backfill --estimate         # free: the cost per product and in total
+uv run swellchart-data cme backfill --max-cost 60      # resumes where it stopped; one UTC week per step
+uv run swellchart-data cme backfill ES@cme-continuous --start 2026-01-01 [--restart]
+uv run swellchart-data cme status                      # no network
+```
+
+Exit codes: 1 Databento or data failure, 2 usage or no key, 3 over the budget.
+
+Once a key exists, in this order:
+
+1. Set `DATABENTO_API_KEY` in `.env` (later in the worker's Railway variables).
+2. `cme check` compares each contract's tick size and multiplier with the instruments. Fix any `MISMATCH`
+   with a migration before going on. It also shows where Databento's data ends.
+3. `cme backfill --estimate` prints and logs the cost. Record the figure in `docs/decisions.md`.
+4. Decide the budget, then `cme backfill --max-cost <total>`, ideally after the Parquet archive (#11) trims
+   1m bars: five products' continuous and per-contract 1m series since 2017 are roughly 30 to 40 million
+   rows, 4 to 6 GB with indexes. It takes hours and can be stopped and resumed.
+5. Deploy the worker with the key, and check `cme status`.
+
 ## Checks
 
 The same checks run in CI (`.github/workflows/ci.yml`):

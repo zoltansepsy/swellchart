@@ -8,6 +8,7 @@ Needs DATABASE_URL (except `check`). Typical first run, once per environment (an
     uv run swellchart-data backfill --only tiers
     uv run swellchart-data repair BTCUSDT@binance-spot --start 2026-01-01 --end 2026-02-01
     uv run swellchart-data status
+    uv run swellchart-data cme --help          # CME futures from Databento (costs money)
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from swellchart.data.backfill import (
     ProgressStore,
     utcnow,
 )
+from swellchart.data.cme_cli import CmeCliDeps, add_cme_parser, default_cme_deps, run_cme
 from swellchart.data.exchanges import (
     CRYPTO_SOURCES,
     CryptoSource,
@@ -249,7 +251,12 @@ def cmd_status(deps: CliDeps, args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None, *, deps: Callable[[], CliDeps] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    deps: Callable[[], CliDeps] | None = None,
+    cme_deps: Callable[[], CmeCliDeps] | None = None,
+) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     parser = argparse.ArgumentParser(prog="swellchart-data", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -273,7 +280,11 @@ def main(argv: list[str] | None = None, *, deps: Callable[[], CliDeps] | None = 
     status = commands.add_parser("status", help="progress, latest bars and feed status")
     status.add_argument("keys", nargs="*", metavar="KEY")
 
+    add_cme_parser(commands, parse_when)
+
     args = parser.parse_args(argv)
+    if args.command == "cme":
+        return run_cme(args, (cme_deps or default_cme_deps)())
     keys = args.keys if hasattr(args, "keys") else [args.key]
     for key in keys:
         try:

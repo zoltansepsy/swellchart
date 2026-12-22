@@ -1,7 +1,8 @@
 """Worker entry point. Run locally with `uv run swellchart-worker`.
 
 One process with APScheduler (spec: Stack): the live crypto feeds, funding and risk tiers, stale
-checks and the bar-close dispatch (see `swellchart.worker.jobs`), so it needs DATABASE_URL. The
+checks and the bar-close dispatch (see `swellchart.worker.jobs`), and, with DATABENTO_API_KEY set,
+the 15-minute CME poll (`swellchart.worker.cme_jobs`), so it needs DATABASE_URL. The
 worker also pings the dead-man's-switch every minute, so a crashed worker cannot silence its own
 warning (spec: Alerts). Run exactly one replica: the dispatcher's queue lives in memory.
 """
@@ -15,10 +16,17 @@ from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from swellchart.data.backfill import utcnow
+from swellchart.data.cme_store import PostgresCmeStore
 from swellchart.data.exchanges import ExchangeClient
 from swellchart.data.perps import PostgresPerpStore
 from swellchart.data.store import PostgresCandleStore
 from swellchart.env import get_env
+from swellchart.worker.cme_jobs import (
+    CmeWorker,
+    build_cme_worker,
+    databento_key,
+    register_cme_jobs,
+)
 from swellchart.worker.dispatch import PostgresWatermarkStore
 from swellchart.worker.jobs import (
     MarketWorker,
@@ -52,6 +60,26 @@ def build_scheduler(market: MarketWorker | None = None) -> BlockingScheduler:
     return scheduler
 
 
+def cme_worker(market: MarketWorker) -> CmeWorker | None:
+    """The CME poll, when DATABENTO_API_KEY is set. Built before the dispatcher catches up, so
+    its lanes are caught up too."""
+    key = databento_key(get_env())
+    if key is None:
+        log.info("CME polling off: DATABENTO_API_KEY is not set")
+        return None
+    from swellchart.data.databento_client import make_databento_client  # heavy import
+
+    return build_cme_worker(
+        PostgresCandleStore(),
+        PostgresCmeStore(),
+        load_analysis_settings(),
+        make_databento_client(key),
+        dispatcher=market.dispatcher,
+        health=market.health,
+        clock=market.clock,
+    )
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # One line per job run (the dispatch lanes run every 5 s) buries everything else.
@@ -69,12 +97,15 @@ def main() -> None:
         settings_loader=load_analysis_settings,
         watermarks=PostgresWatermarkStore(),
     )
+    cme = cme_worker(market)
     quiet_lane_skips()
     try:
         market.dispatcher.catch_up_all(utcnow())
     except Exception:
         log.exception("Could not queue the bar closes missed while the worker was down")
     scheduler = build_scheduler(market)
+    if cme is not None:
+        register_cme_jobs(scheduler, cme)
     heartbeat()
     log.info("worker started with jobs: %s", [job.id for job in scheduler.get_jobs()])
     scheduler.start()

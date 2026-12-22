@@ -108,7 +108,10 @@
       "analysis_lookback_bars": 5000,
       "live_overlap_minutes": 2,
       "hole_check_hours": 72,
-      "dispatch_settle_seconds": 10.0
+      "dispatch_settle_seconds": 10.0,
+      "cme_backfill_budget_usd": 25.0,
+      "cme_live_monthly_budget_usd": 10.0,
+      "cme_poll_overlap_minutes": 15
     },
     "copilot": {
       "model": "claude-opus-5-5",
