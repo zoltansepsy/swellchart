@@ -30,8 +30,7 @@ from tests.data_fakes import BINANCE, minute_bars
 from tests.nest_fakes import parents_for, seed_set, snap
 from tests.scenario_fakes import H1, PERCENT, WaveRig
 from tests.swing_fakes import close
-from tests.test_waves_step_nesting import N
-from tests.test_waves_step_nesting import rows as _rows  # noqa: F401  (a fixture)
+from tests.test_waves_step_nesting import N, make_rows
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
@@ -221,14 +220,13 @@ def test_a_snapshot_with_parent_refs_and_gaps_round_trips(env: Env) -> None:
     assert got.parent_id == parent.id
     assert got.targets[0].confluence == (ref, fvg)
     assert [s.id for s in store.list_current(env.spot.id, env.spot.key, [D1, H4])] == [
-        parent.id,
         child.id,
+        parent.id,
     ]
 
 
-def test_the_waves_step_runs_nested_on_a_pool_of_one(
-    env: Env, rows: list[tuple[float, ...]]
-) -> None:
+def test_the_waves_step_runs_nested_on_a_pool_of_one(env: Env) -> None:
+    rows = make_rows()
     rig = WaveRig(rows)
     bar = BarClose(BINANCE.key, H1, close(N - 1), rig.config)
     run_bar_close(bar, rig.steps[:2])  # data and swings on the in-memory rig

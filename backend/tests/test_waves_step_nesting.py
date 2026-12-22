@@ -20,8 +20,7 @@ H4 = Timeframe.H4
 N = 330
 
 
-@pytest.fixture(scope="module")
-def rows() -> list[tuple[float, ...]]:
+def make_rows() -> list[tuple[float, ...]]:
     sw = generate(
         SyntheticSpec(
             shape=ImpulseShape(),
@@ -35,6 +34,11 @@ def rows() -> list[tuple[float, ...]]:
         )
     )
     return impulse_rows(sw)
+
+
+@pytest.fixture(scope="module")
+def rows() -> list[tuple[float, ...]]:
+    return make_rows()
 
 
 def rig_with(rows: list[tuple[float, ...]], reader: NestReader | None = None) -> WaveRig:
