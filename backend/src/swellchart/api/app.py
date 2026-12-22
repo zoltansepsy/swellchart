@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from swellchart import ENGINE_VERSION, __version__
 from swellchart.api.analysis import router as analysis_router
+from swellchart.api.copilot import router as copilot_router
 from swellchart.api.gaps import router as gaps_router
 from swellchart.api.market import router as market_router
 from swellchart.api.pivots import router as pivots_router
@@ -53,6 +54,7 @@ def create_app() -> FastAPI:
     app.include_router(scenarios_router)
     app.include_router(analysis_router)
     app.include_router(plans_router)
+    app.include_router(copilot_router)
     return app
 
 

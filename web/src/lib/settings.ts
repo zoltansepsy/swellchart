@@ -110,6 +110,7 @@ export interface DataSettings {
 
 export interface CopilotSettings {
   model: string
+  effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   max_candles_per_tool_call: number
   max_messages_per_user_per_day: number
 }

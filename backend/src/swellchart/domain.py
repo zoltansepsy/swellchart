@@ -145,6 +145,17 @@ class EntryKind(StrEnum):
     STOP = "stop"
 
 
+class ChatRole(StrEnum):  # copilot_message.role
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+class TurnStatus(StrEnum):  # copilot_message.status: how an assistant turn ended
+    ANSWERED = "answered"
+    REFUSED = "refused"
+    INCOMPLETE = "incomplete"
+
+
 class EventType(StrEnum):
     SCENARIO = "scenario"
     GAP = "gap"

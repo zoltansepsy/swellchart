@@ -252,6 +252,29 @@ Gaps whose fill state is not computed yet are left out of the statistics and cou
 `gaps fills` once.
 
 
+## Copilot
+
+`POST /copilot/chat` answers questions about the app's own analysis with Claude
+(`copilot.model`, default `claude-opus-5-5`, and `copilot.effort`) and tools over the API:
+the analysis summary, scenarios, gaps and their fill statistics, candles, the asker's own plans
+and position sizing. Every price, ratio and percentage in an answer is checked against this
+turn's tool results and the question; unmatched numbers trigger one regeneration and are then removed with a
+note. The number check is a safety net for ordinary wording, not a proof: it does not read
+numbers written as words, and every number the user wrote counts as known
+(`docs/decisions.md`). Conversations are stored per user (`GET /copilot/conversations`); each user may send
+`copilot.max_messages_per_user_per_day` messages per UTC day (`GET /copilot/usage`), at most two
+at a time (429 `chat_in_progress`). A reply is one JSON body and can take a few minutes.
+`GET /copilot/conversations/{id}?before=<message id>` pages back through older messages.
+
+The API needs `ANTHROPIC_API_KEY`; without it `POST /copilot/chat` answers 503 and everything
+else works. In production, push the schema (`supabase db push`) and set `ANTHROPIC_API_KEY` on
+the API service (the worker does not use it).
+
+The 20 scripted questions run offline with a fake model in CI. To run them against the real
+model (this costs money):
+`cd backend && ANTHROPIC_API_KEY=... SWELLCHART_COPILOT_LIVE=1 uv run pytest tests/test_copilot_scripted.py -s`.
+`test_copilot_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`.
+
 ## Checks
 
 The same checks run in CI (`.github/workflows/ci.yml`):

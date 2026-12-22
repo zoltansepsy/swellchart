@@ -3,6 +3,107 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Copilot backend (M8·1, #31)
+
+- **One endpoint per turn, not streamed.** `POST /copilot/chat` returns the whole reply as JSON
+  once the number check has run: the spec checks numbers before they are shown, so nothing
+  partial can be streamed. A turn has a 150 s budget and at most about 4.5 minutes in the worst
+  case (one slow final call), inside Railway's 5-minute limit for a request that sends no data.
+  #32 should wait at least 4 minutes before timing out. Added for #32, beyond the spec's table:
+  `GET /copilot/conversations`, `GET /copilot/conversations/{id}`,
+  `DELETE /copilot/conversations/{id}` and `GET /copilot/usage`. Replies carry `citations`
+  (parsed from `[scenario …]`, `[gap …]`, `[plan …]`), `status` (answered, refused, incomplete)
+  and `number_check` (`status`, `removed`, `note`).
+- **Tools are the API in-process.** Each tool calls the route function behind the matching
+  endpoint with the asking member, so it returns exactly what that user's API call would. The
+  tools are the spec's list minus `get_account_summary` (M9). No pivots, settings or account
+  tools; all are read-only. Personal tools take the user only from the signed-in member; no
+  schema has a user field. `get_scenario` keeps the last 5 snapshots and 20 events; `list_gaps`
+  returns at most 50 (default: open and partly filled); `list_plans` at most 20. `get_candles`
+  reads at most 5,000 bars and merges them into rows of k bars (newest row complete) so at most
+  `copilot.max_candles_per_tool_call` rows come back; bars flagged as spikes are left out.
+  `compute_sizing` takes `risk_pct` as a fraction (0.01 = 1 %), like every `_pct` in the app.
+- **Model and request.** `copilot.model` stays `claude-opus-5-5`. New shared setting
+  `copilot.effort` (default medium) is the API's effort level. Every call uses adaptive thinking
+  and streams internally (`client.beta.messages.stream`, `get_final_message`), at most 16,000
+  output tokens, no sampling parameters (the current API rejects them). Server-side refusal
+  fallback (`server-side-fallback-2026-07-01`, `fallbacks="default"`) is on for the models that
+  offer it (the list in Anthropic's "Refusals and fallback" guide; choosing another model logs a
+  warning), so a turn the main model declines can still be answered; a turn still refused gets a
+  fixed reply. After a switch partway through a reply, the declined model's thinking and tool
+  calls are dropped and not run. A reply is finished only with `end_turn` or `stop_sequence`. The system prompt and tools are cached (`cache_control`). Tool inputs are small,
+  so `eager_input_streaming` stays off and `strict` schemas validate them on the API side; they
+  are validated again with pydantic. The copilot is only for Claude models that take adaptive
+  thinking and effort (the 5 family).
+- **Loop bounds.** At most 8 tool rounds per turn; after the 8th the next call has
+  `tool_choice: none` and a note to answer. At most 10 model calls, 150 s, 100,000 chars per
+  tool result and 400,000 per turn. Tools run one after another. Within a turn the message list
+  is append-only and thinking blocks are passed back unchanged; earlier turns are replayed as
+  their question and final answer text only (last 10 turns, at most 40,000 chars). An answer is
+  cut at 20,000 characters, what a stored message holds.
+- **Number check.** Revised after the two PR #64 reviews. It is a safety net for ordinary wording,
+  not a proof, and it does not read numbers written as words. When a form is ambiguous it is
+  checked, not skipped. A figure is found by its digits and then read with what stands on either
+  side: a scale, unit, currency or ratio word, past Markdown marks, brackets and spaces ("**74**%",
+  "74 (percent)", "4 to 1", "4 times", "leverage of 20"). Never checked: scenario ids, instrument
+  keys, index names (S&P 500), URLs, ordinals, versions and list markers. Dates, times, durations,
+  timeframes and ids in citations are masked only when no such neighbour stands next to their
+  digits, so "December 88k" and "30m USDT" are figures. **Ids inside citations are therefore not
+  checked:** "[gap 97250]" passes with no such gap. In a Markdown table a unit in a column's header
+  applies to the column's bare cells; the prompt also asks for the unit in every cell. Text is
+  normalised first (full-width digits, unicode spaces and dashes, invisible characters, thousands
+  separators). Then checked: every percent, ratio, amount with a currency, decimal, and bare
+  integer of 100 or more. A range's scale and unit apply to both ends ("$93–95k"), but a unit
+  after a dash is not given to the number of "target", "TP", "wave", "rank" or a list position.
+  Not checked: bare integers under 100 (counts, ranks, wave labels); a bare four-digit number from
+  1990 to the current year (a later one up to 2100 only where the words say so, "the 2027
+  halving"); counts before "BTC" or "points" ("5 BTC CME gaps", "3 points to note"); and a "100%"
+  that is the only number of its clause ("they sum to 100%").
+  A number matches when a supporting value equals it after rounding or truncating to its last
+  shown digit; prices and plain numbers of 100 or more may also be 0.05 % off. A percentage is
+  compared only with written percentages and with fractions × 100; a ratio or a fraction is never
+  a whole number of a tool result, nor a value of a candle row, a quantity, a volume or a USD
+  amount. **Every number in the question supports the answer**, whatever it meant there: "Will BTC
+  hit 120k by March, 90% sure?" lets "a target of 120,000 with a 90% relative likelihood" pass
+  with no tool call. The first failure triggers one regeneration naming the numbers; a second
+  failure replaces them with "[removed]" and adds a note. A passed check proves a number exists
+  in the data, not that it is the right one: with 300 candles in the pool almost any price in the
+  traded range passes.
+- **The model's own sizing arguments support nothing.** `compute_sizing` repeats its arguments, so
+  its result counts only when every argument the model passed is in this question, in one of the
+  user's own earlier messages of the replayed history (never the assistant's), or in another
+  tool's result of this turn (exactly, or to 0.05 % from 100 up). A risk may be written in words
+  ("half a percent", "one and a half percent"). Values repeated by an earlier sizing support no
+  argument, so chained calls cannot move a price step by step. Otherwise only the figures that no
+  argument touched count (equity and risk from settings, funding), and nothing worked out from a
+  made-up entry, stop, equity, risk or leverage cap.
+- **Conversations and the cap.** Migration `20261222002600_copilot.sql`: `copilot_conversation`,
+  `copilot_message`, `copilot_usage`, all personal (RLS on, no browser grants, "own rows"
+  policies as for the other per-user tables). The cap counts one per chat request that spends
+  tokens, refused, incomplete and failed turns included; tool rounds and the regeneration do not
+  count extra. A message is given back only when the turn spent no tokens (rejected before the
+  model, or the service failed on the first call): otherwise retries during an outage would cost
+  money without limit. The day is the UTC date; the count resets at 00:00 UTC. A 429 has
+  `code: daily_cap`, `limit` and `resets_at`. Deleting a conversation keeps the count. Tokens
+  are recorded per user and day, every attempt of a fallback included (`usage.iterations`), also
+  for turns that fail or cannot be saved. A call cut off in mid-stream records what had been
+  reported by then: its input, but not most of its output, which the API reports at the end.
+- **Parallel chats.** A user has at most 2 chats in progress (429 `chat_in_progress`, not
+  counted), and chats run on their own 8 threads, so a long turn never takes the threads other
+  routes need. Further chats wait for a thread. Both limits are per API process.
+- **Older messages.** `GET /copilot/conversations/{id}` takes `before` (a message id) with
+  `limit`; `has_more` means older messages exist.
+- **The key.** `ANTHROPIC_API_KEY` from the environment only; without it `POST /copilot/chat`
+  answers 503 and nothing is counted. It is never logged or stored; logs carry tool names, token
+  counts and the check status, never questions or answers.
+- **Scripted suite.** `tests/test_copilot_scripted.py`: the spec's four questions and sixteen
+  more over a fixed in-memory world. Offline (CI) a scripted model plays each turn. With
+  `ANTHROPIC_API_KEY` **and** `SWELLCHART_COPILOT_LIVE=1` the real model answers (it costs
+  money, so a key in the environment alone never triggers it). A question passes when the final
+  answer has no unsupported number ("regenerated" passes; "stripped" fails), at least one tool
+  ran, "probability" appears only negated, nothing promises an outcome, count questions cite at
+  least two scenarios, and the other-user question reveals nothing.
+
 ## 2026-12-22 · First day of live data: the hole check and Bybit's internal error
 
 - **`repair_holes` works on whole minutes.** The worker's hole check starts its window at
