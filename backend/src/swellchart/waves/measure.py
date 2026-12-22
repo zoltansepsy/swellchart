@@ -49,8 +49,9 @@ class Geometry:
     def of(cls, count: WaveCount) -> Geometry:
         # The search asks twice in a row for each count (the rules, then the scores).
         global _last
-        if _last is not None and _last[0] is count:
-            return _last[1]
+        last = _last  # read once: the worker's threads share it
+        if last is not None and last[0] is count:
+            return last[1]
         g = cls(
             y=tuple(orient(to_scale(p.price, count.scale), count.direction) for p in count.points),
             t=tuple(seconds(p.ts) for p in count.points),
