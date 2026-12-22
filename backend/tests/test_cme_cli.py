@@ -100,7 +100,7 @@ def test_a_small_run_fits_the_default_budget() -> None:
     deps, fake, _ = make(FakeDatabento(es_bars(), es_client().definitions, cost_per_row=0.0001))
     assert run(deps, "backfill", "ES@cme-continuous", *START) == 0
     assert fake.fetches > 0
-    assert deps.cme.spent(CostPurpose.BACKFILL, ES_START) > 0  # type: ignore[attr-defined]
+    assert deps.cme.spent(CostPurpose.BACKFILL, ES_START) > 0
 
 
 def test_without_keys_the_products_run_in_order(capsys: pytest.CaptureFixture[str]) -> None:

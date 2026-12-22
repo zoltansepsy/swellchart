@@ -149,11 +149,11 @@ def _components(
 
 
 def _backfill(deps: CmeCliDeps, products: list[CmeProduct], args: argparse.Namespace) -> int:
+    client = RetryingDatabento(deps.client())  # no key: stop before touching the database
     settings = deps.settings()
     budget = args.max_cost if args.max_cost is not None else settings.data.cme_backfill_budget_usd
     start = args.start or datetime.fromisoformat(settings.data.backfill_start).replace(tzinfo=UTC)
     now = deps.clock()
-    client = RetryingDatabento(deps.client())
     available = client.available_end(DatabentoSchema.OHLCV_1M)
     end = _floor_minute(min(args.end or now, available))
     service, _, ingest = _components(deps, client)
@@ -216,9 +216,9 @@ def _backfill(deps: CmeCliDeps, products: list[CmeProduct], args: argparse.Names
 
 
 def _check(deps: CmeCliDeps) -> int:
+    client = RetryingDatabento(deps.client())  # no key: stop before touching the database
     settings = deps.settings()
     now = deps.clock()
-    client = RetryingDatabento(deps.client())
     _, resolver, _ = _components(deps, client)
     available = client.available_end(DatabentoSchema.OHLCV_1M)
     print(f"Databento's data ends {available:%Y-%m-%d %H:%M} UTC")

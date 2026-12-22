@@ -367,7 +367,7 @@ class CmeIngest:
         own = rows.filter(pl.col("symbol").is_in(list(product.symbols)))
         contracts: list[tuple[Instrument, IngestResult]] = []
         for databento_id, group in own.group_by("instrument_id", maintain_order=True):
-            inst = by_id[int(databento_id[0])]  # type: ignore[index]
+            inst = by_id[int(databento_id[0])]
             bars = conform(
                 group.select(*_BARS).with_columns(pl.lit(inst.symbol).alias("contract_symbol"))
             )
