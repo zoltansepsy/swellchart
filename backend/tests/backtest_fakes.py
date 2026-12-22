@@ -5,19 +5,31 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
 import polars as pl
 
-from swellchart.backtest.model import ChunkJob, ChunkSpec
+from swellchart.backtest.model import (
+    ChunkJob,
+    ChunkOutput,
+    ChunkRow,
+    ChunkSpec,
+    NewRun,
+    RunRow,
+    ScenarioOutcome,
+    TradeResult,
+)
 from swellchart.backtest.sources import ReplaySources
+from swellchart.backtest.store import ActiveRunExists
 from swellchart.data.exchanges import FundingRate
 from swellchart.data.frame import CANDLE_SCHEMA, Instrument
 from swellchart.data.history import OneMinuteHistory
 from swellchart.data.timeframes import DURATION, POLARS_EVERY
 from swellchart.domain import (
+    BacktestStatus,
+    ChunkStatus,
     Degree,
     Direction,
     EntryKind,
@@ -288,3 +300,215 @@ class ScriptedPlans:
         found = self.drafts.get(bar.as_of)
         if found:
             self.store.apply(self.user, [], found, bar.as_of, None)
+
+
+class MemoryBacktestStore:
+    """`BacktestStore` in memory, with the rules of the SQL: one active run per user, compare-and-
+    set from running, events for the run's user and per-user filtering. `user_ids` records the
+    user of every call for one user."""
+
+    def __init__(self) -> None:
+        self.runs: dict[int, RunRow] = {}
+        self.chunks: dict[tuple[int, int], ChunkRow] = {}
+        self.trades: dict[tuple[int, int], tuple[TradeResult, ...]] = {}
+        self.scenarios: dict[tuple[int, int], tuple[ScenarioOutcome, ...]] = {}
+        self.events: list[tuple[uuid.UUID, dict[str, Any]]] = []
+        self.user_ids: list[uuid.UUID] = []
+        self.instruments = {BINANCE.id: BINANCE.key, BYBIT.id: BYBIT.key}
+
+    def _event(self, user_id: uuid.UUID, run_id: int, kind: str, **payload: Any) -> None:
+        self.events.append((user_id, {"kind": kind, "run_id": run_id, **payload}))
+
+    def _mine(self, user_id: uuid.UUID, run_id: int) -> RunRow | None:
+        run = self.runs.get(run_id)
+        return run if run is not None and run.user_id == user_id else None
+
+    def create(self, user_id: uuid.UUID, new: NewRun, now: datetime) -> RunRow:
+        self.user_ids.append(user_id)
+        active = (BacktestStatus.QUEUED, BacktestStatus.RUNNING)
+        if any(r.user_id == user_id and r.status in active for r in self.runs.values()):
+            raise ActiveRunExists
+        run = RunRow(
+            len(self.runs) + 1,
+            user_id,
+            BacktestStatus.QUEUED,
+            self.instruments[new.instrument_id],
+            self.instruments[new.plan_instrument_id],
+            new.start,
+            new.end,
+            new.equity_usd,
+            new.analysis_settings,
+            new.user_settings,
+            new.engine_version,
+            0,
+            0,
+            0,
+            None,
+            None,
+            now,
+            None,
+            None,
+            None,
+        )
+        self.runs[run.id] = run
+        self._event(user_id, run.id, "queued", status="queued")
+        return run
+
+    def get(self, user_id: uuid.UUID, run_id: int) -> tuple[RunRow, list[ChunkRow]] | None:
+        self.user_ids.append(user_id)
+        run = self._mine(user_id, run_id)
+        if run is None:
+            return None
+        return run, [c for (i, _), c in sorted(self.chunks.items()) if i == run_id]
+
+    def list_runs(self, user_id: uuid.UUID, limit: int) -> list[RunRow]:
+        self.user_ids.append(user_id)
+        mine = [r for r in self.runs.values() if r.user_id == user_id]
+        return sorted(mine, key=lambda r: (r.created_at, r.id), reverse=True)[:limit]
+
+    def claim(self, now: datetime, engine_version: str) -> RunRow | None:
+        queued = [r for r in self.runs.values() if r.status is BacktestStatus.QUEUED]
+        if not queued:
+            return None
+        run = min(queued, key=lambda r: (r.created_at, r.id))
+        run = replace(
+            run,
+            status=BacktestStatus.RUNNING,
+            started_at=run.started_at or now,
+            heartbeat_at=now,
+            attempts=run.attempts + 1,
+            engine_version=engine_version,
+        )
+        self.runs[run.id] = run
+        self._event(run.user_id, run.id, "started", chunks_total=run.chunks_total)
+        return run
+
+    def recover_stale(self, now: datetime, stale_after: timedelta, max_attempts: int) -> int:
+        n = 0
+        for run in list(self.runs.values()):
+            if run.status is not BacktestStatus.RUNNING or run.heartbeat_at is None:
+                continue
+            if run.heartbeat_at >= now - stale_after:
+                continue
+            n += 1
+            if run.attempts >= max_attempts:
+                error = f"The backtest service stopped during this run {max_attempts} times"
+                self.fail(run.user_id, run.id, error, now)
+                continue
+            self.runs[run.id] = replace(run, status=BacktestStatus.QUEUED)
+            for key, c in list(self.chunks.items()):
+                if key[0] == run.id and c.status is ChunkStatus.RUNNING:
+                    self.chunks[key] = replace(c, status=ChunkStatus.PENDING)
+        return n
+
+    def heartbeat(self, user_id: uuid.UUID, run_id: int, now: datetime) -> None:
+        self.user_ids.append(user_id)
+        run = self._mine(user_id, run_id)
+        if run is not None and run.status is BacktestStatus.RUNNING:
+            self.runs[run_id] = replace(run, heartbeat_at=now)
+
+    def ensure_chunks(
+        self, user_id: uuid.UUID, run_id: int, chunks: Sequence[ChunkSpec]
+    ) -> list[ChunkRow]:
+        self.user_ids.append(user_id)
+        for c in chunks:
+            old = self.chunks.get((run_id, c.year))
+            if old is None or old.status is not ChunkStatus.SUCCEEDED:
+                self.chunks[(run_id, c.year)] = ChunkRow(
+                    c.year,
+                    c.record_start,
+                    c.record_end,
+                    ChunkStatus.PENDING,
+                    0,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+        self.runs[run_id] = replace(self.runs[run_id], chunks_total=len(chunks))
+        return [c for (i, _), c in sorted(self.chunks.items()) if i == run_id]
+
+    def chunk_progress(
+        self, user_id: uuid.UUID, run_id: int, year: int, fraction: float, now: datetime
+    ) -> None:
+        self.user_ids.append(user_id)
+        c = self.chunks[(run_id, year)]
+        if c.status is not ChunkStatus.SUCCEEDED:
+            self.chunks[(run_id, year)] = replace(
+                c, status=ChunkStatus.RUNNING, progress=fraction, started_at=c.started_at or now
+            )
+            self._event(user_id, run_id, "progress", year=year, chunk_progress=fraction)
+
+    def save_chunk(
+        self, user_id: uuid.UUID, run_id: int, year: int, out: ChunkOutput, now: datetime
+    ) -> None:
+        self.user_ids.append(user_id)
+        self.trades[(run_id, year)] = out.trades
+        self.scenarios[(run_id, year)] = out.scenarios
+        c = self.chunks[(run_id, year)]
+        self.chunks[(run_id, year)] = replace(
+            c,
+            status=ChunkStatus.SUCCEEDED,
+            progress=1,
+            summary=out.summary,
+            error=None,
+            finished_at=now,
+        )
+        done = sum(
+            1
+            for (i, _), c in self.chunks.items()
+            if i == run_id and c.status is ChunkStatus.SUCCEEDED
+        )
+        run = replace(self.runs[run_id], chunks_done=done)
+        self.runs[run_id] = run
+        self._event(
+            user_id,
+            run_id,
+            "chunk",
+            year=year,
+            status="succeeded",
+            chunks_done=done,
+            chunks_total=run.chunks_total,
+        )
+
+    def chunk_failed(
+        self, user_id: uuid.UUID, run_id: int, year: int, error: str, now: datetime
+    ) -> None:
+        self.user_ids.append(user_id)
+        c = self.chunks[(run_id, year)]
+        if c.status is not ChunkStatus.SUCCEEDED:
+            self.chunks[(run_id, year)] = replace(
+                c, status=ChunkStatus.FAILED, error=error, finished_at=now
+            )
+
+    def results(
+        self, user_id: uuid.UUID, run_id: int
+    ) -> tuple[list[TradeResult], list[ScenarioOutcome]]:
+        self.user_ids.append(user_id)
+        if self._mine(user_id, run_id) is None:
+            return [], []
+        keys = sorted(k for k in self.trades if k[0] == run_id)
+        return (
+            [t for k in keys for t in self.trades[k]],
+            [s for k in keys for s in self.scenarios[k]],
+        )
+
+    def finish(
+        self, user_id: uuid.UUID, run_id: int, report: dict[str, Any], now: datetime
+    ) -> None:
+        self.user_ids.append(user_id)
+        run = self._mine(user_id, run_id)
+        if run is not None and run.status is BacktestStatus.RUNNING:
+            self.runs[run_id] = replace(
+                run, status=BacktestStatus.SUCCEEDED, report=report, finished_at=now
+            )
+            self._event(user_id, run_id, "succeeded")
+
+    def fail(self, user_id: uuid.UUID, run_id: int, error: str, now: datetime) -> None:
+        self.user_ids.append(user_id)
+        run = self._mine(user_id, run_id)
+        if run is not None and run.status is BacktestStatus.RUNNING:
+            self.runs[run_id] = replace(
+                run, status=BacktestStatus.FAILED, error=error[:2000], finished_at=now
+            )
+            self._event(user_id, run_id, "failed", error=error[:2000])

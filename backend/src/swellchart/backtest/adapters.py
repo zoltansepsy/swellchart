@@ -151,6 +151,9 @@ class ReplayGaps:
     def stats_version(self) -> tuple[object, ...]:
         raise NotImplementedError("not used in a replay")
 
+    def watermarks(self) -> dict[int, datetime]:
+        raise NotImplementedError("not used in a replay")
+
     def seed_inputs(self, instrument_id: int, start: datetime, end: datetime) -> SeedInputs:
         raise NotImplementedError("not used in a replay")
 

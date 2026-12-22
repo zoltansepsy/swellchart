@@ -206,14 +206,14 @@ def build_report(
             continue
         scen_tf[tf.value] = counts(mine_s)
         scen_tf_conf[tf.value] = {
-            label: counts(group)
+            label: counts(found)
             for label in labels
-            if (group := [s for s in mine_s if bucket_label(s.confidence, bounds) == label])
+            if (found := [s for s in mine_s if bucket_label(s.confidence, bounds) == label])
         }
     scen_conf = {
-        label: counts(group)
+        label: counts(found)
         for label in labels
-        if (group := [s for s in scenarios if bucket_label(s.confidence, bounds) == label])
+        if (found := [s for s in scenarios if bucket_label(s.confidence, bounds) == label])
     }
 
     proxy_times = [c.summary.get("perp_first_minute") for c in chunks if c.summary is not None]

@@ -183,7 +183,7 @@ def test_pruned_pivots_give_the_same_swings() -> None:
     def run(store: MemoryPivotStore, prune: bool) -> list[object]:
         candles = MemoryCandleStore()
         candles.upsert(BINANCE.id, Timeframe.H1, bars)
-        out = []
+        out: list[object] = []
         for i in range(120, bars.height):
             as_of = bars["ts_open"][i] + DURATION[Timeframe.H1]
             window = bars.slice(max(0, i - 99), min(i + 1, 100))
