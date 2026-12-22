@@ -349,12 +349,8 @@ class CmeIngest:
             stored = merged.filter(~pl.col("ts_open").is_in(list(rejected)))
             if not stored.is_empty():
                 rolls = detect_rolls(stored, before=before)
-                self._store.replace_rolls(
-                    cont.id,
-                    stored["ts_open"].min(),
-                    stored["ts_open"].max(),
-                    rolls,  # type: ignore[arg-type]
-                )
+                stamps: list[datetime] = stored["ts_open"].to_list()
+                self._store.replace_rolls(cont.id, stamps[0], stamps[-1], rolls)
                 for roll in rolls:
                     self._log_roll(product, roll)
 

@@ -9,6 +9,7 @@ import polars as pl
 import pytest
 
 from swellchart.data.cme import CmeProduct, product_for
+from swellchart.data.cme_ingest import WindowResult
 from swellchart.data.databento_client import DatabentoError
 from swellchart.data.resample import resample
 from swellchart.domain import DatabentoSchema, DatabentoSType, Timeframe
@@ -19,6 +20,7 @@ from tests.databento_fakes import (
     ESZ,
     NOW,
     FakeDatabento,
+    Rig,
     cme_definitions,
     es_bars,
     es_client,
@@ -140,10 +142,8 @@ def test_matching_definitions_raise_no_issue() -> None:
 # Rolls -----------------------------------------------------------------------------------------
 
 
-def window(r, **kw):  # type: ignore[no-untyped-def]
-    return r.ingest.window(
-        ES, ES_START, ES_END, r.guard(), now=NOW, resample=kw.get("resample", True)
-    )
+def window(r: Rig) -> WindowResult:
+    return r.ingest.window(ES, ES_START, ES_END, r.guard(), now=NOW, resample=True)
 
 
 def test_one_roll_at_the_change_of_front_month() -> None:

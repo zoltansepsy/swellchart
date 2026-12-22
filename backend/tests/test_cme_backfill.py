@@ -1,0 +1,189 @@
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from swellchart.data.cme import CME_MBT, product_for
+from swellchart.data.cme_costs import BudgetExceeded
+from swellchart.data.cme_ingest import CmeBackfill
+from swellchart.data.databento_client import DatabentoUnavailable, RetryingDatabento
+from swellchart.data.resample import resample
+from swellchart.domain import CostOutcome, Timeframe
+from tests.crypto_fakes import MemoryProgressStore
+from tests.databento_fakes import (
+    ES_END,
+    ES_START,
+    NOW,
+    FakeDatabento,
+    Rig,
+    es_client,
+    rig,
+)
+
+ES = product_for("ES@cme-continuous")
+BTC = product_for("BTC@cme-continuous")
+M1 = Timeframe.M1
+MINUTES = int((ES_END - ES_START) / timedelta(minutes=1))
+WEEK2 = datetime(2026, 12, 14, tzinfo=UTC)  # the Monday inside the scenario
+
+
+def backfill(r: Rig) -> tuple[CmeBackfill, MemoryProgressStore]:
+    progress = MemoryProgressStore()
+    return CmeBackfill(r.ingest, r.service, progress, r.candles, clock=lambda: NOW), progress
+
+
+def test_a_full_run() -> None:
+    r = rig(es_client())
+    bf, progress = backfill(r)
+    report = bf.run(ES, r.guard(), start=ES_START, end=ES_END)
+    cont = r.by_key("ES@cme-continuous")
+    assert [(c.start, c.end) for c in report.chunks] == [(ES_START, WEEK2), (WEEK2, ES_END)]
+    bars = r.candles.frame(cont, M1)
+    assert bars.height == MINUTES
+    assert bars["ts_open"].n_unique() == MINUTES
+    for name in ("ESZ2026@cme-future", "ESH2027@cme-future"):
+        assert r.candles.frame(r.by_key(name), M1).height == MINUTES
+    row = progress.progress(cont.id, M1)
+    assert row is not None
+    assert (row.start_at, row.done_until) == (ES_START, ES_END)
+    for tf in (Timeframe.M15, Timeframe.H1, Timeframe.H4, Timeframe.D1, Timeframe.W1):
+        assert r.candles.frame(cont, tf).equals(resample(bars, tf))
+    assert len(r.cme.rolls(cont.id, ES_START, ES_END)) == 1
+    assert sum(c.rolls for c in report.chunks) == 1
+
+
+def test_resume_after_an_interruption(caplog: pytest.LogCaptureFixture) -> None:
+    client = es_client()
+    r = rig(client)
+    bf, progress = backfill(r)
+    cont = r.by_key("ES@cme-continuous")
+    # Week 1 needs a definition request and an OHLCV request: fail from the third fetch on.
+    client.fail_after = 2
+    sleeps: list[float] = []
+    flaky = RetryingDatabento(client, attempts=2, sleep=sleeps.append)
+    guard = r.guard()
+    guard._client = flaky  # the guard wraps the retrying client from outside
+    with pytest.raises(DatabentoUnavailable):
+        bf.run(ES, guard, start=ES_START, end=ES_END)
+    row = progress.progress(cont.id, M1)
+    assert row is not None
+    assert row.done_until == WEEK2
+    assert sleeps == [2.0]
+    assert CostOutcome.FAILED in r.cme.outcomes()
+    fetched_before = len(client.fetched())
+
+    client.fail_after = None
+    with caplog.at_level(logging.INFO):
+        report = bf.run(ES, r.guard(), start=ES_START, end=ES_END)
+    assert "resuming at" in caplog.text
+    assert [(c.start, c.end) for c in report.chunks] == [(WEEK2, ES_END)]
+    resumed = client.fetched()[fetched_before:]
+    assert all(q.start >= WEEK2 for q in resumed)
+    for name in ("ES@cme-continuous", "ESZ2026@cme-future", "ESH2027@cme-future"):
+        frame = r.candles.frame(r.by_key(name), M1)
+        assert frame.height == frame["ts_open"].n_unique()
+    assert r.candles.frame(cont, M1).height == MINUTES
+    assert len(r.cme.rolls(cont.id, ES_START, ES_END)) == 1
+    row = progress.progress(cont.id, M1)
+    assert row is not None
+    assert row.done_until == ES_END
+
+
+def test_a_second_run_is_up_to_date(caplog: pytest.LogCaptureFixture) -> None:
+    client = es_client()
+    r = rig(client)
+    bf, _ = backfill(r)
+    bf.run(ES, r.guard(), start=ES_START, end=ES_END)
+    calls = len(client.requests)
+    with caplog.at_level(logging.INFO):
+        report = bf.run(ES, r.guard(), start=ES_START, end=ES_END)
+    assert report.chunks == ()
+    assert len(client.requests) == calls
+    assert "up to date" in caplog.text
+    assert bf.remaining(ES, start=ES_START, end=ES_END, restart=False) is None
+
+
+def test_restart_fetches_again_without_shrinking_progress() -> None:
+    client = es_client()
+    r = rig(client)
+    bf, progress = backfill(r)
+    bf.run(ES, r.guard(), start=ES_START, end=ES_END)
+    cont = r.by_key("ES@cme-continuous")
+    before = r.candles.frame(cont, M1)
+    fetches = len(client.fetched())
+    bf.run(ES, r.guard(), start=ES_START, end=ES_END, restart=True)
+    assert len(client.fetched()) > fetches
+    assert client.fetched()[fetches].start == ES_START
+    assert r.candles.frame(cont, M1).equals(before)
+    row = progress.progress(cont.id, M1)
+    assert row is not None
+    assert (row.start_at, row.done_until) == (ES_START, ES_END)
+    assert len(r.cme.rolls(cont.id, ES_START, ES_END)) == 1
+
+
+def test_budget_exceeded_mid_run_then_resumed_with_a_larger_budget() -> None:
+    client = es_client(cost_per_row=0.001)
+    r = rig(client)
+    bf, progress = backfill(r)
+    cont = r.by_key("ES@cme-continuous")
+    # Week 1 is 7 days of 2 symbols: about 20.2 USD; week 2 would add 5.8 more.
+    guard = r.guard(budget=22.0)
+    with pytest.raises(BudgetExceeded):
+        bf.run(ES, guard, start=ES_START, end=ES_END)
+    row = progress.progress(cont.id, M1)
+    assert row is not None
+    assert row.done_until == WEEK2
+    assert r.cme.outcomes()[-1] is CostOutcome.REFUSED
+    bf.run(ES, r.guard(budget=100.0), start=ES_START, end=ES_END)
+    row = progress.progress(cont.id, M1)
+    assert row is not None
+    assert row.done_until == ES_END
+    assert r.candles.frame(cont, M1).height == MINUTES
+
+
+def test_a_product_starts_at_its_history_start() -> None:
+    client = FakeDatabento(es_client().bars, es_client().definitions, available=NOW)
+    r = rig(client)
+    bf, _ = backfill(r)
+    start = datetime(2017, 12, 1, tzinfo=UTC)
+    assert bf.remaining(
+        BTC, start=start, end=datetime(2017, 12, 20, tzinfo=UTC), restart=False
+    ) == (
+        BTC.history_start,
+        datetime(2017, 12, 20, tzinfo=UTC),
+    )
+    bf.run(BTC, r.guard(), start=start, end=datetime(2017, 12, 20, tzinfo=UTC))
+    assert client.fetched()[0].start == BTC.history_start
+
+
+def test_the_fill_in_symbol_is_requested_only_after_mbt_started() -> None:
+    r = rig(es_client())
+    bf, _ = backfill(r)
+    lo = datetime(2021, 4, 26, tzinfo=UTC)
+    hi = datetime(2021, 5, 10, tzinfo=UTC)
+    first, second = bf.requests_for(BTC, lo, hi)
+    assert first.symbols == ("BTC.v.0", "BTC.v.1")
+    assert second.symbols == ("MBT.v.0",)
+    assert second.start == CME_MBT.history_start
+    assert len(bf.requests_for(BTC, lo, datetime(2021, 5, 1, tzinfo=UTC))) == 1
+    assert len(bf.requests_for(ES, lo, hi)) == 1
+    # The weekly windows: the first ends before MBT's start, the others do not.
+    bf.run(BTC, r.guard(), start=datetime(2021, 4, 19, tzinfo=UTC), end=hi)
+    asked = [(q.start, q.symbols) for q in (q for k, q in r.client.requests if k == "cost" and q)]
+    assert [len(symbols) for _, symbols in asked] == [2, 3, 3]
+
+
+def test_a_week_without_bars_advances_the_progress() -> None:
+    r = rig(es_client())
+    bf, progress = backfill(r)
+    start = ES_END + timedelta(days=7)
+    end = start + timedelta(days=7)
+    report = bf.run(ES, r.guard(), start=start, end=end)
+    cont = r.by_key("ES@cme-continuous")
+    assert [c.stored for c in report.chunks] == [0]
+    assert r.candles.frame(cont, M1).is_empty()
+    row = progress.progress(cont.id, M1)
+    assert row is not None
+    assert row.done_until == end
