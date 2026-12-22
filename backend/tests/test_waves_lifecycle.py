@@ -29,7 +29,7 @@ from swellchart.waves.lifecycle import (
 from swellchart.waves.search import run_search
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.store import MemoryScenarioStore
-from tests.scenario_fakes import INSTRUMENT, T0, level, pivots, search_input
+from tests.scenario_fakes import EMPTY_BARS, INSTRUMENT, T0, level, pivots, search_input
 
 COARSE = Sensitivity.COARSE
 STEP = timedelta(hours=4)
@@ -652,3 +652,43 @@ def test_a_departed_count_is_followed_only_inside_the_return_window() -> None:
         assert not head.current
         assert head.status not in TERMINAL
         assert h.events(sid)[-1].type is not ScenarioEventType.INVALIDATED
+
+
+def test_the_fallback_zones_include_the_triangle_thrust() -> None:
+    """A candidate without clustered targets gets `target_zones`, with its thrust."""
+    from dataclasses import replace
+
+    from swellchart.domain import Pattern
+    from swellchart.waves.model import Point
+    from swellchart.waves.scoring import evaluate
+    from swellchart.waves.search import Candidate, SearchOutput
+    from swellchart.waves.thrust import TriangleThrust
+    from tests.wave_fakes import wave_count
+
+    settings = WaveSettings()
+    count = wave_count(Pattern.ZIGZAG, [100, 120, 108, 125], in_progress=True)
+    ev = evaluate(count, settings)
+    assert ev.score is not None
+    cand = Candidate(COARSE, level(COARSE, ()).degree, count, ev, ev.score.value, None, False, None)
+    pt = Point(count.points[1].ts, 120.0, count.points[1].kind, count.points[1].ts)
+    d, e = replace(pt, ts=pt.ts + STEP), replace(pt, ts=pt.ts + 2 * STEP)
+    thrust = TriangleThrust(count.direction, "linear", pt, d, e, 3.0, True)
+    assert cand.targets is None
+    out = SearchOutput((replace(cand, thrust=thrust),), (1.0,), {}, False)
+    store = MemoryScenarioStore()
+    with store.session(INSTRUMENT.id, H4) as s:
+        result = reconcile(
+            [],
+            {},
+            out,
+            EMPTY_BARS,
+            instrument=INSTRUMENT,
+            timeframe=H4,
+            as_of=T0 + 10 * STEP,
+            settings=settings,
+            engine_version="t",
+            settings_hash="h",
+            next_id=lambda: s.next_id(INSTRUMENT.key, H4),
+        )
+    (snap,) = result.current
+    assert any("C = 1 × widest of B" in z.basis for z in snap.targets)

@@ -398,6 +398,6 @@ def test_the_new_guidelines_apply_their_weights() -> None:
 
 def test_subdivision_of_v2_matches_with_extra_legs_is_a_match() -> None:
     count = wave_count(TRI, [100, 110, 103, 109, 105, 108])
-    inner = {1: [104, 102], 3: [106, 104]}
+    inner: dict[int, list[float]] = {1: [104, 102], 3: [106, 104]}
     sc = scores(count, inner=inner)
     assert sc[G.SUBDIVISION] == 1.0

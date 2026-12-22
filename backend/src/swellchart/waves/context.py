@@ -150,7 +150,7 @@ class NestContext:
         zones: tuple[Zone, ...] = ()
         count = c.count
         if count.last_in_progress:
-            members: list[Member] = own_members(count, w)
+            members: list[Member] = own_members(count, w, thrust=c.thrust)
             used_parent: str | None = None
             if (
                 parent is not None

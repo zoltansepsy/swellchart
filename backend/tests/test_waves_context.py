@@ -421,3 +421,32 @@ def test_run_search_logs_the_candidates_left_unrescored(
         )  # fmt: skip
     assert isinstance(out, SearchOutput)
     assert any("kept their scores" in r.getMessage() for r in caplog.records)
+
+
+# The triangle thrust (#23) ---------------------------------------------------------------------
+
+
+def test_the_thrust_reaches_the_target_zones() -> None:
+    from swellchart.domain import PivotKind
+    from swellchart.waves.model import Point
+    from swellchart.waves.thrust import TriangleThrust
+
+    def flat_line_thrust(level: float, widest: float) -> TriangleThrust:
+        def pt(day: int) -> Point:
+            ts = T0 + timedelta(days=day)
+            return Point(ts, level, PivotKind.HIGH, ts + timedelta(hours=1))
+
+        return TriangleThrust(Direction.UP, "linear", pt(1), pt(3), pt(4), widest, True)
+
+    # A combination in wave Y from 105: Y = 0.618 / 1 / 1.618 x W (111.18, 115, 121.18); a thrust
+    # that projects 115 as well lands in the same zone, which is then the strongest.
+    legs = [(0, 100), (24, 110), (48, 105), (96, 112)]
+    c = replace(cand(legs, pattern=Pattern.COMBINATION), thrust=flat_line_thrust(110.0, 5.0))
+    out = ctx().rescore([c])[0]
+    assert out.targets is not None
+    zone = next(z for z in out.targets if "Y = 1 × W" in z.basis)
+    assert "Y = 1 × widest of X" in zone.basis
+    assert zone.strength == 2.0
+    plain = ctx().rescore([cand(legs, pattern=Pattern.COMBINATION)])[0]
+    assert plain.targets is not None
+    assert all("widest" not in b for z in plain.targets for b in z.basis)

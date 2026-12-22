@@ -71,9 +71,10 @@ def basis(text: str, degree: Degree) -> str:
 
 
 def position(count: WaveCount, subwave: tuple[int, int] | None, degree: Degree) -> str:
-    """ "wave 3 of (3) in progress", "wave (3) in progress" or "zigzag complete"."""
+    """ "wave 3 of (3) in progress", "wave (3) in progress" or "zigzag complete" ("contracting
+    triangle complete")."""
     if not count.last_in_progress:
-        return f"{count.pattern.value} complete"
+        return f"{count.pattern.value.replace('_', ' ')} complete"
     wave = label(count.labels[-1], degree)
     if subwave is None:
         return f"wave {wave} in progress"

@@ -39,6 +39,7 @@ from swellchart.waves.refs import GapRef
 from swellchart.waves.rules import validate
 from swellchart.waves.scoring import Evaluation, evaluate, score
 from swellchart.waves.subwaves import SubwaveChecker
+from swellchart.waves.thrust import TriangleThrust
 
 log = logging.getLogger(__name__)
 
@@ -117,6 +118,9 @@ class Candidate:
     parent_id: str | None = None
     targets: tuple[Zone, ...] | None = None
     gaps_beyond: tuple[GapRef, ...] = ()
+    # The triangle thrust data (#23): of a complete or running triangle, or of the triangle the
+    # wave in progress follows. Not stored; #25 builds the setup on it.
+    thrust: TriangleThrust | None = None
 
 
 @dataclass(frozen=True, slots=True)
