@@ -313,6 +313,9 @@ class DataSettings(_Section):
 
 class CopilotSettings(_Section):
     model: str = "claude-opus-5-5"
+    # How much the model thinks before answering (the API's output_config.effort): higher is
+    # slower and costs more.
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     max_candles_per_tool_call: int = Field(default=300, ge=1)
     # The Anthropic key is shared, so each user's copilot use is capped.
     max_messages_per_user_per_day: int = Field(default=100, ge=0)

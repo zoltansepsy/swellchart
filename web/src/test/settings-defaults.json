@@ -139,6 +139,7 @@
     },
     "copilot": {
       "model": "claude-opus-5-5",
+      "effort": "medium",
       "max_candles_per_tool_call": 300,
       "max_messages_per_user_per_day": 100
     }

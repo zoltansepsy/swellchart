@@ -522,6 +522,19 @@ export const ANALYSIS_PAGES: FormPage[] = [
         fields: [
           { path: 'copilot.model', label: 'Model', kind: 'text' },
           {
+            path: 'copilot.effort',
+            label: 'Effort',
+            help: 'How much the model thinks before answering. Higher is slower and costs more.',
+            kind: 'select',
+            options: [
+              { value: 'low', label: 'Low' },
+              { value: 'medium', label: 'Medium' },
+              { value: 'high', label: 'High' },
+              { value: 'xhigh', label: 'Extra high' },
+              { value: 'max', label: 'Max' },
+            ],
+          },
+          {
             path: 'copilot.max_candles_per_tool_call',
             label: 'Candles per tool call',
             kind: 'integer',
