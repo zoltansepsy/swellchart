@@ -8,7 +8,7 @@ import pytest
 
 from swellchart.domain import Degree, GapKind, GapTier, Pattern, Timeframe
 from swellchart.settings import WaveSettings
-from swellchart.waves.position import Level
+from swellchart.waves.position import Level, Zone
 from swellchart.waves.refs import GapLevel, RawGap
 from swellchart.waves.targets import (
     Item,
@@ -46,7 +46,7 @@ def run(
     start: float = 90.0,
     up: bool = True,
     atr: float | None = ATR04,
-) -> tuple:
+) -> tuple[Zone, ...]:
     return cluster_targets(members, items or [], start=start, up=up, atr=atr, settings=S)
 
 

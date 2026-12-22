@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 
@@ -22,6 +23,7 @@ from swellchart.waves.context import NestContext, build_context, empty_context
 from swellchart.waves.model import WaveCount
 from swellchart.waves.nest_store import NestInputs
 from swellchart.waves.position import soft_level
+from swellchart.waves.refs import RawGap
 from swellchart.waves.scoring import evaluate
 from swellchart.waves.search import Candidate, run_search
 from swellchart.waves.snapshot import Snapshot
@@ -49,7 +51,7 @@ def parent_snap(rank: int = 1, sid: str = "btc-1d-000001", **kw: object) -> Snap
 
 
 def cand(
-    legs: list[tuple[float, float]] = CHILD_LEGS,
+    legs: Sequence[tuple[float, float]] = CHILD_LEGS,
     *,
     degree: Degree = Degree.INTERMEDIATE,
     pattern: Pattern = Pattern.IMPULSE,
@@ -65,11 +67,11 @@ def cand(
 
 
 def ctx(
-    parents: list[Snapshot] = (),  # type: ignore[assignment]
+    parents: Sequence[Snapshot] = (),
     *,
-    children: list[Snapshot] = (),  # type: ignore[assignment]
+    children: Sequence[Snapshot] = (),
     higher: dict[Timeframe, list[Snapshot]] | None = None,
-    gaps: list = (),  # type: ignore[type-arg]
+    gaps: Sequence[RawGap] = (),
     basis: dict[int, float | None] | None = None,
     cme_ids: tuple[int, ...] = (4,),
     tf: Timeframe = H4,
@@ -203,7 +205,7 @@ def test_only_primary_computed_cme_gaps_of_this_series_count() -> None:
 
 
 def test_fvg_eligibility_by_timeframe_and_age() -> None:
-    def fvg(i: int, tf: Timeframe, days_ago: float) -> object:
+    def fvg(i: int, tf: Timeframe, days_ago: float) -> RawGap:
         return raw_gap(
             i, 121.2, kind=GapKind.FVG, tf=tf, formed_at=AS_OF - timedelta(days=days_ago),
             zone=(120.8, 121.2), instrument_id=BINANCE.id,
