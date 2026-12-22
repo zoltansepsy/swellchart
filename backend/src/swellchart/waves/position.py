@@ -19,7 +19,7 @@ from swellchart.settings import WaveSettings
 from swellchart.waves.measure import Geometry
 from swellchart.waves.model import PivotLike, WaveCount
 from swellchart.waves.refs import ConfluenceRef
-from swellchart.waves.rules import FLAT_MAX_B_RETRACEMENT
+from swellchart.waves.rules import FLAT_MAX_B_RETRACEMENT, RULE_RTOL
 from swellchart.waves.subwaves import TRIANGLE_LEG_BAND
 from swellchart.waves.thrust import TriangleThrust
 
@@ -43,6 +43,9 @@ IMPULSE_W4_BAND = (0.236, 0.382)
 ZIGZAG_B_BAND = (0.382, 0.786)
 FLAT_B_REGULAR_MAX = 1.05
 FLAT_B_EXPANDED_BAND = (1.236, 1.382)
+# Wave B's hard level, with the rule's own tolerance: without it float noise puts a B at exactly
+# 138.2% past the level the rule let it reach.
+_DEEPEST_B = FLAT_MAX_B_RETRACEMENT * (1 + RULE_RTOL)
 DIAGONAL_RETRACE_BAND = (0.66, 0.81)  # waves 2 and 4 of a diagonal, as a share of the wave before
 DIAGONAL_THIRD_RATIOS = (0.618, 0.786)  # waves 3 and 5 of a diagonal, as a share of wave 1 / 3
 COMBINATION_X_BAND = (0.382, 0.786)  # an X against the wave before
@@ -139,7 +142,7 @@ def _triangle_level(count: WaveCount, g: Geometry, side: Side) -> Level:
     if k == 1:
         return Level(pts[0].price, side, False, "wave A beyond its start", "invalidated", since)
     if k == 2:
-        price = g.price(g.y[1] - FLAT_MAX_B_RETRACEMENT * g.length(1))
+        price = g.price(g.y[1] - _DEEPEST_B * g.length(1))
         return Level(price, side, False, "wave B beyond 138.2% of wave A", "invalidated", since)
     if k == 3:
         return Level(
@@ -287,7 +290,7 @@ def hard_level(count: WaveCount) -> Level:
                 "invalidated",
                 start.ts,
             )
-        price = g.price(g.y[1] - FLAT_MAX_B_RETRACEMENT * g.length(1))
+        price = g.price(g.y[1] - _DEEPEST_B * g.length(1))
         return Level(price, side, False, "wave B beyond 138.2% of wave A", "invalidated", start.ts)
     return Level(
         pts[2].price, side, False, "wave C beyond the end of wave B", "invalidated", start.ts

@@ -2,19 +2,26 @@
 
 from __future__ import annotations
 
+import math
+import random
+from datetime import timedelta
+
+import polars as pl
 import pytest
 
-from swellchart.domain import Direction, Pattern
+from swellchart.domain import Direction, InvalidationTrigger, Pattern
 from swellchart.settings import PriceScale, WaveSettings
 from swellchart.waves.model import WaveCount
 from swellchart.waves.position import (
     Projection,
+    crossed,
     hard_level,
     position_text,
     projections,
     soft_level,
     target_zones,
 )
+from swellchart.waves.rules import validate
 from swellchart.waves.thrust import triangle_thrust
 from tests.wave_fakes import DOWN, UP, mirror_linear, points, wave_count
 
@@ -308,3 +315,26 @@ def test_position_text_names_a_pattern_readably() -> None:
     assert position_text(wave_count(TRI, TRIANGLE), None) == "contracting triangle complete"
     assert position_text(wave_count(LD, DIAG), None) == "leading diagonal complete"
     assert position_text(in_wave(CMB, COMBO[:4]), None) == "wave Y in progress"
+
+
+@pytest.mark.parametrize("scale", ["linear", "log"])
+@pytest.mark.parametrize("direction", [UP, DOWN])
+@pytest.mark.parametrize("pattern", [Pattern.FLAT, TRI])
+def test_a_wave_b_at_exactly_138_2_percent_has_not_crossed_its_level(
+    pattern: Pattern, direction: Direction, scale: PriceScale
+) -> None:
+    rng = random.Random(1)  # noqa: S311
+    sign = 1 if direction is UP else -1
+    for _ in range(500):
+        start = rng.randint(1_000_000, 9_000_000)  # cents
+        end = start + sign * rng.randint(1_000, 400_000)
+        if scale == "linear":
+            b = (end * 1000 - 1382 * (end - start)) / 100_000
+        else:
+            b = math.exp(math.log(end / 100) - 1.382 * math.log(end / start))
+        count = wave_count(pattern, [start / 100, end / 100, b], direction, scale, in_progress=True)
+        assert validate(count, S).accepted
+        level = hard_level(count)
+        ts = count.points[-1].ts + timedelta(hours=4)
+        bar = pl.DataFrame({"ts_open": [ts], "h": [b], "l": [b], "c": [b]})
+        assert crossed(level, bar, InvalidationTrigger.TRADE_THROUGH) is None, (start, end)
