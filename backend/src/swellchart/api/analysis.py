@@ -323,8 +323,8 @@ def analysis_summary(
 
     `as_of` replays: the counts, trees, conflicts and price as stored at that time (floored to the
     minute), each timeframe's `as_of` clamped to it. A time more than 60 s ahead of the server's
-    clock is refused (422); one within that is read as now. `focus` / `focus_tf` add `focus`: the best
-    tree through one count."""
+    clock is refused (422); one within that is read as now. `focus` / `focus_tf` add `focus`: the
+    best tree through one count."""
     if as_of is not None and as_of.tzinfo is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "as_of needs a time zone")
     if focus_tf is Timeframe.M1:

@@ -59,9 +59,7 @@ def test_the_postgres_reader_matches_the_memory_reader(
         for t in (head.as_of - STEP, head.as_of, head.as_of + STEP):
             got = reader.list_as_of(instrument.id, instrument.key, [H4], t)
             want = memory.list_as_of(instrument.id, instrument.key, [H4], t)
-            assert [(s.id, s.rank, s.as_of) for s in got] == [
-                (s.id, s.rank, s.as_of) for s in want
-            ]
+            assert [(s.id, s.rank, s.as_of) for s in got] == [(s.id, s.rank, s.as_of) for s in want]
             if t < head.as_of:
                 shown_before += any(s.as_of < head.as_of for s in got)
             else:
