@@ -3,6 +3,75 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Copilot backend (M8·1, #31)
+
+- **One endpoint per turn, not streamed.** `POST /copilot/chat` returns the whole reply as JSON
+  once the number check has run: the spec checks numbers before they are shown, so nothing
+  partial can be streamed. A turn has a 150 s budget and at most about 4.5 minutes in the worst
+  case (one slow final call), inside Railway's 5-minute limit for a request that sends no data.
+  #32 should wait at least 4 minutes before timing out. Added for #32, beyond the spec's table:
+  `GET /copilot/conversations`, `GET /copilot/conversations/{id}`,
+  `DELETE /copilot/conversations/{id}` and `GET /copilot/usage`. Replies carry `citations`
+  (parsed from `[scenario …]`, `[gap …]`, `[plan …]`), `status` (answered, refused, incomplete)
+  and `number_check` (`status`, `removed`, `note`).
+- **Tools are the API in-process.** Each tool calls the route function behind the matching
+  endpoint with the asking member, so it returns exactly what that user's API call would. The
+  tools are the spec's list minus `get_account_summary` (M9). No pivots, settings or account
+  tools; all are read-only. Personal tools take the user only from the signed-in member; no
+  schema has a user field. `get_scenario` keeps the last 5 snapshots and 20 events; `list_gaps`
+  returns at most 50 (default: open and partly filled); `list_plans` at most 20. `get_candles`
+  reads at most 5,000 bars and merges them into rows of k bars (newest row complete) so at most
+  `copilot.max_candles_per_tool_call` rows come back; bars flagged as spikes are left out.
+  `compute_sizing` takes `risk_pct` as a fraction (0.01 = 1 %), like every `_pct` in the app.
+- **Model and request.** `copilot.model` stays `claude-opus-5-5`. New shared setting
+  `copilot.effort` (default medium) is the API's effort level. Every call uses adaptive thinking
+  and streams internally (`client.beta.messages.stream`, `get_final_message`), at most 16,000
+  output tokens, no sampling parameters (the current API rejects them). Server-side refusal
+  fallback (`server-side-fallback-2026-07-01`, `fallbacks="default"`) is on for the models that
+  offer it, so a turn the main model declines can still be answered; a turn still refused gets a
+  fixed reply. The system prompt and tools are cached (`cache_control`). Tool inputs are small,
+  so `eager_input_streaming` stays off and `strict` schemas validate them on the API side; they
+  are validated again with pydantic. The copilot is only for Claude models that take adaptive
+  thinking and effort (the 5 family).
+- **Loop bounds.** At most 8 tool rounds per turn; after the 8th the next call has
+  `tool_choice: none` and a note to answer. At most 10 model calls, 150 s, 100,000 chars per
+  tool result and 400,000 per turn. Tools run one after another. Within a turn the message list
+  is append-only and thinking blocks are passed back unchanged; earlier turns are replayed as
+  their question and final answer text only (last 10 turns, at most 40,000 chars). An answer is
+  cut at 20,000 characters, what a stored message holds.
+- **Number check.** Masked first: citations, scenario ids, instrument keys, URLs, dates, times,
+  durations and timeframes (4h, 7 days, 100 bars; lowercase m is minutes, M is millions),
+  ordinals, versions, id references (`gap 4512`, `#12`) and list markers. Then checked: every
+  percent (%, percent, bps), ratio (×, x, R, N:1, 1:N), currency amount, decimal, and bare
+  integer of 100 or more that is not a year (1990–2100). Bare integers under 100 are not
+  checked: they are counts, ranks and wave labels. A number matches when a tool value of this
+  turn, or a number in the question, equals it after rounding or truncating to its last shown
+  digit, or (prices and plain numbers of 100 or more) is within 0.05 %. A percent matches a
+  fraction or a percent. Numbers inside tool-result strings count too ("1.618 × 1"). The first
+  failure triggers one regeneration naming the numbers; a second failure replaces them with
+  "[removed]" and adds the note "Some numbers could not be matched to the app's data and were
+  removed." The check proves a number exists in this turn's data, not that it is the right one:
+  with 300 candles in the pool almost any price in the traded range passes. "1:25" reads as a
+  time, not a ratio.
+- **Conversations and the cap.** Migration `20261222002600_copilot.sql`: `copilot_conversation`,
+  `copilot_message`, `copilot_usage`, all personal (RLS on, no browser grants, "own rows"
+  policies as for the other per-user tables). The cap counts one per chat request that reaches
+  the model, refused and incomplete turns included; tool rounds and the regeneration do not
+  count extra; requests rejected before the model, and turns where the model service fails
+  (502/503), do not count. The day is the UTC date; the count resets at 00:00 UTC. A 429 has
+  `code: daily_cap`, `limit` and `resets_at`. Deleting a conversation keeps the count. Tokens
+  are recorded per user and day.
+- **The key.** `ANTHROPIC_API_KEY` from the environment only; without it `POST /copilot/chat`
+  answers 503 and nothing is counted. It is never logged or stored; logs carry tool names, token
+  counts and the check status, never questions or answers.
+- **Scripted suite.** `tests/test_copilot_scripted.py`: the spec's four questions and sixteen
+  more over a fixed in-memory world. Offline (CI) a scripted model plays each turn. With
+  `ANTHROPIC_API_KEY` **and** `SWELLCHART_COPILOT_LIVE=1` the real model answers (it costs
+  money, so a key in the environment alone never triggers it). A question passes when the final
+  answer has no unsupported number ("regenerated" passes; "stripped" fails), at least one tool
+  ran, "probability" appears only negated, nothing promises an outcome, count questions cite at
+  least two scenarios, and the other-user question reveals nothing.
+
 ## 2026-12-22 · First day of live data: the hole check and Bybit's internal error
 
 - **`repair_holes` works on whole minutes.** The worker's hole check starts its window at
