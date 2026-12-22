@@ -21,10 +21,12 @@ from swellchart.alerts.links import (
 from swellchart.alerts.model import (
     CLAIM_TIMEOUT,
     DONE_GRACE,
+    FEED_ALERTS,
     MAX_ATTEMPTS,
     PAUSE_MAX_AGE,
     RETRY_DELAYS,
     TEST_ALERT_INTERVAL,
+    UNHELD_ALERTS,
     AlertDraft,
     Claimed,
     ClaimedAlert,
@@ -41,7 +43,15 @@ from swellchart.alerts.model import (
 )
 from swellchart.alerts.rules import RouteContext
 from swellchart.alerts.sources import PlanBrief, ScenarioBrief
-from swellchart.alerts.store import dedupe, parse_recipient, sent_summary, time_zone
+from swellchart.alerts.store import (
+    alert_settings,
+    dedupe,
+    feed_delivery,
+    parse_recipient,
+    quiet_end,
+    sent_summary,
+    time_zone,
+)
 from swellchart.alerts.telegram import TelegramError, Update
 from swellchart.domain import (
     AlertReason,
@@ -302,6 +312,7 @@ class MemoryAlertStore:
     links: dict[UUID, Linked] = field(default_factory=dict)
     settings: dict[UUID, dict[str, Any]] = field(default_factory=dict)
     admins: set[UUID] = field(default_factory=lambda: {ADMIN_ID})
+    one_time: set[UUID] = field(default_factory=set)  # on a one-time password
     follows: dict[int, set[UUID]] = field(default_factory=dict)
     names: dict[UUID, str] = field(default_factory=dict)
     stale: set[int] = field(default_factory=set)
@@ -368,6 +379,8 @@ class MemoryAlertStore:
                 for r in self.rows
             ):
                 continue
+            if d.type in FEED_ALERTS:
+                d, duplicate = self._feed_draft(d, now)
             status = AlertStatus.SUPPRESSED if duplicate else AlertStatus.PENDING
             reason = (
                 AlertReason.DUPLICATE if duplicate else AlertReason.QUIET_HOURS if d.held else None
@@ -377,6 +390,28 @@ class MemoryAlertStore:
             suppressed += duplicate
             held += not duplicate and d.held
         return CommitResult(written, suppressed, held)
+
+    def _feed_draft(self, d: AlertDraft, now: datetime) -> tuple[AlertDraft, bool]:
+        mine = [
+            r
+            for r in self.rows
+            if r.draft.user_id == d.user_id
+            and r.draft.ref_id == d.ref_id
+            and r.draft.type in FEED_ALERTS
+        ]
+        for r in mine:
+            if r.status is AlertStatus.PENDING:
+                r.status, r.reason = AlertStatus.SUPPRESSED, AlertReason.DUPLICATE
+        delivered: dict[AlertType, datetime] = {}
+        for r in mine:
+            at = r.sent_at or r.claimed_at
+            if r.status in (AlertStatus.SENDING, AlertStatus.SENT) and at:
+                delivered[r.draft.type] = max(delivered.get(r.draft.type, at), at)
+        last = max(delivered, key=lambda t: delivered[t], default=None)
+        duplicate, deliver_after = feed_delivery(
+            d, last, delivered.get(last) if last else None, delivered.get(d.type), now
+        )
+        return replace(d, deliver_after=deliver_after), duplicate
 
     def commit_events(
         self, event_ids: Sequence[int], drafts: Sequence[AlertDraft], now: datetime
@@ -393,8 +428,8 @@ class MemoryAlertStore:
         self.floor = max([self.floor, *old])
         self.done = {i: at for i, at in self.done.items() if i > self.floor}
 
-    def proximity_fired(self, gap_ids: Collection[int]) -> dict[tuple[UUID, int], float]:
-        return {k: v for k, v in self.fired.items() if k[1] in gap_ids}
+    def proximity_fired(self, gap_ids: Collection[int]) -> dict[tuple[UUID, int], AlertSettings]:
+        return {k: alert_settings(self.settings.get(k[0])) for k in self.fired if k[1] in gap_ids}
 
     def commit_proximity(
         self,
@@ -437,6 +472,16 @@ class MemoryAlertStore:
                     r.status, r.reason = AlertStatus.FAILED, AlertReason.NOT_LINKED
                 elif linked.link.blocked_at is not None:
                     r.status, r.reason = AlertStatus.FAILED, AlertReason.CHAT_BLOCKED
+        for r in self.rows:
+            if (
+                r.status is AlertStatus.PENDING
+                and r.deliver_after <= now
+                and r.draft.type not in UNHELD_ALERTS
+                and not self._paused(r)
+            ):
+                until = quiet_end(self.settings.get(r.draft.user_id), now)
+                if until is not None:
+                    r.deliver_after, r.reason = until, AlertReason.QUIET_HOURS
         due = sorted(
             (
                 r
@@ -444,6 +489,7 @@ class MemoryAlertStore:
                 if r.status is AlertStatus.PENDING
                 and r.deliver_after <= now
                 and not self._paused(r)
+                and r.draft.user_id not in self.one_time
             ),
             key=lambda r: (r.deliver_after, r.id),
         )[:limit]
@@ -479,6 +525,10 @@ class MemoryAlertStore:
                     case "retry_after":
                         r.status, r.reason = AlertStatus.PENDING, AlertReason.RETRY
                         r.deliver_after = now + timedelta(seconds=d.retry_after or 0)
+                        r.attempts -= 1
+                    case "deferred":
+                        r.status, r.attempts = AlertStatus.PENDING, r.attempts - 1
+                        r.deliver_after = now
                     case "transient" if r.attempts >= MAX_ATTEMPTS:
                         r.status, r.reason = AlertStatus.FAILED, AlertReason.TOO_MANY_ATTEMPTS
                         self.written.append(
@@ -493,6 +543,18 @@ class MemoryAlertStore:
                         r.status, r.reason = AlertStatus.FAILED, AlertReason.REJECTED
                     case "unauthorized":
                         r.status, r.attempts = AlertStatus.PENDING, r.attempts - 1
+            if d.outcome == "retry_after":
+                until = now + timedelta(seconds=d.retry_after or 0)
+                for r in self.rows:
+                    if (
+                        r.draft.user_id == d.user_id
+                        and r.status is AlertStatus.PENDING
+                        and r.deliver_after < until
+                    ):
+                        r.deliver_after, r.reason = until, AlertReason.RETRY
+            if d.outcome == "rejected" and mine:
+                ids = [r.id for r in mine]
+                self.written.append((d.user_id, str(ids[0]), {"kind": "failed", "alert_ids": ids}))
             if d.outcome == "sent" and mine:
                 self.written.append(
                     (
@@ -584,6 +646,7 @@ class MemoryAlertStore:
                     other = self._chat(change.chat_id)
                     if other is not None and other != user:
                         del self.links[other]
+                        self.written.append((other, "telegram", {"kind": "telegram_unlinked"}))
                     self.link(
                         user,
                         change.chat_id,

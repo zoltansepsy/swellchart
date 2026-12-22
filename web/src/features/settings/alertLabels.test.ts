@@ -45,6 +45,7 @@ describe('alert labels', () => {
       'Held until 16:00 (quiet hours)',
     ],
     [{ reason: 'quiet_hours' }, 'Sending'],
+    [{ deliver_after: new Date(2026, 11, 22, 16, 0).toISOString() }, 'Waiting until 16:00'],
     [{ paused: true }, 'Paused: a data feed is stale'],
     [{ reason: 'retry' }, 'Retrying'],
     [

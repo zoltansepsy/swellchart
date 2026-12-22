@@ -315,6 +315,7 @@ def reconcile(
 
     # Stored scenarios no candidate continues.
     gone: list[tuple[Snapshot, Snapshot | None]] = []  # (old, its terminal snapshot or None)
+    current_ids = {s.id for s in current}
     successors: dict[str, str] = {}
     for old in current:
         if old.id in used:
@@ -439,7 +440,9 @@ def reconcile(
                 head.left_as_of if head is not None else None,  # an ended count keeps it
             )
         )
-        kind, payload = _final_event(old, final, window, trigger, successors.get(old.id), top_id)
+        kind, payload = _final_event(
+            old, final, window, trigger, successors.get(old.id), top_id, old.id in current_ids
+        )
         events.append(EventRow(old.id, as_of, kind, payload))
         if final.status is ScenarioStatus.INVALIDATED:
             marks.append(("invalidated", final))
@@ -576,10 +579,12 @@ def _final_event(
     trigger: InvalidationTrigger,
     by: str | None,
     top_id: str | None,
+    was_current: bool,
 ) -> tuple[ScenarioEventType, dict[str, Any]]:
     lv = final.invalidation
     bar_ts = crossed(lv, window, trigger)
-    base: dict[str, Any] = {"last_rank": old.rank, "top_id": top_id}
+    # A departed count keeps the rank it had before it left, so say whether it was still listed.
+    base: dict[str, Any] = {"last_rank": old.rank, "top_id": top_id, "was_current": was_current}
     if final.status is ScenarioStatus.INVALIDATED:
         return ScenarioEventType.INVALIDATED, {
             "rule": lv.rule,

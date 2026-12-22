@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -212,3 +213,11 @@ def test_text_is_escaped() -> None:
     [d] = drafts_for_events([e], ctx)
     assert "a &lt;b&gt;&amp;&lt;/b&gt;" in d.message
     assert d.summary == "Gap filled · BTC · CME continuous"
+
+
+def test_a_count_that_had_left_the_list_is_not_announced() -> None:
+    ctx = scenario_context()
+    row = invalidated_row()
+    departed = replace(row, payload={**row.payload, "was_current": False})
+    ctx = replace(ctx, scenario_events={"s1": [departed]})
+    assert drafts_for_events([scenario_event(1, "invalidated")], ctx) == []

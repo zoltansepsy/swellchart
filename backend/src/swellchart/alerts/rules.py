@@ -182,7 +182,8 @@ def _scenario_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
     link = messages.screen_link(ctx.web_url, "/scenarios", scenario=sid)
     if kind == "invalidated":
         row = next((r for r in rows if r.type is ScenarioEventType.INVALIDATED), None)
-        if row is None:
+        # A count that had already left the list is not news, whatever its last rank was.
+        if row is None or not row.payload.get("was_current", True):
             return []
         rank = row.payload.get("last_rank")
         if rank is None:

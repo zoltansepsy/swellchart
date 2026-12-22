@@ -117,10 +117,25 @@ class GapProximityJob:
         gaps = self._open_gaps(instrument)
         followers = self._store.followers([instrument.id]).get(instrument.id, frozenset())
         recipients = self._store.recipients(followers) if followers and gaps else {}
-        fired = self._store.proximity_fired([g.id for g in gaps]) if recipients else {}
+        fired = self._store.proximity_fired([g.id for g in gaps])
         changes: list[Fire | Rearm] = []
         drafts = []
         checked = rearmed = 0
+        # Re-arm every fired pair, also of a member who is told nothing now (unlinked, alert
+        # switched off): the price moving away must not depend on that.
+        by_id = {g.id: g for g in gaps}
+        for (user_id, gap_id), user_settings in list(fired.items()):
+            distance = gap_distance(by_id[gap_id].fill_target, price.price)
+            state, _ = proximity_step(
+                True,
+                distance,
+                user_settings.gap_proximity_pct,
+                user_settings.gap_proximity_rearm_pct,
+            )
+            if not state:
+                changes.append(Rearm(user_id, gap_id))
+                del fired[(user_id, gap_id)]
+                rearmed += 1
         for _, r in sorted(recipients.items()):
             s = r.settings
             if s is None or not wants(s, AlertType.GAP_PROXIMITY):
@@ -129,12 +144,9 @@ class GapProximityJob:
                 checked += 1
                 distance = gap_distance(gap.fill_target, price.price)
                 was = (r.user_id, gap.id) in fired
-                state, alert = proximity_step(
+                _, alert = proximity_step(
                     was, distance, s.gap_proximity_pct, s.gap_proximity_rearm_pct
                 )
-                if was and not state:
-                    changes.append(Rearm(r.user_id, gap.id))
-                    rearmed += 1
                 if not alert:
                     continue
                 changes.append(Fire(r.user_id, gap.id, distance))

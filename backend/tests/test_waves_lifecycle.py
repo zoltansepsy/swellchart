@@ -590,6 +590,7 @@ def test_a_departed_scenario_ends_when_its_level_is_crossed() -> None:
             ScenarioEventType.SUPERSEDED,
         )
         assert not h.store.heads[sid].current
+        assert h.events(sid)[-1].payload["was_current"] is False  # it had left the list
 
 
 def test_the_return_window_counts_from_when_the_count_left() -> None:

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 from uuid import UUID
@@ -28,10 +29,12 @@ from pydantic import ValidationError
 from swellchart.alerts.model import (
     CLAIM_TIMEOUT,
     DONE_GRACE,
+    FEED_ALERTS,
     MAX_ATTEMPTS,
     PAUSE_MAX_AGE,
     RETRY_DELAYS,
     TEST_ALERT_INTERVAL,
+    UNHELD_ALERTS,
     AlertDraft,
     Claimed,
     ClaimedAlert,
@@ -44,9 +47,10 @@ from swellchart.alerts.model import (
     Recipient,
     StoredAlert,
 )
+from swellchart.alerts.quiet import quiet_until
 from swellchart.db import exact_connection, get_pool
 from swellchart.domain import AlertReason, AlertStatus, AlertType, EventType
-from swellchart.settings import UserSettings
+from swellchart.settings import AlertSettings, UserSettings
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +80,9 @@ class AlertStore(Protocol):
         """Moves the cursor's floor past events handled long ago and forgets their markers."""
         ...
 
-    def proximity_fired(self, gap_ids: Collection[int]) -> dict[tuple[UUID, int], float]: ...
+    def proximity_fired(self, gap_ids: Collection[int]) -> dict[tuple[UUID, int], AlertSettings]:
+        """The fired (user, gap) pairs with that user's settings, linked or not."""
+        ...
 
     def commit_proximity(
         self,
@@ -114,13 +120,52 @@ def dedupe(
     for d in drafts:
         key = (d.user_id, d.dedupe_key)
         previous = latest.get(key)
-        duplicate = d.dedupe_window > timedelta(0) and (
-            key in seen or (previous is not None and previous > now - d.dedupe_window)
+        duplicate = (
+            d.type not in FEED_ALERTS
+            and d.dedupe_window > timedelta(0)
+            and (key in seen or (previous is not None and previous > now - d.dedupe_window))
         )
         if not duplicate:
             seen.add(key)
         out.append((d, duplicate))
     return out
+
+
+def feed_delivery(
+    draft: AlertDraft,
+    last: AlertType | None,
+    last_at: datetime | None,
+    same_at: datetime | None,
+    now: datetime,
+) -> tuple[bool, datetime]:
+    """(duplicate, deliver_after) of a feed alert. `last` is the state last delivered for this
+    feed, `same_at` when this draft's state was last delivered. A duplicate only if the member's
+    last message already says this, within the window; else it goes once the window since the
+    last message saying the same has passed. So a flapping feed sends at most one of each per
+    window, and the last state always arrives."""
+    window = draft.dedupe_window
+    if window <= timedelta(0):
+        return False, draft.deliver_after
+    if last is draft.type and last_at is not None and last_at > now - window:
+        return True, draft.deliver_after
+    if same_at is None:
+        return False, draft.deliver_after
+    return False, max(draft.deliver_after, same_at + window)
+
+
+def alert_settings(data: Mapping[str, Any] | None) -> AlertSettings:
+    """The user's alert settings, the defaults if the stored ones do not validate."""
+    try:
+        settings = UserSettings.from_overrides(dict(data or {})).alerts
+        ZoneInfo(settings.timezone)
+    except (ValidationError, ValueError, KeyError):
+        return AlertSettings()
+    return settings
+
+
+def quiet_end(data: Mapping[str, Any] | None, now: datetime) -> datetime | None:
+    s = alert_settings(data)
+    return quiet_until(now, s.quiet_hours, ZoneInfo(s.timezone))
 
 
 def sent_summary(summaries: Sequence[str]) -> str:
@@ -181,6 +226,8 @@ def _insert_drafts(
         latest.update({(user_id, key): at for key, at in rows})
     written = suppressed = held = 0
     for d, duplicate in dedupe(drafts, latest, now):
+        if d.type in FEED_ALERTS:  # in event order: each replaces what is still waiting
+            d, duplicate = _feed_draft(conn, d, now)
         status = AlertStatus.SUPPRESSED if duplicate else AlertStatus.PENDING
         reason = AlertReason.DUPLICATE if duplicate else AlertReason.QUIET_HOURS if d.held else None
         row = conn.execute(
@@ -212,6 +259,25 @@ def _insert_drafts(
         suppressed += duplicate
         held += not duplicate and d.held
     return CommitResult(written, suppressed, held)
+
+
+def _feed_draft(conn: Connection[Any], d: AlertDraft, now: datetime) -> tuple[AlertDraft, bool]:
+    feed = [t.value for t in FEED_ALERTS]
+    conn.execute(
+        "update alert set status = 'suppressed', reason = 'duplicate' "
+        "where user_id = %s and ref_id = %s and type = any(%s) and status = 'pending'",
+        [d.user_id, d.ref_id, feed],
+    )
+    delivered = conn.execute(
+        "select type, max(coalesce(sent_at, claimed_at)) from alert "
+        "where user_id = %s and ref_id = %s and type = any(%s) "
+        "and status in ('sending', 'sent') group by type order by 2 desc",
+        [d.user_id, d.ref_id, feed],
+    ).fetchall()
+    last, last_at = (AlertType(delivered[0][0]), delivered[0][1]) if delivered else (None, None)
+    same_at = next((at for t, at in delivered if t == d.type.value), None)
+    duplicate, deliver_after = feed_delivery(d, last, last_at, same_at, now)
+    return replace(d, deliver_after=deliver_after), duplicate
 
 
 def _settle(conn: Connection[Any], now: datetime) -> None:
@@ -300,13 +366,14 @@ class PostgresAlertStore:
         with exact_connection(self._pool()) as conn, conn.transaction():
             _settle(conn, now)
 
-    def proximity_fired(self, gap_ids: Collection[int]) -> dict[tuple[UUID, int], float]:
+    def proximity_fired(self, gap_ids: Collection[int]) -> dict[tuple[UUID, int], AlertSettings]:
         rows = self._rows(
-            "select user_id, gap_id, distance from alert_gap_proximity "
-            "where gap_id = any(%s::bigint[])",
+            "select p.user_id, p.gap_id, s.data from alert_gap_proximity p "
+            "left join user_settings s on s.user_id = p.user_id "
+            "where p.gap_id = any(%s::bigint[])",
             [list(gap_ids)],
         )
-        return {(r[0], r[1]): r[2] for r in rows}
+        return {(r[0], r[1]): alert_settings(r[2]) for r in rows}
 
     def commit_proximity(
         self,
@@ -362,10 +429,30 @@ class PostgresAlertStore:
                 "and a.status = 'pending' and a.deliver_after <= %s",
                 [now],
             )
+            # Quiet hours again: an alert paused by a feed or retried may come due in them.
+            unheld = [t.value for t in UNHELD_ALERTS]
+            waiting = (
+                "a.status = 'pending' and a.deliver_after <= %s and a.type <> all(%s) "
+                f"and not {_PAUSED}"
+            )
+            for user_id, data in conn.execute(
+                "select distinct a.user_id, s.data from alert a "
+                f"left join user_settings s on s.user_id = a.user_id where {waiting}",
+                [now, unheld],
+            ).fetchall():
+                until = quiet_end(data, now)
+                if until is not None:
+                    conn.execute(
+                        "update alert a set deliver_after = %s, reason = 'quiet_hours' "
+                        f"where a.user_id = %s and {waiting}",
+                        [until, user_id, now, unheld],
+                    )
             with conn.cursor(row_factory=dict_row) as cur:
                 rows = cur.execute(
                     "with due as (select a.id from alert a where a.status = 'pending' "
                     f"and a.deliver_after <= %s and not {_PAUSED} "
+                    "and exists (select 1 from private.app_user m where m.user_id = a.user_id "
+                    "and not m.must_change_password) "
                     "order by a.deliver_after, a.id limit %s for update skip locked) "
                     "update alert a set status = 'sending', claimed_at = %s, "
                     "attempts = a.attempts + 1 from due where a.id = due.id "
@@ -460,6 +547,20 @@ class PostgresAlertStore:
         return int(row[0])
 
 
+def _write_failed(conn: Connection[Any], user_id: UUID, ids: Sequence[int]) -> None:
+    write_event(
+        conn,
+        user_id,
+        str(ids[0]),
+        {
+            "kind": "failed",
+            "alert_ids": list(ids),
+            "count": len(ids),
+            "summary": "An alert could not be delivered",
+        },
+    )
+
+
 def _finish_one(conn: Connection[Any], d: Delivery, now: datetime) -> None:
     ids = list(d.alert_ids)
     error = d.error[:ERROR_LIMIT] if d.error else None
@@ -487,10 +588,23 @@ def _finish_one(conn: Connection[Any], d: Delivery, now: datetime) -> None:
                     },
                 )
         case "retry_after":
+            # Telegram's wait, not a failed attempt; it holds for the user's whole chat.
+            until = now + timedelta(seconds=d.retry_after or 0)
             conn.execute(
                 "update alert set status = 'pending', reason = 'retry', deliver_after = %s, "
-                f"last_error = %s where {mine}",
-                [now + timedelta(seconds=d.retry_after or 0), error, ids, d.user_id],
+                f"attempts = attempts - 1, last_error = %s where {mine}",
+                [until, error, ids, d.user_id],
+            )
+            conn.execute(
+                "update alert set reason = 'retry', deliver_after = %s "
+                "where user_id = %s and status = 'pending' and deliver_after < %s",
+                [until, d.user_id, until],
+            )
+        case "deferred":
+            conn.execute(
+                "update alert set status = 'pending', attempts = attempts - 1, "
+                f"deliver_after = %s where {mine}",
+                [now, ids, d.user_id],
             )
         case "transient":
             rows = conn.execute(
@@ -512,23 +626,16 @@ def _finish_one(conn: Connection[Any], d: Delivery, now: datetime) -> None:
                     [now + RETRY_DELAYS[max(attempts, 1) - 1], error, alert_id],
                 )
             if failed:
-                write_event(
-                    conn,
-                    d.user_id,
-                    str(failed[0]),
-                    {
-                        "kind": "failed",
-                        "alert_ids": failed,
-                        "count": len(failed),
-                        "summary": "An alert could not be delivered",
-                    },
-                )
+                _write_failed(conn, d.user_id, failed)
         case "blocked" | "rejected":
             reason = "chat_blocked" if d.outcome == "blocked" else "rejected"
-            conn.execute(
-                f"update alert set status = 'failed', reason = %s, last_error = %s where {mine}",
+            rows = conn.execute(
+                f"update alert set status = 'failed', reason = %s, last_error = %s where {mine} "
+                "returning id",
                 [reason, error, ids, d.user_id],
-            )
+            ).fetchall()
+            if d.outcome == "rejected" and rows:
+                _write_failed(conn, d.user_id, sorted(r[0] for r in rows))
             if d.outcome == "blocked":
                 blocked = conn.execute(
                     "update telegram_link set blocked_at = %s where user_id = %s and chat_id = %s "

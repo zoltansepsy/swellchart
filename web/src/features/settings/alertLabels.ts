@@ -28,6 +28,8 @@ export function alertStatusText(item: AlertItem, now: Date): string {
         return `Held until ${formatClock(item.deliver_after, now)} (quiet hours)`
       if (item.paused) return 'Paused: a data feed is stale'
       if (item.reason === 'retry') return 'Retrying'
+      if (new Date(item.deliver_after) > now)
+        return `Waiting until ${formatClock(item.deliver_after, now)}`
       return 'Sending'
     case 'suppressed':
       return 'Not sent: same alert within your repeat window'

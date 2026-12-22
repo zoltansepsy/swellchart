@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import UUID
 
 import pytest
+from psycopg import OperationalError
 
 from swellchart.alerts.engine import AlertEngine
+from swellchart.alerts.model import Delivery
 from swellchart.alerts.sources import PlanBrief
 from swellchart.domain import AlertReason, AlertStatus, PlanStatus
 from swellchart.settings import AnalysisSettings
@@ -173,3 +176,116 @@ def test_an_unreadable_event_does_not_stop_the_others(store: MemoryAlertStore) -
     ]
     engine(store).run(NOW)
     assert len(store.rows) == 2
+
+
+def scenario_events_of(store: MemoryAlertStore) -> list[int]:
+    return sorted(store.done)
+
+
+def broken_engine(store: MemoryAlertStore, raising: Exception) -> AlertEngine:
+    def plans(user: UUID, plan_id: int) -> PlanBrief | None:
+        raise raising
+
+    return AlertEngine(
+        store,
+        plans=plans,
+        scenarios=NoScenarios(),
+        instruments=lambda: list(INSTRUMENTS),
+        settings=AnalysisSettings,
+        web_url=WEB,
+    )
+
+
+def test_an_unreadable_plan_is_skipped_and_the_rest_are_alerted(
+    store: MemoryAlertStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    store.events.append(plan_event(1, "proposed"))
+    feed(store, 2, NOW)
+    broken_engine(store, KeyError("old format")).run(NOW)
+    assert statuses(store, TRADER_ID) == [PENDING]
+    assert scenario_events_of(store) == [1, 2]
+    assert "event 1 could not be looked up" in caplog.text
+
+
+@pytest.mark.parametrize("away", [OperationalError("gone"), TimeoutError()])
+def test_a_database_outage_leaves_the_batch_to_be_retried(
+    store: MemoryAlertStore, away: Exception
+) -> None:
+    store.events.append(plan_event(1, "proposed"))
+    feed(store, 2, NOW)
+    with pytest.raises(type(away)):
+        broken_engine(store, away).run(NOW)
+    assert (store.done, store.rows) == ({}, [])
+
+
+def test_a_gap_formed_days_ago_is_not_news(
+    store: MemoryAlertStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    for event_id, action, key, age in (
+        (1, "formed", "formed_at", timedelta(days=6)),
+        (2, "filled", "filled_at", timedelta(days=2)),
+        (3, "formed", "formed_at", timedelta(hours=2)),
+    ):
+        e = gap_event(event_id, action, gap=event_id)
+        store.events.append(replace(e, payload={**e.payload, key: (NOW - age).isoformat()}))
+    report = engine(store).run(NOW)
+    assert report.skipped_old == 2
+    assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["3"]
+    assert "2 events were too old" in caplog.text
+
+
+def test_a_flapping_feed_sends_one_of_each_a_window_and_ends_on_the_last_state(
+    store: MemoryAlertStore,
+) -> None:
+    sent: list[tuple[int, str]] = []
+
+    def step(minute: int, status: str | None) -> None:
+        at = NOW + timedelta(minutes=minute)
+        if status is not None:
+            store.events.append(replace(health_event(minute + 1, status), ts=at))
+            engine(store).run(at)
+        for claimed in store.claim_due(at, 100):
+            if claimed.user_id != ADMIN_ID:
+                continue
+            for a in claimed.alerts:
+                sent.append((minute, a.type.value.removeprefix("feed_")))
+            ids = tuple(a.id for a in claimed.alerts)
+            store.finish([Delivery(ADMIN_ID, claimed.chat_id, ids, "sent")], at)
+
+    for minute in range(0, 61, 1):
+        step(minute, {0: "stale", 5: "live"}.get(minute % 10))
+    assert sent == [
+        (0, "stale"),
+        (5, "recovered"),
+        (30, "stale"),
+        (35, "recovered"),
+        (60, "stale"),
+    ]
+    sent.clear()
+    # It stays down: the admin's last message says so.
+    step(62, None)
+    assert sent == []
+    step(70, "stale")
+    assert sent == []  # already told at minute 60
+
+
+def test_an_outage_right_after_a_recovery_is_delivered_later(store: MemoryAlertStore) -> None:
+    def at(minute: int) -> datetime:
+        return NOW + timedelta(minutes=minute)
+
+    def deliver(minute: int) -> list[str]:
+        out = []
+        for claimed in store.claim_due(at(minute), 100):
+            if claimed.user_id != ADMIN_ID:
+                continue
+            out += [a.type.value for a in claimed.alerts]
+            ids = tuple(a.id for a in claimed.alerts)
+            store.finish([Delivery(ADMIN_ID, claimed.chat_id, ids, "sent")], at(minute))
+        return out
+
+    for event_id, minute, status in ((1, 0, "stale"), (2, 5, "live"), (3, 10, "stale")):
+        store.events.append(replace(health_event(event_id, status), ts=at(minute)))
+        engine(store).run(at(minute))
+        deliver(minute)
+    assert deliver(29) == []
+    assert deliver(30) == ["feed_stale"]

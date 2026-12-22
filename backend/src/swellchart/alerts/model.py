@@ -12,10 +12,15 @@ from swellchart.domain import AlertReason, AlertStatus, AlertType, EventType
 from swellchart.settings import AlertSettings
 
 MAX_EVENT_AGE = timedelta(hours=1)  # older events are marked handled without alerts
+# A gap event is also old when the gap formed or filled this long ago, however new its row is. Wider
+# than MAX_EVENT_AGE: CME bars come from a historical API, whose delay must not drop every alert.
+MAX_GAP_AGE = timedelta(hours=24)
 DONE_GRACE = timedelta(minutes=30)  # how long a handled event's marker is kept
 PAUSE_MAX_AGE = timedelta(hours=6)  # an alert paused by a stale feed longer than this is dropped
 CLAIM_TIMEOUT = timedelta(minutes=2)  # a claim older than this was left by a crash
 TEST_ALERT_INTERVAL = timedelta(minutes=1)
+FEED_ALERTS = (AlertType.FEED_STALE, AlertType.FEED_RECOVERED)
+UNHELD_ALERTS = (*FEED_ALERTS, AlertType.TEST)  # quiet hours never hold these
 RETRY_DELAYS = (
     timedelta(seconds=10),
     timedelta(seconds=30),
@@ -108,7 +113,10 @@ class Claimed:
     alerts: tuple[ClaimedAlert, ...]
 
 
-Outcome = Literal["sent", "retry_after", "transient", "blocked", "rejected", "unauthorized"]
+# "deferred": claimed but not tried, so it goes back without counting an attempt.
+Outcome = Literal[
+    "sent", "retry_after", "transient", "blocked", "rejected", "unauthorized", "deferred"
+]
 
 
 @dataclass(frozen=True, slots=True)

@@ -292,7 +292,7 @@ def test_finish_retries_and_failures(world: World) -> None:
     assert (a.reason, a.deliver_after) == (AlertReason.RETRY, NOW + timedelta(seconds=30))
     [claimed] = world.store.claim_due(NOW + timedelta(seconds=31), 10)
     world.store.finish([delivery(world, alert_id, "unauthorized")], NOW)
-    assert one(world.pool, "select attempts from alert where id = %s", [alert_id]) == 1
+    assert one(world.pool, "select attempts from alert where id = %s", [alert_id]) == 0
     for _ in range(10):
         later = NOW + timedelta(days=1)
         if not world.store.claim_due(later, 10):
@@ -300,7 +300,7 @@ def test_finish_retries_and_failures(world: World) -> None:
         world.store.finish([delivery(world, alert_id, "transient", error="x" * 900)], NOW)
     [a] = world.store.recent(world.trader, 5)
     assert (a.status, a.reason) == (AlertStatus.FAILED, AlertReason.TOO_MANY_ATTEMPTS)
-    assert claimed.alerts[0].attempts == 2
+    assert claimed.alerts[0].attempts == 1  # a 429 counts no attempt
 
 
 def test_finish_blocked_marks_the_link(world: World) -> None:
@@ -345,7 +345,7 @@ def test_proximity_fires_once_rearms_and_prunes(world: World) -> None:
     first = world.store.commit_proximity([fire], [d], [gap], world.instrument, NOW)
     second = world.store.commit_proximity([fire], [d], [gap], world.instrument, NOW)
     assert (first.alerts, second.alerts) == (1, 0)
-    assert world.store.proximity_fired([gap]) == {(world.trader, gap): 0.005}
+    assert set(world.store.proximity_fired([gap])) == {(world.trader, gap)}
     world.store.commit_proximity([Rearm(world.trader, gap)], [], [gap], world.instrument, NOW)
     assert world.store.proximity_fired([gap]) == {}
     world.store.commit_proximity([fire], [d], [gap], world.instrument, NOW)
@@ -368,3 +368,102 @@ def test_the_checks_mirror_the_enums(
         pool, "select pg_get_constraintdef(oid) from pg_constraint where conname = %s", [constraint]
     )
     assert set(re.findall(r"'([a-z_]+)'", definition)) == {m.value for m in enum}
+
+
+def queue(world: World, user: UUID, **changes: Any) -> None:
+    e = world.event()
+    world.store.commit_events([e], [draft(user, event_id=e, **changes)], NOW)
+
+
+def set_settings(world: World, user: UUID, alerts: dict[str, Any]) -> None:
+    run(
+        world.pool,
+        "insert into user_settings (user_id, data) values (%s, %s) "
+        "on conflict (user_id) do update set data = excluded.data",
+        [user, Jsonb({"alerts": alerts})],
+    )
+
+
+def test_claim_checks_quiet_hours_and_the_password_again(world: World) -> None:
+    world.link(world.trader, 2001)
+    world.link(world.pending, 2002)
+    queue(world, world.trader)
+    queue(world, world.pending)
+    end = NOW + timedelta(hours=1)
+    quiet = [f"{NOW - timedelta(hours=1):%H:%M}", f"{end:%H:%M}"]
+    set_settings(world, world.trader, {"timezone": "UTC", "quiet_hours": quiet})
+    assert world.store.claim_due(NOW, 10) == []
+    [held] = world.store.recent(world.trader, 5)
+    assert (held.reason, held.deliver_after) == (AlertReason.QUIET_HOURS, end.replace(second=0))
+    [claimed] = world.store.claim_due(end, 10)
+    assert claimed.user_id == world.trader
+
+
+def test_a_429_moves_the_whole_chat_and_a_deferred_alert_stays_due(world: World) -> None:
+    world.link(world.trader, 3001)
+    first = claim_one(world, "a")
+    queue(world, world.trader, key="b")
+    world.store.finish([delivery(world, first, "retry_after", retry_after=600)], NOW)
+    later = NOW + timedelta(seconds=600)
+    assert [a.deliver_after for a in world.store.recent(world.trader, 5)] == [later, later]
+    [claimed] = world.store.claim_due(later, 10)
+    ids = tuple(a.id for a in claimed.alerts)
+    world.store.finish([Delivery(world.trader, 3001, ids, "deferred")], later)
+    [again] = world.store.claim_due(later, 10)
+    assert [a.attempts for a in again.alerts] == [1, 1]
+
+
+def test_a_rejected_alert_writes_an_event(world: World) -> None:
+    world.link(world.trader, 3001)
+    alert_id = claim_one(world)
+    world.store.finish([delivery(world, alert_id, "rejected")], NOW)
+    kind = one(
+        world.pool,
+        "select payload ->> 'kind' from event where user_id = %s and type = 'alert'",
+        [world.trader],
+    )
+    assert kind == "failed"
+
+
+def test_a_flapping_feed_is_held_to_one_of_each_a_window(world: World) -> None:
+    world.link(world.admin, 5001)
+
+    def state(minute: int, type: AlertType) -> None:
+        e = world.event("health")
+        at = NOW + timedelta(minutes=minute)
+        d = draft(world.admin, key=type.value, event_id=e, ref_id="F", type=type, deliver_after=at)
+        world.store.commit_events([e], [d], at)
+
+    def deliver(minute: int) -> list[str]:
+        at = NOW + timedelta(minutes=minute)
+        out: list[str] = []
+        for claimed in world.store.claim_due(at, 10):
+            out += [a.type.value for a in claimed.alerts]
+            ids = tuple(a.id for a in claimed.alerts)
+            world.store.finish([Delivery(world.admin, 5001, ids, "sent")], at)
+        return out
+
+    state(0, AlertType.FEED_STALE)
+    assert deliver(0) == ["feed_stale"]
+    state(5, AlertType.FEED_RECOVERED)
+    assert deliver(5) == ["feed_recovered"]
+    state(10, AlertType.FEED_STALE)
+    assert deliver(10) == []
+    state(15, AlertType.FEED_RECOVERED)  # back to what the admin already knows
+    assert deliver(30) == []
+    state(31, AlertType.FEED_STALE)
+    assert deliver(31) == ["feed_stale"]
+
+
+def test_proximity_fired_comes_with_each_users_settings(world: World) -> None:
+    gap = int(
+        one(
+            world.pool,
+            "insert into gap (instrument_id, kind, tier, formed_at, fill_target, source) "
+            "values (%s, 'cme_session', 'primary', now(), 100, 'seed') returning id",
+            [world.instrument],
+        )
+    )
+    set_settings(world, world.trader, {"gap_proximity_pct": 0.02})
+    world.store.commit_proximity([Fire(world.trader, gap, 0.005)], [], [gap], world.instrument, NOW)
+    assert world.store.proximity_fired([gap])[(world.trader, gap)].gap_proximity_pct == 0.02

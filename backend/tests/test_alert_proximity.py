@@ -160,3 +160,19 @@ def test_held_by_quiet_hours_still_disarms() -> None:
     assert w.run(at_distance(0.009)) == 1
     assert w.store.rows[0].reason is AlertReason.QUIET_HOURS
     assert (TRADER_ID, 1) in w.store.fired
+
+
+@pytest.mark.parametrize("how", ["unlinked", "switched off"])
+def test_a_member_who_is_told_nothing_is_still_rearmed(how: str) -> None:
+    w = World()
+    assert w.run(at_distance(0.009)) == 1
+    link = w.store.links[TRADER_ID]
+    if how == "unlinked":
+        del w.store.links[TRADER_ID]
+    else:
+        w.store.settings[TRADER_ID] = {"alerts": {"gap_proximity": False}}
+    assert w.run(at_distance(0.10)) == 0
+    assert w.store.fired == {}
+    w.store.links[TRADER_ID] = link
+    w.store.settings.pop(TRADER_ID, None)
+    assert w.run(at_distance(0.009), NOW + timedelta(hours=1)) == 1

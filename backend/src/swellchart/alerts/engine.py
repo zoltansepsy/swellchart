@@ -14,7 +14,9 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from swellchart.alerts.model import MAX_EVENT_AGE, FeedEvent
+from psycopg import InterfaceError, OperationalError
+
+from swellchart.alerts.model import MAX_EVENT_AGE, MAX_GAP_AGE, FeedEvent
 from swellchart.alerts.rules import RouteContext, audience, drafts_for_events
 from swellchart.alerts.sources import (
     PlanBrief,
@@ -34,6 +36,8 @@ log = logging.getLogger(__name__)
 MAX_BATCHES = 10
 SCENARIO_EVENTS = 20
 SETTLE_EVERY = timedelta(minutes=1)
+# The database being away: the batch is retried. Anything else a lookup raises is that record's.
+_RETRY = (OperationalError, InterfaceError, ConnectionError, TimeoutError)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +80,7 @@ class AlertEngine:
                     self._settled_at = now
                 break
             fresh, old = self._split(events, now)
-            drafts = drafts_for_events(fresh, self._context(fresh, now)) if fresh else []
+            drafts = drafts_for_events(*self._context(fresh, now)) if fresh else []
             result = self._store.commit_events([e.id for e in events], drafts, now)
             for i, n in enumerate(
                 (len(events), result.alerts, result.suppressed, result.held, old)
@@ -85,7 +89,9 @@ class AlertEngine:
             if len(events) < self._batch:
                 break
         report = EngineReport(*totals)
-        if report.alerts or report.skipped_old:
+        if report.skipped_old:
+            log.warning("alerts: %s events were too old to alert", report.skipped_old)
+        if report.alerts:
             log.info("alerts: %s", report)
         return report
 
@@ -96,13 +102,16 @@ class AlertEngine:
         for e in events:
             if e.type is EventType.ALERT:
                 continue
-            if e.ts < now - MAX_EVENT_AGE:
+            if _too_old(e, now):
                 old += 1
             else:
                 fresh.append(e)
         return fresh, old
 
-    def _context(self, events: Sequence[FeedEvent], now: datetime) -> RouteContext:
+    def _context(
+        self, events: Sequence[FeedEvent], now: datetime
+    ) -> tuple[list[FeedEvent], RouteContext]:
+        """The events that could be looked up, and what routing them needs."""
         instruments = self._instruments()
         by_key = {i.key: i for i in instruments}
         analysis = self._settings()
@@ -120,30 +129,20 @@ class AlertEngine:
         plans: dict[tuple[UUID, int], PlanBrief] = {}
         scenarios: dict[str, ScenarioBrief] = {}
         scenario_events: dict[str, list[EventRow]] = {}
+        readable: list[FeedEvent] = []
         for e in events:
-            if e.type is EventType.PLAN:
-                plan_id = e.payload.get("plan_id")
-                if (
-                    e.user_id is not None
-                    and isinstance(plan_id, int)
-                    and e.payload.get("kind") in ("proposed", "armed")
-                    and (e.user_id, plan_id) not in plans
-                ):
-                    plan = self._plans(e.user_id, plan_id)
-                    if plan is not None:
-                        plans[(e.user_id, plan_id)] = plan
-            elif e.type is EventType.SCENARIO and e.payload.get("kind") in (
-                "invalidated",
-                "target_hit",
-            ):
-                for sid in (e.payload.get("scenario_id"), e.payload.get("top_id")):
-                    if isinstance(sid, str) and sid not in scenarios:
-                        brief = scenario_brief(self._scenarios, sid)
-                        if brief is not None:
-                            scenarios[sid] = brief
-                subject = e.payload.get("scenario_id")
-                if isinstance(subject, str) and subject not in scenario_events:
-                    scenario_events[subject] = self._scenarios.events(subject, SCENARIO_EVENTS)
+            try:
+                if e.type is EventType.PLAN:
+                    self._look_up_plan(e, plans)
+                elif e.type is EventType.SCENARIO:
+                    self._look_up_scenario(e, scenarios, scenario_events)
+            except _RETRY:
+                raise
+            except Exception:
+                # Marked handled with the batch: one bad record must not stop every alert.
+                log.exception("alerts: event %s could not be looked up", e.id)
+            else:
+                readable.append(e)
 
         context = RouteContext(
             now=now,
@@ -164,4 +163,49 @@ class AlertEngine:
                 candidates |= audience(str(e.payload.get("instrument")), context)
             elif e.type is EventType.HEALTH:
                 candidates |= admins
-        return replace(context, recipients=self._store.recipients(candidates))
+        return readable, replace(context, recipients=self._store.recipients(candidates))
+
+    def _look_up_plan(self, e: FeedEvent, plans: dict[tuple[UUID, int], PlanBrief]) -> None:
+        plan_id = e.payload.get("plan_id")
+        if (
+            e.user_id is not None
+            and isinstance(plan_id, int)
+            and e.payload.get("kind") in ("proposed", "armed")
+            and (e.user_id, plan_id) not in plans
+        ):
+            plan = self._plans(e.user_id, plan_id)
+            if plan is not None:
+                plans[(e.user_id, plan_id)] = plan
+
+    def _look_up_scenario(
+        self,
+        e: FeedEvent,
+        scenarios: dict[str, ScenarioBrief],
+        scenario_events: dict[str, list[EventRow]],
+    ) -> None:
+        if e.payload.get("kind") not in ("invalidated", "target_hit"):
+            return
+        for sid in (e.payload.get("scenario_id"), e.payload.get("top_id")):
+            if isinstance(sid, str) and sid not in scenarios:
+                brief = scenario_brief(self._scenarios, sid)
+                if brief is not None:
+                    scenarios[sid] = brief
+        subject = e.payload.get("scenario_id")
+        if isinstance(subject, str) and subject not in scenario_events:
+            scenario_events[subject] = self._scenarios.events(subject, SCENARIO_EVENTS)
+
+
+def _too_old(e: FeedEvent, now: datetime) -> bool:
+    """The row is old, or the gap it reports formed or filled long ago (its row is as new as the
+    run that found it)."""
+    if e.ts < now - MAX_EVENT_AGE:
+        return True
+    if e.type is not EventType.GAP:
+        return False
+    key = {"formed": "formed_at", "filled": "filled_at"}.get(str(e.payload.get("action")))
+    if key is None:
+        return False
+    try:
+        return datetime.fromisoformat(str(e.payload[key])) < now - MAX_GAP_AGE
+    except (KeyError, TypeError, ValueError):
+        return False  # no such time: the row's own age has been checked
