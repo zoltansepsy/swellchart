@@ -2,21 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
 
+from swellchart.data.step import LoadBars
 from swellchart.data.timeframes import DURATION, bucket_end
 from swellchart.domain import Degree, PivotKind, Sensitivity, Timeframe
-from swellchart.settings import PriceScale
+from swellchart.pipeline import BarClose, Step, run_bar_close
+from swellchart.settings import AnalysisSettings, PriceScale
 from swellchart.swings.levels import degree_for
 from swellchart.swings.model import Pivot
+from swellchart.swings.step import DetectSwings
+from swellchart.swings.store import MemoryPivotStore
 from swellchart.swings.zigzag import detect_pivots
 from swellchart.waves.search import LevelInput, SearchInput
+from swellchart.waves.step import SearchWaves, WaveResult
+from swellchart.waves.store import MemoryScenarioStore
 from swellchart.waves.synthetic import SyntheticWave
-from tests.data_fakes import BINANCE
-from tests.swing_fakes import OhlcOrder, spec
+from tests.data_fakes import BINANCE, MemoryCandleStore, minute_bars
+from tests.swing_fakes import OhlcOrder, at, close, spec
 
 T0 = datetime(2025, 1, 6, tzinfo=UTC)
 
@@ -101,4 +107,75 @@ def synthetic_levels(
     return SearchInput(INSTRUMENT, tf, as_of, levels, bars)
 
 
-__all__ = ["DURATION", "Degree", "INSTRUMENT", "T0", "level", "pivots", "search_input"]
+__all__ = ["DURATION", "INSTRUMENT", "T0", "Degree", "level", "pivots", "search_input"]
+
+
+# ---- the pipeline rig ----
+
+
+H1 = Timeframe.H1
+HOUR = timedelta(hours=1)
+# Percent thresholds that suit synthetic data on 1h bars.
+PERCENT = ("4%", "1.5%", "0.5%")
+
+
+def wave_settings(lookback: int = 400, **waves: object) -> AnalysisSettings:
+    overrides: dict[str, object] = {
+        "data": {"analysis_lookback_bars": lookback},
+        "swings": {"sensitivity": {"1h": list(PERCENT)}},
+    }
+    if waves:
+        overrides["waves"] = waves
+    return AnalysisSettings.from_overrides(overrides)
+
+
+class WaveRig:
+    """Candles, pivots, scenarios and the three steps, as the worker wires them: dispatch the close
+    of bar i with `run(i)`."""
+
+    def __init__(
+        self,
+        rows: list[tuple[float, ...]],
+        *,
+        config: AnalysisSettings | None = None,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self.candles = MemoryCandleStore()
+        self.pivots = MemoryPivotStore()
+        self.scenarios = MemoryScenarioStore()
+        self.config = config or wave_settings()
+        self.rows = list(rows)
+        self.stored = 0
+        self.add(len(rows))
+        self.waves = (
+            SearchWaves(self.scenarios) if clock is None else SearchWaves(self.scenarios, clock)
+        )
+        self.steps: list[Step] = [
+            LoadBars(self.candles),
+            DetectSwings(self.pivots, self.candles, order_factory=lambda *_: OhlcOrder()),
+            self.waves,
+        ]
+
+    def add(self, n: int) -> None:
+        bars = minute_bars(T0 + self.stored * HOUR, self.rows[self.stored : self.stored + n], tf=H1)
+        with self.candles.session() as s:
+            s.upsert(INSTRUMENT.id, H1, bars)
+        self.stored += n
+
+    def revise(self, i: int, *, high_by: float) -> None:
+        o, h, low, c = self.rows[i]
+        self.rows[i] = (o, h + high_by, low, c)
+        with self.candles.session() as s:
+            s.upsert(INSTRUMENT.id, H1, minute_bars(at(i), [self.rows[i]], tf=H1))
+
+    def run(self, last: int, config: AnalysisSettings | None = None) -> WaveResult:
+        bar = BarClose(INSTRUMENT.key, H1, close(last), config or self.config)
+        result = run_bar_close(bar, self.steps).results["waves"]
+        assert isinstance(result, WaveResult)
+        return result
+
+
+def impulse_rows(sw: SyntheticWave) -> list[tuple[float, ...]]:
+    """The synthetic wave's bars as (o, h, l, c) rows."""
+    frame: pl.DataFrame = sw.bars
+    return [tuple(r) for r in frame.select("o", "h", "l", "c").rows()]
