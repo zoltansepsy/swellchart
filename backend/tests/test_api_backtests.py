@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
@@ -294,3 +295,26 @@ def test_the_estimate_cannot_split_a_year() -> None:
     # Nine years on four workers take three rounds, not nine quarters of a round.
     total = estimate_seconds(chunks, all_five, runout_days=30, workers=4)
     assert total == pytest.approx(3 * per_year, rel=0.01)
+
+
+def test_only_an_admins_run_keeps_scoring_data(
+    client: TestClient, store: MemoryBacktestStore, admin: Headers, trader: Headers
+) -> None:
+    ids = [client.post("/backtests", json={}, headers=h).json()["id"] for h in (admin, trader)]
+    assert [store.runs[i].request["features"] for i in ids] == [True, False]
+
+
+def test_a_version_1_report_still_loads(
+    client: TestClient, store: MemoryBacktestStore, trader: Headers
+) -> None:
+    seed_finished_run(client, store, trader)
+    new = client.get("/backtests/1", headers=trader).json()["report"]
+    assert new["version"] == 2
+    assert new["calibration"]["plans"]["n"] == 1
+    assert new["calibration"]["counts"]["excluded"] == {"not_recorded": 1}
+    run = store.runs[1]
+    assert run.report is not None
+    old = {k: v for k, v in run.report.items() if k != "calibration"} | {"version": 1}
+    store.runs[1] = replace(run, report=old)
+    body = client.get("/backtests/1", headers=trader).json()["report"]
+    assert (body["version"], body["calibration"]) == (1, None)

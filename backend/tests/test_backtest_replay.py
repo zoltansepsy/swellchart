@@ -29,6 +29,7 @@ from swellchart.backtest.replay import (
     run_chunk,
 )
 from swellchart.backtest.sources import ReplaySources
+from swellchart.calibration.rescore import ScoreRows, check_reproduces
 from swellchart.data.step import LoadBars
 from swellchart.data.timeframes import DURATION
 from swellchart.domain import (
@@ -594,3 +595,54 @@ def test_a_triangle_thrust_is_filled_at_the_level_of_its_bar() -> None:
     assert result.filled_at == at + H
     assert result.fill_price == pytest.approx(1050)
     assert result.trade.entry == 1060
+
+
+def assert_reproduces(out: ReplayOutput, job_: ChunkJob) -> pl.DataFrame:
+    """The scoring data holds every shown count with an open target and every recorded plan, and
+    scoring it with the run's own weights gives the run's likelihoods."""
+    frame = out.features
+    assert frame is not None
+    assert frame.height
+    waves = AnalysisSettings.from_overrides(job_.analysis_settings).waves
+    check_reproduces(ScoreRows.of(frame), waves)
+    marked = frame.filter(pl.col("first_shown"))
+    assert sorted(marked["scenario_id"]) == sorted(
+        s.scenario_id for s in out.scenarios if s.open_target
+    )
+    by_id = {s.scenario_id: s for s in out.scenarios}
+    for sid, confidence in marked.select("scenario_id", "confidence").iter_rows():
+        assert confidence == pytest.approx(by_id[sid].confidence, abs=5e-4)
+    planned = frame.explode("plan_ids").drop_nulls("plan_ids")
+    assert sorted(planned["plan_ids"]) == [p.id for p in out.plans]
+    return frame
+
+
+def test_the_scoring_data_reproduces_the_replay(real: Run) -> None:
+    job_ = dataclasses.replace(pipeline_job(END), features=True)
+    out = replay_chunk(job_, sources(synthetic_store()))
+    assert_reproduces(out, job_)
+    # Recording changes nothing else.
+    assert (out.plans, out.scenarios) == (real.replay.plans, real.replay.scenarios)
+    assert real.replay.features is None
+    assert {s.open_target for s in out.scenarios} >= {True}
+    assert all(s.open_target is not None for s in out.scenarios)
+
+
+def test_the_scoring_data_reproduces_nested_counts() -> None:
+    """All five timeframes: parents' ranking and gap confluence are part of the stored scores."""
+    world = look_ahead_world(LOOK_CUT, crashed=False)
+    job_ = dataclasses.replace(
+        job(
+            record_start=LOOK_CUT - timedelta(days=7),
+            record_end=LOOK_CUT,
+            warmup_days=1,
+            timeframes=ALL_TIMEFRAMES,
+            analysis={"data": {"analysis_lookback_bars": 200}, "waves": {"beam_width": 5}},
+            min_relative_confidence=0,
+            min_reward_to_risk=0.5,
+        ),
+        features=True,
+    )
+    out = replay_chunk(job_, sources(world.candles, gaps=world.gaps))
+    frame = assert_reproduces(out, job_)
+    assert frame["fit_with_parent"].drop_nulls().len() > 0

@@ -19,6 +19,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -43,6 +44,7 @@ from swellchart.backtest.replay import MemoryGuard, run_chunk
 from swellchart.backtest.service import BacktestService, terminate_children_on_sigterm
 from swellchart.backtest.sources import ReplaySources
 from swellchart.backtest.store import BacktestStore, PostgresBacktestStore
+from swellchart.calibration.features import encode
 from swellchart.db import get_analysis_settings_store
 from swellchart.domain import BacktestStatus, ChunkStatus
 from swellchart.env import get_env
@@ -171,8 +173,12 @@ def _replay(args: argparse.Namespace, deps: BacktestCliDeps) -> int:
             run.analysis_settings,
             run.user_settings,
             get_env().backtest_chunk_max_rss_mb,
+            features=args.features is not None,
         )
         out = run_chunk(job, sources, guard=MemoryGuard(job.max_rss_mb))
+        if args.features is not None and out.features is not None:
+            args.features.mkdir(parents=True, exist_ok=True)
+            (args.features / f"{spec.year}.parquet").write_bytes(encode(out.features))
         print(json.dumps({"year": spec.year, **out.summary}))
         trades += out.trades
         scenarios += out.scenarios
@@ -220,6 +226,9 @@ def main(
     replay.add_argument("--equity", type=float, default=DEFAULT_EQUITY_USD, help="USD")
     replay.add_argument("--warmup-days", type=int, help="default: the shared setting")
     replay.add_argument("--runout-days", type=int, help="default: the shared setting")
+    replay.add_argument(
+        "--features", type=Path, metavar="DIR", help="write each year's scoring data there"
+    )
     args = parser.parse_args(argv)
     built = (deps or default_deps)()
     if args.command == "replay":

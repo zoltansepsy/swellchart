@@ -174,3 +174,16 @@ class FitReport(_Model):
     tuning: Tuning | None
     rescored: CurveSet | None
     notes: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class FeatureRow:
+    """One year of a run's scoring data, as its `backtest_features` row."""
+
+    run_id: int
+    year: int
+    object_path: str
+    sha256: str
+    byte_size: int
+    set_count: int
+    row_count: int

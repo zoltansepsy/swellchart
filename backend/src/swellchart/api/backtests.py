@@ -25,6 +25,7 @@ from swellchart.backtest.coverage import CoverageReader, PostgresCoverageReader,
 from swellchart.backtest.estimate import DEFAULT_WORKERS, estimate_seconds
 from swellchart.backtest.model import ChunkRow, NewRun, RunRow
 from swellchart.backtest.store import ActiveRunExists, BacktestStore, get_backtest_store
+from swellchart.calibration.model import Reliability
 from swellchart.data.store import MarketReader, get_market_reader
 from swellchart.db import (
     AnalysisSettingsStore,
@@ -32,7 +33,13 @@ from swellchart.db import (
     get_analysis_settings_store,
     get_user_settings_store,
 )
-from swellchart.domain import BacktestStatus, ChunkStatus, SetupType, Timeframe
+from swellchart.domain import (
+    BacktestStatus,
+    CalibrationBasis,
+    ChunkStatus,
+    SetupType,
+    Timeframe,
+)
 from swellchart.planner.step import plan_instrument_for
 from swellchart.settings import AnalysisSettings, UserSettings
 
@@ -170,6 +177,8 @@ class ReportOut(BaseModel):
     plans: PlanGroupsOut
     scenarios: ScenarioGroupsOut
     chunks: list[dict[str, Any]]
+    # How often each relative likelihood reached its first target. None: a version 1 report.
+    calibration: dict[CalibrationBasis, Reliability] | None = None
 
 
 class BacktestSummaryOut(BaseModel):
@@ -332,6 +341,8 @@ def start_backtest(
             "requested_end": end.isoformat(),
             "trim_reason": reason,
             "estimated_seconds": estimate,
+            # Scoring data for tuning: only an admin can use it, and Storage is not free.
+            "features": member.is_admin,
         },
     )
     try:

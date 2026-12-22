@@ -50,6 +50,7 @@ from swellchart.backtest.model import (
 )
 from swellchart.backtest.simulate import Costs, FundingModel, planned_trades, simulate
 from swellchart.backtest.sources import ReplaySources
+from swellchart.calibration.features import FeatureRecorder
 from swellchart.data.frame import Instrument
 from swellchart.data.perps import DEFAULT_PERP_SPECS
 from swellchart.data.step import LoadBars
@@ -157,6 +158,7 @@ class _Tracked:
     completed_at: datetime | None = None
     ended: ScenarioEnd | None = None
     ended_at: datetime | None = None
+    open_target: bool = False  # set with `shown_at`
     left_at: datetime | None = None  # first bar it was missing from the stored set, if still
 
 
@@ -169,9 +171,11 @@ class ScenarioTracker:
         self._shown = shown
         self.records: dict[str, _Tracked] = {}
 
-    def observe(self, waves: WaveResult | None, store: ScenarioStore) -> None:
+    def observe(self, waves: WaveResult | None, store: ScenarioStore) -> list[str]:
+        """Returns the counts first shown on this bar that could still reach a target."""
         if waves is None or waves.ran == "skipped":
-            return
+            return []
+        first_shown: list[str] = []
         for e in waves.events:
             record = self.records.get(e.scenario_id)
             match e.type:
@@ -204,6 +208,12 @@ class ScenarioTracker:
                 if found.rank <= self._shown and record.shown_at is None:
                     record.shown_at = waves.as_of
                     record.confidence = found.relative_confidence
+                    record.open_target = (
+                        found.in_progress and bool(found.targets) and found.targets_hit == 0
+                    )
+                    if record.open_target:
+                        first_shown.append(sid)
+        return first_shown
 
     def outcomes(self, final_current_ids: set[str]) -> tuple[ScenarioOutcome, ...]:
         """The counts that were ever in the shown set, by (created_at, id)."""
@@ -233,6 +243,7 @@ class ScenarioTracker:
                     ended,
                     ended_at,
                     open_,
+                    r.open_target,
                 )
             )
         return tuple(out)
@@ -348,6 +359,7 @@ def replay_chunk(
     closes = bar_closes(
         ctx.market, ctx.wave.id, settings.data.timeframes, chunk.warmup_start, replay_end
     )
+    recorder = FeatureRecorder() if job.features else None
     ran = {"searched": 0, "tracked": 0, "skipped": 0}
     month = (closes[0][0].year, closes[0][0].month) if closes else None
     recorded = without_basis = 0
@@ -355,6 +367,7 @@ def replay_chunk(
         if checkpoint is not None:
             checkpoint()  # raises when the run was cancelled
         ctx.market.advance(as_of)
+        planned = len(ctx.plans.plans)
         try:
             bar = run_bar_close(BarClose(ctx.wave.key, tf, as_of, settings), steps)
         except Exception as exc:
@@ -365,7 +378,14 @@ def replay_chunk(
         waves = bar.results.get("waves")
         if isinstance(waves, WaveResult):
             ran[waves.ran] += 1
-            tracker.observe(waves, ctx.scenarios)
+            first_shown = tracker.observe(waves, ctx.scenarios)
+            if recorder is not None and waves.ran != "skipped":
+                made = list(ctx.plans.plans.values())[planned:]
+                recorder.observe(
+                    waves,
+                    first_shown,
+                    [p for p in made if chunk.record_start <= p.draft.as_of < chunk.record_end],
+                )
         if (as_of.year, as_of.month) != month:
             month = (as_of.year, as_of.month)
             ctx.scenarios.compact(as_of)
@@ -405,7 +425,8 @@ def replay_chunk(
         },
     )
     log.info("replayed %s %d: %s", ctx.wave.key, chunk.year, stats)
-    return ReplayOutput(plans, tracker.outcomes({s.id for s in current}), stats)
+    features = None if recorder is None else recorder.finish()
+    return ReplayOutput(plans, tracker.outcomes({s.id for s in current}), stats, features)
 
 
 def _plan_minutes(
@@ -498,5 +519,7 @@ def run_chunk(
         "trades": len(results),
         "proxy_trades": sum(1 for r in results if r.trade.proxy),
         "scenarios_recorded": len(output.scenarios),
+        "feature_sets": 0 if output.features is None else output.features["set_id"].n_unique(),
+        "feature_rows": 0 if output.features is None else output.features.height,
     }
-    return ChunkOutput(tuple(results), output.scenarios, summary)
+    return ChunkOutput(tuple(results), output.scenarios, summary, output.features)

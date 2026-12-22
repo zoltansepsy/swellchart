@@ -33,8 +33,11 @@ from swellchart.backtest.service import (
     chunk_jobs,
     replay_year,
 )
+from swellchart.calibration.features import FeatureFiles, FeatureRecorder
+from swellchart.data.storage import StorageError
 from swellchart.domain import BacktestStatus, ChunkStatus
 from swellchart.settings import AnalysisSettings, BacktestSettings
+from tests.archive_fakes import MemoryStorage
 from tests.backtest_fakes import ALICE, MemoryBacktestStore, MemoryCoverageReader, month_spans
 from tests.backtest_fakes import sources as replay_sources
 from tests.data_fakes import BINANCE, BYBIT
@@ -662,3 +665,80 @@ def test_a_child_hands_its_replay_the_cancellation_check(monkeypatch: pytest.Mon
     with pytest.raises(RunStopped):
         replay_year(job, rig.store, lambda: replay_sources(synthetic_store()))
     assert rig.store.trades == {}
+
+
+class Scoring:
+    """A replayed year with scoring data, and where it is kept."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.rig = Rig()
+        self.storage = MemoryStorage()
+        self.replays = 0
+
+        def replay(job: ChunkJob, sources: object, **_: Any) -> ChunkOutput:
+            self.replays += 1
+            recorder = FeatureRecorder()
+            return ChunkOutput((), (), COUNTED, recorder.finish())
+
+        self.job = replace(child(monkeypatch, self.rig, replay), features=True)
+
+    def files(self) -> FeatureFiles:
+        return FeatureFiles(self.storage, self.rig.store)
+
+    def run(self) -> None:
+        replay_year(self.job, self.rig.store, lambda: None, self.files)  # type: ignore[arg-type, return-value]
+
+
+def test_a_year_keeps_its_scoring_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    scoring = Scoring(monkeypatch)
+    scoring.run()
+    (row,) = scoring.rig.store.features.values()
+    assert list(scoring.storage.objects) == [row.object_path]
+    assert row.object_path.startswith(f"runs/{scoring.job.run_id}/2025.")
+
+
+@pytest.mark.parametrize("broken", ["upload", "setup"])
+def test_a_failed_upload_never_costs_a_replayed_year(
+    monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    scoring = Scoring(monkeypatch)
+    if broken == "upload":
+        scoring.storage.fail_puts = 1
+    else:
+
+        def none() -> FeatureFiles:
+            raise StorageError("SUPABASE_URL must be set")
+
+        scoring.files = none  # type: ignore[method-assign]
+    scoring.run()
+    assert scoring.replays == 1
+    assert scoring.rig.store.chunks[(scoring.job.run_id, 2025)].status is ChunkStatus.SUCCEEDED
+    assert scoring.rig.store.features == {}
+
+
+def test_a_redone_year_drops_the_old_scoring_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    scoring = Scoring(monkeypatch)
+    scoring.run()
+    scoring.storage.fail_puts = 1
+    scoring.run()  # redone, and the new upload fails: the old file must not stand for it
+    assert scoring.rig.store.features == {}
+    assert scoring.storage.objects == {}
+
+
+def test_a_finished_run_prunes_older_scoring_data() -> None:
+    rig = Rig()
+    pruned: list[uuid.UUID] = []
+
+    class Pruner:
+        def prune(self, user_id: uuid.UUID) -> None:
+            pruned.append(user_id)
+            raise StorageError("gone")  # costs nothing
+
+    service = rig.service()
+    service._features = Pruner  # type: ignore[assignment]
+    kept = rig.store.create(ALICE, replace(new_run(), request={"features": True}), NOW)
+    plain = rig.store.create(BOB, new_run(), NOW)
+    service.drain()
+    assert pruned == [ALICE]
+    assert [rig.run(r.id).status for r in (kept, plain)] == [BacktestStatus.SUCCEEDED] * 2
+    assert all(j.features == (j.run_id == kept.id) for j in rig.jobs)

@@ -24,11 +24,22 @@ from typing import Any
 import swellchart
 from swellchart.backtest.coverage import LONG_HOLE, SeriesCoverage, covered, months_in
 from swellchart.backtest.model import ChunkRow, RunRow, ScenarioOutcome, TradeResult
+from swellchart.calibration.observations import (
+    count_observations,
+    plan_observations,
+    reliability,
+)
 from swellchart.data.timeframes import ORDER
-from swellchart.domain import ScenarioEnd, SetupType, Timeframe, TradeOutcome
+from swellchart.domain import (
+    CalibrationBasis,
+    ScenarioEnd,
+    SetupType,
+    Timeframe,
+    TradeOutcome,
+)
 from swellchart.settings import AnalysisSettings, UserSettings
 
-REPORT_VERSION = 1
+REPORT_VERSION = 2  # 2 added `calibration`
 _DAYS_PER_MONTH = 30.436875
 NO_BASIS_WARNING = 0.01  # the share of closes without a basis above which the report warns
 _CLOSED = (TradeOutcome.TARGET, TradeOutcome.STOP)
@@ -345,6 +356,14 @@ def build_report(
             "by_timeframe": scen_tf,
             "by_confidence": scen_conf,
             "by_timeframe_and_confidence": scen_tf_conf,
+        },
+        "calibration": {
+            CalibrationBasis.PLANS.value: reliability(*plan_observations(trades)).model_dump(
+                mode="json"
+            ),
+            CalibrationBasis.COUNTS.value: reliability(*count_observations(scenarios)).model_dump(
+                mode="json"
+            ),
         },
         "chunks": [
             {

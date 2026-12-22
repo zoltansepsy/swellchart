@@ -30,6 +30,7 @@ from concurrent.futures import (
     wait,
 )
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -40,12 +41,14 @@ from swellchart import ENGINE_VERSION
 from swellchart.backtest.chunks import plan_chunks
 from swellchart.backtest.coverage import CoverageReader, PostgresCoverageReader, series_coverage
 from swellchart.backtest.metrics import build_report
-from swellchart.backtest.model import ChunkJob, ChunkSpec, RunRow
+from swellchart.backtest.model import ChunkJob, ChunkOutput, ChunkSpec, RunRow
 from swellchart.backtest.replay import MemoryGuard, run_chunk
 from swellchart.backtest.sources import ReplaySources
 from swellchart.backtest.store import BacktestStore, PostgresBacktestStore
-from swellchart.data.storage import ObjectNotFound, StorageError
+from swellchart.calibration.features import FEATURES_BUCKET, FeatureFiles
+from swellchart.data.storage import ObjectNotFound, StorageError, supabase_storage_from_env
 from swellchart.domain import BacktestStatus, ChunkStatus
+from swellchart.env import get_env
 from swellchart.settings import AnalysisSettings
 
 log = logging.getLogger(__name__)
@@ -139,6 +142,7 @@ def chunk_jobs(run: RunRow, chunks: Sequence[ChunkSpec], max_rss_mb: int) -> lis
             run.analysis_settings,
             run.user_settings,
             max_rss_mb,
+            features=bool(run.request.get("features", False)),
         )
         for chunk in chunks
     ]
@@ -174,13 +178,33 @@ def child_init() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
 
+def feature_files(store: BacktestStore) -> FeatureFiles:
+    """The scoring data in Supabase Storage."""
+    return FeatureFiles(supabase_storage_from_env(get_env(), FEATURES_BUCKET), store)
+
+
 def run_chunk_job(job: ChunkJob) -> dict[str, Any]:
     """One chunk in a child process: replay it, store its rows, return its summary."""
-    return replay_year(job, PostgresBacktestStore(), ReplaySources.from_env)
+    store = PostgresBacktestStore()
+    features = partial(feature_files, store) if job.features else None
+    return replay_year(job, store, ReplaySources.from_env, features)
+
+
+def _keep_features(
+    files: Callable[[], FeatureFiles], job: ChunkJob, out: ChunkOutput, stale: str | None
+) -> None:
+    store = files()
+    if stale is not None:
+        store.delete([stale])
+    if out.features is not None:
+        store.save(job, out.features)
 
 
 def replay_year(
-    job: ChunkJob, store: BacktestStore, sources: Callable[[], ReplaySources]
+    job: ChunkJob,
+    store: BacktestStore,
+    sources: Callable[[], ReplaySources],
+    features: Callable[[], FeatureFiles] | None = None,
 ) -> dict[str, Any]:
     year = job.chunk.year
 
@@ -201,9 +225,14 @@ def replay_year(
             guard=MemoryGuard(job.max_rss_mb),
             checkpoint=cancel_check(store, job.user_id, job.run_id, job.attempt),
         )
-        store.save_chunk(
+        stale = store.save_chunk(
             job.user_id, job.run_id, job.attempt, year, out, ENGINE_VERSION, datetime.now(UTC)
         )
+        # A failed upload must not cost a replayed year: without the file the run can still be
+        # read and fitted, only not tuned.
+        if features is not None:
+            files = features
+            _quietly("keep the year's scoring data", lambda: _keep_features(files, job, out, stale))
     except RunStopped:
         raise
     except Exception as exc:
@@ -241,6 +270,7 @@ class BacktestService:
         executor: Callable[[int], Executor] | None = None,
         run_chunk: Callable[[ChunkJob], dict[str, Any]] = run_chunk_job,
         heartbeat: float = HEARTBEAT,
+        features: Callable[[], FeatureFiles] | None = None,
     ) -> None:
         self._store = store
         self._coverage = coverage or PostgresCoverageReader()
@@ -250,6 +280,7 @@ class BacktestService:
         self._executor = executor or _spawn_pool
         self._run_chunk = run_chunk
         self._heartbeat = heartbeat
+        self._features = features or partial(feature_files, store)
         self.failed = 0  # runs this service marked failed
         self.interrupted = 0  # runs it left for stale recovery
 
@@ -320,6 +351,8 @@ class BacktestService:
             series=series_coverage(self._coverage, run.instrument, run.plan_instrument),
         )
         self._store.finish(run.user_id, run.id, run.attempts, report, self._clock())
+        if run.request.get("features"):
+            _quietly("delete old scoring data", lambda: self._features().prune(run.user_id))
 
     def _replay(self, run: RunRow, pending: Sequence[ChunkSpec]) -> bool:
         """Replays the years. False: the run is no longer this runner's to report or to end."""

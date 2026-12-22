@@ -42,6 +42,7 @@ from swellchart.backtest.model import (
     ScenarioOutcome,
     TradeResult,
 )
+from swellchart.calibration.model import FeatureRow
 from swellchart.db import exact_connection, get_pool
 from swellchart.domain import (
     BacktestStatus,
@@ -138,9 +139,22 @@ class BacktestStore(Protocol):
         out: ChunkOutput,
         engine_version: str,
         now: datetime,
-    ) -> None:
-        """Replaces the chunk's rows as a whole, so a redone chunk is not duplicated."""
+    ) -> str | None:
+        """Replaces the chunk's rows as a whole, so a redone chunk is not duplicated. The
+        year's scoring data is dropped with them: returns its object, for the caller to
+        delete."""
         ...
+
+    # Scoring data (`calibration.features.FeatureRows`) ----------------------------------------
+    def save_features(
+        self, user_id: UUID, run_id: int, attempt: int, row: FeatureRow
+    ) -> list[str]: ...
+
+    def feature_rows(self, user_id: UUID, run_id: int) -> list[FeatureRow]: ...
+
+    def features_beyond(self, user_id: UUID, keep: int) -> list[FeatureRow]: ...
+
+    def delete_features(self, user_id: UUID, run_id: int) -> None: ...
 
     def chunk_failed(
         self, user_id: UUID, run_id: int, attempt: int, year: int, error: str, now: datetime
@@ -214,6 +228,7 @@ SCENARIO_COLUMNS = (
     "ended",
     "ended_at",
     "open",
+    "open_target",
 )
 
 
@@ -308,6 +323,7 @@ def scenario_row(s: ScenarioOutcome, run_id: int, user_id: UUID, year: int) -> t
         None if s.ended is None else s.ended.value,
         s.ended_at,
         s.open,
+        s.open_target,
     )
 
 
@@ -328,6 +344,7 @@ def scenario_from_row(r: dict[str, Any]) -> ScenarioOutcome:
         None if r["ended"] is None else ScenarioEnd(r["ended"]),
         r["ended_at"],
         r["open"],
+        r["open_target"],
     )
 
 
@@ -342,6 +359,10 @@ _RUN_SELECT = _RUN_COLUMNS.format(heavy="r.analysis_settings, r.user_settings, r
 # The list shows neither the settings snapshots nor the report, which are large.
 _LIST_SELECT = _RUN_COLUMNS.format(
     heavy="'{}'::jsonb as analysis_settings, '{}'::jsonb as user_settings, null::jsonb as report"
+)
+_FEATURE_SELECT = (
+    "select run_id, year, object_path, sha256, byte_size, set_count, row_count "
+    "from backtest_features"
 )
 _CHUNK_SELECT = (
     "select year, record_start, record_end, status, progress, summary, error, started_at, "
@@ -699,7 +720,7 @@ class PostgresBacktestStore:
         out: ChunkOutput,
         engine_version: str,
         now: datetime,
-    ) -> None:
+    ) -> str | None:
         key = [run_id, user_id, year]
         tables = (
             ("backtest_trade", TRADE_COLUMNS, [trade_row(x, run_id, user_id, year)
@@ -720,7 +741,12 @@ class PostgresBacktestStore:
                     for row_values in rows:
                         copy.write_row(row_values)
             if not _own(conn, user_id, run_id, attempt):
-                return
+                return None
+            stale = conn.execute(
+                "delete from backtest_features "
+                "where run_id = %s and user_id = %s and year = %s returning object_path",
+                key,
+            ).fetchone()
             for table, columns, _ in tables:
                 names = ", ".join(columns)
                 conn.execute(
@@ -753,6 +779,51 @@ class PostgresBacktestStore:
                     chunks_done=row[0],
                     chunks_total=row[1],
                 )
+        return None if stale is None else stale[0]
+
+    def save_features(self, user_id: UUID, run_id: int, attempt: int, row: FeatureRow) -> list[str]:
+        key = [run_id, user_id, row.year]
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            if not _own(conn, user_id, run_id, attempt):
+                return [row.object_path]
+            old = conn.execute(
+                "delete from backtest_features "
+                "where run_id = %s and user_id = %s and year = %s returning object_path",
+                key,
+            ).fetchone()
+            conn.execute(
+                "insert into backtest_features (run_id, user_id, year, object_path, sha256, "
+                "byte_size, set_count, row_count) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+                [*key, row.object_path, row.sha256, row.byte_size, row.set_count, row.row_count],
+            )
+        return [] if old is None or old[0] == row.object_path else [old[0]]
+
+    def feature_rows(self, user_id: UUID, run_id: int) -> list[FeatureRow]:
+        with exact_connection(self._pool()) as conn:
+            rows = _rows(
+                conn,
+                f"{_FEATURE_SELECT} where run_id = %s and user_id = %s order by year",
+                [run_id, user_id],
+            )
+        return [FeatureRow(**r) for r in rows]
+
+    def features_beyond(self, user_id: UUID, keep: int) -> list[FeatureRow]:
+        with exact_connection(self._pool()) as conn:
+            rows = _rows(
+                conn,
+                f"{_FEATURE_SELECT} where user_id = %s and run_id not in "
+                "(select distinct run_id from backtest_features where user_id = %s "
+                "order by run_id desc limit %s) order by run_id, year",
+                [user_id, user_id, keep],
+            )
+        return [FeatureRow(**r) for r in rows]
+
+    def delete_features(self, user_id: UUID, run_id: int) -> None:
+        with exact_connection(self._pool()) as conn:
+            conn.execute(
+                "delete from backtest_features where run_id = %s and user_id = %s",
+                [run_id, user_id],
+            )
 
     def chunk_failed(
         self, user_id: UUID, run_id: int, attempt: int, year: int, error: str, now: datetime

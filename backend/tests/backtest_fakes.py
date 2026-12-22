@@ -25,6 +25,7 @@ from swellchart.backtest.model import (
 )
 from swellchart.backtest.sources import ReplaySources
 from swellchart.backtest.store import ActiveRunExists
+from swellchart.calibration.model import FeatureRow
 from swellchart.data.archive import next_month
 from swellchart.data.exchanges import FundingRate
 from swellchart.data.frame import CANDLE_SCHEMA, Instrument
@@ -322,6 +323,7 @@ class MemoryBacktestStore:
         self.stalls: dict[int, int] = {}
         self.interruptions: dict[int, tuple[int, str]] = {}
         self.workers: int | None = None
+        self.features: dict[tuple[int, int], FeatureRow] = {}
 
     def _event(self, user_id: uuid.UUID, run_id: int, kind: str, **payload: Any) -> None:
         self.events.append((user_id, {"kind": kind, "run_id": run_id, **payload}))
@@ -525,10 +527,11 @@ class MemoryBacktestStore:
         out: ChunkOutput,
         engine_version: str,
         now: datetime,
-    ) -> None:
+    ) -> str | None:
         self.user_ids.append(user_id)
         if self._owned(user_id, run_id, attempt) is None:
-            return
+            return None
+        stale = self.features.pop((run_id, year), None)
         self.stalls[run_id] = 0
         self.trades[(run_id, year)] = out.trades
         self.scenarios[(run_id, year)] = out.scenarios
@@ -558,6 +561,35 @@ class MemoryBacktestStore:
             chunks_done=done,
             chunks_total=run.chunks_total,
         )
+        return None if stale is None else stale.object_path
+
+    def save_features(
+        self, user_id: uuid.UUID, run_id: int, attempt: int, row: FeatureRow
+    ) -> list[str]:
+        self.user_ids.append(user_id)
+        if self._owned(user_id, run_id, attempt) is None:
+            return [row.object_path]
+        old = self.features.get((run_id, row.year))
+        self.features[(run_id, row.year)] = row
+        return [] if old is None or old.object_path == row.object_path else [old.object_path]
+
+    def feature_rows(self, user_id: uuid.UUID, run_id: int) -> list[FeatureRow]:
+        self.user_ids.append(user_id)
+        if self._mine(user_id, run_id) is None:
+            return []
+        return [r for (i, _), r in sorted(self.features.items()) if i == run_id]
+
+    def features_beyond(self, user_id: uuid.UUID, keep: int) -> list[FeatureRow]:
+        self.user_ids.append(user_id)
+        mine = {i for i, _ in self.features if self._mine(user_id, i) is not None}
+        old = set(sorted(mine, reverse=True)[keep:])
+        return [r for (i, _), r in sorted(self.features.items()) if i in old]
+
+    def delete_features(self, user_id: uuid.UUID, run_id: int) -> None:
+        self.user_ids.append(user_id)
+        if self._mine(user_id, run_id) is not None:
+            for key in [k for k in self.features if k[0] == run_id]:
+                del self.features[key]
 
     def chunk_failed(
         self, user_id: uuid.UUID, run_id: int, attempt: int, year: int, error: str, now: datetime
