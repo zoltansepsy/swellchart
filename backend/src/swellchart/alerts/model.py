@@ -66,6 +66,7 @@ class BriefMember:
     user_id: UUID
     settings: AlertSettings  # the defaults (brief off) when the stored ones do not validate
     last_due_at: datetime | None  # when the last queued brief was due
+    valid: bool = True  # False: the stored settings do not validate
 
 
 @dataclass(frozen=True, slots=True)

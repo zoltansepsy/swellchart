@@ -52,8 +52,11 @@ class ChangeFact(_Fact):
 class ConflictFact(_Fact):
     higher: Timeframe
     lower: Timeframe
+    # With `via` "tree", the move of the lower-timeframe count nested in the higher top count, not
+    # the higher top count's own (`waves.trees.find_conflicts`).
     higher_move: Direction
     lower_move: Direction
+    via: Literal["tree", "top"]
 
 
 class CountFacts(_Fact):
@@ -110,6 +113,18 @@ def count_words(c: CountRef) -> str:
     return f"{c.pattern.value.replace('_', ' ')} {c.direction.value}, {c.position}"
 
 
+def conflict_words(c: ConflictFact) -> str:
+    """Why two timeframes disagree. In the tree case it says whose move each one is, as the API's
+    summary does: the higher top count itself may point the other way."""
+    high, low = c.higher.value, c.lower.value
+    if c.via == "tree":
+        return (
+            f"the {high} top count has a {low} count in its tree implying {c.higher_move.value}; "
+            f"the {low} top count implies {c.lower_move.value} and is not nested in it"
+        )
+    return f"{high} implies {c.higher_move.value}, {low} implies {c.lower_move.value}"
+
+
 def _change_line(c: ChangeFact, now: CountFact | None) -> str:
     tf, before = c.timeframe.value, c.before
     if c.kind == "moved" and now is not None and before is not None:
@@ -146,9 +161,5 @@ def facts_text(facts: CountFacts) -> str:
             lines.append("- no change: " + ", ".join(same))
     if facts.conflicts:
         lines.append("Timeframes that disagree:")
-        lines += [
-            f"- {c.higher.value} implies {c.higher_move.value}, "
-            f"{c.lower.value} implies {c.lower_move.value}"
-            for c in facts.conflicts
-        ]
+        lines += [f"- {conflict_words(c)}" for c in facts.conflicts]
     return "\n".join(lines)

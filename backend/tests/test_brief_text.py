@@ -52,6 +52,7 @@ def view(
 ) -> BriefView:
     values: dict[str, object] = {
         "now": NOW,
+        "due": NOW,
         "tz": tz,
         "sections": (section(),) if sections is None else sections,
         "unavailable": (),

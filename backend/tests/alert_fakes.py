@@ -48,6 +48,7 @@ from swellchart.alerts.rules import RouteContext
 from swellchart.alerts.sources import PlanBrief, ScenarioBrief
 from swellchart.alerts.store import (
     alert_settings,
+    brief_member,
     dedupe,
     feed_delivery,
     parse_recipient,
@@ -653,7 +654,7 @@ class MemoryAlertStore:
     def brief_members(self) -> list[BriefMember]:
         self._boom("brief_members")
         return [
-            BriefMember(u, alert_settings(self.settings.get(u)), self.brief_due.get(u))
+            brief_member(u, self.settings.get(u), self.brief_due.get(u))
             for u, linked in sorted(self.links.items())
             if linked.link.blocked_at is None and u not in self.one_time
         ]

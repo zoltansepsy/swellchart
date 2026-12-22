@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from swellchart.copilot.brief.schedule import brief_due, due_at
+from swellchart.copilot.brief.schedule import brief_due, brief_missed, due_at
 from swellchart.settings import AlertSettings
 
 BUDAPEST = ZoneInfo("Europe/Budapest")
@@ -124,3 +124,25 @@ def test_quiet_hours_move_the_brief_to_their_end() -> None:
 def test_nothing_goes_out_in_quiet_hours() -> None:
     s = settings("UTC", "08:00", quiet_hours=("09:00", "12:00"))
     assert brief_due(utc(2026, 12, 22, 9, 30), s, None) is None
+
+
+def test_a_move_of_the_brief_time_is_judged_in_the_members_zone() -> None:
+    # 08:00 and 14:00 on 22 Dec in Auckland are on two UTC dates.
+    sent = utc(2026, 12, 21, 19)
+    moved = settings("Pacific/Auckland", "14:00")
+    assert brief_due(utc(2026, 12, 22, 1), moved, sent) is None
+    assert brief_missed(utc(2026, 12, 22, 5), moved, sent) is None
+
+
+def test_a_time_a_jump_over_midnight_swallows_has_no_brief() -> None:
+    nuuk = ZoneInfo("America/Nuuk")
+    assert due_at(date(2027, 3, 27), "23:00", nuuk) is None
+    assert due_at(date(2027, 3, 27), "21:59", nuuk) is not None
+
+
+def test_a_brief_is_missed_once_three_hours_have_passed() -> None:
+    s, at = settings(), utc(2026, 12, 22, 7)
+    served = utc(2026, 12, 21, 7)
+    assert brief_missed(at + timedelta(hours=3), s, served) is None
+    assert brief_missed(at + timedelta(hours=3, minutes=1), s, served) == at
+    assert brief_missed(at + timedelta(hours=4), s, at) is None

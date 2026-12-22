@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from swellchart.copilot.brief.facts import Section
+from swellchart.copilot.brief.facts import CountFacts, Lead, Section
 from swellchart.copilot.brief.sections import gap_fills
 from swellchart.copilot.brief.store import MemorySectionStore
 from swellchart.domain import (
@@ -208,3 +208,35 @@ def test_gap_fills_are_primary_cme_gaps_filled_in_25_hours() -> None:
     found = gap_fills(reader, w.market, CME_BTC, BAR)
     assert [g.id for g in found.gaps] == [4, 1]
     assert not found.stale
+
+
+def test_the_price_is_the_one_before_the_bar_close() -> None:
+    w = brief_world()
+    w.price(BINANCE, 1.0, BAR + timedelta(minutes=5))
+    assert build(w).facts.price == PRICE
+
+
+class RaisingWriter(FakeWriter):
+    def write(self, facts: CountFacts, now: datetime) -> Lead:
+        super().write(facts, now)
+        raise RuntimeError("a bug")
+
+
+def test_an_unexpected_writer_error_is_stored_as_failed() -> None:
+    w, writer = brief_world(), RaisingWriter()
+    assert build(w, writer).lead.status is BriefLeadStatus.FAILED
+    assert build(w, writer).lead.status is BriefLeadStatus.FAILED
+    assert len(writer.calls) == 1
+
+
+def test_without_write_no_model_is_called_and_nothing_is_kept() -> None:
+    w, writer = brief_world(), FakeWriter()
+    builder = w.builder(writer)
+    section = builder.counts(BINANCE, BAR, SETTINGS, BAR, write=False)
+    assert section.lead.status is BriefLeadStatus.SKIPPED
+    assert section.complete
+    assert writer.calls == []
+    assert w.store.rows == {}
+    assert builder.counts(BINANCE, BAR, SETTINGS, BAR).lead.status is BriefLeadStatus.WRITTEN
+    again = builder.counts(BINANCE, BAR, SETTINGS, BAR, write=False)
+    assert again.lead.status is BriefLeadStatus.WRITTEN  # a stored opening is still used

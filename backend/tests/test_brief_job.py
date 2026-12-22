@@ -13,10 +13,10 @@ import pytest
 
 from swellchart.alerts.ratelimit import RateLimiter
 from swellchart.alerts.sender import AlertSender
-from swellchart.copilot.brief.facts import LeadWriter
+from swellchart.copilot.brief.facts import CountFacts, Lead, LeadWriter
 from swellchart.copilot.brief.job import WAIT, BriefJob
 from swellchart.copilot.brief.lead import ModelLeadWriter
-from swellchart.domain import AlertType, FeedState, PlanStatus
+from swellchart.domain import AlertType, BriefLeadStatus, FeedState, PlanStatus
 from swellchart.planner.plans import Price2
 from swellchart.planner.store import MemoryPlanStore
 from swellchart.settings import AnalysisSettings, CopilotSettings
@@ -158,7 +158,13 @@ def test_members_at_the_same_time_share_one_model_call() -> None:
     assert all(LEAD in r.draft.message for r in w.store.rows)
 
 
-def armed(plans: MemoryPlanStore, who: UUID, name: str, entry: float) -> None:
+def armed(
+    plans: MemoryPlanStore,
+    who: UUID,
+    name: str,
+    entry: float,
+    status: PlanStatus = PlanStatus.ARMED,
+) -> None:
     d = draft()
     d = replace(
         d,
@@ -167,7 +173,7 @@ def armed(plans: MemoryPlanStore, who: UUID, name: str, entry: float) -> None:
         entry=replace(d.entry, price=Price2(entry, entry)),
     )
     plan_id = plans.apply(who, [], [d], BAR, None).inserted[0]
-    plans.plans[plan_id] = replace(plans.plans[plan_id], status=PlanStatus.ARMED, armed_at=BAR)
+    plans.plans[plan_id] = replace(plans.plans[plan_id], status=status, armed_at=BAR)
 
 
 def test_one_members_plans_reach_no_one_else() -> None:
@@ -176,12 +182,16 @@ def test_one_members_plans_reach_no_one_else() -> None:
     w.member(BEN)
     armed(w.plans, ANNA, "a", 111_111.0)
     armed(w.plans, BEN, "b", 122_222.0)
+    armed(w.plans, ANNA, "c", 133_333.0, PlanStatus.PROPOSED)
+    armed(w.plans, ANNA, "d", 144_444.0, PlanStatus.CLOSED)
     w.plans.user_ids.clear()
     w.clock.now = BAR.replace(hour=7)
     assert w.job().run() == 2
     messages = {r.draft.user_id: r.draft.message for r in w.store.rows}
     assert "111,111.0" in messages[ANNA]
     assert "122,222.0" not in messages[ANNA]
+    assert "133,333.0" not in messages[ANNA]
+    assert "144,444.0" not in messages[ANNA]
     assert "122,222.0" in messages[BEN]
     assert "111,111.0" not in messages[BEN]
     shared = str(w.model.requests) + str(w.brief.store.rows)
@@ -331,3 +341,185 @@ def test_nothing_is_read_when_no_one_is_due() -> None:
     assert w.settings_reads == 0
     assert w.model.requests == []
     assert w.gaps.list_calls == []
+
+
+def _minutes(w: World, job: BriefJob, minutes: int) -> None:
+    for _ in range(minutes):
+        job.run()
+        w.clock.now += timedelta(minutes=1)
+
+
+def _warnings(caplog: pytest.LogCaptureFixture, about: str) -> list[str]:
+    return [r.getMessage() for r in caplog.records if about in r.getMessage()]
+
+
+def test_the_wait_ends_before_quiet_hours_start() -> None:
+    w = World()
+    w.member(ANNA, daily_brief_time="21:55", quiet_hours=["22:00", "07:00"])
+    w.brief.feed(BINANCE, status=FeedState.STALE)
+    w.clock.now = BAR.replace(hour=21, minute=55)
+    w.run_until(BAR.replace(hour=22, minute=10))
+    [(_, at)] = w.briefs()
+    assert at == BAR.replace(hour=21, minute=58)
+    [message] = w.sent(ANNA)
+    assert "The data feed is stale" in message
+
+
+def test_the_wait_ends_before_the_three_hour_limit() -> None:
+    w = World()
+    w.member(ANNA)
+    w.brief.feed(BINANCE, status=FeedState.STALE)
+    w.clock.now = BAR.replace(hour=9, minute=52)
+    w.run_until(BAR.replace(hour=10, minute=10))
+    [(_, at)] = w.briefs()
+    assert at <= BAR.replace(hour=10, minute=0)
+    assert "The data feed is stale" in w.sent(ANNA)[0]
+
+
+def test_a_dropped_brief_is_logged_once(caplog: pytest.LogCaptureFixture) -> None:
+    w = World()
+    w.member(ANNA, timezone="Europe/Budapest", daily_brief_time="08:00")
+    w.clock.now = BAR.replace(hour=11, minute=1)  # due at 07:00 UTC, four hours ago
+    caplog.set_level(logging.WARNING)
+    _minutes(w, w.job(), 30)
+    [line] = _warnings(caplog, "dropped")
+    assert str(ANNA) in line
+    for private in ("Budapest", "08:00", "07:00"):
+        assert private not in line
+    assert w.briefs() == []
+
+
+def test_a_brief_that_keeps_failing_is_logged_as_dropped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    w = World()
+    w.member(ANNA)
+    w.clock.now = BAR.replace(hour=7)
+    caplog.set_level(logging.WARNING)
+
+    def followed(_: UUID) -> list[int]:
+        raise RuntimeError("broken")
+
+    _minutes(w, w.job(followed), 200)
+    assert len(_warnings(caplog, "dropped")) == 1
+
+
+def test_settings_that_do_not_validate_are_logged_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    w = World()
+    w.member(ANNA, timezone="Mars/Olympus")
+    caplog.set_level(logging.WARNING)
+    job = w.job()
+    _minutes(w, job, 5)
+    [line] = _warnings(caplog, "do not validate")
+    assert str(ANNA) in line
+    assert "Mars" not in line
+
+
+def _unreadable(*args: object, **kw: object) -> object:
+    raise RuntimeError("unreadable")
+
+
+def test_an_unreadable_plan_costs_no_model_call() -> None:
+    w = World()
+    w.member(ANNA)
+    w.plans.list_plans = _unreadable  # type: ignore[method-assign,assignment]
+    w.clock.now = BAR.replace(hour=7)
+    _minutes(w, w.job(), 200)
+    assert w.model.requests == []
+
+
+def _rejected(w: World) -> None:
+    """Every opening fails the check, the most one can cost: two calls."""
+    w.model = FakeModel([text_reply("Up 3%.") for _ in range(100)])
+    w.writer = ModelLeadWriter(w.model, CopilotSettings)
+
+
+def test_a_brief_that_cannot_be_queued_pays_for_one_opening() -> None:
+    w = World()
+    _rejected(w)
+    w.member(ANNA)
+    w.store.commit_brief = _unreadable  # type: ignore[method-assign,assignment]
+    w.clock.now = BAR.replace(hour=7)
+    _minutes(w, w.job(), 200)
+    assert len(w.model.requests) == 2
+
+
+def test_the_worst_case_is_four_calls_a_market() -> None:
+    # One market is complete in both bars of the wait, another never is; then queuing fails.
+    w = World()
+    _rejected(w)
+    w.member(ANNA, follows=(BINANCE.id, CME_BTC.id))
+    w.settings = lambda: AnalysisSettings.from_overrides(  # type: ignore[method-assign]
+        {"waves": {"instruments": [BINANCE.key, CME_BTC.key]}}
+    )
+    w.brief.feed(CME_BTC, status=FeedState.STALE, last=FAR)
+    w.store.commit_brief = _unreadable  # type: ignore[method-assign,assignment]
+    w.clock.now = BAR.replace(hour=7, minute=8)
+    w.store.settings[ANNA]["alerts"]["daily_brief_time"] = "07:08"
+    _minutes(w, w.job(), 200)
+    assert len(w.model.requests) == 4
+
+
+def test_members_in_the_same_bar_share_the_call_across_minutes() -> None:
+    w = World()
+    w.member(ANNA)
+    w.member(BEN, daily_brief_time="07:05")
+    w.clock.now = BAR.replace(hour=7)
+    _minutes(w, w.job(), 10)
+    assert len(w.briefs()) == 2
+    assert len(w.model.requests) == 1
+
+
+def test_a_market_that_cannot_be_read_is_named_after_the_wait() -> None:
+    w = World()
+    w.member(ANNA)
+    w.brief.reader.list_as_of = _unreadable  # type: ignore[method-assign,assignment]
+    w.clock.now = BAR.replace(hour=7)
+    _minutes(w, w.job(), 15)
+    [row] = w.store.rows
+    assert "BTCUSDT · Binance spot: not available right now" in row.draft.message
+
+
+class SlowWriter:
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+
+    def write(self, facts: CountFacts, now: datetime) -> Lead:
+        self.clock.now += timedelta(seconds=40)
+        return Lead(BriefLeadStatus.FAILED)
+
+
+def test_the_message_is_dated_when_it_is_queued() -> None:
+    w = World()
+    w.writer = SlowWriter(w.clock)
+    w.member(ANNA)
+    w.clock.now = BAR.replace(hour=7)
+    w.job().run()
+    [row] = w.store.rows
+    assert row.created_at == row.deliver_after == BAR.replace(hour=7, second=40)
+
+
+def test_the_title_has_the_date_the_brief_was_due() -> None:
+    w = World()
+    w.member(ANNA, daily_brief_time="23:30")
+    w.clock.now = datetime(2026, 12, 23, 0, 10, tzinfo=UTC)
+    assert w.job().run() == 1
+    assert w.store.rows[0].draft.summary == "Daily brief · 22 Dec"
+
+
+def test_old_sections_are_removed_and_a_failure_to_do_so_does_not_stop_briefs() -> None:
+    w = World()
+    w.member(ANNA)
+    w.clock.now = BAR.replace(hour=7)
+    old = w.brief.builder().counts(BINANCE, BAR - timedelta(days=40), AnalysisSettings(), BAR)
+    w.brief.store.save(old)
+    w.job().run()
+    assert (BINANCE.id, BAR - timedelta(days=40)) not in w.brief.store.rows
+
+    w = World()
+    w.member(ANNA)
+    w.clock.now = BAR.replace(hour=7)
+    w.brief.store.prune = _unreadable  # type: ignore[method-assign,assignment]
+    assert w.job().run() == 1

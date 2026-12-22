@@ -17,6 +17,7 @@ from swellchart.copilot.brief.facts import (
     CountRef,
     GapFills,
     Section,
+    conflict_words,
     count_words,
 )
 from swellchart.data.frame import Instrument
@@ -29,6 +30,7 @@ PLANS_SHOWN = GAPS_SHOWN = 5
 @dataclass(frozen=True, slots=True)
 class BriefView:
     now: datetime
+    due: datetime  # when this brief was due: the day in its title
     tz: ZoneInfo
     sections: tuple[Section, ...]
     unavailable: tuple[str, ...]  # names of markets whose section failed
@@ -97,11 +99,9 @@ def _section(s: Section, v: BriefView, *, opening: bool, changes: bool) -> list[
         lines.append("No count: " + ", ".join(t.value for t in f.without_count))
     if changes:
         lines += _changes(f, v.tz, v.now)
-    lines += [
-        f"{c.higher.value} implies {c.higher_move.value}, "
-        f"{c.lower.value} implies {c.lower_move.value}."
-        for c in f.conflicts
-    ]
+    for c in f.conflicts:
+        words = conflict_words(c)
+        lines.append(f"{words[:1].upper()}{words[1:]}.")
     return [f"<b>{escape(head)}</b>", *(escape(line) for line in lines)]
 
 
@@ -165,7 +165,7 @@ def _body(v: BriefView, title: str, *, opening: bool, changes: bool, shown: int)
 def render_brief(v: BriefView) -> Text:
     """Too long: without openings, then without the changes, then with fewer markets. Plans and
     gaps are capped, so they always fit, and HTML is never cut."""
-    title = f"Daily brief · {_day(v.now, v.tz)}"
+    title = f"Daily brief · {_day(v.due, v.tz)}"
     body = _body(v, title, opening=True, changes=True, shown=len(v.sections))
     if len(body) > MAX_BRIEF_CHARS:
         body = _body(v, title, opening=False, changes=True, shown=len(v.sections))

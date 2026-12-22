@@ -77,9 +77,12 @@ class SectionBuilder:
         bar_close: datetime,
         settings: AnalysisSettings,
         now: datetime,
+        *,
+        write: bool = True,
     ) -> Section:
         """The section from memory or the store, else built. One that is not complete is neither
-        kept nor given an opening, so a later call tries again."""
+        kept nor given an opening, so a later call tries again; the same without `write`, which
+        calls no model."""
         if bar_close != self._bar_close:
             self._bar_close, self._memo = bar_close, {}
         found = self._memo.get(instrument.id) or self._store.get(instrument.id, bar_close)
@@ -94,7 +97,7 @@ class SectionBuilder:
         stale = feed is not None and feed.status is FeedState.STALE
         facts = self._facts(instrument, tfs, bar_close, settings)
         section = Section(facts, Lead(BriefLeadStatus.SKIPPED), behind, stale)
-        if not section.complete:
+        if not section.complete or (not write and self._writer is not None and facts.counts):
             return section
         if self._writer is not None and facts.counts:
             section = Section(facts, self._write(self._writer, facts, now))
@@ -150,6 +153,7 @@ class SectionBuilder:
                     lower=c.lower,
                     higher_move=c.higher_move,
                     lower_move=c.lower_move,
+                    via=c.via,
                 )
                 for c in find_conflicts(build_forest(now_list), settings.waves, tfs)
             ),

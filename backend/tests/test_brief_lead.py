@@ -11,13 +11,13 @@ from swellchart.copilot.brief.facts import (
     Lead,
     facts_text,
 )
-from swellchart.copilot.brief.lead import MAX_TOKENS, ModelLeadWriter
+from swellchart.copilot.brief.lead import MAX_TOKENS, ModelLeadWriter, problems
 from swellchart.copilot.model import (
     ModelUnavailableError,
     TurnDeadlineError,
     Usage,
 )
-from swellchart.copilot.numbers import extract
+from swellchart.copilot.numbers import NumberPool, extract
 from swellchart.domain import BriefLeadStatus, Degree, Direction, Pattern, Timeframe
 from swellchart.settings import AnalysisSettings, CopilotSettings
 from swellchart.waves import notation
@@ -133,3 +133,66 @@ def test_a_model_that_does_not_answer_gives_no_opening(reply: object) -> None:
 def test_the_timeframe_order_is_highest_first() -> None:
     text = facts_text(facts())
     assert text.index(f"- {Timeframe.D1.value}:") < text.index(f"- {Timeframe.H4.value}:")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "Consider selling here.",
+        "A good time for buying the dip.",
+        "Going long looks fine here.",
+        "Keep holding your position.",
+        "Take profits now.",
+        "We promise higher prices.",
+        "It is improbable that the daily count turns.",
+        "The daily count has a 62 likelihood.",
+        "Up ٣٪ today.",
+        "Up ½ since yesterday.",
+        "Details at https://example.com/x today.",
+        "Ask t.me/somebot about the daily count.",
+        "Ask @somebot about the daily count.",
+        "The sell-off paused.",
+        "Shorting the 4h count looks attractive.",
+        "Gains of sixty percent are possible.",
+        "Wave 3 targets sit near ９５ thousand.",
+        "In wave 3, up 3.5% since a day ago.",
+        "The count is ² times stronger.",
+    ],
+)
+def test_advice_figures_and_links_are_refused(bad: str) -> None:
+    assert problems(bad, NumberPool(), 2026), bad
+
+
+@pytest.mark.parametrize(
+    "fine",
+    [
+        "The 4h count has turned down while the daily count still points up.",
+        "Wave (3) is in progress on the 1d and wave ③ on the weekly.",
+        "The 15m count is in wave c; the 1h count agrees.",
+        "Relative likelihood ranks the counts, and the leading 1d count changed since a day ago.",
+        "The four-hour count disagrees with the daily one.",
+        "In the 1w count, wave 3 of (3) is in progress.",
+        "The zigzag is complete and the next move points up.",
+        "A short-lived turn on the 15-minute count leaves higher timeframes unchanged.",
+        "The 4-hour count moved from wave 4 to wave 5.",
+        "No timeframe changed its leading count since a day ago.",
+        "Shorter timeframes point down, longer ones point up.",
+        "The 1d and 4h counts agree, e.g. both are in wave (5).",
+        "Waves 3 and 5 of the daily impulse are up.",
+        "The daily count stays in wave Ⓒ, longer than a day ago.",
+    ],
+)
+def test_harmless_wording_passes(fine: str) -> None:
+    assert problems(fine, NumberPool(), 2026) == []
+
+
+def test_both_calls_share_one_deadline() -> None:
+    now = [100.0]
+
+    def clock() -> float:
+        now[0] += 7.0
+        return now[0]
+
+    model = FakeModel([text_reply("Up 3%."), text_reply(CLEAN)])
+    ModelLeadWriter(model, CopilotSettings, clock).write(facts(), BAR)
+    assert [r.deadline for r in model.requests] == [167.0, 167.0]

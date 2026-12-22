@@ -16,10 +16,11 @@ from zoneinfo import ZoneInfo
 
 from swellchart.alerts.messages import instrument_name, screen_link, with_link
 from swellchart.alerts.model import AlertDraft, BriefMember
+from swellchart.alerts.quiet import in_quiet_hours
 from swellchart.alerts.sources import PlanBrief, brief_of
 from swellchart.alerts.store import AlertStore
 from swellchart.copilot.brief.facts import GapFills, Section
-from swellchart.copilot.brief.schedule import brief_due
+from swellchart.copilot.brief.schedule import GRACE, brief_due, brief_missed
 from swellchart.copilot.brief.sections import SectionBuilder, gap_fills
 from swellchart.copilot.brief.store import SectionStore
 from swellchart.copilot.brief.text import BriefView, render_brief
@@ -37,6 +38,8 @@ WAIT = timedelta(minutes=10)  # for the counts of the latest bars
 KEEP_SECTIONS = timedelta(days=30)
 _PRUNE_EVERY = timedelta(days=1)
 _PLANS_READ = 50
+# A run comes every minute and a slow one can make the scheduler skip the next.
+_NEXT_RUN = timedelta(minutes=2)
 
 _Key = tuple[UUID, datetime]  # a member and when the brief was due
 
@@ -78,7 +81,9 @@ class BriefJob:
         self._web_url = web_url
         self._clock = clock
         self._seen: dict[_Key, datetime] = {}  # when a run first found it due
-        self._failed: set[_Key] = set()  # logged once
+        self._failed: set[_Key] = set()  # logged once, and given no new opening
+        self._missed: set[_Key] = set()  # dropped briefs already logged
+        self._invalid: set[UUID] = set()  # members already logged for their settings
         self._pruned_at: datetime | None = None
 
     def run(self) -> int:
@@ -86,15 +91,17 @@ class BriefJob:
         now = self._clock()
         members = self._store.brief_members()
         self._prune(now)
+        self._report(now, members)
         due = [
             (m, at)
             for m in members
             if m.settings.daily_brief
             and (at := brief_due(now, m.settings, m.last_due_at)) is not None
         ]
-        keys = {(m.user_id, at) for m, at in due}
-        self._seen = {k: v for k, v in self._seen.items() if k in keys}
-        self._failed &= keys
+        # Kept while the brief can still go out: quiet hours can take it off the due list and
+        # bring it back.
+        self._seen = {k: v for k, v in self._seen.items() if now - k[1] <= GRACE}
+        self._failed = {k for k in self._failed if now - k[1] <= GRACE}
         if not due:
             return 0
         run = _Run(
@@ -114,6 +121,27 @@ class BriefJob:
                 log.log(level, "daily brief: user %s failed", member.user_id, exc_info=True)
         return queued
 
+    def _report(self, now: datetime, members: list[BriefMember]) -> None:
+        """One warning for each brief that will not be sent, also one that fell due while the
+        worker was down. The log holds the user id and nothing of their settings."""
+        invalid = {m.user_id for m in members if not m.valid}
+        for user_id in sorted(invalid - self._invalid):
+            log.warning(
+                "daily brief: the settings of user %s do not validate, no brief for them", user_id
+            )
+        self._invalid = invalid
+        missed = {
+            (m.user_id, at)
+            for m in members
+            if m.settings.daily_brief
+            and (at := brief_missed(now, m.settings, m.last_due_at)) is not None
+        }
+        for user_id, _ in sorted(missed - self._missed):
+            log.warning(
+                "daily brief: a brief for user %s was due too long ago and is dropped", user_id
+            )
+        self._missed = missed
+
     def _prune(self, now: datetime) -> None:
         if self._pruned_at is not None and now - self._pruned_at < _PRUNE_EVERY:
             return
@@ -124,14 +152,35 @@ class BriefJob:
             log.exception("daily brief: old sections could not be removed")
 
     def _brief(self, run: _Run, member: BriefMember, at: datetime) -> bool:
-        first = self._seen.setdefault((member.user_id, at), run.now)
-        patient = run.now < first + WAIT
+        key = (member.user_id, at)
+        first = self._seen.setdefault(key, run.now)
+        tz = ZoneInfo(member.settings.timezone)
+        following = run.now + _NEXT_RUN
+        # Wait for complete counts only while a later run could still send the brief.
+        patient = (
+            run.now < first + WAIT
+            and following - at <= GRACE
+            and not in_quiet_hours(following, member.settings.quiet_hours, tz)
+        )
         followed = set(self._followed(member.user_id))
+        # What can fail for one member is read before anything is paid for.
+        plans = self._armed_plans(run, member.user_id)
+        gaps = [
+            self._gap_fills(run, i)
+            for i in run.instruments
+            if i.id in followed and i.kind is InstrumentKind.CONTINUOUS
+        ]
         sections: list[Section] = []
         unavailable: list[str] = []
         for instrument in self._count_markets(run, followed):
             try:
-                section = self._sections.counts(instrument, run.bar_close, run.settings, run.now)
+                section = self._sections.counts(
+                    instrument,
+                    run.bar_close,
+                    run.settings,
+                    run.now,
+                    write=key not in self._failed,
+                )
             except Exception:
                 if patient:
                     raise
@@ -141,19 +190,15 @@ class BriefJob:
             if patient and not section.complete:
                 return False  # the next run tries again
             sections.append(section)
-        gaps = [
-            self._gap_fills(run, i)
-            for i in run.instruments
-            if i.id in followed and i.kind is InstrumentKind.CONTINUOUS
-        ]
         text = render_brief(
             BriefView(
                 now=run.now,
-                tz=ZoneInfo(member.settings.timezone),
+                due=at,
+                tz=tz,
                 sections=tuple(sections),
                 unavailable=tuple(unavailable),
                 gaps=tuple(gaps),
-                plans=self._armed_plans(run, member.user_id),  # read last, just before queuing
+                plans=plans,
             )
         )
         committed = self._clock()  # a slow model call must not date the message

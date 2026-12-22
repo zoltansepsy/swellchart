@@ -6,12 +6,14 @@ import logging
 import subprocess
 import sys
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from swellchart.env import Env
-from swellchart.worker import brief_jobs
+from swellchart.worker import __main__ as worker_main
+from swellchart.worker import archive_job, brief_jobs
 
 TOKEN = "123456:TEST-TOKEN-abc"
 KEY = "sk-ant-test-secret-key-000"
@@ -84,3 +86,28 @@ def test_the_job_is_registered_and_a_failing_run_is_logged(
     assert "second='30'" in str(job.trigger)
     job.func()
     assert "daily brief job failed" in caplog.text
+
+
+def test_the_worker_registers_the_brief_with_alerts(monkeypatch: pytest.MonkeyPatch) -> None:
+    scheduler = BackgroundScheduler(timezone="UTC")
+    monkeypatch.setattr(scheduler, "start", lambda: None)
+    for name in (
+        "session_calendar",
+        "PostgresCandleStore",
+        "PostgresPerpStore",
+        "PostgresWatermarkStore",
+        "load_analysis_settings",
+        "quiet_lane_skips",
+        "register_alert_jobs",
+        "start_bot_thread",
+        "heartbeat",
+    ):
+        monkeypatch.setattr(worker_main, name, lambda *a, **k: None)
+    monkeypatch.setattr(worker_main, "cme_worker", lambda *a: None)
+    monkeypatch.setattr(worker_main, "build_market_worker", lambda *a, **k: MagicMock())
+    monkeypatch.setattr(worker_main, "build_scheduler", lambda market: scheduler)
+    monkeypatch.setattr(worker_main, "build_alert_worker", lambda *a, **k: object())
+    monkeypatch.setattr(worker_main, "build_brief_job", lambda *a, **k: Failing())
+    monkeypatch.setattr(archive_job, "add_archive_job", lambda *a: None)
+    worker_main.main()
+    assert [job.id for job in scheduler.get_jobs()] == ["daily_brief"]

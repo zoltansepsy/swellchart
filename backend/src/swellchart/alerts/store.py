@@ -173,14 +173,25 @@ def feed_delivery(
     return False, max(draft.deliver_after, same_at + window)
 
 
-def alert_settings(data: Mapping[str, Any] | None) -> AlertSettings:
-    """The user's alert settings, the defaults if the stored ones do not validate."""
+def _valid_alert_settings(data: Mapping[str, Any] | None) -> AlertSettings | None:
     try:
         settings = UserSettings.from_overrides(dict(data or {})).alerts
         ZoneInfo(settings.timezone)
     except (ValidationError, ValueError, KeyError):
-        return AlertSettings()
+        return None
     return settings
+
+
+def alert_settings(data: Mapping[str, Any] | None) -> AlertSettings:
+    """The user's alert settings, the defaults if the stored ones do not validate."""
+    return _valid_alert_settings(data) or AlertSettings()
+
+
+def brief_member(
+    user_id: UUID, data: Mapping[str, Any] | None, last_due_at: datetime | None
+) -> BriefMember:
+    settings = _valid_alert_settings(data)
+    return BriefMember(user_id, settings or AlertSettings(), last_due_at, settings is not None)
 
 
 def quiet_end(data: Mapping[str, Any] | None, now: datetime) -> datetime | None:
@@ -578,7 +589,7 @@ class PostgresAlertStore:
             "left join daily_brief b on b.user_id = l.user_id "
             "where l.blocked_at is null and not m.must_change_password order by l.user_id"
         )
-        return [BriefMember(r[0], alert_settings(r[1]), r[2]) for r in rows]
+        return [brief_member(r[0], r[1], r[2]) for r in rows]
 
     def commit_brief(
         self,
