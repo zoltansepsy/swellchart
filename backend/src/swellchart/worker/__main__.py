@@ -6,8 +6,9 @@ the 15-minute CME poll (`swellchart.worker.cme_jobs`) with session gap detection
 after each poll (`swellchart.gaps.job`, `swellchart.gaps.fill_tracker`), so it needs DATABASE_URL.
 The CME session calendar is loaded at start: a migration that changes the sessions needs a worker
 restart. The worker also pings the dead-man's-switch every minute, so a crashed worker cannot
-silence its own warning (spec: Alerts). Run exactly one replica: the dispatcher's queue lives in
-memory.
+silence its own warning (spec: Alerts). With TELEGRAM_BOT_TOKEN set it also turns events into
+Telegram alerts and runs the bot (`swellchart.worker.alert_jobs`). Run exactly one replica: the
+dispatcher's queue lives in memory.
 """
 
 from __future__ import annotations
@@ -34,6 +35,11 @@ from swellchart.gaps.fill_store import PostgresFillStore
 from swellchart.gaps.fill_tracker import FillTracker, GapFillJob
 from swellchart.gaps.job import SessionGapDetector, SessionGapJob, StoreMinutes
 from swellchart.gaps.store import PostgresGapStore
+from swellchart.worker.alert_jobs import (
+    build_alert_worker,
+    register_alert_jobs,
+    start_bot_thread,
+)
 from swellchart.worker.cme_jobs import (
     CmeWorker,
     build_cme_worker,
@@ -59,8 +65,9 @@ def heartbeat() -> None:
         return
     try:
         httpx.get(url, timeout=10).raise_for_status()
-    except httpx.HTTPError:
-        log.warning("heartbeat ping failed", exc_info=True)
+    except httpx.HTTPError as exc:
+        # No traceback: it holds the ping URL, and anyone with that can keep the switch quiet.
+        log.warning("heartbeat ping failed: %s", type(exc).__name__)
 
 
 def build_scheduler(market: MarketWorker | None = None) -> BlockingScheduler:
@@ -146,6 +153,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # One line per job run (the dispatch lanes run every 5 s) buries everything else.
     logging.getLogger("apscheduler.executors.default").setLevel(logging.WARNING)
+    # httpx logs every request's URL, and the ping and Telegram URLs are secrets.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     from swellchart.data.ccxt_client import make_ccxt_client
 
     def client_for(venue: str) -> ExchangeClient:
@@ -170,6 +179,10 @@ def main() -> None:
     scheduler = build_scheduler(market)
     if cme is not None:
         register_cme_jobs(scheduler, cme)
+    alerts = build_alert_worker(get_env(), clock=market.clock)
+    if alerts is not None:
+        register_alert_jobs(scheduler, alerts, market.clock)
+        start_bot_thread(alerts)
     heartbeat()
     from swellchart.worker.archive_job import add_archive_job
 

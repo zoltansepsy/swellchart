@@ -39,7 +39,10 @@ class Env(BaseSettings):
     databento_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
     # One bot for every user; each user's chat id is stored with their account once linked.
+    # The worker only: the API never calls Telegram.
     telegram_bot_token: SecretStr | None = None
+    # The web app's origin, for the links in alerts (https://app.example.com). The worker only.
+    web_app_url: str | None = None
 
     # Dead-man's-switch URL the worker pings every minute (for example Healthchecks.io).
     healthcheck_ping_url: str | None = None
