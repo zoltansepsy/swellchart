@@ -32,7 +32,7 @@ from swellchart.domain import (
     Timeframe,
 )
 from swellchart.swings.store import lock_key
-from swellchart.waves.lifecycle import EventRow, HeadRow, WaveWrite
+from swellchart.waves.lifecycle import TERMINAL, EventRow, HeadRow, WaveWrite
 from swellchart.waves.search import LevelState, Partial
 from swellchart.waves.snapshot import Snapshot, pivot_from_json, pivot_to_json
 
@@ -208,7 +208,8 @@ _SELECT_SNAPSHOT = (
     "select s.id, s.as_of, s.instrument_id, s.tf, s.degree, s.pattern, s.direction, s.position, "
     "s.labels, s.status, s.rank, s.score, s.relative_confidence, s.score_breakdown, "
     "s.invalidation, s.targets, s.parent_id, s.engine_version, s.settings_hash, "
-    "i.key as instrument_key from scenario s join instrument i on i.id = s.instrument_id"
+    "i.key as instrument_key, h.current as head_current from scenario s "
+    "join instrument i on i.id = s.instrument_id join scenario_head h on h.id = s.id"
 )
 
 
@@ -268,20 +269,21 @@ class _PgSession:
         self, instrument_id: int, tf: Timeframe, since: datetime
     ) -> tuple[list[Snapshot], dict[str, HeadRow]]:
         where = (
-            "h.instrument_id = %s and h.tf = %s and not h.current and h.as_of >= %s "
+            "h.instrument_id = %s and h.tf = %s and not h.current and h.left_as_of >= %s "
             "and h.status not in ('invalidated', 'superseded')"
         )
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 _SELECT_SNAPSHOT
-                + " join scenario_head h on (h.id, h.as_of) = (s.id, s.as_of) where "
+                + " where h.as_of = s.as_of and "
                 + where
                 + " order by h.as_of desc, s.id",
                 [instrument_id, tf.value, since],
             )
             snapshots = [_snapshot(r) for r in cur.fetchall()]
             cur.execute(
-                "select h.id, h.status, h.rank, h.current, h.first_as_of, h.as_of, h.fingerprint "
+                "select h.id, h.status, h.rank, h.current, h.first_as_of, h.as_of, h.fingerprint, "
+                "h.left_as_of "
                 "from scenario_head h where " + where,
                 [instrument_id, tf.value, since],
             )
@@ -293,13 +295,14 @@ class _PgSession:
     ) -> tuple[list[Snapshot], dict[str, HeadRow]]:
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                _SELECT_SNAPSHOT + " join scenario_head h on (h.id, h.as_of) = (s.id, s.as_of) "
-                "where h.instrument_id = %s and h.tf = %s and h.current order by h.rank",
+                _SELECT_SNAPSHOT
+                + " where h.as_of = s.as_of and h.instrument_id = %s and h.tf = %s "
+                "and h.current order by h.rank",
                 [instrument_id, tf.value],
             )
             snapshots = [_snapshot(r) for r in cur.fetchall()]
             cur.execute(
-                "select id, status, rank, current, first_as_of, as_of, fingerprint "
+                "select id, status, rank, current, first_as_of, as_of, fingerprint, left_as_of "
                 "from scenario_head where instrument_id = %s and tf = %s and current",
                 [instrument_id, tf.value],
             )
@@ -329,10 +332,11 @@ class _PgSession:
         for h in write.heads:
             conn.execute(
                 "insert into scenario_head (id, instrument_id, tf, status, rank, current, "
-                "first_as_of, as_of, fingerprint) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "first_as_of, as_of, fingerprint, left_as_of) "
+                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "on conflict (id) do update set status = excluded.status, rank = excluded.rank, "
                 "current = excluded.current, as_of = excluded.as_of, "
-                "fingerprint = excluded.fingerprint",
+                "fingerprint = excluded.fingerprint, left_as_of = excluded.left_as_of",
                 [
                     h.id,
                     instrument_id,
@@ -343,6 +347,7 @@ class _PgSession:
                     h.first_as_of,
                     h.as_of,
                     h.fingerprint,
+                    h.left_as_of,
                 ],
             )
         for e in write.events:
@@ -371,6 +376,7 @@ def _head(r: dict[str, Any]) -> HeadRow:
         r["first_as_of"],
         r["as_of"],
         r["fingerprint"],
+        r["left_as_of"],
     )
 
 
@@ -401,8 +407,8 @@ class PostgresScenarioStore:
         self, instrument_id: int, instrument: str, tfs: Sequence[Timeframe]
     ) -> list[Snapshot]:
         rows = self._query(
-            _SELECT_SNAPSHOT + " join scenario_head h on (h.id, h.as_of) = (s.id, s.as_of) "
-            "where h.instrument_id = %s and h.tf = any(%s) and h.current",
+            _SELECT_SNAPSHOT
+            + " where h.as_of = s.as_of and h.instrument_id = %s and h.tf = any(%s) and h.current",
             [instrument_id, [t.value for t in tfs]],
         )
         snaps = [_snapshot(r) for r in rows]
@@ -417,8 +423,10 @@ class PostgresScenarioStore:
         limit: int,
     ) -> list[Snapshot]:
         rows = self._query(
-            _SELECT_SNAPSHOT + " join scenario_head h on (h.id, h.as_of) = (s.id, s.as_of) "
-            "where h.instrument_id = %s and h.tf = any(%s) and h.status = any(%s) "
+            _SELECT_SNAPSHOT
+            + " where h.as_of = s.as_of and h.instrument_id = %s and h.tf = any(%s) "
+            "and h.status = any(%s) "
+            "and (h.current or h.status in ('invalidated', 'superseded')) "
             "order by h.as_of desc, s.id limit %s",
             [instrument_id, [t.value for t in tfs], [s.value for s in statuses], limit],
         )
@@ -476,11 +484,15 @@ class _MemorySession:
             h.id: h
             for h in s.heads.values()
             if not h.current
-            and h.as_of >= since
+            and h.left_as_of is not None
+            and h.left_as_of >= since
             and h.status not in (ScenarioStatus.INVALIDATED, ScenarioStatus.SUPERSEDED)
             and s.series[h.id] == (instrument_id, tf)
         }
-        snaps = sorted((s.snapshots[(h.id, h.as_of)] for h in gone.values()), key=lambda x: x.id)
+        snaps = sorted(
+            (replace(s.snapshots[(h.id, h.as_of)], current=False) for h in gone.values()),
+            key=lambda x: x.id,
+        )
         return snaps, gone
 
     def current(
@@ -507,7 +519,7 @@ class _MemorySession:
             old = s.heads.get(h.id)
             first = old.first_as_of if old is not None else h.first_as_of
             s.heads[h.id] = HeadRow(
-                h.id, h.status, h.rank, h.current, first, h.as_of, h.fingerprint
+                h.id, h.status, h.rank, h.current, first, h.as_of, h.fingerprint, h.left_as_of
             )
             s.series[h.id] = (instrument_id, tf)
         for e in write.events:
@@ -536,7 +548,7 @@ class MemoryScenarioStore:
         yield _MemorySession(self)
 
     def _latest(self, h: HeadRow) -> Snapshot:
-        return self.snapshots[(h.id, h.as_of)]
+        return replace(self.snapshots[(h.id, h.as_of)], current=h.current)
 
     def list_current(
         self, instrument_id: int, instrument: str, tfs: Sequence[Timeframe]
@@ -560,6 +572,7 @@ class MemoryScenarioStore:
             self._latest(h)
             for h in self.heads.values()
             if h.status in statuses
+            and (h.current or h.status in TERMINAL)
             and self.series[h.id][0] == instrument_id
             and self.series[h.id][1] in tfs
         ]
@@ -572,8 +585,13 @@ class MemoryScenarioStore:
         return self._latest(h) if h is not None else None
 
     def history(self, scenario_id: str, limit: int) -> tuple[list[Snapshot], bool]:
+        head = self.heads.get(scenario_id)
         snaps = sorted(
-            (s for (i, _), s in self.snapshots.items() if i == scenario_id),
+            (
+                replace(s, current=head.current) if head is not None else s
+                for (i, _), s in self.snapshots.items()
+                if i == scenario_id
+            ),
             key=lambda s: s.as_of,
             reverse=True,
         )

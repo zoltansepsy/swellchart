@@ -69,6 +69,9 @@ class ScenarioOut(_Model):
     status: ScenarioStatus | None = None
     # 1 = the best stored count of its timeframe; None once it left the stored set.
     rank: int | None = Field(default=None, ge=1)
+    # In the stored set. False once it left the top 20 without ending: it keeps its last status
+    # and has no rank.
+    current: bool = True
 
     @field_validator("timeframe")
     @classmethod

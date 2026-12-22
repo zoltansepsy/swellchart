@@ -119,6 +119,9 @@ class Snapshot:
     targets_hit: int
     engine_version: str
     settings_hash: str
+    # Whether the scenario is in the stored set (the head's flag, filled by the store; not part of
+    # the content). A departed scenario keeps its last status and shows no rank.
+    current: bool = True
 
     @property
     def complete_points(self) -> tuple[Pivot, ...]:
@@ -133,8 +136,9 @@ class Snapshot:
         return WaveCount(self.pattern, self.direction, self.points, self.scale, self.in_progress)
 
     def fingerprint(self) -> str:
-        """Content hash without `as_of` and the in-progress end (it moves every bar; the chart
-        draws it from /pivots)."""
+        """Content hash without `as_of`, `current` and the in-progress end. The end moves every bar;
+        the chart extends the wave in progress from the candles (the non-spike extreme since the
+        wave began), which must equal the engine's provisional end on the same series."""
         content = {
             "status": self.status.value,
             "rank": self.rank,
@@ -195,7 +199,8 @@ class Snapshot:
             children=[],
             as_of=self.as_of,
             status=self.status,
-            rank=self.rank,
+            rank=self.rank if self.current else None,
+            current=self.current,
         )
 
     def to_row(self) -> dict[str, Any]:
@@ -282,6 +287,7 @@ class Snapshot:
             targets_hit=int(labels.get("targets_hit", 0)),
             engine_version=row["engine_version"],
             settings_hash=row["settings_hash"],
+            current=bool(row.get("head_current", True)),
         )
 
 

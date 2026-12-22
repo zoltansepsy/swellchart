@@ -23,12 +23,16 @@ create table scenario_head (
   current boolean not null,
   first_as_of timestamptz not null,
   as_of timestamptz not null,
+  -- When it left the stored set without ending (a count that returns keeps its id, within a
+  -- window of bars from this time); null while it is in the set.
+  left_as_of timestamptz,
   -- Hash of the latest snapshot's content without as_of and the in-progress wave's end:
   -- a new snapshot is written only when it differs.
   fingerprint text not null,
   foreign key (id, as_of) references scenario (id, as_of),
   check (first_as_of <= as_of),
-  check (not current or status not in ('invalidated', 'superseded'))
+  check (not current or status not in ('invalidated', 'superseded')),
+  check (not current or left_as_of is null)
 );
 
 create index scenario_head_current_idx on scenario_head (instrument_id, tf, rank) where current;

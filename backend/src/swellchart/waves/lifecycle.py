@@ -71,6 +71,7 @@ class HeadRow:
     first_as_of: datetime
     as_of: datetime  # the latest snapshot's as_of
     fingerprint: str
+    left_as_of: datetime | None = None  # when it left the stored set; None while in it
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,15 +259,8 @@ def reconcile(
     trigger = waves.invalidation_trigger
     bar, tick = DURATION[timeframe], instrument.tick_size
     cands = output.candidates
+    # (`_finalize` already left out complete counts that price has gone past, on these same bars.)
     matched = _match([*current, *departed], cands, bar, tick)
-    # A complete count that price has gone past is over, whatever the search says.
-    for i in [
-        i
-        for i in matched
-        if not cands[i].count.last_in_progress
-        and crossed(hard_level(cands[i].count), window, trigger) is not None
-    ]:
-        del matched[i]
     used = {s.id for s in matched.values()}
 
     snapshots: list[Snapshot] = []
@@ -325,6 +319,14 @@ def reconcile(
             continue
         final = _final_state(old, window, trigger, as_of)
         gone.append((old, final))
+    # A departed scenario is not in the set but is not over either: if price crossed its level
+    # since, it ends now.
+    for old in departed:
+        if old.id in used:
+            continue
+        final = _final_state(old, window, trigger, as_of)
+        if final is not None:
+            gone.append((old, final))
     # Link a wave-extended scenario to the new count that continues it (wave 2 or 4 extending).
     for old, final in gone:
         if final is None or not _wave_extended(old, window, trigger):
@@ -418,6 +420,7 @@ def reconcile(
                         head.first_as_of,
                         head.as_of,
                         head.fingerprint,
+                        as_of,
                     )
                 )
             continue
@@ -431,15 +434,15 @@ def reconcile(
                 head.first_as_of if head is not None else as_of,
                 as_of,
                 final.fingerprint(),
+                as_of,
             )
         )
         kind, payload = _final_event(old, final, window, trigger, successors.get(old.id), top_id)
         events.append(EventRow(old.id, as_of, kind, payload))
         if final.status is ScenarioStatus.INVALIDATED:
             marks.append(("invalidated", final))
-        elif payload["reason"] == "wave_extended":
+        elif payload["reason"] in ("wave_extended", "wick"):
             marks.append(("superseded", final))
-        dropped += payload["reason"] == "dropped"
 
     # Realtime rows: one per important change, one summary per run that wrote snapshots.
     texts = {
@@ -509,6 +512,15 @@ def _wave_extended(old: Snapshot, window: pl.DataFrame, trigger: InvalidationTri
     return lv.fallback is None or crossed(lv.fallback, window, trigger) is None
 
 
+def _wicked(lv: Level, window: pl.DataFrame, trigger: InvalidationTrigger) -> bool:
+    """With close-beyond, a wick through the level still ends the count: pivots are bar
+    extremes, so the search no longer finds it and it can never come back."""
+    return (
+        trigger is InvalidationTrigger.CLOSE_BEYOND
+        and crossed(lv, window, InvalidationTrigger.TRADE_THROUGH) is not None
+    )
+
+
 def _final_state(
     old: Snapshot, window: pl.DataFrame, trigger: InvalidationTrigger, as_of: datetime
 ) -> Snapshot | None:
@@ -523,7 +535,7 @@ def _final_state(
     elif hit is not None and lv.fallback is not None and crossed(lv.fallback, window, trigger):
         status = ScenarioStatus.INVALIDATED
         level = lv.fallback
-    elif hit is None:
+    elif hit is None and not _wicked(lv, window, trigger):
         return None
     return replace(
         old,
@@ -567,4 +579,14 @@ def _final_event(
             "bar_ts": bar_ts.isoformat() if bar_ts is not None else None,
             **base,
         }
-    return ScenarioEventType.SUPERSEDED, {"reason": "dropped", "by": None, **base}
+    # A wick through the level that the trigger (close beyond) does not count: the search dropped
+    # the count, so it ends as superseded, not invalidated.
+    wick = crossed(lv, window, InvalidationTrigger.TRADE_THROUGH)
+    return ScenarioEventType.SUPERSEDED, {
+        "reason": "wick",
+        "by": None,
+        "rule": lv.rule,
+        "price": lv.price,
+        "bar_ts": wick.isoformat() if wick is not None else None,
+        **base,
+    }

@@ -1,7 +1,7 @@
 -- Wave search tables (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(15);
+select plan(16);
 
 select ok(
   (select relrowsecurity from pg_class where oid = 'public.scenario_head'::regclass),
@@ -69,6 +69,14 @@ select throws_ok(
     select 'x-1', id, '1h', 'active', 1, true, '2026-12-22 09:00+00', '2026-12-22 09:00+00', 'f'
     from inst$$,
   '23503', null, 'a head points at an existing snapshot'
+);
+
+select throws_ok(
+  $$insert into scenario_head (id, instrument_id, tf, status, rank, current, first_as_of, as_of,
+      fingerprint, left_as_of)
+    select 'x-1', id, '1h', 'active', 1, true, '2026-12-22 10:00+00', '2026-12-22 10:00+00', 'f',
+      '2026-12-22 10:00+00' from inst$$,
+  '23514', null, 'a scenario in the set has not left it'
 );
 
 select lives_ok(

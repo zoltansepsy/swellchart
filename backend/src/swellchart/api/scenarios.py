@@ -54,7 +54,11 @@ def list_scenarios(
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
 ) -> ScenarioListOut:
     """Without `status`: the current stored set (the top counts per timeframe, best first). With
-    it: the latest snapshots of scenarios in those statuses, newest first, at most `limit`."""
+    it: the latest snapshots of scenarios in those statuses, newest first, at most `limit`. The
+    non-terminal statuses (candidate, active, target_hit, completed) list only scenarios in the
+    stored set; `invalidated` and `superseded` list ended ones. A scenario that left the top 20
+    without ending keeps its last status, `current: false` and no rank, and shows only in
+    `GET /scenarios/{id}`."""
     if tf is Timeframe.M1:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Scenarios run on 15m and above")
     found = next((i for i in reader.instruments() if i.key == instrument), None)
