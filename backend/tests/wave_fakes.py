@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from itertools import combinations
 
+import polars as pl
+
 from swellchart.domain import Direction, Pattern, PivotKind
 from swellchart.settings import PriceScale
 from swellchart.waves.model import Point, WaveCount
@@ -278,3 +280,28 @@ def threes_in_diagonal(pattern: Pattern, wave: int) -> Shape:
     if pattern is Pattern.LEADING_DIAGONAL:
         return ZigzagShape()
     return default_child(pattern, wave)
+
+
+def moved_on(
+    bars: pl.DataFrame, end: Point, before: Point, move: float, step: timedelta
+) -> pl.DataFrame:
+    """The bars up to the wave's end at `end`, then six bars against its last leg (the one from
+    `before`), up to `move` of the end price: the pattern is over and price has turned."""
+    kept = bars.filter(pl.col("ts_open") <= end.ts)
+    last = kept.tail(1)
+    target = end.price * (1 - move if end.price > before.price else 1 + move)
+    previous = end.price
+    rows = []
+    for j in range(1, 7):
+        close = end.price + (target - end.price) * j / 6
+        rows.append(
+            last.with_columns(
+                ts_open=pl.col("ts_open") + step * j,
+                o=pl.lit(previous),
+                h=pl.lit(max(previous, close)),
+                l=pl.lit(min(previous, close)),
+                c=pl.lit(close),
+            )
+        )
+        previous = close
+    return pl.concat([kept, *(row.cast(kept.schema) for row in rows)])

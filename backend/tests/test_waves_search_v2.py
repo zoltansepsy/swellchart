@@ -42,7 +42,7 @@ from tests.scenario_fakes import (
     synthetic_levels,
 )
 from tests.test_waves_search import COARSE, STEP, as_of_after, candidates_for, search
-from tests.wave_fakes import threes_in_diagonal, triangle_in_four
+from tests.wave_fakes import moved_on, threes_in_diagonal, triangle_in_four
 
 THRESHOLDS = {Sensitivity.COARSE: "5%", Sensitivity.MEDIUM: "3%", Sensitivity.FINE: "1%"}
 
@@ -249,25 +249,7 @@ def _moved_on(
             **({"child": child} if child is not None else {}),  # type: ignore[arg-type]
         )
     )
-    end = wave.points[cut]
-    bars = wave.bars.filter(pl.col("ts_open") <= end.ts)
-    last = bars.tail(1)
-    target = end.price * (1 - move if end.price > wave.points[cut - 1].price else 1 + move)
-    prev = end.price
-    rows = []
-    for j in range(1, 7):
-        close = end.price + (target - end.price) * j / 6
-        rows.append(
-            last.with_columns(
-                ts_open=pl.col("ts_open") + STEP * j,
-                o=pl.lit(prev),
-                h=pl.lit(max(prev, close)),
-                l=pl.lit(min(prev, close)),
-                c=pl.lit(close),
-            )
-        )
-        prev = close
-    moved = pl.concat([bars, *(r.cast(bars.schema) for r in rows)])
+    moved = moved_on(wave.bars, wave.points[cut], wave.points[cut - 1], move, STEP)
     wave = replace(wave, bars=moved)
     # The triangle ends in a small leg: finer levels let a 2% move confirm its end.
     fine = {Sensitivity.COARSE: "3%", Sensitivity.MEDIUM: "1%", Sensitivity.FINE: "0.4%"}
