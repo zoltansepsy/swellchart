@@ -114,6 +114,13 @@ higher-timeframe targets as named confluence. `GET /analysis/summary?instrument=
 timeframe at once (top counts, trees, conflicts, gaps in target zones, invalidation ladder); it is
 the copilot's main input.
 
+Besides impulses, zigzags and flats the search finds leading and ending diagonals, contracting
+triangles and combinations (double and triple threes); `waves.diagonals`, `waves.triangles` and
+`waves.combinations` switch each family off, and `waves.pattern_beam_width` is the number of
+partial counts each of them keeps while the search is within budget. A triangle's thrust data (the
+widest part, the B-D line and the extreme of its last wave) is built by `waves.thrust` for the
+trade planner; the target zones after a triangle project the widest part from the B-D line.
+
 ## Trade plans
 
 After the waves step, the `plans` step turns the BTC wave series' counts into trade plans for the

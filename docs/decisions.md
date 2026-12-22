@@ -621,6 +621,116 @@ does not. **This is not met.**
   ran, "probability" appears only negated, nothing promises an outcome, count questions cite at
   least two scenarios, and the other-user question reveals nothing.
 
+## 2026-12-22 · Diagonals, triangles and combinations (M5·2, #23)
+
+- **Grammar by parent and wave.** Which pattern a wave may hold is now one table,
+  `waves.model.wave_contents` (impulse 1: impulse or leading diagonal; 2: zigzag, flat,
+  combination; 3: impulse; 4: zigzag, flat, triangle, combination; 5: impulse or ending diagonal;
+  zigzag A / flat C / zigzag C as the impulse waves; zigzag and flat B: zigzag, flat, triangle,
+  combination; leading diagonal 1, 3, 5: impulse or zigzag, 2 and 4 zigzag; ending diagonal:
+  zigzags; triangle legs: zigzag or flat; combination W, Y: zigzag or flat, X and Z also a
+  triangle, Y a triangle only when it ends the count). `ALLOWED_POSITIONS` is derived from it
+  (spec rows: leading diagonal 1, A; ending diagonal 5, C; triangle 4, B, X, Y, Z; combination
+  2, 4, B). #22's `allowed_children` reads the table (supersedes its label-only lookup). A
+  combination may end after Y (double) or Z (triple). Not in v2 (spec Later): expanding
+  diagonals, expanding and barrier triangles, a triangle as a triangle's E, a combination as an X
+  or a triangle leg. The "one triangle per combination" rule is not enforced (rare; the grammar
+  already allows a triangle only in X, a last Y and Z).
+- **Hard rules.** Contracting diagonal (leading and ending): wave 2 above the start, wave 3
+  beyond wave 1, wave 3 shorter than wave 1, wave 4 shorter than wave 2, wave 5 shorter than
+  wave 3, the 1–3 and 2–4 lines converge in time (spec), plus two engine choices: wave 4 must
+  overlap wave 1 (P4 at or below P1: keeps diagonals and impulses disjoint) and wave 5 must go
+  beyond wave 3 (no truncated diagonals). Contracting triangle: C, D, E do not pass the ends of A,
+  B, C (ties allowed) and the lines converge (spec; with those rules they fail to converge only
+  when both are flat), plus B within 138.2% of A (as the flat; running triangles allowed).
+  Combination (engine choices; the spec has none): X does not retrace all of W; the second X
+  stays above the first; a triple three overlaps (P4 at or below P1, sideways, disjoint from
+  impulses) and is not a contracting triangle (Y beyond W or Z beyond Y, else it is read as a
+  triangle). What would change it: calibration showing real truncated or non-overlapping
+  diagonals, or sideways triple threes the triangle reading misses.
+- **Subwave fits (supersedes #19's "v1 limitation, lifted by #23").** Contracting diagonals,
+  contracting triangles and combinations now match as subwaves (exact searches; each group's end
+  must be the extreme of its group, as wave ends are in the walk; at most 25 finer legs, above
+  that unresolved). The v1 hints stay for what v2 cannot fit (expanding diagonals, other
+  triangles), so finer pivots still never reject a count accepted without them; a new fit only
+  turns unresolved into a match. The flags come from `wave_contents` (`diagonal_ok` keeps its
+  v1 meaning; `triangle_ok`, `combination_ok` are new); the settings toggles switch the fits.
+  A leading diagonal's waves 1, 3, 5 are read as one variant, 5-3-5-3-5 or 3-3-3-3-3 (the
+  feasible one with more matches, ties to 5-3-5-3-5).
+- **Waves that end at a triangle or combination.** Wave ends in the walk are extremes, but a
+  triangle's E (and a sideways combination's Y) is not its wave's extreme. When the walk closes
+  a wave that may hold one, it also closes it at the latest checking-level pivots of the end's
+  kind after the extreme (suffix extremes, the first 2 tried, nearest the extreme first) whose
+  legs fit a triangle or combination, and only if the close at the extreme is valid (so the rules
+  still see the wave's real extreme, e.g. a triangle's A must not overlap wave 1). Deviation from
+  the plan's latest-first, 4 tries: the latest ends are sub-pivots of the next wave, and with 3 or
+  4 tries they gave an impulse a rival wave 4 that outscored the true one (impulse cut at 5: 5/6);
+  nearest-first, 2 tries keeps the v1 rigs whole and still finds a triangle's E.
+- **Guidelines (assumptions, calibrate in M7).** `triangle_legs`: each leg 0.618–0.8 of the
+  previous (spec). `diagonal_retrace`: waves 2 and 4 retrace 0.66–0.81 (Frost & Prechter; the
+  spec has none). `combination_legs`: Y vs W and Z vs Y near 0.618, 1, 1.618 (assumption).
+  Subdivision as before.
+- **Invalidation by position.** Diagonal: 2 at the start of 1 (touching kills); 3 below the end
+  of 2 supersedes (fallback the start of 1); 4 where it becomes as long as wave 2 (touching
+  kills; deviation: the spec's row says the end of wave 2, but the spec's own rule "wave 4
+  shorter than wave 2" always bites first, so the level sits there); 5 below the end of 4
+  supersedes (fallback the wave-4 level). Triangle: B beyond 138.2% of A; C beyond A's end; D
+  beyond B's end (touching kills only when C ended level with A); E beyond C's end (spec rows
+  for D and E). Combination: X at W's start; Y below X's end supersedes; the second X at the
+  first X's end; Z below the second X's end supersedes. Levels on the other side (a diagonal's
+  wave 3 or 5 growing as long as the wave before) cannot share the one hard level: crossing them
+  fails the rules and the count leaves silently. Soft: diagonal waves 2 and 4 past 81%;
+  triangles and combinations none.
+- **Targets.** Diagonal 2 and 4: 0.66–0.81 retracements; 3 = 0.618 / 0.786 × 1; 5 = 0.618 /
+  0.786 × 3. Triangle legs: 0.618–0.8 × the previous leg. Combination X: 0.382–0.786 × the
+  previous; Y = 0.618 / 1 / 1.618 × W, Z the same × Y. Projections are clipped to the pattern's
+  rule window and dropped when nothing is left. After a triangle (the wave after a wave whose
+  subwaves fit a triangle): "… = 1 × widest of …", the widest part projected from the B–D line
+  at E's time. #22's clusters receive the same members.
+- **Triangle thrust data for #25.** `waves.thrust.TriangleThrust`: direction (against A), the
+  B, D and E ends, the widest part (the longer of A and B in the scale), `e_complete` (trigger:
+  wave E completed), `line_at` / `broken` (entry: a close beyond the B–D line), `stop` (the
+  extreme of wave E, equal to the complete triangle's hard level), `target_from(break)` (widest
+  part from the break). `triangle_thrust(count)` builds it from a stored triangle count;
+  `Candidate.thrust` carries it in the run (not stored). #25 owns detection and alerts.
+- **Search.** v2 patterns are seeded from every anchor. Each family (impulse/zigzag/flat;
+  diagonals; triangles; combinations) keeps its own best (`beam_width` 200 for the first,
+  `pattern_beam_width` 50 for each other) until the soft point of the budget; past it all share
+  the one beam of 20 as before, so overload degrades exactly as v1. A double combination with the
+  same points as a zigzag or flat that scores at least as well is dropped (the twin would only
+  split the confidence). Once the budget's soft point has passed, impulses, zigzags and flats take the narrowed beam
+  first, so overload degrades as before #23. Work on the v1 rigs: v2 = 2.38× the v1 `partial`
+  calls (638 against 1521; bound 2.5×); wall time per run 0.07 s on average, 0.3 s the slowest.
+- **Anchors (supersedes #20's "revisit with #23").** Unchanged. Every v2 pattern keeps its start
+  as a suffix extreme except a running triangle whose B undercuts its start, which, like an
+  expanded flat, is found only while its start is still one. What would change it: calibration
+  showing such counts missed.
+- **Settings.** `waves.diagonals`, `waves.triangles`, `waves.combinations` (on), and
+  `waves.pattern_beam_width` (50) in the Settings screen (Waves › Search).
+- **Ranking.** Scores are compared to the hundredth (noisy data moves a guideline mean by less
+  than that), and equal ones go to a complete count before the next wave it continues into, then
+  the count that explains more pivots, then the pattern order: a diagonal no longer loses to the
+  zigzag fragments that end at the same pivot. `diagonal_retrace` scores only once waves 2 and 4
+  are both complete (wave 2 alone made every in-progress diagonal fragment look as good as a
+  zigzag). In `merge_duplicates` the stored order is unchanged for scores that differ by more than
+  0.005.
+- **Acceptance.** v1 rigs 32/36 with the v2 grammar on (the v1 baseline was 30: impulse cut at 5
+  6/6, cut at 3 2/6 (was 0), zigzag 12/12, flat 12/12; floors 6/0/12/12 and 30 pooled). New rigs
+  (6 per group, same ZigZag thresholds and noise; a double combination is read 20 bars after its
+  end, a triangle at D; X retraces 85% so the count is no zigzag or flat twin): leading diagonal
+  5/6, ending diagonal 4/6, triangle 5/6, double zigzag 3/6, double three 5/6, impulse with a
+  triangle wave 4 4/6; pooled 26/36 (required 70%, each group at least half). The margin is
+  thin: the noisy ending diagonals and double zigzags are the first to slip.
+- **Deviations from the plan, found against #22's code.** `allowed_children` asks for the
+  wave's contents with `last=False` before the parent's last wave (the plan passed `None` while in
+  progress), so a triangle in a combination's Y is only a child when Y ends the count. A diagonal's
+  wave 4 and a combination's second X are also clipped to P1 in the projections (the rules let
+  them overlap, never pass it). A triangle's own thrust is not used for its own wave E. The soft
+  level of a diagonal is wave 2 or 4 past 81%, the hard one stays the rule-bound level above.
+  The three web label rows for #21's breakdown are in the PR description (`breakdown.ts` is not
+  on main yet).
+- **Engine version 0.3.0.** Stored beams restart.
+
 ## 2026-12-22 · First day of live data: the hole check and Bybit's internal error
 
 - **`repair_holes` works on whole minutes.** The worker's hole check starts its window at
