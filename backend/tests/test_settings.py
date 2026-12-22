@@ -8,8 +8,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
-from swellchart.domain import Degree, InvalidationTrigger, Timeframe
-from swellchart.settings import AnalysisSettings, UserSettings
+from swellchart.domain import Degree, Guideline, InvalidationTrigger, Timeframe
+from swellchart.settings import AnalysisSettings, UserSettings, WaveSettings
 
 
 def test_personal_defaults_match_the_spec() -> None:
@@ -135,3 +135,32 @@ def test_the_web_app_has_every_setting_and_its_default() -> None:
         "docs/decisions.md, Settings screen) and add a field for every new setting in "
         "web/src/features/settings/personalFields.ts or analysisFields.ts"
     )
+
+
+def test_guideline_weights_are_checked_against_the_guideline_names() -> None:
+    with pytest.raises(ValidationError):
+        AnalysisSettings.from_overrides({"waves": {"guideline_weights": {"w9_magic": 1.0}}})
+
+
+@pytest.mark.parametrize("weight", [-0.1, float("inf"), float("nan")])
+def test_guideline_weights_must_be_finite_and_not_negative(weight: float) -> None:
+    with pytest.raises(ValidationError):
+        WaveSettings(guideline_weights={Guideline.W2_RETRACE: weight})
+
+
+def test_valid_guideline_weights_round_trip_through_overrides() -> None:
+    s = AnalysisSettings.from_overrides(
+        {"waves": {"guideline_weights": {"w2_retrace": 2.0, "volume": 0}}}
+    )
+    assert s.waves.guideline_weights == {Guideline.W2_RETRACE: 2.0, Guideline.VOLUME: 0.0}
+    again = AnalysisSettings.model_validate(s.model_dump(mode="json"))
+    assert again.waves.guideline_weights == s.waves.guideline_weights
+
+
+def test_wave_penalty_defaults_and_bounds() -> None:
+    w = WaveSettings()
+    assert (w.running_flat_penalty, w.unresolved_subwave_penalty) == (0.25, 0.10)
+    for field in ("running_flat_penalty", "unresolved_subwave_penalty"):
+        for bad in (-0.01, 1.01):
+            with pytest.raises(ValidationError):
+                WaveSettings(**{field: bad})

@@ -73,7 +73,9 @@
         "Minute": "linear",
         "Minuette": "linear"
       },
-      "guideline_weights": {}
+      "guideline_weights": {},
+      "running_flat_penalty": 0.25,
+      "unresolved_subwave_penalty": 0.1
     },
     "gaps": {
       "markets": ["BTC", "ES", "NQ", "GC", "CL"],
