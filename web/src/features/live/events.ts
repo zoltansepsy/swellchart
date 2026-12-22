@@ -2,6 +2,7 @@ import type { QueryKey } from '@tanstack/react-query'
 import { Activity, Bell, Layers, ListChecks, Waves, type LucideIcon } from 'lucide-react'
 
 import type { FeedState } from '@/lib/market'
+import { describePlanEvent } from '@/lib/plans'
 import { queryKeys } from '@/lib/queryKeys'
 import type { SelectionKind } from '@/stores/ui'
 
@@ -95,7 +96,8 @@ export function describeEvent(
       ? 'Feed stale'
       : 'Feed live again'
     : EVENT_META[row.type].label
-  const summary = str(row.payload.summary)
+  const summary =
+    str(row.payload.summary) ?? (row.type === 'plan' ? describePlanEvent(row.payload) : null)
   if (summary) return { title, detail: summary }
   if (health) return { title, detail: nameFor(health.instrument) }
   const key = str(row.payload.instrument) ?? row.ref_id
