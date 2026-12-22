@@ -12,7 +12,7 @@ import hashlib
 import logging
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
@@ -723,11 +723,16 @@ def merge_duplicates(cands: Sequence[Candidate], bar: timedelta, tick: float) ->
     or when one of the two is a diagonal, triangle or combination (#23: those read the same
     pivots as each other and as impulses, zigzags and flats). The best by `_order` stays.
 
+    A contracting triangle with wave E in progress gives way to the complete triangle of the
+    same points whatever the two score, and the complete one takes its score if that is higher:
+    the thrust entry needs the trigger "wave E completed", and a weak E would otherwise hide it
+    or push it out of the stored set.
+
     A leading and an ending diagonal are the exception: the pivots cannot tell them apart and
     they say opposite things (more to come, or exhaustion), so both stay for the parent count to
     decide (#22 rescores before this)."""
     kept: dict[tuple[Direction, int], list[Candidate]] = {}
-    for c in sorted(cands, key=_order):
+    for c in sorted(_finish_triangles(cands, bar, tick), key=_order):
         group = kept.setdefault((c.count.direction, len(c.count.points)), [])
         if not any(
             (c.count.pattern is k.count.pattern or _new(c) or _new(k))
@@ -737,6 +742,34 @@ def merge_duplicates(cands: Sequence[Candidate], bar: timedelta, tick: float) ->
         ):
             group.append(c)
     return [c for group in kept.values() for c in group]
+
+
+def _finish_triangles(cands: Sequence[Candidate], bar: timedelta, tick: float) -> list[Candidate]:
+    """The candidates with every triangle in progress whose complete reading is among them taken
+    out, and that complete reading in its place: with its score where that is the higher one
+    (the breakdown stays the complete count's own)."""
+
+    def triangle(c: Candidate) -> bool:
+        return c.count.pattern is Pattern.CONTRACTING_TRIANGLE
+
+    def twins(a: Candidate, b: Candidate) -> bool:
+        x, y = a.count, b.count
+        return (
+            x.direction is y.direction and len(x.points) == len(y.points) and _same(x, y, bar, tick)
+        )
+
+    complete = [c for c in cands if triangle(c) and not c.count.last_in_progress]
+    unfinished = [c for c in cands if triangle(c) and c.count.last_in_progress]
+    gone: set[int] = set()
+    best: dict[int, float] = {}
+    for u in unfinished:
+        for c in complete:
+            if twins(c, u):
+                gone.add(id(u))
+                best[id(c)] = max(best.get(id(c), c.score), u.score)
+    return [
+        replace(c, score=best[id(c)]) if id(c) in best else c for c in cands if id(c) not in gone
+    ]
 
 
 _DIAGONAL_PAIR = {Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL}

@@ -338,3 +338,24 @@ def test_no_count_in_progress_is_stored_past_its_hard_level(
 
     assert patterns <= run(EMPTY_BARS)
     assert not patterns & run(spike)
+
+
+@pytest.mark.parametrize("e", [0.6, 0.85, 0.9])
+def test_a_finished_triangle_wins_over_its_unfinished_reading_whatever_the_scores(
+    e: float,
+) -> None:
+    # A wave E away from 0.7 x D scores worse once it is complete than while it is left unscored.
+    out, wave = _moved_on(TriangleShape(e=e), Direction.DOWN, 5, 0.02)
+    readings = [
+        c
+        for c in out.candidates
+        if c.count.pattern is Pattern.CONTRACTING_TRIANGLE
+        and len(c.count.points) == 6
+        and all(
+            abs(p.ts - q.ts) <= STEP and abs(p.price - q.price) <= 0.01
+            for p, q in zip(c.count.points, wave.points, strict=True)
+        )
+    ]
+    assert [c.count.last_in_progress for c in readings] == [False]
+    assert readings[0].thrust is not None
+    assert readings[0].thrust.e_complete
