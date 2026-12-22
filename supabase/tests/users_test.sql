@@ -32,9 +32,11 @@ insert into scenario (id, as_of, instrument_id, tf, degree, pattern, direction, 
   status, score, relative_confidence, invalidation, engine_version, settings_hash)
   select 's1', '2026-12-21', id, '1d', 'Minor', 'impulse', 'up', 'in wave 3', '[]', 'active', 1,
     0.5, '{}', 'test', 'test' from instrument where key = 'BTCUSDT@bybit-perp';
-insert into trade_plan (user_id, scenario_id, scenario_as_of, instrument_id, side, setup_type,
-  entry, stop, targets, rr_tp1, qty, leverage, risk_usd)
-  select u, 's1', '2026-12-21', i.id, 'long', 'wave_3', '{}', 90, '[]', 2, 1, 1, 10
+insert into trade_plan (user_id, scenario_id, scenario_as_of, instrument_id,
+  analysis_instrument_id, tf, as_of, side, setup_type, entry_kind, entry, entry_price, stop,
+  targets, rr_tp1, qty, leverage, risk_usd)
+  select u, 's1', '2026-12-21', i.id, i.id, '1d', '2026-12-21', 'long', 'wave_3', 'stop', '{}',
+    100, 90, '[]', 2, 1, 1, 10
   from instrument i, unnest(array['11111111-1111-4111-8111-111111111111',
     '22222222-2222-4222-8222-222222222222']::uuid[]) as u
   where i.key = 'BTCUSDT@bybit-perp';
