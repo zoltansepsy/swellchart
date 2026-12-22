@@ -1,0 +1,254 @@
+import type { PriceTag, Tone } from '@/features/chart/overlays/types'
+import { formatBasis } from '@/features/scenarios/notation'
+import { pctFrom } from '@/features/scenarios/format'
+import { formatPct, formatPrice } from '@/lib/format'
+import { SETUP_NAMES, type Plan } from '@/lib/plans'
+
+/** Which prices a chart shows: the perpetual's, or the analysed series' equivalents. */
+export type PlanSeries = 'perp' | 'spot'
+
+export function seriesFor(plan: Plan, chartKey: string): PlanSeries | null {
+  if (chartKey === plan.instrument) return 'perp'
+  return chartKey === plan.analysis_instrument ? 'spot' : null
+}
+
+const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000)
+
+/** Where the drawing ends: the expiry of an open plan, the right edge (null) of a taken one. */
+export function planEnd(plan: Plan): number | null {
+  switch (plan.status) {
+    case 'proposed':
+    case 'armed':
+      return seconds(plan.expires_at)
+    case 'taken':
+      return null
+    default:
+      return seconds(plan.status_changed_at ?? plan.expires_at)
+  }
+}
+
+export interface PlanLine {
+  id: string
+  kind: 'entry' | 'stop' | 'liq'
+  price: number
+  tone: Tone
+  dash: readonly number[]
+  width: number
+  label: string
+}
+
+export interface PlanBand {
+  id: string
+  kind: 'zone' | 'target'
+  low: number
+  high: number
+  tone: Tone
+  alpha: number
+  label: string | null
+}
+
+export interface PlanDrawing {
+  planId: number
+  from: number
+  to: number | null
+  lines: PlanLine[]
+  bands: PlanBand[]
+  tags: PriceTag[]
+  /** Entry, stop and first target; not the liquidation or later targets. */
+  autoscale: { min: number; max: number }
+  /** Spot equivalents. */
+  approximate: boolean
+}
+
+interface Levels {
+  entry: number
+  stop: number
+  liq: number
+  zone: [number, number] | null
+  targets: [number, number][]
+}
+
+function levels(plan: Plan, series: PlanSeries): Levels {
+  const zone = plan.entry.zone
+  const sorted = (a: number, b: number): [number, number] => [Math.min(a, b), Math.max(a, b)]
+  return {
+    entry: plan.entry.price[series],
+    stop: plan.stop.price[series],
+    // The exchange liquidates on the perpetual; the spot level is that less the basis.
+    liq: plan.sizing.liquidation_price - (series === 'spot' ? plan.basis : 0),
+    zone: zone ? sorted(zone[0][series], zone[1][series]) : null,
+    targets: plan.targets.slice(0, 3).map((t) => {
+      const [a, b] = series === 'spot' ? t.zone_spot : t.zone
+      return sorted(a, b)
+    }),
+  }
+}
+
+export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
+  const l = levels(plan, series)
+  const approximate = series === 'spot'
+  const about = (label: string) => (approximate ? `${label} ≈` : label)
+  const side: Tone = plan.side === 'long' ? 'bull' : 'bear'
+  const id = (part: string) => `plan:${plan.id}:${part}`
+
+  const lines: PlanLine[] = [
+    {
+      id: id('entry'),
+      kind: 'entry',
+      price: l.entry,
+      tone: side,
+      dash: [],
+      width: 1.5,
+      label: about('Entry'),
+    },
+    {
+      id: id('stop'),
+      kind: 'stop',
+      price: l.stop,
+      tone: 'invalidation',
+      dash: [6, 4],
+      width: 1.5,
+      label: about('Stop'),
+    },
+    {
+      id: id('liq'),
+      kind: 'liq',
+      price: l.liq,
+      tone: 'invalidation',
+      dash: [2, 3],
+      width: 1,
+      label: 'Liq ≈',
+    },
+  ]
+  const bands: PlanBand[] = []
+  if (l.zone) {
+    bands.push({
+      id: id('zone'),
+      kind: 'zone',
+      low: l.zone[0],
+      high: l.zone[1],
+      tone: side,
+      alpha: 0.1,
+      label: null,
+    })
+  }
+  l.targets.forEach(([low, high], i) => {
+    const rr = plan.targets[i]!.reward_to_risk.toFixed(1)
+    bands.push({
+      id: id(`t${i + 1}`),
+      kind: 'target',
+      low,
+      high,
+      tone: 'target',
+      alpha: 0.12,
+      label: about(`T${i + 1} · ${rr}R`),
+    })
+  })
+
+  const first = l.targets[0]
+  const tags: PriceTag[] = [
+    { id: 'plan-entry', price: l.entry, tone: side, label: about('Entry'), priority: 10 },
+    { id: 'plan-stop', price: l.stop, tone: 'invalidation', label: about('Stop'), priority: 10 },
+  ]
+  if (first) {
+    const near = plan.side === 'long' ? first[0] : first[1]
+    tags.push({ id: 'plan-t1', price: near, tone: 'target', label: about('T1'), priority: 10 })
+  }
+  tags.push({
+    id: 'plan-liq',
+    price: l.liq,
+    tone: 'invalidation',
+    label: about('Liq'),
+    priority: 10,
+  })
+
+  const inView = [l.entry, l.stop, ...(l.zone ?? []), ...(first ?? [])]
+  return {
+    planId: plan.id,
+    from: seconds(plan.as_of),
+    to: planEnd(plan),
+    lines,
+    bands,
+    tags,
+    autoscale: { min: Math.min(...inView), max: Math.max(...inView) },
+    approximate,
+  }
+}
+
+/** The screen reader's sentence for what is drawn. */
+export function planSummary(plan: Plan, series: PlanSeries, decimals: number): string {
+  const l = levels(plan, series)
+  const p = (n: number) => formatPrice(n, decimals)
+  const setup = SETUP_NAMES[plan.setup_type]
+  const first = l.targets[0]
+  const target = first
+    ? `, first target ${p(plan.side === 'long' ? first[0] : first[1])} to ${p(plan.side === 'long' ? first[1] : first[0])}`
+    : ''
+  return (
+    `Trade plan ${plan.id} drawn: ${plan.side}, ${setup.charAt(0).toLowerCase()}${setup.slice(1)}, ` +
+    `entry ${p(l.entry)}, stop ${p(l.stop)}${target}, liquidation about ${p(l.liq)}.` +
+    (series === 'spot' ? ' Levels are the approximate spot equivalents.' : '')
+  )
+}
+
+export function parsePlanHit(id: unknown): { planId: number; part: string } | null {
+  if (typeof id !== 'string') return null
+  const m = /^plan:(\d+):(entry|stop|liq|zone|t[123])$/.exec(id)
+  return m ? { planId: Number(m[1]), part: m[2]! } : null
+}
+
+/** The hover card's lines: what the level is, its price, why, and how far it is. */
+export function describePlanHit(
+  plan: Plan,
+  series: PlanSeries,
+  part: string,
+  lastClose: number | null,
+  decimals: number,
+): string[] {
+  const other: PlanSeries = series === 'perp' ? 'spot' : 'perp'
+  const here = levels(plan, series)
+  const there = levels(plan, other)
+  const p = (n: number) => formatPrice(n, decimals)
+  const otherName = other === 'spot' ? 'spot' : 'perpetual'
+  const both = (a: number, b: number) => `${p(a)} (≈ ${p(b)} ${otherName})`
+  const zone = (a: [number, number], b: [number, number]) =>
+    `${p(a[0])}–${p(a[1])} (≈ ${p(b[0])}–${p(b[1])} ${otherName})`
+
+  let name: string
+  let price: string
+  let why: string
+  let level: number
+  if (part === 'entry') {
+    name = 'Entry'
+    price = both(here.entry, there.entry)
+    why = plan.entry.rule
+    level = here.entry
+  } else if (part === 'stop') {
+    name = 'Stop'
+    price = both(here.stop, there.stop)
+    why = `Invalidation ${p(plan.stop.invalidation[series])} (${plan.stop.rule}) plus a buffer`
+    level = here.stop
+  } else if (part === 'liq') {
+    name = 'Liquidation'
+    price = both(here.liq, there.liq)
+    why = `Approximate, isolated margin at ${Number(plan.sizing.leverage.toFixed(2))}×`
+    level = here.liq
+  } else if (part === 'zone') {
+    if (!here.zone || !there.zone) return []
+    name = 'Entry zone'
+    price = zone(here.zone, there.zone)
+    why = plan.entry.rule
+    level = here.entry
+  } else {
+    const i = Number(part.slice(1)) - 1
+    const target = plan.targets[i]
+    if (!target || !here.targets[i] || !there.targets[i]) return []
+    name = `Target ${i + 1}`
+    price = zone(here.targets[i], there.targets[i])
+    why = `${target.basis.map((b) => formatBasis(b, plan.scenario.degree)).join(', ')} · ${target.reward_to_risk.toFixed(1)}R`
+    level = here.targets[i][plan.side === 'long' ? 0 : 1]
+  }
+  const lines = [`Plan #${plan.id} · ${name}`, price, why]
+  if (lastClose) lines.push(`${formatPct(pctFrom(level, lastClose), 1)} from the last close`)
+  return lines
+}

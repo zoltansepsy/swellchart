@@ -102,3 +102,18 @@ its own counts with a `ScenarioLayer` from the shared analysis summary.
 - Hit ids are `gap:<id>` and `fvg:<id>`; each layer ignores the others' ids.
 - `barOpen` anchors minute timestamps (`formed_at`, `filled_at`) to the bar that contains them.
 - FVGs and pivots have no live events: they refetch 45 s after the chart's newest bar changes.
+
+## Plans (#27)
+
+`features/plans/chart`; `PlanLayer` is in the chart screen's `overlays`, so only the single live
+chart draws plans: a plan is about now, and the grid and replay show none.
+
+- Only the selected plan is drawn, on its perpetual or its analysed series (spot equivalents, `≈`).
+- Entry (side colour, solid), stop (dashed) and liquidation (dotted) lines, the entry zone and up to
+  three target bands, from the bar the plan was made at to its expiry, the right edge (taken) or the
+  status change (ended).
+- Its entry, stop and first target feed `autoscaleInfo`, not the liquidation or later targets.
+  Selecting scrolls to the plan's bar (`reveal.ts`).
+- Hit ids are `plan:<id>:entry|stop|liq|zone|t1|t2|t3`. A click reselects the same selection
+  object, which reopens the details without scrolling.
+- Tags `plan-entry`, `plan-stop`, `plan-t1`, `plan-liq` at priority 10.

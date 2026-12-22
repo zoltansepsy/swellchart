@@ -18,7 +18,7 @@ export type RevealResult = 'shown' | 'scrolled' | 'older' | 'unreachable'
 export function revealBand(
   chart: IChartApi,
   series: ISeriesApi<'Candlestick'>,
-  band: Band,
+  band: Pick<Band, 'from'>,
   canPage = true,
 ): RevealResult {
   series.priceScale().setAutoScale(true)
