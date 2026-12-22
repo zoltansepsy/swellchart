@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-import pytest
-
 from swellchart.data.frame import Instrument
 from swellchart.data.health import (
     FeedHealth,
@@ -14,6 +12,7 @@ from swellchart.data.health import (
 from swellchart.data.hours import ALWAYS_OPEN, TradingHours, trading_hours_for
 from swellchart.domain import FeedState, InstrumentKind
 from tests.data_fakes import BINANCE, CME_ES, MemoryCandleStore, ins
+from tests.session_fakes import CME_ES_P, calendar
 
 MIN = timedelta(minutes=1)
 CLOSE = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
@@ -129,8 +128,22 @@ def test_trading_hours_for() -> None:
     assert trading_hours_for(CME_ES) is None
     with_profile = Instrument(7, "ES@cme-continuous", "ES", "cme", InstrumentKind.CONTINUOUS,
                               0.25, 50, "cme_equity", True)  # fmt: skip
-    with pytest.raises(LookupError, match="cme_equity"):
-        trading_hours_for(with_profile)
+    assert trading_hours_for(with_profile) is None  # a calendar supplies profiled hours
+
+
+def test_cme_feed_with_session_hours() -> None:
+    store = MemoryCandleStore([CME_ES_P])
+    health = FeedHealth(store, after_bars=2, hours=calendar().hours_for)
+    close = datetime(2026, 12, 18, 22, 0, tzinfo=UTC)  # Friday, the minute the weekend starts
+    health.record(CME_ES_P, close, timedelta(minutes=15), close)
+    assert health.check(datetime(2026, 12, 20, 23, 20, tzinfo=UTC)) == []  # 20 min of trading
+    health.record(CME_ES_P, close, timedelta(minutes=15), close)
+    assert [t.status for t in health.check(datetime(2026, 12, 20, 23, 31, tzinfo=UTC))] == [
+        FeedState.STALE
+    ]
+    health2 = FeedHealth(MemoryCandleStore([CME_ES_P]), after_bars=2, hours=calendar().hours_for)
+    health2.record(CME_ES_P, close, timedelta(minutes=15), close)
+    assert health2.check(datetime(2026, 12, 19, 12, 0, tzinfo=UTC)) == []
 
 
 def test_an_old_catch_up_bar_does_not_make_a_stale_feed_live_and_flap() -> None:
