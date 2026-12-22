@@ -100,6 +100,9 @@ class MemoryCandleStore:
         self.head_reads: list[tuple[int, datetime]] = []
         self.writes: list[tuple[int, list[datetime]]] = []
 
+    def add_instrument(self, inst: Instrument) -> None:
+        self._instruments.append(inst)
+
     def frame(self, instrument: Instrument, tf: Timeframe) -> pl.DataFrame:
         return self.bars.get((instrument.id, tf), empty_candles())
 
