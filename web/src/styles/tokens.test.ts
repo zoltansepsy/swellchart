@@ -50,6 +50,8 @@ const TEXT_TOKENS = [
   'scenario-4',
   'scenario-5',
 ]
+/** Lines drawn on the chart need 3:1 (WCAG non-text contrast) against its background. */
+const CHART_LINE_TOKENS = ['indicator', 'indicator-signal']
 const SURFACES = ['background', 'card', 'popover']
 
 describe.each(Object.entries(themes))('%s theme', (_name, theme) => {
@@ -60,6 +62,10 @@ describe.each(Object.entries(themes))('%s theme', (_name, theme) => {
         `${token} on ${surface}`,
       ).toBeGreaterThanOrEqual(4.5)
     }
+  })
+
+  it.each(CHART_LINE_TOKENS)('%s reaches 3:1 on the chart background', (token) => {
+    expect(contrast(theme[token]!, theme['chart-background']!)).toBeGreaterThanOrEqual(3)
   })
 
   it('primary-foreground reads at AA on primary', () => {

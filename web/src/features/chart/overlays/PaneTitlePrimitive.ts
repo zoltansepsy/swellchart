@@ -1,0 +1,50 @@
+import type { IPanePrimitive, IPrimitivePaneRenderer } from 'lightweight-charts'
+
+import { CHART_FONT } from '@/features/chart/colors'
+
+type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
+
+/** Static text at the top-left of a pane ("Volume", "RSI 14"): the example pane primitive. */
+export class PaneTitlePrimitive implements IPanePrimitive {
+  private readonly view = {
+    zOrder: () => 'top' as const,
+    renderer: (): IPrimitivePaneRenderer => ({
+      draw: (target: DrawTarget) => {
+        target.useMediaCoordinateSpace(({ context }) => {
+          context.font = `12px ${CHART_FONT}`
+          context.fillStyle = this.color
+          context.textBaseline = 'top'
+          context.fillText(this.text, 8, 6)
+        })
+      },
+    }),
+  }
+  private views = [this.view]
+  private requestUpdate: (() => void) | null = null
+
+  private readonly text: string
+  private color: string
+
+  constructor(text: string, color: string) {
+    this.text = text
+    this.color = color
+  }
+
+  attached(param: { requestUpdate: () => void }) {
+    this.requestUpdate = param.requestUpdate
+  }
+
+  detached() {
+    this.requestUpdate = null
+  }
+
+  paneViews() {
+    return this.views
+  }
+
+  applyColors(colors: { text: string }) {
+    if (colors.text === this.color) return
+    this.color = colors.text
+    this.requestUpdate?.()
+  }
+}

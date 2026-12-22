@@ -1,100 +1,207 @@
 import {
-  CandlestickSeries,
-  ColorType,
-  createChart,
-  type CandlestickData,
-  type IChartApi,
-  type ISeriesApi,
-  type UTCTimestamp,
-} from 'lightweight-charts'
-import { useEffect, useRef } from 'react'
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { useStore } from 'zustand'
+import type { StoreApi } from 'zustand/vanilla'
 
-import { useUi } from '@/stores/ui'
+import { withLiveBars } from '@/features/chart/candles'
+import { createChartStore, type ChartState } from '@/features/chart/chartStore'
+import { readChartColors, useTokenVersion } from '@/features/chart/colors'
+import { ChartController } from '@/features/chart/controller'
+import { chartKeyAction } from '@/features/chart/keyboard'
+import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
+import { useRegistry } from '@/features/chart/overlays/hooks'
+import { chartSummary } from '@/features/chart/summary'
+import type { CandlesState } from '@/features/chart/useCandles'
+import type { LiveTailStore } from '@/features/prices/liveTail'
+import type { Timeframe } from '@/lib/contract'
+import type { ChartPane } from '@/stores/ui'
+
+export interface PriceChartProps {
+  /** The instrument's display name, for the labels and the summary. */
+  name: string
+  decimals: number
+  tickSize: number
+  timeframe: Timeframe
+  candles: Pick<CandlesState, 'key' | 'history' | 'recent' | 'hasOlder' | 'loadOlder' | 'status'>
+  live: LiveTailStore
+  panes: Record<ChartPane, boolean>
+  /** "Prices update live." / "Prices update every minute." */
+  liveLabel: string
+  /** Overlays and the legend: rendered once the chart exists. */
+  children?: ReactNode
+}
 
 /**
- * Reads a design token as an rgba() string. The chart draws on a canvas and needs concrete
- * colours, while the tokens are oklch() custom properties; painting one pixel converts them.
+ * The chart: owns the controller's lifecycle, provides the overlay context, and is one focusable
+ * group with keyboard access and a text summary. React never holds the bars; they are pushed to
+ * the controller (see ChartController).
  */
-function tokenColor(name: string, alpha = 1): string {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim()
-  const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
-  if (!ctx || !value) return 'rgba(128, 128, 128, 1)'
-  ctx.fillStyle = value
-  ctx.fillRect(0, 0, 1, 1)
-  const [r = 0, g = 0, b = 0, a = 255] = ctx.getImageData(0, 0, 1, 1).data
-  return `rgba(${r}, ${g}, ${b}, ${((a / 255) * alpha).toFixed(3)})`
-}
+export function PriceChart({
+  name,
+  decimals,
+  tickSize,
+  timeframe,
+  candles,
+  live,
+  panes,
+  liveLabel,
+  children,
+}: PriceChartProps) {
+  const host = useRef<HTMLDivElement>(null)
+  const summaryId = useId()
+  const [store] = useState(createChartStore)
+  const [controller, setController] = useState<ChartController | null>(null)
+  const [fontReady, setFontReady] = useState(false)
+  const [announcement, setAnnouncement] = useState('')
+  const tokenVersion = useTokenVersion()
 
-function chartTheme() {
-  return {
-    layout: {
-      background: {
-        type: ColorType.Solid,
-        color: tokenColor('chart-background'),
-      },
-      textColor: tokenColor('chart-text'),
-      fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-mono'),
-      fontSize: 12,
-      // Required by the Lightweight Charts licence (spec: Chart design).
-      attributionLogo: true,
-    },
-    grid: {
-      vertLines: { color: tokenColor('chart-grid') },
-      horzLines: { color: tokenColor('chart-grid') },
-    },
-    rightPriceScale: { borderColor: tokenColor('border') },
-    timeScale: { borderColor: tokenColor('border') },
-  }
-}
-
-function candleColors() {
-  const up = tokenColor('bull')
-  const down = tokenColor('bear')
-  return {
-    upColor: up,
-    downColor: down,
-    wickUpColor: up,
-    wickDownColor: down,
-    borderVisible: false,
-  }
-}
-
-interface PriceChartProps {
-  candles: CandlestickData<UTCTimestamp>[]
-  label: string
-}
-
-export function PriceChart({ candles, label }: PriceChartProps) {
-  const container = useRef<HTMLDivElement>(null)
-  const chart = useRef<IChartApi | null>(null)
-  const series = useRef<ISeriesApi<'Candlestick'> | null>(null)
-  const theme = useUi((s) => s.theme)
-  const palette = useUi((s) => s.palette)
+  // The latest callbacks and first-render values, read once at mount.
+  const loadOlder = useRef(candles.loadOlder)
+  const initial = useRef({ decimals, tickSize, timeframe })
+  useEffect(() => {
+    loadOlder.current = candles.loadOlder
+  })
 
   useEffect(() => {
-    if (!container.current) return
-    const api = createChart(container.current, {
-      autoSize: true,
-      ...chartTheme(),
+    const container = host.current
+    if (!container) return
+    const initialColors = readChartColors()
+    const made = new ChartController({
+      container,
+      colors: initialColors,
+      config: initial.current,
+      store,
+      onNearStart: () => loadOlder.current(),
+      onAnnounce: setAnnouncement,
     })
-    chart.current = api
-    series.current = api.addSeries(CandlestickSeries, candleColors())
+    setController(made)
+    let cancelled = false
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined
+    if (fonts?.load) {
+      void fonts.load('12px "JetBrains Mono Variable"').then(
+        () => {
+          if (cancelled) return
+          made.reapplyFont()
+          setFontReady(true)
+        },
+        () => !cancelled && setFontReady(true),
+      )
+    } else setFontReady(true)
     return () => {
-      api.remove()
-      chart.current = null
-      series.current = null
+      cancelled = true
+      made.destroy()
+      setController(null)
     }
-  }, [])
+  }, [store])
 
-  // Re-read the tokens when the theme or palette changes.
+  // Theme or palette changed on <html> (tokenVersion): read the tokens again.
+  const colors = useMemo(
+    () => (controller ? readChartColors() : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tokenVersion is the trigger
+    [controller, tokenVersion],
+  )
   useEffect(() => {
-    chart.current?.applyOptions(chartTheme())
-    series.current?.applyOptions(candleColors())
-  }, [theme, palette])
+    if (colors) controller?.applyColors(colors)
+  }, [controller, colors])
 
   useEffect(() => {
-    series.current?.setData(candles)
-  }, [candles])
+    controller?.configure({ decimals, tickSize, timeframe })
+  }, [controller, decimals, tickSize, timeframe])
+  useEffect(() => controller?.setHasOlder(candles.hasOlder), [controller, candles.hasOlder])
+  useEffect(() => controller?.setPanes(panes), [controller, panes])
 
-  return <div ref={container} role="img" aria-label={label} className="size-full" />
+  useEffect(() => {
+    if (!controller) return
+    const push = () =>
+      controller.setData(
+        candles.key,
+        candles.history,
+        withLiveBars(candles.recent, live.getSnapshot().bars),
+      )
+    push()
+    return live.subscribe(push)
+  }, [controller, candles.key, candles.history, candles.recent, live])
+
+  // Ready: the colours, the font and the first data (or a state without data) are in.
+  const settled = candles.status !== 'pending'
+  useEffect(() => {
+    markReady(store, controller !== null && fontReady && settled)
+  }, [controller, fontReady, settled, store, candles.key])
+  const ready = useStore(store, (s) => s.ready)
+
+  const context = useMemo<ChartContextValue | null>(
+    () =>
+      controller && colors
+        ? {
+            controller,
+            chart: controller.chart,
+            candles: controller.candles,
+            colors,
+            decimals,
+            timeframe,
+            store,
+            readoutSlots: controller.readoutSlots,
+            summaryLines: controller.summaryLines,
+            tags: controller.tags,
+            timeToX: (time) => controller.timeToX(time),
+          }
+        : null,
+    [controller, colors, decimals, timeframe, store],
+  )
+
+  const stats = useStore(store, (s) => s.stats)
+  const extraLines = useRegistry(controller?.summaryLines ?? EMPTY_REGISTRY)
+  const summary = chartSummary(stats, { name, tf: timeframe, decimals, liveLabel }, [
+    ...extraLines.values(),
+  ])
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    const action = chartKeyAction(e)
+    if (!action || !controller) return
+    e.preventDefault()
+    controller.act(action)
+  }
+
+  return (
+    <div
+      role="group"
+      aria-roledescription="chart"
+      aria-label={`Price chart, ${name}, ${timeframe}`}
+      aria-describedby={summaryId}
+      aria-keyshortcuts="ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight + - Home End Escape"
+      tabIndex={0}
+      data-chart-ready={ready ? 'true' : 'false'}
+      className="relative size-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+      onKeyDown={onKeyDown}
+      onBlur={() => controller?.clearCursor()}
+    >
+      <div ref={host} className="size-full" />
+      <p id={summaryId} className="sr-only">
+        {summary}
+      </p>
+      <div aria-live="polite" className="sr-only">
+        {announcement}
+      </div>
+      {context && <ChartContext.Provider value={context}>{children}</ChartContext.Provider>}
+    </div>
+  )
+}
+
+const NO_LINES: ReadonlyMap<string, string> = new Map()
+const EMPTY_REGISTRY = {
+  set() {},
+  delete() {},
+  getSnapshot: () => NO_LINES,
+  subscribe: () => () => {},
+}
+
+function markReady(store: StoreApi<ChartState>, ready: boolean) {
+  store.setState({ ready })
 }

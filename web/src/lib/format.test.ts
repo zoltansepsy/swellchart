@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { decimalsForTick, formatClock, formatPct, formatPrice } from '@/lib/format'
+import {
+  decimalsForTick,
+  formatClock,
+  formatPct,
+  formatPrice,
+  formatVolume,
+  priceFormatter,
+} from '@/lib/format'
 
 describe('decimalsForTick', () => {
   it.each([
@@ -46,5 +53,22 @@ describe('formatClock', () => {
   })
   it('survives a bad timestamp', () => {
     expect(formatClock('nope', now, 'UTC')).toBe('—')
+  })
+})
+
+describe('priceFormatter', () => {
+  it('keeps one formatter per decimals count', () => {
+    expect(priceFormatter(2)).toBe(priceFormatter(2))
+    expect(priceFormatter(2)).not.toBe(priceFormatter(0))
+    expect(priceFormatter(1).format(104250.55)).toBe('104,250.6')
+  })
+})
+
+describe('formatVolume', () => {
+  it('is compact', () => {
+    expect(formatVolume(1234)).toBe('1.2K')
+    expect(formatVolume(3_400_000)).toBe('3.4M')
+    expect(formatVolume(12)).toBe('12')
+    expect(formatVolume(null)).toBe('—')
   })
 })

@@ -1,0 +1,65 @@
+# Chart overlays
+
+An overlay is a React component that is a **child of the chart** and draws on it: gaps and pivots
+(#18), scenarios (#21), the 2×2 grid's per-chart layers (#24), plan levels (#27). The chart owns the
+Lightweight Charts instance (`ChartController`); overlays reach it through `useChart()` and never
+create their own chart or touch its series options.
+
+## Two layers
+
+- **Series primitives** (`ISeriesPrimitive` on the candle series) draw things tied to price and
+  time: bands, lines, markers, labels on the price scale. Coordinates come from the series
+  (`priceToCoordinate`) and the time scale.
+- **Pane primitives** (`IPanePrimitive`) draw across a whole pane: titles, watermarks, pane-wide
+  guides.
+
+Primitives are plain classes with no React in them. A React wrapper attaches one with
+`useSeriesPrimitive(primitive)` or `usePanePrimitive(paneIndex, primitive)` (create the instance once
+with `useMemo`), which also detaches it on unmount and passes colour changes to its optional
+`applyColors(colors)`.
+
+## Adding an overlay (the steps)
+
+1. Write the primitive class (see `ZonePrimitive.ts`): `attached`, `detached`, `updateAllViews`,
+   `paneViews` (and `priceAxisViews` for scale tags).
+2. Take colours only from `ChartColors` (`colors.tone('target', 0.12)`), never hard-coded, so both
+   themes and the colour-blind palette work. Add a tone to `types.ts` and `colors.ts` only for a
+   new token.
+3. Write the React wrapper (see `ZoneOverlay.tsx`): `useSeriesPrimitive(useMemo(() => new X(), []))`,
+   then push data to it in an effect.
+4. Register what the chart's DOM needs:
+   - `useReadoutSlot('invalidation' | 'target' | 'gap', (ref) => ({ price, label? }) | null)`: the
+     readout shows the level and its signed distance from `ref` (the crosshair's price, else the
+     current price). Providers are kept per caller (slot and owner), so a CME-gap overlay and an FVG
+     overlay can both fill `'gap'`: the readout shows the nearest level, and unmounting one removes
+     only its own provider.
+   - `usePriceTags(owner, tags)`: price-scale tags. Priorities: invalidation 40, nearest gap 30,
+     targets 20 and 19, plan levels 10. The layer merges equal prices, keeps only as many tags as
+     fit, and Lightweight Charts' `alignLabels` stacks the rest around the current price.
+   - `useSummaryLine(key, text)`: a sentence for the screen-reader summary.
+5. Pass the component as `overlays` to `ChartView`, or render it inside `PriceChart`.
+6. Add it to a story (`WithOverlays` in `ChartView.stories.tsx`) in both themes.
+
+## Rules
+
+- **Redraw only on change.** A data setter (`setZones`) compares its input and calls
+  `requestUpdate()` only when it changed. Do coordinate maths in `updateAllViews()`, which the chart
+  calls on every pan and zoom, and keep `draw()` cheap: no allocation in the loop.
+- **z-order:** zones at `'bottom'`, lines at `'normal'`, labels and titles at `'top'`.
+- **Hover:** return `{ externalId, zOrder, cursorStyle }` from `hitTest(x, y)`; hover arrives in
+  `param.hoveredInfo.objectId` on the crosshair callbacks.
+- **Return the same array** from `paneViews()` and `priceAxisViews()` until something changes;
+  Lightweight Charts caches by reference.
+- **Types:** the app cannot import `fancy-canvas` (pnpm's strict layout). Type a renderer's target
+  as `Parameters<IPrimitivePaneRenderer['draw']>[0]`. Series primitives are typed with
+  `SeriesAttachedParameter<Time, SeriesType>`.
+- **No canvas in jsdom.** Test the pure parts (selection, merging, maths) in vitest; check drawing in
+  Storybook and the screenshot tests.
+
+## Several charts (#24)
+
+Each `PriceChart` makes its own `ChartController` and its own store, registries and tag layer, so
+several charts can sit side by side. `controller.showCursorAt(time)` moves one chart's crosshair to
+the bar that contains `time` (the last bar opening at or before it), so charts on other timeframes
+can follow one crosshair: call it from the others' crosshair callbacks. It leaves the view alone;
+pass `{ scroll: true }` (the keyboard does) to scroll the bar into view.

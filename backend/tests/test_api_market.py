@@ -168,6 +168,26 @@ def test_candles_come_oldest_first_with_every_field(
     }
 
 
+def test_large_candle_pages_are_gzipped(
+    client: TestClient, store: MemoryCandleStore, trader: Headers
+) -> None:
+    fill(store, 300)
+    response = client.get(
+        "/candles",
+        params={"instrument": BINANCE.key, "tf": "1m", "limit": "300"},
+        headers={**trader, "Accept-Encoding": "gzip"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-encoding"] == "gzip"
+    # httpx has already decoded the body.
+    assert len(response.json()["candles"]) == 300
+
+
+def test_small_responses_are_not_compressed(client: TestClient, trader: Headers) -> None:
+    response = client.get("/health", headers={**trader, "Accept-Encoding": "gzip"})
+    assert "content-encoding" not in response.headers
+
+
 def test_the_latest_bars_are_returned_and_has_more_says_there_are_older_ones(
     client: TestClient, store: MemoryCandleStore, trader: Headers
 ) -> None:

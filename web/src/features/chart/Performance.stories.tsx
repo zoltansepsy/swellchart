@@ -1,0 +1,347 @@
+import { useEffect, useMemo, useState } from 'react'
+
+import { ChartView } from '@/features/chart/ChartView'
+import type { Bar } from '@/features/chart/candles'
+import { macd, rsi } from '@/features/chart/indicators'
+import { useChart } from '@/features/chart/overlays/hooks'
+import { createLiveTailStore } from '@/features/prices/liveTail'
+import { fixtureBars } from '@/test/candles'
+import { instruments, resetStores } from '@/test/fixtures'
+import { useUi } from '@/stores/ui'
+import preview from '../../../.storybook/preview'
+
+export interface FrameStats {
+  frames: number
+  medianMs: number
+  p95Ms: number
+  over25Ms: number
+}
+
+export interface TickStats {
+  count: number
+  syncMeanMs: number
+  syncMaxMs: number
+  paintMeanMs: number
+  paintMaxMs: number
+}
+
+export interface BenchResult {
+  panes: 'default' | 'all'
+  bars: number
+  firstSetDataMs: number
+  indicatorsMs: number
+  prependMs: number
+  prependedBars: number
+  /** Panning and zooming, no live ticks: the frames after the first. */
+  pan: FrameStats
+  /** The part of it under 1 px a bar (conflation on). */
+  panZoomedOut: FrameStats
+  /**
+   * Live ticks on a still view. `sync` is `setData` itself; `paint` is the frame that draws it
+   * (the draw is requested during `setData` and runs at the start of the next frame, so the
+   * frame the tick runs in measures only `sync`). `forming` ticks touch only the candles;
+   * `full` ticks (the first, and each new bar) push every series.
+   */
+  tick: { forming: TickStats; full: TickStats }
+  /** A stored bar replacing an older one: sync time and the frame that drew it. */
+  olderPatch: {
+    notConflatedSyncMs: number
+    notConflatedFrameMs: number
+    conflatedSyncMs: number
+    conflatedFrameMs: number
+  }
+  longTasks: number
+  longTaskMs: number
+}
+
+declare global {
+  interface Window {
+    __chartBench?: {
+      run(options?: { seconds?: number; panes?: 'default' | 'all' }): Promise<BenchResult>
+    }
+  }
+}
+
+const BARS = 50_000
+const OLDER = 5_000
+const all = () => fixtureBars({ count: BARS + OLDER, tf: '15m', volatility: 0.003 })
+
+function percentile(sorted: number[], p: number): number {
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0
+}
+
+function stats(deltas: number[]): FrameStats {
+  const sorted = [...deltas].sort((x, y) => x - y)
+  return {
+    frames: sorted.length,
+    medianMs: percentile(sorted, 0.5),
+    p95Ms: percentile(sorted, 0.95),
+    over25Ms: sorted.filter((d) => d > 25).length,
+  }
+}
+
+function tickStats(samples: { sync: number; paint: number }[]): TickStats {
+  const done = samples.filter((x) => !Number.isNaN(x.paint))
+  const mean = (xs: number[]) => xs.reduce((x, y) => x + y, 0) / Math.max(1, xs.length)
+  return {
+    count: done.length,
+    syncMeanMs: mean(done.map((x) => x.sync)),
+    syncMaxMs: Math.max(0, ...done.map((x) => x.sync)),
+    paintMeanMs: mean(done.map((x) => x.paint)),
+    paintMaxMs: Math.max(0, ...done.map((x) => x.paint)),
+  }
+}
+
+const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
+
+/** Calls `step(frame, delta)` on every animation frame for `ms`. */
+function frames(ms: number, step: (frame: number, delta: number) => void): Promise<void> {
+  return new Promise((resolve) => {
+    const begin = performance.now()
+    let last = begin
+    let frame = 0
+    const loop = (now: number) => {
+      step(frame++, now - last)
+      last = now
+      if (now - begin < ms) requestAnimationFrame(loop)
+      else resolve()
+    }
+    requestAnimationFrame(loop)
+  })
+}
+
+let runs = 0
+
+/**
+ * Registers `window.__chartBench`: sync timings, then a pan/zoom run without ticks, a run of live
+ * ticks on a still view, and an older-bar patch with and without conflation. It must run on the
+ * real clock (not Playwright's fake one): frame times are the point.
+ */
+function Bench({ history, older }: { history: readonly Bar[]; older: readonly Bar[] }) {
+  const { controller, chart } = useChart()
+  const [result, setResult] = useState<BenchResult | null>(null)
+
+  useEffect(() => {
+    const run = async ({
+      seconds = 4,
+      panes = 'all',
+    }: { seconds?: number; panes?: 'default' | 'all' } = {}): Promise<BenchResult> => {
+      const key = `bench-${++runs}`
+      useUi.setState({
+        panes:
+          panes === 'all'
+            ? { volume: true, rsi: true, macd: true }
+            : { volume: true, rsi: false, macd: false },
+      })
+      await nextFrame()
+      await nextFrame()
+
+      const closes = history.map((b) => b.close)
+      let t = performance.now()
+      rsi(closes)
+      macd(closes)
+      const indicatorsMs = performance.now() - t
+
+      t = performance.now()
+      controller.setData(key, [...history], [])
+      const firstSetDataMs = performance.now() - t
+
+      const full = [...older, ...history]
+      t = performance.now()
+      controller.setData(key, full, [])
+      const prependMs = performance.now() - t
+      await nextFrame()
+
+      const longTasks: number[] = []
+      const observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) longTasks.push(entry.duration)
+      })
+      try {
+        observer.observe({ entryTypes: ['longtask'] })
+      } catch {
+        // Not supported: no long-task numbers.
+      }
+
+      // Pan every frame; zoom between 2 and 12 px for the first 40% of the run, ramp down to
+      // 0.5 px (conflation: about 2,000 bars per 1,000 px) by 50% and stay there. Bar spacing is
+      // only set when it changes, as a real pan does not touch it.
+      const time = chart.timeScale()
+      const start = time.scrollPosition()
+      const deltas: { delta: number; spacing: number }[] = []
+      const begin = performance.now()
+      let applied = -1
+      await frames(seconds * 1000, (frame, delta) => {
+        const progress = (performance.now() - begin) / (seconds * 1000)
+        const spacing =
+          progress < 0.4
+            ? 7 + 5 * Math.sin(frame / 30)
+            : progress < 0.5
+              ? 0.5 + (3 - 0.5) * (1 - (progress - 0.4) / 0.1)
+              : 0.5
+        deltas.push({ delta, spacing })
+        time.scrollToPosition(start - frame * 2, false)
+        if (Math.abs(spacing - applied) > 0.005) {
+          time.applyOptions({ barSpacing: spacing })
+          applied = spacing
+        }
+      })
+      const pan = stats(deltas.slice(1).map((f) => f.delta))
+      const panZoomedOut = stats(
+        deltas
+          .slice(1)
+          .filter((f) => f.spacing < 1)
+          .map((f) => f.delta),
+      )
+
+      // Live ticks on a still view, at 3 px a bar: every 30 frames the forming bar changes (a new
+      // bar every 4th tick). The first tick pushes every series; later ones only the candles,
+      // until the throttle (5 s) lets the others follow.
+      time.applyOptions({ barSpacing: 3 })
+      time.scrollToRealTime()
+      await nextFrame()
+      // The streamed bars, as the live tail store holds them: the forming bar is the last.
+      let tails: Bar[] = [full[full.length - 1]!]
+      const samples: { sync: number; paint: number; full: boolean; frame: number }[] = []
+      let first = true
+      await frames(7000, (frame, delta) => {
+        // `delta` is the previous frame's length: the draw a tick requested in frame k is frame
+        // k + 1, whose length arrives in frame k + 2.
+        const last = samples[samples.length - 1]
+        if (last && Number.isNaN(last.paint) && frame === last.frame + 2) last.paint = delta
+        if (frame % 30 !== 10) return
+        const forming = tails[tails.length - 1]!
+        if (frame % 120 === 10) {
+          tails = [
+            ...tails,
+            { ...forming, time: (forming.time + 900) as Bar['time'], open: forming.close },
+          ]
+        }
+        const now = tails[tails.length - 1]!
+        tails = [
+          ...tails.slice(0, -1),
+          { ...now, close: now.close * (1 + Math.sin(frame) * 0.0005), volume: now.volume + 1 },
+        ]
+        const t0 = performance.now()
+        controller.setData(key, full, tails)
+        samples.push({
+          sync: performance.now() - t0,
+          paint: NaN,
+          full: first || frame % 120 === 10,
+          frame,
+        })
+        first = false
+      })
+
+      // A stored bar replacing an older one (as when the closed bar arrives from the server).
+      const patchOlder = async (spacing: number) => {
+        time.applyOptions({ barSpacing: spacing })
+        await nextFrame()
+        await nextFrame()
+        const target = tails.length - 3
+        tails = tails.map((b, i) => (i === target ? { ...b, close: b.close * 1.001 } : b))
+        const t0 = performance.now()
+        controller.setData(key, full, tails)
+        const syncMs = performance.now() - t0
+        const frameStart = performance.now()
+        await nextFrame()
+        return { syncMs, frameMs: performance.now() - frameStart }
+      }
+      const open = await patchOlder(3)
+      const closed = await patchOlder(0.5)
+      observer.disconnect()
+
+      const r: BenchResult = {
+        panes,
+        bars: controller.barCount,
+        firstSetDataMs,
+        indicatorsMs,
+        prependMs,
+        prependedBars: older.length,
+        pan,
+        panZoomedOut,
+        tick: {
+          forming: tickStats(samples.filter((x) => !x.full)),
+          full: tickStats(samples.filter((x) => x.full)),
+        },
+        olderPatch: {
+          notConflatedSyncMs: open.syncMs,
+          notConflatedFrameMs: open.frameMs,
+          conflatedSyncMs: closed.syncMs,
+          conflatedFrameMs: closed.frameMs,
+        },
+        longTasks: longTasks.length,
+        longTaskMs: longTasks.reduce((x, y) => x + y, 0),
+      }
+      setResult(r)
+      return r
+    }
+    window.__chartBench = { run }
+    return () => {
+      delete window.__chartBench
+    }
+  }, [controller, chart, history, older])
+
+  return (
+    <div className="absolute right-20 bottom-12 z-10 flex max-w-xs flex-col gap-2 rounded-md bg-chart-background/90 p-2 text-xs">
+      <button
+        type="button"
+        className="rounded-md border px-2 py-1"
+        onClick={() => void window.__chartBench?.run()}
+      >
+        Run benchmark
+      </button>
+      {result && <pre data-testid="bench-result">{JSON.stringify(result, null, 2)}</pre>}
+    </div>
+  )
+}
+
+function FiftyThousand() {
+  const panes = useUi((s) => s.panes)
+  const data = useMemo(() => {
+    const bars = all()
+    return { older: bars.slice(0, OLDER), history: bars.slice(OLDER) }
+  }, [])
+  const [store] = useState(createLiveTailStore)
+  return (
+    <div className="h-dvh">
+      <ChartView
+        instrument={instruments[0]!}
+        timeframe="15m"
+        candles={{
+          key: 'perf',
+          status: 'success',
+          error: null,
+          history: data.history,
+          recent: [],
+          hasOlder: true,
+          loadingOlder: false,
+          olderError: null,
+          loadOlder: () => {},
+          retry: () => {},
+          refreshRecent: () => {},
+        }}
+        live={{ store, status: 'unavailable' }}
+        panes={panes}
+        feedStale={false}
+        overlays={<Bench history={data.history} older={data.older} />}
+      />
+    </div>
+  )
+}
+
+const meta = preview.meta({
+  title: 'Chart/Performance',
+  component: ChartView,
+  parameters: { layout: 'fullscreen' },
+  beforeEach: () => {
+    resetStores()
+    useUi.setState({
+      instrument: instruments[0]!.key,
+      timeframe: '15m',
+      panes: { volume: true, rsi: true, macd: true },
+    })
+  },
+})
+
+/** 50,000 15m bars with every pane on. Not screenshotted; `pnpm perf:chart` measures it. */
+export const FiftyThousandBars = meta.story({ render: () => <FiftyThousand /> })

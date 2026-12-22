@@ -9,13 +9,36 @@ export function decimalsForTick(tick: number): number {
   return Math.max(0, fraction - e)
 }
 
+const priceFormats = new Map<number, Intl.NumberFormat>()
+
+/** One cached formatter per decimals count: the chart formats thousands of axis labels. */
+export function priceFormatter(decimals: number): Intl.NumberFormat {
+  let format = priceFormats.get(decimals)
+  if (!format) {
+    format = new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    })
+    priceFormats.set(decimals, format)
+  }
+  return format
+}
+
 /** Prices as 104,250.50: comma grouping, full stop decimals, until a display setting exists. */
 export function formatPrice(value: number | null | undefined, decimals: number): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(value)
+  return priceFormatter(decimals).format(value)
+}
+
+const volumeFormat = new Intl.NumberFormat('en-US', {
+  notation: 'compact',
+  maximumFractionDigits: 1,
+})
+
+/** Compact volume: 1.2K, 3.4M. */
+export function formatVolume(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
+  return volumeFormat.format(value)
 }
 
 /** Signed percentage: +1.23% or −0.50% (a true minus sign). */

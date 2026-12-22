@@ -1,0 +1,35 @@
+import { createStore, type StoreApi } from 'zustand/vanilla'
+
+import type { Bar } from '@/features/chart/candles'
+import type { SummaryStats } from '@/features/chart/summary'
+
+export interface Snapshot {
+  index: number
+  bar: Bar
+  prevClose: number | null
+  rsi: number | null
+  macd: { macd: number; signal: number; hist: number } | null
+}
+
+export interface ChartState {
+  /** The newest bar. */
+  latest: Snapshot | null
+  /** The bar under the crosshair, or null when there is none. */
+  crosshair: Snapshot | null
+  /** The price under the crosshair when it is in the price pane. */
+  crosshairPrice: number | null
+  stats: SummaryStats | null
+  /** The first data, the colours and the font are in. */
+  ready: boolean
+}
+
+/** One store per chart (several charts can coexist, e.g. the 2×2 grid). */
+export function createChartStore(): StoreApi<ChartState> {
+  return createStore<ChartState>(() => ({
+    latest: null,
+    crosshair: null,
+    crosshairPrice: null,
+    stats: null,
+    ready: false,
+  }))
+}

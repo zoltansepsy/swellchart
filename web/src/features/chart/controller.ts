@@ -1,0 +1,914 @@
+import {
+  CandlestickSeries,
+  ColorType,
+  CrosshairMode,
+  HistogramSeries,
+  LineSeries,
+  LineStyle,
+  createChart,
+  type IChartApi,
+  type ISeriesApi,
+  type MouseEventParams,
+  type Logical,
+  type Time,
+  type TickMarkType,
+  type UTCTimestamp,
+} from 'lightweight-charts'
+import type { StoreApi } from 'zustand/vanilla'
+
+import { currentBarSpacing } from '@/features/chart/barSpacing'
+import { NEAR_START_BARS, type Bar } from '@/features/chart/candles'
+import type { ChartState, Snapshot } from '@/features/chart/chartStore'
+import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
+import { createCandleFeed, type FeedChange } from '@/features/chart/feed'
+import { MacdState, RsiState } from '@/features/chart/indicators'
+import type { ChartAction } from '@/features/chart/keyboard'
+import { PaneTitlePrimitive } from '@/features/chart/overlays/PaneTitlePrimitive'
+import { PriceTagLayer } from '@/features/chart/overlays/priceTags'
+import { createRegistry, type Registry } from '@/features/chart/overlays/registry'
+import type { ReadoutEntry } from '@/features/chart/overlays/types'
+import { describeBar } from '@/features/chart/readout'
+import type { SummaryStats } from '@/features/chart/summary'
+import { formatBarTime, formatTick, usesUtcDates } from '@/features/chart/timeFormat'
+import type { Timeframe } from '@/lib/contract'
+import { priceFormatter } from '@/lib/format'
+import type { ChartPane } from '@/stores/ui'
+
+export interface InstrumentConfig {
+  decimals: number
+  tickSize: number
+  timeframe: Timeframe
+}
+
+export interface ControllerOptions {
+  container: HTMLElement
+  colors: ChartColors
+  config: InstrumentConfig
+  store: StoreApi<ChartState>
+  /** Called when the view comes near the oldest loaded bar. */
+  onNearStart: () => void
+  /** Called with the sentence to announce when the keyboard reads a bar. */
+  onAnnounce: (text: string) => void
+}
+
+/** A forming bar's volume, RSI and MACD are pushed at most this often (the candles always are). */
+const TAIL_THROTTLE_MS = 5000
+/** More changed bars than this are reloaded with `setData` instead of historical updates. */
+const MAX_HISTORICAL_UPDATES = 64
+
+const PANE = { price: 0, volume: 1, rsi: 2, macd: 3 } as const
+const MAX_BAR_SPACING = 50
+const SUMMARY_BARS = 50
+
+function candleItem(bar: Bar, colors: ChartColors) {
+  if (!bar.spike) return bar
+  return { ...bar, color: colors.warning, wickColor: colors.warning, borderColor: colors.warning }
+}
+
+function volumeItem(bar: Bar, colors: ChartColors) {
+  return {
+    time: bar.time,
+    value: bar.volume,
+    color: bar.close >= bar.open ? colors.bullFill : colors.bearFill,
+  }
+}
+
+/**
+ * The only code that drives Lightweight Charts: panes, series, feeding, colours, the crosshair
+ * and the keyboard. React passes it data and reads the per-chart store; it never holds bars.
+ * `destroy()` is idempotent (StrictMode mounts twice).
+ */
+export class ChartController {
+  readonly chart: IChartApi
+  readonly candles: ISeriesApi<'Candlestick'>
+  readonly store: StoreApi<ChartState>
+  readonly readoutSlots: Registry<string, ReadoutEntry> = createRegistry()
+  readonly summaryLines: Registry<string, string> = createRegistry()
+  readonly tags: PriceTagLayer
+
+  private readonly volume: ISeriesApi<'Histogram'>
+  private readonly rsiLine: ISeriesApi<'Line'>
+  private readonly macdHist: ISeriesApi<'Histogram'>
+  private readonly macdLine: ISeriesApi<'Line'>
+  private readonly signalLine: ISeriesApi<'Line'>
+  private readonly feed = createCandleFeed()
+  private readonly titles: PaneTitlePrimitive[] = []
+  private colors: ChartColors
+  private config: InstrumentConfig
+  private panes: Record<ChartPane, boolean> = { volume: true, rsi: false, macd: false }
+  private rsiState: RsiState | null = null
+  private macdState: MacdState | null = null
+  private legendBottom = 0
+  private appliedTop = -1
+  /** Volume, RSI and MACD updates for the forming bar wait here (see `deferTail`). */
+  private pendingFrom: number | null = null
+  private pendingTimer: ReturnType<typeof setTimeout> | null = null
+  private lastTailFlush = -Infinity
+  private cursorTime: number | null = null
+  private crosshairPrice: number | null = null
+  private pending: MouseEventParams | null = null
+  private frame = 0
+  private destroyed = false
+  private keyboardCursor = false
+  private hasOlder = true
+  private hasData = false
+  private readonly onNearStart: () => void
+  private readonly onAnnounce: (text: string) => void
+
+  constructor(opts: ControllerOptions) {
+    this.colors = opts.colors
+    this.config = opts.config
+    this.store = opts.store
+    this.onNearStart = opts.onNearStart
+    this.onAnnounce = opts.onAnnounce
+    const c = opts.colors
+
+    this.chart = createChart(opts.container, {
+      autoSize: true,
+      layout: {
+        background: { type: ColorType.Solid, color: c.background },
+        textColor: c.text,
+        fontFamily: CHART_FONT,
+        fontSize: 12,
+        // Required by the Lightweight Charts licence (spec: Chart design).
+        attributionLogo: true,
+        panes: {
+          enableResize: true,
+          separatorColor: c.border,
+          separatorHoverColor: c.tone('accent', 0.2),
+        },
+      },
+      grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
+      crosshair: this.crosshairOptions(c),
+      rightPriceScale: { borderColor: c.border },
+      timeScale: {
+        borderColor: c.border,
+        rightOffset: 4,
+        barSpacing: 7,
+        enableConflation: true,
+        timeVisible: !usesUtcDates(opts.config.timeframe),
+        fixLeftEdge: false,
+        tickMarkFormatter: (time: Time, type: TickMarkType) => this.tick(time as number, type),
+      },
+      localization: { timeFormatter: (time: number) => this.crosshairTime(time) },
+    })
+
+    this.candles = this.chart.addSeries(
+      CandlestickSeries,
+      {
+        ...this.candleOptions(c),
+        priceFormat: this.priceFormat(),
+        lastValueVisible: true,
+        priceLineVisible: true,
+        priceLineStyle: LineStyle.Dotted,
+      },
+      PANE.price,
+    )
+    this.candles.priceScale().applyOptions({ scaleMargins: { top: 0.18, bottom: 0.08 } })
+
+    this.volume = this.chart.addSeries(
+      HistogramSeries,
+      { priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false },
+      PANE.volume,
+    )
+    this.rsiLine = this.chart.addSeries(
+      LineSeries,
+      {
+        color: c.indicator,
+        lineWidth: 1,
+        lastValueVisible: false,
+        priceLineVisible: false,
+        priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+        autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
+      },
+      PANE.rsi,
+    )
+    // Small margins keep the axis within 0 to 100 (the default 20% reads up to 120).
+    this.rsiLine.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: 0.06 } })
+    for (const price of [70, 30]) {
+      this.rsiLine.createPriceLine({
+        price,
+        color: c.guide,
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: '',
+      })
+    }
+    this.macdHist = this.chart.addSeries(
+      HistogramSeries,
+      {
+        lastValueVisible: false,
+        priceLineVisible: false,
+        priceFormat: this.macdFormat(),
+      },
+      PANE.macd,
+    )
+    this.macdHist.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: 0.16 } })
+    this.macdLine = this.chart.addSeries(
+      LineSeries,
+      {
+        color: c.indicator,
+        lineWidth: 1,
+        lastValueVisible: false,
+        priceLineVisible: false,
+        priceFormat: this.macdFormat(),
+      },
+      PANE.macd,
+    )
+    this.signalLine = this.chart.addSeries(
+      LineSeries,
+      {
+        color: c.indicatorSignal,
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        lastValueVisible: false,
+        priceLineVisible: false,
+        priceFormat: this.macdFormat(),
+      },
+      PANE.macd,
+    )
+
+    const panes = this.chart.panes()
+    panes[PANE.price]?.setStretchFactor(3)
+    for (const [index, text] of [
+      [PANE.volume, 'Volume'],
+      [PANE.rsi, 'RSI 14'],
+      [PANE.macd, 'MACD 12 26 9'],
+    ] as const) {
+      const pane = panes[index]
+      if (!pane) continue
+      pane.setStretchFactor(1)
+      const title = new PaneTitlePrimitive(text, c.text)
+      this.titles.push(title)
+      pane.attachPrimitive(title)
+    }
+    // The price pane's height changes with the window and with separator drags; the top margin
+    // is a fraction of it, so it is re-derived whenever the pane is laid out again.
+    panes[PANE.price]?.attachPrimitive({
+      paneViews: () => [],
+      updateAllViews: () => this.applyTopMargin(),
+    })
+    this.applyPaneVisibility()
+
+    this.tags = new PriceTagLayer(
+      () => this.colors,
+      () => {
+        const format = priceFormatter(this.config.decimals)
+        return (price) => format.format(price)
+      },
+      () => this.feed.data().at(-1)?.close ?? null,
+    )
+    this.candles.attachPrimitive(this.tags)
+
+    this.chart.subscribeCrosshairMove(this.onCrosshair)
+    this.chart.timeScale().subscribeVisibleLogicalRangeChange(this.onRange)
+  }
+
+  // ---- options -------------------------------------------------------------------------------
+
+  private crosshairOptions(c: ChartColors) {
+    const line = { color: c.crosshair, labelBackgroundColor: c.crosshairLabel }
+    return { mode: CrosshairMode.Normal, vertLine: line, horzLine: line }
+  }
+
+  private candleOptions(c: ChartColors) {
+    return {
+      upColor: c.bull,
+      downColor: c.bear,
+      wickUpColor: c.bull,
+      wickDownColor: c.bear,
+      borderVisible: false,
+    }
+  }
+
+  private priceFormat() {
+    const format = priceFormatter(this.config.decimals)
+    return {
+      type: 'custom' as const,
+      minMove: this.config.tickSize,
+      formatter: (price: number) => format.format(price),
+    }
+  }
+
+  private macdFormat() {
+    return {
+      type: 'price' as const,
+      precision: Math.max(2, this.config.decimals),
+      minMove: Math.pow(10, -Math.max(2, this.config.decimals)),
+    }
+  }
+
+  private tick(time: number, type: TickMarkType): string {
+    return formatTick(time, type, this.config.timeframe)
+  }
+
+  private crosshairTime(time: number): string {
+    return formatBarTime(time, this.config.timeframe)
+  }
+
+  // ---- configuration -------------------------------------------------------------------------
+
+  /** A different instrument or timeframe: formats and the time axis follow. */
+  configure(config: InstrumentConfig) {
+    const old = this.config
+    this.config = config
+    if (config.decimals !== old.decimals || config.tickSize !== old.tickSize) {
+      this.candles.applyOptions({ priceFormat: this.priceFormat() })
+      for (const s of [this.macdHist, this.macdLine, this.signalLine]) {
+        s.applyOptions({ priceFormat: this.macdFormat() })
+      }
+      this.tags.invalidate()
+    }
+    if (config.timeframe !== old.timeframe) {
+      this.chart.applyOptions({
+        timeScale: { timeVisible: !usesUtcDates(config.timeframe) },
+      })
+    }
+  }
+
+  setHasOlder(hasOlder: boolean) {
+    this.hasOlder = hasOlder
+    this.chart.timeScale().applyOptions({ fixLeftEdge: !hasOlder })
+  }
+
+  applyColors(colors: ChartColors) {
+    if (this.destroyed) return
+    this.colors = colors
+    this.chart.applyOptions({
+      layout: {
+        background: { type: ColorType.Solid, color: colors.background },
+        textColor: colors.text,
+        panes: {
+          enableResize: true,
+          separatorColor: colors.border,
+          separatorHoverColor: colors.tone('accent', 0.2),
+        },
+      },
+      grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
+      crosshair: this.crosshairOptions(colors),
+      rightPriceScale: { borderColor: colors.border },
+      timeScale: { borderColor: colors.border },
+    })
+    this.candles.applyOptions(this.candleOptions(colors))
+    this.rsiLine.applyOptions({ color: colors.indicator })
+    for (const line of this.rsiLine.priceLines()) line.applyOptions({ color: colors.guide })
+    this.macdLine.applyOptions({ color: colors.indicator })
+    this.signalLine.applyOptions({ color: colors.indicatorSignal })
+    for (const title of this.titles) title.applyColors(colors)
+    this.tags.invalidate()
+    // Per-item colours depend on the theme.
+    if (this.hasData) {
+      this.setCandleData()
+      if (this.panes.volume) this.setVolumeData()
+      if (this.panes.macd) this.setMacdData()
+    }
+  }
+
+  /** Re-measures the canvas text once the real font has loaded. */
+  reapplyFont() {
+    if (!this.destroyed) this.chart.applyOptions({ layout: { fontFamily: CHART_FONT } })
+  }
+
+  // ---- panes ---------------------------------------------------------------------------------
+
+  setPanes(panes: Record<ChartPane, boolean>) {
+    const before = this.panes
+    this.panes = panes
+    this.applyPaneVisibility()
+    // Pane heights change: the price scale's top margin follows on the next frame.
+    requestAnimationFrame(() => this.applyTopMargin())
+    if (!this.hasData) return
+    if (panes.volume && !before.volume) this.setVolumeData()
+    if (panes.rsi && !before.rsi) {
+      this.updateRsi(0)
+      this.setRsiData()
+    }
+    if (panes.macd && !before.macd) {
+      this.updateMacd(0)
+      this.setMacdData()
+    }
+    if (!panes.volume) this.volume.setData([])
+    if (!panes.rsi) {
+      this.rsiLine.setData([])
+      this.rsiState = null
+    }
+    if (!panes.macd) {
+      for (const s of [this.macdHist, this.macdLine, this.signalLine]) s.setData([])
+      this.macdState = null
+    }
+    this.refreshSnapshots()
+  }
+
+  /**
+   * The legend's bottom edge in pixels, from the top of the chart. The price scale's top margin
+   * follows it, so the newest candles are never under the legend (a phone's legend is up to four
+   * lines tall).
+   */
+  setLegendBottom(px: number) {
+    this.legendBottom = px
+    this.applyTopMargin()
+  }
+
+  private applyTopMargin() {
+    if (this.destroyed) return
+    const height = this.chart.paneSize(PANE.price).height
+    if (height <= 0) return
+    const top = this.legendBottom > 0 ? (this.legendBottom + 8) / height : 0.18
+    const clamped = Math.min(0.6, Math.max(0.1, top))
+    // Applying options re-lays the pane out, which calls this again: stop when nothing changed.
+    if (Math.abs(clamped - this.appliedTop) < 0.0005) return
+    this.appliedTop = clamped
+    this.candles.priceScale().applyOptions({ scaleMargins: { top: clamped, bottom: 0.08 } })
+  }
+
+  private applyPaneVisibility() {
+    const panes = this.chart.panes()
+    panes[PANE.volume]?.setVisible(this.panes.volume)
+    panes[PANE.rsi]?.setVisible(this.panes.rsi)
+    panes[PANE.macd]?.setVisible(this.panes.macd)
+  }
+
+  // ---- data ----------------------------------------------------------------------------------
+
+  /** Pushes the merged data; only what changed reaches the series. */
+  setData(key: string, history: readonly Bar[], tail: readonly Bar[]) {
+    if (this.destroyed) return
+    const change = this.feed.sync(key, history, tail)
+    if (change.kind === 'none') return
+    if (change.kind === 'full') this.applyFull(change)
+    else this.applyPatch(change)
+    this.hasData = this.feed.data().length > 0
+    this.refreshSnapshots()
+  }
+
+  private applyFull(change: Extract<FeedChange, { kind: 'full' }>) {
+    if (change.keyChanged) this.cursorTime = null
+    this.cancelPending()
+    this.setCandleData()
+    if (this.panes.volume) this.setVolumeData()
+    if (this.panes.rsi) {
+      this.updateRsi(0)
+      this.setRsiData()
+    }
+    if (this.panes.macd) {
+      this.updateMacd(0)
+      this.setMacdData()
+    }
+    if (change.keyChanged) {
+      this.chart.timeScale().resetTimeScale()
+      this.candles.priceScale().setAutoScale(true)
+    }
+    this.checkNearStart()
+  }
+
+  /**
+   * A patch updates the last bar and appends new ones with `update`; only the candles are pushed
+   * on a tick of the forming bar, the other series wait (`deferTail`). A change to an older bar
+   * (a stored bar replacing a streamed one, about once per bar close) is a historical update
+   * while the chart is not conflating, and reloads the affected series while it is:
+   * `update(…, true)` throws once bar spacing is under 1/devicePixelRatio.
+   */
+  private applyPatch(change: Extract<FeedChange, { kind: 'patch' }>) {
+    const data = this.feed.data()
+    const { changed, appendedFrom, oldLength } = change
+    const older = changed.some((i) => i < oldLength - 1)
+    const from = Math.min(changed[0] ?? Infinity, appendedFrom ?? Infinity)
+    // The indicator state is always kept current; only the series updates are deferred.
+    if (this.panes.rsi) this.updateRsi(from)
+    if (this.panes.macd) this.updateMacd(from)
+    const indices = [...changed]
+    if (appendedFrom !== null) for (let i = appendedFrom; i < data.length; i++) indices.push(i)
+
+    if (older && this.conflating()) {
+      this.cancelPending()
+      this.setCandleData()
+      if (this.panes.volume) this.setVolumeData()
+      if (this.panes.rsi) this.setRsiData()
+      if (this.panes.macd) this.setMacdData()
+      return
+    }
+    for (const i of indices) {
+      const bar = data[i]
+      // Only a bar the series already has can be updated historically; appended ones are new.
+      if (bar) this.candles.update(candleItem(bar, this.colors), older && i < oldLength)
+    }
+    if (!older && appendedFrom === null) {
+      this.deferTail(from)
+      return
+    }
+    // A bar closed or an older bar changed: bring the other series up to date now.
+    this.pendingFrom = Math.min(this.pendingFrom ?? Infinity, from)
+    this.flushTail(older, oldLength)
+  }
+
+  /** True while the chart draws under 1 px a bar on a physical pixel: no historical updates. */
+  private conflating(): boolean {
+    return currentBarSpacing(this.chart) < 1 / (globalThis.devicePixelRatio || 1)
+  }
+
+  /** Volume, RSI and MACD take a forming bar's ticks at most every `TAIL_THROTTLE_MS`. */
+  private deferTail(from: number) {
+    if (!this.panes.volume && !this.panes.rsi && !this.panes.macd) return
+    this.pendingFrom = Math.min(this.pendingFrom ?? Infinity, from)
+    const wait = this.lastTailFlush + TAIL_THROTTLE_MS - performance.now()
+    if (wait <= 0) {
+      this.flushTail(false, Infinity)
+    } else if (this.pendingTimer === null) {
+      this.pendingTimer = setTimeout(() => {
+        this.pendingTimer = null
+        if (!this.destroyed) this.flushTail(false, Infinity)
+      }, wait)
+    }
+  }
+
+  private cancelPending() {
+    if (this.pendingTimer !== null) clearTimeout(this.pendingTimer)
+    this.pendingTimer = null
+    this.pendingFrom = null
+  }
+
+  /** Pushes the bars from `pendingFrom` on to volume, RSI and MACD. */
+  private flushTail(historical: boolean, oldLength: number) {
+    const from = this.pendingFrom
+    this.cancelPending()
+    if (from === null || !Number.isFinite(from)) return
+    this.lastTailFlush = performance.now()
+    const data = this.feed.data()
+    // Far more bars than a bar close can move: a reload is cheaper than that many updates.
+    const reload = historical && data.length - from > MAX_HISTORICAL_UPDATES
+    if (this.panes.volume) {
+      if (reload) this.setVolumeData()
+      else
+        for (let i = from; i < data.length; i++) {
+          const bar = data[i]
+          if (bar) this.volume.update(volumeItem(bar, this.colors), historical && i < oldLength)
+        }
+    }
+    if (this.panes.rsi) {
+      if (reload) this.setRsiData()
+      else for (let i = from; i < data.length; i++) this.updateRsiAt(i, historical && i < oldLength)
+    }
+    if (this.panes.macd) {
+      if (reload) this.setMacdData()
+      else
+        for (let i = from; i < data.length; i++) this.updateMacdAt(i, historical && i < oldLength)
+    }
+  }
+
+  private setCandleData() {
+    const data = this.feed.data()
+    const colors = this.colors
+    this.candles.setData(data.map((b) => candleItem(b, colors)))
+  }
+
+  private setVolumeData() {
+    const colors = this.colors
+    this.volume.setData(this.feed.data().map((b) => volumeItem(b, colors)))
+  }
+
+  /** Recomputes RSI from bar `from` on (everything when the state is new). */
+  private updateRsi(from: number) {
+    const data = this.feed.data()
+    const close = (i: number) => data[i]!.close
+    if (!this.rsiState) {
+      this.rsiState = new RsiState()
+      from = 0
+    }
+    this.rsiState.update(close, data.length, from)
+  }
+
+  private updateMacd(from: number) {
+    const data = this.feed.data()
+    const close = (i: number) => data[i]!.close
+    if (!this.macdState) {
+      this.macdState = new MacdState()
+      from = 0
+    }
+    this.macdState.update(close, data.length, from)
+  }
+
+  private setRsiData() {
+    const data = this.feed.data()
+    const values = this.rsiState?.values
+    if (!values) return
+    const out: { time: UTCTimestamp; value: number }[] = []
+    for (let i = 0; i < data.length; i++) {
+      const v = values[i]!
+      if (!Number.isNaN(v)) out.push({ time: data[i]!.time, value: v })
+    }
+    this.rsiLine.setData(out)
+  }
+
+  private setMacdData() {
+    const data = this.feed.data()
+    const m = this.macdState
+    if (!m) return
+    const line: { time: UTCTimestamp; value: number }[] = []
+    const signal: { time: UTCTimestamp; value: number }[] = []
+    const hist: { time: UTCTimestamp; value: number; color: string }[] = []
+    for (let i = 0; i < data.length; i++) {
+      const time = data[i]!.time
+      if (!Number.isNaN(m.macd[i]!)) line.push({ time, value: m.macd[i]! })
+      if (!Number.isNaN(m.signal[i]!)) signal.push({ time, value: m.signal[i]! })
+      const h = m.hist[i]!
+      if (!Number.isNaN(h)) {
+        hist.push({ time, value: h, color: h >= 0 ? this.colors.bullFill : this.colors.bearFill })
+      }
+    }
+    this.macdLine.setData(line)
+    this.signalLine.setData(signal)
+    this.macdHist.setData(hist)
+  }
+
+  private updateRsiAt(index: number, historical = false) {
+    const time = this.feed.data()[index]?.time
+    const v = this.rsiState?.values[index]
+    if (time !== undefined && v !== undefined && !Number.isNaN(v)) {
+      this.rsiLine.update({ time, value: v }, historical)
+    }
+  }
+
+  private updateMacdAt(index: number, historical = false) {
+    const time = this.feed.data()[index]?.time
+    const m = this.macdState
+    if (time === undefined || !m) return
+    if (!Number.isNaN(m.macd[index]!))
+      this.macdLine.update({ time, value: m.macd[index]! }, historical)
+    if (!Number.isNaN(m.signal[index]!))
+      this.signalLine.update({ time, value: m.signal[index]! }, historical)
+    const h = m.hist[index]!
+    if (!Number.isNaN(h)) {
+      this.macdHist.update(
+        { time, value: h, color: h >= 0 ? this.colors.bullFill : this.colors.bearFill },
+        historical,
+      )
+    }
+  }
+
+  // ---- snapshots and crosshair ---------------------------------------------------------------
+
+  private snapshotAt(index: number): Snapshot | null {
+    const data = this.feed.data()
+    const bar = data[index]
+    if (!bar) return null
+    const m = this.macdState
+    const r = this.rsiState?.values[index]
+    const mv = m?.macd[index]
+    const sv = m?.signal[index]
+    const hv = m?.hist[index]
+    return {
+      index,
+      bar,
+      prevClose: data[index - 1]?.close ?? null,
+      rsi: r !== undefined && !Number.isNaN(r) ? r : null,
+      macd:
+        m && mv !== undefined && sv !== undefined && hv !== undefined && !Number.isNaN(sv)
+          ? { macd: mv, signal: sv, hist: hv }
+          : null,
+    }
+  }
+
+  private indexOfTime(time: number): number {
+    const data = this.feed.data()
+    let lo = 0
+    let hi = data.length - 1
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      const t = data[mid]!.time
+      if (t === time) return mid
+      if (t < time) lo = mid + 1
+      else hi = mid - 1
+    }
+    return -1
+  }
+
+  /** The bar containing `time`: the last bar that opens at or before it, or -1. */
+  private indexAtOrBefore(time: number): number {
+    const data = this.feed.data()
+    let lo = 0
+    let hi = data.length - 1
+    let found = -1
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if (data[mid]!.time <= time) {
+        found = mid
+        lo = mid + 1
+      } else hi = mid - 1
+    }
+    return found
+  }
+
+  private stats(): SummaryStats | null {
+    const data = this.feed.data()
+    const last = data[data.length - 1]
+    const first = data[0]
+    if (!last || !first) return null
+    let low = Infinity
+    let high = -Infinity
+    for (let i = Math.max(0, data.length - SUMMARY_BARS); i < data.length; i++) {
+      low = Math.min(low, data[i]!.low)
+      high = Math.max(high, data[i]!.high)
+    }
+    return {
+      count: data.length,
+      firstTime: first.time,
+      lastTime: last.time,
+      lastClose: last.close,
+      prevClose: data[data.length - 2]?.close ?? null,
+      low,
+      high,
+    }
+  }
+
+  private refreshSnapshots() {
+    const data = this.feed.data()
+    const crosshairIndex = this.cursorTime === null ? -1 : this.indexOfTime(this.cursorTime)
+    this.store.setState({
+      latest: this.snapshotAt(data.length - 1),
+      crosshair: crosshairIndex >= 0 ? this.snapshotAt(crosshairIndex) : null,
+      crosshairPrice: crosshairIndex >= 0 ? this.crosshairPrice : null,
+      stats: this.stats(),
+    })
+  }
+
+  private readonly onCrosshair = (param: MouseEventParams) => {
+    this.pending = param
+    if (this.frame) return
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0
+      const p = this.pending
+      this.pending = null
+      if (p && !this.destroyed) this.applyCrosshair(p)
+    })
+  }
+
+  private applyCrosshair(param: MouseEventParams) {
+    const data = this.feed.data()
+    let time: number | null = null
+    let price: number | null = null
+    if (param.point !== undefined && param.logical !== undefined && data.length > 0) {
+      const index = Math.min(data.length - 1, Math.max(0, Math.round(param.logical)))
+      time = data[index]!.time
+      if (param.paneIndex === PANE.price) price = this.candles.coordinateToPrice(param.point.y)
+    } else if (param.time !== undefined && this.keyboardCursor) {
+      // The keyboard's own crosshair: keep it.
+      return
+    }
+    if (time === this.cursorTime && price === this.crosshairPrice) return
+    this.cursorTime = time
+    this.crosshairPrice = price
+    this.keyboardCursor = false
+    this.refreshSnapshots()
+  }
+
+  /**
+   * Moves the crosshair to the bar that contains `time` (the last bar opening at or before it),
+   * so charts on other timeframes can follow one crosshair. The view scrolls to the bar only with
+   * `scroll: true` (the keyboard); synchronised charts leave their view alone.
+   */
+  showCursorAt(time: number, { scroll = false }: { scroll?: boolean } = {}) {
+    if (this.destroyed) return
+    const index = this.indexAtOrBefore(time)
+    const bar = this.feed.data()[index]
+    if (!bar) return
+    this.keyboardCursor = true
+    this.cursorTime = bar.time
+    this.crosshairPrice = null
+    this.chart.setCrosshairPosition(bar.close, bar.time, this.candles)
+    const range = scroll ? this.chart.timeScale().getVisibleLogicalRange() : null
+    if (range) {
+      const delta =
+        index < range.from + 1
+          ? index - range.from - 1
+          : index > range.to - 1
+            ? index - range.to + 1
+            : 0
+      if (delta !== 0) {
+        this.chart
+          .timeScale()
+          .setVisibleLogicalRange({ from: range.from + delta, to: range.to + delta })
+      }
+    }
+    this.refreshSnapshots()
+  }
+
+  clearCursor() {
+    this.cursorTime = null
+    this.crosshairPrice = null
+    this.keyboardCursor = false
+    if (this.destroyed) return
+    this.chart.clearCrosshairPosition()
+    this.refreshSnapshots()
+  }
+
+  // ---- keyboard ------------------------------------------------------------------------------
+
+  act(action: ChartAction) {
+    if (this.destroyed) return
+    const data = this.feed.data()
+    const time = this.chart.timeScale()
+    switch (action.type) {
+      case 'cursor': {
+        if (data.length === 0) return
+        // The cursor starts at the latest bar; after that each key moves it by one.
+        const from = this.cursorTime === null ? -1 : this.indexOfTime(this.cursorTime)
+        const next =
+          from === -1 ? data.length - 1 : Math.min(data.length - 1, Math.max(0, from + action.step))
+        const bar = data[next]
+        if (!bar) return
+        this.showCursorAt(bar.time, { scroll: true })
+        this.announce(next)
+        return
+      }
+      case 'pan': {
+        const range = time.getVisibleLogicalRange()
+        const visible = range ? range.to - range.from : 50
+        const step = Math.max(1, Math.round(visible * 0.1))
+        time.scrollToPosition(time.scrollPosition() + action.dir * step, false)
+        return
+      }
+      case 'zoom': {
+        const spacing = currentBarSpacing(this.chart)
+        const min = time.options().minBarSpacing
+        const next = action.dir === 1 ? spacing * 1.25 : spacing / 1.25
+        time.applyOptions({ barSpacing: Math.min(MAX_BAR_SPACING, Math.max(min, next)) })
+        return
+      }
+      case 'home': {
+        if (data.length === 0) return
+        const range = time.getVisibleLogicalRange()
+        const visible = range ? range.to - range.from : 50
+        time.setVisibleLogicalRange({ from: 0, to: visible })
+        this.showCursorAt(data[0]!.time)
+        this.announce(0)
+        return
+      }
+      case 'end':
+        if (data.length === 0) return
+        time.scrollToRealTime()
+        this.showCursorAt(data[data.length - 1]!.time)
+        this.announce(data.length - 1)
+        return
+      case 'escape':
+        this.clearCursor()
+        return
+    }
+  }
+
+  private announce(index: number) {
+    const data = this.feed.data()
+    const bar = data[index]
+    if (!bar) return
+    this.onAnnounce(
+      describeBar(bar, data[index - 1]?.close ?? null, this.config.decimals, this.config.timeframe),
+    )
+  }
+
+  // ---- older history -------------------------------------------------------------------------
+
+  private readonly onRange = () => this.checkNearStart()
+
+  private checkNearStart() {
+    if (this.destroyed || !this.hasOlder) return
+    const range = this.chart.timeScale().getVisibleLogicalRange()
+    if (!range) return
+    const info = this.candles.barsInLogicalRange(range)
+    if (info && info.barsBefore < NEAR_START_BARS) this.onNearStart()
+  }
+
+  /** The x coordinate of a time, or null when it is off the scale. */
+  timeToX(time: UTCTimestamp): number | null {
+    const index = this.chart.timeScale().timeToIndex(time, true)
+    return index === null
+      ? null
+      : this.chart.timeScale().logicalToCoordinate(index as unknown as Logical)
+  }
+
+  get decimals(): number {
+    return this.config.decimals
+  }
+
+  get timeframe(): Timeframe {
+    return this.config.timeframe
+  }
+
+  get currentColors(): ChartColors {
+    return this.colors
+  }
+
+  /** Last data, for tests and benchmarks. */
+  get barCount(): number {
+    return this.feed.data().length
+  }
+
+  destroy() {
+    if (this.destroyed) return
+    this.destroyed = true
+    if (this.frame) cancelAnimationFrame(this.frame)
+    this.cancelPending()
+    this.chart.unsubscribeCrosshairMove(this.onCrosshair)
+    this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(this.onRange)
+    this.chart.remove()
+  }
+}

@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router'
 
 import { AppShell } from '@/app/AppShell'
+import { RouteError } from '@/components/RouteError'
 import { RequireAuth } from '@/features/auth/RequireAuth'
 
 // Screens load on demand, so the sign-in page and app shell stay small (spec: UX quality bar).
@@ -42,7 +43,15 @@ export const routes: RouteObject[] = [
   },
   {
     element: <RequireAuth />,
-    children: [{ path: '/', element: <AppShell />, children: appScreens }],
+    children: [
+      {
+        path: '/',
+        element: <AppShell />,
+        errorElement: <RouteError />,
+        // A screen that throws shows the error inside the shell, not instead of the whole app.
+        children: [{ errorElement: <RouteError />, children: appScreens }],
+      },
+    ],
   },
 ]
 

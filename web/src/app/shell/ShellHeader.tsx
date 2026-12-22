@@ -5,6 +5,7 @@ import type { LayoutMode } from '@/app/layout'
 import { HeaderNav } from '@/app/shell/ScreenNav'
 import { TimeframePicker } from '@/app/shell/TimeframePicker'
 import { Button } from '@/components/ui/button'
+import { instrumentName, useInstruments } from '@/features/instruments/instruments'
 import { ConnectionStatus } from '@/features/live/ConnectionStatus'
 import { NotificationTray } from '@/features/live/NotificationTray'
 import { modKeyLabel } from '@/lib/platform'
@@ -23,11 +24,14 @@ function Logo({ withName }: { withName: boolean }) {
 function MarketButton({ onClick, pressed }: { onClick: () => void; pressed?: boolean }) {
   const instrument = useUi((s) => s.instrument)
   const timeframe = useUi((s) => s.timeframe)
-  const symbol = instrument?.split('@')[0] ?? 'Market'
+  const instruments = useInstruments()
+  // The venue too: Binance spot and the Bybit perpetual are both BTCUSDT.
+  const found = instruments.data?.find((i) => i.key === instrument)
+  const name = found ? instrumentName(found) : (instrument?.split('@')[0] ?? 'Market')
   return (
     <Button variant="ghost" size="sm" aria-pressed={pressed} onClick={onClick}>
-      <span className="price">
-        {symbol} · {timeframe}
+      <span className="price max-w-[16rem] truncate">
+        {name} · {timeframe}
       </span>
       <ChevronDown aria-hidden />
     </Button>

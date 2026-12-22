@@ -197,8 +197,8 @@ supabase test db
 ## Visual tests
 
 Playwright takes screenshots of the Storybook stories (the app shell at phone, tablet and desktop widths,
-the loading, empty and error states, the notification tray, a bottom sheet), in both themes and once in
-the colour-blind palette. The stories need no API or sign-in. The baselines are in
+the loading, empty and error states, the notification tray, a bottom sheet, the chart with its panes, overlays
+and states), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:
@@ -207,6 +207,20 @@ the colour-blind palette. The stories need no API or sign-in. The baselines are 
 - `corepack pnpm visual:docker` checks against the baselines in that image. CI runs the same in its
   `visual` job; when it fails, the job uploads a `playwright-report` artifact with the differences.
 - Always `--workers=2`: the machines are small.
+
+## Chart performance
+
+`cd web && corepack pnpm perf:chart` builds Storybook and runs `visual/perf.spec.ts` in the Playwright
+image on the real clock (not the fake one the screenshots use): 55,000 15m bars, with the default
+panes and then with every pane on. It pans and zooms down to 0.5 px a bar for 4 s without ticks, then
+applies live ticks on a still view, then patches an older bar with and without conflation, and prints
+`CHART_PERF {...}`. Only the pan and zoom frames are gated (at most 80% of frames over 25 ms, p95 at most 50 ms; the
+median sits on the 16.7 ms vsync cliff, so it is not gated); the cost of a tick (`setData` and the
+frame that paints it) and of an older-bar patch is recorded. A tick's cost is Lightweight Charts
+rebuilding each updated series over all loaded bars, so the chart pushes only the candles on a tick
+and the other series every 5 s (a tick still paints for about 40 ms, and a push of all series for
+up to about 190 ms, with 55,000 bars). The same benchmark runs by hand from the "Chart/Performance" story.
+Numbers are in `docs/decisions.md`.
 
 ## Schema changes
 
