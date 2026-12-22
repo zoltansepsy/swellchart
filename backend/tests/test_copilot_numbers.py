@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import time
 
 import pytest
@@ -226,6 +227,36 @@ FORMS: list[tuple[str, str, float]] = [
     ("between 96 and 97k", "between 94.9 and 95k", 95000),
     ("51.8-58.6%", "73.8-74.2%", 0.74),
     ("51.8 to 58.6%", "73.8 to 74.2%", 0.74),
+    # The second review's table: a mask or a gap between the number and its unit.
+    ("Since December 88k has held", "Since December 95k has held", 95000),
+    ("above May 87k", "above May 95k", 95000),
+    ("In March 62% of these gaps filled", "In March 74% of these gaps filled", 0.74),
+    ("In May 5x volume", "In May 7x volume", 7.0),
+    ("a 4-to-1 reward", "a 6-to-1 reward", 6.0),
+    ("a reward of 4 to 1", "a reward of 6 to 1", 6.0),
+    ("4 times the risk", "6 times the risk", 6.0),
+    ("RRR of 7", "RRR of 6", 6.0),
+    ("leverage of 20", "leverage of 5", 5.0),
+    ("**62**%", "**74**%", 0.74),
+    ("62 (percent)", "74 (percent)", 0.74),
+    ("30m USDT traded", "40m USDT traded", 40e6),
+    (
+        "| Count | Relative likelihood (%) |\n|---|---|\n| Top | 62 |",
+        "| Count | Relative likelihood (%) |\n|---|---|\n| Top | 74 |",
+        0.74,
+    ),
+    ("| Leverage |\n| :-: |\n| 20 |", "| Leverage |\n| :-: |\n| 5 |", 5.0),
+    ("Count | R:R\n--- | ---\nTop | 7", "Count | R:R\n--- | ---\nTop | 6", 6.0),
+    # The same structures elsewhere.
+    ("62_%_", "74_%_", 0.74),
+    ("a 62-percent chance", "a 74-percent chance", 0.74),
+    ("likelihood (%): 62", "likelihood (%): 74", 0.74),
+    ("(62) %", "(74) %", 0.74),
+    ("May 62 percent", "May 74 percent", 0.74),
+    ("[gap 62%]", "[gap 74%]", 0.74),
+    ("12:30% of them", "12:74% of them", 0.74),
+    ("$ **97,250**", "$ **95,000**", 95000),
+    ("Dec 97,250 USDT", "Dec 95,000 USDT", 95000),
 ]
 
 
@@ -309,13 +340,93 @@ def test_an_argument_is_supported_exactly_when_small() -> None:
         "$",
         "x1",
         "1'000",
+        "**1** ",
+        "1m ",
+        "May 5 ",
+        "leverage of ",
+        "(%) |\n|-|\n| 1 |",
+        "one half ",
     ],
 )
 def test_the_longest_answer_is_quick_whatever_it_holds(unit: str) -> None:
     text = (unit * 20_000)[:20_000]
+    # The bound is for the check's own work, so a collection of what other tests left behind must
+    # not count, and the best of three runs rides out a busy machine.
+    gc.collect()
+    gc.disable()
+    try:
+        assert min(_seconds_to_check(text) for _ in range(3)) < 0.5
+    finally:
+        gc.enable()
+
+
+def _seconds_to_check(text: str) -> float:
     started = time.perf_counter()
     check(text, NumberPool())
-    assert time.perf_counter() - started < 0.5
+    return time.perf_counter() - started
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Since the 2022 low",
+        "below the 2021 high",
+        "from 2022 to 2025",
+        "this cycle (2022–2025)",
+        "Dec 20–22, 2026",
+        "20-22 December",
+        "Target 1 – 38.2%",
+        "Wave 4 – 38.2%",
+        "- 1 - 38.2% of the range",
+        "There are 5 BTC CME gaps",
+        "3 points to note",
+        "The relative likelihoods sum to 100%.",
+        "Nothing is 100% certain.",
+    ],
+)
+def test_wording_that_holds_no_figure(text: str) -> None:
+    pool = _pool(38.2)
+    pool.add_text("38.2%")
+    assert check(text, pool, year=2025) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "failed"),
+    [
+        ("The setup pays 100% of 95,000.", ["100%", "95,000"]),
+        ("BTC at 2027 next.", []),  # "at" does not make it a year, but see below
+        ("A level of 2027 USDT.", ["2027 USDT"]),
+        ("5 BTC in size", ["5 BTC"]),
+        ("55 points higher", ["55 points"]),
+    ],
+)
+def test_wording_that_still_holds_one(text: str, failed: list[str]) -> None:
+    if text.startswith("BTC at"):
+        failed = ["2027"]
+    assert [t.text for t in check(text, NumberPool(), year=2025)] == failed
+
+
+def test_bars_and_sizes_support_no_ratio_or_percentage() -> None:
+    pool = NumberPool()
+    pool.add_json(
+        {
+            "rows": [[1, 94_000.0, 95_000.0, 93_000.0, 94_500.0, 10.0]],
+            "qty": 0.061,
+            "notional_usd": 5.0,
+        }
+    )
+    assert [t.text for t in check("10x, 1,000%, 6.1% and 500%", pool)] == [
+        "10x",
+        "1,000%",
+        "6.1%",
+        "500%",
+    ]
+    assert check("95,000 on 10.0 volume, size 0.061", pool) == []
+
+
+def test_a_table_header_gives_its_unit_to_its_own_column_only() -> None:
+    text = "| Rank | Level | Likelihood (%) |\n|---|---|---|\n| 1 | 95,000 | 74 |\n\nThen 74 more."
+    assert [(t.text, t.kind) for t in extract(text)] == [("95,000", "number"), ("74", "percent")]
 
 
 def test_an_empty_pool_supports_nothing() -> None:

@@ -18,6 +18,7 @@ from swellchart.gaps.stats import StatsRow
 from swellchart.planner.store import MemoryPlanStore
 from swellchart.settings import AnalysisSettings
 from swellchart.users import Member
+from swellchart.waves.as_of import MemoryAsOfReader
 from swellchart.waves.nest_store import MemoryNestReader
 from swellchart.waves.position import Zone
 from swellchart.waves.refs import ConfluenceRef, GapRef
@@ -199,6 +200,7 @@ def copilot_world() -> World:
         perp_facts=lambda: PerpFacts((), None),
         stats_cache=StatsCache(),
         now=NOW,
+        as_of=MemoryAsOfReader(scenarios),
     )
     return World(
         data=data,

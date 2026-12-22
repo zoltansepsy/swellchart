@@ -41,28 +41,40 @@ Newest first. Each entry says what was decided, why, and what would change it.
   is append-only and thinking blocks are passed back unchanged; earlier turns are replayed as
   their question and final answer text only (last 10 turns, at most 40,000 chars). An answer is
   cut at 20,000 characters, what a stored message holds.
-- **Number check.** Revised after the PR #64 review. When a form is ambiguous it is checked, not
-  skipped. Masked first: ids in citations that hold only ids, scenario ids, instrument keys, index
-  names (S&P 500), URLs, dates, times, durations and timeframes (at most three digits, never
-  money; lowercase m is minutes only for a timeframe's number), ordinals, versions and list
-  markers. Text is normalised first (full-width digits, unicode spaces and dashes, invisible
-  characters, thousands separators). Then checked: every percent (%, per cent, percentage points,
-  bps), ratio (×, x, R, N:1, 1:N, "R:R of 4"), amount with a currency sign, code or word, decimal,
-  and bare integer of 100 or more, whatever letters touch it. A range's scale and unit apply to
-  both ends ("$93–95k"). Not checked: bare integers under 100 (counts, ranks, wave labels), a
-  year from 1990 to 2100 only where the words say so ("in 2025", "the 2024 halving"), and numbers
-  written out in words. "1:10" is a ratio unless a time zone or am/pm follows. An id outside
-  brackets ("gap 4512") is checked like any number; the id the user asked from is known.
+- **Number check.** Revised after the two PR #64 reviews. It is a safety net for ordinary wording,
+  not a proof, and it does not read numbers written as words. When a form is ambiguous it is
+  checked, not skipped. A figure is found by its digits and then read with what stands on either
+  side: a scale, unit, currency or ratio word, past Markdown marks, brackets and spaces ("**74**%",
+  "74 (percent)", "4 to 1", "4 times", "leverage of 20"). Never checked: scenario ids, instrument
+  keys, index names (S&P 500), URLs, ordinals, versions and list markers. Dates, times, durations,
+  timeframes and ids in citations are masked only when no such neighbour stands next to their
+  digits, so "December 88k" and "30m USDT" are figures. **Ids inside citations are therefore not
+  checked:** "[gap 97250]" passes with no such gap. In a Markdown table a unit in a column's header
+  applies to the column's bare cells; the prompt also asks for the unit in every cell. Text is
+  normalised first (full-width digits, unicode spaces and dashes, invisible characters, thousands
+  separators). Then checked: every percent, ratio, amount with a currency, decimal, and bare
+  integer of 100 or more. A range's scale and unit apply to both ends ("$93–95k"), but a unit
+  after a dash is not given to the number of "target", "TP", "wave", "rank" or a list position.
+  Not checked: bare integers under 100 (counts, ranks, wave labels); a bare four-digit number from
+  1990 to the current year (a later one up to 2100 only where the words say so, "the 2027
+  halving"); counts before "BTC" or "points" ("5 BTC CME gaps", "3 points to note"); and a "100%"
+  that is the only number of its clause ("they sum to 100%").
   A number matches when a supporting value equals it after rounding or truncating to its last
   shown digit; prices and plain numbers of 100 or more may also be 0.05 % off. A percentage is
   compared only with written percentages and with fractions × 100; a ratio or a fraction is never
-  a whole number of a tool result (a rank or a count does not support "3x" or "3 %"). The first
-  failure triggers one regeneration naming the numbers; a second failure replaces them with
-  "[removed]" and adds a note. The check proves a number exists in this turn's data, not that it
-  is the right one: with 300 candles in the pool almost any price in the traded range passes.
+  a whole number of a tool result, nor a value of a candle row, a quantity, a volume or a USD
+  amount. **Every number in the question supports the answer**, whatever it meant there: "Will BTC
+  hit 120k by March, 90% sure?" lets "a target of 120,000 with a 90% relative likelihood" pass
+  with no tool call. The first failure triggers one regeneration naming the numbers; a second
+  failure replaces them with "[removed]" and adds a note. A passed check proves a number exists
+  in the data, not that it is the right one: with 300 candles in the pool almost any price in the
+  traded range passes.
 - **The model's own sizing arguments support nothing.** `compute_sizing` repeats its arguments, so
-  its result counts only when every argument the model passed is in the question or in another
-  result of the turn (exactly, or to 0.05 % from 100 up). Otherwise only its figures that no
+  its result counts only when every argument the model passed is in this question, in one of the
+  user's own earlier messages of the replayed history (never the assistant's), or in another
+  tool's result of this turn (exactly, or to 0.05 % from 100 up). A risk may be written in words
+  ("half a percent", "one and a half percent"). Values repeated by an earlier sizing support no
+  argument, so chained calls cannot move a price step by step. Otherwise only the figures that no
   argument touched count (equity and risk from settings, funding), and nothing worked out from a
   made-up entry, stop, equity, risk or leverage cap.
 - **Conversations and the cap.** Migration `20261222002600_copilot.sql`: `copilot_conversation`,

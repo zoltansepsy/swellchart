@@ -31,6 +31,7 @@ from swellchart.gaps.read_store import GapReader
 from swellchart.planner.store import PlanStore
 from swellchart.settings import AnalysisSettings
 from swellchart.users import Member
+from swellchart.waves.as_of import AsOfReader
 from swellchart.waves.nest_store import NestReader
 from swellchart.waves.store import ScenarioStore
 
@@ -59,6 +60,7 @@ class CopilotData:
     perp_facts: Callable[[], PerpFacts]  # lazy: only compute_sizing reads it
     stats_cache: StatsCache
     now: datetime
+    as_of: AsOfReader  # the analysis summary takes one, for replays the copilot does not ask
 
 
 @dataclass(frozen=True)
@@ -278,6 +280,7 @@ def _summary(ctx: ToolContext, i: InstrumentIn) -> object:
         nest=d.nest,
         gap_reader=d.gaps,
         analysis=d.analysis,
+        as_of_reader=d.as_of,
         instrument=i.instrument,
     )
 

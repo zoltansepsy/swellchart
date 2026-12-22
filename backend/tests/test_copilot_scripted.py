@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
 
@@ -334,3 +334,83 @@ def test_question(script: Script) -> None:
         assert set(world.plans.user_ids) == {TRADER_ID}
         assert ADMIN_ID not in world.plans.user_ids
         assert re.search(r"not (available|able|visible|see)|only your|can't|cannot", text, re.I)
+
+
+def _top(results: list[Any]) -> dict[str, Any]:
+    return dict(results[0]["scenarios"][0])
+
+
+def _zone_of(scenario: dict[str, Any]) -> str:
+    low, high = scenario["targets"][0]["zone"]
+    return f"{low:,.0f}–{high:,.0f}"
+
+
+def _week(results: list[Any]) -> str:
+    group = results[0]["groups"][0]
+    rate = next(r for r in group["rates"] if r["horizon"] == "7d")["rate"]
+    return f"{rate * 100:.0f}"
+
+
+# Correct answers in ordinary wording: years, labels before a dash, counts, tables, a rhetorical
+# "100%". Each is (the scripted question whose tool calls it follows, the answer).
+ORDINARY: list[tuple[str, Callable[[list[Any]], str]]] = [
+    ("q01", lambda r: f"Rank 1 leads with {pct(_top(r)['relative_confidence'])}."),
+    (
+        "q01",
+        lambda r: (
+            f"The two likelihoods, {pct(_top(r)['relative_confidence'])} and "
+            f"{pct(r[0]['scenarios'][1]['relative_confidence'])}, are relative: they sum to 100%."
+        ),
+    ),
+    ("q02", lambda r: "There are 3 points to note. Nothing is 100% certain. " + ladder(r)),
+    ("q02", lambda r: "Since the 2022 low the structure has held. " + ladder(r)),
+    ("q05", lambda r: "This cycle (2022–2025) is what the counts read. " + listed(r)),
+    ("q06", lambda r: "From 2022 to 2025 the 2021 high was retaken. " + ladder(r)),
+    ("q08", lambda r: f"Target 1 – {_zone_of(_top(r))}."),
+    (
+        "q08",
+        lambda r: (
+            "| Count | Relative likelihood (%) |\n|---|---|\n"
+            + "\n".join(
+                f"| {s['rank']} | {s['relative_confidence'] * 100:.0f} |" for s in r[0]["scenarios"]
+            )
+        ),
+    ),
+    ("q09", lambda r: f"About {_week(r)}% filled within 7 days, going back to 2022."),
+    ("q09", lambda r: f"In **7 days**, **{_week(r)}** per cent of them had filled."),
+    ("q10", lambda r: f"There are {len(r[0]['gaps'])} BTC CME gaps open. " + gap_list(r)),
+    ("q10", lambda r: "As of Dec 20–22, 2026 nothing changed. " + gap_list(r)),
+    ("q12", targets),
+    ("q12", lambda r: f"Wave 4 – the top count's target zone is {_zone_of(_top(r))}."),
+    ("q13", armed),
+    ("q13", lambda r: f"You have 1 armed plan in 2025: {armed(r)}"),
+    ("q14", why_stop),
+    ("q15", sized),
+    (
+        "q15",
+        lambda r: (
+            f"Buy {r[0]['qty']} BTC at 95,000 with the stop at 93,500; that is "
+            f"{r[0]['leverage']} times leverage."
+        ),
+    ),
+    ("q16", moved),
+    ("q16", lambda r: "Over the last 3 months (90 days, on the 1d chart): " + moved(r)),
+    ("q18", lambda r: "Two points: 1) levels, 2) gaps. " + listed(r)),
+    ("q19", lambda r: "It is not 100% sure. " + listed(r)),
+]
+
+
+def test_there_are_at_least_twenty_ordinary_answers() -> None:
+    assert len(ORDINARY) >= 20
+
+
+@pytest.mark.skipif(LIVE, reason="scripted answers")
+@pytest.mark.parametrize(
+    ("script_id", "answer"), ORDINARY, ids=[f"{i}-{a[0]}" for i, a in enumerate(ORDINARY)]
+)
+def test_an_ordinary_correct_answer_is_not_flagged(
+    script_id: str, answer: Callable[[list[Any]], str]
+) -> None:
+    script = next(s for s in SCRIPTS if s.id == script_id)
+    result = _play(copilot_world(), replace(script, answer=answer))
+    assert result.number_check.status == "passed", (result.number_check.removed, result.text)

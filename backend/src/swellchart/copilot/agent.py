@@ -7,6 +7,7 @@ Free of request state, so the worker can use it too.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -111,18 +112,52 @@ def _history(history: Sequence[tuple[ChatRole, str]]) -> list[dict[str, Any]]:
     return [_text_message(role, text) for role, text in kept]
 
 
+_WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+_SPOKEN = re.compile(
+    rf"\b(?:(?P<three>three[ -]quarters)(?: of)?(?: a| one)?|"
+    rf"(?P<part>half|(?:a )?quarter)(?: of)?(?: a| one)?|"
+    rf"(?P<whole>{'|'.join(_WORDS)}|a)(?: and (?:a )?(?P<and>half|quarter))?)"
+    rf"[ -](?:per[ -]?cent(?:age points?)?\b|%)",
+    re.IGNORECASE,
+)
+
+
+def _spoken_percents(text: str) -> list[float]:
+    """Risks written in words, in percent: "half a percent", "one and a half percent"."""
+    out = []
+    for m in _SPOKEN.finditer(text):
+        if m["three"]:
+            out.append(0.75)
+        elif m["part"]:
+            out.append(0.5 if m["part"].lower() == "half" else 0.25)
+        else:
+            word = m["whole"].lower()
+            whole = 1 if word == "a" else _WORDS.index(word) + 1
+            extra = {"half": 0.5, "quarter": 0.25}.get((m["and"] or "").lower(), 0.0)
+            out.append(whole + extra)
+    return out
+
+
 class _Figures:
     """What the turn's answer may quote. The question and the tool results support figures; the
     arguments the model chose for a sizing do not support themselves."""
 
-    def __init__(self, turn: TurnInput) -> None:
+    def __init__(self, turn: TurnInput, earlier: Sequence[str]) -> None:
         self._base = NumberPool()
         self._base.add_text(turn.question)
         topic = turn.context.topic
         if topic is not None and topic.id.isdigit():
             self._base.add(int(topic.id))  # the id the user asked from
-        self._asked = NumberPool()  # every number of the question, "5" in "5x at most" included
-        self._asked.add_text(turn.question, counts=True)
+        for percent in _spoken_percents(turn.question):
+            self._base.add_text(f"{percent}%")
+        # Where a sizing argument may come from, besides tool results: every number the user
+        # wrote, now or in an `earlier` message ("5" in "5x at most" included). Never the
+        # assistant's: a price the model once made up must not come to support itself.
+        self._asked = NumberPool()
+        for text in (turn.question, *earlier):
+            self._asked.add_text(text, counts=True)
+            for percent in _spoken_percents(text):
+                self._asked.add_text(f"{percent}%")
         self._sizings: list[tuple[dict[str, Any], dict[str, Any]]] = []
 
     def add(self, tool: str, args: object, data: object) -> None:
@@ -132,15 +167,17 @@ class _Figures:
             self._base.add_json(data)
 
     def pool(self) -> NumberPool:
-        """A sizing's figures count when every argument the model passed is in the question or in
-        another result. Otherwise only its figures that no argument touched do: a made-up entry
-        must not yield a supported size or liquidation price."""
+        """A sizing's figures count when every argument the model passed is in the user's messages
+        or in another tool's result. Otherwise only its figures that no argument touched do: a
+        made-up entry must not yield a supported size or liquidation price. Another sizing's
+        values support no argument, or a price could be walked away from the data step by
+        step."""
         pool = self._base.copy()
         for args, data in self._sizings:
             given = {name: value for name, value in args.items() if value is not None}
             if all(
                 isinstance(value, int | float)
-                and (pool.supports(value) or self._asked.supports(value))
+                and (self._base.supports(value) or self._asked.supports(value))
                 for value in given.values()
             ):
                 pool.add_json(data)
@@ -177,7 +214,8 @@ class Copilot:
                 ],
             }
         )
-        figures = _Figures(turn)
+        earlier = [m["content"][0]["text"] for m in messages[:-1] if m["role"] == ChatRole.USER]
+        figures = _Figures(turn, earlier)
         tool_rounds = calls = 0
         self.spent = Usage()
         log: list[ToolCallLog] = []
@@ -248,7 +286,7 @@ class Copilot:
             # Only a reply the model ended itself is an answer: not one cut off or unexplained.
             if reply.stop_reason not in FINISHED or not text:
                 return unfinished()
-            failures = check(text, figures.pool())
+            failures = check(text, figures.pool(), year=turn.context.now.year)
             if not failures:
                 status: Literal["passed", "regenerated"] = (
                     "regenerated" if first_failures else "passed"

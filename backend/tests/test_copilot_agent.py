@@ -286,6 +286,77 @@ def test_a_made_up_override_spoils_the_sizing(world: World) -> None:
     assert result.number_check.status == "stripped"
 
 
+FIRST = "Size a long at 95,000 with the stop at 93,500."
+REPLIED: list[tuple[ChatRole, str]] = [(ChatRole.USER, FIRST), (ChatRole.ASSISTANT, "Done.")]
+
+
+def quote_sizing(request: ModelRequest) -> Any:
+    out = results_of(request)[-1]
+    return text_reply(
+        f"At {out['risk_pct']:.1%} risk the long from {out['entry']:,.0f} (stop "
+        f"{out['stop']:,.0f}) is {out['qty']} BTC, ${out['notional_usd']:,.2f} notional, "
+        f"liquidation near {out['liquidation_price']:,.2f}."
+    )
+
+
+@pytest.mark.parametrize(
+    ("question", "args"),
+    [
+        ("And at 2% risk?", {"entry": 95000, "stop": 93500, "risk_pct": 0.02}),
+        ("What if I move the stop to 92,000?", {"entry": 95000, "stop": 92000}),
+        ("And with half a percent risk?", {"entry": 95000, "stop": 93500, "risk_pct": 0.005}),
+    ],
+)
+def test_a_follow_up_sizing_uses_the_users_earlier_prices(
+    world: World, question: str, args: dict[str, float]
+) -> None:
+    replies: list[Reply] = [tool_reply(("compute_sizing", args)), quote_sizing]
+    result, _ = turn(world, replies, question=question, history=REPLIED)
+    assert result.number_check.status == "passed", result.number_check.removed
+
+
+@pytest.mark.parametrize(
+    ("words", "risk"),
+    [
+        ("half a percent", 0.005),
+        ("one percent", 0.01),
+        ("a quarter of a percent", 0.0025),
+        ("three quarters of a per cent", 0.0075),
+        ("one and a half percent", 0.015),
+    ],
+)
+def test_a_risk_written_in_words(world: World, words: str, risk: float) -> None:
+    args = {"entry": 95000, "stop": 93500, "risk_pct": risk}
+    result, _ = turn(
+        world,
+        [tool_reply(("compute_sizing", args)), quote_sizing],
+        question=f"Long at 95k, stop 93.5k, risk {words}.",
+    )
+    assert result.number_check.status == "passed", result.number_check.removed
+
+
+def test_a_price_only_the_assistant_named_supports_no_sizing(world: World) -> None:
+    history = [
+        (ChatRole.USER, "Where should I go long?"),
+        (ChatRole.ASSISTANT, "Perhaps at 97,250 with the stop at 88,888."),
+    ]
+    calls = tool_reply(("compute_sizing", {"entry": 97250, "stop": 88888}))
+    result, _ = turn(
+        world, [calls, quote_sizing, quote_sizing], question="Size that.", history=history
+    )
+    assert result.number_check.status == "stripped"
+    assert "97,250" in result.number_check.removed
+    assert "88,888" in result.number_check.removed
+
+
+def test_sizings_cannot_walk_a_price_away_from_the_users(world: World) -> None:
+    # Each entry is within an argument's tolerance of the one before it, not of the user's.
+    calls = [("compute_sizing", {"entry": 95000 * 1.0004**i, "stop": 93500}) for i in range(8)]
+    claim = text_reply("Enter at 95,266.")
+    result, _ = turn(world, [tool_reply(*calls), claim, claim], question=FIRST)
+    assert result.number_check.removed == ("95,266",)
+
+
 def test_a_sizing_from_another_results_prices_is_supported(world: World) -> None:
     def size(request: ModelRequest) -> Any:
         top = results_of(request)[0]["scenarios"][0]

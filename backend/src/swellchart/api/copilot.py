@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from swellchart.api.analysis import (
     AnalysisStoreDep,
+    AsOfReaderDep,
     GapReaderDep,
     MarketReaderDep,
     NestReaderDep,
@@ -103,6 +104,7 @@ def get_copilot_data(
     perp: PerpReaderDep,
     stats: StatsCacheDep,
     now: NowDep,
+    as_of: AsOfReaderDep,
 ) -> CopilotData:
     return CopilotData(
         market,
@@ -115,6 +117,7 @@ def get_copilot_data(
         lambda: get_perp_facts(perp),
         stats,
         now,
+        as_of,
     )
 
 
