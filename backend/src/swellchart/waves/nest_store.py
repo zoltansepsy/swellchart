@@ -200,23 +200,27 @@ class PostgresNestReader:
         )
 
     def _basis(self, cme: Instrument, spot: Instrument, as_of: datetime) -> float | None:
-        """CME minus spot at the newest CME minute before `as_of` (within a week), #17's rule."""
-        price = latest_price(
-            self._market.read_candles(
-                cme.id, Timeframe.M1, start=as_of - BASIS_MAX_AGE, end=as_of, limit=10
-            )
-        )
-        if price is None:
-            return None
-        frame = self._market.read_candles(
-            spot.id,
-            Timeframe.M1,
-            start=price.at - BASIS_LOOKBACK,
-            end=price.at + _MIN,
-            limit=10,
-        )
-        got = current_basis(price, frame, spot.key)
-        return got.basis if got is not None else None
+        return cme_basis(self._market, cme, spot, as_of)
+
+
+def cme_basis(
+    market: MarketReader, cme: Instrument, spot: Instrument, as_of: datetime
+) -> float | None:
+    """CME minus spot at the newest CME minute before `as_of` (within a week), #17's rule."""
+    price = latest_price(
+        market.read_candles(cme.id, Timeframe.M1, start=as_of - BASIS_MAX_AGE, end=as_of, limit=10)
+    )
+    if price is None:
+        return None
+    frame = market.read_candles(
+        spot.id,
+        Timeframe.M1,
+        start=price.at - BASIS_LOOKBACK,
+        end=price.at + _MIN,
+        limit=10,
+    )
+    got = current_basis(price, frame, spot.key)
+    return got.basis if got is not None else None
 
 
 class MemoryNestReader:
