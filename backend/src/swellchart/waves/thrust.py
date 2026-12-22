@@ -1,8 +1,8 @@
 """The data for a triangle thrust setup (spec: Trade planner › Setup types, "Triangle thrust").
 
 Trigger: wave E has completed. Entry: the first close beyond the B-D line. Stop: the extreme of
-wave E. Target: the triangle's widest part, projected from the break. #25 builds the planner on
-this; here is only the geometry, in the count's scale (log or linear). Pure functions.
+wave E. Target: the triangle's widest part, projected from the break. #66 adds the setup to the
+planner; here is only the geometry, in the count's scale (log or linear). Pure functions.
 """
 
 from __future__ import annotations
