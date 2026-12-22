@@ -329,21 +329,21 @@ are the planner's, in place until the owner changes them.
   fills on the series traders see (BTC1!). Databento's `v` ranks contracts by the previous day's
   volume, so the series switches the day after the next contract out-trades the old one. Prices are
   unadjusted. This replaces #6's assumption of a calendar front month. Changing the rule (`c`, by
-  expiry) means a new, paid backfill. *Owner default; the owner may change it.*
+  expiry) means a new, paid backfill. _Owner default; the owner may change it._
 - **Per-contract series are ranks 0 and 1** (`ROOT.v.0`, `ROOT.v.1`), kept for the whole history: the
   front month and the next contract, the two that matter at a roll (gap detection step 5 needs the
   new contract's prices before the break). They are unwatched `future` instruments
   (`BTCZ2026@cme-future`) listed in `futures_contract`; the continuous instrument holds rank 0 with
   `contract_symbol` on every bar. Rank 1 adds about half again to the cost and rows; keeping it only
-  around rolls would change this. *Owner default; the owner may change it.*
+  around rolls would change this. _Owner default; the owner may change it._
 - **Budgets: $25 per backfill run, $10 per month of live polling.** Invented defaults that protect
   the owner until they set a budget (spec: open question "Budget for Databento"): small runs pass,
-  the full history needs an explicit `--max-cost`. *Owner default; the owner may change it.*
+  the full history needs an explicit `--max-cost`. _Owner default; the owner may change it._
 - **No Databento Live.** The spec uses it only if subscribed, and gap fills need no sub-minute
-  latency, so CME data arrives through the 15-minute poll. *Owner default; revisit if they subscribe.*
+  latency, so CME data arrives through the 15-minute poll. _Owner default; revisit if they subscribe._
 - **The full backfill runs after #11** (Parquet archive, 90-day 1m limit): about 30 to 40 million rows,
   4 to 6 GB with indexes, would otherwise sit in Postgres. Check the Supabase disk first if it runs
-  earlier. *Owner default.*
+  earlier. _Owner default._
 - **`contract_symbol` is root + month code + four-digit year** (`ESZ2027`), as on TradingView. CME's raw
   symbols use one digit (`ESZ7`), and our range holds both the 2017 and the 2027 contract with that
   name. The raw symbol is kept in `futures_contract`. A one-digit year is read as the first year, not
@@ -457,26 +457,40 @@ are the planner's, in place until the owner changes them.
   through the store, so the chart also follows Storybook's toolbar.
 - **The API compresses responses over 1 kB** (gzip): a synthetic 5,000-bar 15m page drops from about
   815 kB to 117 kB.
-- **Performance, measured** with `pnpm perf:chart` (Docker, headless Chromium with software
-  rendering on a shared 2-core-class VPS, 1440×900, 55,001 15m bars after a 5,000-bar prepend, all
-  panes on, conflation on). The bench pans every frame, zooms from 12 px down to 0.5 px a bar (the
-  conflated range) and holds there, and feeds a live tick every 10 frames (a new bar every 120).
-  Latest run: first full `setData` (candles, volume, RSI, MACD) 572 ms, indicators 16 ms; the
-  prepend (full resync) 597 ms; over 5 s median frame 18 ms, p95 196 ms, 27 of 122 frames over
-  25 ms; at under 1 px a bar (63 frames) median 20 ms, p95 190 ms, 18 over 25 ms; 12 live ticks
-  averaged 19 ms (max 40 ms); 15 long tasks totalling 2.4 s. Earlier, easier bench (no 0.5 px
-  segment, no ticks): median 16 ms, p95 22 ms. So **panning with live ticks at under 1 px a bar is
-  not 60 fps in software rendering** (median about 20 ms, p95 about 190 ms, which comes from
-  conflated rendering of 55,000 bars plus a tick every 10 frames). The recorded gate is a median
-  of at most 18 ms overall and 25 ms zoomed out. `precomputeConflationOnInit` was tried and did
-  not help. If it matters on real devices the next steps are to cap the visible range when
-  zoomed out or to resample to a coarser timeframe instead of conflating.
-- **Patching an older bar** (a revised closed bar, not the tail) re-sets the whole series, because
-  `update(bar, true)` throws while conflation is active (bar spacing under 1/devicePixelRatio).
-  Tail changes and appends use plain `update`. RSI and MACD are recomputed incrementally from the
-  first changed bar (state per bar), and fully only on a full sync or a non-tail change. Tests
-  cover a patch of an older bar with a mocked series that throws like the real one, and a story
-  plus a Playwright check patch an older bar at 0.5 px spacing without error.
+- **Performance, measured** with `pnpm perf:chart` (Docker, headless Chromium, software rendering
+  on a shared VPS, 1440×900, **the real clock**: Playwright's fake clock quantises animation frames
+  to 16 ms and gave misleading medians earlier), 55,000 15m bars after a 5,000-bar prepend.
+  Panning and zooming (down to 0.5 px a bar, no ticks) is gated on the median (at most 18 ms) and
+  p95 (at most 50 ms); the cost of a tick is recorded, not gated. Latest run (default panes, then
+  all panes): median frame 16.7 and 16.7 ms, p95 33 and 33 ms (39 and 55 frames over 25 ms); under
+  1 px a bar the same medians and p95s; first full `setData` 105 and 468 ms; prepend (full resync)
+  204 and 507 ms; a live tick costs 3 and 7 ms inside `setData` and the next frame averages 17 and
+  21 ms (max 17 and 50 ms); a stored bar replacing an older one costs 5 and 18 ms (not conflating)
+  and 151 and 537 ms (conflating), with the next frame 70 and 184 ms, 61 and 147 ms.
+- **What a tick costs, and why** (the review's profiles): after any `series.update()`, Lightweight
+  Charts rebuilds that series' render items over **every loaded bar** (`_fillRawPoints`, the bar
+  colorer, a binary search per item) and produces a lot of garbage. A tick therefore costs about
+  loaded bars × series updated, whatever the zoom or the rasteriser (about 125 ms with six series
+  and 55,000 bars, 55 ms with two, 47 ms with only the candles, before the change below). Below 1 px
+  conflation adds about 25 ms inside `update()` (the library rebuilds the conflation level). A
+  visible-range cap or resampling would not help: the cost scales with loaded bars, not visible
+  ones.
+- **Tick throttle** (owner decision, a reversible default, `TAIL_THROTTLE_MS` in `controller.ts`):
+  a tick of the forming bar updates only the candle series. Volume, RSI and MACD for the forming
+  bar follow at most every 5 s (trailing, so the last tick always lands), and immediately when a
+  bar closes (a new bar appears) or when any older bar changes. The incremental indicator state is
+  always kept current, so values in the legend and readout never lag. Cost: the volume bar and
+  indicator tail can be up to 5 s behind the candle. Revisit it with a real phone measurement, or
+  by keeping fewer bars in the indicator series.
+- **Patching an older bar** (a stored bar replacing a streamed one, about once per bar close) uses
+  `update(bar, true)` while the chart is not conflating (bar spacing at least 1/devicePixelRatio,
+  which includes the default zoom) and reloads the affected series with `setData` while it is,
+  because a historical update throws under conflation. More than 64 changed bars also reload.
+  Tests use a fake series that throws like the real one; a story plus a Playwright check patch an
+  older bar at 0.5 px spacing without error.
+- **The price pane's top margin follows the pane's height**, not only the legend's: a pane
+  primitive re-derives it whenever the pane is laid out (window resize, rotation, separator
+  drags), and it stops when nothing changed so it cannot loop.
 - **Route errors stay inside the shell:** the shell route has an `errorElement` (a designed error
   state with a reload button), so a screen that throws does not replace the whole app.
 - **The market button and the legend show the venue** ("BTCUSDT · Binance spot", "BTCUSDT · Bybit
@@ -491,8 +505,8 @@ are the planner's, in place until the owner changes them.
   the legend's measured height (ResizeObserver), so the newest candles never sit under a taller
   legend. RSI and MACD scale margins keep the axis in 0 to 100 and the bottom label unclipped.
 - **The 50,000-bar cap is exact:** the last older page asks for `min(4000, 50000 - loaded)` bars.
-- **A stream opened in a hidden tab pauses** straight away (the visibility handler runs once
-  after it is registered).
+- **A stream opened in a hidden tab is paused like any hidden tab**, after the usual 60 s (the
+  visibility handler runs once after it is registered).
 - **Known limitation:** on intraday timeframes the axis day label (for example "23 Dec") appears
   at UTC midnight, because Lightweight Charts weights ticks by UTC dates while we format ticks in
   the browser's zone; for non-UTC users the label can sit a few hours off local midnight.

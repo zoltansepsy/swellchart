@@ -211,11 +211,14 @@ and states), in both themes and once in the colour-blind palette. The stories ne
 ## Chart performance
 
 `cd web && corepack pnpm perf:chart` builds Storybook and runs `visual/perf.spec.ts` in the Playwright
-image: 50,000 15m bars with every pane on, a 5,000-bar prepend and about 5 s of scripted pan and
-zoom down to 0.5 px a bar with a live tick every 10 frames. It prints the timings (`CHART_PERF {...}`: median and p95 frame time, frames over 25 ms, long
-tasks) and soft-fails above an 18 ms median (25 ms while zoomed out; software rendering in the container is slower than a
-real GPU). The same benchmark runs by hand from the "Chart/Performance" story. Numbers are in
-`docs/decisions.md`.
+image on the real clock (not the fake one the screenshots use): 55,000 15m bars, with the default
+panes and then with every pane on. It pans and zooms down to 0.5 px a bar for 4 s without ticks, then
+applies live ticks on a still view, then patches an older bar with and without conflation, and prints
+`CHART_PERF {...}`. Only the pan and zoom frames are gated (median at most 18 ms, p95 at most 50 ms);
+the cost of a tick and of an older-bar patch is recorded. A tick's cost is Lightweight Charts
+rebuilding each updated series over all loaded bars, so the chart pushes only the candles on a tick
+and the other series every 5 s. The same benchmark runs by hand from the "Chart/Performance" story.
+Numbers are in `docs/decisions.md`.
 
 ## Schema changes
 

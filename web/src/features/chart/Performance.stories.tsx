@@ -121,7 +121,7 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
       controller.setData(key, [...history], [])
       const firstSetDataMs = performance.now() - t
 
-      let full = [...older, ...history]
+      const full = [...older, ...history]
       t = performance.now()
       controller.setData(key, full, [])
       const prependMs = performance.now() - t
@@ -174,7 +174,8 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
       time.applyOptions({ barSpacing: 3 })
       time.scrollToRealTime()
       await nextFrame()
-      let tail = full[full.length - 1]!
+      // The streamed bars, as the live tail store holds them: the forming bar is the last.
+      let tails: Bar[] = [full[full.length - 1]!]
       const sync: number[] = []
       const tickFrames: number[] = []
       let tickAt = -1
@@ -182,31 +183,33 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
         if (tickAt >= 0) tickFrames.push(delta)
         tickAt = -1
         if (frame % 30 !== 10) return
+        const forming = tails[tails.length - 1]!
         if (frame % 120 === 10) {
-          tail = { ...tail, time: (tail.time + 900) as Bar['time'], open: tail.close }
+          tails = [
+            ...tails,
+            { ...forming, time: (forming.time + 900) as Bar['time'], open: forming.close },
+          ]
         }
-        tail = {
-          ...tail,
-          close: tail.close * (1 + Math.sin(frame) * 0.0005),
-          volume: tail.volume + 1,
-        }
+        const now = tails[tails.length - 1]!
+        tails = [
+          ...tails.slice(0, -1),
+          { ...now, close: now.close * (1 + Math.sin(frame) * 0.0005), volume: now.volume + 1 },
+        ]
         const t0 = performance.now()
-        controller.setData(key, full, [tail])
+        controller.setData(key, full, tails)
         sync.push(performance.now() - t0)
         tickAt = frame
       })
-      full = [...full, tail]
 
       // A stored bar replacing an older one (as when the closed bar arrives from the server).
       const patchOlder = async (spacing: number) => {
         time.applyOptions({ barSpacing: spacing })
         await nextFrame()
         await nextFrame()
-        const target = full.length - 3
-        const old = full[target]!
-        full = full.map((b, i) => (i === target ? { ...old, close: old.close * 1.001 } : b))
+        const target = tails.length - 3
+        tails = tails.map((b, i) => (i === target ? { ...b, close: b.close * 1.001 } : b))
         const t0 = performance.now()
-        controller.setData(key, full, [])
+        controller.setData(key, full, tails)
         const syncMs = performance.now() - t0
         const frameStart = performance.now()
         await nextFrame()
