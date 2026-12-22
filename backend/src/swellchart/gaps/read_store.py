@@ -9,6 +9,7 @@ takes a second pool connection.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -92,6 +93,14 @@ class GapReader(Protocol):
     def watermarks(self) -> dict[int, datetime]: ...
 
     def seed_inputs(self, instrument_id: int, start: datetime, end: datetime) -> SeedInputs: ...
+
+    def open_gap_ids(self, ids: Collection[int]) -> set[int]:
+        """The ids among `ids` of gaps that are open now: not filled, with no fill time. An id
+        that does not exist is not open. One query, whatever the count of ids; the wave engine's
+        stored gap references (zones, `gaps_beyond`) are as of a count's last search, so readers
+        check them here (spec: Gap module › Links to the wave engine). #25's open gap beyond the
+        stop warning uses it too."""
+        ...
 
 
 # True when the gap's fill state (`gap_fill`) is for the gap as it is now. A copy of `valid` in
@@ -294,6 +303,18 @@ class PostgresGapReader:
             {r[0]: r[1] for r in seeds},
             mark[0] if mark else None,
         )
+
+    def open_gap_ids(self, ids: Collection[int]) -> set[int]:
+        wanted = sorted(set(ids))
+        if not wanted:
+            return set()
+        with exact_connection(self._pool()) as conn:
+            rows = conn.execute(
+                "select id from gap where id = any(%s) and filled_at is null "
+                "and status <> 'filled'",
+                [wanted],
+            ).fetchall()
+        return {int(r[0]) for r in rows}
 
 
 def get_gap_reader() -> GapReader:

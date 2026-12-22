@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import timedelta
 from typing import Any, cast
 
@@ -13,12 +14,14 @@ from swellchart import ENGINE_VERSION
 from swellchart.api.analysis import AnalysisSummaryOut
 from swellchart.data.store import get_market_reader
 from swellchart.domain import Degree, GapKind, Timeframe
+from swellchart.gaps.read_store import get_gap_reader
 from swellchart.waves.nest_store import MemoryNestReader, get_nest_reader
 from swellchart.waves.position import Zone
 from swellchart.waves.refs import ConfluenceRef, GapRef
 from swellchart.waves.store import MemoryScenarioStore, get_scenario_store
 from tests.conftest import Headers, MemoryAnalysisSettingsStore
 from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore, minute_bars
+from tests.gap_read_fakes import MemoryGapReader, gap_row
 from tests.nest_fakes import seed_set, snap
 from tests.wave_fakes import T0
 
@@ -27,10 +30,28 @@ UP = [(0, 100), (240, 120), (480, 110), (720, 140)]  # wave 3 in progress: up
 DOWN = [(0, 100), (240, 120), (480, 110), (720, 140), (760, 130)]  # wave 4 in progress: down
 AS_OF = T0 + timedelta(days=60)
 CME = ConfluenceRef(
-    "cme_gap", "12", "CME gap fill target, 2025-10-13 (gap 12)", 1.0, 150.2, None, None, 1150.2
+    "cme_gap",
+    "12",
+    "CME gap fill target, 2025-10-13 (gap 12)",
+    1.0,
+    150.2,
+    None,
+    None,
+    1150.2,
+    None,
+    GapKind.MAINTENANCE,
 )
 FVG = ConfluenceRef(
-    "fvg", "13", "4h FVG 2025-10-13 08:00 UTC (gap 13)", 0.5, None, 149.0, 150.0, None, H4
+    "fvg",
+    "13",
+    "4h FVG 2025-10-13 08:00 UTC (gap 13)",
+    0.5,
+    None,
+    149.0,
+    150.0,
+    None,
+    H4,
+    GapKind.FVG,
 )
 BEYOND = GapRef(21, GapKind.CME_SESSION, "CME gap fill target, 2025-10-06 (gap 21)", 109.4, 0.0055)
 
@@ -40,7 +61,14 @@ def zone(*refs: ConfluenceRef) -> tuple[Zone, ...]:
 
 
 @pytest.fixture
-def store(client: TestClient) -> MemoryScenarioStore:
+def gap_reader(client: TestClient) -> MemoryGapReader:
+    reader = MemoryGapReader([gap_row(12), gap_row(13, kind=GapKind.FVG, tf=H4), gap_row(21)])
+    cast(FastAPI, client.app).dependency_overrides[get_gap_reader] = lambda: reader
+    return reader
+
+
+@pytest.fixture
+def store(client: TestClient, gap_reader: MemoryGapReader) -> MemoryScenarioStore:
     app = cast(FastAPI, client.app)
     candles = MemoryCandleStore()
     with candles.session() as s:
@@ -176,7 +204,7 @@ def test_zone_gaps_are_aggregated_by_gap_id(
     by_id = {g["gap_id"]: g for g in gaps}
     assert set(by_id) == {12, 13}
     assert by_id[12]["scenario_ids"] == ["btc-1d-000001", "btc-4h-000002"]
-    assert by_id[12]["kind"] == "cme_gap"
+    assert by_id[12]["kind"] == "maintenance"
     assert by_id[12]["cme_level"] == 1150.2
     assert by_id[12]["level"] == 150.2
     assert by_id[12]["distance_pct"] == pytest.approx((150.2 - 130) / 130)
@@ -184,6 +212,65 @@ def test_zone_gaps_are_aggregated_by_gap_id(
     assert by_id[13]["timeframe"] == "4h"
     assert by_id[13]["zone"] == [149.0, 150.0]
     assert [g["gap_id"] for g in gaps] == [13, 12]  # nearest the price first
+
+
+def test_gaps_that_have_filled_since_the_search_are_dropped(
+    client: TestClient,
+    store: MemoryScenarioStore,
+    gap_reader: MemoryGapReader,
+    trader: Headers,
+) -> None:
+    seed(store)
+    gap_reader.rows = [gap_row(13, kind=GapKind.FVG, tf=H4)]  # 12 and 21 filled, or are gone
+    body = summary(client, trader)
+    assert [g["gap_id"] for g in body["zone_gaps"]] == [13]
+    ladder = {lv["scenario_id"]: lv for lv in body["invalidations"]}
+    assert ladder["btc-4h-000002"]["gaps_beyond"] == []
+    shown = [s for t in body["timeframes"] for s in t["scenarios"]]
+    assert all(s["invalidation"]["gaps_beyond"] == [] for s in shown)
+    listed = client.get("/scenarios", params={"instrument": BINANCE.key}, headers=trader).json()
+    assert all(s["invalidation"]["gaps_beyond"] == [] for s in listed["scenarios"])
+    detail = client.get("/scenarios/btc-4h-000002", headers=trader).json()
+    assert detail["scenario"]["invalidation"]["gaps_beyond"] == []
+    assert len(gap_reader.open_calls) == 3  # one query per request, never one per count
+
+
+def test_open_gaps_are_kept_and_no_query_runs_without_any(
+    client: TestClient,
+    store: MemoryScenarioStore,
+    gap_reader: MemoryGapReader,
+    trader: Headers,
+) -> None:
+    seed(store)
+    detail = client.get("/scenarios/btc-4h-000002", headers=trader).json()
+    assert [g["gap_id"] for g in detail["scenario"]["invalidation"]["gaps_beyond"]] == [21]
+    assert gap_reader.open_calls == [{21}]
+    gap_reader.open_calls.clear()
+    plain = snap("btc-4h-000009", H4, Degree.INTERMEDIATE, UP, rank=1)
+    seed_set(store, H4, [plain], AS_OF)
+    client.get("/scenarios/btc-4h-000009", headers=trader)
+    assert gap_reader.open_calls == []  # nothing there names a gap
+
+
+def test_a_zone_gap_stored_before_the_kind_was_kept_falls_back_by_type(
+    client: TestClient, store: MemoryScenarioStore, trader: Headers
+) -> None:
+    old_cme = dataclasses.replace(CME, gap_kind=None)
+    old_fvg = dataclasses.replace(FVG, gap_kind=None)
+    a = snap("btc-4h-000009", H4, Degree.INTERMEDIATE, UP, rank=1, targets=zone(old_cme, old_fvg))
+    seed_set(store, H4, [a], AS_OF)
+    kinds = {g["gap_id"]: g["kind"] for g in summary(client, trader)["zone_gaps"]}
+    assert kinds == {12: "cme_session", 13: "fvg"}
+
+
+def test_history_entries_carry_no_children(
+    client: TestClient, store: MemoryScenarioStore, trader: Headers
+) -> None:
+    seed(store)
+    body = client.get("/scenarios/btc-1d-000001", headers=trader).json()
+    assert body["scenario"]["children"] == ["btc-4h-000002"]
+    assert body["history"]
+    assert all(h["children"] == [] for h in body["history"])
 
 
 def test_the_invalidation_ladder_carries_the_gaps_beyond(

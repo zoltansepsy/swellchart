@@ -28,6 +28,7 @@ class ConfluenceRef:
     high: float | None
     raw_price: float | None  # a CME gap's fill target in CME prices (None for FVG and higher_tf)
     tf: Timeframe | None = None  # an FVG's timeframe
+    gap_kind: GapKind | None = None  # a gap's kind; None on rows stored before it was kept
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +81,7 @@ def confluence_to_json(r: ConfluenceRef) -> dict[str, Any]:
         "high": r.high,
         "raw_price": r.raw_price,
         "tf": r.tf.value if r.tf is not None else None,
+        "gap_kind": r.gap_kind.value if r.gap_kind is not None else None,
     }
 
 
@@ -98,6 +100,7 @@ def confluence_from_json(raw: dict[str, Any]) -> ConfluenceRef:
         _opt(raw.get("high")),
         _opt(raw.get("raw_price")),
         Timeframe(raw["tf"]) if raw.get("tf") is not None else None,
+        GapKind(raw["gap_kind"]) if raw.get("gap_kind") is not None else None,
     )
 
 

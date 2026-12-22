@@ -80,11 +80,24 @@ class NestContext:
             if raw.kind.value in _CME_KINDS:
                 weight = w.confluence_weight_cme_gap
                 items.append(
-                    Item("cme_gap", ref, g.name, weight, g.price, None, None, raw.fill_target)
+                    Item(
+                        "cme_gap",
+                        ref,
+                        g.name,
+                        weight,
+                        g.price,
+                        None,
+                        None,
+                        raw.fill_target,
+                        None,
+                        raw.kind,
+                    )
                 )
             else:
                 weight = w.confluence_weight_fvg
-                items.append(Item("fvg", ref, g.name, weight, None, g.low, g.high, None, raw.tf))
+                items.append(
+                    Item("fvg", ref, g.name, weight, None, g.low, g.high, None, raw.tf, raw.kind)
+                )
         for node in self.higher:
             if node.id is None or node.id == skip:
                 continue

@@ -13,12 +13,14 @@ from pydantic import BaseModel, Field
 
 from swellchart import ENGINE_VERSION
 from swellchart.api.auth import UserDep
+from swellchart.api.open_gaps import drop_closed_in, open_ids
 from swellchart.contract import InvalidationGap, ScenarioOut
 from swellchart.data.store import MarketReader, get_market_reader
 from swellchart.data.timeframes import ORDER
 from swellchart.db import AnalysisSettingsStore, get_analysis_settings_store
-from swellchart.domain import Degree, Direction, Pattern, Timeframe
+from swellchart.domain import Degree, Direction, GapKind, Pattern, Timeframe
 from swellchart.gaps.ledger import latest_price
+from swellchart.gaps.read_store import GapReader, get_gap_reader
 from swellchart.settings import AnalysisSettings
 from swellchart.swings.levels import TIMEFRAME_DEGREES
 from swellchart.waves import notation
@@ -43,6 +45,7 @@ router = APIRouter(tags=["scenarios"])
 ScenarioStoreDep = Annotated[ScenarioStore, Depends(get_scenario_store)]
 MarketReaderDep = Annotated[MarketReader, Depends(get_market_reader)]
 NestReaderDep = Annotated[NestReader, Depends(get_nest_reader)]
+GapReaderDep = Annotated[GapReader, Depends(get_gap_reader)]
 AnalysisStoreDep = Annotated[AnalysisSettingsStore, Depends(get_analysis_settings_store)]
 
 NOTE = (
@@ -103,7 +106,7 @@ class ZoneGapOut(BaseModel):
 
     gap_id: int
     name: str
-    kind: Literal["cme_gap", "fvg"]
+    kind: GapKind  # cme_session | maintenance | fvg, as in `gaps_beyond`
     timeframe: Timeframe | None  # an FVG's timeframe
     level: float  # as matched: the spot equivalent for CME gaps (approximate); an FVG's middle
     cme_level: float | None  # a CME gap's fill target in CME prices
@@ -171,7 +174,16 @@ def _distance(level: float, price: PriceOut | None) -> float | None:
     return (level - price.price) / price.price
 
 
-def _zone_gaps(shown: list[Snapshot], price: PriceOut | None) -> list[ZoneGapOut]:
+def _gap_kind(r: ConfluenceRef) -> GapKind:
+    """Rows stored before the kind was kept fall back to a session gap for CME and to an FVG."""
+    if r.gap_kind is not None:
+        return r.gap_kind
+    return GapKind.CME_SESSION if r.kind == "cme_gap" else GapKind.FVG
+
+
+def _zone_gaps(
+    shown: list[Snapshot], price: PriceOut | None, open_gaps: set[int]
+) -> list[ZoneGapOut]:
     found: dict[int, tuple[ConfluenceRef, list[str]]] = {}
     for s in shown:
         for z in s.targets:
@@ -179,6 +191,8 @@ def _zone_gaps(shown: list[Snapshot], price: PriceOut | None) -> list[ZoneGapOut
                 if r.kind == "higher_tf":
                     continue
                 gap_id = int(r.ref)
+                if gap_id not in open_gaps:
+                    continue
                 _, ids = found.setdefault(gap_id, (r, []))
                 if s.id not in ids:
                     ids.append(s.id)
@@ -190,7 +204,7 @@ def _zone_gaps(shown: list[Snapshot], price: PriceOut | None) -> list[ZoneGapOut
             ZoneGapOut(
                 gap_id=gap_id,
                 name=r.name,
-                kind="cme_gap" if r.kind == "cme_gap" else "fvg",
+                kind=_gap_kind(r),
                 timeframe=r.tf,
                 level=level,
                 cme_level=r.raw_price,
@@ -203,7 +217,7 @@ def _zone_gaps(shown: list[Snapshot], price: PriceOut | None) -> list[ZoneGapOut
     return out
 
 
-def _levels(shown: list[Snapshot], price: PriceOut | None) -> list[LevelOut]:
+def _levels(shown: list[Snapshot], price: PriceOut | None, open_gaps: set[int]) -> list[LevelOut]:
     out = [
         LevelOut(
             price=s.invalidation.price,
@@ -223,6 +237,7 @@ def _levels(shown: list[Snapshot], price: PriceOut | None) -> list[LevelOut]:
                     distance_pct=g.distance_pct,
                 )
                 for g in s.gaps_beyond
+                if g.gap_id in open_gaps
             ],
         )
         for s in shown
@@ -238,6 +253,7 @@ def analysis_summary(
     reader: MarketReaderDep,
     store: ScenarioStoreDep,
     nest: NestReaderDep,
+    gap_reader: GapReaderDep,
     analysis: AnalysisStoreDep,
     instrument: str,
 ) -> AnalysisSummaryOut:
@@ -316,6 +332,9 @@ def analysis_summary(
         )
         for c in find_conflicts(forest, waves, tfs)
     ]
+    open_gaps = open_ids(gap_reader, shown_all)
+    for summary in summaries:
+        drop_closed_in(summary.scenarios, open_gaps)
     newest = [states[t].as_of for t in tfs if t in states]
     return AnalysisSummaryOut(
         instrument=found.key,
@@ -329,6 +348,6 @@ def analysis_summary(
             for t in top_trees(forest, waves, waves.shown_per_timeframe)
         ],
         conflicts=conflicts,
-        zone_gaps=_zone_gaps(shown_all, price),
-        invalidations=_levels(shown_all, price),
+        zone_gaps=_zone_gaps(shown_all, price, open_gaps),
+        invalidations=_levels(shown_all, price, open_gaps),
     )

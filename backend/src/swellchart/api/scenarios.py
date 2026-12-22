@@ -10,11 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from swellchart.api.auth import UserDep
+from swellchart.api.open_gaps import drop_closed
 from swellchart.contract import ScenarioOut
 from swellchart.data.store import MarketReader, get_market_reader
 from swellchart.data.timeframes import ORDER
 from swellchart.db import AnalysisSettingsStore, get_analysis_settings_store
 from swellchart.domain import ScenarioEventType, ScenarioStatus, Timeframe
+from swellchart.gaps.read_store import GapReader, get_gap_reader
 from swellchart.settings import AnalysisSettings
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.store import ScenarioStore, get_scenario_store
@@ -25,6 +27,7 @@ router = APIRouter(tags=["scenarios"])
 ScenarioStoreDep = Annotated[ScenarioStore, Depends(get_scenario_store)]
 MarketReaderDep = Annotated[MarketReader, Depends(get_market_reader)]
 AnalysisStoreDep = Annotated[AnalysisSettingsStore, Depends(get_analysis_settings_store)]
+GapReaderDep = Annotated[GapReader, Depends(get_gap_reader)]
 DEFAULT_LIMIT, MAX_LIMIT = 20, 200
 DEFAULT_HISTORY, MAX_HISTORY = 200, 1000
 EVENT_LIMIT = 200
@@ -61,6 +64,7 @@ def list_scenarios(
     _: UserDep,
     reader: MarketReaderDep,
     store: ScenarioStoreDep,
+    gaps: GapReaderDep,
     instrument: str,
     tf: Timeframe | None = None,
     status_: Annotated[list[ScenarioStatus] | None, Query(alias="status")] = None,
@@ -90,10 +94,9 @@ def list_scenarios(
         else store.list_current(found.id, found.key, list(ANALYSIS_TIMEFRAMES))
     )
     index = children_index(all_current)
-    return ScenarioListOut(
-        instrument=found.key,
-        scenarios=[s.to_contract(children=index.get(s.id, [])) for s in snaps],
-    )
+    outs = [s.to_contract(children=index.get(s.id, [])) for s in snaps]
+    drop_closed(gaps, outs)
+    return ScenarioListOut(instrument=found.key, scenarios=outs)
 
 
 @router.get("/scenarios/{scenario_id}")
@@ -101,6 +104,7 @@ def get_scenario(
     _: UserDep,
     store: ScenarioStoreDep,
     analysis: AnalysisStoreDep,
+    gaps: GapReaderDep,
     scenario_id: str,
     history_limit: Annotated[int, Query(ge=1, le=MAX_HISTORY)] = DEFAULT_HISTORY,
 ) -> ScenarioDetailOut:
@@ -118,12 +122,17 @@ def get_scenario(
     def out(s: Snapshot) -> ScenarioOut:
         return s.to_contract(children=index.get(s.id, []))
 
+    tree = _tree(store, latest, current, index, settings, out)
+    scenario = out(latest)
+    drop_closed(gaps, [scenario, *tree.ancestors, *tree.children])
+    # The history is what each snapshot said then: no children (they were not known then, and
+    # today's are not its) and its gaps as stored.
     return ScenarioDetailOut(
-        scenario=out(latest),
-        history=[out(s) for s in history],
+        scenario=scenario,
+        history=[s.to_contract() for s in history],
         history_has_more=more,
         events=[ScenarioEventOut(ts=e.ts, type=e.type, payload=e.payload) for e in events],
-        tree=_tree(store, latest, current, index, settings, out),
+        tree=tree,
     )
 
 

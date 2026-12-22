@@ -13,7 +13,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from swellchart.data.sessions import CT
-from swellchart.domain import Degree, Direction, Pattern, Timeframe
+from swellchart.domain import Degree, Direction, GapKind, Pattern, Timeframe
 from swellchart.settings import WaveSettings
 from swellchart.waves import notation
 from swellchart.waves.measure import Geometry
@@ -67,6 +67,7 @@ class Item:
     high: float | None
     raw_price: float | None
     tf: Timeframe | None = None  # an FVG's timeframe
+    gap_kind: GapKind | None = None
 
 
 def own_members(
@@ -213,6 +214,7 @@ def _ref(item: Item) -> ConfluenceRef:
         item.high,
         item.raw_price,
         item.tf,
+        item.gap_kind,
     )
 
 
