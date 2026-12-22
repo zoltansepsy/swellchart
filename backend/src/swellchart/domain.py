@@ -194,3 +194,5 @@ class Guideline(StrEnum):
     FLAT_B_RETRACE = "flat_b_retrace"
     FLAT_C_VS_A = "flat_c_vs_a"
     SUBDIVISION = "subdivision"
+    FIT_WITH_PARENT = "fit_with_parent"  # #22
+    GAP_CONFLUENCE = "gap_confluence"  # #22

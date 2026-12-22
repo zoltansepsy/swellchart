@@ -206,6 +206,68 @@ export const ANALYSIS_PAGES: FormPage[] = [
           },
         ],
       },
+      {
+        title: 'Nesting and confluence',
+        fields: [
+          {
+            path: 'waves.degree_weights',
+            label: 'Degree weights',
+            help: 'Set by calibration runs (M7).',
+            kind: 'readonly',
+            format: (value) =>
+              Object.entries((value ?? {}) as Record<string, number>)
+                .map(([degree, weight]) => `${degree} ${weight}`)
+                .join(' · '),
+          },
+          {
+            path: 'waves.target_weight_parent',
+            label: "Parent's projections",
+            help: "Added to a target zone's strength.",
+            kind: 'number',
+            ge: 0,
+            calibrate: true,
+          },
+          {
+            path: 'waves.target_weight_child',
+            label: "Child's projections",
+            help: "Added to a target zone's strength.",
+            kind: 'number',
+            ge: 0,
+            calibrate: true,
+          },
+          {
+            path: 'waves.confluence_weight_cme_gap',
+            label: 'CME gap in a zone',
+            help: "Added to a target zone's strength.",
+            kind: 'number',
+            ge: 0,
+            calibrate: true,
+          },
+          {
+            path: 'waves.confluence_weight_fvg',
+            label: 'FVG in a zone',
+            help: "Added to a target zone's strength.",
+            kind: 'number',
+            ge: 0,
+            calibrate: true,
+          },
+          {
+            path: 'waves.confluence_weight_higher_tf',
+            label: 'Higher-timeframe target in a zone',
+            help: "Added to a target zone's strength.",
+            kind: 'number',
+            ge: 0,
+            calibrate: true,
+          },
+          {
+            path: 'waves.invalidation_gap_warning_pct',
+            label: 'Open gap beyond invalidation',
+            help: "Warn when an open gap's fill target lies this close beyond a count's invalidation.",
+            kind: 'percent',
+            ge: 0,
+          },
+        ],
+      },
     ],
   },
   {
