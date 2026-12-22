@@ -25,7 +25,7 @@ from swellchart.settings import PriceScale, WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.swings.step import SwingResult
 from swellchart.waves.guidelines import BarContext
-from swellchart.waves.model import PATTERN_WAVES, WaveCount
+from swellchart.waves.model import COMPLETE_AT, PATTERN_WAVES, WaveCount, wave_contents
 from swellchart.waves.position import (
     Level,
     Zone,
@@ -39,7 +39,7 @@ from swellchart.waves.refs import GapRef
 from swellchart.waves.rules import validate
 from swellchart.waves.scoring import Evaluation, evaluate, score
 from swellchart.waves.subwaves import SubwaveChecker
-from swellchart.waves.thrust import TriangleThrust
+from swellchart.waves.thrust import TriangleThrust, thrust_of, triangle_thrust
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +48,26 @@ PROPOSERS: tuple[tuple[Sensitivity, Sensitivity], ...] = (
     (Sensitivity.COARSE, Sensitivity.MEDIUM),
     (Sensitivity.MEDIUM, Sensitivity.FINE),
 )
-PATTERN_ORDER: dict[Pattern, int] = {Pattern.IMPULSE: 0, Pattern.ZIGZAG: 1, Pattern.FLAT: 2}
+PATTERN_ORDER: dict[Pattern, int] = {
+    Pattern.IMPULSE: 0,
+    Pattern.ZIGZAG: 1,
+    Pattern.FLAT: 2,
+    Pattern.LEADING_DIAGONAL: 3,
+    Pattern.ENDING_DIAGONAL: 4,
+    Pattern.CONTRACTING_TRIANGLE: 5,
+    Pattern.COMBINATION: 6,
+}
+# Beam families (#23): each keeps its own best partial counts until the budget's soft point, so a
+# crowd of impulses, zigzags and flats cannot push out the rarer patterns.
+FAMILY: dict[Pattern, int] = {
+    Pattern.IMPULSE: 0,
+    Pattern.ZIGZAG: 0,
+    Pattern.FLAT: 0,
+    Pattern.LEADING_DIAGONAL: 1,
+    Pattern.ENDING_DIAGONAL: 1,
+    Pattern.CONTRACTING_TRIANGLE: 2,
+    Pattern.COMBINATION: 3,
+}
 SENSITIVITY_ORDER: dict[Sensitivity, int] = {s: i for i, s in enumerate(Sensitivity)}
 
 
@@ -249,6 +268,67 @@ class _Walk:
         value = score(count, verdict, self.settings).value
         return Partial(pattern, direction, points, extreme, complete, closed_by, value)
 
+    def _close(
+        self,
+        e: Partial,
+        end: Pivot,
+        p: Pivot,
+        k: int,
+        out: list[Partial],
+        *,
+        complete_ok: bool = True,
+        continue_ok: bool = True,
+    ) -> bool:
+        """Close wave k of `e` at `end` (`p` is the against pivot): the complete count when k is
+        a count the pattern may end at (closed_by p), the next wave (extreme p) when the pattern
+        has one. A combination closing Y emits both. True if anything valid was emitted."""
+        closed = (*e.points, end)
+        emitted = False
+        if complete_ok and k in COMPLETE_AT[e.pattern]:
+            done = self.partial(e.pattern, e.direction, closed, None, True, p)
+            if done is not None:
+                out.append(done)
+                emitted = True
+        if continue_ok and k < len(PATTERN_WAVES[e.pattern]):
+            nxt = self.partial(e.pattern, e.direction, closed, p, False, None)
+            if nxt is not None:
+                out.append(nxt)
+                emitted = True
+        return emitted
+
+    def _close_corrective(self, e: Partial, p: Pivot, k: int, out: list[Partial]) -> None:
+        """A wave that ends at a triangle's or combination's end: those ends are not the wave's
+        extreme (a triangle's E, a sideways Y), so also close it at the checking-level pivots
+        after the extreme whose legs fit one. Only when the close at the extreme is valid, so the
+        rules still see the wave's real extreme (a triangle's A must not overlap wave 1)."""
+        if e.extreme is None:
+            return
+        contents = wave_contents(e.pattern, k)
+        triangle = Pattern.CONTRACTING_TRIANGLE in contents and self.settings.triangles
+        combination = Pattern.COMBINATION in contents and self.settings.combinations
+        if not (triangle or combination):
+            return
+        ends = self.checker.corrective_ends(
+            e.points[-1],
+            e.extreme,
+            p.ts,
+            self.scale,
+            triangle_ok=triangle,
+            combination_ok=combination,
+        )
+        for q, fit in ends:
+            if not isinstance(q, Pivot):
+                continue
+            self._close(
+                e,
+                q,
+                p,
+                k,
+                out,
+                complete_ok=fit in wave_contents(e.pattern, k, last=True),
+                continue_ok=fit in wave_contents(e.pattern, k, last=False),
+            )
+
     def step(self, entries: Iterable[Partial], p: Pivot) -> list[Partial]:
         out: list[Partial] = []
         for e in entries:
@@ -271,15 +351,8 @@ class _Walk:
             # An inner retrace of the wave, while it stays on its side of the wave's start.
             if not _beyond(start, p, count_dir):  # p has not gone past the start against the wave
                 out.append(e)
-            closed = (*e.points, e.extreme)
-            if k == len(PATTERN_WAVES[e.pattern]):
-                done = self.partial(e.pattern, e.direction, closed, None, True, p)
-                if done is not None:
-                    out.append(done)
-            else:
-                nxt = self.partial(e.pattern, e.direction, closed, p, False, None)
-                if nxt is not None:
-                    out.append(nxt)
+            if self._close(e, e.extreme, p, k, out):
+                self._close_corrective(e, p, k, out)
         return out
 
 
@@ -297,6 +370,28 @@ def _beam_key(e: Partial) -> tuple[object, ...]:
         tuple(pt.ts for pt in e.points),
         e.extreme.ts if e.extreme is not None else datetime.min.replace(tzinfo=UTC),
     )
+
+
+def _trim(entries: list[Partial], budget: _Budget, settings: WaveSettings) -> list[Partial]:
+    """The beam after a step. Until the budget's soft point every family keeps its own best
+    (`beam_width` for impulses, zigzags and flats, `pattern_beam_width` for each other family);
+    past it they share the one narrowed beam, the impulses, zigzags and flats taking it first,
+    so overload degrades as before #23."""
+    if budget.timed_out:
+        v1 = [e for e in entries if FAMILY[e.pattern] == 0]
+        rest = [e for e in entries if FAMILY[e.pattern] != 0]
+        narrowed = _dedupe_sort_trim(v1, budget.width)
+        narrowed += _dedupe_sort_trim(rest, budget.width - len(narrowed))
+        return sorted(narrowed, key=_beam_key)
+    by_family: dict[int, list[Partial]] = {}
+    for e in entries:
+        by_family.setdefault(FAMILY[e.pattern], []).append(e)
+    kept: list[Partial] = []
+    for family, group in by_family.items():
+        width = settings.beam_width if family == 0 else settings.pattern_beam_width
+        kept.extend(_dedupe_sort_trim(group, width))
+    kept.sort(key=_beam_key)
+    return kept
 
 
 def _dedupe_sort_trim(entries: list[Partial], width: int) -> list[Partial]:
@@ -318,12 +413,16 @@ def _dedupe_sort_trim(entries: list[Partial], width: int) -> list[Partial]:
     return unique[:width]
 
 
-def _seeds(anchor: Pivot) -> list[Partial]:
+def _seeds(anchor: Pivot, settings: WaveSettings) -> list[Partial]:
     direction = Direction.UP if anchor.kind is PivotKind.LOW else Direction.DOWN
-    return [
-        Partial(pattern, direction, (anchor,), None, False, None, 0.5)
-        for pattern in (Pattern.IMPULSE, Pattern.ZIGZAG, Pattern.FLAT)
-    ]
+    patterns = [Pattern.IMPULSE, Pattern.ZIGZAG, Pattern.FLAT]
+    if settings.diagonals:
+        patterns += [Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL]
+    if settings.triangles:
+        patterns.append(Pattern.CONTRACTING_TRIANGLE)
+    if settings.combinations:
+        patterns.append(Pattern.COMBINATION)
+    return [Partial(pattern, direction, (anchor,), None, False, None, 0.5) for pattern in patterns]
 
 
 # The search -----------------------------------------------------------------------------------
@@ -475,8 +574,8 @@ def _walk_level(
     for i, p in enumerate(feed, start=1):
         grown = walk.step(beam, p)
         if previous is None and (p.ts, p.kind) in anchor_keys:
-            grown.extend(_seeds(p))
-        beam = _dedupe_sort_trim(grown, budget.width)
+            grown.extend(_seeds(p, walk.settings))
+        beam = _trim(grown, budget, walk.settings)
         frontier = p.ts
         budget.check(label, i, len(feed))
     return beam, frontier
@@ -540,8 +639,42 @@ def _finalize(
         sub = None
         if count.last_in_progress and checker_level is not None:
             sub = subwave_position(count, checker_level.pivots, checker_level.provisional)
-        out.append(Candidate(level.sensitivity, level.degree, count, ev, value, soft, hit, sub))
+        out.append(
+            Candidate(
+                level.sensitivity,
+                level.degree,
+                count,
+                ev,
+                value,
+                soft,
+                hit,
+                sub,
+                thrust=_thrust(count, settings, checker),
+            )
+        )
     return out
+
+
+def _thrust(
+    count: WaveCount, settings: WaveSettings, checker: SubwaveChecker
+) -> TriangleThrust | None:
+    """The triangle thrust data of a count: its own when it is a (complete or running) triangle,
+    else of the triangle its last complete wave is made of (wave 5 after a triangle wave 4, C
+    after a triangle B)."""
+    if count.pattern is Pattern.CONTRACTING_TRIANGLE:
+        return triangle_thrust(count)
+    k = count.waves
+    if not (count.last_in_progress and k >= 2 and settings.triangles):
+        return None
+    if Pattern.CONTRACTING_TRIANGLE not in wave_contents(count.pattern, k - 1, last=False):
+        return None
+    pts = count.points
+    found = checker.corrective(
+        pts[k - 2], pts[k - 1], count.scale, triangle_ok=True, combination_ok=False
+    )
+    if found is None or found.fit is not Pattern.CONTRACTING_TRIANGLE or found.points is None:
+        return None
+    return thrust_of(found.points, count.scale)
 
 
 # Merging, ranking, confidence --------------------------------------------------------------------
@@ -564,7 +697,12 @@ def _quality(c: Candidate) -> tuple[object, ...]:
 
 
 def _rank_tail(c: Candidate) -> tuple[object, ...]:
+    # At equal score a complete count comes before the next wave it continues into, then the one
+    # that explains more pivots (a diagonal over the zigzag fragments that end at the same
+    # pivot), then the pattern order.
     return (
+        c.count.last_in_progress,
+        -len(c.count.points),
         PATTERN_ORDER[c.count.pattern],
         c.count.direction.value != "up",
         tuple(p.ts for p in c.count.points),
@@ -574,19 +712,42 @@ def _rank_tail(c: Candidate) -> tuple[object, ...]:
 def merge_duplicates(cands: Sequence[Candidate], bar: timedelta, tick: float) -> list[Candidate]:
     """Counts with the same pattern, direction and number of points whose points all lie within
     one bar and one tick are one: the higher score stays (then in progress over complete, then the
-    coarser level)."""
+    coarser level). A double combination (W-X-Y) with the same points as a zigzag or flat that
+    scores at least as well is dropped too: the twin would only split the confidence."""
     kept: dict[tuple[Pattern, Direction, int], list[Candidate]] = {}
     for c in sorted(cands, key=_quality):
         group = kept.setdefault((c.count.pattern, c.count.direction, len(c.count.points)), [])
         if not any(_same(c.count, k.count, bar, tick) for k in group):
             group.append(c)
-    return [c for group in kept.values() for c in group]
+    out: list[Candidate] = []
+    for (pattern, direction, n), group in kept.items():
+        if pattern is not Pattern.COMBINATION or n != 4:
+            out.extend(group)
+            continue
+        twins = [
+            t
+            for other in (Pattern.ZIGZAG, Pattern.FLAT)
+            for t in kept.get((other, direction, n), ())
+        ]
+        out.extend(
+            c
+            for c in group
+            if not any(
+                t.count.last_in_progress == c.count.last_in_progress
+                and t.score >= c.score
+                and _same(t.count, c.count, bar, tick)
+                for t in twins
+            )
+        )
+    return out
 
 
 def _rank(cands: Sequence[Candidate], limit: int) -> list[Candidate]:
     ordered = sorted(
         cands,
-        key=lambda c: (-c.score, SENSITIVITY_ORDER[c.sensitivity], *_rank_tail(c)),
+        # Scores within half a hundredth tie: the guideline means of noisy data differ by that
+        # much, and the longer, complete reading should not lose to a fragment of itself.
+        key=lambda c: (-round(c.score, 2), SENSITIVITY_ORDER[c.sensitivity], *_rank_tail(c)),
     )
     return ordered[:limit]
 

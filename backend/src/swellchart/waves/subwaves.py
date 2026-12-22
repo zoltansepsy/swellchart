@@ -296,8 +296,8 @@ _NAMED: dict[Fit, Pattern] = {
 }
 
 # Of the later checking-level pivots a wave's extreme may be followed by, how many `corrective_ends`
-# tries as the real end of a triangle or combination (latest first).
-CORRECTIVE_TRIES = 4
+# tries as the real end of a triangle or combination (earliest first).
+CORRECTIVE_TRIES = 2
 
 _Key = tuple[datetime, float, datetime, float, Structure, PriceScale, bool, bool, bool]
 _CorrKey = tuple[datetime, float, datetime, float, PriceScale, bool, bool]
@@ -487,8 +487,9 @@ class SubwaveChecker:
         """Where a wave from `start` whose extreme is `extreme` may really end, if it is a
         triangle or a combination: checking-level pivots q of the extreme's kind with
         extreme.ts < q.ts < before, not beyond `extreme`, each the most extreme of its kind among
-        the window's pivots after it (a suffix extreme). Tried latest first, at most
-        CORRECTIVE_TRIES; returns those that `corrective` fits, latest first."""
+        the window's pivots after it (a suffix extreme). Tried earliest first (the ends nearest
+        the extreme: later ones belong to the next wave), at most CORRECTIVE_TRIES; returns those
+        that `corrective` fits, earliest first."""
         key = (start.ts, start.price, extreme.ts, before, scale, triangle_ok, combination_ok)
         hit = self._ends.get(key)
         if hit is not None:
@@ -497,8 +498,8 @@ class SubwaveChecker:
         hi = bisect_left(self._ts, before)
         high = extreme.kind is PivotKind.HIGH
         out: list[tuple[PivotLike, Pattern]] = []
-        tries = 0
         best: float | None = None  # the most extreme price of its kind after the pivot looked at
+        ends: list[PivotLike] = []
         for q in reversed(self._pivots[lo:hi]):
             if q.kind is not extreme.kind:
                 continue
@@ -506,16 +507,14 @@ class SubwaveChecker:
             suffix = best is None or (q.price >= best if high else q.price <= best)
             if best is None or (q.price > best if high else q.price < best):
                 best = q.price
-            if beyond or not suffix:
-                continue
-            tries += 1
+            if not beyond and suffix:
+                ends.append(q)
+        for q in list(reversed(ends))[:CORRECTIVE_TRIES]:
             c = self.corrective(
                 start, q, scale, triangle_ok=triangle_ok, combination_ok=combination_ok
             )
             if c is not None and c.fit is not None:
                 out.append((q, c.fit))
-            if tries >= CORRECTIVE_TRIES:
-                break
         got = tuple(out)
         self._ends[key] = got
         return got

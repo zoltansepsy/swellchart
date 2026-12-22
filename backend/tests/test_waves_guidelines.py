@@ -342,19 +342,32 @@ def test_diagonal_retrace_scores_waves_two_and_four_against_the_band() -> None:
     )
 
 
+def ld_with_retraces(r2: float, r4: float) -> WaveCount:
+    """A leading diagonal's first four waves with the given retracements of waves 1 and 3."""
+    p2 = 110 - 10 * r2
+    p3 = 111.0
+    return wave_count(LD, [100, 110, p2, p3, p3 - r4 * (p3 - p2)], in_progress=False)
+
+
 def test_diagonal_retrace_band_edges() -> None:
     for r, want in [(0.66, 1.0), (0.81, 1.0), (0.735, 1.0)]:
-        count = wave_count(LD, [100, 110, 110 - 10 * r], in_progress=False)
-        assert scores(count)[G.DIAGONAL_RETRACE] == pytest.approx(want)
-    below = scores(wave_count(LD, [100, 110, 110 - 10 * 0.5]))[G.DIAGONAL_RETRACE]
-    above = scores(wave_count(LD, [100, 110, 110 - 10 * 0.95]))[G.DIAGONAL_RETRACE]
+        assert scores(ld_with_retraces(r, r))[G.DIAGONAL_RETRACE] == pytest.approx(want)
+    below = scores(ld_with_retraces(0.5, 0.5))[G.DIAGONAL_RETRACE]
+    above = scores(ld_with_retraces(0.95, 0.95))[G.DIAGONAL_RETRACE]
     assert 0 < below < 1
     assert 0 < above < 1
 
 
-def test_diagonal_retrace_is_absent_until_wave_two_is_complete() -> None:
+def test_diagonal_retrace_is_the_mean_of_both_retracements() -> None:
+    both = scores(ld_with_retraces(0.7, 0.5))[G.DIAGONAL_RETRACE]
+    one = scores(ld_with_retraces(0.5, 0.5))[G.DIAGONAL_RETRACE]
+    assert one < both < 1.0
+
+
+def test_diagonal_retrace_is_absent_until_wave_four_is_complete() -> None:
     assert G.DIAGONAL_RETRACE not in scores(wave_count(LD, [100, 110, 103], in_progress=True))
-    assert G.DIAGONAL_RETRACE in scores(wave_count(LD, [100, 110, 103, 111], in_progress=True))
+    assert G.DIAGONAL_RETRACE not in scores(wave_count(LD, [100, 110, 103, 111], in_progress=True))
+    assert G.DIAGONAL_RETRACE in scores(ld_with_retraces(0.7, 0.7))
 
 
 def test_triangle_legs_scores_each_leg_against_the_previous() -> None:

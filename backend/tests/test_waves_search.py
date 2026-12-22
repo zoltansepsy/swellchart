@@ -11,6 +11,7 @@ from swellchart.domain import Direction, Pattern, PivotKind, Sensitivity
 from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.waves.search import (
+    FAMILY,
     Candidate,
     LevelState,
     SearchOutput,
@@ -276,9 +277,13 @@ def test_candidates_are_ranked_and_limited() -> None:
 
 
 def test_the_beam_width_is_honoured() -> None:
-    narrow = WaveSettings(beam_width=2)
+    narrow = WaveSettings(beam_width=2, pattern_beam_width=1)
     out = search([100, 110, 104, 130, 120, 140, 126, 150, 140], settings=narrow)
-    assert len(out.levels[COARSE].beam) <= 2
+    beam = out.levels[COARSE].beam
+    assert sum(FAMILY[e.pattern] == 0 for e in beam) <= 2
+    for family in (1, 2, 3):
+        assert sum(FAMILY[e.pattern] == family for e in beam) <= 1
+    assert len(beam) <= 5
 
 
 # ---- incremental ----

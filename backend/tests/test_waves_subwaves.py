@@ -546,7 +546,7 @@ def _highs(prices: Sequence[float], day0: int = 1) -> list[Point]:
     return out
 
 
-def test_corrective_ends_picks_suffix_extremes_latest_first() -> None:
+def test_corrective_ends_picks_suffix_extremes_earliest_first() -> None:
     start = pt(0, 100, L)
     extreme = pt(1, 110, H)
     # highs after the extreme: 109 (day 3), 108 (day 5), 108.5 (day 7: more extreme than 108)
@@ -563,14 +563,14 @@ def test_corrective_ends_picks_suffix_extremes_latest_first() -> None:
         start, extreme, T0 + timedelta(days=9), "linear", triangle_ok=True, combination_ok=False
     )
     # 108 is not a suffix extreme (108.5 comes after it): only 108.5 and 109 are tried.
-    assert spy.asked == [108.5, 109.0]
+    assert spy.asked == [109.0, 108.5]
     assert [(q.price, f) for q, f in out] == [
-        (108.5, Pattern.CONTRACTING_TRIANGLE),
         (109.0, Pattern.CONTRACTING_TRIANGLE),
+        (108.5, Pattern.CONTRACTING_TRIANGLE),
     ]
 
 
-def test_corrective_ends_tries_at_most_four_and_skips_pivots_beyond_the_extreme() -> None:
+def test_corrective_ends_tries_at_most_the_limit_and_skips_pivots_beyond_the_extreme() -> None:
     start = pt(0, 100, L)
     extreme = pt(1, 120, H)
     later: list[Point] = []
@@ -581,7 +581,7 @@ def test_corrective_ends_tries_at_most_four_and_skips_pivots_beyond_the_extreme(
     spy.corrective_ends(
         start, extreme, T0 + timedelta(days=30), "linear", triangle_ok=True, combination_ok=True
     )
-    assert spy.asked == [114.0, 115.0, 116.0, 117.0]
+    assert spy.asked == [119.0 - i for i in range(CORRECTIVE_TRIES)]
     assert len(spy.asked) == CORRECTIVE_TRIES
     higher = pt(13, 125, H)
     spy2 = _Spy([extreme, *later[:4], higher], set())

@@ -201,10 +201,12 @@ def guideline_scores(
                 fib_closeness(c, [FLAT_EXPANDED_C], sigma),
             )
     elif count.pattern in (Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL):
+        # Both retracements or none: wave 2 alone says too little to tell a diagonal from the
+        # impulses and zigzags that fit the same pivots.
         retraces = [
             fib_closeness(length(w) / length(w - 1), [DIAGONAL_RETRACE_BAND], sigma)
             for w in (2, 4)
-            if done >= w and length(w - 1) > 0
+            if done >= 4 and length(w - 1) > 0
         ]
         if retraces:
             scores[Guideline.DIAGONAL_RETRACE] = sum(retraces) / len(retraces)
