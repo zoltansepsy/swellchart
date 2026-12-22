@@ -1,0 +1,96 @@
+import type { QueryClient } from '@tanstack/react-query'
+
+import { planKeys } from '@/features/plans/api'
+import { planListQuery } from '@/features/plans/filters'
+import { PlansScreen } from '@/features/plans/PlansScreen'
+import { ApiError } from '@/lib/api'
+import { resetStores } from '@/test/fixtures'
+import {
+  fixturePlan,
+  fixturePortfolio,
+  fixtureShortPlan,
+  fixtureTakenPlan,
+  GUARD_PORTFOLIO,
+  seedPlanQueries,
+} from '@/test/planFixtures'
+import { Providers } from '@/test/Providers'
+import { seedError, seedPending } from '@/test/seed'
+import { useUi } from '@/stores/ui'
+import preview from '../../../.storybook/preview'
+
+const PLANS = () => [fixturePlan(), fixtureShortPlan(), fixtureTakenPlan()]
+const openKey = planKeys.list(planListQuery('open'))
+
+function Screen({ seed, path = '/plans' }: { seed: (c: QueryClient) => void; path?: string }) {
+  return (
+    <Providers path={path} seed={seed}>
+      <div className="h-dvh">
+        <PlansScreen />
+      </div>
+    </Providers>
+  )
+}
+
+const meta = preview.meta({
+  title: 'Plans/Screen',
+  component: PlansScreen,
+  parameters: { layout: 'fullscreen' },
+  beforeEach: () => {
+    resetStores()
+    useUi.setState({ instrument: 'BTCUSDT@binance-spot' })
+  },
+})
+
+export const Default = meta.story({
+  render: () => <Screen seed={(c) => seedPlanQueries(c, { plans: PLANS() })} />,
+})
+
+export const GuardWarning = meta.story({
+  render: () => (
+    <Screen seed={(c) => seedPlanQueries(c, { plans: PLANS(), portfolio: GUARD_PORTFOLIO })} />
+  ),
+})
+
+export const NoEquity = meta.story({
+  render: () => (
+    <Screen
+      seed={(c) =>
+        seedPlanQueries(c, {
+          plans: [],
+          portfolio: fixturePortfolio({ equity_usd: null, risk_usd: 0, risk_pct: null }),
+        })
+      }
+    />
+  ),
+})
+
+export const Empty = meta.story({
+  render: () => (
+    <Screen seed={(c) => seedPlanQueries(c, { plans: [], portfolio: fixturePortfolio() })} />
+  ),
+})
+
+export const FilteredEmpty = meta.story({
+  render: () => (
+    <Screen
+      path="/plans?status=closed"
+      seed={(c) => seedPlanQueries(c, { plans: [fixturePlan()] })}
+    />
+  ),
+})
+
+export const AllStatuses = meta.story({
+  render: () => <Screen path="/plans?status=all" seed={(c) => seedPlanQueries(c)} />,
+})
+
+export const Loading = meta.story({
+  render: () => <Screen seed={(c) => seedPending(c, openKey)} />,
+})
+
+export const Error = meta.story({
+  render: () => (
+    <Screen
+      seed={(c) => seedError(c, openKey, new ApiError(500, 'The plan store did not answer'))}
+    />
+  ),
+})
