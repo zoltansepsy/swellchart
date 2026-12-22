@@ -229,3 +229,24 @@ def test_diagonals_and_triangles_in_the_finer_pivots_are_not_rejected() -> None:
 
 def test_a_subwave_tie_at_the_end_of_a_five_is_accepted() -> None:
     assert run(IMP, [100, 120, 110, 140, 130, 150], inner={1: [110, 105, 120, 114]}).accepted
+
+
+def test_boundaries_are_the_pivot_prices_exactly() -> None:
+    v = run(IMP, [15476.0, 19871.5, 16102.3], prog=True, scale="log")
+    assert boundary(v, WaveRule.IMPULSE_W2_START) == 15476.0
+    d = run(IMP, [1000, 1300, 1100, 1400], prog=True, scale="log")
+    assert boundary(d, WaveRule.IMPULSE_W3_BEYOND_W1) == 1300
+    z = run(ZIG, [15476.0, 19871.5, 16102.3], prog=True, scale="log", direction=UP)
+    assert boundary(z, WaveRule.ZIGZAG_B_RETRACE) == 15476.0
+    down = run(IMP, [1000, 400, 800, 500, 650, 600], prog=True, scale="log", direction=DOWN)
+    assert boundary(down, WaveRule.IMPULSE_W2_START) == 1000
+    assert boundary(down, WaveRule.IMPULSE_W4_OVERLAP) == 400
+    assert boundary(down, WaveRule.IMPULSE_W3_NOT_SHORTEST) == pytest.approx(406.25, abs=0.01)
+
+
+def test_flat_boundaries_on_a_down_log_count() -> None:
+    v = run(FLAT, [1000, 500, 700], prog=True, scale="log", direction=DOWN)
+    assert boundary(v, WaveRule.FLAT_B_MIN) == pytest.approx(933.03, abs=0.01)
+    assert boundary(v, WaveRule.FLAT_B_MAX) == pytest.approx(1303.15, abs=0.01)
+    t = run(IMP, [100, 110, 104, 125, 118, 123], prog=True)
+    assert boundary(t, WaveRule.IMPULSE_TRUNCATION) == 125

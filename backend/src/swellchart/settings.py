@@ -136,6 +136,9 @@ class WaveSettings(_Section):
     running_flat_penalty: float = Field(default=0.25, ge=0, le=1)  # calibrate
     # Scaled by the share of completed waves whose subwaves finer pivots could not check.
     unresolved_subwave_penalty: float = Field(default=0.10, ge=0, le=1)  # calibrate
+    # Weight of a neutral 0.5 score added to the weighted mean, so a count with few complete waves
+    # (one guideline, or none) is pulled toward the middle instead of the extremes.
+    score_prior_weight: float = Field(default=1.0, ge=0, allow_inf_nan=False)  # calibrate
 
 
 class GapSettings(_Section):

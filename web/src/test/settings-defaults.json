@@ -75,7 +75,8 @@
       },
       "guideline_weights": {},
       "running_flat_penalty": 0.25,
-      "unresolved_subwave_penalty": 0.1
+      "unresolved_subwave_penalty": 0.1,
+      "score_prior_weight": 1.0
     },
     "gaps": {
       "markets": ["BTC", "ES", "NQ", "GC", "CL"],

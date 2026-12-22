@@ -19,23 +19,32 @@ from tests.wave_fakes import T0, finer, wave_count
 G = Guideline
 ZIG, FLAT, IMP = Pattern.ZIGZAG, Pattern.FLAT, Pattern.IMPULSE
 ZZ = [100, 200, 150, 300]  # B 50% (score 1), C 150% of A (score exp(-5.57...))
+NOPRIOR = WaveSettings(score_prior_weight=0)
 C_SCORE = math.exp(-(((1.5 - 1.618) / 0.05) ** 2))
 
 
 def test_weighted_mean() -> None:
-    s = score_of(ZZ, WaveSettings())
+    s = score_of(ZZ, NOPRIOR)
     assert s.mean == pytest.approx((1 + C_SCORE) / 2)
     assert list(s.breakdown) == [G.ZIGZAG_B_RETRACE, G.ZIGZAG_C_VS_A]
-    heavy = score_of(ZZ, WaveSettings(guideline_weights={G.ZIGZAG_C_VS_A: 3}))
+    heavy = score_of(ZZ, WaveSettings(score_prior_weight=0, guideline_weights={G.ZIGZAG_C_VS_A: 3}))
     assert heavy.mean == pytest.approx((1 + 3 * C_SCORE) / 4)
-    off = score_of(ZZ, WaveSettings(guideline_weights={G.ZIGZAG_C_VS_A: 0}))
+    off = score_of(ZZ, WaveSettings(score_prior_weight=0, guideline_weights={G.ZIGZAG_C_VS_A: 0}))
     assert off.mean == pytest.approx(1.0)
-    none = score_of(ZZ, WaveSettings(guideline_weights={G.ZIGZAG_C_VS_A: 0, G.ZIGZAG_B_RETRACE: 0}))
+    none = score_of(
+        ZZ,
+        WaveSettings(
+            score_prior_weight=0, guideline_weights={G.ZIGZAG_C_VS_A: 0, G.ZIGZAG_B_RETRACE: 0}
+        ),
+    )
     assert none.mean == 0.0
     triple = score_of(
-        ZZ, WaveSettings(guideline_weights={G.ZIGZAG_C_VS_A: 3, G.ZIGZAG_B_RETRACE: 3})
+        ZZ,
+        WaveSettings(
+            score_prior_weight=0, guideline_weights={G.ZIGZAG_C_VS_A: 3, G.ZIGZAG_B_RETRACE: 3}
+        ),
     )
-    assert triple.mean == pytest.approx(score_of(ZZ, WaveSettings()).mean)
+    assert triple.mean == pytest.approx(score_of(ZZ, NOPRIOR).mean)
 
 
 def score_of(prices: Sequence[float], settings: WaveSettings, pattern: Pattern = ZIG) -> Score:
@@ -75,7 +84,7 @@ def test_zero_penalties_are_not_listed_and_value_may_be_negative() -> None:
 
 
 def test_extra_guidelines() -> None:
-    s = WaveSettings()
+    s = NOPRIOR
     count = wave_count(ZIG, ZZ)
     v = validate(count, s)
     base = score(count, v, s)
@@ -119,3 +128,27 @@ def test_evaluate_as_of_checks_the_inputs() -> None:
     with pytest.raises(ValueError, match="bars"):
         evaluate(count, s, bars=bars_ctx(None), as_of=last)
     evaluate(count, s, bars=bars_ctx(last), as_of=last)
+
+
+def test_the_mean_is_shrunk_toward_a_neutral_prior() -> None:
+    s = WaveSettings()
+    result = score_of(ZZ, s)
+    assert result.mean == pytest.approx((1 + C_SCORE + 0.5) / 3)
+    heavy = score_of(ZZ, WaveSettings(score_prior_weight=3))
+    assert heavy.mean == pytest.approx((1 + C_SCORE + 1.5) / 5)
+    # no evidence at all scores the prior, not 0
+    count = wave_count(IMP, [100, 110], in_progress=True)
+    assert score(count, validate(count, s), s).mean == 0.5
+
+
+def test_a_count_with_one_complete_wave_is_not_at_the_extremes() -> None:
+    from swellchart.waves import SyntheticSpec, generate
+
+    s = WaveSettings()
+    sw = generate(SyntheticSpec())
+    early = sw.count(2, in_progress=True)  # only wave 1 complete
+    with_finer = score(early, validate(early, s, SubwaveChecker(sw.finer(1), s)), s)
+    assert 0.5 < with_finer.value < 1.0  # was 1.000 with the subdivision guideline alone
+    bare = score(early, validate(early, s), s)
+    assert bare.value > 0  # was -0.10: an empty breakdown scored 0
+    assert bare.value == pytest.approx(0.5 - s.unresolved_subwave_penalty)

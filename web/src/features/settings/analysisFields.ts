@@ -132,6 +132,14 @@ export const ANALYSIS_PAGES: FormPage[] = [
             calibrate: true,
           },
           {
+            path: 'waves.score_prior_weight',
+            label: 'Neutral score weight',
+            help: 'Pulls the score of a count with few complete waves toward the middle.',
+            kind: 'number',
+            ge: 0,
+            calibrate: true,
+          },
+          {
             path: 'waves.guideline_weights',
             label: 'Guideline weights',
             help: 'Set by calibration runs (M7). Empty means equal weights.',

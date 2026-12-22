@@ -33,5 +33,9 @@ owner's own reading of the chart. Drop one JSON file per labelled stretch into t
   names the rule that broke.
 - Later (#20): the count ranks in the engine's top 5 scenarios for its stretch of stored candles.
 
+v1 limitation (lifted by #23): the engine has no diagonal or triangle fits. In `finer`, a five that
+fails only on the wave 4 / wave 1 overlap (a possible diagonal) and a three of five legs or more
+that is no zigzag or flat (a possible triangle) count as unchecked, not as failures.
+
 `example.json.sample` shows the layout with made-up prices. It has no `.json` suffix, so it is
 never run as a case.

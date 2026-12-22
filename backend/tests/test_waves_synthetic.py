@@ -72,13 +72,13 @@ def test_default_zigzag_and_flat_score_high() -> None:
     assert zz.score is not None
     assert zz.score.breakdown[G.ZIGZAG_B_RETRACE] >= 0.999
     assert zz.score.breakdown[G.ZIGZAG_C_VS_A] >= 0.999
-    assert zz.score.value >= 0.99
+    assert zz.score.value >= 0.85  # all guidelines 1, shrunk by the neutral prior
     fl = judge(generate(SyntheticSpec(shape=FlatShape())), bars=False)
     assert fl.score is not None
     assert fl.validation.flat_variant is FlatVariant.REGULAR
     assert fl.score.breakdown[G.FLAT_B_RETRACE] >= 0.999
     assert fl.score.breakdown[G.FLAT_C_VS_A] >= 0.999
-    assert fl.score.value >= 0.99
+    assert fl.score.value >= 0.85  # all guidelines 1, shrunk by the neutral prior
 
 
 def test_expanded_and_running_flats() -> None:

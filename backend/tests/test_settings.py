@@ -164,3 +164,10 @@ def test_wave_penalty_defaults_and_bounds() -> None:
         for bad in (-0.01, 1.01):
             with pytest.raises(ValidationError):
                 WaveSettings(**{field: bad})
+
+
+def test_score_prior_weight_default_and_bounds() -> None:
+    assert WaveSettings().score_prior_weight == 1.0
+    for bad in (-0.1, float("inf")):
+        with pytest.raises(ValidationError):
+            WaveSettings(score_prior_weight=bad)

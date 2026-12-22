@@ -22,10 +22,12 @@ Newest first. Each entry says what was decided, why, and what would change it.
   the minimum, at most 138.2%) allow a relative tolerance of 1e-9 for float noise.
 - **A flat's wave B may retrace at most 138.2% of A**, taken from the spec's invalidation table
   ("practical limit; past it, recount as a new trend"); beyond it the count is rejected.
-- **Flat variants.** Running: wave C ends short of A's end (the spec's definition, whatever B
-  did); expanded: B retraces more than 105% of A (above the regular band); otherwise regular.
-  Each variant is scored against its own bands; a running flat against the better of both B
-  bands and the regular C band. The running penalty applies only once C is complete.
+- **Flat variants are labels, not score targets.** Running: wave C ends short of A's end (the
+  spec's definition, whatever B did); expanded: B retraces more than 105% of A; otherwise regular.
+  B is scored against the nearer of the regular (0.9-1.05) and expanded (1.236-1.382) bands, and C
+  against the nearer of 1.0-1.15 and 1.618, whatever the variant, so the score is continuous where
+  the variants meet (two counts one price unit apart no longer rank at opposite ends). The running
+  penalty applies only once C is complete.
 - **Unfinished last wave.** A count's last wave may be in progress; its end is the current
   extreme (#12's provisional extreme, or a confirmed pivot that #20 says the wave may extend
   beyond). Rules then return pass, fail or pending: a level the wave must not cross fails at once
@@ -46,7 +48,12 @@ Newest first. Each entry says what was decided, why, and what would change it.
     into an impulse (P2 above the start, wave 3 beyond wave 1, no overlap, wave 3 not the
     shortest, no truncation inside a subwave); a three into a zigzag (B under 100%, C beyond A)
     or a flat (B between the flat minimum and 138.2%). The search for a grouping is exact (checked
-    against brute force in the tests).
+    against brute force in the tests). P5 level with P3 is not truncated, as at the top level.
+  - **v1 limitation, lifted by #23:** v1 has no diagonal or triangle fits. A five that fails only
+    because wave 4 overlaps wave 1 (a possible diagonal), and a three of five legs or more with no
+    zigzag or flat grouping (a possible triangle), are unresolved (the penalty), not rejected, so
+    finer pivots cannot reject a count that is accepted without them. Such waves are left out of
+    the subdivision guideline.
   - Unresolved penalty = `waves.unresolved_subwave_penalty` (0.10) × the share of complete waves
     that are unresolved.
 - **A truncated fifth needs evidence.** P5 below P3 passes only when wave 5's finer legs group
@@ -71,14 +78,21 @@ Newest first. Each entry says what was decided, why, and what would change it.
   - Subdivision quality: 1 when a wave shows exactly 5 or 3 legs, 0.75 for more legs that group
     correctly, 0 for a five showing three (or a mismatch); waves with one leg are left out.
   - Spike bars are left out of the guidelines' bars, as the ZigZag skips them.
-- **Score** = weighted mean of the available guidelines (a guideline missing from
-  `waves.guideline_weights` weighs 1, 0 turns it off) minus penalties; not clamped, so heavily
+- **Score** = weighted mean of the available guidelines and a neutral prior (a guideline missing
+  from `waves.guideline_weights` weighs 1, 0 turns it off) minus penalties; not clamped, so heavily
   penalised counts still rank among themselves. Weight keys are checked against the guideline
   names (`domain.Guideline`, also the `score_breakdown` keys), and a weight must be finite and
   not negative.
+- **Neutral prior.** mean = (sum(w*s) + w0*0.5) / (sum(w) + w0), `waves.score_prior_weight` w0 =
+  1.0 (*calibrate*). #20 ranks complete and in-progress counts together, and a count with one
+  complete wave has one guideline (or none): without the prior it scored 1.0 or, with an empty
+  breakdown, 0.0 (minus the penalty), topping or leaving the ranking for reasons unrelated to fit.
+  An empty breakdown now scores 0.5. Penalties are subtracted after.
+- **Boundaries** that are a pivot's level (W2 start, wave 1's end, truncation's wave 3 end) are that
+  pivot's raw price exactly, not recomputed through the scale.
 - **New settings:** `waves.running_flat_penalty` 0.25 ("heavily penalised", the owner's default)
-  and `waves.unresolved_subwave_penalty` 0.10, both *calibrate*. The settings screen shows both
-  in the Waves page, Scoring group (`analysisFields.ts`, defaults JSON regenerated).
+  `waves.unresolved_subwave_penalty` 0.10 and `waves.score_prior_weight` 1.0, all *calibrate*. The settings screen shows all
+  three in the Waves page, Scoring group (`analysisFields.ts`, defaults JSON regenerated).
 - **Synthetic generator** (`waves/synthetic.py`): Fibonacci-shaped impulses, zigzags and flats,
   subdivided to any depth (wave 2 a zigzag and wave 4 a flat, for alternation), with ratio noise
   on every ratio and duration and bar noise (a Brownian bridge kept inside each leg, so the

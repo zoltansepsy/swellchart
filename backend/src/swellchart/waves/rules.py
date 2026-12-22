@@ -139,7 +139,7 @@ def _impulse_rules(count: WaveCount, g: Geometry, settings: WaveSettings) -> lis
                 "wave 2 stays above the start of wave 1"
                 if y[2] > y[0]
                 else "wave 2 below the start of wave 1",
-                g.price(y[0]),
+                count.points[0].price,
             )
         )
     if k >= 3:
@@ -152,7 +152,7 @@ def _impulse_rules(count: WaveCount, g: Geometry, settings: WaveSettings) -> lis
                 "wave 3 goes beyond the end of wave 1"
                 if reached
                 else "wave 3 does not go beyond the end of wave 1",
-                g.price(y[1]),
+                count.points[1].price,
             )
         )
     if k >= 4:
@@ -161,7 +161,7 @@ def _impulse_rules(count: WaveCount, g: Geometry, settings: WaveSettings) -> lis
                 WaveRule.IMPULSE_W4_OVERLAP,
                 _ok(y[4] > y[1]),
                 "wave 4 stays above the end of wave 1" if y[4] > y[1] else "wave 4 overlaps wave 1",
-                g.price(y[1]),
+                count.points[1].price,
             )
         )
     if k == 5:
@@ -195,7 +195,7 @@ def _zigzag_rules(count: WaveCount, g: Geometry, settings: WaveSettings) -> list
                 "wave B stays under 100% of wave A"
                 if y[2] > y[0]
                 else "wave B retraces all of wave A",
-                g.price(y[0]),
+                count.points[0].price,
             )
         )
     if k == 3:
@@ -207,7 +207,7 @@ def _zigzag_rules(count: WaveCount, g: Geometry, settings: WaveSettings) -> list
                 "wave C goes beyond the end of wave A"
                 if reached
                 else "wave C does not go beyond the end of wave A",
-                g.price(y[1]),
+                count.points[1].price,
             )
         )
     return out
@@ -281,7 +281,7 @@ def _truncated(count: WaveCount, g: Geometry) -> bool:
 def _truncation(count: WaveCount, g: Geometry, wave5: SubwaveCheck | None) -> RuleResult:
     y = g.y
     rule = WaveRule.IMPULSE_TRUNCATION
-    boundary = g.price(y[3])
+    boundary = count.points[3].price
     if y[5] >= y[3]:
         return _result(rule, RuleStatus.PASS, "wave 5 goes beyond the end of wave 3", boundary)
     if count.last_in_progress:

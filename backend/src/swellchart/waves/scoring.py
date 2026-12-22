@@ -16,6 +16,9 @@ from swellchart.waves.model import FlatVariant, WaveCount
 from swellchart.waves.rules import Validation, validate
 from swellchart.waves.subwaves import SubwaveChecker, SubwaveStatus
 
+# The score of no evidence: the prior the weighted mean is shrunk toward.
+NEUTRAL_SCORE = 0.5
+
 
 class Penalty(StrEnum):
     RUNNING_FLAT = "running_flat"
@@ -25,7 +28,7 @@ class Penalty(StrEnum):
 @dataclass(frozen=True, slots=True)
 class Score:
     value: float  # mean - sum(penalties); may be negative, not clamped
-    mean: float  # weighted mean of the available guidelines; 0.0 if none
+    mean: float  # weighted mean of the guidelines and the neutral prior
     breakdown: dict[Guideline, float]  # available guidelines, each in [0, 1], in enum order
     penalties: dict[Penalty, float]  # applied penalties, each > 0
 
@@ -58,7 +61,9 @@ def score(
         w = settings.guideline_weights.get(gl, 1.0)
         total += w
         weighted += w * s
-    mean = weighted / total if total > 0 else 0.0
+    # Shrink toward a neutral 0.5: few complete waves means little evidence either way.
+    w0 = settings.score_prior_weight
+    mean = (weighted + w0 * NEUTRAL_SCORE) / (total + w0) if total + w0 > 0 else 0.0
 
     penalties: dict[Penalty, float] = {}
     if validation.flat_variant is FlatVariant.RUNNING and settings.running_flat_penalty > 0:

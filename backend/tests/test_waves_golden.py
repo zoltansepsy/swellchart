@@ -6,11 +6,10 @@ skips. #20 adds "ranks in the top 5" against stored candles.
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 
 import pytest
-from pydantic import BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from swellchart.domain import Degree, Direction, Pattern, PivotKind, Timeframe
 from swellchart.settings import WaveSettings
@@ -22,7 +21,7 @@ GOLDEN = Path(__file__).parent / "golden" / "waves"
 
 class GoldenPoint(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    ts: datetime
+    ts: AwareDatetime
     price: float
 
 
@@ -87,3 +86,8 @@ def test_the_example_file_parses_and_passes() -> None:
     golden = GoldenCount.model_validate_json((GOLDEN / "example.json.sample").read_text())
     settings = WaveSettings()
     assert validate(golden.count(settings), settings).accepted
+
+
+def test_a_timestamp_without_an_offset_is_a_validation_error() -> None:
+    with pytest.raises(ValueError, match="ts"):
+        GoldenPoint.model_validate({"ts": "2024-01-01T00:00:00", "price": 1})
