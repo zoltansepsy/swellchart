@@ -1,7 +1,7 @@
 """Trading hours: the interface session profiles plug into (spec: Data layer › Data quality).
 
-Crypto trades 24/7. CME hours come with the session profiles (#15); until then an instrument with
-unknown hours gets no stale-feed check and no hole check.
+Crypto trades 24/7. CME hours come from the session calendar (`data.sessions`, #15); an instrument
+with unknown hours gets no stale-feed check and no hole check.
 """
 
 from __future__ import annotations
@@ -35,10 +35,13 @@ ALWAYS_OPEN = AlwaysOpen()
 
 
 def trading_hours_for(instrument: Instrument) -> TradingHours | None:
-    """None means the hours are unknown: no stale check and no hole check (CME before #15)."""
+    """None means the hours are unknown: no stale check and no hole check.
+
+    A profiled instrument's hours come from `SessionCalendar.hours_for`; None here keeps callers
+    that have no calendar (FeedHealth's default, `repair_holes`) on the "unknown hours" path.
+    """
     if instrument.session_profile_id is not None:
-        # #15 replaces this with the profile's hours.
-        raise LookupError(f"No trading hours for session profile {instrument.session_profile_id!r}")
+        return None
     if instrument.kind in (InstrumentKind.SPOT, InstrumentKind.PERP):
         return ALWAYS_OPEN
     return None

@@ -2,9 +2,11 @@
 
 One process with APScheduler (spec: Stack): the live crypto feeds, funding and risk tiers, stale
 checks and the bar-close dispatch (see `swellchart.worker.jobs`), and, with DATABENTO_API_KEY set,
-the 15-minute CME poll (`swellchart.worker.cme_jobs`), so it needs DATABASE_URL. The
-worker also pings the dead-man's-switch every minute, so a crashed worker cannot silence its own
-warning (spec: Alerts). Run exactly one replica: the dispatcher's queue lives in memory.
+the 15-minute CME poll (`swellchart.worker.cme_jobs`) with session gap detection after each poll
+(`swellchart.gaps.job`), so it needs DATABASE_URL. The CME session calendar is loaded at start: a
+migration that changes the sessions needs a worker restart. The worker also pings the
+dead-man's-switch every minute, so a crashed worker cannot silence its own warning (spec: Alerts).
+Run exactly one replica: the dispatcher's queue lives in memory.
 """
 
 from __future__ import annotations
@@ -18,9 +20,14 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from swellchart.data.backfill import utcnow
 from swellchart.data.cme_store import PostgresCmeStore
 from swellchart.data.exchanges import ExchangeClient
+from swellchart.data.hours import trading_hours_for
 from swellchart.data.perps import PostgresPerpStore
+from swellchart.data.session_store import load_session_calendar
+from swellchart.data.sessions import SessionCalendar
 from swellchart.data.store import PostgresCandleStore
 from swellchart.env import get_env
+from swellchart.gaps.job import SessionGapDetector, SessionGapJob, StoreMinutes
+from swellchart.gaps.store import PostgresGapStore
 from swellchart.worker.cme_jobs import (
     CmeWorker,
     build_cme_worker,
@@ -60,23 +67,47 @@ def build_scheduler(market: MarketWorker | None = None) -> BlockingScheduler:
     return scheduler
 
 
-def cme_worker(market: MarketWorker) -> CmeWorker | None:
+def session_calendar() -> SessionCalendar | None:
+    """The CME session calendar; None (logged) when it cannot be loaded."""
+    try:
+        return load_session_calendar()
+    except Exception:
+        log.exception(
+            "Could not load the CME session calendar: no CME stale checks and no session gaps"
+        )
+        return None
+
+
+def cme_worker(market: MarketWorker, calendar: SessionCalendar | None) -> CmeWorker | None:
     """The CME poll, when DATABENTO_API_KEY is set. Built before the dispatcher catches up, so
-    its lanes are caught up too."""
+    its lanes are caught up too. With a session calendar, session gaps run after each poll."""
     key = databento_key(get_env())
     if key is None:
         log.info("CME polling off: DATABENTO_API_KEY is not set")
         return None
     from swellchart.data.databento_client import make_databento_client  # heavy import
 
+    candles, cme = PostgresCandleStore(), PostgresCmeStore()
+    after_poll = None
+    if calendar is not None:
+        detector = SessionGapDetector(
+            calendar,
+            StoreMinutes(candles),
+            cme,
+            PostgresGapStore(),
+            load_analysis_settings,
+            candles.instruments,
+        )
+        after_poll = SessionGapJob(detector, candles.instruments()).after_poll
     return build_cme_worker(
-        PostgresCandleStore(),
-        PostgresCmeStore(),
+        candles,
+        cme,
         load_analysis_settings(),
         make_databento_client(key),
         dispatcher=market.dispatcher,
         health=market.health,
         clock=market.clock,
+        after_poll=after_poll,
     )
 
 
@@ -89,6 +120,7 @@ def main() -> None:
     def client_for(venue: str) -> ExchangeClient:
         return make_ccxt_client(venue, binance_api_url=get_env().binance_api_url)
 
+    calendar = session_calendar()
     market = build_market_worker(
         PostgresCandleStore(),
         PostgresPerpStore(),
@@ -96,8 +128,9 @@ def main() -> None:
         client_for,
         settings_loader=load_analysis_settings,
         watermarks=PostgresWatermarkStore(),
+        hours=calendar.hours_for if calendar else trading_hours_for,
     )
-    cme = cme_worker(market)
+    cme = cme_worker(market, calendar)
     quiet_lane_skips()
     try:
         market.dispatcher.catch_up_all(utcnow())

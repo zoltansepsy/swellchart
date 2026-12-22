@@ -3,6 +3,143 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Session profiles and session gaps (M2·1, #15)
+
+- **Four session profiles**, all America/Chicago, from 2017-12-01: `cme-crypto` (BTC, MBT),
+  `cme-equity-index` (ES, NQ), `cme-metals` (GC) and `cme-energy` (CL). All four close Friday 16:00 to
+  Sunday 17:00 CT, with a daily break Monday to Thursday 16:00–17:00 CT. ES and NQ also had a Monday to
+  Friday 15:15–15:30 CT halt until 2021-06-25 (CME removed it from 2021-06-28: its rule certification
+  to the CFTC, filing 061421). Crypto from 2026-05-29: Monday to Friday 16:00–16:02 CT and Saturday
+  02:00–04:00 CT, plus the one-time 16:00–16:30 CT window on 2026-05-29, when 24/7 trading began at
+  16:30 (CME ClearPort notice 20260521). A window's `valid_to` is exclusive and applies to the local
+  date the break starts on. The per-contract instruments keep a null profile and use their
+  continuous series' profile. A schedule change is a new migration; the worker loads the calendar at
+  start, so it needs a restart.
+- **Holidays 2017–2027 are dated closures** in `session_holiday` (299 closures; energy and metals
+  share theirs, so 414 rows). From 2026-05-29 crypto has none: CME's 24/7 trading includes holidays.
+  Each row says how it was checked (`verification`): 6 against a CME notice, 14 against a broker or
+  data-vendor notice (AMP, DTN), 254 against QuantConnect's Lean market-hours database and CME's
+  pattern for that holiday, 3 inferred, and 22 provisional (the 2027 holidays, New Year's Day 2027
+  included).
+  **Unverified, 279 closures (387 rows: 351 `lean`, 3 `inferred`, 33 `provisional`):** every `lean`, `inferred` and `provisional` row
+  (`select * from session_holiday where verification in ('lean', 'inferred', 'provisional')`).
+  - Inferred, no source found: crypto Presidents' Day 2018-02-19 halt at 12:00 CT; ES/NQ early close at
+    12:15 CT on 2023-07-03 and 2024-07-03.
+  - Assumed absences: crypto traded normally on MLK Day 2022 (the DTN notice was unreadable) and on
+    2018-12-05 (Bush day of mourning: CME's notice names only US equity index products).
+  - 2027 is provisional: CME publishes each holiday's hours about two weeks ahead; a later migration
+    corrects them.
+  - The history command reports a wrong row: an anomaly (bars inside a closure), or an `unscheduled`
+    stretch just before a scheduled close.
+- **A closure is one break.** Windows and holidays that overlap or touch merge into one closure. Its
+  kind is the highest of holiday, weekend, sat_maint, daily_maint. An equity holiday halt at 12:00 CT
+  that absorbs the daily break is one holiday break.
+- **Break prices** (spec: Gap module steps 2 and 5):
+  - the last trade before is the close of the last real bar in the session before the closure; the
+    first trade after is the open of the first real bar in the session after;
+  - real means not a spike and not an MBT fill-in minute (`candle_fill`);
+  - nothing is looked for beyond the adjacent sessions;
+  - `ts_close`/`ts_reopen` are the scheduled times, which are stable keys; `last_bar_at`/`first_bar_at`
+    say where the prices came from, and `notes` why a price is missing;
+  - no look-ahead: a break is recorded only once its first trade after exists; until then it is
+    pending. Once the next closure has started with no trade in between, it is recorded without
+    one ("no trade in the session after"): that is still known without looking ahead.
+- **A roll across a break** is measured on the new contract's own per-contract series (#10's ranks 0
+  and 1) in the session before. If that contract did not trade there, the break is stored with no
+  prior price and a note, logged, and makes no gap.
+- **Anomalies.** A bar inside a scheduled closure means the schedule is wrong for that day: no break
+  is recorded, and the worker and the history command log it.
+- **Unscheduled breaks.** An empty stretch between two bars, minus the scheduled closures, of 15
+  minutes or more (spec step 6) is an `unscheduled` row, bounded by the bars around it; it never makes
+  a gap. Fill-ins and spikes count as trading here. Quiet early BTC futures and thin 24/7 weekends
+  produce many; so would a worker outage longer than the 3-day poll catch-up, until a backfill and a
+  history run.
+- **Gaps.** Kinds, tiers and thresholds:
+  - weekend and holiday breaks give `cme_session`, primary, at `min_session_gap_pct` (0.2%);
+  - the 24/7 Saturday window gives `maintenance`, primary, at `min_maintenance_gap_pct` (0.15%);
+  - daily breaks (the 2-minute crypto window, the old 1-hour break, the other markets' breaks and the
+    old ES/NQ halt) give `maintenance`, minor, at 0.15%.
+
+  Size is `|after − before| / before`, and a size equal to the minimum counts. `formed_at` is the
+  close of the first bar after the break. Minor gaps keep `hidden = false`: `hidden` is for old FVGs,
+  and the ledger (#18) hides the minor tier by default.
+- **Fill scans (#16) start at `first_bar_at`.** `formed_at` is the close of the first bar after the
+  break, `session_break.first_bar_at` + 1 minute. #16's fill scan must include the bar at
+  `first_bar_at`, or a gap filled in its first minute is missed.
+- **History and the worker.**
+  - By default `gaps history` ends at the newest 1m bar minus the worker's 7-day rescan
+    (`LIVE_RESCAN`): the worker owns the live window, so a new primary gap there still gets its
+    `formed` event. An explicit `--end` overrides it.
+  - Run `gaps history` before the worker with this code is first deployed. Otherwise the worker's
+    first run emits `formed` for every primary gap of the past 7 days.
+  - A history chunk that starts inside a closure (1 January, a weekend 1st) reads from before the
+    closure, so history stores the same rows as the live path.
+- **`gaps history` reads the Parquet archive** (#11, `OneMinuteHistory`: Postgres first, then the
+  archive) so ranges older than the 90 days in Postgres work; without the archive's storage
+  settings it logs a warning and reads Postgres only. The worker keeps reading Postgres (its window
+  is 7 days). The detector reads before it writes, never inside a transaction.
+- **Basis at formation** is the first price after minus spot at the same minute. Spot is the open of
+  the `data.wave_series_btc` bar at that minute (BTCUSDT on Binance by default, so the basis includes
+  the small USDT/USD spread), else the newest close in the 5 minutes before, else null. ES, NQ, GC and
+  CL have no spot series: null.
+- **Recompute and reconcile.**
+  - After every CME poll that stored minutes, each profiled continuous series in `gaps.markets` is
+    recomputed over the last 7 days. 7 days is more than the longest closure (73 h) plus the poll's
+    3-day catch-up.
+  - Older ranges change only through a backfill: run `swellchart-data gaps history` after one. History
+    writes no events.
+  - Rows are reconciled per instrument and range under advisory lock (15, instrument_id): unchanged
+    rows are not written, vanished ones are deleted (with their gap), and only the settled span is
+    touched (up to the first pending break and the last bar).
+  - A gap whose zone, target, contract, kind or formation time changes is reset to open, so #16
+    re-tracks it.
+  - A threshold change applies to the rescanned week at once, and to older gaps after a history run.
+- **`gap` events** are written only for primary gaps: `formed`, `revised`, `removed`. `ref_id` is the
+  gap id, and the payload has the gap's fields and a `summary` for the tray.
+- **`1d_session` bars.** One bar per CME trading session, from the scheduled reopen to the next
+  closure that ends a trading day (`session_window.splits_day`), split per contract like other bars.
+  - Daily breaks, weekends and holidays end a day. The ES/NQ 15:15 halt does not.
+  - The 24/7 Saturday window does not either: weekend trading is assumed to belong to Monday's trade
+    date.
+  - A holiday-shortened session is its own bar (CME's trade date may merge it with the next day).
+  - They are rebuilt with each run. `/candles` does not serve them yet (#18).
+- **Trading hours.** CME feeds now get #6's stale check from their profile: stale after 2 × 15
+  minutes of trading time without a new bar. `trading_hours_for` returns None for profiled
+  instruments, and the worker passes the calendar.
+- **No new settings.** The 15-minute unscheduled threshold and the 5-minute basis lookback come from
+  the spec and the issue. The 7-day rescan is operational.
+- **Not built:** fills and FVGs (#16), statistics, seed reconciliation and the gap API (#17), the
+  ledger (#18), alerts (#26).
+- **Owner questions, answered with the defaults** (reversible; the owner may change any of them):
+  1. The unverified holiday rows are kept with their `verification` tag. Their close dates (the day
+     a row starts, CT) are listed below; a wrong one shows as an anomaly or an `unscheduled`
+     stretch in `gaps history --dry-run` and is fixed by a new migration.
+  2. `1d_session` bars: the Saturday window does not split a session (weekend trading belongs to
+     Monday's bar), and a holiday-shortened session is its own bar.
+  3. The BTC basis is measured against `data.wave_series_btc` (BTCUSDT on Binance by default).
+  4. A holiday midday halt (such as MLK Day 12:00 to 17:00 CT) is a primary `cme_session` gap, like
+     any holiday closure.
+  5. Every empty stretch of 15 minutes or more is an `unscheduled` break, in every market and era.
+- **Unverified holiday dates** (279 of the 299 closures, which are 387 rows; a `GC/CL` closure is two rows, a
+  metals and an energy row). Close date per tag and profile group:
+  - `inferred`:
+    - ES/NQ (2): 2023-07-03, 2024-07-03
+    - BTC/MBT (1): 2018-02-19
+  - `provisional`:
+    - ES/NQ (11): 2026-12-31, 2027-01-18, 2027-02-15, 2027-03-25, 2027-05-31, 2027-06-18, 2027-07-05, 2027-09-06, 2027-11-25, 2027-11-26, 2027-12-23
+    - GC/CL (11): 2026-12-31, 2027-01-18, 2027-02-15, 2027-03-25, 2027-05-31, 2027-06-18, 2027-07-05, 2027-09-06, 2027-11-25, 2027-11-26, 2027-12-23
+  - `lean`:
+    - ES/NQ (98): 2016-12-30, 2017-01-16, 2017-02-20, 2017-04-13, 2017-05-29, 2017-07-03, 2017-07-04, 2017-09-04, 2017-11-23, 2017-11-24, 2017-12-22, 2017-12-29, 2018-01-15, 2018-02-19, 2018-03-29, 2018-05-28, 2018-07-03, 2018-07-04, 2018-09-03, 2018-11-22, 2018-11-23, 2018-12-24, 2018-12-31, 2019-01-21, 2019-02-18, 2019-04-18, 2019-05-27, 2019-07-03, 2019-07-04, 2019-09-02, 2019-11-28, 2019-11-29, 2019-12-24, 2019-12-31, 2020-01-20, 2020-02-17, 2020-04-09, 2020-05-25, 2020-07-03, 2020-09-07, 2020-11-26, 2020-11-27, 2020-12-24, 2020-12-31, 2021-01-18, 2021-02-15, 2021-04-02, 2021-05-31, 2021-07-05, 2021-09-06, 2021-12-23, 2022-02-21, 2022-04-14, 2022-05-30, 2022-06-20, 2022-07-04, 2022-09-05, 2022-12-23, 2022-12-30, 2023-01-16, 2023-02-20, 2023-05-29, 2023-06-19, 2023-07-04, 2023-09-04, 2023-11-24, 2023-12-22, 2023-12-29, 2024-01-15, 2024-02-19, 2024-03-28, 2024-05-27, 2024-06-19, 2024-07-04, 2024-09-02, 2024-11-28, 2024-11-29, 2024-12-24, 2024-12-31, 2025-01-20, 2025-02-17, 2025-04-17, 2025-05-26, 2025-06-19, 2025-07-03, 2025-07-04, 2025-09-01, 2025-11-27, 2025-11-28, 2025-12-24, 2025-12-31, 2026-02-16, 2026-04-03, 2026-05-25, 2026-06-19, 2026-07-03, 2026-09-07, 2026-12-24
+    - GC/CL (97): 2016-12-30, 2017-01-16, 2017-02-20, 2017-04-13, 2017-05-29, 2017-07-04, 2017-09-04, 2017-11-23, 2017-11-24, 2017-12-22, 2017-12-29, 2018-01-15, 2018-02-19, 2018-03-29, 2018-05-28, 2018-07-04, 2018-09-03, 2018-11-22, 2018-11-23, 2018-12-24, 2018-12-31, 2019-01-21, 2019-02-18, 2019-04-18, 2019-05-27, 2019-07-04, 2019-09-02, 2019-11-28, 2019-11-29, 2019-12-24, 2019-12-31, 2020-01-20, 2020-02-17, 2020-04-09, 2020-05-25, 2020-07-03, 2020-09-07, 2020-11-26, 2020-11-27, 2020-12-24, 2020-12-31, 2021-01-18, 2021-02-15, 2021-04-01, 2021-05-31, 2021-07-05, 2021-09-06, 2021-12-23, 2022-01-17, 2022-02-21, 2022-04-14, 2022-05-30, 2022-06-20, 2022-07-04, 2022-09-05, 2022-11-25, 2022-12-23, 2022-12-30, 2023-01-16, 2023-02-20, 2023-04-06, 2023-05-29, 2023-06-19, 2023-07-04, 2023-09-04, 2023-12-22, 2023-12-29, 2024-01-15, 2024-02-19, 2024-03-28, 2024-05-27, 2024-06-19, 2024-07-04, 2024-09-02, 2024-11-28, 2024-11-29, 2024-12-24, 2024-12-31, 2025-01-20, 2025-02-17, 2025-04-17, 2025-05-26, 2025-06-19, 2025-07-04, 2025-09-01, 2025-11-27, 2025-11-28, 2025-12-24, 2025-12-31, 2026-01-19, 2026-02-16, 2026-04-02, 2026-05-25, 2026-06-19, 2026-07-03, 2026-09-07, 2026-12-24
+    - BTC/MBT (59): 2017-12-22, 2017-12-29, 2018-01-15, 2018-03-29, 2018-05-28, 2018-07-03, 2018-07-04, 2018-09-03, 2018-11-22, 2018-11-23, 2018-12-24, 2018-12-31, 2019-01-21, 2019-02-18, 2019-04-18, 2019-05-27, 2019-07-03, 2019-07-04, 2019-09-02, 2019-11-28, 2019-11-29, 2019-12-24, 2019-12-31, 2020-01-20, 2020-02-17, 2020-04-09, 2020-05-25, 2020-07-03, 2020-09-07, 2020-11-26, 2020-11-27, 2020-12-24, 2020-12-31, 2021-01-18, 2021-02-15, 2021-04-02, 2021-05-31, 2021-07-05, 2021-09-06, 2021-11-25, 2021-11-26, 2021-12-23, 2022-04-14, 2022-11-25, 2022-12-23, 2022-12-30, 2023-11-24, 2023-12-22, 2023-12-29, 2024-03-28, 2024-11-29, 2024-12-24, 2024-12-31, 2025-04-17, 2025-07-04, 2025-11-28, 2025-12-24, 2025-12-31, 2026-04-03
+- **Build notes** (where the code differs from the plan's assumptions):
+  - The `1d_session` bars are written through the candle store (`replace_range`, its own
+    transaction after the break reconcile), so the candle data version and change log (#12) stay
+    right. The break and gap reconcile is one short transaction under lock (15, instrument id);
+    the two never overlap, and no transaction holds a second pool connection.
+  - The calendar reads an 8-day margin on each side of a query, so closures that merge with a
+    holiday are always whole.
+
 ## 2026-12-22 · 1m archive and retention (M1·4, #11)
 
 - **Owner decisions.** The chart shows no 1m bars older than 90 days (`/candles?tf=1m` serves only
@@ -147,6 +284,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   (the order decided while its minutes existed is kept in `bar_order`).
 - **Float reads.** Every read of `PostgresArchiveStore` goes through `db.exact_connection`
   (#41), as the other stores do.
+
 ## 2026-12-22 · Swing detection, review round 2 (#12)
 
 - **1m bars are read in bounded windows.** `MinuteOrder` reads the 1m bars of the asked bar and

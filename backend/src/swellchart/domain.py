@@ -38,6 +38,14 @@ class BreakKind(StrEnum):
     UNSCHEDULED = "unscheduled"
 
 
+class HolidayVerification(StrEnum):  # session_holiday.verification
+    CME = "cme"
+    BROKER = "broker"
+    LEAN = "lean"
+    INFERRED = "inferred"
+    PROVISIONAL = "provisional"
+
+
 class GapKind(StrEnum):
     CME_SESSION = "cme_session"
     MAINTENANCE = "maintenance"
