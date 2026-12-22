@@ -19,6 +19,7 @@ import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
 import { formatBasis } from '@/features/scenarios/notation'
 import { RankBadge } from '@/features/scenarios/RankBadge'
 import { ScenarioHistory } from '@/features/scenarios/ScenarioHistory'
+import { ScenarioTreeSection } from '@/features/scenarios/ScenarioTree'
 import { ScoreBreakdown } from '@/features/scenarios/ScoreBreakdown'
 import { StatusBadge } from '@/features/scenarios/StatusBadge'
 import { WaveText } from '@/features/scenarios/WaveText'
@@ -173,6 +174,8 @@ export function ScenarioDetails({ id }: { id: string }) {
       </section>
 
       <ScoreBreakdown breakdown={s.score_breakdown} />
+
+      <ScenarioTreeSection detail={data} current={current} />
 
       <ScenarioHistory detail={data} loading={query.isPlaceholderData} decimals={decimals} />
 
