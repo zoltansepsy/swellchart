@@ -1,0 +1,376 @@
+"""Integration tests for PostgresPlanStore. They need a database with the migrations applied: set
+SWELLCHART_TEST_DATABASE_URL (see the README) or they are skipped. The pool holds one connection,
+so a method that took a second one while holding the first would time out here."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from typing import Literal
+from uuid import UUID, uuid4
+
+import pytest
+from psycopg_pool import ConnectionPool
+
+from swellchart.domain import EntryKind, PlanStatus, SetupType, Timeframe
+from swellchart.planner.lifecycle import Advance, PlanConflict
+from swellchart.planner.plans import PlanDraft
+from swellchart.planner.store import Guard, PostgresPlanStore
+from tests.plan_fakes import HOUR, T0, draft
+
+URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
+
+MADE = T0 + 40 * HOUR
+SCENARIO_AS_OF = T0 + 3 * HOUR
+
+
+@dataclass
+class Rig:
+    pool: ConnectionPool
+    store: PostgresPlanStore
+    alice: UUID
+    bob: UUID
+    spot: int
+    perp: int
+    unwatched: int
+    scenarios: tuple[str, str]
+
+    def make(
+        self,
+        scenario: int = 0,
+        *,
+        setup: SetupType = SetupType.WAVE_3,
+        kind: EntryKind = EntryKind.LIMIT,
+        armed: bool = False,
+        risk: float | None = None,
+    ) -> PlanDraft:
+        d = draft()
+        sizing = replace(d.sizing, risk_usd=risk) if risk is not None else d.sizing
+        return replace(
+            d,
+            instrument_id=self.perp,
+            analysis_instrument_id=self.spot,
+            scenario=replace(d.scenario, id=self.scenarios[scenario], as_of=SCENARIO_AS_OF),
+            setup_type=setup,
+            entry=replace(d.entry, kind=kind),
+            armed_on_creation=armed,
+            sizing=sizing,
+        )
+
+    def events(self, user: UUID) -> list[tuple[str, str, dict[str, object]]]:
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "select type, ref_id, payload from event where user_id = %s order by id", [user]
+            ).fetchall()
+        return [(r[0], r[1], r[2]) for r in rows]
+
+    def count(self, table: Literal["trade_plan", "journal"], user: UUID) -> int:
+        sql = {
+            "trade_plan": "select count(*) from trade_plan where user_id = %s",
+            "journal": "select count(*) from journal where user_id = %s",
+        }[table]
+        with self.pool.connection() as conn:
+            row = conn.execute(sql, [user]).fetchone()
+        assert row is not None
+        return int(row[0])
+
+
+@pytest.fixture
+def pool() -> Iterator[ConnectionPool]:
+    assert URL is not None
+    with ConnectionPool(URL, min_size=1, max_size=1, timeout=5, open=True) as pool:
+        yield pool
+
+
+@pytest.fixture
+def rig(pool: ConnectionPool) -> Iterator[Rig]:
+    tag = uuid4().hex[:8]
+    users = (uuid4(), uuid4())
+    instruments: list[int] = []
+    scenarios = (f"T-{tag}-1", f"T-{tag}-2")
+    with pool.connection() as conn:
+        for user_id in users:
+            conn.execute(
+                "insert into auth.users (id, instance_id, aud, role, email) "
+                "values (%s, '00000000-0000-0000-0000-000000000000', 'authenticated', "
+                "'authenticated', %s)",
+                [user_id, f"{user_id}@example.test"],
+            )
+            conn.execute(
+                "insert into private.app_user (user_id, role, must_change_password) "
+                "values (%s, 'trader', false)",
+                [user_id],
+            )
+        for suffix, kind, watched in (
+            ("spot", "spot", True),
+            ("perp", "perp", True),
+            ("off", "spot", False),
+        ):
+            row = conn.execute(
+                "insert into instrument (symbol, venue, kind, tick_size, watched) "
+                "values (%s, %s, %s, 0.1, %s) returning id",
+                [f"PLAN{tag}{suffix}", "test", kind, watched],
+            ).fetchone()
+            assert row is not None
+            instruments.append(row[0])
+        for scenario_id in scenarios:
+            conn.execute(
+                "insert into scenario (id, as_of, instrument_id, tf, degree, pattern, direction, "
+                "position, labels, status, rank, score, relative_confidence, invalidation, "
+                "engine_version, settings_hash) values (%s, %s, %s, '1h', 'Minor', 'impulse', "
+                "'up', 'in wave 3', '{}', 'active', 1, 1, 0.5, '{}', 'test', 'test')",
+                [scenario_id, SCENARIO_AS_OF, instruments[0]],
+            )
+    yield Rig(
+        pool,
+        PostgresPlanStore(pool),
+        users[0],
+        users[1],
+        instruments[0],
+        instruments[1],
+        instruments[2],
+        scenarios,
+    )
+    with pool.connection() as conn:
+        conn.execute("delete from auth.users where id = any(%s)", [list(users)])
+        conn.execute("delete from scenario where id = any(%s)", [list(scenarios)])
+        conn.execute("delete from instrument where id = any(%s)", [instruments])
+
+
+def apply(rig: Rig, user: UUID, *drafts: PlanDraft, guard: Guard | None = None) -> list[int]:
+    return list(rig.store.apply(user, [], drafts, MADE, guard).inserted)
+
+
+def test_followers_are_distinct_members_of_watched_instruments(rig: Rig) -> None:
+    with rig.pool.connection() as conn:
+        for user, instrument in (
+            (rig.alice, rig.spot),
+            (rig.bob, rig.spot),
+            (rig.bob, rig.perp),
+            (rig.alice, rig.unwatched),
+        ):
+            conn.execute(
+                "insert into user_watchlist (user_id, instrument_id) values (%s, %s)",
+                [user, instrument],
+            )
+    mine = {rig.alice, rig.bob}
+    both = [u for u in rig.store.followers([rig.spot, rig.perp]) if u in mine]
+    assert sorted(both) == sorted(mine)
+    assert len(both) == 2  # one row each, although Bob follows both
+    assert [u for u in rig.store.followers([rig.perp]) if u in mine] == [rig.bob]
+    assert [u for u in rig.store.followers([rig.unwatched]) if u in mine] == []
+
+
+def test_a_plan_round_trips(rig: Rig) -> None:
+    d = rig.make()
+    (plan_id,) = apply(rig, rig.alice, d)
+    stored = rig.store.get(rig.alice, plan_id)
+    assert stored is not None
+    assert stored.draft == d
+    assert (stored.status, stored.user_id, stored.created_at) == (
+        PlanStatus.PROPOSED,
+        rig.alice,
+        MADE,
+    )
+    open_plans = rig.store.open_plans(rig.alice, rig.spot, Timeframe.H1)
+    assert [p.id for p in open_plans] == [plan_id]
+    assert rig.store.open_plans(rig.alice, rig.spot, Timeframe.H4) == []
+    assert rig.store.open_plans(rig.alice, rig.perp, Timeframe.H1) == []
+
+
+def test_another_users_rows_are_invisible(rig: Rig) -> None:
+    (plan_id,) = apply(rig, rig.alice, rig.make())
+    assert rig.store.get(rig.bob, plan_id) is None
+    assert rig.store.list_plans(rig.bob, statuses=None, instrument_id=None, tf=None, limit=50) == []
+    assert rig.store.open_plans(rig.bob, rig.spot, Timeframe.H1) == []
+    assert rig.store.journal(rig.bob, [plan_id]) == {plan_id: []}
+    assert rig.store.dismiss(rig.bob, plan_id, None) is None
+    assert (
+        rig.store.add_journal(
+            rig.bob, plan_id, taken=True, fill_price=1.0, exit_price=None, notes=None, guard=None
+        )
+        is None
+    )
+    assert rig.store.portfolio_risk(rig.bob) == 0
+    assert rig.store.get(rig.alice, plan_id) is not None
+
+
+def test_list_filters(rig: Rig) -> None:
+    first, second = apply(rig, rig.alice, rig.make(0), rig.make(1))
+    rig.store.dismiss(rig.alice, first, None)
+
+    def ids(**kw: object) -> list[int]:
+        args: dict[str, object] = {"statuses": None, "instrument_id": None, "tf": None, "limit": 50}
+        args.update(kw)
+        return [p.id for p in rig.store.list_plans(rig.alice, **args)]  # type: ignore[arg-type]
+
+    assert ids() == [second, first]  # newest first
+    assert ids(statuses=[PlanStatus.DISMISSED]) == [first]
+    assert ids(statuses=[PlanStatus.PROPOSED, PlanStatus.DISMISSED]) == [second, first]
+    assert ids(instrument_id=rig.spot) == ids(instrument_id=rig.perp) == [second, first]
+    assert ids(instrument_id=rig.unwatched) == []
+    assert ids(tf=Timeframe.H1) == [second, first]
+    assert ids(tf=Timeframe.D1) == []
+    assert ids(limit=1) == [second]
+
+
+def test_one_plan_per_scenario_setup_and_entry_kind(rig: Rig) -> None:
+    assert len(apply(rig, rig.alice, rig.make())) == 1
+    assert apply(rig, rig.alice, rig.make()) == []  # the same draft again
+    assert apply(rig, rig.alice, rig.make(kind=EntryKind.STOP)) == []  # blocked while one is open
+    assert len(apply(rig, rig.alice, rig.make(setup=SetupType.WAVE_5))) == 1  # another setup
+    assert len(apply(rig, rig.alice, rig.make(1))) == 1  # another scenario
+    assert len(apply(rig, rig.bob, rig.make())) == 1  # another user
+    # after the limit expires, the stop variant is allowed, the limit is not
+    (limit,) = [
+        p
+        for p in rig.store.open_plans(rig.alice, rig.spot, Timeframe.H1)
+        if p.draft.setup_type is SetupType.WAVE_3 and p.draft.scenario.id == rig.scenarios[0]
+    ]
+    rig.store.apply(
+        rig.alice, [Advance(limit, PlanStatus.EXPIRED, None, "bar limit reached")], [], MADE, None
+    )
+    assert apply(rig, rig.alice, rig.make()) == []
+    assert len(apply(rig, rig.alice, rig.make(kind=EntryKind.STOP))) == 1
+    # a dismissed plan blocks its setup
+    (stop,) = [
+        p
+        for p in rig.store.open_plans(rig.alice, rig.spot, Timeframe.H1)
+        if p.draft.entry.kind is EntryKind.STOP
+    ]
+    rig.store.dismiss(rig.alice, stop.id, None)
+    assert apply(rig, rig.alice, rig.make(kind=EntryKind.STOP)) == []
+
+
+def test_status_updates_are_compare_and_set(rig: Rig) -> None:
+    (plan_id,) = apply(rig, rig.alice, rig.make())
+    plan = rig.store.get(rig.alice, plan_id)
+    assert plan is not None
+    arm = Advance(plan, PlanStatus.ARMED, MADE + HOUR, None)
+    assert rig.store.apply(rig.alice, [arm], [], MADE + HOUR, None).changed == (plan_id,)
+    # the same advance again starts from a status the plan no longer has
+    again = rig.store.apply(rig.alice, [arm], [], MADE + 2 * HOUR, None)
+    assert again.changed == ()
+    assert again.armed == 0
+    armed = rig.store.get(rig.alice, plan_id)
+    assert armed is not None
+    assert (armed.status, armed.armed_at, armed.status_changed_at) == (
+        PlanStatus.ARMED,
+        MADE + HOUR,
+        MADE + HOUR,
+    )
+    assert [e[2]["kind"] for e in rig.events(rig.alice)] == ["proposed", "armed"]
+    # another user's advance does not touch it
+    rig.store.apply(rig.bob, [Advance(armed, PlanStatus.EXPIRED, None, "x")], [], MADE, None)
+    assert rig.store.get(rig.alice, plan_id) == armed
+    # armed and expired in one run keeps the arming time
+    expire = Advance(armed, PlanStatus.EXPIRED, MADE + 3 * HOUR, "bar limit reached")
+    rig.store.apply(rig.alice, [expire], [], MADE + 3 * HOUR, None)
+    done = rig.store.get(rig.alice, plan_id)
+    assert done is not None
+    assert (done.status, done.armed_at, done.status_reason) == (
+        PlanStatus.EXPIRED,
+        MADE + HOUR,
+        "bar limit reached",
+    )
+
+
+def test_events_carry_the_user_and_the_plan(rig: Rig) -> None:
+    (plan_id,) = apply(
+        rig, rig.alice, rig.make(armed=True), guard=Guard(equity_usd=10.0, limit=0.05)
+    )
+    events = rig.events(rig.alice)
+    assert [(t, ref, p["kind"]) for t, ref, p in events] == [
+        ("plan", str(plan_id), "proposed"),
+        ("plan", str(plan_id), "armed"),
+    ]
+    assert all(p["portfolio_warning"] is True for _, _, p in events)
+    assert rig.events(rig.bob) == []
+    assert rig.store.get(rig.alice, plan_id) is not None
+
+
+def test_portfolio_risk_sums_armed_and_taken_plans_only(rig: Rig) -> None:
+    ids = apply(
+        rig,
+        rig.alice,
+        rig.make(0, risk=100.0),
+        rig.make(1, risk=200.0),
+        rig.make(0, setup=SetupType.WAVE_5, risk=400.0),
+        rig.make(1, setup=SetupType.WAVE_5, risk=800.0),
+    )
+    assert rig.store.portfolio_risk(rig.alice) == 0
+    rig.store.dismiss(rig.alice, ids[3], None)
+    plans = {p.id: p for p in rig.store.open_plans(rig.alice, rig.spot, Timeframe.H1)}
+    rig.store.apply(
+        rig.alice, [Advance(plans[ids[0]], PlanStatus.ARMED, MADE, None)], [], MADE, None
+    )
+    assert rig.store.portfolio_risk(rig.alice) == 100.0
+    rig.store.add_journal(
+        rig.alice, ids[1], taken=True, fill_price=100.0, exit_price=None, notes=None, guard=None
+    )
+    assert rig.store.portfolio_risk(rig.alice) == 300.0
+    assert rig.store.portfolio_risk(rig.bob) == 0
+
+
+def test_dismiss_and_journal(rig: Rig) -> None:
+    plan_id, other = apply(rig, rig.alice, rig.make(0), rig.make(1))
+    dismissed = rig.store.dismiss(rig.alice, plan_id, None)
+    assert dismissed is not None
+    assert (dismissed.status, dismissed.status_reason) == (PlanStatus.DISMISSED, "dismissed")
+    assert dismissed.status_changed_at is not None
+    with pytest.raises(PlanConflict):
+        rig.store.dismiss(rig.alice, plan_id, None)
+    taken = rig.store.add_journal(
+        rig.alice, other, taken=True, fill_price=103.8, exit_price=None, notes="in", guard=None
+    )
+    assert taken is not None
+    assert taken.status is PlanStatus.TAKEN
+    closed = rig.store.add_journal(
+        rig.alice, other, taken=True, fill_price=None, exit_price=110.0, notes=None, guard=None
+    )
+    assert closed is not None
+    assert closed.status is PlanStatus.CLOSED
+    entries = rig.store.journal(rig.alice, [plan_id, other])
+    assert entries[plan_id] == []
+    assert [(e.taken, e.fill_price, e.exit_price, e.notes) for e in entries[other]] == [
+        (True, 103.8, None, "in"),
+        (True, None, 110.0, None),
+    ]
+    assert [e[2]["kind"] for e in rig.events(rig.alice) if e[1] == str(other)] == [
+        "proposed",
+        "taken",
+        "closed",
+    ]
+
+
+def test_a_refused_journal_entry_leaves_no_row(rig: Rig) -> None:
+    (plan_id,) = apply(rig, rig.alice, rig.make())
+    rig.store.add_journal(
+        rig.alice, plan_id, taken=True, fill_price=1.0, exit_price=2.0, notes=None, guard=None
+    )
+    before = rig.count("journal", rig.alice)
+    events = len(rig.events(rig.alice))
+    with pytest.raises(PlanConflict):
+        rig.store.add_journal(
+            rig.alice, plan_id, taken=True, fill_price=None, exit_price=3.0, notes=None, guard=None
+        )
+    with pytest.raises(PlanConflict):
+        rig.store.add_journal(
+            rig.alice, plan_id, taken=False, fill_price=None, exit_price=None, notes="n", guard=None
+        )
+    assert rig.count("journal", rig.alice) == before
+    assert len(rig.events(rig.alice)) == events
+
+
+def test_deleting_the_user_removes_their_plans_and_journal(rig: Rig) -> None:
+    (plan_id,) = apply(rig, rig.alice, rig.make())
+    rig.store.add_journal(
+        rig.alice, plan_id, taken=True, fill_price=1.0, exit_price=None, notes=None, guard=None
+    )
+    with rig.pool.connection() as conn:
+        conn.execute("delete from auth.users where id = %s", [rig.alice])
+    assert rig.count("trade_plan", rig.alice) == 0
+    assert rig.count("journal", rig.alice) == 0
+    assert rig.events(rig.alice) == []

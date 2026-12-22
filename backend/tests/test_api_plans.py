@@ -1,0 +1,245 @@
+"""/plans, /plans/{id}, /plans/{id}/dismiss and /plans/{id}/journal."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime
+from typing import Any, cast
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from swellchart.data.store import get_market_reader
+from swellchart.db import get_user_settings_store
+from swellchart.domain import PlanStatus
+from swellchart.planner.store import MemoryPlanStore, get_plan_store
+from tests.conftest import ADMIN_ID, TRADER_ID, Headers, MemoryUserSettingsStore
+from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore
+from tests.plan_fakes import HOUR, T0, draft
+
+MADE = T0 + 40 * HOUR
+
+
+@pytest.fixture
+def store(client: TestClient, user_store: MemoryUserSettingsStore) -> MemoryPlanStore:
+    plans = MemoryPlanStore(clock=lambda: MADE + HOUR)
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_plan_store] = lambda: plans
+    app.dependency_overrides[get_market_reader] = lambda: MemoryCandleStore()
+    app.dependency_overrides[get_user_settings_store] = lambda: user_store
+    return plans
+
+
+def seed(
+    plans: MemoryPlanStore,
+    user: Any,
+    *,
+    status: PlanStatus = PlanStatus.PROPOSED,
+    risk: float | None = None,
+) -> int:
+    d = draft()
+    d = replace(d, scenario=replace(d.scenario, id=f"s{len(plans.plans) + 1}"))
+    if risk is not None:
+        d = replace(d, sizing=replace(d.sizing, risk_usd=risk))
+    applied = plans.apply(user, [], [d], MADE, None)
+    plan_id = applied.inserted[0]
+    plans.plans[plan_id] = replace(plans.plans[plan_id], status=status)
+    plans.events.clear()
+    plans.user_ids.clear()
+    return plan_id
+
+
+def test_every_endpoint_needs_sign_in(client: TestClient, store: MemoryPlanStore) -> None:
+    assert client.get("/plans").status_code == 401
+    assert client.get("/plans/1").status_code == 401
+    assert client.post("/plans/1/dismiss").status_code == 401
+    assert client.post("/plans/1/journal", json={"taken": True}).status_code == 401
+
+
+def test_an_empty_list(client: TestClient, store: MemoryPlanStore, trader: Headers) -> None:
+    response = client.get("/plans", headers=trader)
+    assert response.status_code == 200
+    assert response.json() == {
+        "plans": [],
+        "portfolio": {
+            "equity_usd": None,
+            "risk_usd": 0.0,
+            "risk_pct": None,
+            "limit": 0.05,
+            "warning": None,
+        },
+    }
+
+
+def test_the_list_holds_only_the_callers_plans_and_filters(
+    client: TestClient, store: MemoryPlanStore, trader: Headers
+) -> None:
+    mine = seed(store, TRADER_ID)
+    armed = seed(store, TRADER_ID, status=PlanStatus.ARMED)
+    theirs = seed(store, ADMIN_ID)
+    body = client.get("/plans", headers=trader).json()
+    assert {p["id"] for p in body["plans"]} == {mine, armed}
+    assert theirs not in {p["id"] for p in body["plans"]}
+    only_armed = client.get("/plans?status=armed", headers=trader).json()["plans"]
+    assert [p["id"] for p in only_armed] == [armed]
+    both = client.get("/plans?status=armed&status=proposed", headers=trader).json()["plans"]
+    assert len(both) == 2
+    assert len(client.get("/plans?tf=1h", headers=trader).json()["plans"]) == 2
+    assert client.get("/plans?tf=4h", headers=trader).json()["plans"] == []
+    assert len(client.get(f"/plans?instrument={BYBIT.key}", headers=trader).json()["plans"]) == 2
+    assert len(client.get(f"/plans?instrument={BINANCE.key}", headers=trader).json()["plans"]) == 2
+    assert client.get("/plans?limit=1", headers=trader).json()["plans"][0]["id"] == armed
+
+
+def test_bad_list_requests(client: TestClient, store: MemoryPlanStore, trader: Headers) -> None:
+    assert client.get("/plans?instrument=NOPE@x-spot", headers=trader).status_code == 404
+    assert client.get("/plans?limit=0", headers=trader).status_code == 422
+    assert client.get("/plans?limit=201", headers=trader).status_code == 422
+    assert client.get("/plans?status=nonsense", headers=trader).status_code == 422
+    assert client.get("/plans?tf=1m", headers=trader).status_code == 422
+
+
+def test_a_plan_has_every_field(
+    client: TestClient, store: MemoryPlanStore, trader: Headers
+) -> None:
+    plan_id = seed(store, TRADER_ID)
+    response = client.get(f"/plans/{plan_id}", headers=trader)
+    assert response.status_code == 200
+    plan = response.json()
+    assert plan["id"] == plan_id
+    assert plan["status"] == "proposed"
+    assert plan["instrument"] == BYBIT.key
+    assert plan["analysis_instrument"] == BINANCE.key
+    assert plan["side"] == "long"
+    assert plan["setup_type"] == "wave_3"
+    assert set(plan["entry"]["price"]) == {"perp", "spot"}
+    assert plan["entry"]["kind"] == "limit"
+    assert len(plan["entry"]["zone"]) == 2
+    assert set(plan["stop"]) == {"price", "invalidation", "rule"}
+    assert plan["targets"][0]["reward_to_risk"] > 2
+    assert plan["sizing"]["qty"] > 0
+    assert plan["sizing"]["liquidation_price"] > 0
+    assert plan["scenario"]["scenario_id"]
+    assert plan["hints"]
+    assert plan["note"].startswith("Analysis, not advice")
+    assert plan["journal"] == []
+    assert isinstance(plan["warnings"], list)
+    assert datetime.fromisoformat(plan["expires_at"]) > datetime.fromisoformat(plan["as_of"])
+
+
+def test_another_users_plan_is_a_404_everywhere(
+    client: TestClient, store: MemoryPlanStore, trader: Headers
+) -> None:
+    theirs = seed(store, ADMIN_ID)
+    before = dict(store.plans)
+    assert client.get(f"/plans/{theirs}", headers=trader).status_code == 404
+    assert client.post(f"/plans/{theirs}/dismiss", headers=trader).status_code == 404
+    journal = client.post(f"/plans/{theirs}/journal", json={"taken": True}, headers=trader)
+    assert journal.status_code == 404
+    assert client.get("/plans/999999", headers=trader).status_code == 404
+    assert store.plans == before
+    assert store.journals == {}
+    assert set(store.user_ids) == {TRADER_ID}
+    assert client.get("/plans/abc", headers=trader).status_code == 422
+    # the message is the same as for an unknown id
+    unknown = client.get("/plans/999999", headers=trader).json()
+    assert client.get(f"/plans/{theirs}", headers=trader).json() == unknown
+
+
+def test_dismiss(client: TestClient, store: MemoryPlanStore, trader: Headers) -> None:
+    plan_id = seed(store, TRADER_ID)
+    response = client.post(f"/plans/{plan_id}/dismiss", headers=trader)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "dismissed"
+    assert body["status_reason"] == "dismissed"
+    assert [(u, p["kind"]) for u, p in store.events] == [(TRADER_ID, "dismissed")]
+    again = client.post(f"/plans/{plan_id}/dismiss", headers=trader)
+    assert again.status_code == 409
+    assert again.json()["detail"] == "Only a proposed or armed plan can be dismissed"
+
+
+def test_journal_taken_then_closed(
+    client: TestClient, store: MemoryPlanStore, trader: Headers
+) -> None:
+    plan_id = seed(store, TRADER_ID, status=PlanStatus.ARMED)
+    url = f"/plans/{plan_id}/journal"
+    taken = client.post(url, json={"taken": True, "fill_price": 113.8}, headers=trader)
+    assert taken.status_code == 200
+    assert taken.json()["status"] == "taken"
+    assert taken.json()["journal"][0]["fill_price"] == 113.8
+    closed = client.post(
+        url, json={"taken": True, "exit_price": 125.0, "notes": "tp1"}, headers=trader
+    )
+    assert closed.json()["status"] == "closed"
+    assert len(closed.json()["journal"]) == 2
+    again = client.post(url, json={"taken": True, "exit_price": 126.0}, headers=trader)
+    assert again.status_code == 409
+    assert again.json()["detail"] == "This plan is already closed"
+    note = client.post(url, json={"taken": True, "notes": "late note"}, headers=trader)
+    assert note.status_code == 200
+    assert note.json()["status"] == "closed"
+    assert [p["kind"] for _, p in store.events] == ["taken", "closed"]
+
+
+def test_journal_not_taken(client: TestClient, store: MemoryPlanStore, trader: Headers) -> None:
+    plan_id = seed(store, TRADER_ID)
+    url = f"/plans/{plan_id}/journal"
+    note = client.post(url, json={"taken": False, "notes": "  skipped it  "}, headers=trader)
+    assert note.status_code == 200
+    assert note.json()["status"] == "proposed"
+    assert note.json()["journal"][0]["notes"] == "skipped it"
+    assert client.post(url, json={"taken": False}, headers=trader).status_code == 422
+    priced = {"taken": False, "notes": "x", "fill_price": 1.0}
+    assert client.post(url, json=priced, headers=trader).status_code == 422
+    client.post(url, json={"taken": True, "fill_price": 113.8}, headers=trader)
+    marked = client.post(url, json={"taken": False, "notes": "no"}, headers=trader)
+    assert marked.status_code == 409
+    assert marked.json()["detail"] == "This plan is marked taken"
+
+
+def test_journal_bodies_are_validated(
+    client: TestClient, store: MemoryPlanStore, trader: Headers
+) -> None:
+    url = f"/plans/{seed(store, TRADER_ID)}/journal"
+    for body in (
+        {"taken": True, "fill_price": 0},
+        {"taken": True, "fill_price": -1},
+        {"taken": True, "notes": "x" * 2001},
+        {"taken": True, "extra": 1},
+        {},
+    ):
+        assert client.post(url, json=body, headers=trader).status_code == 422, body
+    nan = client.post(
+        url,
+        content='{"taken": true, "fill_price": NaN}',
+        headers={**trader, "Content-Type": "application/json"},
+    )
+    assert nan.status_code == 422
+    assert (
+        client.post(url, json={"taken": True, "notes": "x" * 2000}, headers=trader).status_code
+        == 200
+    )
+
+
+def test_the_portfolio_guard(
+    client: TestClient,
+    store: MemoryPlanStore,
+    user_store: MemoryUserSettingsStore,
+    trader: Headers,
+) -> None:
+    seed(store, TRADER_ID, status=PlanStatus.ARMED, risk=400.0)
+    seed(store, TRADER_ID, status=PlanStatus.TAKEN, risk=200.0)
+    seed(store, TRADER_ID, status=PlanStatus.PROPOSED, risk=900.0)  # not guarded
+    seed(store, ADMIN_ID, status=PlanStatus.ARMED, risk=5000.0)
+    user_store.overrides[TRADER_ID] = {"risk": {"account_equity_usd": 10_000}}
+    portfolio = client.get("/plans", headers=trader).json()["portfolio"]
+    assert portfolio["risk_usd"] == 600.0
+    assert portfolio["risk_pct"] == pytest.approx(0.06)
+    assert portfolio["warning"] is not None
+    assert "6.0%" in portfolio["warning"]
+    user_store.overrides[TRADER_ID] = {"risk": {"account_equity_usd": 20_000}}
+    assert client.get("/plans", headers=trader).json()["portfolio"]["warning"] is None
+    user_store.overrides.pop(TRADER_ID)
+    assert client.get("/plans", headers=trader).json()["portfolio"]["risk_pct"] is None
