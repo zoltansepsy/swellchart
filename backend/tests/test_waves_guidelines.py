@@ -316,3 +316,88 @@ def test_an_unresolved_five_does_not_outrank_a_verified_one() -> None:
     assert verified[G.SUBDIVISION] == 1.0  # verified and matched, like the exact five
     five = scores(imp(prices), inner={5: [122, 120, 127, 124]})
     assert five[G.SUBDIVISION] == 1.0
+
+
+# ---- v2 patterns (#23) -------------------------------------------------------------------------
+
+LD, ED, TRI, CMB = (
+    Pattern.LEADING_DIAGONAL,
+    Pattern.ENDING_DIAGONAL,
+    Pattern.CONTRACTING_TRIANGLE,
+    Pattern.COMBINATION,
+)
+
+
+def test_diagonal_retrace_scores_waves_two_and_four_against_the_band() -> None:
+    # Wave 2 retraces 0.7 of wave 1 (inside 0.66-0.81); wave 4 0.56 of wave 3 (below the band).
+    count = wave_count(LD, [100, 110, 103, 111.5, 106.75, 112.5])
+    sc = scores(count)
+    band = [(0.66, 0.81)]
+    expect = (
+        fib_closeness(7 / 10, band, S.fib_sigma) + fib_closeness(4.75 / 8.5, band, S.fib_sigma)
+    ) / 2
+    assert sc[G.DIAGONAL_RETRACE] == pytest.approx(expect)
+    assert scores(wave_count(ED, [100, 110, 103, 111.5, 106.75, 112.5]))[G.DIAGONAL_RETRACE] == (
+        pytest.approx(expect)
+    )
+
+
+def test_diagonal_retrace_band_edges() -> None:
+    for r, want in [(0.66, 1.0), (0.81, 1.0), (0.735, 1.0)]:
+        count = wave_count(LD, [100, 110, 110 - 10 * r], in_progress=False)
+        assert scores(count)[G.DIAGONAL_RETRACE] == pytest.approx(want)
+    below = scores(wave_count(LD, [100, 110, 110 - 10 * 0.5]))[G.DIAGONAL_RETRACE]
+    above = scores(wave_count(LD, [100, 110, 110 - 10 * 0.95]))[G.DIAGONAL_RETRACE]
+    assert 0 < below < 1
+    assert 0 < above < 1
+
+
+def test_diagonal_retrace_is_absent_until_wave_two_is_complete() -> None:
+    assert G.DIAGONAL_RETRACE not in scores(wave_count(LD, [100, 110, 103], in_progress=True))
+    assert G.DIAGONAL_RETRACE in scores(wave_count(LD, [100, 110, 103, 111], in_progress=True))
+
+
+def test_triangle_legs_scores_each_leg_against_the_previous() -> None:
+    # Legs 10, 7, 5, 3.5, 2.5: ratios 0.7, 0.714, 0.7, 0.714: all inside 0.618-0.8.
+    count = wave_count(TRI, [100, 110, 103, 108, 104.5, 107])
+    assert scores(count)[G.TRIANGLE_LEGS] == pytest.approx(1.0)
+    # A second leg of 0.4 of the first scores low; the mean covers the complete legs only.
+    low = scores(wave_count(TRI, [100, 110, 106, 109]))[G.TRIANGLE_LEGS]
+    band = [(0.618, 0.8)]
+    first = fib_closeness(0.4, band, S.fib_sigma)
+    second = fib_closeness(3 / 4, band, S.fib_sigma)  # leg C is 3 against B's 4
+    assert low == pytest.approx((first + second) / 2)
+    assert low < 1.0
+
+
+def test_triangle_legs_are_absent_until_wave_b_is_complete() -> None:
+    assert G.TRIANGLE_LEGS not in scores(wave_count(TRI, [100, 110, 103], in_progress=True))
+    assert G.TRIANGLE_LEGS in scores(wave_count(TRI, [100, 110, 103, 108], in_progress=True))
+
+
+def test_combination_legs_score_y_against_w_and_z_against_y() -> None:
+    double = wave_count(CMB, [100, 110, 105, 115])  # Y = W: ratio 1.0
+    assert scores(double)[G.COMBINATION_LEGS] == pytest.approx(1.0)
+    triple = wave_count(CMB, [100, 110, 105, 115, 109, 117])  # Y = W, Z = 0.8 of Y
+    z = fib_closeness(0.8, [0.618, 1.0, 1.618], S.fib_sigma)
+    assert scores(triple)[G.COMBINATION_LEGS] == pytest.approx((1.0 + z) / 2)
+    assert G.COMBINATION_LEGS not in scores(wave_count(CMB, [100, 110, 105], in_progress=False))
+
+
+def test_the_new_guidelines_apply_their_weights() -> None:
+    from swellchart.waves.scoring import evaluate
+
+    count = wave_count(TRI, [100, 110, 103, 108])
+    base = evaluate(count, S)
+    weighted = evaluate(count, WaveSettings(guideline_weights={G.TRIANGLE_LEGS: 0.0}))
+    assert base.score is not None
+    assert weighted.score is not None
+    assert G.TRIANGLE_LEGS in base.score.breakdown
+    assert base.score.value != weighted.score.value
+
+
+def test_subdivision_of_v2_matches_with_extra_legs_is_a_match() -> None:
+    count = wave_count(TRI, [100, 110, 103, 109, 105, 108])
+    inner = {1: [104, 102], 3: [106, 104]}
+    sc = scores(count, inner=inner)
+    assert sc[G.SUBDIVISION] == 1.0

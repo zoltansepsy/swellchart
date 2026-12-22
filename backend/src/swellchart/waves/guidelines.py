@@ -41,6 +41,9 @@ FLAT_REGULAR_B = (0.9, 1.05)
 FLAT_REGULAR_C = (1.0, 1.15)
 FLAT_EXPANDED_B = (1.236, 1.382)
 FLAT_EXPANDED_C = 1.618
+TRIANGLE_LEG_BAND = (0.618, 0.8)  # spec: Triangle, each leg against the previous
+DIAGONAL_RETRACE_BAND = (0.66, 0.81)  # assumption (Frost & Prechter): diagonal waves 2 and 4
+COMBINATION_PREFERRED = (0.618, 1.0, 1.618)  # assumption: Y against W and Z against Y
 SUBDIVISION_EXTRA_LEGS_SCORE = 1.0  # finer legs that group into the right structure are a match
 
 Target = float | tuple[float, float]
@@ -197,6 +200,30 @@ def guideline_scores(
                 fib_closeness(c, [FLAT_REGULAR_C], sigma),
                 fib_closeness(c, [FLAT_EXPANDED_C], sigma),
             )
+    elif count.pattern in (Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL):
+        retraces = [
+            fib_closeness(length(w) / length(w - 1), [DIAGONAL_RETRACE_BAND], sigma)
+            for w in (2, 4)
+            if done >= w and length(w - 1) > 0
+        ]
+        if retraces:
+            scores[Guideline.DIAGONAL_RETRACE] = sum(retraces) / len(retraces)
+    elif count.pattern is Pattern.CONTRACTING_TRIANGLE:
+        legs = [
+            fib_closeness(length(w) / length(w - 1), [TRIANGLE_LEG_BAND], sigma)
+            for w in range(2, 6)
+            if done >= w and length(w - 1) > 0
+        ]
+        if legs:
+            scores[Guideline.TRIANGLE_LEGS] = sum(legs) / len(legs)
+    elif count.pattern is Pattern.COMBINATION:
+        parts = [
+            fib_closeness(length(w) / length(w - 2), COMBINATION_PREFERRED, sigma)
+            for w in (3, 5)
+            if done >= w and length(w - 2) > 0
+        ]
+        if parts:
+            scores[Guideline.COMBINATION_LEGS] = sum(parts) / len(parts)
     scores[Guideline.SUBDIVISION] = _subdivision(count, validation)
     return {gl: scores[gl] for gl in Guideline if scores.get(gl) is not None}  # type: ignore[misc]
 
