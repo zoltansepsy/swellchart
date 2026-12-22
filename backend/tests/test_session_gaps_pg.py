@@ -16,15 +16,20 @@ import polars as pl
 import pytest
 from psycopg_pool import ConnectionPool
 
+from swellchart.data.cme import ContractInfo
+from swellchart.data.cme_store import PostgresCmeStore
 from swellchart.data.frame import Instrument
 from swellchart.data.session_store import load_session_calendar
 from swellchart.data.store import PostgresCandleStore
-from swellchart.domain import BreakKind, Direction, GapKind, GapTier, InstrumentKind
+from swellchart.domain import BreakKind, Direction, GapKind, GapTier, InstrumentKind, Timeframe
 from swellchart.gaps.breaks import FoundBreak
+from swellchart.gaps.job import SessionGapDetector, StoreMinutes
 from swellchart.gaps.reconcile import Desired
 from swellchart.gaps.session_gaps import FoundGap
 from swellchart.gaps.store import PostgresGapStore, Scope, SessionBarsWrite
+from swellchart.settings import AnalysisSettings
 from tests.data_fakes import minute_bars
+from tests.session_fakes import open_minutes
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
@@ -62,14 +67,21 @@ def es(pool: ConnectionPool) -> Iterator[Instrument]:
     )
     yield inst
     with pool.connection() as conn:
+        contract_ids = [
+            r[0]
+            for r in conn.execute(
+                "select instrument_id from futures_contract where continuous_id = %s", [inst.id]
+            ).fetchall()
+        ]
+        ids = [inst.id, *contract_ids]
         conn.execute("delete from event where payload->>'instrument' = %s", [inst.key])
         conn.execute("delete from gap where instrument_id = %s", [inst.id])
         conn.execute("delete from session_break where instrument_id = %s", [inst.id])
-        conn.execute("delete from candle where instrument_id = %s", [inst.id])
-        conn.execute("delete from candle_change where instrument_id = %s", [inst.id])
-        conn.execute("delete from candle_version where instrument_id = %s", [inst.id])
+        conn.execute("delete from candle where instrument_id = any(%s)", [ids])
+        conn.execute("delete from candle_change where instrument_id = any(%s)", [ids])
+        conn.execute("delete from candle_version where instrument_id = any(%s)", [ids])
         conn.execute("delete from futures_contract where continuous_id = %s", [inst.id])
-        conn.execute("delete from instrument where id = %s", [inst.id])
+        conn.execute("delete from instrument where id = any(%s)", [ids])
 
 
 def brk(after: float = 6060.0, notes: str | None = None) -> FoundBreak:
@@ -284,3 +296,54 @@ def test_summary(pool: ConnectionPool, es: Instrument) -> None:
     assert s.breaks == {BreakKind.WEEKEND: 1}
     assert sum(s.gaps.values()) == 1
     assert s.newest_break == CLOSE
+
+
+def test_end_to_end_roll_across_the_weekend(pool: ConnectionPool, es: Instrument) -> None:
+    candles = PostgresCandleStore(pool)
+    cme = PostgresCmeStore(pool)
+    root = es.symbol
+    h = cme.ensure_contract(es, ContractInfo(root, f"{root}H2027", "X", 424242, None, 0.25, 50))
+    sched = load_session_calendar(pool).schedule("cme-equity-index")
+    z_bars = pl.concat(
+        [open_minutes(sched, z(2026, 12, 9, 22), z(2026, 12, 11, 22), 6000, f"{root}Z2026")]
+    )
+    h_bars = open_minutes(sched, z(2026, 12, 13, 23), z(2026, 12, 14, 6), 6060, f"{root}H2027")
+    h_own_friday = open_minutes(
+        sched, z(2026, 12, 10, 22), z(2026, 12, 11, 22), 6040, f"{root}H2027"
+    )
+    with candles.session() as s:
+        s.upsert(es.id, Timeframe.M1, pl.concat([z_bars, h_bars]))
+        s.upsert(h.id, Timeframe.M1, h_own_friday)
+    detector = SessionGapDetector(
+        load_session_calendar(pool),
+        StoreMinutes(candles),
+        cme,
+        PostgresGapStore(pool),
+        AnalysisSettings,
+        candles.instruments,
+    )
+    end = z(2026, 12, 14, 6)
+    report = detector.run(
+        replace(es, symbol="ES"), z(2026, 12, 9), end, data_end=end, emit_events=True
+    )
+    assert report.skipped is None
+    (b,) = rows(
+        pool,
+        "select kind, contract_symbol, last_price_before, first_price_after, notes "
+        "from session_break where instrument_id = %s and kind = 'weekend'",
+        es.id,
+    )
+    assert b[:4] == ("weekend", f"{root}H2027", 6040.0, 6060.0)
+    assert "measured on" in b[4]
+    assert rows(pool, "select tier, kind from gap where instrument_id = %s", es.id) == [
+        ("primary", "cme_session")
+    ]
+    assert len(events(pool, es)) == 1
+    assert (
+        rows(
+            pool,
+            "select count(*) from candle where instrument_id = %s and tf = '1d_session'",
+            es.id,
+        )[0][0]
+        >= 2
+    )
