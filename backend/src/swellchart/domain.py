@@ -212,3 +212,36 @@ class Guideline(StrEnum):
     SUBDIVISION = "subdivision"
     FIT_WITH_PARENT = "fit_with_parent"  # #22
     GAP_CONFLUENCE = "gap_confluence"  # #22
+
+
+class AlertType(StrEnum):  # alert.type
+    NEW_PLAN = "new_plan"
+    PLAN_ENTRY_ZONE = "plan_entry_zone"
+    SCENARIO_INVALIDATED = "scenario_invalidated"
+    TARGET_REACHED = "target_reached"
+    GAP_FILLED = "gap_filled"  # partial or full fill
+    NEW_GAP = "new_gap"
+    GAP_PROXIMITY = "gap_proximity"
+    FEED_STALE = "feed_stale"
+    FEED_RECOVERED = "feed_recovered"
+    TEST = "test"
+
+
+class AlertStatus(StrEnum):  # alert.status
+    PENDING = "pending"
+    SENDING = "sending"
+    SENT = "sent"
+    SUPPRESSED = "suppressed"
+    FAILED = "failed"
+    EXPIRED = "expired"
+
+
+class AlertReason(StrEnum):  # alert.reason
+    QUIET_HOURS = "quiet_hours"
+    RETRY = "retry"
+    DUPLICATE = "duplicate"
+    CHAT_BLOCKED = "chat_blocked"
+    NOT_LINKED = "not_linked"
+    REJECTED = "rejected"
+    TOO_MANY_ATTEMPTS = "too_many_attempts"
+    FEED_STALE = "feed_stale"
