@@ -70,7 +70,7 @@ export const ANALYSIS_PAGES: FormPage[] = [
           },
           {
             path: 'waves.pattern_beam_width',
-            label: 'Beam width per pattern family',
+            label: 'Pattern family beam width',
             help: 'Partial counts kept for each of diagonals, triangles and combinations.',
             kind: 'integer',
             ge: 1,
