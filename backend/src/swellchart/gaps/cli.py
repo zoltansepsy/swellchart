@@ -5,6 +5,8 @@ DATABASE_URL).
     uv run swellchart-data gaps history ES@cme-continuous --start 2026-01-01
     uv run swellchart-data gaps sessions ES@cme-continuous --start 2026-11-23 --end 2026-11-30
     uv run swellchart-data gaps status
+    uv run swellchart-data gaps fvg [KEY...] [--tf 1h]               # FVGs over the stored history
+    uv run swellchart-data gaps fills [KEY...] [--start 2026-01-01]  # fill state of every gap
 
 Exit codes: 0 done, 1 a run failed, 2 usage (unknown key, key without a session profile).
 """
@@ -25,6 +27,13 @@ from swellchart.data.frame import Instrument
 from swellchart.data.sessions import CT, SessionCalendar
 from swellchart.data.store import MarketReader, PostgresCandleStore
 from swellchart.domain import InstrumentKind, Timeframe
+from swellchart.gaps.fill_cli import (
+    FILL_COMMANDS,
+    FillCliDeps,
+    add_fill_commands,
+    default_fill_deps,
+    run_fill_command,
+)
 from swellchart.gaps.job import (
     LIVE_RESCAN,
     MinuteSource,
@@ -49,6 +58,7 @@ class GapsCliDeps:
     store: GapStore
     settings: Callable[[], AnalysisSettings]
     clock: Callable[[], datetime]
+    fills: Callable[[], FillCliDeps] | None = None
 
 
 def default_gaps_deps() -> GapsCliDeps:
@@ -96,7 +106,7 @@ def add_gaps_parser(
 ) -> None:
     gaps = commands.add_parser(
         "gaps",
-        help="CME session gaps: history, the session schedule, counts",
+        help="CME session gaps, FVGs and fills: history, the session schedule, counts",
         description="CME session gaps. Exit codes: 0 done, 1 a run failed, 2 usage.",
     )
     sub = gaps.add_subparsers(dest="gaps_command", required=True)
@@ -111,6 +121,7 @@ def add_gaps_parser(
     sessions.add_argument("--end", type=when, required=True)
     status = sub.add_parser("status", help="stored breaks, gaps and session bars")
     status.add_argument("keys", nargs="*", metavar="KEY")
+    add_fill_commands(sub, when)
 
 
 def _usage(message: str) -> int:
@@ -119,6 +130,8 @@ def _usage(message: str) -> int:
 
 
 def run_gaps(args: argparse.Namespace, deps: GapsCliDeps) -> int:
+    if args.gaps_command in FILL_COMMANDS:
+        return run_fill_command(args, (deps.fills or default_fill_deps)())
     instruments = {i.key: i for i in deps.reader.instruments()}
     single = getattr(args, "key", None)
     keys: list[str] = [single] if single else list(getattr(args, "keys", []))

@@ -197,6 +197,19 @@ uv run swellchart-data gaps status
 `history` prints a line per month and lists each anomaly (bars inside a scheduled closure: a wrong
 schedule row, see `docs/decisions.md`) and each roll skipped. Exit codes: 1 a run failed, 2 usage.
 
+The worker also tracks how much of every gap has filled: session gaps after each CME poll, FVGs on the
+BTC wave series and perpetual in the pipeline on each bar close. Live runs rescan the last 7 days of 1m
+bars in Postgres. After `gaps history`, and after a crypto backfill, run once:
+
+```sh
+uv run swellchart-data gaps fvg [KEY] [--tf 1h]                # FVGs over the stored history
+uv run swellchart-data gaps fills [KEY] [--start YYYY-MM-DD]   # fill state from formation, by month
+```
+
+`gaps fills` reads 1m bars older than 90 days from the archive (needs `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY`; without it, gaps that start before Postgres's 1m bars are listed and left
+to a run with the archive). Neither writes events, and both are safe to run while the worker runs.
+
 
 ## Checks
 

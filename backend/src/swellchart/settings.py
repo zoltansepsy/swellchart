@@ -150,7 +150,7 @@ class GapSettings(_Section):
         default_factory=lambda: [Timeframe.M15, Timeframe.H1, Timeframe.H4, Timeframe.D1]
     )
     # Hide FVGs older than this many bars on their timeframe (they are kept, not deleted).
-    fvg_max_age_bars: dict[Timeframe, int] = Field(
+    fvg_max_age_bars: dict[Timeframe, Annotated[int, Field(ge=1)]] = Field(
         default_factory=lambda: {
             Timeframe.M15: 500,
             Timeframe.H1: 500,

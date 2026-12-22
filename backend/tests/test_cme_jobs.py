@@ -121,3 +121,34 @@ def test_a_failing_after_poll_is_logged_and_the_reports_still_come_back(
         reports = worker.poll_all(NOW)
     assert isinstance(reports, list)
     assert "session gaps failed" in caplog.text
+
+
+def test_chain_after_poll_runs_session_gaps_first_and_survives_a_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    order: list[str] = []
+
+    def gaps(reports: list[CmePollReport], now: datetime) -> None:
+        order.append("gaps")
+        raise RuntimeError("gaps broke")
+
+    def fills(reports: list[CmePollReport], now: datetime) -> None:
+        order.append("fills")
+
+    with caplog.at_level(logging.ERROR):
+        worker_main.chain_after_poll(gaps, fills)([], NOW)
+    assert order == ["gaps", "fills"]  # the failure did not skip the fills
+    assert "after-poll job failed" in caplog.text
+
+    order.clear()
+    worker_main.chain_after_poll(None, fills)([], NOW)  # no session calendar: fills still run
+    assert order == ["fills"]
+
+    order.clear()
+
+    def fills_fail(reports: list[CmePollReport], now: datetime) -> None:
+        order.append("fills")
+        raise RuntimeError("fills broke")
+
+    worker_main.chain_after_poll(lambda r, n: order.append("gaps"), fills_fail)([], NOW)
+    assert order == ["gaps", "fills"]
