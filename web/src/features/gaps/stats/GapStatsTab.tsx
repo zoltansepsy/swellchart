@@ -50,7 +50,10 @@ export function GapStatsTab() {
   const populations = populationsFor(market, markets)
   const [typeId, setType] = useState<string | null>(() => params.get('type'))
   const population = populations.find((p) => p.id === typeId) ?? populations[0]
-  const [split, setSplit] = useState<Split>('none')
+  const [split, setSplit] = useState<Split>(() => {
+    const fromUrl = params.get('split')
+    return fromUrl === 'direction' || fromUrl === 'size' ? fromUrl : 'none'
+  })
 
   const stats = useGapStats(population ? statsQuery(market, population, split) : {}, {
     enabled: population !== undefined,

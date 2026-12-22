@@ -4,8 +4,15 @@ import { ChartView } from '@/features/chart/ChartView'
 import type { Bar } from '@/features/chart/candles'
 import { macd, rsi } from '@/features/chart/indicators'
 import { useChart } from '@/features/chart/overlays/hooks'
+import { CME_LOOK, FVG_LOOK } from '@/features/gaps/chart/GapBandPrimitive'
+import { GapBandsLayer } from '@/features/gaps/chart/GapBandsLayer'
+import { cmeBands, fvgBands } from '@/features/gaps/chart/model'
+import { pivotMarks } from '@/features/pivots/chart/model'
+import { PivotLayer } from '@/features/pivots/chart/PivotLayer'
 import { createLiveTailStore } from '@/features/prices/liveTail'
 import { fixtureBars } from '@/test/candles'
+import { chartGapFixtures, fixturePivots } from '@/test/gapFixtures'
+import { Providers } from '@/test/Providers'
 import { instruments, resetStores } from '@/test/fixtures'
 import { useUi } from '@/stores/ui'
 import preview from '../../../.storybook/preview'
@@ -295,6 +302,43 @@ function Bench({ history, older }: { history: readonly Bar[]; older: readonly Ba
   )
 }
 
+/** 300 CME gaps, 200 FVGs and the latest 1,000 pivots over the bars, as the market overlays draw them. */
+function PerfMarketOverlays({ bars }: { bars: readonly Bar[] }) {
+  const { decimals } = useChart()
+  const data = useMemo(() => {
+    const { cme, fvgs } = chartGapFixtures({ bars, tf: '15m', count: 300, fvgCount: 200 })
+    const pivots = fixturePivots(bars, '15m').levels[0]!
+    return {
+      cme: cmeBands(cme, { tf: '15m', approximate: true, decimals }),
+      cmeById: new Map(cme.map((g) => [g.id, g])),
+      fvgs: fvgBands(fvgs, { tf: '15m', decimals }),
+      fvgById: new Map(fvgs.map((g) => [g.id, g])),
+      marks: pivotMarks({ ...pivots, pivots: pivots.pivots.slice(-1000) }),
+    }
+  }, [bars, decimals])
+  return (
+    <>
+      <GapBandsLayer
+        owner="fvgs"
+        look={FVG_LOOK}
+        bands={data.fvgs}
+        gaps={data.fvgById}
+        primary={false}
+        summary={null}
+      />
+      <GapBandsLayer
+        owner="gaps"
+        look={CME_LOOK}
+        bands={data.cme}
+        gaps={data.cmeById}
+        primary
+        summary={null}
+      />
+      <PivotLayer marks={data.marks} summary={null} />
+    </>
+  )
+}
+
 function FiftyThousand() {
   const panes = useUi((s) => s.panes)
   const data = useMemo(() => {
@@ -323,7 +367,12 @@ function FiftyThousand() {
         live={{ store, status: 'unavailable' }}
         panes={panes}
         feedStale={false}
-        overlays={<Bench history={data.history} older={data.older} />}
+        overlays={
+          <>
+            <Bench history={data.history} older={data.older} />
+            <PerfMarketOverlays bars={data.history} />
+          </>
+        }
       />
     </div>
   )
@@ -344,4 +393,10 @@ const meta = preview.meta({
 })
 
 /** 50,000 15m bars with every pane on. Not screenshotted; `pnpm perf:chart` measures it. */
-export const FiftyThousandBars = meta.story({ render: () => <FiftyThousand /> })
+export const FiftyThousandBars = meta.story({
+  render: () => (
+    <Providers>
+      <FiftyThousand />
+    </Providers>
+  ),
+})

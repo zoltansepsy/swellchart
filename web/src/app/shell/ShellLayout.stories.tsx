@@ -1,7 +1,9 @@
+import type { QueryClient } from '@tanstack/react-query'
 import { type ReactNode } from 'react'
 
 import type { Layout } from '@/app/layout'
 import { events, resetStores, withStale } from '@/test/fixtures'
+import { seedGapQueries } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
 import { standInScreens } from '@/test/StandIns'
 import { useLive } from '@/stores/live'
@@ -31,14 +33,17 @@ function seed(more?: () => void) {
 function Shell({
   layout,
   instruments,
+  seed: seedQueries,
   children,
 }: {
   layout: Layout
   instruments?: Instrument[]
+  /** Seeds more queries, e.g. the gap ledger the drawer shows. */
+  seed?: (client: QueryClient) => void
   children?: ReactNode
 }) {
   return (
-    <Providers screens={standInScreens} instruments={instruments}>
+    <Providers screens={standInScreens} instruments={instruments} seed={seedQueries}>
       <ShellLayout layout={layout} />
       {children}
     </Providers>
@@ -60,7 +65,13 @@ export const DesktopPanelsOpen = meta.story({
     ui.select({ kind: 'scenario', id: 'scn-1' })
     ui.setDrawerTab('gaps')
   }),
-  render: () => <Shell layout={DESKTOP} instruments={withStale(['BTC@cme-continuous'])} />,
+  render: () => (
+    <Shell
+      layout={DESKTOP}
+      instruments={withStale(['BTC@cme-continuous'])}
+      seed={(c) => seedGapQueries(c)}
+    />
+  ),
 })
 
 export const Tablet = meta.story({
