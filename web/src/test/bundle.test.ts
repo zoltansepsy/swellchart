@@ -18,6 +18,7 @@ const FORBIDDEN_DIRS = [
   'features/gaps/chart',
   'features/gaps/stats',
   'features/pivots/chart',
+  'features/mtf',
 ].map((d) => join(ROOT, d) + '/')
 
 const STATIC_IMPORT =

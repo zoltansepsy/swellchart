@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDown, ArrowUp } from 'lucide-react'
+import { AlertTriangle, ArrowDown, ArrowUp, History } from 'lucide-react'
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
@@ -23,6 +23,8 @@ interface ChartLegendProps {
   name: string
   stream: LiveStatus
   feedStale: boolean
+  /** Replay: shown in place of the stream status ("Replay: bars up to …"). */
+  statusOverride?: string
   /** Extra rows under the readout (the scenario picker); interactive. */
   children?: ReactNode
 }
@@ -53,7 +55,13 @@ function Change({ pct }: { pct: number | null }) {
 }
 
 /** The chart's legend and readout (DOM over the price pane): identity, status, price, toggles, values. */
-export function ChartLegend({ name, stream, feedStale, children }: ChartLegendProps) {
+export function ChartLegend({
+  name,
+  stream,
+  feedStale,
+  statusOverride,
+  children,
+}: ChartLegendProps) {
   const { chart, controller, store, decimals, timeframe, readoutSlots } = useChart()
   const latest = useStore(store, (s) => s.latest)
   const crosshair = useStore(store, (s) => s.crosshair)
@@ -134,16 +142,26 @@ export function ChartLegend({ name, stream, feedStale, children }: ChartLegendPr
           <span className="font-medium">
             {name} · {timeframe}
           </span>
-          <span
-            className={cn(
-              'inline-flex items-center gap-1',
-              feedStale ? 'text-warning' : 'text-muted-foreground',
-            )}
-            title={feedStale ? 'The data feed is stale' : STATUS_TITLE[stream]}
-          >
-            {feedStale && <AlertTriangle className="size-3" aria-hidden />}
-            {status}
-          </span>
+          {statusOverride ? (
+            <span
+              className="inline-flex items-center gap-1 text-muted-foreground"
+              title={statusOverride}
+            >
+              <History className="size-3" aria-hidden />
+              {statusOverride}
+            </span>
+          ) : (
+            <span
+              className={cn(
+                'inline-flex items-center gap-1',
+                feedStale ? 'text-warning' : 'text-muted-foreground',
+              )}
+              title={feedStale ? 'The data feed is stale' : STATUS_TITLE[stream]}
+            >
+              {feedStale && <AlertTriangle className="size-3" aria-hidden />}
+              {status}
+            </span>
+          )}
           {latest && <LivePrice value={latest.bar.close} decimals={decimals} className="text-sm" />}
           {latest && <Change pct={latestChange} />}
           <span className="pointer-events-auto inline-flex gap-1">

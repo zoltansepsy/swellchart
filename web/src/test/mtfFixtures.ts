@@ -266,8 +266,8 @@ export function seedCandles(
 }
 
 interface SeedOptions extends SummaryOptions {
-  /** The main timeframe: part of the summary's query key. */
-  timeframe?: Timeframe
+  /** The main timeframe the grid asks the summary for (its `focus_tf`); null: none (the strip). */
+  timeframe?: Timeframe | null
   selected?: string | null
   /** The replay time the as-of summary is seeded for. */
   replayAt?: number | null

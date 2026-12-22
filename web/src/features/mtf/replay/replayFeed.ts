@@ -62,7 +62,9 @@ export function nextReplayView(
   cut: number,
 ): ReplayView {
   if (prev === null || cut === 0 || prev.history.length === 0) {
-    if (prev && cut === 0 && prev.lastTime === null) return { ...prev, source }
+    if (prev && cut === 0 && prev.lastTime === null) {
+      return prev.source === source ? prev : { ...prev, source }
+    }
     return rebase(source, cut)
   }
   // The source changes when an older page loads or the recent poll lands: find the window again

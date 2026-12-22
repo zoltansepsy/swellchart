@@ -1,19 +1,29 @@
 import { Eye } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { ChartSkeleton } from '@/components/Skeletons'
+import { PHONE_LANDSCAPE_QUERY } from '@/app/layout'
 import { ChartView } from '@/features/chart/ChartView'
 import { ChartMarketOverlays } from '@/features/gaps/chart/ChartMarketOverlays'
 import { useCandles } from '@/features/chart/useCandles'
 import { useInstruments } from '@/features/instruments/instruments'
 import { liveSourceFor } from '@/features/prices/sources'
+import { ChartModeButtons } from '@/features/mtf/ChartModeButtons'
+import { ConflictChip } from '@/features/mtf/ConflictChip'
+import { replayActiveFor, useReplay } from '@/features/mtf/replay/replayStore'
+import { TimeframeSwiper } from '@/features/mtf/TimeframeSwiper'
 import { useLiveCandles } from '@/features/prices/useLiveCandles'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { ScenarioPicker } from '@/features/scenarios/chart/ScenarioPicker'
 import { useChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { decimalsForTick } from '@/lib/format'
 import { useUi } from '@/stores/ui'
+
+// The grid and replay load when first used: they are not part of the chart's first paint.
+const ChartModes = lazy(() => import('@/features/mtf/ChartModes'))
 
 /** The chart route: the shell's instrument and timeframe, the data hooks, and ChartView. */
 export function ChartScreen() {
@@ -21,16 +31,38 @@ export function ChartScreen() {
   const timeframe = useUi((s) => s.timeframe)
   const panes = useUi((s) => s.panes)
   const showScenarios = useUi((s) => s.showScenarios)
+  const layoutMode = useUi((s) => s.layoutMode)
+  const chartLayout = useUi((s) => s.chartLayout)
+  const landscape = useMediaQuery(PHONE_LANDSCAPE_QUERY)
+  const replayActive = useReplay(replayActiveFor(key))
+  // The grid (desktop only) and replay take the chart over: this screen's own chart hooks then
+  // get nothing to load, so there is no second stream and no extra requests.
+  const grid = chartLayout === 'grid' && layoutMode === 'desktop'
+  const special = grid || replayActive
   const instruments = useInstruments()
   const instrument = instruments.data?.find((i) => i.key === key)
   const hasStream = instrument ? liveSourceFor(instrument) !== null : false
 
-  const candles = useCandles(instrument?.key ?? null, timeframe, { live: hasStream })
-  const live = useLiveCandles(instrument, timeframe, { onResume: candles.refreshRecent })
+  const candles = useCandles(special ? null : (instrument?.key ?? null), timeframe, {
+    live: hasStream,
+  })
+  const live = useLiveCandles(special ? undefined : instrument, timeframe, {
+    onResume: candles.refreshRecent,
+  })
   // Before the early returns: hooks are never called conditionally.
   const scenarios = useChartScenarios(instrument?.key ?? null, timeframe, {
-    enabled: showScenarios,
+    enabled: showScenarios && !special,
   })
+
+  // Replay ends with the instrument it started on, and when this screen goes away.
+  const lastKey = useRef(key)
+  useEffect(() => {
+    if (lastKey.current !== key) {
+      lastKey.current = key
+      useReplay.getState().exit()
+    }
+  }, [key])
+  useEffect(() => () => useReplay.getState().exit(), [])
 
   if (instruments.isError && !instruments.data) {
     return (
@@ -49,8 +81,15 @@ export function ChartScreen() {
     )
   }
   if (!instrument) return <ChartSkeleton label="chart" />
+  if (special) {
+    return (
+      <Suspense fallback={<ChartSkeleton label="chart" />}>
+        <ChartModes instrument={instrument} grid={grid} />
+      </Suspense>
+    )
+  }
 
-  return (
+  const chart = (
     <ChartView
       instrument={instrument}
       timeframe={timeframe}
@@ -65,6 +104,13 @@ export function ChartScreen() {
             <ScenarioPicker state={scenarios} decimals={decimalsForTick(instrument.tick_size)} />
           ) : null,
         },
+        {
+          owner: 'conflicts',
+          node: showScenarios ? (
+            <ConflictChip instrument={instrument.key} timeframe={timeframe} />
+          ) : null,
+        },
+        { owner: 'modes', node: <ChartModeButtons instrument={instrument.key} /> },
       ]}
       overlays={
         <>
@@ -80,4 +126,15 @@ export function ChartScreen() {
       }
     />
   )
+  // A phone gets a strip of timeframes to swipe above the chart (not in landscape, where the
+  // chart fills the screen).
+  if (layoutMode === 'phone' && !landscape) {
+    return (
+      <div className="flex size-full flex-col">
+        <TimeframeSwiper instrument={instrument.key} />
+        <div className="relative min-h-0 flex-1">{chart}</div>
+      </div>
+    )
+  }
+  return chart
 }
