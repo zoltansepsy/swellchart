@@ -85,6 +85,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
   what happened (the API still refuses what no longer applies), and the Plans screen keeps the card
   in its place, read by id, until the form closes. While a request runs, its form's buttons and
   Escape are locked. Escape in a form closes the form, not the phone sheet (`data-inline-form`).
+- **One write per press.** A ref locks the card's writes the moment one is sent (the request's
+  pending state arrives a render late). Meanwhile buttons are `aria-disabled` and fields read-only,
+  so focus stays in the form. Writes run with `networkMode: 'always'` (offline fails at once instead
+  of sending later) and give up after 20 s. Any failure reads the plan again; with no clear answer
+  (no response, or a 5xx) the message says the entry may have been saved. A client-made id per
+  entry, unique in the database, would close the gap fully: it needs a migration (#34).
+- A typed price of more than 8 decimals is refused, as the form could not show what it sends.
 - **Countdown and freshness.** "Expires in N bars" is renewed every minute; the selected plan polls
   every 60 s like the lists; saving user settings refetches the plans (equity, portfolio limit).
 - **Guard sentence** comes from the API, which now says "Armed and taken plans" (the sum it always
