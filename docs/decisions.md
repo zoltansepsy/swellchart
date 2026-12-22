@@ -40,7 +40,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   otherwise last.
 - **Enter** sends on desktop and tablet and is a new line on phone.
 - **Deleting a conversation** asks inline. The day's count stays (#31).
-- **Bundle:** the panel and the markdown library load on first use. BUNDLE
+- **Bundle:** the panel and the markdown library load on first use (58.5 kB gzip). Main chunk 290.0 →
+  292.6 kB gzip.
 - **Follow-ups:** daily brief; streaming; stopping a turn; showing which data was read; renaming and searching
   conversations; a shortcut key; more than 200 conversations; looking for an answer while the drawer is closed.
 - **Owner questions, answered with reversible defaults:** see the list in the pull request.
