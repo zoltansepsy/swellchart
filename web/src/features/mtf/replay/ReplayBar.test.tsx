@@ -5,8 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReplayBar, ReplayBarView } from '@/features/mtf/replay/ReplayBar'
 import { useReplay } from '@/features/mtf/replay/replayStore'
 
-const HOUR = 3600
-const domain = Array.from({ length: 10 }, (_, i) => Date.UTC(2026, 11, 21, 6 + i) / 1000 + 0 * HOUR)
+const domain = Array.from({ length: 10 }, (_, i) => Date.UTC(2026, 11, 21, 6 + i) / 1000)
 
 beforeEach(() => {
   useReplay.getState().start('BTC', 1)

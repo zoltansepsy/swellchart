@@ -68,11 +68,13 @@ export function ScenarioTreeSection({
           )}
         </ol>
       )}
-      <p className="text-xs text-muted-foreground">
-        {current && score !== null
-          ? `Tree score ${score.toFixed(2)} — a ranking, not a probability`
-          : 'Not current, so it is in no tree now.'}
-      </p>
+      {(!current || score !== null) && (
+        <p className="text-xs text-muted-foreground">
+          {current && score !== null
+            ? `Tree score ${score.toFixed(2)} — a ranking, not a probability`
+            : 'Not current, so it is in no tree now.'}
+        </p>
+      )}
       {current && s.rank != null && (
         <div className="flex flex-wrap gap-2">
           {desktop && (

@@ -14,6 +14,7 @@ import {
   seedScenarioQueries,
 } from '@/test/scenarioFixtures'
 import { seedError, seedPending } from '@/test/seed'
+import { mtfScenarios } from '@/test/mtfFixtures'
 import { useUi } from '@/stores/ui'
 import preview from '../../../.storybook/preview'
 
@@ -89,5 +90,31 @@ export const Error = meta.story({
     <Details
       seed={(c) => seedError(c, scenarioKeys.detail(id), new ApiError(500, 'Store unavailable'))}
     />
+  ),
+})
+
+const tree = mtfScenarios()
+const chain = ['scn-1w-1', 'scn-1d-1', 'scn-4h-1'].map((sid) =>
+  Object.values(tree)
+    .flat()
+    .find((s) => s.scenario_id === sid)!,
+)
+
+/** A count in the middle of a tree: its parent above, its child below, the tree's score. */
+export const WithTree = meta.story({
+  render: () => (
+    <Providers
+      path="/scenarios"
+      seed={(c) =>
+        c.setQueryData(scenarioKeys.detail(chain[1]!.scenario_id), {
+          ...fixtureDetail(chain[1]!),
+          tree: { ancestors: [chain[0]!], children: [chain[2]!], score: 0.62 },
+        })
+      }
+    >
+      <div className="h-dvh w-[22.5rem] overflow-y-auto border-r bg-card p-3">
+        <ScenarioDetails id={chain[1]!.scenario_id} />
+      </div>
+    </Providers>
   ),
 })
