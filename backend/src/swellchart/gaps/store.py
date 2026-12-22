@@ -243,7 +243,7 @@ class PostgresGapStore:
             kind_of[bid] = b.kind
 
         def emit(action: Any, gap_id: int, kind: BreakKind, gap: FoundGap) -> None:
-            if emit_events and gap.tier is GapTier.PRIMARY:
+            if emit_events:
                 events.append((str(gap_id), gap_event_payload(action, instrument.key, kind, gap)))
 
         for g in ch.delete_gaps:
@@ -286,8 +286,7 @@ class PostgresGapStore:
                 "max_excursion = null where id = %s",
                 [*_gap_params(new), old.id],
             )
-            primary = old.row.tier is GapTier.PRIMARY or new.tier is GapTier.PRIMARY
-            if emit_events and primary:
+            if emit_events:
                 events.append(
                     (
                         str(old.id),

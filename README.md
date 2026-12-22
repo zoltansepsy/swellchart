@@ -123,6 +123,48 @@ converted to the perpetual with the current basis; both are kept. Read them with
 the portfolio guard), `GET /plans/{id}`, `POST /plans/{id}/dismiss` and `POST /plans/{id}/journal`.
 `test_plan_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`.
 
+## Telegram alerts
+
+The worker turns new events into each user's alerts and sends them to the chat that user linked.
+One bot serves everyone. Without `TELEGRAM_BOT_TOKEN` there are no alerts, and the worker and the
+API run as usual.
+
+Set up:
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy its token. It is a
+   secret: it goes in the environment only.
+2. Set `TELEGRAM_BOT_TOKEN` and `WEB_APP_URL` (the web app's public address, for the links in
+   messages) on the **worker**: `.env` locally, the worker's Railway variables in production. The API
+   needs neither. Use a different bot for local development: two workers polling one bot fight over
+   its updates.
+3. Each member opens Settings › Telegram, presses "Link Telegram" and starts the bot from the link,
+   or sends it `/start <code>`. Codes work once, for 15 minutes. `/status` shows the link, `/stop`
+   removes it. The bot answers a chat that is not linked only on `/start` and `/status`.
+
+Each member chooses in Settings › Alerts what they are told (new gaps, gap fills, price near a gap,
+scenario invalidations and targets, new plans and entries, feed problems for admins), the quiet
+hours (alerts are held and sent when they end, also those delayed into them by a stale feed or a
+retry; only feed alerts and the test alert are not held) and the window in which a repeat is not
+sent again. A feed that keeps flapping sends at most one "stale" and one "live again" per window,
+and the last state always arrives.
+The worker checks for events every 5 seconds and for price near an open BTC gap every minute.
+Alerts that depend on a stale feed wait until it is live again, or are dropped after 6 hours. Any
+alert not sent within 24 hours is dropped (quiet hours never cause this), as is a "stale" or "live
+again" the feed has since moved on from. Settings › Telegram lists the recent alerts and what
+happened to each.
+
+To be told when the worker itself is down, use [Healthchecks.io](https://healthchecks.io): create a
+check with a period of 1 minute and a grace time of 9 minutes, set `HEALTHCHECK_PING_URL` on the
+worker to its ping URL (also a secret), and add Healthchecks' own Telegram integration. It must not
+use this bot's token: the worker reads the bot's updates.
+
+`test_alert_store_pg.py` and `test_telegram_store_pg.py` need `SWELLCHART_TEST_DATABASE_URL`. No test
+calls Telegram.
+
+In production, apply `20261222002100_telegram_alerts.sql` with `supabase db push --include-all`
+(it is older than a migration already on main) as soon as this code is deployed: alerts and the
+Telegram endpoints fail until it is in.
+
 ## CME futures (Databento)
 
 With `DATABENTO_API_KEY` set, the worker also polls Databento's historical API every 15 minutes (at :02,
@@ -202,14 +244,16 @@ month it could not finish.
 
 The worker finds CME's session breaks and gaps after every CME poll: it rescans the last 7 days of each
 profiled series in `gaps.markets` (BTC, ES, NQ, GC, CL), stores `session_break` and `gap` rows (and a
-`gap` event for each new, revised or removed primary gap) and rebuilds the `1d_session` bars. The
+`gap` event for each new, revised or removed gap, primary or minor) and rebuilds the `1d_session`
+bars. The
 schedules (session profiles, weekly windows and CME holidays 2017 to 2027) are in the
 `session_profiles` migration. The worker loads them at start, so a schedule migration needs a worker
 restart.
 
 After a `cme backfill`, run the history once (it writes no events, and by default stops 7 days before the
 newest bar: the worker owns that window). Run it before the worker with this code is first deployed,
-or the worker's first run sends a `formed` event for every primary gap of the past 7 days:
+or the worker's first run writes a `formed` event for every gap of the past 7 days (of those, only
+gaps formed in the past 24 hours are alerted):
 
 ```sh
 cd backend
@@ -235,6 +279,8 @@ uv run swellchart-data gaps seed [--dry-run]                   # load the seed l
 `gaps fills` reads 1m bars older than 90 days from the archive (needs `SUPABASE_URL` and
 `SUPABASE_SERVICE_ROLE_KEY`; without it, gaps that start before Postgres's 1m bars are listed and left
 to a run with the archive). Neither writes events, and both are safe to run while the worker runs.
+The worker's next run may write `partial` events for gaps these commands caught up; only those price
+entered in the past 24 hours are alerted.
 
 Fill statistics are Kaplan–Meier time-to-fill curves over the computed gaps, with open gaps censored at
 the fill watermark: fill rates at 24 h, 7, 30 and 90 days and to date, each with its sample sizes, by

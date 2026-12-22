@@ -1,0 +1,369 @@
+"""The engine: exactly once, dedupe (acceptance), quiet hours, old events."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import replace
+from datetime import datetime, timedelta
+from uuid import UUID
+
+import pytest
+from psycopg import OperationalError, errors
+
+from swellchart.alerts.engine import AlertEngine
+from swellchart.alerts.model import AlertDraft, CommitResult, Delivery
+from swellchart.alerts.sources import PlanBrief
+from swellchart.domain import AlertReason, AlertStatus, PlanStatus
+from swellchart.settings import AnalysisSettings
+from swellchart.waves.lifecycle import EventRow
+from swellchart.waves.snapshot import Snapshot
+from tests.alert_fakes import (
+    NOW,
+    WEB,
+    MemoryAlertStore,
+    gap_event,
+    health_event,
+    plan_brief_of,
+    plan_event,
+)
+from tests.conftest import ADMIN_ID, TRADER_ID
+from tests.data_fakes import BYBIT, CME_BTC, INSTRUMENTS
+
+
+class NoScenarios:
+    def get(self, scenario_id: str) -> Snapshot | None:
+        return None
+
+    def events(self, scenario_id: str, limit: int) -> list[EventRow]:
+        return []
+
+
+def engine(store: MemoryAlertStore, plan: PlanBrief | None = None, batch: int = 200) -> AlertEngine:
+    return AlertEngine(
+        store,
+        plans=lambda user, plan_id: plan,
+        scenarios=NoScenarios(),
+        instruments=lambda: list(INSTRUMENTS),
+        settings=AnalysisSettings,
+        web_url=WEB,
+        batch=batch,
+    )
+
+
+@pytest.fixture
+def store() -> MemoryAlertStore:
+    s = MemoryAlertStore()
+    s.link(TRADER_ID)
+    s.link(ADMIN_ID)
+    s.follows[CME_BTC.id] = {TRADER_ID, ADMIN_ID}
+    return s
+
+
+def statuses(store: MemoryAlertStore, user: UUID) -> list[tuple[AlertStatus, AlertReason | None]]:
+    return [(r.status, r.reason) for r in store.rows if r.draft.user_id == user]
+
+
+PENDING = (AlertStatus.PENDING, None)
+SUPPRESSED = (AlertStatus.SUPPRESSED, AlertReason.DUPLICATE)
+
+
+def feed(store: MemoryAlertStore, event_id: int, at: datetime, **kwargs: object) -> None:
+    store.events.append(gap_event(event_id, ts=at, **kwargs))  # type: ignore[arg-type]
+
+
+def test_identical_alerts_within_the_window_are_suppressed_per_user(
+    store: MemoryAlertStore,
+) -> None:
+    store.settings[ADMIN_ID] = {"alerts": {"dedupe_window_minutes": 5}}
+    feed(store, 1, NOW)
+    engine(store).run(NOW)
+    later = NOW + timedelta(minutes=10)
+    feed(store, 2, later)
+    engine(store).run(later)
+    assert statuses(store, TRADER_ID) == [PENDING, SUPPRESSED]
+    assert statuses(store, ADMIN_ID) == [PENDING, PENDING]  # their window is 5 minutes
+    much_later = NOW + timedelta(minutes=31)
+    feed(store, 3, much_later)
+    engine(store).run(much_later)
+    # Suppressed rows do not extend the window.
+    assert statuses(store, TRADER_ID)[-1] == PENDING
+
+
+def test_a_window_of_zero_turns_dedupe_off(store: MemoryAlertStore) -> None:
+    store.settings[TRADER_ID] = {"alerts": {"dedupe_window_minutes": 0}}
+    feed(store, 1, NOW)
+    feed(store, 2, NOW)
+    engine(store).run(NOW)
+    assert statuses(store, TRADER_ID) == [PENDING, PENDING]
+
+
+def test_duplicates_within_one_batch(store: MemoryAlertStore) -> None:
+    feed(store, 1, NOW)
+    feed(store, 2, NOW)
+    report = engine(store).run(NOW)
+    assert (report.events, report.alerts, report.suppressed) == (2, 4, 2)
+
+
+def test_quiet_hours_hold_and_urgent_ignores_them(store: MemoryAlertStore) -> None:
+    quiet = {"alerts": {"quiet_hours": ["13:00", "14:00"]}}
+    store.settings = {TRADER_ID: quiet, ADMIN_ID: quiet}
+    store.events = [gap_event(1), health_event(2, "stale")]
+    engine(store).run(NOW)
+    held = [r for r in store.rows if r.draft.user_id == TRADER_ID]
+    assert [(r.reason, r.deliver_after) for r in held] == [
+        (AlertReason.QUIET_HOURS, NOW.replace(hour=14, minute=0))
+    ]
+    urgent = store.rows[-1]
+    assert (urgent.draft.user_id, urgent.deliver_after, urgent.reason) == (ADMIN_ID, NOW, None)
+
+
+def test_running_again_adds_nothing(store: MemoryAlertStore) -> None:
+    feed(store, 1, NOW)
+    engine(store).run(NOW)
+    n = len(store.rows)
+    engine(store).run(NOW + timedelta(minutes=45))
+    assert len(store.rows) == n
+
+
+def test_a_failed_commit_leaves_the_events_to_be_read_again(store: MemoryAlertStore) -> None:
+    feed(store, 1, NOW)
+    store.fail_next = "commit_events"
+    with pytest.raises(RuntimeError):
+        engine(store).run(NOW)
+    assert store.rows == []
+    engine(store).run(NOW)
+    assert len(store.rows) == 2
+
+
+def test_events_another_worker_marked_are_dropped(store: MemoryAlertStore) -> None:
+    feed(store, 1, NOW)
+    store.done[1] = NOW
+    assert store.pending_events(10) == []
+    store.commit_events([1], [], NOW)
+    assert store.rows == []
+
+
+def test_old_events_are_marked_without_alerts(store: MemoryAlertStore) -> None:
+    feed(store, 1, NOW - timedelta(hours=1, seconds=1))
+    report = engine(store).run(NOW)
+    assert (report.skipped_old, report.alerts) == (1, 0)
+    assert store.pending_events(10) == []
+
+
+def test_batches_and_settle(store: MemoryAlertStore) -> None:
+    for i in range(1, 6):
+        feed(store, i, NOW, gap=i)
+    report = engine(store, batch=2).run(NOW)
+    assert (report.events, report.alerts) == (5, 10)
+    e = engine(store)
+    e.run(NOW + timedelta(minutes=31))
+    assert store.floor == 5
+    assert store.done == {}
+
+
+def test_a_plan_event_reaches_its_user(store: MemoryAlertStore) -> None:
+    store.events = [plan_event(1, "proposed"), plan_event(2, "armed")]
+    plan = plan_brief_of(status=PlanStatus.ARMED, armed_on_creation=True)
+    engine(store, plan).run(NOW)
+    assert [r.draft.user_id for r in store.rows] == [TRADER_ID]
+    assert store.rows[0].draft.feeds[0] == BYBIT.id
+
+
+def test_an_unreadable_event_does_not_stop_the_others(store: MemoryAlertStore) -> None:
+    bad = gap_event(1)
+    store.events = [
+        type(bad)(1, NOW, bad.type, "3", None, {"action": "filled", "instrument": None}),
+        gap_event(2),
+    ]
+    engine(store).run(NOW)
+    assert len(store.rows) == 2
+
+
+def scenario_events_of(store: MemoryAlertStore) -> list[int]:
+    return sorted(store.done)
+
+
+def broken_engine(store: MemoryAlertStore, raising: Exception, batch: int = 200) -> AlertEngine:
+    def plans(user: UUID, plan_id: int) -> PlanBrief | None:
+        raise raising
+
+    return AlertEngine(
+        store,
+        plans=plans,
+        scenarios=NoScenarios(),
+        instruments=lambda: list(INSTRUMENTS),
+        settings=AnalysisSettings,
+        web_url=WEB,
+        batch=batch,
+    )
+
+
+def test_an_unreadable_plan_is_skipped_and_the_rest_are_alerted(
+    store: MemoryAlertStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    store.events.append(plan_event(1, "proposed"))
+    feed(store, 2, NOW)
+    broken_engine(store, KeyError("old format")).run(NOW)
+    assert statuses(store, TRADER_ID) == [PENDING]
+    assert scenario_events_of(store) == [1, 2]
+    assert "event 1 could not be looked up" in caplog.text
+
+
+@pytest.mark.parametrize("away", [OperationalError("gone"), TimeoutError()])
+def test_a_database_outage_leaves_the_batch_to_be_retried(
+    store: MemoryAlertStore, away: Exception
+) -> None:
+    store.events.append(plan_event(1, "proposed"))
+    feed(store, 2, NOW)
+
+    def down(event_ids: Sequence[int], drafts: Sequence[AlertDraft], now: datetime) -> CommitResult:
+        raise away
+
+    store.commit_events = down  # type: ignore[method-assign]
+    with pytest.raises(type(away)):
+        broken_engine(store, away).run(NOW)
+    assert (store.done, store.rows) == ({}, [])
+
+
+def test_a_gap_formed_days_ago_is_not_news(
+    store: MemoryAlertStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    for event_id, action, key, age in (
+        (1, "formed", "formed_at", timedelta(days=6)),
+        (2, "filled", "filled_at", timedelta(days=2)),
+        (3, "formed", "formed_at", timedelta(hours=2)),
+    ):
+        e = gap_event(event_id, action, gap=event_id)
+        store.events.append(replace(e, payload={**e.payload, key: (NOW - age).isoformat()}))
+    report = engine(store).run(NOW)
+    assert report.skipped_old == 2
+    assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["3"]
+    assert "2 events were too old" in caplog.text
+
+
+def test_a_flapping_feed_sends_one_of_each_a_window_and_ends_on_the_last_state(
+    store: MemoryAlertStore,
+) -> None:
+    sent: list[tuple[int, str]] = []
+
+    def step(minute: int, status: str | None) -> None:
+        at = NOW + timedelta(minutes=minute)
+        if status is not None:
+            store.events.append(replace(health_event(minute + 1, status), ts=at))
+            engine(store).run(at)
+        for claimed in store.claim_due(at, 100):
+            if claimed.user_id != ADMIN_ID:
+                continue
+            for a in claimed.alerts:
+                sent.append((minute, a.type.value.removeprefix("feed_")))
+            ids = tuple(a.id for a in claimed.alerts)
+            store.finish([Delivery(ADMIN_ID, claimed.chat_id, ids, "sent")], at)
+
+    for minute in range(0, 61, 1):
+        step(minute, {0: "stale", 5: "live"}.get(minute % 10))
+    assert sent == [
+        (0, "stale"),
+        (5, "recovered"),
+        (30, "stale"),
+        (35, "recovered"),
+        (60, "stale"),
+    ]
+    sent.clear()
+    # It stays down: the admin's last message says so.
+    step(62, None)
+    assert sent == []
+    step(70, "stale")
+    assert sent == []  # already told at minute 60
+
+
+def test_an_outage_right_after_a_recovery_is_delivered_later(store: MemoryAlertStore) -> None:
+    def at(minute: int) -> datetime:
+        return NOW + timedelta(minutes=minute)
+
+    def deliver(minute: int) -> list[str]:
+        out = []
+        for claimed in store.claim_due(at(minute), 100):
+            if claimed.user_id != ADMIN_ID:
+                continue
+            out += [a.type.value for a in claimed.alerts]
+            ids = tuple(a.id for a in claimed.alerts)
+            store.finish([Delivery(ADMIN_ID, claimed.chat_id, ids, "sent")], at(minute))
+        return out
+
+    for event_id, minute, status in ((1, 0, "stale"), (2, 5, "live"), (3, 10, "stale")):
+        store.events.append(replace(health_event(event_id, status), ts=at(minute)))
+        engine(store).run(at(minute))
+        deliver(minute)
+    assert deliver(29) == []
+    assert deliver(30) == ["feed_stale"]
+
+
+def test_a_lookup_the_database_refuses_is_retried_and_holds_up_nothing(
+    store: MemoryAlertStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    store.events.append(plan_event(1, "proposed"))
+    feed(store, 2, NOW)
+    worker = broken_engine(store, errors.UndefinedColumn("not migrated yet"))
+    for minute in range(0, 50, 5):
+        worker.run(NOW + timedelta(minutes=minute))
+    assert statuses(store, TRADER_ID) == [PENDING]
+    assert 1 not in store.done
+    assert store.floor < 1  # the floor never passes an event still waiting
+    assert caplog.text.count("event 1 could not be looked up") == 1
+    engine(store, plan_brief_of(status=PlanStatus.PROPOSED)).run(NOW + timedelta(minutes=50))
+    assert len(statuses(store, TRADER_ID)) == 2
+
+
+def test_a_batch_is_not_blocked_by_events_waiting_for_another_try(
+    store: MemoryAlertStore,
+) -> None:
+    for event_id in (1, 2, 3):
+        store.events.append(plan_event(event_id, "proposed"))
+    feed(store, 4, NOW)
+    worker = broken_engine(store, errors.UndefinedColumn("no"), batch=2)
+    worker.run(NOW)
+    assert statuses(store, TRADER_ID) == [PENDING]
+
+
+def test_a_record_that_can_never_be_read_is_marked_handled(store: MemoryAlertStore) -> None:
+    store.events.append(plan_event(1, "proposed"))
+    broken_engine(store, errors.InvalidTextRepresentation("bad id")).run(NOW)
+    assert 1 in store.done
+
+
+@pytest.mark.parametrize(
+    ("refusal", "handled"),
+    [(errors.CharacterNotInRepertoire("nul"), True), (errors.UndefinedColumn("x"), False)],
+)
+def test_an_alert_the_database_will_not_store_holds_up_no_other(
+    store: MemoryAlertStore, refusal: Exception, handled: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    feed(store, 1, NOW, gap=1)
+    feed(store, 2, NOW, gap=2)
+    commit = store.commit_events
+
+    def picky(
+        event_ids: Sequence[int], drafts: Sequence[AlertDraft], now: datetime
+    ) -> CommitResult:
+        if any(d.event_id == 1 for d in drafts):
+            raise refusal
+        return commit(event_ids, drafts, now)
+
+    store.commit_events = picky  # type: ignore[method-assign]
+    worker = engine(store)
+    for second in (0, 5, 10):
+        worker.run(NOW + timedelta(seconds=second))
+    assert len([r for r in caplog.records if r.exc_info]) == 2  # the batch and the event, once
+    assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["2"]
+    assert (1 in store.done) is handled
+
+
+def test_a_partial_gap_is_judged_by_when_price_entered_it(store: MemoryAlertStore) -> None:
+    for event_id, entered in enumerate((timedelta(days=6), None, timedelta(hours=2)), start=1):
+        e = gap_event(event_id, "partial", gap=event_id)
+        at = None if entered is None else (NOW - entered).isoformat()
+        store.events.append(replace(e, payload={**e.payload, "entered_at": at}))
+    store.events.append(gap_event(4, "partial", gap=4))  # stored before the field existed
+    report = engine(store).run(NOW)
+    assert report.skipped_old == 3
+    assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["3"]

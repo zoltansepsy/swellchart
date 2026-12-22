@@ -1,0 +1,223 @@
+"""Alert texts: Telegram HTML (only <b> and <a>, everything dynamic escaped), plain-text
+summaries, links to the screens and the joining of several alerts into one message."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from html import escape
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
+
+from swellchart.alerts.model import LATE_AFTER, TELEGRAM_TEXT_LIMIT, ClaimedAlert
+from swellchart.alerts.sources import PlanBrief, ScenarioBrief
+from swellchart.data.frame import Instrument
+from swellchart.domain import Direction, Pattern, SetupType, Side
+
+_VENUES = {"binance": "Binance", "bybit": "Bybit", "bitstamp": "Bitstamp", "cme": "CME"}
+
+SETUP_LABELS = {
+    SetupType.WAVE_3: "Wave 3 after wave 2",
+    SetupType.WAVE_5: "Wave 5 after wave 4",
+    SetupType.WAVE_C: "Wave C after wave B",
+    SetupType.END_OF_CORRECTION: "End of a correction",
+    SetupType.TRIANGLE_THRUST: "Thrust out of a triangle",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Text:
+    summary: str  # plain text, the message's title
+    body: str  # HTML, without the link
+
+
+def instrument_name(i: Instrument) -> str:
+    """ "BTCUSDT · Bybit perp", as the web app shows it."""
+    venue = _VENUES.get(i.venue, i.venue[:1].upper() + i.venue[1:])
+    return f"{i.symbol} · {venue} {i.kind.value}"
+
+
+def format_price(x: float, tick: float) -> str:
+    """Thousands separators and as many decimals as the tick size has (0.1 -> 1, 5 -> 0)."""
+    exponent = Decimal(str(tick)).normalize().as_tuple().exponent
+    decimals = max(0, -exponent) if isinstance(exponent, int) else 2
+    return f"{x:,.{decimals}f}"
+
+
+def local_time(at: datetime, tz: ZoneInfo) -> str:
+    return at.astimezone(tz).strftime("%H:%M %Z")
+
+
+def stamp(at: datetime, tz: ZoneInfo, now: datetime) -> str:
+    """When an alert happened: the time, with the date if that was not today for the member."""
+    local = at.astimezone(tz)
+    if local.date() == now.astimezone(tz).date():
+        return local_time(at, tz)
+    return f"{local.day} {local:%b} {local_time(at, tz)}"
+
+
+def screen_link(web_url: str | None, path: str, **params: str) -> str | None:
+    if not web_url:
+        return None
+    query = f"?{urlencode(params)}" if params else ""
+    return f"{web_url.rstrip('/')}{path}{query}"
+
+
+def with_link(body: str, link: str | None) -> str:
+    if link is None:
+        return body
+    return f'{body}\n<a href="{escape(link, quote=True)}">Open in Swellchart</a>'
+
+
+def _text(title: str, *lines: str) -> Text:
+    body = "\n".join([f"<b>{escape(title)}</b>", *(escape(line) for line in lines if line)])
+    return Text(title, body)
+
+
+def _plan_title(head: str, market: Instrument, p: PlanBrief) -> str:
+    side = "Long" if p.side is Side.LONG else "Short"
+    return f"{head} · {instrument_name(market)} · {p.timeframe.value} · {side}"
+
+
+def _levels(market: Instrument, p: PlanBrief) -> list[str]:
+    parts = [f"Stop {format_price(p.stop, market.tick_size)}"]
+    if p.target is not None:
+        parts.append(f"T1 {format_price(p.target, market.tick_size)}")
+    return parts
+
+
+def new_plan(market: Instrument, p: PlanBrief) -> Text:
+    levels = [
+        f"Entry {format_price(p.entry, market.tick_size)}",
+        *_levels(market, p),
+        f"R:R {p.rr:.1f}",
+        f"Risk ${p.risk_usd:,.0f} ({p.risk_pct:.1%})",
+        f"{p.leverage:g}×",
+    ]
+    return _text(
+        _plan_title("New plan", market, p),
+        f"{SETUP_LABELS[p.setup_type]} ({p.entry_kind.value}). " + " · ".join(levels),
+        "Entry already reached." if p.armed_on_creation else "",
+        "Counter-trend." if p.counter_trend else "",
+    )
+
+
+def plan_entry_zone(market: Instrument, p: PlanBrief, tz: ZoneInfo, now: datetime) -> Text:
+    at = local_time(p.armed_at or now, tz)
+    return _text(
+        _plan_title("Entry reached", market, p),
+        f"Entry {format_price(p.entry, market.tick_size)} reached at {at}. "
+        + " · ".join(_levels(market, p))
+        + ".",
+    )
+
+
+def _pattern(pattern: Pattern, direction: Direction) -> str:
+    return f"{pattern.value.replace('_', ' ').capitalize()} {direction.value}"
+
+
+def scenario_invalidated(
+    market: Instrument,
+    s: ScenarioBrief,
+    *,
+    rank: int,
+    price: float,
+    rule: str,
+    top: ScenarioBrief | None,
+) -> Text:
+    after = (
+        f"New top count: {_pattern(top.pattern, top.direction)}, {top.position}, "
+        f"relative likelihood {top.relative_confidence:.2f}."
+        if top is not None
+        else "No count is left on this timeframe."
+    )
+    return _text(
+        f"Count invalidated · {instrument_name(market)} · {s.timeframe.value}",
+        f"#{rank} {_pattern(s.pattern, s.direction)} ({s.position}) ended at "
+        f"{format_price(price, market.tick_size)}: {rule}.",
+        after,
+    )
+
+
+def target_reached(
+    market: Instrument,
+    s: ScenarioBrief,
+    *,
+    rank: int,
+    zone: int,
+    low: float,
+    high: float,
+    basis: Sequence[str],
+) -> Text:
+    span = f"{format_price(low, market.tick_size)}–{format_price(high, market.tick_size)}"
+    why = f" ({', '.join(basis)})" if basis else ""
+    return _text(
+        f"Target reached · {instrument_name(market)} · {s.timeframe.value}",
+        f"#{rank} {_pattern(s.pattern, s.direction)}: T{zone + 1} {span}{why}.",
+    )
+
+
+def gap_event(market: Instrument, title: str, summary: str) -> Text:
+    return _text(f"{title} · {instrument_name(market)}", summary)
+
+
+def gap_proximity(
+    market: Instrument,
+    *,
+    price: float,
+    distance: float,
+    kind_label: str,
+    formed_at: datetime,
+    fill_target: float,
+    contract_symbol: str | None,
+) -> Text:
+    contract = f", {contract_symbol}" if contract_symbol else ""
+    return _text(
+        f"Near a CME gap · {market.symbol} · CME {market.kind.value}",
+        f"Price {format_price(price, market.tick_size)} is {distance:.1%} from the open "
+        f"{kind_label} gap of {formed_at:%Y-%m-%d} (fill target "
+        f"{format_price(fill_target, market.tick_size)}{contract}).",
+    )
+
+
+def feed_stale(market: Instrument, last_bar_close: datetime | None, tz: ZoneInfo) -> Text:
+    since = f"No bar since {local_time(last_bar_close, tz)}. " if last_bar_close else ""
+    return _text(
+        f"Feed stale · {instrument_name(market)}",
+        f"{since}Alerts that depend on it are paused.",
+    )
+
+
+def feed_recovered(market: Instrument) -> Text:
+    return _text(f"Feed live again · {instrument_name(market)}", "Paused alerts resume.")
+
+
+def test_message() -> Text:
+    return _text("Test alert", "Your chat is linked to Swellchart.")
+
+
+def render_batch(
+    alerts: Sequence[ClaimedAlert], tz: ZoneInfo, now: datetime
+) -> list[tuple[str, tuple[int, ...]]]:
+    """A user's due alerts as messages (text, alert ids), separated by blank lines and split at
+    alert boundaries to fit Telegram's limit. A late alert starts with its creation time."""
+    out: list[tuple[str, tuple[int, ...]]] = []
+    text = ""
+    ids: list[int] = []
+    for a in alerts:
+        block = a.message
+        if now - a.created_at > LATE_AFTER:
+            block = f"{stamp(a.created_at, tz, now)}\n{block}"
+        if len(block) > TELEGRAM_TEXT_LIMIT:  # cutting HTML would break its tags
+            block = escape(a.summary[: TELEGRAM_TEXT_LIMIT // 6])
+        joined = f"{text}\n\n{block}" if text else block
+        if len(joined) > TELEGRAM_TEXT_LIMIT:
+            out.append((text, tuple(ids)))
+            joined, ids = block, []
+        text = joined
+        ids.append(a.id)
+    if ids:
+        out.append((text, tuple(ids)))
+    return out

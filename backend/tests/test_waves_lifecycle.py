@@ -286,6 +286,7 @@ def test_a_hard_crossing_in_wave_two_invalidates() -> None:
     assert events[-1].payload["rule"] == "wave 2 below the start of wave 1"
     assert events[-1].payload["price"] == 100.0
     assert events[-1].payload["trigger"] == "trade_through"
+    assert events[-1].payload["was_current"] is True  # listed until now: it is announced
     assert any(f.payload["kind"] == "invalidated" for f in r.write.feed)
     assert h.store.heads[wave2.id].current is False
 
@@ -590,6 +591,7 @@ def test_a_departed_scenario_ends_when_its_level_is_crossed() -> None:
             ScenarioEventType.SUPERSEDED,
         )
         assert not h.store.heads[sid].current
+        assert h.events(sid)[-1].payload["was_current"] is False  # it had left the list
 
 
 def test_the_return_window_counts_from_when_the_count_left() -> None:

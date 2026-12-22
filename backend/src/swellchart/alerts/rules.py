@@ -1,0 +1,358 @@
+"""Which events alert whom, with what text (spec: UI, alerts and API › Alerts; Users and access ›
+Engine, alerts and copilot). Pure: the engine reads everything first and puts it in a
+`RouteContext`."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from swellchart.alerts import messages
+from swellchart.alerts.model import AlertDraft, FeedEvent, Recipient
+from swellchart.alerts.quiet import quiet_until
+from swellchart.alerts.sources import PlanBrief, ScenarioBrief
+from swellchart.data.frame import Instrument
+from swellchart.domain import AlertType, EventType, PlanStatus, ScenarioEventType
+from swellchart.settings import AlertSettings, AnalysisSettings
+from swellchart.waves.lifecycle import EventRow
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class RouteContext:
+    now: datetime
+    analysis: AnalysisSettings
+    by_key: Mapping[str, Instrument]
+    by_id: Mapping[int, Instrument]
+    followers: Mapping[int, frozenset[UUID]]  # instrument id -> members following it
+    admins: frozenset[UUID]
+    recipients: Mapping[UUID, Recipient]  # linked, unblocked chats of active members
+    plans: Mapping[tuple[UUID, int], PlanBrief]
+    scenarios: Mapping[str, ScenarioBrief]
+    scenario_events: Mapping[str, Sequence[EventRow]]
+    web_url: str | None
+
+
+def audience(instrument_key: str, ctx: RouteContext) -> frozenset[UUID]:
+    """The followers of an instrument; the BTC wave series also reaches the followers of the
+    plan instrument, as plans are made for followers of either."""
+    keys = [instrument_key]
+    if instrument_key == ctx.analysis.data.wave_series_btc:
+        keys.append(ctx.analysis.data.plan_instrument)
+    users: set[UUID] = set()
+    for key in keys:
+        instrument = ctx.by_key.get(key)
+        if instrument is not None:
+            users |= ctx.followers.get(instrument.id, frozenset())
+    return frozenset(users)
+
+
+def wants(s: AlertSettings, t: AlertType, *, rank: int | None = None, minor: bool = False) -> bool:
+    match t:
+        case AlertType.NEW_PLAN:
+            return s.new_plan
+        case AlertType.PLAN_ENTRY_ZONE:
+            return s.plan_entry_zone
+        case AlertType.SCENARIO_INVALIDATED:
+            return rank is not None and 1 <= rank <= s.scenario_invalidated_top_n
+        case AlertType.TARGET_REACHED:
+            return s.target_reached
+        case AlertType.GAP_FILLED:
+            return s.gap_filled and (not minor or s.minor_gaps)
+        case AlertType.NEW_GAP:
+            return s.new_primary_gap and (not minor or s.minor_gaps)
+        case AlertType.GAP_PROXIMITY:
+            return s.gap_proximity
+        case AlertType.FEED_STALE | AlertType.FEED_RECOVERED | AlertType.TEST:
+            return True
+
+
+def make_draft(
+    r: Recipient,
+    now: datetime,
+    *,
+    type: AlertType,
+    dedupe_key: str,
+    summary: str,
+    message: str,
+    link: str | None,
+    ref_id: str | None,
+    event_id: int | None,
+    feeds: Sequence[int],
+    urgent: bool = False,
+    payload: Mapping[str, Any] | None = None,
+) -> AlertDraft:
+    s = r.settings or AlertSettings()
+    deliver = None if urgent else quiet_until(now, s.quiet_hours, ZoneInfo(s.timezone))
+    deliver_after = deliver or now
+    return AlertDraft(
+        user_id=r.user_id,
+        type=type,
+        dedupe_key=dedupe_key,
+        dedupe_window=timedelta(minutes=s.dedupe_window_minutes),
+        summary=summary,
+        message=message,
+        link=link,
+        ref_id=ref_id,
+        event_id=event_id,
+        feeds=tuple(feeds),
+        deliver_after=deliver_after,
+        held=deliver_after > now,
+        payload=payload or {},
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Alert:
+    """One alert for everyone in `users` who wants it; `text` may differ by user's time zone."""
+
+    type: AlertType
+    key: str
+    text: Mapping[UUID, messages.Text]
+    link: str | None
+    ref_id: str | None
+    feeds: Sequence[int]
+    users: frozenset[UUID]
+    rank: int | None = None
+    minor: bool = False
+    payload: Mapping[str, Any] | None = None
+
+
+def _tz(r: Recipient) -> ZoneInfo:
+    return ZoneInfo((r.settings or AlertSettings()).timezone)
+
+
+def _same(users: frozenset[UUID], text: messages.Text) -> dict[UUID, messages.Text]:
+    return {u: text for u in users}
+
+
+def _plan_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
+    kind, plan_id = e.payload.get("kind"), e.payload.get("plan_id")
+    if e.user_id is None or not isinstance(plan_id, int) or kind not in ("proposed", "armed"):
+        return []
+    plan = ctx.plans.get((e.user_id, plan_id))
+    recipient = ctx.recipients.get(e.user_id)
+    if plan is None or recipient is None:
+        return []
+    market = ctx.by_id.get(plan.instrument_id)
+    if market is None:
+        return []
+    if kind == "proposed":
+        if plan.status not in (PlanStatus.PROPOSED, PlanStatus.ARMED):
+            return []
+        alert_type, text = AlertType.NEW_PLAN, messages.new_plan(market, plan)
+    else:
+        # An armed plan that expired in the same step is moot; one armed when it was made was
+        # already announced by its new-plan alert.
+        if plan.status is not PlanStatus.ARMED or plan.armed_on_creation:
+            return []
+        alert_type = AlertType.PLAN_ENTRY_ZONE
+        text = messages.plan_entry_zone(market, plan, _tz(recipient), ctx.now)
+    return [
+        _Alert(
+            alert_type,
+            f"plan:{plan_id}:{kind}",
+            {e.user_id: text},
+            messages.screen_link(ctx.web_url, "/plans", plan=str(plan_id)),
+            str(plan_id),
+            (plan.instrument_id, plan.analysis_instrument_id),
+            frozenset({e.user_id}),
+        )
+    ]
+
+
+def _scenario_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
+    p = e.payload
+    kind, sid, key = p.get("kind"), p.get("scenario_id"), p.get("instrument")
+    if kind not in ("invalidated", "target_hit") or not isinstance(sid, str):
+        return []
+    market = ctx.by_key.get(str(key))
+    scenario = ctx.scenarios.get(sid)
+    if market is None or scenario is None:
+        log.debug("alerts: no scenario or instrument for event %s", e.id)
+        return []
+    as_of = datetime.fromisoformat(str(p.get("as_of")))
+    rows = [r for r in ctx.scenario_events.get(sid, ()) if r.ts == as_of]
+    users = audience(market.key, ctx)
+    link = messages.screen_link(ctx.web_url, "/scenarios", scenario=sid)
+    if kind == "invalidated":
+        row = next((r for r in rows if r.type is ScenarioEventType.INVALIDATED), None)
+        # A count that had already left the list is not news, whatever its last rank was.
+        if row is None or not row.payload.get("was_current", True):
+            return []
+        rank = row.payload.get("last_rank")
+        if rank is None:
+            return []
+        top_id = p.get("top_id")
+        text = messages.scenario_invalidated(
+            market,
+            scenario,
+            rank=rank,
+            price=float(row.payload["price"]),
+            rule=str(row.payload["rule"]),
+            top=ctx.scenarios.get(str(top_id)) if top_id else None,
+        )
+        return [
+            _Alert(
+                AlertType.SCENARIO_INVALIDATED,
+                f"scenario:{sid}:invalidated",
+                _same(users, text),
+                link,
+                sid,
+                (market.id,),
+                users,
+                rank=rank,
+            )
+        ]
+    rank = p.get("rank")
+    if rank is None or rank > ctx.analysis.waves.shown_per_timeframe:
+        return []
+    out: list[_Alert] = []
+    for row in rows:
+        if row.type is not ScenarioEventType.TARGET_HIT:
+            continue
+        zone = int(row.payload["zone"])
+        text = messages.target_reached(
+            market,
+            scenario,
+            rank=rank,
+            zone=zone,
+            low=float(row.payload["low"]),
+            high=float(row.payload["high"]),
+            basis=[str(b) for b in row.payload.get("basis", ())],
+        )
+        out.append(
+            _Alert(
+                AlertType.TARGET_REACHED,
+                f"target:{sid}:{zone}",
+                _same(users, text),
+                link,
+                sid,
+                (market.id,),
+                users,
+            )
+        )
+    return out
+
+
+def _gap_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
+    p = e.payload
+    action = p.get("action")
+    market = ctx.by_key.get(str(p.get("instrument")))
+    if market is None or e.ref_id is None or action not in ("formed", "partial", "filled"):
+        return []
+    titles = {"formed": "New CME gap", "partial": "Gap partly filled", "filled": "Gap filled"}
+    users = ctx.followers.get(market.id, frozenset())
+    text = messages.gap_event(market, titles[action], str(p.get("summary", "")))
+    return [
+        _Alert(
+            AlertType.NEW_GAP if action == "formed" else AlertType.GAP_FILLED,
+            f"gap:{e.ref_id}:{action}",
+            _same(users, text),
+            messages.screen_link(ctx.web_url, "/gaps", gap=e.ref_id),
+            e.ref_id,
+            (market.id,),
+            users,
+            minor=p.get("tier") == "minor",
+        )
+    ]
+
+
+def _health_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
+    p = e.payload
+    market = ctx.by_key.get(str(p.get("instrument")))
+    status = p.get("status")
+    if p.get("kind") != "feed" or market is None or status not in ("stale", "live"):
+        return []
+    users = ctx.admins
+    if status == "stale":
+        alert_type = AlertType.FEED_STALE
+        raw = p.get("last_bar_close")
+        closed = datetime.fromisoformat(str(raw)) if raw else None
+        texts = {
+            u: messages.feed_stale(market, closed, _tz(ctx.recipients[u]))
+            for u in users
+            if u in ctx.recipients
+        }
+    else:
+        alert_type = AlertType.FEED_RECOVERED
+        texts = _same(users, messages.feed_recovered(market))
+    return [
+        _Alert(
+            alert_type,
+            f"feed:{market.key}:{status}",
+            texts,
+            messages.screen_link(ctx.web_url, "/chart", instrument=market.key),
+            market.key,
+            (),  # never paused: these alerts are about the feed
+            users,
+            payload={"instrument_id": market.id},  # checked against the feed before sending
+        )
+    ]
+
+
+_ROUTES = {
+    EventType.PLAN: _plan_alerts,
+    EventType.SCENARIO: _scenario_alerts,
+    EventType.GAP: _gap_alerts,
+    EventType.HEALTH: _health_alerts,
+}
+
+_URGENT = (AlertType.FEED_STALE, AlertType.FEED_RECOVERED)
+
+
+def drafts_for_events(events: Sequence[FeedEvent], ctx: RouteContext) -> list[AlertDraft]:
+    drafts: list[AlertDraft] = []
+    targets: set[tuple[UUID, str]] = set()  # two zones hit at once arrive as two identical rows
+    for e in events:
+        route = _ROUTES.get(e.type)
+        if route is None:
+            continue
+        try:
+            alerts = route(e, ctx)
+        except (KeyError, TypeError, ValueError):
+            # A row this code cannot read must not stop every later alert.
+            log.exception("alerts: event %s could not be read", e.id)
+            continue
+        for alert in alerts:
+            for user_id in sorted(alert.users):
+                recipient = ctx.recipients.get(user_id)
+                if recipient is None:
+                    continue
+                if recipient.settings is None and alert.type not in _URGENT:
+                    continue
+                if not wants(
+                    recipient.settings or AlertSettings(),
+                    alert.type,
+                    rank=alert.rank,
+                    minor=alert.minor,
+                ):
+                    continue
+                if alert.type is AlertType.TARGET_REACHED:
+                    if (user_id, alert.key) in targets:
+                        continue
+                    targets.add((user_id, alert.key))
+                text = alert.text[user_id]
+                drafts.append(
+                    make_draft(
+                        recipient,
+                        ctx.now,
+                        type=alert.type,
+                        dedupe_key=alert.key,
+                        summary=text.summary,
+                        message=messages.with_link(text.body, alert.link),
+                        link=alert.link,
+                        ref_id=alert.ref_id,
+                        event_id=e.id,
+                        feeds=alert.feeds,
+                        urgent=alert.type in _URGENT,
+                        payload=alert.payload,
+                    )
+                )
+    return drafts

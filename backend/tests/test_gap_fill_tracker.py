@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import polars as pl
@@ -147,14 +148,15 @@ def test_a_revision_in_the_window_reopens_and_an_older_one_is_not_seen() -> None
     )  # final: older revisions come from gaps fills
 
 
-def test_no_events_for_minor_gaps_or_fvgs() -> None:
+def test_events_for_minor_gaps_but_not_fvgs() -> None:
     rig = Rig()
     rig.load({at(20, 9): (103.0, 104.0, 99.0, 100.0)})
-    rig.store.add_session_gap(ES, FORMED, tier=GapTier.MINOR, kind=GapKind.MAINTENANCE)
+    minor = rig.store.add_session_gap(ES, FORMED, tier=GapTier.MINOR, kind=GapKind.MAINTENANCE)
     rig.store.add_fvg(ES, Timeframe.H1, FORMED)
     rig.track(at(19))
     rig.track(at(21))
-    assert rig.store.events == []
+    assert rig.actions() == ["filled"]
+    assert rig.store.events[0]["ref_id"] == str(minor)
     assert {g.status for g in rig.store.gaps.values()} == {GapStatus.FILLED}
 
 
@@ -497,3 +499,30 @@ def test_a_history_run_behind_the_watermark_still_writes_only_a_checkpoint_for_a
     track_history(rig.store, MonthSplitter(rig.candles), ES, at(21), since=None, dry_run=False)
     assert rig.store.row(gid).status is GapStatus.OPEN
     assert gid in rig.store.checkpoints
+
+
+def test_a_partial_event_says_when_price_first_entered_the_gap() -> None:
+    rig = Rig()
+    rig.load({at(19, 3): (106.0, 106.0, 105.0, 105.5), at(20, 9): (103.0, 104.0, 103.0, 104.0)})
+    rig.store.add_session_gap(ES, FORMED)
+    rig.track(at(19))
+    rig.track(at(19, 12))
+    assert rig.store.events[-1]["entered_at"] == at(19, 3, 1).isoformat()
+
+
+def test_an_entry_older_than_the_stored_state_is_left_unknown() -> None:
+    rig = Rig(end=at(30, 14))
+    rig.load({at(15, 3): (106.0, 106.0, 105.0, 105.5), at(29, 9): (103.0, 104.0, 103.0, 104.0)})
+    gid = rig.store.add_session_gap(ES, FORMED)
+    rig.store.marks[ES.id] = at(29, 12)  # a live run got ahead: history writes checkpoints only
+    track_history(rig.store, MonthSplitter(rig.candles), ES, at(29), since=None, dry_run=False)
+    assert rig.store.checkpoints[gid].state.entered_at is None  # not stored
+    rig.track(at(30))
+    assert rig.store.row(gid).status is GapStatus.PARTIAL
+    assert [e["entered_at"] for e in rig.store.events] == [None]
+
+
+def test_fill_tracking_needs_nothing_from_the_alerts_migration() -> None:
+    migrations = Path(__file__).parents[2] / "supabase" / "migrations"
+    [alerts] = migrations.glob("*_telegram_alerts.sql")
+    assert "table gap_fill" not in alerts.read_text()  # the worker runs before it is applied

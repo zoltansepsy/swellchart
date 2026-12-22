@@ -142,6 +142,12 @@ class FakeAuthAdmin:
         self.members.sign_out_everywhere(user_id)
 
 
+@pytest.fixture(autouse=True)
+def no_real_telegram(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test can reach Telegram: the API base cannot resolve."""
+    monkeypatch.setattr("swellchart.alerts.telegram.API_BASE", "http://telegram.invalid")
+
+
 @pytest.fixture
 def env() -> Env:
     return Env(_env_file=None, supabase_url=SUPABASE_URL)
