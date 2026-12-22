@@ -17,7 +17,7 @@ from swellchart.domain import EntryKind, PlanStatus, SetupType, Timeframe
 from swellchart.planner.lifecycle import Advance, PlanConflict
 from swellchart.planner.plans import PlanDraft
 from swellchart.planner.store import Guard, PostgresPlanStore
-from tests.plan_fakes import HOUR, T0, draft
+from tests.plan_fakes import HOUR, T0, draft, thrust_draft
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
@@ -388,3 +388,64 @@ def test_deleting_the_user_removes_their_plans_and_journal(rig: Rig) -> None:
     assert rig.count("trade_plan", rig.alice) == 0
     assert rig.count("journal", rig.alice) == 0
     assert rig.events(rig.alice) == []
+
+
+# The triangle thrust: a moving entry ------------------------------------------------------------
+
+
+def thrust(rig: Rig, scenario: int = 0, **changes: object) -> PlanDraft:
+    d = thrust_draft()
+    return replace(
+        d,
+        instrument_id=rig.perp,
+        analysis_instrument_id=rig.spot,
+        scenario=replace(d.scenario, id=rig.scenarios[scenario], as_of=SCENARIO_AS_OF),
+        **changes,  # type: ignore[arg-type]
+    )
+
+
+def test_a_thrust_plan_round_trips_and_a_row_without_a_line_reads_as_fixed(rig: Rig) -> None:
+    d = thrust(rig)
+    (plan_id,) = apply(rig, rig.alice, d)
+    stored = rig.store.get(rig.alice, plan_id)
+    assert stored is not None
+    assert stored.draft == replace(d, armed_on_creation=False)
+    with rig.pool.connection() as conn:
+        conn.execute("update trade_plan set entry = entry - 'moving' where id = %s", [plan_id])
+    again = rig.store.get(rig.alice, plan_id)
+    assert again is not None
+    assert again.draft.entry.moving is None
+
+
+def test_one_plan_per_triangle(rig: Rig) -> None:
+    (plan_id,) = apply(rig, rig.alice, thrust(rig), thrust(rig, 1))
+    assert apply(rig, rig.alice, thrust(rig, 1)) == []
+    assert len(apply(rig, rig.bob, thrust(rig, 1))) == 1
+    rig.store.dismiss(rig.alice, plan_id, None)
+    assert apply(rig, rig.alice, thrust(rig, 1)) == []
+
+
+@pytest.mark.parametrize(
+    ("reason", "again"),
+    [("scenario superseded", True), ("bar limit reached", False)],
+)
+def test_an_expired_thrust_blocks_the_triangle_unless_its_count_went_away(
+    rig: Rig, reason: str, again: bool
+) -> None:
+    (plan_id,) = apply(rig, rig.alice, thrust(rig))
+    with rig.pool.connection() as conn:
+        conn.execute(
+            "update trade_plan set status = 'expired', status_reason = %s where id = %s",
+            [reason, plan_id],
+        )
+    assert bool(apply(rig, rig.alice, thrust(rig, 1))) is again
+
+
+def test_another_line_or_timeframe_is_another_triangle(rig: Rig) -> None:
+    apply(rig, rig.alice, thrust(rig))
+    moved = thrust(rig, 1)
+    assert moved.entry.moving is not None
+    line = replace(moved.entry.moving.line, b_ts=T0 - HOUR)
+    other = replace(moved.entry, moving=replace(moved.entry.moving, line=line))
+    assert len(apply(rig, rig.alice, replace(moved, entry=other))) == 1
+    assert len(apply(rig, rig.alice, thrust(rig, 1, timeframe=Timeframe.H4))) == 1

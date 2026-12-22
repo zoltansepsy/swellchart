@@ -190,7 +190,7 @@ class PlanTrades:
         )
         current_by_id = {s.id: s for s in waves.scenarios}
         setups = (
-            self._detect(waves.scenarios, swings, data, last_close, atr, settings)
+            self._detect(waves.scenarios, swings, data, last_close, atr, settings, as_of)
             if last_close is not None
             else []
         )
@@ -293,6 +293,7 @@ class PlanTrades:
         last_close: float,
         atr: float | None,
         settings: AnalysisSettings,
+        as_of: datetime,
     ) -> list[Setup]:
         out: list[Setup] = []
         shown = settings.waves.shown_per_timeframe
@@ -310,6 +311,7 @@ class PlanTrades:
                 atr=atr,
                 tick=data.instrument.tick_size,
                 settings=settings.waves,
+                as_of=as_of,
             )
         return out
 
