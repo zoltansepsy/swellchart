@@ -165,6 +165,28 @@ In production, apply `20261222002100_telegram_alerts.sql` with `supabase db push
 (it is older than a migration already on main) as soon as this code is deployed: alerts and the
 Telegram endpoints fail until it is in.
 
+## Backtests
+
+`POST /backtests` queues a walk-forward backtest of the BTC wave series with the caller's own risk
+settings and the shared analysis settings as they are at that moment. `GET /backtests/{id}` shows
+its progress and, when done, the report (plans per setup, confidence and timeframe, and what became
+of the wave counts); `GET /backtests` lists your runs. Runs are personal.
+
+Compute the CME gap and FVG ledgers for the range first (`swellchart-data gaps history`, `gaps
+fvg`, `gaps fills`): the replay reads them and does not build them.
+
+The `backtest` Railway service picks up queued runs and exits when none are left. It uses the same
+image with the config `backend/railway.backtest.json` (start command `swellchart-backtest drain`,
+cron every 5 minutes). Give it `DATABASE_URL` (direct or session pooler), `SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY`, `BACKTEST_WORKERS` (4) and `BACKTEST_CHUNK_MAX_RSS_MB` (1536), on a
+4 vCPU, 8 GB service.
+
+Locally, with the same `DATABASE_URL`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`:
+`cd backend && BACKTEST_WORKERS=1 uv run swellchart-backtest drain --once`, or, for a dry run that
+writes nothing and prints each year's runtime, memory and the report,
+`uv run swellchart-backtest replay --start 2024-01-01 --end 2024-02-01 --equity 10000`.
+`test_backtest_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`.
+
 ## CME futures (Databento)
 
 With `DATABENTO_API_KEY` set, the worker also polls Databento's historical API every 15 minutes (at :02,
@@ -296,7 +318,6 @@ with the computed BTC session gaps of the same week and works before `gaps seed`
 
 Gaps whose fill state is not computed yet are left out of the statistics and counted as `untracked`: run
 `gaps fills` once.
-
 
 ## Copilot
 
