@@ -14,6 +14,7 @@ export type AlertType =
   | 'feed_stale'
   | 'feed_recovered'
   | 'test'
+  | 'daily_brief'
 
 export type AlertStatus = 'pending' | 'sending' | 'sent' | 'suppressed' | 'failed' | 'expired'
 

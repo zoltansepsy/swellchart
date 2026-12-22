@@ -69,6 +69,8 @@ def wants(s: AlertSettings, t: AlertType, *, rank: int | None = None, minor: boo
             return s.new_primary_gap and (not minor or s.minor_gaps)
         case AlertType.GAP_PROXIMITY:
             return s.gap_proximity
+        case AlertType.DAILY_BRIEF:
+            return s.daily_brief
         case AlertType.FEED_STALE | AlertType.FEED_RECOVERED | AlertType.TEST:
             return True
 
