@@ -57,8 +57,9 @@ def list_scenarios(
     it: the latest snapshots of scenarios in those statuses, newest first, at most `limit`. The
     non-terminal statuses (candidate, active, target_hit, completed) list only scenarios in the
     stored set; `invalidated` and `superseded` list ended ones. A scenario that left the top 20
-    without ending keeps its last status, `current: false` and no rank, and shows only in
-    `GET /scenarios/{id}`."""
+    without ending keeps its last status, has `current: false`, no rank and a `left_as_of`, and
+    shows only in `GET /scenarios/{id}`. It is followed for 100 bars after it left (it ends if its
+    level is crossed, at the next search); after that it is frozen and never ends."""
     if tf is Timeframe.M1:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Scenarios run on 15m and above")
     found = next((i for i in reader.instruments() if i.key == instrument), None)

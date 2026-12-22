@@ -40,14 +40,24 @@ Newest first. Each entry says what was decided, why, and what would change it.
   gets no snapshot or event, and a count with the same points that returns within 100 bars of
   leaving (`scenario_head.left_as_of`) keeps its id. The API marks such a scenario `current: false`
   with `rank: null`; `GET /scenarios?status=` with a non-terminal status lists only scenarios in the
-  stored set, while `invalidated` and `superseded` list ended ones. A departed count whose level is
-  crossed later gets its terminal snapshot and event like any other. A complete count whose end price has passed (a bar beyond it since) is not offered by the
-  search and is superseded (wave extended).
+  stored set, while `invalidated` and `superseded` list ended ones. `ScenarioOut.current` is false
+  for
+  a departed and for an ended scenario, and `left_as_of` (head's row only) says when a departed one
+  left. History rows keep what they were when written: in the set, with their rank then.
+  A departed count is followed only while it is inside the 100-bar return window: its level is
+  checked against the bars then, and if crossed it ends (invalidated, or superseded for a wick)
+  like any other scenario. Crossing a departed count's level does not by itself start a search; the
+  next search, for whatever reason, ends it. After the window it is frozen for good:
+  `current = false`, its last status kept, no rank, never ended (a stored set of 20 per timeframe
+  and a few counts per bar leaving make these rows accumulate; they are cheap to keep, and a
+  maintenance job may archive them later). A complete count whose end price has passed (a bar
+  beyond it since) is not offered by the search and is superseded (wave extended).
   Rank changes are `rescored` events (there is no separate "activated" event type).
 - **Invalidation by position** follows the spec's table; added rows: flat in wave C (beyond the end
   of B) and complete counts (beyond their last point, superseded). Levels from #19's strict rules
   (P2 > P0, P4 > P1, zigzag B < 100%) are crossed on a touch; the start of the wave in progress and
-  flat B's 138.2% only when passed. In waves 3 and 5 crossing supersedes the count (wave 2 or 4 still
+  flat B's 138.2% only when passed. In waves 3 and 5 crossing supersedes the count (wave 2 or 4
+  still
   extending) unless P0 (or P1) is crossed too, which invalidates it; the successor found on the same
   run is linked (`by`, `supersedes`).
 - **The trigger** (`waves.invalidation_trigger`) decides when price crosses a level: the low or high
@@ -55,13 +65,16 @@ Newest first. Each entry says what was decided, why, and what would change it.
   bar extremes, so with close beyond a wick can still make the next search recount: the scenario is
   then superseded rather than invalidated: the event reason is `wick`, for a count whose level only
   a wick crossed (the search no longer finds it, so it can never come back).
-- **Soft invalidation** (always on a close): wave 2 beyond 0.786 of wave 1, wave 3 back below the end
+- **Soft invalidation** (always on a close): wave 2 beyond 0.786 of wave 1, wave 3 back below the
+  end
   of wave 1, wave 4 beyond 0.5 of wave 3, wave 5 back below the end of wave 3, zigzag B beyond 0.786
   of A, zigzag C back inside A, flat B beyond 1.236 of A. Crossing subtracts
   `waves.soft_invalidation_penalty` (0.15, new, *calibrate*); momentum is not used yet.
 - **Targets on one timeframe** (until #22 clusters them): wave 3 at 1.0, 1.618, 2.618 × wave 1 from
-  the end of wave 2; wave 5 at 0.618, 1.0, 1.618 × wave 1 and 0.382, 0.618 × (start of 1 to end of 3)
-  from the end of wave 4; C at 0.618, 1.0, 1.618 × A from the end of B; corrective waves as bands that
+  the end of wave 2; wave 5 at 0.618, 1.0, 1.618 × wave 1 and 0.382, 0.618 × (start of 1 to end of
+  3)
+  from the end of wave 4; C at 0.618, 1.0, 1.618 × A from the end of B; corrective waves as bands
+  that
   match the planner's setups and #19's bands (wave 2: 0.5–0.786, wave 4: 0.236–0.382, zigzag B:
   0.382–0.786, flat B: minimum–1.05 and 1.236–1.382). The three nearest from the wave's start are
   returned, strength 1 each.
@@ -69,11 +82,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
   new bars (invalidation, targets, soft levels). It searches again only when a pivot is confirmed at
   any level or one of those checks fires. A snapshot is written only when its content changed; the
   end of the wave in progress moving is not a change (the chart draws it from `/pivots`).
-- **Order and repeats** (#9's dispatcher): a repeated `as_of` with the same inputs writes nothing; an
+- **Order and repeats** (#9's dispatcher): a repeated `as_of` with the same inputs writes nothing;
+  an
   older `as_of` (a revision) is skipped, and the newest `as_of` that the dispatcher runs again
   afterwards restarts the search. At that same `as_of` the existing snapshots are replaced: the one
   exception to append-only, limited to the newest `as_of` and to revised data.
-- **Storage.** `scenario_head` (one row per scenario: latest snapshot, status, rank, whether it is in
+- **Storage.** `scenario_head` (one row per scenario: latest snapshot, status, rank, whether it is
+  in
   the current set, the content fingerprint) and `wave_state` (the beam, anchors, frontier, hashes)
   are new (migration `20261222001500`); `scenario.rank` is added. Snapshot details the contract does
   not carry (points with confirmation times, sensitivity, scale, pending rules, soft level, targets
@@ -84,16 +99,19 @@ Newest first. Each entry says what was decided, why, and what would change it.
   summary per run that wrote snapshots, so a re-ranking of 20 counts is one tray line.
 - **Only `waves.instruments` are analysed** (new setting, default the BTC wave series,
   `BTCUSDT@binance-spot`), to keep the worker's CPU for the wave series. Spec: wave-analysis series.
-- **Contract.** `ScenarioOut` gains optional `status` and `rank` (also in `web/src/lib/contract.ts`).
+- **Contract.** `ScenarioOut` gains optional `status` and `rank` (also in
+  `web/src/lib/contract.ts`).
   `score_breakdown` holds the guideline scores, `penalty_<name>` and `soft_invalidation` as negative
   amounts. Labels are plain (1–5, A–C) and the position reads "wave 3 in progress, subwave 3 of 5"
   until #22 adds degree notation and nesting; `parent_id` and `children` stay empty until then.
 - **API.** `GET /scenarios?instrument&tf&status&limit`: without `status` the current stored set by
   timeframe and rank; with it the latest snapshots of scenarios in those statuses, newest first.
   `GET /scenarios/{id}?history_limit`: the latest snapshot, its history oldest first and its events.
-- **Deviations while building.** The chart extends the wave in progress from the candles (the
-  non-spike extreme since the wave began); that must equal the engine's provisional end on the same
-  series, which is why the fingerprint leaves the end out. Soft levels with `after_exceeding` (wave 3 back below the end of
+- **Deviations while building.** The chart extends the wave in progress from the candles: the
+  non-spike extreme since the stored end's bar (inclusive), which equals the engine's provisional
+  end on the same series (540 of 540 on the test rig). It is not the extreme since the wave began:
+  a wave that groups finer legs can have an earlier sub-leg extreme. That is why the fingerprint
+  leaves the end out. Soft levels with `after_exceeding` (wave 3 back below the end of
   wave 1, wave 5 back below the end of wave 3, zigzag C back inside A) hold only while price has
   exceeded the level and the latest close is back past it, so a count that wiggled back and then
   continued is not penalised for good. `event` rows carry `type`, `ref_id` and `payload` only: the
