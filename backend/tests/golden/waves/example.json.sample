@@ -1,0 +1,20 @@
+{
+  "name": "FICTIONAL example: a clean five-wave advance (made-up prices, not real BTC history)",
+  "instrument": "BTCUSDT@binance-spot",
+  "timeframe": "1d",
+  "degree": "Intermediate",
+  "pattern": "impulse",
+  "direction": "up",
+  "points": [
+    { "ts": "2024-01-01T00:00:00Z", "price": 40000 },
+    { "ts": "2024-01-20T00:00:00Z", "price": 48000 },
+    { "ts": "2024-02-03T00:00:00Z", "price": 43000 },
+    { "ts": "2024-03-15T00:00:00Z", "price": 62000 },
+    { "ts": "2024-04-05T00:00:00Z", "price": 54000 },
+    { "ts": "2024-05-10T00:00:00Z", "price": 70000 }
+  ],
+  "last_in_progress": false,
+  "finer": [],
+  "source": "made up for the format guide",
+  "notes": "Prices are fictional. Replace with a real hand-labelled count."
+}
