@@ -100,7 +100,7 @@ class PostgresWatermarkStore:
     def clear_revision(
         self, instrument_id: int, tf: Timeframe, ran: datetime, now: datetime
     ) -> None:
-        with self._pool().connection() as conn:
+        with exact_connection(self._pool()) as conn:
             conn.execute(
                 "update dispatch_watermark set revised_from = null, updated_at = %s "
                 "where instrument_id = %s and tf = %s and revised_from = %s",
