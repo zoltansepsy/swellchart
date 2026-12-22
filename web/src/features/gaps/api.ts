@@ -153,6 +153,16 @@ export function findCachedGap(
   return one?.data && one.dataUpdatedAt > bestAt ? one.data : (best ?? one?.data)
 }
 
+/** One gap by id from the API; `GapNotFoundError` when the ledger has none such. */
+export async function fetchGap(id: string): Promise<Gap> {
+  const n = Number(id)
+  if (!Number.isInteger(n)) throw new GapNotFoundError(id)
+  const page = await fetchGaps(normalizeGapQuery(lookupQuery(n)))
+  const found = page.gaps.find((g) => String(g.id) === id)
+  if (!found) throw new GapNotFoundError(id)
+  return found
+}
+
 export interface GapLookup {
   gap: Gap | undefined
   status: 'pending' | 'error' | 'success' | 'missing'
@@ -175,14 +185,7 @@ export function useGap(id: string | null): GapLookup {
   )
   const query = useQuery({
     queryKey: gapKeys.one(id ?? ''),
-    queryFn: async () => {
-      const n = Number(id)
-      if (!Number.isInteger(n)) throw new GapNotFoundError(id ?? '')
-      const page = await fetchGaps(normalizeGapQuery(lookupQuery(n)))
-      const found = page.gaps.find((g) => String(g.id) === id)
-      if (!found) throw new GapNotFoundError(id ?? '')
-      return found
-    },
+    queryFn: () => fetchGap(id ?? ''),
     enabled: id !== null && !held,
     initialData: cached,
     retry: false,
