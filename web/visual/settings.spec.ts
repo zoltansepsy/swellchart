@@ -111,6 +111,32 @@ const SHOTS: Shot[] = [
     },
   },
   { story: 'settings-onetimepassword--default', viewports: BOTH, themes: THEMES, ready: dialog },
+  {
+    story: 'settings-telegram--not-linked',
+    viewports: BOTH,
+    themes: THEMES,
+    ready: lazySection('Telegram', (page) => page.getByRole('button', { name: 'Link Telegram' })),
+  },
+  {
+    story: 'settings-telegram--link-code',
+    viewports: BOTH,
+    themes: DARK,
+    ready: async (page) => {
+      await page.getByRole('link', { name: 'Open Telegram' }).waitFor()
+    },
+  },
+  {
+    story: 'settings-telegram--linked',
+    viewports: BOTH,
+    themes: THEMES,
+    ready: lazySection('Telegram', (page) => page.getByRole('region', { name: 'Recent alerts' })),
+  },
+  {
+    story: 'settings-telegram--blocked',
+    viewports: DESKTOP,
+    themes: DARK,
+    ready: lazySection('Telegram', (page) => page.getByRole('button', { name: 'Link again' })),
+  },
 ]
 
 for (const { story, viewports, themes, ready } of SHOTS) {

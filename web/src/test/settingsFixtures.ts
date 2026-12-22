@@ -119,14 +119,54 @@ export const recentAlerts: AlertItem[] = [
     reason: 'quiet_hours',
     deliver_after: '2026-12-21T16:00:00Z',
   }),
-  alert(3, { type: 'gap_proximity', status: 'pending', paused: true }),
-  alert(4, { type: 'target_reached', status: 'pending', reason: 'retry' }),
-  alert(5, { type: 'plan_entry_zone', status: 'sending' }),
-  alert(6, { type: 'new_gap', status: 'suppressed', reason: 'duplicate' }),
-  alert(7, { type: 'scenario_invalidated', status: 'failed', reason: 'chat_blocked' }),
-  alert(8, { type: 'test', status: 'failed', reason: 'not_linked', link: null }),
-  alert(9, { type: 'feed_stale', status: 'failed', reason: 'rejected' }),
-  alert(10, { type: 'feed_recovered', status: 'expired', reason: 'feed_stale' }),
+  alert(3, {
+    type: 'gap_proximity',
+    summary: 'Near a CME gap · BTC · CME continuous',
+    status: 'pending',
+    paused: true,
+  }),
+  alert(4, {
+    type: 'target_reached',
+    summary: 'Target reached · BTCUSDT · Binance spot · 4h',
+    status: 'pending',
+    reason: 'retry',
+  }),
+  alert(5, {
+    type: 'plan_entry_zone',
+    summary: 'Entry reached · BTCUSDT · Bybit perp · 4h · Long',
+    status: 'sending',
+  }),
+  alert(6, {
+    type: 'new_gap',
+    summary: 'New CME gap · BTC · CME continuous',
+    status: 'suppressed',
+    reason: 'duplicate',
+  }),
+  alert(7, {
+    type: 'scenario_invalidated',
+    summary: 'Count invalidated · BTCUSDT · Binance spot · 1d',
+    status: 'failed',
+    reason: 'chat_blocked',
+  }),
+  alert(8, {
+    type: 'test',
+    summary: 'Test alert',
+    status: 'failed',
+    reason: 'not_linked',
+    link: null,
+  }),
+  alert(9, {
+    type: 'feed_stale',
+    summary: 'Feed stale · BTCUSDT · Bybit perp',
+    status: 'failed',
+    reason: 'rejected',
+  }),
+  alert(10, {
+    type: 'feed_recovered',
+    summary: 'Feed live again · BTCUSDT · Bybit perp',
+    status: 'expired',
+    reason: 'feed_stale',
+  }),
 ]
 
 interface SeedOptions {
