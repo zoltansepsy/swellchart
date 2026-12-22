@@ -496,6 +496,7 @@ def run_search(
     ranked = _rank(
         merge_duplicates(pool, DURATION[inp.timeframe], inp.instrument.tick_size),
         settings.stored_per_timeframe,
+        settings.shown_per_timeframe,
     )
     conf = softmax([c.score for c in ranked], settings.confidence_temperature)
     over = clock() - deadline
@@ -745,8 +746,19 @@ def _new(c: Candidate) -> bool:
     return FAMILY[c.count.pattern] != 0
 
 
-def _rank(cands: Sequence[Candidate], limit: int) -> list[Candidate]:
-    return sorted(cands, key=_order)[:limit]
+def _weak(c: Candidate) -> bool:
+    """A diagonal, triangle or combination with a wave still in progress."""
+    return _new(c) and c.count.last_in_progress
+
+
+def _rank(cands: Sequence[Candidate], limit: int, shown: int) -> list[Candidate]:
+    """The stored set, best first. The shown places go by score alone. Below them a diagonal,
+    triangle or combination still in progress goes after every other count: many of those are
+    weak readings of a few pivots, and filling the set with them dropped true impulses, zigzags
+    and flats that were stored before #23."""
+    ordered = sorted(cands, key=_order)
+    below = sorted(ordered[shown:], key=_weak)  # stable: best first within each of the two
+    return sorted((ordered[:shown] + below)[:limit], key=_order)
 
 
 def softmax(scores: Sequence[float], temperature: float) -> tuple[float, ...]:
