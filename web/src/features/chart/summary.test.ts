@@ -47,6 +47,13 @@ describe('chartSummary', () => {
     )
   })
 
+  it('gives intraday times in the same zone as the readout', () => {
+    const intraday = { ...meta, tf: '15m' as const, timeZone: 'Europe/Budapest' }
+    const last = Date.UTC(2026, 11, 21, 22, 45) / 1000
+    const text = chartSummary({ ...stats, firstTime: last - 900 * 4, lastTime: last }, intraday)
+    expect(text).toContain('to 21 Dec 2026 23:45.')
+  })
+
   it('appends extra lines in order', () => {
     const text = chartSummary(stats, meta, ['First extra.', 'Second extra.'])
     expect(text.indexOf('First extra.')).toBeLessThan(text.indexOf('Second extra.'))

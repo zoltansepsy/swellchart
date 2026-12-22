@@ -108,7 +108,7 @@ describe('AppShell on a phone', () => {
   it('opens the market sheet from the header', async () => {
     renderAt('/gaps')
     await screen.findByRole('heading', { name: 'No gaps yet' })
-    await userEvent.click(screen.getByRole('button', { name: /BTCUSDT · 1d/ }))
+    await userEvent.click(screen.getByRole('button', { name: /BTCUSDT · Binance spot · 1d/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Market' })
     await userEvent.click(within(dialog).getByRole('button', { name: /^ESCME/ }))
     expect(useUi.getState().instrument).toBe('ES@cme-continuous')

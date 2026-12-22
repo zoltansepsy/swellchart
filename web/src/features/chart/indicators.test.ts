@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { ema, macd, rma, rsi } from '@/features/chart/indicators'
+import { MacdState, RsiState, ema, macd, rma, rsi } from '@/features/chart/indicators'
 import { fixtureBars, mulberry32 } from '@/test/candles'
 
 function close(actual: ArrayLike<number>, expected: number[]) {
@@ -51,4 +51,65 @@ describe('indicators match the backend', () => {
   })
 
   it('rejects a period below one', () => expect(() => rma([1, 2], 0)).toThrow())
+})
+
+describe('incremental indicators', () => {
+  const closes = fixtureBars({ count: 400, tf: '1h', seed: 5 }).map((b) => b.close)
+  const get = (c: number[]) => (i: number) => c[i]!
+  const same = (a: ArrayLike<number>, b: ArrayLike<number>, n: number) => {
+    for (let i = 0; i < n; i++) {
+      if (Number.isNaN(b[i]!)) expect(a[i], `index ${i}`).toBeNaN()
+      else expect(a[i], `index ${i}`).toBeCloseTo(b[i]!, 9)
+    }
+  }
+
+  it('equals the full computation', () => {
+    const r = new RsiState()
+    r.update(get(closes), closes.length)
+    same(r.values, rsi(closes), closes.length)
+    const m = new MacdState()
+    m.update(get(closes), closes.length)
+    const full = macd(closes)
+    same(m.macd, full.macd, closes.length)
+    same(m.signal, full.signal, closes.length)
+    same(m.hist, full.hist, closes.length)
+  })
+
+  it('stays equal through tail ticks, appended bars and a change in the middle', () => {
+    const c = closes.slice(0, 300)
+    const r = new RsiState()
+    const m = new MacdState()
+    r.update(get(c), c.length)
+    m.update(get(c), c.length)
+    const check = () => {
+      same(r.values, rsi(c), c.length)
+      const full = macd(c)
+      same(m.macd, full.macd, c.length)
+      same(m.signal, full.signal, c.length)
+      same(m.hist, full.hist, c.length)
+    }
+    for (let t = 0; t < 5; t++) {
+      c[c.length - 1] = c[c.length - 1]! * (1 + (t - 2) / 100)
+      r.update(get(c), c.length, c.length - 1)
+      m.update(get(c), c.length, c.length - 1)
+      check()
+    }
+    for (let i = 300; i < 330; i++) {
+      c.push(closes[i]!)
+      r.update(get(c), c.length, c.length - 2)
+      m.update(get(c), c.length, c.length - 2)
+    }
+    check()
+    c[100] = c[100]! + 50
+    r.update(get(c), c.length, 100)
+    m.update(get(c), c.length, 100)
+    check()
+  })
+
+  it('handles series shorter than the warm-up', () => {
+    const c = [1, 2, 3]
+    const r = new RsiState()
+    r.update(get(c), 3)
+    expect(Array.from(r.values.slice(0, 3))).toEqual([NaN, NaN, NaN])
+  })
 })

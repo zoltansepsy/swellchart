@@ -186,6 +186,8 @@ export function openKlineStream(opts: KlineStreamOptions): () => void {
   connect()
   target.addEventListener('online', onOnline)
   doc.addEventListener('visibilitychange', onVisibility)
+  // A chart opened in a hidden tab (a background tab, a restored PWA) pauses after 60 s too.
+  onVisibility()
 
   return () => {
     if (stopped) return

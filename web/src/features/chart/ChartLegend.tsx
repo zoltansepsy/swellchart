@@ -1,10 +1,17 @@
 import { AlertTriangle, ArrowDown, ArrowUp } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { useStore } from 'zustand'
 
 import { LivePrice } from '@/components/LivePrice'
 import { useRegistry, useChart } from '@/features/chart/overlays/hooks'
 import { READOUT_SLOTS, type ReadoutLevel, type ReadoutSlot } from '@/features/chart/overlays/types'
-import { STATUS_TITLE, barReadout, distancePct, streamStatusLabel } from '@/features/chart/readout'
+import {
+  STATUS_TITLE,
+  barReadout,
+  distancePct,
+  nearestLevel,
+  streamStatusLabel,
+} from '@/features/chart/readout'
 import { useBannerInset } from '@/features/chart/useBannerInset'
 import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import { formatPct, formatPrice, formatVolume } from '@/lib/format'
@@ -45,7 +52,7 @@ function Change({ pct }: { pct: number | null }) {
 
 /** The chart's legend and readout (DOM over the price pane): identity, status, price, toggles, values. */
 export function ChartLegend({ name, stream, feedStale }: ChartLegendProps) {
-  const { store, decimals, timeframe, readoutSlots } = useChart()
+  const { controller, store, decimals, timeframe, readoutSlots } = useChart()
   const latest = useStore(store, (s) => s.latest)
   const crosshair = useStore(store, (s) => s.crosshair)
   const crosshairPrice = useStore(store, (s) => s.crosshairPrice)
@@ -53,6 +60,19 @@ export function ChartLegend({ name, stream, feedStale }: ChartLegendProps) {
   const togglePane = useUi((s) => s.togglePane)
   const inset = useBannerInset()
   const providers = useRegistry(readoutSlots)
+
+  // The price scale's top margin follows the legend's height, so the newest candles are never
+  // under it (on a phone the legend is up to four lines tall).
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const measure = () => controller.setLegendBottom(el.offsetTop + el.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [controller, inset])
 
   const shown = crosshair ?? latest
   const p = (v: number) => formatPrice(v, decimals)
@@ -76,13 +96,20 @@ export function ChartLegend({ name, stream, feedStale }: ChartLegendProps) {
   const levels: { slot: ReadoutSlot; level: ReadoutLevel; pct: number }[] = []
   if (ref !== null) {
     for (const slot of READOUT_SLOTS) {
-      const level = providers.get(slot)?.(ref)
+      // Every provider of the slot offers a level; the readout shows the nearest to `ref`.
+      const offered: ReadoutLevel[] = []
+      for (const entry of providers.values()) {
+        const level = entry.slot === slot ? entry.provider(ref) : null
+        if (level) offered.push(level)
+      }
+      const level = nearestLevel(offered, ref)
       if (level) levels.push({ slot, level, pct: distancePct(level.price, ref) })
     }
   }
 
   return (
     <div
+      ref={box}
       className="pointer-events-none absolute left-2 z-10 max-w-[calc(100%-6rem)]"
       style={{ top: 8 + inset }}
     >

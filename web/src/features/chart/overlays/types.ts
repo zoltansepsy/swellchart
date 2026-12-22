@@ -34,5 +34,11 @@ export interface ReadoutLevel {
   label?: string
 }
 
+/** One registered provider: several overlays can fill the same slot. */
+export interface ReadoutEntry {
+  slot: ReadoutSlot
+  provider: ReadoutProvider
+}
+
 /** Returns the level to show for a reference price (the crosshair's, else the current price). */
 export type ReadoutProvider = (ref: number) => ReadoutLevel | null

@@ -1,47 +1,107 @@
 // @vitest-environment node
 /// <reference types="node" />
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * The chart, Lightweight Charts and the live price streams (about 60 kB gzipped) are reached only
- * through the chart route's lazy import. A static import of any of them from the shell, the
- * stores or the shared libraries would put them in the main bundle.
+ * The chart, Lightweight Charts and the live price streams (about 70 kB gzipped) are reached only
+ * through the chart route's lazy import. This follows the static imports from main.tsx (stopping
+ * at dynamic import(), and ignoring `import type`) and fails if it reaches any of them: a static
+ * import from anywhere in the shell (auth, copilot, hooks, pwa…) would put them in the main bundle.
  */
 const ROOT = join(import.meta.dirname, '..')
-const GUARDED = ['app', 'components', 'stores', 'lib', 'features/live', 'features/instruments']
-const FORBIDDEN =
-  /(?:from|import)\s*\(?\s*['"](lightweight-charts|@\/features\/chart\/|@\/features\/prices\/)/
+const ENTRY = join(ROOT, 'main.tsx')
+const FORBIDDEN_DIRS = ['features/chart', 'features/prices'].map((d) => join(ROOT, d) + '/')
 
-function files(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name)
-    if (statSync(path).isDirectory()) return files(path)
-    return /\.(ts|tsx)$/.test(name) ? [path] : []
-  })
+const STATIC_IMPORT =
+  /^(?:import|export)\s+(?!type\b)(?:[\w*${},\s]|\n)*?\bfrom\s*['"]([^'"]+)['"]|^import\s*['"]([^'"]+)['"]/gm
+
+export function staticImports(source: string): string[] {
+  return [...source.matchAll(STATIC_IMPORT)].map((m) => (m[1] ?? m[2])!)
+}
+
+function resolve(from: string, spec: string, has: (f: string) => boolean): string | null {
+  const base = spec.startsWith('@/')
+    ? join(ROOT, spec.slice(2))
+    : spec.startsWith('.')
+      ? join(dirname(from), spec)
+      : null
+  if (!base) return null
+  for (const candidate of [
+    base,
+    `${base}.ts`,
+    `${base}.tsx`,
+    join(base, 'index.ts'),
+    join(base, 'index.tsx'),
+  ]) {
+    if (/\.(ts|tsx)$/.test(candidate) && has(candidate)) return candidate
+  }
+  return null
+}
+
+/** The first chain of files from the entry to a forbidden module, or null. */
+export function findLeak(
+  entry: string,
+  read: (f: string) => string = (f) => readFileSync(f, 'utf8'),
+  has: (f: string) => boolean = existsSync,
+): string[] | null {
+  const seen = new Set<string>()
+  const walk = (file: string, chain: string[]): string[] | null => {
+    if (seen.has(file)) return null
+    seen.add(file)
+    for (const spec of staticImports(read(file))) {
+      if (spec === 'lightweight-charts' || spec.startsWith('lightweight-charts/')) {
+        return [...chain, spec]
+      }
+      const target = resolve(file, spec, has)
+      if (!target) continue
+      if (FORBIDDEN_DIRS.some((d) => target.startsWith(d))) {
+        return [...chain, relative(ROOT, target)]
+      }
+      const leak = walk(target, [...chain, relative(ROOT, target)])
+      if (leak) return leak
+    }
+    return null
+  }
+  return walk(entry, [relative(ROOT, entry)])
 }
 
 describe('bundle boundaries', () => {
   it('keeps the chart out of the main bundle', () => {
-    const offenders: string[] = []
-    for (const dir of GUARDED) {
-      for (const file of files(join(ROOT, dir))) {
-        if (/\.(test|stories)\.tsx?$/.test(file)) continue
-        const text = readFileSync(file, 'utf8')
-        for (const line of text.split('\n')) {
-          if (!FORBIDDEN.test(line)) continue
-          // The route's lazy import is the one way in.
-          if (
-            file.endsWith('app/router.tsx') &&
-            /import\(['"]@\/features\/chart\/ChartScreen['"]\)/.test(line)
-          )
-            continue
-          offenders.push(`${relative(ROOT, file)}: ${line.trim()}`)
-        }
-      }
+    expect(findLeak(ENTRY)).toBeNull()
+  })
+
+  it('follows imports through the whole shell, and catches a leak with its chain', () => {
+    const files: Record<string, string> = {
+      [ENTRY]: `import { Shell } from '@/app/Shell'\nimport('@/features/chart/ChartScreen')`,
+      [join(ROOT, 'app/Shell.tsx')]: `import {\n  Drawer,\n} from '@/features/copilot/Drawer'`,
+      [join(ROOT, 'features/copilot/Drawer.tsx')]:
+        `import { ChartController } from '@/features/chart/controller'`,
+      [join(ROOT, 'features/chart/controller.ts')]: '',
     }
-    expect(offenders).toEqual([])
+    const leak = findLeak(
+      ENTRY,
+      (f) => files[f] ?? '',
+      (f) => f in files,
+    )
+    expect(leak).toEqual([
+      'main.tsx',
+      'app/Shell.tsx',
+      'features/copilot/Drawer.tsx',
+      'features/chart/controller.ts',
+    ])
+  })
+
+  it('ignores type-only imports and dynamic imports', () => {
+    expect(
+      staticImports(
+        `import type { A } from '@/features/chart/x'\nexport type { B } from 'y'\nimport('@/features/chart/z')`,
+      ),
+    ).toEqual([])
+    expect(
+      staticImports(`import { type A, b } from '@/x'\nexport * from './y'\nimport './side'`),
+    ).toEqual(['@/x', './y', './side'])
   })
 
   it('finds the router import it allows', () => {

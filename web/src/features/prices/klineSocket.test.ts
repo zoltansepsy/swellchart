@@ -219,6 +219,19 @@ describe('openKlineStream', () => {
     t.close()
   })
 
+  it('pauses a stream that was opened in a hidden tab', () => {
+    const t = setup({}, 'hidden')
+    t.sock().open()
+    runWithMessages(t.sock(), HIDDEN_CLOSE_MS - 1)
+    expect(t.statuses.at(-1)).toBe('live')
+    vi.advanceTimersByTime(1)
+    expect(t.statuses.at(-1)).toBe('paused')
+    expect(t.sock().closed).toBe(true)
+    t.show()
+    expect(FakeSocket.instances).toHaveLength(2)
+    t.close()
+  })
+
   it('keeps the socket when the tab shows again before 60 s', () => {
     const t = setup()
     t.sock().open()

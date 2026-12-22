@@ -43,7 +43,9 @@ function search(data: readonly Bar[], time: number): number {
 export function createCandleFeed(): CandleFeed {
   let key: string | null = null
   let history: readonly Bar[] | null = null
-  let data: readonly Bar[] = []
+  let data: Bar[] | readonly Bar[] = []
+  // The array is ours to change in place (not TanStack's history array).
+  let owned = false
   let tailRef: readonly Bar[] | null = null
 
   return {
@@ -55,13 +57,15 @@ export function createCandleFeed(): CandleFeed {
         history = nextHistory
         tailRef = tail
         data = withTail(nextHistory, tail)
+        owned = data !== nextHistory
         return { kind: 'full', keyChanged }
       }
       if (key === null || nextKey !== key || nextHistory !== history) return full()
       if (tail === tailRef) return { kind: 'none' }
       tailRef = tail
 
-      const work = data.slice()
+      const work = (owned ? data : data.slice()) as Bar[]
+      owned = true
       const oldLength = work.length
       const changed: number[] = []
       let appendedFrom: number | null = null

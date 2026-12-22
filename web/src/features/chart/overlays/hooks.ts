@@ -1,5 +1,5 @@
 import type { IPanePrimitive, ISeriesPrimitive } from 'lightweight-charts'
-import { useContext, useEffect, useRef, useSyncExternalStore } from 'react'
+import { useContext, useEffect, useId, useRef, useSyncExternalStore } from 'react'
 
 import type { Registry } from '@/features/chart/overlays/registry'
 
@@ -48,19 +48,23 @@ export function usePanePrimitive<T extends IPanePrimitive & Colorable>(
 }
 
 /**
- * Fills a distance slot of the crosshair readout while mounted. The provider is read through a
+ * Fills a distance slot of the crosshair readout while mounted. Several overlays may fill the
+ * same slot (a CME-gap and an FVG overlay both give 'gap'); the readout shows the nearest level. The provider is read through a
  * ref, so passing an inline function does not re-register on every render.
  */
 export function useReadoutSlot(slot: ReadoutSlot, provider: ReadoutProvider) {
   const { readoutSlots } = useChart()
+  // Each caller is its own owner: unmounting removes only its own provider.
+  const owner = useId()
   const ref = useRef(provider)
   useEffect(() => {
     ref.current = provider
   })
   useEffect(() => {
-    readoutSlots.set(slot, (price) => ref.current(price))
-    return () => readoutSlots.delete(slot)
-  }, [readoutSlots, slot])
+    const key = `${slot}:${owner}`
+    readoutSlots.set(key, { slot, provider: (price) => ref.current(price) })
+    return () => readoutSlots.delete(key)
+  }, [readoutSlots, slot, owner])
 }
 
 /** Shows price-scale tags while mounted; `owner` names the overlay. */

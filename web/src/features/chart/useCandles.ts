@@ -10,6 +10,7 @@ import {
   mergePages,
   type Bar,
   type CandleChunk,
+  type ChunkRange,
 } from '@/features/chart/candles'
 import type { Timeframe } from '@/lib/contract'
 import { queryKeys } from '@/lib/queryKeys'
@@ -48,18 +49,16 @@ export function useCandles(
 
   const history = useInfiniteQuery({
     queryKey: historyKey,
-    queryFn: ({ pageParam, signal }) =>
-      fetchCandleChunk(
-        instrument!,
-        tf,
-        { end: pageParam, limit: pageParam === null ? FIRST_PAGE : OLDER_PAGE },
-        signal,
-      ),
-    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => fetchCandleChunk(instrument!, tf, pageParam, signal),
+    initialPageParam: { end: null, limit: FIRST_PAGE } as ChunkRange,
     // "Next" means older: the page before the oldest bar loaded.
     getNextPageParam: (last: CandleChunk, all: CandleChunk[]) => {
       const total = all.reduce((n, page) => n + page.bars.length, 0)
-      return last.hasMore && last.oldestTs && total < MAX_LOADED_BARS ? last.oldestTs : undefined
+      // The last page is cut so the total is exactly MAX_LOADED_BARS.
+      const limit = Math.min(OLDER_PAGE, MAX_LOADED_BARS - total)
+      return last.hasMore && last.oldestTs && limit > 0
+        ? ({ end: last.oldestTs, limit } satisfies ChunkRange)
+        : undefined
     },
     enabled: instrument !== null,
     staleTime: Infinity,

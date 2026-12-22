@@ -1,7 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { UTCTimestamp } from 'lightweight-charts'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Bar } from '@/features/chart/candles'
 import { ChartLegend } from '@/features/chart/ChartLegend'
@@ -9,7 +9,7 @@ import { createChartStore, type Snapshot } from '@/features/chart/chartStore'
 import type { ChartController } from '@/features/chart/controller'
 import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
 import { createRegistry } from '@/features/chart/overlays/registry'
-import type { ReadoutProvider, ReadoutSlot } from '@/features/chart/overlays/types'
+import type { ReadoutEntry } from '@/features/chart/overlays/types'
 import { useUi } from '@/stores/ui'
 
 const bar = (close: number, over: Partial<Bar> = {}): Bar => ({
@@ -33,9 +33,9 @@ const snap = (b: Bar, prevClose: number | null = 100, extra: Partial<Snapshot> =
 
 function setup(decimals = 2) {
   const store = createChartStore()
-  const readoutSlots = createRegistry<ReadoutSlot, ReadoutProvider>()
+  const readoutSlots = createRegistry<string, ReadoutEntry>()
   const value = {
-    controller: {} as ChartController,
+    controller: { setLegendBottom: vi.fn() } as unknown as ChartController,
     store,
     decimals,
     timeframe: '1d',
@@ -44,7 +44,7 @@ function setup(decimals = 2) {
   } as unknown as ChartContextValue
   const utils = render(
     <ChartContext.Provider value={value}>
-      <ChartLegend name="BTCUSDT" stream="live" feedStale={false} />
+      <ChartLegend name="BTCUSDT · Binance spot" stream="live" feedStale={false} />
     </ChartContext.Provider>,
   )
   return { store, readoutSlots, ...utils }
@@ -65,7 +65,7 @@ describe('ChartLegend', () => {
     expect(readout).toHaveTextContent('C 105.00')
     expect(readout).toHaveTextContent('+5.00%')
     expect(readout).toHaveTextContent('V 1.2K')
-    expect(screen.getByText('BTCUSDT · 1d')).toBeInTheDocument()
+    expect(screen.getByText('BTCUSDT · Binance spot · 1d')).toBeInTheDocument()
     expect(screen.getByText('Live')).toBeInTheDocument()
   })
 
@@ -94,9 +94,12 @@ describe('ChartLegend', () => {
     act(() => store.setState({ latest: snap(bar(100)) }))
     expect(screen.queryByTestId('distances')).not.toBeInTheDocument()
     act(() => {
-      readoutSlots.set('invalidation', () => ({ price: 90 }))
-      readoutSlots.set('target', () => ({ price: 120, label: 'T1' }))
-      readoutSlots.set('gap', () => null)
+      readoutSlots.set('invalidation:a', { slot: 'invalidation', provider: () => ({ price: 90 }) })
+      readoutSlots.set('target:a', {
+        slot: 'target',
+        provider: () => ({ price: 120, label: 'T1' }),
+      })
+      readoutSlots.set('gap:a', { slot: 'gap', provider: () => null })
     })
     const distances = screen.getByTestId('distances')
     expect(distances).toHaveTextContent('Inv 90.00 −10.00%')
@@ -104,11 +107,27 @@ describe('ChartLegend', () => {
     expect(distances).not.toHaveTextContent('Gap')
   })
 
+  it('shows the nearest level when several overlays fill a slot', () => {
+    const { store, readoutSlots } = setup()
+    act(() => {
+      store.setState({ latest: snap(bar(100)) })
+      readoutSlots.set('gap:cme', {
+        slot: 'gap',
+        provider: () => ({ price: 130, label: 'CME gap' }),
+      })
+      readoutSlots.set('gap:fvg', { slot: 'gap', provider: () => ({ price: 97, label: 'FVG' }) })
+    })
+    expect(screen.getByTestId('distances')).toHaveTextContent('FVG 97.00 −3.00%')
+    expect(screen.getByTestId('distances')).not.toHaveTextContent('CME gap')
+    act(() => readoutSlots.delete('gap:fvg'))
+    expect(screen.getByTestId('distances')).toHaveTextContent('CME gap 130.00 +30.00%')
+  })
+
   it('measures distances from the crosshair price when there is one', () => {
     const { store, readoutSlots } = setup()
     act(() => {
       store.setState({ latest: snap(bar(100)), crosshair: snap(bar(100)), crosshairPrice: 200 })
-      readoutSlots.set('target', () => ({ price: 220 }))
+      readoutSlots.set('target:a', { slot: 'target', provider: () => ({ price: 220 }) })
     })
     expect(screen.getByTestId('distances')).toHaveTextContent('Target 220.00 +10.00%')
   })
@@ -145,11 +164,11 @@ describe('ChartLegend status', () => {
   it('says Stale with a warning when the feed is stale', () => {
     const store = createChartStore()
     const value = {
-      controller: {} as ChartController,
+      controller: { setLegendBottom: vi.fn() } as unknown as ChartController,
       store,
       decimals: 2,
       timeframe: '1h',
-      readoutSlots: createRegistry<ReadoutSlot, ReadoutProvider>(),
+      readoutSlots: createRegistry<string, ReadoutEntry>(),
     } as unknown as ChartContextValue
     render(
       <ChartContext.Provider value={value}>
@@ -162,11 +181,11 @@ describe('ChartLegend status', () => {
   it('says Closed bars without a stream', () => {
     const store = createChartStore()
     const value = {
-      controller: {} as ChartController,
+      controller: { setLegendBottom: vi.fn() } as unknown as ChartController,
       store,
       decimals: 2,
       timeframe: '1h',
-      readoutSlots: createRegistry<ReadoutSlot, ReadoutProvider>(),
+      readoutSlots: createRegistry<string, ReadoutEntry>(),
     } as unknown as ChartContextValue
     render(
       <ChartContext.Provider value={value}>

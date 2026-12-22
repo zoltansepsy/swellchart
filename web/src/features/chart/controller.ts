@@ -21,12 +21,12 @@ import { NEAR_START_BARS, type Bar } from '@/features/chart/candles'
 import type { ChartState, Snapshot } from '@/features/chart/chartStore'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import { createCandleFeed, type FeedChange } from '@/features/chart/feed'
-import { macd as macdOf, rsi as rsiOf, type MacdResult } from '@/features/chart/indicators'
+import { MacdState, RsiState } from '@/features/chart/indicators'
 import type { ChartAction } from '@/features/chart/keyboard'
 import { PaneTitlePrimitive } from '@/features/chart/overlays/PaneTitlePrimitive'
 import { PriceTagLayer } from '@/features/chart/overlays/priceTags'
 import { createRegistry, type Registry } from '@/features/chart/overlays/registry'
-import type { ReadoutProvider, ReadoutSlot } from '@/features/chart/overlays/types'
+import type { ReadoutEntry } from '@/features/chart/overlays/types'
 import { describeBar } from '@/features/chart/readout'
 import type { SummaryStats } from '@/features/chart/summary'
 import { formatBarTime, formatTick, usesUtcDates } from '@/features/chart/timeFormat'
@@ -77,7 +77,7 @@ export class ChartController {
   readonly chart: IChartApi
   readonly candles: ISeriesApi<'Candlestick'>
   readonly store: StoreApi<ChartState>
-  readonly readoutSlots: Registry<ReadoutSlot, ReadoutProvider> = createRegistry()
+  readonly readoutSlots: Registry<string, ReadoutEntry> = createRegistry()
   readonly summaryLines: Registry<string, string> = createRegistry()
   readonly tags: PriceTagLayer
 
@@ -91,8 +91,9 @@ export class ChartController {
   private colors: ChartColors
   private config: InstrumentConfig
   private panes: Record<ChartPane, boolean> = { volume: true, rsi: false, macd: false }
-  private rsiValues: Float64Array | null = null
-  private macdValues: MacdResult | null = null
+  private rsiState: RsiState | null = null
+  private macdState: MacdState | null = null
+  private legendBottom = 0
   private cursorTime: number | null = null
   private crosshairPrice: number | null = null
   private pending: MouseEventParams | null = null
@@ -172,6 +173,8 @@ export class ChartController {
       },
       PANE.rsi,
     )
+    // Small margins keep the axis within 0 to 100 (the default 20% reads up to 120).
+    this.rsiLine.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: 0.06 } })
     for (const price of [70, 30]) {
       this.rsiLine.createPriceLine({
         price,
@@ -191,6 +194,7 @@ export class ChartController {
       },
       PANE.macd,
     )
+    this.macdHist.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: 0.16 } })
     this.macdLine = this.chart.addSeries(
       LineSeries,
       {
@@ -356,22 +360,48 @@ export class ChartController {
     const before = this.panes
     this.panes = panes
     this.applyPaneVisibility()
+    // Pane heights change: the price scale's top margin follows on the next frame.
+    requestAnimationFrame(() => this.applyTopMargin())
     if (!this.hasData) return
     if (panes.volume && !before.volume) this.setVolumeData()
     if (panes.rsi && !before.rsi) {
-      this.computeIndicators()
+      this.updateRsi(0)
       this.setRsiData()
     }
     if (panes.macd && !before.macd) {
-      this.computeIndicators()
+      this.updateMacd(0)
       this.setMacdData()
     }
     if (!panes.volume) this.volume.setData([])
-    if (!panes.rsi) this.rsiLine.setData([])
-    if (!panes.macd) for (const s of [this.macdHist, this.macdLine, this.signalLine]) s.setData([])
-    if (!panes.rsi) this.rsiValues = null
-    if (!panes.macd) this.macdValues = null
+    if (!panes.rsi) {
+      this.rsiLine.setData([])
+      this.rsiState = null
+    }
+    if (!panes.macd) {
+      for (const s of [this.macdHist, this.macdLine, this.signalLine]) s.setData([])
+      this.macdState = null
+    }
     this.refreshSnapshots()
+  }
+
+  /**
+   * The legend's bottom edge in pixels, from the top of the chart. The price scale's top margin
+   * follows it, so the newest candles are never under the legend (a phone's legend is up to four
+   * lines tall).
+   */
+  setLegendBottom(px: number) {
+    this.legendBottom = px
+    this.applyTopMargin()
+  }
+
+  private applyTopMargin() {
+    if (this.destroyed) return
+    const height = this.chart.paneSize(PANE.price).height
+    if (height <= 0) return
+    const top = this.legendBottom > 0 ? (this.legendBottom + 8) / height : 0.18
+    this.candles.priceScale().applyOptions({
+      scaleMargins: { top: Math.min(0.6, Math.max(0.1, top)), bottom: 0.08 },
+    })
   }
 
   private applyPaneVisibility() {
@@ -398,9 +428,14 @@ export class ChartController {
     if (change.keyChanged) this.cursorTime = null
     this.setCandleData()
     if (this.panes.volume) this.setVolumeData()
-    if (this.panes.rsi || this.panes.macd) this.computeIndicators()
-    if (this.panes.rsi) this.setRsiData()
-    if (this.panes.macd) this.setMacdData()
+    if (this.panes.rsi) {
+      this.updateRsi(0)
+      this.setRsiData()
+    }
+    if (this.panes.macd) {
+      this.updateMacd(0)
+      this.setMacdData()
+    }
     if (change.keyChanged) {
       this.chart.timeScale().resetTimeScale()
       this.candles.priceScale().setAutoScale(true)
@@ -408,28 +443,39 @@ export class ChartController {
     this.checkNearStart()
   }
 
+  /**
+   * A patch updates the last bar and appends new ones with `update`. A change to an older bar
+   * (a stored bar replacing a streamed one) reloads the series: `update(…, true)` throws while
+   * conflation is on (zoomed out), and this happens about once per bar close.
+   */
   private applyPatch(change: Extract<FeedChange, { kind: 'patch' }>) {
     const data = this.feed.data()
     const { changed, appendedFrom, oldLength } = change
+    const older = changed.some((i) => i < oldLength - 1)
     const push = (index: number) => {
       const bar = data[index]
       if (!bar) return
-      const historical = index < oldLength - 1
-      this.candles.update(candleItem(bar, this.colors), historical)
-      if (this.panes.volume) this.volume.update(volumeItem(bar, this.colors), historical)
+      this.candles.update(candleItem(bar, this.colors))
+      if (this.panes.volume) this.volume.update(volumeItem(bar, this.colors))
     }
-    for (const i of changed) push(i)
-    if (appendedFrom !== null) for (let i = appendedFrom; i < data.length; i++) push(i)
+    if (older) {
+      this.setCandleData()
+      if (this.panes.volume) this.setVolumeData()
+    } else {
+      for (const i of changed) push(i)
+      if (appendedFrom !== null) for (let i = appendedFrom; i < data.length; i++) push(i)
+    }
 
-    if (this.panes.rsi || this.panes.macd) {
-      this.computeIndicators()
-      const from = Math.min(changed[0] ?? Infinity, appendedFrom ?? Infinity)
-      if (from >= data.length - 2) {
-        for (let i = from; i < data.length; i++) this.updateIndicatorsAt(i, i < oldLength - 1)
-      } else {
-        if (this.panes.rsi) this.setRsiData()
-        if (this.panes.macd) this.setMacdData()
-      }
+    const from = Math.min(changed[0] ?? Infinity, appendedFrom ?? Infinity)
+    if (this.panes.rsi) {
+      this.updateRsi(from)
+      if (older) this.setRsiData()
+      else for (let i = from; i < data.length; i++) this.updateRsiAt(i)
+    }
+    if (this.panes.macd) {
+      this.updateMacd(from)
+      if (older) this.setMacdData()
+      else for (let i = from; i < data.length; i++) this.updateMacdAt(i)
     }
   }
 
@@ -444,15 +490,30 @@ export class ChartController {
     this.volume.setData(this.feed.data().map((b) => volumeItem(b, colors)))
   }
 
-  private computeIndicators() {
-    const closes = this.feed.data().map((b) => b.close)
-    if (this.panes.rsi) this.rsiValues = rsiOf(closes)
-    if (this.panes.macd) this.macdValues = macdOf(closes)
+  /** Recomputes RSI from bar `from` on (everything when the state is new). */
+  private updateRsi(from: number) {
+    const data = this.feed.data()
+    const close = (i: number) => data[i]!.close
+    if (!this.rsiState) {
+      this.rsiState = new RsiState()
+      from = 0
+    }
+    this.rsiState.update(close, data.length, from)
+  }
+
+  private updateMacd(from: number) {
+    const data = this.feed.data()
+    const close = (i: number) => data[i]!.close
+    if (!this.macdState) {
+      this.macdState = new MacdState()
+      from = 0
+    }
+    this.macdState.update(close, data.length, from)
   }
 
   private setRsiData() {
     const data = this.feed.data()
-    const values = this.rsiValues
+    const values = this.rsiState?.values
     if (!values) return
     const out: { time: UTCTimestamp; value: number }[] = []
     for (let i = 0; i < data.length; i++) {
@@ -464,7 +525,7 @@ export class ChartController {
 
   private setMacdData() {
     const data = this.feed.data()
-    const m = this.macdValues
+    const m = this.macdState
     if (!m) return
     const line: { time: UTCTimestamp; value: number }[] = []
     const signal: { time: UTCTimestamp; value: number }[] = []
@@ -483,27 +544,27 @@ export class ChartController {
     this.macdHist.setData(hist)
   }
 
-  private updateIndicatorsAt(index: number, historical: boolean) {
+  private updateRsiAt(index: number) {
     const time = this.feed.data()[index]?.time
-    if (time === undefined) return
-    const r = this.rsiValues
-    if (this.panes.rsi && r && !Number.isNaN(r[index]!)) {
-      this.rsiLine.update({ time, value: r[index]! }, historical)
+    const v = this.rsiState?.values[index]
+    if (time !== undefined && v !== undefined && !Number.isNaN(v)) {
+      this.rsiLine.update({ time, value: v })
     }
-    const m = this.macdValues
-    if (this.panes.macd && m) {
-      if (!Number.isNaN(m.macd[index]!))
-        this.macdLine.update({ time, value: m.macd[index]! }, historical)
-      if (!Number.isNaN(m.signal[index]!)) {
-        this.signalLine.update({ time, value: m.signal[index]! }, historical)
-      }
-      const h = m.hist[index]!
-      if (!Number.isNaN(h)) {
-        this.macdHist.update(
-          { time, value: h, color: h >= 0 ? this.colors.bullFill : this.colors.bearFill },
-          historical,
-        )
-      }
+  }
+
+  private updateMacdAt(index: number) {
+    const time = this.feed.data()[index]?.time
+    const m = this.macdState
+    if (time === undefined || !m) return
+    if (!Number.isNaN(m.macd[index]!)) this.macdLine.update({ time, value: m.macd[index]! })
+    if (!Number.isNaN(m.signal[index]!)) this.signalLine.update({ time, value: m.signal[index]! })
+    const h = m.hist[index]!
+    if (!Number.isNaN(h)) {
+      this.macdHist.update({
+        time,
+        value: h,
+        color: h >= 0 ? this.colors.bullFill : this.colors.bearFill,
+      })
     }
   }
 
@@ -513,8 +574,8 @@ export class ChartController {
     const data = this.feed.data()
     const bar = data[index]
     if (!bar) return null
-    const m = this.macdValues
-    const r = this.rsiValues?.[index]
+    const m = this.macdState
+    const r = this.rsiState?.values[index]
     const mv = m?.macd[index]
     const sv = m?.signal[index]
     const hv = m?.hist[index]
@@ -542,6 +603,22 @@ export class ChartController {
       else hi = mid - 1
     }
     return -1
+  }
+
+  /** The bar containing `time`: the last bar that opens at or before it, or -1. */
+  private indexAtOrBefore(time: number): number {
+    const data = this.feed.data()
+    let lo = 0
+    let hi = data.length - 1
+    let found = -1
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if (data[mid]!.time <= time) {
+        found = mid
+        lo = mid + 1
+      } else hi = mid - 1
+    }
+    return found
   }
 
   private stats(): SummaryStats | null {
@@ -607,16 +684,21 @@ export class ChartController {
     this.refreshSnapshots()
   }
 
-  /** Moves the crosshair to a bar, scrolling it into view (keyboard, and synced charts). */
-  showCursorAt(time: number) {
-    const index = this.indexOfTime(time)
+  /**
+   * Moves the crosshair to the bar that contains `time` (the last bar opening at or before it),
+   * so charts on other timeframes can follow one crosshair. The view scrolls to the bar only with
+   * `scroll: true` (the keyboard); synchronised charts leave their view alone.
+   */
+  showCursorAt(time: number, { scroll = false }: { scroll?: boolean } = {}) {
+    if (this.destroyed) return
+    const index = this.indexAtOrBefore(time)
     const bar = this.feed.data()[index]
-    if (!bar || this.destroyed) return
+    if (!bar) return
     this.keyboardCursor = true
     this.cursorTime = bar.time
     this.crosshairPrice = null
     this.chart.setCrosshairPosition(bar.close, bar.time, this.candles)
-    const range = this.chart.timeScale().getVisibleLogicalRange()
+    const range = scroll ? this.chart.timeScale().getVisibleLogicalRange() : null
     if (range) {
       const delta =
         index < range.from + 1
@@ -657,15 +739,8 @@ export class ChartController {
           from === -1 ? data.length - 1 : Math.min(data.length - 1, Math.max(0, from + action.step))
         const bar = data[next]
         if (!bar) return
-        this.showCursorAt(bar.time)
-        this.onAnnounce(
-          describeBar(
-            bar,
-            data[next - 1]?.close ?? null,
-            this.config.decimals,
-            this.config.timeframe,
-          ),
-        )
+        this.showCursorAt(bar.time, { scroll: true })
+        this.announce(next)
         return
       }
       case 'pan': {
@@ -683,18 +758,33 @@ export class ChartController {
         return
       }
       case 'home': {
+        if (data.length === 0) return
         const range = time.getVisibleLogicalRange()
         const visible = range ? range.to - range.from : 50
         time.setVisibleLogicalRange({ from: 0, to: visible })
+        this.showCursorAt(data[0]!.time)
+        this.announce(0)
         return
       }
       case 'end':
+        if (data.length === 0) return
         time.scrollToRealTime()
+        this.showCursorAt(data[data.length - 1]!.time)
+        this.announce(data.length - 1)
         return
       case 'escape':
         this.clearCursor()
         return
     }
+  }
+
+  private announce(index: number) {
+    const data = this.feed.data()
+    const bar = data[index]
+    if (!bar) return
+    this.onAnnounce(
+      describeBar(bar, data[index - 1]?.close ?? null, this.config.decimals, this.config.timeframe),
+    )
   }
 
   // ---- older history -------------------------------------------------------------------------

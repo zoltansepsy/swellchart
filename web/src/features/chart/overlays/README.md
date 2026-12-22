@@ -30,7 +30,9 @@ with `useMemo`), which also detaches it on unmount and passes colour changes to 
 4. Register what the chart's DOM needs:
    - `useReadoutSlot('invalidation' | 'target' | 'gap', (ref) => ({ price, label? }) | null)`: the
      readout shows the level and its signed distance from `ref` (the crosshair's price, else the
-     current price).
+     current price). Providers are kept per caller (slot and owner), so a CME-gap overlay and an FVG
+     overlay can both fill `'gap'`: the readout shows the nearest level, and unmounting one removes
+     only its own provider.
    - `usePriceTags(owner, tags)`: price-scale tags. Priorities: invalidation 40, nearest gap 30,
      targets 20 and 19, plan levels 10. The layer merges equal prices, keeps only as many tags as
      fit, and Lightweight Charts' `alignLabels` stacks the rest around the current price.
@@ -58,4 +60,6 @@ with `useMemo`), which also detaches it on unmount and passes colour changes to 
 
 Each `PriceChart` makes its own `ChartController` and its own store, registries and tag layer, so
 several charts can sit side by side. `controller.showCursorAt(time)` moves one chart's crosshair to
-a time (and scrolls it into view): call it from the others' crosshair callbacks to synchronise them.
+the bar that contains `time` (the last bar opening at or before it), so charts on other timeframes
+can follow one crosshair: call it from the others' crosshair callbacks. It leaves the view alone;
+pass `{ scroll: true }` (the keyboard does) to scroll the bar into view.

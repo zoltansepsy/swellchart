@@ -55,7 +55,7 @@ export function ChartView({
         panes={panes}
         liveLabel={liveLabel}
       >
-        <ChartLegend name={instrument.symbol} stream={live.status} feedStale={feedStale} />
+        <ChartLegend name={name} stream={live.status} feedStale={feedStale} />
         {overlays}
       </PriceChart>
 
@@ -81,7 +81,7 @@ export function ChartView({
       {candles.loadingOlder && (
         <div
           role="status"
-          className="absolute bottom-10 left-2 z-10 inline-flex items-center gap-2 rounded-md bg-chart-background/85 px-2 py-1 text-xs text-muted-foreground"
+          className="absolute bottom-10 left-14 z-10 inline-flex items-center gap-2 rounded-md bg-chart-background/85 px-2 py-1 text-xs text-muted-foreground"
         >
           <Loader2 className="size-3 animate-spin" aria-hidden />
           Loading older bars…
@@ -90,7 +90,7 @@ export function ChartView({
       {candles.olderError !== null && !candles.loadingOlder && (
         <div
           role="status"
-          className="absolute bottom-10 left-2 z-10 inline-flex items-center gap-2 rounded-md bg-chart-background/85 px-2 py-1 text-xs"
+          className="absolute bottom-10 left-14 z-10 inline-flex items-center gap-2 rounded-md bg-chart-background/85 px-2 py-1 text-xs"
         >
           Older bars could not be loaded
           <Button variant="outline" size="xs" onClick={candles.retry}>

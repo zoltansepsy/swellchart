@@ -19,6 +19,8 @@ export interface SummaryMeta {
   decimals: number
   /** "Prices update live." or "Prices update every minute." */
   liveLabel: string
+  /** Intraday times are shown in this zone (default: the browser's), like the readout. */
+  timeZone?: string
 }
 
 const COUNT = new Intl.NumberFormat('en-US')
@@ -34,8 +36,8 @@ export function chartSummary(
   const parts = [
     `${meta.name}, ${meta.tf} candles.`,
     stats.count === 1
-      ? `1 bar on ${formatBarTime(stats.firstTime, meta.tf, 'UTC')}.`
-      : `${COUNT.format(stats.count)} bars from ${formatBarTime(stats.firstTime, meta.tf, 'UTC')} to ${formatBarTime(stats.lastTime, meta.tf, 'UTC')}.`,
+      ? `1 bar on ${formatBarTime(stats.firstTime, meta.tf, meta.timeZone)}.`
+      : `${COUNT.format(stats.count)} bars from ${formatBarTime(stats.firstTime, meta.tf, meta.timeZone)} to ${formatBarTime(stats.lastTime, meta.tf, meta.timeZone)}.`,
   ]
   let last = `Last price ${formatPrice(stats.lastClose, decimals)}`
   if (stats.prevClose !== null && stats.prevClose !== 0) {

@@ -81,19 +81,33 @@ describe('useCandles', () => {
     expect(result.current.hasOlder).toBe(false)
   })
 
-  it('stops at 50,000 bars', async () => {
-    const big = page(5000, true)
-    mocked.mockImplementation(async () => big)
+  it('stops at exactly 50,000 bars by shortening the last page', async () => {
+    // A server that honours `limit` and `end`, with an endless past.
+    mocked.mockImplementation(async (path: string) => {
+      const params = new URL(path, 'http://x').searchParams
+      const limit = Number(params.get('limit'))
+      const end = params.get('end') ?? '2026-12-21T00:00:00Z'
+      return {
+        instrument: 'x',
+        tf: '1d',
+        candles: fixtureCandles({ count: limit, tf: '1d', end }),
+        has_more: true,
+      }
+    })
     const { result } = renderHook(() => useCandles('x', '1d', { live: true }), { wrapper })
     await waitFor(() => expect(result.current.status).toBe('success'))
-    // Pages repeat the same bars, which the merge drops; the cap counts fetched bars.
     for (let i = 0; i < 9; i++) {
       await waitFor(() => expect(result.current.hasOlder).toBe(true))
       act(() => result.current.loadOlder())
       await waitFor(() => expect(result.current.loadingOlder).toBe(false))
     }
-    await waitFor(() => expect(result.current.hasOlder).toBe(false))
-  })
+    // 1,000 + 9 × 5,000 = 46,000 loaded: one more page of 4,000, not 5,000.
+    await waitFor(() => expect(result.current.hasOlder).toBe(true))
+    act(() => result.current.loadOlder())
+    await waitFor(() => expect(result.current.history).toHaveLength(50_000))
+    expect(urls().filter((u) => u.includes('limit=4000'))).toHaveLength(1)
+    expect(result.current.hasOlder).toBe(false)
+  }, 60_000)
 
   it('ignores loadOlder while a page is loading', async () => {
     const first = page(10, true)
