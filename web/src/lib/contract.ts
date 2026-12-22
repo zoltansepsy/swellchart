@@ -18,6 +18,14 @@ export type Pattern =
 
 export type Direction = 'up' | 'down'
 
+export type ScenarioStatus =
+  | 'candidate'
+  | 'active'
+  | 'target_hit'
+  | 'invalidated'
+  | 'completed'
+  | 'superseded'
+
 export interface WavePoint {
   ts?: string | null
   price?: number | null
@@ -62,4 +70,7 @@ export interface Scenario {
   parent_id: string | null
   children: string[]
   as_of: string
+  status?: ScenarioStatus | null
+  /** 1 = the best stored count of its timeframe; null once it left the stored set. */
+  rank?: number | null
 }
