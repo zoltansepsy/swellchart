@@ -25,7 +25,7 @@ const THEMES: Theme[] = ['dark', 'light']
 const DARK: Theme[] = ['dark']
 
 const table = async (page: Page) => {
-  await page.locator('table, ul > li > button').first().waitFor()
+  await page.locator('[data-slot="table"], ul > li > button').first().waitFor()
 }
 const curve = async (page: Page) => {
   await page.locator('figure svg path').first().waitFor()

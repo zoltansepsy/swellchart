@@ -588,7 +588,7 @@ export function seedGapQueries(client: QueryClient, opts: SeedOptions = {}): voi
 // Chart --------------------------------------------------------------------------------------
 
 /**
- * Gaps placed every 40 bars, each with a 0.4–1.2% zone. Fill state comes from scanning the later
+ * Gaps placed every 40 bars back from the newest, each with a 0.8–2.2% zone. Fill state comes from scanning the later
  * bars. The spot equivalent is the CME level minus `spotBasis`.
  */
 export function chartGapFixtures(o: {
@@ -607,7 +607,6 @@ export function chartGapFixtures(o: {
   const fvgs: Gap[] = []
   const last = bars.at(-1)
   if (!last) return { cme, fvgs }
-  const spacing = Math.max(4, Math.floor((bars.length - 20) / Math.max(count, 1)))
   const scan = (from: number, target: number, up: boolean) => {
     let peak = 0
     for (let j = from + 1; j < bars.length; j++) {
@@ -618,10 +617,11 @@ export function chartGapFixtures(o: {
     return { filledAt: null, pct: peak }
   }
   for (let n = 0; n < count; n++) {
-    const i = Math.min(bars.length - 3, 10 + n * spacing)
+    const i = bars.length - 4 - n * 40
+    if (i < 1) break
     const bar = bars[i]!
     const up = n % 2 === 0
-    const zoneSize = bar.close * (0.004 + ((n * 37) % 8) / 1000)
+    const zoneSize = bar.close * (0.008 + ((n * 37) % 8) / 500)
     const target = up ? bar.close - zoneSize : bar.close + zoneSize
     const low = Math.min(target, bar.close)
     const high = Math.max(target, bar.close)
@@ -669,10 +669,9 @@ export function chartGapFixtures(o: {
       }),
     )
   }
-  const fvgTotal = fvgCount
-  const fvgSpacing = Math.max(3, Math.floor((bars.length - 20) / Math.max(fvgTotal, 1)))
-  for (let n = 0; n < fvgTotal; n++) {
-    const i = Math.min(bars.length - 3, 8 + n * fvgSpacing)
+  for (let n = 0; n < fvgCount; n++) {
+    const i = bars.length - 4 - n * 12
+    if (i < 1) break
     const bar = bars[i]!
     const up = n % 3 !== 0
     const mid = bar.close

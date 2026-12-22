@@ -62,7 +62,7 @@ function Layers({ approximate, pivots }: { approximate: boolean; pivots: boolean
     [approximate, decimals],
   )
   const fvgs = useMemo(() => fvgBands(fixtures.fvgs, { tf: TF, decimals }), [decimals])
-  const marks = useMemo(() => pivotMarks(fixturePivots(daily, TF).levels[0]), [])
+  const marks = useMemo(() => pivotMarks(fixturePivots(daily, TF, 0.035).levels[0]), [])
   const price = store.getState().latest?.bar.close ?? daily.at(-1)!.close
   return (
     <>
@@ -95,7 +95,7 @@ function Layers({ approximate, pivots }: { approximate: boolean; pivots: boolean
       {pivots && (
         <PivotLayer
           marks={marks}
-          summary={pivotSummary(fixturePivots(daily, TF).levels[0], decimals)}
+          summary={pivotSummary(fixturePivots(daily, TF, 0.035).levels[0], decimals)}
         />
       )}
     </>
