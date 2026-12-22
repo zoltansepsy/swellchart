@@ -27,7 +27,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   skipped. It marks every handled event (`alert_event_done`) in the same transaction that writes
   its alerts, and reads every unmarked event above a floor; the floor moves to the newest event
   marked more than 30 minutes ago. Events older than an hour are marked without alerts, so a
-  worker that was down does not flood chats. Events before this migration are never alerted.
+  worker that was down does not flood chats. A gap event is also old when its gap formed or
+  filled more than 24 hours ago (`formed_at`, `filled_at`): its row is as new as the run that
+  found the gap. That limit is wider than an hour because CME bars come from a historical API
+  whose delay we have not measured; an hour could drop every CME gap alert. The worker logs a
+  warning with the number of events skipped for age. Events before this migration are never alerted.
   Supabase Realtime was not used: the worker reads Postgres directly, and a polled outbox survives
   restarts.
 - **Delivery is at-least-once at Telegram's edge.** Alerts are rows (pending, sending, sent,
@@ -36,17 +40,28 @@ Newest first. Each entry says what was decided, why, and what would change it.
   alert is not. Retries: Telegram's `retry_after` on 429; 10 s, 30 s, 2 min, 10 min and 30 min on
   network and 5xx errors, then failed after 6 attempts; 403 marks the chat blocked. Rate limits: one
   message a second per chat and 25 a second overall. All of a user's due alerts go in one message
-  (split at 4,096 characters); one delivered more than 2 minutes late shows when it happened.
+  (split at 4,096 characters); one delivered more than 2 minutes late shows when it happened. If
+  Telegram rejects a joined message, its alerts go one by one, so only the bad one fails.
+- **No chat holds up the others.** Chats take turns, one message each, and a chat gets at most 4
+  messages a run; the rest wait for the next. A 429 is never slept through: the chat's waiting
+  alerts move to the end of the back-off and count no attempt. Telegram does not say whether a
+  429 is for one chat or the whole bot, so a second chat limited while another still is pauses all
+  sending for that long. The bot waits for a rate-limit slot only to confirm a link or unlink;
+  other replies are dropped when the slot is taken, and a chat that is not linked is answered
+  only on `/start` and `/status`.
 - **Routing.** Plan alerts (new plan = event `proposed`; entry zone = event `armed`, #25's "entry
   reached") go only to the plan's user, and only while the plan is still open; a plan armed when it
   is made gives one alert. Scenario and target alerts go to the followers of the count's
   instrument, and for the BTC wave series also to the followers of the plan instrument (as #25 plans
   for either). Gap and proximity alerts go to the followers of the gap's market. Feed stale and
   recovered alerts go to admins, ignore quiet hours and are never paused. Only linked chats of
-  members who have replaced their one-time password get alerts. A user whose stored settings no
+  members who have replaced their one-time password get alerts; this is checked again when sending,
+  so an alert queued before a password reset waits until the new password is replaced. A user whose stored settings no
   longer validate gets only the admin feed alerts.
 - **Which events alert.** Invalidated counts ranked within `alerts.scenario_invalidated_top_n`
-  (default 2) when they ended (the `last_rank` of the scenario event); superseded counts do not.
+  (default 2) when they ended (the `last_rank` of the scenario event); superseded counts do not,
+  nor does a count that had already left the list before its level was crossed (the event's
+  `was_current` is false).
   Target zones of counts ranked within the shown five (`waves.shown_per_timeframe`), one alert per
   zone. Gap formed, partly filled and filled; revised, removed and reopened do not. Expired,
   dismissed, taken and closed plans do not. No heartbeat alert from the worker itself: see the
@@ -55,9 +70,15 @@ Newest first. Each entry says what was decided, why, and what would change it.
   needs them. FVGs still raise none. Minor gap alerts also need the new-gap or gap-filled switch.
 - **Dedupe:** identical means the same user and the same key (`plan:{id}:proposed`, `gap:{id}:filled`,
   `gap_near:{id}`, `feed:{instrument}:stale`, …) within the user's repeat window (30 minutes). The
-  duplicate is stored as suppressed, so Settings can say why it was not sent.
+  duplicate is stored as suppressed, so Settings can say why it was not sent. Feed alerts follow
+  the feed's state instead: a new one replaces the one still waiting; it is dropped only if the
+  member's last message already says the same, within the window; otherwise it goes a window after
+  the last message saying the same. A flapping feed so sends at most one of each per window, and
+  the last state always arrives.
 - **Quiet hours follow the wall clock** in the user's time zone. A held alert is delivered when they
-  end, with the others held overnight in one message. On a spring-forward night whose end time is
+  end, with the others held overnight in one message. They are checked again when sending, for
+  alerts that a stale feed or a retry would bring into them. Feed alerts and the test alert, which
+  the member has just asked for, are never held. On a spring-forward night whose end time is
   skipped they end at the jump; on a fall-back night the repeated part of the window is quiet
   twice.
 - **Stale feeds pause alerts.** Each alert lists the feeds it depends on (a plan's perpetual and
@@ -67,7 +88,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Gap proximity** is measured as the gap ledger's distance: |fill target − price| ÷ price, on the
   gap's own CME series (the newest non-spike 1m close), for open and partly filled computed primary
   gaps of BTC. State is per user and gap (a row means fired, not re-armed). A re-arm distance below
-  the near distance is treated as equal to it. The first run after a deploy alerts once for a gap
+  the near distance is treated as equal to it. Every fired row re-arms against the price, also
+  while its member is unlinked or has the alert off. The first run after a deploy alerts once for a gap
   already near.
 - **Links** go to the screen (`/plans?plan=`, `/scenarios?scenario=`, `/gaps?gap=`, `/chart?instrument=`,
   `/settings/telegram`) on `WEB_APP_URL`, a new worker variable; without it alerts have no link. The
@@ -91,8 +113,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   `alert` becomes an outbox (status, reason, message, link, feeds, delivery columns, checks
   mirrored in `domain.py`, a unique key per event, user and key).
 - **Found while building.** The plan stores always return `armed_on_creation` as false, so a plan
-  armed when it was made is recognised by `armed_at = created_at`. An event whose payload cannot be
-  read is logged and marked handled instead of stalling every later one. Target events of one zone
+  armed when it was made is recognised by `armed_at = created_at`. An event whose payload, plan or
+  scenario cannot be read is logged and marked handled instead of stalling every later one; a
+  database connection error or timeout leaves the batch to be retried. Target events of one zone
   in one batch give one alert. Unlink in Settings also deletes the user's unused link codes, so a
   code asked for earlier cannot link again. A single alert too long for one Telegram message is sent
   as its summary. The proximity message names the gap "session" or "maintenance": the ledger's row

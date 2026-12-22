@@ -139,11 +139,14 @@ Set up:
    its updates.
 3. Each member opens Settings › Telegram, presses "Link Telegram" and starts the bot from the link,
    or sends it `/start <code>`. Codes work once, for 15 minutes. `/status` shows the link, `/stop`
-   removes it.
+   removes it. The bot answers a chat that is not linked only on `/start` and `/status`.
 
 Each member chooses in Settings › Alerts what they are told (new gaps, gap fills, price near a gap,
 scenario invalidations and targets, new plans and entries, feed problems for admins), the quiet
-hours (alerts are held and sent when they end) and the window in which a repeat is not sent again.
+hours (alerts are held and sent when they end, also those delayed into them by a stale feed or a
+retry; only feed alerts and the test alert are not held) and the window in which a repeat is not
+sent again. A feed that keeps flapping sends at most one "stale" and one "live again" per window,
+and the last state always arrives.
 The worker checks for events every 5 seconds and for price near an open BTC gap every minute.
 Alerts that depend on a stale feed wait until it is live again, or are dropped after 6 hours. Settings
 › Telegram lists the recent alerts and what happened to each.
@@ -243,8 +246,8 @@ restart.
 
 After a `cme backfill`, run the history once (it writes no events, and by default stops 7 days before the
 newest bar: the worker owns that window). Run it before the worker with this code is first deployed,
-or the worker's first run writes a `formed` event for every gap of the past 7 days (events older
-than an hour are not alerted):
+or the worker's first run writes a `formed` event for every gap of the past 7 days (of those, only
+gaps formed in the past 24 hours are alerted):
 
 ```sh
 cd backend
