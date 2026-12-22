@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import combinations
 
 from swellchart.domain import Direction, Pattern, PivotKind
 from swellchart.settings import PriceScale
@@ -80,3 +81,41 @@ def mirror_linear(count: WaveCount, c: float) -> WaveCount:
     direction = DOWN if count.direction is UP else UP
     pts = tuple(Point(p.ts, c - p.price, other(p.kind), p.confirmed_at) for p in count.points)
     return WaveCount(count.pattern, direction, pts, count.scale, count.last_in_progress)
+
+
+# ---- brute-force oracles for the subwave fits (oriented legs, no cleverness) ----
+
+
+def brute_five(y: Sequence[float]) -> bool:
+    n = len(y) - 1
+    for i1, i2, i3, i4 in combinations(range(1, n), 4):
+        if (i1 % 2, i2 % 2, i3 % 2, i4 % 2) != (1, 0, 1, 0):
+            continue
+        y0, y1, y2, y3, y4, y5 = y[0], y[i1], y[i2], y[i3], y[i4], y[n]
+        if not (y2 > y0 and y1 > max(y0, y2) and y3 > y1 and y3 > y2):
+            continue
+        if not (y4 > y1 and y4 < y3 and y5 > y4 and y5 > y3):
+            continue
+        if y3 - y2 < y1 - y0 and y3 - y2 < y5 - y4:
+            continue
+        return True
+    return False
+
+
+def brute_three(y: Sequence[float], flat: bool, min_b: float = 0.9) -> bool:
+    n = len(y) - 1
+    for i1, i2 in combinations(range(1, n), 2):
+        if i1 % 2 != 1 or i2 % 2 != 0:
+            continue
+        y0, y1, y2, y3 = y[0], y[i1], y[i2], y[n]
+        if y1 <= y0:
+            continue
+        if flat:
+            if y2 >= y1 or y3 <= y2:
+                continue
+            b = (y1 - y2) / (y1 - y0)
+            if min_b * (1 - 1e-9) <= b <= 1.382 * (1 + 1e-9):
+                return True
+        elif y0 < y2 < y1 and y3 > y1:
+            return True
+    return False
