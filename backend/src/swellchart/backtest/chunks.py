@@ -51,7 +51,5 @@ def bar_closes(
     for tf in timeframes:
         opens = market.frame(instrument_id, tf)["ts_open"]
         duration = DURATION[tf]
-        out.extend(
-            (ts + duration, tf) for ts in opens.to_list() if start < ts + duration <= end
-        )
+        out.extend((ts + duration, tf) for ts in opens.to_list() if start < ts + duration <= end)
     return sorted(out, key=lambda c: (c[0], ORDER.index(c[1])))
