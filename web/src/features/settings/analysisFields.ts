@@ -274,6 +274,38 @@ export const ANALYSIS_PAGES: FormPage[] = [
         ],
       },
       {
+        title: 'Live feeds',
+        fields: [
+          {
+            path: 'data.live_overlap_minutes',
+            label: 'Live overlap',
+            help: 'Each poll re-requests this many stored minutes, so a revised or late minute is stored again.',
+            kind: 'integer',
+            unit: 'min',
+            ge: 0,
+            le: 60,
+          },
+          {
+            path: 'data.hole_check_hours',
+            label: 'Hole check window',
+            help: 'Every 10 minutes the worker re-fetches the missing minutes of this trailing window once.',
+            kind: 'integer',
+            unit: 'hours',
+            ge: 1,
+            le: 336,
+          },
+          {
+            path: 'data.dispatch_settle_seconds',
+            label: 'Settle time before analysis',
+            help: "Wait after a bar closes so the other venue's same minute is in first.",
+            kind: 'number',
+            unit: 's',
+            ge: 0,
+            le: 120,
+          },
+        ],
+      },
+      {
         title: 'Data quality',
         fields: [
           {

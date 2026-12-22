@@ -138,6 +138,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The worker now needs `DATABASE_URL`.** Before #9 it only pinged its heartbeat.
 - **Owner questions settled with the defaults.** Run the first full backfill once per environment.
   Only the latest mark price is stored (no 1m mark-price bars).
+
 ## 2026-12-21 · Settings screen (UI·2, #13)
 
 - **No separate mockup** (decided by the orchestrator): the screen is designed from the spec, the
