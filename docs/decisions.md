@@ -422,9 +422,9 @@ are the planner's, in place until the owner changes them.
     `volume`, `confirm`) and against live `/v5/market/kline` data: the `W` bar opens Monday 00:00 UTC,
     like ours, so 1w is streamed too. Acks and pongs have no kline topic and are ignored.
   - CME and Bitstamp stay on "Closed bars" (polled every minute).
-  Reconnects back off from 1 s to 30 s with jitter; 30 s without a kline counts as a dead socket; a
-  tab hidden for 60 s closes the socket and showing the tab reopens it; after any reconnect the recent
-  bars are refetched. Trade streams were rejected (tens of messages a second on a phone).
+    Reconnects back off from 1 s to 30 s with jitter; 30 s without a kline counts as a dead socket; a
+    tab hidden for 60 s closes the socket and showing the tab reopens it; after any reconnect the recent
+    bars are refetched. Trade streams were rejected (tens of messages a second on a phone).
 - **Indicators are computed in the browser**, with the same TradingView definitions as
   `swellchart/indicators.py` (EMA/RMA seeded with the mean; RSI 50 on a flat market) and the same
   test vectors. They include the forming bar and cover only the loaded bars, so values near the
@@ -458,17 +458,48 @@ are the planner's, in place until the owner changes them.
 - **The API compresses responses over 1 kB** (gzip): a synthetic 5,000-bar 15m page drops from about
   815 kB to 117 kB.
 - **Performance, measured** with `pnpm perf:chart` (Docker, headless Chromium with software
-  rendering, 1440×900, 50,000 15m bars, all panes on, conflation on): first full `setData` (candles,
-  volume, RSI, MACD) 551 ms; a 5,000-bar prepend (full resync of 55,000 bars) 975 ms; scripted pan
-  and zoom for 5 s: median frame 16 ms, p95 22 ms, 5 of 286 frames over 25 ms, one 209 ms long task
-  (the prepend's neighbour). That meets 60 fps (median at the 16.7 ms vsync interval) in this
-  environment; the two full-resync costs are the weak spot and would be the first thing to optimise
-  (for example appending older bars to the indicator series in chunks) if loading older history on
-  a slow phone feels janky.
-- **The chart stays lazy:** a unit test (`src/test/bundle.test.ts`) fails if the shell, stores or lib
-  import the chart, Lightweight Charts or the price streams. Main bundle 282.13 kB gzipped before,
-  282.84 kB after (+0.7 kB: the new store field, tokens and the banner id); chart chunk 53.6 kB →
-  68.5 kB.
+  rendering on a shared 2-core-class VPS, 1440×900, 55,001 15m bars after a 5,000-bar prepend, all
+  panes on, conflation on). The bench pans every frame, zooms from 12 px down to 0.5 px a bar (the
+  conflated range) and holds there, and feeds a live tick every 10 frames (a new bar every 120).
+  Latest run: first full `setData` (candles, volume, RSI, MACD) 572 ms, indicators 16 ms; the
+  prepend (full resync) 597 ms; over 5 s median frame 18 ms, p95 196 ms, 27 of 122 frames over
+  25 ms; at under 1 px a bar (63 frames) median 20 ms, p95 190 ms, 18 over 25 ms; 12 live ticks
+  averaged 19 ms (max 40 ms); 15 long tasks totalling 2.4 s. Earlier, easier bench (no 0.5 px
+  segment, no ticks): median 16 ms, p95 22 ms. So **panning with live ticks at under 1 px a bar is
+  not 60 fps in software rendering** (median about 20 ms, p95 about 190 ms, which comes from
+  conflated rendering of 55,000 bars plus a tick every 10 frames). The recorded gate is a median
+  of at most 18 ms overall and 25 ms zoomed out. `precomputeConflationOnInit` was tried and did
+  not help. If it matters on real devices the next steps are to cap the visible range when
+  zoomed out or to resample to a coarser timeframe instead of conflating.
+- **Patching an older bar** (a revised closed bar, not the tail) re-sets the whole series, because
+  `update(bar, true)` throws while conflation is active (bar spacing under 1/devicePixelRatio).
+  Tail changes and appends use plain `update`. RSI and MACD are recomputed incrementally from the
+  first changed bar (state per bar), and fully only on a full sync or a non-tail change. Tests
+  cover a patch of an older bar with a mocked series that throws like the real one, and a story
+  plus a Playwright check patch an older bar at 0.5 px spacing without error.
+- **Route errors stay inside the shell:** the shell route has an `errorElement` (a designed error
+  state with a reload button), so a screen that throws does not replace the whole app.
+- **The market button and the legend show the venue** ("BTCUSDT · Binance spot", "BTCUSDT · Bybit
+  perp"), because the same symbol is a different series on each.
+- **The summary uses the browser time zone**, like the reading cursor (`describeBar`).
+- **Home and End** move the reading cursor to the first and last loaded bar and announce it.
+- **Readout slots are keyed by slot and owner**; the legend shows the nearest level across all
+  providers of a slot; an unmounting overlay removes only its own provider.
+- **`showCursorAt(time, {scroll})`** finds the bar containing the time (the last bar at or before
+  it); it scrolls only when `scroll: true` (arrow keys), so overlays cannot move the view.
+- **Older-bars chips sit clear of the TradingView logo**, and the price pane's top margin follows
+  the legend's measured height (ResizeObserver), so the newest candles never sit under a taller
+  legend. RSI and MACD scale margins keep the axis in 0 to 100 and the bottom label unclipped.
+- **The 50,000-bar cap is exact:** the last older page asks for `min(4000, 50000 - loaded)` bars.
+- **A stream opened in a hidden tab pauses** straight away (the visibility handler runs once
+  after it is registered).
+- **Known limitation:** on intraday timeframes the axis day label (for example "23 Dec") appears
+  at UTC midnight, because Lightweight Charts weights ticks by UTC dates while we format ticks in
+  the browser's zone; for non-UTC users the label can sit a few hours off local midnight.
+- **The chart stays lazy:** a unit test (`src/test/bundle.test.ts`) walks the static import graph from `main.tsx`
+  (stopping at dynamic `import()`) and fails if it reaches Lightweight Charts, `features/chart` or
+  the price streams; a synthetic graph test shows it reports the chain. Main bundle 282.13 kB gzipped before,
+  283.78 kB after rebasing on the settings screen; chart chunk 53.6 kB → 69.2 kB.
 - **Deviation from the plan's screenshot recipe:** the screenshot helper does not move the mouse to
   (0, 0): Playwright's mouse starts without hovering, and moving it there drew a crosshair.
 
@@ -620,7 +651,7 @@ are the planner's, in place until the owner changes them.
   fix ("Fix 1 field on Waves"). A field disabled by its switch (`enabledWhen`) is not checked and
   its edit is not sent.
 - **The plan instrument and the BTC wave series must be watched instruments:** `PUT
-  /analysis-settings` refuses (422, at `data.plan_instrument` or `data.wave_series_btc`) a key that
+/analysis-settings` refuses (422, at `data.plan_instrument` or `data.wave_series_btc`) a key that
   is not watched, and the UI offers only watched instruments for those two fields (all instruments
   for `data.wave_series_btc_history`). Together with the 409 on unwatching, the two can never
   disagree.
@@ -846,17 +877,18 @@ are the planner's, in place until the owner changes them.
     - Multiplier 1 for all three.
   - CME tick sizes and contract units, from CME's published contract specifications:
 
-    | Contract | Tick | Contract unit (multiplier) |
-    | --- | --- | --- |
-    | BTC | $5 per bitcoin | 5 |
-    | MBT | $5 per bitcoin | 0.1 |
-    | ES | 0.25 index points | 50 |
-    | NQ | 0.25 index points | 20 |
-    | GC | $0.10 per troy ounce | 100 |
-    | CL | $0.01 per barrel | 1,000 |
+    | Contract | Tick                 | Contract unit (multiplier) |
+    | -------- | -------------------- | -------------------------- |
+    | BTC      | $5 per bitcoin       | 5                          |
+    | MBT      | $5 per bitcoin       | 0.1                        |
+    | ES       | 0.25 index points    | 50                         |
+    | NQ       | 0.25 index points    | 20                         |
+    | GC       | $0.10 per troy ounce | 100                        |
+    | CL       | $0.01 per barrel     | 1,000                      |
 
     cmegroup.com refused scripted requests (HTTP 403), so recheck these against Databento's
     `definition` records (`min_price_increment`, unit of measure) in #10.
+
   - CME continuous series are keyed `<root>@cme-continuous`: BTC, MBT, ES, NQ, GC, CL. The roll
     rule (a calendar front month, matching TradingView's BTC1!) is #10's choice.
   - `watched` is false for Bitstamp (history for the wave series) and MBT (fill-in only).
@@ -874,6 +906,7 @@ are the planner's, in place until the owner changes them.
   - duplicates keep the last row
 
   Rejected bars are logged, never stored, so they become holes and get the one re-fetch.
+
 - **Spike rule.** "Range" is h − l of the bar. The comparison is with ATR(14) of the same 1m series
   up to the previous bar, and spike bars never update that ATR, so one bad print cannot hide the
   next.
@@ -914,7 +947,7 @@ are the planner's, in place until the owner changes them.
   - Hours come from `trading_hours_for`: crypto spot and perpetuals are 24/7; CME instruments have
     no checks until #15 links their session profiles.
 - **`health` event payload:** `{"kind": "feed", "instrument", "status": "live" | "stale",
-  "last_bar_close", "since"}`, with `ref_id` the instrument key and `user_id` null.
+"last_bar_close", "since"}`, with `ref_id` the instrument key and `user_id` null.
 - **`/instruments` also returns `feed_status` and `last_bar_close`**, so the stale banner has a
   state at page load.
 - **`/candles` semantics.** `start` is inclusive and `end` exclusive. The response holds the latest
