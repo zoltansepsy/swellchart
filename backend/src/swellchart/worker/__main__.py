@@ -2,22 +2,25 @@
 
 One process with APScheduler (spec: Stack): the live crypto feeds, funding and risk tiers, stale
 checks and the bar-close dispatch (see `swellchart.worker.jobs`), and, with DATABENTO_API_KEY set,
-the 15-minute CME poll (`swellchart.worker.cme_jobs`) with session gap detection after each poll
-(`swellchart.gaps.job`), so it needs DATABASE_URL. The CME session calendar is loaded at start: a
-migration that changes the sessions needs a worker restart. The worker also pings the
-dead-man's-switch every minute, so a crashed worker cannot silence its own warning (spec: Alerts).
-Run exactly one replica: the dispatcher's queue lives in memory.
+the 15-minute CME poll (`swellchart.worker.cme_jobs`) with session gap detection and fill tracking
+after each poll (`swellchart.gaps.job`, `swellchart.gaps.fill_tracker`), so it needs DATABASE_URL.
+The CME session calendar is loaded at start: a migration that changes the sessions needs a worker
+restart. The worker also pings the dead-man's-switch every minute, so a crashed worker cannot
+silence its own warning (spec: Alerts). Run exactly one replica: the dispatcher's queue lives in
+memory.
 """
 
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 import httpx
 from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from swellchart.data.backfill import utcnow
+from swellchart.data.cme_live import CmePollReport
 from swellchart.data.cme_store import PostgresCmeStore
 from swellchart.data.exchanges import ExchangeClient
 from swellchart.data.hours import trading_hours_for
@@ -26,6 +29,8 @@ from swellchart.data.session_store import load_session_calendar
 from swellchart.data.sessions import SessionCalendar
 from swellchart.data.store import PostgresCandleStore
 from swellchart.env import get_env
+from swellchart.gaps.fill_store import PostgresFillStore
+from swellchart.gaps.fill_tracker import FillTracker, GapFillJob
 from swellchart.gaps.job import SessionGapDetector, SessionGapJob, StoreMinutes
 from swellchart.gaps.store import PostgresGapStore
 from swellchart.worker.cme_jobs import (
@@ -80,7 +85,8 @@ def session_calendar() -> SessionCalendar | None:
 
 def cme_worker(market: MarketWorker, calendar: SessionCalendar | None) -> CmeWorker | None:
     """The CME poll, when DATABENTO_API_KEY is set. Built before the dispatcher catches up, so
-    its lanes are caught up too. With a session calendar, session gaps run after each poll."""
+    its lanes are caught up too. After each poll, session gaps run (with a session calendar) and
+    then every gap's fill state is brought up to the poll's end."""
     key = databento_key(get_env())
     if key is None:
         log.info("CME polling off: DATABENTO_API_KEY is not set")
@@ -88,7 +94,7 @@ def cme_worker(market: MarketWorker, calendar: SessionCalendar | None) -> CmeWor
     from swellchart.data.databento_client import make_databento_client  # heavy import
 
     candles, cme = PostgresCandleStore(), PostgresCmeStore()
-    after_poll = None
+    gap_poll = None
     if calendar is not None:
         detector = SessionGapDetector(
             calendar,
@@ -98,7 +104,16 @@ def cme_worker(market: MarketWorker, calendar: SessionCalendar | None) -> CmeWor
             load_analysis_settings,
             candles.instruments,
         )
-        after_poll = SessionGapJob(detector, candles.instruments()).after_poll
+        gap_poll = SessionGapJob(detector, candles.instruments()).after_poll
+    fill_job = GapFillJob(
+        FillTracker(PostgresFillStore(), StoreMinutes(candles), candles), candles.instruments()
+    )
+
+    def after_poll(reports: list[CmePollReport], now: datetime) -> None:
+        if gap_poll is not None:
+            gap_poll(reports, now)
+        fill_job.after_poll(reports, now)
+
     return build_cme_worker(
         candles,
         cme,
