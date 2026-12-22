@@ -98,6 +98,14 @@ Run the first full backfill once per environment (one to two hours; until the 1m
 addresses (HTTP 451; set `BINANCE_API_URL=https://data-api.binance.vision` if only Binance fails) and
 Bybit reportedly does too. Check with `swellchart-data check` after deploying.
 
+## Wave counts
+
+For each timeframe of the instruments in `waves.instruments` (default: `BTCUSDT@binance-spot`), the
+`waves` pipeline step searches Elliott wave counts over the swing pivots after every closed bar and
+stores the best 20 as append-only snapshots (`scenario`, `scenario_head`, `scenario_event`). Read
+them with `GET /scenarios?instrument=...&tf=...` and `GET /scenarios/{id}`. A full search is capped
+at 5 s per instrument and timeframe.
+
 ## CME futures (Databento)
 
 With `DATABENTO_API_KEY` set, the worker also polls Databento's historical API every 15 minutes (at :02,
