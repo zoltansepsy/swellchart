@@ -714,8 +714,30 @@ does not. **This is not met.**
   as a suffix extreme except a running triangle whose B undercuts its start, which, like an
   expanded flat, is found only while its start is still one. What would change it: calibration
   showing such counts missed.
-- **Settings.** `waves.diagonals`, `waves.triangles`, `waves.combinations` (on), and
-  `waves.pattern_beam_width` (50) in the Settings screen (Waves › Search).
+- **Settings.** `waves.triangles` (on), `waves.diagonals` and `waves.combinations` (both **off**
+  by default), and `waves.pattern_beam_width` (50) in the Settings screen (Waves › Search). The
+  acceptance gates, property tests and rigs switch all three families on.
+- **Why diagonals and combinations are off.** Both miss the spec's "top 3 in at least 70% of
+  runs" (28 of 40; see the rates under "Acceptance"), so they stay off until calibration (M7) or
+  until the owner switches them on. Triangles meet it, except where wave E is often no pivot
+  (legs 62%), and the thrust setup (#66) needs them. Settings stored before this have no value for
+  the three, so these defaults apply to them.
+
+  First place, by family (400 runs at the acceptance noise: 200 impulses cut in wave 5, 100
+  zigzags, 100 flats; conflicts and the summary read first place; nothing was tuned to these
+  numbers):
+
+  | Families on | First place | Top 3 | Stored | Impulse first / top 3 / stored (of 200) | Zigzag first (of 100) | Flat first (of 100) |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | none | 218 | 353 | 399 | 68 / 153 / 199 | 94 | 56 |
+  | diagonals only | 218 | 353 | 399 | 68 / 153 / 199 | 94 | 56 |
+  | triangles only | 207 | 346 | 394 | 58 / 146 / 194 | 94 | 55 |
+  | combinations only | 213 | 353 | 398 | 68 / 153 / 198 | 94 | 51 |
+  | all | 203 | 346 | 394 | 58 / 146 / 194 | 94 | 51 |
+
+  Zigzags and flats are top 3 and stored in all 100 in every row. What it shows, in these runs:
+  diagonals cost the v1 counts nothing; combinations cost flats 5 of 100 first places; triangles,
+  which stay on, cost impulses 10 of 200.
 - **Ranking and twins.** By score, so rank 1 is always the count with the highest relative
   likelihood. Only equal scores (to 1e-9, float noise) fall back to: a complete count before one
   with a wave in progress, then the one that explains more pivots, the coarser level, the
@@ -750,22 +772,6 @@ does not. **This is not met.**
   noise level, main against this change): ratio noise 0.10 / path noise 0.20: top 5 270 → 266,
   stored 349 → 343. Ratio 0.15 / path 0.10: top 5 223 → 221, stored 321 → 309. Most of the
   stored loss is an impulse cut at wave 4, pushed below rank 20 by complete combinations.
-- **First place, by family** (400 runs at the acceptance noise: 200 impulses cut in wave 5,
-  100 zigzags, 100 flats; conflicts and the summary read first place). For the owner, who
-  decides which families are on by default; all three are on now, and nothing was tuned to
-  these numbers.
-
-  | Families on | First place | Top 3 | Stored | Impulse first / top 3 / stored (of 200) | Zigzag first (of 100) | Flat first (of 100) |
-  | --- | --- | --- | --- | --- | --- | --- |
-  | none | 218 | 353 | 399 | 68 / 153 / 199 | 94 | 56 |
-  | diagonals only | 218 | 353 | 399 | 68 / 153 / 199 | 94 | 56 |
-  | triangles only | 207 | 346 | 394 | 58 / 146 / 194 | 94 | 55 |
-  | combinations only | 213 | 353 | 398 | 68 / 153 / 198 | 94 | 51 |
-  | all | 203 | 346 | 394 | 58 / 146 / 194 | 94 | 51 |
-
-  Zigzags and flats are top 3 and stored in all 100 in every row. Triangles cost impulses
-  their first place (10 of 200), combinations cost flats theirs (5 of 100), diagonals cost
-  nothing here.
 - **Acceptance.** 40 runs per rig, alternating direction, the same ZigZag thresholds and noise.
   Gate: top 3 in at least 28 of 40 where the search reaches it, else a floor a little under the
   measured rate, so that a regression shows. A finished triangle is read after a 2% turn at

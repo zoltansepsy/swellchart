@@ -95,9 +95,9 @@
       "confluence_weight_fvg": 0.5,
       "confluence_weight_higher_tf": 0.5,
       "invalidation_gap_warning_pct": 0.01,
-      "diagonals": true,
+      "diagonals": false,
       "triangles": true,
-      "combinations": true,
+      "combinations": false,
       "pattern_beam_width": 50
     },
     "gaps": {
