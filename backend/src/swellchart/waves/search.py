@@ -476,6 +476,7 @@ def _finalize(
         # A complete count describes "now" during the first leg after it: keep it, then read the
         # provisional as one more pivot.
         entries = [e for e in beam if e.complete] + stepped
+    entries.sort(key=_beam_key)  # best first, so an early stop keeps the best
     out: list[Candidate] = []
     # Many counts share a soft level: look at the bars once per level.
     crossed_cache: dict[tuple[float, str, datetime, float | None], bool] = {}

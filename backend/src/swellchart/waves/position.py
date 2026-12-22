@@ -104,7 +104,7 @@ def hard_level(count: WaveCount) -> Level:
                 pts[0].price,
                 side,
                 True,
-                "wave 2 below the start of wave 1",
+                f"wave 2 {side} the start of wave 1",
                 "invalidated",
                 start.ts,
             )
@@ -113,7 +113,7 @@ def hard_level(count: WaveCount) -> Level:
                 pts[0].price,
                 side,
                 True,
-                "wave 2 below the start of wave 1",
+                f"wave 2 {side} the start of wave 1",
                 "invalidated",
                 pts[1].ts,
             )
@@ -121,7 +121,7 @@ def hard_level(count: WaveCount) -> Level:
                 pts[2].price,
                 side,
                 False,
-                "wave 3 below the end of wave 2",
+                f"wave 3 {side} the end of wave 2",
                 "superseded",
                 start.ts,
                 fallback,
@@ -137,7 +137,7 @@ def hard_level(count: WaveCount) -> Level:
             pts[4].price,
             side,
             False,
-            "wave 5 below the end of wave 4",
+            f"wave 5 {side} the end of wave 4",
             "superseded",
             start.ts,
             fallback,
@@ -183,13 +183,13 @@ def soft_level(count: WaveCount, settings: WaveSettings) -> Level | None:
                 g.price(g.y[1] - SOFT_W2 * g.length(1)), "wave 2 deeper than 78.6% of wave 1"
             )
         if k == 3:
-            return level(pts[1].price, "wave 3 back below the end of wave 1", pts[1].price)
+            return level(pts[1].price, f"wave 3 back {_side(count)} the end of wave 1", pts[1].price)
         if k == 4:
             return level(
                 g.price(g.y[3] - SOFT_W4 * g.length(3)), "wave 4 deeper than 50% of wave 3"
             )
         if k == 5:
-            return level(pts[3].price, "wave 5 back below the end of wave 3", pts[3].price)
+            return level(pts[3].price, f"wave 5 back {_side(count)} the end of wave 3", pts[3].price)
         return None
     if count.pattern is Pattern.ZIGZAG:
         if k == 2:

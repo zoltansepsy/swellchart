@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from swellchart.data.store import get_market_reader
+from swellchart.settings import WaveSettings
 from swellchart.waves.store import MemoryScenarioStore, get_scenario_store
 from tests.conftest import Headers
 from tests.data_fakes import BINANCE, MemoryCandleStore
@@ -83,3 +84,30 @@ def test_a_scenario_with_its_history_and_events(
     assert body["events"][0]["type"] == "created"
     code, body = get(client, trader, f"/scenarios/{top['scenario_id']}", history_limit=0)
     assert code == 422
+
+
+def test_a_scenario_that_left_the_set_is_not_current_and_has_no_rank(
+    client: TestClient, harness: Harness, trader: Headers
+) -> None:
+    harness.run(IMPULSE)
+    before = {s["scenario_id"] for s in get(client, trader, tf="4h")[1]["scenarios"]}
+    assert all(s["current"] is True for s in get(client, trader, tf="4h")[1]["scenarios"])
+    harness.settings = WaveSettings(stored_per_timeframe=2)
+    harness.run(IMPULSE)
+    stored = get(client, trader, tf="4h")[1]["scenarios"]
+    assert len(stored) == 2
+    assert all(s["current"] is True and s["rank"] is not None for s in stored)
+    gone = before - {s["scenario_id"] for s in stored}
+    assert gone
+    for sid in gone:
+        code, body = get(client, trader, f"/scenarios/{sid}")
+        assert code == 200
+        assert body["scenario"]["current"] is False
+        assert body["scenario"]["rank"] is None
+        assert body["scenario"]["status"] not in ("invalidated", "superseded")
+        assert all(h["current"] is False for h in body["history"])
+    # The non-terminal status lists only hold the stored set.
+    for status in ("active", "candidate", "target_hit", "completed"):
+        listed = get(client, trader, tf="4h", status=status)[1]["scenarios"]
+        assert all(s["current"] is True for s in listed)
+        assert gone.isdisjoint(s["scenario_id"] for s in listed)

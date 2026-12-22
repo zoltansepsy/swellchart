@@ -9,6 +9,7 @@ be among the pivots of a proposing level (coarse or medium) in every run.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Protocol
 
@@ -134,12 +135,18 @@ def test_the_true_count_ranks_in_the_top_three(
     top3 = sum(1 for _, _, r, _ in measured if r is not None and r <= 3)
     total = sum(s for *_, s in measured)
     slowest = max(s for *_, s in measured)
+    groups: dict[str, Callable[[Run], bool]] = {
+        "impulse (cut at wave 5)": lambda r: r[0] == "impulse" and r[4] == 5,
+        "impulse (cut at wave 3)": lambda r: r[0] == "impulse" and r[4] == 3,
+        "zigzag": lambda r: r[0] == "zigzag",
+        "flat": lambda r: r[0] == "flat",
+    }
     per_pattern = {
         name: (
-            sum(1 for r, _, rank, _ in measured if r[0] == name and rank is not None and rank <= 3),
-            sum(1 for r, *_ in measured if r[0] == name),
+            sum(1 for r, _, rank, _ in measured if match(r) and rank is not None and rank <= 3),
+            sum(1 for r, *_ in measured if match(r)),
         )
-        for name in ("impulse", "zigzag", "flat")
+        for name, match in groups.items()
     }
     print(
         f"acceptance: top-3 {top3}/{len(measured)} {per_pattern}, "

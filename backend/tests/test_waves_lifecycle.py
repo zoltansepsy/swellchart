@@ -18,7 +18,7 @@ from swellchart.domain import (
 )
 from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
-from swellchart.waves.lifecycle import EventRow, Reconciled, reconcile, rerun_reasons
+from swellchart.waves.lifecycle import TERMINAL, EventRow, Reconciled, reconcile, rerun_reasons
 from swellchart.waves.search import run_search
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.store import MemoryScenarioStore
@@ -80,6 +80,7 @@ class Harness:
         provisional: float | None = None,
         extra: Sequence[tuple[float, ...]] = (),
         as_of_offset: int = 3,
+        prov_bar: tuple[float, ...] | None = None,
     ) -> Reconciled:
         pivs = pivots(prices)
         prov = None
@@ -88,7 +89,7 @@ class Harness:
             prov = Pivot(pivs[-1].ts + STEP, provisional, kind, None)
         rows = bar_rows(prices)
         if prov is not None:
-            rows.append(bar_rows([prov.price], prov.kind)[0])
+            rows.append(prov_bar or bar_rows([prov.price], prov.kind)[0])
         rows.extend(extra)
         bars = bars_of(rows)
         as_of = T0 + (len(rows) + as_of_offset) * STEP
@@ -495,3 +496,97 @@ def test_a_completed_count_price_has_passed_is_superseded_once_and_stays_gone() 
     # It no longer triggers searches.
     bars = bars_of(bar_rows([*IMPULSE]), 0)
     assert rerun_reasons(h.current(), bars, InvalidationTrigger.TRADE_THROUGH) == []
+
+
+# ---- the wick case, departed scenarios ----
+
+
+def test_a_wick_through_the_level_supersedes_under_close_beyond() -> None:
+    h = Harness(invalidation_trigger=InvalidationTrigger.CLOSE_BEYOND)
+    h.run([100, 110, 104, 130], provisional=115.0)  # wave 4 in progress, level 110
+    wave4 = next(
+        s
+        for s in h.current()
+        if s.pattern.value == "impulse" and s.in_progress and len(s.points) == 5
+    )
+    assert wave4.invalidation.price == 110.0
+    # A bar with low 108 and close 115: a wick through the level, no close beyond it. The pivots
+    # now hold the wick as the low, so the search drops the count.
+    h.run([100, 110, 104, 130], provisional=108.0, prov_bar=(114.0, 118.0, 108.0, 115.0))
+    assert h.find([100, 110, 104, 130, 108], "impulse") is None
+    assert h.store.heads[wave4.id].status is ScenarioStatus.SUPERSEDED
+    assert not h.store.heads[wave4.id].current
+    ev = h.events(wave4.id)[-1]
+    assert ev.type is ScenarioEventType.SUPERSEDED
+    assert ev.payload["reason"] == "wick"
+    assert ev.payload["rule"] == "wave 4 overlaps wave 1"
+
+
+def _leave(h: Harness) -> list[str]:
+    """Run, then run again with a smaller stored set: the ids that left."""
+    h.run([100, 110, 104, 130, 120, 140])
+    before = {s.id for s in h.current()}
+    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.run([100, 110, 104, 130, 120, 140])
+    return sorted(before - {s.id for s in h.current()})
+
+
+def test_a_departed_scenario_is_not_current_and_has_no_rank() -> None:
+    h = Harness()
+    gone = _leave(h)
+    assert gone
+    for sid in gone:
+        snap = h.store.get(sid)
+        assert snap is not None
+        assert not snap.current
+        assert snap.to_contract().current is False
+        assert snap.to_contract().rank is None
+        assert snap.status not in TERMINAL
+    stored = h.store.list_current(h.instrument.id, h.instrument.key, [H4])
+    assert all(s.current and s.rank is not None for s in stored)
+    statuses = [ScenarioStatus.ACTIVE, ScenarioStatus.CANDIDATE, ScenarioStatus.TARGET_HIT]
+    listed = h.store.list_by_status(h.instrument.id, h.instrument.key, [H4], statuses, 100)
+    assert {s.id for s in listed}.isdisjoint(gone)
+    assert all(s.current for s in listed)
+    history, _ = h.store.history(gone[0], 100)
+    assert not history[-1].current
+
+
+def test_a_departed_scenario_ends_when_its_level_is_crossed() -> None:
+    h = Harness()
+    gone = _leave(h)
+    snaps = {sid: h.store.get(sid) for sid in gone}
+    live = [sid for sid, s in snaps.items() if s is not None and s.in_progress]
+    assert live
+    # Price falls back below the start: every in-progress count that left is over.
+    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.run([100, 110, 104, 130, 120, 140], extra=[(99.0, 99.5, 90.0, 91.0)])
+    ended = [
+        sid
+        for sid in live
+        if h.store.heads[sid].status in (ScenarioStatus.INVALIDATED, ScenarioStatus.SUPERSEDED)
+    ]
+    assert ended
+    for sid in ended:
+        assert h.events(sid)[-1].type in (
+            ScenarioEventType.INVALIDATED,
+            ScenarioEventType.SUPERSEDED,
+        )
+        assert not h.store.heads[sid].current
+
+
+def test_the_return_window_counts_from_when_the_count_left() -> None:
+    h = Harness()
+    h.run([100, 110, 104, 130, 120, 140])
+    ids = {s.id for s in h.current()}
+    # Sit unchanged for a long time (nothing written), then leave, then return a bar later.
+    h.run([100, 110, 104, 130, 120, 140], as_of_offset=300)
+    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.run([100, 110, 104, 130, 120, 140], as_of_offset=301)
+    left = ids - {s.id for s in h.current()}
+    assert left
+    assert all(h.store.heads[i].left_as_of is not None for i in left)
+    h.settings = WaveSettings()
+    h.run([100, 110, 104, 130, 120, 140], as_of_offset=302)
+    assert {s.id for s in h.current()} == ids
+    assert all(h.store.heads[i].left_as_of is None for i in ids)

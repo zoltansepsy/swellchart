@@ -68,7 +68,7 @@ def test_hard_levels_by_position(direction: Direction) -> None:
         True,
         "invalidated",
     )
-    assert w3.fallback.rule == "wave 2 below the start of wave 1"
+    assert w3.fallback.rule == f"wave 2 {side} the start of wave 1"
     w4 = hard_level(build(IMP, IMPULSE[:5]))
     assert (w4.price, w4.inclusive, w4.outcome, w4.rule) == (
         p(110),
@@ -294,3 +294,34 @@ def test_subwave_position_uses_the_finer_provisional() -> None:
     provisional = Point(start.ts + timedelta(days=2), 110.0, count.points[2].kind, None)
     sub = subwave_position(count, [start], provisional)
     assert sub == (1, 3)
+
+
+def _rules(direction: Direction) -> list[str]:
+    """Every hard and soft rule text a count in each position can carry, for one direction."""
+    flat = [9000.0, 10000.0, 8950.0, 10100.0]
+    zigzag = [100.0, 130.0, 110.0, 150.0]
+    shapes: list[tuple[Pattern, list[float]]] = [(IMP, IMPULSE[: k + 1]) for k in range(2, 6)]
+    shapes += [(ZZ, zigzag[: k + 1]) for k in range(1, 4)]
+    shapes += [(FL, flat[: k + 1]) for k in range(1, 4)]
+    out: list[str] = []
+    for pattern, prices in shapes:
+        c = count_in(pattern, prices)
+        c = c if direction is UP else mirror_linear(c, 20000.0)
+        out.append(hard_level(c).rule)
+        fallback = hard_level(c).fallback
+        if fallback is not None:
+            out.append(fallback.rule)
+        soft = soft_level(c, S)
+        if soft is not None:
+            out.append(soft.rule)
+    return out
+
+
+def test_rule_texts_say_above_for_a_downward_count() -> None:
+    up, down = _rules(UP), _rules(DOWN)
+    assert len(up) == len(down) > 10
+    assert any("below" in r for r in up)
+    assert not any("above" in r for r in up)
+    # The same rules, mirrored: "below" becomes "above" and nothing else changes.
+    assert [r.replace("below", "above") for r in up] == down
+    assert not any("below" in r for r in down)

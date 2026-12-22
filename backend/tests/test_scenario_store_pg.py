@@ -14,7 +14,8 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.data.frame import Instrument
 from swellchart.domain import ScenarioEventType, ScenarioStatus, Sensitivity
-from swellchart.waves.lifecycle import HeadRow, WaveWrite
+from swellchart.settings import WaveSettings
+from swellchart.waves.lifecycle import TERMINAL, HeadRow, WaveWrite
 from swellchart.waves.store import (
     MemoryScenarioStore,
     PostgresScenarioStore,
@@ -162,21 +163,69 @@ def test_the_state_round_trips_with_a_beam(env: tuple[ScenarioStore, Instrument]
     assert loaded == dataclasses.replace(state, as_of=T0 + timedelta(hours=12))
 
 
-def test_there_is_one_row_per_id_and_as_of(env: tuple[ScenarioStore, Instrument]) -> None:
+def test_a_departed_scenario_is_flagged_and_kept_out_of_the_status_lists(
+    env: tuple[ScenarioStore, Instrument],
+) -> None:
     store, instrument = env
     h = Harness(store=store, instrument=instrument)
     h.run(IMPULSE)
-    h.run([*IMPULSE, 126.0])
-    h.run([*IMPULSE, 126.0])
-    for snap in h.current():
-        history, _ = store.history(snap.id, 100)
-        assert len({x.as_of for x in history}) == len(history)
-    if not isinstance(store, PostgresScenarioStore):
-        return  # the table's primary key is checked below, on Postgres
-    with store._pool().connection() as conn:
-        total, distinct = conn.execute(
-            "select count(*), count(distinct (id, as_of)) from scenario where instrument_id = %s",
-            [instrument.id],
-        ).fetchone() or (0, 0)
-    assert total > 0
-    assert total == distinct
+    before = {s.id for s in h.current()}
+    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.run(IMPULSE)
+    gone = before - {s.id for s in h.current()}
+    assert gone
+    for sid in gone:
+        snap = store.get(sid)
+        assert snap is not None
+        assert not snap.current
+        assert snap.to_contract().rank is None
+        history, _ = store.history(sid, 100)
+        assert not history[-1].current
+    non_terminal = [ScenarioStatus.ACTIVE, ScenarioStatus.CANDIDATE, ScenarioStatus.TARGET_HIT]
+    listed = store.list_by_status(instrument.id, instrument.key, [H4], non_terminal, 100)
+    assert {s.id for s in listed}.isdisjoint(gone)
+    with store.session(instrument.id, H4) as s:
+        left, heads = s.departed(instrument.id, H4, T0)
+        assert {x.id for x in left} == gone
+        assert all(heads[i].left_as_of is not None and not heads[i].current for i in gone)
+        later = max(h.left_as_of for h in heads.values() if h.left_as_of) + timedelta(hours=1)
+        assert s.departed(instrument.id, H4, later)[0] == []
+
+
+def test_a_departed_scenario_whose_level_is_crossed_ends_and_stays_out_of_the_set(
+    env: tuple[ScenarioStore, Instrument],
+) -> None:
+    store, instrument = env
+    h = Harness(store=store, instrument=instrument)
+    h.run(IMPULSE)
+    h.settings = WaveSettings(stored_per_timeframe=2)
+    h.run(IMPULSE)
+    h.run(IMPULSE, extra=[(99.0, 99.5, 90.0, 91.0)])
+    ended = [i for i, hd in _heads(store, instrument).items() if hd.status in TERMINAL]
+    assert ended
+    ended_listed = store.list_by_status(
+        instrument.id,
+        instrument.key,
+        [H4],
+        [ScenarioStatus.INVALIDATED, ScenarioStatus.SUPERSEDED],
+        100,
+    )
+    assert {s.id for s in ended_listed} >= set(ended)
+    assert all(not s.current for s in ended_listed)
+
+
+def _heads(store: ScenarioStore, instrument: Instrument) -> dict[str, HeadRow]:
+    with store.session(instrument.id, H4) as s:
+        _current, heads = s.current(instrument.id, H4, instrument.key)
+        _gone, gone_heads = s.departed(instrument.id, H4, T0)
+    ended = {
+        s.id: HeadRow(s.id, s.status, None, False, s.as_of, s.as_of, "")
+        for s in store.list_by_status(
+            instrument.id,
+            instrument.key,
+            [H4],
+            [ScenarioStatus.INVALIDATED, ScenarioStatus.SUPERSEDED],
+            1000,
+        )
+    }
+    return {**ended, **gone_heads, **heads}
