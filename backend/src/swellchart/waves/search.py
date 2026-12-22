@@ -387,7 +387,7 @@ def _trim(entries: list[Partial], budget: _Budget, settings: WaveSettings) -> li
         by_family.setdefault(FAMILY[e.pattern], []).append(e)
     if budget.timed_out:
         reserve = budget.width // RESERVED_SHARE
-        kept = []
+        kept: list[Partial] = []
         for family, group in by_family.items():
             if family != 0:
                 kept.extend(_dedupe_sort_trim(group, min(reserve, budget.width - len(kept))))
