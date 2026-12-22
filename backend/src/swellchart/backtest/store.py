@@ -8,6 +8,10 @@ Every method for one run takes the user's id and filters on it. The service's qu
 `recover_stale`) is the only read across users. `PostgresBacktestStore` opens one
 `exact_connection` per method and never a second one inside it; writes of more than one row are one
 transaction. `backtest` events carry the run's user id and no prices.
+
+A runner owns a run through the `attempt` its claim returned (`attempts`). Every write of a runner
+names it and takes the run's row lock with it in the same statement, so a runner whose run was
+recovered and claimed again, cancelled or finished changes nothing.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from swellchart.backtest.model import (
     ChunkSpec,
     NewRun,
     PlannedTrade,
+    ReportInputs,
     RunRow,
     ScenarioOutcome,
     TradeResult,
@@ -48,7 +53,7 @@ from swellchart.domain import (
 )
 
 ERROR_MAX = 2000
-STALE_ERROR = "The backtest service stopped during this run {attempts} times"
+STALE_ERROR = "The backtest service stopped {stalls} times in a row without finishing a year"
 
 
 class ActiveRunExists(Exception):  # noqa: N818
@@ -74,11 +79,12 @@ class BacktestStore(Protocol):
         """Requeue running runs without a heartbeat, or fail those out of attempts."""
         ...
 
-    # One run -----------------------------------------------------------------------------------
-    def heartbeat(self, user_id: UUID, run_id: int, now: datetime) -> None: ...
+    def record_service(self, workers: int, now: datetime) -> None:
+        """The backtest service says how many years it replays at once, for the API's estimate."""
+        ...
 
-    def status(self, user_id: UUID, run_id: int) -> BacktestStatus | None:
-        """What the run's workers poll to notice a cancellation."""
+    def service_workers(self) -> int | None:
+        """None: the service has not run yet."""
         ...
 
     def cancel(
@@ -88,21 +94,37 @@ class BacktestStore(Protocol):
         (cancelled now, the run's status), or None when the caller has no such run."""
         ...
 
+    # One run, by the runner that claimed it --------------------------------------------------
+    # `attempt` is `RunRow.attempts` as `claim` returned it. A runner that no longer owns the run
+    # changes nothing.
+    def heartbeat(self, user_id: UUID, run_id: int, attempt: int, now: datetime) -> None: ...
+
+    def status(self, user_id: UUID, run_id: int, attempt: int) -> BacktestStatus | None:
+        """What the runner and its workers poll: None once another claim has the run."""
+        ...
+
     def ensure_chunks(
-        self, user_id: UUID, run_id: int, chunks: Sequence[ChunkSpec], engine_version: str
-    ) -> list[ChunkRow]:
+        self,
+        user_id: UUID,
+        run_id: int,
+        attempt: int,
+        chunks: Sequence[ChunkSpec],
+        engine_version: str,
+    ) -> list[ChunkRow] | None:
         """Create the missing chunks and reset the others. A succeeded one is kept only when
-        `engine_version` replayed it: one report never combines two engines."""
+        `engine_version` replayed it: one report never combines two engines. None: the run is no
+        longer this runner's."""
         ...
 
     def chunk_progress(
-        self, user_id: UUID, run_id: int, year: int, fraction: float, now: datetime
+        self, user_id: UUID, run_id: int, attempt: int, year: int, fraction: float, now: datetime
     ) -> None: ...
 
     def save_chunk(
         self,
         user_id: UUID,
         run_id: int,
+        attempt: int,
         year: int,
         out: ChunkOutput,
         engine_version: str,
@@ -112,18 +134,23 @@ class BacktestStore(Protocol):
         ...
 
     def chunk_failed(
-        self, user_id: UUID, run_id: int, year: int, error: str, now: datetime
+        self, user_id: UUID, run_id: int, attempt: int, year: int, error: str, now: datetime
     ) -> None: ...
 
-    def results(
-        self, user_id: UUID, run_id: int
-    ) -> tuple[list[TradeResult], list[ScenarioOutcome]]:
-        """By year, then plan id (trades) or creation (scenarios)."""
+    def report_inputs(self, user_id: UUID, run_id: int, attempt: int) -> ReportInputs | None:
+        """The run, its years and their rows as of one moment. Trades by year, then plan id;
+        scenarios by year, then creation."""
         ...
 
-    def finish(self, user_id: UUID, run_id: int, report: dict[str, Any], now: datetime) -> None: ...
+    def finish(
+        self, user_id: UUID, run_id: int, attempt: int, report: dict[str, Any], now: datetime
+    ) -> None: ...
 
-    def fail(self, user_id: UUID, run_id: int, error: str, now: datetime) -> None: ...
+    def interrupted(self, user_id: UUID, run_id: int, attempt: int, error: str) -> None:
+        """Keep why an attempt was left for stale recovery, for the message if the run fails."""
+        ...
+
+    def fail(self, user_id: UUID, run_id: int, attempt: int, error: str, now: datetime) -> None: ...
 
 
 # Row mapping -------------------------------------------------------------------------------------
@@ -212,7 +239,7 @@ def trade_row(x: TradeResult, run_id: int, user_id: UUID, year: int) -> tuple[An
         x.r,
         x.funding_usd,
         x.pnl_usd,
-        Jsonb({"mark_r": x.mark_r, "fill_price": x.fill_price}),
+        Jsonb({"mark_r": x.mark_r, "fill_price": x.fill_price, "funding_filled": x.funding_filled}),
     )
 
 
@@ -248,6 +275,7 @@ def trade_from_row(r: dict[str, Any]) -> TradeResult:
         r["pnl_usd"],
         r["detail"].get("mark_r"),
         r["detail"].get("fill_price"),
+        r["detail"].get("funding_filled", 0),
     )
 
 
@@ -359,11 +387,17 @@ def _rows(conn: Connection[Any], sql: str, params: list[Any]) -> list[dict[str, 
         return cur.fetchall()
 
 
-# A chunk's row may change only while its run is running: never after a cancellation or failure.
-_RUNNING = (
-    "exists (select 1 from backtest_run r where r.id = backtest_chunk.run_id "
-    "and r.status = 'running')"
-)
+# The runner that claimed the run, while it still runs: the values are run, user, attempt.
+_OWNED = "id = %s and user_id = %s and attempts = %s and status = 'running'"
+
+
+def _own(conn: Connection[Any], user_id: UUID, run_id: int, attempt: int) -> bool:
+    """Lock the run's row for the rest of the transaction if this runner still owns it. A claim,
+    a recovery or a cancellation waits for the lock, and this waits for theirs."""
+    row = conn.execute(
+        f"select 1 from backtest_run where {_OWNED} for update", [run_id, user_id, attempt]
+    ).fetchone()
+    return row is not None
 
 
 def _close_chunks(conn: Connection[Any], run_ids: list[int], error: str, now: datetime) -> None:
@@ -456,7 +490,7 @@ class PostgresBacktestStore:
                 "order by created_at, id limit 1 for update skip locked) "
                 "update backtest_run r set status = 'running', "
                 "started_at = coalesce(r.started_at, %(now)s), heartbeat_at = %(now)s, "
-                "attempts = r.attempts + 1, engine_version = %(engine)s "
+                "attempts = r.attempts + 1, stalls = r.stalls + 1, engine_version = %(engine)s "
                 "from next where r.id = next.id returning r.id, r.user_id, r.chunks_total",
                 {"now": now, "engine": engine_version},
             ).fetchone()
@@ -471,7 +505,7 @@ class PostgresBacktestStore:
         with exact_connection(self._pool()) as conn, conn.transaction():
             requeued = conn.execute(
                 "update backtest_run set status = 'queued' where status = 'running' "
-                "and heartbeat_at < %s and attempts < %s returning id",
+                "and heartbeat_at < %s and stalls < %s returning id",
                 [cutoff, max_attempts],
             ).fetchall()
             conn.execute(
@@ -479,31 +513,45 @@ class PostgresBacktestStore:
                 "where status = 'running' and run_id = any(%s::bigint[])",
                 [now, [r[0] for r in requeued]],
             )
-            error = STALE_ERROR.format(attempts=max_attempts)
+            error = STALE_ERROR.format(stalls=max_attempts)
             failed = conn.execute(
-                "update backtest_run set status = 'failed', error = %s, finished_at = %s "
-                "where status = 'running' and heartbeat_at < %s and attempts >= %s "
-                "returning id, user_id",
-                [error, now, cutoff, max_attempts],
+                "update backtest_run set status = 'failed', finished_at = %s, "
+                "error = left(%s || coalesce('. Last error: ' || last_interruption, ''), %s) "
+                "where status = 'running' and heartbeat_at < %s and stalls >= %s "
+                "returning id, user_id, error",
+                [now, error, ERROR_MAX, cutoff, max_attempts],
             ).fetchall()
-            _close_chunks(conn, [r[0] for r in failed], error, now)
-            for run_id, user_id in failed:
-                _event(conn, user_id, run_id, "failed", error=error)
+            for run_id, user_id, message in failed:
+                _close_chunks(conn, [run_id], message, now)
+                _event(conn, user_id, run_id, "failed", error=message)
         return len(requeued) + len(failed)
 
-    def heartbeat(self, user_id: UUID, run_id: int, now: datetime) -> None:
+    def record_service(self, workers: int, now: datetime) -> None:
         with exact_connection(self._pool()) as conn:
             conn.execute(
-                "update backtest_run set heartbeat_at = %s "
-                "where id = %s and user_id = %s and status = 'running'",
-                [now, run_id, user_id],
+                "insert into backtest_service (workers, seen_at) values (%s, %s) "
+                "on conflict (singleton) do update set workers = excluded.workers, "
+                "seen_at = excluded.seen_at",
+                [workers, now],
             )
 
-    def status(self, user_id: UUID, run_id: int) -> BacktestStatus | None:
+    def service_workers(self) -> int | None:
+        with exact_connection(self._pool()) as conn:
+            row = conn.execute("select workers from backtest_service").fetchone()
+        return None if row is None else row[0]
+
+    def heartbeat(self, user_id: UUID, run_id: int, attempt: int, now: datetime) -> None:
+        with exact_connection(self._pool()) as conn:
+            conn.execute(
+                f"update backtest_run set heartbeat_at = %s where {_OWNED}",
+                [now, run_id, user_id, attempt],
+            )
+
+    def status(self, user_id: UUID, run_id: int, attempt: int) -> BacktestStatus | None:
         with exact_connection(self._pool()) as conn:
             row = conn.execute(
-                "select status from backtest_run where id = %s and user_id = %s",
-                [run_id, user_id],
+                "select status from backtest_run where id = %s and user_id = %s and attempts = %s",
+                [run_id, user_id, attempt],
             ).fetchone()
         return None if row is None else BacktestStatus(row[0])
 
@@ -530,9 +578,16 @@ class PostgresBacktestStore:
         return True, BacktestStatus.CANCELLED
 
     def ensure_chunks(
-        self, user_id: UUID, run_id: int, chunks: Sequence[ChunkSpec], engine_version: str
-    ) -> list[ChunkRow]:
+        self,
+        user_id: UUID,
+        run_id: int,
+        attempt: int,
+        chunks: Sequence[ChunkSpec],
+        engine_version: str,
+    ) -> list[ChunkRow] | None:
         with exact_connection(self._pool()) as conn, conn.transaction():
+            if not _own(conn, user_id, run_id, attempt):
+                return None
             for c in chunks:
                 conn.execute(
                     "insert into backtest_chunk (run_id, user_id, year, record_start, record_end) "
@@ -560,14 +615,15 @@ class PostgresBacktestStore:
         return [_chunk(r) for r in rows]
 
     def chunk_progress(
-        self, user_id: UUID, run_id: int, year: int, fraction: float, now: datetime
+        self, user_id: UUID, run_id: int, attempt: int, year: int, fraction: float, now: datetime
     ) -> None:
         with exact_connection(self._pool()) as conn, conn.transaction():
+            if not _own(conn, user_id, run_id, attempt):
+                return
             done = conn.execute(
                 "update backtest_chunk set status = 'running', progress = %s, "
                 "started_at = coalesce(started_at, %s), updated_at = %s "
-                "where run_id = %s and user_id = %s and year = %s and status <> 'succeeded' "
-                f"and {_RUNNING}",
+                "where run_id = %s and user_id = %s and year = %s and status <> 'succeeded'",
                 [fraction, now, now, run_id, user_id, year],
             )
             if done.rowcount:
@@ -577,6 +633,7 @@ class PostgresBacktestStore:
         self,
         user_id: UUID,
         run_id: int,
+        attempt: int,
         year: int,
         out: ChunkOutput,
         engine_version: str,
@@ -584,13 +641,7 @@ class PostgresBacktestStore:
     ) -> None:
         key = [run_id, user_id, year]
         with exact_connection(self._pool()) as conn, conn.transaction():
-            # Locked so that a cancellation cannot land between this check and the writes.
-            running = conn.execute(
-                "select 1 from backtest_run where id = %s and user_id = %s "
-                "and status = 'running' for update",
-                [run_id, user_id],
-            ).fetchone()
-            if running is None:
+            if not _own(conn, user_id, run_id, attempt):
                 return
             for table in ("backtest_trade", "backtest_scenario"):
                 conn.execute(
@@ -615,7 +666,9 @@ class PostgresBacktestStore:
                 [Jsonb(out.summary), engine_version, now, now, now, *key],
             )
             row = conn.execute(
-                "update backtest_run set chunks_done = (select count(*) from backtest_chunk "
+                # A finished year is progress: the count of attempts without any starts again.
+                "update backtest_run set stalls = 0, "
+                "chunks_done = (select count(*) from backtest_chunk "
                 "where run_id = %s and status = 'succeeded') where id = %s and user_id = %s "
                 "returning chunks_done, chunks_total",
                 [run_id, run_id, user_id],
@@ -633,51 +686,74 @@ class PostgresBacktestStore:
                 )
 
     def chunk_failed(
-        self, user_id: UUID, run_id: int, year: int, error: str, now: datetime
+        self, user_id: UUID, run_id: int, attempt: int, year: int, error: str, now: datetime
     ) -> None:
-        with exact_connection(self._pool()) as conn:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            if not _own(conn, user_id, run_id, attempt):
+                return
             conn.execute(
                 "update backtest_chunk set status = 'failed', error = %s, finished_at = %s, "
                 "updated_at = %s where run_id = %s and user_id = %s and year = %s "
-                f"and status <> 'succeeded' and {_RUNNING}",
+                "and status <> 'succeeded'",
                 [error[:ERROR_MAX], now, now, run_id, user_id, year],
             )
 
-    def results(
-        self, user_id: UUID, run_id: int
-    ) -> tuple[list[TradeResult], list[ScenarioOutcome]]:
-        with exact_connection(self._pool()) as conn:
+    def report_inputs(self, user_id: UUID, run_id: int, attempt: int) -> ReportInputs | None:
+        key = [run_id, user_id]
+        # The run's lock holds off every writer, so the four reads see one state.
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            if not _own(conn, user_id, run_id, attempt):
+                return None
+            run = self._read_run(conn, user_id, run_id)
+            assert run is not None  # noqa: S101
+            chunks = _rows(
+                conn, f"{_CHUNK_SELECT} where run_id = %s and user_id = %s order by year", key
+            )
             trades = _rows(
                 conn,
                 f"select {', '.join(TRADE_COLUMNS)} from backtest_trade "
                 "where run_id = %s and user_id = %s order by year, plan_id",
-                [run_id, user_id],
+                key,
             )
             scenarios = _rows(
                 conn,
                 f"select {', '.join(SCENARIO_COLUMNS)} from backtest_scenario "
                 "where run_id = %s and user_id = %s order by year, created_at, scenario_id",
-                [run_id, user_id],
+                key,
             )
-        return [trade_from_row(r) for r in trades], [scenario_from_row(r) for r in scenarios]
+        return ReportInputs(
+            run,
+            [_chunk(c) for c in chunks],
+            [trade_from_row(r) for r in trades],
+            [scenario_from_row(r) for r in scenarios],
+        )
 
-    def finish(self, user_id: UUID, run_id: int, report: dict[str, Any], now: datetime) -> None:
+    def finish(
+        self, user_id: UUID, run_id: int, attempt: int, report: dict[str, Any], now: datetime
+    ) -> None:
         with exact_connection(self._pool()) as conn, conn.transaction():
             done = conn.execute(
                 "update backtest_run set status = 'succeeded', report = %s, finished_at = %s "
-                "where id = %s and user_id = %s and status = 'running'",
-                [Jsonb(report), now, run_id, user_id],
+                f"where {_OWNED}",
+                [Jsonb(report), now, run_id, user_id, attempt],
             )
             if done.rowcount:
                 _event(conn, user_id, run_id, "succeeded")
 
-    def fail(self, user_id: UUID, run_id: int, error: str, now: datetime) -> None:
+    def interrupted(self, user_id: UUID, run_id: int, attempt: int, error: str) -> None:
+        with exact_connection(self._pool()) as conn:
+            conn.execute(
+                f"update backtest_run set last_interruption = %s where {_OWNED}",
+                [error[:ERROR_MAX], run_id, user_id, attempt],
+            )
+
+    def fail(self, user_id: UUID, run_id: int, attempt: int, error: str, now: datetime) -> None:
         error = error[:ERROR_MAX]
         with exact_connection(self._pool()) as conn, conn.transaction():
             done = conn.execute(
                 "update backtest_run set status = 'failed', error = %s, finished_at = %s "
-                "where id = %s and user_id = %s and status = 'running'",
-                [error, now, run_id, user_id],
+                f"where {_OWNED}",
+                [error, now, run_id, user_id, attempt],
             )
             if done.rowcount:
                 _close_chunks(conn, [run_id], "The run failed before this year finished", now)

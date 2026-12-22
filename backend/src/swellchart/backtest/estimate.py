@@ -2,12 +2,13 @@
 Pure.
 
 A rough figure for the person who starts a run, not a promise: the costs were measured on a shared
-busy 6-core machine with synthetic data (docs/decisions.md), and the time in the queue is not in
-it.
+busy 6-core machine with synthetic data (docs/decisions.md), nothing was timed on a real year, and
+the time in the queue is not in it.
 """
 
 from __future__ import annotations
 
+import heapq
 from collections.abc import Sequence
 from datetime import timedelta
 
@@ -15,14 +16,17 @@ from swellchart.backtest.model import ChunkSpec
 from swellchart.data.timeframes import DURATION
 from swellchart.domain import Timeframe
 
-# CPU seconds per bar close of each timeframe, every step of the pipeline together.
+# CPU seconds per bar close of each timeframe, every step of the pipeline together: three weeks of
+# all five timeframes, 2,670 closes in 1,298 CPU-seconds.
 SECONDS_PER_CLOSE: dict[Timeframe, float] = {
-    Timeframe.M15: 0.5,
-    Timeframe.H1: 0.35,
+    Timeframe.M15: 0.54,
+    Timeframe.H1: 0.36,
     Timeframe.H4: 0.18,
     Timeframe.D1: 0.1,
     Timeframe.W1: 0.05,
 }
+# Until the backtest service has said how many years it replays at once.
+DEFAULT_WORKERS = 4
 
 
 def estimate_seconds(
@@ -32,13 +36,11 @@ def estimate_seconds(
     runout_days: int,
     workers: int,
 ) -> int:
-    """Wall time: the years run side by side, so the longer of the longest year and the shared
-    work over the workers."""
+    """Wall time, assigning the years as the service does: newest first, each to the next free
+    worker. A year cannot be split, so the longest worker decides."""
     per_day = sum(timedelta(days=1) / DURATION[tf] * SECONDS_PER_CLOSE[tf] for tf in timeframes)
-    costs = [
-        ((c.record_end - c.warmup_start) / timedelta(days=1) + runout_days) * per_day
-        for c in chunks
-    ]
-    if not costs:
-        return 0
-    return round(max(max(costs), sum(costs) / min(workers, len(costs))))
+    busy = [0.0] * max(1, workers)
+    for c in sorted(chunks, key=lambda c: c.year, reverse=True):
+        days = (c.record_end - c.warmup_start) / timedelta(days=1) + runout_days
+        heapq.heapreplace(busy, busy[0] + days * per_day)
+    return round(max(busy))

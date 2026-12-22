@@ -37,6 +37,7 @@ class ChunkJob:
 
     run_id: int
     user_id: UUID
+    attempt: int  # the claim that owns the run; the chunk's writes name it
     chunk: ChunkSpec
     instrument: str  # the wave series key
     plan_instrument: str  # the perpetual key
@@ -118,6 +119,7 @@ class TradeResult:
     pnl_usd: float | None
     mark_r: float | None  # open only: R at the last close seen
     fill_price: float | None = None  # filled only: the entry, or the open that gapped past it
+    funding_filled: int = 0  # settlements the history is missing, charged at the baseline rate
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +173,16 @@ class RunRow:
     heartbeat_at: datetime | None
     finished_at: datetime | None
     request: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class ReportInputs:
+    """What a report is built from, read as of one moment."""
+
+    run: RunRow
+    chunks: list[ChunkRow]
+    trades: list[TradeResult]
+    scenarios: list[ScenarioOutcome]
 
 
 @dataclass(frozen=True, slots=True)

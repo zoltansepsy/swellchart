@@ -24,7 +24,13 @@ from uuid import UUID
 
 from swellchart import ENGINE_VERSION
 from swellchart.backtest.chunks import plan_chunks
-from swellchart.backtest.coverage import CoverageReader, PostgresCoverageReader, covered, trim
+from swellchart.backtest.coverage import (
+    CoverageReader,
+    PostgresCoverageReader,
+    covered,
+    series_coverage,
+    trim,
+)
 from swellchart.backtest.metrics import build_report
 from swellchart.backtest.model import (
     ChunkJob,
@@ -111,7 +117,8 @@ def _replay(args: argparse.Namespace, deps: BacktestCliDeps) -> int:
     analysis = settings.model_dump(mode="json")
     now = datetime.now(UTC)
     reader = deps.coverage()
-    spans = covered(reader.minute_spans(instrument), reader.minute_spans(perp))
+    series = series_coverage(reader, instrument, perp)
+    spans = covered(series[0].spans, series[1].spans)
     cut = trim(spans, args.start, args.end)
     if cut is None:
         print("there is no 1m data in that range", file=sys.stderr)
@@ -156,6 +163,7 @@ def _replay(args: argparse.Namespace, deps: BacktestCliDeps) -> int:
         job = ChunkJob(
             0,
             _NOBODY,
+            1,
             spec,
             instrument,
             perp,
@@ -187,7 +195,7 @@ def _replay(args: argparse.Namespace, deps: BacktestCliDeps) -> int:
         scenarios=scenarios,
         chunks=chunks,
         settings=settings,
-        spans=spans,
+        series=series,
     )
     print(json.dumps(report, indent=2))
     return 0

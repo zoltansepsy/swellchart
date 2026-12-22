@@ -15,7 +15,7 @@ import resource
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import polars as pl
@@ -32,6 +32,7 @@ from swellchart.backtest.adapters import (
     frozen_clock,
 )
 from swellchart.backtest.chunks import bar_closes
+from swellchart.backtest.coverage import long_holes
 from swellchart.backtest.market import ReplayMarket
 from swellchart.backtest.model import (
     ChunkJob,
@@ -293,6 +294,9 @@ def _context(job: ChunkJob, sources: ReplaySources) -> tuple[ReplayContext, date
     return ctx, replay_end
 
 
+_HISTORY_START = datetime(2000, 1, 1, tzinfo=UTC)
+
+
 def _has_basis(ctx: ReplayContext, as_of: datetime) -> bool:
     """Whether the planner found a perpetual-to-spot basis at this close (its own rule)."""
     perp, spot = (
@@ -432,10 +436,18 @@ def run_chunk(
     funding = FundingModel((), spec.baseline_funding_rate, spec.funding_interval_hours)
     results = []
     if trades:
+        hours = sources.hours(wave if proxy_until is None else perp)
         first = min(t.made_at for t in trades)
         last = sources.last_minute(perp if proxy_until is not None else wave) or first
         end = last + timedelta(days=settings.backtest.max_holding_days)
-        funding = dataclasses.replace(funding, rates=tuple(sources.funding(perp, first, end)))
+        # The whole history, so a settlement missing from it is told from one before it began.
+        rates = sources.funding(perp, _HISTORY_START, end)
+        funding = dataclasses.replace(funding, rates=tuple(rates))
+        # While an order waits, the analysed series has to be seen too: it cancels orders.
+        wave_end = min(max(t.window_end for t in trades), sources.last_minute(wave) or first)
+        blind = long_holes(
+            sources.minute_months(wave, first, wave_end), first, wave_end, sources.hours(wave)
+        )
         results = simulate(
             trades,
             _plan_minutes(sources, wave, perp, proxy_until),
@@ -443,6 +455,8 @@ def run_chunk(
             funding,
             max_holding=timedelta(days=settings.backtest.max_holding_days),
             data_end=last,
+            hours=hours,
+            blind=blind,
         )
     if progress is not None:
         progress(1.0, output.stats.replay_end)

@@ -22,7 +22,14 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 import swellchart
-from swellchart.backtest.coverage import MonthSpan, covered_days, months_in
+from swellchart.backtest.coverage import (
+    LONG_HOLE,
+    SeriesCoverage,
+    covered,
+    covered_days,
+    missing_minutes,
+    months_in,
+)
 from swellchart.backtest.model import ChunkRow, RunRow, ScenarioOutcome, TradeResult
 from swellchart.data.timeframes import ORDER
 from swellchart.domain import ScenarioEnd, SetupType, Timeframe, TradeOutcome
@@ -176,12 +183,15 @@ class MixedEnginesError(RuntimeError):
 
 
 def _coverage(
-    run: RunRow, chunks: Sequence[ChunkRow], spans: Sequence[MonthSpan]
+    chunks: Sequence[ChunkRow], series: tuple[SeriesCoverage, SeriesCoverage]
 ) -> tuple[float, list[dict[str, Any]]]:
     """The covered days of the run's range, and what each year of it had."""
+    wave, perp = series
+    spans = covered(wave.spans, perp.spans)
+    until = max((s.spans[-1].last for s in series if s.spans), default=None)
     total, years = 0.0, []
     for c in chunks:
-        days = covered_days(spans, c.record_start, c.record_end)
+        days = covered_days(wave, perp, c.record_start, c.record_end)
         total += days
         months = months_in(c.record_start, c.record_end)
         have = {s.month for s in spans if s.last > c.record_start and s.first < c.record_end}
@@ -193,6 +203,12 @@ def _coverage(
                 "months_with_data": sum(1 for m in months if m in have),
                 "missing_months": [f"{m:%Y-%m}" for m in months if m not in have],
                 "covered_days": round(days, 2),
+                "missing_minutes": {
+                    s.key: missing_minutes(s, c.record_start, c.record_end, until)
+                    if until is not None
+                    else 0
+                    for s in series
+                },
                 "closes": summary.get("closes_recorded", 0),
                 "closes_without_basis": summary.get("closes_without_basis", 0),
             }
@@ -200,7 +216,9 @@ def _coverage(
     return total, years
 
 
-def _warnings(run: RunRow, years: Sequence[dict[str, Any]]) -> list[str]:
+def _warnings(
+    run: RunRow, years: Sequence[dict[str, Any]], trades: Sequence[TradeResult]
+) -> list[str]:
     out = []
     if reason := run.request.get("trim_reason"):
         out.append(str(reason))
@@ -209,6 +227,20 @@ def _warnings(run: RunRow, years: Sequence[dict[str, Any]]) -> list[str]:
         out.append(
             f"No 1m data for {shown}: no plan could be made or simulated there, and plans per "
             "month leaves that time out."
+        )
+    long = LONG_HOLE.total_seconds() / 60
+    for y in years:
+        for key, minutes in y["missing_minutes"].items():
+            if minutes > long:
+                out.append(
+                    f"{y['year']}: {minutes} minutes ({minutes / 1440:.1f} days) of 1m data are "
+                    f"missing for {key}. A plan is unknown when a hole over {long:.0f} minutes "
+                    "keeps its result from being known."
+                )
+    if filled := sum(1 for x in trades if x.funding_filled):
+        out.append(
+            f"{filled} trades crossed funding settlements the stored history does not have: they "
+            "were charged the baseline rate."
         )
     closes = sum(y["closes"] for y in years)
     without = sum(y["closes_without_basis"] for y in years)
@@ -227,15 +259,15 @@ def build_report(
     scenarios: Sequence[ScenarioOutcome],
     chunks: Sequence[ChunkRow],
     settings: AnalysisSettings,
-    spans: Sequence[MonthSpan],
+    series: tuple[SeriesCoverage, SeriesCoverage],
 ) -> dict[str, Any]:
-    """The `backtest_run.report` JSON. Groups with no rows are left out. `spans` are the covered
-    1m data (`coverage.covered`)."""
+    """The `backtest_run.report` JSON. Groups with no rows are left out. `series` is the 1m data
+    of the analysed series and of the perpetual (`coverage.series_coverage`)."""
     versions = {c.engine_version for c in chunks}
     if len(versions) > 1:
         names = ", ".join(sorted(str(v) for v in versions))
         raise MixedEnginesError(f"the years were replayed by different engines: {names}")
-    days, years = _coverage(run, chunks, spans)
+    days, years = _coverage(chunks, series)
     months = days / _DAYS_PER_MONTH
     bounds = settings.backtest.confidence_buckets
     labels = bucket_labels(bounds)
@@ -307,7 +339,7 @@ def build_report(
         },
         "trim_reason": run.request.get("trim_reason"),
         "coverage": years,
-        "warnings": _warnings(run, years),
+        "warnings": _warnings(run, years, trades),
         "equity_usd": run.equity_usd,
         "costs": {"fee_per_side": risk.fee_per_side, "slippage": risk.slippage},
         "confidence_buckets": list(bounds),

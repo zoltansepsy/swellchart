@@ -131,7 +131,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   older ambiguous bars use the OHLC order (#12's fallback), which the warm-up absorbs. Bar closes
   come from the wave series' own bars (none from Bitstamp history before Binance).
 - **Parallel processes, bounded.** The service runs at most `BACKTEST_WORKERS` (4) chunks at once,
-  never more than the CPUs or the pending chunks. Children are spawned (fresh connection pools),
+  never more than the CPUs or the pending chunks, and submits a year only when a worker is free
+  (a queued future cannot be withdrawn from the pool, and one cancelled there is never reported
+  once a child has died). Children are spawned (fresh connection pools),
   each runs one chunk (`max_tasks_per_child=1`, so its memory goes back to the system), with one
   Polars thread. Memory per chunk is bounded by design: bars of 15m and above from the series'
   start, at most 4 months of 1m bars per instrument in a cache, stores pruned monthly, and a
@@ -160,12 +162,22 @@ Newest first. Each entry says what was decided, why, and what would change it.
     "open" and excluded from closed-trade metrics.
   - A plan still waiting when the data ends, or without a single 1m bar while it was valid, is
     "unknown": the data does not say whether it would have filled. It is counted on its own.
+  - A long hole makes a plan "unknown" (below).
   - Liquidation is not simulated: sizing keeps it at least the safety multiple beyond the stop.
+- **Holes in the 1m data.** A stretch of more than 60 minutes of trading time without a 1m bar is
+  a long hole (`coverage.LONG_HOLE`, a constant: it says what the data can be trusted for, not a
+  preference). A plan is "unknown" when one in the plan instrument's bars starts before its result
+  is known (the fill, the miss, the exit or the end of its window), since the price may have filled
+  or stopped it there. A hole in the analysed series does the same while the order waits, because
+  that series decides when it is cancelled; a filled trade needs only the plan instrument. Shorter
+  gaps (a missing minute, a brief exchange outage) are read over: making every gap count would
+  turn nearly every long trade unknown. One hour is a judgement, not a measurement.
 - **Costs as live.** Fees per side and slippage are the user's settings (#7's model: entry fee at
   the entry, exit fee plus slippage at the exit). An exit at the stop is -1 R and one at the
   target is the plan's net reward-to-risk. Funding is the stored Bybit history settled while in
-  the trade, on the entry notional, plus the baseline rate every 8 h where the history doesn't
-  reach. At plan time the planner sees the last settled rate as its "current" quote. Risk tiers
+  the trade, on the entry notional, plus the baseline rate for every 8 h settlement the history
+  doesn't have, before it began or since. The report says how many trades crossed one missing
+  since. At plan time the planner sees the last settled rate as its "current" quote. Risk tiers
   are today's stored tiers (no tier history is kept).
 - **Equity** is the user's account equity (or the run's `equity_usd`), constant over the run: R
   metrics don't depend on it, and sizing only decides which plans pass the exchange's minimum.
@@ -198,14 +210,22 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A Railway cron service** (`backend/railway.backtest.json`, every 5 minutes) is how the
   backtest service "starts on demand". It drains the queue and exits, costs nothing while idle,
   and Railway does not start it again while a run is still going. A crashed run is requeued after
-  10 minutes without a heartbeat and resumes at its unfinished years; after 3 attempts it fails.
+  10 minutes without a heartbeat and resumes at its unfinished years. It fails after 3 attempts
+  in a row that finished no year (an attempt that finished one starts the count again, so a run of
+  many hours survives a few restarts), and the message ends with the last interruption's error.
+  Because a redeploy stops the run, the service is set up not to deploy on every merge (README).
   When a chunk fails, no further chunk starts, the ones already running finish (and keep the
   heartbeat), and the run is marked failed with the first error.
 - **A lost connection never fails a run.** A heartbeat or progress write that fails is logged and
   ignored. When a child is killed, or the database or storage fails under a chunk or under the
-  report's write, the run stays `running` and stale recovery resumes it, within the same 3
-  attempts. Only the run's own errors (bad data, a bug) mark it `failed`, and that closes its
+  report's write, the run stays `running` and stale recovery resumes it, within the same
+  limit. Only the run's own errors (bad data, a bug) mark it `failed`, and that closes its
   unfinished years.
+- **One owner per run.** The `attempts` a claim returns is the runner's token. Every write of a
+  runner requires it in the statement that locks the run's row, and the report reads the run, its
+  years and their rows under that lock. A runner that slept past the stale limit (a laptop running
+  `drain --once` against the shared database) finds the run taken, stops its children within
+  seconds and changes nothing.
 - **One engine per report.** Each year records the engine version that replayed it. A resumed run
   redoes every year another version replayed, and the report refuses to combine two. Mixing them
   with a label was the alternative: #29 would then calibrate on a mix.
@@ -216,15 +236,19 @@ Newest first. Each entry says what was decided, why, and what would change it.
   When a run is queued its range is trimmed to the first and last day that both the analysed
   series and the perpetual have 1m data (in Postgres or the archive); before the perpetual's
   first month the series alone is enough. A range with none is refused (422). The response and
-  the report give the range asked for, the range covered and why. The report also gives each
-  year's months with data and the closes without a basis, computes plans per month over covered
-  time only, and warns about holes inside the range.
+  the report give the range asked for, the range covered and why. The report counts each month's
+  1m bars against the minutes the market was open (crypto always; CME by its session calendar),
+  computes plans per month over that covered time only, gives each year's months with data,
+  missing minutes per series and closes without a basis, and warns per year and series when more
+  than an hour is missing.
 - **Cancelling.** `POST /backtests/{id}/cancel`, by the run's owner or an admin, for a queued or
   running run. Workers look every 10 s between bar closes, so a running one stops within a
   minute. An admin gets back only the id and status, never another member's results.
 - **Timeframes and the estimate.** A request may name a subset of the analysed timeframes (the
   others are then absent from nesting too). The response gives `estimated_seconds` from the
-  measured cost per bar close (`backtest/estimate.py`), without the time in the queue.
+  measured cost per bar close (`backtest/estimate.py`), giving the years to workers in the order
+  the service does, without the time in the queue. The worker count is the one the backtest
+  service last recorded (`backtest_service`), 4 until it has run.
 - **API.** `POST /backtests` takes `instrument` (default: the BTC wave series, the only one with a
   plan instrument in v1), `start` (default 2018-01-01), `end` (default today, UTC) and
   `equity_usd` (default the user's equity; required if they have none), and answers 202 with the
@@ -233,8 +257,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   screen. Another user's id answers 404, as a missing one does.
 - **Storage.** The migration adds `backtest_run`, `backtest_chunk`, `backtest_trade` (one row per
   recorded plan and its simulated outcome) and `backtest_scenario` (one row per shown count and
-  its outcome) for #29's calibration. All are personal: RLS on, no browser grants, "own rows"
-  policies, and composite keys to the run's user. A trade row that ended at a target or a stop
+  its outcome) for #29's calibration. All four are personal: RLS on, no browser grants, "own
+  rows" policies, and composite keys to the run's user. `backtest_service` is one row about the
+  service, with no browser access. A trade row that ended at a target or a stop
   must have its exit, R and result, and any other outcome must have none. A chunk's rows are replaced as a whole when it
   is redone. `event.type` gains `backtest`, which needs a user.
 - **Left out:** deleting a run, a trade list endpoint, calibration (#29) and the report screen
@@ -252,16 +277,18 @@ does not. **This is not met.**
   (0.60 s per close), after 1,298 (0.49 s), with identical stored counts, events, plans and
   outcomes. Two days run back to back, twice each, agree: 148 s before, 117 to 124 s after (19%
   less). The review measured 0.36 s per close before them on other synthetic data.
-- **The wave search is about 90% of it, and 15m about 80%.** Per close: 15m about 0.5 s, 1h
-  0.35 s, 4h 0.18 s, 1d under 0.1 s.
-- **Extrapolated:** about 5 to 6 CPU-hours per replayed year with 15m, so a chunk (a year's
-  warm-up, the year and the run-out) takes 10 to 12 hours, and 2018 to today roughly a day with 4
-  workers. Without 15m a chunk is about 2 hours, and the whole range would likely fit the target.
-  Neither was run over a real year: there is no real data here. Time one with `swellchart-backtest
-  replay` on the Railway service.
+- **The wave search is about 90% of it, and 15m about 80%.** Per close: 15m about 0.54 s, 1h
+  0.36 s, 4h 0.18 s, 1d about 0.1 s.
+- **Extrapolated from those three weeks, nothing was run over a real year** (there is no real data
+  here): 6.3 CPU-hours per replayed year with all five timeframes, so a chunk (a year's warm-up,
+  the year and the run-out) takes about 13 hours. 2018 to today is nine chunks, three rounds on 4
+  workers: about 39 hours, a day and a half. From 2022 it is about 26 hours. Without 15m a chunk
+  is about 2 hours and 2018 to today about 6 hours, at the target itself and not safely under it.
+  Time a month with `swellchart-backtest replay` on the Railway service before relying on any of
+  this: its CPU and real prices will differ.
 - **What softens it now:** the run can be cancelled, a member can leave out 15m, the response
   says how long to expect, a member has one queued or running run, and production has 1m data
-  from 2025-12-22 only, so today's longest run is one year.
+  from 2025-12-22 only, so today's longest run is about 13 hours.
 - **What would meet it needs the wave engine** (not changed here beyond two loops in
   `waves/guidelines.py`, while #23 is changing the search): replace the per-bar Polars filters of
   `lifecycle.rerun_reasons` and `position.crossed` (about 8% of a replay), cache per-segment

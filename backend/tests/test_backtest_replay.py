@@ -16,6 +16,7 @@ import swellchart.db
 from swellchart import pipeline
 from swellchart.backtest import replay as replay_module
 from swellchart.backtest.adapters import FixedUserSettings
+from swellchart.backtest.coverage import SeriesCoverage
 from swellchart.backtest.metrics import build_report
 from swellchart.backtest.model import ChunkJob, ChunkOutput, ReplayOutput, RunRow
 from swellchart.backtest.replay import (
@@ -62,6 +63,9 @@ from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore, minute_bars
 T0 = datetime(2024, 3, 4, 9, 0, tzinfo=UTC)
 H = timedelta(hours=1)
 FLAT = (1050.0, 1050.0, 1050.0, 1050.0)
+
+
+NO_DATA = (SeriesCoverage("wave", [], None), SeriesCoverage("perp", [], None))
 
 
 def scripted_market() -> ReplaySources:
@@ -172,7 +176,7 @@ def test_a_small_synthetic_replay_has_known_outcomes() -> None:
         None,
     )
     report = build_report(
-        run=run, trades=out.trades, scenarios=[], chunks=[], settings=analysis, spans=[]
+        run=run, trades=out.trades, scenarios=[], chunks=[], settings=analysis, series=NO_DATA
     )
     everything = report["plans"]["all"]
     assert (everything["plans"], everything["wins"], everything["losses"]) == (5, 1, 2)
@@ -473,3 +477,59 @@ def test_the_memory_guard_fails_the_chunk() -> None:
 
 def test_bar_durations_are_whole_minutes() -> None:
     assert all(d.total_seconds() % 60 == 0 for d in DURATION.values())
+
+
+def without_minutes(market: ReplaySources, start: datetime, end: datetime, *ids: int) -> None:
+    store = market.market
+    assert isinstance(store, MemoryCandleStore)
+    for instrument_id in ids:
+        key = (instrument_id, Timeframe.M1)
+        store.bars[key] = store.bars[key].filter(~pl.col("ts_open").is_between(start, end, "left"))
+
+
+class Cancelled(Exception):  # noqa: N818
+    pass
+
+
+def test_the_replay_looks_for_a_cancellation_before_every_close() -> None:
+    steps = scripted_steps(scripted_drafts())
+    looks: list[int] = []
+    out = replay_chunk(
+        scripted_job(), scripted_market(), steps_factory=steps, checkpoint=lambda: looks.append(1)
+    )
+    assert len(looks) == out.stats.bar_closes
+
+    def cancelled() -> None:
+        looks.append(1)
+        if len(looks) == 2:
+            raise Cancelled
+
+    looks.clear()
+    with pytest.raises(Cancelled):
+        replay_chunk(scripted_job(), scripted_market(), steps_factory=steps, checkpoint=cancelled)
+    assert len(looks) == 2
+
+
+def test_closes_without_a_price_basis_are_counted() -> None:
+    steps = scripted_steps({})
+    whole = replay_chunk(scripted_job(), scripted_market(), steps_factory=steps)
+    assert (whole.stats.closes_recorded > 0, whole.stats.closes_without_basis) == (True, 0)
+    market = scripted_market()
+    without_minutes(market, T0 + 3 * H, T0 + 5 * H, BYBIT.id)
+    holed = replay_chunk(scripted_job(), market, steps_factory=steps)
+    assert holed.stats.closes_without_basis == 2  # the closes at 12:00 and 13:00 after T0 = 09:00
+
+
+@pytest.mark.parametrize("missing", [(BINANCE.id, BYBIT.id), (BYBIT.id,), (BINANCE.id,)])
+def test_a_long_hole_leaves_the_orders_it_hides_unknown(missing: tuple[int, ...]) -> None:
+    market = scripted_market()
+    without_minutes(market, T0 + 4 * H, T0 + 5 * H + timedelta(minutes=10), *missing)
+    out = run_chunk(scripted_job(), market, steps_factory=scripted_steps(scripted_drafts()))
+    # a, b and c were resolved before the hole; d and e waited through it.
+    assert [r.outcome for r in out.trades] == [
+        TradeOutcome.TARGET,
+        TradeOutcome.STOP,
+        TradeOutcome.STOP,
+        TradeOutcome.UNKNOWN,
+        TradeOutcome.UNKNOWN,
+    ]

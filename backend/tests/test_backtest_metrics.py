@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from swellchart.backtest.coverage import MonthSpan, SeriesCoverage
 from swellchart.backtest.metrics import (
     bucket_label,
     build_report,
@@ -15,6 +16,7 @@ from swellchart.backtest.metrics import (
     scenario_stats,
 )
 from swellchart.backtest.model import ChunkRow, RunRow, ScenarioOutcome, TradeResult
+from swellchart.data.hours import ALWAYS_OPEN
 from swellchart.domain import (
     BacktestStatus,
     ChunkStatus,
@@ -137,6 +139,16 @@ def test_scenario_stats() -> None:
     assert s.share_target_first == 0.25
 
 
+def series(
+    wave: list[MonthSpan], perp: list[MonthSpan] | None = None
+) -> tuple[SeriesCoverage, SeriesCoverage]:
+    """The perpetual has the analysed series' data unless given."""
+    return (
+        SeriesCoverage("BTCUSDT@binance-spot", wave, ALWAYS_OPEN),
+        SeriesCoverage("BTCUSDT@bybit-perp", wave if perp is None else perp, ALWAYS_OPEN),
+    )
+
+
 def run_row() -> RunRow:
     analysis = AnalysisSettings.from_overrides({"backtest": {"confidence_buckets": BOUNDS}})
     return RunRow(
@@ -179,7 +191,7 @@ def test_the_report_groups_in_enum_order_and_leaves_empty_groups_out() -> None:
         scenarios=[outcome(tf=Timeframe.H4), outcome(tf=Timeframe.H1)],
         chunks=[chunk, replace(chunk, year=2025, summary={"perp_first_minute": "2024-01-05"})],
         settings=AnalysisSettings.from_overrides(run.analysis_settings),
-        spans=[],
+        series=series([]),
     )
     assert report["version"] == 1
     assert report["proxy_until"] == "2024-01-05"
@@ -221,7 +233,7 @@ def test_per_month_figures_use_the_covered_time_only_and_the_holes_are_reported(
         scenarios=[],
         chunks=[chunk],
         settings=AnalysisSettings(),
-        spans=spans,
+        series=series(spans),
     )
     everything = report["plans"]["all"]
     assert report["range"]["covered_days"] == 62
@@ -234,9 +246,13 @@ def test_per_month_figures_use_the_covered_time_only_and_the_holes_are_reported(
     assert only["missing_months"][:2] == ["2024-02", "2024-04"]
     assert (only["closes"], only["closes_without_basis"]) == (100, 40)
     assert report["requested"] == {"start": "2018-01-01", "end": "2025-01-01"}
-    trimmed, holes, basis = report["warnings"]
+    trimmed, holes, wave_gap, perp_gap, basis = report["warnings"]
     assert trimmed == "Trimmed."
     assert "2024-02" in holes
+    # February is missing from the middle of what both series have.
+    assert only["missing_minutes"] == {s.key: 29 * 1440 for s in series([])}
+    assert wave_gap.startswith("2024: 41760 minutes (29.0 days)")
+    assert "bybit-perp" in perp_gap
     assert basis.startswith("40 of 100 bar closes")
 
 
@@ -255,3 +271,20 @@ def test_superseded_dropped_and_neither_are_counted() -> None:
     )
     assert (stats.resolved, stats.superseded, stats.dropped, stats.neither) == (3, 1, 1, 2)
     assert stats.share_invalidated == pytest.approx(1 / 3)
+
+
+def test_funding_filled_after_the_history_began_is_reported() -> None:
+    run = run_row()
+    trades = [replace(result(TradeOutcome.TARGET, 2), funding_filled=3)]
+    report = build_report(
+        run=run,
+        trades=trades,
+        scenarios=[],
+        chunks=[],
+        settings=AnalysisSettings(),
+        series=series([]),
+    )
+    assert report["warnings"] == [
+        "1 trades crossed funding settlements the stored history does not have: they were charged "
+        "the baseline rate."
+    ]

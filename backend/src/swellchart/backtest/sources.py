@@ -6,7 +6,7 @@ Every call takes its own pooled connection and finishes before the next one. The
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -19,7 +19,9 @@ from swellchart.data.archive_store import ArchiveStore, PostgresArchiveStore
 from swellchart.data.exchanges import FundingRate
 from swellchart.data.frame import Instrument
 from swellchart.data.history import OneMinuteHistory
+from swellchart.data.hours import TradingHours, trading_hours_for
 from swellchart.data.perps import PerpStore, PostgresPerpStore
+from swellchart.data.session_store import load_session_calendar
 from swellchart.data.storage import supabase_storage_from_env
 from swellchart.data.store import MarketReader, PostgresCandleStore
 from swellchart.db import exact_connection, get_pool
@@ -98,6 +100,12 @@ class PostgresGapSource:
         ]
 
 
+def _calendar_hours(instrument: Instrument) -> TradingHours | None:
+    if instrument.session_profile_id is None:
+        return trading_hours_for(instrument)
+    return load_session_calendar().hours_for(instrument)
+
+
 @dataclass
 class ReplaySources:
     market: MarketReader  # instruments; bars of 15m and above
@@ -105,6 +113,7 @@ class ReplaySources:
     history: OneMinuteHistory  # 1m bars from Postgres and the Parquet archive (#11)
     gaps: GapSource
     perps: PerpStore  # funding history, risk tiers
+    hours: Callable[[Instrument], TradingHours | None] = trading_hours_for
 
     @classmethod
     def from_env(cls) -> ReplaySources:
@@ -116,6 +125,7 @@ class ReplaySources:
             OneMinuteHistory(archive, supabase_storage_from_env(get_env()), cached_months=1),
             PostgresGapSource(),
             PostgresPerpStore(),
+            _calendar_hours,
         )
 
     def instruments(self) -> list[Instrument]:

@@ -27,7 +27,13 @@ create table backtest_run (
   engine_version text not null,
   chunks_total integer not null default 0 check (chunks_total >= 0),
   chunks_done integer not null default 0 check (chunks_done >= 0),
+  -- Claims so far; the current one owns the run while it is running.
   attempts integer not null default 0 check (attempts >= 0),
+  -- Claims in a row that finished no year: the run fails when there are too many.
+  stalls integer not null default 0 check (stalls >= 0),
+  -- Why the last attempt left the run for stale recovery, when it could say.
+  last_interruption text check (
+    last_interruption is null or char_length(last_interruption) <= 2000),
   report jsonb,
   error text check (error is null or char_length(error) <= 2000),
   created_at timestamptz not null default now(),
@@ -51,6 +57,15 @@ create unique index backtest_run_active_idx on backtest_run (user_id)
   where status in ('queued', 'running');
 create index backtest_run_user_idx on backtest_run (user_id, created_at desc);
 create index backtest_run_queue_idx on backtest_run (created_at, id) where status = 'queued';
+
+-- One row: what the backtest service last said about itself, for the API's duration estimate.
+create table backtest_service (
+  singleton boolean primary key default true check (singleton),
+  workers integer not null check (workers >= 1),
+  seen_at timestamptz not null
+);
+alter table backtest_service enable row level security;
+revoke all on backtest_service from anon, authenticated;
 
 create table backtest_chunk (
   run_id bigint not null,

@@ -18,6 +18,7 @@ from swellchart.backtest.model import (
     ChunkRow,
     ChunkSpec,
     NewRun,
+    ReportInputs,
     RunRow,
     ScenarioOutcome,
     TradeResult,
@@ -28,6 +29,7 @@ from swellchart.data.archive import next_month
 from swellchart.data.exchanges import FundingRate
 from swellchart.data.frame import CANDLE_SCHEMA, Instrument
 from swellchart.data.history import OneMinuteHistory
+from swellchart.data.hours import ALWAYS_OPEN, TradingHours
 from swellchart.data.timeframes import DURATION, POLARS_EVERY
 from swellchart.domain import (
     BacktestStatus,
@@ -197,6 +199,7 @@ def job(
     return ChunkJob(
         1,
         user,
+        1,
         ChunkSpec(
             record_start.year,
             record_start,
@@ -317,6 +320,9 @@ class MemoryBacktestStore:
         self.events: list[tuple[uuid.UUID, dict[str, Any]]] = []
         self.user_ids: list[uuid.UUID] = []
         self.instruments = {BINANCE.id: BINANCE.key, BYBIT.id: BYBIT.key}
+        self.stalls: dict[int, int] = {}
+        self.interruptions: dict[int, str] = {}
+        self.workers: int | None = None
 
     def _event(self, user_id: uuid.UUID, run_id: int, kind: str, **payload: Any) -> None:
         self.events.append((user_id, {"kind": kind, "run_id": run_id, **payload}))
@@ -384,6 +390,7 @@ class MemoryBacktestStore:
             engine_version=engine_version,
         )
         self.runs[run.id] = run
+        self.stalls[run.id] = self.stalls.get(run.id, 0) + 1
         self._event(run.user_id, run.id, "started", chunks_total=run.chunks_total)
         return run
 
@@ -395,9 +402,12 @@ class MemoryBacktestStore:
             if run.heartbeat_at >= now - stale_after:
                 continue
             n += 1
-            if run.attempts >= max_attempts:
-                error = f"The backtest service stopped during this run {max_attempts} times"
-                self.fail(run.user_id, run.id, error, now)
+            if self.stalls[run.id] >= max_attempts:
+                error = f"The backtest service stopped {max_attempts} times in a row "
+                error += "without finishing a year"
+                if last := self.interruptions.get(run.id):
+                    error += f". Last error: {last}"
+                self.fail(run.user_id, run.id, run.attempts, error, now)
                 continue
             self.runs[run.id] = replace(run, status=BacktestStatus.QUEUED)
             for key, c in list(self.chunks.items()):
@@ -405,16 +415,27 @@ class MemoryBacktestStore:
                     self.chunks[key] = replace(c, status=ChunkStatus.PENDING)
         return n
 
-    def heartbeat(self, user_id: uuid.UUID, run_id: int, now: datetime) -> None:
-        self.user_ids.append(user_id)
+    def record_service(self, workers: int, now: datetime) -> None:
+        self.workers = workers
+
+    def service_workers(self) -> int | None:
+        return self.workers
+
+    def _owned(self, user_id: uuid.UUID, run_id: int, attempt: int) -> RunRow | None:
         run = self._mine(user_id, run_id)
-        if run is not None and run.status is BacktestStatus.RUNNING:
+        if run is None or run.attempts != attempt or run.status is not BacktestStatus.RUNNING:
+            return None
+        return run
+
+    def heartbeat(self, user_id: uuid.UUID, run_id: int, attempt: int, now: datetime) -> None:
+        self.user_ids.append(user_id)
+        if (run := self._owned(user_id, run_id, attempt)) is not None:
             self.runs[run_id] = replace(run, heartbeat_at=now)
 
-    def status(self, user_id: uuid.UUID, run_id: int) -> BacktestStatus | None:
+    def status(self, user_id: uuid.UUID, run_id: int, attempt: int) -> BacktestStatus | None:
         self.user_ids.append(user_id)
         run = self._mine(user_id, run_id)
-        return None if run is None else run.status
+        return None if run is None or run.attempts != attempt else run.status
 
     def cancel(
         self, user_id: uuid.UUID, run_id: int, now: datetime, *, any_user: bool = False
@@ -437,17 +458,17 @@ class MemoryBacktestStore:
                     c, status=ChunkStatus.FAILED, error=error, finished_at=now
                 )
 
-    def _running(self, run_id: int) -> bool:
-        return self.runs[run_id].status is BacktestStatus.RUNNING
-
     def ensure_chunks(
         self,
         user_id: uuid.UUID,
         run_id: int,
+        attempt: int,
         chunks: Sequence[ChunkSpec],
         engine_version: str,
-    ) -> list[ChunkRow]:
+    ) -> list[ChunkRow] | None:
         self.user_ids.append(user_id)
+        if self._owned(user_id, run_id, attempt) is None:
+            return None
         for c in chunks:
             old = self.chunks.get((run_id, c.year))
             if (
@@ -475,11 +496,19 @@ class MemoryBacktestStore:
         return [c for (i, _), c in sorted(self.chunks.items()) if i == run_id]
 
     def chunk_progress(
-        self, user_id: uuid.UUID, run_id: int, year: int, fraction: float, now: datetime
+        self,
+        user_id: uuid.UUID,
+        run_id: int,
+        attempt: int,
+        year: int,
+        fraction: float,
+        now: datetime,
     ) -> None:
         self.user_ids.append(user_id)
+        if self._owned(user_id, run_id, attempt) is None:
+            return
         c = self.chunks[(run_id, year)]
-        if c.status is not ChunkStatus.SUCCEEDED and self._running(run_id):
+        if c.status is not ChunkStatus.SUCCEEDED:
             self.chunks[(run_id, year)] = replace(
                 c, status=ChunkStatus.RUNNING, progress=fraction, started_at=c.started_at or now
             )
@@ -489,14 +518,16 @@ class MemoryBacktestStore:
         self,
         user_id: uuid.UUID,
         run_id: int,
+        attempt: int,
         year: int,
         out: ChunkOutput,
         engine_version: str,
         now: datetime,
     ) -> None:
         self.user_ids.append(user_id)
-        if not self._running(run_id):
+        if self._owned(user_id, run_id, attempt) is None:
             return
+        self.stalls[run_id] = 0
         self.trades[(run_id, year)] = out.trades
         self.scenarios[(run_id, year)] = out.scenarios
         c = self.chunks[(run_id, year)]
@@ -527,42 +558,55 @@ class MemoryBacktestStore:
         )
 
     def chunk_failed(
-        self, user_id: uuid.UUID, run_id: int, year: int, error: str, now: datetime
+        self, user_id: uuid.UUID, run_id: int, attempt: int, year: int, error: str, now: datetime
     ) -> None:
         self.user_ids.append(user_id)
+        if self._owned(user_id, run_id, attempt) is None:
+            return
         c = self.chunks[(run_id, year)]
-        if c.status is not ChunkStatus.SUCCEEDED and self._running(run_id):
+        if c.status is not ChunkStatus.SUCCEEDED:
             self.chunks[(run_id, year)] = replace(
                 c, status=ChunkStatus.FAILED, error=error, finished_at=now
             )
 
-    def results(
-        self, user_id: uuid.UUID, run_id: int
-    ) -> tuple[list[TradeResult], list[ScenarioOutcome]]:
+    def report_inputs(self, user_id: uuid.UUID, run_id: int, attempt: int) -> ReportInputs | None:
         self.user_ids.append(user_id)
-        if self._mine(user_id, run_id) is None:
-            return [], []
+        run = self._owned(user_id, run_id, attempt)
+        if run is None:
+            return None
         keys = sorted(k for k in self.trades if k[0] == run_id)
-        return (
+        return ReportInputs(
+            run,
+            [c for (i, _), c in sorted(self.chunks.items()) if i == run_id],
             [t for k in keys for t in self.trades[k]],
             [s for k in keys for s in self.scenarios[k]],
         )
 
     def finish(
-        self, user_id: uuid.UUID, run_id: int, report: dict[str, Any], now: datetime
+        self,
+        user_id: uuid.UUID,
+        run_id: int,
+        attempt: int,
+        report: dict[str, Any],
+        now: datetime,
     ) -> None:
         self.user_ids.append(user_id)
-        run = self._mine(user_id, run_id)
-        if run is not None and run.status is BacktestStatus.RUNNING:
+        if (run := self._owned(user_id, run_id, attempt)) is not None:
             self.runs[run_id] = replace(
                 run, status=BacktestStatus.SUCCEEDED, report=report, finished_at=now
             )
             self._event(user_id, run_id, "succeeded")
 
-    def fail(self, user_id: uuid.UUID, run_id: int, error: str, now: datetime) -> None:
+    def interrupted(self, user_id: uuid.UUID, run_id: int, attempt: int, error: str) -> None:
         self.user_ids.append(user_id)
-        run = self._mine(user_id, run_id)
-        if run is not None and run.status is BacktestStatus.RUNNING:
+        if self._owned(user_id, run_id, attempt) is not None:
+            self.interruptions[run_id] = error[:2000]
+
+    def fail(
+        self, user_id: uuid.UUID, run_id: int, attempt: int, error: str, now: datetime
+    ) -> None:
+        self.user_ids.append(user_id)
+        if (run := self._owned(user_id, run_id, attempt)) is not None:
             self.runs[run_id] = replace(
                 run, status=BacktestStatus.FAILED, error=error[:2000], finished_at=now
             )
@@ -590,10 +634,13 @@ class MemoryCoverageReader:
             ids[key], Timeframe.M1, start=None, end=None, limit=2**31 - 1
         )
         spans = [
-            MonthSpan(ts.date().replace(day=1), ts, ts + _MINUTE)
+            MonthSpan(ts.date().replace(day=1), ts, ts + _MINUTE, 1)
             for ts in frame["ts_open"].to_list()
         ]
         return merge_spans(spans)
+
+    def trading_hours(self, key: str) -> TradingHours | None:
+        return ALWAYS_OPEN
 
 
 def month_spans(first: datetime, last: datetime) -> list[MonthSpan]:

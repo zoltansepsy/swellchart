@@ -1,7 +1,7 @@
 -- Backtests (#28): what the database itself guarantees (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(49);
+select plan(52);
 
 insert into auth.users (id, instance_id, aud, role, email, encrypted_password) values
   ('11111111-1111-4111-8111-111111111111', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'owner@example.com', 'h'),
@@ -19,6 +19,9 @@ select has_table('public', 'backtest_run', 'backtest_run exists');
 select is((select relrowsecurity from pg_class where oid = 'public.backtest_run'::regclass), true, 'backtest_run has RLS');
 select table_privs_are('public', 'backtest_run', 'anon', array[]::text[], 'anon has nothing on backtest_run');
 select table_privs_are('public', 'backtest_run', 'authenticated', array[]::text[], 'members have nothing on backtest_run');
+select is((select relrowsecurity from pg_class where oid = 'public.backtest_service'::regclass), true, 'backtest_service has RLS');
+select table_privs_are('public', 'backtest_service', 'anon', array[]::text[], 'anon has nothing on backtest_service');
+select table_privs_are('public', 'backtest_service', 'authenticated', array[]::text[], 'members have nothing on backtest_service');
 select has_table('public', 'backtest_chunk', 'backtest_chunk exists');
 select is((select relrowsecurity from pg_class where oid = 'public.backtest_chunk'::regclass), true, 'backtest_chunk has RLS');
 select table_privs_are('public', 'backtest_chunk', 'anon', array[]::text[], 'anon has nothing on backtest_chunk');

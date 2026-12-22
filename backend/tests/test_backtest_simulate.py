@@ -325,3 +325,128 @@ def test_a_window_without_a_single_bar_is_unknown() -> None:
         data_end=T0 + timedelta(hours=6),
     )
     assert r.outcome is TradeOutcome.UNKNOWN
+
+
+def holed(
+    rows: Sequence[tuple[float, float, float, float]],
+    missing: tuple[int, int],
+    t: PlannedTrade,
+    **kw: Any,
+) -> TradeResult:
+    """`run` with the bars [missing[0], missing[1]) not there."""
+    a, b = (T0 + i * MINUTE for i in missing)
+    frame = bars(rows).filter(~pl.col("ts_open").is_between(a, b, "left"))
+    (result,) = simulate(
+        [t],
+        lambda x, y: iter([frame]),
+        COSTS,
+        NO_FUNDING,
+        max_holding=timedelta(days=1),
+        data_end=T0 + len(rows) * MINUTE,
+        **kw,
+    )
+    return result
+
+
+LONG_WINDOW = trade(window_end=T0 + timedelta(hours=3))
+CRASH = (100.0, 100.0, 90.0, 96.0)
+
+
+def test_a_trade_whose_stop_fell_into_a_hole_is_unknown() -> None:
+    rows = [QUIET, FILL, *[QUIET] * 40, CRASH, *[QUIET] * 80, UP]
+    assert holed(rows, (0, 0), LONG_WINDOW).outcome is TradeOutcome.STOP
+    r = holed(rows, (10, 100), LONG_WINDOW)  # without the hole's bars it would be a target
+    assert (r.outcome, r.filled_at, r.r) == (TradeOutcome.UNKNOWN, None, None)
+
+
+def test_an_order_that_may_have_filled_in_a_hole_is_unknown() -> None:
+    rows = [*[QUIET] * 40, FILL, CRASH, *[QUIET] * 200]
+    assert holed(rows, (0, 0), LONG_WINDOW).outcome is TradeOutcome.STOP
+    assert holed(rows, (10, 100), LONG_WINDOW).outcome is TradeOutcome.UNKNOWN  # not expired
+
+
+@pytest.mark.parametrize("missing", [(20, 21), (20, 80)])
+def test_a_short_gap_is_read_over(missing: tuple[int, int]) -> None:
+    rows = [QUIET, FILL, *[QUIET] * 100, UP]
+    assert holed(rows, missing, LONG_WINDOW).outcome is TradeOutcome.TARGET
+
+
+def test_a_hole_after_the_result_changes_nothing() -> None:
+    rows = [QUIET, FILL, UP, *[QUIET] * 200]
+    assert holed(rows, (10, 150), LONG_WINDOW).outcome is TradeOutcome.TARGET
+
+
+def test_a_hole_in_the_analysed_series_hides_a_waiting_order_only() -> None:
+    hole = (T0 + 10 * MINUTE, T0 + 100 * MINUTE)
+    waiting = [*[QUIET] * 120, FILL, UP]
+    assert holed(waiting, (0, 0), LONG_WINDOW, blind=[hole]).outcome is TradeOutcome.UNKNOWN
+    filled_first = [QUIET, FILL, *[QUIET] * 120, UP]
+    assert holed(filled_first, (0, 0), LONG_WINDOW, blind=[hole]).outcome is TradeOutcome.TARGET
+
+
+def test_a_hole_over_a_month_border_is_seen() -> None:
+    made = datetime(2024, 3, 31, 22, 0, tzinfo=UTC)
+    march = minute_bars(made, [QUIET, FILL, QUIET])
+    april = minute_bars(datetime(2024, 4, 1, 1, 0, tzinfo=UTC), [UP])
+    t = trade(made_at=made, window_end=made + timedelta(hours=1))
+    (r,) = simulate(
+        [t],
+        lambda a, b: iter([march, april]),
+        COSTS,
+        NO_FUNDING,
+        max_holding=timedelta(days=1),
+        data_end=datetime(2024, 4, 1, 1, 1, tzinfo=UTC),
+    )
+    assert r.outcome is TradeOutcome.UNKNOWN
+
+
+def test_data_that_stops_long_before_the_end_of_the_window_is_a_hole() -> None:
+    (r,) = simulate(
+        [LONG_WINDOW],
+        lambda a, b: iter([bars([QUIET, FILL, QUIET])]),
+        COSTS,
+        NO_FUNDING,
+        max_holding=timedelta(days=1),
+        data_end=T0 + timedelta(hours=4),  # the series goes on, these months do not
+    )
+    assert r.outcome is TradeOutcome.UNKNOWN
+
+
+class Closed:
+    """A market that was shut for the whole of every gap."""
+
+    def is_open(self, ts: datetime) -> bool:
+        return False
+
+    def trading_time_between(self, start: datetime, end: datetime) -> timedelta:
+        return timedelta(0)
+
+
+def test_time_the_market_was_shut_is_not_a_hole() -> None:
+    rows = [QUIET, FILL, *[QUIET] * 100, UP]
+    assert holed(rows, (5, 90), LONG_WINDOW, hours=Closed()).outcome is TradeOutcome.TARGET
+
+
+def test_a_settlement_the_history_lacks_is_charged_at_the_baseline() -> None:
+    start = datetime(2024, 3, 1, 0, 0, tzinfo=UTC)
+    step = timedelta(hours=8)
+    # Stored for the first 10 of 30 days only, a few milliseconds late as exchanges stamp them.
+    rates = tuple(
+        FundingRate(start + i * step + timedelta(milliseconds=5), 0.0001) for i in range(1, 31)
+    )
+    model = FundingModel(rates, 0.0001, 8)
+    paid = funding_per_unit(Side.LONG, 100, start, start + timedelta(days=30), model)
+    assert paid == pytest.approx(0.9)
+    frame = minute_bars(T0, [FILL, QUIET])
+    later = minute_bars(T0 + timedelta(days=12), [UP])
+    (r,) = simulate(
+        [trade()],
+        lambda a, b: iter([frame, later]),
+        COSTS,
+        model,
+        max_holding=timedelta(days=30),
+        data_end=T0 + timedelta(days=12, minutes=1),
+        hours=None,
+    )
+    assert r.outcome is TradeOutcome.TARGET
+    assert r.funding_filled == 7  # the settlements after the last stored rate

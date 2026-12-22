@@ -11,11 +11,16 @@ planner › cost model and statuses). Pure: the caller supplies the months of 1m
   the stop.
 - A plan still waiting when the data ends, or without a single 1m bar while it was valid, is
   unknown: the data does not say whether it would have filled.
+- A long hole (`coverage.LONG_HOLE`) in the plan instrument's bars before the plan's result is
+  known makes it unknown, and so does one in the analysed series' bars while the order waits (its
+  cancellation is decided on that series).
+- Funding settlements the history doesn't have are charged at the baseline rate.
 """
 
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,8 +29,10 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
+from swellchart.backtest.coverage import Hole, HoleFinder, opens_of
 from swellchart.backtest.model import PlannedTrade, TradeResult
 from swellchart.data.exchanges import FundingRate
+from swellchart.data.hours import ALWAYS_OPEN, TradingHours
 from swellchart.domain import EntryKind, PlanStatus, Side, TradeOutcome
 from swellchart.planner.lifecycle import StoredPlan
 from swellchart.planner.sizing import per_unit_cost
@@ -48,7 +55,7 @@ class Costs:
 @dataclass(frozen=True, slots=True)
 class FundingModel:
     rates: tuple[FundingRate, ...]  # stored settlements, ts ascending
-    baseline_rate: float  # per interval, where the history doesn't reach
+    baseline_rate: float  # per interval, for a settlement the history doesn't have
     interval_hours: float
 
 
@@ -95,20 +102,34 @@ def pnl_per_unit(side: Side, entry: float, exit_price: float, c: Costs) -> float
     return gross - c.fee_per_side * entry - (c.fee_per_side + c.slippage) * exit_price
 
 
+def _funding(start: datetime, end: datetime, m: FundingModel) -> tuple[float, int]:
+    """The rate summed over the settlements in (start, end]: the stored ones, and the baseline for
+    each interval without one. With it, how many of those came after the history began."""
+
+    def at(r: FundingRate) -> datetime:
+        return r.ts
+
+    i, j = bisect_right(m.rates, start, key=at), bisect_right(m.rates, end, key=at)
+    total = sum(r.rate for r in m.rates[i:j])
+    step = timedelta(hours=m.interval_hours)
+    t = _EPOCH + (math.floor((start - _EPOCH) / step) + 1) * step
+    filled = 0
+    while t <= end:
+        # A stored settlement stands for the interval it is nearest to (stamps are not exact).
+        near = bisect_right(m.rates, t - step / 2, key=at)
+        if near >= len(m.rates) or m.rates[near].ts > t + step / 2:
+            total += m.baseline_rate
+            filled += bool(m.rates) and t > m.rates[0].ts
+        t += step
+    return total, filled
+
+
 def funding_per_unit(
     side: Side, entry: float, start: datetime, end: datetime, m: FundingModel
 ) -> float:
-    """Funding paid per unit over the settlements in (start, end], on the entry notional: the
-    stored rates, and the baseline rate every interval before the history begins."""
-    total = sum(r.rate for r in m.rates if start < r.ts <= end)
-    first = m.rates[0].ts if m.rates else None
-    step = timedelta(hours=m.interval_hours)
-    t = _EPOCH + (math.floor((start - _EPOCH) / step) + 1) * step
-    while t <= end and (first is None or t < first):
-        total += m.baseline_rate
-        t += step
+    """Funding paid per unit over (start, end], on the entry notional."""
     sign = 1.0 if side is Side.LONG else -1.0
-    return sign * entry * total
+    return sign * entry * _funding(start, end, m)[0]
 
 
 @dataclass(slots=True)
@@ -120,6 +141,7 @@ class _Running:
     mark: float = 0.0  # the last close seen in the trade
     last: datetime | None = None  # its bar's ts_open
     result: TradeResult | None = None
+    known_at: datetime | None = None  # what the result depends on ends here
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +199,7 @@ def _closed(
         t.qty * net,
         None,
         r.price,
+        _funding(r.filled_at, at, m)[1],
     )
 
 
@@ -200,6 +223,7 @@ def _open(r: _Running, costs: Costs, m: FundingModel) -> TradeResult:
         None,
         net / risk_per_unit(t.entry, t.stop, costs),
         r.price,
+        _funding(r.filled_at, r.last or r.filled_at, m)[1],
     )
 
 
@@ -218,7 +242,7 @@ def _wait(r: _Running, month: _Month, costs: Costs, m: FundingModel) -> int | No
         target = h >= t.target if long else low <= t.target
         i_e, i_t = _first(touch), _first(target)
         if i_t is not None and (i_e is None or i_t < i_e):
-            r.result = _unfilled(t, TradeOutcome.MISSED)
+            r.result, r.known_at = _unfilled(t, TradeOutcome.MISSED), month.time(start + i_t)
             return None
         if i_e is not None:
             i = start + i_e
@@ -227,6 +251,7 @@ def _wait(r: _Running, month: _Month, costs: Costs, m: FundingModel) -> int | No
                 opened = float(month.o[i])
                 if opened >= t.target if long else opened <= t.target:
                     r.result = _unfilled(t, TradeOutcome.MISSED)
+                    r.known_at = month.time(i)
                     return None
                 r.price = max(t.entry, opened) if long else min(t.entry, opened)
             r.filled_at = r.last = month.time(i)
@@ -234,9 +259,11 @@ def _wait(r: _Running, month: _Month, costs: Costs, m: FundingModel) -> int | No
             # In the fill bar only the stop counts (stop first).
             if month.l[i] <= t.stop if long else month.h[i] >= t.stop:
                 r.result = _closed(r, TradeOutcome.STOP, r.filled_at, t.stop, costs, m)
+                r.known_at = r.filled_at
             return i + 1
     if month.end >= t.window_end:
         r.result = _unfilled(t, TradeOutcome.EXPIRED if r.seen else TradeOutcome.UNKNOWN)
+        r.known_at = t.window_end
     return None
 
 
@@ -257,15 +284,26 @@ def _hold(
             # A bar that opens beyond the stop exits at its open.
             price = min(t.stop, float(o[i_s])) if long else max(t.stop, float(o[i_s]))
             at = month.time(start + i_s)
-            r.result = _closed(r, TradeOutcome.STOP, at, price, costs, m)
+            r.result, r.known_at = _closed(r, TradeOutcome.STOP, at, price, costs, m), at
             return
         if i_t is not None:
-            r.result = _closed(r, TradeOutcome.TARGET, month.time(start + i_t), t.target, costs, m)
+            at = month.time(start + i_t)
+            r.result, r.known_at = _closed(r, TradeOutcome.TARGET, at, t.target, costs, m), at
             return
         r.mark = float(month.c[stop - 1])
         r.last = month.time(stop - 1)
     if month.end >= cap:
-        r.result = _open(r, costs, m)
+        r.result, r.known_at = _open(r, costs, m), cap
+
+
+def _unseen(r: _Running, holes: Sequence[Hole], blind: Sequence[Hole]) -> bool:
+    """Whether a long hole lies between the plan and what its result depends on."""
+    made, known = r.trade.made_at, r.known_at
+    assert known is not None  # noqa: S101
+    waited = r.filled_at or known
+    return any(a < known and b > made for a, b in holes) or any(
+        a < waited and b > made for a, b in blind
+    )
 
 
 def simulate(
@@ -276,21 +314,26 @@ def simulate(
     *,
     max_holding: timedelta,
     data_end: datetime,
+    hours: TradingHours | None = ALWAYS_OPEN,
+    blind: Sequence[Hole] = (),
 ) -> list[TradeResult]:
     """One result per trade, in input order. `months(start, end)` yields the plan instrument's 1m
     bars of [start, end) a month at a time, oldest first; a month is read only while a trade needs
-    it. `data_end` is the close of the newest 1m bar."""
+    it. `data_end` is the close of the newest 1m bar. `hours` are the instrument's trading hours
+    (None: unknown, so no holes are looked for) and `blind` the analysed series' long holes."""
     if not trades:
         return []
     running = [_Running(t) for t in trades]
     pending = sorted(running, key=lambda r: (r.trade.made_at, r.trade.plan_id))
     first = pending[0].trade.made_at
     end = min(data_end, max(t.window_end for t in trades) + max_holding)
+    finder = HoleFinder(first, hours)
     if first < end:
         for frame in months(first, end):
             if frame.is_empty():
                 continue
             month = _Month.of(frame)
+            finder.add(opens_of(frame))
             for r in pending:
                 if r.result is not None or r.trade.made_at >= month.end:
                     continue
@@ -303,6 +346,8 @@ def simulate(
             pending = [r for r in pending if r.result is None]
             if not pending:
                 break
+        else:
+            finder.close(end)
     for r in pending:
         r.result = (
             _unfilled(
@@ -314,4 +359,10 @@ def simulate(
             if r.filled_at is None
             else _open(r, costs, funding)
         )
+        r.known_at = (
+            r.trade.window_end if r.filled_at is None else min(r.filled_at + max_holding, data_end)
+        )
+    for r in running:
+        if _unseen(r, finder.holes, blind):
+            r.result = _unfilled(r.trade, TradeOutcome.UNKNOWN)
     return [r.result for r in running if r.result is not None]

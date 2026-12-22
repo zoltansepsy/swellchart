@@ -1,6 +1,16 @@
 {
   "$schema": "https://railway.com/railway.schema.json",
-  "build": { "builder": "DOCKERFILE", "dockerfilePath": "Dockerfile" },
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "Dockerfile",
+    "watchPatterns": [
+      "/backend/src/**",
+      "/backend/pyproject.toml",
+      "/backend/uv.lock",
+      "/backend/Dockerfile",
+      "/backend/railway.backtest.json"
+    ]
+  },
   "deploy": {
     "startCommand": "swellchart-backtest drain",
     "cronSchedule": "*/5 * * * *",

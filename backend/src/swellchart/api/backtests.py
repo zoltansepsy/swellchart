@@ -22,7 +22,7 @@ from swellchart import ENGINE_VERSION
 from swellchart.api.auth import UserDep
 from swellchart.backtest.chunks import plan_chunks
 from swellchart.backtest.coverage import CoverageReader, PostgresCoverageReader, covered, trim
-from swellchart.backtest.estimate import estimate_seconds
+from swellchart.backtest.estimate import DEFAULT_WORKERS, estimate_seconds
 from swellchart.backtest.model import ChunkRow, NewRun, RunRow
 from swellchart.backtest.store import ActiveRunExists, BacktestStore, get_backtest_store
 from swellchart.data.store import MarketReader, get_market_reader
@@ -33,7 +33,6 @@ from swellchart.db import (
     get_user_settings_store,
 )
 from swellchart.domain import BacktestStatus, ChunkStatus, SetupType, Timeframe
-from swellchart.env import Env, get_env
 from swellchart.planner.step import plan_instrument_for
 from swellchart.settings import AnalysisSettings, UserSettings
 
@@ -57,7 +56,6 @@ AnalysisStoreDep = Annotated[AnalysisSettingsStore, Depends(get_analysis_setting
 UserStoreDep = Annotated[UserSettingsStore, Depends(get_user_settings_store)]
 TodayDep = Annotated[date, Depends(get_today)]
 CoverageDep = Annotated[CoverageReader, Depends(get_coverage_reader)]
-EnvDep = Annotated[Env, Depends(get_env)]
 
 
 class BacktestIn(BaseModel):
@@ -150,6 +148,7 @@ class YearCoverageOut(BaseModel):
     months_with_data: int
     missing_months: list[str]  # YYYY-MM
     covered_days: float
+    missing_minutes: dict[str, int]  # by instrument
     closes: int
     closes_without_basis: int
 
@@ -267,7 +266,6 @@ def start_backtest(
     user_store: UserStoreDep,
     today: TodayDep,
     coverage: CoverageDep,
-    env: EnvDep,
 ) -> BacktestOut:
     settings = AnalysisSettings.from_overrides(analysis_store.load_overrides())
     user = UserSettings.from_overrides(user_store.load_overrides(member.user_id))
@@ -318,7 +316,7 @@ def start_backtest(
         plan_chunks(start, covered_end, settings.backtest),
         settings.data.timeframes,
         runout_days=settings.backtest.runout_days,
-        workers=env.backtest_workers,
+        workers=store.service_workers() or DEFAULT_WORKERS,
     )
     new = NewRun(
         ids[key],

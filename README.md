@@ -174,17 +174,40 @@ of the wave counts); `GET /backtests` lists your runs. Runs are personal.
 
 The body may set `start`, `end`, `equity_usd` and `timeframes` (a subset of the analysed ones).
 The range is trimmed to the days with 1m data, and the response says what it covers and roughly
-how long it will take. 15m is most of that time: a full year with every timeframe takes hours.
+how long it will take. 15m is most of that time: by extrapolation from synthetic data, a year
+with every timeframe takes about 13 hours and 2018 to today about a day and a half on 4 workers
+(about 6 hours without 15m). See `docs/decisions.md`: nothing was timed on real data.
 `POST /backtests/{id}/cancel` stops a queued or running run (its owner or an admin).
 
 Compute the CME gap and FVG ledgers for the range first (`swellchart-data gaps history`, `gaps
 fvg`, `gaps fills`): the replay reads them and does not build them.
 
 The `backtest` Railway service picks up queued runs and exits when none are left. It uses the same
-image with the config `backend/railway.backtest.json` (start command `swellchart-backtest drain`,
-cron every 5 minutes). Give it `DATABASE_URL` (direct or session pooler), `SUPABASE_URL`,
-`SUPABASE_SERVICE_ROLE_KEY`, `BACKTEST_WORKERS` (4) and `BACKTEST_CHUNK_MAX_RSS_MB` (1536), on a
-4 vCPU, 8 GB service.
+image as the API and the worker. A run can take more than a day, and **a redeploy stops it** (it
+resumes at its unfinished years, losing those under way), so it must not deploy on every merge.
+
+To create it:
+
+1. Apply migration `20261222002300` to the database. It sorts before `20261222002600`, so if that
+   one is already applied, `supabase db push` needs `--include-all`.
+2. New service from this repository, branch `main`. Under Settings set the root directory to
+   `backend` and the config file to `/backend/railway.backtest.json` (the path is from the
+   repository root; Railway's config file does not follow the root directory). The file sets the
+   start command `swellchart-backtest drain`, the cron schedule (every 5 minutes), no restarts and
+   watch paths.
+3. Variables: `DATABASE_URL` (direct or session pooler), `SUPABASE_URL`,
+   `SUPABASE_SERVICE_ROLE_KEY`, `BACKTEST_WORKERS` (4) and `BACKTEST_CHUNK_MAX_RSS_MB` (1536).
+4. Resources: 4 vCPU, 8 GB.
+5. **Settings › Source: disable automatic deployments.** The config file cannot do this, and the
+   watch paths in it only skip merges that do not touch the backend.
+6. Deploy once by hand (Command Palette, "Deploy Latest Commit").
+
+After a merge that changes `backend/` or adds a migration, deploy it by hand in the same way, when
+no run is `running` (`select id, started_at from backtest_run where status = 'running'`). Do not
+leave it long: a run queued by a newer API can carry settings an older service rejects. A longer
+draining time would not save a run, as a year takes hours. Railway's cron does not start a second
+copy while one runs, and the service records how many years it replays at once, which the API's
+duration estimate uses.
 
 Locally, with the same `DATABASE_URL`, `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`:
 `cd backend && BACKTEST_WORKERS=1 uv run swellchart-backtest drain --once`, or, for a dry run that

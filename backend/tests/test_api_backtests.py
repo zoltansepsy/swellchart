@@ -10,6 +10,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from swellchart.api.backtests import get_coverage_reader, get_today
+from swellchart.backtest.chunks import plan_chunks
+from swellchart.backtest.coverage import SeriesCoverage
+from swellchart.backtest.estimate import estimate_seconds
 from swellchart.backtest.metrics import build_report
 from swellchart.backtest.model import ChunkOutput, ChunkSpec, ScenarioOutcome, TradeResult
 from swellchart.backtest.store import get_backtest_store
@@ -23,7 +26,7 @@ from swellchart.domain import (
     Timeframe,
     TradeOutcome,
 )
-from swellchart.settings import AnalysisSettings
+from swellchart.settings import AnalysisSettings, BacktestSettings
 from tests.backtest_fakes import MemoryBacktestStore, MemoryCoverageReader, month_spans
 from tests.conftest import (
     ADMIN_ID,
@@ -182,7 +185,7 @@ def test_one_active_run_per_user(
     assert client.post("/backtests", json={}, headers=trader).status_code == 409
     assert client.post("/backtests", json={}, headers=admin).status_code == 202
     store.claim(now, "test")
-    store.finish(TRADER_ID, 1, {}, now)
+    store.finish(TRADER_ID, 1, 1, {}, now)
     assert client.post("/backtests", json={}, headers=trader).status_code == 202
 
 
@@ -191,7 +194,7 @@ def seed_finished_run(client: TestClient, store: MemoryBacktestStore, trader: He
     client.post("/backtests", json={"start": "2024-01-01", "end": "2025-01-01"}, headers=trader)
     store.claim(now, "test")
     spec = ChunkSpec(2024, datetime(2024, 1, 1, tzinfo=UTC), datetime(2025, 1, 1, tzinfo=UTC), now)
-    store.ensure_chunks(TRADER_ID, 1, [spec], "test")
+    store.ensure_chunks(TRADER_ID, 1, 1, [spec], "test")
     at = datetime(2024, 3, 1, tzinfo=UTC)
     result = TradeResult(
         trade(made_at=at, window_end=at, proxy=True),
@@ -222,7 +225,7 @@ def seed_finished_run(client: TestClient, store: MemoryBacktestStore, trader: He
         False,
     )
     summary = {"perp_first_minute": "2024-02-01T00:00:00+00:00"}
-    store.save_chunk(TRADER_ID, 1, 2024, ChunkOutput((result,), (count,), summary), "test", now)
+    store.save_chunk(TRADER_ID, 1, 1, 2024, ChunkOutput((result,), (count,), summary), "test", now)
     found = store.get(TRADER_ID, 1)
     assert found is not None
     report = build_report(
@@ -231,9 +234,12 @@ def seed_finished_run(client: TestClient, store: MemoryBacktestStore, trader: He
         scenarios=[count],
         chunks=found[1],
         settings=AnalysisSettings(),
-        spans=month_spans(spec.record_start, spec.record_end),
+        series=(
+            SeriesCoverage("w", month_spans(spec.record_start, spec.record_end), None),
+            SeriesCoverage("p", [], None),
+        ),
     )
-    store.finish(TRADER_ID, 1, report, now)
+    store.finish(TRADER_ID, 1, 1, report, now)
 
 
 def test_reading_a_finished_run(
@@ -265,3 +271,22 @@ def test_another_users_run_is_not_found(
     assert client.get("/backtests", headers=admin).json() == {"runs": []}
     assert client.get("/backtests/abc", headers=admin).status_code == 422
     assert set(store.user_ids) == {ADMIN_ID}
+
+
+def test_the_estimate_uses_the_backtest_services_workers(
+    client: TestClient, store: MemoryBacktestStore, trader: Headers, admin: Headers
+) -> None:
+    unreported = client.post("/backtests", json={}, headers=trader).json()
+    store.record_service(1, datetime(2026, 12, 22, tzinfo=UTC))
+    one = client.post("/backtests", json={}, headers=admin).json()
+    assert one["estimated_seconds"] > 3 * unreported["estimated_seconds"]
+
+
+def test_the_estimate_cannot_split_a_year() -> None:
+    chunks = plan_chunks(date(2018, 1, 1), date(2027, 1, 1), BacktestSettings())
+    all_five = AnalysisSettings().data.timeframes
+    per_year = estimate_seconds(chunks[:1], all_five, runout_days=30, workers=4)
+    assert 12.5 * 3600 < per_year < 13.5 * 3600  # measured: 6.3 CPU-hours per replayed year
+    # Nine years on four workers take three rounds, not nine quarters of a round.
+    total = estimate_seconds(chunks, all_five, runout_days=30, workers=4)
+    assert total == pytest.approx(3 * per_year, rel=0.01)
