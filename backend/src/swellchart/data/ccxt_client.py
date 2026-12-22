@@ -151,6 +151,10 @@ def make_ccxt_client(
     )
     if venue == "binance" and binance_api_url:
         exchange.urls["api"]["public"] = f"{binance_api_url.rstrip('/')}/api/v3"
+    if venue == "bybit":
+        # "svc error", Bybit's internal error: ccxt files it under ExchangeError, which reads as a
+        # permanent failure and ended a backfill at the first one. As a NetworkError it is retried.
+        exchange.exceptions["exact"]["10016"] = ccxt.ExchangeNotAvailable
     return CcxtClient(exchange)
 
 

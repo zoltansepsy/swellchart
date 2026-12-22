@@ -256,6 +256,8 @@ class MemoryCandleStore:
         return sorted(m for m in self.holes.get(instrument_id, set()) if start <= m < end)
 
     def record_holes(self, instrument_id: int, minutes: Sequence[datetime]) -> None:
+        # As the check constraint on candle_hole: whole minutes only.
+        assert all(m.second == 0 and m.microsecond == 0 for m in minutes), "hole off the minute"
         self.holes.setdefault(instrument_id, set()).update(minutes)
 
     # FeedStore -----------------------------------------------------------------------------

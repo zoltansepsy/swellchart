@@ -453,13 +453,17 @@ class CandleService:
 
         Only liquid instruments with known trading hours are checked, and only between the first
         and the newest stored bar: a feed that stopped is a stale-feed matter. A minute is
-        re-fetched at most once, ever: those the re-fetch could not fill are recorded."""
+        re-fetched at most once, ever: those the re-fetch could not fill are recorded.
+
+        `start` and `end` are cut down to whole minutes. The worker passes the wall clock, and a
+        grid that starts at 11:00:25 matches no stored bar: every minute would look missing."""
         if instrument.key not in self._settings.hole_check_instruments:
             return RepairResult([])
         hours = hours or trading_hours_for(instrument)
         if hours is None:
             return RepairResult([])
         now = now or datetime.now(UTC)
+        start, end = bucket_start(start, Timeframe.M1), bucket_start(end, Timeframe.M1)
         with self._store.session() as s:
             first = s.first_ts(instrument.id, Timeframe.M1)
             latest = s.latest_ts(instrument.id, Timeframe.M1)

@@ -3,6 +3,17 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · First day of live data: the hole check and Bybit's internal error
+
+- **`repair_holes` works on whole minutes.** The worker's hole check starts its window at
+  `now - data.hole_check_hours`, seconds included. While less than that was stored, the window
+  began at the first bar and nothing showed; with a year loaded, every minute looked missing, 72
+  hours were fetched again every ten minutes and saving the "holes" broke `candle_hole`'s
+  whole-minute check. The service now cuts both ends down to the minute, for every caller. The
+  memory store in the tests refuses such holes too, as Postgres does.
+- **Bybit's 10016 ("svc error") is transient.** ccxt files it under `ExchangeError`, so the first
+  one ended a backfill. It now counts as `FeedUnavailable` and is retried like a timeout.
+
 ## 2026-12-22 · Scenario overlays and the Scenarios screen (UI·5, #21)
 
 - **Built on #50's contract.** `Scenario` has `status`, `rank`, `current` and `left_as_of`, and
