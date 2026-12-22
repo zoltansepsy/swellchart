@@ -9,6 +9,7 @@ Needs DATABASE_URL (except `check`). Typical first run, once per environment (an
     uv run swellchart-data repair BTCUSDT@binance-spot --start 2026-01-01 --end 2026-02-01
     uv run swellchart-data status
     uv run swellchart-data cme --help          # CME futures from Databento (costs money)
+    uv run swellchart-data gaps --help         # CME session gaps: history, sessions, status
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ from swellchart.data.store import PostgresCandleStore
 from swellchart.data.timeframes import DURATION, bucket_start
 from swellchart.domain import Timeframe
 from swellchart.env import get_env
+from swellchart.gaps.cli import GapsCliDeps, add_gaps_parser, default_gaps_deps, run_gaps
 from swellchart.settings import AnalysisSettings
 from swellchart.worker.jobs import MarketStore, load_analysis_settings
 
@@ -278,6 +280,7 @@ def main(
     *,
     deps: Callable[[], CliDeps] | None = None,
     cme_deps: Callable[[], CmeCliDeps] | None = None,
+    gaps_deps: Callable[[], GapsCliDeps] | None = None,
 ) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     parser = argparse.ArgumentParser(prog="swellchart-data", description=__doc__.splitlines()[0])
@@ -303,10 +306,13 @@ def main(
     status.add_argument("keys", nargs="*", metavar="KEY")
 
     add_cme_parser(commands, parse_when)
+    add_gaps_parser(commands, parse_when)
 
     args = parser.parse_args(argv)
     if args.command == "cme":
         return run_cme(args, (cme_deps or default_cme_deps)())
+    if args.command == "gaps":
+        return run_gaps(args, (gaps_deps or default_gaps_deps)())
     keys = args.keys if hasattr(args, "keys") else [args.key]
     for key in keys:
         try:

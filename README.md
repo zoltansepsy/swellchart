@@ -173,6 +173,29 @@ step and `repair` week holds the archive's backfill lock itself, so a backfill m
 The retention cutoff is a Monday: a night's run deletes whole weeks, and deletes nothing after a
 month it could not finish.
 
+## Session gaps (CME)
+
+The worker finds CME's session breaks and gaps after every CME poll: it rescans the last 7 days of each
+profiled series in `gaps.markets` (BTC, ES, NQ, GC, CL), stores `session_break` and `gap` rows (and a
+`gap` event for each new, revised or removed primary gap) and rebuilds the `1d_session` bars. The
+schedules (session profiles, weekly windows and CME holidays 2017 to 2027) are in the
+`session_profiles` migration. The worker loads them at start, so a schedule migration needs a worker
+restart.
+
+After a `cme backfill`, run the history once (it writes no events):
+
+```sh
+cd backend
+uv run swellchart-data gaps history --dry-run                  # check the calendar against the data
+uv run swellchart-data gaps history [KEY] --start YYYY-MM-DD   # month by month
+uv run swellchart-data gaps sessions ES@cme-continuous --start 2026-11-23 --end 2026-11-30
+uv run swellchart-data gaps status
+```
+
+`history` prints a line per month and lists each anomaly (bars inside a scheduled closure: a wrong
+schedule row, see `docs/decisions.md`) and each roll skipped. Exit codes: 1 a run failed, 2 usage.
+
+
 ## Checks
 
 The same checks run in CI (`.github/workflows/ci.yml`):

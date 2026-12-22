@@ -243,6 +243,17 @@ def _next_month(m: datetime) -> datetime:
     return datetime(m.year + (m.month == 12), m.month % 12 + 1, 1, tzinfo=UTC)
 
 
+def history_chunks(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """[start, end) cut at calendar months, oldest first."""
+    chunks = []
+    month = datetime(start.year, start.month, 1, tzinfo=UTC)
+    while month < end:
+        upper = _next_month(month)
+        chunks.append((max(start, month), min(end, upper)))
+        month = upper
+    return chunks
+
+
 def run_history(
     detector: SessionGapDetector,
     instrument: Instrument,
@@ -253,15 +264,7 @@ def run_history(
     dry_run: bool,
 ) -> Iterator[RunReport]:
     """Calendar month by month; history writes no events."""
-    month = datetime(start.year, start.month, 1, tzinfo=UTC)
-    while month < end:
-        upper = _next_month(month)
+    for lo, hi in history_chunks(start, end):
         yield detector.run(
-            instrument,
-            max(start, month),
-            min(end, upper),
-            data_end=data_end,
-            emit_events=False,
-            dry_run=dry_run,
+            instrument, lo, hi, data_end=data_end, emit_events=False, dry_run=dry_run
         )
-        month = upper
