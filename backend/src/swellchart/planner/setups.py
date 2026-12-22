@@ -28,6 +28,7 @@ from swellchart.waves.lifecycle import TERMINAL
 from swellchart.waves.measure import Geometry, from_scale, orient, to_scale
 from swellchart.waves.model import PivotLike, WaveCount
 from swellchart.waves.position import (
+    COMBINATION_RATIOS,
     FLAT_B_EXPANDED_BAND,
     FLAT_B_REGULAR_MAX,
     IMPULSE_W2_BAND,
@@ -405,34 +406,45 @@ def _wave_c_stop(inp: SetupInput) -> Setup | None:
     )
 
 
-def _c_projection_hit(inp: SetupInput) -> bool:
-    """C ended within a cluster width of one of its projections from the end of B."""
-    p3 = inp.s.points[3].price
-    for r in WAVE_C_RATIOS:
-        level = inp.price(inp.y[2] + r * inp.length(1))
-        if abs(p3 - level) <= cluster_width(level, inp.atr, inp.settings) * (1 + _TOL):
+def _last_leg_hit(inp: SetupInput) -> bool:
+    """The last leg ended within a cluster width of a projection of the one before: C from the end
+    of B against A, and in a combination Y against W or Z against Y."""
+    n = len(inp.s.points) - 1
+    combination = inp.count.pattern is Pattern.COMBINATION
+    last = inp.s.points[n].price
+    for r in COMBINATION_RATIOS if combination else WAVE_C_RATIOS:
+        level = inp.price(inp.y[n - 1] + r * inp.length(n - 2))
+        if abs(last - level) <= cluster_width(level, inp.atr, inp.settings) * (1 + _TOL):
             return True
     return False
 
 
 def _end_of_correction(inp: SetupInput) -> Setup | None:
     s, count = inp.s, inp.count
-    if count.pattern not in (Pattern.ZIGZAG, Pattern.FLAT) or s.wave is not None:
+    if s.wave is not None:
         return None
-    if len(s.points) != 4 or not _c_projection_hit(inp):
+    if count.pattern is Pattern.COMBINATION:
+        complete = len(s.points) in (4, 6)  # after Y or after Z
+    else:
+        complete = count.pattern in (Pattern.ZIGZAG, Pattern.FLAT) and len(s.points) == 4
+    if not complete or not _last_leg_hit(inp):
         return None
     up = count.direction is Direction.DOWN  # the new trend runs against the correction
-    p3 = s.points[3]
+    end = s.points[-1]
+    stop_level = end.price
+    if count.pattern is Pattern.COMBINATION:  # a sideways Y can end short of W
+        prices = [p.price for p in s.points]
+        stop_level = min(prices) if up else max(prices)
 
     def members(entry: float, legs: list[PivotLike]) -> list[Member]:
-        return new_trend_members(p3.price, legs[1].price, legs[2].price, count.scale, up)
+        return new_trend_members(end.price, legs[1].price, legs[2].price, count.scale, up)
 
     return _stop(
         inp,
         SetupType.END_OF_CORRECTION,
         up,
-        p3,
-        p3.price,
+        end,
+        stop_level,
         "extreme of the correction",
         "lower-degree wave 1 after the correction",
         None,
