@@ -339,7 +339,7 @@ function PerfMarketOverlays({ bars }: { bars: readonly Bar[] }) {
   )
 }
 
-function FiftyThousand() {
+function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
   const panes = useUi((s) => s.panes)
   const data = useMemo(() => {
     const bars = all()
@@ -370,7 +370,7 @@ function FiftyThousand() {
         overlays={
           <>
             <Bench history={data.history} older={data.older} />
-            <PerfMarketOverlays bars={data.history} />
+            {overlays && <PerfMarketOverlays bars={data.history} />}
           </>
         }
       />
@@ -397,6 +397,15 @@ export const FiftyThousandBars = meta.story({
   render: () => (
     <Providers>
       <FiftyThousand />
+    </Providers>
+  ),
+})
+
+/** The same without the gap, FVG and pivot overlays: the baseline for `CHART_PERF_COMPARE=1`. */
+export const FiftyThousandBarsNoOverlays = meta.story({
+  render: () => (
+    <Providers>
+      <FiftyThousand overlays={false} />
     </Providers>
   ),
 })

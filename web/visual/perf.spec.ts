@@ -51,3 +51,35 @@ test('pan and zoom 50,000 bars', async ({ page }) => {
     expect.soft(result.pan.p95Ms, `${panes} panes: p95 frame`).toBeLessThanOrEqual(MAX_P95_MS)
   }
 })
+
+/**
+ * What the market overlays cost: the same story with and without them, interleaved over three
+ * rounds in one run (`CHART_PERF_COMPARE=1 CHART_PERF=1`). Recorded, not gated.
+ */
+test('overlay cost, on and off', async ({ page }) => {
+  test.skip(!process.env.CHART_PERF_COMPARE, 'Run with CHART_PERF_COMPARE=1')
+  test.setTimeout(600_000)
+  await page.setViewportSize(VIEWPORTS.desktop)
+  const stories = {
+    on: 'chart-performance--fifty-thousand-bars',
+    off: 'chart-performance--fifty-thousand-bars-no-overlays',
+  } as const
+  for (let round = 1; round <= 3; round++) {
+    for (const mode of round % 2 === 1 ? (['on', 'off'] as const) : (['off', 'on'] as const)) {
+      await openStory(page, stories[mode], { fakeClock: false })
+      await page.locator('[data-chart-ready="true"]').waitFor({ timeout: 60_000 })
+      await page.waitForFunction(
+        () => (window as unknown as BenchWindow).__chartBench !== undefined,
+      )
+      for (const panes of ['default', 'all'] as const) {
+        const result = await page.evaluate(
+          (p) => (window as unknown as BenchWindow).__chartBench!.run({ seconds: 4, panes: p }),
+          panes,
+        )
+        console.log(
+          `CHART_COMPARE ${JSON.stringify({ round, overlays: mode, panes, ...result.pan })}`,
+        )
+      }
+    }
+  }
+})

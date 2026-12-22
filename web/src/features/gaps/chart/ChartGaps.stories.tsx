@@ -1,27 +1,19 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { QueryClient } from '@tanstack/react-query'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import { ChartView } from '@/features/chart/ChartView'
 import type { Bar } from '@/features/chart/candles'
 import { useChart } from '@/features/chart/overlays/hooks'
 import type { CandlesState } from '@/features/chart/useCandles'
-import { CME_LOOK, FVG_LOOK } from '@/features/gaps/chart/GapBandPrimitive'
-import { GapBandsLayer } from '@/features/gaps/chart/GapBandsLayer'
-import {
-  cmeBands,
-  fvgBands,
-  fvgSummary,
-  gapSummary,
-  nearestOpen,
-} from '@/features/gaps/chart/model'
-import { pivotMarks, pivotSummary } from '@/features/pivots/chart/model'
-import { PivotLayer } from '@/features/pivots/chart/PivotLayer'
+import { gapKeys } from '@/features/gaps/api'
+import { ChartMarketOverlays } from '@/features/gaps/chart/ChartMarketOverlays'
+import { pivotKeys } from '@/features/pivots/api'
 import { createLiveTailStore } from '@/features/prices/liveTail'
 import type { Timeframe } from '@/lib/contract'
-import type { Gap } from '@/lib/gaps'
 import type { Instrument } from '@/lib/market'
 import { fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
-import { chartGapFixtures, fixturePivots } from '@/test/gapFixtures'
+import { chartGapFixtures, fixturePivots, gapPage, seedGapQueries } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
 import { useUi } from '@/stores/ui'
 import preview from '../../../../.storybook/preview'
@@ -48,71 +40,45 @@ function state(history: readonly Bar[]): CandlesState {
 }
 
 const fixtures = chartGapFixtures({ bars: daily, tf: TF, count: 8, fvgCount: 10 })
-const byId = (gaps: Gap[]) => new Map(gaps.map((g) => [g.id, g]))
-const cmeById = byId(fixtures.cme)
-const fvgById = byId(fixtures.fvgs)
 
-/** The view layers with props, as ChartMarketOverlays draws them from queries. */
-function Layers({ approximate, pivots }: { approximate: boolean; pivots: boolean }) {
-  const { decimals, store } = useChart()
-  const showGaps = useUi((s) => s.showGaps)
-  const showFvgs = useUi((s) => s.showFvgs)
-  const bands = useMemo(
-    () => cmeBands(fixtures.cme, { tf: TF, approximate, decimals }),
-    [approximate, decimals],
+/** The queries ChartMarketOverlays makes, answered from the fixtures. */
+function seedChart(client: QueryClient) {
+  seedGapQueries(client)
+  client.setQueryData(
+    gapKeys.list({
+      instrument: ['BTC@cme-continuous'],
+      kind: ['cme_session', 'maintenance'],
+      tier: ['primary'],
+      hidden: 'visible',
+      limit: 2000,
+    }),
+    gapPage(fixtures.cme),
   )
-  const fvgs = useMemo(() => fvgBands(fixtures.fvgs, { tf: TF, decimals }), [decimals])
-  const marks = useMemo(() => pivotMarks(fixturePivots(daily, TF, 0.035).levels[0]), [])
-  const price = store.getState().latest?.bar.close ?? daily.at(-1)!.close
-  return (
-    <>
-      {showFvgs && (
-        <GapBandsLayer
-          owner="fvgs"
-          look={FVG_LOOK}
-          bands={fvgs}
-          gaps={fvgById}
-          primary={false}
-          summary={fvgSummary(fvgs, TF)}
-        />
-      )}
-      {showGaps && (
-        <GapBandsLayer
-          owner="gaps"
-          look={CME_LOOK}
-          bands={bands}
-          gaps={cmeById}
-          primary
-          summary={gapSummary(
-            bands,
-            nearestOpen(bands, price),
-            price,
-            decimals,
-            'BTC@cme-continuous',
-          )}
-        />
-      )}
-      {pivots && (
-        <PivotLayer
-          marks={marks}
-          summary={pivotSummary(fixturePivots(daily, TF, 0.035).levels[0], decimals)}
-        />
-      )}
-    </>
+  client.setQueryData(
+    gapKeys.list({
+      instrument: [SPOT.key],
+      kind: ['fvg'],
+      tf: [TF],
+      status: ['open', 'partial'],
+      limit: 2000,
+    }),
+    gapPage(fixtures.fvgs),
   )
+  client.setQueryData(pivotKeys.level(SPOT.key, TF, 'medium'), fixturePivots(daily, TF, 0.035))
 }
 
+/** The real container, on the chart, with the fixtures in the query cache. */
 function ChartStory({
   instrument = SPOT,
-  overlays,
+  children,
 }: {
   instrument?: Instrument
-  overlays: ReactNode
+  children?: ReactNode
 }) {
   const panes = useUi((s) => s.panes)
   const [store] = useState(createLiveTailStore)
   return (
-    <Providers>
+    <Providers seed={seedChart}>
       <div className="h-dvh">
         <ChartView
           instrument={instrument}
@@ -121,7 +87,12 @@ function ChartStory({
           live={{ store, status: 'unavailable' }}
           panes={panes}
           feedStale={false}
-          overlays={overlays}
+          overlays={
+            <>
+              {children}
+              <ChartMarketOverlays instrument={instrument} timeframe={TF} />
+            </>
+          }
         />
       </div>
     </Providers>
@@ -142,29 +113,37 @@ const meta = preview.meta({
 
 /** BTCUSDT spot: the BTC CME gaps at the basis-adjusted level (≈), FVGs and pivots. */
 export const Default = meta.story({
-  render: () => <ChartStory overlays={<Layers approximate pivots />} />,
+  render: () => <ChartStory />,
 })
 
-/** The CME chart itself: exact levels. */
+/** The CME chart itself: exact levels, no FVGs. */
 export const CmeChart = meta.story({
-  render: () => (
-    <ChartStory instrument={CME} overlays={<Layers approximate={false} pivots={false} />} />
-  ),
+  beforeEach: () => {
+    seed()
+    useUi.setState({ instrument: CME.key, pivotSensitivity: 'off' })
+  },
+  render: () => <ChartStory instrument={CME} />,
 })
+
+// An old open gap, some 240 bars back: outside the view when the chart opens.
+const OLD_GAP = fixtures.cme[6]!
 
 /** An old open gap outside the view is selected: the chart scrolls to it and fits it. */
 export const SelectedGap = meta.story({
   beforeEach: () => {
     seed()
-    const open = fixtures.cme.find((g) => g.status !== 'filled') ?? fixtures.cme[0]!
-    useUi.setState({ selection: { kind: 'gap', id: String(open.id) } })
+    useUi.setState({ selection: { kind: 'gap', id: String(OLD_GAP.id) }, pivotSensitivity: 'off' })
   },
-  render: () => <ChartStory overlays={<Layers approximate pivots={false} />} />,
+  render: () => <ChartStory />,
 })
 
 /** Bar spacing 1.5: FVGs and their labels are hidden. */
 export const ZoomedOut = meta.story({
-  render: () => <ChartStory overlays={<ZoomOut />} />,
+  render: () => (
+    <ChartStory>
+      <ZoomOut />
+    </ChartStory>
+  ),
 })
 
 function ZoomOut() {
@@ -176,7 +155,7 @@ function ZoomOut() {
       if (state.ready && !prev.ready) zoom()
     })
   }, [chart, store])
-  return <Layers approximate pivots />
+  return null
 }
 
 export const OverlaysOff = meta.story({
@@ -184,5 +163,5 @@ export const OverlaysOff = meta.story({
     seed()
     useUi.setState({ showGaps: false, showFvgs: false, pivotSensitivity: 'off' })
   },
-  render: () => <ChartStory overlays={<Layers approximate pivots={false} />} />,
+  render: () => <ChartStory />,
 })

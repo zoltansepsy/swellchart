@@ -1,5 +1,5 @@
 import { Layers } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 
 import { useLayout } from '@/app/layout'
@@ -60,9 +60,12 @@ export function GapStatsTab() {
     return fromUrl === 'direction' || fromUrl === 'size' ? fromUrl : 'none'
   })
 
-  // A link that arrives while the tab is open (the inspector's "Fill statistics") applies too.
+  // A link that arrives while the tab is open (the inspector's "Fill statistics") applies too:
+  // state is adjusted during render when the navigation changes, as React recommends.
   const { key: navigation, search } = useLocation()
-  useEffect(() => {
+  const [seen, setSeen] = useState(navigation)
+  if (seen !== navigation) {
+    setSeen(navigation)
     const p = new URLSearchParams(search)
     const m = p.get('market')
     if (m) {
@@ -73,7 +76,7 @@ export function GapStatsTab() {
     }
     const sp = p.get('split')
     if (sp === 'direction' || sp === 'size' || sp === 'none') setSplit(sp)
-  }, [navigation, search])
+  }
 
   const query = population ? statsQuery(market, population, split) : {}
   const stats = useGapStats(query, { enabled: population !== undefined })
