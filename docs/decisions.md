@@ -459,35 +459,52 @@ are the planner's, in place until the owner changes them.
   815 kB to 117 kB.
 - **Performance, measured** with `pnpm perf:chart` (Docker, headless Chromium, software rendering
   on a shared VPS, 1440×900, **the real clock**: Playwright's fake clock quantises animation frames
-  to 16 ms and gave misleading medians earlier), 55,000 15m bars after a 5,000-bar prepend.
-  Panning and zooming (down to 0.5 px a bar, no ticks) is gated on the median (at most 18 ms) and
-  p95 (at most 50 ms); the cost of a tick is recorded, not gated. Latest run (default panes, then
-  all panes): median frame 16.7 and 16.7 ms, p95 33 and 33 ms (39 and 55 frames over 25 ms); under
-  1 px a bar the same medians and p95s; first full `setData` 105 and 468 ms; prepend (full resync)
-  204 and 507 ms; a live tick costs 3 and 7 ms inside `setData` and the next frame averages 17 and
-  21 ms (max 17 and 50 ms); a stored bar replacing an older one costs 5 and 18 ms (not conflating)
-  and 151 and 537 ms (conflating), with the next frame 70 and 184 ms, 61 and 147 ms.
+  to 16 ms and gave misleading medians earlier), 55,000 15m bars after a 5,000-bar prepend, default
+  panes (volume) then all panes. Three runs, range shown (default / all panes):
+  - **Pan and zoom** down to 0.5 px a bar, no ticks: median frame 16.7 ms in every run; p95
+    33.4 ms in every run; frames over 25 ms 25 to 34% / 37 to 48% (the review saw 55% once with
+    all panes); under 1 px a bar p95 33 ms too. Frame times fall on the 16.7 ms vsync grid, so the
+    median is a cliff (16.7 or 33.3 ms) and is **not gated**; the gate is the share of frames
+    over 25 ms (at most 80%) and the p95 (at most 50 ms), about 1.5 times the worst seen.
+  - **A tick of the forming bar** (candles only): `setData` 2 ms; the frame that paints it 37 to
+    46 ms on average (max 50 to 100 ms) with either pane set.
+  - **A tick that pushes every series** (the first, and each new bar): `setData` 6 to 7 ms / 21 to
+    22 ms; paint frame 71 to 83 ms on average (max 100) / 189 to 194 ms (max 200 to 233 ms).
+  - **A stored bar replacing an older one**, not conflating (historical updates): `setData` 5 to
+    8 ms / 19 to 21 ms, the next frame 68 to 89 ms / 184 to 210 ms. Conflating (reload):
+    135 to 161 ms / 545 to 871 ms, the next frame 90 to 114 ms / 169 to 294 ms.
+  - First full `setData` 140 to 167 ms / 445 to 507 ms; prepend (full resync) 203 to 208 ms /
+    518 to 612 ms. Long tasks over a run 11 to 13 totalling 0.8 to 1.0 s / 1.6 to 2.3 s.
+  - The tick frame is measured one frame late on purpose: the draw requested during `setData`
+    runs at the start of the next frame, so the frame the tick runs in only measures `setData`
+    (an earlier version of the bench missed this and showed ticks as nearly free).
 - **What a tick costs, and why** (the review's profiles): after any `series.update()`, Lightweight
   Charts rebuilds that series' render items over **every loaded bar** (`_fillRawPoints`, the bar
   colorer, a binary search per item) and produces a lot of garbage. A tick therefore costs about
-  loaded bars × series updated, whatever the zoom or the rasteriser (about 125 ms with six series
-  and 55,000 bars, 55 ms with two, 47 ms with only the candles, before the change below). Below 1 px
+  loaded bars × series updated, whatever the zoom or the rasteriser: the paint after a tick is
+  about 40 ms with only the candles updated and 190 ms with six series on 55,000 bars. Below 1 px
   conflation adds about 25 ms inside `update()` (the library rebuilds the conflation level). A
   visible-range cap or resampling would not help: the cost scales with loaded bars, not visible
   ones.
 - **Tick throttle** (owner decision, a reversible default, `TAIL_THROTTLE_MS` in `controller.ts`):
-  a tick of the forming bar updates only the candle series. Volume, RSI and MACD for the forming
-  bar follow at most every 5 s (trailing, so the last tick always lands), and immediately when a
-  bar closes (a new bar appears) or when any older bar changes. The incremental indicator state is
-  always kept current, so values in the legend and readout never lag. Cost: the volume bar and
-  indicator tail can be up to 5 s behind the candle. Revisit it with a real phone measurement, or
-  by keeping fewer bars in the indicator series.
+  a tick of the forming bar updates only the candle series, which takes a tick from about six
+  series rebuilt to one. Volume, RSI and MACD for the forming bar follow at most every 5 s
+  (trailing, so the last tick always lands; timed with `performance.now()`, not the wall clock),
+  and immediately when a bar closes (a new bar appears) or when any older bar changes. The
+  incremental indicator state is always kept current, so values in the legend and readout never
+  lag. Cost: the volume bar and indicator tail can be up to 5 s behind the candle. Even so a tick
+  still costs one paint of about 40 ms and the pushes every 5 s cost up to about 190 ms with all
+  panes; revisit it with a real phone measurement, or by keeping fewer bars in the indicator
+  series.
 - **Patching an older bar** (a stored bar replacing a streamed one, about once per bar close) uses
   `update(bar, true)` while the chart is not conflating (bar spacing at least 1/devicePixelRatio,
   which includes the default zoom) and reloads the affected series with `setData` while it is,
   because a historical update throws under conflation. More than 64 changed bars also reload.
-  Tests use a fake series that throws like the real one; a story plus a Playwright check patch an
-  older bar at 0.5 px spacing without error.
+  Only bars the series already has are updated historically: when the same sync also appends a
+  bar (a poll arriving after the stream fell behind), the new bars follow as plain updates,
+  because the library throws "Cannot update non-existing data point" for a historical update of
+  an unknown time. Tests: a fake series that throws on both, and the real library in jsdom with a
+  stub canvas; a story plus a Playwright check patch an older bar at 0.5 px spacing without error.
 - **The price pane's top margin follows the pane's height**, not only the legend's: a pane
   primitive re-derives it whenever the pane is laid out (window resize, rotation, separator
   drags), and it stops when nothing changed so it cannot loop.

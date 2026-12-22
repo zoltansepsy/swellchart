@@ -9,7 +9,7 @@ interface Frames {
   over25Ms: number
 }
 
-const MAX_SHARE = 0.6
+const MAX_SHARE = 0.8
 const MAX_P95_MS = 50
 interface Bench {
   run(options: { seconds: number; panes: 'default' | 'all' }): Promise<{
