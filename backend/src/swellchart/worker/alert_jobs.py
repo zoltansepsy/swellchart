@@ -93,7 +93,7 @@ def build_alert_worker(env: Env, *, clock: Callable[[], datetime] = utcnow) -> A
             price,
             web_url=web_url,
         ),
-        sender=AlertSender(store, sending, limiter),
+        sender=AlertSender(store, sending, limiter, clock=clock),
         bot=TelegramBot(polling, links, limiter, clock=clock, web_url=web_url),
     )
 

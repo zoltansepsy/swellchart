@@ -156,12 +156,17 @@ class PostgresTelegramStore:
             event: str | None = None
             match change:
                 case Link():
+                    held = conn.execute(
+                        "select user_id from telegram_link where chat_id = %s", [change.chat_id]
+                    ).fetchone()
                     row = conn.execute(
                         "select private.consume_telegram_link_code(%s, %s, %s, %s, %s)",
                         [change.digest, change.chat_id, change.username, change.first_name, now],
                     ).fetchone()
                     user_id = row[0] if row else None
                     event = "linked" if user_id else None
+                    if held and user_id and held[0] != user_id:  # the chat moved away from them
+                        write_event(conn, held[0], "telegram", event_payload("unlinked"))
                 case Unlink():
                     row = conn.execute(
                         "delete from telegram_link where chat_id = %s returning user_id",

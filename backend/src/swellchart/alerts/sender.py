@@ -3,11 +3,16 @@
 Delivery is at-least-once at Telegram's edge: a crash after Telegram accepted a message but before
 its result is stored sends it again after `CLAIM_TIMEOUT`. A rare duplicate is preferred to a lost
 invalidation.
+
+No chat can hold up the others: chats take turns, one message each, a chat gets at most
+`MESSAGES_PER_CHAT` a run, and a 429 moves the chat's alerts to later instead of sleeping.
 """
 
 from __future__ import annotations
 
 import logging
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -21,6 +26,7 @@ from swellchart.alerts.telegram import TelegramClient, TelegramError
 log = logging.getLogger(__name__)
 
 UNAUTHORIZED_LOG_EVERY = timedelta(minutes=10)
+MESSAGES_PER_CHAT = 4  # a second apart, so a run waits a few seconds at most
 
 _OUTCOMES: dict[str, Outcome] = {
     "retry_after": "retry_after",
@@ -46,6 +52,31 @@ def _zone(name: str) -> ZoneInfo:
         return ZoneInfo("UTC")
 
 
+@dataclass
+class _Chat:
+    claimed: Claimed
+    messages: deque[tuple[str, tuple[int, ...]]]
+    tried: int = 0
+
+    def delivery(
+        self,
+        ids: tuple[int, ...],
+        outcome: Outcome,
+        *,
+        message_id: int | None = None,
+        error: str | None = None,
+        retry_after: float | None = None,
+    ) -> Delivery:
+        c = self.claimed
+        return Delivery(c.user_id, c.chat_id, ids, outcome, message_id, error, retry_after)
+
+    def rest(self) -> tuple[int, ...]:
+        """The ids of the messages not tried, which leave the queue."""
+        ids = tuple(i for _, message in self.messages for i in message)
+        self.messages.clear()
+        return ids
+
+
 class AlertSender:
     def __init__(
         self,
@@ -53,79 +84,96 @@ class AlertSender:
         telegram: TelegramClient,
         limiter: RateLimiter,
         *,
+        clock: Callable[[], datetime] | None = None,
         max_per_run: int = 100,
     ) -> None:
         self._store = store
         self._telegram = telegram
         self._limiter = limiter
+        self._clock = clock  # when a result is stored; the run's start without one
         self._max = max_per_run
         self._unauthorized_logged: datetime | None = None
+        self._counts = {"sent": 0, "retried": 0, "failed": 0}
+        self._bad_token = False
 
     def run(self, now: datetime) -> SendReport:
-        sent = retried = failed = 0
-        bad_token = False
-        for claimed in self._store.claim_due(now, self._max):
-            results = self._deliver(claimed, now, bad_token)
-            self._store.finish(results, now)
-            for d in results:
-                bad_token = bad_token or d.outcome == "unauthorized"
-                n = len(d.alert_ids)
-                if d.outcome == "sent":
-                    sent += n
-                elif d.outcome in ("retry_after", "transient"):
-                    retried += n
-                elif d.outcome in ("blocked", "rejected"):
-                    failed += n
-        if bad_token and (
+        if self._limiter.paused():
+            return SendReport()
+        self._counts = {"sent": 0, "retried": 0, "failed": 0}
+        self._bad_token = False
+        chats = [
+            _Chat(c, deque(render_batch(c.alerts, _zone(c.tz), now)))
+            for c in self._store.claim_due(now, self._max)
+        ]
+        while chats:
+            for chat in chats:
+                self._turn(chat, now)
+            chats = [c for c in chats if c.messages]
+        if self._bad_token and (
             self._unauthorized_logged is None
             or now - self._unauthorized_logged >= UNAUTHORIZED_LOG_EVERY
         ):
             log.error("Telegram refused the bot token: check TELEGRAM_BOT_TOKEN")
             self._unauthorized_logged = now
-        report = SendReport(sent, retried, failed)
-        if sent or retried or failed:
+        report = SendReport(**self._counts)
+        if report != SendReport():
             log.info("alerts delivery: %s", report)
         return report
 
-    def _deliver(self, claimed: Claimed, now: datetime, bad_token: bool) -> list[Delivery]:
-        results: list[Delivery] = []
-        # An answer that also holds for the user's other messages: they are not tried.
-        stop: tuple[Outcome, str | None, float | None] | None = (
-            ("unauthorized", None, None) if bad_token else None
+    def _turn(self, chat: _Chat, now: datetime) -> None:
+        """Sends the chat's next message, or gives back what is left of it."""
+        chat_id = chat.claimed.chat_id
+        if self._bad_token:
+            self._record(chat.delivery(chat.rest(), "unauthorized"), now)
+            return
+        wait = self._limiter.backed_off(chat_id)
+        if wait:
+            # The whole bot is paused: the alerts stay due. This chat alone: they move.
+            outcome: Outcome = "deferred" if self._limiter.paused() else "retry_after"
+            self._record(chat.delivery(chat.rest(), outcome, retry_after=wait), now)
+            return
+        if chat.tried >= MESSAGES_PER_CHAT:
+            self._record(chat.delivery(chat.rest(), "deferred"), now)
+            return
+        chat.tried += 1
+        text, ids = chat.messages.popleft()
+        self._limiter.wait(chat_id)
+        try:
+            message_id = self._telegram.send_message(chat_id, text)
+        except TelegramError as exc:
+            self._failed(chat, ids, exc, now)
+        else:
+            self._record(chat.delivery(ids, "sent", message_id=message_id), now)
+
+    def _failed(self, chat: _Chat, ids: tuple[int, ...], exc: TelegramError, now: datetime) -> None:
+        outcome = _OUTCOMES[exc.kind]
+        if outcome == "rejected" and len(ids) > 1:
+            # One bad alert must not fail those joined with it: each goes alone.
+            zone = _zone(chat.claimed.tz)
+            alone = [
+                message
+                for a in chat.claimed.alerts
+                if a.id in ids
+                for message in render_batch([a], zone, now)
+            ]
+            chat.messages.extendleft(reversed(alone))
+            return
+        if outcome == "retry_after":
+            self._limiter.back_off(chat.claimed.chat_id, exc.retry_after or 0)
+        if outcome == "unauthorized":
+            self._bad_token = True
+        if outcome in ("retry_after", "blocked", "unauthorized"):
+            ids += chat.rest()  # the same answer holds for the chat's other messages
+        self._record(
+            chat.delivery(ids, outcome, error=exc.description, retry_after=exc.retry_after), now
         )
-        for text, ids in render_batch(claimed.alerts, _zone(claimed.tz), now):
 
-            def result(
-                outcome: Outcome,
-                *,
-                message_id: int | None = None,
-                error: str | None = None,
-                retry_after: float | None = None,
-                ids: tuple[int, ...] = ids,
-            ) -> Delivery:
-                return Delivery(
-                    claimed.user_id,
-                    claimed.chat_id,
-                    ids,
-                    outcome,
-                    message_id,
-                    error,
-                    retry_after,
-                )
-
-            if stop is not None:
-                results.append(result(stop[0], error=stop[1], retry_after=stop[2]))
-                continue
-            self._limiter.wait(claimed.chat_id)
-            try:
-                message_id = self._telegram.send_message(claimed.chat_id, text)
-            except TelegramError as exc:
-                outcome = _OUTCOMES[exc.kind]
-                if outcome == "retry_after":
-                    self._limiter.back_off(claimed.chat_id, exc.retry_after or 0)
-                if outcome in ("retry_after", "blocked", "unauthorized"):
-                    stop = (outcome, exc.description, exc.retry_after)
-                results.append(result(outcome, error=exc.description, retry_after=exc.retry_after))
-            else:
-                results.append(result("sent", message_id=message_id))
-        return results
+    def _record(self, delivery: Delivery, now: datetime) -> None:
+        self._store.finish([delivery], self._clock() if self._clock else now)
+        n = len(delivery.alert_ids)
+        if delivery.outcome == "sent":
+            self._counts["sent"] += n
+        elif delivery.outcome in ("retry_after", "transient"):
+            self._counts["retried"] += n
+        elif delivery.outcome in ("blocked", "rejected"):
+            self._counts["failed"] += n

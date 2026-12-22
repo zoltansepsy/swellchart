@@ -107,6 +107,7 @@ def test_updates_link_once_move_the_chat_and_advance_the_offset(
     assert status.link.username == "ann"
     assert store.chat_user(7) == (two, "User 1")
     assert events(pool, two) == ["telegram_linked"]
+    assert events(pool, one) == ["telegram_linked", "telegram_unlinked"]  # the chat moved away
 
 
 def test_block_unblock_and_unlink(

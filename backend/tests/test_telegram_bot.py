@@ -31,10 +31,11 @@ class Setup:
         self.store.names = {TRADER_ID: "Friend <3", ADMIN_ID: "Owner"}
         self.telegram = FakeTelegram()
         self.clock = Clock()
+        self.seconds = 0.0  # the rate limiter's clock: each message comes a while later
         self.bot = TelegramBot(
             self.telegram,
             self.store,
-            RateLimiter(sleep=lambda _: None),
+            RateLimiter(clock=lambda: self.seconds, sleep=lambda _: None),
             clock=self.clock,
             web_url=WEB,
         )
@@ -45,6 +46,7 @@ class Setup:
 
     def say(self, text: str, chat: int = 7, kind: str = "private") -> str | None:
         self.next_id += 1
+        self.seconds += 2
         before = len(self.telegram.sent)
         self.bot.handle(Update(self.next_id, chat, kind, text, "ann", "Ann"))
         if len(self.telegram.sent) == before:
@@ -109,7 +111,6 @@ def test_help_stop_and_status() -> None:
     assert help_text is not None
     assert "/stop removes it" in help_text
     assert f"{WEB}/settings/telegram" in help_text
-    assert s.say("hello") == help_text
     assert s.say("/status") == "Not linked."
     s.code()
     s.say(f"/start {CODE}")
@@ -144,11 +145,11 @@ def test_blocking_and_unblocking() -> None:
 
 def test_handled_updates_are_skipped_and_the_offset_advances() -> None:
     s = Setup()
-    s.telegram.updates = [Update(5, 7, "private", "/help"), Update(6, 7, "private", "/help")]
+    s.telegram.updates = [Update(5, 7, "private", "/status"), Update(6, 8, "private", "/status")]
     assert s.bot.poll_once() == 2
     assert s.store.offset == 7
     assert s.bot.poll_once() == 0
-    s.bot.handle(Update(5, 7, "private", "/help"))
+    s.bot.handle(Update(5, 7, "private", "/status"))
     assert len(s.telegram.sent) == 2
 
 
@@ -167,7 +168,8 @@ def test_a_failure_leaves_the_offset_and_code_for_redelivery() -> None:
 def test_a_failed_reply_is_only_logged() -> None:
     s = Setup()
     s.telegram.failures.append(TelegramError("transient", "no"))
-    assert s.say("/help") is None
+    assert s.say("/status") is None
+    assert not s.telegram.failures  # it was tried
     assert s.store.offset == 2
 
 
@@ -223,3 +225,39 @@ def test_a_week_old_offset_is_not_trusted() -> None:
     assert s.telegram.offsets[-1] == 0
     assert s.store.links[TRADER_ID].chat_id == 7
     assert s.store.offset == 4
+
+
+def test_strangers_are_answered_only_on_start_and_status() -> None:
+    s = Setup()
+    for text in ("hello", "/help", "/stop", "/foo"):
+        assert s.say(text) is None
+    assert s.say("/status") == "Not linked."
+
+
+def test_a_busy_stranger_never_delays_a_members_linking() -> None:
+    s = Setup()
+    slept: list[float] = []
+    limiter = RateLimiter(clock=lambda: 0.0, sleep=slept.append)
+    s.bot = TelegramBot(s.telegram, s.store, limiter, clock=s.clock, web_url=WEB)
+    for _ in range(100):
+        s.say("/start nope", chat=99)
+    assert len(s.telegram.sent) == 1  # the rest are dropped, not queued
+    s.code()
+    assert (s.say(f"/start {CODE}") or "").startswith("Linked.")
+    assert slept == []
+
+
+def test_the_previous_owner_of_a_moved_chat_is_told() -> None:
+    s = Setup()
+    s.code()
+    s.say(f"/start {CODE}")
+    s.code(ADMIN_ID, "Z" * 16)
+    s.say(f"/start {'Z' * 16}")
+    assert (TRADER_ID, "telegram", {"kind": "telegram_unlinked"}) in s.store.written
+
+
+def test_a_linked_chat_gets_help_for_anything_else() -> None:
+    s = Setup()
+    s.code()
+    s.say(f"/start {CODE}")
+    assert "/stop removes it" in (s.say("hello") or "")

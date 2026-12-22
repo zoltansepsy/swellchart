@@ -29,11 +29,13 @@ class FakeClock:
         self.now += seconds
 
 
-def setup() -> tuple[MemoryAlertStore, FakeTelegram, AlertSender]:
+def setup(
+    clock: FakeClock | None = None,
+) -> tuple[MemoryAlertStore, FakeTelegram, AlertSender]:
     store = MemoryAlertStore()
     store.link(TRADER_ID)
     telegram = FakeTelegram()
-    clock = FakeClock()
+    clock = clock or FakeClock()
     limiter = RateLimiter(clock=clock.time, sleep=clock.sleep)
     return store, telegram, AlertSender(store, telegram, limiter)
 
@@ -134,13 +136,17 @@ def test_a_stale_feed_pauses_until_live_and_expires_after_six_hours() -> None:
 
 
 def test_a_429_waits_as_told() -> None:
-    store, telegram, sender = setup()
+    clock = FakeClock()
+    store, telegram, sender = setup(clock)
     queue(store)
     telegram.failures.append(error("retry_after", 30))
     assert sender.run(NOW).retried == 1
     assert states(store) == [(AlertStatus.PENDING, AlertReason.RETRY)]
     assert store.rows[0].deliver_after == NOW + timedelta(seconds=30)
+    assert store.rows[0].attempts == 0  # Telegram's wait is not a failed attempt
+    clock.now = 29
     assert sender.run(NOW + timedelta(seconds=29)).sent == 0
+    clock.now = 30
     assert sender.run(NOW + timedelta(seconds=30)).sent == 1
 
 
@@ -216,6 +222,150 @@ def test_one_message_a_second_per_chat_and_25_a_second_overall() -> None:
     assert clock.slept == []
     limiter.wait(99)
     assert clock.slept == [1.0]
-    limiter.back_off(5, 10)
-    limiter.wait(5)
-    assert clock.slept[-1] == 10
+    limiter.back_off(5, 600)
+    assert limiter.backed_off(5) == 600
+    assert not limiter.try_wait(5)
+    clock.slept.clear()
+    for chat in range(100, 130):
+        limiter.wait(chat)
+    assert sum(clock.slept) <= 2  # the back-off is not in the shared window
+
+
+def test_a_rate_limited_chat_is_moved_and_holds_up_nobody() -> None:
+    clock = FakeClock()
+    store, telegram, sender = setup(clock)
+    store.link(ADMIN_ID)
+    queue(store, "a")
+    telegram.failures.append(error("retry_after", 600))
+    sender.run(NOW)
+    clock.now = 5
+    queue(store, "b", at=NOW + timedelta(seconds=5))  # arrives during the back-off
+    queue(store, "c", user=ADMIN_ID, at=NOW + timedelta(seconds=5))
+    assert sender.run(NOW + timedelta(seconds=5)).sent == 1
+    assert telegram.sent == [(ADMIN_ID.int % 100_000, "<b>c</b>")]
+    assert clock.slept == []
+    a, b, _ = store.rows
+    assert a.deliver_after == NOW + timedelta(seconds=600)
+    assert (b.status, b.deliver_after, b.attempts) == (
+        AlertStatus.PENDING,
+        NOW + timedelta(seconds=600),
+        0,
+    )
+    clock.now = 600
+    assert sender.run(NOW + timedelta(seconds=600)).sent == 2
+
+
+def test_a_second_429_in_another_chat_pauses_the_bot_without_sleeping() -> None:
+    clock = FakeClock()
+    store, telegram, sender = setup(clock)
+    store.link(ADMIN_ID)
+    third = UUID(int=77)
+    store.link(third)
+    for user in (TRADER_ID, ADMIN_ID, third):
+        queue(store, user=user)
+    telegram.failures.extend([error("retry_after", 30), error("retry_after", 30)])
+    sender.run(NOW)
+    assert telegram.sent == []
+    assert clock.slept == []
+    assert sorted(r.attempts for r in store.rows) == [0, 0, 0]
+    assert sender.run(NOW + timedelta(seconds=1)).sent == 0  # paused: nothing is claimed
+    assert all(r.status is AlertStatus.PENDING for r in store.rows)
+    clock.now = 30
+    assert sender.run(NOW + timedelta(seconds=30)).sent == 3
+
+
+def test_a_chat_with_much_waiting_takes_turns_and_is_capped() -> None:
+    clock = FakeClock()
+    store, telegram, sender = setup(clock)
+    store.link(ADMIN_ID)
+    for n in range(10):
+        queue(store, f"a{n}", message="x" * 3000)
+    queue(store, "b", user=ADMIN_ID)
+    sender.run(NOW)
+    assert [chat for chat, _ in telegram.sent][:2].count(ADMIN_ID.int % 100_000) == 1
+    assert len(telegram.sent) == 5
+    assert sum(clock.slept) <= 3
+    assert [r.attempts for r in store.rows].count(0) == 6  # given back, not tried
+    sender.run(NOW + timedelta(seconds=5))
+    sender.run(NOW + timedelta(seconds=10))
+    assert all(r.status is AlertStatus.SENT for r in store.rows)
+
+
+def test_a_rejected_joined_message_fails_only_the_bad_alert() -> None:
+    store, telegram, sender = setup()
+    for key in "abc":
+        queue(store, key)
+    # The joined message, then "a" alone goes, "b" alone is refused.
+    refused = {"<b>a</b>\n\n<b>b</b>\n\n<b>c</b>", "<b>b</b>"}
+    send = telegram.send_message
+
+    def picky(chat_id: int, text: str) -> int:
+        if text in refused:
+            raise error("bad_request")
+        return send(chat_id, text)
+
+    telegram.send_message = picky  # type: ignore[method-assign]
+    report = sender.run(NOW)
+    assert (report.sent, report.failed) == (2, 1)
+    assert [r.status for r in store.rows] == [
+        AlertStatus.SENT,
+        AlertStatus.FAILED,
+        AlertStatus.SENT,
+    ]
+    assert any(w[2]["kind"] == "failed" for w in store.written)
+
+
+QUIET = {"alerts": {"timezone": "UTC", "quiet_hours": ["23:00", "07:00"]}}
+
+
+def test_quiet_hours_hold_an_alert_that_comes_due_after_a_pause() -> None:
+    store, _, sender = setup()
+    store.settings[TRADER_ID] = QUIET
+    created = NOW.replace(hour=22, minute=50)
+    store.stale = {9}
+    queue(store, "a", at=created, feeds=(9,))
+    sender.run(created)
+    store.stale = set()
+    night = created + timedelta(hours=4, minutes=10)  # 03:00
+    assert sender.run(night).sent == 0
+    morning = night.replace(hour=7, minute=0)
+    assert (store.rows[0].reason, store.rows[0].deliver_after) == (
+        AlertReason.QUIET_HOURS,
+        morning,
+    )
+    assert sender.run(morning).sent == 1
+
+
+def test_quiet_hours_hold_a_retry() -> None:
+    store, telegram, sender = setup()
+    store.settings[TRADER_ID] = QUIET
+    at = NOW.replace(hour=22, minute=59, second=55)
+    queue(store, at=at)
+    telegram.failures.append(error("transient"))
+    sender.run(at)
+    assert sender.run(at + timedelta(seconds=10)).sent == 0
+    assert store.rows[0].reason is AlertReason.QUIET_HOURS
+    assert telegram.sent == []
+
+
+def test_a_member_back_on_a_one_time_password_gets_nothing() -> None:
+    store, telegram, sender = setup()
+    queue(store)
+    store.one_time.add(TRADER_ID)
+    assert sender.run(NOW).sent == 0
+    assert telegram.sent == []
+
+
+def test_results_are_stored_with_the_time_they_happened() -> None:
+    store, telegram, _ = setup()
+    clock = FakeClock()
+    later = NOW + timedelta(seconds=40)
+    sender = AlertSender(
+        store,
+        telegram,
+        RateLimiter(clock=clock.time, sleep=clock.sleep),
+        clock=lambda: later,
+    )
+    queue(store)
+    sender.run(NOW)
+    assert store.rows[0].sent_at == later

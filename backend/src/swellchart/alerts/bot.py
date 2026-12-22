@@ -111,20 +111,28 @@ class TelegramBot:
             if parse_command(update.text or "")[0] == "start":
                 self._reply(chat, GROUP_HINT)
             return
+        found = None
+        if not isinstance(change, Link | Unlink):
+            found = self._store.chat_user(chat)
+            # Strangers get an answer to /start and /status only.
+            if found is None and parse_command(update.text or "")[0] not in ("start", "status"):
+                return
         if isinstance(change, Link):
             if outcome.linked and outcome.user_id is not None:
                 who = outcome.display_name or "your account"
                 self._reply(
-                    chat, f"Linked. Swellchart alerts for {escape(who)} will arrive in this chat."
+                    chat,
+                    f"Linked. Swellchart alerts for {escape(who)} will arrive in this chat.",
+                    wait=True,
                 )
             else:
                 self._reply(chat, INVALID_CODE)
         elif isinstance(change, Unlink):
-            self._reply(chat, UNLINKED)
+            if outcome.user_id is not None:
+                self._reply(chat, UNLINKED, wait=True)
         elif command == "start" and argument:
             self._reply(chat, INVALID_CODE)
         elif command == "status":
-            found = self._store.chat_user(chat)
             self._reply(
                 chat,
                 "Not linked."
@@ -144,8 +152,13 @@ class TelegramBot:
             "/status shows the link, /stop removes it."
         )
 
-    def _reply(self, chat_id: int, text: str) -> None:
-        self._limiter.wait(chat_id)
+    def _reply(self, chat_id: int, text: str, *, wait: bool = False) -> None:
+        """Waits for the chat's slot only to confirm a change; any other reply is dropped when
+        the slot is taken, so one busy chat cannot hold up another member's linking."""
+        if wait:
+            self._limiter.wait(chat_id)
+        elif not self._limiter.try_wait(chat_id):
+            return
         try:
             self._telegram.send_message(chat_id, text)
         except TelegramError as exc:
