@@ -68,4 +68,9 @@ export interface Scenario {
   status?: ScenarioStatus | null
   /** 1 = the best stored count of its timeframe; null once it left the stored set. */
   rank?: number | null
+  /**
+   * In the stored set (the top 20 of its timeframe). False once the scenario left it without
+   * ending: it keeps its last status and has no rank. The API always sends it; true when absent.
+   */
+  current?: boolean
 }

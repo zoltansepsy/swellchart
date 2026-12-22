@@ -104,7 +104,8 @@ For each timeframe of the instruments in `waves.instruments` (default: `BTCUSDT@
 `waves` pipeline step searches Elliott wave counts over the swing pivots after every closed bar and
 stores the best 20 as append-only snapshots (`scenario`, `scenario_head`, `scenario_event`). Read
 them with `GET /scenarios?instrument=...&tf=...` and `GET /scenarios/{id}`. A full search is capped
-at 5 s per instrument and timeframe.
+at 5 s per instrument and timeframe. The Postgres tests (`tests/test_*_pg.py`, among them
+`test_scenario_store_pg.py`) skip unless `SWELLCHART_TEST_DATABASE_URL` is set.
 
 ## CME futures (Databento)
 
