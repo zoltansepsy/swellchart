@@ -2,19 +2,33 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import polars as pl
 import pytest
 
-from swellchart.domain import Direction, EntryKind, Pattern, PivotKind, SetupType, Side
-from swellchart.planner.setups import Setup
+from swellchart.domain import (
+    Direction,
+    EntryKind,
+    Pattern,
+    PivotKind,
+    Sensitivity,
+    SetupType,
+    Side,
+    Timeframe,
+)
+from swellchart.planner.setups import FINER, Setup, eligible
 from swellchart.settings import PriceScale, WaveSettings
 from swellchart.swings.model import Pivot
+from swellchart.waves.lifecycle import reconcile
 from swellchart.waves.position import Zone
+from swellchart.waves.search import run_search, select_anchors
+from swellchart.waves.synthetic import SyntheticSpec, TriangleShape, generate
+from tests.data_fakes import BINANCE
 from tests.plan_fakes import (
     HOUR,
     IMPULSE_W4,
@@ -29,6 +43,8 @@ from tests.plan_fakes import (
     triangle,
     triangle_wave,
 )
+from tests.scenario_fakes import synthetic_levels
+from tests.wave_fakes import moved_on
 
 UP, DOWN = Direction.UP, Direction.DOWN
 
@@ -212,3 +228,65 @@ def test_a_finer_pivot_not_yet_confirmed_is_not_read() -> None:
     s, fine = triangle_wave(Pattern.IMPULSE, IMPULSE_W4, W4_LEGS)
     early: datetime = fine[3].ts + HOUR  # D's confirmation is at D + 2 h
     assert thrust_setups(s, fine=fine, as_of=early, last_close=150) == []
+
+
+def test_a_synthetic_triangle_is_counted_and_gives_a_thrust_when_e_is_confirmed() -> None:
+    """Swings and search over #23's "triangle after E" path, with the shipped settings: at the
+    first close where the finished triangle is a shown count, its thrust is offered."""
+    wave = generate(
+        SyntheticSpec(
+            shape=TriangleShape(),
+            direction=UP,
+            depth=3,
+            bars=1200,
+            timeframe=Timeframe.H4,
+            ratio_noise=0.05,
+            path_noise=0.1,
+            seed=1400,
+        )
+    )
+    end, step = wave.points[5], timedelta(hours=4)
+    turned = replace(wave, bars=moved_on(wave.bars, end, wave.points[4], 0.02, step))
+    settings, ids = WaveSettings(), itertools.count()
+    thresholds = {Sensitivity.COARSE: "3%", Sensitivity.MEDIUM: "1%", Sensitivity.FINE: "0.4%"}
+    for n in range(1, 7):
+        inp = synthetic_levels(turned, thresholds, end.ts + n * step)
+        anchors = select_anchors(dict(inp.levels), settings.max_anchors_per_timeframe)
+        out = run_search(inp, settings, None, anchors, clock=lambda: 0.0, deadline=1e9)
+        stored = reconcile(
+            [],
+            {},
+            out,
+            inp.bars.tail(1),
+            instrument=BINANCE,
+            timeframe=Timeframe.H4,
+            as_of=inp.as_of,
+            settings=settings,
+            engine_version="test",
+            settings_hash="test",
+            next_id=lambda: str(next(ids)),  # noqa: B023
+        ).current
+        finished = [
+            s
+            for s in stored
+            if eligible(s, settings.shown_per_timeframe)
+            and s.pattern is Pattern.CONTRACTING_TRIANGLE
+            and not s.in_progress
+            and s.points[-1].ts == end.ts
+        ]
+        if finished:
+            break
+    s = finished[0]
+    fine = inp.levels[FINER[s.sensitivity]]
+    found = one(
+        thrust_setups(
+            s,
+            fine=fine.pivots,
+            rows=inp.bars,
+            as_of=inp.as_of,
+            last_close=float(inp.bars["c"][-1]),
+            tick=float(BINANCE.tick_size),
+        )
+    )
+    assert found.side is Side.SHORT  # the triangle's A went up
+    assert found.stop_level == end.price
