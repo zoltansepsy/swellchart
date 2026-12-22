@@ -44,9 +44,10 @@ def build(
     *,
     page_limit: int = 1000,
     clock_now: datetime = NOW,
+    settings: AnalysisSettings | None = None,
 ) -> Rig:
     store = MemoryCandleStore()
-    settings = AnalysisSettings()
+    settings = settings or AnalysisSettings()
     service = CandleService(store, settings.data)
     health = SerialFeedHealth(FeedHealth(store))
     runs: list[tuple[str, Timeframe, float]] = []
@@ -189,6 +190,25 @@ def test_a_minute_the_exchange_never_has_is_recorded_once() -> None:
     service = CandleService(rig.store, AnalysisSettings().data)
     service.ingest(BINANCE, flat(T0 + 7 * MIN, 1), now=NOW)
     assert not rig.store.holes[BINANCE.id]
+
+
+def test_repair_checks_whole_minutes_when_the_window_starts_inside_the_stored_bars() -> None:
+    # Production, 2026-12-22: with more history than the window, the window starts at the wall
+    # clock's seconds. Every minute then looked missing, was fetched again and could not be saved.
+    one_hour = AnalysisSettings.model_validate({"data": {"hole_check_hours": 1}})
+    data = both(T0 - timedelta(hours=2), 240)
+    data[BINANCE.key] = data[BINANCE.key].filter(pl.col("ts_open") != T0 + 7 * MIN)
+    rig = build(data, settings=one_hour)
+    CandleService(rig.store, one_hour.data).ingest(
+        BINANCE, flat(T0 - timedelta(hours=2), 120), now=NOW
+    )
+    rig.poll(BINANCE.key)
+    ex = rig.exchanges[BINANCE.key]
+    before = len(ex.requests)
+    holes = rig.feeds[BINANCE.key].repair(NOW + timedelta(seconds=20, microseconds=1754))
+    assert [(h.start, h.end) for h in holes] == [(T0 + 7 * MIN, T0 + 8 * MIN)]
+    assert rig.store.holes[BINANCE.id] == {T0 + 7 * MIN}
+    assert len(ex.requests) == before + 1
 
 
 def _spike_rig(bybit_spike: bool) -> Rig:

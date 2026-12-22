@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -100,6 +101,19 @@ def test_error_mapping(error: Exception, expected: type[Exception]) -> None:
     with pytest.raises(expected) as info:
         CcxtClient(stub).fetch_ohlcv("x", Timeframe.M1, T, 1)
     assert type(info.value) is expected
+
+
+def test_bybits_internal_error_is_transient() -> None:
+    client: Any = make_ccxt_client("bybit")
+    exchange = client._exchange
+    body = {"retCode": 10016, "retMsg": "svc error: Get kline failed", "result": {}}
+
+    def fail(*args: Any) -> None:
+        exchange.handle_errors(200, "OK", "url", "GET", {}, json.dumps(body), body, {}, None)
+
+    exchange.fetch_ohlcv = fail
+    with pytest.raises(FeedUnavailable, match="Get kline failed"):
+        client.fetch_ohlcv("BTC/USDT:USDT", Timeframe.M1, T, 1)
 
 
 def test_make_ccxt_client() -> None:
