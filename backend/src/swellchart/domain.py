@@ -245,3 +245,5 @@ class AlertReason(StrEnum):  # alert.reason
     REJECTED = "rejected"
     TOO_MANY_ATTEMPTS = "too_many_attempts"
     FEED_STALE = "feed_stale"
+    OUTDATED = "outdated"
+    TOO_OLD = "too_old"

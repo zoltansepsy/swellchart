@@ -57,6 +57,8 @@ describe('alert labels', () => {
     [{ status: 'failed', reason: 'rejected' }, 'Not delivered'],
     [{ status: 'failed', reason: 'too_many_attempts' }, 'Not delivered'],
     [{ status: 'expired', reason: 'feed_stale' }, 'Dropped: the data feed stayed stale'],
+    [{ status: 'expired', reason: 'outdated' }, 'Dropped: the feed changed again'],
+    [{ status: 'expired', reason: 'too_old' }, 'Dropped: not sent within 24 hours'],
   ])('%o reads %s', (changes, text) => {
     expect(alertStatusText(item(changes), now)).toBe(text)
   })

@@ -22,6 +22,8 @@ from swellchart.alerts.model import (
     CLAIM_TIMEOUT,
     DONE_GRACE,
     FEED_ALERTS,
+    HELD_GRACE,
+    MAX_ALERT_AGE,
     MAX_ATTEMPTS,
     PAUSE_MAX_AGE,
     RETRY_DELAYS,
@@ -214,7 +216,12 @@ def invalidated_row(sid: str = "s1", last_rank: int | None = 1) -> EventRow:
         sid,
         NOW,
         ScenarioEventType.INVALIDATED,
-        {"rule": "below the wave 1 high", "price": 92_506.5, "last_rank": last_rank},
+        {
+            "rule": "below the wave 1 high",
+            "price": 92_506.5,
+            "last_rank": last_rank,
+            "was_current": True,
+        },
     )
 
 
@@ -292,6 +299,7 @@ class Row:
     deliver_after: datetime
     attempts: int = 0
     claimed_at: datetime | None = None
+    held_until: datetime | None = None
     sent_at: datetime | None = None
     chat_id: int | None = None
     message_id: int | None = None
@@ -316,6 +324,7 @@ class MemoryAlertStore:
     follows: dict[int, set[UUID]] = field(default_factory=dict)
     names: dict[UUID, str] = field(default_factory=dict)
     stale: set[int] = field(default_factory=set)
+    live: set[int] = field(default_factory=set)  # feeds with a row that says live
     rows: list[Row] = field(default_factory=list)
     done: dict[int, datetime] = field(default_factory=dict)
     floor: int = 0
@@ -345,8 +354,8 @@ class MemoryAlertStore:
 
     # AlertStore ------------------------------------------------------------------------------
 
-    def pending_events(self, limit: int) -> list[FeedEvent]:
-        found = [e for e in self.events if e.id > self.floor and e.id not in self.done]
+    def pending_events(self, limit: int, after: int = 0) -> list[FeedEvent]:
+        found = [e for e in self.events if e.id > max(self.floor, after) and e.id not in self.done]
         return sorted(found, key=lambda e: e.id)[:limit]
 
     def followers(self, instrument_ids: Collection[int]) -> dict[int, frozenset[UUID]]:
@@ -385,7 +394,9 @@ class MemoryAlertStore:
             reason = (
                 AlertReason.DUPLICATE if duplicate else AlertReason.QUIET_HOURS if d.held else None
             )
-            self.rows.append(Row(len(self.rows) + 1, d, now, status, reason, d.deliver_after))
+            row = Row(len(self.rows) + 1, d, now, status, reason, d.deliver_after)
+            row.held_until = d.deliver_after if d.deliver_after > now else None
+            self.rows.append(row)
             written += 1
             suppressed += duplicate
             held += not duplicate and d.held
@@ -425,7 +436,9 @@ class MemoryAlertStore:
 
     def settle(self, now: datetime) -> None:
         old = [i for i, at in self.done.items() if at < now - DONE_GRACE]
-        self.floor = max([self.floor, *old])
+        waiting = [e.id for e in self.events if e.id > self.floor and e.id not in self.done]
+        top = max(old, default=self.floor)
+        self.floor = max(self.floor, min([top, *(i - 1 for i in waiting)]))
         self.done = {i: at for i, at in self.done.items() if i > self.floor}
 
     def proximity_fired(self, gap_ids: Collection[int]) -> dict[tuple[UUID, int], AlertSettings]:
@@ -457,6 +470,15 @@ class MemoryAlertStore:
     def _paused(self, r: Row) -> bool:
         return bool(self.stale.intersection(r.draft.feeds))
 
+    def _may_receive(self, r: Row) -> bool:
+        return r.draft.user_id not in self.one_time
+
+    def _feed_moved_on(self, r: Row) -> bool:
+        feed = r.draft.payload.get("instrument_id")
+        if r.draft.type is AlertType.FEED_STALE:
+            return feed in self.live
+        return r.draft.type is AlertType.FEED_RECOVERED and feed in self.stale
+
     def claim_due(self, now: datetime, limit: int) -> list[Claimed]:
         for r in self.rows:
             claimed = r.claimed_at
@@ -466,33 +488,46 @@ class MemoryAlertStore:
                 continue
             if r.deliver_after < now - PAUSE_MAX_AGE and self._paused(r):
                 r.status, r.reason = AlertStatus.EXPIRED, AlertReason.FEED_STALE
-            elif r.deliver_after <= now:
-                linked = self.links.get(r.draft.user_id)
-                if linked is None:
-                    r.status, r.reason = AlertStatus.FAILED, AlertReason.NOT_LINKED
-                elif linked.link.blocked_at is not None:
-                    r.status, r.reason = AlertStatus.FAILED, AlertReason.CHAT_BLOCKED
-        for r in self.rows:
+                continue
+            if (
+                r.reason is AlertReason.QUIET_HOURS
+                and r.deliver_after > now
+                and self._may_receive(r)
+            ):
+                end = quiet_end(self.settings.get(r.draft.user_id), now) or now
+                r.deliver_after = r.held_until = end
+            keep = r.created_at + MAX_ALERT_AGE
+            if r.held_until:
+                keep = max(keep, r.held_until + HELD_GRACE)
+            if keep < now:
+                r.status, r.reason = AlertStatus.EXPIRED, AlertReason.TOO_OLD
+                continue
+            if r.deliver_after > now:
+                continue
+            linked = self.links.get(r.draft.user_id)
+            if self._feed_moved_on(r):
+                r.status, r.reason = AlertStatus.EXPIRED, AlertReason.OUTDATED
+            elif linked is None:
+                r.status, r.reason = AlertStatus.FAILED, AlertReason.NOT_LINKED
+            elif linked.link.blocked_at is not None:
+                r.status, r.reason = AlertStatus.FAILED, AlertReason.CHAT_BLOCKED
+            elif r.draft.type not in UNHELD_ALERTS and not self._paused(r) and self._may_receive(r):
+                until = quiet_end(self.settings.get(r.draft.user_id), now)
+                if until is not None:
+                    r.deliver_after = r.held_until = until
+                    r.reason = AlertReason.QUIET_HOURS
+        turns: dict[UUID, int] = {}
+        ranked = []
+        for r in sorted(self.rows, key=lambda r: (r.created_at, r.id)):
             if (
                 r.status is AlertStatus.PENDING
                 and r.deliver_after <= now
-                and r.draft.type not in UNHELD_ALERTS
                 and not self._paused(r)
+                and self._may_receive(r)
             ):
-                until = quiet_end(self.settings.get(r.draft.user_id), now)
-                if until is not None:
-                    r.deliver_after, r.reason = until, AlertReason.QUIET_HOURS
-        due = sorted(
-            (
-                r
-                for r in self.rows
-                if r.status is AlertStatus.PENDING
-                and r.deliver_after <= now
-                and not self._paused(r)
-                and r.draft.user_id not in self.one_time
-            ),
-            key=lambda r: (r.deliver_after, r.id),
-        )[:limit]
+                turns[r.draft.user_id] = turns.get(r.draft.user_id, 0) + 1
+                ranked.append((turns[r.draft.user_id], r.created_at, r.id, r))
+        due = [entry[3] for entry in sorted(ranked, key=lambda e: e[:3])][:limit]
         for r in due:
             r.status, r.claimed_at, r.attempts = AlertStatus.SENDING, now, r.attempts + 1
         out = []
@@ -528,7 +563,6 @@ class MemoryAlertStore:
                         r.attempts -= 1
                     case "deferred":
                         r.status, r.attempts = AlertStatus.PENDING, r.attempts - 1
-                        r.deliver_after = now
                     case "transient" if r.attempts >= MAX_ATTEMPTS:
                         r.status, r.reason = AlertStatus.FAILED, AlertReason.TOO_MANY_ATTEMPTS
                         self.written.append(

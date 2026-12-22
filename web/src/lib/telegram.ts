@@ -26,6 +26,8 @@ export type AlertReason =
   | 'rejected'
   | 'too_many_attempts'
   | 'feed_stale'
+  | 'outdated'
+  | 'too_old'
 
 export interface TelegramLink {
   chat_label: string

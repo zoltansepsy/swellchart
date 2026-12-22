@@ -89,7 +89,7 @@ revoke all on function private.consume_telegram_link_code(bytea, bigint, text, t
 
 -- The M0 table was never written: rows are now an outbox. pending (due at deliver_after, which is
 -- the end of quiet hours for a held alert) → sending (claimed) → sent; or suppressed (a duplicate
--- within the user's window), failed, expired (paused by a stale feed for too long).
+-- within the user's window), failed, expired (not sent in time, or no longer true).
 alter table alert
   alter column sent_at drop not null,
   alter column sent_at drop default,
@@ -103,6 +103,9 @@ alter table alert
   -- Feeds the alert depends on; it waits while any of them is stale (spec: Data quality).
   add column feed_instrument_ids bigint[] not null default '{}',
   add column deliver_after timestamptz not null default now(),
+  -- When a wait the member's own settings ask for ends (quiet hours, the repeat window of a feed
+  -- alert). An alert expires 24 hours after it was made, or an hour after this if that is later.
+  add column held_until timestamptz,
   add column attempts integer not null default 0 check (attempts >= 0),
   add column claimed_at timestamptz,
   add column chat_id bigint,
@@ -122,7 +125,7 @@ alter table alert
     check (status in ('pending', 'sending', 'sent', 'suppressed', 'failed', 'expired')),
   add constraint alert_reason_known check (reason is null or reason in (
     'quiet_hours', 'retry', 'duplicate', 'chat_blocked', 'not_linked', 'rejected',
-    'too_many_attempts', 'feed_stale'
+    'too_many_attempts', 'feed_stale', 'outdated', 'too_old'
   )),
   add constraint alert_channel_known check (channel in ('telegram')),
   add constraint alert_sent_has_time check ((status = 'sent') = (sent_at is not null));
@@ -164,6 +167,10 @@ create table alert_gap_proximity (
   primary key (user_id, gap_id)
 );
 create index alert_gap_proximity_gap_idx on alert_gap_proximity (gap_id);
+
+-- When price first entered a gap, so that a `partial` gap event carries its own time. Null for a
+-- gap entered before this column existed: its age is unknown and it is not alerted.
+alter table gap_fill add column entered_at timestamptz;
 
 -- Access -----------------------------------------------------------------------------------------
 

@@ -148,8 +148,10 @@ retry; only feed alerts and the test alert are not held) and the window in which
 sent again. A feed that keeps flapping sends at most one "stale" and one "live again" per window,
 and the last state always arrives.
 The worker checks for events every 5 seconds and for price near an open BTC gap every minute.
-Alerts that depend on a stale feed wait until it is live again, or are dropped after 6 hours. Settings
-› Telegram lists the recent alerts and what happened to each.
+Alerts that depend on a stale feed wait until it is live again, or are dropped after 6 hours. Any
+alert not sent within 24 hours is dropped (quiet hours never cause this), as is a "stale" or "live
+again" the feed has since moved on from. Settings › Telegram lists the recent alerts and what
+happened to each.
 
 To be told when the worker itself is down, use [Healthchecks.io](https://healthchecks.io): create a
 check with a period of 1 minute and a grace time of 9 minutes, set `HEALTHCHECK_PING_URL` on the
@@ -158,6 +160,9 @@ use this bot's token: the worker reads the bot's updates.
 
 `test_alert_store_pg.py` and `test_telegram_store_pg.py` need `SWELLCHART_TEST_DATABASE_URL`. No test
 calls Telegram.
+
+In production, apply `20261222002100_telegram_alerts.sql` (`supabase db push`) as soon as this code
+is deployed: besides the alerts, gap fill tracking needs its `gap_fill.entered_at` column.
 
 ## CME futures (Databento)
 
@@ -273,6 +278,8 @@ uv run swellchart-data gaps seed [--dry-run]                   # load the seed l
 `gaps fills` reads 1m bars older than 90 days from the archive (needs `SUPABASE_URL` and
 `SUPABASE_SERVICE_ROLE_KEY`; without it, gaps that start before Postgres's 1m bars are listed and left
 to a run with the archive). Neither writes events, and both are safe to run while the worker runs.
+The worker's next run may write `partial` events for gaps these commands caught up; only those price
+entered in the past 24 hours are alerted.
 
 Fill statistics are Kaplan–Meier time-to-fill curves over the computed gaps, with open gaps censored at
 the fill watermark: fill rates at 24 h, 7, 30 and 90 days and to date, each with its sample sizes, by

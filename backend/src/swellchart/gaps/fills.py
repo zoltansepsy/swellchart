@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_left
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -94,6 +94,9 @@ class FillState:
     deepest: float  # nearest the target any segment on the gap side came
     farthest: float  # furthest from the zone (highest high of an up gap, lowest low of a down gap)
     filled_at: datetime | None = None
+    # When price first entered the zone (the close of that 1m bar). None if it has not, or did
+    # before this was kept. Not part of what a fill is, so two states compare without it.
+    entered_at: datetime | None = field(default=None, compare=False)
 
     @classmethod
     def start(cls, gap: FillGap) -> FillState:
@@ -107,6 +110,7 @@ class FillResult:
     fill_pct: float
     filled_at: datetime | None
     max_excursion: float
+    entered_at: datetime | None = field(default=None, compare=False)
 
 
 class MinuteArrays:
@@ -167,6 +171,7 @@ def advance(
     end = bars.index_at(stop)
     c, lo, hi = state.seg_contract, state.seg_low, state.seg_high
     deep, far = state.deepest, state.farthest
+    entered = state.entered_at
     while i < end:
         j = min(int(bars.run_end[i]), end)
         bc = bars.contract[i]
@@ -187,8 +192,11 @@ def advance(
                 far = min(far, float(bars.l[i:at].min()) if at > i else far, float(bars.o[at]))
             # `deepest` is moot once filled; pinning it keeps the state the same however the
             # bars were split.
-            return FillState(bc, float(cl[k]), float(ch[k]), target, far, bars.ts[at] + _MIN)
+            return FillState(
+                bc, float(cl[k]), float(ch[k]), target, far, bars.ts[at] + _MIN, entered
+            )
         lo, hi = min(lo, rl), max(hi, rh)
+        was_outside = deep == gap.near
         if up:
             if lo > target:
                 deep = min(deep, lo)
@@ -197,8 +205,11 @@ def advance(
             if hi < target:
                 deep = max(deep, hi)
             far = min(far, rl)
+        if was_outside and deep != gap.near:
+            inside = bars.l[i:j] < gap.near if up else bars.h[i:j] > gap.near
+            entered = bars.ts[i + int(np.argmax(inside))] + _MIN
         i = j
-    return FillState(c, lo, hi, deep, far, None)
+    return FillState(c, lo, hi, deep, far, None, entered)
 
 
 def result_of(gap: FillGap, state: FillState) -> FillResult:
@@ -206,12 +217,13 @@ def result_of(gap: FillGap, state: FillState) -> FillResult:
     height = gap.zone_high - gap.zone_low
     excursion = state.farthest - gap.zone_high if up else gap.zone_low - state.farthest
     if state.filled_at is not None:
-        return FillResult(GapStatus.FILLED, 1.0, state.filled_at, excursion)
+        return FillResult(GapStatus.FILLED, 1.0, state.filled_at, excursion, state.entered_at)
     depth = gap.zone_high - state.deepest if up else state.deepest - gap.zone_low
     pct = min(max(depth / height, 0.0), 1.0)
     if pct >= 1.0:  # not filled: it never rounds up to "filled"
         pct = math.nextafter(1.0, 0.0)
-    return FillResult(GapStatus.PARTIAL if pct > 0 else GapStatus.OPEN, pct, None, excursion)
+    status = GapStatus.PARTIAL if pct > 0 else GapStatus.OPEN
+    return FillResult(status, pct, None, excursion, state.entered_at)
 
 
 def fill_action(old: GapStatus, new: GapStatus) -> FillAction | None:

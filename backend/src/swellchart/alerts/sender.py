@@ -105,6 +105,9 @@ class AlertSender:
             _Chat(c, deque(render_batch(c.alerts, _zone(c.tz), now)))
             for c in self._store.claim_due(now, self._max)
         ]
+        # Chats that were just refused go last, so they cannot pause the bot before the others
+        # have had their turn.
+        chats.sort(key=lambda c: self._limiter.was_limited(c.claimed.chat_id))
         while chats:
             for chat in chats:
                 self._turn(chat, now)
@@ -127,10 +130,11 @@ class AlertSender:
             self._record(chat.delivery(chat.rest(), "unauthorized"), now)
             return
         wait = self._limiter.backed_off(chat_id)
-        if wait:
-            # The whole bot is paused: the alerts stay due. This chat alone: they move.
-            outcome: Outcome = "deferred" if self._limiter.paused() else "retry_after"
-            self._record(chat.delivery(chat.rest(), outcome, retry_after=wait), now)
+        if wait:  # this chat's alerts move to the end of its own back-off
+            self._record(chat.delivery(chat.rest(), "retry_after", retry_after=wait), now)
+            return
+        if self._limiter.paused():  # the others stay due
+            self._record(chat.delivery(chat.rest(), "deferred"), now)
             return
         if chat.tried >= MESSAGES_PER_CHAT:
             self._record(chat.delivery(chat.rest(), "deferred"), now)
@@ -143,6 +147,7 @@ class AlertSender:
         except TelegramError as exc:
             self._failed(chat, ids, exc, now)
         else:
+            self._limiter.succeeded(chat_id)
             self._record(chat.delivery(ids, "sent", message_id=message_id), now)
 
     def _failed(self, chat: _Chat, ids: tuple[int, ...], exc: TelegramError, now: datetime) -> None:

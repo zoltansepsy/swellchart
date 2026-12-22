@@ -7,6 +7,8 @@ import time
 from collections import deque
 from collections.abc import Callable
 
+MAX_PAUSE = 30.0  # a bot-wide pause; each limited chat keeps its own back-off
+
 
 class RateLimiter:
     """Thread-safe: the sender and the bot's replies share one. A slot is reserved under the lock
@@ -29,6 +31,8 @@ class RateLimiter:
         self._recent: deque[float] = deque(maxlen=global_per_second)
         self._backed_off: dict[int, float] = {}  # chat -> until
         self._paused_until = 0.0
+        self._limited: set[int] = set()  # chats whose last answer was a 429
+        self._since_success: set[int] = set()  # chats limited since anything was last delivered
 
     def wait(self, chat_id: int) -> None:
         """Sleeps until both limits allow one message to the chat."""
@@ -57,18 +61,33 @@ class RateLimiter:
         return max(self._backed_off.get(chat_id, 0.0), self._paused_until)
 
     def back_off(self, chat_id: int, seconds: float) -> None:
-        """After a 429: nothing more to this chat for that long. A second chat backed off at the
-        same time means the limit is the bot's, not the chat's, so everything pauses."""
+        """After a 429: nothing more to this chat for that long. Telegram does not say whether
+        the limit is the chat's or the bot's: it is taken as the bot's only when a second chat is
+        limited with nothing delivered to anyone since the first, and then everything pauses,
+        for `MAX_PAUSE` at most."""
         with self._lock:
             now = self._clock()
-            if any(until > now for c, until in self._backed_off.items() if c != chat_id):
-                self._paused_until = max(self._paused_until, now + seconds)
             self._backed_off[chat_id] = max(self._backed_off.get(chat_id, 0.0), now + seconds)
+            self._limited.add(chat_id)
+            self._since_success.add(chat_id)
+            if len(self._since_success) > 1:
+                self._paused_until = max(self._paused_until, now + min(seconds, MAX_PAUSE))
+
+    def succeeded(self, chat_id: int) -> None:
+        """A message was delivered: the bot as a whole is not limited."""
+        with self._lock:
+            self._limited.discard(chat_id)
+            self._since_success.clear()
+
+    def was_limited(self, chat_id: int) -> bool:
+        """Whether the chat's last answer was a 429: such chats are tried after the others."""
+        with self._lock:
+            return chat_id in self._limited
 
     def backed_off(self, chat_id: int) -> float:
-        """Seconds until the chat may be tried again, 0 if now."""
+        """Seconds until the chat's own back-off ends, 0 if it has none."""
         with self._lock:
-            return max(0.0, self._until(chat_id) - self._clock())
+            return max(0.0, self._backed_off.get(chat_id, 0.0) - self._clock())
 
     def paused(self) -> float:
         """Seconds until anything may be sent again, 0 if now."""

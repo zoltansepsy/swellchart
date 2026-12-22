@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import UUID
+
+import pytest
 
 from swellchart.alerts.model import AlertDraft
 from swellchart.alerts.ratelimit import RateLimiter
@@ -50,8 +54,9 @@ def queue(
     message: str | None = None,
     feeds: tuple[int, ...] = (),
 ) -> None:
+    event_id = max(store.done, default=store.floor) + 1
     store.commit_events(
-        [len(store.done) + 1],
+        [event_id],
         [
             AlertDraft(
                 user,
@@ -62,7 +67,7 @@ def queue(
                 message or f"<b>{key}</b>",
                 None,
                 None,
-                len(store.done) + 1,
+                event_id,
                 feeds,
                 deliver_after or at,
                 deliver_after is not None,
@@ -70,6 +75,32 @@ def queue(
         ],
         at,
     )
+
+
+def feed_alert(
+    store: MemoryAlertStore,
+    type: AlertType,
+    at: datetime,
+    *,
+    deliver_after: datetime | None = None,
+) -> None:
+    event_id = max(store.done, default=store.floor) + 1
+    draft = AlertDraft(
+        TRADER_ID,
+        type,
+        type.value,
+        timedelta(minutes=30),
+        type.value,
+        f"<b>{type.value}</b>",
+        None,
+        "F",
+        event_id,
+        (),
+        deliver_after or at,
+        False,
+        {"instrument_id": 9},
+    )
+    store.commit_events([event_id], [draft], at)
 
 
 def states(store: MemoryAlertStore) -> list[tuple[AlertStatus, AlertReason | None]]:
@@ -84,6 +115,7 @@ def test_due_alerts_are_sent_and_held_ones_wait() -> None:
     store, telegram, sender = setup()
     queue(store)
     queue(store, "later", deliver_after=NOW + timedelta(hours=1))
+    store.rows[1].reason = None  # held by something other than quiet hours
     assert sender.run(NOW).sent == 1
     assert telegram.sent == [(CHAT, "<b>k</b>")]
     assert sender.run(NOW + timedelta(minutes=59)).sent == 0
@@ -369,3 +401,188 @@ def test_results_are_stored_with_the_time_they_happened() -> None:
     queue(store)
     sender.run(NOW)
     assert store.rows[0].sent_at == later
+
+
+def limited_setup() -> tuple[FakeClock, MemoryAlertStore, list[tuple[float, int]], AlertSender]:
+    """Chats 1-4; `limits[chat]` (set by the test) is the retry_after it answers with."""
+    clock = FakeClock()
+    store, telegram, sender = setup(clock)
+    store.links.clear()
+    for n in range(1, 5):
+        store.link(UUID(int=n), n)
+    return clock, store, telegram, sender  # type: ignore[return-value]
+
+
+class Limited:
+    def __init__(self, telegram: FakeTelegram, clock: FakeClock) -> None:
+        self.limits: dict[int, float] = {}
+        self.got: list[tuple[float, int]] = []
+        self.tried = 0
+        self.clock = clock
+        telegram.send_message = self.send  # type: ignore[method-assign]
+
+    def send(self, chat_id: int, text: str) -> int:
+        self.tried += 1
+        if chat_id in self.limits:
+            raise error("retry_after", self.limits[chat_id])
+        self.got.append((self.clock.now, chat_id))
+        return len(self.got)
+
+
+class Hour:
+    def __init__(self) -> None:
+        self.clock, self.store, telegram, self.sender = limited_setup()
+        self.bot = Limited(telegram, self.clock)  # type: ignore[arg-type]
+        self.queued = 0
+
+    def queue(self, chat: int, second: float) -> None:
+        self.queued += 1
+        queue(
+            self.store,
+            f"k{self.queued}",
+            user=UUID(int=chat),
+            at=NOW + timedelta(seconds=second),
+        )
+
+    def run(self, second: float) -> None:
+        self.clock.now = max(self.clock.now, second)
+        self.sender.run(NOW + timedelta(seconds=second))
+
+
+def test_two_429s_far_apart_do_not_pause_the_bot() -> None:
+    h = Hour()
+    h.bot.limits = {1: 600}
+    h.queue(1, 0)
+    h.run(0)
+    del h.bot.limits[1]
+    h.queue(3, 60)
+    h.queue(4, 60)
+    h.run(60)  # delivered in between: the first 429 was that chat's alone
+    h.bot.limits = {2: 600}
+    h.queue(2, 300)
+    h.run(300)
+    h.queue(3, 305)
+    h.queue(4, 305)
+    h.run(305)
+    assert [chat for _, chat in h.bot.got] == [3, 4, 3, 4]
+
+
+def test_two_chats_that_always_answer_429_do_not_starve_the_others() -> None:
+    h = Hour()
+    h.bot.limits = {1: 60, 2: 60}
+    for second in range(0, 3600, 5):
+        if second % 80 == 0:
+            for chat in (1, 2, 3, 4):
+                h.queue(chat, second)
+        h.run(second)
+    h.run(3700)
+    healthy = [r for r in h.store.rows if r.draft.user_id.int >= 3]
+    assert len(healthy) == 90
+    assert all(r.status is AlertStatus.SENT for r in healthy)
+    assert max((r.sent_at - r.created_at).total_seconds() for r in healthy if r.sent_at) <= 60
+
+
+def test_a_bot_wide_limit_pauses_briefly_and_everything_arrives_afterwards() -> None:
+    h = Hour()
+    h.bot.limits = dict.fromkeys(range(1, 5), 600.0)
+    for chat in range(1, 5):
+        h.queue(chat, 0)
+    h.run(0)
+    assert h.bot.tried == 2  # the second refusal says it is the bot's limit
+    assert h.clock.slept == []
+    h.run(29)
+    assert h.bot.tried == 2
+    h.run(30)  # the pause is capped: the two chats not yet refused are tried
+    assert h.bot.tried == 3
+    h.run(61)
+    assert h.bot.tried == 4
+    due = sorted((r.deliver_after - NOW).total_seconds() for r in h.store.rows)
+    assert due == [600, 600, 630, 661]  # each chat keeps its own back-off
+    h.bot.limits = {}
+    for second in (600, 630, 661):
+        h.run(second)
+    assert sorted(chat for _, chat in h.bot.got) == [1, 2, 3, 4]
+
+
+def test_a_stale_alert_recovered_after_the_feed_did_is_not_sent_last() -> None:
+    store, telegram, sender = setup()
+    feed_alert(store, AlertType.FEED_STALE, NOW)
+    store.stale.add(9)
+    store.claim_due(NOW, 10)  # the worker is killed while sending
+    store.stale.discard(9)
+    store.live.add(9)
+    later = NOW + timedelta(minutes=1)
+    feed_alert(store, AlertType.FEED_RECOVERED, later)
+    sender.run(later)
+    sender.run(NOW + timedelta(minutes=3))
+    assert [t for _, t in telegram.sent] == ["<b>feed_recovered</b>"]
+    assert states(store)[0] == (AlertStatus.EXPIRED, AlertReason.OUTDATED)
+
+
+@pytest.mark.parametrize("why", ["blocked", "one-time password"])
+def test_a_stale_alert_held_back_is_dropped_once_the_feed_is_live(why: str) -> None:
+    store, telegram, sender = setup()
+    later = NOW + timedelta(minutes=30)
+    feed_alert(store, AlertType.FEED_STALE, NOW, deliver_after=later)
+    if why == "blocked":
+        link = store.links[TRADER_ID].link
+        store.links[TRADER_ID].link = replace(link, blocked_at=NOW)
+    else:
+        store.one_time.add(TRADER_ID)
+    store.live.add(9)  # it recovers; the admin cannot be told
+    sender.run(NOW + timedelta(minutes=10))
+    if why == "blocked":
+        store.links[TRADER_ID].link = link
+    store.one_time.clear()
+    sender.run(later)
+    assert telegram.sent == []
+    assert states(store) == [(AlertStatus.EXPIRED, AlertReason.OUTDATED)]
+
+
+def test_an_alert_held_by_a_password_reset_expires_after_a_day() -> None:
+    store, telegram, sender = setup()
+    queue(store)
+    store.one_time.add(TRADER_ID)
+    sender.run(NOW + timedelta(hours=23))
+    assert states(store) == [(AlertStatus.PENDING, None)]
+    store.one_time.clear()
+    sender.run(NOW + timedelta(days=7))
+    assert telegram.sent == []
+    assert states(store) == [(AlertStatus.EXPIRED, AlertReason.TOO_OLD)]
+
+
+def test_quiet_hours_never_expire_an_alert() -> None:
+    store, telegram, sender = setup()
+    at = NOW.replace(hour=7, minute=0)
+    end = at + timedelta(hours=23, minutes=59)
+    store.settings[TRADER_ID] = {"alerts": {"timezone": "UTC", "quiet_hours": ["07:00", "06:59"]}}
+    queue(store, at=at, deliver_after=end)
+    telegram.failures.append(error("transient"))
+    sender.run(end + timedelta(seconds=5))  # a failure just before it is a day old
+    store.settings.clear()
+    sender.run(end + timedelta(minutes=2))  # and the retry just after
+    assert len(telegram.sent) == 1
+    assert telegram.sent[0][1].startswith("22 Dec 07:00 UTC")  # not today: it shows the date
+
+
+def test_switching_quiet_hours_off_releases_what_they_held() -> None:
+    store, _telegram, sender = setup()
+    store.settings[TRADER_ID] = QUIET
+    night = NOW.replace(hour=23, minute=30)
+    queue(store, at=night, deliver_after=night.replace(hour=7, minute=0) + timedelta(days=1))
+    assert sender.run(night).sent == 0
+    store.settings.clear()
+    assert sender.run(night + timedelta(minutes=1)).sent == 1
+
+
+def test_more_than_a_claim_of_alerts_keeps_its_order() -> None:
+    store, telegram, sender = setup()
+    store.link(ADMIN_ID)
+    for n in range(150):
+        queue(store, f"{n:03}", message=f"{n:03} " + "x" * 1000, at=NOW)
+    queue(store, "other", user=ADMIN_ID)
+    for second in range(0, 120, 5):
+        sender.run(NOW + timedelta(seconds=second))
+    mine = "\n".join(text for chat, text in telegram.sent if chat == CHAT)
+    assert [int(w) for w in re.findall(r"\b\d{3}(?= x)", mine)] == list(range(150))
+    assert store.links[ADMIN_ID].chat_id in [chat for chat, _ in telegram.sent[:2]]

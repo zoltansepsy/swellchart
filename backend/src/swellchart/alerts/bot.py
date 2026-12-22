@@ -163,6 +163,8 @@ class TelegramBot:
             self._telegram.send_message(chat_id, text)
         except TelegramError as exc:
             log.warning("Telegram reply failed: %s", exc)
+        else:
+            self._limiter.succeeded(chat_id)
 
     def run_forever(self, stop: threading.Event) -> None:
         started = False

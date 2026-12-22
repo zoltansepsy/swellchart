@@ -121,6 +121,7 @@ class _Alert:
     users: frozenset[UUID]
     rank: int | None = None
     minor: bool = False
+    payload: Mapping[str, Any] | None = None
 
 
 def _tz(r: Recipient) -> ZoneInfo:
@@ -291,6 +292,7 @@ def _health_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
             market.key,
             (),  # never paused: these alerts are about the feed
             users,
+            payload={"instrument_id": market.id},  # checked against the feed before sending
         )
     ]
 
@@ -350,6 +352,7 @@ def drafts_for_events(events: Sequence[FeedEvent], ctx: RouteContext) -> list[Al
                         event_id=e.id,
                         feeds=alert.feeds,
                         urgent=alert.type in _URGENT,
+                        payload=alert.payload,
                     )
                 )
     return drafts

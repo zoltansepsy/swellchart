@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -498,3 +499,27 @@ def test_a_history_run_behind_the_watermark_still_writes_only_a_checkpoint_for_a
     track_history(rig.store, MonthSplitter(rig.candles), ES, at(21), since=None, dry_run=False)
     assert rig.store.row(gid).status is GapStatus.OPEN
     assert gid in rig.store.checkpoints
+
+
+def test_a_partial_event_says_when_price_first_entered_the_gap() -> None:
+    rig = Rig()
+    rig.load({at(19, 3): (106.0, 106.0, 105.0, 105.5), at(20, 9): (103.0, 104.0, 103.0, 104.0)})
+    rig.store.add_session_gap(ES, FORMED)
+    rig.track(at(19))
+    rig.track(at(19, 12))
+    assert rig.store.events[-1]["entered_at"] == at(19, 3, 1).isoformat()
+
+
+def test_a_history_run_keeps_when_price_entered_and_an_old_state_does_not_guess() -> None:
+    rig = Rig(end=at(30, 14))
+    rig.load({at(15, 3): (106.0, 106.0, 105.0, 105.5), at(29, 9): (103.0, 104.0, 103.0, 104.0)})
+    gid = rig.store.add_session_gap(ES, FORMED)
+    track_history(rig.store, MonthSplitter(rig.candles), ES, at(29), since=None, dry_run=False)
+    checkpoint = rig.store.checkpoints[gid]
+    assert checkpoint.state.entered_at == at(15, 3, 1)
+    # A checkpoint from before the time was kept: inside the gap already, so it stays unknown.
+    rig.store.checkpoints[gid] = replace(
+        checkpoint, state=replace(checkpoint.state, entered_at=None)
+    )
+    rig.track(at(30))
+    assert rig.store.checkpoints[gid].state.entered_at is None

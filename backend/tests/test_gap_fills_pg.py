@@ -14,12 +14,15 @@ from uuid import uuid4
 import pytest
 from psycopg_pool import ConnectionPool
 
+from swellchart.alerts.engine import _too_old
+from swellchart.alerts.model import FeedEvent
 from swellchart.data.frame import Instrument
 from swellchart.data.step import LoadBars
 from swellchart.data.store import PostgresCandleStore
 from swellchart.db import exact_connection
 from swellchart.domain import (
     Direction,
+    EventType,
     GapKind,
     GapStatus,
     GapTier,
@@ -27,7 +30,7 @@ from swellchart.domain import (
     Timeframe,
 )
 from swellchart.gaps.fill_store import FILL_LOCK_NAMESPACE, FillWrite, PostgresFillStore
-from swellchart.gaps.fill_tracker import FillTracker, track_history
+from swellchart.gaps.fill_tracker import FillTracker, PostgresMonths, track_history
 from swellchart.gaps.fills import FillGap, FillResult, FillState
 from swellchart.gaps.fvg import FoundFvg
 from swellchart.gaps.fvg_step import DetectFvgs, FvgResult
@@ -352,8 +355,6 @@ def test_end_to_end_fvg_step_then_a_filling_minute(pool: ConnectionPool, btc: In
     # The backfill agrees with the live state.
     before = rows(pool, "select id, status, fill_pct, filled_at, max_excursion from gap "
                   "where instrument_id = %s order by id", btc.id)  # fmt: skip
-    from swellchart.gaps.fill_tracker import PostgresMonths
-
     track_history(
         PostgresFillStore(pool), PostgresMonths(candles), btc, later, since=None, dry_run=False
     )
@@ -423,3 +424,30 @@ def test_a_backfill_behind_the_watermark_writes_the_row_of_a_gap_it_found_filled
     ]
     assert rows(pool, "select status from gap where id = %s", open_) == [("open",)]
     assert store.watermark(es.id) == z(2026, 12, 22)
+
+
+def test_gap_fills_behind_the_watermark_announces_no_old_gap_as_new(
+    pool: ConnectionPool, es: Instrument
+) -> None:
+    store = PostgresFillStore(pool)
+    candles = PostgresCandleStore(pool)
+    start, end = z(2026, 12, 1), z(2026, 12, 3)
+    base, inside = (111.5, 112.0, 110.5, 111.0), (106.0, 106.0, 105.0, 105.5)
+    bars = [inside if i == 120 else base for i in range(int((end - start) / MIN))]
+    with candles.session() as s:
+        s.upsert(es.id, Timeframe.M1, minute_bars(start, bars, contract=["Z"] * len(bars)))
+    store.save(es, [], end, emit_events=False)  # the worker is up to here
+    gids = [add_gap(pool, es, start + HOUR + i * MIN) for i in range(3)]  # `gaps history`
+    track_history(store, PostgresMonths(candles), es, end - 5 * MIN, since=None, dry_run=False)
+    FillTracker(store, StoreMinutes(candles), candles).track(es, end, emit_events=True)
+    found = rows(
+        pool,
+        "select ref_id, payload from event where payload->>'instrument' = %s order by id",
+        es.key,
+    )
+    assert [(int(r), p["action"]) for r, p in found] == [(g, "partial") for g in gids]
+    assert {p["entered_at"] for _, p in found} == {(start + 121 * MIN).isoformat()}
+    assert all(
+        _too_old(FeedEvent(n, end, EventType.GAP, r, None, p), end)
+        for n, (r, p) in enumerate(found)
+    )

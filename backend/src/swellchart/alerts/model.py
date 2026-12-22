@@ -12,9 +12,13 @@ from swellchart.domain import AlertReason, AlertStatus, AlertType, EventType
 from swellchart.settings import AlertSettings
 
 MAX_EVENT_AGE = timedelta(hours=1)  # older events are marked handled without alerts
-# A gap event is also old when the gap formed or filled this long ago, however new its row is. Wider
-# than MAX_EVENT_AGE: CME bars come from a historical API, whose delay must not drop every alert.
+# A gap event is also old when price formed, entered or filled the gap this long ago, however new
+# its row is: after an outage, a backfill or a new market, the run that finds it writes it late.
 MAX_GAP_AGE = timedelta(hours=24)
+# An alert not sent this long after it was made is dropped, whatever held it. A wait the member's
+# own settings ask for gets HELD_GRACE past its end, so quiet hours never expire one.
+MAX_ALERT_AGE = timedelta(hours=24)
+HELD_GRACE = timedelta(hours=1)
 DONE_GRACE = timedelta(minutes=30)  # how long a handled event's marker is kept
 PAUSE_MAX_AGE = timedelta(hours=6)  # an alert paused by a stale feed longer than this is dropped
 CLAIM_TIMEOUT = timedelta(minutes=2)  # a claim older than this was left by a crash

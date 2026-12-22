@@ -27,11 +27,15 @@ Newest first. Each entry says what was decided, why, and what would change it.
   skipped. It marks every handled event (`alert_event_done`) in the same transaction that writes
   its alerts, and reads every unmarked event above a floor; the floor moves to the newest event
   marked more than 30 minutes ago. Events older than an hour are marked without alerts, so a
-  worker that was down does not flood chats. A gap event is also old when its gap formed or
-  filled more than 24 hours ago (`formed_at`, `filled_at`): its row is as new as the run that
-  found the gap. That limit is wider than an hour because CME bars come from a historical API
-  whose delay we have not measured; an hour could drop every CME gap alert. The worker logs a
-  warning with the number of events skipped for age. Events before this migration are never alerted.
+  worker that was down does not flood chats. A gap event is also old when price entered or filled
+  the gap, or the gap formed, more than 24 hours ago (`entered_at`, `filled_at`, `formed_at`): its
+  row is as new as the run that found it. That happens after an outage, a backfill or a newly added
+  market, when a run reads days of history at once; an hour would be too short a limit after a
+  short outage. (It does not cover a CME data delay: above 30 minutes the CME feed is stale and
+  gap alerts pause.) `gap_fill.entered_at` keeps the time price first entered a gap across runs. A
+  `partial` event without it (stored before the column existed, or a gap already entered then) is
+  of unknown age and is not alerted. The worker logs a warning with the number of events skipped.
+  Events before this migration are never alerted.
   Supabase Realtime was not used: the worker reads Postgres directly, and a polled outbox survives
   restarts.
 - **Delivery is at-least-once at Telegram's edge.** Alerts are rows (pending, sending, sent,
@@ -42,13 +46,24 @@ Newest first. Each entry says what was decided, why, and what would change it.
   message a second per chat and 25 a second overall. All of a user's due alerts go in one message
   (split at 4,096 characters); one delivered more than 2 minutes late shows when it happened. If
   Telegram rejects a joined message, its alerts go one by one, so only the bad one fails.
-- **No chat holds up the others.** Chats take turns, one message each, and a chat gets at most 4
-  messages a run; the rest wait for the next. A 429 is never slept through: the chat's waiting
-  alerts move to the end of the back-off and count no attempt. Telegram does not say whether a
-  429 is for one chat or the whole bot, so a second chat limited while another still is pauses all
-  sending for that long. The bot waits for a rate-limit slot only to confirm a link or unlink;
-  other replies are dropped when the slot is taken, and a chat that is not linked is answered
-  only on `/start` and `/status`.
+- **No chat holds up the others.** Members take turns within a claim of 100 alerts, oldest first
+  for each; chats take turns, one message each, at most 4 a run; the rest keep their place for the
+  next. A 429 is never slept through: that chat's alerts move to the end of its back-off (all of
+  `retry_after`) and count no attempt. Telegram does not say whether a 429 is for one chat or the
+  whole bot: it is taken as the bot's only when a second chat is limited with no message delivered
+  to anyone since the first. Then all sending pauses for `retry_after`, at most 30 seconds. Chats
+  whose last answer was a 429 are tried after the others, so two of them cannot keep the pause
+  going. The bot waits for a rate-limit slot only to confirm a link or unlink; other replies are
+  dropped when the slot is taken, and a chat that is not linked is answered only on `/start` and
+  `/status`.
+- **Alerts expire after 24 hours**, whatever held them (a password reset, a blocked bot, a pause,
+  retries), and are listed as "not sent within 24 hours". Quiet hours cannot last longer, and an
+  alert they held (`alert.held_until`) is kept until an hour after they ended, so the boundary
+  never drops it. A message sent more than 2 minutes late shows the time it happened, with the date
+  if that is not today in the member's time zone.
+- **An outdated feed alert is not sent.** A waiting "stale" or "live again" whose type no longer
+  matches the market's row in `feed_status` is dropped when it comes due (a retry, a recovered
+  claim, a member who was blocked or resetting their password).
 - **Routing.** Plan alerts (new plan = event `proposed`; entry zone = event `armed`, #25's "entry
   reached") go only to the plan's user, and only while the plan is still open; a plan armed when it
   is made gives one alert. Scenario and target alerts go to the followers of the count's
@@ -77,7 +92,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   the last state always arrives.
 - **Quiet hours follow the wall clock** in the user's time zone. A held alert is delivered when they
   end, with the others held overnight in one message. They are checked again when sending, for
-  alerts that a stale feed or a retry would bring into them. Feed alerts and the test alert, which
+  alerts that a stale feed or a retry would bring into them, and a member who shortens or switches
+  them off gets the held alerts at the new end or at the next run. Feed alerts and the test alert, which
   the member has just asked for, are never held. On a spring-forward night whose end time is
   skipped they end at the jump; on a fall-back night the repeated part of the window is quiet
   twice.
@@ -114,8 +130,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   mirrored in `domain.py`, a unique key per event, user and key).
 - **Found while building.** The plan stores always return `armed_on_creation` as false, so a plan
   armed when it was made is recognised by `armed_at = created_at`. An event whose payload, plan or
-  scenario cannot be read is logged and marked handled instead of stalling every later one; a
-  database connection error or timeout leaves the batch to be retried. Target events of one zone
+  scenario cannot be read is logged and marked handled instead of stalling every later one. Any
+  `psycopg` error other than `DataError` (the database away, or the worker deployed before its
+  migration), a connection error or a timeout is retried: that event stays unmarked while the
+  others go out, and after an hour it is marked handled as too old, with no alert. A batch the
+  database refuses is stored event by event. Target events of one zone
   in one batch give one alert. Unlink in Settings also deletes the user's unused link codes, so a
   code asked for earlier cannot link again. A single alert too long for one Telegram message is sent
   as its summary. The proximity message names the gap "session" or "maintenance": the ledger's row

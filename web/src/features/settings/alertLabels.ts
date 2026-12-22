@@ -38,6 +38,8 @@ export function alertStatusText(item: AlertItem, now: Date): string {
       if (item.reason === 'not_linked') return 'Not delivered: no linked chat'
       return 'Not delivered'
     case 'expired':
+      if (item.reason === 'outdated') return 'Dropped: the feed changed again'
+      if (item.reason === 'too_old') return 'Dropped: not sent within 24 hours'
       return 'Dropped: the data feed stayed stale'
   }
 }

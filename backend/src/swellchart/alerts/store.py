@@ -30,6 +30,8 @@ from swellchart.alerts.model import (
     CLAIM_TIMEOUT,
     DONE_GRACE,
     FEED_ALERTS,
+    HELD_GRACE,
+    MAX_ALERT_AGE,
     MAX_ATTEMPTS,
     PAUSE_MAX_AGE,
     RETRY_DELAYS,
@@ -59,8 +61,8 @@ ERROR_LIMIT = 500
 
 class AlertStore(Protocol):
     # The worker -----------------------------------------------------------------------------
-    def pending_events(self, limit: int) -> list[FeedEvent]:
-        """Events not yet handled, oldest first."""
+    def pending_events(self, limit: int, after: int = 0) -> list[FeedEvent]:
+        """Events with an id above `after` not yet handled, oldest first."""
         ...
 
     def followers(self, instrument_ids: Collection[int]) -> dict[int, frozenset[UUID]]: ...
@@ -206,6 +208,31 @@ _PAUSED = (
 )
 
 
+_MAY_RECEIVE = (
+    "exists (select 1 from private.app_user m where m.user_id = a.user_id "
+    "and not m.must_change_password)"
+)
+
+
+def _follow_quiet_hours(conn: Connection[Any], now: datetime) -> None:
+    """Alerts waiting for quiet hours to end follow a change of them: a new end, or none."""
+    held = (
+        "a.status = 'pending' and a.reason = 'quiet_hours' and a.deliver_after > %s "
+        f"and {_MAY_RECEIVE}"
+    )
+    for user_id, data in conn.execute(
+        "select distinct a.user_id, s.data from alert a "
+        f"left join user_settings s on s.user_id = a.user_id where {held}",
+        [now],
+    ).fetchall():
+        until = quiet_end(data, now) or now
+        conn.execute(
+            "update alert a set deliver_after = %s, held_until = %s "
+            f"where a.user_id = %s and {held}",
+            [until, until, user_id, now],
+        )
+
+
 def _insert_drafts(
     conn: Connection[Any], drafts: Sequence[AlertDraft], now: datetime
 ) -> CommitResult:
@@ -232,8 +259,9 @@ def _insert_drafts(
         reason = AlertReason.DUPLICATE if duplicate else AlertReason.QUIET_HOURS if d.held else None
         row = conn.execute(
             "insert into alert (user_id, type, ref_id, dedupe_key, payload, created_at, status, "
-            "reason, event_id, summary, message, link, feed_instrument_ids, deliver_after) "
-            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::bigint[], %s) "
+            "reason, event_id, summary, message, link, feed_instrument_ids, deliver_after, "
+            "held_until) "
+            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::bigint[], %s, %s) "
             "on conflict (event_id, user_id, dedupe_key) where event_id is not null do nothing "
             "returning id",
             [
@@ -251,6 +279,7 @@ def _insert_drafts(
                 d.link,
                 list(d.feeds),
                 d.deliver_after,
+                d.deliver_after if d.deliver_after > now else None,
             ],
         ).fetchone()
         if row is None:
@@ -282,8 +311,11 @@ def _feed_draft(conn: Connection[Any], d: AlertDraft, now: datetime) -> tuple[Al
 
 def _settle(conn: Connection[Any], now: datetime) -> None:
     conn.execute(
-        "update alert_cursor set floor_id = greatest(floor_id, coalesce((select max(event_id) "
-        "from alert_event_done where done_at < %s), floor_id)), updated_at = %s where id = 1",
+        "update alert_cursor c set floor_id = greatest(c.floor_id, coalesce(least("
+        "(select max(event_id) from alert_event_done where done_at < %s), "
+        "(select min(e.id) - 1 from event e where e.id > c.floor_id and not exists "
+        "(select 1 from alert_event_done d where d.event_id = e.id))), c.floor_id)), "
+        "updated_at = %s where c.id = 1",
         [now - DONE_GRACE, now],
     )
     conn.execute(
@@ -305,13 +337,14 @@ class PostgresAlertStore:
         with exact_connection(self._pool()) as conn:
             return conn.execute(sql, list(params)).fetchall()
 
-    def pending_events(self, limit: int) -> list[FeedEvent]:
+    def pending_events(self, limit: int, after: int = 0) -> list[FeedEvent]:
         rows = self._rows(
             "select e.id, e.ts, e.type, e.ref_id, e.user_id, e.payload from event e "
             "where e.id > (select floor_id from alert_cursor where id = 1) "
+            "and e.id > %s "
             "and not exists (select 1 from alert_event_done d where d.event_id = e.id) "
             "order by e.id limit %s",
-            [limit],
+            [after, limit],
         )
         return [FeedEvent(r[0], r[1], EventType(r[2]), r[3], r[4], r[5]) for r in rows]
 
@@ -417,6 +450,21 @@ class PostgresAlertStore:
                 f"where a.status = 'pending' and a.deliver_after < %s and {_PAUSED}",
                 [now - PAUSE_MAX_AGE],
             )
+            _follow_quiet_hours(conn, now)
+            conn.execute(
+                "update alert set status = 'expired', reason = 'too_old' "
+                "where status = 'pending' "
+                "and greatest(created_at + %s, coalesce(held_until + %s, created_at)) < %s",
+                [MAX_ALERT_AGE, HELD_GRACE, now],
+            )
+            # A feed alert the feed has moved on from must not be the last word.
+            conn.execute(
+                "update alert a set status = 'expired', reason = 'outdated' from feed_status f "
+                "where a.status = 'pending' and a.deliver_after <= %s and a.type = any(%s) "
+                "and f.instrument_id = (a.payload ->> 'instrument_id')::bigint "
+                "and f.status <> case a.type when 'feed_stale' then 'stale' else 'live' end",
+                [now, [t.value for t in FEED_ALERTS]],
+            )
             conn.execute(
                 "update alert a set status = 'failed', reason = 'not_linked' "
                 "where a.status = 'pending' and a.deliver_after <= %s "
@@ -433,7 +481,7 @@ class PostgresAlertStore:
             unheld = [t.value for t in UNHELD_ALERTS]
             waiting = (
                 "a.status = 'pending' and a.deliver_after <= %s and a.type <> all(%s) "
-                f"and not {_PAUSED}"
+                f"and not {_PAUSED} and {_MAY_RECEIVE}"
             )
             for user_id, data in conn.execute(
                 "select distinct a.user_id, s.data from alert a "
@@ -443,17 +491,21 @@ class PostgresAlertStore:
                 until = quiet_end(data, now)
                 if until is not None:
                     conn.execute(
-                        "update alert a set deliver_after = %s, reason = 'quiet_hours' "
-                        f"where a.user_id = %s and {waiting}",
-                        [until, user_id, now, unheld],
+                        "update alert a set deliver_after = %s, held_until = %s, "
+                        f"reason = 'quiet_hours' where a.user_id = %s and {waiting}",
+                        [until, until, user_id, now, unheld],
                     )
             with conn.cursor(row_factory=dict_row) as cur:
                 rows = cur.execute(
-                    "with due as (select a.id from alert a where a.status = 'pending' "
-                    f"and a.deliver_after <= %s and not {_PAUSED} "
-                    "and exists (select 1 from private.app_user m where m.user_id = a.user_id "
-                    "and not m.must_change_password) "
-                    "order by a.deliver_after, a.id limit %s for update skip locked) "
+                    # Each member's oldest first, members taking turns: one with more than
+                    # `limit` due keeps their order and cannot fill the whole claim.
+                    "with ranked as (select a.id, a.created_at, row_number() over "
+                    "(partition by a.user_id order by a.created_at, a.id) as turn from alert a "
+                    f"where a.status = 'pending' and a.deliver_after <= %s and not {_PAUSED} "
+                    f"and {_MAY_RECEIVE}), "
+                    "due as (select a.id from alert a join ranked r on r.id = a.id "
+                    "where a.status = 'pending' order by r.turn, r.created_at, r.id limit %s "
+                    "for update of a skip locked) "
                     "update alert a set status = 'sending', claimed_at = %s, "
                     "attempts = a.attempts + 1 from due where a.id = due.id "
                     "returning a.id, a.user_id, a.type, a.summary, a.message, a.created_at, "
@@ -602,9 +654,8 @@ def _finish_one(conn: Connection[Any], d: Delivery, now: datetime) -> None:
             )
         case "deferred":
             conn.execute(
-                "update alert set status = 'pending', attempts = attempts - 1, "
-                f"deliver_after = %s where {mine}",
-                [now, ids, d.user_id],
+                f"update alert set status = 'pending', attempts = attempts - 1 where {mine}",
+                [ids, d.user_id],
             )
         case "transient":
             rows = conn.execute(

@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import UUID
 
 import pytest
-from psycopg import OperationalError
+from psycopg import OperationalError, errors
 
 from swellchart.alerts.engine import AlertEngine
-from swellchart.alerts.model import Delivery
+from swellchart.alerts.model import AlertDraft, CommitResult, Delivery
 from swellchart.alerts.sources import PlanBrief
 from swellchart.domain import AlertReason, AlertStatus, PlanStatus
 from swellchart.settings import AnalysisSettings
@@ -182,7 +183,7 @@ def scenario_events_of(store: MemoryAlertStore) -> list[int]:
     return sorted(store.done)
 
 
-def broken_engine(store: MemoryAlertStore, raising: Exception) -> AlertEngine:
+def broken_engine(store: MemoryAlertStore, raising: Exception, batch: int = 200) -> AlertEngine:
     def plans(user: UUID, plan_id: int) -> PlanBrief | None:
         raise raising
 
@@ -193,6 +194,7 @@ def broken_engine(store: MemoryAlertStore, raising: Exception) -> AlertEngine:
         instruments=lambda: list(INSTRUMENTS),
         settings=AnalysisSettings,
         web_url=WEB,
+        batch=batch,
     )
 
 
@@ -213,6 +215,11 @@ def test_a_database_outage_leaves_the_batch_to_be_retried(
 ) -> None:
     store.events.append(plan_event(1, "proposed"))
     feed(store, 2, NOW)
+
+    def down(event_ids: Sequence[int], drafts: Sequence[AlertDraft], now: datetime) -> CommitResult:
+        raise away
+
+    store.commit_events = down  # type: ignore[method-assign]
     with pytest.raises(type(away)):
         broken_engine(store, away).run(NOW)
     assert (store.done, store.rows) == ({}, [])
@@ -289,3 +296,71 @@ def test_an_outage_right_after_a_recovery_is_delivered_later(store: MemoryAlertS
         deliver(minute)
     assert deliver(29) == []
     assert deliver(30) == ["feed_stale"]
+
+
+def test_a_lookup_the_database_refuses_is_retried_and_holds_up_nothing(
+    store: MemoryAlertStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    store.events.append(plan_event(1, "proposed"))
+    feed(store, 2, NOW)
+    worker = broken_engine(store, errors.UndefinedColumn("not migrated yet"))
+    for minute in range(0, 50, 5):
+        worker.run(NOW + timedelta(minutes=minute))
+    assert statuses(store, TRADER_ID) == [PENDING]
+    assert 1 not in store.done
+    assert store.floor < 1  # the floor never passes an event still waiting
+    assert caplog.text.count("event 1 could not be looked up") == 1
+    engine(store, plan_brief_of(status=PlanStatus.PROPOSED)).run(NOW + timedelta(minutes=50))
+    assert len(statuses(store, TRADER_ID)) == 2
+
+
+def test_a_batch_is_not_blocked_by_events_waiting_for_another_try(
+    store: MemoryAlertStore,
+) -> None:
+    for event_id in (1, 2, 3):
+        store.events.append(plan_event(event_id, "proposed"))
+    feed(store, 4, NOW)
+    worker = broken_engine(store, errors.UndefinedColumn("no"), batch=2)
+    worker.run(NOW)
+    assert statuses(store, TRADER_ID) == [PENDING]
+
+
+def test_a_record_that_can_never_be_read_is_marked_handled(store: MemoryAlertStore) -> None:
+    store.events.append(plan_event(1, "proposed"))
+    broken_engine(store, errors.InvalidTextRepresentation("bad id")).run(NOW)
+    assert 1 in store.done
+
+
+@pytest.mark.parametrize(
+    ("refusal", "handled"),
+    [(errors.CharacterNotInRepertoire("nul"), True), (errors.UndefinedColumn("x"), False)],
+)
+def test_an_alert_the_database_will_not_store_holds_up_no_other(
+    store: MemoryAlertStore, refusal: Exception, handled: bool
+) -> None:
+    feed(store, 1, NOW, gap=1)
+    feed(store, 2, NOW, gap=2)
+    commit = store.commit_events
+
+    def picky(
+        event_ids: Sequence[int], drafts: Sequence[AlertDraft], now: datetime
+    ) -> CommitResult:
+        if any(d.event_id == 1 for d in drafts):
+            raise refusal
+        return commit(event_ids, drafts, now)
+
+    store.commit_events = picky  # type: ignore[method-assign]
+    engine(store).run(NOW)
+    assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["2"]
+    assert (1 in store.done) is handled
+
+
+def test_a_partial_gap_is_judged_by_when_price_entered_it(store: MemoryAlertStore) -> None:
+    for event_id, entered in enumerate((timedelta(days=6), None, timedelta(hours=2)), start=1):
+        e = gap_event(event_id, "partial", gap=event_id)
+        at = None if entered is None else (NOW - entered).isoformat()
+        store.events.append(replace(e, payload={**e.payload, "entered_at": at}))
+    store.events.append(gap_event(4, "partial", gap=4))  # stored before the field existed
+    report = engine(store).run(NOW)
+    assert report.skipped_old == 3
+    assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["3"]

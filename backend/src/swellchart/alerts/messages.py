@@ -50,6 +50,14 @@ def local_time(at: datetime, tz: ZoneInfo) -> str:
     return at.astimezone(tz).strftime("%H:%M %Z")
 
 
+def stamp(at: datetime, tz: ZoneInfo, now: datetime) -> str:
+    """When an alert happened: the time, with the date if that was not today for the member."""
+    local = at.astimezone(tz)
+    if local.date() == now.astimezone(tz).date():
+        return local_time(at, tz)
+    return f"{local.day} {local:%b} {local_time(at, tz)}"
+
+
 def screen_link(web_url: str | None, path: str, **params: str) -> str | None:
     if not web_url:
         return None
@@ -201,7 +209,7 @@ def render_batch(
     for a in alerts:
         block = a.message
         if now - a.created_at > LATE_AFTER:
-            block = f"{local_time(a.created_at, tz)}\n{block}"
+            block = f"{stamp(a.created_at, tz, now)}\n{block}"
         if len(block) > TELEGRAM_TEXT_LIMIT:  # cutting HTML would break its tags
             block = escape(a.summary[: TELEGRAM_TEXT_LIMIT // 6])
         joined = f"{text}\n\n{block}" if text else block

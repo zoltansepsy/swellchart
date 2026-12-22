@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -232,7 +232,6 @@ def test_claim_skips_held_and_stale_recovers_and_fails_unlinked(world: World) ->
             event_id=e,
             feeds=d.feeds,
             deliver_after=d.deliver_after,
-            held=d.held,
         )
         for d, e in zip(drafts, events, strict=True)
     ]
@@ -467,3 +466,94 @@ def test_proximity_fired_comes_with_each_users_settings(world: World) -> None:
     set_settings(world, world.trader, {"gap_proximity_pct": 0.02})
     world.store.commit_proximity([Fire(world.trader, gap, 0.005)], [], [gap], world.instrument, NOW)
     assert world.store.proximity_fired([gap])[(world.trader, gap)].gap_proximity_pct == 0.02
+
+
+def feed_status(world: World, status: str) -> None:
+    run(
+        world.pool,
+        "insert into feed_status (instrument_id, cadence, last_bar_close, last_received_at, "
+        "status) values (%s, interval '1 minute', now(), now(), %s) "
+        "on conflict (instrument_id) do update set status = excluded.status",
+        [world.instrument, status],
+    )
+
+
+def feed_alert(world: World, type: AlertType, at: datetime) -> None:
+    e = world.event("health")
+    d = replace(
+        draft(world.admin, key=type.value, event_id=e, ref_id="F", type=type, deliver_after=at),
+        payload={"instrument_id": world.instrument},
+    )
+    world.store.commit_events([e], [d], at)
+
+
+def test_a_recovered_claim_the_feed_moved_on_from_is_not_sent(world: World) -> None:
+    world.link(world.admin, 5001)
+    feed_status(world, "stale")
+    feed_alert(world, AlertType.FEED_STALE, NOW)
+    [_] = world.store.claim_due(NOW, 10)  # the worker is killed while sending
+    feed_status(world, "live")
+    later = NOW + timedelta(minutes=1)
+    feed_alert(world, AlertType.FEED_RECOVERED, later)
+    [claimed] = world.store.claim_due(later, 10)
+    assert [a.type for a in claimed.alerts] == [AlertType.FEED_RECOVERED]
+    [again] = world.store.claim_due(NOW + timedelta(minutes=10), 10)  # only "live" again
+    assert [a.type for a in again.alerts] == [AlertType.FEED_RECOVERED]
+    assert ("expired", "outdated") in statuses(world, world.admin)
+
+
+def test_alerts_expire_after_a_day_unless_quiet_hours_held_them(world: World) -> None:
+    world.link(world.trader, 2001)
+    world.link(world.pending, 2002)
+    queue(world, world.pending)
+    quiet = [f"{NOW:%H:%M}", f"{NOW - timedelta(minutes=1):%H:%M}"]
+    set_settings(world, world.trader, {"timezone": "UTC", "quiet_hours": quiet})
+    queue(world, world.trader, deliver_after=NOW + timedelta(hours=23, minutes=58), held=True)
+    assert world.store.claim_due(NOW + timedelta(hours=23), 10) == []
+    assert statuses(world, world.pending) == [("pending", None)]
+    set_settings(world, world.trader, {"timezone": "UTC", "quiet_hours": None})
+    [claimed] = world.store.claim_due(NOW + timedelta(hours=24, minutes=30), 10)
+    assert claimed.user_id == world.trader
+    assert statuses(world, world.pending) == [("expired", "too_old")]
+
+
+def test_switching_quiet_hours_off_releases_held_alerts(world: World) -> None:
+    world.link(world.trader, 2001)
+    quiet = [f"{NOW - timedelta(hours=1):%H:%M}", f"{NOW + timedelta(hours=2):%H:%M}"]
+    set_settings(world, world.trader, {"timezone": "UTC", "quiet_hours": quiet})
+    queue(world, world.trader)
+    assert world.store.claim_due(NOW, 10) == []
+    set_settings(world, world.trader, {"timezone": "UTC", "quiet_hours": None})
+    assert len(world.store.claim_due(NOW, 10)) == 1
+
+
+def test_members_take_turns_in_a_claim_and_each_keeps_their_order(world: World) -> None:
+    world.link(world.trader, 2001)
+    world.link(world.admin, 5001)
+    for key in "abc":
+        queue(world, world.trader, key=key)
+    queue(world, world.admin, key="z")
+    first = world.store.claim_due(NOW, 3)
+    got = {c.user_id: [a.summary for a in c.alerts] for c in first}
+    assert got == {world.trader: ["summary a", "summary b"], world.admin: ["summary z"]}
+    # What one run could not fit is given back, and comes out ahead of what is newer.
+    world.store.finish(
+        [Delivery(c.user_id, c.chat_id, tuple(a.id for a in c.alerts), "deferred") for c in first],
+        NOW,
+    )
+    later = NOW + timedelta(seconds=30)
+    e = world.event()
+    world.store.commit_events(
+        [e], [draft(world.trader, key="d", event_id=e, deliver_after=later)], later
+    )
+    [mine] = [c for c in world.store.claim_due(later, 4) if c.user_id == world.trader]
+    assert [a.summary for a in mine.alerts] == ["summary a", "summary b", "summary c"]
+
+
+def test_the_floor_stays_below_an_event_still_waiting(world: World) -> None:
+    waiting, done = world.event(), world.event()
+    world.store.commit_events([done], [], NOW - timedelta(hours=1))
+    world.store.settle(NOW)
+    assert one(world.pool, "select floor_id from alert_cursor") < waiting
+    assert [e.id for e in world.store.pending_events(10)] == [waiting]
+    assert world.store.pending_events(10, after=waiting) == []
