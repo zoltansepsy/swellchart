@@ -66,6 +66,7 @@ class Item:
     low: float | None
     high: float | None
     raw_price: float | None
+    tf: Timeframe | None = None  # an FVG's timeframe
 
 
 def own_members(
@@ -203,7 +204,15 @@ def _matches(item: Item, c: _Cluster, atr: float | None, settings: WaveSettings)
 
 def _ref(item: Item) -> ConfluenceRef:
     return ConfluenceRef(
-        item.kind, item.ref, item.name, item.weight, item.price, item.low, item.high, item.raw_price
+        item.kind,
+        item.ref,
+        item.name,
+        item.weight,
+        item.price,
+        item.low,
+        item.high,
+        item.raw_price,
+        item.tf,
     )
 
 

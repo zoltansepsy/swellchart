@@ -84,7 +84,7 @@ class NestContext:
                 )
             else:
                 weight = w.confluence_weight_fvg
-                items.append(Item("fvg", ref, g.name, weight, None, g.low, g.high, None))
+                items.append(Item("fvg", ref, g.name, weight, None, g.low, g.high, None, raw.tf))
         for node in self.higher:
             if node.id is None or node.id == skip:
                 continue

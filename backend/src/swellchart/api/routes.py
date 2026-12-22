@@ -254,11 +254,6 @@ def remove_user(
 # Not built yet ----------------------------------------------------------------------------------
 
 
-@router.get("/analysis/summary", tags=["scenarios"])
-def analysis_summary(_: UserDep) -> None:
-    _not_built("M5 Wave engine v2")
-
-
 @router.get("/plans", tags=["plans"])
 def list_plans(_: UserDep) -> None:
     _not_built("M6 Plans and alerts")
