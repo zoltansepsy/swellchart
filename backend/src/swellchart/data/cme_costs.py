@@ -146,14 +146,16 @@ def plan_estimates(
     budget_usd: float,
     purpose: CostPurpose,
     now: datetime,
+    estimate_only: bool = False,
 ) -> tuple[list[PlannedRange], bool]:
     """The free pre-run check of a backfill: estimate each request, log it as `estimated` (or
     `refused` when the total exceeds the budget) and report whether the total fits. Definition
-    requests are made on demand and are not in the plan; the per-request guard counts them."""
+    requests are made on demand and are not in the plan; the per-request guard counts them. With
+    `estimate_only` (a user asking for the cost, not to run) nothing is logged as refused."""
     planned = [PlannedRange(key, r, client.estimate_cost(r)) for key, r in ranges]
     total = sum(p.estimated_usd for p in planned)
     fits = total <= budget_usd
-    outcome = CostOutcome.ESTIMATED if fits else CostOutcome.REFUSED
+    outcome = CostOutcome.ESTIMATED if fits or estimate_only else CostOutcome.REFUSED
     for p in planned:
         log_.log_cost(CostEntry(purpose, outcome, p.request, p.estimated_usd, budget_usd, now))
     return planned, fits
