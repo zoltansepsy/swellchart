@@ -9,6 +9,7 @@ import { ShellLayout } from '@/app/shell/ShellLayout'
 import { resetStores, withStale } from '@/test/fixtures'
 import { setViewport } from '@/test/media'
 import { seedGapQueries } from '@/test/gapFixtures'
+import { seedPlanQueries } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
 import { withSelectedScenario } from '@/test/scenarioFixtures'
 import { standInScreens } from '@/test/StandIns'
@@ -24,6 +25,7 @@ function renderAt(path: string, seed?: ComponentProps<typeof Providers>['seed'])
       screens={appScreens}
       seed={(client) => {
         seedGapQueries(client, { gaps: [] })
+        seedPlanQueries(client, { plans: [] })
         seed?.(client)
       }}
     >
@@ -108,7 +110,9 @@ describe('AppShell on desktop', () => {
     ).toBeInTheDocument()
     expect(within(drawer).getByRole('heading', { name: 'No gaps yet' })).toBeInTheDocument()
     await userEvent.click(within(drawer).getByRole('tab', { name: 'Plans' }))
-    expect(await within(drawer).findByRole('heading', { name: 'Plan list' })).toBeInTheDocument()
+    expect(
+      await within(drawer).findByRole('heading', { name: 'No trade plans yet' }),
+    ).toBeInTheDocument()
   })
 })
 

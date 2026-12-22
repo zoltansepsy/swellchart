@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react'
 
 import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
+import { seedPlanQueries } from '@/test/planFixtures'
 import { withSelectedScenario } from '@/test/scenarioFixtures'
 import { useUi } from '@/stores/ui'
 import preview from '../../../.storybook/preview'
@@ -155,7 +156,7 @@ export const DrawerPlans = meta.story({
     useUi.getState().setDrawerTab('plans')
   },
   render: () => (
-    <Frame>
+    <Frame seed={seedPlanQueries}>
       <BottomDrawer />
     </Frame>
   ),
@@ -189,10 +190,10 @@ export const SheetDetail = meta.story({
   beforeEach: () => {
     base()
     useUi.getState().setLayoutMode('phone')
-    useUi.getState().select({ kind: 'plan', id: 'plan-1' })
+    useUi.getState().select({ kind: 'plan', id: '101' })
   },
   render: () => (
-    <Frame>
+    <Frame seed={seedPlanQueries}>
       <DetailSheet />
     </Frame>
   ),
