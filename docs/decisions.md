@@ -10,24 +10,39 @@ Newest first. Each entry says what was decided, why, and what would change it.
   one or two sentences per analysed market. Live copilot answers had right numbers but once
   explained them wrongly, and ran long; this keeps the model away from levels and the message short.
 - **Number check.** The opening goes through the copilot's `check()` against the facts the model
-  was given. They hold no figures, so any price, ratio or percentage fails. Also refused: wording
-  such as "probability" or "guaranteed", advice, Markdown, more than 320 characters. One
-  regeneration names the problems; a second failure drops the opening (nothing is stripped). The
-  check does not read numbers written as words or bare whole numbers under 100.
+  was given. They hold no figures, so the opening is held to more: any numeric character left after
+  timeframes and wave labels (digits of any script, fractions, percent signs) is refused, as are
+  links, `@`, "probability" and its relatives, promises, advice words (buy, sell, shorting, hold,
+  take profit, going long or short, so "sell-off" too), Markdown and more than 320 characters. One
+  regeneration names the problems; a second failure drops the opening (nothing is stripped).
+  Numbers written as words are not read.
 - **The worker writes it**, with the same `ANTHROPIC_API_KEY` as the API, set on the worker service
   too and optional: without it, or when the model fails, the brief goes out without the opening.
   Effort is fixed at low; the model is `copilot.model`. Briefs do not count against a member's daily
   copilot messages, as they are shared; their tokens are stored on `brief_section`.
 - **Cache per market and 15-minute bar close** (`brief_section`, plus the worker's memory). Members
   with the same market share facts and opening, whatever else they follow. A failed or refused
-  opening is cached too, also one that failed unexpectedly, so a bar costs at most two calls.
-  Sections built while a timeframe is behind or the feed is stale are neither cached nor given an
-  opening. Rows are kept for 30 days. Nothing about a member is in this table or in a prompt.
+  opening is cached too, also one that failed unexpectedly, so a bar costs at most two calls per
+  market. Sections built while a timeframe is behind or the feed is stale are neither cached nor
+  given an opening. Rows are kept for 30 days. Nothing about a member is in this table or in a
+  prompt.
+- **A brief that fails pays no more.** Plans and gaps are read before any model call. Once a
+  member's brief has failed, it is retried without new openings (cached ones are still used). The
+  most one member and due time can cost is then 4 calls per market (the two bars the 10-minute wait
+  can span, each rejected once), 2 without a wait. A worker restart forgets the failure, so
+  restarts can add one bar's calls each, at most once per bar.
 - **Local time.** Due at the first moment of the local date whose clock reads the chosen time: at
-  the jump when clocks skip it, at the first occurrence when they repeat it. The worker checks every
-  minute, and waits up to 10 minutes for the counts of the latest bars.
+  the jump when clocks skip it, at the first occurrence when they repeat it. A time that a jump
+  over midnight swallows (America/Nuuk, 27 Mar 2027, from 23:00) has no brief that day, and no
+  warning: sending it after the jump would date it the next day and use up that day's brief.
+- **The wait for complete counts** is at most 10 minutes, and ends early when the next run could no
+  longer send: quiet hours about to start, or the 3-hour limit about to pass (2 minutes before
+  either). The brief then goes with its note.
 - **Missed briefs** go out up to 3 hours late, then are skipped. This also means that switching the
-  brief on, or moving it to a time up to 3 hours ago, sends one right away.
+  brief on, or moving it to a time up to 3 hours ago, sends one right away. A skipped brief is
+  logged once as a warning with the user id only, also after an outage; so is one for a member who
+  switches it on more than 3 hours after the time, and a restart logs it again. Stored settings
+  that do not validate are logged once too, as they switch the brief off.
 - **Quiet hours hold the brief.** A time inside them moves to their end, and the brief is written
   then, so it is not hours old.
 - **One brief per local day.** `daily_brief.last_due_at` is compared and set in the transaction that
@@ -39,6 +54,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Gaps filled** are computed primary CME gaps of the markets the member follows, filled in the
   25 hours before the bar close: the extra hour covers late CME data, so a gap filled in it can
   appear in two briefs. Fair value gaps and minor gaps are left out as too many.
+- **Timeframes that disagree** are worded as the API's summary words them: when the higher top
+  count has its own count on the lower timeframe, the line says that the implied move is that
+  nested count's, as the higher count itself may point the other way.
+- **The title's date** is the local date the brief was due, not the one it was sent.
 - **A stale feed does not pause the brief**, unlike alerts: it says so instead.
 - **A long message** drops the openings, then the changes, then markets from the end (named under
   "More in the app"); plans and gaps show five each. The footer's sentence about relative
