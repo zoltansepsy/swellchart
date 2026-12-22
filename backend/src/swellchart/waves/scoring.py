@@ -51,20 +51,8 @@ def score(
     """`extra` adds guidelines computed elsewhere (#22's parent fit and gap confluence)."""
     breakdown = guideline_scores(count, Geometry.of(count), validation, settings, bars)
     for key, value in (extra or {}).items():
-        if not 0.0 <= value <= 1.0:
-            raise ValueError(f"guideline {key.value} must score between 0 and 1, got {value}")
+        _check_unit(key, value)
         breakdown[key] = value
-    ordered = {gl: breakdown[gl] for gl in Guideline if gl in breakdown}
-
-    total = weighted = 0.0
-    for gl, s in ordered.items():
-        w = settings.guideline_weights.get(gl, 1.0)
-        total += w
-        weighted += w * s
-    # Shrink toward a neutral 0.5: few complete waves means little evidence either way.
-    w0 = settings.score_prior_weight
-    mean = (weighted + w0 * NEUTRAL_SCORE) / (total + w0) if total + w0 > 0 else NEUTRAL_SCORE
-
     penalties: dict[Penalty, float] = {}
     if validation.flat_variant is FlatVariant.RUNNING and settings.running_flat_penalty > 0:
         penalties[Penalty.RUNNING_FLAT] = settings.running_flat_penalty
@@ -80,7 +68,39 @@ def score(
             penalties[Penalty.UNRESOLVED_SUBWAVES] = (
                 settings.unresolved_subwave_penalty * unresolved / len(complete)
             )
-    return Score(mean - sum(penalties.values()), mean, ordered, penalties)
+    return combine(breakdown, penalties, settings)
+
+
+def _check_unit(key: Guideline, value: float) -> None:
+    if not 0.0 <= value <= 1.0:
+        raise ValueError(f"guideline {key.value} must score between 0 and 1, got {value}")
+
+
+def combine(
+    breakdown: Mapping[Guideline, float],
+    penalties: Mapping[Penalty, float],
+    settings: WaveSettings,
+) -> Score:
+    """The weighted mean of the guideline scores (enum order), shrunk toward the neutral prior,
+    minus the penalties."""
+    ordered = {gl: breakdown[gl] for gl in Guideline if gl in breakdown}
+    total = weighted = 0.0
+    for gl, s in ordered.items():
+        w = settings.guideline_weights.get(gl, 1.0)
+        total += w
+        weighted += w * s
+    # Shrink toward a neutral 0.5: few complete waves means little evidence either way.
+    w0 = settings.score_prior_weight
+    mean = (weighted + w0 * NEUTRAL_SCORE) / (total + w0) if total + w0 > 0 else NEUTRAL_SCORE
+    kept = dict(penalties)
+    return Score(mean - sum(kept.values()), mean, ordered, kept)
+
+
+def with_extra(base: Score, extra: Mapping[Guideline, float], settings: WaveSettings) -> Score:
+    """`base` with more guidelines (#22's parent fit and gap confluence) scored in."""
+    for key, value in extra.items():
+        _check_unit(key, value)
+    return combine({**base.breakdown, **extra}, base.penalties, settings)
 
 
 def evaluate(
