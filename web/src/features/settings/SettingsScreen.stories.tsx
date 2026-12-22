@@ -1,9 +1,11 @@
 import preview from '../../../.storybook/preview'
 import { settingsKeys } from '@/features/settings/queries'
+import { telegramKeys } from '@/features/settings/telegramQueries'
 import { ApiError } from '@/lib/api'
 import { queryKeys } from '@/lib/queryKeys'
 import { resetStores } from '@/test/fixtures'
 import { seedError, seedPending } from '@/test/seed'
+import { recentAlerts, telegramLinked } from '@/test/settingsFixtures'
 import { SettingsHarness } from '@/test/SettingsHarness'
 import { SettingsScreen } from './SettingsScreen'
 
@@ -36,7 +38,17 @@ export const FollowedNone = meta.story({
     />
   ),
 })
-export const Telegram = meta.story({ render: () => <SettingsHarness path="/settings/telegram" /> })
+export const Telegram = meta.story({
+  render: () => (
+    <SettingsHarness
+      path="/settings/telegram"
+      seed={(c) => {
+        c.setQueryData(telegramKeys.status, telegramLinked)
+        c.setQueryData(telegramKeys.recent, { alerts: recentAlerts })
+      }}
+    />
+  ),
+})
 export const Analysis = meta.story({
   render: () => <SettingsHarness path="/settings/analysis" role="admin" />,
 })
