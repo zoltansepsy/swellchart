@@ -30,6 +30,7 @@ from swellchart.alerts.model import (
     TEST_ALERT_INTERVAL,
     UNHELD_ALERTS,
     AlertDraft,
+    BriefMember,
     Claimed,
     ClaimedAlert,
     CommitResult,
@@ -335,6 +336,7 @@ class MemoryAlertStore:
     offset: int = 0
     offset_at: datetime | None = None
     written: list[tuple[UUID, str, dict[str, Any]]] = field(default_factory=list)
+    brief_due: dict[UUID, datetime] = field(default_factory=dict)
     fail_next: str | None = None  # a method name that raises once
 
     def link(self, user_id: UUID, chat_id: int | None = None, **changes: Any) -> None:
@@ -647,6 +649,29 @@ class MemoryAlertStore:
             return None
         self.rows.append(Row(len(self.rows) + 1, draft, now, AlertStatus.PENDING, None, now))
         return len(self.rows)
+
+    def brief_members(self) -> list[BriefMember]:
+        self._boom("brief_members")
+        return [
+            BriefMember(u, alert_settings(self.settings.get(u)), self.brief_due.get(u))
+            for u, linked in sorted(self.links.items())
+            if linked.link.blocked_at is None and u not in self.one_time
+        ]
+
+    def commit_brief(
+        self,
+        user_id: UUID,
+        previous: datetime | None,
+        due: datetime,
+        draft: AlertDraft,
+        now: datetime,
+    ) -> bool:
+        self._boom("commit_brief")
+        if user_id in self.brief_due and self.brief_due[user_id] != previous:
+            return False
+        self.brief_due[user_id] = due
+        self._insert([draft], now)
+        return True
 
     # TelegramStore ---------------------------------------------------------------------------
 
