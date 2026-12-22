@@ -19,8 +19,20 @@ export interface ScenarioEvent {
   payload: Record<string, unknown>
 }
 
+/** A count's place in its tree (ScenarioDetailOut.tree). */
+export interface ScenarioTree {
+  /** Root first, the parent last. */
+  ancestors: Scenario[]
+  /** Current children, by timeframe then rank. */
+  children: Scenario[]
+  /** The best tree through it among current counts; null when it is not current. */
+  score: number | null
+}
+
 export interface ScenarioDetail {
   scenario: Scenario
+  /** Absent from a backend older than #22. */
+  tree?: ScenarioTree | null
   /** Snapshots, oldest first. */
   history: Scenario[]
   history_has_more: boolean

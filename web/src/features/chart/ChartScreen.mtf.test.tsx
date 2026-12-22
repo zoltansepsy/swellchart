@@ -1,0 +1,87 @@
+import { act, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ChartScreen } from '@/features/chart/ChartScreen'
+import { useReplay } from '@/features/mtf/replay/replayStore'
+import { resetStores } from '@/test/fixtures'
+import { MTF_INSTRUMENT } from '@/test/mtfFixtures'
+import { Providers } from '@/test/Providers'
+import { useUi } from '@/stores/ui'
+
+const candlesHook = vi.hoisted(() => vi.fn())
+const liveHook = vi.hoisted(() => vi.fn())
+
+vi.mock('@/features/chart/useCandles', () => ({
+  useCandles: (...args: unknown[]) => {
+    candlesHook(...args)
+    return { status: 'pending', refreshRecent: () => undefined }
+  },
+}))
+vi.mock('@/features/prices/useLiveCandles', () => ({
+  useLiveCandles: (...args: unknown[]) => {
+    liveHook(...args)
+    return { status: 'idle' }
+  },
+}))
+vi.mock('@/features/scenarios/chart/useChartScenarios', () => ({
+  useChartScenarios: () => ({ status: 'pending', all: [], shown: [], highlighted: [] }),
+}))
+vi.mock('@/features/chart/ChartView', () => ({
+  ChartView: () => <div role="group" aria-label="single chart" />,
+}))
+vi.mock('@/features/mtf/ChartModes', () => ({
+  default: ({ grid }: { grid: boolean }) => (
+    <div role="group" aria-label={grid ? 'grid mode' : 'replay mode'} />
+  ),
+}))
+
+beforeEach(() => {
+  resetStores()
+  candlesHook.mockClear()
+  liveHook.mockClear()
+  useUi.setState({ instrument: MTF_INSTRUMENT, timeframe: '1h', layoutMode: 'desktop' })
+})
+
+const view = () =>
+  render(
+    <Providers path="/chart">
+      <ChartScreen />
+    </Providers>,
+  )
+
+describe('ChartScreen modes', () => {
+  it('shows one chart by default and loads its own data', async () => {
+    view()
+    expect(await screen.findByRole('group', { name: 'single chart' })).toBeInTheDocument()
+    expect(candlesHook.mock.lastCall?.[0]).toBe(MTF_INSTRUMENT)
+  })
+
+  it('shows the grid on a desktop, and its own chart loads nothing', async () => {
+    useUi.setState({ chartLayout: 'grid' })
+    view()
+    expect(await screen.findByRole('group', { name: 'grid mode' })).toBeInTheDocument()
+    expect(candlesHook.mock.lastCall?.[0]).toBeNull()
+    expect(liveHook.mock.lastCall?.[0]).toBeUndefined()
+  })
+
+  it('shows one chart on a tablet even when the saved layout is the grid', async () => {
+    useUi.setState({ chartLayout: 'grid', layoutMode: 'tablet' })
+    view()
+    expect(await screen.findByRole('group', { name: 'single chart' })).toBeInTheDocument()
+  })
+
+  it('shows replay when it is active, and ends it when the instrument changes', async () => {
+    useReplay.getState().start(MTF_INSTRUMENT, 1_000)
+    view()
+    expect(await screen.findByRole('group', { name: 'replay mode' })).toBeInTheDocument()
+    act(() => useUi.getState().setInstrument('ES@cme-continuous'))
+    expect(useReplay.getState().instrument).toBeNull()
+    expect(await screen.findByRole('group', { name: 'single chart' })).toBeInTheDocument()
+  })
+
+  it('ends replay when the screen goes away', () => {
+    useReplay.getState().start(MTF_INSTRUMENT, 1_000)
+    view().unmount()
+    expect(useReplay.getState().instrument).toBeNull()
+  })
+})

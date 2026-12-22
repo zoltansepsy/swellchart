@@ -59,10 +59,15 @@ with `useMemo`), which also detaches it on unmount and passes colour changes to 
 ## Several charts (#24)
 
 Each `PriceChart` makes its own `ChartController` and its own store, registries and tag layer, so
-several charts can sit side by side. `controller.showCursorAt(time)` moves one chart's crosshair to
-the bar that contains `time` (the last bar opening at or before it), so charts on other timeframes
-can follow one crosshair: call it from the others' crosshair callbacks. It leaves the view alone;
-pass `{ scroll: true }` (the keyboard does) to scroll the bar into view.
+several charts can sit side by side (the 2 × 2 grid in `features/mtf`). One chart's crosshair drives
+the others like this: `controller.subscribeUserCursor(listener)` reports only crosshair moves the
+user made (pointer or keyboard, not those from `followCursor` or a data update), at most one per
+frame, and `null` when the pointer leaves; `controller.followCursor(time, price)` puts another
+chart's crosshair on the bar containing `time` at `price` without scrolling, and clears it when that
+bar is off screen. `followCursor` fires nothing, so charts linked both ways cannot loop. The grid's
+`CrosshairSyncLink` does the wiring (one hub per grid, one link per chart) and each cell draws
+its own counts with a `ScenarioLayer` from the shared analysis summary.
+`controller.showCursorAt(time)` is the older, view-only variant (`{ scroll: true }` scrolls).
 
 ## Hover, click and time mapping
 

@@ -98,6 +98,17 @@ export interface InvalidationLevel {
   gaps_beyond: InvalidationGap[]
 }
 
+/** The best tree through one count (`focus` / `focus_tf`; UI·6). */
+export interface FocusTree {
+  /** The count the tree runs through. */
+  scenario_id: string | null
+  /** False: `focus` is not stored (at as_of), so `focus_tf`'s top count stood in. */
+  requested: boolean
+  tree: Tree | null
+  /** The tree's counts (any rank), highest timeframe first; just the count itself without a tree. */
+  scenarios: Scenario[]
+}
+
 export interface AnalysisSummary {
   instrument: string
   /** False for an instrument the wave engine does not run on. */
@@ -112,11 +123,26 @@ export interface AnalysisSummary {
   conflicts: Conflict[]
   zone_gaps: ZoneGap[]
   invalidations: InvalidationLevel[]
+  /** Only when `focus` or `focus_tf` was asked for. */
+  focus?: FocusTree | null
 }
 
-export function analysisSummaryPath(instrument: string): string {
-  return `/analysis/summary?instrument=${encodeURIComponent(instrument)}`
+export interface SummaryOptions {
+  /** Replay: the counts as stored at this time, in unix seconds. */
+  asOf?: number | null
+  /** A scenario id: return the best tree through it. */
+  focus?: string | null
+  /** Fallback for `focus`: the top count of this timeframe. */
+  focusTf?: Timeframe | null
 }
 
-export const fetchAnalysisSummary = (instrument: string) =>
-  api<AnalysisSummary>(analysisSummaryPath(instrument))
+export function analysisSummaryPath(instrument: string, opts: SummaryOptions = {}): string {
+  const query = new URLSearchParams({ instrument })
+  if (opts.asOf != null) query.set('as_of', new Date(opts.asOf * 1000).toISOString())
+  if (opts.focus != null) query.set('focus', opts.focus)
+  if (opts.focusTf != null) query.set('focus_tf', opts.focusTf)
+  return `/analysis/summary?${query}`
+}
+
+export const fetchAnalysisSummary = (instrument: string, opts?: SummaryOptions) =>
+  api<AnalysisSummary>(analysisSummaryPath(instrument, opts))

@@ -277,7 +277,7 @@ supabase test db
 
 Playwright takes screenshots of the Storybook stories (the app shell at phone, tablet and desktop widths,
 the loading, empty and error states, the notification tray, a bottom sheet, the chart with its panes, overlays
-and states, the gap ledger, statistics, inspector and gap overlays), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+and states, the gap ledger, statistics, inspector and gap overlays, the 2 × 2 timeframe grid, replay and the phone timeframe strip), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:
@@ -300,6 +300,16 @@ rebuilding each updated series over all loaded bars, so the chart pushes only th
 and the other series every 5 s (a tick still paints for about 40 ms, and a push of all series for
 up to about 190 ms, with 55,000 bars). The same benchmark runs by hand from the "Chart/Performance" story.
 Numbers are in `docs/decisions.md`.
+
+## Grid performance
+
+`cd web && corepack pnpm perf:grid` builds Storybook and runs `visual/perf-grid.spec.ts` the same way
+for the 2 × 2 timeframe grid: four charts (50,000 bars on 1h and 4h, 7,000 on 1d, 1,000 on 1w) in
+one page. It pans all four for 4 s, sweeps the shared crosshair, and steps replay forward and back
+one step a frame, then prints `GRID_PERF {...}` and the JS heap. Gated: pan (at most 80% of frames
+over 25 ms, p95 at most 75 ms), crosshair p95 at most 50 ms, replay forward p95 at most 75 ms,
+backward at most 150 ms, heap at most 400 MB. The same runs by hand from the "Chart/Grid
+performance" story (`window.__gridBench.run({ mode })`). Numbers are in `docs/decisions.md`.
 
 ## Schema changes
 

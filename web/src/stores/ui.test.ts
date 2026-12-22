@@ -44,8 +44,30 @@ describe('ui store', () => {
         'drawerOpen',
         'drawerTab',
         'pivotSensitivity',
+        'chartLayout',
       ].sort(),
     )
+  })
+
+  it('saves the chart layout and starts with one chart', () => {
+    expect(get().chartLayout).toBe('single')
+    get().setChartLayout('grid')
+    expect(JSON.parse(localStorage.getItem('swellchart-ui')!).state.chartLayout).toBe('grid')
+  })
+
+  it('setTimeframe keeps a scenario selection in the desktop grid only', () => {
+    get().setChartLayout('grid')
+    get().select({ kind: 'scenario', id: 's1' })
+    get().setTimeframe('4h')
+    expect(get().selection).toEqual({ kind: 'scenario', id: 's1' })
+    get().setLayoutMode('tablet')
+    get().setTimeframe('1h')
+    expect(get().selection).toBeNull()
+    get().setLayoutMode('desktop')
+    get().setChartLayout('single')
+    get().select({ kind: 'scenario', id: 's1' })
+    get().setTimeframe('1d')
+    expect(get().selection).toBeNull()
   })
 
   it('shows volume only by default, toggles panes and saves them', () => {

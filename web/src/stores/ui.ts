@@ -16,6 +16,8 @@ export type ChartPane = 'volume' | 'rsi' | 'macd'
 export type DrawerTab = 'gaps' | 'plans'
 export type SidePanel = 'closed' | 'watchlist' | 'details'
 export type PivotChoice = 'off' | Sensitivity
+/** One chart, or the 2 × 2 timeframe grid (desktop only; narrower layouts keep one chart). */
+export type ChartLayout = 'single' | 'grid'
 
 /** What the copilot drawer was opened to explain; its answer arrives with #32. */
 export interface CopilotTopic {
@@ -61,6 +63,7 @@ interface UiState {
   paletteOpen: boolean
   /** Swing pivots on the chart: off, or one sensitivity. */
   pivotSensitivity: PivotChoice
+  chartLayout: ChartLayout
 
   setLayoutMode: (mode: LayoutMode) => void
   setTheme: (theme: Theme) => void
@@ -87,6 +90,7 @@ interface UiState {
   explain: (topic: CopilotTopic) => void
   setPaletteOpen: (open: boolean) => void
   setPivotSensitivity: (choice: PivotChoice) => void
+  setChartLayout: (layout: ChartLayout) => void
 }
 
 /** Closes every details surface (inspector, side panel's details, phone sheet). */
@@ -124,6 +128,7 @@ export const useUi = create<UiState>()(
       copilotTopic: null,
       paletteOpen: false,
       pivotSensitivity: 'off',
+      chartLayout: 'single',
 
       setLayoutMode: (layoutMode) => set({ layoutMode }),
       setTheme: (theme) => set({ theme }),
@@ -141,7 +146,10 @@ export const useUi = create<UiState>()(
       setTimeframe: (timeframe) => {
         const state = get()
         if (timeframe === state.timeframe) return
-        const dropSelection = state.selection?.kind === 'scenario'
+        // The grid shows the selected count's tree on every timeframe, so it keeps the selection.
+        const dropSelection =
+          state.selection?.kind === 'scenario' &&
+          !(state.chartLayout === 'grid' && state.layoutMode === 'desktop')
         set({
           timeframe,
           scenarioOrder: [],
@@ -200,6 +208,7 @@ export const useUi = create<UiState>()(
       explain: (copilotTopic) => set({ copilotTopic, copilotOpen: true }),
       setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
       setPivotSensitivity: (pivotSensitivity) => set({ pivotSensitivity }),
+      setChartLayout: (chartLayout) => set({ chartLayout }),
     }),
     {
       name: 'swellchart-ui',
@@ -215,6 +224,7 @@ export const useUi = create<UiState>()(
         drawerOpen,
         drawerTab,
         pivotSensitivity,
+        chartLayout,
       }) => ({
         theme,
         palette,
@@ -227,6 +237,7 @@ export const useUi = create<UiState>()(
         drawerOpen,
         drawerTab,
         pivotSensitivity,
+        chartLayout,
       }),
     },
   ),

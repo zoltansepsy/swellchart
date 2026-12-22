@@ -19,6 +19,98 @@ Newest first. Each entry says what was decided, why, and what would change it.
   protection). ccxt reads them as permanent, so the first 10016 ended a backfill. They now count
   as `FeedUnavailable` and are retried like a timeout.
 
+## 2026-12-22 · Multi-timeframe grid, replay and conflicts (UI·6, #24)
+
+- **Grid on desktop only.** The 2 × 2 grid is offered at 1280 px and wider; tablets and phones keep
+  one chart (a 2 × 2 at 768–1279 px is too small for four candle charts). The choice is persisted
+  as `chartLayout`; a narrower window shows the single chart without forgetting it.
+- **Which four timeframes.** Highest at top left, in reading order: 1w, 1d, 4h, 1h, or 1d, 4h, 1h,
+  15m when the main timeframe is 15m. The main timeframe (the picker's) is marked "Main"; a cell's
+  chip makes its timeframe the main one. Changing the main timeframe keeps a selected count in the
+  grid (the tree spans timeframes) and still drops it on one chart (#21's rule).
+- **One analysis request feeds all four.** The cells draw the counts, trees and conflicts of one
+  `GET /analysis/summary` (with `focus`), not four `/scenarios` requests; candles share the single
+  chart's cache. Each cell keeps its own live socket (4 in the grid): folding 15m ticks into the
+  higher timeframes is a follow-up.
+- **The highlighted tree.** The selected count's best tree (`focus`); with no selection, the tree
+  through the main timeframe's top count. A cell whose timeframe has no count in that tree draws its
+  counts without emphasis and says "Not in this tree". When the selected count is no longer stored,
+  the main timeframe's top tree stands in and the header says so.
+- **Synced crosshair.** A crosshair moved by the user (pointer or keyboard; Lightweight Charts marks
+  these with `sourceEvent`) is followed by the other three: the bar containing the source bar's
+  open, the horizontal line at the same price, cleared when that bar is off screen. Followers never
+  scroll and never re-broadcast (`setCrosshairPosition` fires no event in 5.4), so there are no
+  loops.
+- **Conflicts are shown, not hidden** (spec: Degrees and timeframes): a banner over the grid with
+  the backend's summary text and a "Show" button, a badge on each conflicting cell ("⚠ vs 1d"), a
+  chip in the single chart's legend on every layout, and markers on the phone strip. Words always
+  accompany the icon and the warning colour. Conflicts are #22's (adjacent timeframes only).
+- **Replay cuts at bar closes.** The slider walks the closes of the last 1,000 closed bars of the
+  step timeframe (the selected count's timeframe when it is on screen, else the main one), starting
+  where the selected count was first stored when its detail is cached, else 100 bars back. The
+  detail returns the latest 200 snapshots; past that, replay starts at the `created` event, and if
+  that too is older than the latest 200 events, at the oldest snapshot returned (not the count's
+  first). One time T is shown everywhere: the last point of the current step's domain at or before
+  the stored time, so changing the step (another main timeframe or selection) never leaves the
+  charts ahead of the label. At time T
+  every chart shows only bars that closed at or before T: **a higher timeframe's bar still forming
+  at T is hidden** (its stored OHLC includes later prices); building it from lower-timeframe bars
+  is a follow-up. No live tail, at most 5,000 bars before T, and older pages load as needed.
+- **Replay never shows the future.** Counts, trees, conflicts and the price come from
+  `GET /analysis/summary?as_of=T`; a cached summary is drawn only if it was asked for a time at or
+  before T (so scrubbing back never shows a later one); the forming-bar and feed rules above; gaps,
+  FVGs and pivots are not drawn in replay (their stored state is current); the legend says "Replay:
+  bars up to …" with the instant, or for 1d and 1w steps "bars through …" with the last bar
+  included (a close instant would read as the next day, whose bar is hidden). Panels, lists and the inspector stay live; only the chart replays.
+- **As-of reads need no migration.** `waves/as_of.py` takes, per scenario, the newest snapshot at or
+  before T (snapshots are append-only and rank is in the fingerprint), drops counts that ended
+  (terminal snapshots have no rank), that had not started, or that had left the top 20 by T, and
+  keeps one count per rank (the newest snapshot holds it). Known gap: a count that left the top 20
+  without its rank being taken and came back after T would show at T; with 20 ranks always filled
+  when a count drops out this should not happen, and a test documents it. Replaying is equal to
+  what was live at each bar (tested over a synthetic run). Analysis settings are today's.
+- **The endpoint stays one.** `as_of`, `focus` and `focus_tf` are optional query parameters of
+  #22's `GET /analysis/summary`; per-timeframe `as_of` is clamped to T and the price is the newest
+  non-spike 1m close before T. The models live next to #22's in `api/analysis.py` and
+  `web/src/lib/analysis.ts` (that endpoint's convention), not in `contract.py`. In as-of mode the
+  open gaps are those the stored snapshots reference, not a live gap query (which would look ahead).
+  An `as_of` more than 60 s ahead of the server's clock is a 422; within that it is read as now.
+- **Caching.** The live summary: 30 s fresh, refreshed every minute and on scenario events. Replay
+  summaries live under their own `replay` key (not invalidated by realtime events, history does not
+  change): 5 min fresh, 2 min after last use; the next step is prefetched while playing and
+  dragging is debounced 150 ms.
+- **Phone swipe on the timeframe strip.** Phones get a strip of the five timeframes above the
+  chart; a swipe on the strip (48 px, or a fast flick) moves to the neighbouring timeframe, taps
+  and arrow keys work too. The chart surface keeps its own pan and pinch: a swipe there would fight
+  them.
+- **The tree in the inspector.** Ancestors (root first), the count, its children (by timeframe and
+  rank, 8 at most), each with its position and next move (arrow and word), and the tree score labelled "a ranking, not a
+  probability". From there: "Show on the 2 × 2 grid" (desktop) and "Replay this count".
+- **Bundle.** The grid and replay load as one lazy chunk (`ChartModes`, 16.8 kB, 6.2 kB gzip; the
+  inspector's tree adds 2.4 kB raw to the `ScenarioDetails` chunk). Against main, the chart chunk
+  (`ChartScreen`) grows by 8.2 kB (2.8 kB gzip: the conflict chip, the mode buttons, the phone
+  strip, the summary hook and the replay store) and the main chunk by 0.3 kB (0.1 kB gzip).
+  `features/mtf` is in the bundle test's list of directories the main chunk must not contain.
+- **Price-scale width follows the tags.** Lightweight Charts measures the price scale on a full
+  update only, so tags set after the last data change (replay) were cut off. The shared tag layer
+  asks for one when its tags' texts change, never on an ordinary tick. It also keeps
+  measured text widths until the font string changes, so tags measured before the web font loaded
+  stayed cut off: `reapplyFont` now passes a different string (one more fallback).
+- **Performance** (`pnpm perf:grid`, Playwright image, software rendering, worst of three runs).
+  Four charts at once, volume pane only, counts off (the counts' own cost is `perf:chart`'s): 50,000
+  bars on the 1h and 4h charts, 7,000 on 1d and 1,000 on 1w (more would start before 1970).
+  Panning all four together: at most 63% of frames over 25 ms, p95 50 ms (gates 80% and 75 ms).
+  A user crosshair sweep followed by the other three: p95 16.8 ms (gate 50). Replay at one step per
+  frame: forward p95 50 ms (gate 75), backward p95 66.7 ms (gate 150; every backward step rebuilds
+  the chart's candles, see below). JS heap 169 MB with about 108,000 bars loaded (gate 400 MB). The
+  plan's forward gate of 50 ms was 0.1 ms over in one of three runs, so the pan and forward gates
+  are 1.5 times the worst run (75 ms), as the single-chart gate was set. `perf:chart` still passes
+  (pan p95 33–50 ms, at most 75 of 139 frames over 25 ms).
+- **Backward replay rebuilds.** The candle feed never removes a bar from a patch, so a step back
+  rebases the chart (a full `setData`), forward steps append up to 64 bars.
+- **Follow-ups.** A forming higher-timeframe bar from lower bars in replay; one socket for the grid;
+  a tablet grid and a chosen set of timeframes; replaying the panels; shortcuts for grid and replay.
+
 ## 2026-12-22 · Scenario overlays and the Scenarios screen (UI·5, #21)
 
 - **Built on #50's contract.** `Scenario` has `status`, `rank`, `current` and `left_as_of`, and

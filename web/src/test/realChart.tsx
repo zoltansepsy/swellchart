@@ -1,0 +1,81 @@
+import { vi } from 'vitest'
+
+import type { Bar } from '@/features/chart/candles'
+import { createChartStore } from '@/features/chart/chartStore'
+import type { ChartColors } from '@/features/chart/colors'
+import { ChartController } from '@/features/chart/controller'
+import type { ChartContextValue } from '@/features/chart/overlays/context'
+import type { Timeframe } from '@/lib/contract'
+
+/** A stub 2D context, so the real Lightweight Charts can run in jsdom. */
+export function stubCanvas() {
+  const context = new Proxy(
+    { measureText: () => ({ width: 10 }), canvas: null },
+    {
+      get: (target, key) => (key in target ? target[key as keyof typeof target] : () => undefined),
+    },
+  )
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    context as unknown as CanvasRenderingContext2D,
+  )
+}
+
+export const realColors = {
+  background: '#000',
+  text: '#fff',
+  grid: '#111',
+  border: '#222',
+  crosshair: '#333',
+  crosshairLabel: '#444',
+  bull: '#0f0',
+  bear: '#f00',
+  bullFill: '#0f08',
+  bearFill: '#f008',
+  warning: '#ff0',
+  indicator: '#888',
+  indicatorSignal: '#777',
+  guide: '#666',
+  accent: '#00f',
+  tone: () => '#abc',
+} as ChartColors
+
+/** A real chart controller in jsdom, 800 × 600, holding `bars`. */
+export function realChart(tf: Timeframe, bars: readonly Bar[]) {
+  const container = document.createElement('div')
+  Object.defineProperty(container, 'clientWidth', { value: 800 })
+  Object.defineProperty(container, 'clientHeight', { value: 600 })
+  container.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600)
+  document.body.append(container)
+  const store = createChartStore()
+  const controller = new ChartController({
+    container,
+    colors: realColors,
+    config: { decimals: 2, tickSize: 0.01, timeframe: tf },
+    store,
+    onNearStart: vi.fn(),
+    onAnnounce: vi.fn(),
+  })
+  controller.setData('k', bars, [])
+  const context: ChartContextValue = {
+    controller,
+    chart: controller.chart,
+    candles: controller.candles,
+    colors: realColors,
+    decimals: 2,
+    timeframe: tf,
+    store,
+    readoutSlots: controller.readoutSlots,
+    summaryLines: controller.summaryLines,
+    tags: controller.tags,
+    timeToX: (t) => controller.timeToX(t),
+  }
+  return {
+    controller,
+    store,
+    context,
+    destroy() {
+      controller.destroy()
+      container.remove()
+    },
+  }
+}

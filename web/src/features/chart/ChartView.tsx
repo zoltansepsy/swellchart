@@ -30,6 +30,8 @@ interface ChartViewProps {
    * toggles): additive, in the order given. Falsy nodes are skipped.
    */
   legendExtra?: readonly LegendSlot[]
+  /** Replay: the legend and the screen-reader summary say which bars these are, not "live". */
+  replay?: { label: string }
 }
 
 export interface LegendSlot {
@@ -48,13 +50,17 @@ export function ChartView({
   feedStale,
   overlays,
   legendExtra,
+  replay,
 }: ChartViewProps) {
   const name = instrumentName(instrument)
   const slots = legendExtra?.filter((slot) => slot.node) ?? []
   const decimals = decimalsForTick(instrument.tick_size)
   const hasNoData = candles.status === 'success' && candles.history.length === 0
-  const liveLabel =
-    live.status === 'unavailable' ? 'Prices update every minute.' : 'Prices update live.'
+  const liveLabel = replay
+    ? replay.label
+    : live.status === 'unavailable'
+      ? 'Prices update every minute.'
+      : 'Prices update live.'
 
   return (
     <div className="relative size-full">
@@ -68,7 +74,12 @@ export function ChartView({
         panes={panes}
         liveLabel={liveLabel}
       >
-        <ChartLegend name={name} stream={live.status} feedStale={feedStale}>
+        <ChartLegend
+          name={name}
+          stream={live.status}
+          feedStale={feedStale}
+          statusOverride={replay?.label}
+        >
           {slots.length > 0 &&
             slots.map((slot) => <Fragment key={slot.owner}>{slot.node}</Fragment>)}
         </ChartLegend>
