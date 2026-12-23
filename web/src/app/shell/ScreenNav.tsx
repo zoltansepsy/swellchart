@@ -11,7 +11,7 @@ import { useUi } from '@/stores/ui'
 export function HeaderNav() {
   return (
     <nav aria-label="Screens" className="flex items-center gap-1">
-      {SCREENS.filter((s) => s.inTabBar).map(({ path, label, icon: Icon }) => (
+      {SCREENS.filter((s) => s.inTabBar || s.inHeader).map(({ path, label, icon: Icon }) => (
         <NavLink
           key={path}
           to={path}

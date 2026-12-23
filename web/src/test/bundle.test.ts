@@ -21,6 +21,7 @@ const FORBIDDEN_DIRS = [
   'features/mtf',
   'features/plans',
   'features/copilot/panel',
+  'features/backtests',
 ].map((d) => join(ROOT, d) + '/')
 
 const STATIC_IMPORT =

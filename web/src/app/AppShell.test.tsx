@@ -171,6 +171,21 @@ describe('AppShell with the copilot', () => {
   })
 })
 
+describe('Backtests in the navigation', () => {
+  it('is in the header on desktop', async () => {
+    renderAt('/gaps')
+    const nav = await screen.findByRole('navigation', { name: 'Screens' })
+    expect(nav.querySelector('a[href="/backtests"]')).not.toBeNull()
+  })
+
+  it('is not in the phone tab bar', async () => {
+    setViewport({ width: 390, height: 844, coarse: true })
+    renderAt('/gaps')
+    const tabs = await screen.findByRole('navigation', { name: 'Tabs' })
+    expect(tabs.querySelector('a[href="/backtests"]')).toBeNull()
+  })
+})
+
 describe('AppShell on a phone', () => {
   beforeEach(() => setViewport({ width: 390, height: 844, coarse: true }))
 

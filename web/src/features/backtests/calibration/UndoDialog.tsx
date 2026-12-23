@@ -1,0 +1,120 @@
+import { Loader2 } from 'lucide-react'
+import { useId, useRef, useState } from 'react'
+
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import { useRevert } from '@/features/backtests/api'
+import { afterUndo, weightChanges } from '@/features/backtests/calibration/texts'
+import { WeightsTable } from '@/features/backtests/calibration/WeightsTable'
+import { errorMessage } from '@/features/settings/messages'
+import { ApiError } from '@/lib/api'
+import type { CalibrationChange } from '@/lib/calibration'
+
+function errorText(error: unknown): string {
+  const message = errorMessage(error)
+  if (error instanceof ApiError && error.status === 409 && message.includes('keep_weights')) {
+    return 'The guideline weights were edited by hand since the last change. Switch on “Keep the guideline weights as they are now” to undo only the curves.'
+  }
+  return message
+}
+
+export function UndoDialog({
+  history,
+  onClose,
+}: {
+  /** The history as it was when the dialog opened, newest first; null: closed. */
+  history: CalibrationChange[] | null
+  onClose: () => void
+}) {
+  const revert = useRevert()
+  const [keep, setKeep] = useState(false)
+  const sent = useRef(false)
+  const switchId = useId()
+  const newest = history?.[0]
+  const message = revert.isError ? errorText(revert.error) : null
+  // A 409 about the weights can be answered by the switch; any other means: look again.
+  const stale =
+    revert.error instanceof ApiError &&
+    revert.error.status === 409 &&
+    !errorMessage(revert.error).includes('keep_weights')
+
+  const close = () => {
+    if (revert.isPending) return
+    revert.reset()
+    sent.current = false
+    setKeep(false)
+    onClose()
+  }
+  const confirm = () => {
+    if (sent.current || !newest) return
+    sent.current = true
+    revert.mutate(
+      { expected_current: newest.id, keep_weights: keep },
+      {
+        onSuccess: () => {
+          sent.current = false
+          revert.reset()
+          setKeep(false)
+          onClose()
+        },
+        onError: () => {
+          sent.current = false
+        },
+      },
+    )
+  }
+
+  const altered = newest && weightChanges(newest.weights_after, newest.weights_before).length > 0
+
+  return (
+    <AlertDialog open={history !== null} onOpenChange={(open) => !open && close()}>
+      <AlertDialogContent className="max-h-[85dvh] overflow-y-auto data-[size=default]:sm:max-w-md">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Undo the last change?</AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="flex flex-col gap-2">
+              {history && <p>{afterUndo(history)}</p>}
+              {newest && altered && (
+                <>
+                  <p>The guideline weights go back too:</p>
+                  <WeightsTable
+                    from={newest.weights_after}
+                    to={newest.weights_before}
+                    fromLabel="Now"
+                    toLabel="After"
+                  />
+                </>
+              )}
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className="flex items-center gap-2">
+          <Switch id={switchId} checked={keep} onCheckedChange={setKeep} />
+          <Label htmlFor={switchId}>Keep the guideline weights as they are now</Label>
+        </div>
+        {message && (
+          <p role="alert" className="text-sm text-destructive">
+            {message}
+          </p>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={revert.isPending}>Cancel</AlertDialogCancel>
+          <Button onClick={confirm} disabled={revert.isPending || stale}>
+            {revert.isPending && <Loader2 className="animate-spin" aria-hidden />}
+            Undo for everyone
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}

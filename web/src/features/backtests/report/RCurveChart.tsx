@@ -1,0 +1,262 @@
+import { AxisBottom, AxisLeft } from '@visx/axis'
+import { curveStepAfter } from '@visx/curve'
+import { Group } from '@visx/group'
+import { scaleLinear, scaleUtc } from '@visx/scale'
+import { LinePath } from '@visx/shape'
+import { useId, useState, type PointerEvent } from 'react'
+
+import { useElementWidth } from '@/features/gaps/stats/useElementWidth'
+import {
+  curveSentence,
+  missingBands,
+  nearest,
+  thinOut,
+  type CurvePoint,
+} from '@/features/backtests/report/curve'
+import { dayText, lastDay, rText, countText } from '@/lib/backtests'
+import { TEST_START } from '@/lib/calibration'
+
+const MARGIN = { top: 20, right: 16, bottom: 28, left: 48 }
+const DAY_MS = 86_400_000
+
+/** Ticks at the start of each year, or quarter for a short range. */
+function timeTicks(start: number, end: number): { value: number; label: string }[] {
+  const months = (end - start) / (30.4 * DAY_MS)
+  const step = months > 18 ? 12 : 3
+  const out: { value: number; label: string }[] = []
+  const first = new Date(start)
+  let year = first.getUTCFullYear()
+  let month = step === 12 ? 0 : Math.floor(first.getUTCMonth() / 3) * 3
+  while (Date.UTC(year, month, 1) <= end) {
+    const value = Date.UTC(year, month, 1)
+    if (value >= start) {
+      out.push({
+        value,
+        label:
+          step === 12
+            ? String(year)
+            : new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'UTC',
+                month: 'short',
+                year: '2-digit',
+              }).format(value),
+      })
+    }
+    month += step
+    if (month >= 12) {
+      month -= 12
+      year += 1
+    }
+  }
+  return out
+}
+
+/** Line segments by whether the trades are priced on the wave series, each joined to the last. */
+function segments(points: readonly CurvePoint[]) {
+  const out: { proxy: boolean; points: CurvePoint[] }[] = []
+  for (const p of points) {
+    const last = out.at(-1)
+    if (last && last.proxy === p.proxy) last.points.push(p)
+    else out.push({ proxy: p.proxy, points: last ? [last.points.at(-1)!, p] : [p] })
+  }
+  return out
+}
+
+interface RCurveChartProps {
+  points: CurvePoint[]
+  /** The run's range, `end` exclusive. */
+  start: string
+  end: string
+  missingMonths: string[]
+  height: number
+}
+
+export function RCurveChart({ points, start, end, missingMonths, height }: RCurveChartProps) {
+  const [ref, width] = useElementWidth<HTMLDivElement>()
+  const titleId = useId()
+  const descId = useId()
+  const [hover, setHover] = useState<CurvePoint | null>(null)
+  const from = Date.parse(start)
+  const to = Date.parse(end)
+  const inner = {
+    w: Math.max(0, width - MARGIN.left - MARGIN.right),
+    h: height - MARGIN.top - MARGIN.bottom,
+  }
+  const x = scaleUtc<number>({ domain: [new Date(from), new Date(to)], range: [0, inner.w] })
+  const at = (t: number) => x(new Date(t))
+  const totals = points.map((p) => p.total)
+  const y = scaleLinear<number>({
+    domain: [Math.min(0, ...totals), Math.max(0, ...totals)],
+    range: [inner.h, 0],
+    nice: true,
+  })
+  const split = Date.parse(TEST_START)
+  const testLine = split > from && split < to ? at(split) : null
+  const ticks = timeTicks(from, to)
+  const end0: CurvePoint = {
+    t: to,
+    r: 0,
+    total: points.at(-1)?.total ?? 0,
+    n: points.length,
+    proxy: points.at(-1)?.proxy ?? false,
+  }
+  const drawn = [
+    { t: from, r: 0, total: 0, n: 0, proxy: points[0]?.proxy ?? false },
+    ...thinOut(points, (t) => Math.floor(at(t))),
+    end0,
+  ]
+  const shown = hover ?? points.at(-1) ?? null
+  const readout = shown
+    ? `${dayText(hover ? shown.t : lastDay(end))}: ${rText(shown.total)} after ${countText(shown.n, 'closed trade')}`
+    : ''
+
+  const move = (event: PointerEvent<SVGRectElement>) => {
+    const box = event.currentTarget.getBoundingClientRect()
+    setHover(nearest(points, x.invert(event.clientX - box.left).getTime()))
+  }
+
+  return (
+    <figure className="flex flex-col gap-1">
+      <p className="price text-sm">{readout}</p>
+      <div ref={ref} className="w-full">
+        {width > 0 && (
+          <svg role="img" aria-labelledby={`${titleId} ${descId}`} width={width} height={height}>
+            <title id={titleId}>Running total of R</title>
+            <desc id={descId}>{curveSentence(points)}</desc>
+            <Group left={MARGIN.left} top={MARGIN.top}>
+              {testLine !== null && (
+                <g>
+                  <rect
+                    x={testLine}
+                    y={0}
+                    width={inner.w - testLine}
+                    height={inner.h}
+                    className="fill-muted"
+                    opacity={0.4}
+                  />
+                  <line
+                    x1={testLine}
+                    x2={testLine}
+                    y1={-14}
+                    y2={inner.h}
+                    className="stroke-border"
+                  />
+                  <text
+                    x={testLine - 4}
+                    y={-6}
+                    textAnchor="end"
+                    fontSize={10}
+                    className="fill-muted-foreground"
+                  >
+                    before 2025
+                  </text>
+                  <text x={testLine + 4} y={-6} fontSize={10} className="fill-muted-foreground">
+                    {inner.w - testLine > 110 ? '2025 on: test years' : 'test years'}
+                  </text>
+                </g>
+              )}
+              {missingBands(missingMonths).map((band) => {
+                const left = at(Math.max(from, band.from))
+                const size = at(Math.min(to, band.to)) - left
+                if (size <= 0) return null
+                return (
+                  <g key={band.from}>
+                    <rect
+                      x={left}
+                      y={0}
+                      width={size}
+                      height={inner.h}
+                      className="fill-muted"
+                      opacity={0.8}
+                    />
+                    {size >= 44 && (
+                      <text
+                        x={left + size / 2}
+                        y={12}
+                        textAnchor="middle"
+                        fontSize={10}
+                        className="fill-muted-foreground"
+                      >
+                        no data
+                      </text>
+                    )}
+                  </g>
+                )
+              })}
+              <line x1={0} x2={inner.w} y1={y(0)} y2={y(0)} className="stroke-border" />
+              <AxisLeft
+                scale={y}
+                numTicks={5}
+                tickFormat={(v) => `${Number(v)}R`}
+                hideAxisLine
+                hideTicks
+                tickLabelProps={{
+                  className: 'fill-muted-foreground',
+                  fontSize: 10,
+                  textAnchor: 'end',
+                  dx: -4,
+                  dy: 3,
+                }}
+              />
+              <AxisBottom
+                top={inner.h}
+                scale={x}
+                tickValues={ticks.map((t) => new Date(t.value))}
+                tickFormat={(v) => ticks.find((t) => t.value === +v)?.label ?? ''}
+                stroke="currentColor"
+                tickStroke="currentColor"
+                tickClassName="text-border"
+                axisClassName="text-border"
+                tickLabelProps={{
+                  className: 'fill-muted-foreground',
+                  fontSize: 10,
+                  textAnchor: 'middle',
+                }}
+              />
+              {segments(drawn).map((segment, i) => (
+                <LinePath
+                  key={i}
+                  data={segment.points}
+                  x={(p) => at(p.t)}
+                  y={(p) => y(p.total)}
+                  curve={curveStepAfter}
+                  fill="none"
+                  strokeWidth={2}
+                  strokeDasharray={segment.proxy ? '4 3' : undefined}
+                  className="stroke-foreground"
+                />
+              ))}
+              {hover && (
+                <g>
+                  <line
+                    x1={at(hover.t)}
+                    x2={at(hover.t)}
+                    y1={0}
+                    y2={inner.h}
+                    className="stroke-muted-foreground"
+                  />
+                  <circle
+                    cx={at(hover.t)}
+                    cy={y(hover.total)}
+                    r={3.5}
+                    className="fill-foreground"
+                  />
+                </g>
+              )}
+              <rect
+                width={inner.w}
+                height={inner.h}
+                fill="transparent"
+                style={{ touchAction: 'pan-y' }}
+                onPointerMove={move}
+                onPointerDown={move}
+                onPointerLeave={() => setHover(null)}
+              />
+            </Group>
+          </svg>
+        )}
+      </div>
+      <figcaption className="sr-only">Running total of R</figcaption>
+    </figure>
+  )
+}
