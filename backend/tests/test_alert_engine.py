@@ -13,7 +13,7 @@ from psycopg import OperationalError, errors
 from swellchart.alerts.engine import AlertEngine
 from swellchart.alerts.model import FEED_STALE_GRACE, AlertDraft, CommitResult, Delivery
 from swellchart.alerts.sources import PlanBrief
-from swellchart.domain import AlertReason, AlertStatus, PlanStatus
+from swellchart.domain import AlertReason, AlertStatus, EventType, PlanStatus
 from swellchart.settings import AnalysisSettings
 from swellchart.waves.lifecycle import EventRow
 from swellchart.waves.snapshot import Snapshot
@@ -21,6 +21,7 @@ from tests.alert_fakes import (
     NOW,
     WEB,
     MemoryAlertStore,
+    event,
     gap_event,
     health_event,
     plan_brief_of,
@@ -406,3 +407,11 @@ def test_a_partial_gap_is_judged_by_when_price_entered_it(store: MemoryAlertStor
     report = engine(store).run(NOW)
     assert report.skipped_old == 3
     assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["3"]
+
+
+def test_an_account_event_reaches_its_member(store: MemoryAlertStore) -> None:
+    payload = {"kind": "margin_mode", "mode": "cross"}
+    store.events.append(event(1, EventType.ACCOUNT, payload, user_id=TRADER_ID))
+    engine(store).run(NOW)
+    assert statuses(store, TRADER_ID) == [PENDING]
+    assert statuses(store, ADMIN_ID) == []

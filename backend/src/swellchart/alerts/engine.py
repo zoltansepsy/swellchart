@@ -216,6 +216,8 @@ class AlertEngine:
                 candidates |= audience(str(e.payload.get("instrument")), context)
             elif e.type is EventType.HEALTH:
                 candidates |= admins
+            elif e.type is EventType.ACCOUNT and e.user_id is not None:
+                candidates.add(e.user_id)
         context = replace(context, recipients=self._store.recipients(candidates))
         return readable, context, later
 

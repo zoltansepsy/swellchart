@@ -26,7 +26,13 @@ TEST_ALERT_INTERVAL = timedelta(minutes=1)
 # "Feed stale" waits this long: a short gap, such as two refused polls, ends before it is sent.
 FEED_STALE_GRACE = timedelta(minutes=2)
 FEED_ALERTS = (AlertType.FEED_STALE, AlertType.FEED_RECOVERED)
-UNHELD_ALERTS = (*FEED_ALERTS, AlertType.TEST)  # quiet hours never hold these
+# Quiet hours never hold these.
+UNHELD_ALERTS = (
+    *FEED_ALERTS,
+    AlertType.TEST,
+    AlertType.ACCOUNT_KEY,
+    AlertType.POSITION_NEAR_LIQUIDATION,
+)
 RETRY_DELAYS = (
     timedelta(seconds=10),
     timedelta(seconds=30),

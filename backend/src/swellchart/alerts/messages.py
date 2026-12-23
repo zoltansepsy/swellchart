@@ -19,7 +19,17 @@ from swellchart.alerts.model import (
 )
 from swellchart.alerts.sources import PlanBrief, ScenarioBrief
 from swellchart.data.frame import Instrument
-from swellchart.domain import AlertType, Direction, Pattern, PlanStatus, SetupType, Side
+from swellchart.domain import (
+    AccountReason,
+    AccountStatus,
+    AlertType,
+    Direction,
+    MarginMode,
+    Pattern,
+    PlanStatus,
+    SetupType,
+    Side,
+)
 
 _VENUES = {"binance": "Binance", "bybit": "Bybit", "bitstamp": "Bitstamp", "cme": "CME"}
 
@@ -205,6 +215,96 @@ def feed_stale(market: Instrument, last_bar_close: datetime | None, tz: ZoneInfo
 
 def feed_recovered(market: Instrument) -> Text:
     return _text(f"Feed live again · {instrument_name(market)}", "Paused alerts resume.")
+
+
+# The member's Bybit account ----------------------------------------------------------------------
+
+_DELETED = "Swellchart deleted it and stopped the sync."
+_NEW_KEY = "Create a read-only key, bound to the addresses shown in Settings, and connect again."
+
+# What happened and what to do, for each reason.
+ACCOUNT_REASONS: dict[AccountReason, str] = {
+    AccountReason.NOT_READ_ONLY: f"This key can trade. {_DELETED} {_NEW_KEY}",
+    AccountReason.THIRD_PARTY_KEY: f"This key belongs to a third-party app. {_DELETED} {_NEW_KEY}",
+    AccountReason.CAN_WITHDRAW: f"This key can withdraw funds. {_DELETED} {_NEW_KEY}",
+    AccountReason.IP_NOT_BOUND: f"This key is not bound to an IP address. {_DELETED} {_NEW_KEY}",
+    AccountReason.SEALING_KEY_CHANGED: "The server can no longer open the stored key, so it was "
+    "deleted. Connect your key again.",
+    AccountReason.KEY_REJECTED: f"Bybit does not accept this key. {_DELETED} {_NEW_KEY}",
+    AccountReason.KEY_EXPIRED: f"This key has expired. {_DELETED} {_NEW_KEY}",
+    AccountReason.IP_MISMATCH: "Bybit refused the server's address. Bind every address shown in "
+    "Settings to the key at Bybit.",
+    AccountReason.MISSING_PERMISSION: "The key may not read this. Give it read access to orders "
+    "and positions at Bybit.",
+    AccountReason.NOT_UNIFIED: "Only a unified trading account can be synced. Upgrade the "
+    "account at Bybit.",
+    AccountReason.RESTRICTED: "Bybit restricts this account or key. Check the account at Bybit.",
+    AccountReason.RATE_LIMITED: "Bybit is refusing requests because there are too many. "
+    "Swellchart keeps trying.",
+    AccountReason.UNAVAILABLE: "Bybit cannot be reached. Swellchart keeps trying.",
+    AccountReason.CLOCK: "Bybit refuses the server's time. Swellchart keeps trying.",
+    AccountReason.UNEXPECTED_ANSWER: "Bybit's answer could not be read. Swellchart keeps trying.",
+}
+
+_MARGIN_MODES = {
+    MarginMode.ISOLATED: "isolated margin",
+    MarginMode.CROSS: "cross margin",
+    MarginMode.PORTFOLIO: "portfolio margin",
+}
+
+
+def account_key(status: AccountStatus, reason: AccountReason) -> Text:
+    title = "Bybit key refused" if status is AccountStatus.STOPPED else "Bybit sync blocked"
+    return _text(title, ACCOUNT_REASONS[reason])
+
+
+def key_expiry(expires_at: datetime, tz: ZoneInfo, now: datetime) -> Text:
+    local = expires_at.astimezone(tz)
+    days = max(0, (local.date() - now.astimezone(tz).date()).days)
+    left = "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"
+    return _text(
+        "Bybit key expires soon",
+        f"Your key expires {left}, on {local.day} {local:%B}. Renew it at Bybit, or connect a new "
+        "one, to keep the sync running.",
+    )
+
+
+def margin_mode(mode: MarginMode) -> Text:
+    return _text(
+        "Margin mode is not isolated",
+        f"Your Bybit account is in {_MARGIN_MODES[mode]}. Plans assume isolated margin.",
+    )
+
+
+def sync_failing(since: datetime, reason: AccountReason, tz: ZoneInfo, now: datetime) -> Text:
+    return _text(
+        "Bybit sync failing",
+        f"No complete sync since {stamp(since, tz, now)}. {ACCOUNT_REASONS[reason]}",
+        "Position alerts are paused until it recovers.",
+    )
+
+
+def _side(side: Side) -> str:
+    return "long" if side is Side.LONG else "short"
+
+
+def no_stop(symbol: str, side: Side) -> Text:
+    return _text(
+        f"Position without a stop · {symbol}",
+        f"Your {_side(side)} {symbol} position has no stop.",
+    )
+
+
+def near_liquidation(symbol: str, side: Side, *, mark: str, liq: str, tick: float | None) -> Text:
+    def price(raw: str) -> str:
+        return raw if tick is None else format_price(float(raw), tick)
+
+    away = abs(Decimal(mark) - Decimal(liq)) / Decimal(liq)
+    return _text(
+        f"Near liquidation · {symbol}",
+        f"Your {_side(side)} {symbol} position: mark price {price(mark)} is {away:.1%} from the "
+        f"liquidation price {price(liq)}.",
+    )
 
 
 def test_message() -> Text:

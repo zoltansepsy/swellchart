@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
-from swellchart.alerts.model import FEED_STALE_GRACE, Recipient
+import pytest
+
+from swellchart.alerts import messages
+from swellchart.alerts.model import FEED_STALE_GRACE, UNHELD_ALERTS, FeedEvent, Recipient
 from swellchart.alerts.rules import RouteContext, drafts_for_events
-from swellchart.domain import AlertType, PlanStatus
+from swellchart.data.frame import Instrument
+from swellchart.domain import AccountReason, AlertType, EventType, PlanStatus
 from tests.alert_fakes import (
     NOW,
     context,
+    event,
     gap_event,
     health_event,
     invalidated_row,
@@ -34,6 +40,10 @@ def followers(*pairs: tuple[int, UUID]) -> dict[int, frozenset[UUID]]:
     for instrument, user in pairs:
         out.setdefault(instrument, set()).add(user)
     return {k: frozenset(v) for k, v in out.items()}
+
+
+def quote(market: Instrument) -> str:
+    return urlencode({"i": market.key})[2:]
 
 
 def users(drafts: list) -> list[UUID]:  # type: ignore[type-arg]
@@ -223,3 +233,131 @@ def test_a_count_that_had_left_the_list_is_not_announced() -> None:
     departed = replace(row, payload={**row.payload, "was_current": False})
     ctx = replace(ctx, scenario_events={"s1": [departed]})
     assert drafts_for_events([scenario_event(1, "invalidated")], ctx) == []
+
+
+# The member's Bybit account ----------------------------------------------------------------------
+
+
+def account_event(kind: str, **payload: Any) -> FeedEvent:
+    return event(1, EventType.ACCOUNT, {"kind": kind, **payload}, user_id=TRADER_ID)
+
+
+def account_context(**settings: Any) -> RouteContext:
+    return context([recipient(**settings), recipient(ADMIN_ID, admin=True)])
+
+
+POSITION: dict[str, Any] = {
+    "symbol": "BTCUSDT",
+    "position_idx": 0,
+    "side": "long",
+    "instrument_id": BYBIT.id,
+}
+ALWAYS_ON = {"quiet_hours": ("00:00", "23:59")}
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload", "alert_type", "key", "text", "urgent"),
+    [
+        (
+            "status",
+            {"status": "stopped", "reason": "not_read_only", "key_version": 3},
+            AlertType.ACCOUNT_KEY,
+            "account:key:3:not_read_only",
+            "This key can trade. Swellchart deleted it and stopped the sync.",
+            True,
+        ),
+        (
+            "status",
+            {"status": "blocked", "reason": "ip_mismatch", "key_version": 1},
+            AlertType.ACCOUNT_KEY,
+            "account:key:1:ip_mismatch",
+            "Bind every address shown in Settings",
+            True,
+        ),
+        (
+            "key_expiry",
+            {"days": 14, "expires_at": (NOW + timedelta(days=12)).isoformat()},
+            AlertType.ACCOUNT_KEY_EXPIRY,
+            "account:expiry:14",
+            "Your key expires in 12 days",
+            False,
+        ),
+        (
+            "margin_mode",
+            {"mode": "cross"},
+            AlertType.ACCOUNT_MARGIN_MODE,
+            "account:margin:cross",
+            "in cross margin",
+            False,
+        ),
+        (
+            "sync_failing",
+            {"since": NOW.isoformat(), "reason": "unavailable"},
+            AlertType.ACCOUNT_SYNC_FAILING,
+            "account:failing",
+            "Bybit cannot be reached",
+            False,
+        ),
+        (
+            "no_stop",
+            POSITION,
+            AlertType.POSITION_NO_STOP,
+            "position:BTCUSDT:0:no_stop",
+            "Your long BTCUSDT position has no stop.",
+            False,
+        ),
+        (
+            "near_liquidation",
+            POSITION | {"mark": "41000", "liq": "40000.0"},
+            AlertType.POSITION_NEAR_LIQUIDATION,
+            "position:BTCUSDT:0:liq",
+            "mark price 41,000.0 is 2.5% from the liquidation price 40,000.0",
+            True,
+        ),
+    ],
+)
+def test_each_account_alert_reaches_its_member_only(
+    kind: str,
+    payload: dict[str, Any],
+    alert_type: AlertType,
+    key: str,
+    text: str,
+    urgent: bool,
+) -> None:
+    [d] = drafts_for_events([account_event(kind, **payload)], account_context(**ALWAYS_ON))
+    assert (d.user_id, d.type, d.dedupe_key, d.feeds) == (TRADER_ID, alert_type, key, ())
+    assert text in d.message
+    assert d.held is not urgent
+    assert (alert_type in UNHELD_ALERTS) is urgent
+
+
+def test_account_links_and_what_makes_no_alert() -> None:
+    ctx = account_context()
+    [d] = drafts_for_events([account_event("no_stop", **POSITION)], ctx)
+    assert (d.ref_id, d.link) == ("BTCUSDT:0", "http://app.test/chart?instrument=" + quote(BYBIT))
+    [d] = drafts_for_events([account_event("margin_mode", mode="portfolio")], ctx)
+    assert d.link == "http://app.test/settings"
+    for silent in (
+        account_event("status", status="failing", reason="unavailable", key_version=1),
+        account_event("status", status="ok", reason=None, key_version=1),
+        account_event("position", change="opened", symbol="BTCUSDT", position_idx=0),
+        account_event("execution", count=1, symbols=["BTCUSDT"]),
+        account_event("disconnected"),
+        # Only a position on the plan instrument is warned about for its missing stop.
+        account_event("no_stop", **POSITION | {"instrument_id": None, "symbol": "DOGEUSDT"}),
+        account_event("no_stop", **POSITION | {"instrument_id": BINANCE.id}),
+    ):
+        assert drafts_for_events([silent], ctx) == [], silent.payload
+    # Near liquidation is for any symbol.
+    other = POSITION | {"instrument_id": None, "symbol": "DOGEUSDT", "mark": "1.1", "liq": "1"}
+    [d] = drafts_for_events([account_event("near_liquidation", **other)], ctx)
+    assert "mark price 1.1 is 10.0% from the liquidation price 1." in d.message
+    # The key alert goes even when the member's settings no longer validate.
+    broken = context([recipient(broken=True)])
+    refused = account_event("status", status="stopped", reason="key_expired", key_version=1)
+    assert len(drafts_for_events([refused], broken)) == 1
+    assert drafts_for_events([refused], context([recipient(ADMIN_ID)])) == []
+
+
+def test_every_reason_has_a_sentence() -> None:
+    assert set(messages.ACCOUNT_REASONS) == set(AccountReason)
