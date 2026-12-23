@@ -23,8 +23,8 @@ from swellchart.account.model import AccountRef, Fill, SealedKey, StoredFill
 from swellchart.account.store import PostgresAccountStore
 from swellchart.account.sync_store import PostgresAccountSyncStore
 from swellchart.domain import FillKind, FillSide, PlanStatus, Side
-from swellchart.planner.lifecycle import PlanConflict
-from swellchart.planner.plans import PlanDraft, Price2
+from swellchart.planner.lifecycle import LINE_REACHED_STOP, PlanConflict
+from swellchart.planner.plans import PlanDraft, Price2, order_end
 from swellchart.planner.store import Guard, PostgresPlanStore
 from tests.match_fakes import clock, stored_fill, worked_example
 from tests.plan_fakes import HOUR, THRUST_AS_OF, draft, thrust_draft
@@ -505,7 +505,9 @@ def test_a_moving_plan_that_ran_out_keeps_its_bar(rig: Rig) -> None:
     assert bar is not None
     _, left = rig.confirm(rig.alice, ["m1"], None, now=THRUST_AS_OF + 40 * HOUR)
     assert left.status is PlanStatus.EXPIRED
-    assert rig.state(plan_id) == ("expired", "bar limit reached", bar)
+    # It was still waiting when matched: its time ended with its order, as the line got to wave E.
+    assert left.status_changed_at == order_end(d)
+    assert rig.state(plan_id) == ("expired", LINE_REACHED_STOP, bar)
 
 
 def test_a_changed_match_keeps_where_the_plan_stood(rig: Rig) -> None:
@@ -534,3 +536,26 @@ def test_a_plan_named_after_none_takes_the_mark_away(rig: Rig) -> None:
     assert rig.links(rig.alice)["e1"] == (None, True)
     rig.confirm(rig.alice, ENTRY, plan_id)
     assert rig.links(rig.alice) == {"e1": (plan_id, False), "e2": (plan_id, False)}
+
+
+def test_after_a_reconnect_each_plan_is_offered_its_own_fills(rig: Rig) -> None:
+    first = rig.plan(rig.alice)
+    second = rig.plan(rig.alice, scenario=1, made=clock(9))
+    fills = [
+        stored_fill("a", clock(10), FillSide.BUY, "0.06", "95010", order_id="o1"),
+        stored_fill("b", clock(10, 1), FillSide.BUY, "0.04", "95005", order_id="o2"),
+    ]
+    rig.fills(rig.alice, fills)
+    rig.confirm(rig.alice, ["a"], first, fill_price=95_010.0)
+    rig.confirm(rig.alice, ["b"], second, fill_price=95_005.0)
+
+    accounts = PostgresAccountStore(rig.pool)
+    accounts.disconnect(rig.alice.id, NOW)
+    accounts.save_key(rig.alice.id, SealedKey(b"x" * 60, "key"), None, NOW)
+    [rig.alice.ref] = [r for r in rig.sync.active() if r.user_id == rig.alice.id]
+    rig.fills(rig.alice, fills)
+
+    data = rig.matching.read(rig.alice.id)
+    assert data is not None
+    offered = {m.plan.id: [p.fill.exec_id for p in m.fills] for m in matches(data)}
+    assert offered == {first: ["a"], second: ["b"]}

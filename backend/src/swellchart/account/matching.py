@@ -208,20 +208,18 @@ def _retaken(
     stored: float, book: _Book, entries: Sequence[_Entry], of_window: Sequence[int]
 ) -> list[tuple[float, int]]:
     """(how far off, entry) for the entries a plan whose fills are gone could take back, `stored`
-    being its journal's price: all of a trade's entries in the window when their average is near
-    it, else each order whose own average is (two plans can have shared the position)."""
+    being its journal's price. Each order counts as far off as the nearer of its own average and
+    that of all the trade's entries in the window: the plan may have had them all, or shared the
+    position with another."""
     by_trade: dict[int, list[int]] = {}
     for n in of_window:
         by_trade.setdefault(entries[n].trade, []).append(n)
     near: list[tuple[float, int]] = []
     for of_trade in by_trade.values():
         together = float(vwap([p for n in of_trade for p in entries[n].parts]))
-        away = abs(together - stored) / stored
-        if away <= RETAKE_WITHIN:
-            near += [(away, n) for n in of_trade]
-            continue
+        all_away = abs(together - stored) / stored
         for n in of_trade:
-            away = abs(entries[n].price - stored) / stored
+            away = min(all_away, abs(entries[n].price - stored) / stored)
             if away <= RETAKE_WITHIN:
                 near.append((away, n))
     return near

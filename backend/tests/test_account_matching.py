@@ -542,6 +542,20 @@ def test_after_a_reconnect_two_plans_of_one_position_take_their_own_back() -> No
     assert by_plan(found) == {17: ["a"], 18: ["b"]}
 
 
+def test_after_a_reconnect_plans_at_near_prices_take_their_own_back() -> None:
+    """The average of both orders is within 0.5% of either plan's price too."""
+    fills = [
+        stored_fill("a", clock(10), BUY, "0.06", "95010", order_id="o1"),
+        stored_fill("b", clock(10, 1), BUY, "0.04", "95005", order_id="o2"),
+    ]
+    plans = [
+        planned(17, entry=95_000.0, status=PlanStatus.CLOSED),
+        planned(18, entry=94_950.0, status=PlanStatus.CLOSED),
+    ]
+    journal = {17: [entry(95_010.0, 99_000.0)], 18: [entry(95_005.0, 99_000.0)]}
+    assert by_plan(matches(data(plans, fills, journal=journal))) == {17: ["a"], 18: ["b"]}
+
+
 def test_a_plan_closed_by_hand_is_offered_nothing() -> None:
     by_hand = entry(95_000.0, 99_000.0, matched=False)
     plans = [planned(17, status=PlanStatus.CLOSED), planned(18, entry=90_000.0)]

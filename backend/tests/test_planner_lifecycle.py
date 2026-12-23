@@ -12,6 +12,7 @@ import pytest
 from swellchart.domain import Direction, EntryKind, Pattern, PlanStatus, ScenarioStatus, Side
 from swellchart.planner.lifecycle import (
     BAR_LIMIT,
+    LINE_REACHED_STOP,
     NOTE,
     OPEN,
     Advance,
@@ -416,6 +417,20 @@ def test_without_its_match_a_plan_stands_where_it_stood(before: Standing) -> Non
     assert without_match(plan, entries, end - timedelta(microseconds=1)) == before
     over = Standing(PlanStatus.EXPIRED, BAR_LIMIT, end)
     assert without_match(plan, entries, end) == (over if before.status in OPEN else before)
+
+
+def test_a_waiting_thrusts_time_ends_with_its_order() -> None:
+    plan = StoredPlan(1, USER, thrust_draft(), PlanStatus.TAKEN, THRUST_AS_OF, None, None, None)
+    end = order_end(plan.draft)
+    assert end < plan.draft.expires_at
+    waiting = Standing(PlanStatus.PROPOSED, None, None)
+    entries = [entry(before=waiting)]
+    assert without_match(plan, entries, end - timedelta(microseconds=1)) == waiting
+    over = Standing(PlanStatus.EXPIRED, LINE_REACHED_STOP, end)
+    assert without_match(plan, entries, end) == over
+    # One whose entry was reached keeps the bar limit.
+    armed = Standing(PlanStatus.ARMED, None, THRUST_AS_OF)
+    assert without_match(plan, [entry(before=armed)], end) == armed
 
 
 @pytest.mark.parametrize(

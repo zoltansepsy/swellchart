@@ -23,8 +23,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   match replaces. Fills go when the account is disconnected; the entry stays.
 - **Taking a match back, or moving it, puts the plan back as it stood**: the journal entry keeps the status, reason and
   `status_changed_at` from before the match (`before_*`). An entry made by hand since then still counts. A plan that was
-  open and whose `expires_at` has passed by then is `expired` (bar limit reached, at `expires_at`), so an undo never
-  makes a plan live whose time is over; one still in time is judged by the worker at the next bar close. The plan event
+  open and whose time is over by then is `expired`, at the time it ran out (`expires_at`; for a proposed plan the end of
+  its order, which a moving entry's line can bring earlier), so an undo never makes a plan live whose time is over; one still in time is judged by the worker at the next bar close. The plan event
   `reopened` sends no alert.
 - **A plan that already has fills in a trade is changed only by naming at least one of them** (otherwise 409), so that
   choosing it from `other_plans` cannot silently drop what it holds. The fills of both orders are named together.
@@ -34,11 +34,12 @@ Newest first. Each entry says what was decided, why, and what would change it.
   makes a trade of it (a fill of kind `other`, or beyond the newest 10,000). Such a match is shown as stored.
 - **A plan with a linked fill or a match entry has its trade.** After a disconnect and reconnect the fills come back
   unlinked: a plan with a match entry and no linked fills is offered its own again first: a trade's entries inside the plan's
-  window when their average is within 0.5% of the journal's price, else each order whose own average is (two plans can
-  have shared the position). Limits: a price edited further than that, or a fill after the window, is not offered (it
+  window, each order whose own average, or the average of all of them, is within 0.5% of the journal's price, the
+  nearer of the two counting (a plan may have had them all, or two plans shared the position). Limits: a price edited further than that, or a fill after the window, is not offered (it
   can still be confirmed by naming the fills); the offer shows the fills' average, not the price the member had edited;
   and "none of my plans" on those fills before confirming them leaves the plan closed with its match entry (confirm,
-  then undo).
+  then undo). Nor after a reconnect does an order with a part older than the plan go to that plan: it counts from its
+  first part, so an older plan can be offered all of it.
 - **Pruning keeps every fill after the first linked one of an account and symbol.** Dropping the unlinked rest of a
   matched trade would leave it open for ever and merge the next position into it.
 - **A confirmation does no matching under the account lock.** It only rebuilds trades, and not even that when the named

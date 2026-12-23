@@ -227,7 +227,8 @@ def journal_status(status: PlanStatus, *, taken: bool, exit_price: float | None)
 def without_match(plan: StoredPlan, entries: Sequence[JournalEntry], now: datetime) -> Standing:
     """Where a plan stands when its match is taken back: as it stood before the match, unless an
     entry made by hand says it was taken or closed. A plan that was open and whose time is over by
-    now has expired; one still in time is judged again by the worker at the next bar close."""
+    now has expired (a proposed one's time ends with its order, an armed one's at `expires_at`);
+    one still in time is judged again by the worker at the next bar close."""
     before = next((j.before for j in entries if j.from_fills and j.before is not None), None)
     if before is None:  # a match always keeps it
         before = Standing(plan.status, plan.status_reason, plan.status_changed_at)
@@ -238,8 +239,12 @@ def without_match(plan: StoredPlan, entries: Sequence[JournalEntry], now: dateti
         status = PlanStatus.TAKEN
     else:
         status = before.status
-    if status in OPEN and now >= plan.draft.expires_at:
-        return Standing(PlanStatus.EXPIRED, BAR_LIMIT, plan.draft.expires_at)
+    if status in OPEN:
+        d = plan.draft
+        end = order_end(d) if status is PlanStatus.PROPOSED else d.expires_at
+        if now >= end:
+            line = _line_reason(d, now) if status is PlanStatus.PROPOSED else None
+            return Standing(PlanStatus.EXPIRED, line or BAR_LIMIT, end)
     return before if status is before.status else Standing(status, "journal", now)
 
 
