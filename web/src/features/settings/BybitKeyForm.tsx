@@ -74,7 +74,7 @@ function Field({
         </p>
       )}
       {problem && (
-        <p id={`${id}-problem`} className="text-sm text-destructive">
+        <p id={`${id}-problem`} role="alert" className="text-sm text-destructive">
           {problem}
         </p>
       )}

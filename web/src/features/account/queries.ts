@@ -35,7 +35,24 @@ export function accountInterval(data: Account | undefined, now: number): number 
   return now - Date.parse(c.key_saved_at) < SLOW_CHECK_AFTER ? 3_000 : 15_000
 }
 
-const statusQuery = { queryKey: accountKeys.status, queryFn: getAccount, staleTime: 30_000 }
+/**
+ * Nothing is synced: what is held of positions and fills is from another account (a new key of
+ * another Bybit user clears the last sync) and must not come back as this one's.
+ */
+function forgetUnsynced(client: QueryClient, answer: Account): Account {
+  if (!answer.connection?.last_sync_at) {
+    client.removeQueries({ queryKey: accountKeys.positions })
+    client.removeQueries({ queryKey: accountKeys.fills })
+  }
+  return answer
+}
+
+const statusQuery = {
+  queryKey: accountKeys.status,
+  queryFn: async ({ client }: { client: QueryClient }) =>
+    forgetUnsynced(client, await getAccount()),
+  staleTime: 30_000,
+}
 
 export const useAccount = () =>
   useQuery({
@@ -109,7 +126,30 @@ const signedIn = (client: QueryClient) => client.getQueryData<Me>(queryKeys.me)?
 
 async function cacheStatus(client: QueryClient, answer: Account) {
   await client.cancelQueries({ queryKey: accountKeys.status }) // a poll from before the save
-  client.setQueryData<Account>(accountKeys.status, answer)
+  client.setQueryData<Account>(accountKeys.status, forgetUnsynced(client, answer))
+}
+
+/** Waits before asking for the status again, when the server cannot be asked either. */
+const ASK_AGAIN_AFTER = [2_000, 5_000, 10_000]
+
+/**
+ * After a save that seems to have failed: whether the key was stored all the same (its answer can
+ * get lost). `savedAt` is `key_saved_at` from before the save.
+ */
+async function wasStored(client: QueryClient, user: string | undefined, savedAt?: string) {
+  for (const wait of [0, ...ASK_AGAIN_AFTER]) {
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+    let answer: Account
+    try {
+      answer = await getAccount()
+    } catch {
+      continue
+    }
+    if (signedIn(client) !== user) return false
+    await cacheStatus(client, answer)
+    return answer.connection !== null && answer.connection.key_saved_at !== savedAt
+  }
+  return false
 }
 
 /**
@@ -120,13 +160,12 @@ export function useSaveKey() {
   const client = useQueryClient()
   return async (body: AccountKeyIn) => {
     const user = signedIn(client)
+    const savedAt = client.getQueryData<Account>(accountKeys.status)?.connection?.key_saved_at
     try {
       const answer = await putAccountKey(body)
       if (signedIn(client) === user) await cacheStatus(client, answer)
     } catch (error) {
-      // The key may have been stored although its answer was lost: ask.
-      void client.invalidateQueries({ queryKey: accountKeys.status })
-      throw error
+      if (!(await wasStored(client, user, savedAt))) throw error
     }
   }
 }

@@ -369,6 +369,20 @@ def test_every_reason_has_a_sentence() -> None:
     assert set(messages.ACCOUNT_REASONS) == set(AccountReason)
 
 
+@pytest.mark.parametrize(
+    ("reason", "said"),
+    [
+        (AccountReason.THIRD_PARTY_KEY, "keep “API Transaction” as its use"),
+        (AccountReason.KEY_REJECTED, "Only accounts at bybit.com can be connected"),
+        (AccountReason.KEY_REJECTED, "If you no longer have the secret, make a new key"),
+        (AccountReason.MISSING_PERMISSION, "something Swellchart needs"),
+        (AccountReason.MISSING_PERMISSION, "tell your admin"),
+    ],
+)
+def test_a_refused_key_says_what_to_do_differently(reason: AccountReason, said: str) -> None:
+    assert said in messages.ACCOUNT_REASONS[reason]
+
+
 def test_a_trailing_stop_is_named() -> None:
     ctx = account_context()
     [d] = drafts_for_events([account_event("no_stop", **POSITION | {"trailing": True})], ctx)

@@ -145,6 +145,11 @@ function DisconnectButton({ onDisconnected }: { onDisconnected: () => void }) {
   const [open, setOpen] = useState(false)
   const returnFocus = useReturnFocus(open)
   const done = useRef(false)
+  // The button is disabled while it runs, which drops the focus: take it back after a failure.
+  const confirmButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (disconnect.isError) confirmButton.current?.focus()
+  }, [disconnect.isError])
   const confirm = async () => {
     try {
       await disconnect.mutateAsync()
@@ -189,6 +194,7 @@ function DisconnectButton({ onDisconnected }: { onDisconnected: () => void }) {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={disconnect.isPending}>Cancel</AlertDialogCancel>
             <Button
+              ref={confirmButton}
               variant="destructive"
               disabled={disconnect.isPending}
               onClick={() => void confirm()}
@@ -311,6 +317,12 @@ export function BybitSection() {
   const status = useRef<HTMLDivElement>(null)
   const focusDue = useRef(false)
   const connection = query.data?.connection
+  // "Key saved." goes once the check it announced is over: it must not stand above a refusal.
+  const [seen, setSeen] = useState(connection?.status)
+  if (connection?.status !== seen) {
+    setSeen(connection?.status)
+    if (done === 'saved' && connection && connection.status !== 'checking') setDone(null)
+  }
   useEffect(() => {
     if (!focusDue.current) return
     const target =

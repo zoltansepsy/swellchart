@@ -247,27 +247,39 @@ def feed_recovered(market: Instrument) -> Text:
 # The member's Bybit account ----------------------------------------------------------------------
 
 _DELETED = "Swellchart deleted it and stopped the sync."
-_NEW_KEY = "Create a read-only key, bound to the addresses shown in Settings, and connect again."
+_STEPS = "the steps in Settings › Bybit connection"
+_NEW_KEY = (
+    "Make a new read-only key, bound to the addresses in Settings › Bybit connection, and "
+    "connect it."
+)
 # A key that can move money still works at Bybit: only our copy is gone.
 _DANGEROUS = (
-    "Swellchart removed its copy and stopped the sync. Delete this key at Bybit now. Then create "
-    "a read-only key, bound to the addresses shown in Settings, and connect again."
+    "Swellchart removed its copy and stopped the sync. Delete this key at Bybit now. "
+    "Then make a new read-only key, bound to the addresses in Settings › Bybit connection, and "
+    "connect it."
 )
 
 # What happened and what to do, for each reason.
 ACCOUNT_REASONS: dict[AccountReason, str] = {
     AccountReason.NOT_READ_ONLY: f"This key can trade. {_DANGEROUS}",
-    AccountReason.THIRD_PARTY_KEY: f"This key belongs to a third-party app. {_DELETED} {_NEW_KEY}",
+    AccountReason.THIRD_PARTY_KEY: f"This key belongs to a third-party app. {_DELETED} "
+    "Make a new system-generated key, keep “API Transaction” as its use, not "
+    "“Connect to Third-Party Applications”, and connect it.",
     AccountReason.CAN_WITHDRAW: f"This key can withdraw funds. {_DANGEROUS}",
     AccountReason.IP_NOT_BOUND: f"This key is not bound to an IP address. {_DELETED} {_NEW_KEY}",
     AccountReason.SEALING_KEY_CHANGED: "The server can no longer open the stored key, so it was "
-    "deleted. Connect your key again.",
-    AccountReason.KEY_REJECTED: f"Bybit does not accept this key. {_DELETED} {_NEW_KEY}",
+    "deleted. Connect your key again. If you no longer have the secret, make a new key by "
+    f"{_STEPS}.",
+    AccountReason.KEY_REJECTED: f"Bybit does not accept this key. {_DELETED} Only accounts at "
+    "bybit.com can be connected, not accounts on Bybit’s regional sites. If the key still exists "
+    "at Bybit, connect it again. If you no longer have the secret, make a new key by "
+    f"{_STEPS}.",
     AccountReason.KEY_EXPIRED: f"This key has expired. {_DELETED} {_NEW_KEY}",
     AccountReason.IP_MISMATCH: "Bybit refused the server's address. Bind every address shown in "
     "Settings to the key at Bybit.",
-    AccountReason.MISSING_PERMISSION: "The key may not read this. Give it read access to orders "
-    "and positions at Bybit.",
+    AccountReason.MISSING_PERMISSION: "The key may not read something Swellchart needs. At Bybit, "
+    "give it read access to orders and positions of the unified trading account. If it has that "
+    "already, tell your admin: the worker’s log names what is missing.",
     AccountReason.NOT_UNIFIED: "Only a unified trading account can be synced. Upgrade the "
     "account at Bybit.",
     AccountReason.RESTRICTED: "Bybit restricts this account or key. Check the account at Bybit.",

@@ -57,8 +57,8 @@ describe('before a key is connected', () => {
   })
 
   it.each([
-    [['203.0.113.10'], 'Server address', /to this address/],
-    [['203.0.113.10', '203.0.113.11'], 'Server addresses', /to all of these addresses/],
+    [['203.0.113.10'], 'Server address', /enter this address/],
+    [['203.0.113.10', '203.0.113.11'], 'Server addresses', /enter all of these addresses/],
   ])('shows the steps with the address %s', async (ips, label, sentence) => {
     renderSection({ ...notConnected, worker_ips: ips })
     expect(await screen.findByLabelText(label)).toHaveValue(ips.join(','))
@@ -211,7 +211,83 @@ describe('a connected key', () => {
     await user.paste('TESTSECRETTESTSECRET123456')
     await user.click(screen.getByRole('button', { name: 'Connect' }))
     expect(await found('Checking the key')).toBeInTheDocument()
-    expect(calls.map((c) => c.method)).toContain('GET')
+    expect(calls.map((c) => c.method)).toEqual(['PUT', 'GET'])
+    expect(await found('Key saved.')).toBeInTheDocument()
+    expect(screen.queryByText(/Paste it again/)).not.toBeInTheDocument()
+    const status = screen.getByText('Checking the key').closest('[role="status"]')
+    await waitFor(() => expect(status).toHaveFocus())
+  })
+
+  const replaceKey = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('button', { name: 'Replace key' }))
+    await user.paste('TESTKEYTESTKEY1234')
+    await user.click(screen.getByLabelText('API secret'))
+    await user.paste('TESTSECRETTESTSECRET123456')
+    await user.click(screen.getByRole('button', { name: 'Replace key' }))
+  }
+
+  it('treats a replacement as saved when its answer was lost', async () => {
+    fakeApi({
+      'PUT /account/key': [502, { detail: 'Bad gateway' }],
+      'GET /account': [200, firstCheck()],
+    })
+    const user = userEvent.setup()
+    renderSection(connected())
+    await replaceKey(user)
+    expect(await found('Key saved.')).toBeInTheDocument()
+    expect(form()).not.toBeInTheDocument()
+    const status = screen.getByText('Checking the key').closest('[role="status"]')
+    await waitFor(() => expect(status).toHaveFocus())
+  })
+
+  it('says a replacement failed when the old key is still the saved one', async () => {
+    const before = connected()
+    fakeApi({
+      'PUT /account/key': [502, { detail: 'Bad gateway' }],
+      'GET /account': [200, before],
+    })
+    const user = userEvent.setup()
+    renderSection(before)
+    await replaceKey(user)
+    expect(await found(/Paste it again/)).toBeInTheDocument()
+    expect(screen.queryByText('Key saved.')).not.toBeInTheDocument()
+  })
+
+  it('asks again while the status cannot be read either', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let asked = 0
+      fakeApi({
+        'PUT /account/key': [502, { detail: 'Bad gateway' }],
+        'GET /account': () => (++asked < 3 ? [503, { detail: 'Down' }] : [200, firstCheck()]),
+      })
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync })
+      renderSection(notConnected)
+      await user.click(await screen.findByLabelText('API key'))
+      await user.paste('TESTKEYTESTKEY1234')
+      await user.click(screen.getByLabelText('API secret'))
+      await user.paste('TESTSECRETTESTSECRET123456')
+      await user.click(screen.getByRole('button', { name: 'Connect' }))
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect(await found('Key saved.')).toBeInTheDocument()
+      expect(asked).toBe(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('takes "Key saved." away once the check is over', async () => {
+    fakeApi({ 'PUT /account/key': [202, firstCheck()] })
+    const user = userEvent.setup()
+    const client = renderSection(connected())
+    await replaceKey(user)
+    expect(await found('Key saved.')).toBeInTheDocument()
+    client().setQueryData(
+      accountKeys.status,
+      connected({ status: 'stopped', reason: 'key_rejected', needs_new_key: true, stale: true }),
+    )
+    expect(await found('Sync stopped')).toBeInTheDocument()
+    expect(screen.queryByText('Key saved.')).not.toBeInTheDocument()
   })
 
   it('opens and cancels the form to replace the key', async () => {
@@ -274,6 +350,9 @@ describe('a connected key', () => {
     const dialog = await screen.findByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('not reachable')
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Disconnect' })).toHaveFocus(),
+    )
     expect(form()).not.toBeInTheDocument()
   })
 })

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { connected, firstCheck } from '@/test/accountFixtures'
+import { connected, firstCheck, notConnected } from '@/test/accountFixtures'
 import { fakeApi, type FakeResponse } from '@/test/fakeApi'
 import { BybitKeyForm } from './BybitKeyForm'
 
@@ -92,6 +92,7 @@ describe('BybitKeyForm', () => {
   ])('after %s the secret is gone and the key stays', async (_, response, said) => {
     const logged = vi.spyOn(console, 'error')
     fakeApi({
+      'GET /account': [200, notConnected],
       'PUT /account/key':
         response === 'offline' ? () => Promise.reject(new TypeError('Failed to fetch')) : response,
     })
@@ -130,6 +131,7 @@ describe('BybitKeyForm', () => {
     expect(field).toHaveAttribute('aria-invalid', 'true')
     expect(field).toHaveAccessibleDescription(new RegExp(`Paste the ${name}`))
     expect(field).toHaveFocus()
+    expect(screen.getByRole('alert')).toHaveTextContent(`Paste the ${name}`)
     expect([key.value, secret.value]).toEqual([k, s])
     expect(calls).toHaveLength(0)
   })

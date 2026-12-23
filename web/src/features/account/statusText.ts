@@ -43,7 +43,7 @@ const REASONS: Record<AccountReason, { text: string; action: string }> = {
   key_rejected: {
     text: 'Bybit does not accept this key, so Swellchart deleted its copy.',
     action:
-      'Check that your account is at bybit.com: accounts on Bybit’s regional sites cannot be connected. Check there that the key still exists. Then paste the key and secret exactly as Bybit shows them.',
+      'Check that your account is at bybit.com: accounts on Bybit’s regional sites cannot be connected. Check there that the key still exists. Then paste the key and secret exactly as Bybit shows them. If you no longer have the secret, make a new key by the steps in Settings › Bybit connection.',
   },
   key_expired: {
     text: 'This key has expired, so Swellchart deleted its copy.',
