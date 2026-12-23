@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from hypothesis import assume, given, settings
+from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
 
 from swellchart.domain import Side
@@ -111,13 +111,35 @@ def test_risk_within_cap(case: tuple[SizingInputs, PerpSpec]) -> None:
 
 @PROP
 @given(_cases())
+# A position of exactly tier 1's limit, a rounding error above it (50000.00000000001).
+@example(
+    (
+        SizingInputs(
+            side=Side.LONG,
+            entry=1000.0000000000001,
+            stop=996.0937500000001,
+            equity_usd=20_000.0,
+            risk_per_trade=0.015625,
+            risk_per_trade_cap=0.015625,
+            max_leverage=5.0,
+            margin_budget_per_trade=0.5,
+            liquidation_safety_multiple=1.0,
+            fee_per_side=0.0,
+            slippage=0.0,
+            funding_rate=0.0,
+            holding_hours=0.0,
+        ),
+        HIGH_MMR_SPEC,
+    )
+)
 def test_liquidation_beyond_the_stop_by_the_safety_multiple(
     case: tuple[SizingInputs, PerpSpec],
 ) -> None:
     inputs, spec = case
     r = _size(inputs, spec)
     k = inputs.liquidation_safety_multiple
-    tier = spec.tier_for(r.notional_usd)
+    # A position sized to a tier's limit can come out a rounding error above it.
+    tier = spec.tier_for(r.notional_usd * (1 - 1e-9))
     assert tier is not None
     assert r.risk_tier == tier.tier_id
     assert r.liquidation_price == pytest.approx(
