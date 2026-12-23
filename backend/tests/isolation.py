@@ -65,7 +65,7 @@ SHARED_ROUTES: frozenset[Route] = frozenset(
         "/scenarios/{scenario_id}",
         "/settings/defaults",
     )
-)
+) | {("POST", "/backtests/estimate")}  # stores nothing, and reads no member's rows
 
 ADMIN_ROUTES: frozenset[Route] = frozenset(
     {
@@ -117,6 +117,8 @@ SHARED_CALLS: dict[str, str] = {
     "/scenarios/{scenario_id}": "/scenarios/%(scenario)s",
     "/settings/defaults": "/settings/defaults",
 }
+# The same for the shared routes that take a body.
+SHARED_POSTS: dict[str, dict[str, str]] = {"/backtests/estimate": {"start": "2025-01-01"}}
 
 
 @dataclass(frozen=True)
@@ -311,6 +313,12 @@ CASES: tuple[Case, ...] = (
     Case(("GET", "/alerts"), _at("/alerts"), other="own", shows=_marker),
     Case(("GET", "/backtests"), _at("/backtests"), other="own", shows=_marker),
     Case(("GET", "/backtests/{backtest_id}"), _at("/backtests/{backtest_id}"), shows=_marker),
+    Case(
+        ("GET", "/backtests/{backtest_id}/curve"),
+        _at("/backtests/{backtest_id}/curve"),
+        why="numbers and setup names only: the owner's same call succeeds",
+        prepare=_FINISH_THE_RUN,
+    ),
     Case(
         ("POST", "/backtests"),
         _at("/backtests"),
