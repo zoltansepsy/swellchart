@@ -53,6 +53,15 @@ def test_anything_else_is_refused(database_url: str | None, supabase_url: str | 
         e2e_seed.check_local(env(database_url, supabase_url))
 
 
+@pytest.mark.parametrize("name", ["PGHOSTADDR", "PGSERVICE"])
+def test_a_libpq_variable_that_could_redirect_is_refused(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(name, "127.0.0.99")
+    with pytest.raises(e2e_seed.NotLocalError, match=name):
+        e2e_seed.check_local(env())
+
+
 @pytest.mark.parametrize("command", [["prepare"], ["cleanup"], ["shared-event"]])
 def test_a_command_for_a_hosted_database_never_connects(
     command: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

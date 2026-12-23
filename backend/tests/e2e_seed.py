@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from dataclasses import replace
@@ -69,6 +70,10 @@ class NotLocalError(Exception):
 
 def check_local(env: Env) -> None:
     """Refuses, before any connection, settings that do not point at the local Supabase stack."""
+    # libpq reads these beside the URL: PGHOSTADDR alone moves the connection to another host.
+    redirects = [name for name in ("PGHOSTADDR", "PGSERVICE") if os.environ.get(name)]
+    if redirects:
+        raise NotLocalError(f"unset {' and '.join(redirects)}")
     url = None if env.database_url is None else env.database_url.get_secret_value()
     if url is None:
         raise NotLocalError("DATABASE_URL is not set")
