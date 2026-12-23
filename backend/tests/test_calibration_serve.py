@@ -14,6 +14,7 @@ from psycopg import errors
 from swellchart import ENGINE_VERSION
 from swellchart.api.analysis import CALIBRATED_NOTE, NOTE
 from swellchart.api.calibrated import get_calibrator
+from swellchart.api.gaps import get_now
 from swellchart.calibration.apply import analysis_context
 from swellchart.calibration.isotonic import wilson
 from swellchart.calibration.model import (
@@ -35,6 +36,7 @@ from swellchart.domain import (
     Timeframe,
 )
 from swellchart.gaps.read_store import get_gap_reader
+from swellchart.planner.plans import draft_at
 from swellchart.planner.store import MemoryPlanStore, draft_from_row, draft_to_row, get_plan_store
 from swellchart.settings import AnalysisSettings
 from swellchart.waves.as_of import MemoryAsOfReader, get_as_of_reader
@@ -47,7 +49,7 @@ from tests.conftest import TRADER_ID, Headers, MemoryAnalysisSettingsStore, Memo
 from tests.copilot_fakes import copilot_world
 from tests.data_fakes import BINANCE, MemoryCandleStore
 from tests.gap_read_fakes import MemoryGapReader
-from tests.plan_fakes import HOUR, T0, draft, snapshot
+from tests.plan_fakes import HOUR, T0, draft, snapshot, thrust_draft
 from tests.test_waves_lifecycle import Harness
 
 SHOWN = AnalysisSettings().waves.shown_per_timeframe
@@ -340,3 +342,42 @@ def test_the_copilot_tools_pass_the_figure_on() -> None:
     ]
     for name, args in calls:
         assert '"sample_size":100' in run(name, args).replace(" ", ""), name
+
+
+def test_a_thrust_plan_keeps_the_figure_it_was_made_with_as_its_entry_moves(
+    client: TestClient, user_store: MemoryUserSettingsStore, trader: Headers
+) -> None:
+    """The fit saw each plan's likelihood and reward to risk as it was made, so those are what a
+    moving entry's figure is looked up with, not the current bar's level."""
+    d = thrust_draft()
+    later = draft_at(d, d.as_of + HOUR)
+    assert later.rr_tp1 > d.rr_tp1
+    assert d.scenario.engine_version is not None
+    assert d.scenario.settings_hash is not None
+    made_by = row(d.scenario.engine_version, d.scenario.settings_hash)
+    assert made_by.fitted_on is not None
+    plans = MemoryPlanStore(clock=lambda: d.as_of)
+    plan_id = plans.apply(TRADER_ID, [], [d], d.as_of, None).inserted[0]
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_plan_store] = lambda: plans
+    app.dependency_overrides[get_market_reader] = lambda: MemoryCandleStore()
+    app.dependency_overrides[get_user_settings_store] = lambda: user_store
+    app.dependency_overrides[get_now] = lambda: d.as_of + HOUR
+
+    def served_with(minimum: float) -> dict[str, Any]:
+        assert made_by.fitted_on is not None
+        fitted = made_by.fitted_on.model_copy(update={"min_reward_to_risk": minimum})
+        app.dependency_overrides[get_calibrator] = lambda: Calibrator(
+            replace(made_by, fitted_on=fitted), SHOWN
+        )
+        response = client.get(f"/plans/{plan_id}", headers=trader)
+        assert response.status_code == 200, response.text
+        return cast(dict[str, Any], response.json())
+
+    shown = served_with(d.rr_tp1)
+    assert shown["reward_to_risk"] == pytest.approx(later.rr_tp1)  # the entry has moved
+    assert shown["scenario"]["calibrated"]["sample_size"] == 60
+    assert shown["scenario"]["relative_confidence"] == d.scenario.relative_confidence
+    # Made below the fitted filter: the current level passing it changes nothing.
+    between = (d.rr_tp1 + later.rr_tp1) / 2
+    assert served_with(between)["scenario"]["calibrated"] is None

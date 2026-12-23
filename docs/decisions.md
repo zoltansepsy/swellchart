@@ -82,6 +82,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   run's own reward-to-risk minimum, which is kept with the calibration
   (`fitted_on.min_reward_to_risk`). Everyone can read it, and can tell the admin's minimum relative
   likelihood from where the plans curve starts.
+  A plan whose entry moves (the triangle thrust) is looked up with the likelihood and reward to
+  risk it was made with, as the fit saw it, not with the current bar's level.
 - **Wording.** "Relative likelihood" stays the word everywhere. A calibrated figure is always one
   object with its sample size; its interval is clipped to 1% and 99% as the figure is, and the
   copilot names no confidence level for it. Suggested sentence for #30: "Of 214 past counts that

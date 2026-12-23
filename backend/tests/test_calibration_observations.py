@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from swellchart.backtest.metrics import scenario_stats
 from swellchart.backtest.model import ScenarioOutcome, TradeResult
+from swellchart.backtest.simulate import planned_trades
 from swellchart.calibration.observations import (
     count_observations,
     plan_observations,
@@ -18,10 +19,14 @@ from swellchart.domain import (
     Direction,
     Pattern,
     ScenarioEnd,
+    SetupType,
     Timeframe,
     TradeOutcome,
 )
+from swellchart.planner.store import MemoryPlanStore
 from tests.calibration_fakes import at, observation
+from tests.conftest import TRADER_ID
+from tests.plan_fakes import thrust_draft
 from tests.test_backtest_simulate import trade
 
 SHOWN = at(2024, 3, 1)
@@ -141,3 +146,25 @@ def test_bin_edges() -> None:
         (0.95, 1.0, 1, 1),
     ]
     assert list(found.by_timeframe) == [Timeframe.H1]
+
+
+def test_a_thrust_plan_is_an_observation_like_any_other_as_it_was_made() -> None:
+    d = thrust_draft()
+    plans = MemoryPlanStore(clock=lambda: d.as_of)
+    plans.apply(TRADER_ID, [], [d], d.as_of, None)
+    (made,) = planned_trades(list(plans.plans.values()), None)
+    assert made.setup_type is SetupType.TRIANGLE_THRUST
+    assert (made.confidence, made.rr_planned) == (d.scenario.relative_confidence, d.rr_tp1)
+    exit_at = d.as_of + 3 * H
+    results = [
+        TradeResult(made, TradeOutcome.TARGET, d.as_of, exit_at, None, None, None, None, None),
+        TradeResult(made, TradeOutcome.EXPIRED, None, None, None, None, None, None, None),
+    ]
+    (found,), excluded = plan_observations(results)
+    assert (found.hit, found.confidence, found.made_at, found.resolved_at) == (
+        True,
+        d.scenario.relative_confidence,
+        d.as_of,
+        exit_at,
+    )
+    assert excluded == {"expired": 1}
