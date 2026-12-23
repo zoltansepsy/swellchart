@@ -3,6 +3,20 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · No target, plan level or zone at or below zero (#73)
+
+- **Decided.** A projection or a zone member at or below zero is dropped, a band as a whole when
+  either end is. So is a triangle thrust's target. The planner skips stored zones that reach zero
+  or below (engine versions before 0.4.1 stored them), does not count a projection there as the end
+  of a correction, and skips a zone that the basis takes to zero or below.
+- **Why.** A linear count can project through zero. A log-scale parent or child cannot take the
+  logarithm of that, which crashed the search, and no such price can trade.
+- **The planner's edge.** It tests the zone's low end, so a band that a negative basis takes across
+  zero is dropped even when a short's near edge is still above it.
+- **Invalidation levels are left as they are.** A linear count's level can be at or below zero.
+  Price never crosses it, so the count cannot be broken by price, which is right, and a count needs
+  a level. How it is shown follows in #34.
+
 ## 2026-12-23 · A 15 s wave search budget, not the spec's 5 s (#73)
 
 - **Decided.** `waves.search_budget_seconds` defaults to 15, so a live search starts narrowing its
