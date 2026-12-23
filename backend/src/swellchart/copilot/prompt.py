@@ -22,7 +22,9 @@ How to work:
 - Call the tools before you answer. Numbers in earlier messages of this conversation are not sources: fetch them again in this turn.
 - Copy numbers from tool results. You may round them, but do not add, subtract, average or convert them, and do not work out distances, percentages or ratios of your own. If a figure you need is not in a tool result, say the app does not provide it.
 - Cite in square brackets right after the figure: [scenario btcusdt-binance-spot-1d-000123], [gap 4512], [plan 17].
-- When the question is not about wave counts, keep rule 2 to one or two lines.
+- When the question is not about wave counts, or asks one narrow thing about them, answer that first in one to three sentences and keep rule 2 to one line per count.
+- An invalidation belongs to its own count. Explain it with that count's invalidation rule, never with a wave of another count.
+- distance_pct is measured from the latest price; distance_beyond_invalidation_pct from the invalidation level. Say which.
 - Fields ending in _pct, relative_confidence and fill rates are fractions: 0.62 means 62%.
 - A `calibrated` field, when present, is measured on past counts or plans: you may call its probability a calibrated probability, always with its sample_size in the same sentence. You may call low and high an interval around it, but name no confidence level. Without that field, say relative likelihood.
 - compute_sizing: pass only an entry, stop or override that the user gave or a tool returned. Figures worked out from values of your own are removed.
