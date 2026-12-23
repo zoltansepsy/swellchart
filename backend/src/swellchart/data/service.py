@@ -25,12 +25,11 @@ from swellchart.data.quality import (
     SPIKE_HISTORY_BARS,
     HoleRange,
     contradicted,
-    find_missing_minutes,
     flag_spikes,
     to_ranges,
     validate_bars,
 )
-from swellchart.data.resample import BarChanges, classify_buckets, resample
+from swellchart.data.resample import BarChanges, classify_buckets
 from swellchart.data.store import CandleSession, CandleStore
 from swellchart.data.timeframes import (
     DURATION,
@@ -396,8 +395,9 @@ class CandleService:
             week_end = week + DURATION[Timeframe.W1]
             with self._store.session() as s:
                 s.lock_instruments([instrument.id])
-                base = s.read_range(instrument.id, tf, week, week_end)
-                if base.is_empty():
+                # One row each: a week's higher bars are built by the database, as on ingest.
+                bounds = s.bar_bounds(instrument.id, tf, week, week_end)
+                if bounds is None:
                     # Never empty the higher bars of a week whose base bars are gone (archived).
                     log.warning(
                         "Not rebuilding %s higher bars for the week of %s: no %s bars stored",
@@ -408,20 +408,19 @@ class CandleService:
                     weeks += 1
                     week = week_end
                     continue
-                first_bar = base["ts_open"].min()
-                last_bar = base["ts_open"].max()
-                first = first_bar if isinstance(first_bar, datetime) else week
-                last = last_bar if isinstance(last_bar, datetime) else week_end
+                first, last = bounds
                 lowest = higher_timeframes(tf)[0]
                 # Partly archived: a stored higher bar lies wholly before the first base bar's
                 # bucket, or wholly after the last base bar's bucket (the later 1m bars are gone).
                 # A new listing, or minutes missing at either end, leave no such bar.
-                archived_before = not s.read_range(
-                    instrument.id, lowest, week, bucket_start(first, lowest)
-                ).is_empty()
-                archived_after = not s.read_range(
-                    instrument.id, lowest, bucket_end(last, lowest), week_end
-                ).is_empty()
+                archived_before = (
+                    s.bar_bounds(instrument.id, lowest, week, bucket_start(first, lowest))
+                    is not None
+                )
+                archived_after = (
+                    s.bar_bounds(instrument.id, lowest, bucket_end(last, lowest), week_end)
+                    is not None
+                )
                 covered_end = last + DURATION[tf]
                 for higher in higher_timeframes(tf):
                     lo, hi = week, week_end
@@ -437,10 +436,15 @@ class CandleService:
                         hi = bucket_start(covered_end, higher)
                     if lo >= hi:
                         continue
-                    part = resample(base, higher).filter(
-                        (pl.col("ts_open") >= lo) & (pl.col("ts_open") < hi)
-                    )
+                    part = s.resampled(instrument.id, tf, higher, lo, hi)
                     s.replace_range(instrument.id, higher, lo, hi, part)
+                # Each query above saw its own snapshot. The lock keeps the service's writers out,
+                # not a delete by hand: then roll the week back, not replace bars from what is left.
+                if s.bar_bounds(instrument.id, tf, week, week_end) != bounds:
+                    raise RuntimeError(
+                        f"{instrument.key}: the {tf.value} bars of the week of {week.date()} "
+                        "changed while it was rebuilt; nothing of that week was written"
+                    )
             weeks += 1
             week = week_end
         return weeks
@@ -536,8 +540,7 @@ class CandleService:
         span: tuple[datetime, datetime],
         hours: TradingHours,
     ) -> list[datetime]:
-        present = s.read_range(instrument.id, Timeframe.M1, *span)["ts_open"]
-        return find_missing_minutes(present, span[0], span[1], hours)
+        return [m for m in s.missing_minutes(instrument.id, *span) if hours.is_open(m)]
 
     def _remaining(
         self, instrument: Instrument, span: tuple[datetime, datetime]
