@@ -63,9 +63,10 @@ def sync(
         ):
             stored |= {f.exec_id for f in found}
             assert until > reached
+            complete = cursor.complete(until)
             cursor.reached(until, NOW)
             reached = until
-            fills_through = until if fills_through is None else max(fills_through, until)
+            fills_through = complete if fills_through is None else max(fills_through, complete)
         if reached >= NOW:
             return stored, n
     raise AssertionError("never finished")
@@ -159,3 +160,115 @@ def test_a_failure_never_moves_past_what_was_not_read(minutes: list[int], after:
     except BybitError:
         pass
     assert {f.exec_id for f in fills if f.ts <= through} <= stored or through == START
+
+
+# Late fills --------------------------------------------------------------------------------------
+
+
+class LateExchange(Exchange):
+    """Lists a fill only from `ts + delay` on; the clock is what `now` says."""
+
+    def __init__(self, fills: list[tuple[Fill, timedelta]], size: int = 100) -> None:
+        super().__init__([], size)
+        self.listed = fills
+        self.now = NOW
+
+    def read(self, start: datetime, end: datetime, max_pages: int) -> list[Fill] | None:
+        self.fills = [f for f, delay in self.listed if f.ts + delay <= self.now]
+        return super().read(start, end, max_pages)
+
+
+class Store:
+    """What the session and the database keep between rounds."""
+
+    def __init__(self, fills_through: datetime | None = START) -> None:
+        self.fills_through = fills_through
+        self.stored: set[str] = set()
+        self.cursor = walking.FillCursor()
+
+    def round(self, exchange: LateExchange, *, budget: int = 1) -> bool:
+        """One round; True when the walk reached its end."""
+        now = exchange.now
+        reached = self.cursor.start(self.fills_through, now)
+        for found, until in walking.walk(
+            exchange.read, reached, now, pages=lambda: exchange.pages, budget=budget
+        ):
+            self.stored |= {f.exec_id for f in found}
+            complete = self.cursor.complete(until)
+            self.fills_through = max(self.fills_through or complete, complete)
+            self.cursor.reached(until, now)
+            reached = until
+        return reached >= now
+
+
+@pytest.mark.parametrize("restart_after", [None, 5])
+def test_a_fill_listed_late_behind_a_catch_up_is_read(restart_after: int | None) -> None:
+    # A burst makes the walk take rounds. The fill just before it is listed 40 minutes late:
+    # after the first round passed its time, and over an hour before the catch-up ends.
+    late = fill(999_999, NOW - timedelta(minutes=5))
+    burst = spread(3_000, timedelta(minutes=4), NOW)
+    exchange = LateExchange(
+        [(f, timedelta()) for f in burst] + [(late, timedelta(minutes=40))], size=10
+    )
+    store = Store(NOW - timedelta(hours=2))
+    first = exchange.now
+    rounds = 0
+    while not store.round(exchange):
+        rounds += 1
+        assert store.fills_through is not None
+        assert store.fills_through <= first
+        if rounds == restart_after:
+            store.cursor = walking.FillCursor()
+            first = exchange.now + timedelta(minutes=5)
+        exchange.now += timedelta(minutes=5)
+    assert rounds >= 3
+    assert exchange.now - late.ts > walking.LATE_ROWS
+    for _ in range(40):
+        exchange.now += timedelta(minutes=5)
+        store.round(exchange)
+    assert store.stored == {f.exec_id for f, _ in exchange.listed}
+
+
+def test_a_one_round_walk_marks_its_end() -> None:
+    exchange = LateExchange([])
+    store = Store(NOW - timedelta(hours=2))
+    assert store.round(exchange)
+    assert store.fills_through == NOW
+
+
+def test_a_failed_save_moves_neither_the_mark_nor_the_place() -> None:
+    cursor = walking.FillCursor()
+    start = cursor.start(START, NOW)
+    cursor.complete(NOW - timedelta(days=20))  # the save that follows fails: nothing is recorded
+    assert cursor.start(START, NOW + timedelta(minutes=5)) == start
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    st.lists(st.tuples(st.integers(0, 28 * 24 * 60), st.integers(0, 60)), max_size=60),
+    st.integers(1, 5),
+    st.integers(1, 4),
+    st.lists(st.integers(1, 40), max_size=4),
+)
+def test_everything_listed_within_an_hour_is_stored_once_caught_up(
+    rows: list[tuple[int, int]], size: int, budget: int, restarts: list[int]
+) -> None:
+    """Fills up to an hour late, any budget, restarts at any round."""
+    base = NOW - timedelta(days=28)
+    listed = [
+        (fill(n, base + timedelta(minutes=minute)), timedelta(minutes=delay))
+        for n, (minute, delay) in enumerate(rows)
+    ]
+    exchange = LateExchange(listed, size)
+    store = Store(base - timedelta(days=1))
+    caught_up = 0
+    for n in range(1, 3_000):
+        if n in restarts:
+            store.cursor = walking.FillCursor()
+        caught_up = caught_up + 1 if store.round(exchange, budget=budget) else 0
+        if caught_up >= 3 and n > 40:
+            break
+        exchange.now += timedelta(minutes=5)
+    else:
+        raise AssertionError("never finished")
+    assert store.stored == {f.exec_id for f, d in listed if f.ts + d <= exchange.now}

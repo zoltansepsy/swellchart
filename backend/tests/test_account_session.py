@@ -370,6 +370,25 @@ def test_a_busy_hour_does_not_stop_the_fills(
     assert str(KEY) not in caplog.text
 
 
+def test_a_catch_up_holds_the_mark_at_its_first_round() -> None:
+    one = parse.fill(EXECUTION)
+    assert one is not None
+    world = World()
+    world.stream.refuse = [StreamError("connect")] * 100  # full rounds only
+    Executions(
+        world,
+        [replace(one, exec_id=str(n), ts=NOW - timedelta(seconds=n * 5)) for n in range(12_000)],
+    )
+    world.step(5)
+    first = world.now  # a moment after the first round began
+    for _ in range(2):  # the third round reads the last of it
+        world.next_full()
+    stored = {f.exec_id for found in world.store.named("fills") for f in found}
+    assert len(stored) == 12_000  # caught up
+    assert world.store.fills_through is not None
+    assert world.store.fills_through <= first
+
+
 def test_a_walk_that_ends_short_says_so_with_counts_only(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -401,7 +420,7 @@ def test_a_fee_rate_that_cannot_be_read_fails_nothing_else(
     assert world.fake.paths.count(WALLET) == reads + 1  # stream messages are still followed
     assert world.next_full() > 240
     asked = world.fake.paths.count("/v5/account/fee-rate")
-    for _ in range(3):
+    for _ in range(2):  # the third round reads the last of it
         world.next_full()
     assert world.fake.paths.count("/v5/account/fee-rate") > asked  # tried again within the hour
     world.fake.script.clear()
@@ -503,7 +522,7 @@ def test_an_old_read_that_cannot_be_renewed_says_no_stop_to_nobody() -> None:
 def test_slow_fills_do_not_keep_no_stop_from_being_said() -> None:
     world = without_a_stop()
     slow_fills(world, 90)
-    for _ in range(3):
+    for _ in range(2):  # the third round reads the last of it
         world.next_full()
     [(flag, _)] = world.store.flagged
     assert flag.flag == "no_stop"
