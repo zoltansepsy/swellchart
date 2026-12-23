@@ -3,6 +3,32 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · A 15 s wave search budget, not the spec's 5 s (#73)
+
+- **Decided.** `waves.search_budget_seconds` defaults to 15, so a live search starts narrowing its
+  beam at 7.5 s. The spec says 5 s (step 7).
+- **Why.** The backtester searches without a limit, so a live search with a narrowed beam gives
+  other counts than the ones that were measured. With 5 s, restarts on the production worker went
+  over the soft half: 4.76 s for 15m (335 medium pivots) and 2.74 s for 1d (569), both narrowed.
+- **Measured** on real BTCUSDT candles with default settings and no limit (6 vCPU development
+  server, shared): 15m 3.6-3.8 s, 1d 3.2-3.6 s, 1h 0.8 s, 4h 0.5-0.75 s, 1w 0.5-0.6 s, all five
+  about 9 s. The same machine with the old 5 s narrowed 15m after 215 of 335 pivots, where the
+  worker got through 167, and took 2.7 s to the worker's 4.8 s. So the worker is about 1.75 times
+  slower and needs about 6.5 s for a full 15m search: 15 s is a little over twice that, and the
+  soft point leaves about 15%. An ordinary bar takes about 1 s; only a restart comes near.
+- **What waits meanwhile.** A search runs in its instrument's dispatch lane, so that instrument's
+  other due timeframes and their plans and alerts follow it, lower timeframes first. At 00:00 UTC
+  four timeframes restart (five on Mondays): about 16 s on the worker by the measurement, 75 s if
+  every one used its whole budget. A close is only dropped for a newer one of its timeframe when
+  the lane is busy longer than a bar (15 minutes for 15m), so none is skipped. Feed polls and
+  health checks are separate scheduler jobs, so no feed turns stale; they share the interpreter,
+  which makes them slower during a search, not blocked. The search holds its own (instrument,
+  timeframe) advisory lock and an idle transaction on one of the pool's 5 connections.
+- **Changes it.** The worker narrowing again (it logs "wave search over budget") as history grows
+  or the engine does more work: a faster worker, a cheaper search, or a larger budget. A changed
+  default restarts every search once, as any settings change does. A budget saved in the settings
+  stays as saved.
+
 ## 2026-12-22 · Copilot drawer, Explain and palette questions (UI·9, #32)
 
 - **Nothing is sent until the user presses Send.** Explain and a question typed in the command palette fill the
@@ -407,7 +433,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   all five timeframes with nesting and FVGs: with every price after T replaced, the swings,
   counts, events and plans made by T don't change.
 - **The wave search's time budget does not apply in a replay** (its clock is frozen), so results
-  depend only on data and settings, not on machine load. Live searches that hit the 5 s budget
+  depend only on data and settings, not on machine load. Live searches that hit their budget
   are narrower than the replay's. The service also fixes `PYTHONHASHSEED`. A replay is
   deterministic.
 - **Chunks.** One per calendar year of the run's range, each with a warm-up of
@@ -1643,7 +1669,7 @@ does not. **This is not met.**
 - **Incremental search.** New confirmed pivots extend the stored beam. The search restarts from the
   anchors when the anchor set changes, the pivots it was built from changed (a revision; detected by
   a hash), the settings hash or engine version changed, or at the first run of a UTC day.
-- **Budget.** 5 s per instrument and timeframe for the whole search, as a hard limit. Past half of
+- **Budget.** 15 s (5 s until #73) per instrument and timeframe for the whole search, as a hard limit. Past half of
   it the beam narrows to 20 for the rest of the walk; past the whole budget it narrows to the shown
   5 and finalization reads only the first entries (best first, at least 5 per level), so the walk
   still reaches `as_of` and the search ends close to the budget. Merging and ranking count against
