@@ -98,8 +98,13 @@ describe('mutations', () => {
     })
     const { wrapper } = setup()
     const { result } = renderHook(() => useJournalPlan(), { wrapper })
-    await act(() => result.current.mutateAsync({ id: 101, body: { taken: true } }))
-    expect(calls[0]?.body).toEqual({ taken: true })
+    const key = 'd1b2c3d4-0000-4000-8000-000000000001'
+    await act(() => result.current.mutateAsync({ id: 101, body: { taken: true }, key }))
+    expect(calls[0]).toEqual({
+      method: 'POST',
+      path: `/plans/101/journal?key=${key}`,
+      body: { taken: true },
+    })
   })
 
   it('reads the plans again after a 409', async () => {

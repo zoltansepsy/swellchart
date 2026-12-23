@@ -152,7 +152,8 @@ export function useDismissPlan() {
 export function useJournalPlan() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, body }: { id: number; body: JournalIn }) => postJournal(id, body),
+    mutationFn: ({ id, body, key }: { id: number; body: JournalIn; key: string }) =>
+      postJournal(id, body, key),
     networkMode: 'always',
     onSuccess: (plan) => storePlan(client, plan),
     onError: (error, { id }) => reloadAfterError(client, id, error),

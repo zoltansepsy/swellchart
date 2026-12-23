@@ -32,13 +32,18 @@ const BUSY = 'aria-disabled:opacity-50'
 /** The API's sentence, or, when no clear answer came, that the write may have happened. */
 function failureText(error: Error, dismissing: boolean): string {
   if (error instanceof ApiError && error.status < 500) return errorMessage(error)
-  const [done, what, again] = dismissing
-    ? ['the plan may have been dismissed', 'the plan', 'trying again']
-    : ['this may have been saved', 'the journal', 'saving again']
+  const done = dismissing ? 'the plan may have been dismissed' : 'this may have been saved'
   const lost = `No clear answer came from the server, so ${done}.`
+  if (dismissing) {
+    return notReloaded.has(error)
+      ? `${lost} It could not be reloaded: reload the page and check the plan before trying again.`
+      : `${lost} Check the plan above before trying again.`
+  }
+  // The form keeps its key while the content is the same, so the API stores it once.
+  const safe = `${lost} Saving again is safe: the same entry is stored once.`
   return notReloaded.has(error)
-    ? `${lost} It could not be reloaded: reload the page and check ${what} before ${again}.`
-    : `${lost} Check ${what} above before ${again}.`
+    ? `${safe} It could not be reloaded: reload the page to check the journal.`
+    : safe
 }
 
 /** What happened to a plan under an open form. */
@@ -240,10 +245,10 @@ export function PlanActions({
           mode={open}
           decimals={decimals}
           pending={journal.isPending}
-          onSave={(body) =>
+          onSave={(body, key) =>
             once(() =>
               journal.mutate(
-                { id: plan.id, body },
+                { id: plan.id, body, key },
                 { onSuccess: succeeded(open), onSettled: release },
               ),
             )
@@ -334,7 +339,7 @@ function JournalForm({
   mode: JournalMode
   decimals: number
   pending: boolean
-  onSave: (body: Extract<ReturnType<typeof journalBody>, { ok: true }>['body']) => void
+  onSave: (body: Extract<ReturnType<typeof journalBody>, { ok: true }>['body'], key: string) => void
   onCancel: () => void
 }) {
   const id = useId()
@@ -342,6 +347,8 @@ function JournalForm({
   const [notes, setNotes] = useState('')
   const [problem, setProblem] = useState<{ field: 'price' | 'notes'; message: string } | null>(null)
   const form = useRef<HTMLFormElement>(null)
+  // The key of the entry last sent, with what it said.
+  const sent = useRef<{ content: string; key: string } | null>(null)
   // The text whose far-from-the-entry price was asked about; editing it asks again.
   const [asked, setAsked] = useState<string | null>(null)
   const parsed = mode === 'note' ? null : parsePrice(price)
@@ -369,7 +376,12 @@ function JournalForm({
       setAsked(price)
       return
     }
-    onSave(result.body)
+    // The same entry goes again under its key; an edited one is a new entry. `taken` is left out:
+    // a note's follows the plan's status, which can change while the answer is missing.
+    const { body } = result
+    const content = JSON.stringify([body.fill_price, body.exit_price, body.notes])
+    if (sent.current?.content !== content) sent.current = { content, key: crypto.randomUUID() }
+    onSave(body, sent.current.key)
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
