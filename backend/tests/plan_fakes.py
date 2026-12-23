@@ -228,6 +228,27 @@ def draft(setup: Setup | None = None, **ctx: object) -> PlanDraft:
     return result
 
 
+def btc_draft(as_of: datetime) -> PlanDraft:
+    """A long plan on BTC's price scale, made at `as_of`: for a world whose candles, counts and
+    plans share one time and one scale."""
+    s = snapshot(Pattern.IMPULSE, Direction.UP, [90_000, 99_000, 93_600], t0=as_of - 3 * HOUR)
+    setup = Setup(
+        s,
+        SetupType.WAVE_3,
+        Side.LONG,
+        EntryKind.LIMIT,
+        93_438.0,
+        (91_926.0, 94_500.0),
+        "rule",
+        90_000.0,
+        "start of wave 1",
+        (Zone(102_300.0, 102_900.0, ("3 = 1.618 × 1",), 2.5),),
+        2,
+        3,
+    )
+    return draft(setup, as_of=as_of, basis=Basis(0.0, as_of), last_close=95_000.0)
+
+
 class FakeScenarios:
     """The two `ScenarioStore` reads the plans step makes."""
 
