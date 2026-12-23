@@ -37,7 +37,7 @@ from swellchart.api.analysis import (
 from swellchart.api.auth import UserDep
 from swellchart.api.calibrated import CalibratorDep
 from swellchart.api.gaps import NowDep, StatsCacheDep
-from swellchart.api.plans import PlanStoreDep, UserStoreDep
+from swellchart.api.plans import AccountReaderDep, PlanStoreDep, UserStoreDep
 from swellchart.api.sizing import PerpReaderDep, get_perp_facts
 from swellchart.copilot.agent import HISTORY_TURNS, Copilot, TurnInput, TurnResult
 from swellchart.copilot.model import (
@@ -108,6 +108,7 @@ def get_copilot_data(
     stats: StatsCacheDep,
     now: NowDep,
     as_of: AsOfReaderDep,
+    account: AccountReaderDep,
     calibrator: CalibratorDep,
 ) -> CopilotData:
     return CopilotData(
@@ -122,6 +123,7 @@ def get_copilot_data(
         stats,
         now,
         as_of,
+        account,
         calibrator,
     )
 

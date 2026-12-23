@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -17,8 +18,9 @@ from swellchart.copilot.tools import TOOL_PARAMS, input_model
 from swellchart.domain import ScenarioEventType, Timeframe
 from swellchart.waves.lifecycle import EventRow
 from swellchart.waves.store import MemoryScenarioStore
+from tests.account_figure_fakes import worked_positions
 from tests.conftest import ADMIN_ID, TRADER_ID, MemoryUserSettingsStore
-from tests.copilot_fakes import NOW, World, copilot_world, iso
+from tests.copilot_fakes import NOW, World, connect_account, copilot_world, iso
 from tests.data_fakes import BINANCE, CME_BTC, MemoryCandleStore, minute_bars
 from tests.plan_fakes import THRUST_AS_OF, thrust_draft
 
@@ -32,6 +34,7 @@ NAMES = {
     "get_trade_plan",
     "list_plans",
     "get_candles",
+    "get_account_summary",
     "compute_sizing",
 }
 
@@ -469,3 +472,113 @@ def test_cme_gaps_in_another_markets_result_say_how_late_the_cme_feed_is(world: 
     assert "cme_data_delay" not in run(world, "list_gaps", {"instrument": KEY})
     other = run(world, "list_scenarios", {"instrument": KEY, "timeframe": "15m"})
     assert "cme_data_delay" not in other
+
+
+# The Bybit account --------------------------------------------------------------------------------
+
+
+def test_the_account_summary(world: World) -> None:
+    connect_account(world, read_at=NOW - timedelta(minutes=3))
+    out = run(world, "get_account_summary", {})
+    assert set(out) == {
+        "connected",
+        "status",
+        "old",
+        "last_sync_at",
+        "last_sync_age",
+        "equity",
+        "margin_mode",
+        "fees",
+        "positions",
+        "portfolio",
+    }
+    assert (out["connected"], out["status"], out["old"], out["last_sync_age"]) == (
+        True,
+        "ok",
+        False,
+        "3 minutes",
+    )
+    assert out["equity"] == {
+        "in_use": "manual",
+        "in_use_usd": 10_000.0,
+        "problem": None,
+        "bybit_usd": 20_000.0,
+        "manual_usd": 10_000.0,
+        "bybit_age": "3 minutes",
+    }
+    assert out["fees"] == {"maker_pct": 0.0002, "taker_pct": 0.00055, "in_use_pct": 0.00055}
+    btc, eth, sol = out["positions"]
+    assert (btc["symbol"], btc["stop"], btc["stop_covers_all"], btc["risk_basis"]) == (
+        "BTCUSDT",
+        93_000.0,
+        True,
+        "stop",
+    )
+    assert btc["risk_usd"] == pytest.approx(212.2)
+    assert (eth["risk_basis"], sol["margin_usd"]) == ("liquidation", 150.0)
+    # Armed: the trader's one plan counts by its own risk, beside the positions.
+    assert out["portfolio"]["positions_risk_usd"] == pytest.approx(1_071.825)
+    assert out["portfolio"]["total_risk_usd"] == pytest.approx(
+        out["portfolio"]["plans_risk_usd"] + 1_071.825
+    )
+    text = json.dumps(out)
+    for hidden in ("my secret label", "read_only", "ip_bound", "key_", "account_id", "coins"):
+        assert hidden not in text, hidden
+
+
+def test_the_account_summary_when_old_or_without_a_limit(world: World) -> None:
+    connect_account(
+        world,
+        read_at=NOW - timedelta(hours=2),
+        positions=worked_positions(NOW, eth_auto_add=True),
+    )
+    out = run(world, "get_account_summary", {})
+    assert (out["old"], out["last_sync_age"], out["equity"]["bybit_age"]) == (
+        True,
+        "2 hours",
+        "2 hours",
+    )
+    assert out["positions"][1]["risk_usd"] is None
+    assert (out["portfolio"]["unlimited"], out["portfolio"]["total_risk_usd"]) == (True, None)
+    assert "Positions as read on" in out["portfolio"]["warning"]
+
+
+def test_the_account_summary_without_a_connection(world: World) -> None:
+    out = run(world, "get_account_summary", {})
+    assert out == {
+        "connected": False,
+        "equity": {
+            "in_use": "manual",
+            "in_use_usd": 10_000.0,
+            "problem": None,
+            "manual_usd": 10_000.0,
+        },
+        "note": "No Bybit account is connected.",
+    }
+
+
+def test_the_account_summary_is_the_askers_only(world: World) -> None:
+    connect_account(world)
+    admin = run(world, "get_account_summary", {}, world.admin)
+    assert admin["connected"] is False
+
+
+@pytest.mark.parametrize(
+    ("answer", "passes"),
+    [
+        ("The taker fee is 0.055%.", True),
+        ("Leverage is 10x and the position risks $212.20 on 0.1 BTC.", True),
+        ("Your open positions risk $1,071.83, 6.4% of equity.", False),
+        ("The position risks $500.", False),
+    ],
+)
+def test_the_accounts_figures_support_numbers(world: World, answer: str, passes: bool) -> None:
+    connect_account(world, positions=[replace(worked_positions(NOW)[0], leverage=Decimal(10))])
+    pool = NumberPool()
+    pool.add_json(run(world, "get_account_summary", {}))
+    assert (check(answer, pool) == []) is passes, check(answer, pool)
+
+
+def test_the_prompt_says_what_the_copilot_must_never_say_about_the_account() -> None:
+    assert "Never tell the user to open, close, add to or reduce a position" in SYSTEM_PROMPT
+    assert "say so and estimate nothing" in SYSTEM_PROMPT
