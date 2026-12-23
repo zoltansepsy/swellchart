@@ -33,6 +33,7 @@ from tests.conftest import ADMIN_ID, TRADER_ID
 from tests.data_fakes import BINANCE, BYBIT, CME_BTC
 
 OTHER = uuid4()
+LATE = timedelta(hours=8)
 
 
 def followers(*pairs: tuple[int, UUID]) -> dict[int, frozenset[UUID]]:
@@ -372,3 +373,61 @@ def test_a_trailing_stop_is_named() -> None:
     assert "position has no stop." in plain.message
     for reason in (AccountReason.NOT_READ_ONLY, AccountReason.CAN_WITHDRAW):
         assert "Delete this key at Bybit now." in messages.ACCOUNT_REASONS[reason]
+
+
+FOUND = NOW  # Tuesday 2026-12-22 13:05 UTC
+
+
+def timed_gap(action: str, **times: datetime | None) -> list[str]:
+    """The messages of a gap event carrying these times, to a member in UTC and one in Budapest."""
+    ctx = gap_context(recipient(), recipient(ADMIN_ID, admin=True, timezone="Europe/Budapest"))
+    e = gap_event(1, action)
+    extra = {k: None if v is None else v.isoformat() for k, v in times.items()}
+    drafts = drafts_for_events([replace(e, payload={**e.payload, **extra})], ctx)
+    by_user = {d.user_id: d.message for d in drafts}
+    return [by_user[TRADER_ID], by_user[ADMIN_ID]]
+
+
+def test_a_gap_alert_says_when_it_filled_in_each_members_time_zone() -> None:
+    utc, budapest = timed_gap("filled", filled_at=FOUND - timedelta(hours=8, minutes=2))
+    assert "\nFilled 05:03 UTC, found about 8 h later: the data arrived late.\n" in utc
+    assert "\nFilled 06:03 CET, found about 8 h later: the data arrived late.\n" in budapest
+    utc, _ = timed_gap("partial", entered_at=FOUND - timedelta(hours=14))
+    assert "Entered 21 Dec 23:05 UTC, found about 14 h later" in utc
+    utc, _ = timed_gap("formed", formed_at=FOUND - timedelta(minutes=59))
+    assert "\nFormed 12:06 UTC.\n" in utc
+    assert "arrived late" not in utc
+
+
+def test_a_gap_event_without_the_time_keeps_the_old_text() -> None:
+    plain = timed_gap("filled")
+    assert plain == timed_gap("filled", filled_at=None)
+    assert plain[0] == plain[1]
+    assert "Filled " not in plain[0].split("</b>")[1]
+
+
+def test_a_scenario_alert_names_its_bar_only_when_it_is_read_late() -> None:
+    ctx = scenario_context()
+    fresh = scenario_event(1, "invalidated")
+    [on_time] = drafts_for_events([fresh], ctx)[:1]
+    assert "Bar of" not in on_time.message
+    late = replace(fresh, ts=datetime.fromisoformat(str(fresh.payload["as_of"])) + LATE)
+    [delayed] = drafts_for_events([late], ctx)[:1]
+    assert "Bar of " in delayed.message
+    assert "found about 8 h later: the data arrived late." in delayed.message
+
+
+def test_the_stale_text_says_what_delay_is_normal() -> None:
+    ctx = context([recipient(ADMIN_ID, admin=True)])
+    e = health_event(1, "stale")
+    for seconds, normal in (
+        (None, False),
+        (60, False),
+        (28_800, True),
+    ):
+        event = replace(e, payload={**e.payload, "delay_seconds": seconds})
+        [d] = drafts_for_events([event], ctx)
+        assert ("This data normally arrives about 8 h late. " in d.message) is normal
+    old = replace(e, payload={**e.payload, "last_bar_close": "2026-12-21T12:58:00+00:00"})
+    [d] = drafts_for_events([old], ctx)
+    assert "No bar since 21 Dec 12:58 UTC." in d.message
