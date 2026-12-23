@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 import polars as pl
 
-from swellchart.data.exchanges import FeedError
+from swellchart.data.exchanges import FeedError, FeedUnavailable
 from swellchart.data.frame import CANDLE_COLUMNS, Instrument, conform
 from swellchart.data.hours import TradingHours, trading_hours_for
 from swellchart.data.quality import (
@@ -70,9 +70,18 @@ class RepairResult:
     holes: list[HoleRange]  # the holes that remain
     # The ingests the re-fetches caused: dispatch their closed() and rechecked like any ingest.
     ingests: tuple[IngestResult, ...] = ()
-    # With `keep_going`: the first re-fetch that failed. Its minutes are neither filled nor
-    # recorded, so the next run asks for them again.
-    failure: FeedError | None = None
+    # With `keep_going`: the re-fetches that failed, in the order tried. Their minutes are neither
+    # filled nor recorded, so a later run asks for them again.
+    failures: tuple[tuple[HoleRange, FeedError], ...] = ()
+    gave_up: bool = False  # too many failed: the ranges after the last one were not tried
+
+    @property
+    def failure(self) -> FeedError | None:
+        """The one to report: the first permanent error, as it will not pass by itself, else the
+        first."""
+        errors = [error for _, error in self.failures]
+        permanent = (e for e in errors if not isinstance(e, FeedUnavailable))
+        return next(permanent, errors[0] if errors else None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -448,6 +457,7 @@ class CandleService:
         hours: TradingHours | None = None,
         now: datetime | None = None,
         keep_going: bool = False,
+        start_after: datetime | None = None,
     ) -> RepairResult:
         """Re-fetch the missing minutes of [start, end) once; returns the holes that remain and
         the ingests of the re-fetched bars (their changes must reach the pipeline).
@@ -460,9 +470,12 @@ class CandleService:
         grid that starts at 11:00:25 matches no stored bar: every minute would look missing.
 
         A failing re-fetch raises, and nothing is recorded. With `keep_going` the other ranges are
-        still fetched and recorded, and the first error is returned as `failure`: one range an
+        still fetched and recorded, and the errors are returned as `failures`: one range an
         exchange keeps failing on does not block the rest. It gives up after a few failures, as
-        the exchange is then probably down."""
+        the exchange is then probably down.
+
+        Ranges starting after `start_after` are fetched first, then the others, both oldest first:
+        ranges that always fail cannot keep the newer ones waiting."""
         if instrument.key not in self._settings.hole_check_instruments:
             return RepairResult([])
         hours = hours or trading_hours_for(instrument)
@@ -484,15 +497,20 @@ class CandleService:
             return RepairResult(self._remaining(instrument, span))
         ingests: list[IngestResult] = []
         fetched_ranges: list[HoleRange] = []
-        failures: list[FeedError] = []
-        for rng in to_ranges(to_fetch):
+        failures: list[tuple[HoleRange, FeedError]] = []
+        gave_up = False
+        ranges = to_ranges(to_fetch)
+        if start_after is not None:
+            ranges.sort(key=lambda r: r.start <= start_after)  # stable: each half stays in order
+        for rng in ranges:
             try:
                 fetched = refetch(instrument, rng.start, rng.end)
             except FeedError as exc:
                 if not keep_going:
                     raise
-                failures.append(exc)
+                failures.append((rng, exc))
                 if len(failures) == _MAX_FAILED_RANGES:
+                    gave_up = True
                     break
                 continue
             fetched_ranges.append(rng)
@@ -507,7 +525,8 @@ class CandleService:
         return RepairResult(
             self._remaining(instrument, span),
             tuple(ingests),
-            failures[0] if failures else None,
+            tuple(failures),
+            gave_up,
         )
 
     def _missing(

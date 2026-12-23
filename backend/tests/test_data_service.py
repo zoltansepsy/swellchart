@@ -8,7 +8,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from swellchart.data.exchanges import FeedUnavailable
+from swellchart.data.exchanges import FeedError, FeedUnavailable
 from swellchart.data.frame import Instrument, empty_candles
 from swellchart.data.quality import HoleRange
 from swellchart.data.resample import resample
@@ -239,7 +239,87 @@ def test_keep_going_gives_up_when_the_exchange_is_down() -> None:
     down = FailingAt(set(), set(range(10)))
     result = svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, down, now=NOW, keep_going=True)
     assert result.failure is not None
+    assert result.gave_up
+    assert len(result.failures) == 3
     assert len(down.calls) == 3
+
+
+def minutes(calls: list[tuple[datetime, datetime]]) -> list[int]:
+    return [(start - T0) // MIN for start, _ in calls]
+
+
+def test_ranges_that_always_fail_do_not_keep_the_newer_ones_waiting() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, with_gaps(1, 3, 5, 7, 9, n=12), now=NOW)
+    end = T0 + 12 * MIN
+    first = svc.repair_holes(
+        BINANCE, T0, end, FailingAt({7, 9}, {1, 3, 5}), now=NOW, keep_going=True
+    )
+    assert first.gave_up
+    assert not first.ingests  # the newer ones were not reached
+
+    again = FailingAt({7, 9}, {1, 3, 5})
+    last_failed = first.failures[-1][0].start
+    second = svc.repair_holes(
+        BINANCE, T0, end, again, now=NOW, keep_going=True, start_after=last_failed
+    )
+    assert minutes(again.calls) == [7, 9, 1, 3, 5]
+    assert [i.stored for i in second.ingests] == [1, 1]
+    assert second.gave_up
+    assert not store.holes.get(BINANCE.id)
+
+
+@pytest.mark.parametrize(("after", "order"), [(3, [5, 7, 1, 3]), (7, [1, 3, 5, 7])])
+def test_the_ranges_after_start_after_come_first_and_the_rest_follow(
+    after: int, order: list[int]
+) -> None:
+    svc, _ = service()
+    svc.ingest(BINANCE, with_gaps(1, 3, 5, 7), now=NOW)
+    refetch = Refetcher({1, 3, 5, 7})
+    result = svc.repair_holes(
+        BINANCE, T0, T0 + 10 * MIN, refetch, now=NOW, start_after=T0 + after * MIN
+    )
+    assert minutes(refetch.calls) == order
+    assert result.failures == ()
+    assert not result.gave_up
+
+
+def test_a_permanent_error_is_the_one_reported() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, with_gaps(1, 3, 5), now=NOW)
+    supply = Refetcher({5})
+
+    def refetch(instrument: Instrument, start: datetime, end: datetime) -> pl.DataFrame:
+        if start == T0 + 1 * MIN:
+            raise FeedUnavailable("busy")
+        if start == T0 + 3 * MIN:
+            raise FeedError("bad symbol")
+        return supply(instrument, start, end)
+
+    result = svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, refetch, now=NOW, keep_going=True)
+    assert [(r.start, str(e)) for r, e in result.failures] == [
+        (T0 + 1 * MIN, "busy"),
+        (T0 + 3 * MIN, "bad symbol"),
+    ]
+    assert str(result.failure) == "bad symbol"
+    assert not result.gave_up
+    assert [i.stored for i in result.ingests] == [1]  # minute 5
+    assert T0 + 5 * MIN in store.frame(BINANCE, Timeframe.M1)["ts_open"].to_list()
+
+
+def test_a_permanent_error_without_keep_going_raises_at_once_and_records_nothing() -> None:
+    svc, store = service()
+    svc.ingest(BINANCE, with_gaps(2, 5), now=NOW)
+    calls: list[datetime] = []
+
+    def refetch(instrument: Instrument, start: datetime, end: datetime) -> pl.DataFrame:
+        calls.append(start)
+        raise FeedError("bad symbol")
+
+    with pytest.raises(FeedError, match="bad symbol"):
+        svc.repair_holes(BINANCE, T0, T0 + 10 * MIN, refetch, now=NOW)
+    assert len(calls) == 1
+    assert not store.holes.get(BINANCE.id)
 
 
 def test_both_ends_of_the_window_are_cut_to_the_minute() -> None:

@@ -242,6 +242,56 @@ def test_a_range_that_fails_does_not_keep_the_repaired_bars_from_the_pipeline(
     assert [b.as_of for b in rig.run_lane(BINANCE.key, NOW + 60 * MIN)][:1] == [T0 + 15 * MIN]
 
 
+def test_repair_logs_every_failed_range_and_raises_the_permanent_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = build(both(T0 - timedelta(hours=2), 240))
+    rig.exchanges[BINANCE.key].hidden_once = {T0 + 2 * MIN, T0 + 4 * MIN, T0 + 7 * MIN}
+    rig.poll(BINANCE.key)
+    feed = rig.feeds[BINANCE.key]
+
+    def refetch(instrument: Instrument, start: datetime, end: datetime) -> pl.DataFrame:
+        if start == T0 + 2 * MIN:
+            raise FeedUnavailable("busy")
+        if start == T0 + 4 * MIN:
+            raise FeedError("bad symbol")
+        raise FeedError("bad request")
+
+    monkeypatch.setattr(feed, "refetch", refetch)
+    caplog.clear()
+    with caplog.at_level("WARNING"), pytest.raises(FeedError, match="bad symbol"):
+        feed.repair(NOW)
+    logged = [(r.levelname, r.getMessage().rsplit(": ", 1)[1]) for r in caplog.records]
+    assert logged == [("WARNING", "busy"), ("ERROR", "bad request")]
+
+
+def test_a_repair_that_gave_up_starts_the_next_one_after_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rig = build(both(T0 - timedelta(hours=2), 240))
+    rig.exchanges[BINANCE.key].hidden_once = {T0 + m * MIN for m in (2, 4, 6, 9)}
+    rig.poll(BINANCE.key)
+    feed = rig.feeds[BINANCE.key]
+    refetch = feed.refetch
+    asked: list[int] = []
+
+    def old_ones_fail(instrument: Instrument, start: datetime, end: datetime) -> pl.DataFrame:
+        asked.append((start - T0) // MIN)
+        if start < T0 + 9 * MIN:
+            raise FeedUnavailable("svc error")
+        return refetch(instrument, start, end)
+
+    monkeypatch.setattr(feed, "refetch", old_ones_fail)
+    with pytest.raises(FeedUnavailable):
+        feed.repair(NOW)
+    assert asked == [2, 4, 6]
+    asked.clear()
+    with pytest.raises(FeedUnavailable):
+        feed.repair(NOW)
+    assert asked == [9, 2, 4, 6]
+    assert T0 + 9 * MIN in rig.store.frame(BINANCE, Timeframe.M1)["ts_open"].to_list()
+
+
 def _spike_rig(bybit_spike: bool) -> Rig:
     start = T0 - timedelta(minutes=30)
     binance = minute_bars(start, [(100, 100.5, 99.5, 100)] * 120)

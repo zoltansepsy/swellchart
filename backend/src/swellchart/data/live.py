@@ -124,6 +124,9 @@ class CryptoFeed:
         self._clock = clock
         self._sleep = sleep
         self._spread = spread
+        # Where the last repair gave up: the next one starts after it. In memory only, so a
+        # restart begins with the oldest again.
+        self._holes_after: datetime | None = None
 
     def poll(self, now: datetime) -> PollReport:
         """One minute's poll. A transient refusal is tried again, at most twice and not late in
@@ -209,15 +212,27 @@ class CryptoFeed:
     def repair(self, now: datetime) -> list[HoleRange]:
         """Re-fetch, once, the missing minutes of the trailing window; returns the holes left.
         A range that could not be fetched raises, but only after the others are stored,
-        recorded and dispatched."""
+        recorded and dispatched; a permanent error before a transient one."""
         window = timedelta(hours=self._settings.hole_check_hours)
         repaired = self._service.repair_holes(
-            self.instrument, now - window, now, self.refetch, now=now, keep_going=True
+            self.instrument,
+            now - window,
+            now,
+            self.refetch,
+            now=now,
+            keep_going=True,
+            start_after=self._holes_after,
         )
+        self._holes_after = repaired.failures[-1][0].start if repaired.gave_up else None
         for ingest in repaired.ingests:
             self._sink.submit_result(ingest, now)
         if repaired.holes:
             log.info("%s: %d hole ranges remain", self.instrument.key, len(repaired.holes))
+        for rng, error in repaired.failures:
+            if error is repaired.failure:  # raised below, and logged by the job
+                continue
+            level = logging.WARNING if isinstance(error, FeedUnavailable) else logging.ERROR
+            log.log(level, "%s: %s to %s: %s", self.instrument.key, rng.start, rng.end, error)
         if repaired.failure is not None:
             raise repaired.failure
         return repaired.holes
