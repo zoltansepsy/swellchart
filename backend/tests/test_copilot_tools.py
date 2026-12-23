@@ -438,3 +438,33 @@ def test_a_late_market_says_so_in_every_market_tool(world: World) -> None:
         pool.add_json(got)
         assert check("CME data is about 8 hours late", pool) == []
     assert "data_delay" not in run(world, "list_gaps", {"instrument": KEY})
+
+
+def test_cme_gaps_in_another_markets_result_say_how_late_the_cme_feed_is(world: World) -> None:
+    calls = [
+        ("get_analysis_summary", {"instrument": KEY}),
+        ("get_scenario", {"id": world.ids["scenario"]}),
+        ("list_scenarios", {"instrument": KEY, "timeframe": "1d"}),
+    ]
+    plan_id = world.ids["trader_armed"]
+    stored = world.plans.plans[plan_id]
+    target = replace(
+        stored.draft.targets[0], confluence=("CME gap fill target, 2025-03-03 (gap 4512)",)
+    )
+    world.plans.plans[plan_id] = replace(stored, draft=replace(stored.draft, targets=(target,)))
+    calls += [("get_trade_plan", {"id": plan_id}), ("list_plans", {})]
+    for name, args in calls:
+        assert "cme_data_delay" not in run(world, name, args), name
+    market = world.data.market
+    assert isinstance(market, MemoryCandleStore)
+    market.record_bar(CME_BTC.id, NOW, timedelta(minutes=15), NOW, timedelta(hours=8))
+    for name, args in calls:
+        got = run(world, name, args)
+        assert got["cme_data_delay"].startswith("about 8 h late"), name
+        assert "data_delay" not in got
+        said = next(t for t in TOOL_PARAMS if t["name"] == name)["description"]
+        assert "cme_data_delay" in said
+    # A spot series' own gaps are not CME's, and a result without a CME gap says nothing.
+    assert "cme_data_delay" not in run(world, "list_gaps", {"instrument": KEY})
+    other = run(world, "list_scenarios", {"instrument": KEY, "timeframe": "15m"})
+    assert "cme_data_delay" not in other
