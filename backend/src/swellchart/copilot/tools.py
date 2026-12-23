@@ -175,6 +175,12 @@ _MOVING = (
 )
 
 
+_BEYOND = (
+    " distance_beyond_invalidation_pct of a gap in gaps_beyond is measured from the "
+    "invalidation level, not from the latest price."
+)
+
+
 def _tool(
     name: str, description: str, properties: dict[str, Any], required: list[str]
 ) -> dict[str, Any]:
@@ -194,7 +200,7 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "count and its alternatives) with score, relative confidence, invalidation and targets, "
         "how the timeframes nest, conflicts between timeframes, open gaps inside target zones "
         "and the invalidation ladder. Start here for questions about wave counts. instrument is "
-        "a key such as BTCUSDT@binance-spot.",
+        "a key such as BTCUSDT@binance-spot." + _BEYOND,
         {"instrument": _STRING},
         ["instrument"],
     ),
@@ -202,14 +208,14 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "get_scenario",
         "One wave count by id (such as btcusdt-binance-spot-1d-000123): its latest snapshot "
         "with waves, invalidation, targets and score breakdown, its last 5 snapshots, its last "
-        "20 events and its place in the tree of nested counts.",
+        "20 events and its place in the tree of nested counts." + _BEYOND,
         {"id": _STRING},
         ["id"],
     ),
     _tool(
         "list_scenarios",
         "The current wave counts of one instrument and timeframe, best first. Rank 1 is the "
-        "leading count; the others are alternatives.",
+        "leading count; the others are alternatives." + _BEYOND,
         {"instrument": _STRING, "timeframe": _enum("15m", "1h", "4h", "1d", "1w")},
         ["instrument", "timeframe"],
     ),
@@ -225,7 +231,8 @@ TOOL_PARAMS: list[dict[str, Any]] = [
     _tool(
         "get_gap_stats",
         "How often an instrument's gaps have filled (Kaplan–Meier): fill rates at 24 hours, 7, "
-        "30 and 90 days and to date, with sample sizes, split by kind, tier and timeframe.",
+        "30 and 90 days and to date, with sample sizes, split by kind, tier and timeframe, and "
+        "the median time to fill.",
         {"instrument": _STRING, "kind": _enum(*(k.value for k in GapKind))},
         ["instrument"],
     ),
@@ -263,7 +270,8 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "BTCUSDT@bybit-perp, from the app's sizing service and the asking user's risk settings. "
         "Long when stop is below entry, short when above. equity (USD), risk_pct (a fraction of "
         "equity: 0.01 = 1%) and leverage_cap override the user's settings for this calculation "
-        "only. Nothing is saved.",
+        "only. fees_and_slippage_usd holds both fees and the slippage at the stop. Nothing is "
+        "saved.",
         {
             "entry": _NUMBER,
             "stop": _NUMBER,
@@ -342,7 +350,7 @@ def _gaps(ctx: ToolContext, i: ListGapsIn) -> object:
 
 def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:
     d = ctx.data
-    return gap_stats(
+    out = gap_stats(
         _=ctx.member,
         reader=d.gaps,
         market=d.market,
@@ -351,7 +359,29 @@ def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:
         cache=d.stats_cache,
         instrument=[i.instrument],
         kind=[i.kind] if i.kind else None,
-    )
+    ).model_dump(mode="json", exclude_none=True)
+    # Times in words: a model handed seconds quotes seconds.
+    for group in out["groups"]:
+        median = group.pop("median_seconds", None)
+        if median is not None:
+            group["median_time_to_fill"] = _duration(median)
+        for rate in group["rates"]:
+            seconds = rate.pop("seconds", None)  # a fixed horizon is named by `horizon`
+            if rate["horizon"] == "to_date" and seconds is not None:
+                rate["longest_followed"] = _duration(seconds)
+    return out
+
+
+def _duration(seconds: int) -> str:
+    """ "45 minutes", "20 hours" or "16.7 days": one decimal when not whole."""
+    if seconds < 90 * 60:
+        value, unit = seconds / 60, "minute"
+    elif seconds < 48 * 3600:
+        value, unit = seconds / 3600, "hour"
+    else:
+        value, unit = seconds / 86_400, "day"
+    text = f"{value:.1f}".removesuffix(".0")
+    return f"{text} {unit}" if text == "1" else f"{text} {unit}s"
 
 
 def _near_levels(plan: PlanOut) -> PlanOut:
@@ -491,10 +521,25 @@ def _round(value: object) -> object:
     return value
 
 
+def _clear_names(value: object, *, beyond: bool = False) -> object:
+    """Names that say what a figure is, where the API's short ones misled the model."""
+    if isinstance(value, list | tuple):
+        return [_clear_names(v, beyond=beyond) for v in value]
+    if not isinstance(value, dict):
+        return value
+    names = {"fees_usd": "fees_and_slippage_usd"}
+    if beyond:
+        names["distance_pct"] = "distance_beyond_invalidation_pct"
+    return {
+        names.get(k, k): _clear_names(v, beyond=beyond or k == "gaps_beyond")
+        for k, v in value.items()
+    }
+
+
 def _jsonable(result: object) -> object:
     if isinstance(result, BaseModel):
         result = result.model_dump(mode="json", exclude_none=True)
-    return _round(result)
+    return _round(_clear_names(result))
 
 
 def _detail(detail: object) -> str:
