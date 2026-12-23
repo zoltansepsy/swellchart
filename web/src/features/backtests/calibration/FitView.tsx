@@ -49,7 +49,7 @@ function Report({ fit, report }: { fit: FitDetail; report: FitReport }) {
   const calibration = useCalibration()
   const [choice, setChoice] = useState<ApplyChoice | null>(null)
   const open = (weights: boolean) => {
-    if (calibration.data) setChoice({ weights, seen: calibration.data })
+    if (calibration.data) setChoice({ weights, seen: calibration.data, openedAt: Date.now() })
   }
   const loading = !calibration.data
   return (

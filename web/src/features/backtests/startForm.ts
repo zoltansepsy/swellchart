@@ -1,10 +1,19 @@
-import type { Backtest, BacktestIn, RangeIn } from '@/lib/backtests'
+import type { Backtest, BacktestIn, BacktestStatus, RangeIn } from '@/lib/backtests'
 import { lastDay } from '@/lib/backtests'
 import type { Timeframe } from '@/lib/contract'
 
 /** Shortest first, as they are shown. */
 export const TIMEFRAME_ORDER: readonly Timeframe[] = ['15m', '1h', '4h', '1d', '1w']
 export const DEFAULT_FROM = '2018-01-01'
+
+/** A run's status in words, as the badge shows it (a succeeded run has "finished"). */
+export const STATUS_WORDS: Record<BacktestStatus, string> = {
+  queued: 'queued',
+  running: 'running',
+  succeeded: 'finished',
+  failed: 'failed',
+  cancelled: 'cancelled',
+}
 
 export const inOrder = (timeframes: readonly Timeframe[]) =>
   TIMEFRAME_ORDER.filter((tf) => timeframes.includes(tf))
@@ -46,6 +55,7 @@ export function initialValues(
   analysed: readonly Timeframe[],
   equity: number | null,
   now: number,
+  backfillStart: string,
 ): StartValues {
   const all = inOrder(analysed)
   const without15m = all.filter((tf) => tf !== '15m')
@@ -53,9 +63,11 @@ export function initialValues(
     all.includes(tf),
   )
   const from = params.get('from') ?? ''
+  // The default must not lie before the stored history, which an admin can set later.
+  const start = DEFAULT_FROM < backfillStart ? backfillStart : DEFAULT_FROM
   const to = params.get('to') ?? ''
   return {
-    from: isDay(from) ? from : DEFAULT_FROM,
+    from: isDay(from) ? from : start,
     to: isDay(to) && to <= yesterday(now) ? to : yesterday(now),
     timeframes: asked.length ? asked : without15m.length ? without15m : all,
     equity: equity === null ? '' : String(equity),

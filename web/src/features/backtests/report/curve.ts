@@ -142,11 +142,14 @@ export function missingBands(months: readonly string[]): Band[] {
   return out
 }
 
-export function curveSentence(points: readonly CurvePoint[]): string {
+/** `end`: the run's range end, after which trades it opened can still close. */
+export function curveSentence(points: readonly CurvePoint[], end?: number): string {
   const s = summary(points)
   const drop =
     s.drop > 0 && s.dropTo !== null
       ? `worst drop ${s.drop.toFixed(2)}R ${s.dropFrom === null ? `up to ${dayText(s.dropTo)}` : `from ${dayText(s.dropFrom)} to ${dayText(s.dropTo)}`}`
       : 'no drop'
-  return `Running total of R over ${countText(s.n, 'closed trade')}: ends at ${rText(s.total)}, ${drop}.`
+  const late = end === undefined ? 0 : points.filter((p) => p.t >= end).length
+  const after = late ? ` ${countText(late, 'trade')} closed after the run’s range ended.` : ''
+  return `Running total of R over ${countText(s.n, 'closed trade')}: ends at ${rText(s.total)}, ${drop}.${after}`
 }

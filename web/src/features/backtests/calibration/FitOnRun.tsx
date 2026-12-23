@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -24,7 +24,16 @@ export function FitOnRun({ run }: { run: BacktestSummary }) {
     start.error instanceof ApiError &&
     start.error.status === 409 &&
     errorMessage(start.error).includes('scoring data')
-  const fit = (withTuning: boolean) => start.mutate({ backtest_id: run.id, tune: withTuning })
+  // Two clicks in one tick both see the button enabled.
+  const sent = useRef(false)
+  const fit = (withTuning: boolean) => {
+    if (sent.current) return
+    sent.current = true
+    start.mutate(
+      { backtest_id: run.id, tune: withTuning },
+      { onSettled: () => (sent.current = false) },
+    )
+  }
 
   return (
     <section aria-labelledby="fit-heading" className="flex flex-col gap-2">

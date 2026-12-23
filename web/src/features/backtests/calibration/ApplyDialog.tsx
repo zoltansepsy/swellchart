@@ -11,47 +11,100 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { useApplyFit } from '@/features/backtests/api'
+import { useApplyFit, useWeightsInForce } from '@/features/backtests/api'
 import { CurveLine } from '@/features/backtests/calibration/CurveSetCard'
-import { fitSample, testSentence, weightsVerdict } from '@/features/backtests/calibration/texts'
+import {
+  BASIS_NAMES,
+  fitSample,
+  testSentence,
+  weightsVerdict,
+} from '@/features/backtests/calibration/texts'
 import { WorseWarning } from '@/features/backtests/calibration/TuningCard'
 import { WeightsTable } from '@/features/backtests/calibration/WeightsTable'
 import { errorMessage } from '@/features/settings/messages'
 import { ApiError } from '@/lib/api'
 import { dayText, rangeText } from '@/lib/backtests'
-import type { Calibration, FitReport } from '@/lib/calibration'
+import type { Calibration, CalibrationBasis, CurveSet, FitReport, Weights } from '@/lib/calibration'
 
 export interface ApplyChoice {
   weights: boolean
   /** The calibration as it was when the dialog opened. */
   seen: Calibration
+  /** When the dialog opened, in milliseconds. */
+  openedAt: number
 }
 
-function sample(report: FitReport): string {
-  const counts = fitSample(report.fitted_on, 'counts')
-  const plans = fitSample(report.fitted_on, 'plans')
-  return [
-    counts !== null && `n ${counts.toLocaleString('en-US')} counts`,
-    plans !== null && `n ${plans.toLocaleString('en-US')} plans`,
-  ]
-    .filter(Boolean)
+const BASES: readonly CalibrationBasis[] = ['counts', 'plans']
+
+/** The bases the applied set has a curve for: only they get a figure. */
+const served = (set: CurveSet | null) =>
+  BASES.filter((basis) => set?.curves.some((c) => c.basis === basis))
+
+function sample(report: FitReport, bases: readonly CalibrationBasis[]): string {
+  return bases
+    .flatMap((basis) => {
+      const n = fitSample(report.fitted_on, basis)
+      return n === null ? [] : [`n ${n.toLocaleString('en-US')} ${basis}`]
+    })
     .join(', ')
 }
 
-function Body({ report, choice }: { report: FitReport; choice: ApplyChoice }) {
+interface WeightsInForce {
+  weights: Weights | undefined
+  failed: boolean
+  retry: () => void
+}
+
+/** What applying the tuned weights does to the ones in force now. */
+function WeightChanges({ now, tuned }: { now: WeightsInForce; tuned: Weights }) {
+  if (now.failed) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
+        <p>The guideline weights in force could not be read, so this cannot be applied.</p>
+        <Button variant="outline" size="sm" onClick={now.retry}>
+          Try again
+        </Button>
+      </div>
+    )
+  }
+  if (!now.weights) return <p role="status">Reading the guideline weights in force…</p>
+  return (
+    <>
+      <p>The guideline weights change for everyone:</p>
+      <WeightsTable from={now.weights} to={tuned} fromLabel="Now" toLabel="Tuned" />
+    </>
+  )
+}
+
+function Body({
+  report,
+  choice,
+  now,
+}: {
+  report: FitReport
+  choice: ApplyChoice
+  now: WeightsInForce
+}) {
   const on = report.fitted_on
   const set = choice.weights ? report.rescored : report.replayed
+  const bases = served(set)
+  const without = BASES.filter((basis) => !bases.includes(basis))
   const tuning = report.tuning
   const verdict = tuning && weightsVerdict(tuning)
   return (
     <div className="flex flex-col gap-2">
       <p>
-        Every member sees a measured figure with its sample size next to the relative likelihood of
-        counts and plans.
+        Every member sees a measured figure with its sample size next to the relative likelihood of{' '}
+        {bases.join(' and ')}.
       </p>
+      {without.map((basis) => (
+        <p key={basis}>
+          {BASIS_NAMES[basis]} get no figure. {set?.missing[basis]}
+        </p>
+      ))}
       <p>
         Fitted on: backtest #{on.run_id}, {rangeText(on.start, on.end)}, on what was resolved before
-        2025 ({sample(report)}
+        2025 ({sample(report, bases)}
         {choice.weights ? ', as replayed' : ''}).
       </p>
       <div className="flex flex-col gap-1">
@@ -72,13 +125,7 @@ function Body({ report, choice }: { report: FitReport; choice: ApplyChoice }) {
       </div>
       {choice.weights && tuning?.weights_tuned && (
         <>
-          <p>The guideline weights change for everyone:</p>
-          <WeightsTable
-            from={tuning.weights_run}
-            to={tuning.weights_tuned}
-            fromLabel="Now"
-            toLabel="Tuned"
-          />
+          <WeightChanges now={now} tuned={tuning.weights_tuned} />
           {verdict &&
             (tuning.verdict === 'worse' ? (
               <WorseWarning>{verdict}</WorseWarning>
@@ -118,6 +165,8 @@ export function ApplyDialog({
   onClose: () => void
 }) {
   const apply = useApplyFit()
+  const now = useWeightsInForce(choice?.weights ? choice.openedAt : null)
+  const unread = choice?.weights === true && !now.weights
   const sent = useRef(false)
   // The calibration moved on: it has to be looked at again.
   const stale = apply.error instanceof ApiError && apply.error.status === 409
@@ -129,7 +178,7 @@ export function ApplyDialog({
     onClose()
   }
   const confirm = () => {
-    if (sent.current || !choice) return
+    if (sent.current || !choice || unread) return
     sent.current = true
     apply.mutate(
       {
@@ -156,7 +205,7 @@ export function ApplyDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Apply this calibration for every member?</AlertDialogTitle>
           <AlertDialogDescription asChild>
-            <div>{choice && <Body report={report} choice={choice} />}</div>
+            <div>{choice && <Body report={report} choice={choice} now={now} />}</div>
           </AlertDialogDescription>
         </AlertDialogHeader>
         {apply.isError && (
@@ -167,7 +216,7 @@ export function ApplyDialog({
         )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={apply.isPending}>Cancel</AlertDialogCancel>
-          <Button onClick={confirm} disabled={apply.isPending || stale}>
+          <Button onClick={confirm} disabled={apply.isPending || stale || unread}>
             {apply.isPending && <Loader2 className="animate-spin" aria-hidden />}
             Apply for everyone
           </Button>

@@ -12,7 +12,7 @@ import { fixtureRun, NOW } from '@/test/backtestFixtures'
 
 const ALL = ['1w', '1d', '4h', '1h', '15m'] as const
 const fill = (query = '', equity: number | null = 10_000) =>
-  initialValues(new URLSearchParams(query), ALL, equity, NOW)
+  initialValues(new URLSearchParams(query), ALL, equity, NOW, '2017-12-01')
 
 describe('the start form', () => {
   it('opens on all data, without 15m', () => {

@@ -57,7 +57,7 @@ function Current({ current }: { current: Applied }) {
 export function InForce() {
   const query = useCalibration()
   const history = useCalibrationHistory()
-  const [undo, setUndo] = useState<CalibrationChange[] | null>(null)
+  const [undo, setUndo] = useState<{ history: CalibrationChange[]; openedAt: number } | null>(null)
   return (
     <section
       aria-labelledby="in-force-heading"
@@ -91,7 +91,9 @@ export function InForce() {
                   variant="outline"
                   size="sm"
                   disabled={history.data?.[0]?.id !== latest_change_id}
-                  onClick={() => setUndo(history.data ?? null)}
+                  onClick={() =>
+                    history.data && setUndo({ history: history.data, openedAt: Date.now() })
+                  }
                 >
                   Undo the last change
                 </Button>
@@ -100,7 +102,11 @@ export function InForce() {
           </>
         )}
       </QueryStates>
-      <UndoDialog history={undo} onClose={() => setUndo(null)} />
+      <UndoDialog
+        history={undo?.history ?? null}
+        openedAt={undo?.openedAt ?? 0}
+        onClose={() => setUndo(null)}
+      />
     </section>
   )
 }

@@ -1,13 +1,15 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Outlet } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CalibrationScreen } from '@/features/backtests/calibration/CalibrationScreen'
 import { FitOnRun } from '@/features/backtests/calibration/FitOnRun'
+import { settingsKeys } from '@/features/settings/queries'
 import type { FitDetail } from '@/lib/calibration'
 import { fixtureRun, seedBacktests } from '@/test/backtestFixtures'
+import { analysisSettings } from '@/test/settingsFixtures'
 import {
   fixtureDetailOf,
   fixtureFitReport,
@@ -92,6 +94,7 @@ describe('a fit', () => {
     ['weights', applyWeights, true],
   ])('applies the %s with what was in force when asked, once', async (_, button, weights) => {
     const calls = fakeApi({
+      'GET /analysis-settings': [200, analysisSettings],
       'POST /calibration/fits/3/apply': [200, {}],
       'GET /calibration': [200, inForce()],
       'GET /calibration/history': [200, { changes: [] }],
@@ -100,11 +103,69 @@ describe('a fit', () => {
     await userEvent.click(button())
     const dialog = screen.getByRole('alertdialog')
     expect(dialog).toHaveTextContent('n ')
+    await vi.waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Apply for everyone' })).toBeEnabled(),
+    )
     await userEvent.dblClick(within(dialog).getByRole('button', { name: 'Apply for everyone' }))
     await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([
       { weights, expected_current: 12 },
     ])
+  })
+
+  const inForceWith = (weights: Record<string, number>) => ({
+    ...analysisSettings,
+    waves: { ...analysisSettings.waves, guideline_weights: weights },
+  })
+
+  it("shows the weights in force, not the run's, and every one that changes", async () => {
+    fakeApi({ 'GET /analysis-settings': [200, inForceWith({ channel: 2, momentum: 3 })] })
+    // The run had no weights, and the cached settings say there are none.
+    show(fixtureDetailOf(tunedReport()), (c) =>
+      c.setQueryData(settingsKeys.analysis, inForceWith({})),
+    )
+    await userEvent.click(applyWeights())
+    const dialog = screen.getByRole('alertdialog')
+    const momentum = await within(dialog).findByRole('row', { name: /Momentum/ })
+    expect(momentum).toHaveTextContent('Momentum32')
+    // The tuned set does not name it, so it goes back to 1.
+    expect(within(dialog).getByRole('row', { name: /Channel/ })).toHaveTextContent('Channel21')
+  })
+
+  it('cannot apply tuned weights before those in force are read', async () => {
+    fakeApi({ 'GET /analysis-settings': () => new Promise<never>(() => {}) })
+    show(fixtureDetailOf(tunedReport()))
+    await userEvent.click(applyWeights())
+    expect(screen.getByRole('button', { name: 'Apply for everyone' })).toBeDisabled()
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Reading the guideline weights')
+  })
+
+  it('promises figures only where there is a curve', async () => {
+    fakeApi({})
+    show(fixtureDetailOf(fixtureFitReport()))
+    await userEvent.click(applyCurves())
+    const dialog = screen.getByRole('alertdialog')
+    expect(dialog).toHaveTextContent('relative likelihood of counts.')
+    expect(dialog).toHaveTextContent('Plans get no figure. 64 plans were made')
+    expect(dialog).not.toHaveTextContent(/n \d[\d,]* plans/)
+  })
+
+  it('draws the curve in steps, at the midpoint between two blocks', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480)
+    const report = fixtureFitReport()
+    // Gaps between the blocks, as a fit leaves them: the step belongs in the middle of each.
+    for (const curve of report.replayed.curves) {
+      curve.blocks = curve.blocks.map((b) => ({ ...b, high: b.high - 0.02 }))
+    }
+    show(fixtureDetailOf(report))
+    const d = screen.getAllByTestId('curve')[0]!.getAttribute('d')!
+    const points = d
+      .split(/[ML]/)
+      .filter(Boolean)
+      .map((p) => p.split(',').map(Number))
+    // Each block ends where the next begins: no sloping piece between them.
+    for (let i = 2; i < points.length; i += 2) expect(points[i]![0]).toBe(points[i - 1]![0])
+    vi.restoreAllMocks()
   })
 
   it('keeps the dialog open when the calibration has moved on', async () => {
@@ -139,6 +200,21 @@ describe('fitting from a run', () => {
     on(fixtureRun({ start: '2025-12-22' }))
     expect(screen.getByText(/there is nothing to fit on/)).toBeInTheDocument()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('sends one request for two clicks in one tick', async () => {
+    const calls = fakeApi({
+      'POST /calibration/fits': [201, {}],
+      'GET /calibration/fits': [200, { fits: [] }],
+    })
+    on()
+    const button = screen.getByRole('button', { name: 'Fit a calibration' })
+    act(() => {
+      button.click()
+      button.click()
+    })
+    await vi.waitFor(() => expect(calls.some((c) => c.method === 'GET')).toBe(true))
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
   })
 
   it('offers a fit without tuning when the run cannot be tuned on', async () => {

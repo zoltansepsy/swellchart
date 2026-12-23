@@ -12,6 +12,22 @@ const MARGIN = { top: 16, right: 16, bottom: 40, left: 48 }
 const percent = (v: number) => `${Math.round(v * 100)}%`
 const TICKS = [0, 0.25, 0.5, 0.75, 1]
 
+/** The curve as the API serves it: it steps at the midpoint between two blocks, never slopes. */
+function stepPath(
+  blocks: CurveBlock[],
+  x: (v: number) => number,
+  y: (v: number) => number,
+): string {
+  const edge = (i: number) => (blocks[i]!.high + blocks[i + 1]!.low) / 2
+  return blocks
+    .map((b, i) => {
+      const from = i ? edge(i - 1) : b.low
+      const to = i < blocks.length - 1 ? edge(i) : b.high
+      return `${i ? 'L' : 'M'}${x(from)},${y(b.rate)}L${x(to)},${y(b.rate)}`
+    })
+    .join('')
+}
+
 interface ReliabilityChartProps {
   title: string
   bins: Bin[]
@@ -112,12 +128,7 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
               {blocks && blocks.length > 0 && (
                 <path
                   data-testid="curve"
-                  d={blocks
-                    .map(
-                      (b, i) =>
-                        `${i ? 'L' : 'M'}${x(b.low)},${y(b.rate)}L${x(b.high)},${y(b.rate)}`,
-                    )
-                    .join('')}
+                  d={stepPath(blocks, x, y)}
                   fill="none"
                   strokeWidth={2}
                   className="stroke-foreground"

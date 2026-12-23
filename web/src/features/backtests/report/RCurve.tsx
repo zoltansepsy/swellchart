@@ -67,6 +67,8 @@ export function RCurve({ runId, report }: { runId: number; report: BacktestRepor
   const setups = (Object.keys(SETUP_NAMES) as SetupType[]).filter((s) => report.plans.by_setup[s])
   const timeframes = TIMEFRAME_ORDER.filter((tf) => report.plans.by_timeframe[tf])
   const points = trades.data ? buildCurve(trades.data, filter) : []
+  // Exits can lie past the range, and so in the test years when the range does not.
+  const until = Math.max(Date.parse(end), points.at(-1)?.t ?? 0)
 
   return (
     <section aria-labelledby="curve-heading" className="flex flex-col gap-2">
@@ -118,7 +120,7 @@ export function RCurve({ runId, report }: { runId: number; report: BacktestRepor
           <p className="text-xs text-muted-foreground">
             {Date.parse(start) >= Date.parse(TEST_START)
               ? 'All of this run lies in the test years (2025 on).'
-              : Date.parse(end) > Date.parse(TEST_START)
+              : until > Date.parse(TEST_START)
                 ? 'Calibrations are fitted on what was resolved before 2025 and judged on 2025 on. Results on both sides are shown; do not tune on the right side.'
                 : ''}
             {points.some((p) => p.proxy) &&

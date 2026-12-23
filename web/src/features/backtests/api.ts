@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-query'
 
 import { errorMessage } from '@/features/settings/messages'
+import { settingsKeys } from '@/features/settings/queries'
 import { ApiError } from '@/lib/api'
 import {
   cancelBacktest,
@@ -33,6 +34,7 @@ import {
   type Fit,
 } from '@/lib/calibration'
 import { queryKeys } from '@/lib/queryKeys'
+import { getAnalysisSettings } from '@/lib/settings'
 
 export const backtestKeys = {
   list: [...queryKeys.backtests, 'list'] as const,
@@ -126,6 +128,26 @@ export function useFit(id: number | null) {
     refetchInterval: (q) => (q.state.data && pending(q.state.data) ? FIT_POLL_MS : false),
   })
   return { query, missing: id === null || is404(query.error) }
+}
+
+/**
+ * The guideline weights in force, read for a dialog opened at `since` (null: none is open). A cached
+ * copy from before then is not trusted: `weights` stays undefined until a newer read arrives.
+ */
+export function useWeightsInForce(since: number | null) {
+  const query = useQuery({
+    queryKey: settingsKeys.analysis,
+    queryFn: getAnalysisSettings,
+    enabled: since !== null,
+    staleTime: 0,
+    refetchOnMount: 'always',
+  })
+  const fresh = since !== null && query.dataUpdatedAt >= since
+  return {
+    weights: fresh ? query.data?.waves.guideline_weights : undefined,
+    failed: since !== null && !fresh && query.isError && !query.isFetching,
+    retry: () => void query.refetch(),
+  }
 }
 
 const RELOAD_WAIT_MS = 10_000

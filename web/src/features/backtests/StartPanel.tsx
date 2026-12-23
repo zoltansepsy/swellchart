@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { ErrorState } from '@/components/ErrorState'
 import { Button } from '@/components/ui/button'
@@ -8,7 +8,6 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useEstimate } from '@/features/backtests/api'
 import { StartDialog, type StartSummary } from '@/features/backtests/StartDialog'
 import {
-  DEFAULT_FROM,
   inOrder,
   initialValues,
   lastYear,
@@ -38,6 +37,8 @@ interface StartPanelProps {
   isAdmin: boolean
   dialogOpen: boolean
   onDialogOpenChange: (open: boolean) => void
+  /** The member asked for the form: it takes the focus. */
+  asked: boolean
   /** Absent when there is nothing to go back to. */
   onClose?: () => void
 }
@@ -75,13 +76,16 @@ function Field({
 
 /** Why the range differs from the one asked for, and what to do about it. */
 function Trimmed({ estimate, isAdmin }: { estimate: BacktestEstimate; isAdmin: boolean }) {
+  // Loading older data only helps when the start was cut.
+  const older = estimate.start > estimate.requested_start
   return (
     <Notice>
       There is 1m price data only from {rangeText(estimate.start, estimate.end)}, so the run covers
-      that and not {rangeText(estimate.requested_start, estimate.requested_end)}.{' '}
-      {isAdmin
-        ? 'Load older 1m data first for a longer run (README, Market data).'
-        : 'Ask an admin to load older data for a longer run.'}
+      that and not {rangeText(estimate.requested_start, estimate.requested_end)}.
+      {older &&
+        (isAdmin
+          ? ' Load older 1m data first for a longer run (README, Market data).'
+          : ' Ask an admin to load older data for a longer run.')}
     </Notice>
   )
 }
@@ -94,11 +98,17 @@ export function StartPanel({
   isAdmin,
   dialogOpen,
   onDialogOpenChange,
+  asked,
   onClose,
 }: StartPanelProps) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  // Focusing also scrolls it into view.
+  useEffect(() => {
+    if (asked) heading.current?.focus()
+  }, [asked])
   const [now] = useState(() => Date.now())
   const [values, setValues] = useState<StartValues>(() =>
-    initialValues(params, analysed, equity, now),
+    initialValues(params, analysed, equity, now, backfillStart),
   )
   const [summary, setSummary] = useState<StartSummary | null>(null)
   const set = (change: Partial<StartValues>) => setValues((v) => ({ ...v, ...change }))
@@ -137,7 +147,12 @@ export function StartPanel({
       className="flex flex-col gap-4 rounded-lg border bg-card p-4"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 id="start-heading" className="text-base font-medium">
+        <h2
+          id="start-heading"
+          ref={heading}
+          tabIndex={-1}
+          className="rounded-sm text-base font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
           New backtest
         </h2>
         {onClose && (
@@ -181,7 +196,7 @@ export function StartPanel({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => set({ from: DEFAULT_FROM, to: yesterday(now) })}
+            onClick={() => set({ from: backfillStart, to: yesterday(now) })}
           >
             All data
           </Button>

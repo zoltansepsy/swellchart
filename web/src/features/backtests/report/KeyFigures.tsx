@@ -28,7 +28,7 @@ export function KeyFigures({ report }: { report: BacktestReport }) {
       <h2 id="figures-heading" className="text-base font-medium">
         Key figures
       </h2>
-      <dl className="grid grid-cols-2 gap-2 @lg:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-2 @lg:grid-cols-3">
         <Tile
           label="Plans made"
           figure={s.plans.toLocaleString('en-US')}
@@ -40,6 +40,7 @@ export function KeyFigures({ report }: { report: BacktestReport }) {
           basis={`n ${s.closed.toLocaleString('en-US')} closed trades${closed && s.closed < FEW ? ' (few)' : ''}`}
         />
         <Tile label="Expectancy" figure={rText(s.expectancy_r)} basis="per plan made" />
+        <Tile label="Average per closed trade" figure={rText(s.avg_r)} basis={trades} />
         <Tile label="Total" figure={closed ? rText(s.total_r) : '—'} basis={trades} />
         <Tile
           label="Worst drop"

@@ -161,12 +161,21 @@ export const FIT_STATUS: Record<FitStatus, string> = {
   failed: 'Failed',
 }
 
-/** What is in force once the newest change is undone. `history` newest first. */
-export function afterUndo(history: readonly CalibrationChange[]): string {
+/**
+ * The change that applied what comes back once the newest one is undone; null: nothing comes back.
+ * `history` newest first. The newest itself may have applied the same fit, so it is left out.
+ */
+export function comesBack(history: readonly CalibrationChange[]): CalibrationChange | null {
   const before = history[1]
-  if (!before?.curves) {
-    return 'No calibration will be in force. Members see only the relative likelihood.'
-  }
-  const applied = history.find((c) => c.kind === 'applied' && c.fit_id === before.fit_id) ?? before
-  return `The calibration applied on ${dayText(applied.applied_at)} comes back.`
+  if (!before?.curves) return null
+  if (before.kind === 'applied') return before
+  return history.slice(1).find((c) => c.kind === 'applied' && c.fit_id === before.fit_id) ?? before
+}
+
+/** What is in force once the newest change is undone. */
+export function afterUndo(history: readonly CalibrationChange[]): string {
+  const back = comesBack(history)
+  return back
+    ? `The calibration applied on ${dayText(back.applied_at)} comes back.`
+    : 'No calibration will be in force. Members see only the relative likelihood.'
 }

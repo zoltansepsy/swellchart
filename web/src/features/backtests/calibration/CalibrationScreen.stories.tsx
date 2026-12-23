@@ -98,11 +98,12 @@ export const FitNotEnoughData = meta.story({
 })
 
 const dialog = (weights: boolean) => () => (
-  <Providers>
+  <Providers seed={(c) => seedBacktests(c, { role: 'admin' })}>
     <Apply
       fitId={3}
       report={tunedReport()}
-      choice={{ weights, seen: weights ? noCalibration : inForce() }}
+      // 0: the seeded weights count as read since the dialog opened.
+      choice={{ weights, seen: weights ? noCalibration : inForce(), openedAt: 0 }}
       onClose={() => {}}
     />
   </Providers>
@@ -115,7 +116,7 @@ export const ApplyWithWeights = meta.story({ render: dialog(true) })
 export const UndoDialog = meta.story({
   render: () => (
     <Providers>
-      <Undo history={fixtureHistory()} onClose={() => {}} />
+      <Undo history={fixtureHistory()} openedAt={0} onClose={() => {}} />
     </Providers>
   ),
 })

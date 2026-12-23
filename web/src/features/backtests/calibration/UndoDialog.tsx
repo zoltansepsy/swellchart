@@ -13,8 +13,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { useRevert } from '@/features/backtests/api'
-import { afterUndo, weightChanges } from '@/features/backtests/calibration/texts'
+import { useRevert, useWeightsInForce } from '@/features/backtests/api'
+import { afterUndo, comesBack, weightChanges } from '@/features/backtests/calibration/texts'
 import { WeightsTable } from '@/features/backtests/calibration/WeightsTable'
 import { errorMessage } from '@/features/settings/messages'
 import { ApiError } from '@/lib/api'
@@ -30,10 +30,13 @@ function errorText(error: unknown): string {
 
 export function UndoDialog({
   history,
+  openedAt,
   onClose,
 }: {
   /** The history as it was when the dialog opened, newest first; null: closed. */
   history: CalibrationChange[] | null
+  /** When the dialog opened, in milliseconds. */
+  openedAt: number
   onClose: () => void
 }) {
   const revert = useRevert()
@@ -41,6 +44,10 @@ export function UndoDialog({
   const sent = useRef(false)
   const switchId = useId()
   const newest = history?.[0]
+  const back = history ? comesBack(history) : null
+  // Kept weights are whatever is in force, which may have been edited since the last change.
+  const now = useWeightsInForce(history && keep ? openedAt : null)
+  const reading = keep && !now.weights && !now.failed
   const message = revert.isError ? errorText(revert.error) : null
   // A 409 about the weights can be answered by the switch; any other means: look again.
   const stale =
@@ -56,7 +63,7 @@ export function UndoDialog({
     onClose()
   }
   const confirm = () => {
-    if (sent.current || !newest) return
+    if (sent.current || !newest || reading) return
     sent.current = true
     revert.mutate(
       { expected_current: newest.id, keep_weights: keep },
@@ -84,7 +91,27 @@ export function UndoDialog({
           <AlertDialogDescription asChild>
             <div className="flex flex-col gap-2">
               {history && <p>{afterUndo(history)}</p>}
-              {newest && altered && (
+              {keep && (
+                <>
+                  <p>The guideline weights stay as they are.</p>
+                  {reading && <p role="status">Reading them…</p>}
+                  {now.failed && back && (
+                    <p>
+                      They could not be read. If they differ from those the calibration was fitted
+                      with, it shows no figure until they match.
+                    </p>
+                  )}
+                  {now.weights &&
+                    back &&
+                    weightChanges(now.weights, back.weights_after).length > 0 && (
+                      <p>
+                        They differ from those of the calibration that comes back, so it will show
+                        no figure until they match.
+                      </p>
+                    )}
+                </>
+              )}
+              {!keep && newest && altered && (
                 <>
                   <p>The guideline weights go back too:</p>
                   <WeightsTable
@@ -109,7 +136,7 @@ export function UndoDialog({
         )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={revert.isPending}>Cancel</AlertDialogCancel>
-          <Button onClick={confirm} disabled={revert.isPending || stale}>
+          <Button onClick={confirm} disabled={revert.isPending || stale || reading}>
             {revert.isPending && <Loader2 className="animate-spin" aria-hidden />}
             Undo for everyone
           </Button>

@@ -25,6 +25,7 @@ export const PLAN_COLUMNS: Column<PlanStats>[] = [
   { key: 'closed', header: 'Closed', cell: (s) => s.closed.toLocaleString('en-US') },
   { key: 'win', header: 'Win rate', cell: (s) => <Rate share={s.win_rate} n={s.closed} /> },
   { key: 'expectancy', header: 'Expectancy', cell: (s) => rText(s.expectancy_r) },
+  { key: 'per-trade', header: 'R per closed trade', cell: (s) => rText(s.avg_r) },
   {
     key: 'average',
     header: 'Avg win, loss',

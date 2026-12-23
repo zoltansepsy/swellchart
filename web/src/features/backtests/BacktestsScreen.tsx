@@ -1,5 +1,5 @@
 import { FlaskConical, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import { EmptyState } from '@/components/EmptyState'
@@ -34,6 +34,7 @@ function CalibrationLink() {
 function Form(props: {
   params: URLSearchParams
   isAdmin: boolean
+  asked: boolean
   dialogOpen: boolean
   onDialogOpenChange: (open: boolean) => void
   onClose?: () => void
@@ -83,6 +84,14 @@ export function BacktestsScreen() {
   const active = runs?.find((r) => isActive(r.status))
   const empty = runs?.length === 0
   const formOpen = runs !== undefined && (empty || asked) && (!active || dialogOpen)
+  const newButton = useRef<HTMLButtonElement>(null)
+  // Closing the form gives the focus back to the button that opens it.
+  const refocus = useRef(false)
+  useEffect(() => {
+    if (formOpen || !refocus.current) return
+    refocus.current = false
+    newButton.current?.focus()
+  }, [formOpen])
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
@@ -98,6 +107,7 @@ export function BacktestsScreen() {
           {isAdmin && <CalibrationLink />}
           {!formOpen && (
             <Button
+              ref={newButton}
               variant="outline"
               disabled={!!active || runs === undefined}
               onClick={() => setParams({ new: '1' })}
@@ -109,9 +119,6 @@ export function BacktestsScreen() {
         </div>
       </header>
       {active && !dialogOpen && <ActiveNotice run={active} />}
-      <QueryStates query={query} label="backtests" skeleton={<ListSkeleton label="backtests" />}>
-        {(list) => (list.length ? <RunList runs={list} /> : null)}
-      </QueryStates>
       {empty && (
         <EmptyState compact icon={FlaskConical} title="No backtests yet">
           A backtest shows how often counts and plans like today&rsquo;s worked out in the past. It
@@ -122,11 +129,22 @@ export function BacktestsScreen() {
         <Form
           params={params}
           isAdmin={isAdmin}
+          asked={asked}
           dialogOpen={dialogOpen}
           onDialogOpenChange={setDialogOpen}
-          onClose={empty ? undefined : () => setParams({})}
+          onClose={
+            empty
+              ? undefined
+              : () => {
+                  refocus.current = true
+                  setParams({})
+                }
+          }
         />
       )}
+      <QueryStates query={query} label="backtests" skeleton={<ListSkeleton label="backtests" />}>
+        {(list) => (list.length ? <RunList runs={list} /> : null)}
+      </QueryStates>
     </div>
   )
 }

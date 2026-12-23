@@ -9,7 +9,7 @@ import { useBacktest } from '@/features/backtests/api'
 import { RunEnded } from '@/features/backtests/RunEnded'
 import { RunProgress } from '@/features/backtests/RunProgress'
 import { RunStatusBadge } from '@/features/backtests/RunStatusBadge'
-import { inOrder } from '@/features/backtests/startForm'
+import { inOrder, STATUS_WORDS } from '@/features/backtests/startForm'
 import { listText, marketText, rangeText, type Backtest } from '@/lib/backtests'
 import { formatClock } from '@/lib/format'
 
@@ -50,7 +50,7 @@ function Header({ run }: { run: Backtest }) {
       )}
       {/* Announces a change of status, never a percentage. */}
       <span role="status" className="sr-only">
-        Backtest {run.id} is {run.status}
+        Backtest {run.id} is {STATUS_WORDS[run.status]}
       </span>
     </header>
   )

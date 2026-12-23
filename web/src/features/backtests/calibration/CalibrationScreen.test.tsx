@@ -6,6 +6,7 @@ import { Outlet, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CalibrationScreen } from '@/features/backtests/calibration/CalibrationScreen'
+import { afterUndo } from '@/features/backtests/calibration/texts'
 import { seedBacktests } from '@/test/backtestFixtures'
 import {
   fixtureFit,
@@ -14,6 +15,7 @@ import {
   seedCalibration,
   stale,
 } from '@/test/calibrationFixtures'
+import { analysisSettings } from '@/test/settingsFixtures'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
@@ -87,6 +89,7 @@ describe('CalibrationScreen', () => {
   it.each([false, true])('undoes the newest change (keep weights: %s)', async (keep) => {
     const calls = fakeApi({
       'POST /calibration/revert': [200, {}],
+      'GET /analysis-settings': [200, analysisSettings],
       'GET /calibration': [200, inForce()],
       'GET /calibration/history': [200, { changes: fixtureHistory() }],
       'GET /calibration/fits': [200, { fits: [] }],
@@ -95,11 +98,42 @@ describe('CalibrationScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Undo the last change' }))
     const dialog = screen.getByRole('alertdialog')
     expect(dialog).toHaveTextContent('The guideline weights go back too')
-    if (keep) await userEvent.click(within(dialog).getByRole('switch'))
+    if (keep) {
+      await userEvent.click(within(dialog).getByRole('switch'))
+      await vi.waitFor(() =>
+        expect(within(dialog).getByRole('button', { name: 'Undo for everyone' })).toBeEnabled(),
+      )
+    }
     await userEvent.click(within(dialog).getByRole('button', { name: 'Undo for everyone' }))
     await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([
       { expected_current: 12, keep_weights: keep },
     ])
+  })
+  it('says that kept weights stay, and what that does to the calibration that returns', async () => {
+    fakeApi({
+      'GET /analysis-settings': [
+        200,
+        {
+          ...analysisSettings,
+          waves: { ...analysisSettings.waves, guideline_weights: { momentum: 2 } },
+        },
+      ],
+    })
+    show(admin({ calibration: inForce(), history: fixtureHistory() }))
+    await userEvent.click(screen.getByRole('button', { name: 'Undo the last change' }))
+    const dialog = screen.getByRole('alertdialog')
+    await userEvent.click(within(dialog).getByRole('switch'))
+    expect(dialog).not.toHaveTextContent('go back too')
+    expect(within(dialog).queryByRole('table')).toBeNull()
+    expect(dialog).toHaveTextContent('The guideline weights stay as they are.')
+    expect(await within(dialog).findByText(/it will show no figure until they match/)).toBeVisible()
+  })
+
+  it('names the earlier date when the same fit was applied twice', () => {
+    const [newest, older] = fixtureHistory()
+    expect(afterUndo([newest!, { ...older!, fit_id: newest!.fit_id }])).toBe(
+      'The calibration applied on 12 Dec 2026 comes back.',
+    )
   })
 })

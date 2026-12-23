@@ -3,7 +3,7 @@ import { curveStepAfter } from '@visx/curve'
 import { Group } from '@visx/group'
 import { scaleLinear, scaleUtc } from '@visx/scale'
 import { LinePath } from '@visx/shape'
-import { useId, useState, type PointerEvent } from 'react'
+import { useId, useState, type KeyboardEvent, type PointerEvent } from 'react'
 
 import { useElementWidth } from '@/features/gaps/stats/useElementWidth'
 import {
@@ -13,7 +13,7 @@ import {
   thinOut,
   type CurvePoint,
 } from '@/features/backtests/report/curve'
-import { dayText, lastDay, rText, countText } from '@/lib/backtests'
+import { dayText, rText, countText } from '@/lib/backtests'
 import { TEST_START } from '@/lib/calibration'
 
 const MARGIN = { top: 20, right: 16, bottom: 28, left: 48 }
@@ -77,7 +77,10 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
   const descId = useId()
   const [hover, setHover] = useState<CurvePoint | null>(null)
   const from = Date.parse(start)
-  const to = Date.parse(end)
+  const rangeEnd = Date.parse(end)
+  // A trade is followed past the range that opened it: the axis reaches the last exit.
+  const lastExit = points.at(-1)?.t ?? rangeEnd
+  const to = Math.max(rangeEnd, lastExit)
   const inner = {
     w: Math.max(0, width - MARGIN.left - MARGIN.right),
     h: height - MARGIN.top - MARGIN.bottom,
@@ -93,8 +96,9 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
   const split = Date.parse(TEST_START)
   const testLine = split > from && split < to ? at(split) : null
   const ticks = timeTicks(from, to)
-  const end0: CurvePoint = {
-    t: to,
+  // The line stays level up to the end of the range, when no trade closed that late.
+  const level: CurvePoint = {
+    t: rangeEnd,
     r: 0,
     total: points.at(-1)?.total ?? 0,
     n: points.length,
@@ -103,11 +107,11 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
   const drawn = [
     { t: from, r: 0, total: 0, n: 0, proxy: points[0]?.proxy ?? false },
     ...thinOut(points, (t) => Math.floor(at(t))),
-    end0,
+    ...(rangeEnd > lastExit ? [level] : []),
   ]
   const shown = hover ?? points.at(-1) ?? null
   const readout = shown
-    ? `${dayText(hover ? shown.t : lastDay(end))}: ${rText(shown.total)} after ${countText(shown.n, 'closed trade')}`
+    ? `${dayText(shown.t)}: ${rText(shown.total)} after ${countText(shown.n, 'closed trade')}`
     : ''
 
   const move = (event: PointerEvent<SVGRectElement>) => {
@@ -115,14 +119,45 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
     setHover(nearest(points, x.invert(event.clientX - box.left).getTime()))
   }
 
+  const step = (event: KeyboardEvent) => {
+    const i = (shown?.n ?? 1) - 1
+    const next = {
+      ArrowLeft: i - 1,
+      ArrowDown: i - 1,
+      ArrowRight: i + 1,
+      ArrowUp: i + 1,
+      PageDown: i - 10,
+      PageUp: i + 10,
+      Home: 0,
+      End: points.length - 1,
+    }[event.key]
+    if (next === undefined) return
+    event.preventDefault()
+    setHover(points[Math.min(points.length - 1, Math.max(0, next))] ?? null)
+  }
+
   return (
     <figure className="flex flex-col gap-1">
-      <p className="price text-sm">{readout}</p>
+      {/* The readout is also the way through the trades by keyboard. */}
+      <p
+        role="slider"
+        tabIndex={0}
+        aria-label="Trade on the curve"
+        aria-valuemin={1}
+        aria-valuemax={points.length}
+        aria-valuenow={shown?.n ?? 0}
+        aria-valuetext={readout}
+        onKeyDown={step}
+        onBlur={() => setHover(null)}
+        className="price self-start rounded-sm text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        {readout}
+      </p>
       <div ref={ref} className="w-full">
         {width > 0 && (
           <svg role="img" aria-labelledby={`${titleId} ${descId}`} width={width} height={height}>
             <title id={titleId}>Running total of R</title>
-            <desc id={descId}>{curveSentence(points)}</desc>
+            <desc id={descId}>{curveSentence(points, rangeEnd)}</desc>
             <Group left={MARGIN.left} top={MARGIN.top}>
               {testLine !== null && (
                 <g>
@@ -183,6 +218,27 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
                   </g>
                 )
               })}
+              {lastExit >= rangeEnd && (
+                <g>
+                  <line
+                    x1={at(rangeEnd)}
+                    x2={at(rangeEnd)}
+                    y1={0}
+                    y2={inner.h}
+                    className="stroke-muted-foreground"
+                    strokeDasharray="2 3"
+                  />
+                  <text
+                    x={at(rangeEnd) - 4}
+                    y={inner.h - 6}
+                    textAnchor="end"
+                    fontSize={10}
+                    className="fill-muted-foreground"
+                  >
+                    range ends
+                  </text>
+                </g>
+              )}
               <line x1={0} x2={inner.w} y1={y(0)} y2={y(0)} className="stroke-border" />
               <AxisLeft
                 scale={y}

@@ -30,9 +30,9 @@ export function CountStats({ scenarios }: { scenarios: ScenarioGroups }) {
       />
       <p className="text-xs text-muted-foreground">
         Shares are of resolved counts. A count can reach its first target and be invalidated later,
-        so they can add up to more than 100%. Neither: replaced by another count before either
-        happened. The figures above under “Likelihood against outcome” follow a count by price after
-        it left the list, so they differ from these.
+        so they can add up to more than 100%. Neither: left the list, replaced or dropped, with
+        neither recorded. Its level may have broken afterwards. The figures above under “Likelihood
+        against outcome” follow a count by price after it left the list, so they differ from these.
       </p>
     </section>
   )

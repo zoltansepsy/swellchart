@@ -1,9 +1,10 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { Outlet } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BacktestScreen } from '@/features/backtests/BacktestScreen'
-import type { BacktestReport, CurveTrades } from '@/lib/backtests'
+import { rText, type BacktestReport, type CurveTrades } from '@/lib/backtests'
 import {
   emptyCurve,
   fixtureRun,
@@ -97,5 +98,32 @@ describe('the report', { timeout: 30_000 }, () => {
     await show(report, emptyCurve())
     expect(screen.getByText('No trade was closed, so there are no rates.')).toBeInTheDocument()
     expect(screen.getByText('Result').parentElement).toHaveTextContent('—')
+  })
+  it('runs the curve on to trades that closed after the range ended', async () => {
+    const curve = oneYearCurve()
+    const n = curve.r.length
+    curve.exit_at[n - 1] = Date.parse('2027-02-10T12:00:00Z') / 1000
+    await show(oneYearReport(), curve)
+    const slider = await screen.findByRole('slider', { name: 'Trade on the curve' })
+    expect(slider).toHaveAttribute('aria-valuetext', expect.stringMatching(/^10 Feb 2027: /))
+    expect(screen.getByRole('img', { name: /Running total of R/ })).toHaveTextContent(
+      '1 trade closed after the run’s range ended.',
+    )
+    expect(screen.getByText('range ends')).toBeInTheDocument()
+    expect(screen.getByRole('rowheader', { name: /^2027/ })).toBeInTheDocument()
+    // By keyboard: to the first trade, and back to the late one.
+    act(() => slider.focus())
+    await userEvent.keyboard('{Home}')
+    expect(slider).toHaveAttribute('aria-valuenow', '1')
+    await userEvent.keyboard('{End}')
+    expect(slider).toHaveAttribute('aria-valuenow', String(n))
+  })
+
+  it('shows the average per closed trade beside the expectancy per plan', async () => {
+    const report = oneYearReport()
+    await show(report)
+    const tile = screen.getByText('Average per closed trade').parentElement!
+    expect(tile).toHaveTextContent(rText(report.plans.all.avg_r))
+    expect(screen.getAllByRole('columnheader', { name: 'R per closed trade' })).toHaveLength(1)
   })
 })

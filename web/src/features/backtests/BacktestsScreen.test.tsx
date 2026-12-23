@@ -173,4 +173,36 @@ describe('BacktestsScreen', () => {
     expect(screen.queryByRole('heading', { name: 'New backtest' })).toBeNull()
     expect(screen.getByRole('button', { name: 'New backtest' })).toBeDisabled()
   })
+  it('opens the form above a long list, with the focus on it, and gives it back', async () => {
+    fakeApi({})
+    const runs = Array.from({ length: 20 }, (_, i) => fixtureSummary({ id: 40 - i }))
+    show((c) => seedBacktests(c, { runs, estimate: fixtureEstimate() }))
+    await userEvent.click(screen.getByRole('button', { name: 'New backtest' }))
+    const heading = screen.getByRole('heading', { name: 'New backtest' })
+    expect(heading).toHaveFocus()
+    const list = screen.getByRole('list', { name: 'Your backtests' })
+    expect(heading.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.getByRole('button', { name: 'New backtest' })).toHaveFocus()
+  })
+
+  it('takes the focus to the form that "Run again" opens', () => {
+    fakeApi({})
+    show(
+      (c) => seedBacktests(c, { runs: finishedRuns(), estimate: fixtureEstimate() }),
+      '/backtests?new=1&from=2024-01-01',
+    )
+    expect(screen.getByRole('heading', { name: 'New backtest' })).toHaveFocus()
+  })
+
+  it('does not advise loading older data when only the end was cut', () => {
+    fakeApi({})
+    show((c) =>
+      seedBacktests(c, {
+        runs: [],
+        estimate: fixtureEstimate({ end: '2026-12-01', trim_reason: 'Trimmed.' }),
+      }),
+    )
+    expect(screen.getByText(/There is 1m price data only from/)).not.toHaveTextContent('older')
+  })
 })

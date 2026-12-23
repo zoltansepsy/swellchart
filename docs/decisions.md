@@ -47,6 +47,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A start never throws in the web.** It ends as started, already active, unknown or refused, and the dialog stays open for
   all but the first.
 - **No closed trade** gives no total, worst drop or result ("—") and says that there are no rates.
+- **The apply and undo dialogs read the weights in force** from the shared analysis settings when they open, and never trust
+  an older cached copy. Applying tuned weights waits for that read. A change of the weights between that read and the press
+  of the button is not detected: `expected_current` covers calibration changes only, and the API replaces the stored weights
+  without comparing them. The screens have no way to edit the weights by hand, so it takes a direct `PUT` in that window.
+  Change it if weights become editable: the apply request would then carry the weights the admin saw.
+- **The R-curve runs to the last exit.** A trade opened in the range is followed for up to the holding limit, so exits can
+  lie past the range end. The axis includes them, the range end is marked, and the figure above the chart is dated by its
+  last trade and is the keyboard's way through the trades.
 - **Bundle:** the main chunk grows from 938.6 to 941.6 kB (293.1 to 293.9 kB gzip). The screens load on demand: list 11.4 kB,
   run 8.5 kB, report 35.2 kB, calibration 18.0 kB.
 
