@@ -69,8 +69,11 @@ from swellchart.planner.plans import (
 
 @dataclass(frozen=True, slots=True)
 class Guard:
-    equity_usd: float
+    """The portfolio guard's inputs. Amounts only: this module does not know accounts."""
+
+    equity_usd: float | None
     limit: float  # risk.portfolio_risk_warning
+    positions_usd: float | None = 0.0  # what open positions can lose; None: no limit
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +127,11 @@ class PlanStore(Protocol):
 
     def portfolio_risk(self, user_id: UUID) -> float: ...
 
+    def matched_risk(self, user_id: UUID) -> float:
+        """The part of `portfolio_risk` of taken plans with confirmed fills: the guard measures
+        those by their positions."""
+        ...
+
     def dismiss(self, user_id: UUID, plan_id: int, guard: Guard | None) -> StoredPlan | None:
         """None when the user has no such plan; PlanConflict when its status does not allow it."""
         ...
@@ -149,8 +157,17 @@ class PlanStore(Protocol):
 _KEY_USED = "This entry was already saved for another plan"
 
 
-def over_guard(risk_usd: float, guard: Guard | None) -> bool | None:
-    return None if guard is None else risk_usd > guard.limit * guard.equity_usd
+def over_guard(risk_usd: float, matched_usd: float, guard: Guard | None) -> bool | None:
+    """Whether plans and positions are above the limit. A position without a limit is, also
+    without an equity figure. None: nothing to say."""
+    if guard is None:
+        return None
+    if guard.positions_usd is None:
+        return True
+    if guard.equity_usd is None:
+        return None
+    total = risk_usd - matched_usd + guard.positions_usd
+    return total > guard.limit * guard.equity_usd
 
 
 # Row mapping ------------------------------------------------------------------------------------
@@ -440,9 +457,12 @@ _INSERT_PLAN = (
     "and entry->'moving'->>'d_ts' = %(line_d)s)) "
     "on conflict (user_id, scenario_id, setup_type, entry_kind) do nothing returning id"
 )
+# Armed and taken plans' risk, and the part of it of taken plans with confirmed fills.
 _RISK = (
-    "select coalesce(sum(risk_usd), 0) from trade_plan "
-    "where user_id = %s and status in ('armed', 'taken')"
+    "select coalesce(sum(p.risk_usd), 0), "
+    "coalesce(sum(p.risk_usd) filter (where p.status = 'taken' and exists ("
+    "select 1 from execution e where e.trade_plan_id = p.id and e.user_id = p.user_id)), 0) "
+    "from trade_plan p where p.user_id = %s and p.status in ('armed', 'taken')"
 )
 _EVENT = "insert into event (type, ref_id, user_id, payload) values ('plan', %s, %s, %s)"
 
@@ -569,8 +589,8 @@ class PostgresPlanStore:
                 events.append(("proposed", row[0], d, PlanStatus.PROPOSED, None))
                 if d.armed_on_creation:
                     events.append(("armed", row[0], d, PlanStatus.ARMED, None))
-            risk = float(conn.execute(_RISK, [user_id]).fetchone()[0])  # type: ignore[index]
-            warning = over_guard(risk, guard)
+            risk, matched = _risks(conn, user_id)
+            warning = over_guard(risk, matched, guard)
             for kind, plan_id, d, status, reason in events:
                 payload = event_payload(kind, plan_id, d, status, reason, risk, warning)
                 conn.execute(_EVENT, [str(plan_id), user_id, Jsonb(payload)])
@@ -628,7 +648,11 @@ class PostgresPlanStore:
 
     def portfolio_risk(self, user_id: UUID) -> float:
         with exact_connection(self._pool()) as conn:
-            return float(conn.execute(_RISK, [user_id]).fetchone()[0])  # type: ignore[index]
+            return _risks(conn, user_id)[0]
+
+    def matched_risk(self, user_id: UUID) -> float:
+        with exact_connection(self._pool()) as conn:
+            return _risks(conn, user_id)[1]
 
     def dismiss(self, user_id: UUID, plan_id: int, guard: Guard | None) -> StoredPlan | None:
         with exact_connection(self._pool()) as conn, conn.transaction():
@@ -686,6 +710,11 @@ class PostgresPlanStore:
         return stored
 
 
+def _risks(conn: Any, user_id: UUID) -> tuple[float, float]:
+    total, matched = conn.execute(_RISK, [user_id]).fetchone()
+    return float(total), float(matched)
+
+
 def lock_plan(conn: Any, user_id: UUID, plan_id: int) -> PlanStatus | None:
     """The plan's status, with its row locked until the transaction ends; None when the user has
     no such plan."""
@@ -711,7 +740,7 @@ def change_status(
         "where id = %s and user_id = %s",
         [status.value, reason, plan_id, user_id],
     )
-    risk = float(conn.execute(_RISK, [user_id]).fetchone()[0])
+    risk, matched = _risks(conn, user_id)
     stored = fetch_plan(conn, user_id, plan_id)
     assert stored.status_changed_at is not None  # noqa: S101
     conn.execute(
@@ -719,7 +748,7 @@ def change_status(
         [_entry_bar(stored.draft, stored.status_changed_at), plan_id, user_id],
     )
     payload = event_payload(
-        kind, plan_id, stored.draft, status, reason, risk, over_guard(risk, guard)
+        kind, plan_id, stored.draft, status, reason, risk, over_guard(risk, matched, guard)
     )
     conn.execute(_EVENT, [str(plan_id), user_id, Jsonb(payload)])
 
@@ -743,10 +772,11 @@ def restore_status(
             user_id,
         ],
     )
-    risk = float(conn.execute(_RISK, [user_id]).fetchone()[0])
+    risk, matched = _risks(conn, user_id)
     stored = fetch_plan(conn, user_id, plan_id)
+    warning = over_guard(risk, matched, guard)
     payload = event_payload(
-        "reopened", plan_id, stored.draft, status, standing.reason, risk, over_guard(risk, guard)
+        "reopened", plan_id, stored.draft, status, standing.reason, risk, warning
     )
     conn.execute(_EVENT, [str(plan_id), user_id, Jsonb(payload)])
 
@@ -784,6 +814,7 @@ class MemoryPlanStore:
     watched: set[int] | None = None  # None: every instrument is watched
     user_ids: list[UUID] = field(default_factory=list)
     entry_keys: dict[tuple[UUID, UUID], int] = field(default_factory=dict)  # -> plan id
+    matched: set[int] = field(default_factory=set)  # plans with confirmed fills; none in a backtest
     _next_plan: int = 1
     _next_entry: int = 1
 
@@ -824,6 +855,13 @@ class MemoryPlanStore:
             if p.user_id == user_id and p.status in GUARDED
         )
 
+    def _matched(self, user_id: UUID) -> float:
+        return sum(
+            p.draft.sizing.risk_usd
+            for p in self.plans.values()
+            if p.user_id == user_id and p.status is PlanStatus.TAKEN and p.id in self.matched
+        )
+
     def _event(
         self,
         user_id: UUID,
@@ -833,9 +871,8 @@ class MemoryPlanStore:
         guard: Guard | None,
     ) -> None:
         risk = self._risk(user_id)
-        payload = event_payload(
-            kind, p.id, p.draft, p.status, reason, risk, over_guard(risk, guard)
-        )
+        warning = over_guard(risk, self._matched(user_id), guard)
+        payload = event_payload(kind, p.id, p.draft, p.status, reason, risk, warning)
         self.events.append((user_id, payload))
 
     def _has_twin(self, user_id: UUID, d: PlanDraft) -> bool:
@@ -913,7 +950,7 @@ class MemoryPlanStore:
             if armed:
                 pending.append(("armed", plan_id, None))
         risk = self._risk(user_id)
-        warning = over_guard(risk, guard)
+        warning = over_guard(risk, self._matched(user_id), guard)
         for kind, plan_id, reason in pending:
             p = self.plans[plan_id]
             status = {
@@ -975,6 +1012,10 @@ class MemoryPlanStore:
     def portfolio_risk(self, user_id: UUID) -> float:
         self.user_ids.append(user_id)
         return self._risk(user_id)
+
+    def matched_risk(self, user_id: UUID) -> float:
+        self.user_ids.append(user_id)
+        return self._matched(user_id)
 
     def _transition(
         self,

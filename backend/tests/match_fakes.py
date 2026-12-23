@@ -245,6 +245,12 @@ class MemoryMatchStore:
             replace(f, trade_plan_id=plan_id, no_plan=no_plan) if f.exec_id in wanted else f
             for f in self.account.fills.get(user_id, [])
         ]
+        self.plans.matched = {
+            f.trade_plan_id
+            for fills in self.account.fills.values()
+            for f in fills
+            if f.trade_plan_id is not None
+        }
 
     def _set(
         self, plan_id: int, standing: Standing, kind: PlanEventKind, guard: Guard | None

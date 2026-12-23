@@ -574,3 +574,47 @@ def test_a_fixed_entry_keeps_no_bar(rig: Rig) -> None:
     (plan_id,) = apply(rig, rig.alice, fixed)
     rig.store.dismiss(rig.alice, plan_id, None)
     assert kept_bar(rig, plan_id) is None
+
+
+def test_a_taken_plan_with_confirmed_fills_is_matched_risk(rig: Rig) -> None:
+    taken, other, armed = apply(
+        rig,
+        rig.alice,
+        rig.make(0, risk=200.0),
+        rig.make(1, risk=300.0),
+        rig.make(0, setup=SetupType.WAVE_5, risk=50.0, armed=True),
+    )
+    for plan_id in (taken, other):
+        rig.store.add_journal(
+            rig.alice,
+            plan_id,
+            taken=True,
+            fill_price=100.0,
+            exit_price=None,
+            notes=None,
+            guard=None,
+        )
+    assert rig.store.matched_risk(rig.alice) == 0
+    with rig.pool.connection() as conn:
+        account = conn.execute(
+            "insert into exchange_account (user_id, sealed_key, seal_key_id, key_saved_at) "
+            "values (%s, %s, 'k', %s) returning id",
+            [rig.alice, bytes(60), MADE],
+        ).fetchone()
+        assert account is not None
+        for exec_id, plan_id in (("m1", taken), ("m2", armed)):
+            conn.execute(
+                "insert into execution (account_id, user_id, exec_id, order_id, symbol, "
+                "trade_plan_id, ts, side, kind, qty, price, closed_qty, fee, fee_coin, maker) "
+                "values (%s, %s, %s, 'o', 'X', %s, %s, 'buy', 'trade', 1, 1, 0, 0, 'USDT', false)",
+                [account[0], rig.alice, exec_id, plan_id, MADE],
+            )
+    # An armed plan counts by its own risk, whatever is linked to it.
+    assert rig.store.matched_risk(rig.alice) == 200.0
+    assert rig.store.portfolio_risk(rig.alice) == 550.0
+    assert rig.store.matched_risk(rig.bob) == 0
+    guard = Guard(10_000.0, 0.05, positions_usd=100.0)
+    rig.store.dismiss(rig.alice, armed, guard)
+    [(_, _, payload)] = [e for e in rig.events(rig.alice) if e[2]["kind"] == "dismissed"]
+    # 500 of plans - 200 matched + 100 of positions = 400, under the limit of 500.
+    assert (payload["portfolio_risk_usd"], payload["portfolio_warning"]) == (500.0, False)

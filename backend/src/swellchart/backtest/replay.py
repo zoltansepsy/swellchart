@@ -21,6 +21,7 @@ from typing import Any
 import polars as pl
 
 from swellchart import pipeline
+from swellchart.account.store import NoAccount
 from swellchart.backtest.adapters import (
     FixedUserSettings,
     GapTimeline,
@@ -132,6 +133,7 @@ def replay_steps(ctx: ReplayContext) -> list[Step]:
                         ctx.user_settings,
                         ctx.gaps,
                         ctx.nest,
+                        account=NoAccount(),
                     )
                 )
             case name:

@@ -6,10 +6,12 @@ import logging
 import uuid
 from collections.abc import Collection
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any, cast
 
 import pytest
 
+from swellchart.account.model import StoredConnection
 from swellchart.data.frame import Instrument
 from swellchart.data.perps import PerpFacts
 from swellchart.data.step import BarData
@@ -17,6 +19,7 @@ from swellchart.domain import (
     Direction,
     GapKind,
     GapTier,
+    MarginMode,
     Pattern,
     PivotKind,
     PlanStatus,
@@ -37,6 +40,8 @@ from swellchart.waves.refs import RawGap
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.step import WaveResult
 from swellchart.waves.store import ScenarioStore
+from tests.account_fakes import MemoryAccountStore
+from tests.account_figure_fakes import connect, held, synced
 from tests.conftest import MemoryUserSettingsStore
 from tests.data_fakes import BINANCE, BITSTAMP, BYBIT, MemoryCandleStore, minute_bars
 from tests.plan_fakes import (
@@ -106,7 +111,11 @@ class Rig:
         self.users = users or MemoryUserSettingsStore()
         self.gaps = AllOpen()
         self.nest = FakeNest()
+        self.account = MemoryAccountStore()
         self.minutes(AS_OF, perp=110.0, spot=100.0)
+        self.rebuild()
+
+    def rebuild(self) -> None:
         self.step = PlanTrades(
             plans=self.plans,
             scenarios=cast(ScenarioStore, self.scenarios),
@@ -115,6 +124,8 @@ class Rig:
             user_settings=self.users,
             gaps=cast(GapReader, self.gaps),
             nest=cast(NestReader, self.nest),
+            account=self.account,
+            clock=lambda: AS_OF,
         )
 
     def follow(self, user: uuid.UUID, equity: float | None = 10_000, **risk: Any) -> None:
@@ -541,3 +552,88 @@ def test_a_plan_whose_count_ends_expires_and_a_new_count_plans_again(
     assert plan.status_reason == f"scenario {status.value}"
     thrust_bar(rig, thrust_count(2), hours=2)  # a new count of the same triangle
     assert [p.status for p in rig.stored(ALICE)] == [PlanStatus.EXPIRED, PlanStatus.PROPOSED]
+
+
+# The member's Bybit account ----------------------------------------------------------------------
+
+
+def bybit(rig: Rig, user: uuid.UUID, *, read_at: datetime = AS_OF, **kw: Any) -> None:
+    rig.follow(user, 15_000, equity_source="bybit", **kw)
+    connect(rig.account, user, synced(read_at))
+
+
+def test_a_bybit_member_is_sized_on_bybits_equity_and_their_taker_fee() -> None:
+    rig = Rig()
+    bybit(rig, ALICE)
+    rig.follow(BOB, 20_000)
+    rig.run(wave2())
+    (alice,), (bob,) = rig.stored(ALICE), rig.stored(BOB)
+    assert alice.draft.sizing.equity_usd == 20_000
+    # The same equity, but Bybit's taker fee of 0.055% instead of 0.05%: a little smaller.
+    assert alice.draft.sizing.fees_usd / alice.draft.sizing.qty > (
+        bob.draft.sizing.fees_usd / bob.draft.sizing.qty
+    )
+    assert alice.draft.warnings == bob.draft.warnings
+
+
+def test_an_old_bybit_equity_is_used_and_named_on_the_plan() -> None:
+    rig = Rig()
+    bybit(rig, ALICE, read_at=AS_OF - timedelta(hours=1))
+    rig.run(wave2())
+    (plan,) = rig.stored(ALICE)
+    assert plan.draft.sizing.equity_usd == 20_000
+    assert "account_equity_old" in [w.code for w in plan.draft.warnings]
+
+
+def test_without_a_connected_account_there_is_no_new_plan_but_expiry_runs() -> None:
+    rig = Rig()
+    bybit(rig, ALICE)
+    rig.run(wave2())
+    (plan,) = rig.stored(ALICE)
+    rig.account.connections.clear()
+    nxt = plan.draft.expires_at
+    rig.minutes(nxt, perp=110.0, spot=100.0)
+    rig.run(wave2(), as_of=nxt)
+    assert [p.status for p in rig.stored(ALICE)] == [PlanStatus.EXPIRED]
+
+
+def test_the_events_warning_counts_open_positions() -> None:
+    rig = Rig()
+    rig.follow(ALICE, 10_000)
+    bare = held("1", at=AS_OF, liq_price=Decimal(1), margin=Decimal(100))
+    connect(rig.account, ALICE, synced(AS_OF, mode=MarginMode.CROSS), [bare])
+    rig.run(wave2())
+    assert [p["portfolio_warning"] for _, p in rig.plans.events] == [True]
+
+
+class CountingAccounts(MemoryAccountStore):
+    def __init__(self, bad: uuid.UUID | None = None) -> None:
+        super().__init__()
+        self.bad = bad
+        self.asked: list[uuid.UUID] = []
+
+    def connection(self, user_id: uuid.UUID) -> StoredConnection | None:
+        self.asked.append(user_id)
+        if user_id == self.bad:
+            raise RuntimeError("the account table is gone")
+        return super().connection(user_id)
+
+
+def test_a_user_with_nothing_to_do_causes_no_account_read() -> None:
+    rig = Rig()
+    rig.account = accounts = CountingAccounts()
+    rig.rebuild()
+    rig.follow(ALICE)
+    rig.run()
+    assert accounts.asked == []
+
+
+def test_one_users_failing_account_read_leaves_the_others_planned() -> None:
+    rig = Rig()
+    rig.account = CountingAccounts(ALICE)
+    rig.rebuild()
+    rig.follow(ALICE)
+    rig.follow(BOB)
+    with pytest.raises(PlanStepError):
+        rig.run(wave2())
+    assert (len(rig.stored(ALICE)), len(rig.stored(BOB))) == (0, 1)

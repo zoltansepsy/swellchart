@@ -13,22 +13,26 @@ is one connection: the step never holds a connection while it asks for another. 
 settings fail validation is skipped; any other per-user failure is logged and the loop goes on, then
 the step fails so the dispatcher retries the bar. Every write is idempotent.
 
-There is no clock: times are the bar's `as_of`. The perpetual's contract spec and funding quote are
-the stored live values (a backtest supplies its own readers).
+Bar times are the bar's `as_of`; the clock only says how old the figures of a member's account are.
+The perpetual's contract spec and funding quote are the stored live values, and so is the account
+(a backtest supplies its own readers, and no account).
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 import polars as pl
 from pydantic import ValidationError
 
+from swellchart.account.live import read_live
+from swellchart.account.risk import positions_usd
+from swellchart.account.store import AccountReader, get_account_store
 from swellchart.data.perps import (
     DEFAULT_PERP_SPECS,
     PerpReader,
@@ -46,6 +50,7 @@ from swellchart.planner.plans import (
     BASIS_WINDOW,
     PlanContext,
     PlanDraft,
+    PlanWarning,
     Skip,
     atr_value,
     make_plan,
@@ -53,7 +58,7 @@ from swellchart.planner.plans import (
 )
 from swellchart.planner.setups import FINER, Setup, detect_setups, eligible
 from swellchart.planner.store import Guard, PlanStore, get_plan_store
-from swellchart.settings import AnalysisSettings, RiskSettings, UserSettings
+from swellchart.settings import AnalysisSettings, UserSettings
 from swellchart.swings.step import SwingResult
 from swellchart.waves.context import build_context
 from swellchart.waves.nest_store import NestReader, nest_reader_for, split_by_state
@@ -112,6 +117,8 @@ class PlanTrades:
         user_settings: UserSettingsStore | None = None,
         gaps: GapReader | None = None,
         nest: NestReader | None = None,
+        account: AccountReader | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._plans = plans
         self._scenarios = scenarios
@@ -120,6 +127,8 @@ class PlanTrades:
         self._user_settings = user_settings
         self._gaps = gaps
         self._nest = nest
+        self._account = account
+        self._clock = clock or (lambda: datetime.now(UTC))
 
     def __call__(self, bar: BarClose) -> PlanResult:
         waves = bar.results.get("waves")
@@ -343,30 +352,41 @@ class PlanTrades:
             )
             if found is not None:
                 advances.append(found)
-        risk: RiskSettings | None = None
+        overrides = store.load_overrides(user)
+        settings: UserSettings | None = None
         try:
-            risk = UserSettings.from_overrides(store.load_overrides(user)).risk
+            settings = UserSettings.from_overrides(overrides)
         except ValidationError:
             log.warning("plans: user %s has invalid stored settings: no new plans", user)
-        equity = risk.account_equity_usd if risk is not None else None
+        wanted = settings is not None and follower and ctx is not None and bool(setups)
+        if not advances and not wanted:
+            return 0, 0, 0
+        live = None
+        if settings is not None:
+            account = self._account or get_account_store()
+            live = read_live(account, user, settings.risk, overrides, self._clock())
         drafts: list[PlanDraft] = []
         skips: dict[str, int] = {}
-        if follower and risk is not None and ctx is not None and equity is not None:
+        usable = None if live is None else live.figures.equity.usd
+        if wanted and live is not None and ctx is not None and usable is not None:
+            warnings = tuple(PlanWarning(w.code.value, w.message) for w in live.figures.warnings)
             for st in setups:
-                made = make_plan(st, risk, equity, ctx)
+                made = make_plan(st, live.figures.risk, usable, ctx)
                 if isinstance(made, Skip):
                     skips[made.reason] = skips.get(made.reason, 0) + 1
                 else:
-                    drafts.append(made)
+                    drafts.append(replace(made, warnings=(*made.warnings, *warnings)))
         if skips:
             log.debug("plans: user %s skipped setups: %s", user, skips)
         if not advances and not drafts:
             return 0, 0, 0
-        guard = (
-            Guard(equity, risk.portfolio_risk_warning)
-            if risk is not None and equity is not None
-            else None
-        )
+        guard = None
+        if live is not None:
+            guard = Guard(
+                live.figures.equity.usd,
+                live.figures.risk.portfolio_risk_warning,
+                positions_usd(live),
+            )
         applied = plans.apply(user, advances, drafts, bar.as_of, guard)
         return len(applied.inserted), applied.armed, applied.expired
 

@@ -435,6 +435,15 @@ def recording(seen: list[tuple[Any, ...]]) -> Callable[[ReplayContext], list[Ste
     return lambda ctx: [Recorded(s) for s in replay_steps(ctx)]
 
 
+def test_a_replay_never_reads_the_live_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    def never() -> Any:
+        raise AssertionError("a backtest read the account")
+
+    monkeypatch.setattr("swellchart.planner.step.get_account_store", never)
+    out = run_chunk(pipeline_job(END), sources(synthetic_store()))
+    assert out.trades  # the plans step ran and made plans
+
+
 def test_replay_covers_every_pipeline_step(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [s.name for s in pipeline.STEPS] == ["data", "fvgs", "swings", "waves", "plans"]
     seen: list[list[Step]] = []

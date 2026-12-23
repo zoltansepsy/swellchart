@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from swellchart.alerts.messages import new_plan, plan_entry_zone
 from swellchart.alerts.sources import plan_brief
 from swellchart.domain import PlanStatus
+from swellchart.planner.plans import PlanWarning
 from swellchart.planner.store import MemoryPlanStore
 from tests.conftest import TRADER_ID
 from tests.data_fakes import BYBIT
@@ -74,3 +75,16 @@ def test_another_plans_texts_are_unchanged() -> None:
     assert not brief.moving
     assert "B–D" not in new_plan(BYBIT, brief, UTC_TZ, THRUST_AS_OF + HOUR).body
     assert "B–D" not in plan_entry_zone(BYBIT, brief, UTC_TZ, THRUST_AS_OF).body
+
+
+def test_a_plan_sized_on_an_old_bybit_figure_says_so() -> None:
+    plans = MemoryPlanStore()
+    d = draft()
+    old = replace(d, warnings=(PlanWarning("account_equity_old", "Sized on …"),))
+    line = "Sized on an old Bybit equity figure: the sync is not working."
+    for made, said in ((d, False), (old, True)):
+        plans.plans.clear()
+        (plan_id,) = plans.apply(TRADER_ID, [], [made], THRUST_AS_OF, None).inserted
+        brief = plan_brief(plans, TRADER_ID, plan_id, THRUST_AS_OF)
+        assert brief is not None
+        assert (line in new_plan(BYBIT, brief, UTC_TZ, THRUST_AS_OF).body) is said
