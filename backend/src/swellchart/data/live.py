@@ -62,10 +62,18 @@ class SerialFeedHealth:
         self._lock = threading.Lock()
 
     def record(
-        self, instrument: Instrument, last_bar_close: datetime, cadence: timedelta, now: datetime
+        self,
+        instrument: Instrument,
+        last_bar_close: datetime,
+        cadence: timedelta,
+        now: datetime,
+        *,
+        source_delay: timedelta | None = None,
     ) -> FeedTransition | None:
         with self._lock:
-            transition = self._health.record(instrument, last_bar_close, cadence, now)
+            transition = self._health.record(
+                instrument, last_bar_close, cadence, now, source_delay=source_delay
+            )
         if transition is not None:
             _log_transition(transition)
         return transition

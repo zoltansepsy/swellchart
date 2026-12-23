@@ -472,6 +472,22 @@ export const ANALYSIS_PAGES: FormPage[] = [
         title: 'CME futures (Databento)',
         fields: [
           {
+            path: 'data.cme_products',
+            label: 'Active products',
+            help: 'CME roots that are polled and backfilled: BTC, ES, NQ, GC, CL. Each costs money at Databento. Applies when the worker restarts.',
+            kind: 'textList',
+            upper: true,
+          },
+          {
+            path: 'data.cme_max_delay_hours',
+            label: 'Longest normal delay',
+            help: 'Pay-as-you-go data ends 8 hours before now. A source further behind counts as stale. Applies when the worker restarts.',
+            kind: 'number',
+            unit: 'hours',
+            ge: 0,
+            le: 48,
+          },
+          {
             path: 'data.cme_backfill_budget_usd',
             label: 'Backfill budget per run',
             help: 'A CME backfill refuses to start, or stops, above this estimated cost; the command line can raise it for one run.',

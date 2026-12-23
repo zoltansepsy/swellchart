@@ -108,7 +108,9 @@ class CmeFeed:
         transition = None
         if newest is not None and (prev_close is None or newest > prev_close):
             # Overlap minutes stored again must never revive a stale feed.
-            transition = self._health.record(cont, newest, CADENCE, now)
+            transition = self._health.record(
+                cont, newest, CADENCE, now, source_delay=max(now - end, timedelta(0))
+            )
         summary = (key, since, stored, closed, len(w.rolls), len(w.filled))
         message = "%s: polled since %s: %d stored, %d closed bars, %d rolls, %d filled"
         if stored or w.rolls:

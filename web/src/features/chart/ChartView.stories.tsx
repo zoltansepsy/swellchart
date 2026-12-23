@@ -14,7 +14,7 @@ import type { Zone } from '@/features/chart/overlays/ZonePrimitive'
 import { createLiveTailStore } from '@/features/prices/liveTail'
 import { candlesState, fixtureBars } from '@/test/candles'
 import { ChartStory } from '@/test/ChartHarness'
-import { instruments, resetStores } from '@/test/fixtures'
+import { instruments, resetStores, withDelay } from '@/test/fixtures'
 import { useUi } from '@/stores/ui'
 import preview from '../../../.storybook/preview'
 
@@ -56,6 +56,19 @@ export const ClosedBarsOnly = meta.story({
       instrument={ES}
       timeframe="15m"
       candles={candlesState(fixtureBars({ count: 400, tf: '15m', start: 5800, volatility: 0.002 }))}
+      status="unavailable"
+      forming={false}
+    />
+  ),
+})
+
+export const DelayedMarket = meta.story({
+  name: 'Delayed market',
+  render: () => (
+    <ChartStory
+      instrument={withDelay(['BTC@cme-continuous']).find((i) => i.key === 'BTC@cme-continuous')}
+      timeframe="15m"
+      candles={candlesState(fixtureBars({ count: 400, tf: '15m', volatility: 0.002 }))}
       status="unavailable"
       forming={false}
     />

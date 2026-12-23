@@ -1,6 +1,7 @@
 import type { QueryKey } from '@tanstack/react-query'
 import { Activity, Bell, Layers, ListChecks, Waves, type LucideIcon } from 'lucide-react'
 
+import { formatClock } from '@/lib/format'
 import type { FeedState } from '@/lib/market'
 import { describePlanEvent } from '@/lib/plans'
 import { queryKeys } from '@/lib/queryKeys'
@@ -85,6 +86,26 @@ export function parseHealth(row: EventRow): HealthChange | null {
   }
 }
 
+// What happened to a gap, and the payload's time for it.
+const GAP_TIMES: Record<string, readonly [verb: string, field: string]> = {
+  formed: ['Formed', 'formed_at'],
+  partial: ['Entered', 'entered_at'],
+  filled: ['Filled', 'filled_at'],
+}
+
+/**
+ * " Filled 23 Dec 02:11." for a gap event that says when it happened: CME data arrives hours late,
+ * so the tray's own time (when it was found) is not when price was there.
+ */
+function gapEventTime(row: EventRow): string {
+  const action = str(row.payload.action)
+  const times = row.type === 'gap' && action ? GAP_TIMES[action] : undefined
+  if (!times) return ''
+  const [verb, field] = times
+  const at = str(row.payload[field])
+  return at && !Number.isNaN(Date.parse(at)) ? ` ${verb} ${formatClock(at)}.` : ''
+}
+
 /** The tray's title and detail line. An optional payload.summary wins as the detail. */
 export function describeEvent(
   row: EventRow,
@@ -98,7 +119,12 @@ export function describeEvent(
     : EVENT_META[row.type].label
   const summary =
     str(row.payload.summary) ?? (row.type === 'plan' ? describePlanEvent(row.payload) : null)
-  if (summary) return { title, detail: summary }
+  if (summary) {
+    const when = gapEventTime(row)
+    // Real summaries end without a full stop.
+    const stop = when && !/[.!?]$/.test(summary) ? '.' : ''
+    return { title, detail: summary + stop + when }
+  }
   if (health) return { title, detail: nameFor(health.instrument) }
   const key = str(row.payload.instrument) ?? row.ref_id
   if (key) {

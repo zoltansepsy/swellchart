@@ -222,3 +222,48 @@ describe('ChartLegend status', () => {
     )
   })
 })
+
+describe('ChartLegend with late data', () => {
+  function renderLegend(props: { feedStale?: boolean; statusOverride?: string }) {
+    const value = {
+      chart: fakeChart(70),
+      controller: { setLegendBottom: vi.fn() } as unknown as ChartController,
+      store: createChartStore(),
+      decimals: 2,
+      timeframe: '1h',
+      readoutSlots: createRegistry<string, ReadoutEntry>(),
+    } as unknown as ChartContextValue
+    render(
+      <ChartContext.Provider value={value}>
+        <ChartLegend
+          name="BTC"
+          stream="unavailable"
+          feedStale={false}
+          delay="about 8 h"
+          {...props}
+        />
+      </ChartContext.Provider>,
+    )
+  }
+
+  it('says how late next to the status', () => {
+    renderLegend({})
+    expect(screen.getByText('Closed bars · about 8 h late')).toHaveAttribute(
+      'title',
+      "This market's data arrives about 8 h late",
+    )
+  })
+
+  it('says it beside Stale too', () => {
+    renderLegend({ feedStale: true })
+    expect(screen.getByText('Stale · about 8 h late')).toHaveAttribute(
+      'title',
+      "The data feed is stale. This market's data arrives about 8 h late",
+    )
+  })
+
+  it('leaves it out in a replay', () => {
+    renderLegend({ statusOverride: 'Replay: bars up to 10:00' })
+    expect(screen.queryByText(/late/)).toBeNull()
+  })
+})

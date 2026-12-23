@@ -7,13 +7,14 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from swellchart.alerts import messages
 from swellchart.alerts.model import Fire, Rearm
 from swellchart.alerts.rules import make_draft, wants
 from swellchart.alerts.store import AlertStore
 from swellchart.data.frame import Instrument
-from swellchart.data.health import FeedRow
+from swellchart.data.health import FeedRow, delay_text
 from swellchart.domain import (
     AlertType,
     FeedState,
@@ -89,7 +90,7 @@ class GapProximityJob:
             if feed is None or feed.status is FeedState.STALE:
                 totals[3] += 1
                 continue
-            checked, fired, rearmed = self._check(instrument, now)
+            checked, fired, rearmed = self._check(instrument, now, delay_text(feed.source_delay))
             totals[0] += checked
             totals[1] += fired
             totals[2] += rearmed
@@ -110,7 +111,9 @@ class GapProximityJob:
         )
         return [g for g in page.rows if g.filled_at is None]
 
-    def _check(self, instrument: Instrument, now: datetime) -> tuple[int, int, int]:
+    def _check(
+        self, instrument: Instrument, now: datetime, delay: str | None
+    ) -> tuple[int, int, int]:
         price = self._price(instrument.id)
         if price is None or price.price <= 0:
             return 0, 0, 0
@@ -158,6 +161,8 @@ class GapProximityJob:
                     formed_at=gap.formed_at,
                     fill_target=gap.fill_target,
                     contract_symbol=gap.contract_symbol,
+                    at=messages.stamp(price.at, ZoneInfo(s.timezone), now),
+                    delay=delay,
                 )
                 link = messages.screen_link(self._web_url, "/gaps", gap=str(gap.id))
                 drafts.append(

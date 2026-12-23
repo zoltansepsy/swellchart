@@ -8,8 +8,9 @@ import { useGapNotice } from '@/features/gaps/notice'
 import { chartTargetFor } from '@/features/gaps/showOnChart'
 import { GapDetails } from '@/features/gaps/GapDetails'
 import { gapKeys } from '@/features/gaps/api'
+import { queryKeys } from '@/lib/queryKeys'
 import { fakeApi } from '@/test/fakeApi'
-import { instruments, resetStores } from '@/test/fixtures'
+import { instruments, resetStores, withDelay } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { fixtureGap, gapPage } from '@/test/gapFixtures'
 import { useCopilot } from '@/stores/copilot'
@@ -63,6 +64,21 @@ describe('GapDetails', () => {
       'href',
       '/gaps?tab=stats&market=BTC%40cme-continuous&type=session',
     )
+  })
+
+  it('says how late a delayed market is', async () => {
+    renderDetails('1', undefined, (c) =>
+      c.setQueryData(queryKeys.instruments, withDelay(['BTC@cme-continuous'])),
+    )
+    expect(
+      await screen.findByText(/CME data arrives about 8 h late: fill and distance are as of /),
+    ).toBeInTheDocument()
+  })
+
+  it('says nothing about a market with fresh data', async () => {
+    renderDetails('1')
+    await screen.findByRole('heading', { level: 3 })
+    expect(screen.queryByText(/late/)).toBeNull()
   })
 
   it('"Explain" opens the copilot on the gap', async () => {

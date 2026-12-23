@@ -100,6 +100,10 @@ class ArchiveStore(Protocol):
 
     def months_to_compact(self, before: datetime) -> list[date]: ...
 
+    def database_bytes(self) -> int:
+        """The size of the whole database."""
+        ...
+
     def compact_month(self, month: date, *, lock_timeout_s: float) -> bool:
         """False when the partition is busy (lock timeout)."""
         ...
@@ -369,6 +373,11 @@ class PostgresArchiveStore:
             return DeleteOutcome(rows.height)
 
     # Compaction ----------------------------------------------------------------------------
+
+    def database_bytes(self) -> int:
+        with self._pool().connection() as conn:
+            row = conn.execute("select pg_database_size(current_database())").fetchone()
+        return 0 if row is None else int(row[0])
 
     def months_to_compact(self, before: datetime) -> list[date]:
         with exact_connection(self._pool()) as conn:

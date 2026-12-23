@@ -2,8 +2,9 @@
 
 One process with APScheduler (spec: Stack): the live crypto feeds, funding and risk tiers, stale
 checks and the bar-close dispatch (see `swellchart.worker.jobs`), and, with DATABENTO_API_KEY set,
-the 15-minute CME poll (`swellchart.worker.cme_jobs`) with session gap detection and fill tracking
-after each poll (`swellchart.gaps.job`, `swellchart.gaps.fill_tracker`), so it needs DATABASE_URL.
+the 15-minute CME poll of the active products (`swellchart.worker.cme_jobs`) with session gap
+detection and fill tracking after each poll (`swellchart.gaps.job`, `swellchart.gaps.fill_tracker`),
+so it needs DATABASE_URL.
 The CME session calendar is loaded at start: a migration that changes the sessions needs a worker
 restart. The worker also pings the dead-man's-switch every minute, so a crashed worker cannot
 silence its own warning (spec: Alerts). With TELEGRAM_BOT_TOKEN set it also turns events into
@@ -24,6 +25,7 @@ from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from swellchart.data.backfill import utcnow
+from swellchart.data.cme import active_products
 from swellchart.data.cme_live import CmePollReport
 from swellchart.data.cme_store import PostgresCmeStore
 from swellchart.data.exchanges import ExchangeClient
@@ -48,6 +50,7 @@ from swellchart.worker.cme_jobs import (
     CmeWorker,
     build_cme_worker,
     databento_key,
+    forget_inactive_feeds,
     register_cme_jobs,
 )
 from swellchart.worker.dispatch import PostgresWatermarkStore
@@ -123,6 +126,10 @@ def cme_worker(market: MarketWorker, calendar: SessionCalendar | None) -> CmeWor
     if key is None:
         log.info("CME polling off: DATABENTO_API_KEY is not set")
         return None
+    settings = load_analysis_settings()
+    if not active_products(settings.data.cme_products):
+        log.info("CME polling off: no active product (data.cme_products)")
+        return None
     from swellchart.data.databento_client import make_databento_client  # heavy import
 
     candles, cme = PostgresCandleStore(), PostgresCmeStore()
@@ -144,7 +151,7 @@ def cme_worker(market: MarketWorker, calendar: SessionCalendar | None) -> CmeWor
     return build_cme_worker(
         candles,
         cme,
-        load_analysis_settings(),
+        settings,
         make_databento_client(key),
         dispatcher=market.dispatcher,
         health=market.health,
@@ -174,6 +181,10 @@ def main() -> None:
         watermarks=PostgresWatermarkStore(),
         hours=calendar.hours_for if calendar else trading_hours_for,
     )
+    try:
+        forget_inactive_feeds(PostgresCandleStore(), load_analysis_settings())
+    except Exception:
+        log.exception("Could not drop the feed status of inactive CME products")
     cme = cme_worker(market, calendar)
     quiet_lane_skips()
     try:

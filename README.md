@@ -155,7 +155,8 @@ Set up:
    removes it. The bot answers a chat that is not linked only on `/start` and `/status`.
 
 Each member chooses in Settings › Alerts what they are told (new gaps, gap fills, price near a gap,
-scenario invalidations and targets, new plans and entries, feed problems for admins), the quiet
+scenario invalidations and targets, new plans and entries, feed problems for admins; gap alerts say when
+price filled the gap, as CME data can arrive hours later), the quiet
 hours (alerts are held and sent when they end, also those delayed into them by a stale feed or a
 retry; only feed alerts and the test alert are not held) and the window in which a repeat is not
 sent again. A feed that keeps flapping sends at most one "stale" and one "live again" per window,
@@ -401,10 +402,19 @@ writes columns the migration adds.
 ## CME futures (Databento)
 
 With `DATABENTO_API_KEY` set, the worker also polls Databento's historical API every 15 minutes (at :02,
-:17, :32 and :47 UTC) for BTC, ES, NQ, GC and CL (`GLBX.MDP3`, `ohlcv-1m`), stores and resamples the new
-minutes and sends each closed 15m to 1w bar of the continuous series through the same dispatcher as the
+:17, :32 and :47 UTC) for the active products (`data.cme_products`, default BTC; also ES, NQ, GC and CL;
+`GLBX.MDP3`, `ohlcv-1m`), stores and resamples the new minutes and sends each closed 15m to 1w bar of the continuous series through the same dispatcher as the
 crypto feeds. Without a key the worker logs "CME polling off" and `swellchart-data cme` refuses to run
-(except `status`). What is stored, from 2017-12-01 (BTC from 2017-12-17):
+(except `status`).
+
+Every product costs money at Databento; an inactive one costs nothing, has no feed status and raises no
+alert. On pay-as-you-go the data ends 8 hours before now. A feed is healthy as long as it has everything the
+source offers (`data.cme_max_delay_hours`, 8), and the app says how late the data is. Both settings are read
+when the worker starts. Apply migration `20261223000200` to production before the merge
+of this code or right at it, not after the deployment: `/instruments`, the worker's feed checks and the daily
+brief fail until the column is there (the code that ran before ignores it).
+
+What is stored, from 2017-12-01 (BTC from 2017-12-17):
 
 - `ROOT@cme-continuous`: the unadjusted front month by Databento's volume roll (`ROOT.v.0`), with
   `contract_symbol` on every bar (`ESZ2026`); `contract_roll` has a row for every change.
@@ -420,27 +430,106 @@ crypto feeds. Without a key the worker logs "CME polling off" and `swellchart-da
 ```sh
 cd backend
 uv run swellchart-data cme check                       # costs cents: tick sizes and multipliers, latest bars
+uv run swellchart-data cme check ES@cme-continuous     # the same for a named product
 uv run swellchart-data cme backfill --estimate         # free: the cost per product and in total
 uv run swellchart-data cme backfill --max-cost 60      # resumes where it stopped; one UTC week per step
+uv run swellchart-data cme backfill --max-total 40     # never above $40 over all backfill runs ever
 uv run swellchart-data cme backfill ES@cme-continuous --start 2026-01-01 [--restart]
 uv run swellchart-data cme status                      # no network
 ```
 
+With no KEY, `backfill` and `check` take the active products; a named product may be inactive.
 Exit codes: 1 Databento or data failure, 2 usage or no key, 3 over the budget.
 
-Once a key exists, in this order:
+### Buying the Bitcoin history
 
-1. Set `DATABENTO_API_KEY` in `.env` (later in the worker's Railway variables).
-2. `cme check` compares each contract's tick size and multiplier with the instruments. Fix any `MISMATCH`
-   with a migration before going on. It also shows where Databento's data ends.
-3. `cme backfill --estimate` prints and logs the cost. Record the figure in `docs/decisions.md`.
-4. Decide the budget, then `cme backfill --max-cost <total>`. Backfill `BTC@cme-continuous` first, before
-   the first Parquet archive run (#11) deletes Binance's and Bybit's old 1m bars: its spike check reads
-   those peers from Postgres, and CME BTC minutes older than 90 days are not spike-checked otherwise. The
-   other products can be backfilled after the archive trims 1m bars: five products' continuous and
-   per-contract 1m series since 2017 are roughly 30 to 40 million rows, 4 to 6 GB with indexes. It takes
-   hours and can be stopped and resumed.
-5. Deploy the worker with the key, and check `cme status`.
+Buy only `BTC@cme-continuous` (with MBT, which fills its gaps), and only up to the total the owner approved:
+**$80** for the whole history (the estimate was about $14.80 on 2026-12-23). Every buying command has
+`--max-total 20`: before it starts and before each request it adds up everything backfills ever spent
+(`databento_cost`, every download attempt counted) and stops before the sum would pass $20. That guard is close
+to the expected price, so buying something twice stops early. It may be raised, up to the approved $80, when a
+fresh `--estimate` explains why; above $80 ask the owner. `--max-cost 3`
+limits one part; the lower limit wins. Do not add products or keys to the loop, and run one backfill at a time.
+
+These figures are Databento's `get_cost` estimates, not the bill. After the first part, compare "spent so far"
+with the usage shown in Databento's portal, and stop if they differ clearly.
+
+It is about 4.6 million 1m rows (contracts and continuous series), roughly 800 MB if they were all in
+Postgres at once. So it is loaded in nine parts, with the archive run between them: each part adds about 90
+to 150 MB, and the archive moves it to Storage. 15m to 1w bars stay (about 100 to 150 MB in the end).
+
+1. Deploy the version with #80 and apply its migration. Do not set the key on Railway yet.
+2. In a local shell (session pooler, port 5432, not 6543), with `DATABASE_URL`, `SUPABASE_URL` and
+   `SUPABASE_SERVICE_ROLE_KEY` of production set and never printed:
+
+   ```sh
+   cd backend
+   read -rs DATABENTO_API_KEY && export DATABENTO_API_KEY
+   uv run swellchart-archive status                                   # note "database: N MB"
+   uv run swellchart-data cme check                                   # cents; stop on MISMATCH
+   uv run swellchart-data cme backfill BTC@cme-continuous --estimate  # free
+   ```
+
+   Record the exact total in `docs/decisions.md`. Above $20: find out why before raising `--max-total`; above $80: stop and ask the owner.
+3. Buy and store it in parts. Every end is a Monday, because the archive deletes whole weeks. The newest part
+   is the largest and may need a higher `--max-cost` than 3 (it stops with exit code 3 before buying); its
+   price is free to see: `cme backfill BTC@cme-continuous --start 2025-12-29 --estimate`.
+
+   ```sh
+   (set -e
+   for end in 2018-12-31 2019-12-30 2020-12-28 2021-12-27 2022-12-26 2023-12-25 2024-12-30 2025-12-29; do
+     uv run swellchart-data cme backfill BTC@cme-continuous --end "$end" --max-cost 3 --max-total 20
+     uv run swellchart-archive run --after-backfill
+   done
+   uv run swellchart-data cme backfill BTC@cme-continuous --max-cost 3 --max-total 20
+   uv run swellchart-archive run --after-backfill)
+   ```
+
+   After each part the archive prints the database size. Keep the database from growing by more than about
+   300 MB between parts: stop if it is more than that above the size noted in step 2. Run no other backfill
+   at the same time.
+4. **To resume** after any stop, run the same commands again. Finished parts print "up to date" and cost
+   nothing; an unfinished part goes on at the week it stopped. Only a week that was interrupted between the
+   download and saving its progress is bought again (about 3 cents). Never use `--restart` or another `--start`.
+   "another archive run is in progress" (the nightly one, 03:30 UTC): wait and run the loop again.
+   **Exit code 3**: a limit would be passed; the command stopped before buying, and keeps the weeks it already
+   stored. Stop there. "spent so far" plus a fresh `--estimate` (which prices only what is left) is what the
+   whole purchase will cost: raise a limit only when that explains why, and never `--max-total` above the
+   approved $80 without asking the owner.
+   **Do not run the loop again once the key is on the worker** (step 6): the live poll does not move the
+   backfill's progress, so the last command would buy the polled days a second time.
+5. When all parts are in:
+
+   ```sh
+   uv run swellchart-data gaps history BTC@cme-continuous --dry-run   # calendar against the data
+   uv run swellchart-data gaps history BTC@cme-continuous
+   uv run swellchart-data gaps fills BTC@cme-continuous
+   uv run swellchart-data gaps seed --dry-run
+   uv run swellchart-data gaps seed
+   uv run swellchart-data cme status
+   uv run swellchart-archive verify
+   ```
+
+   Compare with the seed list under Gaps › Statistics (`GET /gaps/reconciliation`). Not earlier: with no 1m
+   bars left in Postgres after an old part, `gaps history` and `gaps fills` say "no 1m data, nothing to do".
+6. Set `DATABENTO_API_KEY` on the **worker** within 3 days (the poll catches up 3 days at most) and check
+   `cme status`: `feed live, data about 8 h late`. If the key is set more than 3 days after the last part,
+   first run the loop's last two commands again. Once the feed is live, run these again (free): session
+   breaks between the end of the first `gaps history` and the worker's first poll are scanned by neither.
+
+   ```sh
+   uv run swellchart-data gaps history BTC@cme-continuous
+   uv run swellchart-data gaps fills BTC@cme-continuous
+   ```
+
+Bitcoin's spike check reads Binance's and Bybit's minutes from Postgres. The crypto history is loaded and
+archived before the CME history, so CME minutes older than 90 days are **not** spike-checked against the
+crypto peers. This is an accepted choice.
+
+**Another product later** (no code change, and only after the owner approved its cost): `cme check
+ES@cme-continuous`, `cme backfill ES@cme-continuous --estimate`, the same loop with that key, `gaps history`
+and `gaps fills` for it, then add `ES` to Settings › Analysis settings › Data › Active products and restart the worker.
+**Switching to a plan with recent data:** nothing to change; set "Longest normal delay" to 1.
 
 ## 1m archive
 
@@ -456,6 +545,7 @@ of any range, from both places, through `swellchart.data.history.OneMinuteHistor
 cd backend
 uv run swellchart-archive status
 uv run swellchart-archive run           # what the worker does; run it once by hand after a full backfill
+uv run swellchart-archive run --after-backfill   # between the parts of a backfill: no 60-minute wait, retries busy partitions
 uv run swellchart-archive run BTCUSDT@binance-spot --no-delete
 uv run swellchart-archive verify        # download every file and check it
 uv run swellchart-archive read BTCUSDT@binance-spot --start 2026-08-01 --end 2026-09-01

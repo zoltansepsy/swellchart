@@ -19,6 +19,7 @@ from swellchart.alerts.model import (
 )
 from swellchart.alerts.sources import PlanBrief, ScenarioBrief
 from swellchart.data.frame import Instrument
+from swellchart.data.health import delay_text
 from swellchart.domain import (
     AccountReason,
     AccountStatus,
@@ -71,6 +72,19 @@ def stamp(at: datetime, tz: ZoneInfo, now: datetime) -> str:
     if local.date() == now.astimezone(tz).date():
         return local_time(at, tz)
     return f"{local.day} {local:%b} {local_time(at, tz)}"
+
+
+def with_line(text: Text, line: str) -> Text:
+    """The text with one more (escaped) line in its body."""
+    return Text(text.summary, f"{text.body}\n{escape(line)}")
+
+
+def happened(verb: str, at: datetime, found: datetime, tz: ZoneInfo, now: datetime) -> str:
+    """ "Filled 02:11 CET." and, when it was found an hour or more later,
+    "Filled 02:11 CET, found about 8 h later: the data arrived late."."""
+    late = delay_text(found - at)
+    when = f"{verb} {stamp(at, tz, now)}"
+    return f"{when}, found {late} later: the data arrived late." if late else f"{when}."
 
 
 def screen_link(web_url: str | None, path: str, **params: str) -> str | None:
@@ -195,21 +209,34 @@ def gap_proximity(
     formed_at: datetime,
     fill_target: float,
     contract_symbol: str | None,
+    at: str | None = None,
+    delay: str | None = None,
 ) -> Text:
+    """`delay` ("about 8 h") says the data is late; the price is then given with its time."""
     contract = f", {contract_symbol}" if contract_symbol else ""
+    shown = format_price(price, market.tick_size)
+    when, verb = (f" at {at}", "was") if delay and at else ("", "is")
     return _text(
         f"Near a CME gap · {market.symbol} · CME {market.kind.value}",
-        f"Price {format_price(price, market.tick_size)} is {distance:.1%} from the open "
+        f"Price {shown}{when} {verb} {distance:.1%} from the open "
         f"{kind_label} gap of {formed_at:%Y-%m-%d} (fill target "
         f"{format_price(fill_target, market.tick_size)}{contract}).",
+        f"This data arrives {delay} late." if delay else "",
     )
 
 
-def feed_stale(market: Instrument, last_bar_close: datetime | None, tz: ZoneInfo) -> Text:
-    since = f"No bar since {local_time(last_bar_close, tz)}. " if last_bar_close else ""
+def feed_stale(
+    market: Instrument,
+    last_bar_close: datetime | None,
+    tz: ZoneInfo,
+    now: datetime,
+    delay: str | None = None,
+) -> Text:
+    since = f"No bar since {stamp(last_bar_close, tz, now)}. " if last_bar_close else ""
+    normal = f"This data normally arrives {delay} late. " if delay else ""
     return _text(
         f"Feed stale · {instrument_name(market)}",
-        f"{since}Alerts that depend on it are paused.",
+        f"{since}{normal}Alerts that depend on it are paused.",
     )
 
 

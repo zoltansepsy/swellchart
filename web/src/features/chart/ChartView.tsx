@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { ChartLegend } from '@/features/chart/ChartLegend'
 import { PriceChart } from '@/features/chart/PriceChart'
 import type { CandlesState } from '@/features/chart/useCandles'
-import { instrumentName } from '@/features/instruments/instruments'
+import { delayText, instrumentName } from '@/features/instruments/instruments'
 import type { LiveTailStore } from '@/features/prices/liveTail'
 import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import type { Timeframe } from '@/lib/contract'
@@ -56,11 +56,14 @@ export function ChartView({
   const slots = legendExtra?.filter((slot) => slot.node) ?? []
   const decimals = decimalsForTick(instrument.tick_size)
   const hasNoData = candles.status === 'success' && candles.history.length === 0
+  const delay = delayText(instrument)
   const liveLabel = replay
     ? replay.label
-    : live.status === 'unavailable'
-      ? 'Prices update every minute.'
-      : 'Prices update live.'
+    : delay
+      ? `Prices arrive ${delay} late.`
+      : live.status === 'unavailable'
+        ? 'Prices update every minute.'
+        : 'Prices update live.'
 
   return (
     <div className="relative size-full">
@@ -79,6 +82,7 @@ export function ChartView({
           stream={live.status}
           feedStale={feedStale}
           statusOverride={replay?.label}
+          delay={delay}
         >
           {slots.length > 0 &&
             slots.map((slot) => <Fragment key={slot.owner}>{slot.node}</Fragment>)}

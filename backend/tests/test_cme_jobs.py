@@ -28,13 +28,20 @@ NOW = datetime(2026, 12, 21, 10, 17, tzinfo=UTC)
 KEYS = [p.key for p in CME_PRODUCTS]
 
 
-def make(store: MemoryCandleStore | None = None) -> CmeWorker:
+def settings_of(roots: list[str]) -> AnalysisSettings:
+    return AnalysisSettings.model_validate({"data": {"cme_products": roots}})
+
+
+ALL = settings_of([p.root for p in CME_PRODUCTS])
+
+
+def make(store: MemoryCandleStore | None = None, settings: AnalysisSettings = ALL) -> CmeWorker:
     candles = store or cme_candles()
     dispatcher = BarCloseDispatcher(candles, settings=AnalysisSettings, run=lambda bar: None)
     return build_cme_worker(
         candles,
         MemoryCmeStore(candles),
-        AnalysisSettings(),
+        settings,
         FakeDatabento(),
         dispatcher=dispatcher,
         health=SerialFeedHealth(FeedHealth(candles)),
@@ -46,6 +53,23 @@ def test_one_feed_per_product_and_a_lane_for_each() -> None:
     worker = make()
     assert [f.product.key for f in worker.feeds] == KEYS
     assert worker.dispatcher.lanes == frozenset(KEYS)
+
+
+def test_the_default_polls_bitcoin_only() -> None:
+    worker = make(settings=AnalysisSettings())
+    assert [f.product.key for f in worker.feeds] == ["BTC@cme-continuous"]
+    assert worker.dispatcher.lanes == frozenset({"BTC@cme-continuous"})
+
+
+def test_no_active_product_is_no_poll(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    env = Env(_env_file=None, databento_api_key="db-key")
+    monkeypatch.setattr(worker_main, "get_env", lambda: env)
+    monkeypatch.setattr(worker_main, "load_analysis_settings", lambda: settings_of([]))
+    with caplog.at_level("INFO"):
+        assert worker_main.cme_worker(object(), None) is None  # type: ignore[arg-type]
+    assert "no active product (data.cme_products)" in caplog.text
 
 
 def test_a_missing_instrument_is_skipped(caplog: pytest.LogCaptureFixture) -> None:

@@ -2,6 +2,7 @@ import { AlertTriangle } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import {
+  delayText,
   instrumentName,
   staleInstruments,
   useInstruments,
@@ -13,6 +14,8 @@ import { useLive } from '@/stores/live'
 export interface StaleFeed {
   name: string
   lastBarClose: string | null
+  /** "about 8 h": how late this market's data is even when all is well. */
+  delay?: string | null
 }
 
 interface StaleDataBannerProps {
@@ -38,7 +41,8 @@ export function StaleDataBanner({
     const since = feed!.lastBarClose
       ? `no new bar since ${formatClock(feed!.lastBarClose, undefined, timeZone)}`
       : 'no new bars'
-    lines.push(`${feed!.name}: ${since}. ${paused}`)
+    const normal = feed!.delay ? `This data normally arrives ${feed!.delay} late. ` : ''
+    lines.push(`${feed!.name}: ${since}. ${normal}${paused}`)
   } else if (feeds.length > 1) {
     lines.push(
       `${feeds.length} data feeds are stale: ${feeds.map((f) => f.name).join(', ')}. Alerts that depend on them are paused.`,
@@ -75,6 +79,7 @@ export function ConnectedStaleBanner({ className }: { className?: string }) {
       staleInstruments(data).map((i) => ({
         name: instrumentName(i),
         lastBarClose: i.last_bar_close,
+        delay: delayText(i),
       })),
     [data],
   )

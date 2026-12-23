@@ -7,6 +7,7 @@ import logging
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 import pytest
@@ -713,3 +714,81 @@ def test_the_corrupt_archive_recovery_does_not_cut_the_boundary_week() -> None:
     run = scene.run(later, replace_corrupt=True)
     assert scene.by_month(run)[9].action is MonthAction.UPDATED
     assert scene.minutes()["ts_open"].min() == utc(2026, 10, 12)
+
+
+def test_quiet_minutes_zero_deletes_right_after_a_backfill_step() -> None:
+    seen: list[int] = []
+    scene = make_scene()
+    delete = scene.store.delete_archived
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs["quiet_minutes"])
+        return delete(*args, **kwargs)
+
+    scene.store.delete_archived = spy  # type: ignore[method-assign]
+    scene.run(keys=[BINANCE.key], quiet_minutes=0)
+    assert set(seen) == {0}
+
+
+def test_quiet_minutes_zero_still_respects_a_running_backfill() -> None:
+    scene = make_scene()
+    scene.store.busy = {BINANCE.id}
+    run = scene.run(keys=[BINANCE.key], quiet_minutes=0)
+    assert scene.by_month(run)[7].note == "backfill running"
+    assert scene.minutes().equals(scene.original)
+
+
+def test_finish_compaction_retries_a_busy_partition() -> None:
+    scene = make_scene()
+    month = date(2026, 7, 1)
+    scene.store.busy_partitions = {month}
+    scene.run()
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == 2:  # free on the third try
+            scene.store.busy_partitions = set()
+
+    compacted, left = scene.archiver.finish_compaction(sleep=sleep)
+    assert compacted == (month, date(2026, 8, 1))
+    assert left == ()
+    assert waits == [15.0, 15.0]
+
+
+def test_finish_compaction_gives_up_after_its_tries() -> None:
+    scene = make_scene()
+    scene.store.busy_partitions = {date(2026, 7, 1), date(2026, 8, 1)}
+    scene.run()
+    waits: list[float] = []
+    compacted, left = scene.archiver.finish_compaction(tries=4, wait_s=1.0, sleep=waits.append)
+    assert compacted == ()
+    assert left == (date(2026, 7, 1), date(2026, 8, 1))
+    assert waits == [1.0] * 3
+
+
+def test_finish_compaction_waits_for_the_run_lock() -> None:
+    scene = make_scene()
+    scene.run(compact=False)
+    scene.store.run_lock_free = False
+    compacted, left = scene.archiver.finish_compaction(tries=2, sleep=lambda s: None)
+    assert compacted == ()
+    assert left == (date(2026, 7, 1), date(2026, 8, 1))
+
+
+def test_finish_compaction_stops_each_try_at_the_first_busy_partition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene = make_scene()
+    scene.store.busy_partitions = {date(2026, 7, 1), date(2026, 8, 1)}
+    scene.run()
+    asked: list[date] = []
+    compact = scene.store.compact_month
+
+    def counted(month: date, *, lock_timeout_s: float) -> bool:
+        asked.append(month)
+        return compact(month, lock_timeout_s=lock_timeout_s)
+
+    monkeypatch.setattr(scene.store, "compact_month", counted)
+    scene.archiver.finish_compaction(tries=4, sleep=lambda s: None)
+    assert asked == [date(2026, 7, 1)] * 4

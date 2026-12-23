@@ -6,12 +6,13 @@ from swellchart.data.frame import Instrument
 from swellchart.data.health import (
     FeedHealth,
     FeedTransition,
+    delay_text,
     health_payload,
     is_stale,
 )
 from swellchart.data.hours import ALWAYS_OPEN, TradingHours, trading_hours_for
 from swellchart.domain import FeedState, InstrumentKind
-from tests.data_fakes import BINANCE, CME_ES, MemoryCandleStore, ins
+from tests.data_fakes import BINANCE, CME_BTC, CME_ES, MemoryCandleStore, ins
 from tests.session_fakes import CME_ES_P, calendar
 
 MIN = timedelta(minutes=1)
@@ -76,6 +77,7 @@ def test_a_feed_goes_stale_once_and_recovers_on_a_new_bar() -> None:
         "status": "stale",
         "last_bar_close": CLOSE.isoformat(),
         "since": stale_at.isoformat(),
+        "delay_seconds": None,
     }
 
     back = stale_at + 2 * MIN
@@ -160,3 +162,55 @@ def test_an_old_catch_up_bar_does_not_make_a_stale_feed_live_and_flap() -> None:
     assert recovered is not None
     assert recovered.status is FeedState.LIVE
     assert [e["payload"]["status"] for e in store.events] == ["stale", "live"]
+
+
+LATE = timedelta(hours=8)
+
+
+def test_is_stale_counts_from_the_end_of_the_source() -> None:
+    assert not is_stale(CLOSE, CLOSE + LATE + 2 * MIN, MIN, ALWAYS_OPEN, delay=LATE)
+    assert is_stale(CLOSE, CLOSE + LATE + 3 * MIN, MIN, ALWAYS_OPEN, delay=LATE)
+
+
+def test_the_stored_delay_is_capped_at_max_delay() -> None:
+    store = MemoryCandleStore()
+    health = FeedHealth(store, max_delay=LATE)
+    health.record(BINANCE, CLOSE, MIN, CLOSE + LATE, source_delay=LATE + timedelta(hours=1))
+    assert health.check(CLOSE + LATE + MIN) == []
+    (stale,) = health.check(CLOSE + LATE + 3 * MIN)
+    assert stale.source_delay == LATE + timedelta(hours=1)
+    assert health_payload(stale)["delay_seconds"] == 9 * 3600
+
+
+def test_a_health_without_max_delay_ignores_a_stored_delay() -> None:
+    health, _ = make()
+    health.record(BINANCE, CLOSE, MIN, CLOSE, source_delay=LATE)
+    (stale,) = health.check(CLOSE + 3 * MIN)
+    assert health_payload(stale)["delay_seconds"] == 28800
+
+
+def test_delay_text() -> None:
+    assert delay_text(None) is None
+    assert delay_text(timedelta(minutes=59)) is None
+    assert delay_text(timedelta(hours=1)) == "about 1 h"
+    assert delay_text(timedelta(hours=7, minutes=40)) == "about 8 h"
+
+
+def test_forget_feeds() -> None:
+    health, store = make()
+    health.record(BINANCE, CLOSE, MIN, CLOSE)
+    assert store.forget_feeds([]) == 0
+    assert store.forget_feeds([BINANCE.id, 999]) == 1
+    assert store.feeds == {}
+
+
+def test_the_check_leaves_an_ignored_feed_alone() -> None:
+    store = MemoryCandleStore()
+    store.record_bar(CME_BTC.id, CLOSE, timedelta(minutes=15), CLOSE)
+    later = CLOSE + timedelta(days=30)
+
+    def hours(instrument: Instrument) -> TradingHours:
+        return ALWAYS_OPEN
+
+    assert FeedHealth(store, hours=hours, ignored={CME_BTC.key}).check(later) == []
+    assert [t.status for t in FeedHealth(store, hours=hours).check(later)] == [FeedState.STALE]

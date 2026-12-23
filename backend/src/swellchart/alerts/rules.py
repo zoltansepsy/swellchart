@@ -5,7 +5,7 @@ Engine, alerts and copilot). Pure: the engine reads everything first and puts it
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -17,6 +17,7 @@ from swellchart.alerts.model import FEED_STALE_GRACE, AlertDraft, FeedEvent, Rec
 from swellchart.alerts.quiet import quiet_until
 from swellchart.alerts.sources import PlanBrief, ScenarioBrief
 from swellchart.data.frame import Instrument
+from swellchart.data.health import delay_text
 from swellchart.domain import (
     AccountReason,
     AccountStatus,
@@ -152,6 +153,31 @@ def _same(users: frozenset[UUID], text: messages.Text) -> dict[UUID, messages.Te
     return {u: text for u in users}
 
 
+def _dated(
+    ctx: RouteContext,
+    users: frozenset[UUID],
+    text: messages.Text,
+    line: Callable[[ZoneInfo], str],
+) -> dict[UUID, messages.Text]:
+    """The text with a line in each member's time zone; only members with a chat."""
+    return {
+        u: messages.with_line(text, line(_tz(ctx.recipients[u])))
+        for u in users
+        if u in ctx.recipients
+    }
+
+
+def _happened(
+    ctx: RouteContext,
+    users: frozenset[UUID],
+    text: messages.Text,
+    verb: str,
+    at: datetime,
+    found: datetime,
+) -> dict[UUID, messages.Text]:
+    return _dated(ctx, users, text, lambda tz: messages.happened(verb, at, found, tz, ctx.now))
+
+
 def _plan_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
     kind, plan_id = e.payload.get("kind"), e.payload.get("plan_id")
     if e.user_id is None or not isinstance(plan_id, int) or kind not in ("proposed", "armed"):
@@ -225,7 +251,7 @@ def _scenario_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
             _Alert(
                 AlertType.SCENARIO_INVALIDATED,
                 f"scenario:{sid}:invalidated",
-                _same(users, text),
+                _late_bar(ctx, users, text, as_of, e.ts),
                 link,
                 sid,
                 (market.id,),
@@ -254,7 +280,7 @@ def _scenario_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
             _Alert(
                 AlertType.TARGET_REACHED,
                 f"target:{sid}:{zone}",
-                _same(users, text),
+                _late_bar(ctx, users, text, as_of, e.ts),
                 link,
                 sid,
                 (market.id,),
@@ -262,6 +288,27 @@ def _scenario_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
             )
         )
     return out
+
+
+def _late_bar(
+    ctx: RouteContext,
+    users: frozenset[UUID],
+    text: messages.Text,
+    as_of: datetime,
+    found: datetime,
+) -> dict[UUID, messages.Text]:
+    """Says which bar it was, only when it was read hours after it closed."""
+    if delay_text(found - as_of) is None:
+        return _same(users, text)
+    return _happened(ctx, users, text, "Bar closed", as_of, found)
+
+
+# What the alert says happened, and the payload's time for it.
+_GAP_TIMES = {
+    "formed": ("Formed", "formed_at"),
+    "partial": ("Entered", "entered_at"),
+    "filled": ("Filled", "filled_at"),
+}
 
 
 def _gap_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
@@ -273,11 +320,18 @@ def _gap_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
     titles = {"formed": "New CME gap", "partial": "Gap partly filled", "filled": "Gap filled"}
     users = ctx.followers.get(market.id, frozenset())
     text = messages.gap_event(market, titles[action], str(p.get("summary", "")))
+    verb, field = _GAP_TIMES[action]
+    raw = p.get(field)
+    texts = (
+        _happened(ctx, users, text, verb, datetime.fromisoformat(str(raw)), e.ts)
+        if raw
+        else _same(users, text)
+    )
     return [
         _Alert(
             AlertType.NEW_GAP if action == "formed" else AlertType.GAP_FILLED,
             f"gap:{e.ref_id}:{action}",
-            _same(users, text),
+            texts,
             messages.screen_link(ctx.web_url, "/gaps", gap=e.ref_id),
             e.ref_id,
             (market.id,),
@@ -298,8 +352,10 @@ def _health_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
         alert_type = AlertType.FEED_STALE
         raw = p.get("last_bar_close")
         closed = datetime.fromisoformat(str(raw)) if raw else None
+        seconds = p.get("delay_seconds")  # not in rows written before #80
+        delay = delay_text(timedelta(seconds=seconds)) if isinstance(seconds, int) else None
         texts = {
-            u: messages.feed_stale(market, closed, _tz(ctx.recipients[u]))
+            u: messages.feed_stale(market, closed, _tz(ctx.recipients[u]), ctx.now, delay)
             for u in users
             if u in ctx.recipients
         }

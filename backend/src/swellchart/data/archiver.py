@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -124,9 +125,14 @@ class OneMinuteArchiver:
         delete: bool = True,
         compact: bool = True,
         replace_corrupt: bool = False,
+        quiet_minutes: int | None = None,
     ) -> ArchiveRun:
+        """`quiet_minutes` replaces `data.archive_backfill_quiet_minutes` for this run; the
+        backfill locks still keep it from deleting under a backfill that is running."""
         now = now or self._clock()
         s = self._settings()
+        if quiet_minutes is not None:
+            s = s.model_copy(update={"archive_backfill_quiet_minutes": quiet_minutes})
         cutoff = retention_cutoff(now, s.one_minute_days_in_postgres)
         limit = settled_before(now, s.archive_after_days)
         with self._store.run_lock() as held:
@@ -159,6 +165,34 @@ class OneMinuteArchiver:
                         break
                     compacted.append(month)
         return ArchiveRun(tuple(reports), tuple(compacted), tuple(busy))
+
+    def finish_compaction(
+        self,
+        *,
+        tries: int = 40,
+        wait_s: float = 15.0,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> tuple[tuple[date, ...], tuple[date, ...]]:
+        """Compact what a run left because a partition was busy: (compacted, still left). Takes
+        the run lock for each try; a try ends at the first busy partition, as `run` does. Gives
+        up after `tries`: about 10 minutes of waiting, plus one lock wait per try."""
+        cutoff = retention_cutoff(self._clock(), self._settings().one_minute_days_in_postgres)
+        compacted: list[date] = []
+        left = self._store.months_to_compact(cutoff)
+        for attempt in range(tries):
+            if not left:
+                break
+            if attempt:
+                sleep(wait_s)
+            with self._store.run_lock() as held:
+                if not held:
+                    continue
+                for month in left:
+                    if not self._store.compact_month(month, lock_timeout_s=self._lock_timeout):
+                        break  # as in `run`: queuing for more locks holds up more queries
+                    compacted.append(month)
+            left = self._store.months_to_compact(cutoff)
+        return tuple(compacted), tuple(left)
 
     def _instrument(
         self,

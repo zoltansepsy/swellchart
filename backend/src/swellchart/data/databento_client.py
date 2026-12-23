@@ -309,7 +309,12 @@ class RetryingDatabento:
         self._first_delay = first_delay
         self._sleep = sleep
 
-    def _retry[T](self, name: str, fn: Callable[[], T]) -> T:
+    @property
+    def inner(self) -> DatabentoClient:
+        """The wrapped client: one attempt per call."""
+        return self._client
+
+    def retry[T](self, name: str, fn: Callable[[], T]) -> T:
         delay = self._first_delay
         for attempt in range(1, self._attempts + 1):
             try:
@@ -330,18 +335,18 @@ class RetryingDatabento:
         raise AssertionError("unreachable")
 
     def available_end(self, schema: DatabentoSchema) -> datetime:
-        return self._retry("available_end", lambda: self._client.available_end(schema))
+        return self.retry("available_end", lambda: self._client.available_end(schema))
 
     def estimate_cost(self, request: DatabentoRequest) -> float:
-        return self._retry("estimate_cost", lambda: self._client.estimate_cost(request))
+        return self.retry("estimate_cost", lambda: self._client.estimate_cost(request))
 
     def fetch(self, request: DatabentoRequest) -> pl.DataFrame:
-        return self._retry("fetch", lambda: self._client.fetch(request))
+        return self.retry("fetch", lambda: self._client.fetch(request))
 
     def resolve_raw_symbols(
         self, instrument_ids: Sequence[int], start: date, end: date
     ) -> dict[int, list[tuple[date, date, str]]]:
-        return self._retry(
+        return self.retry(
             "resolve_raw_symbols",
             lambda: self._client.resolve_raw_symbols(instrument_ids, start, end),
         )

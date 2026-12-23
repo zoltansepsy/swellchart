@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 
 import pytest
 from apscheduler.schedulers.blocking import BlockingScheduler
@@ -206,3 +207,43 @@ def test_new_settings_have_defaults_and_bounds() -> None:
     ):
         with pytest.raises(ValidationError):
             AnalysisSettings.from_overrides({"data": override})
+
+
+def test_run_and_status_end_with_the_database_size(capsys: pytest.CaptureFixture[str]) -> None:
+    scene = make_scene()
+    for command in ("run", "status"):
+        assert cli(scene, command) == 0
+        assert capsys.readouterr().out.splitlines()[-1] == "database: 123 MB"
+
+
+def test_a_skipped_delete_fails_only_after_a_backfill(capsys: pytest.CaptureFixture[str]) -> None:
+    scene = make_scene()
+    scene.store.busy = {BINANCE.id}
+    assert cli(scene, "run", BINANCE.key) == 0
+    assert cli(scene, "run", BINANCE.key, "--after-backfill") == 1
+    assert "backfill running" in capsys.readouterr().out
+
+
+def test_after_backfill_retries_a_busy_partition(capsys: pytest.CaptureFixture[str]) -> None:
+    scene = make_scene()
+    scene.store.busy_partitions = {date(2026, 7, 1)}
+    deps = deps_for(scene)
+    deps.sleep = lambda seconds: scene.store.busy_partitions.clear()
+    assert main(["run", "--after-backfill"], deps=lambda: deps) == 0
+    out = capsys.readouterr().out
+    assert "compacted 2026-07" in out
+    assert "compacted 2026-08" in out
+    assert "postponed" not in out
+
+
+def test_after_backfill_exits_one_when_a_partition_stays_busy(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    scene = make_scene()
+    scene.store.busy_partitions = {date(2026, 7, 1)}
+    deps = deps_for(scene)
+    deps.sleep = lambda seconds: None
+    assert main(["run", "--after-backfill"], deps=lambda: deps) == 1
+    out = capsys.readouterr().out
+    assert "compaction of 2026-07 postponed: partition busy" in out
+    assert "compaction of 2026-08 postponed" in out  # a try stops at the first busy month

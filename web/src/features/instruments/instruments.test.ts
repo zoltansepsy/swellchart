@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   applyHealth,
   DEFAULT_INSTRUMENT,
+  delayText,
   instrumentLabel,
   instrumentName,
   pickInstrument,
@@ -67,5 +68,14 @@ describe('feed status', () => {
   it('applyHealth returns the same array for an unknown key', () => {
     const change = { instrument: 'X@y-spot', status: 'live', lastBarClose: null, since: null }
     expect(applyHealth(instruments, change as never)).toBe(instruments)
+  })
+})
+
+describe('delayText', () => {
+  it('speaks of a delay from an hour up', () => {
+    expect(delayText({ delay_seconds: null })).toBeNull()
+    expect(delayText({})).toBeNull()
+    expect(delayText({ delay_seconds: 3599 })).toBeNull()
+    expect(delayText({ delay_seconds: 28_800 })).toBe('about 8 h')
   })
 })

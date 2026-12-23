@@ -7,7 +7,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton, TableSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
-import { useInstruments } from '@/features/instruments/instruments'
+import { delayText, useInstruments } from '@/features/instruments/instruments'
 import { selectGap, useGapList } from '@/features/gaps/api'
 import { marketLabel } from '@/features/gaps/format'
 import { GapCards } from '@/features/gaps/ledger/GapCards'
@@ -24,10 +24,32 @@ import { useLedger } from '@/features/gaps/ledger/store'
 import { useGapMarkets, useShowMinorGaps } from '@/features/gaps/settings'
 import { formatClock } from '@/lib/format'
 import type { Gap, GapPage } from '@/lib/gaps'
+import type { Instrument } from '@/lib/market'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
 const NUMBER = new Intl.NumberFormat('en-US')
+
+/**
+ * When the distances' prices are from. A market with late data is named with its own price time,
+ * as the request's time would not say it.
+ */
+function distancesFrom(page: GapPage, instruments: Instrument[]): string {
+  const late = page.prices.flatMap((p) => {
+    const market = instruments.find((i) => i.key === p.instrument)
+    const delay = market && delayText(market)
+    return delay
+      ? [
+          `${marketLabel(p.instrument, instruments).symbol}: ${formatClock(p.price_at)}, ` +
+            `as its data arrives ${delay} late.`,
+        ]
+      : []
+  })
+  const from = "Distances from each market's last 1m close"
+  return late.length === 0
+    ? `${from} at ${formatClock(page.as_of)}.`
+    : [`${from}.`, ...late].join(' ')
+}
 
 /** Filters, the query and its four states, then the table (or cards on a phone) and a footer. */
 export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
@@ -160,8 +182,8 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
               {NUMBER.format(page.gaps.length)} gaps
               {page.has_more &&
                 ` (newest ${NUMBER.format(page.gaps.length)} of ${NUMBER.format(page.total)}: narrow the filters to see older ones)`}
-              . Distances from each market&apos;s last 1m close at {formatClock(page.as_of)}. Spot ≈
-              uses the current basis, so it is approximate.
+              . {distancesFrom(page, instruments)} Spot ≈ uses the current basis, so it is
+              approximate.
             </p>
           </div>
         )}

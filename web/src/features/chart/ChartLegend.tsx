@@ -25,6 +25,8 @@ interface ChartLegendProps {
   feedStale: boolean
   /** Replay: shown in place of the stream status ("Replay: bars up to …"). */
   statusOverride?: string
+  /** "about 8 h": the market's data arrives that late. Not shown with `statusOverride`. */
+  delay?: string | null
   /** Extra rows under the readout (the scenario picker); interactive. */
   children?: ReactNode
 }
@@ -60,6 +62,7 @@ export function ChartLegend({
   stream,
   feedStale,
   statusOverride,
+  delay,
   children,
 }: ChartLegendProps) {
   const { chart, controller, store, decimals, timeframe, readoutSlots } = useChart()
@@ -156,10 +159,17 @@ export function ChartLegend({
                 'inline-flex items-center gap-1',
                 feedStale ? 'text-warning' : 'text-muted-foreground',
               )}
-              title={feedStale ? 'The data feed is stale' : STATUS_TITLE[stream]}
+              title={
+                [
+                  feedStale && 'The data feed is stale',
+                  delay && `This market's data arrives ${delay} late`,
+                ]
+                  .filter(Boolean)
+                  .join('. ') || STATUS_TITLE[stream]
+              }
             >
               {feedStale && <AlertTriangle className="size-3" aria-hidden />}
-              {status}
+              {delay ? `${status} · ${delay} late` : status}
             </span>
           )}
           {latest && <LivePrice value={latest.bar.close} decimals={decimals} className="text-sm" />}

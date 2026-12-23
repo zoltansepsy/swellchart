@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -8,18 +9,29 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
 from swellchart.data.exchanges import ExchangeClient
-from swellchart.domain import Timeframe
+from swellchart.data.frame import Instrument
+from swellchart.data.hours import ALWAYS_OPEN, TradingHours, trading_hours_for
+from swellchart.domain import FeedState, Timeframe
 from swellchart.settings import AnalysisSettings
 from swellchart.worker.__main__ import build_scheduler
 from swellchart.worker.jobs import MarketWorker, build_market_worker, register_market_jobs
 from tests.crypto_fakes import FakeExchange, MemoryPerpStore
-from tests.data_fakes import BINANCE, BYBIT, INSTRUMENTS, MemoryCandleStore, flat_bars
+from tests.data_fakes import (
+    BINANCE,
+    BYBIT,
+    CME_BTC,
+    CME_ES,
+    INSTRUMENTS,
+    MemoryCandleStore,
+    flat_bars,
+)
 
 NOW = datetime(2026, 12, 21, 10, 15, 5, tzinfo=UTC)
 
 
 def make(
     store: MemoryCandleStore | None = None,
+    hours: Callable[[Instrument], TradingHours | None] = trading_hours_for,
 ) -> tuple[MarketWorker, dict[str, FakeExchange], list[str]]:
     store = store or MemoryCandleStore()
     exchanges = {
@@ -43,6 +55,7 @@ def make(
         client_for,
         settings_loader=AnalysisSettings,
         clock=lambda: NOW,
+        hours=hours,
         sleep=lambda _: None,
     )
     return market, exchanges, asked
@@ -54,6 +67,18 @@ def test_build_market_worker() -> None:
     assert [p.source.key for p in market.perps] == [BYBIT.key]
     assert sorted(asked) == ["binance", "bybit"]
     assert market.dispatcher.lanes == {BINANCE.key, BYBIT.key}
+
+
+def test_the_worker_allows_cme_its_delay_and_ignores_inactive_products() -> None:
+    """The settings reach the feed check: `cme_max_delay_hours` and `cme_products`."""
+    store = MemoryCandleStore()
+    market, _, _ = make(store, hours=lambda _: ALWAYS_OPEN)
+    quarter = timedelta(minutes=15)
+    late = timedelta(hours=8)
+    market.health.record(CME_BTC, NOW - late, quarter, NOW, source_delay=late)
+    store.record_bar(CME_ES.id, NOW - timedelta(days=30), quarter, NOW)  # ES is switched off
+    assert market.health.check(NOW + timedelta(minutes=10)) == []
+    assert store.feed_states()[CME_BTC.id].status is FeedState.LIVE
 
 
 def test_missing_instrument(caplog: pytest.LogCaptureFixture) -> None:

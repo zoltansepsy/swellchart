@@ -240,3 +240,18 @@ def test_without_write_no_model_is_called_and_nothing_is_kept() -> None:
     assert builder.counts(BINANCE, BAR, SETTINGS, BAR).lead.status is BriefLeadStatus.WRITTEN
     again = builder.counts(BINANCE, BAR, SETTINGS, BAR, write=False)
     assert again.lead.status is BriefLeadStatus.WRITTEN  # a stored opening is still used
+
+
+@pytest.mark.parametrize(
+    ("delay", "hours", "listed"),
+    [(timedelta(hours=8), 30, True), (timedelta(hours=8), 34, False), (None, 26, False)],
+)
+def test_a_late_source_reaches_further_back_for_fills(
+    delay: timedelta | None, hours: int, listed: bool
+) -> None:
+    w = brief_world()
+    w.feed(CME_BTC)
+    w.market.feeds[CME_BTC.id] = replace(w.market.feeds[CME_BTC.id], source_delay=delay)
+    gap = gap_row(1, CME_BTC.id, status=GapStatus.FILLED, filled_at=BAR - timedelta(hours=hours))
+    found = gap_fills(MemoryGapReader([gap]), w.market, CME_BTC, BAR)
+    assert bool(found.gaps) is listed

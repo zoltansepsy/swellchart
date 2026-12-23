@@ -503,3 +503,7 @@ def test_end_to_end_with_temporary_files(
     assert sorted(p.name for p in (tmp_path / "bucket").rglob("*.parquet")) == before
     assert {r.action for r in again.months} == {MonthAction.UNCHANGED}
     assert sum(r.deleted for r in again.months) == 0
+
+
+def test_the_database_size(pool: ConnectionPool) -> None:
+    assert PostgresArchiveStore(pool).database_bytes() > 0

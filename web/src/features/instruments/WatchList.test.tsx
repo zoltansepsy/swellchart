@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { WatchList } from '@/features/instruments/WatchList'
-import { resetStores, withStale } from '@/test/fixtures'
+import { resetStores, withDelay, withStale } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { useUi } from '@/stores/ui'
 
@@ -32,6 +32,16 @@ describe('WatchList', () => {
       </Providers>,
     )
     expect(await screen.findByText('stale')).toBeInTheDocument()
+  })
+
+  it('says how late a delayed market is', async () => {
+    render(
+      <Providers instruments={withDelay(['BTC@cme-continuous'])}>
+        <WatchList />
+      </Providers>,
+    )
+    expect(await screen.findByText('CME continuous · about 8 h late')).toBeInTheDocument()
+    expect(screen.getAllByText(/late/)).toHaveLength(1)
   })
 
   it('shows a skeleton while loading', async () => {

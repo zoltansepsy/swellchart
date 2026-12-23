@@ -25,6 +25,7 @@ from swellchart.copilot.brief.sections import SectionBuilder, gap_fills
 from swellchart.copilot.brief.store import SectionStore
 from swellchart.copilot.brief.text import BriefView, render_brief
 from swellchart.data.frame import Instrument
+from swellchart.data.health import delay_text
 from swellchart.data.store import MarketReader
 from swellchart.data.timeframes import bucket_start
 from swellchart.domain import AlertType, InstrumentKind, PlanStatus, Timeframe
@@ -53,6 +54,7 @@ class _Run:
     settings: AnalysisSettings
     instruments: list[Instrument]
     gaps: dict[int, GapFills] = field(default_factory=dict)
+    late: dict[int, str] = field(default_factory=dict)  # instrument id -> "about 8 h"
 
 
 class BriefJob:
@@ -109,6 +111,11 @@ class BriefJob:
             bucket_start(now, Timeframe.M15),
             self._settings(),
             self._market.instruments(),
+            late={
+                i: late
+                for i, feed in self._market.feed_states().items()
+                if (late := delay_text(feed.source_delay))
+            },
         )
         queued = 0
         for member, at in due:
@@ -192,6 +199,7 @@ class BriefJob:
             sections.append(section)
         text = render_brief(
             BriefView(
+                late=run.late,
                 now=run.now,
                 due=at,
                 tz=tz,

@@ -15,6 +15,9 @@ import { resetStores } from '@/test/fixtures'
 import { setViewport, DEFAULT_VIEWPORT } from '@/test/media'
 import { Providers } from '@/test/Providers'
 import { seedError, seedPending } from '@/test/seed'
+import { withDelay } from '@/test/fixtures'
+import { queryKeys } from '@/lib/queryKeys'
+import type { GapPage } from '@/lib/gaps'
 import { filterLedger, gapPage, ledgerGaps, seedGapQueries } from '@/test/gapFixtures'
 import { useUi } from '@/stores/ui'
 
@@ -128,6 +131,30 @@ describe('GapsScreen ledger', () => {
     const expected = filterLedger(ledgerGaps(), DEFAULT_LEDGER, false).length
     expect(within(table).getAllByRole('row')).toHaveLength(expected + 1)
     expect(screen.getByText(/gaps\. Distances from each market/)).toBeInTheDocument()
+  })
+
+  it('gives the price time of a market with late data', async () => {
+    renderScreen((c) => {
+      seedGapQueries(c)
+      c.setQueryData(queryKeys.instruments, withDelay(['BTC@cme-continuous']))
+      const key = gapKeys.list(ledgerQuery(DEFAULT_LEDGER, false))
+      c.setQueryData<GapPage>(key, (page) => ({
+        ...page!,
+        prices: [
+          {
+            instrument: 'BTC@cme-continuous',
+            price: 97_000,
+            price_at: '2026-12-01T02:02:00Z',
+            basis: null,
+          },
+        ],
+      }))
+    })
+    expect(
+      await screen.findByText(
+        /last 1m close\. BTC: 1 Dec \d\d:02, as its data arrives about 8 h late\. Spot/,
+      ),
+    ).toBeInTheDocument()
   })
 
   it('requests the new filters when they change', async () => {

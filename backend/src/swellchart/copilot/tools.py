@@ -12,7 +12,7 @@ import logging
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Self
 
 from fastapi import HTTPException, status
@@ -25,11 +25,13 @@ from swellchart.api.scenarios import get_scenario, list_scenarios
 from swellchart.api.sizing import SizingIn, get_funding_rate, get_perp_spec, sizing
 from swellchart.calibration.serve import NO_CALIBRATION, Calibrator
 from swellchart.contract import NO_LEVEL, has_level
+from swellchart.data.health import delay_text
 from swellchart.data.perps import PerpFacts
 from swellchart.data.store import MarketReader
 from swellchart.db import AnalysisSettingsStore, UserSettingsStore
-from swellchart.domain import GapKind, GapStatus, PlanStatus, Side, Timeframe
+from swellchart.domain import GapKind, GapStatus, InstrumentKind, PlanStatus, Side, Timeframe
 from swellchart.gaps.read_store import GapReader
+from swellchart.gaps.session_gaps import spot_key_for
 from swellchart.planner.store import PlanStore
 from swellchart.settings import AnalysisSettings
 from swellchart.users import Member
@@ -170,6 +172,11 @@ def _object(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
     }
 
 
+_LATE = " data_delay, when present, says how late this market's data is: tell the user."
+_LATE_GAPS = (
+    " cme_data_delay, when present, says how late the CME data behind the CME gaps here is: tell "
+    "the user."
+)
 _MOVING = (
     " A triangle thrust plan's entry follows the triangle's B-D line: entry.price is for the bar "
     "opening at entry.line.at, and entry.line.levels also holds the next bar's."
@@ -201,7 +208,7 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "count and its alternatives) with score, relative confidence, invalidation and targets, "
         "how the timeframes nest, conflicts between timeframes, open gaps inside target zones "
         "and the invalidation ladder. Start here for questions about wave counts. instrument is "
-        "a key such as BTCUSDT@binance-spot." + _BEYOND,
+        "a key such as BTCUSDT@binance-spot." + _BEYOND + _LATE + _LATE_GAPS,
         {"instrument": _STRING},
         ["instrument"],
     ),
@@ -209,14 +216,14 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "get_scenario",
         "One wave count by id (such as btcusdt-binance-spot-1d-000123): its latest snapshot "
         "with waves, invalidation, targets and score breakdown, its last 5 snapshots, its last "
-        "20 events and its place in the tree of nested counts." + _BEYOND,
+        "20 events and its place in the tree of nested counts." + _BEYOND + _LATE_GAPS,
         {"id": _STRING},
         ["id"],
     ),
     _tool(
         "list_scenarios",
         "The current wave counts of one instrument and timeframe, best first. Rank 1 is the "
-        "leading count; the others are alternatives." + _BEYOND,
+        "leading count; the others are alternatives." + _BEYOND + _LATE_GAPS,
         {"instrument": _STRING, "timeframe": _enum("15m", "1h", "4h", "1d", "1w")},
         ["instrument", "timeframe"],
     ),
@@ -225,7 +232,7 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "Gaps of one instrument, newest first, at most 50, with zone, fill target, fill state, "
         "age and distance from the latest price. CME session gaps are on BTC@cme-continuous and "
         "ES@cme-continuous; fair value gaps and maintenance gaps are on the spot and perpetual "
-        "instruments. status defaults to unfilled (open or partially filled).",
+        "instruments. status defaults to unfilled (open or partially filled)." + _LATE,
         {"instrument": _STRING, "status": _enum("open", "partial", "filled", "unfilled")},
         ["instrument"],
     ),
@@ -233,21 +240,23 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "get_gap_stats",
         "How often an instrument's gaps have filled (Kaplan–Meier): fill rates at 24 hours, 7, "
         "30 and 90 days and to date, with sample sizes, split by kind, tier and timeframe, and "
-        "the median time to fill.",
+        "the median time to fill." + _LATE,
         {"instrument": _STRING, "kind": _enum(*(k.value for k in GapKind))},
         ["instrument"],
     ),
     _tool(
         "get_trade_plan",
         "One of the asking user's own trade plans by id: entry, stop, targets, sizing, "
-        "warnings, its scenario and journal. Other users' plans are never available." + _MOVING,
+        "warnings, its scenario and journal. Other users' plans are never available."
+        + _MOVING
+        + _LATE_GAPS,
         {"id": {"type": "integer"}},
         ["id"],
     ),
     _tool(
         "list_plans",
         "The asking user's own trade plans, newest first, at most 20, with their portfolio "
-        "risk. Optionally filtered by status." + _MOVING,
+        "risk. Optionally filtered by status." + _MOVING + _LATE_GAPS,
         {"status": _enum(*(s.value for s in PlanStatus))},
         [],
     ),
@@ -257,7 +266,7 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "ranges are merged into rows of several bars (bars_per_row) so at most a few hundred "
         "rows come back. Without range: the latest bars. range.start and range.end are ISO 8601 "
         "UTC dates or date-times; end is exclusive. Bars flagged as bad prints are left out "
-        "(spikes_excluded).",
+        "(spikes_excluded)." + _LATE,
         {
             "instrument": _STRING,
             "timeframe": _enum(*(t.value for t in Timeframe)),
@@ -288,9 +297,76 @@ TOOL_PARAMS: list[dict[str, Any]] = [
 # Tools --------------------------------------------------------------------------------------------
 
 
+def _with_delay(ctx: ToolContext, key: str, result: object) -> object:
+    """The result with `data_delay` when the instrument's data arrives an hour or more late."""
+    market = ctx.data.market
+    found = next((i for i in market.instruments() if i.key == key), None)
+    feed = None if found is None else market.feed_states().get(found.id)
+    late = delay_text(feed.source_delay) if feed else None
+    if late is None:
+        return result
+    if isinstance(result, BaseModel):
+        result = result.model_dump(mode="json", exclude_none=True)
+    if not isinstance(result, dict):
+        return result
+    return {"data_delay": f"{late} late: the newest price and fill states are that old", **result}
+
+
+_CME_GAP_KINDS = frozenset({GapKind.CME_SESSION.value, GapKind.MAINTENANCE.value})
+_CME_GAP_NAME = "CME gap fill target"  # `waves.targets.gap_name`, in confluence and warnings
+
+
+def _names_cme_gap(node: object) -> bool:
+    if isinstance(node, str):
+        return _CME_GAP_NAME in node
+    if isinstance(node, dict):
+        return node.get("kind") in _CME_GAP_KINDS or any(map(_names_cme_gap, node.values()))
+    return isinstance(node, list | tuple) and any(map(_names_cme_gap, node))
+
+
+def _instrument_keys(node: object) -> set[str]:
+    """Every instrument a result names."""
+    if isinstance(node, dict):
+        own = {
+            v
+            for k, v in node.items()
+            if k in ("instrument", "analysis_instrument") and isinstance(v, str)
+        }
+        return own.union(*map(_instrument_keys, node.values()))
+    if isinstance(node, list | tuple):
+        return set().union(*map(_instrument_keys, node))
+    return set()
+
+
+def _with_cme_delay(ctx: ToolContext, result: object, *keys: str) -> object:
+    """The result with `cme_data_delay` when it holds CME gaps whose CME feed is an hour or more
+    late. CME gaps reach the results of the spot series and its perpetual (zone gaps, gaps beyond
+    an invalidation, confluence and warning names), whose own data is current. For results of the
+    analysis, not for gap lists of a spot series: its maintenance gaps are the exchange's own."""
+    if isinstance(result, BaseModel):
+        result = result.model_dump(mode="json", exclude_none=True)
+    if not isinstance(result, dict) or "data_delay" in result or not _names_cme_gap(result):
+        return result
+    wanted = {*keys, *_instrument_keys(result)}
+    market = ctx.data.market
+    states = market.feed_states()
+    delays = [
+        feed.source_delay or timedelta(0)
+        for i in market.instruments()
+        if i.kind is InstrumentKind.CONTINUOUS
+        and (i.key in wanted or spot_key_for(i, ctx.settings) in wanted)
+        and (feed := states.get(i.id)) is not None
+    ]
+    late = delay_text(max(delays, default=timedelta(0)))
+    if late is None:
+        return result
+    note = f"{late} late: price may have reached one of these CME gaps since"
+    return {"cme_data_delay": note, **result}
+
+
 def _summary(ctx: ToolContext, i: InstrumentIn) -> object:
     d = ctx.data
-    return analysis_summary(
+    out = analysis_summary(
         _=ctx.member,
         reader=d.market,
         store=d.scenarios,
@@ -301,6 +377,7 @@ def _summary(ctx: ToolContext, i: InstrumentIn) -> object:
         calibrator=d.calibrator,
         instrument=i.instrument,
     )
+    return _with_cme_delay(ctx, _with_delay(ctx, i.instrument, out), i.instrument)
 
 
 def _scenario(ctx: ToolContext, i: ScenarioIdIn) -> object:
@@ -314,12 +391,13 @@ def _scenario(ctx: ToolContext, i: ScenarioIdIn) -> object:
         calibrator=d.calibrator,
         history_limit=SCENARIO_HISTORY,
     )
-    return out.model_copy(update={"events": out.events[-SCENARIO_EVENTS:]})  # oldest first
+    out = out.model_copy(update={"events": out.events[-SCENARIO_EVENTS:]})  # oldest first
+    return _with_cme_delay(ctx, out)
 
 
 def _scenarios(ctx: ToolContext, i: ListScenariosIn) -> object:
     d = ctx.data
-    return list_scenarios(
+    out = list_scenarios(
         _=ctx.member,
         reader=d.market,
         store=d.scenarios,
@@ -328,6 +406,7 @@ def _scenarios(ctx: ToolContext, i: ListScenariosIn) -> object:
         instrument=i.instrument,
         tf=Timeframe(i.timeframe),
     )
+    return _with_cme_delay(ctx, out, i.instrument)
 
 
 def _gaps(ctx: ToolContext, i: ListGapsIn) -> object:
@@ -352,7 +431,7 @@ def _gaps(ctx: ToolContext, i: ListGapsIn) -> object:
             seconds = gap.pop(f"{name}_seconds", None)
             if seconds is not None:
                 gap[name] = _duration(seconds)
-    return out
+    return _with_delay(ctx, i.instrument, out)
 
 
 def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:
@@ -379,7 +458,7 @@ def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:
             seconds = rate.pop("seconds", None)  # a fixed horizon is named by `horizon`
             if rate["horizon"] == "to_date" and seconds is not None:
                 rate["longest_followed"] = _duration(seconds)
-    return out
+    return _with_delay(ctx, i.instrument, out)
 
 
 def _duration(seconds: int) -> str:
@@ -406,9 +485,10 @@ def _near_levels(plan: PlanOut) -> PlanOut:
 
 def _plan(ctx: ToolContext, i: PlanIdIn) -> object:
     d = ctx.data
-    return _near_levels(
-        get_plan(member=ctx.member, plans=d.plans, now=d.now, calibrator=d.calibrator, plan_id=i.id)
+    out = get_plan(
+        member=ctx.member, plans=d.plans, now=d.now, calibrator=d.calibrator, plan_id=i.id
     )
+    return _with_cme_delay(ctx, _near_levels(out))
 
 
 def _plans(ctx: ToolContext, i: ListPlansIn) -> object:
@@ -423,7 +503,8 @@ def _plans(ctx: ToolContext, i: ListPlansIn) -> object:
         status_=[i.status] if i.status else None,
         limit=PLAN_LIST_LIMIT,
     )
-    return out.model_copy(update={"plans": [_near_levels(p) for p in out.plans]})
+    out = out.model_copy(update={"plans": [_near_levels(p) for p in out.plans]})
+    return _with_cme_delay(ctx, out)
 
 
 def _candles(ctx: ToolContext, i: CandlesIn) -> object:
@@ -474,7 +555,7 @@ def _candles(ctx: ToolContext, i: CandlesIn) -> object:
             f"Only the newest {CANDLE_READ_LIMIT} bars of the range were read; use a longer "
             "timeframe for the rest."
         )
-    return out
+    return _with_delay(ctx, found.key, out)
 
 
 def _sizing(ctx: ToolContext, i: SizingToolIn) -> object:

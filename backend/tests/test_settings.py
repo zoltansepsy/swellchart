@@ -2,14 +2,22 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
+from swellchart.data.cme import CME_PRODUCTS
 from swellchart.domain import Degree, Guideline, InvalidationTrigger, Timeframe
-from swellchart.settings import AnalysisSettings, UserSettings, WaveSettings
+from swellchart.settings import (
+    AnalysisSettings,
+    CmeRoot,
+    DataSettings,
+    UserSettings,
+    WaveSettings,
+)
 
 
 def test_personal_defaults_match_the_spec() -> None:
@@ -234,3 +242,15 @@ def test_backtest_defaults() -> None:
 def test_backtest_confidence_buckets_must_be_ascending_shares(bounds: list[float]) -> None:
     with pytest.raises(ValidationError):
         AnalysisSettings.from_overrides({"backtest": {"confidence_buckets": bounds}})
+
+
+def test_cme_products_and_delay() -> None:
+    data = AnalysisSettings().data
+    assert data.cme_products == ["BTC"]
+    assert data.cme_max_delay_hours == 8.0
+    assert get_args(CmeRoot) == tuple(p.root for p in CME_PRODUCTS)
+    with pytest.raises(ValidationError):
+        DataSettings.model_validate({"cme_products": ["MBT"]})
+    for hours in (-1, 49):
+        with pytest.raises(ValidationError):
+            DataSettings(cme_max_delay_hours=hours)

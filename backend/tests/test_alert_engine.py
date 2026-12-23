@@ -415,3 +415,15 @@ def test_an_account_event_reaches_its_member(store: MemoryAlertStore) -> None:
     engine(store).run(NOW)
     assert statuses(store, TRADER_ID) == [PENDING]
     assert statuses(store, ADMIN_ID) == []
+
+
+def test_a_fill_eight_hours_old_is_news_and_one_over_a_day_old_is_not(
+    store: MemoryAlertStore,
+) -> None:
+    for event_id, age in enumerate((timedelta(hours=8), timedelta(hours=24, minutes=1)), start=1):
+        e = gap_event(event_id, gap=event_id)
+        at = (NOW - age).isoformat()
+        store.events.append(replace(e, payload={**e.payload, "filled_at": at}))
+    report = engine(store).run(NOW)
+    assert report.skipped_old == 1
+    assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["1"]

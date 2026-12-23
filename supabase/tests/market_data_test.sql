@@ -1,7 +1,7 @@
 -- Market data: the reference instruments and the data-health tables (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(10);
+select plan(12);
 
 select results_eq(
   $$select key, tick_size, multiplier, watched from instrument order by key$$,
@@ -60,6 +60,15 @@ select throws_ok(
   $$insert into candle_hole (instrument_id, ts_open)
       select id, '2026-12-21 10:00:30+00' from instrument where key = 'BTCUSDT@bybit-perp'$$,
   '23514', null, 'a hole is a whole minute'
+);
+
+select lives_ok(
+  $$update feed_status set source_delay = interval '8 hours'$$, 'a CME source can be late'
+);
+
+select throws_ok(
+  $$update feed_status set source_delay = interval '-1 minute'$$, '23514', null,
+  'a source delay is not negative'
 );
 
 set local role authenticated;

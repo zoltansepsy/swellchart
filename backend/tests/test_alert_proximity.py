@@ -68,6 +68,7 @@ class World:
         self.gaps = [gap()]
         self.price = 100_000.0
         self.feed: FeedState | None = FeedState.LIVE
+        self.delay: timedelta | None = None
         for user in (TRADER_ID, ADMIN_ID):
             self.store.link(user)
         self.store.follows[CME_BTC.id] = {TRADER_ID}
@@ -75,7 +76,9 @@ class World:
     def feeds(self) -> dict[int, FeedRow]:
         if self.feed is None:
             return {}
-        row = FeedRow(CME_BTC.id, timedelta(minutes=15), NOW, NOW, self.feed, NOW)
+        row = FeedRow(
+            CME_BTC.id, timedelta(minutes=15), NOW, NOW, self.feed, NOW, source_delay=self.delay
+        )
         return {CME_BTC.id: row}
 
     def run(self, price: float, at: datetime = NOW) -> int:
@@ -176,3 +179,17 @@ def test_a_member_who_is_told_nothing_is_still_rearmed(how: str) -> None:
     w.store.links[TRADER_ID] = link
     w.store.settings.pop(TRADER_ID, None)
     assert w.run(at_distance(0.009), NOW + timedelta(hours=1)) == 1
+
+
+def test_a_late_feed_gives_the_prices_time_and_the_delay() -> None:
+    w = World()
+    w.delay = timedelta(hours=8)
+    assert w.run(at_distance(0.009)) == 1
+    message = w.store.rows[0].draft.message
+    assert "at 13:05 UTC was 0.9% from the open session gap" in message
+    assert "This data arrives about 8 h late." in message
+    w = World()
+    assert w.run(at_distance(0.009)) == 1
+    message = w.store.rows[0].draft.message
+    assert " is 0.9% from the open session gap" in message
+    assert "late" not in message

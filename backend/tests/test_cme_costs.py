@@ -5,8 +5,18 @@ from datetime import UTC, datetime, timedelta
 import polars as pl
 import pytest
 
-from swellchart.data.cme_costs import BudgetExceeded, CostGuard, plan_estimates
-from swellchart.data.databento_client import DatabentoError, DatabentoRequest
+from swellchart.data.cme_costs import (
+    BudgetExceeded,
+    CostGuard,
+    TotalExceeded,
+    plan_estimates,
+)
+from swellchart.data.databento_client import (
+    DatabentoError,
+    DatabentoRequest,
+    DatabentoUnavailable,
+    RetryingDatabento,
+)
 from swellchart.domain import CostOutcome, CostPurpose, DatabentoSchema, DatabentoSType
 from swellchart.settings import AnalysisSettings
 from tests.databento_fakes import FakeDatabento, MemoryCmeStore, cme_candles, cme_rows
@@ -140,3 +150,53 @@ def test_settings_defaults() -> None:
 def test_frames_are_polars() -> None:
     client, _ = setup()
     assert isinstance(client.bars, pl.DataFrame)
+
+
+class Flaky(FakeDatabento):
+    """Drops the first `drops` downloads."""
+
+    drops = 2
+
+    def fetch(self, request: DatabentoRequest) -> pl.DataFrame:
+        frame = super().fetch(request)
+        if self.fetches <= self.drops:
+            raise DatabentoUnavailable("fetch: the stream dropped")
+        return frame
+
+
+def flaky() -> tuple[Flaky, MemoryCmeStore]:
+    return Flaky(cme_rows("ES.v.0", T, 120, iid=1), cost_per_row=0.01), MemoryCmeStore(
+        cme_candles()
+    )
+
+
+@pytest.mark.parametrize("monthly", [False, True])
+def test_every_download_attempt_is_logged_and_counted(monthly: bool) -> None:
+    client, store = flaky()
+    make = CostGuard.monthly if monthly else CostGuard.for_run
+    retrying = RetryingDatabento(client, sleep=lambda s: None)
+    guard = make(retrying, store, purpose=CostPurpose.LIVE, budget_usd=100, clock=lambda: NOW)
+    assert guard.fetch(request()).height == 60
+    assert [c["outcome"] for c in store.costs] == [
+        CostOutcome.FAILED,
+        CostOutcome.FAILED,
+        CostOutcome.FETCHED,
+    ]
+    assert guard.spent_usd == pytest.approx(1.8)
+    assert store.spent(CostPurpose.LIVE, T) == pytest.approx(1.8)
+
+
+def test_a_retry_cannot_pass_the_total() -> None:
+    client, store = flaky()
+    guard = CostGuard.for_run(
+        RetryingDatabento(client, sleep=lambda s: None),
+        store,
+        purpose=CostPurpose.BACKFILL,
+        budget_usd=100,
+        clock=lambda: NOW,
+        total_usd=1.0,
+    )
+    with pytest.raises(TotalExceeded, match="would pass the total of"):
+        guard.fetch(request())  # 0.60; a second attempt would make 1.20
+    assert client.fetches == 1
+    assert [c["outcome"] for c in store.costs] == [CostOutcome.FAILED, CostOutcome.REFUSED]
