@@ -246,4 +246,4 @@ def test_after_backfill_exits_one_when_a_partition_stays_busy(
     assert main(["run", "--after-backfill"], deps=lambda: deps) == 1
     out = capsys.readouterr().out
     assert "compaction of 2026-07 postponed: partition busy" in out
-    assert "compacted 2026-08" in out
+    assert "compaction of 2026-08 postponed" in out  # a try stops at the first busy month

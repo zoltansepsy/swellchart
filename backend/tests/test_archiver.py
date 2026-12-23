@@ -751,7 +751,7 @@ def test_finish_compaction_retries_a_busy_partition() -> None:
             scene.store.busy_partitions = set()
 
     compacted, left = scene.archiver.finish_compaction(sleep=sleep)
-    assert compacted == (date(2026, 8, 1), month)
+    assert compacted == (month, date(2026, 8, 1))
     assert left == ()
     assert waits == [15.0, 15.0]
 
@@ -774,3 +774,21 @@ def test_finish_compaction_waits_for_the_run_lock() -> None:
     compacted, left = scene.archiver.finish_compaction(tries=2, sleep=lambda s: None)
     assert compacted == ()
     assert left == (date(2026, 7, 1), date(2026, 8, 1))
+
+
+def test_finish_compaction_stops_each_try_at_the_first_busy_partition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene = make_scene()
+    scene.store.busy_partitions = {date(2026, 7, 1), date(2026, 8, 1)}
+    scene.run()
+    asked: list[date] = []
+    compact = scene.store.compact_month
+
+    def counted(month: date, *, lock_timeout_s: float) -> bool:
+        asked.append(month)
+        return compact(month, lock_timeout_s=lock_timeout_s)
+
+    monkeypatch.setattr(scene.store, "compact_month", counted)
+    scene.archiver.finish_compaction(tries=4, sleep=lambda s: None)
+    assert asked == [date(2026, 7, 1)] * 4

@@ -174,7 +174,8 @@ class OneMinuteArchiver:
         sleep: Callable[[float], None] = time.sleep,
     ) -> tuple[tuple[date, ...], tuple[date, ...]]:
         """Compact what a run left because a partition was busy: (compacted, still left). Takes
-        the run lock for each try and waits between tries, at most about 10 minutes."""
+        the run lock for each try; a try ends at the first busy partition, as `run` does. Gives
+        up after `tries`: about 10 minutes of waiting, plus one lock wait per try."""
         cutoff = retention_cutoff(self._clock(), self._settings().one_minute_days_in_postgres)
         compacted: list[date] = []
         left = self._store.months_to_compact(cutoff)
@@ -186,11 +187,10 @@ class OneMinuteArchiver:
             with self._store.run_lock() as held:
                 if not held:
                     continue
-                compacted.extend(
-                    month
-                    for month in left
-                    if self._store.compact_month(month, lock_timeout_s=self._lock_timeout)
-                )
+                for month in left:
+                    if not self._store.compact_month(month, lock_timeout_s=self._lock_timeout):
+                        break  # as in `run`: queuing for more locks holds up more queries
+                    compacted.append(month)
             left = self._store.months_to_compact(cutoff)
         return tuple(compacted), tuple(left)
 
