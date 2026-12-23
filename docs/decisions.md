@@ -3,6 +3,19 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Isolation suite, journal entry ids and quieter feeds (v1 hardening, #34)
+
+- **Isolation is checked from the code, not from a list someone keeps.** `tests/isolation.py` names what each route, table, event type and copilot tool is; tests compare it with the app's routes, the database catalog, `EventType` and the tool list. Something new and unclassified fails CI. Each personal route is called by its owner (must work and show their data) and by a second member (404, or only their own data), and the owner's rows are compared before and after.
+- **Personal means a required, cascading foreign key path to `private.app_user`**, direct or through other tables, so #35's `account_id` tables count. A `user_id` that does not cascade fails.
+- **Exceptions, on purpose:** an admin may cancel anyone's backtest and sees only its id and status; `calibration.applied_by_name` stays after a removal; Realtime sends a DELETE on `event` to every subscriber, but it holds only the row's id, and the app listens to inserts only; scoring files of a removed admin's backtests stay in the private bucket `backtest-features` until deleted by hand.
+- **A journal entry has a key made by the browser**, unique per user. The same key returns the plan as it is, also when the first request closed it. The form keeps the key while the prices and the note are the same; `taken` is not part of that, as a note takes it from the plan's status, which can change while an answer is missing. It travels in the query, not the body: the previous API refuses unknown body fields and runs for some minutes beside a newer web app.
+- **A refused live poll is tried again twice in its minute** (after 3–6 s, then 8–14 s, no try later than 25 s after the start), only for transient errors. Constants, not settings.
+- **"Feed stale" goes out 2 minutes after the feed is marked stale**, and "live again" only to someone who was told it was stale. Feed alerts go to admins only, as before. The 2-bar threshold, the banner and the pausing of alerts are unchanged. Cost: a real outage is reported about 2 minutes later.
+- **The hole check starts after the range that made it give up**, so ranges an exchange keeps refusing no longer hold up newer ones. Every failed range is logged; a permanent error is the one reported.
+- **A finished triangle's details show the breakdown that made its score**, also when that came from its "wave E in progress" reading and its `fit_with_parent` differs from the count's own parent. A score its breakdown does not explain would be worse, and calibration recomputes scores from breakdowns.
+- **A question's state is the one personal route that answers another member**: `GET /copilot/questions/{key}` says `unknown` for a key that is not yours, so the suite checks that answer instead of a 404.
+- **The wait before a retry is in the poll job itself.** It holds no lock, only one of the worker's 16 threads per live feed, and ends inside the minute. The worker has no SIGTERM handler, so a waiting poll does not delay a shutdown.
+
 ## 2026-12-23 · The live poll reads a fixed number of rows (#75, part 1)
 
 - **What was wrong.** Every poll read the week's 1m bars to rebuild the 1d and 1w bar, and 200 bars of spike
