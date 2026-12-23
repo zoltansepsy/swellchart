@@ -31,12 +31,15 @@ class Server:
         self.received: list[dict[str, Any]] = []
         self.refuse: set[str] = set()
         self.push: list[str] = []
+        self.mute = False  # no answer to a ping
 
     def handle(self, connection: ServerConnection) -> None:
         for raw in connection:
             message = json.loads(raw)
             self.received.append(message)
             op = message["op"]
+            if op == "ping" and self.mute:
+                continue
             connection.send(json.dumps({"op": op, "success": op not in self.refuse}))
             if op == "subscribe":
                 for text in self.push:
@@ -142,6 +145,7 @@ def test_proxy_variables_are_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_silence_is_noticed_and_a_ping_goes_out(monkeypatch: pytest.MonkeyPatch) -> None:
     server = Server()
+    server.mute = True
     offset = [0.0]
 
     with serving(server.handle) as port:
@@ -151,7 +155,9 @@ def test_silence_is_noticed_and_a_ping_goes_out(monkeypatch: pytest.MonkeyPatch)
         offset[0] = 21
         assert stream.wait(0.5) is False
         assert server.received[-1] == {"op": "ping"}
-        offset[0] = 100
+        offset[0] = 100  # after a long round: the ping first gets its time
+        assert stream.wait(0.2) is False
+        offset[0] = 106
         with pytest.raises(StreamError) as caught:
             stream.wait(1)
         stream.close()

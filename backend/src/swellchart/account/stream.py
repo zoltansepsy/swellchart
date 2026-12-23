@@ -24,6 +24,7 @@ HOST = hosts.BYBIT  # looked up at call time, so that tests can point it nowhere
 TOPICS: Final = ("position.linear", "execution.linear", "order.linear", "wallet")
 PING_EVERY_S: Final = 20.0
 SILENT_AFTER_S: Final = 45.0
+PONG_WITHIN_S: Final = 5.0
 OPEN_TIMEOUT_S: Final = 10.0
 AUTH_VALID_MS: Final = 10_000
 _CHANGES: Final = frozenset({"position", "execution", "order", "wallet"})
@@ -94,8 +95,6 @@ class PrivateStream:
         deadline = self._clock() + timeout
         while True:
             now = self._clock()
-            if now - self._heard >= SILENT_AFTER_S:
-                raise StreamError("silent")
             if now - self._pinged >= PING_EVERY_S:
                 self._send(json.dumps({"op": "ping"}))
                 self._pinged = now
@@ -104,8 +103,16 @@ class PrivateStream:
                 topic = message.get("topic")
                 if isinstance(topic, str) and topic.split(".", 1)[0] in _CHANGES:
                     return True
+            elif self._silent():
+                raise StreamError("silent")
             if self._clock() >= deadline:
                 return False
+
+    def _silent(self) -> bool:
+        """Nothing for 45 seconds, a ping sent just now included. After a long round nothing was
+        listened to for a while, so the ping gets its time to be answered first."""
+        now = self._clock()
+        return now - self._heard >= SILENT_AFTER_S and now - self._pinged >= PONG_WITHIN_S
 
     def close(self) -> None:
         socket, self._socket = self._socket, None
