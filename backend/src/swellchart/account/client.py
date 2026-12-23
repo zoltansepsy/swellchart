@@ -1,0 +1,323 @@
+"""The read-only Bybit client for members' accounts (spec: Key and permissions).
+
+Not `ccxt`: its Bybit object can sign orders and transfers and puts response bodies in its errors.
+This one has no method that writes and signs only GET requests to the paths below. The check is on
+the built request, before the key is touched, and again as the request leaves.
+
+Nothing here logs or raises a header, signature, key, URL or anything Bybit wrote: an error holds a
+kind, a path or field name from this code, and Bybit's numeric code.
+"""
+
+from __future__ import annotations
+
+import logging
+import random
+import re
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
+from typing import Any, Final, Literal
+from urllib.parse import urlencode
+
+import httpx
+
+from swellchart.account import hosts
+from swellchart.account.seal import ApiKey
+from swellchart.alerts.telegram import protect_token_in_logs
+
+log = logging.getLogger(__name__)
+
+HOST = hosts.BYBIT  # looked up at call time, so that tests can point it nowhere
+
+SIGNED_PATHS: Final = frozenset(
+    {
+        b"/v5/user/query-api",
+        b"/v5/account/info",
+        b"/v5/account/wallet-balance",
+        b"/v5/account/fee-rate",
+        b"/v5/position/list",
+        b"/v5/order/realtime",
+        b"/v5/execution/list",
+    }
+)
+PUBLIC_PATHS: Final = frozenset({b"/v5/market/time"})  # never signed
+
+RECV_WINDOW_MS: Final = 10_000
+TIMEOUT_S: Final = 10.0
+BAN_PAUSE_S: Final = 600.0
+RETRY_DELAY_S: Final = (2.0, 4.0)
+_CURSOR = re.compile(r"[A-Za-z0-9%._~:,=+/-]{1,1024}")
+_SIGNING_HEADERS = ("x-bapi-api-key", "x-bapi-sign", "x-bapi-timestamp", "x-bapi-recv-window")
+
+ErrorKind = Literal[
+    "rejected",
+    "expired",
+    "ip",
+    "permission",
+    "not_unified",
+    "restricted",
+    "clock",
+    "busy",
+    "banned",
+    "unavailable",
+    "unexpected",
+]
+
+_CODES: Final[Mapping[int, ErrorKind]] = {
+    10002: "clock",
+    -1: "clock",
+    10003: "rejected",
+    10004: "rejected",
+    10007: "rejected",
+    33004: "expired",
+    -2015: "expired",
+    10010: "ip",
+    10005: "permission",
+    10028: "not_unified",
+    10008: "restricted",
+    10009: "restricted",
+    10024: "restricted",
+    10027: "restricted",
+    10006: "busy",
+    10429: "busy",
+    429: "busy",
+    10018: "banned",
+    10000: "unavailable",
+    10016: "unavailable",
+}
+
+
+class ForbiddenCall(Exception):  # noqa: N818
+    """A request outside the allowlist: a programming error, and nothing was signed or sent."""
+
+
+class BybitError(Exception):
+    """`where` is a path or a field name written in this code, never anything Bybit sent."""
+
+    def __init__(self, kind: ErrorKind, where: str, code: int | None = None) -> None:
+        super().__init__(f"{kind} ({where}, code {code})")
+        self.kind: ErrorKind = kind
+        self.code = code
+
+
+def check_allowed(request: httpx.Request, paths: frozenset[bytes]) -> None:
+    """GET, https, HOST.rest, no port, no user info, no body, and the exact raw path."""
+    url = request.url
+    refused = (
+        request.method != "GET"
+        or url.scheme != "https"
+        or url.host != HOST.rest
+        or url.port is not None
+        or url.userinfo != b""
+        or request.headers.get("host") != HOST.rest
+        or "transfer-encoding" in request.headers
+        or request.headers.get("content-length", "0") != "0"
+        or request.read() != b""
+        or url.raw_path.split(b"?", 1)[0] not in paths
+    )
+    if refused:
+        raise ForbiddenCall("this call is not on the account client's allowlist")
+
+
+class ReadOnlyTransport(httpx.BaseTransport):
+    """Checks every request again as it leaves, whoever built it."""
+
+    def __init__(self, inner: httpx.BaseTransport) -> None:
+        self._inner = inner
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        check_allowed(request, SIGNED_PATHS | PUBLIC_PATHS)
+        if request.url.raw_path.split(b"?", 1)[0] in PUBLIC_PATHS and any(
+            name in request.headers for name in _SIGNING_HEADERS
+        ):
+            raise ForbiddenCall("a public call is never signed")
+        return self._inner.handle_request(request)
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+class CallGate:
+    """Spaces every account's calls, which share one address, and pauses them all after a ban."""
+
+    def __init__(
+        self,
+        *,
+        spacing: float = 0.1,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._spacing = spacing
+        self._clock = clock
+        self.sleep = sleep
+        self._lock = threading.Lock()
+        self._next = 0.0
+        self._paused_until = 0.0
+
+    def wait(self) -> None:
+        with self._lock:
+            now = self._clock()
+            self._refuse_while_paused(now)
+            slot = max(now, self._next)
+            self._next = slot + self._spacing
+        if slot > now:
+            self.sleep(slot - now)
+            with self._lock:  # a ban may have come while waiting
+                self._refuse_while_paused(self._clock())
+
+    def pause(self, seconds: float) -> None:
+        with self._lock:
+            self._paused_until = max(self._paused_until, self._clock() + seconds)
+
+    def _refuse_while_paused(self, now: float) -> None:
+        if now < self._paused_until:
+            raise BybitError("banned", "paused after a ban")
+
+
+class BybitReader:
+    """One account's reads. Its own HTTP client, so members never share cookies or connections."""
+
+    def __init__(
+        self,
+        key: ApiKey,
+        gate: CallGate,
+        *,
+        clock: Callable[[], datetime],
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        protect_token_in_logs()  # httpx and httpcore log URLs and headers below warnings
+        self._key = key
+        self._gate = gate
+        self._clock = clock
+        self._offset_ms = 0
+        self._http = httpx.Client(
+            transport=ReadOnlyTransport(transport or httpx.HTTPTransport(trust_env=False)),
+            timeout=TIMEOUT_S,
+            follow_redirects=False,
+            trust_env=False,
+        )
+
+    def close(self) -> None:
+        self._http.close()
+
+    # One call -------------------------------------------------------------------------------------
+
+    def _get(
+        self, path: str, params: Sequence[tuple[str, str]] = (), cursor: str | None = None
+    ) -> Mapping[str, Any]:
+        """The `result` of one signed GET. Retries once for a clock that is off (after reading
+        Bybit's) and once for a busy or unreachable server."""
+        query = urlencode(params)
+        if cursor is not None:  # it arrives percent-encoded: never encode it again
+            query += f"&cursor={cursor}" if query else f"cursor={cursor}"
+        clock_corrected = retried = False
+        while True:
+            try:
+                return self._attempt(path, query, signed=True)
+            except BybitError as error:
+                if error.kind == "clock" and not clock_corrected:
+                    clock_corrected, again = True, "clock"
+                elif error.kind in ("busy", "unavailable") and not retried:
+                    retried, again = True, "wait"
+                else:
+                    raise
+            # Outside the `except`, so that the next error does not carry this one.
+            if again == "clock":
+                self._correct_clock()
+            else:
+                self._gate.sleep(random.uniform(*RETRY_DELAY_S))  # noqa: S311
+
+    def _attempt(self, path: str, query: str, *, signed: bool) -> Mapping[str, Any]:
+        url = f"https://{HOST.rest}{path}" + (f"?{query}" if query else "")
+        request = self._http.build_request("GET", url)
+        # Before the key is touched, and on what will be sent: not on the string passed in.
+        check_allowed(request, SIGNED_PATHS if signed else PUBLIC_PATHS)
+        self._gate.wait()
+        if signed:
+            request.headers.update(
+                self._key.headers(self._now_ms(), RECV_WINDOW_MS, request.url.query.decode())
+            )
+        response = self._send(request)
+        kind: ErrorKind
+        code: int | None = None
+        result: Mapping[str, Any] | None = None
+        if response is None:
+            kind = "unavailable"
+        elif response.status_code == 403:
+            kind = "banned"
+        elif response.status_code == 429:
+            kind = "busy"
+        elif response.status_code >= 500:
+            kind = "unavailable"
+        elif response.status_code != 200:  # redirects included: they are never followed
+            kind = "unexpected"
+        else:
+            code, result = _envelope(response)
+            if code == 0 and result is not None:
+                return result
+            kind = "unexpected" if code is None or code == 0 else _CODES.get(code, "unexpected")
+        if kind == "banned":
+            self._gate.pause(BAN_PAUSE_S)
+        log.warning("Bybit %s failed: %s (code %s)", path, kind, code)
+        raise BybitError(kind, path, code)
+
+    def _send(self, request: httpx.Request) -> httpx.Response | None:
+        """None when nothing usable came back. The library's error holds the request with its
+        headers, so it is dropped here and nothing is raised while it is being handled."""
+        try:
+            return self._http.send(request)
+        except ForbiddenCall:
+            raise
+        except Exception as error:
+            log.warning("Bybit %s: %s", request.url.path, type(error).__name__)
+        return None
+
+    def _correct_clock(self) -> None:
+        result = self._attempt("/v5/market/time", "", signed=False)
+        nanos = result.get("timeNano")
+        if not (isinstance(nanos, str) and re.fullmatch(r"[0-9]{16,22}", nanos)):
+            raise BybitError("unexpected", "timeNano")
+        self._offset_ms = 0
+        self._offset_ms = int(nanos) // 1_000_000 - self._now_ms()
+
+    def _now_ms(self) -> int:
+        return int(self._clock().timestamp() * 1000) + self._offset_ms
+
+    # Pages ----------------------------------------------------------------------------------------
+
+    def _rows(
+        self, path: str, params: Sequence[tuple[str, str]], max_pages: int
+    ) -> list[Mapping[str, Any]] | None:
+        """Every row of a paged list; None when `max_pages` was not enough."""
+        rows: list[Mapping[str, Any]] = []
+        cursor: str | None = None
+        seen: set[str] = set()
+        for _ in range(max_pages):
+            result = self._get(path, params, cursor)
+            page = result.get("list")
+            if not isinstance(page, list) or not all(isinstance(row, dict) for row in page):
+                raise BybitError("unexpected", "list")
+            rows += page
+            following = result.get("nextPageCursor")
+            if following is None or following == "":
+                return rows
+            if not isinstance(following, str) or not _CURSOR.fullmatch(following):
+                raise BybitError("unexpected", "nextPageCursor")
+            if following in seen:
+                raise BybitError("unexpected", "nextPageCursor")
+            seen.add(following)
+            cursor = following
+        return None
+
+
+def _envelope(response: httpx.Response) -> tuple[int | None, Mapping[str, Any] | None]:
+    """Bybit's retCode and result; None for whatever is missing or of another type."""
+    try:
+        body = response.json()
+    except (ValueError, RecursionError):
+        return None, None
+    if not isinstance(body, dict) or type(body.get("retCode")) is not int:
+        return None, None
+    result = body.get("result")
+    return body["retCode"], result if isinstance(result, dict) else None

@@ -11,6 +11,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
+from swellchart.account.hosts import Host
 from swellchart.api import auth
 from swellchart.api.app import create_app
 from swellchart.api.calibrated import get_calibrator
@@ -151,6 +152,14 @@ class FakeAuthAdmin:
 def no_real_telegram(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test can reach Telegram: the API base cannot resolve."""
     monkeypatch.setattr("swellchart.alerts.telegram.API_BASE", "http://telegram.invalid")
+
+
+@pytest.fixture(autouse=True)
+def no_real_bybit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test can reach Bybit with an account key: the host cannot resolve."""
+    monkeypatch.setattr(
+        "swellchart.account.client.HOST", Host(rest="bybit.invalid", stream="bybit.invalid")
+    )
 
 
 @pytest.fixture
