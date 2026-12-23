@@ -85,6 +85,26 @@ describe('startEventFeed', () => {
     expect(cached().feed_status).toBe('live')
   })
 
+  it('keeps a long run out of the tray but refreshes its pages', () => {
+    const { queryClient, channels, state } = setup()
+    const spy = vi.spyOn(queryClient, 'invalidateQueries')
+    for (let i = 0; i < 200; i++) {
+      channels[0]!.onRow({
+        id: 100 + i,
+        ts: '2026-12-21T14:00:00Z',
+        type: 'backtest',
+        ref_id: '7',
+        user_id: 'u',
+        payload: { kind: 'progress', run_id: 7, year: 2024 },
+      })
+    }
+    expect(state().events).toEqual([])
+    expect(state().unread).toBe(0)
+    vi.advanceTimersByTime(250)
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['backtests', 'list'] })
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['backtests', 'run'] })
+  })
+
   it('ignores a row that is not an event', () => {
     const { channels, state } = setup()
     channels[0]!.onRow({ id: 1, type: 'mystery' })

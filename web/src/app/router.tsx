@@ -26,6 +26,25 @@ export const appScreens: RouteObject[] = [
     lazy: async () => ({ Component: (await import('@/features/gaps/GapsScreen')).GapsScreen }),
   },
   {
+    path: 'backtests',
+    lazy: async () => ({
+      Component: (await import('@/features/backtests/BacktestsScreen')).BacktestsScreen,
+    }),
+  },
+  {
+    path: 'backtests/calibration/:fitId?',
+    lazy: async () => ({
+      Component: (await import('@/features/backtests/calibration/CalibrationScreen'))
+        .CalibrationScreen,
+    }),
+  },
+  {
+    path: 'backtests/:id',
+    lazy: async () => ({
+      Component: (await import('@/features/backtests/BacktestScreen')).BacktestScreen,
+    }),
+  },
+  {
     path: 'settings/:section?',
     lazy: async () => ({
       Component: (await import('@/features/settings/SettingsScreen')).SettingsScreen,

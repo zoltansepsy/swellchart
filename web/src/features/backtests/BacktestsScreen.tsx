@@ -1,0 +1,150 @@
+import { FlaskConical, Plus } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router'
+
+import { EmptyState } from '@/components/EmptyState'
+import { QueryStates } from '@/components/QueryStates'
+import { CardSkeleton, ListSkeleton } from '@/components/Skeletons'
+import { Button } from '@/components/ui/button'
+import { useMe } from '@/features/auth/me'
+import { useBacktests, useCalibration } from '@/features/backtests/api'
+import { RunList } from '@/features/backtests/RunList'
+import { StartPanel } from '@/features/backtests/StartPanel'
+import { Notice } from '@/features/settings/Notice'
+import { combineQueries, useAnalysisSettings, useUserSettings } from '@/features/settings/queries'
+import { isActive, type BacktestSummary } from '@/lib/backtests'
+import type { Timeframe } from '@/lib/contract'
+
+/** The admins' way to the Calibration screen, with what is in force. */
+function CalibrationLink() {
+  const { data } = useCalibration()
+  const state =
+    data && (data.current ? (data.current.valid ? 'in force' : 'no longer valid') : 'none yet')
+  return (
+    <Link
+      to="/backtests/calibration"
+      className="rounded-sm text-sm underline underline-offset-3 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      Calibration
+      {state && <span className="ml-1 text-xs text-muted-foreground">({state})</span>}
+    </Link>
+  )
+}
+
+function Form(props: {
+  params: URLSearchParams
+  isAdmin: boolean
+  asked: boolean
+  dialogOpen: boolean
+  onDialogOpenChange: (open: boolean) => void
+  onClose?: () => void
+}) {
+  const query = combineQueries(useAnalysisSettings(), useUserSettings())
+  return (
+    <QueryStates
+      query={query}
+      label="start form"
+      skeleton={<CardSkeleton label="start form" />}
+      compact
+    >
+      {([analysis, user]) => (
+        <StartPanel
+          key={props.params.toString()}
+          {...props}
+          analysed={analysis.data.timeframes as Timeframe[]}
+          backfillStart={analysis.data.backfill_start}
+          equity={user.risk.account_equity_usd}
+        />
+      )}
+    </QueryStates>
+  )
+}
+
+function ActiveNotice({ run }: { run: BacktestSummary }) {
+  return (
+    <Notice>
+      One backtest at a time:{' '}
+      <Link to={`/backtests/${run.id}`} className="underline underline-offset-3">
+        #{run.id} is {run.status}
+      </Link>
+      .
+    </Notice>
+  )
+}
+
+/** The member's own backtests and the form that starts one (spec: Walk-forward replay). */
+export function BacktestsScreen() {
+  const query = useBacktests()
+  const [params, setParams] = useSearchParams()
+  const isAdmin = useMe().data?.role === 'admin'
+  // Kept open while a start is being answered, though the list may already show the new run.
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const asked = params.get('new') === '1'
+  const runs = query.data
+  const active = runs?.find((r) => isActive(r.status))
+  const empty = runs?.length === 0
+  const formOpen = runs !== undefined && (empty || asked) && (!active || dialogOpen)
+  const newButton = useRef<HTMLButtonElement>(null)
+  // Closing the form gives the focus back to the button that opens it.
+  const refocus = useRef(false)
+  useEffect(() => {
+    if (formOpen || !refocus.current) return
+    refocus.current = false
+    newButton.current?.focus()
+  }, [formOpen])
+
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold">Backtests</h1>
+          <p className="text-sm text-muted-foreground">
+            Replays past prices through the same analysis as live and simulates every plan.
+            Analysis, not advice.
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          {isAdmin && <CalibrationLink />}
+          {!formOpen && (
+            <Button
+              ref={newButton}
+              variant="outline"
+              disabled={!!active || runs === undefined}
+              onClick={() => setParams({ new: '1' })}
+            >
+              <Plus aria-hidden />
+              New backtest
+            </Button>
+          )}
+        </div>
+      </header>
+      {active && !dialogOpen && <ActiveNotice run={active} />}
+      {empty && (
+        <EmptyState compact icon={FlaskConical} title="No backtests yet">
+          A backtest shows how often counts and plans like today&rsquo;s worked out in the past. It
+          takes hours, and you can leave the page while it runs.
+        </EmptyState>
+      )}
+      {formOpen && (
+        <Form
+          params={params}
+          isAdmin={isAdmin}
+          asked={asked}
+          dialogOpen={dialogOpen}
+          onDialogOpenChange={setDialogOpen}
+          onClose={
+            empty
+              ? undefined
+              : () => {
+                  refocus.current = true
+                  setParams({})
+                }
+          }
+        />
+      )}
+      <QueryStates query={query} label="backtests" skeleton={<ListSkeleton label="backtests" />}>
+        {(list) => (list.length ? <RunList runs={list} /> : null)}
+      </QueryStates>
+    </div>
+  )
+}

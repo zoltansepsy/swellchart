@@ -17,4 +17,6 @@ export const queryKeys = {
   members: ['members'],
   pivots: ['pivots'],
   copilot: ['copilot'],
+  backtests: ['backtests'],
+  calibration: ['calibration'],
 } as const

@@ -184,7 +184,7 @@ export const ANALYSIS_PAGES: FormPage[] = [
           {
             path: 'waves.guideline_weights',
             label: 'Guideline weights',
-            help: 'Set by calibration runs (M7). Empty means equal weights.',
+            help: 'Set by applying a calibration (Backtests → Calibration). Empty means equal weights.',
             kind: 'readonly',
             format: (value) =>
               Object.keys((value ?? {}) as object).length === 0 ? 'Equal weights' : 'Calibrated',

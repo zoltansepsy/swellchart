@@ -14,11 +14,12 @@ from swellchart.api.backtests import get_coverage_reader, get_today
 from swellchart.backtest.chunks import plan_chunks
 from swellchart.backtest.coverage import SeriesCoverage
 from swellchart.backtest.estimate import estimate_seconds
-from swellchart.backtest.metrics import build_report
+from swellchart.backtest.metrics import build_report, max_drawdown_r, plan_stats
 from swellchart.backtest.model import ChunkOutput, ChunkSpec, ScenarioOutcome, TradeResult
 from swellchart.backtest.store import get_backtest_store
 from swellchart.data.store import get_market_reader
 from swellchart.domain import (
+    BacktestStatus,
     Degree,
     Direction,
     Pattern,
@@ -63,6 +64,8 @@ def store(client: TestClient, user_store: MemoryUserSettingsStore) -> MemoryBack
         ("POST", "/backtests"),
         ("GET", "/backtests"),
         ("GET", "/backtests/1"),
+        ("GET", "/backtests/1/curve"),
+        ("POST", "/backtests/estimate"),
         ("POST", "/backtests/1/cancel"),
     ],
 )
@@ -178,6 +181,74 @@ def test_bad_requests(
     assert store.runs == {}
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"start": "2024-01-01", "end": "2024-01-01"},
+        {"end": "2026-12-23"},
+        {"start": "2001-01-01"},
+        {"instrument": "NOPE@nowhere"},
+        {"instrument": "BTC@cme-continuous"},
+        {"surprise": 1},
+        {"equity_usd": 1_000},
+    ],
+)
+def test_the_estimate_refuses_what_the_start_refuses(
+    client: TestClient, store: MemoryBacktestStore, trader: Headers, body: dict[str, Any]
+) -> None:
+    assert client.post("/backtests/estimate", json=body, headers=trader).status_code == 422
+
+
+def test_an_estimate_stores_nothing_and_needs_no_equity(
+    client: TestClient,
+    store: MemoryBacktestStore,
+    user_store: MemoryUserSettingsStore,
+    trader: Headers,
+) -> None:
+    user_store.overrides.clear()
+    body = client.post("/backtests/estimate", json={}, headers=trader).json()
+    assert (store.runs, store.events) == ({}, [])
+    assert (body["start"], body["end"], body["years"]) == ("2018-01-01", "2026-12-22", 9)
+    assert (body["workers"], body["service_seen"]) == (4, False)
+    assert [t["timeframe"] for t in body["timeframes"]] == AnalysisSettings().data.timeframes
+    store.record_service(2, datetime(2026, 12, 22, tzinfo=UTC))
+    again = client.post("/backtests/estimate", json={}, headers=trader).json()
+    assert (again["workers"], again["service_seen"]) == (2, True)
+
+
+@pytest.mark.parametrize("chosen", [None, ["1h", "4h", "1d", "1w"]])
+def test_the_estimate_matches_the_start(
+    client: TestClient, store: MemoryBacktestStore, trader: Headers, chosen: list[str] | None
+) -> None:
+    spans = month_spans(datetime(2025, 12, 22, tzinfo=UTC), datetime(2026, 12, 23, tzinfo=UTC))
+    data = {key: spans for key in ("BTCUSDT@binance-spot", "BTCUSDT@bybit-perp")}
+    app = cast("FastAPI", client.app)
+    app.dependency_overrides[get_coverage_reader] = lambda: MemoryCoverageReader(spans=data)
+    estimate = client.post("/backtests/estimate", json={}, headers=trader).json()
+    run = client.post("/backtests", json={"timeframes": chosen}, headers=trader).json()
+    for key in ("start", "end", "requested_start", "requested_end", "trim_reason"):
+        assert estimate[key] == run[key]
+    seconds = sum(
+        t["seconds"] for t in estimate["timeframes"] if chosen is None or t["timeframe"] in chosen
+    )
+    assert abs(seconds - run["estimated_seconds"]) <= 5
+
+
+def test_a_queued_run_says_why_it_waits(
+    client: TestClient, store: MemoryBacktestStore, trader: Headers, admin: Headers
+) -> None:
+    now = datetime(2026, 12, 22, tzinfo=UTC)
+    first = client.post("/backtests", json={}, headers=admin).json()
+    assert first["detail"] is None
+    mine = client.post("/backtests", json={}, headers=trader).json()["id"]
+    store.claim(now, "test")
+    waiting = client.get(f"/backtests/{mine}", headers=trader).json()
+    assert waiting["detail"] == "Waiting: the backtest service is working on another run."
+    assert str(ADMIN_ID) not in str(waiting)
+    running = client.get(f"/backtests/{first['id']}", headers=admin).json()
+    assert (running["status"], running["detail"]) == ("running", None)
+
+
 def test_one_active_run_per_user(
     client: TestClient, store: MemoryBacktestStore, trader: Headers, admin: Headers
 ) -> None:
@@ -276,6 +347,49 @@ def test_another_users_run_is_not_found(
     assert client.get("/backtests", headers=admin).json() == {"runs": []}
     assert client.get("/backtests/abc", headers=admin).status_code == 422
     assert set(store.user_ids) == {ADMIN_ID}
+
+
+def test_the_curve_is_the_reports_closed_trades_in_exit_order(
+    client: TestClient, store: MemoryBacktestStore, trader: Headers
+) -> None:
+    seed_finished_run(client, store, trader)
+    early, late = datetime(2024, 2, 1, tzinfo=UTC), datetime(2024, 5, 1, tzinfo=UTC)
+    run = store.runs[1]
+
+    def closed(at: datetime, plan: int, r: float, outcome: TradeOutcome) -> TradeResult:
+        planned = replace(trade(made_at=early, window_end=late), plan_id=plan)
+        return TradeResult(planned, outcome, early, at, 100.0, r, 0.0, 10 * r, None)
+
+    still_open = replace(closed(late, 4, 1.0, TradeOutcome.OPEN), exit_at=None, r=None)
+    store.trades[(1, 2024)] = (
+        closed(late, 1, -1.0, TradeOutcome.STOP),
+        closed(early, 2, 2.123456, TradeOutcome.TARGET),
+        closed(late, 3, -1.0, TradeOutcome.STOP),
+        still_open,
+    )
+    curve = client.get("/backtests/1/curve", headers=trader).json()
+    last = int(late.timestamp())
+    assert curve["exit_at"] == [int(early.timestamp()), last, last]
+    assert curve["r"] == [2.1235, -1.0, -1.0]
+    assert {len(v) for v in curve.values()} == {3}
+    stats = plan_stats(list(store.trades[(1, 2024)]), 1.0)
+    assert sum(curve["r"]) == pytest.approx(stats.total_r, abs=1e-3)
+    assert max_drawdown_r(curve["r"]) == pytest.approx(stats.max_drawdown_r, abs=1e-3)
+    assert run.status is BacktestStatus.SUCCEEDED
+
+
+def test_no_curve_for_an_unknown_unfinished_or_anothers_run(
+    client: TestClient, store: MemoryBacktestStore, trader: Headers, admin: Headers
+) -> None:
+    seed_finished_run(client, store, trader)
+    queued = client.post("/backtests", json={}, headers=trader).json()["id"]
+    answers = [
+        client.get("/backtests/1/curve", headers=admin),
+        client.get("/backtests/999/curve", headers=trader),
+        client.get(f"/backtests/{queued}/curve", headers=trader),
+    ]
+    assert [a.status_code for a in answers] == [404, 404, 404]
+    assert {a.text for a in answers} == {'{"detail":"Backtest not found"}'}
 
 
 def test_the_estimate_uses_the_backtest_services_workers(

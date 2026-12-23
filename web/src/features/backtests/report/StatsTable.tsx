@@ -1,0 +1,171 @@
+import { ChevronDown, ChevronRight } from 'lucide-react'
+import { Fragment, useState, type ReactNode } from 'react'
+
+import { useLayout } from '@/app/layout'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+
+export interface Column<T> {
+  key: string
+  header: string
+  cell: (data: T) => ReactNode
+}
+
+export interface Row<T> {
+  id: string
+  label: string
+  data: T
+  /** Shown behind a disclosure. */
+  children?: Row<T>[]
+}
+
+interface StatsTableProps<T> {
+  caption: string
+  columns: Column<T>[]
+  rows: Row<T>[]
+}
+
+function Disclosure({
+  label,
+  open,
+  onToggle,
+}: {
+  label: string
+  open: boolean
+  onToggle: () => void
+}) {
+  const Icon = open ? ChevronDown : ChevronRight
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="flex items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      {label}
+    </button>
+  )
+}
+
+function Card<T>({ row, columns }: { row: Row<T>; columns: Column<T>[] }) {
+  return (
+    <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
+      {columns.map((c) => (
+        <div key={c.key}>
+          <dt className="text-xs text-muted-foreground">{c.header}</dt>
+          <dd className="price text-sm">{c.cell(row.data)}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+/** Groups of a report: a table with the group held in place, or one card each on the phone. */
+export function StatsTable<T>({ caption, columns, rows }: StatsTableProps<T>) {
+  const phone = useLayout().mode === 'phone'
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
+  const toggle = (id: string) =>
+    setOpen((current) => {
+      const next = new Set(current)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+
+  if (phone) {
+    return (
+      <ul aria-label={caption} className="flex flex-col gap-2">
+        {rows.map((row) => (
+          <li key={row.id} className="flex flex-col gap-2 rounded-lg border bg-card p-3">
+            <h3 className="text-sm font-medium">{row.label}</h3>
+            <Card row={row} columns={columns} />
+            {row.children?.length ? (
+              <>
+                <div className="text-sm">
+                  <Disclosure
+                    label={`Likelihood groups of ${row.label}`}
+                    open={open.has(row.id)}
+                    onToggle={() => toggle(row.id)}
+                  />
+                </div>
+                {open.has(row.id) &&
+                  row.children.map((child) => (
+                    <div key={child.id} className="flex flex-col gap-2 border-t pt-2">
+                      <h4 className="text-sm">{child.label}</h4>
+                      <Card row={child} columns={columns} />
+                    </div>
+                  ))}
+              </>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    )
+  }
+
+  const cells = (row: Row<T>) =>
+    columns.map((c) => (
+      <TableCell key={c.key} className="price text-right align-top">
+        {c.cell(row.data)}
+      </TableCell>
+    ))
+  return (
+    <Table>
+      <caption className="sr-only">{caption}</caption>
+      <TableHeader>
+        <TableRow>
+          <TableHead scope="col" className="sticky left-0 bg-background">
+            Group
+          </TableHead>
+          {columns.map((c) => (
+            <TableHead key={c.key} scope="col" className="px-1.5 text-right whitespace-normal">
+              {c.header}
+            </TableHead>
+          ))}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((row) => (
+          <Fragment key={row.id}>
+            <TableRow>
+              <TableHead
+                scope="row"
+                className="sticky left-0 bg-background align-top font-normal whitespace-normal"
+              >
+                {row.children?.length ? (
+                  <Disclosure
+                    label={row.label}
+                    open={open.has(row.id)}
+                    onToggle={() => toggle(row.id)}
+                  />
+                ) : (
+                  row.label
+                )}
+              </TableHead>
+              {cells(row)}
+            </TableRow>
+            {open.has(row.id) &&
+              row.children?.map((child) => (
+                <TableRow key={child.id} className="text-muted-foreground">
+                  <TableHead
+                    scope="row"
+                    className="sticky left-0 bg-background pl-7 align-top font-normal whitespace-normal text-muted-foreground"
+                  >
+                    <span className="sr-only">{row.label}, </span>
+                    {child.label}
+                  </TableHead>
+                  {cells(child)}
+                </TableRow>
+              ))}
+          </Fragment>
+        ))}
+      </TableBody>
+    </Table>
+  )
+}

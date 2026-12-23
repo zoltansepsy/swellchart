@@ -310,6 +310,11 @@ with every timeframe takes about 13 hours and 2018 to today about a day and a ha
 (about 6 hours without 15m). See `docs/decisions.md`: nothing was timed on real data.
 `POST /backtests/{id}/cancel` stops a queued or running run (its owner or an admin).
 
+The Backtests screen does all of this: the form shows an estimate before anything is queued, the run
+page shows each year's progress, and a finished run has its report. Two endpoints are there for it:
+`POST /backtests/estimate` (the covered range and the time and CPU per timeframe; it stores nothing)
+and `GET /backtests/{id}/curve` (the closed trades of your finished run, in exit order).
+
 Compute the CME gap and FVG ledgers for the range first (`swellchart-data gaps history`, `gaps
 fvg`, `gaps fills`): the replay reads them and does not build them.
 
@@ -357,8 +362,9 @@ curves: of the past counts first shown (or plans made) with a similar likelihood
 reached the first target before price broke the count (or the stop). A count the backtest stops
 storing is followed on by price until one of the two happens. A plan below the reward-to-risk
 minimum of the fitted run has no figure. The curves are fitted on 2018 to 2024
-and tested on 2025 on, so a run needs 1m data from those years. Admins use the API (there is no
-screen yet):
+and tested on 2025 on, so a run needs 1m data from those years. Admins do this on the screen:
+a finished run's report queues a fit, and Backtests → Calibration shows the fits, applies one and
+undoes it. The API behind it:
 
 1. `POST /calibration/fits` `{"backtest_id": 7}` queues a fit of your succeeded run of the current
    engine version. `"tune": true` (the default) also tunes the guideline weights, which needs the
@@ -690,7 +696,8 @@ and call every personal route as a second member.
 Playwright takes screenshots of the Storybook stories (the app shell at phone, tablet and desktop widths,
 the loading, empty and error states, the notification tray, a bottom sheet, the chart with its panes, overlays
 and states, the gap ledger, statistics, inspector and gap overlays,
-the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip and the copilot panel), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip, the copilot panel,
+the backtests, their reports, calibration and the calibrated figures), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:

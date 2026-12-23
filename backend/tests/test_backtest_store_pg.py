@@ -254,6 +254,43 @@ def test_chunks_save_replace_and_report(rig: Rig) -> None:
     assert {(t, ref) for t, ref, _ in rig.events(rig.alice)} == {("backtest", str(run.id))}
 
 
+def test_closed_trades_of_a_finished_run_in_exit_order(rig: Rig) -> None:
+    run = rig.store.create(rig.alice, rig.new(), NOW)
+    rig.store.claim(NOW, "test")
+    rig.store.ensure_chunks(rig.alice, run.id, 1, [SPEC], "test")
+    (still, closed), scenarios = results()
+    assert closed.exit_at is not None
+    later = replace(
+        closed,
+        trade=replace(closed.trade, plan_id=5),
+        exit_at=closed.exit_at + timedelta(hours=1),
+        r=-1.0,
+        outcome=TradeOutcome.STOP,
+    )
+    tie = replace(closed, trade=replace(closed.trade, plan_id=3), r=1.0)
+    expired = replace(
+        still, trade=replace(still.trade, plan_id=4), outcome=TradeOutcome.EXPIRED, filled_at=None
+    )
+    out = ChunkOutput((later, tie, closed, still, expired), scenarios, {})
+    rig.store.save_chunk(rig.alice, run.id, 1, 2024, out, "test", NOW)
+    assert rig.store.closed_trades(rig.alice, run.id) is None  # not finished yet
+    rig.store.finish(rig.alice, run.id, 1, {"version": 2}, NOW)
+    found = rig.store.closed_trades(rig.alice, run.id)
+    assert found is not None
+    assert [(t.exit_at, t.r) for t in found] == [
+        (closed.exit_at, pytest.approx(closed.r)),  # plan 2
+        (closed.exit_at, 1.0),  # plan 3
+        (later.exit_at, -1.0),
+    ]
+    assert (found[0].setup_type, found[0].timeframe, found[0].proxy) == (
+        closed.trade.setup_type,
+        closed.trade.timeframe,
+        closed.trade.proxy,
+    )
+    assert rig.store.closed_trades(rig.bob, run.id) is None
+    assert rig.store.closed_trades(rig.alice, run.id + 1000) is None
+
+
 def test_a_long_error_is_cut(rig: Rig) -> None:
     run = rig.store.create(rig.alice, rig.new(), NOW)
     rig.store.claim(NOW, "test")

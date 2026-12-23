@@ -142,6 +142,17 @@ class TradeResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ClosedTrade:
+    """One closed trade of a finished run, for the running total of R."""
+
+    exit_at: datetime
+    r: float
+    setup_type: SetupType
+    timeframe: Timeframe
+    proxy: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ReplayOutput:
     plans: tuple[StoredPlan, ...]  # recorded: draft.as_of in the record range, by id
     scenarios: tuple[ScenarioOutcome, ...]  # by (created_at, scenario_id)

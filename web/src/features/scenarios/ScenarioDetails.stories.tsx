@@ -1,3 +1,4 @@
+import { countFigure } from '@/test/calibrationFixtures'
 import type { QueryClient } from '@tanstack/react-query'
 
 import { scenarioKeys } from '@/features/scenarios/api'
@@ -127,6 +128,22 @@ export const NoLevel = meta.story({
         c.setQueryData(
           scenarioKeys.detail(id),
           fixtureDetail({ ...count, invalidation: { ...count.invalidation, price: -26_820.57 } }),
+        )
+      }
+    />
+  ),
+})
+
+export const Calibrated = meta.story({
+  render: () => (
+    <Details
+      seed={(c) =>
+        c.setQueryData(
+          scenarioKeys.detail(id),
+          fixtureDetail({
+            ...count,
+            calibrated: countFigure({ pooled: true, timeframes: ['1d', '1w'] }),
+          }),
         )
       }
     />

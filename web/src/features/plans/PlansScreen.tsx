@@ -1,9 +1,11 @@
+import { FlaskConical } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 
 import { useLayout } from '@/app/layout'
 import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton } from '@/components/Skeletons'
+import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { pickInstrument, useInstruments } from '@/features/instruments/instruments'
 import { usePlan, usePlanList } from '@/features/plans/api'
@@ -84,6 +86,7 @@ export function PlansScreen() {
   const [params, setParams] = useSearchParams()
   const filter = parseFilter(params.get('status'))
   usePlanLink(params, setParams)
+  const phone = useLayout().mode === 'phone'
   const query = usePlanList(planListQuery(filter), { refetchInterval: 60_000 })
   const selection = useUi((s) => s.selection)
   const inspectorOpen = useUi((s) => s.inspectorOpen)
@@ -125,9 +128,20 @@ export function PlansScreen() {
     <div className="h-full overflow-y-auto">
       <div className={cn('mx-auto flex max-w-3xl flex-col gap-4 p-4', inspectorOpen && 'xl:pr-84')}>
         <header className="flex flex-col gap-2">
-          <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
-            Trade plans
-          </h1>
+          <div className="flex items-center justify-between gap-2">
+            <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
+              Trade plans
+            </h1>
+            {/* The phone's tab bar is full. */}
+            {phone && (
+              <Button asChild variant="outline" size="sm">
+                <Link to="/backtests">
+                  <FlaskConical aria-hidden />
+                  Backtests
+                </Link>
+              </Button>
+            )}
+          </div>
           <p className="text-sm text-muted-foreground">
             Plans for the perpetual, from the wave counts of its spot series. Analysis, not advice.
           </p>

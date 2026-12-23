@@ -1,3 +1,4 @@
+import { countFigure } from '@/test/calibrationFixtures'
 import type { QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 
@@ -189,6 +190,23 @@ export const PickerStates = meta.story({
         />
         <ScenarioPicker state={state({})} decimals={2} />
       </div>
+    </Providers>
+  ),
+})
+
+export const Calibrated = meta.story({
+  render: () => (
+    <Providers
+      seed={(client) => {
+        seed(client)
+        seedScenarioQueries(client, {
+          instrument: BTC.key,
+          tf: '1d',
+          scenarios: scenarios.map((s) => ({ ...s, calibrated: countFigure() })),
+        })
+      }}
+    >
+      <ChartWithScenarios />
     </Providers>
   ),
 })

@@ -39,6 +39,9 @@ function humanise(key: string): string {
   return capitalize(key.replace(/^penalty_/, '').replaceAll('_', ' '))
 }
 
+/** A guideline's name, e.g. for the weights of a calibration. */
+export const guidelineLabel = (key: string) => LABELS.get(key) ?? humanise(key)
+
 const isPenalty = (key: string) => key.startsWith('penalty_') || key === 'soft_invalidation'
 
 export function breakdownRows(b: Record<string, number>): {

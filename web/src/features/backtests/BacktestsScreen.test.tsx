@@ -1,0 +1,208 @@
+import type { QueryClient } from '@tanstack/react-query'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useEffect } from 'react'
+import { Outlet, useLocation } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { BacktestsScreen } from '@/features/backtests/BacktestsScreen'
+import {
+  finishedRuns,
+  fixtureEstimate,
+  fixtureRun,
+  fixtureSummary,
+  NOW,
+  queuedRun,
+  runList,
+  seedBacktests,
+  trimmedEstimate,
+} from '@/test/backtestFixtures'
+import { noCalibration, seedCalibration } from '@/test/calibrationFixtures'
+import { fakeApi, type FakeCall } from '@/test/fakeApi'
+import { resetStores } from '@/test/fixtures'
+import { Providers } from '@/test/Providers'
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
+}))
+
+beforeEach(() => {
+  resetStores()
+  // The form reads today's date; only the date is faked.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+let location = ''
+function Spy() {
+  const l = useLocation()
+  useEffect(() => {
+    location = l.pathname + l.search
+  }, [l])
+  return <Outlet />
+}
+
+function show(seed: (c: QueryClient) => void, path = '/backtests') {
+  return render(
+    <Providers
+      path={path}
+      seed={seed}
+      screens={[
+        { path: 'backtests', element: <BacktestsScreen /> },
+        { path: 'backtests/:id', element: <p>the run</p> },
+      ]}
+    >
+      <Spy />
+    </Providers>,
+  )
+}
+
+const empty = (c: QueryClient) => seedBacktests(c, { runs: [], estimate: fixtureEstimate() })
+const posts = (calls: FakeCall[]) => calls.filter((c) => c.method === 'POST')
+const review = () => screen.getByRole('button', { name: 'Review and start' })
+const openDialog = async () => {
+  await userEvent.click(review())
+  return screen.getByRole('alertdialog')
+}
+const confirm = () => screen.getByRole('button', { name: 'Start backtest' })
+
+describe('BacktestsScreen', () => {
+  it('sends nothing on load, with ?new=1 or while the form is changed', async () => {
+    const calls = fakeApi({})
+    show(
+      (c) => seedBacktests(c, { runs: finishedRuns(), estimate: fixtureEstimate() }),
+      '/backtests?new=1',
+    )
+    await userEvent.click(screen.getByRole('button', { name: /^15m/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'All data' }))
+    expect(posts(calls).filter((c) => c.path === '/backtests')).toEqual([])
+  })
+
+  it('shows the form on an empty list, and no calibration link to a trader', () => {
+    fakeApi({})
+    show(empty)
+    expect(screen.getByRole('heading', { name: 'No backtests yet' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'New backtest' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Calibration/ })).toBeNull()
+  })
+
+  it('links an admin to Calibration with what is in force', () => {
+    fakeApi({})
+    show((c) => {
+      seedBacktests(c, { role: 'admin', runs: finishedRuns() })
+      seedCalibration(c, { calibration: noCalibration })
+    })
+    expect(screen.getByRole('link', { name: /Calibration/ })).toHaveTextContent('(none yet)')
+  })
+
+  it('does not start without an estimate', () => {
+    fakeApi({ 'POST /backtests/estimate': () => new Promise<never>(() => {}) })
+    show((c) => seedBacktests(c, { runs: [] }))
+    expect(review()).toBeDisabled()
+    expect(screen.getByText('Working out the estimate…')).toBeInTheDocument()
+  })
+
+  it('sends one body once, however often it is confirmed, and opens the run', async () => {
+    const calls = fakeApi({
+      'POST /backtests': [201, queuedRun()],
+      'GET /backtests': [200, { runs: [] }],
+    })
+    show(empty)
+    await openDialog()
+    fireEvent.click(confirm())
+    fireEvent.click(confirm())
+    expect(await screen.findByText('the run')).toBeInTheDocument()
+    expect(location).toBe('/backtests/8')
+    expect(posts(calls)).toEqual([
+      {
+        method: 'POST',
+        path: '/backtests',
+        body: {
+          start: '2018-01-01',
+          end: '2026-12-21',
+          equity_usd: 25000,
+          timeframes: ['1h', '4h', '1d', '1w'],
+        },
+      },
+    ])
+  })
+
+  it('opens the queued run when the answer was lost', async () => {
+    fakeApi({
+      'POST /backtests': () => {
+        throw new TypeError('offline')
+      },
+      'GET /backtests': [200, { runs: [fixtureSummary({ id: 12, status: 'queued' })] }],
+    })
+    show(empty)
+    await openDialog()
+    await userEvent.click(confirm())
+    expect(await screen.findByText('the run')).toBeInTheDocument()
+    expect(location).toBe('/backtests/12')
+  })
+
+  it('links to the run that is in the way of a second one', async () => {
+    fakeApi({
+      'POST /backtests': [409, { detail: 'You already have a backtest queued or running' }],
+      'GET /backtests': [200, { runs: [fixtureRun({ id: 9, status: 'running' })] }],
+    })
+    show(empty)
+    const dialog = await openDialog()
+    await userEvent.click(confirm())
+    expect(await within(dialog).findByRole('link', { name: 'Open #9' })).toHaveAttribute(
+      'href',
+      '/backtests/9',
+    )
+  })
+
+  it('says when the range was trimmed and when no service has reported', () => {
+    fakeApi({})
+    show((c) => seedBacktests(c, { runs: [], estimate: trimmedEstimate() }))
+    expect(screen.getByText(/There is 1m price data only from/)).toBeInTheDocument()
+    expect(screen.getByText(/The backtest service has not reported yet/)).toBeInTheDocument()
+  })
+
+  it('hides the form while a run is active', () => {
+    fakeApi({})
+    show((c) => seedBacktests(c, { runs: runList() }), '/backtests?new=1')
+    expect(screen.getByRole('link', { name: '#9 is queued' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'New backtest' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'New backtest' })).toBeDisabled()
+  })
+  it('opens the form above a long list, with the focus on it, and gives it back', async () => {
+    fakeApi({})
+    const runs = Array.from({ length: 20 }, (_, i) => fixtureSummary({ id: 40 - i }))
+    show((c) => seedBacktests(c, { runs, estimate: fixtureEstimate() }))
+    await userEvent.click(screen.getByRole('button', { name: 'New backtest' }))
+    const heading = screen.getByRole('heading', { name: 'New backtest' })
+    expect(heading).toHaveFocus()
+    const list = screen.getByRole('list', { name: 'Your backtests' })
+    expect(heading.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.getByRole('button', { name: 'New backtest' })).toHaveFocus()
+  })
+
+  it('takes the focus to the form that "Run again" opens', () => {
+    fakeApi({})
+    show(
+      (c) => seedBacktests(c, { runs: finishedRuns(), estimate: fixtureEstimate() }),
+      '/backtests?new=1&from=2024-01-01',
+    )
+    expect(screen.getByRole('heading', { name: 'New backtest' })).toHaveFocus()
+  })
+
+  it('does not advise loading older data when only the end was cut', () => {
+    fakeApi({})
+    show((c) =>
+      seedBacktests(c, {
+        runs: [],
+        estimate: fixtureEstimate({ end: '2026-12-01', trim_reason: 'Trimmed.' }),
+      }),
+    )
+    expect(screen.getByText(/There is 1m price data only from/)).not.toHaveTextContent('older')
+  })
+})

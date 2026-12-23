@@ -1,5 +1,6 @@
 import { Button } from '@/components/ui/button'
 import { useCountActions } from '@/features/scenarios/actions'
+import { CalibratedShort } from '@/features/scenarios/Calibrated'
 import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
 import {
   hasLevel,
@@ -59,6 +60,11 @@ export function ScenarioCard({ scenario: s, lastClose, decimals, selected }: Sce
           <span className="price text-sm">{likelihoodText(s.relative_confidence)}</span>
         </span>
       </div>
+      {s.calibrated && (
+        <p className="text-right text-xs text-muted-foreground">
+          <CalibratedShort figure={s.calibrated} />
+        </p>
+      )}
       <p className="text-sm">
         <WaveText text={s.position} degree={s.degree} capital />
       </p>

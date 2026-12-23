@@ -1,13 +1,22 @@
 import type { QueryKey } from '@tanstack/react-query'
-import { Activity, Bell, Layers, ListChecks, Waves, type LucideIcon } from 'lucide-react'
+import {
+  Activity,
+  Bell,
+  FlaskConical,
+  Layers,
+  ListChecks,
+  Waves,
+  type LucideIcon,
+} from 'lucide-react'
 
 import { formatClock } from '@/lib/format'
+import { backtestEventHref, describeBacktestEvent, isTrayBacktestEvent } from '@/lib/backtestEvents'
 import type { FeedState } from '@/lib/market'
 import { describePlanEvent } from '@/lib/plans'
 import { queryKeys } from '@/lib/queryKeys'
 import type { SelectionKind } from '@/stores/ui'
 
-export const EVENT_TYPES = ['scenario', 'gap', 'plan', 'alert', 'health'] as const
+export const EVENT_TYPES = ['scenario', 'gap', 'plan', 'alert', 'health', 'backtest'] as const
 export type EventType = (typeof EVENT_TYPES)[number]
 
 /** A row of the `event` table, as Realtime delivers it. */
@@ -44,6 +53,12 @@ export const EVENT_INVALIDATES: Record<EventType, readonly QueryKey[]> = {
   alert: [queryKeys.alerts],
   // The instruments list carries feed_status: patched at once, then refetched.
   health: [queryKeys.instruments],
+  // Not the roots: the curve and the estimate must not refetch with every progress event.
+  backtest: [
+    [...queryKeys.backtests, 'list'],
+    [...queryKeys.backtests, 'run'],
+    [...queryKeys.calibration, 'fits'],
+  ],
 }
 
 export const EVENT_META: Record<
@@ -55,6 +70,17 @@ export const EVENT_META: Record<
   plan: { label: 'Trade plan', icon: ListChecks, selects: 'plan' },
   alert: { label: 'Alert', icon: Bell, selects: null },
   health: { label: 'Data feed', icon: Activity, selects: null },
+  backtest: { label: 'Backtest', icon: FlaskConical, selects: null },
+}
+
+/** Whether an event is listed in the tray. Every type is, but a backtest's steps on the way. */
+export function inTray(row: EventRow): boolean {
+  return row.type !== 'backtest' || isTrayBacktestEvent(row.payload)
+}
+
+/** The page an event leads to; null when it leads to a selection or nowhere. */
+export function eventHref(row: EventRow): string | null {
+  return row.type === 'backtest' ? backtestEventHref(row.payload, row.ref_id) : null
 }
 
 export interface HealthChange {
@@ -118,7 +144,12 @@ export function describeEvent(
       : 'Feed live again'
     : EVENT_META[row.type].label
   const summary =
-    str(row.payload.summary) ?? (row.type === 'plan' ? describePlanEvent(row.payload) : null)
+    str(row.payload.summary) ??
+    (row.type === 'plan'
+      ? describePlanEvent(row.payload)
+      : row.type === 'backtest'
+        ? describeBacktestEvent(row.payload, row.ref_id)
+        : null)
   if (summary) {
     const when = gapEventTime(row)
     // Real summaries end without a full stop.

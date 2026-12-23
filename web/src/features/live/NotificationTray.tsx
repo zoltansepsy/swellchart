@@ -1,11 +1,12 @@
 import { Bell } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState } from 'react'
+import { Link } from 'react-router'
 
 import { EmptyState } from '@/components/EmptyState'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { describeEvent, EVENT_META, type EventRow } from '@/features/live/events'
+import { describeEvent, EVENT_META, eventHref, type EventRow } from '@/features/live/events'
 import { instrumentName, useInstruments } from '@/features/instruments/instruments'
 import { formatClock } from '@/lib/format'
 import { useLive } from '@/stores/live'
@@ -62,6 +63,21 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
         >
           {body}
         </button>
+      )
+    }
+    const href = eventHref(row)
+    if (href) {
+      return (
+        <Link
+          to={href}
+          className={`${classes} outline-none hover:bg-accent focus-visible:bg-accent`}
+          onClick={() => {
+            bell.current?.focus()
+            setOpen(false)
+          }}
+        >
+          {body}
+        </Link>
       )
     }
     return <div className={classes}>{body}</div>

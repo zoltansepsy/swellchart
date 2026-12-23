@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { scenarioKeys, scenarioListPath } from '@/features/scenarios/api'
 import { ScenariosScreen } from '@/features/scenarios/ScenariosScreen'
 import { ApiError } from '@/lib/api'
+import { countFigure } from '@/test/calibrationFixtures'
 import { fakeApi } from '@/test/fakeApi'
 import { fixtureBars } from '@/test/candles'
 import { resetStores } from '@/test/fixtures'
@@ -72,6 +73,21 @@ describe('ScenariosScreen', () => {
       'aria-expanded',
       'true',
     )
+  })
+
+  it('shows a measured figure only when the API sends one', async () => {
+    const plain = view(seeded)
+    expect(plain.container.textContent).not.toContain('Calibrated')
+    plain.unmount()
+    view((client) =>
+      seedScenarioQueries(client, {
+        instrument: INSTRUMENT,
+        tf: '1d',
+        scenarios: scenarios.map((s) => ({ ...s, calibrated: countFigure() })),
+      }),
+    )
+    const section = await screen.findByRole('region', { name: 'Shown on the chart' })
+    expect(section).toHaveTextContent('Calibrated 43% · n 214')
   })
 
   it('opens a count in the inspector from its title', async () => {

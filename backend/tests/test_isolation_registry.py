@@ -25,6 +25,7 @@ from tests.isolation import (
     PUBLIC_ROUTES,
     SHARED_CALLS,
     SHARED_EVENTS,
+    SHARED_POSTS,
     SHARED_ROUTES,
     SHARED_TOOLS,
     Case,
@@ -139,7 +140,8 @@ def test_no_route_outside_admin_takes_a_member() -> None:
 
 
 def test_every_shared_route_has_a_call() -> None:
-    assert {("GET", path) for path in SHARED_CALLS} == SHARED_ROUTES
+    called = {("GET", path) for path in SHARED_CALLS} | {("POST", path) for path in SHARED_POSTS}
+    assert called == SHARED_ROUTES
 
 
 def test_every_copilot_tool_is_classified_and_takes_no_member() -> None:

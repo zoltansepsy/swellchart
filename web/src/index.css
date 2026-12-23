@@ -103,6 +103,22 @@
   }
 }
 
+/*
+ * A shadow at the lower edge of a scrolling box while there is more below. The first layer scrolls
+ * with the content and covers the shadow at its end, so nothing has to measure.
+ * The shadow stops 1px above the edge: the scrolling layer cannot cover the last row of pixels.
+ */
+@utility scroll-shadow {
+  background:
+    linear-gradient(transparent, var(--popover) 50%) bottom / 100% 2rem no-repeat local,
+    radial-gradient(
+        farthest-side at 50% 100%,
+        color-mix(in oklab, var(--foreground) 28%, transparent),
+        transparent
+      )
+      left bottom 1px / 100% 0.875rem no-repeat scroll;
+}
+
 /* Prices in tables and price tags. */
 @utility price {
   font-family: var(--font-mono);

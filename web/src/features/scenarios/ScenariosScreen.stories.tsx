@@ -1,3 +1,4 @@
+import { countFigure } from '@/test/calibrationFixtures'
 import type { QueryClient } from '@tanstack/react-query'
 
 import { scenarioKeys } from '@/features/scenarios/api'
@@ -71,6 +72,21 @@ export const Error = meta.story({
   render: () => (
     <Screen
       seed={(c) => seedError(c, key, new ApiError(500, 'The scenario store did not answer'))}
+    />
+  ),
+})
+
+/** A calibration is in force: the figures stand beside the relative likelihoods. */
+export const Calibrated = meta.story({
+  render: () => (
+    <Screen
+      seed={(c) =>
+        seedScenarioQueries(c, {
+          instrument: BTC.key,
+          tf: '1d',
+          scenarios: scenarios.map((s) => ({ ...s, calibrated: countFigure() })),
+        })
+      }
     />
   ),
 })

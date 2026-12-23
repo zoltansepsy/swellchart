@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BottomSheet } from '@/components/BottomSheet'
 import { planKeys } from '@/features/plans/api'
 import { PlanCard } from '@/features/plans/PlanCard'
+import { withFigure } from '@/test/calibrationFixtures'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
 import {
@@ -43,6 +44,17 @@ const buttons = () => screen.getAllByRole('button').map((b) => b.textContent)
 const click = (name: string | RegExp) => userEvent.click(screen.getByRole('button', { name }))
 
 describe('PlanCard', () => {
+  it('shows a measured figure only while there is one, and not on an ended plan', () => {
+    const plain = show()
+    expect(screen.getByRole('article').textContent).not.toContain('Calibrated')
+    plain.unmount()
+    const open = show({ plan: withFigure(fixturePlan()) })
+    expect(screen.getByRole('article').textContent).toContain('Of 96 past plans')
+    open.unmount()
+    show({ plan: withFigure(fixtureClosedPlan()) })
+    expect(screen.getByRole('article').textContent).not.toContain('Of 96 past plans')
+  })
+
   it('shows every field of the plan, with the perpetual and spot prices', () => {
     show()
     const card = screen.getByRole('article', { name: 'Long · Wave 3 after wave 2 · 1h' })

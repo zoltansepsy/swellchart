@@ -1,6 +1,8 @@
 """Backtests of the signed-in user (spec: UI, alerts and API › API; Walk-forward replay):
-POST /backtests queues a run, GET /backtests lists them, GET /backtests/{id} shows one with its
-progress and report, and POST /backtests/{id}/cancel stops one (its owner or an admin).
+POST /backtests queues a run, POST /backtests/estimate says what one would cover and cost without
+storing anything, GET /backtests lists them, GET /backtests/{id} shows one with its progress and
+report, GET /backtests/{id}/curve gives the closed trades of a finished one, and POST
+/backtests/{id}/cancel stops one (its owner or an admin).
 
 The API only queues: the backtest service (`swellchart-backtest drain`) runs the replay. A run
 keeps a snapshot of the shared settings and of its owner's settings, and belongs to that user alone:
@@ -12,6 +14,7 @@ and refused when there are none.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Self
 
@@ -22,7 +25,7 @@ from swellchart import ENGINE_VERSION
 from swellchart.api.auth import UserDep
 from swellchart.backtest.chunks import plan_chunks
 from swellchart.backtest.coverage import CoverageReader, PostgresCoverageReader, covered, trim
-from swellchart.backtest.estimate import DEFAULT_WORKERS, estimate_seconds
+from swellchart.backtest.estimate import DEFAULT_WORKERS, cpu_seconds, estimate_seconds
 from swellchart.backtest.model import ChunkRow, NewRun, RunRow
 from swellchart.backtest.store import ActiveRunExists, BacktestStore, get_backtest_store
 from swellchart.calibration.model import Reliability
@@ -47,6 +50,7 @@ router = APIRouter(tags=["backtests"])
 
 DEFAULT_START = date(2018, 1, 1)
 LIST_LIMIT = 50
+WAITS = "Waiting: the backtest service is working on another run."
 
 
 def get_today() -> date:
@@ -65,16 +69,49 @@ TodayDep = Annotated[date, Depends(get_today)]
 CoverageDep = Annotated[CoverageReader, Depends(get_coverage_reader)]
 
 
-class BacktestIn(BaseModel):
+class RangeIn(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     # default: the BTC wave series (data.wave_series_btc)
     instrument: Annotated[str, StringConstraints(max_length=100)] | None = None
     start: date = DEFAULT_START
     end: date | None = None  # default: today (UTC); the range is [start, end)
+
+
+class BacktestIn(RangeIn):
     equity_usd: float | None = Field(default=None, gt=0)  # default: the user's account equity
     # default: every analysed timeframe. Fewer is much faster; nesting then sees only these.
     timeframes: list[Timeframe] | None = Field(default=None, min_length=1)
+
+
+class TimeframeCostOut(BaseModel):
+    timeframe: Timeframe
+    seconds: int  # wall time it adds: a run takes the sum of its timeframes
+    cpu_seconds: int
+
+
+class EstimateOut(BaseModel):
+    instrument: str
+    plan_instrument: str
+    start: date  # what a run would cover, [start, end)
+    end: date
+    requested_start: date
+    requested_end: date
+    trim_reason: str | None
+    years: int  # replayed separately, `workers` at a time
+    workers: int
+    service_seen: bool  # false: no backtest service has reported yet
+    timeframes: list[TimeframeCostOut]  # every analysed one
+
+
+class CurveTradesOut(BaseModel):
+    """The closed trades in exit order, as columns: a long run has thousands."""
+
+    exit_at: list[int]  # Unix seconds
+    r: list[float]  # rounded to 4 decimals
+    setup_type: list[SetupType]
+    timeframe: list[Timeframe]
+    proxy: list[bool]
 
 
 class ChunkOut(BaseModel):
@@ -206,6 +243,7 @@ class BacktestSummaryOut(BaseModel):
 class BacktestOut(BacktestSummaryOut):
     chunks: list[ChunkOut]
     report: ReportOut | None
+    detail: str | None = None  # why it is still queued
 
 
 class BacktestListOut(BaseModel):
@@ -253,8 +291,10 @@ def _summary(run: RunRow, chunks: list[ChunkRow] | None) -> dict[str, Any]:
     }
 
 
-def _out(run: RunRow, chunks: list[ChunkRow]) -> BacktestOut:
+def _out(run: RunRow, chunks: list[ChunkRow], store: BacktestStore) -> BacktestOut:
+    waits = run.status is BacktestStatus.QUEUED and store.busy()
     return BacktestOut(
+        detail=WAITS if waits else None,
         **_summary(run, chunks),
         chunks=[ChunkOut.of(c) for c in chunks],
         report=None if run.report is None else ReportOut.model_validate(run.report),
@@ -265,19 +305,26 @@ def _refused(detail: str) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail)
 
 
-@router.post("/backtests", status_code=status.HTTP_202_ACCEPTED)
-def start_backtest(
-    member: UserDep,
-    body: BacktestIn,
-    store: BacktestStoreDep,
-    reader: MarketReaderDep,
-    analysis_store: AnalysisStoreDep,
-    user_store: UserStoreDep,
-    today: TodayDep,
-    coverage: CoverageDep,
-) -> BacktestOut:
-    settings = AnalysisSettings.from_overrides(analysis_store.load_overrides())
-    user = UserSettings.from_overrides(user_store.load_overrides(member.user_id))
+@dataclass(frozen=True, slots=True)
+class _Cover:
+    instrument: str
+    plan_instrument: str
+    instrument_id: int
+    plan_instrument_id: int
+    start: date
+    end: date
+    requested_end: date
+    trim_reason: str | None
+
+
+def _covered_range(
+    body: RangeIn,
+    settings: AnalysisSettings,
+    reader: MarketReader,
+    today: date,
+    coverage: CoverageReader,
+) -> _Cover:
+    """What a run asked for like this would cover; the start and the estimate share it."""
     key = body.instrument or settings.data.wave_series_btc
     perp = plan_instrument_for(key, settings)
     if key not in settings.waves.instruments or perp is None:
@@ -305,6 +352,23 @@ def start_backtest(
             f"Trimmed to {start} to {covered_end}: outside that there is no 1m price data for "
             f"{key} and {perp}, so no plan could be made or simulated."
         )
+    return _Cover(key, perp, ids[key], ids[perp], start, covered_end, end, reason)
+
+
+@router.post("/backtests", status_code=status.HTTP_202_ACCEPTED)
+def start_backtest(
+    member: UserDep,
+    body: BacktestIn,
+    store: BacktestStoreDep,
+    reader: MarketReaderDep,
+    analysis_store: AnalysisStoreDep,
+    user_store: UserStoreDep,
+    today: TodayDep,
+    coverage: CoverageDep,
+) -> BacktestOut:
+    settings = AnalysisSettings.from_overrides(analysis_store.load_overrides())
+    user = UserSettings.from_overrides(user_store.load_overrides(member.user_id))
+    cover = _covered_range(body, settings, reader, today, coverage)
     analysed = settings.data.timeframes
     chosen = body.timeframes or analysed
     if not set(chosen) <= set(analysed):
@@ -322,24 +386,24 @@ def start_backtest(
         user.model_copy(update={"risk": risk}).model_dump(mode="json")
     )
     estimate = estimate_seconds(
-        plan_chunks(start, covered_end, settings.backtest),
+        plan_chunks(cover.start, cover.end, settings.backtest),
         settings.data.timeframes,
         runout_days=settings.backtest.runout_days,
         workers=store.service_workers() or DEFAULT_WORKERS,
     )
     new = NewRun(
-        ids[key],
-        ids[perp],
-        start,
-        covered_end,
+        cover.instrument_id,
+        cover.plan_instrument_id,
+        cover.start,
+        cover.end,
         equity,
         settings.model_dump(mode="json"),
         snapshot.model_dump(mode="json"),
         ENGINE_VERSION,
         {
             "requested_start": body.start.isoformat(),
-            "requested_end": end.isoformat(),
-            "trim_reason": reason,
+            "requested_end": cover.requested_end.isoformat(),
+            "trim_reason": cover.trim_reason,
             "estimated_seconds": estimate,
             # Scoring data for tuning: only an admin can use it, and Storage is not free.
             "features": member.is_admin,
@@ -351,7 +415,46 @@ def start_backtest(
         raise HTTPException(
             status.HTTP_409_CONFLICT, "You already have a backtest queued or running"
         ) from None
-    return _out(run, [])
+    return _out(run, [], store)
+
+
+@router.post("/backtests/estimate")
+def estimate_backtest(
+    _: UserDep,
+    body: RangeIn,
+    store: BacktestStoreDep,
+    reader: MarketReaderDep,
+    analysis_store: AnalysisStoreDep,
+    today: TodayDep,
+    coverage: CoverageDep,
+) -> EstimateOut:
+    """Stores nothing and queues nothing."""
+    settings = AnalysisSettings.from_overrides(analysis_store.load_overrides())
+    cover = _covered_range(body, settings, reader, today, coverage)
+    chunks = plan_chunks(cover.start, cover.end, settings.backtest)
+    seen = store.service_workers()
+    workers = seen or DEFAULT_WORKERS
+    runout = settings.backtest.runout_days
+    return EstimateOut(
+        instrument=cover.instrument,
+        plan_instrument=cover.plan_instrument,
+        start=cover.start,
+        end=cover.end,
+        requested_start=body.start,
+        requested_end=cover.requested_end,
+        trim_reason=cover.trim_reason,
+        years=len(chunks),
+        workers=workers,
+        service_seen=seen is not None,
+        timeframes=[
+            TimeframeCostOut(
+                timeframe=tf,
+                seconds=estimate_seconds(chunks, [tf], runout_days=runout, workers=workers),
+                cpu_seconds=cpu_seconds(chunks, [tf], runout_days=runout),
+            )
+            for tf in settings.data.timeframes
+        ],
+    )
 
 
 @router.get("/backtests")
@@ -365,7 +468,21 @@ def get_backtest(member: UserDep, backtest_id: int, store: BacktestStoreDep) -> 
     found = store.get(member.user_id, backtest_id)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Backtest not found")
-    return _out(*found)
+    return _out(*found, store)
+
+
+@router.get("/backtests/{backtest_id}/curve")
+def get_curve(member: UserDep, backtest_id: int, store: BacktestStoreDep) -> CurveTradesOut:
+    trades = store.closed_trades(member.user_id, backtest_id)
+    if trades is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Backtest not found")
+    return CurveTradesOut(
+        exit_at=[int(t.exit_at.timestamp()) for t in trades],
+        r=[round(t.r, 4) for t in trades],
+        setup_type=[t.setup_type for t in trades],
+        timeframe=[t.timeframe for t in trades],
+        proxy=[t.proxy for t in trades],
+    )
 
 
 @router.post("/backtests/{backtest_id}/cancel")

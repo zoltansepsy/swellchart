@@ -1,3 +1,4 @@
+import { waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { renderCopilot } from '@/test/CopilotHarness'
@@ -26,7 +27,8 @@ describe('the composer on a slow first load', () => {
   it('takes focus from the button that asked', async () => {
     ask()
     const { getByRole } = await renderCopilot({ seed: { conversations: [] } })
-    expect(field((name) => getByRole('textbox', { name }))).toHaveFocus()
+    // The focus is taken in an effect, which can run after the panel's text is on screen.
+    await waitFor(() => expect(field((name) => getByRole('textbox', { name }))).toHaveFocus())
   })
 
   it('leaves it in a field the member went to meanwhile', async () => {

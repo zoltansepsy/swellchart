@@ -61,6 +61,7 @@ from tests.isolation import (
     PERSONAL_EVENTS,
     SHARED_CALLS,
     SHARED_EVENTS,
+    SHARED_POSTS,
     SHARED_TABLES,
     SHARED_TOOLS,
     Case,
@@ -259,6 +260,15 @@ def test_a_shared_route_answers_every_member_the_same(world: World, path: str) -
     members = (world.alice, world.bob, world.ada, world.abe)
     theirs = [v for m in members for v in (m.marker, m.email, str(m.user_id))]
     assert not [v for v in theirs if v in hers.text], hers.text
+
+
+@pytest.mark.parametrize("path", SHARED_POSTS)
+def test_a_shared_post_answers_every_member_the_same(world: World, path: str) -> None:
+    body = SHARED_POSTS[path]
+    hers = world.client.post(path, json=body, headers=_headers(world.alice))
+    his = world.client.post(path, json=body, headers=_headers(world.bob))
+    assert (hers.status_code, his.status_code) == (200, 200), hers.text
+    assert hers.json() == his.json()
 
 
 def test_an_admin_cancel_shows_only_the_status(world: World) -> None:
