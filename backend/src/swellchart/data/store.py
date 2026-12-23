@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 import polars as pl
@@ -105,6 +105,17 @@ class CandleSession(Protocol):
         """The `tf` bars that the stored `base` bars of [start, end) make, oldest first, by the
         rules of `resample`. The database builds them, so only the result is sent. `start` and
         `end` are borders of `tf`."""
+        ...
+
+    def bar_bounds(
+        self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime
+    ) -> tuple[datetime, datetime] | None:
+        """ts_open of the first and the last bar of [start, end), None without one."""
+        ...
+
+    def missing_minutes(self, instrument_id: int, start: datetime, end: datetime) -> list[datetime]:
+        """The minutes of [start, end) without a 1m bar, oldest first, whatever the trading hours.
+        `start` and `end` are whole minutes. Only they are sent, not the bars there are."""
         ...
 
     def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int: ...
@@ -304,6 +315,28 @@ class _PgSession:
             "end": end,
         }
         return _frame(self._conn.execute(RESAMPLE_SQL, params).fetchall())
+
+    def bar_bounds(
+        self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime
+    ) -> tuple[datetime, datetime] | None:
+        row = self._conn.execute(
+            "select min(ts_open), max(ts_open) from candle "
+            "where instrument_id = %s and tf = %s and ts_open >= %s and ts_open < %s",
+            [instrument_id, tf.value, start, end],
+        ).fetchone()
+        return None if row is None or row[0] is None else (row[0], row[1])
+
+    def missing_minutes(self, instrument_id: int, start: datetime, end: datetime) -> list[datetime]:
+        # The range is repeated inside: only it lets the planner skip the other months' partitions.
+        rows = self._conn.execute(
+            "select g from generate_series(%(start)s::timestamptz, "
+            "%(end)s::timestamptz - interval '1 minute', interval '1 minute') g "
+            "where not exists (select 1 from candle c where c.instrument_id = %(id)s "
+            "and c.tf = '1m' and c.ts_open >= %(start)s and c.ts_open < %(end)s "
+            "and c.ts_open = g) order by g",
+            {"id": instrument_id, "start": start, "end": end},
+        ).fetchall()
+        return [r[0].astimezone(UTC) for r in rows]
 
     def _bump(
         self, cur: Cursor[Any], instrument_id: int, tf: Timeframe, first_ts: datetime

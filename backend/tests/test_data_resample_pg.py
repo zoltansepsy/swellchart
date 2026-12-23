@@ -243,9 +243,69 @@ def test_live_bars_equal_a_rebuild(pool: ConnectionPool, inst: Instrument) -> No
     live = {tf: _stored(pool, inst, tf) for tf in ORDER[1:]}
     service.rebuild(inst, start, start + timedelta(minutes=90))
     for tf, frame in live.items():
-        assert_same_bars(frame, _stored(pool, inst, tf))
+        assert frame.equals(_stored(pool, inst, tf)), tf
     with pool.connection() as conn:
         conn.execute("delete from candle where instrument_id = %s", [inst.id])
+
+
+# The higher bars of a full week (672 + 168 + 42 + 7 + 1) and a few single values.
+ROWS_A_WEEK = 950
+
+
+def _drop_minutes(pool: ConnectionPool, instrument: Instrument, lo: datetime, hi: datetime) -> None:
+    with pool.connection() as conn:
+        conn.execute(
+            "delete from candle where instrument_id = %s and tf = '1m' "
+            "and ts_open >= %s and ts_open < %s",
+            [instrument.id, lo, hi],
+        )
+
+
+def test_a_rebuilt_week_reads_no_minutes(
+    pool: ConnectionPool, venues: tuple[Instrument, Instrument]
+) -> None:
+    """A full week, then the same week partly archived at both ends, then gone: the rows read
+    stay few, and the bars are those `resample` makes (a rebuild in memory)."""
+    assert URL is not None
+    instrument = venues[0]
+    week = datetime(2026, 11, 9, tzinfo=UTC)
+    end = week + timedelta(days=7)
+    bars = _market(week, 7 * 24 * 60, 5)
+    memory = MemoryCandleStore([instrument])
+    for store in (memory, PostgresCandleStore(pool)):
+        with store.session() as s:
+            s.upsert(instrument.id, Timeframe.M1, bars)
+    traffic = Traffic()
+    with traffic_pool(URL, traffic) as counted:
+        services = [
+            CandleService(memory, DataSettings()),
+            CandleService(PostgresCandleStore(counted), DataSettings()),
+        ]
+
+        def rebuild() -> None:
+            traffic.clear()
+            for service in services:
+                service.rebuild(instrument, week, end)
+            assert traffic.total_rows() <= ROWS_A_WEEK, traffic.rows
+            for tf in ORDER[1:]:
+                assert_same_bars(_stored(pool, instrument, tf), memory.frame(instrument, tf))
+
+        rebuild()
+        lo, hi = week + timedelta(days=2, minutes=7), end - timedelta(days=1, minutes=7)
+        _drop_minutes(pool, instrument, week, lo)
+        _drop_minutes(pool, instrument, hi, end)
+        key = (instrument.id, Timeframe.M1)
+        memory.bars[key] = memory.bars[key].filter(
+            (pl.col("ts_open") >= lo) & (pl.col("ts_open") < hi)
+        )
+        rebuild()
+        # No minutes left: the higher bars stay.
+        kept = {tf: _stored(pool, instrument, tf) for tf in ORDER[1:]}
+        _drop_minutes(pool, instrument, week, end)
+        services[1].rebuild(instrument, week, end)
+        for tf, frame in kept.items():
+            assert frame.height > 0
+            assert frame.equals(_stored(pool, instrument, tf)), tf
 
 
 @pytest.mark.parametrize(

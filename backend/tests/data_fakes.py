@@ -252,6 +252,23 @@ class MemoryCandleStore:
         part = frame.filter((pl.col("ts_open") >= start) & (pl.col("ts_open") < end))
         return self._send(resample(part, tf))
 
+    def bar_bounds(
+        self, instrument_id: int, tf: Timeframe, start: datetime, end: datetime
+    ) -> tuple[datetime, datetime] | None:
+        frame = self.bars.get((instrument_id, tf), empty_candles())
+        part = frame.filter((pl.col("ts_open") >= start) & (pl.col("ts_open") < end))
+        if part.is_empty():
+            return None
+        return part["ts_open"].min(), part["ts_open"].max()  # type: ignore[return-value]
+
+    def missing_minutes(self, instrument_id: int, start: datetime, end: datetime) -> list[datetime]:
+        frame = self.bars.get((instrument_id, Timeframe.M1), empty_candles())
+        present = set(frame["ts_open"].to_list())
+        span = max(0, (end - start) // timedelta(minutes=1))
+        missing = [m for m in minutes(start, span) if m not in present]
+        self.sent += len(missing)
+        return missing
+
     def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int:
         self._note_changes(instrument_id, tf, bars, None)
         old = self.bars.get((instrument_id, tf), empty_candles())
