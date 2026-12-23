@@ -4,6 +4,8 @@ import {
   describeEvent,
   EVENT_INVALIDATES,
   EVENT_TYPES,
+  eventHref,
+  inTray,
   isEventRow,
   parseHealth,
   type EventRow,
@@ -42,6 +44,12 @@ describe('EVENT_INVALIDATES', () => {
     expect(EVENT_INVALIDATES.plan).toEqual([['plans']])
     expect(EVENT_INVALIDATES.alert).toEqual([['alerts']])
     expect(EVENT_INVALIDATES.health).toEqual([['instruments']])
+    // Not the roots: the curve and the estimate must not refetch with every progress event.
+    expect(EVENT_INVALIDATES.backtest).toEqual([
+      ['backtests', 'list'],
+      ['backtests', 'run'],
+      ['calibration', 'fits'],
+    ])
     expect(Object.keys(EVENT_INVALIDATES).sort()).toEqual([...EVENT_TYPES].sort())
   })
 })
@@ -151,5 +159,25 @@ describe('describeEvent for gaps', () => {
     expect(describeEvent(gap({ action: 'filled' })).detail).toBe(summary)
     expect(describeEvent(gap({ action: 'filled', filled_at: 'soon' })).detail).toBe(summary)
     expect(describeEvent(gap({ action: 'revised', formed_at: at })).detail).toBe(summary)
+  })
+})
+
+describe('backtest events in the tray', () => {
+  const event = (payload: Record<string, unknown>) =>
+    row({ type: 'backtest', ref_id: '7', payload })
+
+  it('lists only the end of a run or a fit', () => {
+    for (const kind of ['queued', 'started', 'progress', 'chunk']) {
+      expect(inTray(event({ kind }))).toBe(false)
+    }
+    expect(inTray(event({ kind: 'succeeded' }))).toBe(true)
+    expect(inTray(row({ type: 'gap' }))).toBe(true)
+  })
+
+  it('words it and leads to its page', () => {
+    const done = event({ kind: 'succeeded' })
+    expect(describeEvent(done)).toEqual({ title: 'Backtest', detail: 'Backtest #7 finished' })
+    expect(eventHref(done)).toBe('/backtests/7')
+    expect(eventHref(row({ type: 'gap' }))).toBeNull()
   })
 })

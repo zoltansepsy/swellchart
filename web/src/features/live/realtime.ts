@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { applyHealth } from '@/features/instruments/instruments'
-import { isEventRow, parseHealth } from '@/features/live/events'
+import { inTray, isEventRow, parseHealth } from '@/features/live/events'
 import { createInvalidationBatcher } from '@/features/live/invalidate'
 import type { Instrument } from '@/lib/market'
 import { queryKeys } from '@/lib/queryKeys'
@@ -39,7 +39,7 @@ export function startEventFeed(deps: EventFeedDeps): () => void {
 
   const onRow = (value: unknown) => {
     if (!isEventRow(value)) return
-    live.getState().receive(value)
+    if (inTray(value)) live.getState().receive(value)
     const health = parseHealth(value)
     if (health) {
       queryClient.setQueryData<Instrument[]>(

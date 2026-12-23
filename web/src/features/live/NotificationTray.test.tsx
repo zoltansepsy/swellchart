@@ -48,6 +48,23 @@ describe('NotificationTray', () => {
     expect(useUi.getState().selection).toEqual({ kind: 'scenario', id: 'scn-1' })
   })
 
+  it('links a finished backtest and closes', async () => {
+    useLive.getState().receive({
+      id: 9,
+      ts: '2026-12-21T14:00:00Z',
+      type: 'backtest',
+      ref_id: '7',
+      user_id: 'user-1',
+      payload: { kind: 'succeeded', run_id: 7 },
+    })
+    tray()
+    await userEvent.click(await screen.findByRole('button', { name: /^Notifications/ }))
+    const link = screen.getByRole('link', { name: /Backtest #7 finished/ })
+    expect(link).toHaveAttribute('href', '/backtests/7')
+    await userEvent.click(link)
+    expect(screen.queryByRole('list', { name: 'Recent events' })).not.toBeInTheDocument()
+  })
+
   it('shows an empty state', async () => {
     tray()
     await userEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
