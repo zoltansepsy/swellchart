@@ -1,0 +1,229 @@
+/**
+ * What the member is about to confirm, worked out from the match they opened and what they ticked
+ * and chose. Pure. The dialog sends exactly the fills it shows.
+ */
+import type { Match, MatchFill, MatchIn } from '@/lib/matches'
+
+/** null: "none of my plans". */
+export type Choice = number | null
+
+export interface Order {
+  id: string
+  fills: MatchFill[]
+  qty: number
+  price: number
+  /** Its first fill. */
+  at: string
+  /** Any of its fills is already part of the stored match. */
+  linked: boolean
+}
+
+/** Stored by an earlier confirmation. */
+export const isStored = (match: Match): boolean =>
+  match.state === 'update' || match.state === 'confirmed'
+
+export const isLinked = (fill: MatchFill, match: Match): boolean =>
+  fill.linked ?? match.state === 'confirmed'
+
+const byTime = (a: MatchFill, b: MatchFill) =>
+  Date.parse(a.ts) - Date.parse(b.ts) || a.exec_id.localeCompare(b.exec_id)
+
+export const totalQty = (fills: readonly MatchFill[]): number =>
+  Number(fills.reduce((sum, f) => sum + f.qty, 0).toFixed(8))
+
+/** Weighted by quantity. */
+export function average(fills: readonly MatchFill[]): number {
+  const qty = fills.reduce((sum, f) => sum + f.qty, 0)
+  return fills.reduce((sum, f) => sum + f.price * f.qty, 0) / qty
+}
+
+/** By order, oldest first. */
+export function ordersOf(match: Match, fills: readonly MatchFill[] = match.fills): Order[] {
+  const orders = new Map<string, MatchFill[]>()
+  for (const f of [...fills].sort(byTime)) {
+    orders.set(f.order_id, [...(orders.get(f.order_id) ?? []), f])
+  }
+  return [...orders].map(([id, of]) => ({
+    id,
+    fills: of,
+    qty: totalQty(of),
+    price: average(of),
+    at: of[0]!.ts,
+    linked: of.some((f) => isLinked(f, match)),
+  }))
+}
+
+/** A price with more than 8 decimals is an average: rounded to the market's decimals plus two. */
+export function shownPrice(value: number, decimals: number): number {
+  if (Number(value.toFixed(8)) === value) return value
+  return Number(value.toFixed(Math.min(decimals + 2, 8)))
+}
+
+/** A price as the field holds it: plain digits, no grouping, no exponent. */
+export const fieldText = (value: number): string => value.toFixed(8).replace(/\.?0+$/, '')
+
+export interface Draft {
+  entry: MatchFill[]
+  exit: MatchFill[]
+  /** The chosen plan's own stored match of this trade, when it is another than this one. */
+  held: Match | null
+  fillPrice: number
+  exitPrice: number | null
+}
+
+/**
+ * The chosen plan's own stored match. A plan in `other_plans` that has one has it in this trade, so
+ * its fills must be named too: the API refuses to drop them. A proposal is not stored.
+ */
+function heldBy(match: Match, choice: Choice, all: readonly Match[]): Match | null {
+  if (choice === null || choice === match.plan_id) return null
+  return (
+    all.find(
+      (m) =>
+        m.plan_id === choice &&
+        isStored(m) &&
+        m.instrument === match.instrument &&
+        m.side === match.side,
+    ) ?? null
+  )
+}
+
+function union(a: readonly MatchFill[], b: readonly MatchFill[]): MatchFill[] {
+  const ids = new Set(a.map((f) => f.exec_id))
+  return [...a, ...b.filter((f) => !ids.has(f.exec_id))].sort(byTime)
+}
+
+export const sameFills = (a: readonly MatchFill[], b: readonly MatchFill[]): boolean =>
+  a.length === b.length && a.every((f) => b.some((g) => g.exec_id === f.exec_id))
+
+/**
+ * The orders of the match that are ticked, by id. For another plan or none, the orders already in
+ * the match move together: one of them that is ticked ticks them all.
+ */
+export function tickedOrders(
+  match: Match,
+  choice: Choice,
+  leftOut: ReadonlySet<string>,
+): Set<string> {
+  const orders = ordersOf(match)
+  const ticked = new Set(orders.filter((o) => !leftOut.has(o.id)).map((o) => o.id))
+  if (choice !== match.plan_id && orders.some((o) => o.linked && ticked.has(o.id))) {
+    for (const o of orders) if (o.linked) ticked.add(o.id)
+  }
+  return ticked
+}
+
+/** `choice`: the chosen plan, or null. `leftOut`: the unticked orders. */
+export function draftFor(
+  match: Match,
+  choice: Choice,
+  leftOut: ReadonlySet<string>,
+  all: readonly Match[],
+): Draft {
+  const ticked = tickedOrders(match, choice, leftOut)
+  const own = match.fills.filter((f) => ticked.has(f.order_id)).sort(byTime)
+  const held = heldBy(match, choice, all)
+  const entry = held ? union(own, held.fills) : own
+  const first = entry[0]
+  const exits =
+    choice === null ? [] : held ? union(match.exit_fills, held.exit_fills) : match.exit_fills
+  // An exit from before the entry did not close it: the API refuses it.
+  const exit = exits.filter((f) => first !== undefined && Date.parse(f.ts) >= Date.parse(first.ts))
+
+  // The stored prices may have been edited. They belong to the match's plan (after "none of my
+  // plans", to the plan it was taken from) and to all of its fills.
+  const theirs =
+    choice !== null &&
+    held === null &&
+    (choice === match.plan_id || (match.state === 'none' && choice === match.other_plans[0])) &&
+    sameFills(entry, match.fills)
+  return {
+    entry,
+    exit,
+    held,
+    fillPrice: theirs ? match.fill_price : entry.length ? average(entry) : match.fill_price,
+    exitPrice: theirs ? match.exit_price : exit.length ? average(exit) : null,
+  }
+}
+
+const ids = (fills: readonly MatchFill[]) => fills.map((f) => f.exec_id)
+
+export interface Form {
+  fillPrice: number
+  exitPrice: number | null
+  notes: string
+}
+
+export function matchBody(draft: Draft, choice: Choice, form: Form): MatchIn {
+  if (choice === null) return { plan_id: null, fills: ids(draft.entry) }
+  return {
+    plan_id: choice,
+    fills: ids(draft.entry),
+    exit_fills: ids(draft.exit),
+    fill_price: form.fillPrice,
+    exit_price: form.exitPrice,
+    notes: form.notes.trim() || null,
+  }
+}
+
+/** Whether confirming with "none of my plans" takes a stored match (and its journal entry) away. */
+export const removesMatch = (match: Match, draft: Draft): boolean =>
+  // An older API does not say which fills are linked: a stored match then has all of them.
+  isStored(match) && !draft.entry.every((f) => f.linked === false)
+
+export interface Changes {
+  /** Entry fills that are not in the match the member opened. */
+  fills: MatchFill[]
+  /** The position was closed since. */
+  closed: boolean
+  gone: boolean
+}
+
+const NONE: Changes = { fills: [], closed: false, gone: false }
+
+/** What the newest list says that the match the member opened does not. */
+export function changesSince(match: Match, all: readonly Match[]): Changes {
+  const shown = new Set(ids(match.fills))
+  const now = all.find(
+    (m) => m.plan_id === match.plan_id && m.fills.some((f) => shown.has(f.exec_id)),
+  )
+  // Trades without a plan are not all listed, so a missing one says nothing.
+  if (!now) return match.state === 'none' ? NONE : { ...NONE, gone: true }
+  return {
+    fills: now.fills.filter((f) => !shown.has(f.exec_id)),
+    closed: match.exit_price === null && now.exit_price !== null,
+    gone: false,
+  }
+}
+
+/** The match as it was just stored: "Change this" starts from here. */
+export function savedMatch(match: Match, draft: Draft, choice: Choice, form: Form): Match {
+  const none = choice === null
+  const entry = draft.entry.map((f) => ({ ...f, linked: !none }))
+  const exit = (none ? match.exit_fills : draft.exit).map((f) => ({ ...f, linked: !none }))
+  const kept = sameFills(draft.entry, match.fills)
+  const others = match.other_plans.filter((id) => id !== choice && id !== match.plan_id)
+  const exitPrice = none
+    ? kept
+      ? match.exit_price
+      : exit.length
+        ? average(exit)
+        : null
+    : form.exitPrice
+  return {
+    ...match,
+    plan_id: choice,
+    state: none ? 'none' : 'confirmed',
+    qty: totalQty(entry),
+    fills: entry,
+    exit_fills: exit,
+    opened_at: entry[0]?.ts ?? match.opened_at,
+    fill_price: none ? (kept ? match.fill_price : average(entry)) : form.fillPrice,
+    exit_price: exitPrice,
+    closed_at: exitPrice === null ? null : match.closed_at,
+    notes: none ? match.notes : form.notes.trim() || null,
+    // The plan it was taken from comes first.
+    other_plans:
+      match.plan_id !== null && match.plan_id !== choice ? [match.plan_id, ...others] : others,
+  }
+}
