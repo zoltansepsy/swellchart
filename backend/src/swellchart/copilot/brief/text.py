@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from swellchart.alerts.messages import Text, format_price, instrument_name, stamp
 from swellchart.alerts.sources import PlanBrief
+from swellchart.contract import NO_LEVEL, has_level
 from swellchart.copilot.brief.facts import (
     ChangeFact,
     CountFact,
@@ -48,12 +49,15 @@ def _capital(c: CountRef) -> str:
     return words[:1].upper() + words[1:]
 
 
+def _level(c: CountFact, tick: float) -> str:
+    if not has_level(c.invalidation):
+        return f"invalidation: {NO_LEVEL}"
+    word = "superseded" if c.invalidation_outcome == "superseded" else "invalid"
+    return f"{word} {c.invalidation_side} {format_price(c.invalidation, tick)}"
+
+
 def _count_line(c: CountFact, tick: float) -> str:
-    level = "superseded" if c.invalidation_outcome == "superseded" else "invalid"
-    return (
-        f"{c.timeframe.value} · {_capital(c)} · {c.relative_confidence:.0%} · "
-        f"{level} {c.invalidation_side} {format_price(c.invalidation, tick)}"
-    )
+    return f"{c.timeframe.value} · {_capital(c)} · {c.relative_confidence:.0%} · {_level(c, tick)}"
 
 
 def _change_line(c: ChangeFact, now: CountFact | None) -> str:

@@ -363,3 +363,27 @@ def test_the_prompt_says_how_to_word_a_calibrated_figure() -> None:
     assert "name no confidence level" in said
     assert "Without that field, say relative likelihood." in said
     assert 'Say "relative likelihood" for uncalibrated confidence' in SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize("level", [0.0, -26_820.57])
+def test_an_invalidation_at_or_below_zero_is_no_number(world: World, level: float) -> None:
+    store = world.data.scenarios
+    assert isinstance(store, MemoryScenarioStore)
+    sid = "btc-1d-000001"
+    for key, s in list(store.snapshots.items()):
+        if s.id == sid:
+            moved = replace(s.invalidation, price=level)
+            store.snapshots[key] = replace(s, invalidation=moved)
+
+    one = run(world, "get_scenario", {"id": sid})
+    listed = run(world, "list_scenarios", {"instrument": KEY, "timeframe": "1d"})
+    summary = run(world, "get_analysis_summary", {"instrument": KEY})
+    shown = [one["scenario"], *one["history"], listed["scenarios"][0]]
+    shown += [s for t in summary["timeframes"] for s in t["scenarios"] if s["scenario_id"] == sid]
+    assert len(shown) >= 4
+    for scenario in shown:
+        inv = scenario["invalidation"]
+        assert inv["level"] == "no level above zero: price cannot break this count"
+        assert set(inv) == {"rule", "trigger", "level"}
+    assert sid not in {lv["scenario_id"] for lv in summary["invalidations"]}
+    assert listed["scenarios"][1]["invalidation"]["price"] > 0

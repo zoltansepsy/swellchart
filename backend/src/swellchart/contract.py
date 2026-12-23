@@ -50,6 +50,16 @@ class InvalidationGap(_Model):
     distance_pct: float  # beyond the invalidation price, a fraction of it
 
 
+# A linear count's invalidation can be at or below zero (wave B of an upward flat or triangle):
+# price cannot break that count, so wherever the level would be shown these words stand instead.
+NO_LEVEL = "no level above zero"
+
+
+def has_level(price: float) -> bool:
+    """Whether an invalidation at `price` is a price at all."""
+    return price > 0
+
+
 class Invalidation(_Model):
     price: float
     rule: str

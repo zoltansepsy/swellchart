@@ -24,6 +24,7 @@ from swellchart.api.plans import PlanOut, get_plan, list_plans
 from swellchart.api.scenarios import get_scenario, list_scenarios
 from swellchart.api.sizing import SizingIn, get_funding_rate, get_perp_spec, sizing
 from swellchart.calibration.serve import NO_CALIBRATION, Calibrator
+from swellchart.contract import NO_LEVEL, has_level
 from swellchart.data.perps import PerpFacts
 from swellchart.data.store import MarketReader
 from swellchart.db import AnalysisSettingsStore, UserSettingsStore
@@ -521,12 +522,22 @@ def _round(value: object) -> object:
     return value
 
 
+def _no_level(invalidation: dict[str, Any]) -> dict[str, Any]:
+    """An invalidation at or below zero, without the number that is no price."""
+    kept = {k: v for k, v in invalidation.items() if k not in ("price", "gaps_beyond")}
+    return {**kept, "level": f"{NO_LEVEL}: price cannot break this count"}
+
+
 def _clear_names(value: object, *, beyond: bool = False) -> object:
     """Names that say what a figure is, where the API's short ones misled the model."""
     if isinstance(value, list | tuple):
         return [_clear_names(v, beyond=beyond) for v in value]
     if not isinstance(value, dict):
         return value
+    level = value.get("invalidation")
+    # A plan's stop also has an `invalidation`, a pair of prices that are never at or below zero.
+    if isinstance(level, dict) and "price" in level and not has_level(level["price"]):
+        value = {**value, "invalidation": _no_level(level)}
     names = {"fees_usd": "fees_and_slippage_usd"}
     if beyond:
         names["distance_pct"] = "distance_beyond_invalidation_pct"

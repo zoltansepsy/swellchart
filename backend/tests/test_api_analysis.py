@@ -351,3 +351,17 @@ def test_a_scenario_that_is_not_current_has_no_tree_score(
     )
     tree = client.get("/scenarios/btc-1h-000001", headers=trader).json()["tree"]
     assert tree["score"] is None
+
+
+def test_the_ladder_leaves_out_a_level_at_or_below_zero(
+    client: TestClient, store: MemoryScenarioStore, trader: Headers
+) -> None:
+    """Wave B of an upward flat or triangle can end a count only below zero: no price."""
+    plain = snap("btc-4h-000009", H4, Degree.INTERMEDIATE, UP, rank=1)
+    low = snap("btc-4h-000010", H4, Degree.INTERMEDIATE, UP, rank=2)
+    low = dataclasses.replace(low, invalidation=dataclasses.replace(low.invalidation, price=-26.5))
+    seed_set(store, H4, [plain, low], AS_OF)
+    body = summary(client, trader)
+    assert [lv["scenario_id"] for lv in body["invalidations"]] == ["btc-4h-000009"]
+    shown = {s["scenario_id"] for t in body["timeframes"] for s in t["scenarios"]}
+    assert shown == {"btc-4h-000009", "btc-4h-000010"}  # the count itself is still listed
