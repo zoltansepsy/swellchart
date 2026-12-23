@@ -7,6 +7,11 @@ import { defineConfig, devices } from '@playwright/test'
  */
 if (!process.env.E2E_ENV) throw new Error('Run the end-to-end test with `pnpm e2e`')
 
+// Playwright stops its web servers on Ctrl-C only: end the same way on the other signals.
+for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
+  process.once(signal, () => process.kill(process.pid, 'SIGINT'))
+}
+
 export default defineConfig({
   testDir: './e2e',
   outputDir: 'test-results/e2e',
