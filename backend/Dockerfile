@@ -12,6 +12,9 @@ RUN uv sync --locked --no-dev
 
 FROM python:3.12-slim-bookworm
 RUN useradd --create-home --uid 1000 app
+# The account sync's tunnel to a relay (swellchart.account.relay).
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client \
+  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build --chown=app:app /app /app
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1

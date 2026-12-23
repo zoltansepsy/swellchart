@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -11,13 +13,16 @@ import pytest
 from apscheduler.schedulers.blocking import BlockingScheduler
 from pydantic import SecretStr
 
+from swellchart.account import route as route_module
 from swellchart.account.model import AccountRef
-from swellchart.account.seal import generate_seal_keys
-from swellchart.env import WorkerSecrets
+from swellchart.account.route import DirectRoute, RelayRoute
+from swellchart.account.seal import ApiKey, generate_seal_keys
+from swellchart.env import RelaySecrets, WorkerSecrets
 from swellchart.worker import account_jobs
 from swellchart.worker.__main__ import build_scheduler
 from tests.account_fakes import MemorySyncStore
-from tests.bybit_fakes import NOW
+from tests.bybit_fakes import KEY, NOW, SECRET
+from tests.relay_fakes import keypair
 
 
 def secrets(value: str | None) -> WorkerSecrets:
@@ -33,6 +38,14 @@ def ids(scheduler: BlockingScheduler) -> set[str]:
 
 def use(monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
     monkeypatch.setattr(account_jobs, "WorkerSecrets", lambda: secrets(value))
+
+
+@pytest.fixture(autouse=True)
+def no_relay(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(account_jobs, "RelaySecrets", lambda: RelaySecrets(_env_file=None))
+    for name in list(os.environ):
+        if name.upper().startswith("BYBIT_RELAY_"):
+            monkeypatch.delenv(name)
 
 
 def forbid_the_database(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -132,3 +145,75 @@ def test_mark_prices_are_read_once_a_minute() -> None:
     for seconds in (0, 30, 61):
         mark(3, NOW + timedelta(seconds=seconds))
     assert asked == [3, 3]
+
+
+class FakeTunnel:
+    started = 0
+
+    def __init__(self, settings: Any, targets: Any) -> None:
+        pass
+
+    def start(self) -> None:
+        FakeTunnel.started += 1
+
+
+def relay_secrets(**values: Any) -> RelaySecrets:
+    return RelaySecrets(_env_file=None, **values)
+
+
+@pytest.mark.parametrize("relayed", [False, True])
+def test_the_route_of_the_accounts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    relayed: bool,
+) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(route_module, "RelayTunnel", FakeTunnel)
+    FakeTunnel.started = 0
+    routes: list[object] = []
+    monkeypatch.setattr(
+        account_jobs, "BybitReader", lambda *a, route, **k: routes.append(route) or FakeReader()
+    )
+    monkeypatch.setattr(account_jobs, "PrivateStream", lambda *a, route, **k: routes.append(route))
+    values: dict[str, Any] = {}
+    if relayed:
+        values = {
+            "bybit_relay_address": "192.0.2.7",
+            "bybit_relay_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 43,
+            "bybit_relay_private_key": SecretStr(keypair(tmp_path / "key")[0]),
+        }
+    worker = account_jobs.build_account_worker(
+        secrets=secrets(generate_seal_keys().private),
+        relay=relay_secrets(**values),
+        store=MemorySyncStore(),
+    )
+    assert worker is not None
+    for _ in range(2):
+        worker.supervisor._make_session(AccountRef(1, uuid4(), 1), ApiKey(KEY, SECRET))
+    assert len(routes) == 4
+    assert len({id(route) for route in routes}) == 1  # one tunnel for every account
+    assert isinstance(routes[0], RelayRoute if relayed else DirectRoute)
+    assert FakeTunnel.started == int(relayed)
+    how = "through the relay" if relayed else "directly"
+    assert f"Bybit account sync on, {how}" in caplog.text
+
+
+class FakeReader:
+    def now_ms(self) -> int:
+        return 0
+
+
+def test_half_a_relay_setting_switches_the_sync_off(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    forbid_the_database(monkeypatch)
+    worker = account_jobs.build_account_worker(
+        secrets=secrets(generate_seal_keys().private),
+        relay=relay_secrets(bybit_relay_address="relay.example"),
+    )
+    assert worker is None
+    [line] = [r.getMessage() for r in caplog.records if "account sync" in r.getMessage()]
+    assert line == "Bybit account sync off: BYBIT_RELAY_HOST_KEY is not set"
+    assert "relay.example" not in caplog.text

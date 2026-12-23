@@ -12,6 +12,7 @@ services:
       SUPABASE_JWT_ISSUER: http://127.0.0.1:54321/auth/v1
       # Both read the same .env; only the worker may hold the key that opens members' exchange keys.
       BYBIT_KEY_SEAL_PRIVATE_KEY: ""
+      BYBIT_RELAY_PRIVATE_KEY: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["8000:8000"]
 

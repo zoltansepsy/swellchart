@@ -41,7 +41,8 @@ def key(tmp_path_factory: pytest.TempPathFactory) -> str:
 
 
 def secrets(**values: str) -> RelaySecrets:
-    return RelaySecrets(_env_file=None, **{f"bybit_relay_{k}": v for k, v in values.items()})
+    given: dict[str, Any] = {f"bybit_relay_{k}": v for k, v in values.items()}
+    return RelaySecrets(_env_file=None, **given)
 
 
 @pytest.fixture(autouse=True)

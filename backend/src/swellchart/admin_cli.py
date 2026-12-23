@@ -13,6 +13,7 @@ Bybit accounts (spec: Bybit account sync):
     uv run swellchart-admin bybit keygen            # the sealing keys, printed once
     uv run swellchart-admin bybit connect USER_ID   # confirms the member, then asks for the key
     uv run swellchart-admin bybit status USER_ID
+    uv run swellchart-admin bybit relay-check       # the relay, without a key or a database
 """
 
 from __future__ import annotations
@@ -20,15 +21,22 @@ from __future__ import annotations
 import argparse
 import getpass
 import sys
+import time
 import warnings
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from swellchart.account import route as routes
+from swellchart.account.client import server_time
+from swellchart.account.errors import BybitError
+from swellchart.account.relay import CAUSES, RelaySettingsError, RelayTunnel, relay_settings
 from swellchart.account.seal import KeySealer, SealError, generate_seal_keys
 from swellchart.account.store import get_account_store
+from swellchart.account.stream import StreamError, try_stream
 from swellchart.api.account import BAD_KEY, clean_key
 from swellchart.db import PostgresMemberStore
-from swellchart.env import get_env
+from swellchart.domain import AccountReason
+from swellchart.env import RelaySecrets, get_env
 from swellchart.users import (
     Member,
     Role,
@@ -71,10 +79,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     status_cmd = bybit.add_parser("status", help="what the last check of a member's account found")
     status_cmd.add_argument("user_id", type=UUID)
+    bybit.add_parser("relay-check", help="open the tunnel to the relay and reach Bybit through it")
 
     args = parser.parse_args(argv)
     if args.command == "bybit" and args.bybit_command == "keygen":
         return _keygen()  # needs no environment: it runs on any computer
+    if args.command == "bybit" and args.bybit_command == "relay-check":
+        return _relay_check()  # the relay's variables only
     members = PostgresMemberStore()
     if args.command == "bybit":
         member = members.get(args.user_id)
@@ -130,6 +141,51 @@ def _keygen() -> int:
     print()
     print("Worker service only, never the API:")
     print(f"BYBIT_KEY_SEAL_PRIVATE_KEY={pair.private}")
+    return 0
+
+
+RELAY_WAIT_S = 30.0
+
+
+def _relay_check() -> int:
+    """Opens the tunnel and reads Bybit's public time and the stream's handshake through it."""
+    try:
+        settings = relay_settings(RelaySecrets())
+    except RelaySettingsError as error:
+        return _fail(str(error))
+    if settings is None:
+        return _fail("no relay is set: BYBIT_RELAY_ADDRESS, _HOST_KEY and _PRIVATE_KEY")
+    route = routes.relay_route(settings)
+    try:
+        return _through(route.tunnel, route)
+    finally:
+        route.tunnel.stop()
+
+
+def _through(tunnel: RelayTunnel, route: routes.Route) -> int:
+    deadline = time.monotonic() + RELAY_WAIT_S
+    while not tunnel.ready(0.2):
+        if tunnel.problem or time.monotonic() >= deadline:
+            why = tunnel.problem or CAUSES["unreachable"]
+            return _fail(f"the tunnel does not open: {why}")
+    print("tunnel: open, host key as pinned")
+    host = routes.HOST.rest
+    try:
+        off = abs((server_time(route) - datetime.now(UTC)).total_seconds())
+        print(f"{host}: answers through the relay (its clock differs by {off:.1f} s)")
+        host = routes.HOST.stream
+        try_stream(route)
+        print(f"{host}: answers through the relay")
+    except (BybitError, StreamError):
+        for _ in range(10):  # the tunnel's thread may be about to say why
+            if tunnel.problem:
+                return _fail(f"the tunnel does not reach Bybit: {tunnel.problem}")
+            time.sleep(0.1)
+        return _fail(
+            f"the tunnel is open, but {host} does not answer through it: check the relay's "
+            "PermitOpen line and its name resolution"
+        )
+    print("The relay works.")
     return 0
 
 
@@ -223,6 +279,10 @@ def _status(user_id: UUID) -> int:
         found.fees_at is None or found.last_sync_at - found.fees_at > timedelta(hours=2)
     ):
         print("problem: the fee rate cannot be read; the worker's log says why")
+    if found.reason == AccountReason.RELAY_DOWN:
+        print(
+            'problem: the worker cannot use the relay; its log says why (search for "Bybit relay")'
+        )
     return 0
 
 
