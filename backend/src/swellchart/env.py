@@ -79,6 +79,20 @@ class WorkerSecrets(BaseSettings):
     bybit_key_seal_private_key: SecretStr | None = None
 
 
+class RelaySecrets(BaseSettings):
+    """The tunnel to a relay with a fixed address, for the account sync (`account.relay`). The
+    worker only; also `swellchart-admin bybit relay-check`. All text: a wrong value is reported by
+    name there, not quoted by pydantic."""
+
+    model_config = Env.model_config
+
+    bybit_relay_address: str | None = None
+    bybit_relay_port: str | None = None  # default 22
+    bybit_relay_user: str | None = None  # default swellchart-relay
+    bybit_relay_host_key: str | None = None  # "ssh-ed25519 AAAA…"
+    bybit_relay_private_key: SecretStr | None = None  # the OpenSSH file, or its base64 in one line
+
+
 @lru_cache
 def get_env() -> Env:
     return Env()
