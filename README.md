@@ -219,6 +219,12 @@ changes or cancels an order. Only the global site (`api.bybit.com`) is supported
 Without the private key the worker logs `Bybit account sync off` and runs as before. A change of
 the sealing keys makes every member connect again.
 
+The fills of a plan's instrument are matched to the member's plans. `GET /matches` answers the
+proposed and confirmed matches and changes nothing; `POST /executions/{exec_id}/match` says which plan
+a trade belongs to (with the prices to keep in the journal), or that it belongs to none (the screens
+come with #37). Before the API of this version serves `GET /plans`, the database needs
+`20261223000500_journal_match.sql`.
+
 ### Turning it on
 
 1. Railway › worker › Settings › Networking: enable Static Outbound IPs, note **every** address and

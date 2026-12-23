@@ -3,6 +3,28 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Bybit fills matched to plans (#36, part 1)
+
+- **`fills_through` is held back during a catch-up** to the time of its first round, so the next walk starts one hour
+  before that and reads what Bybit listed late. This closes the limit noted under #35 part 2.
+- **A trade is one position from flat to flat**, rebuilt from the fills on every read. What was open before the first
+  known fill comes from the live position and the fills themselves, so the history may start anywhere.
+- **Entries are matched per order**, to the plan with the nearest entry price: two plans can share one Bybit position.
+  A plan has at most one matched trade; a second one goes in by hand.
+- **Nothing is stored until the member confirms.** A proposal is worked out again on every read. "None of my plans" is
+  stored on the fills (`execution.no_plan`).
+- **The journal keeps the prices the member confirmed**, in one entry per match (`journal.from_fills`) that a changed
+  match replaces. Fills go when the account is disconnected; the entry stays.
+- **Taking a match back reopens the plan** (armed or proposed) when it has not expired; the next bar close judges it
+  again. The plan event `reopened` sends no alert.
+- **An exit is proposed only when the position is flat and the fills are complete past that moment.**
+- **Dismissed plans are not matched**: the journal by hand still works for them.
+- **A fill that turns a position is linked by what it opened**, never as the exit of the trade it closed.
+- **Fills of kind `other` cut the history** of their symbol: nothing before them is proposed.
+- **`other_plans` lists every plan the entry could also go to**, also for a confirmed match, so that a member can move it.
+- **Limits:** the newest 200 plans (and every taken plan with linked fills) and the newest 10,000 fills of their
+  instruments.
+
 ## 2026-12-23 · CME history bought, seed list reconciled (#34, #80)
 
 - **Cost:** Bitcoin's CME history cost $14.80 by Databento's estimates (the owner's limit was $80).
@@ -138,10 +160,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   those of windows that turned out too big); the next goes on from where it got, and the late hour is read again only
   after a walk that reached its end. The place is kept in the session, so a restart starts again from the stored mark.
   A window of one minute is read to its end by cursor, whatever the budget.
-- **Limit, for #36:** while a walk catches up over several rounds, a fill that Bybit lists late, behind the place
-  already reached, is missed unless it falls in the last hour when the next walk starts. So `fills_through` is not a
-  promise of completeness then. Smallest fix: remember when the first unfinished walk ran, and after the catch-up start
-  again one hour before that.
+- **Limit, solved by #36:** while a walk caught up over several rounds, a fill that Bybit listed late, behind the place
+  already reached, was missed unless it fell in the last hour when the next walk started. `fills_through` is now held
+  back to the time of the catch-up's first round (see the #36 entry above).
 - **"Stop" is where the whole position is closed.** Partial stops add up; if they do not cover it, the furthest one is
   kept with the quantity covered.
 - **A trailing stop alone does not count as protection.** Bybit starts it once its `activePrice` is reached; the
