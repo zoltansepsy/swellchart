@@ -290,3 +290,34 @@ class AlertReason(StrEnum):  # alert.reason
     FEED_STALE = "feed_stale"
     OUTDATED = "outdated"
     TOO_OLD = "too_old"
+
+
+class FitStatus(StrEnum):  # calibration_fit.status
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class CalibrationKind(StrEnum):  # calibration.kind
+    APPLIED = "applied"
+    REVERTED = "reverted"
+
+
+class CalibrationMethod(StrEnum):  # calibration.method
+    REPLAYED = "replayed"  # the curves of the run as replayed
+    RESCORED = "rescored"  # of its stored sets, scored again with tuned weights
+
+
+class CountResolution(StrEnum):  # backtest_scenario.resolution
+    """What price decided about a count first, after it was shown: its first target, or breaking
+    the count (its hard or superseding level). Followed on after it left the stored set."""
+
+    TARGET = "target"
+    BROKEN = "broken"
+    UNRESOLVED = "unresolved"  # neither before the replay ended
+
+
+class CalibrationBasis(StrEnum):
+    COUNTS = "counts"  # what became of the counts that were shown
+    PLANS = "plans"  # of the plans that closed

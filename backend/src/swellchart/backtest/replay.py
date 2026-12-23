@@ -50,11 +50,20 @@ from swellchart.backtest.model import (
 )
 from swellchart.backtest.simulate import Costs, FundingModel, planned_trades, simulate
 from swellchart.backtest.sources import ReplaySources
+from swellchart.calibration.features import FeatureRecorder
 from swellchart.data.frame import Instrument
 from swellchart.data.perps import DEFAULT_PERP_SPECS
-from swellchart.data.step import LoadBars
+from swellchart.data.step import BarData, LoadBars
 from swellchart.data.timeframes import DURATION, ORDER
-from swellchart.domain import InstrumentKind, ScenarioEnd, ScenarioEventType, Timeframe
+from swellchart.domain import (
+    CountResolution,
+    Direction,
+    InstrumentKind,
+    InvalidationTrigger,
+    ScenarioEnd,
+    ScenarioEventType,
+    Timeframe,
+)
 from swellchart.gaps.session_gaps import spot_key_for
 from swellchart.pipeline import BarClose, Step, run_bar_close
 from swellchart.planner.plans import BASIS_WINDOW, perp_basis
@@ -62,6 +71,7 @@ from swellchart.planner.step import PlanTrades
 from swellchart.planner.store import MemoryPlanStore
 from swellchart.settings import AnalysisSettings, UserSettings
 from swellchart.swings.step import DetectSwings
+from swellchart.waves.lifecycle import final_state, target_reached
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.step import SearchWaves, WaveResult
 from swellchart.waves.store import ScenarioStore
@@ -157,40 +167,100 @@ class _Tracked:
     completed_at: datetime | None = None
     ended: ScenarioEnd | None = None
     ended_at: datetime | None = None
+    open_target: bool = False  # set with `shown_at`
     left_at: datetime | None = None  # first bar it was missing from the stored set, if still
+    last: Snapshot | None = None  # the latest one while it was stored
+    resolution: CountResolution | None = None  # set from `shown_at` on, with an open target
+    resolved_at: datetime | None = None
+    resolved_away: bool | None = None
+
+    def resolve(self, how: CountResolution, at: datetime, *, away: bool) -> None:
+        """The first decision stands."""
+        if self.resolution is CountResolution.UNRESOLVED:
+            self.resolution, self.resolved_at, self.resolved_away = how, at, away
+
+
+def _within_reach(s: Snapshot, high: float, low: float) -> bool:
+    """A bar that stays short of the level and of the first target can decide nothing, so the
+    engine's own rules need not be asked."""
+    level = s.invalidation
+    broke = low <= level.price if level.side == "below" else high >= level.price
+    if broke:
+        return True
+    if not (s.in_progress and s.targets):
+        return False
+    count = s.count()
+    zone = s.targets[min(s.targets_hit, len(s.targets) - 1)]
+    up = count.wave_direction(count.waves) is Direction.UP
+    return high >= zone.low if up else low <= zone.high
+
+
+def _follow(
+    s: Snapshot, bar: pl.DataFrame, trigger: InvalidationTrigger, as_of: datetime
+) -> CountResolution | None:
+    """What one bar decides about a count that left the stored set, against the levels and
+    targets it last had, by the engine's own rules. Both at once: broken."""
+    if final_state(s, bar, trigger, as_of) is not None:
+        return CountResolution.BROKEN
+    return CountResolution.TARGET if target_reached(s, bar) else None
 
 
 class ScenarioTracker:
-    """Follows the counts created in the record range through the waves step's results."""
+    """Follows the counts created in the record range through the waves step's results, and past
+    them: a count that left the stored set is checked against price until something decides it."""
 
     def __init__(self, record_start: datetime, record_end: datetime, shown: int) -> None:
         self._start = record_start
         self._end = record_end
         self._shown = shown
         self.records: dict[str, _Tracked] = {}
+        self._seen: dict[Timeframe, datetime] = {}  # the last close observed
 
-    def observe(self, waves: WaveResult | None, store: ScenarioStore) -> None:
+    def observe(
+        self,
+        waves: WaveResult | None,
+        store: ScenarioStore,
+        bars: pl.DataFrame,
+        trigger: InvalidationTrigger,
+    ) -> list[str]:
+        """`bars`: the timeframe's closed bars up to now. Returns the counts first shown on this
+        bar that could still reach a target."""
         if waves is None or waves.ran == "skipped":
-            return
-        for e in waves.events:
+            return []
+        first_shown: list[str] = []
+        tf = waves.timeframe
+        since = self._seen.get(tf)
+        self._seen[tf] = waves.as_of
+        present = {s.id: s for s in waves.scenarios}
+        # A count already away is judged by the bars before by anything the engine says of it now:
+        # it says it at a search, which may be later than the bar that decided it.
+        self._follow_departed(waves, bars, trigger, since, lambda sid, r: r.left_at is not None)
+        # Breaks before targets: a count with both on one bar is broken.
+        for e in sorted(waves.events, key=lambda e: e.type is ScenarioEventType.TARGET_HIT):
             record = self.records.get(e.scenario_id)
             match e.type:
                 case ScenarioEventType.CREATED if self._start <= e.ts < self._end:
                     snap = store.get(e.scenario_id)
                     if snap is not None:
                         self.records[snap.id] = _Tracked(
-                            snap, e.ts, snap.relative_confidence, snap.rank or 1 << 30
+                            snap, e.ts, snap.relative_confidence, snap.rank or 1 << 30, last=snap
                         )
                 case ScenarioEventType.TARGET_HIT if record is not None:
                     record.target_hit_at = record.target_hit_at or e.ts
+                    record.resolve(CountResolution.TARGET, e.ts, away=record.left_at is not None)
                 case ScenarioEventType.INVALIDATED if record is not None:
                     record.ended, record.ended_at = ScenarioEnd.INVALIDATED, e.ts
                     record.invalidated_at = e.ts
+                    record.resolve(CountResolution.BROKEN, e.ts, away=record.left_at is not None)
                 case ScenarioEventType.SUPERSEDED if record is not None:
                     record.ended, record.ended_at = ScenarioEnd.SUPERSEDED, e.ts
+                    record.resolve(CountResolution.BROKEN, e.ts, away=record.left_at is not None)
                 case ScenarioEventType.COMPLETED if record is not None:
                     record.completed_at = record.completed_at or e.ts
-        present = {s.id: s for s in waves.scenarios}
+        # The counts that left just now, after the events: one that ended while stored is resolved.
+        self._follow_departed(
+            waves, bars, trigger, since, lambda sid, r: r.left_at is None and sid not in present
+        )
         for sid, record in self.records.items():
             if record.snapshot.timeframe is not waves.timeframe:
                 continue
@@ -199,11 +269,52 @@ class ScenarioTracker:
                 record.left_at = record.left_at or waves.as_of
                 continue
             record.left_at = None
+            record.last = found
             if found.rank is not None:
                 record.best_rank = min(record.best_rank, found.rank)
                 if found.rank <= self._shown and record.shown_at is None:
                     record.shown_at = waves.as_of
                     record.confidence = found.relative_confidence
+                    record.open_target = (
+                        found.in_progress and bool(found.targets) and found.targets_hit == 0
+                    )
+                    if record.open_target:
+                        record.resolution = CountResolution.UNRESOLVED
+                        first_shown.append(sid)
+        return first_shown
+
+    def _follow_departed(
+        self,
+        waves: WaveResult,
+        bars: pl.DataFrame,
+        trigger: InvalidationTrigger,
+        since: datetime | None,
+        departed: Callable[[str, _Tracked], bool],
+    ) -> None:
+        """Checks each undecided count that is away from the stored set against the bars that
+        closed since the last look, one at a time: it resolves at the close of the bar that decided
+        it. A count coming back now was away until now, so its newest bar is looked at too: its
+        answer must not depend on whether it came back."""
+        tf = waves.timeframe
+        away = [
+            r
+            for sid, r in self.records.items()
+            if r.resolution is CountResolution.UNRESOLVED
+            and r.snapshot.timeframe is tf
+            and departed(sid, r)
+        ]
+        if not away or since is None:
+            return
+        new = bars.filter(pl.col("ts_open") + DURATION[tf] > since)
+        for i, (ts, high, low) in enumerate(new.select("ts_open", "h", "l").iter_rows()):
+            for record in away:
+                last = record.last
+                if record.resolution is not CountResolution.UNRESOLVED or last is None:
+                    continue
+                if _within_reach(last, high, low):
+                    how = _follow(last, new.slice(i, 1), trigger, waves.as_of)
+                    if how is not None:
+                        record.resolve(how, ts + DURATION[tf], away=True)
 
     def outcomes(self, final_current_ids: set[str]) -> tuple[ScenarioOutcome, ...]:
         """The counts that were ever in the shown set, by (created_at, id)."""
@@ -233,6 +344,10 @@ class ScenarioTracker:
                     ended,
                     ended_at,
                     open_,
+                    r.open_target,
+                    r.resolution,
+                    r.resolved_at,
+                    r.resolved_away,
                 )
             )
         return tuple(out)
@@ -348,6 +463,7 @@ def replay_chunk(
     closes = bar_closes(
         ctx.market, ctx.wave.id, settings.data.timeframes, chunk.warmup_start, replay_end
     )
+    recorder = FeatureRecorder() if job.features else None
     ran = {"searched": 0, "tracked": 0, "skipped": 0}
     month = (closes[0][0].year, closes[0][0].month) if closes else None
     recorded = without_basis = 0
@@ -355,6 +471,7 @@ def replay_chunk(
         if checkpoint is not None:
             checkpoint()  # raises when the run was cancelled
         ctx.market.advance(as_of)
+        planned = len(ctx.plans.plans)
         try:
             bar = run_bar_close(BarClose(ctx.wave.key, tf, as_of, settings), steps)
         except Exception as exc:
@@ -365,7 +482,18 @@ def replay_chunk(
         waves = bar.results.get("waves")
         if isinstance(waves, WaveResult):
             ran[waves.ran] += 1
-            tracker.observe(waves, ctx.scenarios)
+            data = bar.results["data"]
+            assert isinstance(data, BarData)  # noqa: S101
+            first_shown = tracker.observe(
+                waves, ctx.scenarios, data.bars, settings.waves.invalidation_trigger
+            )
+            if recorder is not None and waves.ran != "skipped":
+                made = list(ctx.plans.plans.values())[planned:]
+                recorder.observe(
+                    waves,
+                    first_shown,
+                    [p for p in made if chunk.record_start <= p.draft.as_of < chunk.record_end],
+                )
         if (as_of.year, as_of.month) != month:
             month = (as_of.year, as_of.month)
             ctx.scenarios.compact(as_of)
@@ -405,7 +533,8 @@ def replay_chunk(
         },
     )
     log.info("replayed %s %d: %s", ctx.wave.key, chunk.year, stats)
-    return ReplayOutput(plans, tracker.outcomes({s.id for s in current}), stats)
+    features = None if recorder is None else recorder.finish()
+    return ReplayOutput(plans, tracker.outcomes({s.id for s in current}), stats, features)
 
 
 def _plan_minutes(
@@ -498,5 +627,7 @@ def run_chunk(
         "trades": len(results),
         "proxy_trades": sum(1 for r in results if r.trade.proxy),
         "scenarios_recorded": len(output.scenarios),
+        "feature_sets": 0 if output.features is None else output.features["set_id"].n_unique(),
+        "feature_rows": 0 if output.features is None else output.features.height,
     }
-    return ChunkOutput(tuple(results), output.scenarios, summary)
+    return ChunkOutput(tuple(results), output.scenarios, summary, output.features)

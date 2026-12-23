@@ -61,6 +61,24 @@ export interface TargetZone {
   confluence: string[]
 }
 
+/**
+ * Of `sample_size` past counts that price decided (or closed plans), with a similar relative
+ * likelihood when first shown (or made), the share that reached the first target before price broke
+ * the count (or hit the stop).
+ */
+export interface CalibratedLikelihood {
+  probability: number
+  sample_size: number
+  /** 95% Wilson interval. */
+  low: number
+  high: number
+  basis: 'counts' | 'plans'
+  /** Fitted on several timeframes together. */
+  pooled: boolean
+  timeframes: Timeframe[]
+  method: 'replayed' | 'rescored'
+}
+
 export interface Scenario {
   scenario_id: string
   instrument: string
@@ -92,4 +110,6 @@ export interface Scenario {
   current?: boolean
   /** When a departed scenario left the stored set; null while it is in it and on history rows. */
   left_as_of?: string | null
+  /** Only while a calibration is valid for this count; never on history rows or replays. */
+  calibrated?: CalibratedLikelihood | null
 }

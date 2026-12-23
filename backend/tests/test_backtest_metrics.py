@@ -207,7 +207,7 @@ def test_the_report_groups_in_enum_order_and_leaves_empty_groups_out() -> None:
         settings=AnalysisSettings.from_overrides(run.analysis_settings),
         series=series([]),
     )
-    assert report["version"] == 1
+    assert report["version"] == 2
     assert report["proxy_until"] == "2024-01-05"
     plans = report["plans"]
     assert list(plans["by_setup"]) == ["wave_3", "wave_c"]

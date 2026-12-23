@@ -29,6 +29,8 @@ from swellchart.backtest.replay import (
     run_chunk,
 )
 from swellchart.backtest.sources import ReplaySources
+from swellchart.calibration.observations import count_observations
+from swellchart.calibration.rescore import ScoreRows, check_reproduces
 from swellchart.data.step import LoadBars
 from swellchart.data.timeframes import DURATION
 from swellchart.domain import (
@@ -36,6 +38,8 @@ from swellchart.domain import (
     EntryKind,
     GapKind,
     GapTier,
+    Pattern,
+    ScenarioEnd,
     SetupType,
     Side,
     Timeframe,
@@ -49,7 +53,7 @@ from swellchart.settings import AnalysisSettings, UserSettings
 from swellchart.swings.step import DetectSwings, SwingResult
 from swellchart.waves.refs import RawGap
 from swellchart.waves.step import SearchWaves, WaveResult
-from swellchart.waves.synthetic import SyntheticSpec, generate
+from swellchart.waves.synthetic import SyntheticSpec, TriangleShape, generate
 from tests.backtest_fakes import (
     ALICE,
     ScriptedPlans,
@@ -594,3 +598,144 @@ def test_a_triangle_thrust_is_filled_at_the_level_of_its_bar() -> None:
     assert result.filled_at == at + H
     assert result.fill_price == pytest.approx(1050)
     assert result.trade.entry == 1060
+
+
+def assert_reproduces(out: ReplayOutput, job_: ChunkJob) -> pl.DataFrame:
+    """The scoring data holds every shown count with an open target and every recorded plan, and
+    scoring it with the run's own weights gives the run's likelihoods."""
+    frame = out.features
+    assert frame is not None
+    assert frame.height
+    waves = AnalysisSettings.from_overrides(job_.analysis_settings).waves
+    check_reproduces(ScoreRows.of(frame), waves)
+    marked = frame.filter(pl.col("first_shown"))
+    assert sorted(marked["scenario_id"]) == sorted(
+        s.scenario_id for s in out.scenarios if s.open_target
+    )
+    by_id = {s.scenario_id: s for s in out.scenarios}
+    for sid, confidence in marked.select("scenario_id", "confidence").iter_rows():
+        assert confidence == pytest.approx(by_id[sid].confidence, abs=5e-4)
+    planned = frame.explode("plan_ids").drop_nulls("plan_ids")
+    assert sorted(planned["plan_ids"]) == [p.id for p in out.plans]
+    return frame
+
+
+def test_the_scoring_data_reproduces_the_replay(real: Run) -> None:
+    job_ = dataclasses.replace(pipeline_job(END), features=True)
+    out = replay_chunk(job_, sources(synthetic_store()))
+    assert_reproduces(out, job_)
+    # Recording changes nothing else.
+    assert (out.plans, out.scenarios) == (real.replay.plans, real.replay.scenarios)
+    assert real.replay.features is None
+    assert {s.open_target for s in out.scenarios} >= {True}
+    assert all(s.open_target is not None for s in out.scenarios)
+
+
+def test_the_scoring_data_reproduces_nested_counts() -> None:
+    """All five timeframes: parents' ranking and gap confluence are part of the stored scores."""
+    world = look_ahead_world(LOOK_CUT, crashed=False)
+    job_ = dataclasses.replace(
+        job(
+            record_start=LOOK_CUT - timedelta(days=7),
+            record_end=LOOK_CUT,
+            warmup_days=1,
+            timeframes=ALL_TIMEFRAMES,
+            analysis={"data": {"analysis_lookback_bars": 200}, "waves": {"beam_width": 5}},
+            min_relative_confidence=0,
+            min_reward_to_risk=0.5,
+        ),
+        features=True,
+    )
+    out = replay_chunk(job_, sources(world.candles, gaps=world.gaps))
+    frame = assert_reproduces(out, job_)
+    assert frame["fit_with_parent"].drop_nulls().len() > 0
+
+
+def test_the_scoring_data_reproduces_a_finished_triangle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Triangles are searched by default, and a finished one is scored on guidelines of its own."""
+    wave = generate(
+        SyntheticSpec(
+            shape=TriangleShape(),
+            timeframe=Timeframe.H1,
+            bars=150,
+            depth=1,
+            start_price=20_000,
+            size=0.1,
+            seed=1,
+            start=START,
+        )
+    )
+    minutes = minutes_of_bars(wave.bars, Timeframe.H1)
+    store = MemoryCandleStore()
+    store.upsert(BINANCE.id, Timeframe.M1, minutes)
+    store.upsert(BYBIT.id, Timeframe.M1, shifted(minutes, 10))
+    store.upsert(BINANCE.id, Timeframe.H1, wave.bars)
+    finished: set[str] = set()
+    observe = replay_module.ScenarioTracker.observe
+
+    def spy(self: Any, waves: WaveResult, *rest: Any) -> Any:
+        finished.update(
+            s.id
+            for s in waves.scenarios
+            if s.pattern is Pattern.CONTRACTING_TRIANGLE and len(s.points) == 6  # all of A to E
+        )
+        return observe(self, waves, *rest)
+
+    monkeypatch.setattr(replay_module.ScenarioTracker, "observe", spy)
+    job_ = dataclasses.replace(
+        job(
+            record_start=START + timedelta(days=1),
+            record_end=wave.bars["ts_open"][-1] - timedelta(days=1),
+            warmup_days=1,
+            runout_days=1,
+            analysis={"data": {"analysis_lookback_bars": 500}, "waves": {"beam_width": 20}},
+            min_relative_confidence=0,
+            min_reward_to_risk=0.5,
+        ),
+        features=True,
+    )
+    out = replay_chunk(job_, sources(store))
+    frame = assert_reproduces(out, job_)
+    assert finished & set(frame["scenario_id"])
+
+
+def test_a_replay_cut_off_at_any_time_gives_the_same_observations_up_to_it() -> None:
+    """What a calibration counts as resolved by a time may not depend on what came after it, or a
+    fit for 2018 to 2022 would see later years. The cuts fall just after counts leave the stored set
+    that the longer replay sees come back."""
+    world = look_ahead_world(LOOK_CUT, crashed=False)
+
+    def replayed(end: datetime) -> ReplayOutput:
+        job_ = job(
+            record_start=LOOK_CUT - timedelta(days=7),
+            record_end=end,
+            warmup_days=1,
+            runout_days=0,
+            timeframes=("1h", "4h"),
+            analysis={"data": {"analysis_lookback_bars": 200}, "waves": {"beam_width": 5}},
+            min_relative_confidence=0,
+            min_reward_to_risk=0.5,
+        )
+        return replay_chunk(job_, sources(world.candles, gaps=world.gaps))
+
+    def resolved_by(out: ReplayOutput, t: datetime) -> set[tuple[Any, ...]]:
+        found, _ = count_observations(out.scenarios)
+        return {
+            (o.key, o.confidence, o.made_at, o.resolved_at, o.hit)
+            for o in found
+            if o.resolved_at <= t
+        }
+
+    full = replayed(LOOK_CUT)
+    for cut in (datetime(2025, 2, 26, 23, tzinfo=UTC), datetime(2025, 2, 27, 16, tzinfo=UTC)):
+        short = replayed(cut)
+        just_left = [
+            s
+            for s in short.scenarios
+            if s.ended is ScenarioEnd.DROPPED
+            and s.ended_at is not None
+            and s.ended_at >= cut - timedelta(hours=3)
+        ]
+        assert just_left, cut
+        assert resolved_by(full, cut), cut
+        assert resolved_by(short, cut) == resolved_by(full, cut), cut

@@ -7,9 +7,12 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
+import polars as pl
+
 from swellchart.domain import (
     BacktestStatus,
     ChunkStatus,
+    CountResolution,
     Degree,
     Direction,
     EntryKind,
@@ -44,6 +47,7 @@ class ChunkJob:
     analysis_settings: dict[str, Any]  # the run's snapshot, AnalysisSettings dump (mode="json")
     user_settings: dict[str, Any]  # the run's snapshot, UserSettings dump with the run's equity
     max_rss_mb: int
+    features: bool = False  # keep the scoring data (`calibration.features`)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +88,15 @@ class ScenarioOutcome:
     ended: ScenarioEnd | None
     ended_at: datetime | None
     open: bool  # still in the stored set when the replay ended
+    # Whether it could still reach its first target when first shown: in progress, with target
+    # zones and none reached. None: recorded before this was kept.
+    open_target: bool | None = None
+    # For a count shown with an open target: what price decided first, when (the close of that
+    # bar), and whether the count had left the stored set by then. None: not such a count, or
+    # recorded before this was kept.
+    resolution: CountResolution | None = None
+    resolved_at: datetime | None = None
+    resolved_away: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,13 +146,17 @@ class ReplayOutput:
     plans: tuple[StoredPlan, ...]  # recorded: draft.as_of in the record range, by id
     scenarios: tuple[ScenarioOutcome, ...]  # by (created_at, scenario_id)
     stats: ReplayStats
+    # None unless the job asked for it. Not compared: DataFrames have no plain `==`.
+    features: pl.DataFrame | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
 class ChunkOutput:
     trades: tuple[TradeResult, ...]
     scenarios: tuple[ScenarioOutcome, ...]
-    summary: dict[str, Any]  # ReplayStats as JSON + trades, proxy_trades, scenarios_recorded
+    # ReplayStats as JSON + trades, proxy_trades, scenarios_recorded, feature_sets, feature_rows
+    summary: dict[str, Any]
+    features: pl.DataFrame | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

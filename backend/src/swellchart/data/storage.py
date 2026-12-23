@@ -176,10 +176,11 @@ class SupabaseStorage:
             raise StorageError(f"deleting objects: storage answered HTTP {response.status_code}")
 
 
-def supabase_storage_from_env(env: Env) -> SupabaseStorage:
+def supabase_storage_from_env(env: Env, bucket: str = ARCHIVE_BUCKET) -> SupabaseStorage:
     if not env.supabase_url or env.supabase_service_role_key is None:
         raise StorageError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set")
-    return SupabaseStorage(env.supabase_url, env.supabase_service_role_key.get_secret_value())
+    key = env.supabase_service_role_key.get_secret_value()
+    return SupabaseStorage(env.supabase_url, key, bucket)
 
 
 class DirectoryStorage:

@@ -13,8 +13,10 @@ from fastapi.testclient import TestClient
 
 from swellchart.api import auth
 from swellchart.api.app import create_app
+from swellchart.api.calibrated import get_calibrator
 from swellchart.api.routes import get_auth_admin
 from swellchart.api.sizing import get_perp_facts
+from swellchart.calibration.serve import NO_CALIBRATION
 from swellchart.data.perps import PerpFacts
 from swellchart.db import get_analysis_settings_store, get_member_store, get_user_settings_store
 from swellchart.env import Env, get_env
@@ -46,6 +48,9 @@ class MemoryAnalysisSettingsStore:
 
     def save_overrides(self, overrides: dict[str, Any]) -> None:
         self.overrides = overrides
+
+    def change_overrides(self, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        self.overrides = change(dict(self.overrides))
 
 
 class MemoryUserSettingsStore:
@@ -250,5 +255,6 @@ def client(
     app.dependency_overrides[get_analysis_settings_store] = lambda: analysis_store
     app.dependency_overrides[get_user_settings_store] = lambda: user_store
     app.dependency_overrides[get_perp_facts] = lambda: PerpFacts((), None)
+    app.dependency_overrides[get_calibrator] = lambda: NO_CALIBRATION
     with TestClient(app) as test_client:
         yield test_client

@@ -97,3 +97,17 @@ def test_end_to_end_against_real_storage(storage: SupabaseStorage) -> None:
                 conn.execute("delete from candle_archive where instrument_id = %s", [inst.id])
                 conn.execute("delete from candle where instrument_id = %s", [inst.id])
                 conn.execute("delete from instrument where id = %s", [inst.id])
+
+
+def test_a_bucket_of_another_name_is_created_private() -> None:
+    assert API
+    assert KEY
+    other = SupabaseStorage(API, KEY, f"test-{uuid4().hex[:10]}")
+    path = "runs/1/2018.0123456789abcdef.parquet"
+    try:
+        other.check_bucket()
+        other.put(path, b"one", content_type=PARQUET_CONTENT_TYPE)
+        assert other.get(path) == b"one"
+    finally:
+        other.delete([path])
+        other.close()

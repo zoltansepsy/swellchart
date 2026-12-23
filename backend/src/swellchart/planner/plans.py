@@ -203,6 +203,10 @@ class ScenarioRef:
     rank: int | None
     relative_confidence: float
     score: float
+    # What made the count, so a calibration is only shown for one it was fitted for. None on
+    # plans stored before these were kept.
+    engine_version: str | None = None
+    settings_hash: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -413,6 +417,8 @@ def make_plan(
             s.rank,
             s.relative_confidence,
             s.score,
+            s.engine_version,
+            s.settings_hash,
         ),
         setup_type=setup.setup_type,
         side=side,

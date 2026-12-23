@@ -98,7 +98,7 @@ def test_updates_link_once_move_the_chat_and_advance_the_offset(
     assert store.apply_update(11, link("a", 8), NOW).user_id is None  # single use
     store.create_code(two, code_digest("c"), NOW + timedelta(minutes=10))
     assert store.apply_update(12, link("c"), NOW + timedelta(minutes=11)).user_id is None
-    store.create_code(two, code_digest("d"), NOW + timedelta(minutes=1))
+    store.create_code(two, code_digest("d"), NOW + timedelta(minutes=10))
     assert store.apply_update(13, link("d"), NOW).user_id == two
     assert store.status(one).link is None
     status = store.status(two)

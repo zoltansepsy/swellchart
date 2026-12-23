@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from swellchart.copilot import tools
+from swellchart.copilot.prompt import SYSTEM_PROMPT
 from swellchart.copilot.tools import TOOL_PARAMS, input_model
 from swellchart.domain import ScenarioEventType, Timeframe
 from swellchart.waves.lifecycle import EventRow
@@ -306,3 +307,12 @@ def test_the_turn_budget(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
         out = box.run("list_plans", {})
         assert out.is_error
         assert "budget" in out.content
+
+
+def test_the_prompt_says_how_to_word_a_calibrated_figure() -> None:
+    said = next(line for line in SYSTEM_PROMPT.splitlines() if "`calibrated`" in line)
+    assert "when present" in said
+    assert "calibrated probability, always with its sample_size in the same sentence" in said
+    assert "name no confidence level" in said
+    assert "Without that field, say relative likelihood." in said
+    assert 'Say "relative likelihood" for uncalibrated confidence' in SYSTEM_PROMPT

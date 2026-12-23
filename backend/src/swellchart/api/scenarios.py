@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from swellchart.api.auth import UserDep
+from swellchart.api.calibrated import CalibratorDep
 from swellchart.api.open_gaps import drop_closed
 from swellchart.contract import ScenarioOut
 from swellchart.data.store import MarketReader, get_market_reader
@@ -65,6 +66,7 @@ def list_scenarios(
     reader: MarketReaderDep,
     store: ScenarioStoreDep,
     gaps: GapReaderDep,
+    calibrator: CalibratorDep,
     instrument: str,
     tf: Timeframe | None = None,
     status_: Annotated[list[ScenarioStatus] | None, Query(alias="status")] = None,
@@ -94,7 +96,10 @@ def list_scenarios(
         else store.list_current(found.id, found.key, list(ANALYSIS_TIMEFRAMES))
     )
     index = children_index(all_current)
-    outs = [s.to_contract(children=index.get(s.id, [])) for s in snaps]
+    outs = [
+        s.to_contract(children=index.get(s.id, []), calibrated=calibrator.for_snapshot(s))
+        for s in snaps
+    ]
     drop_closed(gaps, outs)
     return ScenarioListOut(instrument=found.key, scenarios=outs)
 
@@ -105,6 +110,7 @@ def get_scenario(
     store: ScenarioStoreDep,
     analysis: AnalysisStoreDep,
     gaps: GapReaderDep,
+    calibrator: CalibratorDep,
     scenario_id: str,
     history_limit: Annotated[int, Query(ge=1, le=MAX_HISTORY)] = DEFAULT_HISTORY,
 ) -> ScenarioDetailOut:
@@ -120,7 +126,7 @@ def get_scenario(
     settings = AnalysisSettings.from_overrides(analysis.load_overrides())
 
     def out(s: Snapshot) -> ScenarioOut:
-        return s.to_contract(children=index.get(s.id, []))
+        return s.to_contract(children=index.get(s.id, []), calibrated=calibrator.for_snapshot(s))
 
     tree = _tree(store, latest, current, index, settings, out)
     scenario = out(latest)

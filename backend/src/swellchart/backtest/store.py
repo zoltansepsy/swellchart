@@ -42,10 +42,12 @@ from swellchart.backtest.model import (
     ScenarioOutcome,
     TradeResult,
 )
+from swellchart.calibration.model import FeatureRow
 from swellchart.db import exact_connection, get_pool
 from swellchart.domain import (
     BacktestStatus,
     ChunkStatus,
+    CountResolution,
     Degree,
     Direction,
     EntryKind,
@@ -96,6 +98,10 @@ class BacktestStore(Protocol):
         """None: the service has not run yet."""
         ...
 
+    def busy(self) -> bool:
+        """A run, anyone's, is being replayed: a yes or no, for why a queued fit waits."""
+        ...
+
     def cancel(
         self, user_id: UUID, run_id: int, now: datetime, *, any_user: bool = False
     ) -> tuple[bool, BacktestStatus] | None:
@@ -138,9 +144,22 @@ class BacktestStore(Protocol):
         out: ChunkOutput,
         engine_version: str,
         now: datetime,
-    ) -> None:
-        """Replaces the chunk's rows as a whole, so a redone chunk is not duplicated."""
+    ) -> str | None:
+        """Replaces the chunk's rows as a whole, so a redone chunk is not duplicated. The
+        year's scoring data is dropped with them: returns its object, for the caller to
+        delete."""
         ...
+
+    # Scoring data (`calibration.features.FeatureRows`) ----------------------------------------
+    def save_features(
+        self, user_id: UUID, run_id: int, attempt: int, row: FeatureRow
+    ) -> list[str]: ...
+
+    def feature_rows(self, user_id: UUID, run_id: int) -> list[FeatureRow]: ...
+
+    def features_beyond(self, user_id: UUID, keep: int) -> list[FeatureRow]: ...
+
+    def delete_features(self, user_id: UUID, run_id: int) -> None: ...
 
     def chunk_failed(
         self, user_id: UUID, run_id: int, attempt: int, year: int, error: str, now: datetime
@@ -154,6 +173,11 @@ class BacktestStore(Protocol):
     def finish(
         self, user_id: UUID, run_id: int, attempt: int, report: dict[str, Any], now: datetime
     ) -> None: ...
+
+    def results(self, user_id: UUID, run_id: int) -> ReportInputs | None:
+        """A succeeded run of the user with its rows, as `report_inputs` orders them: what a
+        calibration is fitted on."""
+        ...
 
     def interrupted(self, user_id: UUID, run_id: int, attempt: int, error: str) -> None:
         """Keep why an attempt was left for stale recovery, for the message if the run fails."""
@@ -214,6 +238,10 @@ SCENARIO_COLUMNS = (
     "ended",
     "ended_at",
     "open",
+    "open_target",
+    "resolution",
+    "resolved_at",
+    "resolved_away",
 )
 
 
@@ -308,6 +336,10 @@ def scenario_row(s: ScenarioOutcome, run_id: int, user_id: UUID, year: int) -> t
         None if s.ended is None else s.ended.value,
         s.ended_at,
         s.open,
+        s.open_target,
+        None if s.resolution is None else s.resolution.value,
+        s.resolved_at,
+        s.resolved_away,
     )
 
 
@@ -328,6 +360,10 @@ def scenario_from_row(r: dict[str, Any]) -> ScenarioOutcome:
         None if r["ended"] is None else ScenarioEnd(r["ended"]),
         r["ended_at"],
         r["open"],
+        r["open_target"],
+        None if r["resolution"] is None else CountResolution(r["resolution"]),
+        r["resolved_at"],
+        r["resolved_away"],
     )
 
 
@@ -342,6 +378,10 @@ _RUN_SELECT = _RUN_COLUMNS.format(heavy="r.analysis_settings, r.user_settings, r
 # The list shows neither the settings snapshots nor the report, which are large.
 _LIST_SELECT = _RUN_COLUMNS.format(
     heavy="'{}'::jsonb as analysis_settings, '{}'::jsonb as user_settings, null::jsonb as report"
+)
+_FEATURE_SELECT = (
+    "select run_id, year, object_path, sha256, byte_size, set_count, row_count "
+    "from backtest_features"
 )
 _CHUNK_SELECT = (
     "select year, record_start, record_end, status, progress, summary, error, started_at, "
@@ -600,6 +640,13 @@ class PostgresBacktestStore:
             row = conn.execute("select workers from backtest_service").fetchone()
         return None if row is None else row[0]
 
+    def busy(self) -> bool:
+        with exact_connection(self._pool()) as conn:
+            row = conn.execute(
+                "select exists (select 1 from backtest_run where status = 'running')"
+            ).fetchone()
+        return row is not None and row[0]
+
     def heartbeat(self, user_id: UUID, run_id: int, attempt: int, now: datetime) -> None:
         with exact_connection(self._pool()) as conn:
             _runner_transaction(conn)
@@ -699,7 +746,7 @@ class PostgresBacktestStore:
         out: ChunkOutput,
         engine_version: str,
         now: datetime,
-    ) -> None:
+    ) -> str | None:
         key = [run_id, user_id, year]
         tables = (
             ("backtest_trade", TRADE_COLUMNS, [trade_row(x, run_id, user_id, year)
@@ -720,7 +767,12 @@ class PostgresBacktestStore:
                     for row_values in rows:
                         copy.write_row(row_values)
             if not _own(conn, user_id, run_id, attempt):
-                return
+                return None
+            stale = conn.execute(
+                "delete from backtest_features "
+                "where run_id = %s and user_id = %s and year = %s returning object_path",
+                key,
+            ).fetchone()
             for table, columns, _ in tables:
                 names = ", ".join(columns)
                 conn.execute(
@@ -753,6 +805,57 @@ class PostgresBacktestStore:
                     chunks_done=row[0],
                     chunks_total=row[1],
                 )
+        return None if stale is None else stale[0]
+
+    def save_features(self, user_id: UUID, run_id: int, attempt: int, row: FeatureRow) -> list[str]:
+        key = [run_id, user_id, row.year]
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            if not _own(conn, user_id, run_id, attempt):
+                return [row.object_path]
+            old = conn.execute(
+                "delete from backtest_features "
+                "where run_id = %s and user_id = %s and year = %s returning object_path",
+                key,
+            ).fetchone()
+            conn.execute(
+                "insert into backtest_features (run_id, user_id, year, object_path, sha256, "
+                "byte_size, set_count, row_count) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+                [*key, row.object_path, row.sha256, row.byte_size, row.set_count, row.row_count],
+            )
+        return [] if old is None or old[0] == row.object_path else [old[0]]
+
+    def feature_rows(self, user_id: UUID, run_id: int) -> list[FeatureRow]:
+        with exact_connection(self._pool()) as conn:
+            rows = _rows(
+                conn,
+                f"{_FEATURE_SELECT} where run_id = %s and user_id = %s order by year",
+                [run_id, user_id],
+            )
+        return [FeatureRow(**r) for r in rows]
+
+    def features_beyond(self, user_id: UUID, keep: int) -> list[FeatureRow]:
+        # A failed or cancelled run stays so: nothing writes to its scoring data any more. A
+        # queued or running one is left alone and counts for nothing.
+        with exact_connection(self._pool()) as conn:
+            rows = _rows(
+                conn,
+                f"{_FEATURE_SELECT} where user_id = %s and (run_id in "
+                "(select id from backtest_run where user_id = %s "
+                "and status in ('failed', 'cancelled')) or run_id in "
+                "(select distinct f.run_id from backtest_features f "
+                "join backtest_run r on r.id = f.run_id and r.user_id = f.user_id "
+                "where f.user_id = %s and r.status = 'succeeded' "
+                "order by f.run_id desc offset %s)) order by run_id, year",
+                [user_id, user_id, user_id, keep],
+            )
+        return [FeatureRow(**r) for r in rows]
+
+    def delete_features(self, user_id: UUID, run_id: int) -> None:
+        with exact_connection(self._pool()) as conn:
+            conn.execute(
+                "delete from backtest_features where run_id = %s and user_id = %s",
+                [run_id, user_id],
+            )
 
     def chunk_failed(
         self, user_id: UUID, run_id: int, attempt: int, year: int, error: str, now: datetime
@@ -768,28 +871,39 @@ class PostgresBacktestStore:
             )
 
     def report_inputs(self, user_id: UUID, run_id: int, attempt: int) -> ReportInputs | None:
-        key = [run_id, user_id]
         # The run's lock holds off every writer, so the four reads see one state.
         with exact_connection(self._pool()) as conn, conn.transaction():
             if not _own(conn, user_id, run_id, attempt):
                 return None
+            return self._inputs(conn, user_id, run_id)
+
+    def results(self, user_id: UUID, run_id: int) -> ReportInputs | None:
+        # Nothing writes to a succeeded run's rows.
+        with exact_connection(self._pool()) as conn, conn.transaction():
             run = self._read_run(conn, user_id, run_id)
-            assert run is not None  # noqa: S101
-            chunks = _rows(
-                conn, f"{_CHUNK_SELECT} where run_id = %s and user_id = %s order by year", key
-            )
-            trades = _rows(
-                conn,
-                f"select {', '.join(TRADE_COLUMNS)} from backtest_trade "
-                "where run_id = %s and user_id = %s order by year, plan_id",
-                key,
-            )
-            scenarios = _rows(
-                conn,
-                f"select {', '.join(SCENARIO_COLUMNS)} from backtest_scenario "
-                "where run_id = %s and user_id = %s order by year, created_at, scenario_id",
-                key,
-            )
+            if run is None or run.status is not BacktestStatus.SUCCEEDED:
+                return None
+            return self._inputs(conn, user_id, run_id)
+
+    def _inputs(self, conn: Connection[Any], user_id: UUID, run_id: int) -> ReportInputs:
+        key = [run_id, user_id]
+        run = self._read_run(conn, user_id, run_id)
+        assert run is not None  # noqa: S101
+        chunks = _rows(
+            conn, f"{_CHUNK_SELECT} where run_id = %s and user_id = %s order by year", key
+        )
+        trades = _rows(
+            conn,
+            f"select {', '.join(TRADE_COLUMNS)} from backtest_trade "
+            "where run_id = %s and user_id = %s order by year, plan_id",
+            key,
+        )
+        scenarios = _rows(
+            conn,
+            f"select {', '.join(SCENARIO_COLUMNS)} from backtest_scenario "
+            "where run_id = %s and user_id = %s order by year, created_at, scenario_id",
+            key,
+        )
         return ReportInputs(
             run,
             [_chunk(c) for c in chunks],

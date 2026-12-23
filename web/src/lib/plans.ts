@@ -7,7 +7,7 @@
  * The notification tray reads this file, so it imports nothing from features/.
  */
 import { api } from '@/lib/api'
-import type { Degree, Direction, Pattern, Timeframe } from '@/lib/contract'
+import type { CalibratedLikelihood, Degree, Direction, Pattern, Timeframe } from '@/lib/contract'
 import type { Side, SizingLimit } from '@/lib/sizing'
 
 export type PlanStatus = 'proposed' | 'armed' | 'taken' | 'dismissed' | 'expired' | 'closed'
@@ -97,6 +97,8 @@ export interface PlanScenario {
   position: string
   rank: number | null
   relative_confidence: number
+  /** Measured on closed plans, while a calibration is valid for this one. */
+  calibrated?: CalibratedLikelihood | null
 }
 
 export interface Journal {
