@@ -267,6 +267,43 @@ export const ALERTS_PAGE: FormPage = {
       ],
     },
     {
+      title: 'Bybit account',
+      description:
+        'For your connected Bybit account. You are always told when Bybit refuses your key and before it expires.',
+      fields: [
+        {
+          path: 'alerts.position_near_liquidation',
+          label: 'Position near liquidation',
+          help: 'Within 5% of the liquidation price. Sent in quiet hours too.',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.position_no_stop',
+          label: 'Position without a stop',
+          help: 'On the market your plans are made for.',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.position_no_stop_other_symbols',
+          label: 'Also on other markets',
+          kind: 'toggle',
+          enabledWhen: (get) => get('alerts.position_no_stop') === true,
+        },
+        {
+          path: 'alerts.account_margin_mode',
+          label: 'Margin mode is not isolated',
+          help: 'Plans assume isolated margin.',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.account_sync_failing',
+          label: 'Sync failing',
+          help: 'When your account could not be read for 15 minutes. Position alerts pause until it works again.',
+          kind: 'toggle',
+        },
+      ],
+    },
+    {
       title: 'Delivery',
       fields: [
         {
@@ -278,7 +315,7 @@ export const ALERTS_PAGE: FormPage = {
         {
           path: 'alerts.quiet_hours',
           label: 'Quiet hours',
-          help: 'No alerts between these times, except feed and worker health. Spans midnight when From is later than Until.',
+          help: 'No alerts between these times, except feed and worker health, a refused Bybit key and a position near liquidation. Spans midnight when From is later than Until.',
           kind: 'timeRange',
         },
         {

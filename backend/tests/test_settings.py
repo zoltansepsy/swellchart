@@ -35,6 +35,9 @@ def test_personal_defaults_match_the_spec() -> None:
     assert s.risk.propose_counter_trend is False
     assert s.alerts.dedupe_window_minutes == 30
     assert s.alerts.minor_gaps is False
+    assert (s.alerts.account_sync_failing, s.alerts.account_margin_mode) == (True, True)
+    assert (s.alerts.position_no_stop, s.alerts.position_no_stop_other_symbols) == (True, False)
+    assert s.alerts.position_near_liquidation is True
     assert s.display.show_minor_gaps is False
 
 

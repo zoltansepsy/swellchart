@@ -44,6 +44,11 @@ export interface AlertSettings {
   minor_gaps: boolean
   daily_brief: boolean
   daily_brief_time: string
+  account_sync_failing: boolean
+  account_margin_mode: boolean
+  position_no_stop: boolean
+  position_no_stop_other_symbols: boolean
+  position_near_liquidation: boolean
 }
 
 export interface DisplaySettings {

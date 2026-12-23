@@ -244,6 +244,12 @@ class AlertSettings(_Section):
     minor_gaps: bool = False
     daily_brief: bool = False
     daily_brief_time: ClockTime = "08:00"
+    # The member's Bybit account. A refused key and an expiring key are always alerted.
+    account_sync_failing: bool = True
+    account_margin_mode: bool = True
+    position_no_stop: bool = True  # on the plan instrument
+    position_no_stop_other_symbols: bool = False
+    position_near_liquidation: bool = True
 
     @field_validator("timezone")
     @classmethod
