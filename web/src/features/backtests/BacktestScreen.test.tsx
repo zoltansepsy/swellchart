@@ -59,6 +59,9 @@ describe('BacktestScreen', () => {
   it('shows the error of a failed run and offers it again', () => {
     run(failedRun())
     expect(screen.getByRole('heading', { name: 'The backtest failed' })).toBeInTheDocument()
+    // A year that never started is not "waiting" on a run that has ended.
+    expect(screen.queryByText('Waiting')).toBeNull()
+    expect(screen.getAllByText('Not run')).toHaveLength(2)
     expect(screen.getByRole('link', { name: 'Run again' }).getAttribute('href')).toContain(
       '/backtests?new=1&from=2018-01-01',
     )

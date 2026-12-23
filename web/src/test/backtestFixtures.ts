@@ -373,8 +373,16 @@ export const runningRun = (over: Partial<Backtest> = {}) =>
     ...over,
   })
 
+/** A run that has ended leaves no year running. */
+const stopped = (chunks: Chunk[]) =>
+  chunks.map((c) =>
+    c.status === 'running'
+      ? { ...c, status: 'pending' as const, progress: 0, started_at: null }
+      : c,
+  )
+
 export const failedRun = () => {
-  const chunks = fixtureChunks(6)
+  const chunks = stopped(fixtureChunks(6))
   chunks[2] = { ...chunks[2]!, status: 'failed', error: 'The year ran out of memory (2,900 MB).' }
   return fixtureRun({
     id: 8,
@@ -393,9 +401,7 @@ export const cancelledRun = () =>
     status: 'cancelled',
     progress: 0.3,
     chunks_done: 2,
-    chunks: fixtureChunks(2).map((c) =>
-      c.status === 'succeeded' ? c : { ...c, status: 'failed' as const },
-    ),
+    chunks: stopped(fixtureChunks(2)),
     report: null,
   })
 

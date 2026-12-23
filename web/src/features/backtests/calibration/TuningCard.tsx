@@ -14,8 +14,8 @@ import { rText } from '@/lib/backtests'
 import type { PlanEffect, Tuning } from '@/lib/calibration'
 
 const PERIOD: Record<PlanEffect['period'], string> = {
-  train: '2018 to 2022',
-  validation: '2023 and 2024',
+  train: '2018–22',
+  validation: '2023–24',
   test: '2025 on',
 }
 
@@ -72,10 +72,10 @@ export function TuningCard({ tuning }: { tuning: Tuning }) {
                       After
                     </TableHead>
                     <TableHead scope="col" className="text-right">
-                      R per plan, before
+                      R before
                     </TableHead>
                     <TableHead scope="col" className="text-right">
-                      after
+                      R after
                     </TableHead>
                   </TableRow>
                 </TableHeader>
@@ -98,8 +98,8 @@ export function TuningCard({ tuning }: { tuning: Tuning }) {
                 </TableBody>
               </Table>
               <p className="text-xs text-muted-foreground">
-                Only plans the new weights would drop are taken out. Plans they would add are
-                unknown.
+                R is per plan made. Only plans the new weights would drop are taken out. Plans they
+                would add are unknown.
               </p>
             </>
           )}

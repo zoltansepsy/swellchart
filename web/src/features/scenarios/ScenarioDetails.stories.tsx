@@ -140,7 +140,10 @@ export const Calibrated = meta.story({
       seed={(c) =>
         c.setQueryData(
           scenarioKeys.detail(id),
-          fixtureDetail({ ...count, calibrated: countFigure({ pooled: true }) }),
+          fixtureDetail({
+            ...count,
+            calibrated: countFigure({ pooled: true, timeframes: ['1d', '1w'] }),
+          }),
         )
       }
     />

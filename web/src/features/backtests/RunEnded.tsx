@@ -23,7 +23,7 @@ export function RunEnded({ run }: { run: Backtest }) {
             : 'It had not started, so there is no report.'}
         </p>
       </div>
-      {failed && <YearList chunks={run.chunks} />}
+      {failed && <YearList chunks={run.chunks} ended />}
       <div>
         <Button asChild variant="outline">
           <Link to={runAgainHref(run)}>Run again</Link>

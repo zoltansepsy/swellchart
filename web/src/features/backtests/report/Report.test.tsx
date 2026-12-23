@@ -71,7 +71,7 @@ describe('the report', { timeout: 30_000 }, () => {
     expect(screen.getByRole('img', { name: /Running total of R/ })).toHaveTextContent(
       'closed trades: ends at',
     )
-    expect(screen.getByRole('columnheader', { name: 'R in the year' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'R in year' })).toBeInTheDocument()
   })
 
   it('says that the whole run is in the test years', async () => {

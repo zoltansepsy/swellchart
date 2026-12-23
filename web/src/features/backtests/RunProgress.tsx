@@ -13,7 +13,7 @@ const STATUS_WORD: Record<Chunk['status'], string> = {
   failed: 'Failed',
 }
 
-export function YearList({ chunks }: { chunks: Chunk[] }) {
+export function YearList({ chunks, ended }: { chunks: Chunk[]; ended?: boolean }) {
   if (!chunks.length) return null
   return (
     <ul aria-label="Years" className="flex flex-col gap-2">
@@ -21,7 +21,9 @@ export function YearList({ chunks }: { chunks: Chunk[] }) {
         <li key={c.year} className="flex flex-col gap-1 rounded-lg border bg-card p-3 text-sm">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="price w-10 font-medium">{c.year}</span>
-            <span className="w-20 text-muted-foreground">{STATUS_WORD[c.status]}</span>
+            <span className="w-20 text-muted-foreground">
+              {ended && c.status === 'pending' ? 'Not run' : STATUS_WORD[c.status]}
+            </span>
             <ProgressBar
               value={c.status === 'succeeded' ? 1 : c.progress}
               label={`${c.year} progress`}

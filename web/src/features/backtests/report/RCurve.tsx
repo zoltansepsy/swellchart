@@ -129,13 +129,13 @@ export function RCurve({ runId, report }: { runId: number; report: BacktestRepor
               <TableRow>
                 <TableHead scope="col">Year</TableHead>
                 <TableHead scope="col" className="text-right">
-                  Closed trades
+                  Closed
                 </TableHead>
                 <TableHead scope="col" className="text-right">
-                  R in the year
+                  R in year
                 </TableHead>
                 <TableHead scope="col" className="text-right">
-                  Total so far
+                  Total R
                 </TableHead>
               </TableRow>
             </TableHeader>
