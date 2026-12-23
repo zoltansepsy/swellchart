@@ -8,13 +8,18 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
 import { RankBadge } from '@/features/scenarios/RankBadge'
-import { likelihoodText, patternName, scenarioTitle } from '@/features/scenarios/format'
+import {
+  hasLevel,
+  levelText,
+  likelihoodText,
+  patternName,
+  scenarioTitle,
+} from '@/features/scenarios/format'
 import { capitalize, formatWaveRefs } from '@/features/scenarios/notation'
 import { WaveInstrumentsNote } from '@/features/scenarios/waveInstruments'
 import { useWaveSupport } from '@/features/scenarios/waveSupport'
 import { ApiError } from '@/lib/api'
 import type { Scenario } from '@/lib/contract'
-import { formatPrice } from '@/lib/format'
 import { useUi } from '@/stores/ui'
 
 interface ScenarioPickerProps {
@@ -149,7 +154,8 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
             {' · '}
           </span>
           <span className="price text-invalidation">
-            Inv {formatPrice(highlighted.invalidation.price, decimals)}
+            {hasLevel(highlighted.invalidation.price) ? 'Inv ' : 'Inv: '}
+            {levelText(highlighted.invalidation.price, decimals)}
           </span>
         </p>
       )}

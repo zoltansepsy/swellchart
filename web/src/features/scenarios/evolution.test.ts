@@ -132,6 +132,9 @@ describe('describeChange', () => {
     expect(describeChange({ kind: 'invalidation', from: 100, to: 120.5 }, D, 2)).toBe(
       'Invalidation moved from 100.00 to 120.50',
     )
+    expect(describeChange({ kind: 'invalidation', from: 100, to: -26_820.57 }, D, 2)).toBe(
+      'Invalidation moved from 100.00 to no level above zero',
+    )
     expect(describeChange({ kind: 'position', to: 'wave 3 in progress' }, D, 2)).toBe(
       'Wave (3) in progress',
     )

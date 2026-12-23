@@ -118,3 +118,17 @@ export const WithTree = meta.story({
     </Providers>
   ),
 })
+
+/** An invalidation at or below zero is no price: words stand where the level would. */
+export const NoLevel = meta.story({
+  render: () => (
+    <Details
+      seed={(c) =>
+        c.setQueryData(
+          scenarioKeys.detail(id),
+          fixtureDetail({ ...count, invalidation: { ...count.invalidation, price: -26_820.57 } }),
+        )
+      }
+    />
+  ),
+})

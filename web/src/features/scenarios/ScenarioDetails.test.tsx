@@ -61,6 +61,15 @@ describe('ScenarioDetails', () => {
     expect(within(history).getByText(/Target reached/)).toBeInTheDocument()
   })
 
+  it('says there is no level when the invalidation is at or below zero', async () => {
+    const low = { ...s, invalidation: { ...s.invalidation, price: -26_820.57 } }
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureDetail(low)))
+    const section = (await screen.findByRole('heading', { name: 'Invalidation' })).parentElement!
+    expect(within(section).getByText('no level above zero')).toBeInTheDocument()
+    expect(section).not.toHaveTextContent('26,820')
+    expect(section).not.toHaveTextContent('from the last close')
+  })
+
   it('shows the current count while the history loads', async () => {
     fakeApi({ [`GET ${scenarioDetailPath(id)}`]: () => new Promise(() => {}) })
     view((c) =>

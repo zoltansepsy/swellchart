@@ -9,6 +9,8 @@ import { useInstruments } from '@/features/instruments/instruments'
 import { useIsCurrent, useScenario } from '@/features/scenarios/api'
 import {
   DIRECTION_ARROW,
+  hasLevel,
+  levelText,
   likelihoodText,
   pctFrom,
   scenarioTitle,
@@ -74,7 +76,7 @@ export function ScenarioDetails({ id }: { id: string }) {
   const decimals = tick === undefined ? 2 : decimalsForTick(tick)
   const p = (n: number) => formatPrice(n, decimals)
   const dist = (price: number) => (lastClose === null ? null : formatPct(pctFrom(price, lastClose)))
-  const invDist = dist(s.invalidation.price)
+  const invDist = hasLevel(s.invalidation.price) ? dist(s.invalidation.price) : null
 
   return (
     <div className="flex flex-col gap-4 p-1">
@@ -128,7 +130,9 @@ export function ScenarioDetails({ id }: { id: string }) {
           Invalidation
         </h4>
         <p className="text-sm">
-          <span className="price text-invalidation">{p(s.invalidation.price)}</span>
+          <span className="price text-invalidation">
+            {levelText(s.invalidation.price, decimals)}
+          </span>
           {invDist && (
             <span className="text-muted-foreground"> · {invDist} from the last close</span>
           )}

@@ -1,5 +1,6 @@
 import type { Tone } from '@/features/chart/overlays/types'
 import type { Invalidation, Pattern, Scenario, ScenarioStatus } from '@/lib/contract'
+import { formatPrice } from '@/lib/format'
 
 const PATTERN_NAMES: Record<Pattern, string> = {
   impulse: 'Impulse',
@@ -75,6 +76,21 @@ export function isTopRank(rank: number | null | undefined): rank is RankIndex {
 /** Index of the wave in progress (the first unconfirmed one), or -1 for a complete count. */
 export function inProgressIndex(s: Scenario): number {
   return s.waves.findIndex((w) => w.confirmed === false)
+}
+
+/**
+ * A linear count's invalidation can be at or below zero (wave B of an upward flat or triangle):
+ * price cannot break that count, so these words stand wherever the level would be shown.
+ */
+export const NO_LEVEL = 'no level above zero'
+
+export function hasLevel(price: number): boolean {
+  return price > 0
+}
+
+/** The invalidation level as text. */
+export function levelText(price: number, decimals: number): string {
+  return hasLevel(price) ? formatPrice(price, decimals) : NO_LEVEL
 }
 
 /** Percent distance from `ref` to `level`: positive when the level is above. */

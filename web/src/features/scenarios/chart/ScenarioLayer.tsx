@@ -15,6 +15,7 @@ import {
   parseObjectId,
   summarySentence,
 } from '@/features/scenarios/chart/drawing'
+import { hasLevel } from '@/features/scenarios/format'
 import { ScenarioHoverCard } from '@/features/scenarios/chart/ScenarioHoverCard'
 import { WavePrimitive } from '@/features/scenarios/chart/WavePrimitive'
 import type { Scenario } from '@/lib/contract'
@@ -76,7 +77,9 @@ export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps)
 
   usePriceTags('scenarios', drawing.tags)
   useReadoutSlot('invalidation', () =>
-    highlighted ? { price: highlighted.invalidation.price, label: 'Inv' } : null,
+    highlighted && hasLevel(highlighted.invalidation.price)
+      ? { price: highlighted.invalidation.price, label: 'Inv' }
+      : null,
   )
   useReadoutSlot('target', (ref) => (highlighted ? nearestTarget(highlighted, ref) : null))
   useSummaryLine('scenarios', summarySentence(highlighted, total ?? shown.length, decimals))
