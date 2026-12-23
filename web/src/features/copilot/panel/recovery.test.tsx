@@ -149,8 +149,6 @@ describe('checking', () => {
     await renderCopilot({ seed: { conversations: [] } })
     await ask()
     server.finish(0)
-    // What the first tab noted when it showed the answer, at f71b361.
-    localStorage.setItem('swellchart-copilot-claimed', '[101]')
     await reload()
     await wait(6 * 60_000)
     expect(state().turns).toEqual({})
@@ -173,5 +171,45 @@ describe('checking', () => {
     await waitFor(() =>
       expect(within(panel()).getByRole('article', { name: /^Copilot, / })).toHaveTextContent(BTC),
     )
+  })
+})
+
+describe('editing a question', () => {
+  const line = 'An edited question counts as another message.'
+
+  it('says that it counts when the first may have arrived', async () => {
+    const server = fakeCopilot()
+    server.fate = 'lose'
+    await renderCopilot({ seed: { conversations: [] } })
+    await ask()
+    await wait(100)
+    expect(panel()).toHaveTextContent(line)
+  })
+
+  it('says nothing of it when the API refused the question', async () => {
+    const server = fakeCopilot()
+    server.refuse = 401
+    await renderCopilot({ seed: { conversations: [] } })
+    await ask()
+    await wait(100)
+    expect(screen.getByRole('button', { name: 'Edit question' })).toBeInTheDocument()
+    expect(panel()).not.toHaveTextContent(line)
+  })
+})
+
+describe('a conversation deleted while its question ran', () => {
+  it.each(['Try again', 'Edit question'])('keeps what was typed at "%s"', async (button) => {
+    const server = fakeCopilot()
+    await renderCopilot({ seed: { conversations: [] } })
+    await ask('First?')
+    await wait(100)
+    server.refuse = 404
+    await ask()
+    await wait(100)
+    await userEvent.type(field(), 'The next question')
+    server.refuse = null
+    await userEvent.click(screen.getByRole('button', { name: button }))
+    await wait(1_000)
+    expect((field() as HTMLTextAreaElement).value).toContain('The next question')
   })
 })

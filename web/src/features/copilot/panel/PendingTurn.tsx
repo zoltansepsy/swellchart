@@ -63,7 +63,16 @@ export function PendingTurn({ turn, onAskAgain, onEdit }: PendingTurnProps) {
               Edit question
             </Button>
           </div>
-          {turn.failure.retry && turn.mayCount && <CountNote />}
+          {turn.failure.retry && turn.mayCount ? (
+            <CountNote />
+          ) : (
+            // "Edit question" sends it under a new key.
+            (turn.mayCount || turn.mayHaveArrived) && (
+              <p className="text-xs text-muted-foreground">
+                An edited question counts as another message.
+              </p>
+            )
+          )}
         </div>
       )}
     </>

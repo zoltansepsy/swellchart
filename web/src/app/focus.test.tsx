@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BottomDrawer } from '@/app/shell/BottomDrawer'
 import { Inspector } from '@/app/shell/Inspector'
@@ -17,6 +17,8 @@ import { useLive } from '@/stores/live'
 import { useUi } from '@/stores/ui'
 
 beforeEach(resetStores)
+// Loaded here first: on a busy machine the first load takes more than a query's one second.
+beforeAll(() => import('@/features/copilot/panel/CopilotPanel'))
 
 /** Focus must come back to what opened a surface, not fall to <body> (spec: keyboard navigation). */
 describe('focus returns on close', () => {

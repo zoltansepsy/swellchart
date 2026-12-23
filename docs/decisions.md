@@ -30,7 +30,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   harmless, so there is no lookup first. "It counts as another message" is shown only where it would: after a turn
   that may have spent tokens without being saved, and under a saved but incomplete answer (a new question).
 - **Running keys are held in the API process.** With two processes, a question posted twice at once could be run
-  twice; the unique index still keeps one. Today there is one process.
+  twice; the unique index still keeps one. There is one process, but a deploy can run the old and the
+  new one side by side for a moment: a question still running in the old one then reads as unknown.
 - **Chat state is per tab** (`sessionStorage`): open chat, drafts, pending questions. Cleared when the user changes.
 - **Citations** are buttons with short labels ("1d #123", "Gap 4512"). Ids are looked up only when pressed, as the
   backend does not check them. Unknown ids say so; an ended count or untracked gap says why it is not drawn and offers
@@ -50,6 +51,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   numbered lists keep their numbers and a code fence shows what follows its opening. A line starting with `- ` stays
   a bullet. An answer that cannot be drawn (very deep nesting) shows as plain text; if the panel itself cannot be
   loaded or drawn, "Try again" reloads the page.
+- **Known:** a quote of several lines with a figure shows its later ">" as text, and "+" bullets with figures run
+  into one paragraph. No sign is lost. Dropping the mark before a letter would also drop it in "> BTC 96,000".
 - **Touch targets** are 44 px on phones and touch screens. A chip keeps its small look; only its line grows.
 - **Number check:** removed numbers show the note and how many, not the values: showing a rejected number would
   invite its use. A passed check is one quiet line.

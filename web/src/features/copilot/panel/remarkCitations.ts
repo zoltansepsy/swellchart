@@ -55,8 +55,9 @@ const OPERAND_AFTER = /[\p{L}\p{N}($€£+\-−.]/u
 const FIGURE = /[\p{N}%]/u
 
 /**
- * "*" between two operands, one of them a figure, multiplies: "6,000*1.618", "①*1.618*wave". It is
- * left alone where it closes emphasis opened earlier on the line: "**62%**(relative)".
+ * "*" between two operands, one of them a figure, multiplies: "6,000*1.618", "①*1.618*wave". Before
+ * a digit it always does, also inside italics; elsewhere it is left alone where it closes emphasis
+ * opened earlier on the line: "**62%**(relative)".
  */
 function maskTimes(line: string): string {
   const open = new Set<number>()
@@ -67,6 +68,7 @@ function maskTimes(line: string): string {
       OPERAND_BEFORE.test(before) &&
       OPERAND_AFTER.test(after) &&
       (FIGURE.test(before) || FIGURE.test(after))
+    if (times && /\d/.test(after)) return '⸥'.repeat(stars.length)
     if (open.has(stars.length) && !/\s/.test(before)) {
       open.delete(stars.length)
       return stars

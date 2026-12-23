@@ -67,14 +67,16 @@ describe('Markdown', () => {
 })
 
 /** The characters that carry a figure: digits, signs and comparisons. */
-const figures = (text: string) => text.replace(/[^0-9+\-−<>≤≥=]/g, '')
+const figures = (text: string) => text.replace(/[^0-9+\-−*<>≤≥=]/g, '')
 
 /** What a source says, without the marks that only format it. */
 const said = (source: string) =>
   source
     .replace(/^\|[\s|:-]*-[\s|:-]*$/gm, '')
     .replace(/^[ \t]*(-{3,}|={3,}|\*{3,})[ \t]*$/gm, '')
-    .replace(/^([ \t>]*)(?:-[ \t]+)+/gm, '$1')
+    .replace(/^([ \t>]*)(?:[-*][ \t]+)+/gm, '$1')
+    // Stars that only mark emphasis: not those between operands.
+    .replace(/(?<![\p{L}\p{N}%)*])(\*{1,2})(?=\S)(.*?)(?<=\S)\1(?![\p{N}*])/gu, '$2')
     // A quote mark is formatting only on a line with no figure.
     .replace(/^> (?=[A-Za-z][^0-9\n]*$)/gm, '')
     .replace(/<(https?:[^>\s]*)>/g, '$1')
@@ -136,6 +138,9 @@ const NASTY = [
   '4512. CME gap below',
   '- 98500. Past that, 99000',
   '98. a\n99. b\n100. c\n101) d',
+  '*Target = 6,000*1.618 = 9,708*',
+  '*Note: 5*3',
+  'equity*risk*0.01',
 ]
 
 /** Every way of opening a block with a sign, before plain, marked and worded figures. */
@@ -175,6 +180,18 @@ describe('figures', () => {
     )
     expect(numbers).toEqual(['99'])
     expect(maskMarkdown('4512. CME gap below')).not.toMatch(/^\d+\./)
+  })
+
+  // As the model words a calibrated figure, with the ids the tools give.
+  it('shows a calibrated probability with its sample and interval, and cites the count', () => {
+    const container = show(
+      '- **Leading count** [scenario btcusdt-binance-spot-1d-000123]: calibrated probability **58%** ' +
+        '(n = 142, interval 50%–66%); relative likelihood 62%.',
+    )
+    expect(container.querySelector('li')).toHaveTextContent(
+      'Leading count 1d #123: calibrated probability 58% (n = 142, interval 50%–66%); relative likelihood 62%.',
+    )
+    expect(chips()).toEqual(['1d #123'])
   })
 
   it('leaves the formatting that hides none', () => {

@@ -11,7 +11,7 @@ import { TOUCH_ICON } from '@/features/copilot/touch'
 import { sendTurn } from '@/features/copilot/panel/turns'
 import { MESSAGE_MAX } from '@/lib/copilot'
 import { cn } from '@/lib/utils'
-import { EMPTY_DRAFT, useCopilot } from '@/stores/copilot'
+import { EMPTY_DRAFT, mayTakeFocus, useCopilot } from '@/stores/copilot'
 
 const COUNT_FROM = 3_600
 const LOW_REMAINING = 10
@@ -37,7 +37,7 @@ export function Composer({ mode, loaded }: ComposerProps) {
     if (!wantFocus) return
     const el = field.current
     // Not on phone: the on-screen keyboard would cover half the chat unasked.
-    if (el && !phone) {
+    if (el && !phone && mayTakeFocus(el)) {
       el.focus()
       el.setSelectionRange(el.value.length, el.value.length)
     }

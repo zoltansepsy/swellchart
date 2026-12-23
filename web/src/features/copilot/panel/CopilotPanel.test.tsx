@@ -36,6 +36,7 @@ const turn = (over: Partial<Turn> = {}): Turn => ({
   askedAt: Date.now(),
   screen: { timeframe: '1d' },
   mayCount: false,
+  mayHaveArrived: false,
   settleUntil: 0,
   state: 'failed',
   failure: { kind: 'service', message: 'The copilot failed to answer. Try again.', retry: true },
@@ -99,8 +100,10 @@ describe('a turn', () => {
       },
     })
     await userEvent.click(await screen.findByRole('button', { name: 'Ask again' }))
-    await waitFor(() => expect(calls).toHaveLength(1))
-    expect(calls[0]!.body).toMatchObject({
+    // The conversation is also loaded again once the answer is there.
+    const posts = () => calls.filter((c) => c.method === 'POST')
+    await waitFor(() => expect(posts()).toHaveLength(1))
+    expect(posts()[0]!.body).toMatchObject({
       message: QUESTION,
       conversation_id: 17,
       topic: { kind: 'gap', id: '4' },

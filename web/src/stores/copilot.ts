@@ -40,6 +40,8 @@ export interface Turn {
   screen: { instrument?: string; timeframe: Timeframe }
   /** The server may have counted this question without saving an answer. */
   mayCount: boolean
+  /** A send of it may have reached the server, so an edited question would be a second one. */
+  mayHaveArrived: boolean
   /** Until then the server not knowing the question may only mean it is still on its way. */
   settleUntil: number
   state: 'waiting' | 'checking' | 'failed'
@@ -201,7 +203,17 @@ export const useCopilot = create<CopilotState>()(
           const id = String(conversationId)
           const draft = s.drafts[chat]
           const drafts = without(s.drafts, chat)
-          if (draft) drafts[id] = draft
+          if (draft) {
+            // Text typed in the conversation itself stays, before what was typed while waiting.
+            const own = chat === id ? undefined : drafts[id]
+            drafts[id] = own?.text
+              ? {
+                  text: [own.text, draft.text].filter(Boolean).join('\n\n'),
+                  topic: own.topic ?? draft.topic,
+                  prefill: null,
+                }
+              : draft
+          }
           const unread = s.unread.filter((c) => c !== chat && c !== id)
           return {
             active: s.active === chat ? id : s.active,
@@ -216,7 +228,10 @@ export const useCopilot = create<CopilotState>()(
           const turn = s.turns[chat]
           if (!turn) return s
           return {
-            turns: { ...s.turns, [chat]: { ...turn, state: 'checking', failure: null } },
+            turns: {
+              ...s.turns,
+              [chat]: { ...turn, state: 'checking', failure: null, mayHaveArrived: true },
+            },
             announcement: 'Lost contact while waiting. Still checking for the answer.',
           }
         }),
@@ -227,7 +242,13 @@ export const useCopilot = create<CopilotState>()(
           return {
             turns: {
               ...s.turns,
-              [chat]: { ...turn, state: 'failed', failure, mayCount: turn.mayCount || spent },
+              [chat]: {
+                ...turn,
+                state: 'failed',
+                failure,
+                mayCount: turn.mayCount || spent,
+                mayHaveArrived: turn.mayHaveArrived || failure.kind === 'offline',
+              },
             },
             announcement: failure.message,
           }
@@ -270,7 +291,12 @@ export const useCopilot = create<CopilotState>()(
             chat,
             turn.state === 'failed'
               ? turn
-              : { ...turn, state: 'checking' as const, settleUntil: Date.now() + SETTLE_MS },
+              : {
+                  ...turn,
+                  state: 'checking' as const,
+                  settleUntil: Date.now() + SETTLE_MS,
+                  mayHaveArrived: true,
+                },
           ]),
         )
         return { ...state, turns }
@@ -278,3 +304,20 @@ export const useCopilot = create<CopilotState>()(
     },
   ),
 )
+
+let askedFrom: Element | null = null
+useCopilot.subscribe((s, was) => {
+  if (s.wantFocus && !was.wantFocus) askedFrom = document.activeElement
+})
+
+/**
+ * Whether the composer may still take the focus it was asked to: on a slow first load the member
+ * can have gone to another field meanwhile. It may from what asked, from the page or from inside
+ * the panel, and from anywhere but a text field when what asked is gone (the command palette).
+ */
+export function mayTakeFocus(field: HTMLElement): boolean {
+  const active = document.activeElement
+  if (!active || active === document.body || active === askedFrom) return true
+  if (field.closest('aside, [role="dialog"]')?.contains(active)) return true
+  return askedFrom?.isConnected === false && !active.matches('input, textarea, [contenteditable]')
+}

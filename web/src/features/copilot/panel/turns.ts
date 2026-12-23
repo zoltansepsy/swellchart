@@ -86,10 +86,10 @@ async function applyAnswer(client: QueryClient, chat: ChatKey, key: string, out:
       pages: [{ conversation: out.conversation, messages: added, has_more: false }],
       pageParams: [null],
     })
-  } else {
-    // A load that was just cancelled starts again.
-    void client.invalidateQueries({ queryKey: conversationKey })
   }
+  // The server may hold more than this tab saw: a question it gave up on, or one from another
+  // device. This also starts a load that was just cancelled again.
+  void client.invalidateQueries({ queryKey: conversationKey })
 
   if (client.getQueryData(copilotKeys.list)) {
     client.setQueryData<Conversation[]>(copilotKeys.list, (list = []) => [
@@ -127,6 +127,7 @@ export function sendTurn(
     topic,
     screen: screen(),
     mayCount: false,
+    mayHaveArrived: false,
   })
 }
 
@@ -141,18 +142,19 @@ export function resendTurn(client: QueryClient, chat: ChatKey, turn: Turn): Prom
 async function post(
   client: QueryClient,
   chat: ChatKey,
-  asked: Pick<Turn, 'key' | 'message' | 'topic' | 'screen' | 'mayCount'>,
+  asked: Pick<Turn, 'key' | 'message' | 'topic' | 'screen' | 'mayCount' | 'mayHaveArrived'>,
 ): Promise<void> {
   const current = useCopilot.getState().turns[chat]
   if (current && current.state !== 'failed') return
 
-  const { key, message, topic, mayCount } = asked
+  const { key, message, topic, mayCount, mayHaveArrived } = asked
   const turn: Turn = {
     key,
     message,
     topic,
     screen: asked.screen,
     mayCount,
+    mayHaveArrived,
     askedAt: Date.now(),
     settleUntil: 0,
     state: 'waiting',

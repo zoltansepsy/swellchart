@@ -125,6 +125,18 @@ describe('sendTurn', () => {
     expect(calls).toHaveLength(1)
   })
 
+  it('has the conversation loaded again: the server may hold more than this tab saw', async () => {
+    const key = copilotKeys.conversation(17)
+    client.setQueryData(key, {
+      pages: [{ conversation: fixtureConversation(), messages: [], has_more: false }],
+      pageParams: [null],
+    })
+    fakeApi({ 'POST /copilot/chat': [200, chatOut()] })
+    await send('17')
+    expect(messages(17)).toEqual([101, 102])
+    expect(client.getQueryState(key)!.isInvalidated).toBe(true)
+  })
+
   it('keeps the higher count when an older turn finishes last', async () => {
     client.setQueryData(copilotKeys.usage, fixtureUsage({ used: 50, remaining: 0 }))
     fakeApi({ 'POST /copilot/chat': [200, chatOut()] })

@@ -16,6 +16,7 @@ const turn = (over: Partial<Turn> = {}): Turn => ({
   askedAt: 0,
   screen: { timeframe: '1d' },
   mayCount: false,
+  mayHaveArrived: false,
   settleUntil: 0,
   state: 'waiting',
   failure: null,
@@ -91,6 +92,19 @@ describe('copilot store', () => {
     get().answered('17', 17, true)
     expect(get().unread).toEqual([])
     expect(get().announcement).toBe('The copilot has answered.')
+  })
+
+  it('keeps what was typed in a conversation when its answer arrives from the new chat', () => {
+    get().start('new-1', turn())
+    get().setDraft('17', { text: 'Typed in the conversation' })
+    get().answered('new-1', 17, true)
+    expect(get().drafts['17']!.text).toBe('Typed in the conversation')
+
+    get().start('new-2', turn())
+    get().setDraft('new-2', { text: 'Typed while waiting' })
+    get().setDraft('18', { text: 'Typed later' })
+    get().answered('new-2', 18, true)
+    expect(get().drafts['18']!.text).toBe('Typed later\n\nTyped while waiting')
   })
 
   it('after a reload a waiting turn is checked for, and focus and announcement are not kept', async () => {

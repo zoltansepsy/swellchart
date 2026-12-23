@@ -127,9 +127,12 @@ export function Chat({ mode }: { mode: LayoutMode }) {
     if (!turn) return
     let target = chat
     if (turn.failure?.kind === 'gone') {
+      // What was typed since then moves to the new chat: leaving forgets this one's.
+      const typed = useCopilot.getState().drafts[chat]
       useCopilot.getState().dropTurn(chat)
       leave()
       target = useCopilot.getState().active
+      if (typed?.text) useCopilot.getState().setDraft(target, typed)
     }
     useCopilot.getState().requestFocus()
     void resendTurn(client, target, turn)
@@ -145,11 +148,12 @@ export function Chat({ mode }: { mode: LayoutMode }) {
     if (!turn) return
     const store = useCopilot.getState()
     const lost = turn.failure?.kind === 'gone'
+    const before = store.drafts[chat]
     store.dropTurn(chat)
     if (lost) leave()
     const target = useCopilot.getState().active
     // Text typed since then stays, after the question.
-    const draft = useCopilot.getState().drafts[target]
+    const draft = lost ? before : useCopilot.getState().drafts[target]
     const typed = draft?.text && draft.text !== turn.message ? `\n\n${draft.text}` : ''
     store.setDraft(target, {
       text: turn.message + typed,

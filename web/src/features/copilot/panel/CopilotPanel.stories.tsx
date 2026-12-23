@@ -50,6 +50,7 @@ const turn = (over: Partial<Turn> = {}): Turn => ({
   askedAt: NOW - 42_000,
   screen: { timeframe: '1d' },
   mayCount: false,
+  mayHaveArrived: false,
   settleUntil: 0,
   state: 'waiting',
   failure: null,
