@@ -86,11 +86,11 @@ def readme_ends() -> list[str | None]:
     return [*found[1].split(), None]
 
 
-def readme_loop(deps: CmeCliDeps) -> int:
+def readme_loop(deps: CmeCliDeps, total: str = "20") -> int:
     """The loop, stopping at the first failure as `set -e` does (the archive runs cost nothing)."""
     for end in readme_ends():
         upto = [] if end is None else ["--end", end]
-        code = backfill(deps, *upto, "--max-cost", "3", "--max-total", "16")
+        code = backfill(deps, *upto, "--max-cost", "3", "--max-total", total)
         if code:
             return code
     return 0
@@ -109,7 +109,7 @@ def test_every_buying_command_of_the_readme_has_the_total() -> None:
         if "cme backfill BTC" in line and "--estimate" not in line
     ]
     assert len(buying) == 2
-    assert all("--max-total 16" in line for line in buying)
+    assert all("--max-total 20" in line for line in buying)
 
 
 def test_the_loop_completes_at_todays_price(capsys: pytest.CaptureFixture[str]) -> None:
@@ -117,24 +117,24 @@ def test_the_loop_completes_at_todays_price(capsys: pytest.CaptureFixture[str]) 
     assert readme_loop(deps) == 0
     assert spent(cme) == pytest.approx(TODAY, abs=0.1)
     out = capsys.readouterr().out
-    assert "spent so far $0.00 of $16.00" in out
-    assert f"spent so far ${spent(cme):.2f} of $16.00" in out
+    assert "spent so far $0.00 of $20.00" in out
+    assert f"spent so far ${spent(cme):.2f} of $20.00" in out
     # `--restart` would buy it all again: the total refuses it before anything is bought.
     fetched = len(client.fetched())
-    assert backfill(deps, "--restart", "--max-cost", "100", "--max-total", "16") == 3
+    assert backfill(deps, "--restart", "--max-cost", "100", "--max-total", "20") == 3
     assert len(client.fetched()) == fetched
-    assert "would pass the total of $16.00" in capsys.readouterr().err
+    assert "would pass the total of $20.00" in capsys.readouterr().err
 
 
 def test_a_30_percent_higher_price_stops_below_the_total(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     deps, client, cme = make(price=1.3)
-    assert readme_loop(deps) == 3
+    assert readme_loop(deps, "16") == 3
     assert 12 < spent(cme) <= 16
-    assert "ask the owner" in capsys.readouterr().err
+    assert "before raising anything" in capsys.readouterr().err
     fetched = len(client.fetched())
-    assert readme_loop(deps) == 3
+    assert readme_loop(deps, "16") == 3
     assert len(client.fetched()) == fetched
 
 

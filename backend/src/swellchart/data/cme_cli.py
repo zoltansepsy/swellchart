@@ -297,8 +297,7 @@ def _run_backfill(
     if total_limit is not None and total > left_usd:
         print(
             f"this run, about ${total:.2f}, would pass the total of ${total_limit:.2f}: nothing "
-            "was bought. Compare what was spent with the approved total and ask the owner before "
-            "raising anything",
+            "was bought. Compare what was spent with the approved total before raising anything",
             file=sys.stderr,
         )
         return 3
@@ -324,7 +323,7 @@ def _run_backfill(
         except TotalExceeded as exc:
             print(
                 f"swellchart-data: {exc}; stopped. Progress is saved. Compare what was spent "
-                "with the approved total and ask the owner before raising anything",
+                "with the approved total before raising anything",
                 file=sys.stderr,
             )
             return 3
