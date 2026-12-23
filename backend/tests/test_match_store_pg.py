@@ -276,10 +276,15 @@ def test_moving_and_saying_none(rig: Rig) -> None:
     assert rig.links(rig.alice)["e3"] == (second, False)
     assert rig.journal(rig.alice) == [(second, 95006.0, 100_000.0, True)]
 
-    # Its expiry is past: the worker judges that, not the undo.
+    # Its time is over by now, so it does not come back to life.
     plan, left = rig.confirm(rig.alice, ENTRY, None, now=clock(23, 59) + timedelta(days=1))
     assert plan is None
-    assert (left.id, left.status, left.status_reason) == (second, PlanStatus.PROPOSED, None)
+    assert (left.id, left.status, left.status_reason) == (
+        second,
+        PlanStatus.EXPIRED,
+        "bar limit reached",
+    )
+    assert left.status_changed_at == left.draft.expires_at
     links = rig.links(rig.alice)
     assert links["e1"] == links["e2"] == (None, True)
     assert links["e3"] == (None, False)
@@ -476,5 +481,56 @@ def test_pruning_keeps_the_rest_of_a_linked_trade(rig: Rig) -> None:
         plan_id,
         rig.alice.id,
     )
+    # Another symbol's fill is no part of that trade.
+    rig.rows(
+        "insert into execution (account_id, user_id, exec_id, order_id, symbol, ts, side, kind, "
+        "qty, price, fee, fee_coin, maker) values (%s, %s, 'elsewhere', 'o', 'NOTOURS', %s, "
+        "'buy', 'trade', 1, 1, 0, 'USDT', false) returning 1",
+        rig.alice.ref.account_id,
+        rig.alice.id,
+        old + HOUR,
+    )
     rig.sync.prune(NOW)
     assert sorted(rig.links(rig.alice)) == ["linked", "rest"]
+
+
+def test_a_moving_plan_that_ran_out_keeps_its_bar(rig: Rig) -> None:
+    d = replace(thrust_draft(), expires_at=THRUST_AS_OF + 30 * HOUR)
+    plan_id = rig.plan(rig.alice, d=d, made=THRUST_AS_OF)
+    side = FillSide.BUY if d.side is Side.LONG else FillSide.SELL
+    at = THRUST_AS_OF + HOUR
+    rig.fills(rig.alice, [stored_fill("m1", at, side, "1", str(d.entry.price.perp))])
+    rig.confirm(rig.alice, ["m1"], plan_id, fill_price=d.entry.price.perp, now=at)
+    bar = rig.state(plan_id)[2]
+    assert bar is not None
+    _, left = rig.confirm(rig.alice, ["m1"], None, now=THRUST_AS_OF + 40 * HOUR)
+    assert left.status is PlanStatus.EXPIRED
+    assert rig.state(plan_id) == ("expired", "bar limit reached", bar)
+
+
+def test_a_changed_match_keeps_where_the_plan_stood(rig: Rig) -> None:
+    plan_id = rig.plan(rig.alice)
+    rig.fills(rig.alice, worked_example())
+    before = rig.state(plan_id)
+    rig.confirm(rig.alice, ENTRY, plan_id)
+    rig.confirm(rig.alice, ENTRY, plan_id, 100_000.0, exit_fills=EXIT)
+    assert rig.state(plan_id)[0] == "closed"
+    rig.confirm(rig.alice, ENTRY, None)
+    assert rig.state(plan_id) == before
+
+
+def test_a_fill_no_longer_named_is_let_go(rig: Rig) -> None:
+    plan_id = rig.plan(rig.alice)
+    rig.fills(rig.alice, worked_example()[:2])
+    rig.confirm(rig.alice, ENTRY, plan_id)
+    rig.confirm(rig.alice, ["e1"], plan_id)
+    assert rig.links(rig.alice) == {"e1": (plan_id, False), "e2": (None, False)}
+
+
+def test_a_plan_named_after_none_takes_the_mark_away(rig: Rig) -> None:
+    plan_id = rig.plan(rig.alice)
+    rig.fills(rig.alice, worked_example()[:2])
+    rig.confirm(rig.alice, ENTRY, None)
+    assert rig.links(rig.alice)["e1"] == (None, True)
+    rig.confirm(rig.alice, ENTRY, plan_id)
+    assert rig.links(rig.alice) == {"e1": (plan_id, False), "e2": (plan_id, False)}

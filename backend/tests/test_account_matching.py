@@ -327,6 +327,18 @@ def test_a_match_is_moved_or_undone_as_a_whole() -> None:
     assert change(data(plans, fills), ["a"], [], 1).opens == ("a",)
 
 
+def test_a_plan_with_a_match_in_the_trade_keeps_it() -> None:
+    plans = [planned(1, entry=95_000.0), planned(2, entry=97_000.0)]
+    one = linked(two_orders(), 1, "a")
+    text = "already has a match in this trade"
+    for fills in (one, linked(one, 2, "b")):
+        with pytest.raises(PlanConflict, match=text):
+            change(data(plans, fills), ["b"], [], 1)
+        both = change(data(plans, fills), ["a", "b"], [], 1)
+        assert both.opens == ("a", "b")
+    assert change(data(plans, linked(one, 2, "b")), ["a", "b"], [], 1).left == plans[1]
+
+
 # The rest of an order --------------------------------------------------------------------------
 
 
@@ -515,6 +527,65 @@ def test_a_plan_whose_fills_are_gone_takes_them_back_first() -> None:
     assert matches(data(plans[:1], other, journal=journal)) == []
 
 
+def test_after_a_reconnect_the_trade_as_a_whole_is_compared() -> None:
+    """Two orders, each 1% from the journal's price; their average is on it."""
+    plans = [planned(17, status=PlanStatus.CLOSED), planned(18, entry=90_000.0)]
+    journal = {17: [entry(96_000.0, 100_000.0)]}
+    found = matches(data(plans, two_orders(), journal=journal))
+    assert by_plan(found) == {17: ["a", "b"]}
+
+
+def test_after_a_reconnect_two_plans_of_one_position_take_their_own_back() -> None:
+    plans = [planned(n, status=PlanStatus.CLOSED) for n in (17, 18)]
+    journal = {17: [entry(95_000.0, 99_000.0)], 18: [entry(97_000.0, 99_000.0)]}
+    found = matches(data(plans, two_orders(), journal=journal))
+    assert by_plan(found) == {17: ["a"], 18: ["b"]}
+
+
+def test_a_plan_closed_by_hand_is_offered_nothing() -> None:
+    by_hand = entry(95_000.0, 99_000.0, matched=False)
+    plans = [planned(17, status=PlanStatus.CLOSED), planned(18, entry=90_000.0)]
+    # Matched, disconnected, closed by hand, connected again.
+    journal = {17: [entry(95_006.0), by_hand]}
+    found = matches(data(plans, worked_example()[:2], journal=journal))
+    assert by_plan(found) == {18: ["e1", "e2"]}
+    # The rest of a matched order that arrives after the close by hand.
+    fills = linked(parts_of_one_order(clock(10, 1)), 17, "a")
+    match = only(matches(data(plans[:1], fills, journal={17: [entry(95_000.0), by_hand]})))
+    assert (match.state, ids(match.fills)) == (MatchState.CONFIRMED, ["a"])
+
+
+def test_a_part_of_an_order_older_than_the_plan_does_not_follow() -> None:
+    """It could not be confirmed: the plan's own fills are the later ones."""
+    a, b = parts_of_one_order(clock(10, 1))
+    plan = planned(1, created=clock(10), status=PlanStatus.TAKEN)
+    fills = [a, replace(b, trade_plan_id=1)]
+    match = only(matches(data([plan], fills, journal={1: [entry(95_000.0)]})))
+    assert (match.state, ids(match.fills)) == (MatchState.CONFIRMED, ["b"])
+
+
+def test_an_exit_that_is_not_linked_has_to_close_the_trade() -> None:
+    fills = linked(shared_position(), 2, "b")
+    with pytest.raises(PlanConflict, match="did not close"):
+        change(data([planned(2)], fills), ["b"], ["x"], 2)
+
+
+def test_an_update_keeps_the_stored_exit_while_the_trade_is_not_complete() -> None:
+    plan = planned(17, status=PlanStatus.CLOSED)
+    fills = linked(worked_example()[:3], 17, "e1", "e3")
+    journal = {17: [entry(95_010.0, 99_000.0)]}
+    found = only(matches(data([plan], fills, journal=journal)))
+    assert (found.state, ids(found.fills)) == (MatchState.UPDATE, ["e1", "e2"])
+    assert found.exit_price == 99_000.0
+
+
+def test_a_match_behind_the_cut_takes_nothing_from_other_plans() -> None:
+    nearest = planned(17, status=PlanStatus.TAKEN, entry=95_000.0)
+    other = planned(18, entry=90_000.0)
+    found = matches(data([nearest, other], cut()))
+    assert by_plan(found) == {17: ["e1", "e2"], 18: ["later"]}
+
+
 def test_each_entry_is_averaged_once(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[int] = []
 
@@ -581,3 +652,84 @@ def test_any_mix_keeps_the_rules(
     rng.shuffle(shuffled_plans)
     rng.shuffle(shuffled_fills)
     assert matches(data(shuffled_plans, shuffled_fills)) == found
+
+
+_STEPS = st.lists(st.tuples(st.integers(0, 3), st.integers(0, 3)), max_size=8)
+
+
+@settings(max_examples=300, deadline=None)
+@given(_FILLS, _PLANS, st.integers(0, 14), _STEPS, st.booleans())
+def test_every_offered_match_can_be_confirmed(
+    rows: list[tuple[bool, int, int, int, bool]],
+    plan_rows: list[tuple[bool, int, int]],
+    seen: int,
+    steps: list[tuple[int, int]],
+    reconnect: bool,
+) -> None:
+    """A history: some fills arrive, the member confirms part of what is offered, says "none" or
+    closes a plan by hand, perhaps connects again, and the rest of the fills arrive."""
+    every = sorted(
+        (
+            stored_fill(
+                f"f{n}",
+                clock(8) + timedelta(minutes=20 * minute),
+                BUY if buy else SELL,
+                str(qty),
+                str(100 + minute),
+                str(min(closed, qty)),
+                order_id=f"o{int(shared)}{minute // 3}",
+            )
+            for n, (buy, qty, closed, minute, shared) in enumerate(rows)
+        ),
+        key=lambda f: f.ts,
+    )
+    plans = {
+        n + 1: planned(
+            n + 1, side=Side.LONG if long else Side.SHORT, created=clock(8 + hour % 6), entry=price
+        )
+        for n, (long, hour, price) in enumerate(plan_rows)
+    }
+    journal: dict[int, list[JournalEntry]] = {}
+    fills = every[:seen]
+
+    def now() -> MatchData:
+        return data(list(plans.values()), fills, journal=journal)
+
+    for action, pick in steps:
+        offered = [m for m in matches(now()) if m.state is not MatchState.CONFIRMED]
+        if not offered:
+            break
+        m = offered[pick % len(offered)]
+        named = ids(m.fills)
+        if action == 1:  # part of what was offered
+            named = named[: pick % len(named) + 1]
+        if action == 2:  # none of my plans
+            fills = [replace(f, no_plan=True) if f.exec_id in named else f for f in fills]
+            continue
+        if action == 3:  # closed by hand instead
+            plans[m.plan.id] = replace(m.plan, status=PlanStatus.CLOSED)
+            journal.setdefault(m.plan.id, []).append(entry(100.0, 101.0, matched=False))
+            continue
+        try:
+            done = change(now(), named, ids(m.exit_fills), m.plan.id)
+        except PlanConflict:
+            continue  # part of an offer need not be accepted; a whole one is checked below
+        keep = {*done.opens, *done.closes}
+        fills = [
+            replace(f, trade_plan_id=m.plan.id, no_plan=False)
+            if f.exec_id in keep
+            else replace(f, trade_plan_id=None)
+            if f.trade_plan_id == m.plan.id
+            else f
+            for f in fills
+        ]
+        status = PlanStatus.TAKEN if m.exit_price is None else PlanStatus.CLOSED
+        plans[m.plan.id] = replace(m.plan, status=status)
+        by_hand = [j for j in journal.get(m.plan.id, []) if not j.from_fills]
+        journal[m.plan.id] = [*by_hand, entry(m.fill_price, m.exit_price)]
+    if reconnect:
+        fills = [replace(f, trade_plan_id=None, no_plan=False) for f in fills]
+    fills = [*fills, *every[seen:]]
+    for m in matches(now()):
+        if m.state is not MatchState.CONFIRMED:
+            change(now(), ids(m.fills), ids(m.exit_fills), m.plan.id)

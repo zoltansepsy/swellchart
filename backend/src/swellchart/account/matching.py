@@ -27,6 +27,7 @@ _TAKES = (PlanStatus.PROPOSED, PlanStatus.ARMED, PlanStatus.EXPIRED, PlanStatus.
 # plan to be offered them again (the member may have edited it).
 RETAKE_WITHIN = 0.005
 _NOT_ONE_TRADE = "These are not fills of one trade on a plan's instrument"
+_ANOTHER_TRADE = "This plan is already matched with another trade"
 
 
 class MatchState(StrEnum):
@@ -140,6 +141,11 @@ class _Book:
         return None if self.linked.get(plan_id) else self.matched.get(plan_id)
 
 
+def _closed_by_hand(entries: Sequence[JournalEntry]) -> bool:
+    """Such a plan takes no fills: confirming them is refused."""
+    return any(j.taken and not j.from_fills and j.exit_price is not None for j in entries)
+
+
 def _book(data: MatchData) -> _Book:
     found = trades(data.fills, data.positions, data.read_at)
     every = {f.exec_id: f for f in (*data.kept, *data.fills)}
@@ -198,8 +204,31 @@ def _entries(found: Sequence[Trade]) -> tuple[list[_Entry], dict[int, list[tuple
     return entries, followers
 
 
+def _retaken(
+    stored: float, book: _Book, entries: Sequence[_Entry], of_window: Sequence[int]
+) -> list[tuple[float, int]]:
+    """(how far off, entry) for the entries a plan whose fills are gone could take back, `stored`
+    being its journal's price: all of a trade's entries in the window when their average is near
+    it, else each order whose own average is (two plans can have shared the position)."""
+    by_trade: dict[int, list[int]] = {}
+    for n in of_window:
+        by_trade.setdefault(entries[n].trade, []).append(n)
+    near: list[tuple[float, int]] = []
+    for of_trade in by_trade.values():
+        together = float(vwap([p for n in of_trade for p in entries[n].parts]))
+        away = abs(together - stored) / stored
+        if away <= RETAKE_WITHIN:
+            near += [(away, n) for n in of_trade]
+            continue
+        for n in of_trade:
+            away = abs(entries[n].price - stored) / stored
+            if away <= RETAKE_WITHIN:
+                near.append((away, n))
+    return near
+
+
 def _assign(
-    plans: Sequence[StoredPlan], book: _Book, entries: Sequence[_Entry]
+    plans: Sequence[StoredPlan], data: MatchData, book: _Book, entries: Sequence[_Entry]
 ) -> tuple[dict[int, list[_Entry]], dict[int, int]]:
     """Plan id to the entries proposed for it, and to the trade it has after that. Best first: a
     plan whose fills are gone takes them back; then the entry price nearest the plan's, then the
@@ -214,6 +243,8 @@ def _assign(
         lost = book.lost(plan.id)
         if plan.status is PlanStatus.DISMISSED or plan.id in book.apart:
             continue
+        if _closed_by_hand(data.journal.get(plan.id, ())):
+            continue
         if lost is None and plan.status not in _TAKES:
             continue
         key = (plan.draft.instrument_id, plan.draft.side)
@@ -222,17 +253,18 @@ def _assign(
         planned = _planned(plan)
         home = book.homes.get(plan.id)  # only to leave out pairs that cannot be
         created = -plan.created_at.timestamp()
-        for n in of_side[bisect_left(at, start) : bisect_right(at, end)]:
+        of_window = of_side[bisect_left(at, start) : bisect_right(at, end)]
+        if lost is not None:
+            if lost.fill_price is not None:
+                near = _retaken(lost.fill_price, book, entries, of_window)
+                pairs += [(0, away, created, -plan.id, n, index) for away, n in near]
+            continue
+        for n in of_window:
             e = entries[n]
             if home is not None and home != e.trade:
                 continue
-            if lost is None:
-                price = planned(e.at)
-                pairs.append((1, abs(e.price - price) / price, created, -plan.id, n, index))
-            elif lost.fill_price is not None:
-                away = abs(e.price - lost.fill_price) / lost.fill_price
-                if away <= RETAKE_WITHIN:
-                    pairs.append((0, away, created, -plan.id, n, index))
+            price = planned(e.at)
+            pairs.append((1, abs(e.price - price) / price, created, -plan.id, n, index))
     pairs.sort()
     homes = dict(book.homes)
     assigned: dict[int, list[_Entry]] = {}
@@ -339,7 +371,7 @@ def matches(data: MatchData) -> list[Match]:
     """Every plan's match, proposed or confirmed, the newest trade first."""
     book = _book(data)
     entries, followers = _entries(book.found)
-    assigned, homes = _assign(data.plans, book, entries)
+    assigned, homes = _assign(data.plans, data, book, entries)
     result: list[Match] = []
     for plan in data.plans:
         if plan.id in book.apart:
@@ -349,7 +381,14 @@ def matches(data: MatchData) -> list[Match]:
         if index is None:
             continue
         new = [p for e in assigned.get(plan.id, []) for p in e.parts]
-        new += [p for i, p in followers.get(plan.id, []) if i == index]
+        if plan.status is not PlanStatus.DISMISSED and not _closed_by_hand(
+            data.journal.get(plan.id, ())
+        ):
+            new += [
+                p
+                for i, p in followers.get(plan.id, [])
+                if i == index and p.fill.ts >= plan.created_at
+            ]
         result.append(_rebuilt(plan, data, book, index, new))
     return sorted(result, key=lambda m: (m.fills[0].fill.ts, m.plan.id), reverse=True)
 
@@ -426,18 +465,20 @@ def change(
         raise PlanConflict("These fills are older than the plan")
     if plan.status is PlanStatus.DISMISSED:
         raise PlanConflict("You dismissed this plan: record the trade in its journal instead")
-    if any(
-        j.taken and not j.from_fills and j.exit_price is not None
-        for j in data.journal.get(plan.id, ())
-    ):
+    if _closed_by_hand(data.journal.get(plan.id, ())):
         raise PlanConflict("This plan is already closed in its journal")
-    elsewhere = {
-        f.exec_id
-        for f in every.values()
-        if f.trade_plan_id == plan.id and opened_qty(f) > 0 and f.exec_id not in ids
-    }
+    theirs = {f.exec_id for f in every.values() if f.trade_plan_id == plan.id and opened_qty(f) > 0}
+    if theirs and not theirs & set(ids):
+        # Linking only the named fills would drop the ones the plan has.
+        found = trades(data.fills, data.positions, data.read_at)
+        opened = ({p.fill.exec_id for p in t.opens} for t in found)
+        if any(theirs & o and set(ids) & o for o in opened):
+            raise PlanConflict(
+                "This plan already has a match in this trade: name its fills as well"
+            )
+        raise PlanConflict(_ANOTHER_TRADE)
     fewer = one_match and owner == plan.id  # the same match, with fewer of its fills
     same = set() if trade is None else {p.fill.exec_id for p in trade.opens}
-    if elsewhere and not fewer and not elsewhere <= same:
-        raise PlanConflict("This plan is already matched with another trade")
+    if not fewer and not theirs - set(ids) <= same:
+        raise PlanConflict(_ANOTHER_TRADE)
     return MatchChange(ids, closes, plan, left)

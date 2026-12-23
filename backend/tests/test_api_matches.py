@@ -1,4 +1,4 @@
-"""GET /matches and POST /executions/{exec_id}/match."""
+"""GET and POST /matches."""
 
 from __future__ import annotations
 
@@ -268,6 +268,11 @@ def test_refusals_are_conflicts(client: TestClient, world: World, trader: Header
         {"plan_id": 17, "fill_price": 1.0, "fills": []},
         {"plan_id": 17, "fill_price": 1.0, "fills": [""]},
         {"plan_id": 17, "fill_price": 1.0, "fills": ["x" * 101]},
+        {"plan_id": 17, "fill_price": 1.0, "fills": ["e\x001"]},
+        {"plan_id": 17, "fill_price": 1.0, "exit_price": 2.0, "exit_fills": ["\x00"]},
+        {"plan_id": 17, "fill_price": 1.0, "notes": "a\x00b"},
+        {"plan_id": 2**63, "fill_price": 1.0},
+        {"plan_id": -(2**63) - 1, "fill_price": 1.0},
     ],
 )
 def test_bad_bodies(

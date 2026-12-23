@@ -23,6 +23,8 @@ from swellchart.api.auth import UserDep
 from swellchart.api.calibrated import CalibratorDep
 from swellchart.api.gaps import NowDep
 from swellchart.api.plans import (
+    NO_NUL,
+    Notes,
     PlanOut,
     PlanStoreDep,
     UserStoreDep,
@@ -36,7 +38,7 @@ from swellchart.planner.lifecycle import PlanConflict
 router = APIRouter(tags=["matches"])
 
 MatchStoreDep = Annotated[MatchStore, Depends(get_match_store)]
-ExecId = Annotated[str, StringConstraints(min_length=1, max_length=100)]
+ExecId = Annotated[str, StringConstraints(min_length=1, max_length=100, pattern=NO_NUL)]
 MAX_FILLS = 10_000  # as many as are read
 
 
@@ -105,10 +107,10 @@ class MatchIn(BaseModel):
 
     fills: list[ExecId] = Field(min_length=1, max_length=MAX_FILLS)  # of the entry
     exit_fills: list[ExecId] = Field(default_factory=list, max_length=MAX_FILLS)
-    plan_id: int | None  # required; null: none of my plans
+    plan_id: int | None = Field(ge=-(2**63), lt=2**63)  # required; null: none of my plans
     fill_price: float | None = Field(default=None, gt=0)
     exit_price: float | None = Field(default=None, gt=0)
-    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None
+    notes: Notes | None = None
 
     @model_validator(mode="after")
     def _prices_go_with_a_plan(self) -> Self:

@@ -23,14 +23,22 @@ Newest first. Each entry says what was decided, why, and what would change it.
   match replaces. Fills go when the account is disconnected; the entry stays.
 - **Taking a match back, or moving it, puts the plan back as it stood**: the journal entry keeps the status, reason and
   `status_changed_at` from before the match (`before_*`). An entry made by hand since then still counts. A plan that was
-  open is judged by the worker at the next bar close, so an expiry that passed meanwhile is not decided by the undo.
-  The plan event `reopened` sends no alert.
+  open and whose `expires_at` has passed by then is `expired` (bar limit reached, at `expires_at`), so an undo never
+  makes a plan live whose time is over; one still in time is judged by the worker at the next bar close. The plan event
+  `reopened` sends no alert.
+- **A plan that already has fills in a trade is changed only by naming at least one of them** (otherwise 409), so that
+  choosing it from `other_plans` cannot silently drop what it holds. The fills of both orders are named together.
+- **A plan with an exit entered by hand is offered nothing**, neither a new trade nor the rest of an order: confirming
+  would be refused. A part of an order older than the plan does not follow it either.
 - **A linked fill can always be taken back or moved** by its stored `trade_plan_id`, also when the history no longer
   makes a trade of it (a fill of kind `other`, or beyond the newest 10,000). Such a match is shown as stored.
 - **A plan with a linked fill or a match entry has its trade.** After a disconnect and reconnect the fills come back
-  unlinked: a plan with a match entry and no linked fills is offered its own again first, when their average is within
-  0.5% of the journal's price and they are inside the plan's window. A price edited further than that, or a fill after
-  the window, is not offered; it can still be confirmed by naming the fills.
+  unlinked: a plan with a match entry and no linked fills is offered its own again first: a trade's entries inside the plan's
+  window when their average is within 0.5% of the journal's price, else each order whose own average is (two plans can
+  have shared the position). Limits: a price edited further than that, or a fill after the window, is not offered (it
+  can still be confirmed by naming the fills); the offer shows the fills' average, not the price the member had edited;
+  and "none of my plans" on those fills before confirming them leaves the plan closed with its match entry (confirm,
+  then undo).
 - **Pruning keeps every fill after the first linked one of an account and symbol.** Dropping the unlinked rest of a
   matched trade would leave it open for ever and merge the next position into it.
 - **A confirmation does no matching under the account lock.** It only rebuilds trades, and not even that when the named
@@ -173,7 +181,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Stream messages only trigger a REST read**; their content is not stored. One parser, and a lost or repeated message
   cannot leave wrong rows. Cost: a change shows after about 3-5 s, up to 30 s for an account with constant changes.
 - **Rounds run in seconds 30-55 of a minute**, away from the live market polls that share the address.
-- **One snapshot row an hour**, rewritten by each read. Snapshots and unmatched fills are kept 400 days, account events 30.
+- **One snapshot row an hour**, rewritten by each read. Snapshots and unmatched fills are kept 400 days (since #36 not those after the first linked fill of a symbol),
+  account events 30.
 - **The first sync reads 7 days of fills**, the most one Bybit request covers. A round reads about 60 pages (300 with
   those of windows that turned out too big); the next goes on from where it got, and the late hour is read again only
   after a walk that reached its end. The place is kept in the session, so a restart starts again from the stored mark.

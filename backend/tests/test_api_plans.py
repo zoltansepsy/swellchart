@@ -268,6 +268,7 @@ def test_journal_bodies_are_validated(
         {"taken": True, "fill_price": 0},
         {"taken": True, "fill_price": -1},
         {"taken": True, "notes": "x" * 2001},
+        {"taken": True, "notes": "a\x00b"},
         {"taken": True, "extra": 1},
         {},
     ):

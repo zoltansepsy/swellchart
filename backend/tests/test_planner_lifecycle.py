@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import polars as pl
 import pytest
 
 from swellchart.domain import Direction, EntryKind, Pattern, PlanStatus, ScenarioStatus, Side
 from swellchart.planner.lifecycle import (
+    BAR_LIMIT,
     NOTE,
+    OPEN,
     Advance,
     JournalEntry,
     PlanConflict,
@@ -409,8 +411,11 @@ def test_without_its_match_a_plan_stands_where_it_stood(before: Standing) -> Non
     entries = [entry(before=before), entry(taken=False)]
     if before.status is PlanStatus.TAKEN:
         entries.append(entry())
-    late = stored().draft.expires_at + HOUR
-    assert without_match(stored(PlanStatus.CLOSED), entries, late) == before
+    plan = stored(PlanStatus.CLOSED)
+    end = plan.draft.expires_at
+    assert without_match(plan, entries, end - timedelta(microseconds=1)) == before
+    over = Standing(PlanStatus.EXPIRED, BAR_LIMIT, end)
+    assert without_match(plan, entries, end) == (over if before.status in OPEN else before)
 
 
 @pytest.mark.parametrize(

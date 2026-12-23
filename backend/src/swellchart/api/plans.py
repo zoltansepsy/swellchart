@@ -310,13 +310,18 @@ class PlanListOut(BaseModel):
     portfolio: PortfolioOut
 
 
+# Postgres stores no NUL character: refused here, not by the database.
+NO_NUL = r"^[^\x00]*$"
+Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000, pattern=NO_NUL)]
+
+
 class JournalIn(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     taken: bool
     fill_price: float | None = Field(default=None, gt=0)
     exit_price: float | None = Field(default=None, gt=0)
-    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None
+    notes: Notes | None = None
 
     @model_validator(mode="after")
     def _a_plan_not_taken_has_notes_only(self) -> Self:
