@@ -122,10 +122,10 @@ def seed(pool: ConnectionPool, user: UUID) -> None:
     )
     run(
         pool,
-        "insert into alert (user_id, type, dedupe_key, summary, message, status) values "
-        "(%s, 'position_no_stop', 'a', 's', 'm', 'pending'), "
-        "(%s, 'account_key', 'b', 's', 'm', 'sent'), "
-        "(%s, 'new_plan', 'c', 's', 'm', 'pending')",
+        "insert into alert (user_id, type, dedupe_key, summary, message, status, sent_at) values "
+        "(%s, 'position_no_stop', 'a', 's', 'm', 'pending', null), "
+        "(%s, 'account_key', 'b', 's', 'm', 'sent', now()), "
+        "(%s, 'new_plan', 'c', 's', 'm', 'pending', null)",
         [user, user, user],
     )
 
