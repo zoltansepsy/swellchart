@@ -5,34 +5,38 @@ The one place that says what v1 still needs, and from whom. The items are the sp
 2026-12-23.
 
 `Done`: met and shown below. `Built, waiting for the owner`: the code is there, and something only
-the owner can give is missing. `Open`: work or a measurement is left.
+the owner can give is missing. `Open`: work or a measurement is left. Where the owner has changed a
+criterion, the row says so.
 
 | Item | Status | Evidence | What is missing |
 | --- | --- | --- | --- |
-| BTC CME gap ledger from Dec 2017, every seed level matched within 0.5% or explained | Built, waiting for the owner | Ledger, seed loading and reconciliation report (`GET /gaps/reconciliation`); `test_seed_match.py`, `test_gap_ledger.py` | A Databento key and budget, the backfill, and the seed list's gap convention |
-| Maintenance-window gaps and ES, NQ, GC, CL gaps, daily without errors | Built, waiting for the owner | `test_session_gaps.py`, `test_cme_jobs.py` | The same key; then a few days without errors in the worker's log |
+| BTC CME gap ledger from Dec 2017, every seed level matched within 0.5% or explained | Open | Ledger, seed loading and reconciliation report (`GET /gaps/reconciliation`); `test_seed_match.py`, `test_gap_ledger.py`; CME data 8 hours late is handled and live (#80) | Bitcoin's history is being bought (2026-12-23); then the gap backfill and the reconciliation, `DATABENTO_API_KEY` on the worker, and the seed list's gap convention |
+| Maintenance-window gaps and ES, NQ, GC, CL gaps, daily without errors | Open. **ES, NQ, GC, CL: changed by the owner** | `test_session_gaps.py`, `test_cme_jobs.py`; the code supports all five products | The owner chose Bitcoin only (#80), so the other four are not polled. For Bitcoin: its history and the key, then a few days without errors in the worker's log |
 | FVGs on 1h, 4h and 1d for the BTC perpetual | Done | `gaps.fvg_timeframes` (15m, 1h, 4h, 1d); `test_fvg.py`, `test_fvg_step.py` | |
 | A valid count per timeframe (1w, 1d, 4h, 1h), with invalidation and targets; a full refresh under 10 s on the worker | Open | The weekly search's crash is fixed and live since 2026-12-23 (#73). Measured on the development server: all five timeframes about 9 s; the worker is about 1.75 times slower ([decisions](decisions.md)) | Read the refresh time from the worker's log. A restart of all timeframes is about 16 s by the estimate, above the spec's 10 s; an ordinary bar takes about 1 s |
 | Zero hard-rule violations in the property tests | Done | `test_waves_properties.py`, `test_waves_search_properties.py`, in CI | |
 | Trade cards with sizing and liquidation check; Telegram alerts end to end | Built, waiting for the owner | `test_planner_*.py`, `test_sizing_properties.py`, `test_alert_*.py`; a plan from live event to closed journal in the end-to-end run (`web/e2e`) | The owner links Telegram and confirms one real alert. No test calls Telegram |
-| Backtest report for 2018 to date with a calibration curve | Open | Backtester and calibration (#28, #29); the report screen is #30 | Older history is still being loaded; the first full backtest has not run; then fit and apply a calibration |
-| Copilot passes the 20 scripted questions | Built, waiting for the owner | Offline in CI (`test_copilot_scripted.py`). Live on 2026-12-22: 16 of 20; the 4 failures were the tests' assertions, changed in part 2 of #34 | A new live run, about $1 |
+| Backtest report for 2018 to date with a calibration curve | Open | Backtester, calibration and the report screen (#28, #29, #30) are live; the older crypto history is fully loaded | The first full backtest (approved by the owner) starts after the CME history is in; then fit and apply a calibration |
+| Copilot passes the 20 scripted questions | Done | Offline in CI (`test_copilot_scripted.py`). Live on 2026-12-23 at bf765e9: 20 of 20 answered and every number check passed; the one failing test was a wrong assertion, fixed since | |
 | Two users operate independently, and the isolation tests pass | Done | `test_isolation_registry.py`, `test_isolation_pg.py` in CI; the end-to-end run | |
-| Every screen matches its approved mockup in both themes at 390 px and 1440 px and meets the UX quality bar | Built, waiting for the owner | Storybook stories with screenshot tests stand in for mockups; charts have text summaries | The owner's sign-off. Lighthouse 90 and the first chart render under 2 s on 4G are not measured yet (part 4 of #34); the device checks below |
-| Running on Vercel, Railway and Supabase, with TOTP sign-in, the heartbeat alert and the 1m archive | Built, waiting for the owner | Live. First archive run on 2026-12-23: 24 files, none failed. The end-to-end run signs in with TOTP | `HEALTHCHECK_PING_URL` is not set, so there is no heartbeat alert yet ([runbook](runbook.md#telegram-and-healthchecksio)) |
+| Every screen matches its approved mockup in both themes at 390 px and 1440 px and meets the UX quality bar | Open | Storybook stories with screenshot tests stand in for mockups; charts have text summaries; the backtest report screen is live (#30) | Lighthouse 90 and the first chart render under 2 s on 4G are not measured yet (part 4 of #34); then the owner's sign-off and the device checks below |
+| Running on Vercel, Railway and Supabase, with TOTP sign-in, the heartbeat alert and the 1m archive | Built, waiting for the owner | Live: Supabase on Pro since 2026-12-23, Railway on Hobby. First archive run on 2026-12-23: 24 files, none failed. The end-to-end run signs in with TOTP | `HEALTHCHECK_PING_URL` is not set, so there is no heartbeat alert yet ([runbook](runbook.md#telegram-and-healthchecksio)) |
 
 ## Needs the owner
 
 - `HEALTHCHECK_PING_URL` on the worker.
-- A Databento key and a budget.
+- The seed list's gap convention, and `DATABENTO_API_KEY` on the worker once the history is in.
 - Five to ten hand-labelled wave counts for the golden tests
   (`backend/tests/golden/waves/README.md`).
 - Sign-off on the screens.
-- The Supabase Pro plan (around 2026-12-24), and a first backup by hand
-  ([runbook](runbook.md#backups)).
+- A first backup by hand, and a copy of the archive ([runbook](runbook.md#backups)).
 - A real account equity figure in Settings › Risk.
-- One live copilot run (about $1).
 - `ANTHROPIC_API_KEY` on the worker, if the daily brief should open with a sentence.
+
+## After v1
+
+The members' own Bybit accounts are not part of v1: the sync is live (#35); #36, #37 and #85 are in
+work.
 
 ## Known and accepted
 
