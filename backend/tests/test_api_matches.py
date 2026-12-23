@@ -121,7 +121,9 @@ def linked(world: World) -> dict[str, int | None]:
 
 def mine(client: TestClient, headers: Headers, plan_id: int) -> dict[str, Any]:
     found = client.get("/matches", headers=headers).json()["matches"]
-    return next(m for m in found if m["plan_id"] == plan_id)
+    [match] = [m for m in found if m["plan_id"] == plan_id]
+    assert isinstance(match, dict)
+    return match
 
 
 def test_confirm_close_and_edit(client: TestClient, world: World, trader: Headers) -> None:

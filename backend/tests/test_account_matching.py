@@ -23,7 +23,7 @@ from swellchart.account.matching import (
     window,
 )
 from swellchart.account.model import StoredFill
-from swellchart.account.trades import Part, trades
+from swellchart.account.trades import Part, trades, vwap
 from swellchart.domain import AccountStatus, FillKind, FillSide, PlanStatus, Side
 from swellchart.planner.lifecycle import JournalEntry, PlanConflict, Standing, StoredPlan
 from swellchart.planner.plans import draft_at, moving_entries, order_end
@@ -501,7 +501,7 @@ def test_a_linked_match_is_taken_back_or_moved_by_its_link_alone() -> None:
     assert none.left == plans[0]
     moved = change(old, ["e1", "e2"], ["e3"], 18)
     assert (moved.opens, moved.closes, moved.left) == (("e1", "e2"), ("e3",), plans[0])
-    assert only(matches(replace(old, plans=plans[:1]))).state is MatchState.CONFIRMED
+    assert only(matches(replace(old, plans=tuple(plans[:1])))).state is MatchState.CONFIRMED
 
 
 def test_a_plan_whose_fills_are_gone_takes_them_back_first() -> None:
@@ -516,9 +516,13 @@ def test_a_plan_whose_fills_are_gone_takes_them_back_first() -> None:
 
 
 def test_each_entry_is_averaged_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = []
-    average = matching.vwap
-    monkeypatch.setattr(matching, "vwap", lambda parts: calls.append(1) or average(parts))
+    calls: list[int] = []
+
+    def counted(parts: Sequence[Part]) -> Decimal:
+        calls.append(len(parts))
+        return vwap(parts)
+
+    monkeypatch.setattr(matching, "vwap", counted)
     plans = [planned(n) for n in range(1, 21)]
     fills = [stored_fill(f"f{n}", clock(9, n), BUY, "1", "95000") for n in range(50)]
     matches(data(plans, fills))

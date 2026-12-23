@@ -492,8 +492,8 @@ def moving_entries(d: PlanDraft) -> Callable[[datetime], float]:
 def _entry_level(d: PlanDraft, bar: datetime) -> float:
     moving = d.entry.moving
     assert moving is not None  # noqa: S101
-    tick, way = Decimal(str(moving.tick)), "up" if d.side is Side.LONG else "down"
-    return to_tick(moving.line.level(bar) + d.basis.value, tick, way)
+    level = moving.line.level(bar) + d.basis.value
+    return to_tick(level, Decimal(str(moving.tick)), "up" if d.side is Side.LONG else "down")
 
 
 def _moved(d: PlanDraft, bar: datetime) -> PlanDraft:
