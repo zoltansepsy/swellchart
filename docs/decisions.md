@@ -55,8 +55,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The R-curve runs to the last exit.** A trade opened in the range is followed for up to the holding limit, so exits can
   lie past the range end. The axis includes them, the range end is marked, and the figure above the chart is dated by its
   last trade and is the keyboard's way through the trades.
-- **Bundle:** the main chunk grows from 938.6 to 941.6 kB (293.1 to 293.9 kB gzip). The screens load on demand: list 11.4 kB,
-  run 8.5 kB, report 35.2 kB, calibration 18.0 kB.
+- **Bundle:** the main chunk grows from 938.6 to 941.6 kB (293.1 to 293.9 kB gzip). The screens load on demand: list 11.7 kB,
+  run 8.6 kB, report 36.3 kB, calibration 19.5 kB.
 
 ## 2026-12-23 · CME data 8 hours late, Bitcoin only (#80)
 
