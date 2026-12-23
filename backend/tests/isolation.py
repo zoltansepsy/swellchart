@@ -16,6 +16,7 @@ Adding something:
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -34,6 +35,7 @@ from swellchart import ENGINE_VERSION
 from swellchart.api.auth import require_admin, require_signed_in, require_user
 from swellchart.domain import Direction, EventType, Pattern, SetupType
 from swellchart.planner.store import PostgresPlanStore
+from swellchart.waves.snapshot import Snapshot
 from tests.plan_fakes import HOUR, T0, draft, snapshot
 
 Route = tuple[str, str]  # ("GET", "/plans/{plan_id}")
@@ -94,10 +96,10 @@ NAMED_MEMBER: dict[Route, str] = {
 # equal, or one inside another, and a member's own answer would then look like a leak.
 _NUMBERS: dict[str, tuple[float, int, float]] = {
     # name: equity, copilot messages today, risk of their taken plan
-    "alice": (1_234_567.25, 41, 11.25),
-    "bob": (2_345_678.5, 57, 22.5),
-    "ada": (3_456_789.75, 63, 33.75),
-    "abe": (4_567_891.25, 79, 44.5),
+    "alice": (1_234_567.25, 41, 1_111.25),
+    "bob": (2_345_678.5, 57, 2_222.5),
+    "ada": (3_456_789.75, 63, 3_333.75),
+    "abe": (4_567_891.25, 79, 4_444.25),
 }
 
 # The shared routes, each as a call that answers 200: `test_isolation_pg.py` makes it as two
@@ -152,6 +154,17 @@ class Seeded:
     instrument_id: int
     instrument_key: str  # watched by everyone, followed by this member alone
     symbol: str  # of their open Bybit position
+
+    def traces_in(self, text: str) -> list[str]:
+        """What in `text`, an answer everyone gets, gives this member away: who they are, and
+        their money (also as it reads in a sentence)."""
+        found = [v for v in (self.marker, self.email, str(self.user_id)) if v in text]
+        for amount in (self.equity, self.risk):
+            for shown in (str(int(amount)), f"{int(amount):,}"):
+                # As a whole number: a price of 11110 does not hold a risk of 1111.
+                if re.search(rf"(?<![\w.]){shown}(?!\d)", text):
+                    found.append(shown)
+        return found
 
 
 @dataclass
@@ -551,19 +564,10 @@ def add_instrument(conn: Connection[Any], symbol: str) -> tuple[int, str]:
     return int(row[0]), str(row[1])
 
 
-def seed_shared(conn: Connection[Any]) -> SharedSeeds:
-    tag = uuid4().hex[:8]
-    instrument_id, _ = add_instrument(conn, f"ISO{tag}")
-    as_of = T0 + 3 * HOUR
-    # A whole count with its head: without one, the scenario routes and tools find nothing to share.
-    count = snapshot(
-        Pattern.IMPULSE,
-        Direction.UP,
-        (100, 110, 104, 116),
-        scenario_id=f"ISO-{tag}",
-        as_of=as_of,
-    )
-    row = replace(count, instrument_id=instrument_id, engine_version="test").to_row()
+def insert_count(conn: Connection[Any], count: Snapshot) -> None:
+    """A current, active 1h count with its head: without one, the scenario routes and tools find
+    nothing."""
+    row = count.to_row()
     conn.execute(
         sql.SQL("insert into scenario ({}) values ({})").format(
             sql.SQL(", ").join(map(sql.Identifier, row)),
@@ -574,8 +578,22 @@ def seed_shared(conn: Connection[Any]) -> SharedSeeds:
     conn.execute(
         "insert into scenario_head (id, instrument_id, tf, status, rank, current, first_as_of, "
         "as_of, fingerprint) values (%s, %s, '1h', 'active', 1, true, %s, %s, %s)",
-        [f"ISO-{tag}", instrument_id, as_of, as_of, tag],
+        [count.id, count.instrument_id, count.as_of, count.as_of, count.id[-64:]],
     )
+
+
+def seed_shared(conn: Connection[Any]) -> SharedSeeds:
+    tag = uuid4().hex[:8]
+    instrument_id, _ = add_instrument(conn, f"ISO{tag}")
+    as_of = T0 + 3 * HOUR
+    count = snapshot(
+        Pattern.IMPULSE,
+        Direction.UP,
+        (100, 110, 104, 116),
+        scenario_id=f"ISO-{tag}",
+        as_of=as_of,
+    )
+    insert_count(conn, replace(count, instrument_id=instrument_id, engine_version="test"))
     gap_id = _one(
         conn,
         "insert into gap (instrument_id, kind, tier, tf, formed_at, direction, zone_low, "

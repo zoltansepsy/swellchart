@@ -140,6 +140,16 @@ class World:
         with self.pool.connection() as conn:
             conn.execute(statement, params)
 
+    @property
+    def members(self) -> tuple[Seeded, ...]:
+        return (self.alice, self.bob, self.ada, self.abe)
+
+    def leave_only(self, member: Seeded) -> None:
+        """Every other member and all their rows are gone, as after removing them."""
+        others = [m.user_id for m in self.members if m.user_id != member.user_id]
+        self.run("delete from auth.users where id = any(%s)", [others])
+        get_stats_cache.cache_clear()
+
     def call(self, case: Case, owner: Seeded, caller: Seeded) -> Any:
         method, _ = case.route
         body = None if case.body is None else case.body(owner)
@@ -257,9 +267,14 @@ def test_a_shared_route_answers_every_member_the_same(world: World, path: str) -
     his = world.client.get(url, headers=_headers(world.bob))
     assert (hers.status_code, his.status_code) == (200, 200), hers.text
     assert hers.json() == his.json()
-    members = (world.alice, world.bob, world.ada, world.abe)
-    theirs = [v for m in members for v in (m.marker, m.email, str(m.user_id))]
-    assert not [v for v in theirs if v in hers.text], hers.text
+    assert not [v for m in world.members for v in m.traces_in(hers.text)], hers.text
+
+    # Without the other members the answer must not change: one that shows everyone's entries,
+    # stops or sizes would be the same for two members, and would name nobody.
+    world.leave_only(world.alice)
+    alone = world.client.get(url, headers=_headers(world.alice))
+    assert alone.status_code == 200, alone.text
+    assert alone.json() == hers.json(), "the answer held other members' rows"
 
 
 @pytest.mark.parametrize("path", SHARED_POSTS)
@@ -485,8 +500,18 @@ def test_copilot_tools_serve_only_the_asker(world: World) -> None:
         "get_candles": {"instrument": key, "timeframe": "1h"},
     }
     assert set(inputs) == SHARED_TOOLS, "give every shared tool an input here"
+    now = datetime.now(UTC)  # one moment, so that ages in the answers agree
+    answers: dict[str, ToolOutcome] = {}
     for name, asked in inputs.items():
-        now = datetime.now(UTC)  # one moment, so that ages in the answers agree
         answer = _toolbox(alice, now).run(name, asked)
         assert not answer.is_error, f"{name}: {answer.content}"
         assert answer == _toolbox(bob, now).run(name, asked), name
+        found = [v for m in world.members for v in m.traces_in(answer.content)]
+        assert not found, f"{name}: {answer.content}"
+        answers[name] = answer
+
+    world.leave_only(alice)
+    for name, asked in inputs.items():
+        assert _toolbox(alice, now).run(name, asked) == answers[name], (
+            f"{name} answered with other members' rows"
+        )

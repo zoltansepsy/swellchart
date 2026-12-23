@@ -8,7 +8,7 @@ import polars as pl
 import pytest
 
 from swellchart.data.exchanges import FeedError, FeedUnavailable, source_for
-from swellchart.data.frame import Instrument
+from swellchart.data.frame import Candle, Instrument
 from swellchart.data.health import FeedHealth
 from swellchart.data.live import CryptoFeed, SerialFeedHealth
 from swellchart.data.service import CandleService
@@ -405,6 +405,21 @@ def test_a_refused_poll_is_tried_again_after_a_spread_out_wait(failures: int) ->
     for wait, (low, high) in zip(clock.waits, ((3, 6), (8, 14)), strict=False):
         assert low <= wait <= high
     assert len(clock.waits) == failures
+
+
+@pytest.mark.parametrize("failures", [0, 2])
+def test_each_try_reads_the_newest_bar_once(failures: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig, _, _ = retrying(failures)
+    reads: list[int] = []
+    latest = rig.store.latest_bar
+
+    def counted(instrument_id: int, tf: Timeframe) -> Candle | None:
+        reads.append(instrument_id)
+        return latest(instrument_id, tf)
+
+    monkeypatch.setattr(rig.store, "latest_bar", counted)
+    rig.feeds[BYBIT.key].poll(NOW)
+    assert len(reads) == failures + 1
 
 
 def test_the_third_refusal_is_raised() -> None:

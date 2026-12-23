@@ -27,7 +27,7 @@ from swellchart.data.exchanges import (
     bars_between,
     fetch_bars,
 )
-from swellchart.data.frame import Instrument
+from swellchart.data.frame import Candle, Instrument
 from swellchart.data.health import FeedHealth, FeedTransition
 from swellchart.data.quality import HoleRange
 from swellchart.data.service import CandleService, IngestResult
@@ -157,7 +157,7 @@ class CryptoFeed:
         started = self._clock()
         while True:
             try:
-                return self._poll_once(now, prev_close)
+                return self._poll_once(now, prev_close, last)
             except FeedUnavailable as exc:
                 if not waits:
                     raise
@@ -167,10 +167,12 @@ class CryptoFeed:
                 log.info("%s: %s; trying again in %.0f s", inst.key, exc, wait)
                 self._sleep(wait)
                 now = self._clock()
+                last = self._reader.latest_bar(inst.id, Timeframe.M1)  # a failed try stores too
 
-    def _poll_once(self, now: datetime, prev_close: datetime | None) -> PollReport:
+    def _poll_once(
+        self, now: datetime, prev_close: datetime | None, last: Candle | None
+    ) -> PollReport:
         inst = self.instrument
-        last = self._reader.latest_bar(inst.id, Timeframe.M1)
         if last is None:
             since = bucket_start(now, Timeframe.M1) - LIVE_START
             log.warning(
