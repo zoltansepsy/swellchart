@@ -16,7 +16,7 @@ from swellchart import ENGINE_VERSION
 from swellchart.api.auth import UserDep
 from swellchart.api.calibrated import CalibratorDep
 from swellchart.api.open_gaps import drop_closed_in, open_ids, snapshot_gap_ids
-from swellchart.contract import InvalidationGap, ScenarioOut
+from swellchart.contract import InvalidationGap, ScenarioOut, has_level
 from swellchart.data.store import MarketReader, get_market_reader
 from swellchart.data.timeframes import ORDER, bucket_start
 from swellchart.db import AnalysisSettingsStore, get_analysis_settings_store
@@ -290,7 +290,7 @@ def _levels(shown: list[Snapshot], price: PriceOut | None, open_gaps: set[int]) 
             ],
         )
         for s in shown
-        if s.status.value not in ("invalidated", "superseded")
+        if s.status.value not in ("invalidated", "superseded") and has_level(s.invalidation.price)
     ]
     out.sort(key=lambda lv: (-lv.price, lv.scenario_id))
     return out

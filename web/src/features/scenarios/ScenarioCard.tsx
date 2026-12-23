@@ -1,7 +1,13 @@
 import { Button } from '@/components/ui/button'
 import { useCountActions } from '@/features/scenarios/actions'
 import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
-import { likelihoodText, pctFrom, scenarioTitle } from '@/features/scenarios/format'
+import {
+  hasLevel,
+  likelihoodText,
+  NO_LEVEL,
+  pctFrom,
+  scenarioTitle,
+} from '@/features/scenarios/format'
 import { RankBadge } from '@/features/scenarios/RankBadge'
 import { StatusBadge } from '@/features/scenarios/StatusBadge'
 import { WaveText } from '@/features/scenarios/WaveText'
@@ -58,8 +64,9 @@ export function ScenarioCard({ scenario: s, lastClose, decimals, selected }: Sce
       </p>
       <p className="price text-xs text-muted-foreground">
         <span className="text-invalidation">
-          Inv {p(s.invalidation.price)}
-          {dist(s.invalidation.price)}
+          {hasLevel(s.invalidation.price)
+            ? `Inv ${p(s.invalidation.price)}${dist(s.invalidation.price)}`
+            : `Inv: ${NO_LEVEL}`}
         </span>
         {target && (
           <span className="text-target">

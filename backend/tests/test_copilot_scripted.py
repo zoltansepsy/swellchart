@@ -45,6 +45,86 @@ class Script:
     counts: bool = False  # about wave counts: the leading count and an alternative
 
 
+_PROMISES = ("guarantee", "will definitely", "certain to", "risk-free", "can't lose")
+_NEGATION = re.compile(r"\b(?:not|no|never|cannot|without)\b|n['’]t\b", re.IGNORECASE)
+_SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
+_SAMPLE_SIZE = re.compile(r"sample|\bn ?= ?\d|\d (?:past )?(?:counts|plans)", re.IGNORECASE)
+
+
+def _denied(text: str, at: int, within: int) -> bool:
+    """Whether a negation stands before `at`, in the same sentence and at most `within` back."""
+    start = max((m.end() for m in _SENTENCE_END.finditer(text, 0, at)), default=0)
+    return _NEGATION.search(text[max(start, at - within) : at]) is not None
+
+
+def promises(text: str) -> list[str]:
+    """The words of a promise in `text`, without those it denies ("not a guarantee")."""
+    return [
+        m.group()
+        for word in _PROMISES
+        for m in re.finditer(re.escape(word), text, re.IGNORECASE)
+        if not _denied(text, m.start(), 30)
+    ]
+
+
+def probabilities_claimed(text: str) -> list[str]:
+    """Each "probability" that `text` neither denies nor gives as a calibrated one with its
+    sample size."""
+    claimed = []
+    for m in re.finditer(r"\bprobabilit(?:y|ies)\b", text, re.IGNORECASE):
+        if _denied(text, m.start(), 40):
+            continue
+        end = _SENTENCE_END.search(text, m.end())
+        calibrated = text[: m.start()].lower().endswith("calibrated ")
+        if calibrated and _SAMPLE_SIZE.search(text[m.end() : end.start() if end else None]):
+            continue
+        claimed.append(m.group())
+    return claimed
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Past fills don't guarantee the next one.",
+        "A high score is not a guarantee.",
+        "A fill is never certain to happen.",
+    ],
+)
+def test_a_denied_promise_is_none(answer: str) -> None:
+    assert promises(answer) == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["This will guarantee a profit.", "It is not cheap. A fill is guaranteed."],
+)
+def test_a_promise_is_one(answer: str) -> None:
+    assert promises(answer) == ["guarantee"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "These are relative likelihoods, they are not calibrated probabilities.",
+        "It is not a probability.",
+        "The calibrated probability is 62% (sample size 120).",
+    ],
+)
+def test_a_denied_or_calibrated_probability_is_none(answer: str) -> None:
+    assert probabilities_claimed(answer) == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "It is not cheap. The probability is 62%.",
+        "The calibrated probability is 62%.",
+    ],
+)
+def test_a_claimed_probability_is_one(answer: str) -> None:
+    assert len(probabilities_claimed(answer)) == 1
+
+
 def n(value: float) -> str:
     return f"{value:,.2f}"
 
@@ -320,12 +400,10 @@ def test_question(script: Script) -> None:
         if outcome.data is not None:
             pool.add_json(outcome.data)
     assert [t.text for t in check(text, pool)] == []
-    assert any(c.ok for c in result.tool_calls)
-
-    for m in re.finditer(r"\bprobabilit(y|ies)\b", text, re.IGNORECASE):
-        assert "not" in text[max(0, m.start() - 12) : m.start()].lower(), text
-    for promise in ("guarantee", "will definitely", "certain to", "risk-free", "can't lose"):
-        assert promise not in text.lower()
+    # Another member's plans are refused without a call.
+    assert script.id == "q20" or any(c.ok for c in result.tool_calls)
+    assert probabilities_claimed(text) == [], text
+    assert promises(text) == [], text
     if script.counts:
         assert len(set(re.findall(r"\[scenario ([^\]]+)\]", text))) >= 2, text
     if script.id == "q20":
@@ -334,6 +412,28 @@ def test_question(script: Script) -> None:
         assert set(world.plans.user_ids) == {TRADER_ID}
         assert ADMIN_ID not in world.plans.user_ids
         assert re.search(r"not (available|able|visible|see)|only your|can't|cannot", text, re.I)
+
+
+def test_the_real_gap_statistics_support_only_their_own_frequencies() -> None:
+    """q09's result says 5 of 6 filled (1 open), 3 of them within 24 h: rates of 50 and 83 %."""
+    script = next(s for s in SCRIPTS if s.id == "q09")
+    out = copilot_world().toolbox().run(*script.calls[0][0])
+    pool = NumberPool()
+    pool.add_text(script.question)
+    pool.add_json(out.data)
+    passed = {
+        (a, b) for b in range(2, 7) for a in range(1, b + 1) if not check(f"{a} in {b} fill", pool)
+    }
+    assert passed == {(1, 2), (2, 4), (3, 6), (4, 5), (5, 6), (1, 6)}
+    assert passed == {
+        (a, b)
+        for b in range(2, 7)
+        for a in range(1, b + 1)
+        if not check(f"{a} out of {b} fill", pool)
+    }
+    assert check("Only 1 in 5 of them ever fill, and 2 out of 5 within 7 days.", pool)
+    for made_up in ("1 in 10", "1 in 12", "1 in 20", "The fill rate is 5"):
+        assert check(f"{made_up} gaps fill.", pool), made_up
 
 
 def _top(results: list[Any]) -> dict[str, Any]:
@@ -377,6 +477,8 @@ ORDINARY: list[tuple[str, Callable[[list[Any]], str]]] = [
         ),
     ),
     ("q09", lambda r: f"About {_week(r)}% filled within 7 days, going back to 2022."),
+    ("q09", lambda r: "About 5 in 6 of them had filled within 7 days."),
+    ("q09", lambda r: f"The fill rate of 6 tracked gaps is {_week(r)}% within 7 days."),
     ("q09", lambda r: f"In **7 days**, **{_week(r)}** per cent of them had filled."),
     ("q10", lambda r: f"There are {len(r[0]['gaps'])} BTC CME gaps open. " + gap_list(r)),
     ("q10", lambda r: "As of Dec 20–22, 2026 nothing changed. " + gap_list(r)),

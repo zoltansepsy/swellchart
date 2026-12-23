@@ -1,5 +1,5 @@
 import type { ScenarioDetail, ScenarioEvent } from '@/features/scenarios/api'
-import { likelihoodText, statusLabel, triggerWord } from '@/features/scenarios/format'
+import { levelText, likelihoodText, statusLabel, triggerWord } from '@/features/scenarios/format'
 import { capitalize, formatBasis, formatWaveRefs } from '@/features/scenarios/notation'
 import type { Degree, Scenario, ScenarioStatus } from '@/lib/contract'
 import { formatPrice } from '@/lib/format'
@@ -100,7 +100,7 @@ export function describeChange(c: Change, degree: Degree, decimals: number): str
     case 'position':
       return capitalize(formatWaveRefs(c.to, degree))
     case 'invalidation':
-      return `Invalidation moved from ${formatPrice(c.from, decimals)} to ${formatPrice(c.to, decimals)}`
+      return `Invalidation moved from ${levelText(c.from, decimals)} to ${levelText(c.to, decimals)}`
     case 'targets':
       return 'Targets changed'
     case 'likelihood':

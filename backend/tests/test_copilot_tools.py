@@ -118,9 +118,86 @@ def test_gaps_default_to_unfilled(world: World) -> None:
     assert [g["id"] for g in got["gaps"]] == [4600]
 
 
-def test_gap_stats(world: World) -> None:
+def test_gap_stats_give_times_in_words(world: World) -> None:
     got = run(world, "get_gap_stats", {"instrument": "BTC@cme-continuous", "kind": "cme_session"})
-    assert got["groups"]
+    (group,) = got["groups"]
+    assert "size_buckets" not in got
+    assert group["median_time_to_fill"] == "20 hours"
+    assert "median_seconds" not in group
+    assert all("seconds" not in r for r in group["rates"])
+    longest = {r["horizon"]: r.get("longest_followed") for r in group["rates"]}
+    assert longest == {"24h": None, "7d": None, "30d": None, "90d": None, "to_date": "16.7 days"}
+
+
+@pytest.mark.parametrize(
+    ("seconds", "words"),
+    [
+        (0, "0 minutes"),
+        (60, "1 minute"),
+        (45 * 60, "45 minutes"),
+        (89 * 60, "89 minutes"),
+        (90 * 60, "1.5 hours"),
+        (72_000, "20 hours"),
+        (47 * 3600, "47 hours"),
+        (48 * 3600, "2 days"),
+        (1_440_000, "16.7 days"),
+        (2015 * 86_400, "2,015 days"),
+    ],
+)
+def test_durations(seconds: int, words: str) -> None:
+    assert tools._duration(seconds) == words
+
+
+def test_a_gap_beyond_an_invalidation_says_what_its_distance_is_from(world: World) -> None:
+    got = run(world, "list_scenarios", {"instrument": KEY, "timeframe": "1d"})
+    (gap,) = got["scenarios"][0]["invalidation"]["gaps_beyond"]
+    assert gap["distance_beyond_invalidation_pct"] == 0.0136
+    assert "distance_pct" not in gap
+    ladder = run(world, "get_analysis_summary", {"instrument": KEY})["invalidations"]
+    assert [g for level in ladder for g in level["gaps_beyond"]]
+    for level in ladder:
+        assert "distance_pct" in level  # from the latest price: the name stays
+        assert all("distance_pct" not in g for g in level["gaps_beyond"])
+    # Elsewhere a gap's distance is from the price, and keeps its name.
+    listed = run(world, "list_gaps", {"instrument": "BTC@cme-continuous"})
+    assert all("distance_pct" in g for g in listed["gaps"])
+
+
+def test_listed_gaps_give_their_age_and_fill_time_in_words(world: World) -> None:
+    args = {"instrument": "BTC@cme-continuous", "status": "filled"}
+    (gap,) = run(world, "list_gaps", args)["gaps"]
+    assert (gap["age"], gap["time_to_fill"]) == ("10 days", "10 days")
+    (open_gap, _) = run(world, "list_gaps", {"instrument": "BTC@cme-continuous"})["gaps"]
+    assert open_gap["age"] == "10 days"
+    assert "time_to_fill" not in open_gap
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("get_analysis_summary", {"instrument": KEY}),
+        ("get_scenario", {"id": "btc-1d-000001"}),
+        ("list_scenarios", {"instrument": KEY, "timeframe": "1d"}),
+        ("list_gaps", {"instrument": "BTC@cme-continuous", "status": "filled"}),
+        ("get_gap_stats", {"instrument": "BTC@cme-continuous"}),
+        ("get_trade_plan", {"id": 1}),
+        ("list_plans", {}),
+        ("get_candles", {"instrument": KEY, "timeframe": "1d"}),
+        ("compute_sizing", {"entry": 95_000, "stop": 93_500}),
+    ],
+)
+def test_no_tool_gives_the_model_seconds(world: World, name: str, args: object) -> None:
+    for node in _walk(run(world, name, args)):
+        assert not [k for k in node if "seconds" in k]
+
+
+def test_fees_say_they_hold_the_slippage(world: World) -> None:
+    sized = run(world, "compute_sizing", {"entry": 95_000, "stop": 93_500})
+    assert sized["fees_and_slippage_usd"] > 0
+    assert "fees_usd" not in sized
+    plan = run(world, "get_trade_plan", {"id": world.ids["trader_armed"]})
+    assert "fees_usd" not in json.dumps(plan)
+    assert "fees_and_slippage_usd" in json.dumps(plan)
 
 
 def test_errors(world: World) -> None:
@@ -316,3 +393,27 @@ def test_the_prompt_says_how_to_word_a_calibrated_figure() -> None:
     assert "name no confidence level" in said
     assert "Without that field, say relative likelihood." in said
     assert 'Say "relative likelihood" for uncalibrated confidence' in SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize("level", [0.0, -26_820.57])
+def test_an_invalidation_at_or_below_zero_is_no_number(world: World, level: float) -> None:
+    store = world.data.scenarios
+    assert isinstance(store, MemoryScenarioStore)
+    sid = "btc-1d-000001"
+    for key, s in list(store.snapshots.items()):
+        if s.id == sid:
+            moved = replace(s.invalidation, price=level)
+            store.snapshots[key] = replace(s, invalidation=moved)
+
+    one = run(world, "get_scenario", {"id": sid})
+    listed = run(world, "list_scenarios", {"instrument": KEY, "timeframe": "1d"})
+    summary = run(world, "get_analysis_summary", {"instrument": KEY})
+    shown = [one["scenario"], *one["history"], listed["scenarios"][0]]
+    shown += [s for t in summary["timeframes"] for s in t["scenarios"] if s["scenario_id"] == sid]
+    assert len(shown) >= 4
+    for scenario in shown:
+        inv = scenario["invalidation"]
+        assert inv["level"] == "no level above zero: price cannot break this count"
+        assert set(inv) == {"rule", "trigger", "level"}
+    assert sid not in {lv["scenario_id"] for lv in summary["invalidations"]}
+    assert listed["scenarios"][1]["invalidation"]["price"] > 0

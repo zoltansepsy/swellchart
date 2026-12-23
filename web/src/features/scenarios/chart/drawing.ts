@@ -3,8 +3,10 @@ import type { UTCTimestamp } from 'lightweight-charts'
 import type { Zone } from '@/features/chart/overlays/ZonePrimitive'
 import type { PriceTag, ReadoutLevel, Tone } from '@/features/chart/overlays/types'
 import {
+  hasLevel,
   inProgressIndex,
   likelihoodText,
+  NO_LEVEL,
   patternName,
   pctFrom,
   scenarioTitle,
@@ -128,19 +130,22 @@ export function buildDrawing(
   const tags: PriceTag[] = []
   const origin = highlighted && top ? levelStart(highlighted) : null
   if (highlighted && origin) {
-    invalidation = {
-      id: `scn|${highlighted.scenario_id}|inv`,
-      from: origin.time,
-      price: highlighted.invalidation.price,
-      label: 'Inv',
+    // A level at or below zero is no price: no line and no tag.
+    if (hasLevel(highlighted.invalidation.price)) {
+      invalidation = {
+        id: `scn|${highlighted.scenario_id}|inv`,
+        from: origin.time,
+        price: highlighted.invalidation.price,
+        label: 'Inv',
+      }
+      tags.push({
+        id: 'scn-inv',
+        price: highlighted.invalidation.price,
+        tone: 'invalidation',
+        label: 'Inv',
+        priority: 40,
+      })
     }
-    tags.push({
-      id: 'scn-inv',
-      price: highlighted.invalidation.price,
-      tone: 'invalidation',
-      label: 'Inv',
-      priority: 40,
-    })
     highlighted.targets.slice(0, MAX_TARGETS).forEach((t, i) => {
       const [a, b] = t.zone
       const low = Math.min(a, b)
@@ -216,7 +221,9 @@ export function summarySentence(
   const p = (n: number) => formatPrice(n, decimals)
   const parts = [
     `Wave count ${s.rank ?? 1} of ${total}: ${patternName(s.pattern).toLowerCase()} ${s.direction}, ${s.position}.`,
-    `Invalidation ${p(s.invalidation.price)} (${triggerWord(s.invalidation.trigger)}).`,
+    hasLevel(s.invalidation.price)
+      ? `Invalidation ${p(s.invalidation.price)} (${triggerWord(s.invalidation.trigger)}).`
+      : `Invalidation: ${NO_LEVEL}.`,
     ...s.targets
       .slice(0, MAX_TARGETS)
       .map((t, i) => `Target ${i + 1}: ${p(Math.min(...t.zone))} to ${p(Math.max(...t.zone))}.`),

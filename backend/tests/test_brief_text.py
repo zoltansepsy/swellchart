@@ -176,3 +176,15 @@ def test_a_long_message_stays_within_the_limit(n: int) -> None:
     assert shown == list(range(len(shown)))
     if len(shown) < n:
         assert f"More in the app: Market{len(shown)} " in body
+
+
+@pytest.mark.parametrize("level", [0.0, -26_820.57])
+def test_a_level_at_or_below_zero_is_said_in_words(level: float) -> None:
+    s = section()
+    counts = tuple(c.model_copy(update={"invalidation": level}) for c in s.facts.counts)
+    s = replace(s, facts=s.facts.model_copy(update={"counts": counts}))
+    body = render_brief(view(sections=(s,), gaps=(), plans=())).body
+    assert "62% · invalidation: no level above zero\n" in body
+    assert "invalid above" not in body
+    assert "superseded below" not in body
+    assert "26,820" not in body

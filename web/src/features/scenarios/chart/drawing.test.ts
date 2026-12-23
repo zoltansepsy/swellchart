@@ -65,6 +65,16 @@ describe('buildDrawing', () => {
     expect(d.tags).toEqual([])
   })
 
+  it.each([0, -26_820.57])('draws no invalidation at %d, and says why', (price) => {
+    const s: Scenario = { ...first, invalidation: { ...first.invalidation, price } }
+    const d = buildDrawing([s], s)
+    expect(d.invalidation).toBeNull()
+    expect(d.tags.map((t) => t.id)).toEqual(['scn-t0', 'scn-t1'])
+    expect(d.zones).not.toEqual([])
+    expect(summarySentence(s, 1, 2)).toContain('Invalidation: no level above zero.')
+    expect(summarySentence(s, 1, 2)).not.toContain('26,820')
+  })
+
   it('draws at most three targets and tags the edge nearer the wave start', () => {
     const s: Scenario = {
       ...first,

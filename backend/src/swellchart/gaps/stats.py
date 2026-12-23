@@ -28,9 +28,9 @@ from __future__ import annotations
 import bisect
 import math
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from swellchart.domain import Direction, GapKind, GapTier, Timeframe
 
@@ -102,7 +102,7 @@ class Survival:
         return self.steps[-1].seconds if self.steps else None
 
     def survival_at(self, seconds: int) -> float:
-        i = bisect.bisect_right([s.seconds for s in self.steps], seconds)
+        i = bisect.bisect_right(self.steps, seconds, key=lambda s: s.seconds)
         return self.steps[i - 1].survival if i else 1.0
 
     def defined_at(self, seconds: int) -> bool:
@@ -139,20 +139,24 @@ class Survival:
 
 def kaplan_meier(observations: Iterable[Observation]) -> Survival:
     fills: dict[int, int] = defaultdict(int)
-    cens: dict[int, int] = defaultdict(int)
-    n = 0
+    censored: dict[int, int] = defaultdict(int)
     for o in observations:
-        n += 1
-        (fills if o.filled else cens)[o.seconds] += 1
-    at_risk = n
+        (fills if o.filled else censored)[o.seconds] += 1
+    return _survival(fills, censored)
+
+
+def _survival(fills: Mapping[int, int], censored: Mapping[int, int]) -> Survival:
+    """The curve from the number of fills and of censorings at each time."""
+    filled = sum(fills.values())
+    n = at_risk = filled + sum(censored.values())
     s = 1.0
     steps: list[Step] = []
-    for t in sorted(fills.keys() | cens.keys()):
-        d, c = fills.get(t, 0), cens.get(t, 0)
+    for t in sorted(fills.keys() | censored.keys()):
+        d, c = fills.get(t, 0), censored.get(t, 0)
         s *= 1.0 - d / at_risk
         steps.append(Step(t, at_risk, d, c, s))
         at_risk -= d + c
-    return Survival(n, sum(fills.values()), tuple(steps))
+    return Survival(n, filled, tuple(steps))
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,37 +248,50 @@ def group_stats(
     with_curve: bool = False,
 ) -> GroupedStats:
     dims = set(group_by)
+    by_instrument, by_kind = "instrument" in dims, "kind" in dims
+    by_tier, by_tf = "tier" in dims, "tf" in dims
+    by_direction, by_bucket = "direction" in dims, "size_bucket" in dims
+    need_bucket = by_bucket or size_buckets is not None
     untracked = 0
-    groups: dict[StatsKey, list[Observation]] = defaultdict(list)
-    missing: dict[StatsKey, int] = defaultdict(int)
+    # The loop runs once per gap: plain tuples as keys, and the times counted as they come.
+    groups: dict[tuple[Any, ...], tuple[dict[int, int], dict[int, int]]] = {}
+    missing: dict[tuple[Any, ...], int] = defaultdict(int)
     for r in rows:
-        bucket = size_bucket(r.size, bounds)
-        if size_buckets is not None and bucket not in size_buckets:
-            continue
-        key = StatsKey(
-            r.instrument_id if "instrument" in dims else None,
-            r.kind if "kind" in dims else None,
-            r.tier if "tier" in dims else None,
-            r.tf if "tf" in dims else None,
-            r.direction if "direction" in dims else None,
-            bucket if "size_bucket" in dims else None,
+        bucket = None
+        if need_bucket:
+            bucket = size_bucket(r.size, bounds)
+            if size_buckets is not None and bucket not in size_buckets:
+                continue
+        key = (  # in the order of StatsKey's fields
+            r.instrument_id if by_instrument else None,
+            r.kind if by_kind else None,
+            r.tier if by_tier else None,
+            r.tf if by_tf else None,
+            r.direction if by_direction else None,
+            bucket if by_bucket else None,
         )
         if not r.tracked:
             untracked += 1
             missing[key] += 1
             continue
-        groups[key].append(Observation(max(0, r.seconds), r.filled))
+        times = groups.get(key)
+        if times is None:
+            times = groups[key] = ({}, {})
+        at = times[0] if r.filled else times[1]
+        seconds = r.seconds if r.seconds > 0 else 0
+        at[seconds] = at.get(seconds, 0) + 1
+    keys = {StatsKey(*key): key for key in groups.keys() | missing.keys()}
     out: list[GroupStats] = []
-    for key in sorted(groups.keys() | missing.keys(), key=_sort_key):
-        s = kaplan_meier(groups.get(key, ()))
+    for named in sorted(keys, key=_sort_key):
+        s = _survival(*groups.get(keys[named], ({}, {})))
         out.append(
             GroupStats(
-                key,
+                named,
                 s,
                 fill_rates(s),
                 s.median_seconds(),
                 s.curve() if with_curve else None,
-                missing.get(key, 0),
+                missing.get(keys[named], 0),
             )
         )
     return GroupedStats(out, untracked)

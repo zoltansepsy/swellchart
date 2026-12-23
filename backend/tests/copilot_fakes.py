@@ -32,7 +32,7 @@ from tests.conftest import (
 from tests.data_fakes import BINANCE, CME_BTC, MemoryCandleStore, minute_bars
 from tests.gap_read_fakes import MemoryGapReader, gap_row
 from tests.nest_fakes import seed_set, snap
-from tests.plan_fakes import draft
+from tests.plan_fakes import btc_draft
 from tests.wave_fakes import T0
 
 NOW = T0 + timedelta(days=200)
@@ -168,7 +168,7 @@ def _gaps() -> MemoryGapReader:
 
 
 def _plan(plans: MemoryPlanStore, user: Any, name: str, status: PlanStatus) -> int:
-    d = draft()
+    d = btc_draft(NOW - timedelta(hours=1))
     d = replace(d, scenario=replace(d.scenario, id=name))
     applied = plans.apply(user, [], [d], NOW, None)
     plan_id = applied.inserted[0]

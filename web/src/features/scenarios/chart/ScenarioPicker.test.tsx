@@ -48,6 +48,12 @@ describe('ScenarioPicker', () => {
     expect(radios[1]).toHaveAccessibleName(/^Count 2, zigzag/)
   })
 
+  it('says there is no level when the invalidation is at or below zero', () => {
+    const low = { ...all[0]!, invalidation: { ...all[0]!.invalidation, price: 0 } }
+    render(<ScenarioPicker state={state({ highlighted: low })} decimals={2} />)
+    expect(screen.getByText(/Inv: no level above zero/)).toBeInTheDocument()
+  })
+
   it('arrow keys move to the next count and select it', async () => {
     const { rerender } = render(<ScenarioPicker state={state()} decimals={2} />)
     await userEvent.tab()

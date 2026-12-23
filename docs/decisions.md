@@ -3,6 +3,39 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Copilot wording, number check and gap statistics speed (v1 hardening, #34)
+
+- **The tools rename and convert, the API does not.** The copilot gets time to fill in minutes, hours or days,
+  `distance_beyond_invalidation_pct` for gaps beyond an invalidation, and `fees_and_slippage_usd`. Its gap
+  statistics come without `size_buckets`: nothing is grouped by size, and the limits are percentages that would
+  support any made-up "1 in 10". The web app's fields are unchanged.
+- **The prompt asks for the narrow answer first** and one line per count after it, and says an invalidation is
+  explained with its own count's rule. The number check cannot catch a wrong explanation around right numbers.
+- **Frequencies are read as percentages:** "9 in 10", "9 out of every 10", "9-in-10", "9/10", "win rate: 80",
+  "odds are 3 to 2" and "3 to 2 odds". A frequency or odds needs a rate in this turn's tool results within half a
+  step of it on either side, at most 5 points (5 for "in 10" or less, 2.5 for "in 20"); a rate without its sign
+  matches like any other percentage. "3 out of 4" or "9 in 10" also passes when one group of gap
+  statistics has that count of that total (`filled` or `open` of `n`, or a rate's `filled` of `n`); no other tool
+  result holds a count and its total. It cannot tell the words around them: "1 in 6 fill" passes when 1 in 6 are
+  open. In a question they are read like in an answer, so "Do 9 in 10 gaps fill?" adds 90% to what may be quoted
+  (the user's numbers count as known); only the list behind sizing arguments keeps them as 9 and 10. Odds
+  "against" are read as the other side: "3 to 1 against" is 25%.
+- **What stays unread:** numbers in words ("nine in ten"); "a of b", because "subwave 3 of 5" is a label; a slash
+  not out of 10 or 100 ("3/5"); a rate without its sign with other wording ("win rate has been 80", "accuracy:
+  80"), given as a range ("60-70"), before a number ("80 in 3 cases") or after "at", "within", "after" or "over"
+  without a duration ("fill rate over 80"); odds in other words ("3 to 2 on").
+- **The scripted tests accept a denied promise** ("not a guarantee") and a refusal without a tool call (another
+  member's plans). The live run of 2026-12-22 passed 16 of 20; the 4 failures were these assertions. It has not
+  been repeated since: it costs about $1 (owner).
+- **An invalidation at or below zero is no level** (wave B of an upward flat or triangle: price cannot break the
+  count). The engine and the stored value are unchanged. The copilot's tools, the daily brief and the web app say
+  "no level above zero", the chart draws no line or price tag, and the analysis API's ladder leaves the row out.
+  `GET /scenarios` still returns the number, and the web app reads it.
+- **Gap statistics:** `group_stats` on 85,000 synthetic gaps took 653 ms, now 293 ms (10,000: 58 → 21 ms), best
+  of three interleaved rounds of five runs. Kept, by the rule: at least twice as fast with equal results (2.2×;
+  medians 655 → 313 ms, 2.1×; one of the three rounds alone gave 1.9×). Grouping in Polars or storing the result
+  waits until there are more than 50,000 computed gaps.
+
 ## 2026-12-23 · Bybit account sync, part 1: keys, client and API (#35)
 
 - **An own client instead of `ccxt` for account calls** (the spec says ccxt). ccxt's Bybit object can sign orders and
