@@ -199,6 +199,53 @@ members share them: one call per market and 15-minute bar at which someone's bri
 In production, apply `20261222002800_daily_brief.sql` with `supabase db push --include-all` as soon
 as this code is deployed: until then the brief job logs an error every minute and sends nothing.
 
+## Bybit account
+
+Each member can connect their own Bybit account with a **read-only** API key (spec: Bybit account
+sync). The API seals the key with a public key and cannot read it back; only the worker holds the
+private half. The worker then checks the key at start and every 5 minutes, reads equity, positions,
+stops, fills and fees, listens to Bybit's private stream and alerts. Swellchart never places,
+changes or cancels an order. Only the global site (`api.bybit.com`) is supported.
+
+| Variable | Where | What |
+|---|---|---|
+| `BYBIT_KEY_SEAL_PUBLIC_KEY` | API only | seals members' keys; unset: none can be connected |
+| `BYBIT_KEY_SEAL_PRIVATE_KEY` | worker only, **never the API** | opens them; unset: the sync is off |
+| `WORKER_OUTBOUND_IPS` | API only | the worker's static addresses, a JSON list, shown to members |
+
+Without the private key the worker logs `Bybit account sync off` and runs as before. A change of
+the sealing keys makes every member connect again.
+
+### Turning it on
+
+1. Railway › worker › Settings › Networking: enable Static Outbound IPs, note **every** address and
+   redeploy. The worker now calls every exchange from a new address: watch the market feeds for an
+   hour.
+2. On your own computer run `cd backend && uv run swellchart-admin bybit keygen`. Put the private
+   value in the worker's variables and your password manager, the public value in the API's, with
+   `WORKER_OUTBOUND_IPS`.
+3. Deploy the worker first (its log says `Bybit account sync on`), then the API.
+4. At Bybit, create a **system-generated** API key: **Read-Only**, bound to every address of step 1,
+   with reading of orders and positions of the unified account and nothing else. No withdrawal, no
+   transfers.
+5. Connect it: `uv run swellchart-admin bybit connect <user id>` with the API's `DATABASE_URL` and
+   public key (the Settings screen comes with #37).
+6. Within a minute `uv run swellchart-admin bybit status <user id>` says `ok`, with every check
+   passed. `missing_permission`: the worker's log names the refused path; add only the matching read
+   permission.
+
+### First connection: what to check
+
+- Equity, each position's size, entry, stop and liquidation price, and the last fills match Bybit's
+  app. Margin mode is `isolated`.
+- Moving a stop at Bybit changes the stored one within about 10 seconds. Do not remove a stop to
+  test the alert.
+- A search of the API's and the worker's logs for the first 6 characters of the key finds nothing.
+- A second read-only key **without** a bound address ends as `stopped / ip_not_bound`. Delete it at
+  Bybit and connect the right one again. **Never test with a key that can trade.**
+- The worker's log shows no `unreadable nextPageCursor`: Bybit's documentation does not say how the
+  last page of a list looks.
+
 ## Railway services
 
 The three services build the same image from `backend/`. The API and the worker are connected to

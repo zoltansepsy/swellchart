@@ -36,6 +36,35 @@ Newest first. Each entry says what was decided, why, and what would change it.
   medians 655 → 313 ms, 2.1×; one of the three rounds alone gave 1.9×). Grouping in Polars or storing the result
   waits until there are more than 50,000 computed gaps.
 
+## 2026-12-23 · Bybit account sync, part 2: sync and alerts (#35)
+
+- **Stream messages only trigger a REST read**; their content is not stored. One parser, and a lost or repeated message
+  cannot leave wrong rows. Cost: a change shows after about 3-5 s, up to 30 s for an account with constant changes.
+- **Rounds run in seconds 30-55 of a minute**, away from the live market polls that share the address.
+- **One snapshot row an hour**, rewritten by each read. Snapshots and unmatched fills are kept 400 days, account events 30.
+- **The first sync reads 7 days of fills**, the most one Bybit request covers. A round reads about 60 pages; the rest
+  follows in the next.
+- **"Stop" is where the whole position is closed.** Partial stops add up; if they do not cover it, the furthest one is
+  kept with the quantity covered. A trailing stop counts as protection, but has no price.
+- **`MmRateClose` is not a stop:** it closes on the account's margin rate, not at a price the member chose.
+- **`MovePosition` and stock-split executions** stay `other`: stored as fills, they start, change and close nothing
+  (positions come from the position list alone).
+- **"No stop" waits 2 minutes** and needs a new episode to repeat. "Near liquidation" fires within 5% of the liquidation
+  price and re-arms beyond 6%.
+- **Key-refused and near-liquidation alerts ignore quiet hours.** The spec says so only for feeds and the heartbeat.
+- **No switches for the account alerts yet.** They follow the spec's defaults; #37 adds the settings with their fields.
+- **Account sync uses at most 2 of the worker's 5 database connections**, with a 5 s lock and 10 s statement timeout,
+  so the market jobs always have the rest.
+- **The worker logs an unexpected error's type and lines, not its text:** a database error can quote a row, amounts
+  included.
+- **A new key that fails is retried after 20 s only three times**, then like any other (60, 120, 300 s).
+- **An empty page that repeats its cursor stays an error.** The round fails as `unexpected_answer` and the log names the
+  path. Check how Bybit ends a list at the first real connection.
+- **A sealing key that does not match deletes the stored keys** (`stopped / sealing_key_changed`). Set the worker's
+  private key before the API's public key, and never paste another pair's.
+- **Static addresses on Railway may be shared** with other customers, so binding narrows who could use a stolen key but
+  does not prove it is us.
+
 ## 2026-12-23 · Bybit account sync, part 1: keys, client and API (#35)
 
 - **An own client instead of `ccxt` for account calls** (the spec says ccxt). ccxt's Bybit object can sign orders and
