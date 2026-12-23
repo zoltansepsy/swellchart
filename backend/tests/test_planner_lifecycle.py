@@ -13,6 +13,7 @@ from swellchart.domain import Direction, EntryKind, Pattern, PlanStatus, Scenari
 from swellchart.planner.lifecycle import (
     NOTE,
     Advance,
+    JournalEntry,
     PlanConflict,
     StoredPlan,
     advance,
@@ -23,6 +24,7 @@ from swellchart.planner.lifecycle import (
     journal_status,
     level_bar,
     management_hints,
+    status_without_match,
 )
 from swellchart.planner.plans import PlanTarget, Price2, order_end
 from swellchart.waves.position import Zone
@@ -381,3 +383,25 @@ def test_a_moving_entry_has_a_hint_to_move_the_order() -> None:
         "Until it fills, move the order to the new entry at every bar close."
     )
     assert hints[1:] == management_hints(Side.LONG)
+
+
+def entry(*, taken: bool = True, exit_: float | None = None, matched: bool = False) -> JournalEntry:
+    return JournalEntry(1, taken, 100.0 if taken else None, exit_, None, MADE, matched)
+
+
+@pytest.mark.parametrize(
+    ("entries", "armed", "late", "status"),
+    [
+        ([entry(exit_=110.0)], False, False, PlanStatus.CLOSED),
+        ([entry()], False, True, PlanStatus.TAKEN),
+        ([entry(matched=True, exit_=110.0)], False, True, PlanStatus.EXPIRED),
+        ([entry(taken=False)], True, False, PlanStatus.ARMED),
+        ([entry(matched=True)], False, False, PlanStatus.PROPOSED),
+    ],
+)
+def test_the_status_without_a_match(
+    entries: list[JournalEntry], armed: bool, late: bool, status: PlanStatus
+) -> None:
+    plan = replace(stored(PlanStatus.TAKEN), armed_at=MADE if armed else None)
+    now = plan.draft.expires_at if late else plan.draft.expires_at - HOUR
+    assert status_without_match(plan, entries, now) is status

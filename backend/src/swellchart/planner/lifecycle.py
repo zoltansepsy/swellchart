@@ -8,6 +8,7 @@ from the API (`dismiss_status`, `journal_status`). Pure functions: no I/O, no cl
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -24,7 +25,7 @@ from swellchart.waves.snapshot import Snapshot
 OPEN = (PlanStatus.PROPOSED, PlanStatus.ARMED)
 GUARDED = (PlanStatus.ARMED, PlanStatus.TAKEN)  # summed by the portfolio guard
 NOTE = "Analysis, not advice: Swellchart suggests and never places orders."
-PlanEventKind = Literal["proposed", "armed", "expired", "dismissed", "taken", "closed"]
+PlanEventKind = Literal["proposed", "armed", "expired", "dismissed", "taken", "closed", "reopened"]
 # Expiry reasons that are about the trade itself, not about the count that offered it: a
 # triangle thrust that ended for one of them is not planned again from another count.
 BAR_LIMIT = "bar limit reached"
@@ -56,6 +57,7 @@ class JournalEntry:
     exit_price: float | None
     notes: str | None
     created_at: datetime
+    from_fills: bool = False  # written by confirming a match with the account's fills
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +212,21 @@ def journal_status(status: PlanStatus, *, taken: bool, exit_price: float | None)
     if status in (PlanStatus.TAKEN, PlanStatus.CLOSED):
         raise PlanConflict("This plan is marked taken")
     return status
+
+
+def status_without_match(
+    plan: StoredPlan, entries: Sequence[JournalEntry], now: datetime
+) -> PlanStatus:
+    """The status of a plan whose match was taken back: what its other entries say, else where its
+    life stands. An open one is judged again by the worker at the next bar close."""
+    by_hand = [e for e in entries if e.taken and not e.from_fills]
+    if any(e.exit_price is not None for e in by_hand):
+        return PlanStatus.CLOSED
+    if by_hand:
+        return PlanStatus.TAKEN
+    if now >= plan.draft.expires_at:
+        return PlanStatus.EXPIRED
+    return PlanStatus.ARMED if plan.armed_at is not None else PlanStatus.PROPOSED
 
 
 def management_hints(side: Side, *, moving: bool = False) -> list[str]:
