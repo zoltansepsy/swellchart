@@ -23,6 +23,7 @@ function instrument(
     multiplier,
     feed_status: 'live',
     last_bar_close: LAST_BAR,
+    delay_seconds: null,
   }
 }
 
@@ -46,6 +47,15 @@ export function withStale(keys: string[], list: Instrument[] = instruments): Ins
   return list.map((i) =>
     keys.includes(i.key) ? { ...i, feed_status: 'stale', last_bar_close: STALE_LAST_BAR } : i,
   )
+}
+
+/** A copy of the instruments whose data arrives late. */
+export function withDelay(
+  keys: string[],
+  seconds = 28_800,
+  list: Instrument[] = instruments,
+): Instrument[] {
+  return list.map((i) => (keys.includes(i.key) ? { ...i, delay_seconds: seconds } : i))
 }
 
 export const events: EventRow[] = [

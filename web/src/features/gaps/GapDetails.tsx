@@ -16,7 +16,12 @@ import {
 } from '@/features/gaps/format'
 import { KindBadge, StatusLabel } from '@/features/gaps/ledger/parts'
 import { chartBlocker, useShowGapOnChart } from '@/features/gaps/showOnChart'
-import { instrumentName, useInstruments } from '@/features/instruments/instruments'
+import {
+  delayText,
+  instrumentName,
+  useInstruments,
+  venueLabel,
+} from '@/features/instruments/instruments'
 import { formatClock, formatPct, formatPrice } from '@/lib/format'
 import type { Gap } from '@/lib/gaps'
 import { useUi } from '@/stores/ui'
@@ -68,6 +73,7 @@ export function GapDetails({ id }: { id: string }) {
   const decimals = decimalsFor(g.instrument, instruments)
   const price = (n: number | null) => formatPrice(n, decimals)
   const market = instruments.find((i) => i.key === g.instrument)
+  const delay = market ? delayText(market) : null
   const spot = g.spot_equivalent
   const fvg = g.kind === 'fvg'
   const blocker = chartBlocker(g)
@@ -84,6 +90,12 @@ export function GapDetails({ id }: { id: string }) {
           {g.tier === 'primary' ? 'Primary' : 'Minor'}
           {fvg && g.tf ? ` · ${g.tf}` : ''}
         </p>
+        {market && delay && market.last_bar_close && (
+          <p className="text-xs text-muted-foreground">
+            {venueLabel(market.venue)} data arrives {delay} late: fill and distance are as of{' '}
+            {formatClock(market.last_bar_close)}.
+          </p>
+        )}
       </header>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
         <Row label={fvg ? 'Fill target' : 'Fill target (CME level)'}>{price(g.fill_target)}</Row>

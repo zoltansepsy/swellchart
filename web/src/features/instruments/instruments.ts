@@ -46,6 +46,17 @@ export function pickInstrument(current: string | null, list: readonly Instrument
   return list[0]!.key
 }
 
+/**
+ * "about 8 h" for a market whose data arrives an hour or more late, else null. The field may be
+ * missing for some minutes while the API is older than the app.
+ */
+export function delayText(i: { delay_seconds?: Instrument['delay_seconds'] }): string | null {
+  const seconds = i.delay_seconds
+  return typeof seconds === 'number' && seconds >= 3600
+    ? `about ${Math.round(seconds / 3600)} h`
+    : null
+}
+
 export function staleInstruments(list: readonly Instrument[] | undefined): Instrument[] {
   return list?.filter((i) => i.feed_status === 'stale') ?? []
 }

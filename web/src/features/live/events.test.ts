@@ -124,3 +124,30 @@ describe('describeEvent for plans', () => {
     })
   })
 })
+
+describe('describeEvent for gaps', () => {
+  const at = '2026-12-01T02:11:00Z'
+  const gap = (payload: Record<string, unknown>): EventRow => ({
+    id: 20,
+    ts: '2026-12-01T10:11:00Z',
+    type: 'gap',
+    ref_id: '3',
+    user_id: null,
+    payload: { summary: 'Gap.', ...payload },
+  })
+
+  it.each([
+    ['filled', 'filled_at', 'Filled'],
+    ['partial', 'entered_at', 'Entered'],
+    ['formed', 'formed_at', 'Formed'],
+  ])('says when a %s gap happened', (action, field, verb) => {
+    const detail = describeEvent(gap({ action, [field]: at })).detail
+    expect(detail).toMatch(new RegExp(`^Gap\\. ${verb} 1 Dec \\d\\d:11\\.$`))
+  })
+
+  it('adds nothing without a time or for another change', () => {
+    expect(describeEvent(gap({ action: 'filled' })).detail).toBe('Gap.')
+    expect(describeEvent(gap({ action: 'filled', filled_at: 'soon' })).detail).toBe('Gap.')
+    expect(describeEvent(gap({ action: 'revised', formed_at: at })).detail).toBe('Gap.')
+  })
+})

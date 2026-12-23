@@ -18,6 +18,8 @@ export interface Instrument {
   /** null: no live feed recorded yet. */
   feed_status: FeedState | null
   last_bar_close: string | null
+  /** How late the source is; null for an exchange feed or no feed. */
+  delay_seconds: number | null
 }
 
 export interface Candle {
@@ -47,4 +49,6 @@ export interface FeedHealthEvent {
   status: FeedState
   last_bar_close: string
   since: string
+  /** Not in events written before the delay was recorded. */
+  delay_seconds?: number | null
 }

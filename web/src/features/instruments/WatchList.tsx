@@ -3,7 +3,7 @@ import { AlertTriangle, Eye } from 'lucide-react'
 import { EmptyState } from '@/components/EmptyState'
 import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton } from '@/components/Skeletons'
-import { instrumentLabel, useInstruments } from '@/features/instruments/instruments'
+import { delayText, instrumentLabel, useInstruments } from '@/features/instruments/instruments'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
@@ -25,6 +25,7 @@ export function WatchList({ onSelect }: { onSelect?: (key: string) => void }) {
         <ul aria-label="Watchlist" className="flex flex-col gap-0.5 p-2">
           {list.map((i) => {
             const selected = i.key === current
+            const delay = delayText(i)
             return (
               <li key={i.key}>
                 <button
@@ -47,7 +48,10 @@ export function WatchList({ onSelect }: { onSelect?: (key: string) => void }) {
                   )}
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="price font-medium">{i.symbol}</span>
-                    <span className="text-xs text-muted-foreground">{instrumentLabel(i)}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {instrumentLabel(i)}
+                      {delay && ` · ${delay} late`}
+                    </span>
                   </span>
                   {i.feed_status === 'stale' && (
                     <span className="flex items-center gap-1 text-xs">

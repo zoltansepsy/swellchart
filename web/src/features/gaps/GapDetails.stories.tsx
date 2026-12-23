@@ -3,15 +3,25 @@ import type { QueryClient } from '@tanstack/react-query'
 import { GapDetails } from '@/features/gaps/GapDetails'
 import { gapKeys, GapNotFoundError } from '@/features/gaps/api'
 import type { Gap } from '@/lib/gaps'
-import { resetStores } from '@/test/fixtures'
+import type { Instrument } from '@/lib/market'
+import { resetStores, withDelay } from '@/test/fixtures'
 import { fixtureGap, gapPage, seedGapQueries } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
 import { seedError } from '@/test/seed'
 import preview from '../../../.storybook/preview'
 
-function Frame({ gap, seed }: { gap?: Gap; seed?: (c: QueryClient) => void }) {
+function Frame({
+  gap,
+  seed,
+  instruments,
+}: {
+  gap?: Gap
+  seed?: (c: QueryClient) => void
+  instruments?: Instrument[]
+}) {
   return (
     <Providers
+      instruments={instruments}
       seed={(c) => {
         seedGapQueries(c)
         if (gap) c.setQueryData(gapKeys.list({ limit: 1 }), gapPage([gap]))
@@ -32,6 +42,13 @@ const meta = preview.meta({
 })
 
 export const CmeGap = meta.story({ render: () => <Frame gap={fixtureGap({ id: 1 })} /> })
+
+export const DelayedMarket = meta.story({
+  name: 'Delayed market',
+  render: () => (
+    <Frame gap={fixtureGap({ id: 1 })} instruments={withDelay(['BTC@cme-continuous'])} />
+  ),
+})
 
 export const PartialFill = meta.story({
   render: () => (

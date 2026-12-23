@@ -28,6 +28,18 @@ describe('StaleDataBanner', () => {
     )
   })
 
+  it('says what delay is normal for a late source', () => {
+    render(
+      <StaleDataBanner
+        feeds={[{ name: 'BTC', lastBarClose: null, delay: 'about 8 h' }]}
+        disconnected={false}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'BTC: no new bars. This data normally arrives about 8 h late. Alerts that depend on it are paused.',
+    )
+  })
+
   it('handles a missing time and several feeds', () => {
     const { rerender } = render(
       <StaleDataBanner feeds={[{ name: 'ES', lastBarClose: null }]} disconnected={false} />,

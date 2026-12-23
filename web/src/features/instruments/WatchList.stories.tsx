@@ -1,5 +1,5 @@
 import preview from '../../../.storybook/preview'
-import { resetStores, withStale } from '@/test/fixtures'
+import { resetStores, withDelay, withStale } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { useUi } from '@/stores/ui'
 import { WatchList } from './WatchList'
@@ -24,6 +24,14 @@ const meta = preview.meta({
 export const Loaded = meta.story({
   render: () => (
     <Providers instruments={withStale(['BTC@cme-continuous'])}>
+      <WatchList />
+    </Providers>
+  ),
+})
+export const DelayedMarket = meta.story({
+  name: 'Delayed market',
+  render: () => (
+    <Providers instruments={withDelay(['BTC@cme-continuous'])}>
       <WatchList />
     </Providers>
   ),

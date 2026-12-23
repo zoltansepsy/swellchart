@@ -11,6 +11,14 @@ const meta = preview.meta({
 export const OneFeed = meta.story({
   args: { feeds: [{ name: 'BTC · CME continuous', lastBarClose: '2026-12-21T13:58:00Z' }] },
 })
+export const DelayedFeed = meta.story({
+  name: 'Delayed feed',
+  args: {
+    feeds: [
+      { name: 'BTC · CME continuous', lastBarClose: '2026-12-21T13:58:00Z', delay: 'about 8 h' },
+    ],
+  },
+})
 export const ManyFeeds = meta.story({
   args: {
     feeds: [
