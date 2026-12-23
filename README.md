@@ -410,8 +410,9 @@ crypto feeds. Without a key the worker logs "CME polling off" and `swellchart-da
 Every product costs money at Databento; an inactive one costs nothing, has no feed status and raises no
 alert. On pay-as-you-go the data ends 8 hours before now. A feed is healthy as long as it has everything the
 source offers (`data.cme_max_delay_hours`, 8), and the app says how late the data is. Both settings are read
-when the worker starts. Migration `20261223000200` must be applied to production as soon as this code is
-deployed: `/instruments`, the worker's feed checks and the daily brief fail until it is in.
+when the worker starts. Apply migration `20261223000200` to production before the merge
+of this code or right at it, not after the deployment: `/instruments`, the worker's feed checks and the daily
+brief fail until the column is there (the code that ran before ignores it).
 
 What is stored, from 2017-12-01 (BTC from 2017-12-17):
 
@@ -450,6 +451,9 @@ to the expected price, so buying something twice stops early. It may be raised, 
 fresh `--estimate` explains why; above $80 ask the owner. `--max-cost 3`
 limits one part; the lower limit wins. Do not add products or keys to the loop, and run one backfill at a time.
 
+These figures are Databento's `get_cost` estimates, not the bill. After the first part, compare "spent so far"
+with the usage shown in Databento's portal, and stop if they differ clearly.
+
 It is about 4.6 million 1m rows (contracts and continuous series), roughly 800 MB if they were all in
 Postgres at once. So it is loaded in nine parts, with the archive run between them: each part adds about 90
 to 150 MB, and the archive moves it to Storage. 15m to 1w bars stay (about 100 to 150 MB in the end).
@@ -467,7 +471,9 @@ to 150 MB, and the archive moves it to Storage. 15m to 1w bars stay (about 100 t
    ```
 
    Record the exact total in `docs/decisions.md`. Above $20: find out why before raising `--max-total`; above $80: stop and ask the owner.
-3. Buy and store it in parts. Every end is a Monday, because the archive deletes whole weeks:
+3. Buy and store it in parts. Every end is a Monday, because the archive deletes whole weeks. The newest part
+   is the largest and may need a higher `--max-cost` than 3 (it stops with exit code 3 before buying); its
+   price is free to see: `cme backfill BTC@cme-continuous --start 2025-12-29 --estimate`.
 
    ```sh
    (set -e
@@ -487,8 +493,9 @@ to 150 MB, and the archive moves it to Storage. 15m to 1w bars stay (about 100 t
    download and saving its progress is bought again (about 3 cents). Never use `--restart` or another `--start`.
    "another archive run is in progress" (the nightly one, 03:30 UTC): wait and run the loop again.
    **Exit code 3**: a limit would be passed; the command stopped before buying, and keeps the weeks it already
-   stored. Stop there, compare "spent so far" with a fresh `--estimate`, and raise a limit only when that explains why (never
-   `--max-total` above the approved $80 without asking the owner).
+   stored. Stop there. "spent so far" plus a fresh `--estimate` (which prices only what is left) is what the
+   whole purchase will cost: raise a limit only when that explains why, and never `--max-total` above the
+   approved $80 without asking the owner.
    **Do not run the loop again once the key is on the worker** (step 6): the live poll does not move the
    backfill's progress, so the last command would buy the polled days a second time.
 5. When all parts are in:
@@ -506,7 +513,14 @@ to 150 MB, and the archive moves it to Storage. 15m to 1w bars stay (about 100 t
    Compare with the seed list under Gaps › Statistics (`GET /gaps/reconciliation`). Not earlier: with no 1m
    bars left in Postgres after an old part, `gaps history` and `gaps fills` say "no 1m data, nothing to do".
 6. Set `DATABENTO_API_KEY` on the **worker** within 3 days (the poll catches up 3 days at most) and check
-   `cme status`: `feed live, data about 8 h late`.
+   `cme status`: `feed live, data about 8 h late`. If the key is set more than 3 days after the last part,
+   first run the loop's last two commands again. Once the feed is live, run these again (free): session
+   breaks between the end of the first `gaps history` and the worker's first poll are scanned by neither.
+
+   ```sh
+   uv run swellchart-data gaps history BTC@cme-continuous
+   uv run swellchart-data gaps fills BTC@cme-continuous
+   ```
 
 Bitcoin's spike check reads Binance's and Bybit's minutes from Postgres. The crypto history is loaded and
 archived before the CME history, so CME minutes older than 90 days are **not** spike-checked against the

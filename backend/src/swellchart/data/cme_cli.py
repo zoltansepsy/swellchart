@@ -4,7 +4,7 @@ DATABENTO_API_KEY except for `status`).
     uv run swellchart-data cme check                 # costs cents: tick sizes, latest bars
     uv run swellchart-data cme backfill --estimate   # free: what the history would cost
     uv run swellchart-data cme backfill --max-cost 60
-    uv run swellchart-data cme backfill BTC@cme-continuous --max-total 16
+    uv run swellchart-data cme backfill BTC@cme-continuous --max-total 20
     uv run swellchart-data cme backfill ES@cme-continuous --start 2026-01-01
     uv run swellchart-data cme status
 
