@@ -44,6 +44,13 @@ class Env(BaseSettings):
     # The web app's origin, for the links in alerts (https://app.example.com). The worker only.
     web_app_url: str | None = None
 
+    # Bybit account sync (M9, `swellchart.account`). The API seals members' keys with this; only
+    # the worker can open them, with the private half in `WorkerSecrets`. Unset or empty: no key
+    # can be taken. The pair comes from `swellchart-admin bybit keygen`.
+    bybit_key_seal_public_key: str | None = None
+    # API only: the worker's static outbound addresses (a JSON list), for members' IP binding.
+    worker_outbound_ips: list[str] = Field(default_factory=list)
+
     # Dead-man's-switch URL the worker pings every minute (for example Healthchecks.io).
     healthcheck_ping_url: str | None = None
 
@@ -61,6 +68,15 @@ class Env(BaseSettings):
         if self.supabase_jwt_issuer:
             return self.supabase_jwt_issuer
         return f"{self.supabase_url.rstrip('/')}/auth/v1" if self.supabase_url else None
+
+
+class WorkerSecrets(BaseSettings):
+    """What only the worker may load, apart from `Env` so that no other process ever holds it."""
+
+    model_config = Env.model_config
+
+    # Opens members' Bybit keys. Unset or empty: account sync is off.
+    bybit_key_seal_private_key: SecretStr | None = None
 
 
 @lru_cache

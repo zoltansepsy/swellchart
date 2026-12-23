@@ -22,6 +22,7 @@ dependencies = [
     # Time zone data for zoneinfo, which slim container images lack.
     "tzdata>=2026.1",
     "uvicorn[standard]>=0.58.0",
+    "pynacl>=1.6.2",
 ]
 
 [project.scripts]

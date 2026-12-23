@@ -3,6 +3,46 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Bybit account sync, part 1: keys, client and API (#35)
+
+- **An own client instead of `ccxt` for account calls** (the spec says ccxt). ccxt's Bybit object can sign orders and
+  transfers and puts response bodies in its errors. The own client has seven GET paths and no other method. The path is
+  checked on the built request, before signing and again as it leaves. Redirects and proxies are off. Hosts are constants.
+- **A refused key is deleted, not only forgotten.** If it can trade or withdraw, belongs to a third-party app, has no
+  bound IP, is rejected three times in a row or expired, the sealed value is removed too. Cost: a new key must be made.
+- **Five states:** `checking`, `ok`, `failing` (temporary), `blocked` (fix it at Bybit, the key stays), `stopped` (new
+  key needed; no key is stored). Rate limits and outages never touch a key.
+- **What cannot be read counts as a failed check.** No data is read with a key not checked in the last 6 minutes
+  (part 2 enforces it). A missing `ips` field is unreadable; `null`, `[]`, `*` and `0.0.0.0` mean not bound.
+- **The sealed text names its member**, so a copy in another member's row does not open. A new sealing key makes every
+  member paste their key again; two sealing keys at once are not supported.
+- **Exact numbers:** `numeric` in the four account tables, unlike the `double precision` elsewhere, because fills must
+  add up to zero. The API still answers with JSON numbers.
+- **Unknown symbols keep `instrument_id` empty.** `instrument` is shared: a new row would show what a member trades.
+- **Disconnecting deletes** the key, snapshots, positions, fills and account events, and drops waiting account alerts.
+  Sent alerts and the journal stay. It writes a `disconnected` event only when something was connected: the worker of
+  the version before cannot read an `account` event, and nobody can be connected before the sealing keys are set.
+- **Only system-generated (HMAC) keys and the global site** (`api.bybit.com`). Other Bybit sites have other hosts.
+- **A key's label must not hold the key**: the label is stored and shown in the clear.
+- **A fill without `feeCurrency`** is taken to be in USDT when its symbol names it, else in USDC (execution rows are
+  asked for all settle coins at once). A missing `execFee` counts as 0. A missing `autoAddMargin` is unreadable: "on"
+  can lose more than the margin, so it is never guessed.
+- **`swellchart-admin bybit`** makes the sealing keys and can connect an account before the Settings screen exists
+  (#37). It refuses to read a key where typing cannot be hidden. Do not set the public key on the API before the sync
+  (part 2) runs on the worker: a key would wait in `checking`. `connect` names the member and asks before it asks for
+  the key; `status` shows nothing of what the account holds.
+- **HTTP 401 is a refused key** (stopped after three rounds in a row, like codes 10003, 10004 and 10007).
+- **HTTP 403 pauses every account's calls for 10 minutes** and shows as `rate_limited`. Bybit documents three causes:
+  the IP rate limit, a GET with an empty JSON body (the client sends no body) and a US IP address. For the last one the
+  reason shown is misleading: a worker hosted in the US would never sync.
+- **Sub-account keys are accepted:** nothing checks whether a key belongs to a main or a sub-account.
+- **The private sealing key is read by the worker's own settings class.** The API never loads it and logs an error if
+  the variable is set on it.
+- **For part 2:** executions of type `MovePosition` and the stock-split types are stored as `other` and must not be
+  treated as trades; decide whether `stopOrderType` `MmRateClose` counts as a stop; an empty page that repeats its
+  cursor is an error, which would fail every read, so check how Bybit ends a list at the first real connection; when
+  `key_expires_at` changes or disappears, reset `expiry_warned_days` (`checks.kept_warning`).
+
 ## 2026-12-23 · Hole checks and rebuilds read little; the caches wait (#75, part 2)
 
 - **The hole check asks for the missing minutes** (`CandleSession.missing_minutes`) instead of reading 72 hours of
@@ -376,7 +416,6 @@ Newest first. Each entry says what was decided, why, and what would change it.
   the 24-hour limit apply. No new setting and no endpoint.
 - **Owner questions, answered with reversible defaults:** the key on the worker; quiet hours; the
   3-hour limit; primary CME gaps only; an opening without figures.
-
 
 ## 2026-12-22 · Plans screen, risk ruler, journal and the plan overlay (UI·7, #27)
 

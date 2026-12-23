@@ -24,6 +24,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from swellchart import ENGINE_VERSION
+from swellchart.account.seal import generate_seal_keys
 from swellchart.api import auth
 from swellchart.api.app import create_app
 from swellchart.api.backtests import get_coverage_reader, get_today
@@ -166,6 +167,8 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
     monkeypatch.setenv("DATABASE_URL", URL)
     monkeypatch.setenv("SUPABASE_URL", SUPABASE_URL)
     monkeypatch.setenv("REQUIRE_MFA", "true")
+    # So that PUT /account/key takes a key.
+    monkeypatch.setenv("BYBIT_KEY_SEAL_PUBLIC_KEY", generate_seal_keys().public)
     get_env.cache_clear()
     get_pool.cache_clear()
     get_stats_cache.cache_clear()

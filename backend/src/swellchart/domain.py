@@ -170,6 +170,7 @@ class EventType(StrEnum):
     ALERT = "alert"
     HEALTH = "health"
     BACKTEST = "backtest"
+    ACCOUNT = "account"  # the member's Bybit account (M9)
 
 
 class BacktestStatus(StrEnum):
@@ -268,6 +269,12 @@ class AlertType(StrEnum):  # alert.type
     FEED_RECOVERED = "feed_recovered"
     TEST = "test"
     DAILY_BRIEF = "daily_brief"
+    ACCOUNT_KEY = "account_key"
+    ACCOUNT_KEY_EXPIRY = "account_key_expiry"
+    ACCOUNT_SYNC_FAILING = "account_sync_failing"
+    ACCOUNT_MARGIN_MODE = "account_margin_mode"
+    POSITION_NO_STOP = "position_no_stop"
+    POSITION_NEAR_LIQUIDATION = "position_near_liquidation"
 
 
 class AlertStatus(StrEnum):  # alert.status
@@ -321,3 +328,49 @@ class CountResolution(StrEnum):  # backtest_scenario.resolution
 class CalibrationBasis(StrEnum):
     COUNTS = "counts"  # what became of the counts that were shown
     PLANS = "plans"  # of the plans that closed
+
+
+class AccountStatus(StrEnum):  # exchange_account.status
+    CHECKING = "checking"  # a new key, not checked yet
+    OK = "ok"
+    FAILING = "failing"  # temporary, not the member's doing; the key is kept
+    BLOCKED = "blocked"  # to be changed at Bybit; the key is kept
+    STOPPED = "stopped"  # a new key is needed; none is stored
+
+
+class AccountReason(StrEnum):  # exchange_account.reason
+    NOT_READ_ONLY = "not_read_only"
+    THIRD_PARTY_KEY = "third_party_key"
+    CAN_WITHDRAW = "can_withdraw"
+    IP_NOT_BOUND = "ip_not_bound"
+    SEALING_KEY_CHANGED = "sealing_key_changed"
+    KEY_REJECTED = "key_rejected"
+    KEY_EXPIRED = "key_expired"
+    IP_MISMATCH = "ip_mismatch"
+    MISSING_PERMISSION = "missing_permission"
+    NOT_UNIFIED = "not_unified"
+    RESTRICTED = "restricted"
+    RATE_LIMITED = "rate_limited"
+    UNAVAILABLE = "unavailable"
+    CLOCK = "clock"
+    UNEXPECTED_ANSWER = "unexpected_answer"
+
+
+class MarginMode(StrEnum):  # exchange_account.margin_mode
+    ISOLATED = "isolated"
+    CROSS = "cross"
+    PORTFOLIO = "portfolio"
+
+
+class FillSide(StrEnum):  # execution.side
+    BUY = "buy"
+    SELL = "sell"
+
+
+class FillKind(StrEnum):  # execution.kind
+    TRADE = "trade"
+    ADL = "adl"
+    LIQUIDATION = "liquidation"
+    SETTLEMENT = "settlement"
+    BLOCK = "block"
+    OTHER = "other"

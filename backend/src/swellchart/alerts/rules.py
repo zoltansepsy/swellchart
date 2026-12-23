@@ -73,6 +73,15 @@ def wants(s: AlertSettings, t: AlertType, *, rank: int | None = None, minor: boo
             return s.daily_brief
         case AlertType.FEED_STALE | AlertType.FEED_RECOVERED | AlertType.TEST:
             return True
+        case (
+            AlertType.ACCOUNT_KEY
+            | AlertType.ACCOUNT_KEY_EXPIRY
+            | AlertType.ACCOUNT_SYNC_FAILING
+            | AlertType.ACCOUNT_MARGIN_MODE
+            | AlertType.POSITION_NO_STOP
+            | AlertType.POSITION_NEAR_LIQUIDATION
+        ):
+            return True  # fixed for now: #37 adds the switches with their form fields
 
 
 def make_draft(
