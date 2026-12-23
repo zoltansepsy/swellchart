@@ -42,15 +42,23 @@ Newest first. Each entry says what was decided, why, and what would change it.
   cannot leave wrong rows. Cost: a change shows after about 3-5 s, up to 30 s for an account with constant changes.
 - **Rounds run in seconds 30-55 of a minute**, away from the live market polls that share the address.
 - **One snapshot row an hour**, rewritten by each read. Snapshots and unmatched fills are kept 400 days, account events 30.
-- **The first sync reads 7 days of fills**, the most one Bybit request covers. A round reads about 60 pages; the rest
-  follows in the next.
+- **The first sync reads 7 days of fills**, the most one Bybit request covers. A round reads about 60 pages (300 with
+  those of windows that turned out too big); the next goes on from where it got, and the late hour is read again only
+  after a walk that reached its end. The place is kept in the session, so a restart starts again from the stored mark.
+  A window of one minute is read to its end by cursor, whatever the budget.
 - **"Stop" is where the whole position is closed.** Partial stops add up; if they do not cover it, the furthest one is
-  kept with the quantity covered. A trailing stop counts as protection, but has no price.
+  kept with the quantity covered.
+- **A trailing stop alone does not count as protection.** Bybit starts it once its `activePrice` is reached; the
+  position read has the distance only, and whether the `TrailingStop` order's price still means "activation" later is
+  not documented. So a position with nothing else gets "no stop", which says that its trailing stop may not be active.
 - **`MmRateClose` is not a stop:** it closes on the account's margin rate, not at a price the member chose.
 - **`MovePosition` and stock-split executions** stay `other`: stored as fills, they start, change and close nothing
   (positions come from the position list alone).
-- **"No stop" waits 2 minutes** and needs a new episode to repeat. "Near liquidation" fires within 5% of the liquidation
-  price and re-arms beyond 6%.
+- **"No stop" waits 2 minutes**, is read again first when the last read is older than a minute, and needs a new episode
+  to repeat. A position warning is checked once more before it is sent.
+- **"Near liquidation" fires within 5% of the liquidation price** and re-arms beyond 6%.
+- **A fee rate that cannot be read fails nothing else:** it is tried again after 15 minutes, and `bybit status` shows it.
+- **`blocked` stays through an outage**, so the member is told once.
 - **Key-refused and near-liquidation alerts ignore quiet hours.** The spec says so only for feeds and the heartbeat.
 - **No switches for the account alerts yet.** They follow the spec's defaults; #37 adds the settings with their fields.
 - **Account sync uses at most 2 of the worker's 5 database connections**, with a 5 s lock and 10 s statement timeout,

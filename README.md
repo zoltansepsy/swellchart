@@ -232,12 +232,35 @@ the sealing keys makes every member connect again.
    public key (the Settings screen comes with #37).
 6. Within a minute `uv run swellchart-admin bybit status <user id>` says `ok`, with every check
    passed. `missing_permission`: the worker's log names the refused path; add only the matching read
-   permission.
+   permission. A `problem:` line about the fee rate: the same, the log names the path.
+
+### A key that can do too much, and switching off
+
+`stopped / not_read_only` or `stopped / can_withdraw` means the key that was pasted can trade or
+withdraw. Swellchart removed its copy, but the key still works at Bybit: **delete it at Bybit at
+once**, check the account's open orders, positions, withdrawal history and list of API keys, and
+only then make a new read-only one.
+
+To switch the sync off in an emergency, delete the key at Bybit (nothing can read the account with
+it from then on) and unset `BYBIT_KEY_SEAL_PRIVATE_KEY` on the worker, then redeploy it. That stops
+every member's sync; the sealed keys stay stored until their members disconnect.
 
 ### First connection: what to check
 
+There is no screen before #37. Read your own account from the API, with your own sign-in: in the
+signed-in web app open the browser's developer tools › Network, and copy the `Authorization` header
+of any request to the API. It works until the session's token expires; do not save it anywhere.
+
+```sh
+read -rs AUTH                       # paste the header's value: Bearer …
+curl -sH "Authorization: $AUTH" https://<the API's address>/account
+curl -sH "Authorization: $AUTH" https://<the API's address>/positions
+curl -sH "Authorization: $AUTH" "https://<the API's address>/executions?limit=20"
+unset AUTH
+```
+
 - Equity, each position's size, entry, stop and liquidation price, and the last fills match Bybit's
-  app. Margin mode is `isolated`.
+  app. `margin_mode` is `isolated`.
 - Moving a stop at Bybit changes the stored one within about 10 seconds. Do not remove a stop to
   test the alert.
 - A search of the API's and the worker's logs for the first 6 characters of the key finds nothing.
