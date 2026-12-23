@@ -16,6 +16,7 @@ from apscheduler.schedulers.base import BaseScheduler
 
 from swellchart.account.client import BybitReader, CallGate
 from swellchart.account.model import AccountRef
+from swellchart.account.route import DirectRoute
 from swellchart.account.seal import ApiKey, KeyOpener, SealError
 from swellchart.account.session import AccountSession, Marks, where_it_failed
 from swellchart.account.stream import PrivateStream
@@ -76,14 +77,15 @@ def build_account_worker(
     store = store or PostgresAccountSyncStore()
     gate = CallGate()  # one for all: they share an address, and a ban is on the address
     marks = shared_marks(store)
+    route = DirectRoute()
 
     def session(ref: AccountRef, key: ApiKey) -> AccountSession:
-        reader = BybitReader(key, gate, clock=clock)
+        reader = BybitReader(key, gate, clock=clock, route=route)
         return AccountSession(
             ref,
             store=store,
             reader=reader,
-            stream=PrivateStream(key, now_ms=reader.now_ms),
+            stream=PrivateStream(key, now_ms=reader.now_ms, route=route),
             marks=marks,
             clock=clock,
         )

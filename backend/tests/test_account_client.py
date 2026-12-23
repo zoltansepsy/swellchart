@@ -25,6 +25,7 @@ from swellchart.account.client import (
     check_allowed,
 )
 from swellchart.account.errors import BybitError
+from swellchart.account.route import DirectRoute
 from swellchart.account.seal import ApiKey
 from tests.bybit_fakes import KEY, NOW, SECRET, FakeBybit, Sleeps, error, ok, reader
 
@@ -96,7 +97,7 @@ def test_the_client_has_no_other_way_out() -> None:
     assert http.trust_env is False
     assert isinstance(http._transport, ReadOnlyTransport)
     assert http._mounts == {}
-    real = BybitReader(ApiKey(KEY, SECRET), CallGate(), clock=lambda: NOW)
+    real = BybitReader(ApiKey(KEY, SECRET), CallGate(), clock=lambda: NOW, route=DirectRoute())
     assert real._http._mounts == {}
     assert isinstance(real._http._transport, ReadOnlyTransport)
 

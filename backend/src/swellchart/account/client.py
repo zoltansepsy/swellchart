@@ -34,6 +34,7 @@ from swellchart.account.model import (
     PositionRead,
     Wallet,
 )
+from swellchart.account.route import Route
 from swellchart.account.seal import ApiKey
 from swellchart.alerts.telegram import protect_token_in_logs
 
@@ -165,6 +166,18 @@ class CallGate:
             raise BybitError("banned", "paused after a ban")
 
 
+def _open_http(route: Route) -> httpx.Client:
+    """The one place a client is built: the allowlist, no redirects, nothing from the
+    environment."""
+    protect_token_in_logs()  # httpx and httpcore log URLs and headers below warnings
+    return httpx.Client(
+        transport=ReadOnlyTransport(route.transport()),
+        timeout=TIMEOUT_S,
+        follow_redirects=False,
+        trust_env=False,
+    )
+
+
 class BybitReader:
     """One account's reads. Its own HTTP client, so members never share cookies or connections."""
 
@@ -174,20 +187,15 @@ class BybitReader:
         gate: CallGate,
         *,
         clock: Callable[[], datetime],
-        transport: httpx.BaseTransport | None = None,
+        route: Route,
     ) -> None:
-        protect_token_in_logs()  # httpx and httpcore log URLs and headers below warnings
+        self._route = route
         self._key = key
         self._gate = gate
         self._clock = clock
         self._offset_ms = 0
         self.pages_read = 0  # of the paged lists: what a round's budget counts
-        self._http = httpx.Client(
-            transport=ReadOnlyTransport(transport or httpx.HTTPTransport(trust_env=False)),
-            timeout=TIMEOUT_S,
-            follow_redirects=False,
-            trust_env=False,
-        )
+        self._http = _open_http(route)
 
     def close(self) -> None:
         self._http.close()
