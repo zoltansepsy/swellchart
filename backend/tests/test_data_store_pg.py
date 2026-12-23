@@ -161,6 +161,12 @@ def test_feed_state_change_writes_exactly_one_health_event(
     health = FeedHealth(store)
     assert health.record(inst, T0 + MIN, MIN, T0 + MIN) is None
     assert store.feed_states()[inst.id].status is FeedState.LIVE
+    assert store.feed_states()[inst.id].source_delay is None
+    late = timedelta(hours=8)
+    health.record(inst, T0 + MIN, MIN, T0 + MIN, source_delay=late)
+    assert store.feed_states()[inst.id].source_delay == late
+    health.record(inst, T0 + MIN, MIN, T0 + MIN)
+    assert store.feed_states()[inst.id].source_delay is None
     first = health.check(T0 + 5 * MIN)
     assert [t.status for t in first] == [FeedState.STALE]
     assert health.check(T0 + 6 * MIN) == []
@@ -177,6 +183,9 @@ def test_feed_state_change_writes_exactly_one_health_event(
     assert recovered is not None
     assert store.feed_states()[inst.id].status is FeedState.LIVE
     assert store.feed_states()[inst.id].last_bar_close == T0 + 8 * MIN
+    assert store.forget_feeds([]) == 0
+    assert store.forget_feeds([inst.id]) == 1
+    assert inst.id not in store.feed_states()
 
 
 def test_the_service_stores_the_15m_bar_end_to_end(pool: ConnectionPool, inst: Instrument) -> None:

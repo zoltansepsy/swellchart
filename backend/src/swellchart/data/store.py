@@ -7,7 +7,7 @@ ingest service writes through. Tests use an in-memory store with the same shape.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -204,13 +204,15 @@ _PRUNE_CHANGES = (
     "delete from candle_change where instrument_id = %s and tf = %s "
     "and created_at < now() - interval '30 days'"
 )
-_FEED_COLUMNS = "instrument_id, cadence, last_bar_close, last_received_at, status, status_since"
+_FEED_COLUMNS = (
+    "instrument_id, cadence, last_bar_close, last_received_at, status, status_since, source_delay"
+)
 _RECORD_BAR = (
     "insert into feed_status (instrument_id, cadence, last_bar_close, last_received_at, "  # noqa: S608
-    "status_since) values (%s, %s, %s, %s, %s) "
+    "status_since, source_delay) values (%s, %s, %s, %s, %s, %s) "
     "on conflict (instrument_id) do update set cadence = excluded.cadence, "
     "last_bar_close = greatest(feed_status.last_bar_close, excluded.last_bar_close), "
-    "last_received_at = excluded.last_received_at "
+    "last_received_at = excluded.last_received_at, source_delay = excluded.source_delay "
     f"returning {_FEED_COLUMNS}"
 )
 
@@ -228,8 +230,10 @@ def _frame(rows: list[tuple[Any, ...]]) -> pl.DataFrame:
 
 
 def _feed_row(row: tuple[Any, ...]) -> FeedRow:
-    instrument_id, cadence, last_bar_close, received, status, since = row
-    return FeedRow(instrument_id, cadence, last_bar_close, received, FeedState(status), since)
+    instrument_id, cadence, last_bar_close, received, status, since, delay = row
+    return FeedRow(
+        instrument_id, cadence, last_bar_close, received, FeedState(status), since, delay
+    )
 
 
 def _instrument(row: tuple[Any, ...]) -> Instrument:
@@ -555,15 +559,24 @@ class PostgresCandleStore:
         last_bar_close: datetime,
         cadence: timedelta,
         received_at: datetime,
+        source_delay: timedelta | None = None,
     ) -> FeedRow:
         with exact_connection(self._pool()) as conn:
             row = conn.execute(
                 _RECORD_BAR,
-                [instrument_id, cadence, last_bar_close, received_at, received_at],
+                [instrument_id, cadence, last_bar_close, received_at, received_at, source_delay],
             ).fetchone()
         if row is None:
             raise RuntimeError("feed_status upsert returned no row")
         return _feed_row(row)
+
+    def forget_feeds(self, instrument_ids: Collection[int]) -> int:
+        if not instrument_ids:
+            return 0
+        with exact_connection(self._pool()) as conn:
+            return conn.execute(
+                "delete from feed_status where instrument_id = any(%s)", [list(instrument_ids)]
+            ).rowcount
 
     def set_feed_state(
         self,

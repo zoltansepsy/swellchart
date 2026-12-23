@@ -259,6 +259,10 @@ class DisplaySettings(_Section):
     show_minor_gaps: bool = False
 
 
+# The CME products the app knows (`swellchart.data.cme.CME_PRODUCTS`; a test keeps them equal).
+CmeRoot = Literal["BTC", "ES", "NQ", "GC", "CL"]
+
+
 class DataSettings(_Section):
     timeframes: list[Timeframe] = Field(
         default_factory=lambda: [
@@ -319,6 +323,10 @@ class DataSettings(_Section):
     # Each poll asks again for this many minutes before the newest stored bar, so late bars and
     # MBT fill-ins at the window's edge are reconsidered.
     cme_poll_overlap_minutes: int = Field(default=15, ge=0, le=120)
+    # Databento's pay-as-you-go data ends 8 hours before now. A CME feed is judged against that
+    # end, up to this far behind; a source that lags more counts as stale. After buying a plan
+    # with recent data, set it to 1.
+    cme_max_delay_hours: float = Field(default=8.0, ge=0, le=48)
 
 
 class CopilotSettings(_Section):

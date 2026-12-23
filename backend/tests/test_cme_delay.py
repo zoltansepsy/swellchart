@@ -1,0 +1,220 @@
+"""CME data hours behind (#80): the live poll, feed health and, further down, alerts and the
+products setting, end to end in memory against a fake Databento. Times are UTC."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import polars as pl
+
+from swellchart.data.cme import CmeProduct, product_for
+from swellchart.data.cme_costs import CostGuard
+from swellchart.data.cme_ingest import CmeIngest, ContractResolver
+from swellchart.data.cme_live import CmeFeed
+from swellchart.data.frame import Instrument
+from swellchart.data.health import FeedHealth, FeedRow, FeedTransition
+from swellchart.data.live import SerialFeedHealth
+from swellchart.data.service import CandleService
+from swellchart.domain import CostPurpose, FeedState
+from swellchart.settings import AnalysisSettings
+from swellchart.worker.dispatch import BarCloseDispatcher
+from tests.data_fakes import INSTRUMENTS, MemoryCandleStore
+from tests.databento_fakes import (
+    CME_EXTRA,
+    FakeDatabento,
+    MemoryCmeStore,
+    cme_definitions,
+    cme_rows,
+)
+from tests.session_fakes import CME_BTC_P, CME_ES_P, calendar, open_minutes
+from tests.test_cme_live import BTC_ID, ES_ID, MBT_ID
+
+MIN = timedelta(minutes=1)
+H = timedelta(hours=1)
+LATE = 8 * H
+MONDAY = datetime(2026, 12, 21, 18, 0, tzinfo=UTC)  # the source is then at 10:00
+BTC = product_for("BTC@cme-continuous")
+ES = product_for("ES@cme-continuous")
+_PROFILED = {CME_BTC_P.key: CME_BTC_P, CME_ES_P.key: CME_ES_P}
+INSTRUMENTS_P = [_PROFILED.get(i.key, i) for i in [*INSTRUMENTS, *CME_EXTRA]]
+_PRICES = {BTC.root: (BTC_ID, 95000.0), ES.root: (ES_ID, 6000.0)}
+
+Available = Callable[[datetime], datetime]
+
+
+def definitions() -> pl.DataFrame:
+    """One definition a day, as Databento publishes them, for every day of any test."""
+    exp = datetime(2026, 12, 25, tzinfo=UTC)
+    es_exp = datetime(2027, 12, 18, tzinfo=UTC)
+    rows = []
+    for day in range(1, 31):
+        ts = datetime(2026, 12, day, tzinfo=UTC)
+        rows += [
+            (ES_ID, "ESZ6", "F", es_exp, 2027, 12, 0.25, 50.0, ts),
+            (BTC_ID, "BTCZ6", "F", exp, 2026, 12, 5.0, 5.0, ts),
+            (MBT_ID, "MBTZ6", "F", exp, 2026, 12, 5.0, 0.1, ts),
+        ]
+    return cme_definitions(rows)
+
+
+def behind(delay: timedelta) -> Available:
+    return lambda now: now - delay
+
+
+def bars(product: CmeProduct, start: datetime, end: datetime) -> pl.DataFrame:
+    """Flat bars on the minutes the product's market is open in [start, end)."""
+    iid, price = _PRICES[product.root]
+    instrument = next(i for i in INSTRUMENTS_P if i.key == product.key)
+    schedule = calendar().schedule_for(instrument)
+    assert schedule is not None
+    minutes = open_minutes(schedule, start, end)["ts_open"]
+    n = int((end - start) / MIN)
+    rows = cme_rows(product.continuous(0), start, n, iid=iid, price=price)
+    return rows.filter(pl.col("ts_open").is_in(minutes.implode()))
+
+
+@dataclass
+class Rig:
+    product: CmeProduct
+    instrument: Instrument
+    store: MemoryCandleStore
+    client: FakeDatabento
+    health: SerialFeedHealth
+    feed: CmeFeed
+    transitions: list[FeedTransition]
+
+    def row(self) -> FeedRow:
+        return self.store.feed_states()[self.instrument.id]
+
+    def play(
+        self,
+        start: datetime,
+        end: datetime,
+        available: Available,
+        after_poll: Callable[[datetime, object], None] | None = None,
+    ) -> None:
+        """Every minute of [start, end): a poll at :02, :17, :32 and :47, then the stale check 40
+        seconds later."""
+        now = start
+        while now < end:
+            self.client.available = available(now)
+            if now.minute % 15 == 2:
+                report = self.feed.poll(now)
+                if report.transition is not None:
+                    self.transitions.append(report.transition)
+                if after_poll is not None:
+                    after_poll(now, report)
+            self.transitions += self.health.check(now + timedelta(seconds=40))
+            now += MIN
+
+
+def build(frame: pl.DataFrame, product: CmeProduct = BTC) -> Rig:
+    store = MemoryCandleStore(INSTRUMENTS_P)
+    cme = MemoryCmeStore(store)
+    client = FakeDatabento(frame, definitions(), cost_per_row=0.00001)
+    settings = AnalysisSettings()
+    service = CandleService(store, settings.data)
+    health = SerialFeedHealth(FeedHealth(store, hours=calendar().hours_for, max_delay=LATE))
+    dispatcher = BarCloseDispatcher(
+        store, settings=AnalysisSettings, run=lambda bar: None, settle=timedelta(seconds=10)
+    )
+    ingest = CmeIngest(service, store, cme, ContractResolver(client, cme, store))
+    guard = CostGuard.monthly(
+        client, cme, purpose=CostPurpose.LIVE, budget_usd=100.0, clock=lambda: MONDAY
+    )
+    instrument = next(i for i in store.instruments() if i.key == product.key)
+    dispatcher.add_lane(product.key)
+    feed = CmeFeed(
+        product, instrument, ingest, client, guard, store, health, dispatcher,
+        settings.data, clock=lambda: MONDAY,
+    )  # fmt: skip
+    return Rig(product, instrument, store, client, health, feed, [])
+
+
+def states(rig: Rig) -> list[tuple[FeedState, datetime]]:
+    return [(t.status, t.at) for t in rig.transitions]
+
+
+def went_stale(rig: Rig, after: datetime, before: datetime) -> None:
+    (stale,) = rig.transitions
+    assert stale.status is FeedState.STALE
+    assert after < stale.at < before
+
+
+# Feed health -------------------------------------------------------------------------------------
+
+
+def test_a_feed_eight_hours_late_is_healthy() -> None:
+    start = MONDAY + 6 * H
+    r = build(bars(BTC, start - 2 * timedelta(days=1), start + 16 * H))
+    r.play(start, start + 24 * H, behind(LATE))
+    assert r.transitions == []
+    delay = r.row().source_delay
+    assert delay is not None
+    assert LATE <= delay < LATE + MIN
+
+
+def test_no_new_bars_while_the_source_moves_is_stale() -> None:
+    last = MONDAY - LATE + 2 * MIN  # 10:02
+    r = build(bars(BTC, last - 2 * timedelta(days=1), last))
+    r.play(MONDAY - H, MONDAY + 32 * MIN, behind(LATE))
+    assert r.transitions == []  # up to 18:31:40
+    r.play(MONDAY + 32 * MIN, MONDAY + H, behind(LATE))
+    went_stale(r, MONDAY + 31 * MIN, MONDAY + 34 * MIN)
+
+
+def test_a_source_whose_end_stops_is_stale() -> None:
+    frozen = MONDAY - LATE + 2 * MIN
+    r = build(bars(BTC, frozen - 2 * timedelta(days=1), frozen + 3 * H))
+    r.play(MONDAY - H, MONDAY, behind(LATE))
+    r.play(MONDAY, MONDAY + 32 * MIN, lambda now: min(now - LATE, frozen))
+    assert r.transitions == []
+    r.play(MONDAY + 32 * MIN, MONDAY + H, lambda now: frozen)
+    went_stale(r, MONDAY + 31 * MIN, MONDAY + 34 * MIN)
+    r.play(MONDAY + H, MONDAY + H + 3 * MIN, behind(LATE))
+    assert [s for s, _ in states(r)] == [FeedState.STALE, FeedState.LIVE]
+
+
+def test_a_source_beyond_the_limit_is_stale() -> None:
+    r = build(bars(BTC, MONDAY - 3 * timedelta(days=1), MONDAY))
+    r.play(MONDAY, MONDAY + 2 * H, behind(9 * H))
+    assert [s for s, _ in states(r)] == [FeedState.STALE]
+    delay = r.row().source_delay
+    assert delay is not None
+    assert delay >= 9 * H
+
+
+def test_a_closed_market_is_never_stale() -> None:
+    friday = datetime(2026, 12, 18, 20, 0, tzinfo=UTC)
+    monday = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+    es = build(bars(ES, friday - 3 * timedelta(days=1), monday), ES)
+    es.play(friday, monday, behind(LATE))  # the daily maintenance and the weekend
+    assert es.transitions == []
+    saturday = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)  # BTC's maintenance, 8 h behind
+    btc = build(bars(BTC, saturday - 3 * timedelta(days=1), saturday + 12 * H))
+    btc.play(saturday, saturday + 12 * H, behind(LATE))
+    assert btc.transitions == []
+
+
+def test_a_near_zero_delay_works_as_before() -> None:
+    frozen = MONDAY + MIN  # where the 18:02 poll ends: no later poll brings anything
+    r = build(bars(BTC, MONDAY - 2 * timedelta(days=1), MONDAY + 3 * H))
+    r.play(MONDAY - H, frozen, behind(MIN))
+    assert r.transitions == []
+    r.play(frozen, frozen + H, lambda now: min(now - MIN, frozen))
+    went_stale(r, frozen + 29 * MIN, frozen + 33 * MIN)
+
+
+def test_switching_to_a_plan_without_delay() -> None:
+    r = build(bars(BTC, MONDAY - 3 * timedelta(days=1), MONDAY + 4 * H))
+    r.play(MONDAY - H, MONDAY, behind(LATE))
+    r.play(MONDAY, MONDAY + H, behind(MIN))
+    assert r.transitions == []
+    delay = r.row().source_delay
+    assert delay is not None
+    assert delay < 2 * MIN
+    frozen = MONDAY + H
+    r.play(MONDAY + H, MONDAY + 2 * H, lambda now: min(now - MIN, frozen))
+    went_stale(r, frozen + 29 * MIN, frozen + 33 * MIN)

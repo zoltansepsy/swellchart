@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -304,11 +304,18 @@ class MemoryCandleStore:
         last_bar_close: datetime,
         cadence: timedelta,
         received_at: datetime,
+        source_delay: timedelta | None = None,
     ) -> FeedRow:
         old = self.feeds.get(instrument_id)
         if old is None:
             row = FeedRow(
-                instrument_id, cadence, last_bar_close, received_at, FeedState.LIVE, received_at
+                instrument_id,
+                cadence,
+                last_bar_close,
+                received_at,
+                FeedState.LIVE,
+                received_at,
+                source_delay,
             )
         else:
             row = replace(
@@ -316,9 +323,13 @@ class MemoryCandleStore:
                 cadence=cadence,
                 last_bar_close=max(old.last_bar_close, last_bar_close),
                 last_received_at=received_at,
+                source_delay=source_delay,
             )
         self.feeds[instrument_id] = row
         return row
+
+    def forget_feeds(self, instrument_ids: Collection[int]) -> int:
+        return sum(self.feeds.pop(i, None) is not None for i in instrument_ids)
 
     def set_feed_state(
         self,

@@ -79,7 +79,12 @@ def build_market_worker(
 ) -> MarketWorker:
     service = CandleService(store, settings.data)
     health = SerialFeedHealth(
-        FeedHealth(store, after_bars=settings.data.stale_after_bars, hours=hours)
+        FeedHealth(
+            store,
+            after_bars=settings.data.stale_after_bars,
+            hours=hours,
+            max_delay=timedelta(hours=settings.data.cme_max_delay_hours),
+        )
     )
     dispatcher = BarCloseDispatcher(
         store,

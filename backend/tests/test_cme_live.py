@@ -171,10 +171,11 @@ def test_overlap_only_polls_do_not_record_health() -> None:
     feed = r.feeds[ES.key]
     feed.poll(T0 + 17 * MIN)
     es = next(i for i in r.candles.instruments() if i.key == ES.key)  # type: ignore[attr-defined]
-    before = r.candles.feed_states()[es.id].last_received_at  # type: ignore[attr-defined]
+    before = r.candles.feed_states()[es.id]  # type: ignore[attr-defined]
+    assert before.source_delay == MIN  # polled at 10:17, the data ends at 10:16
     report = feed.poll(T0 + 40 * MIN)  # no new bars: the data ends at 10:16
     assert report.newest_close is None
-    assert r.candles.feed_states()[es.id].last_received_at == before  # type: ignore[attr-defined]
+    assert r.candles.feed_states()[es.id] == before  # type: ignore[attr-defined]
     assert report.closed == 0
     # New bars do.
     r.client.available = T0 + 41 * MIN
