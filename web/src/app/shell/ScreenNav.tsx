@@ -2,6 +2,7 @@ import { Bot } from 'lucide-react'
 import { NavLink } from 'react-router'
 
 import { SCREENS } from '@/app/nav'
+import { useScreens } from '@/app/useScreens'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useCopilot } from '@/stores/copilot'
@@ -9,9 +10,10 @@ import { useUi } from '@/stores/ui'
 
 /** Desktop: the screens as header tabs. Settings is the gear on the right. */
 export function HeaderNav() {
+  const screens = useScreens().filter((s) => s.inTabBar || s.inHeader)
   return (
     <nav aria-label="Screens" className="flex items-center gap-1">
-      {SCREENS.filter((s) => s.inTabBar || s.inHeader).map(({ path, label, icon: Icon }) => (
+      {screens.map(({ path, label, icon: Icon }) => (
         <NavLink
           key={path}
           to={path}
@@ -32,12 +34,13 @@ export function HeaderNav() {
 
 /** Tablet: an icon rail with every screen, including Settings. */
 export function NavRail() {
+  const screens = useScreens()
   return (
     <nav
       aria-label="Screens"
       className="flex w-14 shrink-0 flex-col items-center gap-1 border-r bg-card py-2"
     >
-      {SCREENS.map(({ path, label, icon: Icon }) => (
+      {screens.map(({ path, label, icon: Icon }) => (
         <Tooltip key={path}>
           <TooltipTrigger asChild>
             <NavLink

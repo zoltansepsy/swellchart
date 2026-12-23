@@ -45,6 +45,12 @@ export const appScreens: RouteObject[] = [
     }),
   },
   {
+    path: 'account',
+    lazy: async () => ({
+      Component: (await import('@/features/account/AccountScreen')).AccountScreen,
+    }),
+  },
+  {
     path: 'settings/:section?',
     lazy: async () => ({
       Component: (await import('@/features/settings/SettingsScreen')).SettingsScreen,
