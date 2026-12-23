@@ -8,8 +8,9 @@ The CME session calendar is loaded at start: a migration that changes the sessio
 restart. The worker also pings the dead-man's-switch every minute, so a crashed worker cannot
 silence its own warning (spec: Alerts). With TELEGRAM_BOT_TOKEN set it also turns events into
 Telegram alerts and runs the bot (`swellchart.worker.alert_jobs`), and sends the daily brief
-(`swellchart.worker.brief_jobs`). Run exactly one replica: the
-dispatcher's queue lives in memory.
+(`swellchart.worker.brief_jobs`). With BYBIT_KEY_SEAL_PRIVATE_KEY set it
+syncs the members' Bybit accounts, one thread each (`swellchart.worker.account_jobs`). Run exactly
+one replica: the dispatcher's queue lives in memory.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from swellchart.gaps.fill_store import PostgresFillStore
 from swellchart.gaps.fill_tracker import FillTracker, GapFillJob
 from swellchart.gaps.job import SessionGapDetector, SessionGapJob, StoreMinutes
 from swellchart.gaps.store import PostgresGapStore
+from swellchart.worker.account_jobs import add_account_jobs
 from swellchart.worker.alert_jobs import (
     build_alert_worker,
     register_alert_jobs,
@@ -188,6 +190,7 @@ def main() -> None:
         if brief is not None:
             register_brief_job(scheduler, brief)
         start_bot_thread(alerts)
+    add_account_jobs(scheduler, market.clock)
     heartbeat()
     from swellchart.worker.archive_job import add_archive_job
 

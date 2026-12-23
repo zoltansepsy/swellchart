@@ -192,6 +192,10 @@ class BybitReader:
     def close(self) -> None:
         self._http.close()
 
+    def now_ms(self) -> int:
+        """Our clock, corrected by what Bybit's has been read to be."""
+        return int(self._clock().timestamp() * 1000) + self._offset_ms
+
     # The reads ------------------------------------------------------------------------------------
 
     def key_facts(self) -> KeyFacts:
@@ -294,7 +298,7 @@ class BybitReader:
         self._gate.wait()
         if signed:
             request.headers.update(
-                self._key.headers(self._now_ms(), RECV_WINDOW_MS, request.url.query.decode())
+                self._key.headers(self.now_ms(), RECV_WINDOW_MS, request.url.query.decode())
             )
         response = self._send(request)
         kind: ErrorKind
@@ -339,10 +343,7 @@ class BybitReader:
         if not (isinstance(nanos, str) and re.fullmatch(r"[0-9]{16,22}", nanos)):
             raise BybitError("unexpected", "timeNano")
         self._offset_ms = 0
-        self._offset_ms = int(nanos) // 1_000_000 - self._now_ms()
-
-    def _now_ms(self) -> int:
-        return int(self._clock().timestamp() * 1000) + self._offset_ms
+        self._offset_ms = int(nanos) // 1_000_000 - self.now_ms()
 
     # Pages ----------------------------------------------------------------------------------------
 
