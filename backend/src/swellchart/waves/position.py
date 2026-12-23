@@ -423,7 +423,7 @@ def projections(
     """Single-timeframe projections for the wave in progress, in the count's scale. A diagonal's,
     triangle's or combination's are clipped to the window its rules leave (and dropped when
     nothing is left); `thrust` adds the wave after a triangle: its widest part from the B-D line
-    at E's end."""
+    at E's end. One that reaches zero or below (a linear scale) is dropped, a band as a whole."""
     if not count.last_in_progress:
         return ()
     k = count.waves
@@ -454,6 +454,9 @@ def projections(
                 label, before = count.labels[-1], count.labels[-2]
                 out.append(Projection(price, f"{label} = 1 × widest of {before}"))
 
+    def finish() -> tuple[Projection, ...]:
+        return tuple(p for p in out if p.price > 0 and (p.end is None or p.end > 0))
+
     if count.pattern is Pattern.IMPULSE:
         if k == 2:
             band(y[1], *IMPULSE_W2_BAND, g.length(1), "2 = 0.5–0.786 × 1")
@@ -468,7 +471,7 @@ def projections(
             for r in IMPULSE_W5_FROM_03:
                 point(y[4], r, y[3] - y[0], f"5 = {r:g} × (0→3)")
         add_thrust()
-        return tuple(out)
+        return finish()
     if count.pattern in (Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL):
         lo, hi = DIAGONAL_RETRACE_BAND
         if k == 2:
@@ -482,7 +485,7 @@ def projections(
             for r in DIAGONAL_THIRD_RATIOS:
                 point(y[4], r, g.length(3), f"5 = {r:g} × 3")
         add_thrust()
-        return tuple(out)
+        return finish()
     if count.pattern is Pattern.CONTRACTING_TRIANGLE:
         lo, hi = TRIANGLE_LEG_BAND
         before = "ABCD"
@@ -503,7 +506,7 @@ def projections(
                 f"{count.labels[-1]} = 0.618–0.8 × {before[k - 2]}",
             )
         add_thrust()
-        return tuple(out)
+        return finish()
     if count.pattern is Pattern.COMBINATION:
         lo, hi = COMBINATION_X_BAND
         if k == 2:
@@ -517,7 +520,7 @@ def projections(
             for r in COMBINATION_RATIOS:
                 point(y[4], r, g.length(3), f"Z = {r:g} × Y")
         add_thrust()
-        return tuple(out)
+        return finish()
     if k == 3:
         for r in WAVE_C_RATIOS:
             point(y[2], r, g.length(1), f"C = {r:g} × A")
@@ -528,7 +531,7 @@ def projections(
         band(y[1], lo, FLAT_B_REGULAR_MAX, g.length(1), f"B = {lo:g}–{FLAT_B_REGULAR_MAX:g} × A")
         band(y[1], *FLAT_B_EXPANDED_BAND, g.length(1), "B = 1.236–1.382 × A")
     add_thrust()
-    return tuple(out)
+    return finish()
 
 
 def target_zones(

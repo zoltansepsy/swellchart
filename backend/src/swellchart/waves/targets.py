@@ -183,14 +183,16 @@ def own_members(
 
 
 def within_rules(count: WaveCount, members: Sequence[Member]) -> list[Member]:
-    """The members the rules of the count's own wave in progress can still reach: another
+    """The members the count's own wave in progress can still reach. A projection at or below
+    zero (a linear scale running on downwards) is no price on either scale; and another
     timeframe's projection (or a triangle's thrust) may lie beyond a diagonal's, triangle's or
     combination's limit."""
     window = pattern_window(count, Geometry.of(count))
     return [
         m
         for m in members
-        if in_window(orient(to_scale(m.price, count.scale), count.direction), window)
+        if m.price > 0
+        and in_window(orient(to_scale(m.price, count.scale), count.direction), window)
     ]
 
 
@@ -306,8 +308,9 @@ def cluster_targets(
     atr: float | None,
     settings: WaveSettings,
 ) -> tuple[Zone, ...]:
-    """Up to `MAX_ZONES` zones, the strongest chosen first and then ordered nearest first."""
-    ahead = [m for m in members if (m.price > start if up else m.price < start)]
+    """Up to `MAX_ZONES` zones, the strongest chosen first and then ordered nearest first.
+    Members at or below zero are dropped."""
+    ahead = [m for m in members if m.price > 0 and (m.price > start if up else m.price < start)]
     scored: list[tuple[float, int, float, float, Zone]] = []
     for c in _clusters(ahead, start, up, atr, settings):
         refs = sorted(

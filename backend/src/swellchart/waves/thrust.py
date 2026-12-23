@@ -70,7 +70,10 @@ class TriangleThrust:
 
     def target_from(self, price: float, ratio: float = 1.0) -> float | None:
         """`ratio` times the widest part from `price`, the thrust's way; None when that is not a
-        positive price (a linear scale running below zero)."""
+        positive price (a linear scale running below zero), or `price` itself is none (the B-D line
+        of a linear scale can run there too)."""
+        if price <= 0:
+            return None
         up = self.direction is Direction.UP
         out = project(price, ratio * self.widest, up, self.scale)
         return out if math.isfinite(out) and out > 0 else None

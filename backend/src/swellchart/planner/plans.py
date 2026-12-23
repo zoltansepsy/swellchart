@@ -324,6 +324,8 @@ def make_plan(
         low = to_tick(z.low + b, tick, "nearest")
         high = to_tick(z.high + b, tick, "nearest")
         near = low if long else high
+        if low <= 0:  # a spot zone near zero, with a negative basis
+            continue
         if not (near > entry_perp if long else near < entry_perp):
             continue
         rr = net_reward_to_risk(entry_perp, stop_perp, near, risk.fee_per_side, risk.slippage)
