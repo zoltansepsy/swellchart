@@ -9,7 +9,7 @@ before any plan, so two confirmations and the worker's writes take turns.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
@@ -23,18 +23,15 @@ from swellchart.account.matching import MatchChange, MatchData
 from swellchart.account.store import stored_fill, stored_position
 from swellchart.db import exact_connection, get_pool
 from swellchart.domain import AccountStatus, EventType, PlanStatus
-from swellchart.planner.lifecycle import (
-    BAR_LIMIT,
-    PlanEventKind,
-    StoredPlan,
-    status_without_match,
-)
+from swellchart.planner.lifecycle import PlanEventKind, Standing, StoredPlan, without_match
 from swellchart.planner.store import (
+    JOURNAL_COLUMNS,
     PLAN_COLUMNS,
     Guard,
     change_status,
     fetch_plan,
     journal_from_row,
+    restore_status,
     stored_from_row,
 )
 
@@ -50,8 +47,9 @@ class MatchStore(Protocol):
     def set_match(
         self,
         user_id: UUID,
-        exec_id: str,
+        fills: Sequence[str],
         *,
+        exit_fills: Sequence[str],
         plan_id: int | None,
         fill_price: float | None,
         exit_price: float | None,
@@ -59,9 +57,9 @@ class MatchStore(Protocol):
         now: datetime,
         guard: Guard | None,
     ) -> tuple[StoredPlan | None, StoredPlan | None] | None:
-        """Says what the fill belongs to: a plan, with the prices to keep, or none. Answers the
-        plan and the one that lost its match; None when the member has no such fill. Raises
-        `matching.UnknownPlan` and `PlanConflict`."""
+        """Says what the named fills are: a plan's trade, with the prices to keep, or none of the
+        member's plans. Answers the plan and the one that lost its match; None when the member does
+        not have one of the fills. Raises `matching.UnknownPlan` and `PlanConflict`."""
         ...
 
 
@@ -84,6 +82,12 @@ where e.account_id = %(account)s and e.user_id = %(user)s
   and e.instrument_id = any(%(instruments)s::bigint[]) and e.ts >= %(since)s
 order by e.ts desc, e.exec_id desc limit %(limit)s
 """
+# Needed however old they are: what a plan is linked to, and what a request names.
+_KEPT = """
+select e.*, i.key as instrument from execution e left join instrument i on i.id = e.instrument_id
+where e.account_id = %(account)s and e.user_id = %(user)s
+  and (e.trade_plan_id = any(%(plans)s::bigint[]) or e.exec_id = any(%(named)s::text[]))
+"""
 _POSITIONS = """
 select p.*, i.key as instrument from position p
 join exchange_account a on a.id = p.account_id
@@ -92,8 +96,10 @@ where a.user_id = %(user)s and p.instrument_id = any(%(instruments)s::bigint[])
 order by p.symbol, p.position_idx
 """
 _SAVE_ENTRY = """
-insert into journal (user_id, trade_plan_id, taken, fill_price, exit_price, notes, from_fills)
-values (%(user)s, %(plan)s, true, %(fill)s, %(exit)s, %(notes)s, true)
+insert into journal (user_id, trade_plan_id, taken, fill_price, exit_price, notes, from_fills,
+  before_status, before_reason, before_changed_at)
+values (%(user)s, %(plan)s, true, %(fill)s, %(exit)s, %(notes)s, true,
+  %(status)s, %(reason)s, %(changed)s)
 on conflict (trade_plan_id) where from_fills do update set
   fill_price = excluded.fill_price, exit_price = excluded.exit_price, notes = excluded.notes
 """
@@ -119,7 +125,7 @@ class PostgresMatchStore:
             account = self._account(conn, user_id, _ACCOUNT)
             if account is None:
                 return None
-            return self._load(conn, user_id, account, plan_ids=(), since=None)
+            return self._load(conn, user_id, account, plan_ids=(), named=(), since=None)
 
     def _account(self, conn: Any, user_id: UUID, query: str) -> Mapping[str, Any] | None:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -133,6 +139,7 @@ class PostgresMatchStore:
         account: Mapping[str, Any],
         *,
         plan_ids: Collection[int],
+        named: Sequence[str],
         since: datetime | None,
     ) -> MatchData:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -144,14 +151,14 @@ class PostgresMatchStore:
             plans = [stored_from_row(r) for r in cur.execute(_PLANS, params).fetchall()]
             journal: dict[int, list[Any]] = {p.id: [] for p in plans}
             cur.execute(
-                "select id, trade_plan_id, taken, fill_price, exit_price, notes, created_at, "
-                "from_fills from journal where user_id = %s and trade_plan_id = any(%s) "
+                f"select {JOURNAL_COLUMNS} from journal "
+                "where user_id = %s and trade_plan_id = any(%s) "
                 "order by created_at, id",
                 [user_id, list(journal)],
             )
             for r in cur.fetchall():
                 journal[r["trade_plan_id"]].append(journal_from_row(r))
-            fills, positions = [], []
+            fills, kept, positions = [], [], []
             if plans:
                 oldest = min(p.created_at for p in plans)
                 params = {
@@ -160,8 +167,11 @@ class PostgresMatchStore:
                     "instruments": sorted({p.draft.instrument_id for p in plans}),
                     "since": oldest if since is None else min(oldest, since),
                     "limit": self._fills_read,
+                    "plans": list(journal),
+                    "named": list(named),
                 }
                 fills = [stored_fill(r) for r in cur.execute(_FILLS, params).fetchall()]
+                kept = [stored_fill(r) for r in cur.execute(_KEPT, params).fetchall()]
                 positions = [stored_position(r) for r in cur.execute(_POSITIONS, params).fetchall()]
         return MatchData(
             plans=tuple(plans),
@@ -172,13 +182,15 @@ class PostgresMatchStore:
             fills_through=account["fills_through"],
             status=AccountStatus(account["status"]),
             last_sync_at=account["last_sync_at"],
+            kept=tuple(kept),
         )
 
     def set_match(
         self,
         user_id: UUID,
-        exec_id: str,
+        fills: Sequence[str],
         *,
+        exit_fills: Sequence[str],
         plan_id: int | None,
         fill_price: float | None,
         exit_price: float | None,
@@ -186,25 +198,27 @@ class PostgresMatchStore:
         now: datetime,
         guard: Guard | None,
     ) -> tuple[StoredPlan | None, StoredPlan | None] | None:
+        named = sorted({*fills, *exit_fills})
         with exact_connection(self._given or get_pool()) as conn, conn.transaction():
             account = self._account(conn, user_id, _ACCOUNT + " for update")
             if account is None:
                 return None
-            fill = conn.execute(
+            found = conn.execute(
                 "select ts, trade_plan_id from execution "
-                "where account_id = %s and user_id = %s and exec_id = %s",
-                [account["id"], user_id, exec_id],
-            ).fetchone()
-            if fill is None:
+                "where account_id = %s and user_id = %s and exec_id = any(%s)",
+                [account["id"], user_id, named],
+            ).fetchall()
+            if len(found) != len(named):
                 return None
-            ids = sorted({i for i in (plan_id, fill[1]) if i is not None})
+            ids = sorted({i for i in (plan_id, *(r[1] for r in found)) if i is not None})
             conn.execute(
                 "select id from trade_plan where user_id = %s and id = any(%s) "
                 "order by id for update",
                 [user_id, ids],
             )
-            data = self._load(conn, user_id, account, plan_ids=ids, since=fill[0])
-            change = matching.change(data, exec_id, plan_id, closing=exit_price is not None)
+            since = min(r[0] for r in found)
+            data = self._load(conn, user_id, account, plan_ids=ids, named=named, since=since)
+            change = matching.change(data, fills, exit_fills, plan_id)
             if change.left is not None:
                 self._take_back(conn, user_id, account["id"], change.left, data, now, guard)
             plan = change.plan
@@ -225,6 +239,10 @@ class PostgresMatchStore:
                         "fill": fill_price,
                         "exit": exit_price,
                         "notes": notes,
+                        # Kept by the first match only: a changed one does not overwrite them.
+                        "status": plan.status.value,
+                        "reason": plan.status_reason,
+                        "changed": plan.status_changed_at,
                     },
                 )
                 new = PlanStatus.CLOSED if exit_price is not None else PlanStatus.TAKEN
@@ -248,10 +266,18 @@ class PostgresMatchStore:
     def _link(
         self, conn: Any, user_id: UUID, account_id: int, change: MatchChange, plan: StoredPlan
     ) -> None:
+        """The plan's fills become exactly those of the change."""
+        linked = [*change.opens, *change.closes]
+        conn.execute(
+            "update execution set trade_plan_id = null "
+            "where account_id = %s and user_id = %s and trade_plan_id = %s "
+            "and not exec_id = any(%s)",
+            [account_id, user_id, plan.id, linked],
+        )
         conn.execute(
             "update execution set trade_plan_id = %s, no_plan = false "
             "where account_id = %s and user_id = %s and exec_id = any(%s)",
-            [plan.id, account_id, user_id, [*change.opens, *change.closes]],
+            [plan.id, account_id, user_id, linked],
         )
 
     def _take_back(
@@ -273,10 +299,9 @@ class PostgresMatchStore:
             "delete from journal where user_id = %s and trade_plan_id = %s and from_fills",
             [user_id, plan.id],
         )
-        status = status_without_match(plan, data.journal.get(plan.id, ()), now)
-        if status is not plan.status:
-            reason = BAR_LIMIT if status is PlanStatus.EXPIRED else None
-            change_status(conn, user_id, plan.id, "reopened", status, reason, guard)
+        standing = without_match(plan, data.journal.get(plan.id, ()), now)
+        if standing != Standing(plan.status, plan.status_reason, plan.status_changed_at):
+            restore_status(conn, user_id, plan.id, standing, guard)
 
 
 def get_match_store() -> MatchStore:

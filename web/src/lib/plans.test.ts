@@ -25,6 +25,7 @@ describe('describePlanEvent', () => {
     expect(text({ kind: 'dismissed', side: 'short' })).toBe('Short plan dismissed')
     expect(text({ kind: 'taken' })).toBe('Long plan marked taken')
     expect(text({ kind: 'closed' })).toBe('Long plan closed')
+    expect(text({ kind: 'reopened' })).toBe('Long plan: match taken back')
   })
 
   it('adds the portfolio guard', () => {

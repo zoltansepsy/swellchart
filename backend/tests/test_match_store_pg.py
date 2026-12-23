@@ -22,7 +22,7 @@ from swellchart.account.matching import MatchState, UnknownPlan, matches
 from swellchart.account.model import AccountRef, Fill, SealedKey, StoredFill
 from swellchart.account.store import PostgresAccountStore
 from swellchart.account.sync_store import PostgresAccountSyncStore
-from swellchart.domain import FillSide, PlanStatus, Side
+from swellchart.domain import FillKind, FillSide, PlanStatus, Side
 from swellchart.planner.lifecycle import PlanConflict
 from swellchart.planner.plans import PlanDraft, Price2
 from swellchart.planner.store import Guard, PostgresPlanStore
@@ -132,16 +132,18 @@ class Rig:
     def confirm(
         self,
         member: Member,
-        exec_id: str,
+        fills: list[str],
         plan_id: int | None,
         exit_price: float | None = None,
         *,
+        exit_fills: list[str] | None = None,
         fill_price: float = 95_006.0,
         now: datetime = NOW,
     ) -> Any:
         return self.matching.set_match(
             member.id,
-            exec_id,
+            fills,
+            exit_fills=exit_fills or [],
             plan_id=plan_id,
             fill_price=None if plan_id is None else fill_price,
             exit_price=exit_price,
@@ -149,6 +151,10 @@ class Rig:
             now=now,
             guard=GUARD,
         )
+
+
+ENTRY = ["e1", "e2"]
+EXIT = ["e3", "e4"]
 
 
 @pytest.fixture
@@ -223,11 +229,12 @@ def test_the_worked_example_end_to_end(rig: Rig) -> None:
     data = rig.matching.read(rig.alice.id)
     assert data is not None
     [found] = matches(data)
-    assert (found.state, found.exec_id, found.fill_price) == (MatchState.PROPOSED, "e1", 95006.0)
+    assert (found.state, found.fill_price) == (MatchState.PROPOSED, 95006.0)
+    assert [p.fill.exec_id for p in found.fills] == ENTRY
     assert rig.state(plan_id)[0] == "proposed"
     assert rig.journal(rig.alice) == []
 
-    plan, left = rig.confirm(rig.alice, "e1", plan_id)
+    plan, left = rig.confirm(rig.alice, ENTRY, plan_id)
     assert (plan.status, left) == (PlanStatus.TAKEN, None)
     assert rig.links(rig.alice) == {"e1": (plan_id, False), "e2": (plan_id, False)}
     assert rig.journal(rig.alice) == [(plan_id, 95006.0, None, True)]
@@ -238,7 +245,7 @@ def test_the_worked_example_end_to_end(rig: Rig) -> None:
     [found] = matches(data)
     assert (found.state, found.exit_price) == (MatchState.UPDATE, 100_000.0)
     for _ in range(2):
-        plan, _ = rig.confirm(rig.alice, "e1", plan_id, 100_000.0)
+        plan, _ = rig.confirm(rig.alice, ENTRY, plan_id, 100_000.0, exit_fills=EXIT)
         assert plan.status is PlanStatus.CLOSED
     assert rig.links(rig.alice)["e3"] == (plan_id, False)
     assert rig.links(rig.alice)["e4"] == (None, False)
@@ -262,20 +269,17 @@ def test_moving_and_saying_none(rig: Rig) -> None:
     first = rig.plan(rig.alice)
     second = rig.plan(rig.alice, scenario=1, made=clock(9))
     rig.fills(rig.alice, worked_example())
-    rig.confirm(rig.alice, "e1", first, 100_000.0)
-    plan, left = rig.confirm(rig.alice, "e1", second, 100_000.0)
+    rig.confirm(rig.alice, ENTRY, first, 100_000.0, exit_fills=EXIT)
+    plan, left = rig.confirm(rig.alice, ENTRY, second, 100_000.0, exit_fills=EXIT)
     assert (plan.id, plan.status) == (second, PlanStatus.CLOSED)
     assert (left.id, left.status) == (first, PlanStatus.PROPOSED)
     assert rig.links(rig.alice)["e3"] == (second, False)
     assert rig.journal(rig.alice) == [(second, 95006.0, 100_000.0, True)]
 
-    plan, left = rig.confirm(rig.alice, "e1", None, now=clock(23, 59) + timedelta(days=1))
+    # Its expiry is past: the worker judges that, not the undo.
+    plan, left = rig.confirm(rig.alice, ENTRY, None, now=clock(23, 59) + timedelta(days=1))
     assert plan is None
-    assert (left.id, left.status, left.status_reason) == (
-        second,
-        PlanStatus.EXPIRED,
-        "bar limit reached",
-    )
+    assert (left.id, left.status, left.status_reason) == (second, PlanStatus.PROPOSED, None)
     links = rig.links(rig.alice)
     assert links["e1"] == links["e2"] == (None, True)
     assert links["e3"] == (None, False)
@@ -295,9 +299,9 @@ def test_a_moving_plan_set_back_to_proposed_follows_its_line_again(rig: Rig) -> 
     side = FillSide.BUY if d.side is Side.LONG else FillSide.SELL
     at = THRUST_AS_OF + HOUR
     rig.fills(rig.alice, [stored_fill("m1", at, side, "1", str(d.entry.price.perp))])
-    rig.confirm(rig.alice, "m1", plan_id, fill_price=d.entry.price.perp, now=at)
+    rig.confirm(rig.alice, ["m1"], plan_id, fill_price=d.entry.price.perp, now=at)
     assert rig.state(plan_id)[2] is not None
-    _, left = rig.confirm(rig.alice, "m1", None, now=at)
+    _, left = rig.confirm(rig.alice, ["m1"], None, now=at)
     assert left.status is PlanStatus.PROPOSED
     assert rig.state(plan_id) == ("proposed", None, None)
 
@@ -306,12 +310,13 @@ def test_what_is_read(rig: Rig) -> None:
     old = rig.plan(rig.alice, made=clock(7))
     new = rig.plan(rig.alice, scenario=1, made=clock(9))
     rig.fills(rig.alice, worked_example()[:2])
-    rig.confirm(rig.alice, "e1", old)
+    rig.confirm(rig.alice, ENTRY, old)
     store = PostgresMatchStore(rig.pool, plans_read=1, fills_read=1)
     data = store.read(rig.alice.id)
     assert data is not None
     assert [p.id for p in data.plans] == [old, new]  # the newest, and the linked taken one
     assert [f.exec_id for f in data.fills] == ["e2"]  # the newest fills
+    assert [f.exec_id for f in data.kept] == ["e1"]  # and the linked one behind them
     with rig.pool.connection() as conn:
         conn.execute(
             "insert into execution (account_id, user_id, exec_id, order_id, symbol, ts, side, "
@@ -329,12 +334,12 @@ def test_another_members_rows_change_nothing(rig: Rig) -> None:
     plan_id = rig.plan(rig.alice)
     bobs = rig.plan(rig.bob)
     rig.fills(rig.alice, worked_example()[:2])
-    assert rig.confirm(rig.bob, "e1", bobs) is None
+    assert rig.confirm(rig.bob, ENTRY, bobs) is None
     with pytest.raises(UnknownPlan):
-        rig.confirm(rig.alice, "e1", bobs)
+        rig.confirm(rig.alice, ENTRY, bobs)
     later = rig.plan(rig.alice, scenario=1, made=clock(11))
     with pytest.raises(PlanConflict, match="older than the plan"):
-        rig.confirm(rig.alice, "e1", later)
+        rig.confirm(rig.alice, ENTRY, later)
     assert rig.state(plan_id)[0] == "proposed"
     assert rig.links(rig.alice) == {"e1": (None, False), "e2": (None, False)}
     assert rig.journal(rig.alice) == []
@@ -353,7 +358,8 @@ def test_two_confirmations_at_once_leave_one_match(rig: Rig) -> None:
             barrier.wait()
             store.set_match(
                 rig.alice.id,
-                "e1",
+                ENTRY,
+                exit_fills=[],
                 plan_id=plan_id,
                 fill_price=95_006.0,
                 exit_price=None,
@@ -376,7 +382,99 @@ def test_two_confirmations_at_once_leave_one_match(rig: Rig) -> None:
 def test_the_journal_outlives_the_account(rig: Rig) -> None:
     plan_id = rig.plan(rig.alice)
     rig.fills(rig.alice, worked_example()[:2])
-    rig.confirm(rig.alice, "e1", plan_id)
+    rig.confirm(rig.alice, ENTRY, plan_id)
     PostgresAccountStore(rig.pool).disconnect(rig.alice.id, NOW)
     assert rig.journal(rig.alice) == [(plan_id, 95006.0, None, True)]
     assert rig.matching.read(rig.alice.id) is None
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "changed"),
+    [
+        ("expired", "scenario invalidated", clock(12)),
+        ("armed", None, clock(9)),
+        ("proposed", None, None),
+    ],
+)
+def test_taking_a_match_back_restores_the_plan(
+    rig: Rig, status: str, reason: str | None, changed: datetime | None
+) -> None:
+    first = rig.plan(rig.alice)
+    second = rig.plan(rig.alice, scenario=1, made=clock(9))
+    with rig.pool.connection() as conn:
+        conn.execute(
+            "update trade_plan set status = %s, status_reason = %s, status_changed_at = %s, "
+            "armed_at = %s where id = %s",
+            [status, reason, changed, clock(9) if status != "proposed" else None, first],
+        )
+    row = "select status, status_reason, status_changed_at, entry_bar from trade_plan where id = %s"
+    before = rig.rows(row, first)
+    rig.fills(rig.alice, worked_example())
+    rig.confirm(rig.alice, ENTRY, first, 100_000.0, exit_fills=EXIT)  # closed by the match
+    for to in (second, first, second):  # moved twice and more
+        rig.confirm(rig.alice, ENTRY, to, 100_000.0, exit_fills=EXIT)
+    assert rig.rows(row, first) == before
+    assert rig.journal(rig.alice) == [(second, 95006.0, 100_000.0, True)]
+
+
+def test_only_the_named_fills_are_linked(rig: Rig) -> None:
+    first = rig.plan(rig.alice)
+    second = rig.plan(rig.alice, scenario=1, made=clock(9))
+    rig.fills(rig.alice, worked_example())
+    rig.confirm(rig.alice, ["e1"], first)
+    assert rig.links(rig.alice)["e2"] == (None, False)
+    rig.confirm(rig.alice, ["e2"], second)
+    assert (rig.links(rig.alice)["e1"], rig.links(rig.alice)["e2"]) == (
+        (first, False),
+        (second, False),
+    )
+    with pytest.raises(PlanConflict, match="more than one match"):
+        rig.confirm(rig.alice, ENTRY, None)
+    # One named fill the member does not have, and nothing changes.
+    assert rig.confirm(rig.alice, ["e1", "nothing"], None) is None
+    assert rig.links(rig.alice)["e1"] == (first, False)
+
+
+def test_a_linked_match_can_be_taken_back_however_old(rig: Rig) -> None:
+    plan_id = rig.plan(rig.alice)
+    rig.fills(rig.alice, worked_example()[:2])
+    rig.confirm(rig.alice, ENTRY, plan_id)
+    rig.fills(rig.alice, [stored_fill("cut", clock(11), FillSide.BUY, "1", kind=FillKind.OTHER)])
+    _, left = PostgresMatchStore(rig.pool, fills_read=1).set_match(  # type: ignore[misc]
+        rig.alice.id,
+        ENTRY,
+        exit_fills=[],
+        plan_id=None,
+        fill_price=None,
+        exit_price=None,
+        notes=None,
+        now=NOW,
+        guard=GUARD,
+    )
+    assert left is not None
+    assert left.status is PlanStatus.PROPOSED
+    assert rig.links(rig.alice)["e1"] == (None, True)
+
+
+def test_pruning_keeps_the_rest_of_a_linked_trade(rig: Rig) -> None:
+    plan_id = rig.plan(rig.alice)
+    old = NOW - timedelta(days=401)
+    rig.fills(
+        rig.alice,
+        [
+            stored_fill(exec_id, ts, FillSide.BUY, "1")
+            for exec_id, ts in (
+                ("earlier", old - HOUR),
+                ("linked", old),
+                ("rest", old + HOUR),
+            )
+        ],
+    )
+    rig.rows(
+        "update execution set trade_plan_id = %s where user_id = %s and exec_id = 'linked' "
+        "returning 1",
+        plan_id,
+        rig.alice.id,
+    )
+    rig.sync.prune(NOW)
+    assert sorted(rig.links(rig.alice)) == ["linked", "rest"]

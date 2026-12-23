@@ -50,6 +50,15 @@ class StoredPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class Standing:
+    """Where a plan stands: its status, why, and since when."""
+
+    status: PlanStatus
+    reason: str | None
+    changed_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
 class JournalEntry:
     id: int
     taken: bool
@@ -58,6 +67,7 @@ class JournalEntry:
     notes: str | None
     created_at: datetime
     from_fills: bool = False  # written by confirming a match with the account's fills
+    before: Standing | None = None  # of the plan before that match; only with `from_fills`
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,19 +224,21 @@ def journal_status(status: PlanStatus, *, taken: bool, exit_price: float | None)
     return status
 
 
-def status_without_match(
-    plan: StoredPlan, entries: Sequence[JournalEntry], now: datetime
-) -> PlanStatus:
-    """The status of a plan whose match was taken back: what its other entries say, else where its
-    life stands. An open one is judged again by the worker at the next bar close."""
+def without_match(plan: StoredPlan, entries: Sequence[JournalEntry], now: datetime) -> Standing:
+    """Where a plan stands when its match is taken back: as it stood before the match, unless an
+    entry made by hand says it was taken or closed. A plan that was open is judged again by the
+    worker at the next bar close."""
+    before = next((j.before for j in entries if j.from_fills and j.before is not None), None)
+    if before is None:  # a match always keeps it
+        before = Standing(plan.status, plan.status_reason, plan.status_changed_at)
     by_hand = [e for e in entries if e.taken and not e.from_fills]
     if any(e.exit_price is not None for e in by_hand):
-        return PlanStatus.CLOSED
-    if by_hand:
-        return PlanStatus.TAKEN
-    if now >= plan.draft.expires_at:
-        return PlanStatus.EXPIRED
-    return PlanStatus.ARMED if plan.armed_at is not None else PlanStatus.PROPOSED
+        status = PlanStatus.CLOSED
+    elif by_hand:
+        status = PlanStatus.TAKEN
+    else:
+        status = before.status
+    return before if status is before.status else Standing(status, "journal", now)
 
 
 def management_hints(side: Side, *, moving: bool = False) -> list[str]:

@@ -47,6 +47,7 @@ from swellchart.planner.lifecycle import (
     JournalEntry,
     PlanConflict,
     PlanEventKind,
+    Standing,
     StoredPlan,
     dismiss_status,
     event_payload,
@@ -365,6 +366,12 @@ def stored_from_row(row: dict[str, Any]) -> StoredPlan:
     )
 
 
+JOURNAL_COLUMNS = (
+    "id, trade_plan_id, taken, fill_price, exit_price, notes, created_at, from_fills, "
+    "before_status, before_reason, before_changed_at"
+)
+
+
 def journal_from_row(row: dict[str, Any]) -> JournalEntry:
     return JournalEntry(
         row["id"],
@@ -374,6 +381,11 @@ def journal_from_row(row: dict[str, Any]) -> JournalEntry:
         row["notes"],
         row["created_at"],
         row["from_fills"],
+        None
+        if row["before_status"] is None
+        else Standing(
+            PlanStatus(row["before_status"]), row["before_reason"], row["before_changed_at"]
+        ),
     )
 
 
@@ -605,8 +617,8 @@ class PostgresPlanStore:
             return out
         with exact_connection(self._pool()) as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "select id, trade_plan_id, taken, fill_price, exit_price, notes, created_at, "
-                "from_fills from journal where user_id = %s and trade_plan_id = any(%s) "
+                f"select {JOURNAL_COLUMNS} from journal "
+                "where user_id = %s and trade_plan_id = any(%s) "
                 "order by created_at, id",
                 [user_id, list(plan_ids)],
             )
@@ -690,28 +702,51 @@ def change_status(
     plan_id: int,
     kind: PlanEventKind,
     status: PlanStatus,
-    reason: str | None,
+    reason: str,
     guard: Guard | None,
 ) -> None:
-    """Sets the status of a locked plan and says so in a `plan` event. A plan set back to
-    `proposed` follows its line again."""
-    # In one statement: `entry_bar` is only allowed on a plan that is not proposed.
+    """Sets the status of a locked plan and says so in a `plan` event."""
     conn.execute(
-        "update trade_plan set status = %s, status_changed_at = now(), status_reason = %s, "
-        "entry_bar = case when %s then null else entry_bar end where id = %s and user_id = %s",
-        [status.value, reason, status is PlanStatus.PROPOSED, plan_id, user_id],
+        "update trade_plan set status = %s, status_changed_at = now(), status_reason = %s "
+        "where id = %s and user_id = %s",
+        [status.value, reason, plan_id, user_id],
     )
     risk = float(conn.execute(_RISK, [user_id]).fetchone()[0])
     stored = fetch_plan(conn, user_id, plan_id)
     assert stored.status_changed_at is not None  # noqa: S101
-    if status is not PlanStatus.PROPOSED:  # that update cleared it, see above
-        conn.execute(
-            "update trade_plan set entry_bar = coalesce(entry_bar, %s) "
-            "where id = %s and user_id = %s",
-            [_entry_bar(stored.draft, stored.status_changed_at), plan_id, user_id],
-        )
+    conn.execute(
+        "update trade_plan set entry_bar = coalesce(entry_bar, %s) where id = %s and user_id = %s",
+        [_entry_bar(stored.draft, stored.status_changed_at), plan_id, user_id],
+    )
     payload = event_payload(
         kind, plan_id, stored.draft, status, reason, risk, over_guard(risk, guard)
+    )
+    conn.execute(_EVENT, [str(plan_id), user_id, Jsonb(payload)])
+
+
+def restore_status(
+    conn: Any, user_id: UUID, plan_id: int, standing: Standing, guard: Guard | None
+) -> None:
+    """Puts a locked plan back where it stood and says so in a `reopened` event. A plan set back
+    to `proposed` follows its line again."""
+    status = standing.status
+    # In one statement: `entry_bar` is only allowed on a plan that is not proposed.
+    conn.execute(
+        "update trade_plan set status = %s, status_reason = %s, status_changed_at = %s, "
+        "entry_bar = case when %s then null else entry_bar end where id = %s and user_id = %s",
+        [
+            status.value,
+            standing.reason,
+            standing.changed_at,
+            status is PlanStatus.PROPOSED,
+            plan_id,
+            user_id,
+        ],
+    )
+    risk = float(conn.execute(_RISK, [user_id]).fetchone()[0])
+    stored = fetch_plan(conn, user_id, plan_id)
+    payload = event_payload(
+        "reopened", plan_id, stored.draft, status, standing.reason, risk, over_guard(risk, guard)
     )
     conn.execute(_EVENT, [str(plan_id), user_id, Jsonb(payload)])
 

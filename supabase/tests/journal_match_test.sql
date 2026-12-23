@@ -1,7 +1,7 @@
 -- Journal matching (M9·2, #36): what the database itself guarantees (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(27);
+select plan(31);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('c1111111-1111-4111-8111-111111111111', '00000000-0000-0000-0000-000000000000',
@@ -72,21 +72,33 @@ $$, '23503', null, 'another member''s plan cannot be linked');
 -- Journal -------------------------------------------------------------------------------------
 
 select throws_ok($$
-  insert into journal (user_id, trade_plan_id, taken, from_fills)
-  values ('c1111111-1111-4111-8111-111111111111', (select id from trade_plan where user_id = 'c1111111-1111-4111-8111-111111111111'), true, true)
+  insert into journal (user_id, trade_plan_id, taken, from_fills, before_status)
+  values ('c1111111-1111-4111-8111-111111111111', (select id from trade_plan where user_id = 'c1111111-1111-4111-8111-111111111111'), true, true, 'armed')
 $$, '23514', null, 'a matched entry has a fill price');
 select throws_ok($$
-  insert into journal (user_id, trade_plan_id, taken, notes, from_fills)
-  values ('c1111111-1111-4111-8111-111111111111', (select id from trade_plan where user_id = 'c1111111-1111-4111-8111-111111111111'), false, 'no', true)
+  insert into journal (user_id, trade_plan_id, taken, notes, from_fills, before_status)
+  values ('c1111111-1111-4111-8111-111111111111', (select id from trade_plan where user_id = 'c1111111-1111-4111-8111-111111111111'), false, 'no', true, 'armed')
 $$, '23514', null, 'a matched entry was taken');
 select lives_ok($$
-  insert into journal (user_id, trade_plan_id, taken, fill_price, from_fills)
-  values ('c1111111-1111-4111-8111-111111111111', (select id from trade_plan where user_id = 'c1111111-1111-4111-8111-111111111111'), true, 100, true)
+  insert into journal (user_id, trade_plan_id, taken, fill_price, from_fills, before_status)
+  values ('c1111111-1111-4111-8111-111111111111', (select id from trade_plan where user_id = 'c1111111-1111-4111-8111-111111111111'), true, 100, true, 'armed')
 $$, 'one matched entry for a plan');
 select throws_ok($$
-  insert into journal (user_id, trade_plan_id, taken, fill_price, from_fills)
-  values ('c1111111-1111-4111-8111-111111111111', (select id from trade_plan where user_id = 'c1111111-1111-4111-8111-111111111111'), true, 101, true)
+  insert into journal (user_id, trade_plan_id, taken, fill_price, from_fills, before_status)
+  values ('c1111111-1111-4111-8111-111111111111', (select id from trade_plan where user_id = 'c1111111-1111-4111-8111-111111111111'), true, 101, true, 'armed')
 $$, '23505', null, 'not two');
+select throws_ok($$
+  update journal set before_status = null where from_fills
+$$, '23514', null, 'a matched entry says where the plan stood');
+select throws_ok($$
+  update journal set before_status = 'dismissed' where from_fills
+$$, '23514', null, 'which is a status a plan can be matched in');
+select throws_ok($$
+  update journal set before_status = 'armed' where not from_fills
+$$, '23514', null, 'an entry made by hand keeps none');
+select throws_ok($$
+  update journal set before_reason = 'x' where not from_fills
+$$, '23514', null, 'nor a reason');
 select lives_ok($$
   insert into journal (user_id, trade_plan_id, taken, fill_price)
   values ('c1111111-1111-4111-8111-111111111111', (select id from trade_plan where user_id = 'c1111111-1111-4111-8111-111111111111'), true, 101), ('c1111111-1111-4111-8111-111111111111', (select id from trade_plan where user_id = 'c1111111-1111-4111-8111-111111111111'), true, 102)

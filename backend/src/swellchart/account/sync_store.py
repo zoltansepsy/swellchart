@@ -655,8 +655,12 @@ class PostgresAccountSyncStore:
     def prune(self, now: datetime) -> None:
         with self._transaction(timeout="60s") as conn:
             conn.execute("delete from account_snapshot where ts < %s", [now - SNAPSHOTS_KEPT])
+            # Nothing is removed from a symbol's first linked fill on: a matched trade that lost
+            # fills (a turn, a closing without an exit) would never be flat again.
             conn.execute(
-                "delete from execution where ts < %s and trade_plan_id is null",
+                "delete from execution e where e.ts < %s and e.trade_plan_id is null "
+                "and not exists (select 1 from execution l where l.account_id = e.account_id "
+                "and l.symbol = e.symbol and l.trade_plan_id is not null and l.ts <= e.ts)",
                 [now - SNAPSHOTS_KEPT],
             )
             conn.execute(

@@ -40,6 +40,12 @@ class Trade:
     flat_at: datetime | None  # None: still open, as far as the fills say
 
 
+def opened_qty(f: StoredFill) -> Decimal:
+    """How much of the fill opened a position; the rest closed one."""
+    closed = f.qty if f.kind in _CLOSE_ONLY else min(f.closed_qty, f.qty)
+    return f.qty - closed
+
+
 def vwap(parts: Sequence[Part]) -> Decimal:
     """The average price of the parts, weighted by their quantities."""
     return sum((p.fill.price * p.qty for p in parts), _ZERO) / sum((p.qty for p in parts), _ZERO)
@@ -74,11 +80,12 @@ def _known(fills: Sequence[StoredFill]) -> list[StoredFill]:
 def _moves(fills: Sequence[StoredFill]) -> dict[Side, list[_Move]]:
     moves: dict[Side, list[_Move]] = {side: [] for side in Side}
     for f in fills:
-        closed = f.qty if f.kind in _CLOSE_ONLY else min(f.closed_qty, f.qty)
+        opened = opened_qty(f)
+        closed = f.qty - opened
         own = OPENS[f.side]
         other = Side.SHORT if own is Side.LONG else Side.LONG
-        if f.qty > closed:
-            moves[own].append(_Move(Part(f, f.qty - closed), closes=False))
+        if opened > 0:
+            moves[own].append(_Move(Part(f, opened), closes=False))
         if closed > 0:
             moves[other].append(_Move(Part(f, closed), closes=True))
     for found in moves.values():

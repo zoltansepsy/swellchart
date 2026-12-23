@@ -380,9 +380,9 @@ CASES: tuple[Case, ...] = (
     Case(("GET", "/executions"), _at("/executions"), other="own", shows=_marker),
     Case(("GET", "/matches"), _at("/matches"), other="own", shows=_marker),
     Case(
-        ("POST", "/executions/{exec_id}/match"),
-        _at("/executions/{marker}-fill/match"),
-        body=lambda s: {"plan_id": s.plan_id, "fill_price": 103.8},
+        ("POST", "/matches"),
+        _at("/matches"),
+        body=lambda s: {"fills": [f"{s.marker}-fill"], "plan_id": s.plan_id, "fill_price": 103.8},
         shows=_marker,
     ),
     Case(

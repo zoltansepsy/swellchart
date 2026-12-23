@@ -19,8 +19,18 @@ create index execution_instrument_idx on execution (account_id, instrument_id, t
 
 alter table journal
   add column from_fills boolean not null default false,
+  add column before_status text,
+  add column before_reason text,
+  add column before_changed_at timestamptz,
   add constraint journal_from_fills_has_price
-    check (not from_fills or (taken and fill_price is not null));
+    check (not from_fills or (taken and fill_price is not null)),
+  add constraint journal_before_status check (
+    before_status is null or before_status in ('proposed', 'armed', 'taken', 'expired', 'closed')),
+  add constraint journal_before_with_match check (from_fills = (before_status is not null)),
+  add constraint journal_before_complete check (
+    before_status is not null or (before_reason is null and before_changed_at is null));
 create unique index journal_one_match_per_plan on journal (trade_plan_id) where from_fills;
 comment on column journal.from_fills is
   'Written by confirming a match; changing the match replaces it. At most one per plan.';
+comment on column journal.before_status is
+  'The plan''s status before the match, with before_reason and before_changed_at: undoing restores them.';

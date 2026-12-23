@@ -15,6 +15,7 @@ from swellchart.planner.lifecycle import (
     Advance,
     JournalEntry,
     PlanConflict,
+    Standing,
     StoredPlan,
     advance,
     dismiss_status,
@@ -24,7 +25,7 @@ from swellchart.planner.lifecycle import (
     journal_status,
     level_bar,
     management_hints,
-    status_without_match,
+    without_match,
 )
 from swellchart.planner.plans import PlanTarget, Price2, order_end
 from swellchart.waves.position import Zone
@@ -385,23 +386,40 @@ def test_a_moving_entry_has_a_hint_to_move_the_order() -> None:
     assert hints[1:] == management_hints(Side.LONG)
 
 
-def entry(*, taken: bool = True, exit_: float | None = None, matched: bool = False) -> JournalEntry:
-    return JournalEntry(1, taken, 100.0 if taken else None, exit_, None, MADE, matched)
+EXPIRED = Standing(PlanStatus.EXPIRED, "scenario invalidated", MADE - HOUR)
+
+
+def entry(
+    *, taken: bool = True, exit_: float | None = None, before: Standing | None = None
+) -> JournalEntry:
+    price = 100.0 if taken else None
+    return JournalEntry(1, taken, price, exit_, None, MADE, before is not None, before)
 
 
 @pytest.mark.parametrize(
-    ("entries", "armed", "late", "status"),
+    "before",
     [
-        ([entry(exit_=110.0)], False, False, PlanStatus.CLOSED),
-        ([entry()], False, True, PlanStatus.TAKEN),
-        ([entry(matched=True, exit_=110.0)], False, True, PlanStatus.EXPIRED),
-        ([entry(taken=False)], True, False, PlanStatus.ARMED),
-        ([entry(matched=True)], False, False, PlanStatus.PROPOSED),
+        EXPIRED,
+        Standing(PlanStatus.ARMED, None, MADE),
+        Standing(PlanStatus.PROPOSED, None, None),
+        Standing(PlanStatus.TAKEN, "journal", MADE),
     ],
 )
-def test_the_status_without_a_match(
-    entries: list[JournalEntry], armed: bool, late: bool, status: PlanStatus
+def test_without_its_match_a_plan_stands_where_it_stood(before: Standing) -> None:
+    entries = [entry(before=before), entry(taken=False)]
+    if before.status is PlanStatus.TAKEN:
+        entries.append(entry())
+    late = stored().draft.expires_at + HOUR
+    assert without_match(stored(PlanStatus.CLOSED), entries, late) == before
+
+
+@pytest.mark.parametrize(
+    ("exit_", "status"), [(None, PlanStatus.TAKEN), (110.0, PlanStatus.CLOSED)]
+)
+def test_an_entry_made_by_hand_since_the_match_counts(
+    exit_: float | None, status: PlanStatus
 ) -> None:
-    plan = replace(stored(PlanStatus.TAKEN), armed_at=MADE if armed else None)
-    now = plan.draft.expires_at if late else plan.draft.expires_at - HOUR
-    assert status_without_match(plan, entries, now) is status
+    entries = [entry(before=EXPIRED), entry(exit_=exit_)]
+    assert without_match(stored(PlanStatus.TAKEN), entries, MADE) == Standing(
+        status, "journal", MADE
+    )

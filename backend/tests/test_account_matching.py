@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -11,6 +12,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from swellchart.account import matching
 from swellchart.account.matching import (
     Match,
     MatchData,
@@ -21,11 +23,12 @@ from swellchart.account.matching import (
     window,
 )
 from swellchart.account.model import StoredFill
-from swellchart.domain import AccountStatus, FillSide, PlanStatus, Side
-from swellchart.planner.lifecycle import JournalEntry, PlanConflict, StoredPlan
-from swellchart.planner.plans import order_end
+from swellchart.account.trades import Part, trades
+from swellchart.domain import AccountStatus, FillKind, FillSide, PlanStatus, Side
+from swellchart.planner.lifecycle import JournalEntry, PlanConflict, Standing, StoredPlan
+from swellchart.planner.plans import draft_at, moving_entries, order_end
 from tests.match_fakes import clock, planned, stored_fill, worked_example
-from tests.plan_fakes import THRUST_AS_OF, thrust_draft
+from tests.plan_fakes import HOUR, THRUST_AS_OF, thrust_draft
 
 BUY, SELL = FillSide.BUY, FillSide.SELL
 TICK = timedelta(microseconds=1)
@@ -37,6 +40,7 @@ def data(
     *,
     journal: dict[int, list[JournalEntry]] | None = None,
     through: datetime | None = None,
+    kept: list[StoredFill] | None = None,
 ) -> MatchData:
     return MatchData(
         tuple(plans),
@@ -47,18 +51,28 @@ def data(
         clock(23) if through is None else through,
         AccountStatus.OK,
         clock(23),
+        tuple(kept or ()),
     )
 
 
 def entry(
     fill: float, exit_: float | None = None, *, matched: bool = True, notes: str | None = None
 ) -> JournalEntry:
-    return JournalEntry(1, True, fill, exit_, notes, clock(12), matched)
+    before = Standing(PlanStatus.ARMED, None, clock(9)) if matched else None
+    return JournalEntry(1, True, fill, exit_, notes, clock(12), matched, before)
 
 
 def only(found: list[Match]) -> Match:
     assert len(found) == 1
     return found[0]
+
+
+def ids(parts: Sequence[Part]) -> list[str]:
+    return [p.fill.exec_id for p in parts]
+
+
+def by_plan(found: list[Match]) -> dict[int, list[str]]:
+    return {m.plan.id: ids(m.fills) for m in found}
 
 
 def linked(fills: list[StoredFill], plan_id: int, *ids: str) -> list[StoredFill]:
@@ -70,35 +84,42 @@ def test_the_worked_example_step_by_step() -> None:
     plan = planned(17)
 
     first = only(matches(data([plan], fills[:2])))
-    assert (first.state, first.exec_id) == (MatchState.PROPOSED, "e1")
+    assert (first.state, ids(first.fills), first.exit_fills) == (
+        MatchState.PROPOSED,
+        ["e1", "e2"],
+        (),
+    )
     assert first.fill_price == 95006.0
     assert first.exit_price is None
-    assert first.plan.status is PlanStatus.PROPOSED
-    assert sum(p.qty for p in first.entry) == Decimal("0.10")
+    assert sum(p.qty for p in first.fills) == Decimal("0.10")
 
-    taken = change(data([plan], fills[:2]), "e1", 17, closing=False)
+    taken = change(data([plan], fills[:2]), ["e1", "e2"], [], 17)
     assert (taken.opens, taken.closes, taken.left) == (("e1", "e2"), (), None)
 
     plan = replace(plan, status=PlanStatus.TAKEN)
     fills = linked(fills, 17, "e1", "e2")
     journal = {17: [entry(95006.0, notes="as planned")]}
     after = only(matches(data([plan], fills, journal=journal)))
-    assert (after.state, after.exec_id) == (MatchState.UPDATE, "e1")
+    assert (after.state, ids(after.fills)) == (MatchState.UPDATE, ["e1", "e2"])
+    assert ids(after.exit_fills) == ["e3", "e4"]
+    assert [p.qty for p in after.exit_fills] == [Decimal("0.05"), Decimal("0.05")]
     assert after.fill_price == 95006.0
     assert after.exit_price == 100_000.0
+    assert after.closed_at == clock(15)
     assert after.notes == "as planned"
 
-    closing = change(data([plan], fills, journal=journal), "e1", 17, closing=True)
+    # e4 turns the position: it counts in the exit and is not linked as part of it.
+    closing = change(data([plan], fills, journal=journal), ["e1", "e2"], ["e3", "e4"], 17)
     assert (closing.opens, closing.closes) == (("e1", "e2"), ("e3",))
 
 
 def test_the_turned_rest_is_another_trade() -> None:
     plans = [planned(17), planned(18, side=Side.SHORT, entry=101_000.0)]
-    found = {m.plan.id: m for m in matches(data(plans, worked_example()))}
-    assert found[18].exec_id == "e4"
-    assert sum(p.qty for p in found[18].entry) == Decimal("0.02")
-    assert found[18].exit_price is None
-    assert [m.plan.id for m in matches(data(plans, worked_example()))] == [18, 17]  # newest first
+    found = matches(data(plans, worked_example()))
+    assert [m.plan.id for m in found] == [18, 17]  # newest first
+    assert ids(found[0].fills) == ["e4"]
+    assert sum(p.qty for p in found[0].fills) == Decimal("0.02")
+    assert found[0].exit_price is None
 
 
 @pytest.mark.parametrize(
@@ -121,14 +142,42 @@ def test_a_plan_expired_early_takes_nothing_later() -> None:
     assert not matches(data([plan], [stored_fill("a", clock(10) + TICK, BUY, "1")]))
 
 
+def moving_plan(plan_id: int = 1) -> StoredPlan:
+    d = replace(thrust_draft(), instrument_id=1)
+    assert d.entry.moving is not None
+    return replace(planned(plan_id), draft=d, created_at=THRUST_AS_OF)
+
+
 def test_a_waiting_moving_entry_ends_with_its_line() -> None:
-    plan = planned(1)
-    d = thrust_draft()
-    moving = replace(plan, draft=replace(d, instrument_id=1), created_at=THRUST_AS_OF)
-    assert moving.draft.entry.moving is not None
+    moving = moving_plan()
     assert window(moving) == (THRUST_AS_OF, order_end(moving.draft))
     armed = replace(moving, status=PlanStatus.ARMED)
     assert window(armed) == (THRUST_AS_OF, moving.draft.expires_at)
+
+
+def test_a_moving_entry_is_compared_as_it_stood_at_the_fill() -> None:
+    moving = moving_plan()
+    d = moving.draft
+    at = THRUST_AS_OF + 3 * HOUR
+    then, made = draft_at(d, at).entry.price.perp, d.entry.price.perp
+    assert then != made
+    fixed = planned(
+        2,
+        entry=then + (made - then) / 4,
+        side=d.side,
+        created=THRUST_AS_OF,
+        expires=d.expires_at,
+    )
+    fills = [stored_fill("a", at, BUY if d.side is Side.LONG else SELL, "1", str(then))]
+    assert by_plan(matches(data([moving, fixed], fills))) == {1: ["a"]}
+
+
+def test_the_quick_moving_entry_is_the_drafts() -> None:
+    d = thrust_draft()
+    at = moving_entries(d)
+    for k in range(-1, 80):
+        bar = d.as_of + k * HOUR
+        assert at(bar) == draft_at(d, bar).entry.price.perp
 
 
 @pytest.mark.parametrize(
@@ -144,16 +193,28 @@ def test_what_is_not_proposed(plan: StoredPlan) -> None:
     assert matches(data([plan], worked_example()[:2])) == []
 
 
-def test_two_plans_share_a_position_by_nearest_price() -> None:
-    fills = [
+def two_orders() -> list[StoredFill]:
+    return [
         stored_fill("a", clock(10), BUY, "1", "95000", order_id="o1"),
         stored_fill("b", clock(11), BUY, "1", "97000", order_id="o2"),
     ]
+
+
+def test_two_plans_share_a_position_by_nearest_price() -> None:
     near, far = planned(1, entry=97_100.0), planned(2, entry=94_900.0)
-    found = {m.plan.id: m.exec_id for m in matches(data([near, far], fills))}
-    assert found == {1: "b", 2: "a"}
-    for m in matches(data([near, far], fills)):
+    found = matches(data([near, far], two_orders()))
+    assert by_plan(found) == {1: ["b"], 2: ["a"]}
+    for m in found:
         assert m.other_plans == tuple({1, 2} - {m.plan.id})
+
+
+def test_the_fills_of_one_order_stay_together() -> None:
+    fills = [
+        stored_fill("a", clock(10), BUY, "1", "95010", order_id="o1"),
+        stored_fill("b", clock(10, 1), BUY, "1", "94955", order_id="o1"),
+    ]
+    plans = [planned(1, entry=95_000.0), planned(2, entry=94_950.0)]
+    assert [ids(m.fills) for m in matches(data(plans, fills))] == [["a", "b"]]
 
 
 def test_a_tie_goes_to_the_newer_plan() -> None:
@@ -163,28 +224,174 @@ def test_a_tie_goes_to_the_newer_plan() -> None:
     assert best.other_plans == (1,)
 
 
+def test_a_plan_is_offered_one_trade() -> None:
+    fills = [
+        stored_fill("a", clock(9), BUY, "1", "95000"),
+        stored_fill("b", clock(10), SELL, "1", "96000", closed="1"),
+        stored_fill("c", clock(11), BUY, "1", "95100"),
+    ]
+    assert by_plan(matches(data([planned(1)], fills))) == {1: ["a"]}
+
+
 def test_no_plan_is_not_proposed_again_and_the_next_trade_is() -> None:
     fills = [
         replace(stored_fill("a", clock(9), BUY, "1"), no_plan=True),
         stored_fill("b", clock(10), SELL, "1", closed="1"),
         stored_fill("c", clock(11), BUY, "1"),
     ]
-    assert only(matches(data([planned(1)], fills))).exec_id == "c"
+    assert by_plan(matches(data([planned(1)], fills))) == {1: ["c"]}
 
 
 def test_more_entry_fills_are_an_update() -> None:
-    fills = linked(worked_example()[:1], 17, "e1") + worked_example()[1:2]
+    fills = linked(worked_example()[:2], 17, "e1")
     plan = planned(17, status=PlanStatus.TAKEN)
     found = only(matches(data([plan], fills, journal={17: [entry(95010.0)]})))
-    assert (found.state, found.exec_id, found.fill_price) == (MatchState.UPDATE, "e2", 95006.0)
+    assert (found.state, ids(found.fills), found.fill_price) == (
+        MatchState.UPDATE,
+        ["e1", "e2"],
+        95006.0,
+    )
+
+
+# The member confirms what they saw -------------------------------------------------------------
+
+
+def test_fills_that_arrive_after_the_read_are_not_linked() -> None:
+    """The review's scenario a: 0.06 is shown, then more of the order and a second order come."""
+    seen = [stored_fill("a", clock(10), BUY, "0.06", "95010", order_id="o1")]
+    since = [
+        stored_fill("b", clock(10, 1), BUY, "0.04", "94000", order_id="o1"),
+        stored_fill("c", clock(10, 2), BUY, "0.10", "93000", order_id="o2"),
+    ]
+    plan = planned(1)
+    assert change(data([plan], seen + since), ["a"], [], 1).opens == ("a",)
+    after = only(
+        matches(
+            data(
+                [replace(plan, status=PlanStatus.TAKEN)],
+                linked(seen + since, 1, "a"),
+                journal={1: [entry(95010.0)]},
+            )
+        )
+    )
+    assert (after.state, ids(after.fills)) == (MatchState.UPDATE, ["a", "b", "c"])
+    assert after.fill_price == pytest.approx(93_800.0, abs=10)
+
+
+def test_two_orders_can_go_to_two_plans() -> None:
+    """Scenario b."""
+    fills = [
+        stored_fill("a", clock(10), BUY, "1", "95010", order_id="o1"),
+        stored_fill("b", clock(10, 1), BUY, "1", "95005", order_id="o2"),
+    ]
+    plans = [planned(1, entry=95_000.0), planned(2, entry=94_950.0)]
+    assert by_plan(matches(data(plans, fills))) == {1: ["a", "b"]}
+    assert change(data(plans, fills), ["a"], [], 1).opens == ("a",)
+    one = linked(fills, 1, "a")
+    assert change(data(plans, one), ["b"], [], 2).left is None
+    both = linked(one, 2, "b")
+    taken = [replace(p, status=PlanStatus.TAKEN) for p in plans]
+    journal = {1: [entry(95010.0)], 2: [entry(95005.0)]}
+    found = matches(data(taken, both, journal=journal))
+    assert by_plan(found) == {1: ["a"], 2: ["b"]}
+    assert {m.state for m in found} == {MatchState.CONFIRMED}
+
+
+def test_both_orders_can_be_taken_back_and_confirmed_again() -> None:
+    """Scenario c."""
+    fills = two_orders()
+    plan = planned(1)
+    both = linked(fills, 1, "a", "b")
+    none = change(data([plan], both), ["a", "b"], [], None)
+    assert (none.opens, none.plan) == (("a", "b"), None)
+    assert none.left == plan
+    nobody = [replace(f, no_plan=True) for f in fills]
+    assert matches(data([plan], nobody)) == []
+    assert change(data([plan], nobody), ["a", "b"], [], 1).opens == ("a", "b")
+
+
+def test_a_match_is_moved_or_undone_as_a_whole() -> None:
+    fills = linked(two_orders(), 1, "a", "b")
+    plans = [planned(1), planned(2)]
+    for to in (2, None):
+        with pytest.raises(PlanConflict, match="part of another match"):
+            change(data(plans, fills), ["a"], [], to)
+    with pytest.raises(PlanConflict, match="more than one match"):
+        change(
+            data(plans, linked(two_orders(), 1, "a")[:1] + linked(two_orders(), 2, "b")[1:]),
+            ["a", "b"],
+            [],
+            None,
+        )
+    # The same match with fewer fills.
+    assert change(data(plans, fills), ["a"], [], 1).opens == ("a",)
+
+
+# The rest of an order --------------------------------------------------------------------------
+
+
+def parts_of_one_order(second_at: datetime) -> list[StoredFill]:
+    return [
+        stored_fill("a", clock(9, 59), BUY, "1", "95000", order_id="o1"),
+        stored_fill("b", second_at, BUY, "1", "95000", order_id="o1"),
+    ]
+
+
+def test_the_rest_of_an_order_follows_its_plan_whatever_its_window_or_price() -> None:
+    plans = [
+        planned(1, entry=95_000.0),
+        planned(2, entry=90_000.0, status=PlanStatus.TAKEN, expires=clock(10)),
+    ]
+    fills = linked(parts_of_one_order(clock(10, 1)), 2, "a")
+    found = only(matches(data(plans, fills, journal={2: [entry(95000.0)]})))
+    assert (found.plan.id, found.state, ids(found.fills)) == (2, MatchState.UPDATE, ["a", "b"])
+
+
+def test_the_rest_of_an_order_that_belongs_to_no_plan_is_not_proposed() -> None:
+    a, b = parts_of_one_order(clock(10, 1))
+    assert matches(data([planned(1)], [replace(a, no_plan=True), b])) == []
+
+
+# The exit --------------------------------------------------------------------------------------
 
 
 def test_no_exit_until_the_fills_are_complete() -> None:
     plan = planned(17)
     fills = worked_example()
-    early = data([plan], fills, through=clock(14, 59))
-    assert only(matches(early)).exit_price is None
+    assert only(matches(data([plan], fills, through=clock(14, 59)))).exit_price is None
     assert only(matches(data([plan], fills, through=clock(15)))).exit_price == 100_000.0
+
+
+def shared_position() -> list[StoredFill]:
+    """One long: an entry, a closing, a second entry, then the rest closed."""
+    return [
+        stored_fill("a", clock(9), BUY, "2", "95000"),
+        stored_fill("x", clock(10), SELL, "1", "96000", closed="1"),
+        stored_fill("b", clock(11), BUY, "1", "97000"),
+        stored_fill("y", clock(12), SELL, "2", "98000", closed="2"),
+    ]
+
+
+def test_only_closings_after_the_entry_count() -> None:
+    plans = [planned(1, entry=95_000.0), planned(2, entry=97_000.0, created=clock(10, 30))]
+    second = next(m for m in matches(data(plans, shared_position())) if m.plan.id == 2)
+    assert (ids(second.exit_fills), second.exit_price) == (["y"], 98_000.0)
+    with pytest.raises(PlanConflict, match="did not close"):
+        change(data(plans, shared_position()), ["b"], ["x", "y"], 2)
+
+
+def test_a_closing_of_another_plan_stays_with_it() -> None:
+    fills = linked(shared_position(), 1, "a", "x", "y")
+    plans = [planned(1, status=PlanStatus.CLOSED), planned(2)]
+    assert change(data(plans, fills), ["b"], ["y"], 2).closes == ()
+
+
+def test_a_fill_that_turns_a_position_is_never_a_closing_one() -> None:
+    fills = [
+        stored_fill("a", clock(9), BUY, "1"),
+        stored_fill("b", clock(10), SELL, "2", closed="1"),
+    ]
+    assert change(data([planned(1)], fills), ["a"], ["b"], 1).closes == ()
 
 
 def test_edited_prices_survive_an_exit_update() -> None:
@@ -208,24 +415,27 @@ def test_edited_prices_survive_an_exit_update() -> None:
 def test_refusals() -> None:
     fills = worked_example()
 
-    def refused(plan: StoredPlan, exec_id: str, text: str, **kw: object) -> None:
+    def refused(plan: StoredPlan, fill_ids: list[str], text: str, **kw: object) -> None:
         with pytest.raises(PlanConflict, match=text):
-            change(data([plan], fills, **kw), exec_id, plan.id, closing=False)  # type: ignore[arg-type]
+            change(data([plan], fills, **kw), fill_ids, [], plan.id)  # type: ignore[arg-type]
 
-    refused(planned(1), "e3", "opened no position")
-    refused(planned(1), "nothing", "opened no position")
-    refused(planned(1, side=Side.SHORT), "e1", "another instrument or side")
-    refused(planned(1, instrument_id=2), "e1", "another instrument or side")
-    refused(planned(1, created=clock(10, 1)), "e1", "older than the plan")
-    refused(planned(1, status=PlanStatus.DISMISSED), "e1", "You dismissed")
+    refused(planned(1), ["e3"], "opened no position")
+    refused(planned(1), ["nothing"], "not fills of one trade")
+    refused(planned(1), ["e1", "e4"], "not fills of one trade")
+    refused(planned(1, side=Side.SHORT), ["e1"], "another instrument or side")
+    refused(planned(1, instrument_id=2), ["e1"], "another instrument or side")
+    refused(planned(1, created=clock(10, 1)), ["e1", "e2"], "older than the plan")
+    refused(planned(1, status=PlanStatus.DISMISSED), ["e1"], "You dismissed")
     refused(
         planned(1, status=PlanStatus.CLOSED),
-        "e1",
+        ["e1"],
         "already closed",
         journal={1: [entry(1.0, 2.0, matched=False)]},
     )
+    with pytest.raises(PlanConflict, match="did not close"):
+        change(data([planned(1)], fills), ["e1"], ["e2"], 1)
     with pytest.raises(UnknownPlan):
-        change(data([planned(1)], fills), "e1", 2, closing=False)
+        change(data([planned(1)], fills), ["e1"], [], 2)
 
 
 def test_a_plan_has_one_trade() -> None:
@@ -235,37 +445,84 @@ def test_a_plan_has_one_trade() -> None:
         stored_fill("c", clock(11), BUY, "1"),
     ]
     plan = planned(1, status=PlanStatus.TAKEN)
-    assert only(matches(data([plan], fills))).entry[0].fill.exec_id == "a"
+    assert by_plan(matches(data([plan], fills))) == {1: ["a"]}
     with pytest.raises(PlanConflict, match="another trade"):
-        change(data([plan], fills), "c", 1, closing=False)
+        change(data([plan], fills), ["c"], [], 1)
 
 
 def test_a_fill_after_the_expiry_is_the_members_call() -> None:
     plan = planned(1, status=PlanStatus.EXPIRED, expires=clock(9))
     fills = [stored_fill("a", clock(10), BUY, "1")]
     assert matches(data([plan], fills)) == []
-    assert change(data([plan], fills), "a", 1, closing=False).opens == ("a",)
+    assert change(data([plan], fills), ["a"], [], 1).opens == ("a",)
 
 
 def test_moving_to_another_plan_takes_the_exits_along() -> None:
     fills = linked(worked_example(), 17, "e1", "e2", "e3")
     plans = [planned(17, status=PlanStatus.CLOSED), planned(18)]
-    moved = change(data(plans, fills), "e1", 18, closing=True)
+    moved = change(data(plans, fills), ["e1", "e2"], ["e3", "e4"], 18)
     assert (moved.opens, moved.closes) == (("e1", "e2"), ("e3",))
-    assert moved.left is not None
-    assert moved.left.id == 17
-    none = change(data(plans, fills), "e2", None, closing=False)
-    assert (none.opens, none.plan, none.closes) == (("e1", "e2"), None, ())
-    assert none.left is not None
-    assert none.left.id == 17
+    assert moved.left == plans[0]
 
 
-def test_a_fill_that_turns_a_position_is_never_a_closing_one() -> None:
-    fills = [
-        stored_fill("a", clock(9), BUY, "1"),
-        stored_fill("b", clock(10), SELL, "2", closed="1"),
+# Fills the history no longer shows --------------------------------------------------------------
+
+
+def cut() -> list[StoredFill]:
+    """A matched trade, then a change nobody explains, then a new entry."""
+    return [
+        *linked(worked_example()[:3], 17, "e1", "e2", "e3"),
+        stored_fill("move", clock(16), BUY, "1", kind=FillKind.OTHER),
+        stored_fill("later", clock(17), BUY, "1", "95000"),
     ]
-    assert change(data([planned(1)], fills), "a", 1, closing=True).closes == ()
+
+
+def test_a_match_behind_the_cut_is_still_there_and_takes_nothing_new() -> None:
+    plans = [planned(17, status=PlanStatus.CLOSED)]
+    journal = {17: [entry(95_006.0, 99_000.0, notes="n")]}
+    found = only(matches(data(plans, cut(), journal=journal)))
+    assert (found.state, ids(found.fills), ids(found.exit_fills)) == (
+        MatchState.CONFIRMED,
+        ["e1", "e2"],
+        ["e3"],
+    )
+    assert (found.fill_price, found.exit_price, found.notes) == (95_006.0, 99_000.0, "n")
+    taken = [planned(17, status=PlanStatus.TAKEN)]
+    assert by_plan(matches(data(taken, cut()))) == {17: ["e1", "e2"]}
+    with pytest.raises(PlanConflict, match="another trade"):
+        change(data(taken, cut()), ["later"], [], 17)
+
+
+def test_a_linked_match_is_taken_back_or_moved_by_its_link_alone() -> None:
+    plans = [planned(17, status=PlanStatus.CLOSED), planned(18)]
+    # Too old to be among the fills trades are built of.
+    old = data(plans, [], kept=cut()[:3])
+    none = change(old, ["e1", "e2"], [], None)
+    assert none.left == plans[0]
+    moved = change(old, ["e1", "e2"], ["e3"], 18)
+    assert (moved.opens, moved.closes, moved.left) == (("e1", "e2"), ("e3",), plans[0])
+    assert only(matches(replace(old, plans=plans[:1]))).state is MatchState.CONFIRMED
+
+
+def test_a_plan_whose_fills_are_gone_takes_them_back_first() -> None:
+    """Disconnect and connect again: the fills come back unlinked, the journal entry stayed."""
+    plans = [planned(17, status=PlanStatus.CLOSED), planned(18, entry=95_006.0)]
+    journal = {17: [entry(95_006.0, 100_000.0, notes="n")]}
+    found = only(matches(data(plans, worked_example(), journal=journal)))
+    assert (found.plan.id, found.state, found.notes) == (17, MatchState.PROPOSED, "n")
+    # And nothing at another price.
+    other = [stored_fill("z", clock(10), BUY, "1", "90000")]
+    assert matches(data(plans[:1], other, journal=journal)) == []
+
+
+def test_each_entry_is_averaged_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    average = matching.vwap
+    monkeypatch.setattr(matching, "vwap", lambda parts: calls.append(1) or average(parts))
+    plans = [planned(n) for n in range(1, 21)]
+    fills = [stored_fill(f"f{n}", clock(9, n), BUY, "1", "95000") for n in range(50)]
+    matches(data(plans, fills))
+    assert len(calls) < len(fills) + 3 * len(plans)
 
 
 # Any mix --------------------------------------------------------------------------------------
@@ -307,11 +564,14 @@ def test_any_mix_keeps_the_rules(
         for n, (long, hour, price) in enumerate(plan_rows)
     ]
     found = matches(data(plans, fills))
-    assert len({m.plan.id for m in found}) == len(found)  # a plan has one trade
-    used = [(p.fill.exec_id, m.trade.side) for m in found for p in m.entry]
-    assert len(set(used)) == len(used)  # an entry goes to one plan
+    rebuilt = trades(fills, (), None)
+    used = []
     for m in found:
-        assert m.exit_price is None or m.trade.flat_at is not None
+        holding = [t for t in rebuilt if set(ids(m.fills)) <= set(ids(t.opens))]
+        assert holding  # a plan has one trade
+        used += [(p.fill.exec_id, m.plan.draft.side) for p in m.fills]
+        assert m.exit_price is None or any(t.flat_at is not None for t in holding)
+    assert len(set(used)) == len(used)  # an entry goes to one plan
     rng = random.Random(seed)  # noqa: S311
     shuffled_plans, shuffled_fills = list(plans), list(fills)
     rng.shuffle(shuffled_plans)

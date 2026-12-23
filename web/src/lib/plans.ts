@@ -250,6 +250,9 @@ export function describePlanEvent(payload: Record<string, unknown>): string | nu
     case 'closed':
       text = `${plan} closed`
       break
+    case 'reopened':
+      text = `${plan}: match taken back`
+      break
     default:
       return null
   }

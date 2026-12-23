@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -15,8 +15,9 @@ from swellchart.domain import FillKind, FillSide, PlanStatus, Side
 from swellchart.planner.lifecycle import (
     JournalEntry,
     PlanEventKind,
+    Standing,
     StoredPlan,
-    status_without_match,
+    without_match,
 )
 from swellchart.planner.plans import Price2
 from swellchart.planner.store import Guard, MemoryPlanStore
@@ -179,8 +180,9 @@ class MemoryMatchStore:
     def set_match(
         self,
         user_id: UUID,
-        exec_id: str,
+        fills: Sequence[str],
         *,
+        exit_fills: Sequence[str],
         plan_id: int | None,
         fill_price: float | None,
         exit_price: float | None,
@@ -189,36 +191,47 @@ class MemoryMatchStore:
         guard: Guard | None,
     ) -> tuple[StoredPlan | None, StoredPlan | None] | None:
         data = self.read(user_id)
-        fills = self.account.fills.get(user_id, [])
-        if data is None or not any(f.exec_id == exec_id for f in fills):
+        stored = self.account.fills.get(user_id, [])
+        if data is None or not {*fills, *exit_fills} <= {f.exec_id for f in stored}:
             return None
-        change = matching.change(data, exec_id, plan_id, closing=exit_price is not None)
+        change = matching.change(data, fills, exit_fills, plan_id)
         left = change.left
         if left is not None:
-            self._link(user_id, [f.exec_id for f in fills if f.trade_plan_id == left.id], None)
+            self._link(user_id, [f.exec_id for f in stored if f.trade_plan_id == left.id], None)
             entries = self.plans.journals.get(left.id, [])
             self.plans.journals[left.id] = [j for j in entries if not j.from_fills]
-            status = status_without_match(left, data.journal[left.id], now)
-            self._set(left.id, status, "reopened", now, guard)
+            standing = without_match(left, data.journal[left.id], now)
+            if standing != Standing(left.status, left.status_reason, left.status_changed_at):
+                self._set(left.id, standing, "reopened", guard)
         plan = change.plan
         if plan is None:
             self._link(user_id, change.opens, None, no_plan=True)
         else:
             assert fill_price is not None
-            self._link(user_id, [*change.opens, *change.closes], plan.id)
+            linked = [*change.opens, *change.closes]
+            others = [
+                f.exec_id
+                for f in self.account.fills[user_id]
+                if f.trade_plan_id == plan.id and f.exec_id not in linked
+            ]
+            self._link(user_id, others, None)
+            self._link(user_id, linked, plan.id)
             entries = self.plans.journals.setdefault(plan.id, [])
             old = next((j for j in entries if j.from_fills), None)
             if old is None:
                 entry_id = self.plans._next_entry
                 self.plans._next_entry += 1
+                before = Standing(plan.status, plan.status_reason, plan.status_changed_at)
                 entries.append(
-                    JournalEntry(entry_id, True, fill_price, exit_price, notes, now, True)
+                    JournalEntry(entry_id, True, fill_price, exit_price, notes, now, True, before)
                 )
             else:
                 new = replace(old, fill_price=fill_price, exit_price=exit_price, notes=notes)
                 entries[entries.index(old)] = new
             status = PlanStatus.CLOSED if exit_price is not None else PlanStatus.TAKEN
-            self._set(plan.id, status, "closed" if exit_price else "taken", now, guard)
+            if status is not plan.status:
+                kind: PlanEventKind = "closed" if status is PlanStatus.CLOSED else "taken"
+                self._set(plan.id, Standing(status, "match", now), kind, guard)
         return (
             None if plan is None else self.plans.plans[plan.id],
             None if left is None else self.plans.plans[left.id],
@@ -234,15 +247,13 @@ class MemoryMatchStore:
         ]
 
     def _set(
-        self,
-        plan_id: int,
-        status: PlanStatus,
-        kind: PlanEventKind,
-        now: datetime,
-        guard: Guard | None,
+        self, plan_id: int, standing: Standing, kind: PlanEventKind, guard: Guard | None
     ) -> None:
         plan = self.plans.plans[plan_id]
-        if plan.status is status:
-            return
-        self.plans.plans[plan_id] = replace(plan, status=status, status_changed_at=now)
-        self.plans._event(plan.user_id, kind, self.plans.plans[plan_id], None, guard)
+        self.plans.plans[plan_id] = replace(
+            plan,
+            status=standing.status,
+            status_reason=standing.reason,
+            status_changed_at=standing.changed_at,
+        )
+        self.plans._event(plan.user_id, kind, self.plans.plans[plan_id], standing.reason, guard)
