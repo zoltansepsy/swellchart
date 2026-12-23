@@ -43,7 +43,7 @@ backtest variables are Railway's, the web app's are Vercel's.
 | `TELEGRAM_BOT_TOKEN` | worker | yes | @BotFather | no alerts |
 | `WEB_APP_URL` | worker | no | the web app's address | alerts without links |
 | `HEALTHCHECK_PING_URL` | worker | yes | Healthchecks.io | nobody is told that the worker stopped (**unset today**) |
-| `DATABENTO_API_KEY` | worker | yes | Databento | no CME data (**unset today**) |
+| `DATABENTO_API_KEY` | worker | yes | Databento | no CME data |
 | `BYBIT_KEY_SEAL_PUBLIC_KEY` | API | no | `swellchart-admin bybit keygen` | no Bybit key can be saved. Set the worker's private key first ([README](../README.md#bybit-account)) |
 | `BYBIT_KEY_SEAL_PRIVATE_KEY` | worker, **never the API** | yes | the same pair; keep a copy with the backup passphrase | account sync is off; a lost or mismatched one makes every member paste their key again |
 | `WORKER_OUTBOUND_IPS` | API | no | the worker's static outbound addresses, as a JSON list | Settings has no address for members to bind their key to |
@@ -167,10 +167,9 @@ from there). **On the free plan there is none.** Neither covers Storage, so the 
 its own copy, and a project that is lost takes its backups with it. So the backup by hand stays the
 second line: weekly, and before a risky migration.
 
-What it holds: everything in the schemas `public` and `private` except the candle bars, and the
-accounts (`auth.users`, identities and authenticators). Crypto candles can be fetched again from the
-exchanges. **CME candles are bought from Databento and are not in the backup**: the 1m bars older
-than 90 days are in the archive bucket, the rest would have to be bought again. Members' Bybit
+What it holds, in three files: everything in the schemas `public` and `private` except the candle
+bars; the accounts (`auth.users`, identities and authenticators); and the **CME candle bars**, which
+are bought from Databento. Crypto candles can be fetched again from the exchanges. Members' Bybit
 keys are in it sealed: after a restore they open only with the same `BYBIT_KEY_SEAL_PRIVATE_KEY`.
 
 **The files hold password hashes and authenticator secrets.** They are encrypted as they are made
@@ -194,24 +193,38 @@ PG="docker run --rm ${PGNET:-} -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PG
 repo=<path of your checkout>
 git -C "$repo" fetch -q origin && commit=$(git -C "$repo" rev-parse --short origin/main)   # production's
 name="$(date +%F)-$commit"
+# The database must have every migration of that commit, or a restore would lose what they add.
+missing=$(comm -23 <(git -C "$repo" ls-tree --name-only "$commit" supabase/migrations/ | sed 's|.*/||; s|_.*||' | sort) \
+  <($PG psql -Atc 'select version from supabase_migrations.schema_migrations' | sort))
 
-$PG pg_dump --format=custom --data-only \
-  --schema=public --schema=private \
-  --exclude-table-data-and-children=public.candle \
-  | gpg --symmetric --cipher-algo AES256 -o "swellchart-data-$name.gpg"
+if [ -n "$missing" ]; then
+  echo "NOT BACKED UP: push these migrations of $commit first:" $missing
+else
+  $PG pg_dump --format=custom --data-only \
+    --schema=public --schema=private \
+    --exclude-table-data-and-children=public.candle \
+    | gpg --symmetric --cipher-algo AES256 -o "swellchart-data-$name.gpg"
 
-$PG pg_dump --format=custom --data-only \
-  --table=auth.users --table=auth.identities --table=auth.mfa_factors \
-  | gpg --symmetric --cipher-algo AES256 -o "swellchart-auth-$name.gpg"
+  $PG pg_dump --format=custom --data-only \
+    --table=auth.users --table=auth.identities --table=auth.mfa_factors \
+    | gpg --symmetric --cipher-algo AES256 -o "swellchart-auth-$name.gpg"
 
-# Read both back to the end. Each must say "ok"; anything else is no backup: make it again.
-for f in "swellchart-data-$name.gpg" "swellchart-auth-$name.gpg"; do
-  gpg -qd "$f" | docker run --rm -i postgres:17-alpine pg_restore --data-only -f /dev/null \
-    && echo "$f: ok" || echo "$f: NOT A BACKUP"
-done
+  # The CME bars: pg_dump cannot pick rows. The last line, \. , is written only if all went well.
+  { $PG psql -qc "copy (select c.* from candle c join instrument i on i.id = c.instrument_id
+      where i.key like '%@cme-%' order by c.instrument_id, c.tf, c.ts_open) to stdout" && echo '\.'; } \
+    | gpg --symmetric --cipher-algo AES256 -o "swellchart-cme-$name.gpg"
+
+  # Read all three back to the end. Each must say "ok"; anything else is no backup: make it again.
+  for f in "swellchart-data-$name.gpg" "swellchart-auth-$name.gpg"; do
+    gpg -qd "$f" | docker run --rm -i postgres:17-alpine pg_restore --data-only -f /dev/null \
+      && echo "$f: ok" || echo "$f: NOT A BACKUP"
+  done
+  f="swellchart-cme-$name.gpg"
+  [ "$(gpg -qd "$f" | tail -n 1)" = '\.' ] && echo "$f: ok" || echo "$f: NOT A BACKUP"
+fi
 ```
 
-Take it **before** you push a new migration, so that the commit in the name matches the database.
+Take it **before** you push a new migration and before you **merge** a pull request with one.
 
 `pg_dump` warns about circular foreign keys on `calibration`; that is expected, the restore turns
 foreign keys off.
@@ -234,7 +247,7 @@ supabase storage cp -r ss:///candles-archive "./candles-archive-$(date +%F)" --r
 ### Restore
 
 Into a **new** project (or a reset local database) that nobody has signed in to yet; the script
-refuses a database that has accounts. Candle bars stay empty.
+refuses a database that has accounts. Crypto candle bars stay empty.
 
 **The database must be at the backup's migrations, not newer:** the restore empties every table, so
 rows that a later migration added would be lost without a word. The commit is in the file name. Push
@@ -253,6 +266,7 @@ git -C "$repo" worktree add ../swellchart-restore <commit>
 # unless every file could be decrypted and read.
 set -o pipefail
 data=swellchart-data-<date>-<commit>.gpg auth=swellchart-auth-<date>-<commit>.gpg
+cme=swellchart-cme-<date>-<commit>.gpg
 sql() { gpg -qd "$1" | docker run --rm -i postgres:17-alpine pg_restore --data-only -f -; }
 {
   cat <<'SQL'
@@ -267,11 +281,13 @@ end $$;
 select 'truncate ' || string_agg(format('%I.%I', schemaname, tablename), ', ')
   from pg_tables where schemaname in ('public', 'private') \gexec
 SQL
-  sql "$auth" && sql "$data" && echo 'commit;'
-} | ${PG/--rm/--rm -i} psql -v ON_ERROR_STOP=1 -q -o /dev/null   # psql reads from the pipe
+  sql "$auth" && sql "$data" && echo 'copy public.candle from stdin;' && gpg -qd "$cme" && echo 'commit;'
+} | ${PG/--rm/--rm -i} psql -v ON_ERROR_STOP=1 -q -o /dev/null \
+  && echo restored || echo "NOT RESTORED, nothing changed"       # psql reads from the pipe
 ```
 
-A refusal shows the error and then `broken pipe`, and nothing is changed.
+It ends with `restored`, or with `NOT RESTORED, nothing changed` under the error. Of the candle bars
+only CME's come back.
 
 Afterwards push the migrations that came after the backup, from the main checkout
 (`supabase db push --include-all --remote="$DB_URL"`; locally `supabase migration up
@@ -290,24 +306,25 @@ In this order:
 
    ```sh
    # [tried locally, without --remote] bash, from inside the dated folder of the copy
-   url=https://<ref>.supabase.co                  # the NEW project
+   ref=<ref of the NEW project>; url=https://$ref.supabase.co
    read -rs KEY                                   # its service role key
    printf 'header = "Authorization: Bearer %s"\nheader = "apikey: %s"\n' "$KEY" "$KEY" |
      curl -sS --config - -H 'Content-Type: application/json' "$url/storage/v1/bucket" \
        -d '{"id":"candles-archive","name":"candles-archive","public":false}'; echo   # "already exists" is fine
    find . -type f | sed 's|^\./||' | while read -r f; do
-     supabase storage cp "$f" "ss:///candles-archive/$f" --remote --experimental </dev/null
+     supabase storage cp "$f" "ss:///candles-archive/$f" --remote="$ref" --experimental </dev/null
    done
    unset KEY
    ```
 
    `409 Duplicate` means that file is there already: its name carries its checksum, so it is the same
-   one. Then run `swellchart-archive verify`. **Without a copy**, run `delete from candle_archive;`
-   instead, so that nothing looks for files that are gone.
+   one. **Without a copy**, run `delete from candle_archive;` instead, so that nothing looks for files
+   that are gone.
 4. Set the new project's variables on the API, the worker and the backtest service.
    `BYBIT_KEY_SEAL_PRIVATE_KEY` must be **the same as before, and set before the worker starts**: a
    worker with another private key **deletes** members' stored keys, and putting the right one back
-   afterwards does not bring them back.
+   afterwards does not bring them back. Then, with the new project's variables, run
+   `swellchart-archive verify`.
 5. Deploy. Point the web app at the new project (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` on
    Vercel) and redeploy it: the values are built into it.
 6. Check the row counts, per member:
@@ -318,8 +335,9 @@ In this order:
 8. Fetch the crypto candles again, from the start, then the gaps
    ([README](../README.md#market-data), [session gaps](../README.md#session-gaps-cme)):
    `swellchart-data backfill --restart`. The restored progress rows say the history is already
-   there, so `--restart` matters. CME history costs money and its spending limit counts what was
-   spent before: ask the owner first ([README](../README.md#cme-futures-databento)).
+   there, so `--restart` matters. CME bars came back with the restore; only what is newer than the
+   backup has to be bought, which costs money (ask the owner first):
+   `swellchart-data cme backfill BTC@cme-continuous --start <day of the backup> --max-cost 1`.
 
 The restore script and the archive commands were tried locally. Nothing after them (deploy,
 backfill, a worker on restored data) has been rehearsed.
