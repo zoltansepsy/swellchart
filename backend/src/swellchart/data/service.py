@@ -24,6 +24,7 @@ from swellchart.data.hours import TradingHours, trading_hours_for
 from swellchart.data.quality import (
     SPIKE_HISTORY_BARS,
     HoleRange,
+    contradicted,
     find_missing_minutes,
     flag_spikes,
     to_ranges,
@@ -205,14 +206,20 @@ class CandleService:
         first, last = bars["ts_open"].min(), bars["ts_open"].max()
         if not isinstance(first, datetime) or not isinstance(last, datetime):
             return bars
-        history = s.read_tail(inst.id, Timeframe.M1, first, SPIKE_HISTORY_BARS)
         peer_frames = [s.read_range(p.id, Timeframe.M1, first, last + _MINUTE) for p in peers]
+        ratio = self._settings.spike_confirm_ratio
+        # Without a bar its peers contradict nothing can be flagged, whatever the ATR is.
+        history = (
+            s.read_tail(inst.id, Timeframe.M1, first, SPIKE_HISTORY_BARS)
+            if any(contradicted(bars, peer_frames, ratio))
+            else None
+        )
         return flag_spikes(
             bars,
             peers=peer_frames,
             history=history,
             atr_multiple=self._settings.spike_atr_multiple,
-            confirm_ratio=self._settings.spike_confirm_ratio,
+            confirm_ratio=ratio,
         )
 
     def _recheck_dependents(

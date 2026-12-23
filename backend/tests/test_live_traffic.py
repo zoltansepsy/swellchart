@@ -15,7 +15,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from swellchart.data.frame import CANDLE_SCHEMA, Instrument
-from swellchart.data.quality import SPIKE_HISTORY_BARS, flag_spikes
+from swellchart.data.quality import SPIKE_HISTORY_BARS, contradicted, flag_spikes
 from swellchart.data.resample import BarChanges, classify_buckets, resample
 from swellchart.data.service import CandleService, IngestResult, _week_runs
 from swellchart.data.store import CandleSession
@@ -235,3 +235,33 @@ def test_the_comparison_meets_spikes_late_bars_and_rechecks() -> None:
     assert totals.spikes > 0
     assert totals.reflagged > 0
     assert totals.rechecked > 0
+
+
+# The spike history ---------------------------------------------------------------------------
+
+
+@settings(max_examples=60, deadline=None)
+@given(seed=st.integers(0, 2**32))
+def test_no_history_is_needed_without_a_contradicted_bar(seed: int) -> None:
+    """A venue's wide bars are confirmed by the peer, or the peer lacks their minute."""
+    rng = random.Random(seed)  # noqa: S311
+    bars = _bars(rng, _grid(rng, ANCHORS[0]), BINANCE)
+    history = _bars(rng, _grid(rng, ANCHORS[0] - timedelta(days=1)), BINANCE)
+    peer = bars.filter(
+        pl.Series([rng.random() < 0.8 for _ in range(bars.height)], dtype=pl.Boolean)
+    )
+    if contradicted(bars, [peer], 0.5) != [False] * bars.height:
+        raise AssertionError("a venue cannot contradict itself")
+    with_history = flag_spikes(bars, peers=[peer], history=history)
+    assert flag_spikes(bars, peers=[peer]).equals(with_history)
+
+
+@settings(max_examples=60, deadline=None)
+@given(seed=st.integers(0, 2**32))
+def test_a_spike_is_always_a_contradicted_bar(seed: int) -> None:
+    rng = random.Random(seed)  # noqa: S311
+    grid = _grid(rng, ANCHORS[0])
+    bars, peer = _bars(rng, grid, BINANCE), _bars(rng, grid, BYBIT)
+    spikes = flag_spikes(bars, peers=[peer])["is_spike"].to_list()
+    checked = contradicted(bars, [peer], 0.5)
+    assert all(c for c, spike in zip(checked, spikes, strict=True) if spike)
