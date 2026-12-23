@@ -3,6 +3,49 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Bybit equity, fees and positions in use (#36, part 2)
+
+- **No fallback between equity sources.** With `bybit` and no usable figure there are no new plans, and sizing says why.
+  `bybit` can be chosen without a connected account.
+- **Old figures are used and named**, never silently. Equity and positions are old after 15 minutes, the fee tier after a
+  day. There is no age at which the last known equity stops being used: the spec keeps it.
+
+  | Use | When the sync is paused, failing or blocked |
+  |---|---|
+  | New plans, `/sizing` | last known equity, with `account_equity_old` on the plan, in the answer and in the Telegram alert |
+  | Backtest | last known equity; `request.equity_read_at` says from when |
+  | Fee | last known tier; a warning after a day |
+  | Guard, plan-card warnings | last known positions, with their time in the text and `positions_old` / `position.old` |
+  | Matches | still proposed; an exit only when the fills are complete past it; `stale` and `complete_to` say so |
+  | Copilot | `old` and the age beside each figure |
+  | Position alerts | already paused after 11 minutes (#35) |
+  | Disconnected | nothing left: no equity (no new plans) when the source is `bybit`; default fee; plans count by their own risk |
+
+- **Positions are dated by the read that brought them** (`account.state_read_at`), not by the last whole sync.
+- **The fee is the taker rate on both sides**, unless the member typed their own: a stop always pays taker, so the risk
+  is not understated for limit entries. Typing exactly 0.05% cannot be told from the default, so the tier applies.
+- **A backtest freezes equity and fee as plain numbers** when it is queued; a replay never reads the account.
+- **A taken plan with confirmed fills counts through its position**, not its planned risk, and for nothing once the
+  position is gone. Before the fills are confirmed both count.
+- **Cross and portfolio margin without a full stop count as unlimited**, like auto-add margin: the whole account stands
+  behind the position. The spec names only auto-add margin and says to skip liquidation comparisons.
+- **Partial stops count for what they cover**; the rest goes to the liquidation price, then the margin.
+- **A loss with no limit warns also without an equity figure**; without a limit problem the guard says nothing then.
+- **The guard's old fields still mean plans only**; the totals with positions are new fields, for #37.
+- **Plan-card warnings are worked out on reading**, for taken plans on the position's instrument and side. A stop within
+  0.05% counts as equal, a risk up to 5% above the plan's as the same. A stop moved closer is named too, as "closer".
+- **Unreadable stored settings count as the defaults** where a page only reads: the portfolio, plan cards and
+  `GET /account`.
+- **The copilot's account summary leaves out** the key's label and checks, the worker's addresses and the coin list.
+- **For the screens of #37.** `GET /account` answers `as_of`, the server's time: ages are measured from it, not from the
+  device's clock. A plan's `position.shared_with` names the other taken plans on the same position.
+- **`GET /matches` marks the fills already linked** (`linked`): a fill linked to the match's plan, entries and exits by
+  the same rule.
+- **`GET /matches` lists what was said to belong to no plan** (`none`, one item per trade, newest 20), so that a match
+  taken back or a wrong "none of my plans" can be corrected. An item is listed only when some plan could take its
+  fills: taken or open over the trade's first fill (or its fills are gone), holding no linked opening fill, not
+  dismissed and not closed by hand.
+
 ## 2026-12-23 · Bybit in the web app, part 1: connect, see the account, alert switches (#37)
 
 - **Split in two.** Part 1 needs only #35, so the owner can connect in the app. Position lines, plan-card warnings, journal

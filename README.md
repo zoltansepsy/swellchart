@@ -225,6 +225,12 @@ proposed and confirmed matches with their fills and changes nothing; `POST /matc
 says which plan they are the trade of (with the prices to keep in the journal), or that they belong
 to none (the screens come with #37).
 
+A member can size on the account instead of their own figure: `PUT /settings` with
+`{"risk": {"equity_source": "bybit"}}` (the switch comes with #37). Without a usable figure from the
+account there are then no new plans; an old one is used and named. The account's taker fee replaces
+the default fee, and open positions count in the portfolio guard and in warnings on plan cards,
+whatever the equity source.
+
 **Push the migration `20261223000500_journal_match.sql`, then merge.** It only adds columns and
 indexes, so the running version works with it, while the new API cannot serve `GET /plans` without
 it. If a later-numbered migration is already in the database, `supabase db push` needs
