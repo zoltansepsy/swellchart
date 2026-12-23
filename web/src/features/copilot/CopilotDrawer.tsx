@@ -11,6 +11,7 @@ import { TOUCH_ICON } from '@/features/copilot/touch'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { useOpenerOrToggleOnClose, useReturnFocus } from '@/hooks/useReturnFocus'
 import { useCopilot } from '@/stores/copilot'
+import { reloadPage } from '@/lib/reload'
 import { useUi } from '@/stores/ui'
 
 // The chat and the markdown library load on first use.
@@ -66,9 +67,8 @@ function Header({ mode, title }: { mode: LayoutMode; title: ReactNode }) {
 
 function Body({ mode }: { mode: LayoutMode }) {
   return (
-    <RenderBoundary
-      fallback={(error, retry) => <ErrorState compact error={error} onRetry={retry} />}
-    >
+    // A failed load of the panel's code stays failed until the page is loaded again.
+    <RenderBoundary fallback={(error) => <ErrorState compact error={error} onRetry={reloadPage} />}>
       <Suspense fallback={<ListSkeleton label="copilot" />}>
         <CopilotPanel mode={mode} />
       </Suspense>

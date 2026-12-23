@@ -34,8 +34,9 @@ describe('ConversationList', () => {
       message: 'Still asking',
       topic: null,
       askedAt: Date.now(),
-      afterConversation: 17,
-      afterMessage: 17,
+      screen: { timeframe: '1d' },
+      mayCount: false,
+      settleUntil: 0,
       state: 'waiting',
       failure: null,
     })
@@ -82,8 +83,9 @@ describe('ConversationList', () => {
       message: 'More?',
       topic: null,
       askedAt: Date.now(),
-      afterConversation: 0,
-      afterMessage: 0,
+      screen: { timeframe: '1d' },
+      mayCount: false,
+      settleUntil: 0,
       state: 'waiting',
       failure: null,
     })

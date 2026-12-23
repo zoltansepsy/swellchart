@@ -4,23 +4,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { copilotKeys } from '@/features/copilot/panel/api'
 import {
   ANSWER_TIMEOUT_MS,
+  FAILURE_TRIES,
   GIVE_UP_MS,
   recoverTurn,
+  resendTurn,
   sendTurn,
-  SERVER_ERROR_TRIES,
 } from '@/features/copilot/panel/turns'
 import type { Conversation, ConversationDetail } from '@/lib/copilot'
 import {
   chatOut,
   fixtureConversation,
   fixtureMessage,
-  fixtureReply,
   fixtureUsage,
   seedCopilot,
 } from '@/test/copilotFixtures'
 import { fakeApi, type FakeResponse } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
-import { useCopilot } from '@/stores/copilot'
+import { SETTLE_MS, useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
 const QUESTION = 'Why does the bullish daily count rank first?'
@@ -45,12 +45,6 @@ const messages = (id: number) =>
     .getQueryData<{ pages: ConversationDetail[] }>(copilotKeys.conversation(id))
     ?.pages.flatMap((p) => p.messages.map((m) => m.id))
 const never = () => new Promise<FakeResponse>(() => {})
-const detail = (over: Partial<ConversationDetail> = {}): ConversationDetail => ({
-  conversation: fixtureConversation(),
-  messages: [fixtureMessage(), fixtureReply()],
-  has_more: false,
-  ...over,
-})
 
 describe('sendTurn', () => {
   it('sends the chart shown at that moment and the topic without its title', async () => {
@@ -61,6 +55,7 @@ describe('sendTurn', () => {
       topic: { kind: 'gap', id: '4512', title: 'CME gap' },
     })
     expect(calls[0]!.body).toEqual({
+      key: expect.any(String),
       message: QUESTION,
       topic: { kind: 'gap', id: '4512' },
       instrument: 'BTCUSDT@binance-spot',
@@ -72,7 +67,12 @@ describe('sendTurn', () => {
     useUi.setState({ instrument: 'bad key' })
     const calls = fakeApi({ 'POST /copilot/chat': [200, chatOut()] })
     await send('17')
-    expect(calls[0]!.body).toEqual({ message: QUESTION, conversation_id: 17, timeframe: '4h' })
+    expect(calls[0]!.body).toEqual({
+      key: expect.any(String),
+      message: QUESTION,
+      conversation_id: 17,
+      timeframe: '4h',
+    })
   })
 
   it('writes the answer to the cache and renames the new chat', async () => {
@@ -142,6 +142,14 @@ describe('sendTurn', () => {
     expect(client.getQueryData(copilotKeys.usage)).toMatchObject({ used: 4 })
   })
 
+  it('takes a count of the next day and not the one before it', async () => {
+    const tomorrow = fixtureUsage({ used: 1, remaining: 49, resets_at: '2026-12-23T00:00:00Z' })
+    client.setQueryData(copilotKeys.usage, tomorrow)
+    fakeApi({ 'POST /copilot/chat': [200, chatOut()] })
+    await send()
+    expect(client.getQueryData(copilotKeys.usage)).toEqual(tomorrow)
+  })
+
   it('a reset aborts the request and nothing is written', async () => {
     let answer: (r: FakeResponse) => void = () => {}
     fakeApi({ 'POST /copilot/chat': () => new Promise<FakeResponse>((r) => (answer = r)) })
@@ -164,188 +172,132 @@ describe('sendTurn', () => {
   })
 })
 
-describe('recoverTurn', () => {
-  async function lose(chat: string) {
-    const calls = fakeApi({ 'POST /copilot/chat': [504, { detail: 'Gateway timeout' }] })
-    await send(chat)
-    expect(state().turns[chat]!.state).toBe('checking')
-    return calls
-  }
-
-  it('finds the saved answer of a stored chat, past an older identical question', async () => {
-    seedCopilot(client, {
-      messages: [fixtureMessage({ id: 90 }), fixtureReply({ id: 91 })],
-    })
-    await lose('17')
-    const calls = fakeApi({
-      'GET /copilot/conversations/17?limit=20': [
-        200,
-        detail({
-          messages: [
-            fixtureMessage({ id: 90 }),
-            fixtureReply({ id: 91 }),
-            fixtureMessage(),
-            fixtureReply(),
-          ],
-        }),
-      ],
-    })
-    await recoverTurn(client, '17')
-    expect(state().turns).toEqual({})
-    expect(messages(17)).toEqual([90, 91, 101, 102])
-    expect(calls.every((c) => c.method === 'GET')).toBe(true)
+describe('resendTurn', () => {
+  it('sends the same question under the same key, about the chart it was asked on', async () => {
+    const calls = fakeApi({ 'POST /copilot/chat': [502, { detail: 'The model service failed.' }] })
+    await send('17')
+    const failed = state().turns['17']!
+    useUi.setState({ instrument: 'ES@cme-continuous', timeframe: '1h' })
+    await resendTurn(client, '17', failed)
+    expect(calls[1]!.body).toEqual(calls[0]!.body)
+    expect(calls[0]!.body).toMatchObject({ key: failed.key, conversation_id: 17, timeframe: '4h' })
   })
 
-  it('fails a deleted conversation as gone', async () => {
-    seedCopilot(client, { messages: [fixtureMessage({ id: 90 })] })
-    await lose('17')
-    fakeApi({ 'GET /copilot/conversations/17?limit=20': [404, { detail: 'Not found' }] })
-    await recoverTurn(client, '17')
-    expect(state().turns['17']).toMatchObject({ state: 'failed', failure: { kind: 'gone' } })
+  it('gives each new question its own key', async () => {
+    const calls = fakeApi({ 'POST /copilot/chat': [502, { detail: 'The model service failed.' }] })
+    await send('17')
+    await send('17')
+    const keys = calls.map((c) => (c.body as { key: string }).key)
+    expect(new Set(keys).size).toBe(2)
   })
 
-  it('keeps looking, then gives up 5.5 minutes after asking', async () => {
-    seedCopilot(client, { messages: [fixtureMessage({ id: 90 })] })
-    await lose('17')
-    fakeApi({ 'GET /copilot/conversations/17?limit=20': [200, detail({ messages: [] })] })
-    await recoverTurn(client, '17')
+  it('goes on waiting when the first is still being answered', async () => {
+    fakeApi({ 'POST /copilot/chat': [409, { detail: { code: 'answer_in_progress' } }] })
+    await send('17')
     expect(state().turns['17']!.state).toBe('checking')
-    vi.setSystemTime(Date.now() + GIVE_UP_MS + 1)
-    await recoverTurn(client, '17')
-    expect(state().turns['17']).toMatchObject({ state: 'failed', failure: { kind: 'lost' } })
+  })
+
+  it('marks a question the server may have counted, and keeps the mark', async () => {
+    fakeApi({ 'POST /copilot/chat': [502, { detail: 'The model service failed.' }] })
+    await send('17')
+    expect(state().turns['17']!.mayCount).toBe(true)
+    fakeApi({
+      'POST /copilot/chat': [429, { detail: { code: 'chat_in_progress', message: 'Wait.' } }],
+    })
+    await resendTurn(client, '17', state().turns['17']!)
+    expect(state().turns['17']).toMatchObject({ failure: { kind: 'busy' }, mayCount: true })
+  })
+
+  it('does not mark one that never ran', async () => {
+    fakeApi({
+      'POST /copilot/chat': [429, { detail: { code: 'chat_in_progress', message: 'Wait.' } }],
+    })
+    await send('17')
+    expect(state().turns['17']!.mayCount).toBe(false)
+  })
+
+  it('treats a 200 that is no answer as an outcome nobody knows', async () => {
+    fakeApi({ 'POST /copilot/chat': [200, '<html>Sign in to the network</html>'] })
+    await send('17')
+    expect(state().turns['17']!.state).toBe('checking')
   })
 })
 
-describe('recoverTurn, telling one answer from another', () => {
-  const ONE = { kind: 'gap' as const, id: '1', title: 'Gap 1' }
-  const TWO = { kind: 'gap' as const, id: '2', title: 'Gap 2' }
-  const asked = (id: number, over: Partial<ConversationDetail['messages'][0]> = {}) =>
-    fixtureMessage({ id: id * 10, topic: { kind: 'gap', id: '2' }, ...over })
-  const saved = (id: number, question = asked(id)): [number, unknown] => [
-    200,
-    detail({
-      conversation: fixtureConversation({ id }),
-      messages: [question, fixtureReply({ id: question.id + 1, content: `About ${id}` })],
-    }),
-  ]
-  /** A new chat about gap 2 that lost contact, after conversation `newest` was there. */
-  async function lose(newest: number | null = 9) {
-    if (newest !== null)
-      seedCopilot(client, { conversations: [fixtureConversation({ id: newest })] })
+describe('recoverTurn', () => {
+  async function lose(chat = '17') {
     fakeApi({ 'POST /copilot/chat': [504, { detail: 'Gateway timeout' }] })
-    await sendTurn(client, { chat: 'new-1', message: QUESTION, topic: TWO })
+    await send(chat)
+    const turn = state().turns[chat]!
+    expect(turn.state).toBe('checking')
+    return `GET /copilot/questions/${turn.key}`
   }
-  /** The server's side: these conversations, each with its detail. */
-  const server = (list: { id: number; created_at?: string; detail?: [number, unknown] }[]) =>
-    fakeApi({
-      'GET /copilot/conversations?limit=10': [
-        200,
-        {
-          conversations: list.map(({ id, created_at }) =>
-            fixtureConversation({ id, ...(created_at ? { created_at } : {}) }),
-          ),
-        },
-      ],
-      ...Object.fromEntries(
-        list.map((c) => [`GET /copilot/conversations/${c.id}?limit=20`, c.detail ?? saved(c.id)]),
-      ),
+  const look = () => recoverTurn(client, '17')
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms)
+
+  it('asks for the question by its key and shows the answer', async () => {
+    await lose('new-1')
+    const key = state().turns['new-1']!.key
+    fakeApi({ [`GET /copilot/questions/${key}`]: [200, { state: 'answered', answer: chatOut() }] })
+    await recoverTurn(client, 'new-1')
+    expect(state()).toMatchObject({ active: '17', turns: {} })
+    expect(messages(17)).toEqual([101, 102])
+  })
+
+  it('does not end a newer attempt with what an older lookup found', async () => {
+    const path = await lose()
+    let reply!: (answer: FakeResponse) => void
+    const calls = fakeApi({
+      [path]: () => new Promise<FakeResponse>((resolve) => (reply = resolve)),
+      'POST /copilot/chat': never,
     })
-  const giveUp = async (chat = 'new-1') => {
-    vi.setSystemTime(Date.now() + GIVE_UP_MS + 1)
-    await recoverTurn(client, chat)
-    return state().turns[chat]?.failure
-  }
-
-  it('takes the saved answer', async () => {
-    await lose()
-    server([{ id: 17 }])
-    await recoverTurn(client, 'new-1')
-    expect(state().active).toBe('17')
-    expect(messages(17)).toEqual([170, 171])
+    const stale = look()
+    // The post comes back meanwhile, and the question is sent again.
+    const old = state().turns['17']!
+    state().fail('17', { kind: 'offline', message: 'Offline', retry: true })
+    void resendTurn(client, '17', old)
+    await vi.waitFor(() => expect(calls).toHaveLength(2))
+    reply([200, { state: 'unknown' }])
+    await stale
+    expect(state().turns['17']!.state).toBe('waiting')
   })
 
-  // Each of these is in the list without the answer this turn waits for.
-  it.each([
-    ['one that was there before asking', { id: 9 }],
-    ['one from long before asking', { id: 17, created_at: '2026-12-21T10:00:00Z' }],
-    ['another question', { id: 17, detail: saved(17, asked(17, { content: 'Why?' })) }],
-    [
-      'the same words about another gap',
-      {
-        id: 17,
-        detail: saved(17, asked(17, { topic: { kind: ONE.kind, id: ONE.id } })),
-      },
-    ],
-    [
-      'the same words about a plan of that number',
-      {
-        id: 17,
-        detail: saved(17, asked(17, { topic: { kind: 'plan', id: '2' } })),
-      },
-    ],
-    ['the same words about nothing', { id: 17, detail: saved(17, asked(17, { topic: null })) }],
-  ])('leaves %s alone', async (_, candidate) => {
-    await lose()
-    server([candidate])
-    await recoverTurn(client, 'new-1')
-    expect(state().turns['new-1']!.state).toBe('checking')
-    expect((await giveUp())!.message).toBe('No answer was saved for this question.')
-  })
-
-  it('does not take the answer another turn already has', async () => {
-    // Asked and answered, then asked again with a list cache that does not know it yet.
-    fakeApi({
-      'POST /copilot/chat': [
-        200,
-        chatOut({ user_message: asked(17), conversation: fixtureConversation({ id: 17 }) }),
-      ],
+  it('ends at once when the server does not know a question whose post has ended', async () => {
+    const path = await lose()
+    fakeApi({ [path]: [200, { state: 'unknown' }] })
+    await look()
+    expect(state().turns['17']).toMatchObject({
+      state: 'failed',
+      mayCount: true,
+      failure: { kind: 'lost', message: 'No answer was saved for this question.', retry: true },
     })
-    await sendTurn(client, { chat: 'new-1', message: QUESTION, topic: TWO })
-    useCopilot.getState().newChat()
-    client.removeQueries({ queryKey: copilotKeys.list })
-    const chat = state().active
-    seedCopilot(client, { conversations: [] })
-    fakeApi({ 'POST /copilot/chat': [504, { detail: 'Gateway timeout' }] })
-    await sendTurn(client, { chat, message: QUESTION, topic: TWO })
-    server([{ id: 17 }])
-    await recoverTurn(client, chat)
-    expect(state().turns[chat]!.state).toBe('checking')
   })
 
-  it('does not choose between two that both match, as with two tabs', async () => {
-    await lose()
-    server([{ id: 18 }, { id: 17 }])
-    await recoverTurn(client, 'new-1')
-    expect(state().turns['new-1']!.state).toBe('checking')
-    expect(await giveUp()).toMatchObject({ retry: false })
-    expect(state().turns['new-1']!.failure!.message).toMatch(/More than one/)
-  })
-
-  it('never guesses when the conversations before asking were not known', async () => {
-    await lose(null)
-    const calls = server([{ id: 17 }])
-    await recoverTurn(client, 'new-1')
-    expect(state().turns['new-1']!.state).toBe('checking')
-    expect((await giveUp())!.message).toMatch(/cannot tell/)
-    expect(calls).toEqual([])
-  })
-
-  it('in a stored chat, leaves the answer about another gap alone', async () => {
-    seedCopilot(client, { messages: [fixtureMessage({ id: 90 })] })
-    fakeApi({ 'POST /copilot/chat': [504, { detail: 'Gateway timeout' }] })
-    await sendTurn(client, { chat: '17', message: QUESTION, topic: TWO })
-    fakeApi({
-      'GET /copilot/conversations/17?limit=20': saved(17, asked(17, { topic: ONE })),
-    })
-    await recoverTurn(client, '17')
+  it('gives a post killed by a reload a few seconds to arrive', async () => {
+    const path = await lose()
+    await useCopilot.persist.rehydrate()
+    fakeApi({ [path]: [200, { state: 'unknown' }] })
+    await look()
     expect(state().turns['17']!.state).toBe('checking')
+    later(SETTLE_MS)
+    await look()
+    expect(state().turns['17']!.state).toBe('failed')
+  })
+
+  it('waits while the server is working on it, up to the time limit', async () => {
+    const path = await lose()
+    fakeApi({ [path]: [200, { state: 'running' }] })
+    await look()
+    expect(state().turns['17']!.state).toBe('checking')
+    later(GIVE_UP_MS + 1)
+    await look()
+    expect(state().turns['17']).toMatchObject({ mayCount: false, failure: { kind: 'lost' } })
   })
 
   it.each([401, 403])('stops when the lookup is refused with %s', async (status) => {
-    await lose()
-    fakeApi({ 'GET /copilot/conversations?limit=10': [status, { detail: 'Not signed in' }] })
-    await recoverTurn(client, 'new-1')
-    expect(state().turns['new-1']).toMatchObject({
+    const path = await lose()
+    fakeApi({ [path]: [status, { detail: 'Not signed in' }] })
+    await look()
+    expect(state().turns['17']).toMatchObject({
       state: 'failed',
       message: QUESTION,
       failure: { kind: 'session', retry: true },
@@ -353,24 +305,37 @@ describe('recoverTurn, telling one answer from another', () => {
   })
 
   it('stops after the API failed a few lookups in a row', async () => {
-    await lose()
-    fakeApi({ 'GET /copilot/conversations?limit=10': [500, { detail: 'Boom' }] })
-    for (let i = 1; i < SERVER_ERROR_TRIES; i++) await recoverTurn(client, 'new-1')
-    server([])
-    await recoverTurn(client, 'new-1')
+    const path = await lose()
+    const failing = () => fakeApi({ [path]: [500, { detail: 'Boom' }] })
+    failing()
+    for (let i = 1; i < FAILURE_TRIES; i++) await look()
     // A lookup that worked starts the count again.
-    fakeApi({ 'GET /copilot/conversations?limit=10': [500, { detail: 'Boom' }] })
-    for (let i = 1; i < SERVER_ERROR_TRIES; i++) await recoverTurn(client, 'new-1')
-    expect(state().turns['new-1']!.state).toBe('checking')
-    await recoverTurn(client, 'new-1')
-    expect(state().turns['new-1']!.failure).toMatchObject({ kind: 'lost', retry: true })
+    fakeApi({ [path]: [200, { state: 'running' }] })
+    await look()
+    failing()
+    for (let i = 1; i < FAILURE_TRIES; i++) await look()
+    expect(state().turns['17']!.state).toBe('checking')
+    await look()
+    expect(state().turns['17']!.failure!.message).toBe(
+      'The app could not check for a saved answer.',
+    )
   })
 
-  it('keeps checking through network errors, but not for ever', async () => {
+  it('past the time limit needs several failures in a row without the network', async () => {
     await lose()
     fakeApi({})
-    for (let i = 0; i <= SERVER_ERROR_TRIES; i++) await recoverTurn(client, 'new-1')
-    expect(state().turns['new-1']!.state).toBe('checking')
-    expect(await giveUp()).toMatchObject({ kind: 'lost', retry: true })
+    for (let i = 0; i <= FAILURE_TRIES; i++) await look()
+    expect(state().turns['17']!.state).toBe('checking')
+    later(GIVE_UP_MS + 1)
+    fakeApi({})
+    await look()
+    expect(state().turns['17']!.state).toBe('failed')
+  })
+
+  it('counts a 200 that is no lookup result as a failure', async () => {
+    const path = await lose()
+    fakeApi({ [path]: [200, '<html>Sign in to the network</html>'] })
+    await look()
+    expect(state().turns['17']!.state).toBe('checking')
   })
 })

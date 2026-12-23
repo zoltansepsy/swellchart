@@ -1,8 +1,8 @@
 import { Component, type ReactNode } from 'react'
 
 interface Props {
-  /** What stands in for the children after they threw; `retry` renders them again. */
-  fallback: (error: Error, retry: () => void) => ReactNode
+  /** What stands in for the children after they threw. */
+  fallback: (error: Error) => ReactNode
   children: ReactNode
 }
 
@@ -17,6 +17,6 @@ export class RenderBoundary extends Component<Props, { error: Error | null }> {
   render() {
     const { error } = this.state
     if (!error) return this.props.children
-    return this.props.fallback(error, () => this.setState({ error: null }))
+    return this.props.fallback(error)
   }
 }

@@ -57,6 +57,8 @@ export function Composer({ mode, loaded }: ComposerProps) {
   const send = () => {
     if (disabled) return
     void sendTurn(client, { chat, message: draft.text, topic: draft.topic })
+    // Only Send empties the field: asking again must leave what is being typed.
+    useCopilot.getState().setDraft(chat, { text: '', prefill: null })
     field.current?.focus()
   }
   const onKeyDown = (event: KeyboardEvent) => {

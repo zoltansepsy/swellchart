@@ -11,7 +11,7 @@ import { copilotKeys, useConversation } from '@/features/copilot/panel/api'
 import { Composer } from '@/features/copilot/panel/Composer'
 import { Question, Reply } from '@/features/copilot/panel/Message'
 import { PendingTurn } from '@/features/copilot/panel/PendingTurn'
-import { lookBeforeResend, mayHaveArrived, sendTurn } from '@/features/copilot/panel/turns'
+import { resendTurn, sendTurn } from '@/features/copilot/panel/turns'
 import { TOUCH_HEIGHT } from '@/features/copilot/touch'
 import { ApiError } from '@/lib/api'
 import { refLabel, type Conversation, type CopilotMessage } from '@/lib/copilot'
@@ -116,22 +116,23 @@ export function Chat({ mode }: { mode: LayoutMode }) {
     void query.fetchNextPage()
   }
 
-  /** Sends a question again; after its conversation was deleted, in a new chat. */
-  const askAgain = (message: string, topic: CopilotTopic | null, gone = false) => {
-    const store = useCopilot.getState()
-    store.dropTurn(chat)
-    if (gone) leave()
+  /** A new question with the words of an incomplete answer's. */
+  const askAgain = (message: string, topic: CopilotTopic | null) => {
     // The button goes away: focus must not fall to the page.
     useCopilot.getState().requestFocus()
-    void sendTurn(client, { chat: useCopilot.getState().active, message, topic })
+    void sendTurn(client, { chat, message, topic })
   }
-  const retry = async () => {
+  /** The failed question once more, to its own chat; after that was deleted, to a new one. */
+  const retry = () => {
     if (!turn) return
-    if (mayHaveArrived(turn)) {
-      useCopilot.getState().requestFocus()
-      if (!(await lookBeforeResend(client, chat))) return
+    let target = chat
+    if (turn.failure?.kind === 'gone') {
+      useCopilot.getState().dropTurn(chat)
+      leave()
+      target = useCopilot.getState().active
     }
-    askAgain(turn.message, turn.topic, turn.failure?.kind === 'gone')
+    useCopilot.getState().requestFocus()
+    void resendTurn(client, target, turn)
   }
   const leave = () => {
     client.setQueryData<Conversation[]>(copilotKeys.list, (list) =>

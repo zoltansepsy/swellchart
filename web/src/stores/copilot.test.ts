@@ -14,8 +14,9 @@ const turn = (over: Partial<Turn> = {}): Turn => ({
   message: 'Why?',
   topic: null,
   askedAt: 0,
-  afterConversation: 0,
-  afterMessage: 0,
+  screen: { timeframe: '1d' },
+  mayCount: false,
+  settleUntil: 0,
   state: 'waiting',
   failure: null,
   ...over,
@@ -69,6 +70,12 @@ describe('copilot store', () => {
     get().setDraft('new-1', { text: 'My own words' })
     get().settleDraftOnClose()
     expect(draft()).toMatchObject({ text: 'My own words', topic })
+  })
+
+  it('a question that goes out leaves what is typed, as "Try again" must', () => {
+    get().setDraft('17', { text: 'The next question' })
+    get().start('17', turn())
+    expect(get().drafts['17']!.text).toBe('The next question')
   })
 
   it('an answer renames the chat to the conversation, unread only if unseen', () => {

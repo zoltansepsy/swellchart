@@ -19,9 +19,6 @@ function Elapsed({ since }: { since: number }) {
   )
 }
 
-/** Failures after which the server may already have counted the message. */
-const MAY_HAVE_COUNTED = ['offline', 'lost', 'service']
-
 interface PendingTurnProps {
   turn: Turn
   onAskAgain: () => void
@@ -50,15 +47,7 @@ export function PendingTurn({ turn, onAskAgain, onEdit }: PendingTurnProps) {
           </p>
         </div>
       )}
-      {turn.state === 'checking' && (
-        <div className="flex flex-col items-start gap-1.5">
-          <Note icon={Loader2}>{LOST_CONTACT}</Note>
-          <Button variant="outline" size="sm" className={TOUCH_HEIGHT} onClick={onAskAgain}>
-            Ask again
-          </Button>
-          <CountNote />
-        </div>
-      )}
+      {turn.state === 'checking' && <Note icon={Loader2}>{LOST_CONTACT}</Note>}
       {turn.state === 'failed' && turn.failure && (
         <div className="flex flex-col items-start gap-1.5">
           <Note icon={TriangleAlert} tone="text-warning">
@@ -74,7 +63,7 @@ export function PendingTurn({ turn, onAskAgain, onEdit }: PendingTurnProps) {
               Edit question
             </Button>
           </div>
-          {turn.failure.retry && MAY_HAVE_COUNTED.includes(turn.failure.kind) && <CountNote />}
+          {turn.failure.retry && turn.mayCount && <CountNote />}
         </div>
       )}
     </>

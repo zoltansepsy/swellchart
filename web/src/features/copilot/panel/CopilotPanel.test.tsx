@@ -34,8 +34,9 @@ const turn = (over: Partial<Turn> = {}): Turn => ({
   message: QUESTION,
   topic: null,
   askedAt: Date.now(),
-  afterConversation: 0,
-  afterMessage: 0,
+  screen: { timeframe: '1d' },
+  mayCount: false,
+  settleUntil: 0,
   state: 'failed',
   failure: { kind: 'service', message: 'The copilot failed to answer. Try again.', retry: true },
   ...over,
@@ -73,15 +74,7 @@ describe('a turn', () => {
     useCopilot.getState().claim('user-1')
     useCopilot.getState().start('17', turn({ state: 'checking', failure: null }))
     const calls = fakeApi({
-      'GET /copilot/conversations/17?limit=20': [
-        200,
-        {
-          conversation: fixtureConversation(),
-          messages: [fixtureMessage(), fixtureReply()],
-          has_more: false,
-        },
-      ],
-      'GET /copilot/usage': [200, chatOut().usage],
+      'GET /copilot/questions/k1': [200, { state: 'answered', answer: chatOut() }],
     })
     await renderCopilot({ chat: '17', seed: { messages: [] } })
     expect(await reply()).toBeInTheDocument()
@@ -209,76 +202,66 @@ describe('a conversation', () => {
 })
 
 /** A turn of `chat` that failed this way, as the store would hold it. */
-function failedTurn(chat: string, kind: 'offline' | 'lost' | 'service', over: Partial<Turn> = {}) {
+function failedTurn(chat: string, kind: 'offline' | 'lost' | 'service', spent = false) {
   const failure = { kind, message: 'No answer.', retry: true }
   useCopilot.getState().claim('user-1')
-  useCopilot.getState().start(chat, turn({ failure, ...over }))
-  useCopilot.getState().fail(chat, failure)
+  useCopilot.getState().start(chat, turn({ state: 'waiting', failure: null }))
+  useCopilot.getState().fail(chat, failure, spent)
 }
 
-const saved = (): FakeResponse => [
-  200,
-  {
-    conversation: fixtureConversation(),
-    messages: [fixtureMessage(), fixtureReply()],
-    has_more: false,
-  },
-]
+const COUNTS = 'Asking again counts as another message.'
+const never = () => new Promise<FakeResponse>(() => {})
 
 describe('asking again', () => {
   it.each(['offline', 'lost'] as const)(
-    'after %s shows the saved answer instead of paying again',
+    'after %s sends the same question at once, and shows that it is busy',
     async (kind) => {
       failedTurn('17', kind)
-      const calls = fakeApi({
-        'GET /copilot/conversations/17?limit=20': saved,
-        'GET /copilot/usage': [200, chatOut().usage],
-      })
+      const calls = fakeApi({ 'POST /copilot/chat': never })
       await renderCopilot({ chat: '17', seed: { messages: [] } })
-      await userEvent.click(screen.getByRole('button', { name: /^(Try|Ask) again$/ }))
-      expect(await reply()).toBeInTheDocument()
-      expect(calls.some((c) => c.method === 'POST')).toBe(false)
+      await userEvent.dblClick(screen.getByRole('button', { name: /^(Try|Ask) again$/ }))
+      expect(screen.getByText(/Checking the app's data/)).toBeInTheDocument()
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.body).toMatchObject({ key: 'k1', conversation_id: 17, message: QUESTION })
+      expect(field()).toHaveFocus()
     },
   )
 
-  it('sends once when nothing was saved, and keeps the focus in the panel', async () => {
-    failedTurn('17', 'offline')
-    const calls = fakeApi({
-      'GET /copilot/conversations/17?limit=20': [
-        200,
-        { conversation: fixtureConversation(), messages: [], has_more: false },
-      ],
-      'POST /copilot/chat': () => new Promise<FakeResponse>(() => {}),
-    })
-    await renderCopilot({ chat: '17', seed: { messages: [] } })
+  it('keeps what is being typed', async () => {
+    failedTurn('new-1', 'service')
+    useCopilot.getState().setDraft('new-1', { text: 'And the weekly one?' })
+    fakeApi({ 'POST /copilot/chat': never })
+    await renderCopilot()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1))
-    expect(calls[0]!.method).toBe('GET')
-    expect(field()).toHaveFocus()
+    expect(field()).toHaveValue('And the weekly one?')
   })
 
-  it('does not send while the API cannot be reached', async () => {
-    failedTurn('17', 'offline')
-    const calls = fakeApi({})
-    await renderCopilot({ chat: '17', seed: { messages: [] } })
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(calls).toHaveLength(1))
-    expect(calls[0]!.method).toBe('GET')
-    expect(useCopilot.getState().turns['17']!.state).toBe('failed')
-  })
-
-  it.each(['offline', 'lost', 'service'] as const)(
-    'after %s says it counts as another message',
-    async (kind) => {
-      failedTurn('new-1', kind)
-      await renderCopilot()
-      expect(screen.getByText('Asking again counts as another message.')).toBeInTheDocument()
-    },
-  )
-
-  it('says so under an incomplete answer too', async () => {
+  it('under an incomplete answer keeps what is being typed too', async () => {
+    useCopilot.getState().claim('user-1')
+    useCopilot.getState().setDraft('17', { text: 'Typed' })
+    const calls = fakeApi({ 'POST /copilot/chat': never })
     await renderCopilot({ chat: '17', seed: { messages: [fixtureMessage(), incompleteReply] } })
-    expect(await reply()).toHaveTextContent('Asking again counts as another message.')
+    await userEvent.click(screen.getByRole('button', { name: 'Ask again' }))
+    expect(field()).toHaveValue('Typed')
+    expect(calls[0]!.body).toMatchObject({ message: QUESTION })
+  })
+
+  it('says it counts only when the server may have counted the first', async () => {
+    failedTurn('new-1', 'service', true)
+    await renderCopilot()
+    expect(screen.getByText(COUNTS)).toBeInTheDocument()
+  })
+
+  it('says nothing of counting when the question can be sent for free', async () => {
+    failedTurn('new-1', 'offline')
+    await renderCopilot()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    expect(screen.queryByText(COUNTS)).toBeNull()
+  })
+
+  it('says it counts under an incomplete answer', async () => {
+    await renderCopilot({ chat: '17', seed: { messages: [fixtureMessage(), incompleteReply] } })
+    expect(await reply()).toHaveTextContent(COUNTS)
   })
 
   it('editing keeps both the failed question and what was typed since', async () => {
@@ -297,11 +280,8 @@ describe('checking for a lost answer', () => {
     useCopilot.getState().start('17', turn({ state: 'checking', failure: null }))
     let there = false
     const calls = fakeApi({
-      'GET /copilot/conversations/17?limit=20': () =>
-        there
-          ? saved()
-          : [200, { conversation: fixtureConversation(), messages: [], has_more: false }],
-      'GET /copilot/usage': [200, chatOut().usage],
+      'GET /copilot/questions/k1': () =>
+        there ? [200, { state: 'answered', answer: chatOut() }] : [200, { state: 'running' }],
     })
     await renderCopilot({ chat: '17', seed: { messages: [] } })
     await act(() => vi.advanceTimersByTimeAsync(RECOVER_EVERY_MS + 100))

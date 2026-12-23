@@ -470,6 +470,13 @@ numbers written as words, and every number the user wrote counts as known
 at a time (429 `chat_in_progress`). A reply is one JSON body and can take a few minutes.
 `GET /copilot/conversations/{id}?before=<message id>` pages back through older messages.
 
+`POST /copilot/chat` takes an optional `key` (a UUID the client makes per question). A saved question
+with that key is answered again with no model call and nothing counted; while its turn runs, a second
+post gets 409 `answer_in_progress`. `GET /copilot/questions/{key}` says `answered` (with the same body
+as the chat reply), `running` or `unknown`. Keys are per user. "Running" is known to one API process
+only, so run one API process (two would at worst pay twice for a question sent twice at once; it is
+still saved once).
+
 The API needs `ANTHROPIC_API_KEY`; without it `POST /copilot/chat` answers 503 and everything
 else works. In production, push the schema (`supabase db push`) and set `ANTHROPIC_API_KEY` on
 the API service and, for the opening of the daily brief, on the worker (optional).

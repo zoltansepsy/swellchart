@@ -4,11 +4,17 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 
 from swellchart.copilot.model import Usage
-from swellchart.copilot.store import ConversationGoneError, MemoryConversationStore, NewTurn
+from swellchart.copilot.store import (
+    ConversationGoneError,
+    DuplicateQuestionError,
+    MemoryConversationStore,
+    NewTurn,
+)
 from swellchart.domain import TurnStatus
 from tests.conftest import ADMIN_ID, TRADER_ID
 
@@ -123,3 +129,19 @@ def test_isolation() -> None:
     with pytest.raises(ConversationGoneError):
         store.save_turn(ADMIN_ID, replace(turn(a.id), question="mine now"))
     assert store.get_conversation(TRADER_ID, a.id) is not None
+
+
+def test_a_question_key_is_saved_once_per_user() -> None:
+    store = MemoryConversationStore(Clock())
+    key = uuid4()
+    saved = store.save_turn(TRADER_ID, replace(turn(), question_key=key))
+    with pytest.raises(DuplicateQuestionError):
+        store.save_turn(TRADER_ID, replace(turn(), question_key=key))
+    assert len(store.list_conversations(TRADER_ID, 10)) == 1
+    assert store.saved_turn(TRADER_ID, key) == saved
+    assert store.saved_turn(ADMIN_ID, key) is None
+    theirs = store.save_turn(ADMIN_ID, replace(turn(), question_key=key))
+    assert store.saved_turn(ADMIN_ID, key) == theirs
+    assert store.saved_turn(TRADER_ID, key) == saved
+    store.delete_conversation(TRADER_ID, saved.conversation.id)
+    assert store.saved_turn(TRADER_ID, key) is None

@@ -181,7 +181,11 @@ export function ConversationList() {
         icon={History}
         title="No conversations yet"
         action={
-          <Button variant="outline" onClick={() => useCopilot.getState().newChat()}>
+          <Button
+            variant="outline"
+            className={TOUCH_HEIGHT}
+            onClick={() => useCopilot.getState().newChat()}
+          >
             New chat
           </Button>
         }

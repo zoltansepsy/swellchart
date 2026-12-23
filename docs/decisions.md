@@ -17,16 +17,20 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A question outlives the drawer.** The request runs outside React with a 5-minute limit (#31 asks for at least 4).
   Closing, navigating and layout changes do not stop it; the copilot button then shows a dot. There is no Stop: the
   server finishes and counts the turn anyway.
+- **Every question has its own key.** The web makes a UUID per question; the API saves it on the question
+  (`copilot_message.question_key`, unique per user). Matching saved answers to questions by text, topic, newer ids,
+  the browser clock and notes in `localStorage` failed two reviews (two markets with the same words, two devices,
+  two tabs), so none of it is left. A saved key is answered again for nothing; a running key is refused with 409.
 - **Lost contact is not a failure.** After a timeout, a dropped connection (3 s or later), a 504 or a proxy's 502, and
-  after a reload, the app looks for the saved answer every 8 s while the drawer is open. A saved question is this
-  turn's only if it has the same text and the same topic, and ids newer than those known before sending
-  (conversation ids for a new chat, message ids for a stored one). Each tab notes in `localStorage` the ids it has
-  taken as answers, so another tab does not take them. **It never guesses:** if the ids were not known, or two
-  saved questions match, it keeps looking and then says so. Checking ends 5.5 minutes after asking, at once on
-  401 or 403, and after three lookups in a row that the API fails.
-- **A question that may have arrived is not sent blindly again.** After a dropped connection or a failed check,
-  "Try again" and "Ask again" look once for the saved answer first, and do not send while the API cannot be reached.
-  Every such button, and "Ask again" under an incomplete answer, says that it counts as another message.
+  after a reload, the app asks `GET /copilot/questions/{key}` every 8 s while the drawer is open. `answered` shows
+  it, `running` keeps waiting, `unknown` ends it (after a reload only 5 s later, as the post may still be on its
+  way). Checking ends 5.5 minutes after asking, but only on an answer from the API or three failed lookups in a
+  row, and at once on 401 or 403.
+- **Asking again sends the same key at once**, to the conversation of the question. The server makes a second send
+  harmless, so there is no lookup first. "It counts as another message" is shown only where it would: after a turn
+  that may have spent tokens without being saved, and under a saved but incomplete answer (a new question).
+- **Running keys are held in the API process.** With two processes, a question posted twice at once could be run
+  twice; the unique index still keeps one. Today there is one process.
 - **Chat state is per tab** (`sessionStorage`): open chat, drafts, pending questions. Cleared when the user changes.
 - **Citations** are buttons with short labels ("1d #123", "Gap 4512"). Ids are looked up only when pressed, as the
   backend does not check them. Unknown ids say so; an ended count or untracked gap says why it is not drawn and offers
@@ -35,15 +39,17 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The web reads more citation forms than the API's `citations` field.** The real model also writes `[Gap 4520]`,
   lists (`[scenario a, b, c]`, `[scenario a, gap 4512]`) and ids followed by words. The word is read in any case. A
   missing chip is harmless and a wrong one is not, so: a comma between two digits without a space is a thousands
-  separator and never splits; an id without its word gets a chip only in a list of nothing but ids; a count needs
+  separator and never splits; an id without its word gets a chip only after a count, in a list of nothing but ids; a count needs
   the whole id shape (`…-<tf>-<digits>`), a gap or plan a whole number. A bracket that does not start with a kind and
   an id stays as written. A count of another market than the chart's names it on the chip. The API's field lists only
   the single form; the web does not use it.
 - **Answers are markdown with an allow-list** (`react-markdown`, `remark-gfm`): no HTML, images or links; the only
-  interactive elements are citations. **Markdown must not change a figure.** Square brackets, `>` before a figure,
-  `*` between figures and `+` before one at the start of a line are hidden from the parser; tables keep cells beyond
-  the header's, numbered lists keep their numbers and a code fence shows what follows its opening. A line starting
-  with `- ` stays a bullet. An answer that cannot be drawn (very deep nesting) shows as plain text.
+  interactive elements are citations. **Markdown must not change a figure.** Square brackets, `>` and `+` opening a
+  line or list item with a figure after them, `*` between figures (unless it closes emphasis) and list numbers of
+  three digits or more (they would be cut off) are hidden from the parser; tables keep cells beyond the header's,
+  numbered lists keep their numbers and a code fence shows what follows its opening. A line starting with `- ` stays
+  a bullet. An answer that cannot be drawn (very deep nesting) shows as plain text; if the panel itself cannot be
+  loaded or drawn, "Try again" reloads the page.
 - **Touch targets** are 44 px on phones and touch screens. A chip keeps its small look; only its line grows.
 - **Number check:** removed numbers show the note and how many, not the values: showing a rejected number would
   invite its use. A passed check is one quiet line.
@@ -54,8 +60,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Deleting a conversation** asks inline. The day's count stays (#31).
 - **An unhandled API error carries the CORS header** (`api/errors.py`): without it the browser reports a network
   error, and the app would look for the answer of a turn that had already failed.
-- **Bundle:** the panel and the markdown library load on first use (58.5 kB gzip). Main chunk 290.0 →
-  292.6 kB gzip.
+- **Bundle:** the panel and the markdown library load on first use (59.9 kB gzip). The main chunk is 292.9 kB
+  gzip, about 2.6 kB of it from this change.
 - **Follow-ups:** daily brief; streaming; stopping a turn; showing which data was read; renaming and searching
   conversations; a shortcut key; more than 200 conversations; looking for an answer while the drawer is closed.
 - **Owner questions, answered with reversible defaults:** see the list in the pull request.

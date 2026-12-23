@@ -37,6 +37,8 @@ export interface Usage {
   resets_at: string
 }
 export interface ChatIn {
+  /** The app's own name for the question: posted twice, it is answered once. */
+  key?: string
   conversation_id?: number | null
   message: string
   topic?: CopilotRef | null
@@ -49,6 +51,8 @@ export interface ChatOut {
   reply: CopilotMessage
   usage: Usage
 }
+export type QuestionState =
+  { state: 'answered'; answer: ChatOut } | { state: 'running' } | { state: 'unknown' }
 export interface ConversationDetail {
   conversation: Conversation
   /** Oldest first. */
@@ -61,6 +65,9 @@ export const MESSAGE_MAX = 4000
 
 export const postChat = (body: ChatIn, signal?: AbortSignal) =>
   api<ChatOut>('/copilot/chat', { method: 'POST', body: JSON.stringify(body), signal })
+
+export const fetchQuestion = (key: string, signal?: AbortSignal) =>
+  api<QuestionState>(`/copilot/questions/${encodeURIComponent(key)}`, { signal })
 
 export const fetchConversations = async (limit = 200, signal?: AbortSignal) => {
   const found = await api<{ conversations: Conversation[] }>(

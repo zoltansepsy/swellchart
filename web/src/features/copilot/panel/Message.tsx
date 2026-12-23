@@ -53,7 +53,7 @@ interface NoteProps {
   children: ReactNode
 }
 
-/** Under every button that sends a question the server may already have counted. */
+/** Under a button that sends a question the server has already counted, or may have. */
 export function CountNote() {
   return <p className="text-xs text-muted-foreground">Asking again counts as another message.</p>
 }

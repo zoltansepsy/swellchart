@@ -4,7 +4,6 @@ import { useEffect, useLayoutEffect } from 'react'
 import type { LayoutMode } from '@/app/layout'
 import { ListSkeleton } from '@/components/Skeletons'
 import { useMe } from '@/features/auth/me'
-import { useConversations } from '@/features/copilot/panel/api'
 import { Chat } from '@/features/copilot/panel/Chat'
 import { ConversationList } from '@/features/copilot/panel/ConversationList'
 import { RECOVER_EVERY_MS, recoverTurn } from '@/features/copilot/panel/turns'
@@ -39,8 +38,6 @@ export default function CopilotPanel({ mode }: { mode: LayoutMode }) {
     if (userId) useCopilot.getState().claim(userId)
   }, [userId, ready])
   useRecovery(ready)
-  // Loaded with the panel: a new chat's recovery needs to know which conversations were there.
-  useConversations(ready)
   useEffect(() => {
     if (open && unreadHere) useCopilot.getState().markRead(useCopilot.getState().active)
   }, [open, unreadHere])

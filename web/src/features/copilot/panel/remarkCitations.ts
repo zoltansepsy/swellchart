@@ -12,20 +12,80 @@ const OPEN = '⸢'
 const CLOSE = '⸣'
 const BRACKETED = /⸢([^⸢⸣\n]{1,500})⸣/g
 /** Each mask is one character for one, so positions in the masked text are the source's. */
-const MARKS: Record<string, string> = { [OPEN]: '[', [CLOSE]: ']', '⸤': '>', '⸥': '*', '⸦': '+' }
+const MARKS: Record<string, string> = {
+  [OPEN]: '[',
+  [CLOSE]: ']',
+  '⸤': '>',
+  '⸥': '*',
+  '⸦': '+',
+  '⸧': '.',
+  '⸨': ')',
+}
+
+/** A marker that opens a quote or a list item, with the space before it. */
+const MARKER = /^[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))/
+/** A list number too long for the room left of the text. */
+const LONG_NUMBER = /^([ \t]*)(\d{3,})([.)])(?=[ \t]|$)/
+
+/**
+ * The quote marks and "+" bullets at the start of a line that has a figure after them are signs
+ * ("> 96,000", "+ 5%"), so they stay text, and so does a list number of three digits or more.
+ */
+function maskMarkers(line: string): string {
+  let done = ''
+  let rest = line
+  for (;;) {
+    const long = LONG_NUMBER.exec(rest)
+    if (long) {
+      const dot = long[3] === '.' ? '⸧' : '⸨'
+      return done + long[1] + long[2] + dot + rest.slice(long[0].length)
+    }
+    const found = MARKER.exec(rest)
+    if (!found) return done + rest
+    let marker = found[0]
+    rest = rest.slice(marker.length)
+    if (/\d/.test(rest)) marker = marker.replace(/>$/, '⸤').replace(/\+$/, '⸦')
+    done += marker
+  }
+}
+
+/** A character that "*" can multiply: part of a word or a figure. */
+const OPERAND_BEFORE = /[\p{L}\p{N}%)]/u
+const OPERAND_AFTER = /[\p{L}\p{N}($€£+\-−.]/u
+const FIGURE = /[\p{N}%]/u
+
+/**
+ * "*" between two operands, one of them a figure, multiplies: "6,000*1.618", "①*1.618*wave". It is
+ * left alone where it closes emphasis opened earlier on the line: "**62%**(relative)".
+ */
+function maskTimes(line: string): string {
+  const open = new Set<number>()
+  return line.replace(/\*+/g, (stars: string, at: number) => {
+    const before = line[at - 1] ?? ' '
+    const after = line[at + stars.length] ?? ' '
+    const times =
+      OPERAND_BEFORE.test(before) &&
+      OPERAND_AFTER.test(after) &&
+      (FIGURE.test(before) || FIGURE.test(after))
+    if (open.has(stars.length) && !/\s/.test(before)) {
+      open.delete(stars.length)
+      return stars
+    }
+    if (times) return '⸥'.repeat(stars.length)
+    if (!/\s/.test(after)) open.add(stars.length)
+    return stars
+  })
+}
 
 export const maskMarkdown = (markdown: string) =>
   markdown
     .replaceAll('[', OPEN)
     .replaceAll(']', CLOSE)
-    // Before a figure, ">" compares.
-    .replace(/>(?=[ \t]*[$€£+\-−~≈≥≤<=*_(]*[ \t]*\d)/g, '⸤')
-    // Between figures, "*" multiplies.
-    .replace(/(?<=[\d%)])\*+(?=[\d($€£+\-−]|\.\d)/g, (stars) => '⸥'.repeat(stars.length))
-    // Before a figure at the start of a line, "+" is a sign.
-    .replace(/^([ \t]*)\+(?=[ \t]+\d)/gm, '$1⸦')
+    .split('\n')
+    .map((line) => maskTimes(maskMarkers(line)))
+    .join('\n')
 
-const unmask = (text: string) => text.replace(/[⸢⸣⸤⸥⸦]/g, (mark) => MARKS[mark]!)
+const unmask = (text: string) => text.replace(/[⸢⸣⸤⸥⸦⸧⸨]/g, (mark) => MARKS[mark]!)
 
 interface Node {
   type: string

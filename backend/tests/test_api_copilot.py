@@ -4,21 +4,28 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from swellchart.api import copilot as copilot_api
 from swellchart.api.copilot import ChatSlots, get_chat_model, get_chat_slots, get_copilot_data
 from swellchart.api.gaps import get_now
 from swellchart.copilot.model import ModelUnavailableError, Usage
-from swellchart.copilot.store import MemoryConversationStore, get_conversation_store
+from swellchart.copilot.store import (
+    MemoryConversationStore,
+    NewTurn,
+    get_conversation_store,
+)
+from swellchart.domain import TurnStatus
 from swellchart.env import Env
 from tests.conftest import ADMIN_ID, TRADER_ID, Headers, MemoryAnalysisSettingsStore
 from tests.copilot_fakes import NOW, FakeModel, Reply, copilot_world, text_reply, tool_reply
@@ -438,3 +445,234 @@ def test_one_client_per_key() -> None:
     first = get_chat_model(env)
     assert get_chat_model(env) is first
     assert "sk-ant" not in repr(first)
+
+
+# Question keys ------------------------------------------------------------------------------------
+
+KEY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+
+def looked_up(client: TestClient, headers: Headers, key: str = KEY) -> Any:
+    response = client.get(f"/copilot/questions/{key}", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def slots_of(client: TestClient, per_user: int = 2) -> ChatSlots:
+    slots = ChatSlots(per_user=per_user)
+    cast(FastAPI, client.app).dependency_overrides[get_chat_slots] = lambda: slots
+    return slots
+
+
+def held_model(client: TestClient) -> tuple[FakeModel, threading.Event, threading.Event]:
+    """A model whose answer waits for `release`."""
+    started, release = threading.Event(), threading.Event()
+
+    def answer(_: object) -> Any:
+        started.set()
+        assert release.wait(10)
+        return text_reply("Held.")
+
+    return model(client, [answer]), started, release
+
+
+def test_a_question_posted_again_returns_the_saved_answer(
+    client: TestClient,
+    store: MemoryConversationStore,
+    analysis_store: MemoryAnalysisSettingsStore,
+    trader: Headers,
+) -> None:
+    analysis_store.overrides = {"copilot": {"max_messages_per_user_per_day": 1}}
+    slots = slots_of(client, per_user=0)
+    slots.per_user = 1
+    fake = model(client, [text_reply("Once.")])
+    first = ask(client, trader, key=KEY).json()
+    # At the cap and with no slot free: the saved answer is still there, and costs nothing.
+    slots.per_user = 0
+    again = ask(client, trader, key=KEY, conversation_id=first["conversation"]["id"] + 7)
+    assert again.status_code == 200, again.text
+    assert again.json() == first
+    assert len(fake.requests) == 1
+    assert today(store) == (1, Usage(10, 5))
+
+
+def test_a_question_being_answered_is_not_started_twice(
+    client: TestClient, store: MemoryConversationStore, trader: Headers
+) -> None:
+    slots = slots_of(client)
+    fake, started, release = held_model(client)
+    with ThreadPoolExecutor(1) as threads:
+        first = threads.submit(ask, client, trader, key=KEY)
+        try:
+            assert started.wait(10)
+            second = ask(client, trader, key=KEY)
+            assert second.status_code == 409
+            assert second.json()["detail"]["code"] == "answer_in_progress"
+            assert looked_up(client, trader) == {"state": "running"}
+            assert today(store)[0] == 1
+            assert slots.running(TRADER_ID) == 1
+        finally:
+            release.set()
+        answer = first.result().json()
+    assert len(fake.requests) == 1
+    assert looked_up(client, trader) == {"state": "answered", "answer": answer}
+    assert not slots.answering(TRADER_ID, UUID(KEY))
+
+
+def test_two_simultaneous_posts_start_one_turn() -> None:
+    release = threading.Event()
+    turns: list[int] = []
+
+    def turn() -> None:
+        turns.append(1)
+        assert release.wait(10)
+
+    async def scenario() -> None:
+        slots = ChatSlots()
+        both = [asyncio.create_task(slots.run(TRADER_ID, turn, UUID(KEY))) for _ in range(2)]
+        done, _ = await asyncio.wait(both, timeout=10, return_when=asyncio.FIRST_COMPLETED)
+        refused = done.pop().exception()
+        assert isinstance(refused, HTTPException)
+        assert refused.status_code == 409
+        release.set()
+        await asyncio.gather(*both, return_exceptions=True)
+        assert turns == [1]
+        assert not slots.answering(TRADER_ID, UUID(KEY))
+        assert slots.running(TRADER_ID) == 0
+
+    asyncio.run(scenario())
+
+
+def test_a_cancelled_question_keeps_its_key_until_its_thread_ends() -> None:
+    release, started = threading.Event(), threading.Event()
+    key = UUID(KEY)
+
+    def turn() -> None:
+        started.set()
+        assert release.wait(10)
+
+    async def scenario() -> None:
+        slots = ChatSlots(threads=1)
+        first = asyncio.create_task(slots.run(TRADER_ID, turn, key))
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        # One that never got a thread gives its key back.
+        other = UUID(int=1)
+        waiting = asyncio.create_task(slots.run(TRADER_ID, turn, other))
+        await asyncio.sleep(0.01)
+        waiting.cancel()
+        first.cancel()
+        await asyncio.sleep(0.01)
+        assert not slots.answering(TRADER_ID, other)
+        assert slots.answering(TRADER_ID, key)
+        release.set()
+        async with asyncio.timeout(10):
+            while slots.answering(TRADER_ID, key):
+                await asyncio.sleep(0.01)
+
+    asyncio.run(scenario())
+
+
+def test_a_failed_question_is_unknown_and_can_be_asked_again(
+    client: TestClient, store: MemoryConversationStore, trader: Headers
+) -> None:
+    slots = slots_of(client)
+    model(client, [ModelUnavailableError(503, "Model down.")])
+    assert ask(client, trader, key=KEY).status_code == 503
+    assert not slots.answering(TRADER_ID, UUID(KEY))
+    assert looked_up(client, trader) == {"state": "unknown"}
+    model(client, [text_reply("ok")])
+    assert ask(client, trader, key=KEY).status_code == 200
+    assert looked_up(client, trader)["state"] == "answered"
+
+
+def test_another_members_key_is_unknown(
+    client: TestClient, store: MemoryConversationStore, trader: Headers, admin: Headers
+) -> None:
+    model(client, [text_reply("Mine."), text_reply("Theirs.")])
+    mine = ask(client, trader, key=KEY).json()
+    assert looked_up(client, admin) == {"state": "unknown"}
+    assert looked_up(client, admin) == looked_up(client, admin, str(UUID(int=2)))
+    theirs = ask(client, admin, key=KEY).json()
+    assert theirs["reply"]["content"] == "Theirs."
+    assert looked_up(client, trader)["answer"]["reply"] == mine["reply"]
+    assert client.get(f"/copilot/questions/{KEY}").status_code == 401
+    assert client.get("/copilot/questions/nonsense", headers=trader).status_code == 422
+    assert ask(client, trader, key="nonsense").status_code == 422
+
+
+def test_a_deleted_answer_is_unknown(
+    client: TestClient, store: MemoryConversationStore, trader: Headers
+) -> None:
+    model(client, [text_reply("a")])
+    id_ = ask(client, trader, key=KEY).json()["conversation"]["id"]
+    client.delete(f"/copilot/conversations/{id_}", headers=trader)
+    assert looked_up(client, trader) == {"state": "unknown"}
+
+
+def test_a_question_finishing_during_a_lookup_is_never_unknown(
+    client: TestClient,
+    store: MemoryConversationStore,
+    trader: Headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The turn ends between the route's two looks, whichever it takes first: it saves and then
+    stops running. Looking at what is running first is the order that cannot miss it."""
+    slots = slots_of(client)
+    key = UUID(KEY)
+    slots._keys.add((TRADER_ID, key))
+    looks: list[str] = []
+    answering, saved_turn = slots.answering, store.saved_turn
+    turn = NewTurn(
+        None,
+        "t",
+        "q",
+        None,
+        "a",
+        TurnStatus.ANSWERED,
+        {"status": "passed", "removed": [], "note": None},
+        [],
+        "m",
+        Usage(),
+        NOW.date(),
+        key,
+    )
+
+    def look[T](name: str, read: Callable[[], T]) -> T:
+        found = read()
+        looks.append(name)
+        if len(looks) == 1:  # the turn finishes right after the first look
+            store.save_turn(TRADER_ID, turn)
+            slots._keys.discard((TRADER_ID, key))
+        return found
+
+    monkeypatch.setattr(slots, "answering", lambda u, k: look("running", lambda: answering(u, k)))
+    monkeypatch.setattr(store, "saved_turn", lambda u, k: look("saved", lambda: saved_turn(u, k)))
+    assert looked_up(client, trader)["state"] == "answered"
+    assert looks[:2] == ["running", "saved"]
+
+
+def test_a_question_saved_by_another_process_meanwhile_is_the_one_returned(
+    client: TestClient,
+    store: MemoryConversationStore,
+    trader: Headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model(client, [text_reply("First.")])
+    first = ask(client, trader, key=KEY).json()
+    replay = copilot_api._replay
+    looks: list[None] = []
+
+    def late(*args: Any) -> Any:  # the route's look and the turn's look come too early
+        looks.append(None)
+        return None if len(looks) <= 2 else replay(*args)
+
+    monkeypatch.setattr(copilot_api, "_replay", late)
+    model(client, [text_reply("Second.")])
+    second = ask(client, trader, key=KEY)
+    assert second.status_code == 200, second.text
+    assert second.json()["reply"] == first["reply"]
+    # Its model call was made: recorded, and the message stays counted.
+    assert today(store) == (2, Usage(20, 10))
+    listed = client.get("/copilot/conversations", headers=trader).json()["conversations"]
+    assert len(listed) == 1

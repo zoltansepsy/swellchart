@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { Markdown } from '@/features/copilot/panel/Markdown'
+import { maskMarkdown } from '@/features/copilot/panel/remarkCitations'
 import { REPLY_TEXT } from '@/test/copilotFixtures'
 
 const chips = () => screen.queryAllByRole('button').map((b) => b.textContent)
@@ -73,8 +74,9 @@ const said = (source: string) =>
   source
     .replace(/^\|[\s|:-]*-[\s|:-]*$/gm, '')
     .replace(/^[ \t]*(-{3,}|={3,}|\*{3,})[ \t]*$/gm, '')
-    .replace(/^([ \t>]*)-(?=[ \t])/gm, '$1')
-    .replace(/^> (?=[>A-Za-z])/gm, '')
+    .replace(/^([ \t>]*)(?:-[ \t]+)+/gm, '$1')
+    // A quote mark is formatting only on a line with no figure.
+    .replace(/^> (?=[A-Za-z][^0-9\n]*$)/gm, '')
     .replace(/<(https?:[^>\s]*)>/g, '$1')
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
@@ -124,17 +126,55 @@ const NASTY = [
   '`>= 5*3*2` and `> 4`',
   '![1](2) [96,000](http://x.test/1)',
   '[103]: 104',
+  '- > `96,000`: bullish',
+  '- > BTC 96,000',
+  '- + 5% from here',
+  '+ $1,250 at the target',
+  'wave ①*1.618*wave ②',
+  '**98,500**-**99,000**',
+  '**62%**(relative)',
+  '4512. CME gap below',
+  '- 98500. Past that, 99000',
+  '98. a\n99. b\n100. c\n101) d',
 ]
+
+/** Every way of opening a block with a sign, before plain, marked and worded figures. */
+const VARIANTS = ['', '- ', '1. ', '* ', '> ', '  - ', '- - '].flatMap((nest) =>
+  ['>', '+'].flatMap((mark) =>
+    ['', ' '].flatMap((space) =>
+      ['96,000', '`96,000`', '**96,000**', '*96,000*', 'BTC 96,000', '$1,250'].map(
+        (figure) => `${nest}${mark}${space}${figure}: bullish`,
+      ),
+    ),
+  ),
+)
+
+const BOLD = ['**98,500**-**99,000**', '**62%**(relative)', '**5** and **6**', '*7*-*8*']
 
 describe('figures', () => {
   it('are all on screen, in order, whatever markdown would make of them', () => {
-    const lost = NASTY.filter((source) => {
+    const lost = [...NASTY, ...VARIANTS].filter((source) => {
       const { container, unmount } = render(<Markdown content={source} />)
       const same = figures(shown(container)) === figures(said(source))
       unmount()
       return !same
     })
     expect(lost).toEqual([])
+  })
+
+  it.each(BOLD)('keeps the emphasis of %s', (source) => {
+    expect(show(source)).not.toHaveTextContent('*')
+  })
+
+  // jsdom draws nothing, so this reads what is parsed: a number of three digits or more would be
+  // cut off left of the text.
+  it('never numbers a list item with more than two digits', () => {
+    const container = show('4512. CME gap below\n\n- 98500. Past that\n\n99. a\n100. b')
+    const numbers = [...container.querySelectorAll('ol')].flatMap((list) =>
+      [...list.children].map((item) => item.getAttribute('value')),
+    )
+    expect(numbers).toEqual(['99'])
+    expect(maskMarkdown('4512. CME gap below')).not.toMatch(/^\d+\./)
   })
 
   it('leaves the formatting that hides none', () => {
@@ -170,6 +210,7 @@ const FIGURES = [
 ]
 const OTHERS = [
   ...FIGURES,
+  '950',
   'fill target 91,250',
   'entry 103,800',
   'mid-2025',
@@ -184,8 +225,7 @@ const NAMED: Piece[] = [
 ]
 
 function bracket(pick: ReturnType<typeof seeded>): Piece {
-  // A bare whole number reads as an id, so it is left out here: among only ids it becomes a chip.
-  const others: Piece[] = OTHERS.filter((t) => !/^\d+$/.test(t)).map((t) => [t, t])
+  const others: Piece[] = OTHERS.map((t) => [t, t])
   // Not starting with an id: not a citation, so it stays exactly as written.
   if (pick([false, false, false, true])) {
     const inner = `${pick([...OTHERS, 'removed', 'gap 102,600'])}, ${pick(OTHERS)}`

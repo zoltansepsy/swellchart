@@ -59,6 +59,8 @@ export function classify(error: unknown, elapsedMs: number): Classified {
       cap,
     }
   }
+  // Sent twice: the first is still being answered.
+  if (status === 409 && coded?.code === 'answer_in_progress') return { outcome: 'unknown' }
   if (status === 429 && coded?.code === 'chat_in_progress') {
     return failed('busy', coded.message ?? GENERIC, true)
   }

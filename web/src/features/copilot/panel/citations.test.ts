@@ -16,7 +16,10 @@ describe('parseCitation', () => {
       ['scenario:btc-1w-000001', 'scenario:btc-1d-000001', 'scenario:btc-4h-000001'],
     ],
     ['scenario btc-1d-000001, gap 4512', ['scenario:btc-1d-000001', 'gap:4512']],
-    ['gap 4512, 4520', ['gap:4512', 'gap:4520']],
+    ['gap 4512, gap 4520', ['gap:4512', 'gap:4520']],
+    ['gap 4512, 4520', ['gap:4512', ' 4520']],
+    ['plan 17, 950', ['plan:17', ' 950']],
+    ['gap 4512, btc-1d-000001', ['gap:4512', ' btc-1d-000001']],
     [
       'scenario btc-1d-000002, and the matching 1w, 4h and 1h counts',
       ['scenario:btc-1d-000002', ' and the matching 1w', ' 4h and 1h counts'],

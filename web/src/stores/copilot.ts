@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 
+import type { Timeframe } from '@/lib/contract'
 import { prefillFor, type CopilotRef } from '@/lib/copilot'
 
 // Must not import stores/ui: ui imports this file.
@@ -35,10 +36,12 @@ export interface Turn {
   message: string
   topic: CopilotTopic | null
   askedAt: number
-  /** The newest conversation id before asking, for a new chat. Null when it was not known. */
-  afterConversation: number | null
-  /** The newest message id before asking, for a stored chat. Null when it was not known. */
-  afterMessage: number | null
+  /** The chart that was on screen, sent with the question. */
+  screen: { instrument?: string; timeframe: Timeframe }
+  /** The server may have counted this question without saving an answer. */
+  mayCount: boolean
+  /** Until then the server not knowing the question may only mean it is still on its way. */
+  settleUntil: number
   state: 'waiting' | 'checking' | 'failed'
   failure: Failure | null
 }
@@ -71,12 +74,16 @@ interface CopilotState {
   start: (chat: ChatKey, turn: Turn) => void
   answered: (chat: ChatKey, conversationId: number, seen: boolean) => void
   checking: (chat: ChatKey) => void
-  fail: (chat: ChatKey, failure: Failure) => void
+  /** `spent` marks a turn the server may have counted; the mark stays with the question. */
+  fail: (chat: ChatKey, failure: Failure, spent?: boolean) => void
   dropTurn: (chat: ChatKey) => void
   markRead: (chat: ChatKey) => void
   forget: (chat: ChatKey) => void
   reset: () => void
 }
+
+/** How long after a reload the killed request may still be reaching the server. */
+export const SETTLE_MS = 5_000
 
 export const EMPTY_DRAFT: Draft = { text: '', topic: null, prefill: null }
 
@@ -187,10 +194,6 @@ export const useCopilot = create<CopilotState>()(
       start: (chat, turn) =>
         set((s) => ({
           turns: { ...s.turns, [chat]: turn },
-          drafts: {
-            ...s.drafts,
-            [chat]: { ...(s.drafts[chat] ?? EMPTY_DRAFT), text: '', prefill: null },
-          },
           announcement: 'Question sent. Waiting for the copilot.',
         })),
       answered: (chat, conversationId, seen) =>
@@ -217,12 +220,15 @@ export const useCopilot = create<CopilotState>()(
             announcement: 'Lost contact while waiting. Still checking for the answer.',
           }
         }),
-      fail: (chat, failure) =>
+      fail: (chat, failure, spent = false) =>
         set((s) => {
           const turn = s.turns[chat]
           if (!turn) return s
           return {
-            turns: { ...s.turns, [chat]: { ...turn, state: 'failed', failure } },
+            turns: {
+              ...s.turns,
+              [chat]: { ...turn, state: 'failed', failure, mayCount: turn.mayCount || spent },
+            },
             announcement: failure.message,
           }
         }),
@@ -262,7 +268,9 @@ export const useCopilot = create<CopilotState>()(
         const turns = Object.fromEntries(
           Object.entries(state.turns).map(([chat, turn]) => [
             chat,
-            turn.state === 'waiting' ? { ...turn, state: 'checking' as const } : turn,
+            turn.state === 'failed'
+              ? turn
+              : { ...turn, state: 'checking' as const, settleUntil: Date.now() + SETTLE_MS },
           ]),
         )
         return { ...state, turns }

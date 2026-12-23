@@ -22,9 +22,9 @@ function named(segment: string): CopilotRef | null {
 /**
  * What is between a pair of square brackets: "gap 4512", or a list such as "gap 4512, 4520" or
  * "scenario btc-1d-000002, and the matching 1w counts". Null when it does not start with a kind and
- * an id. An id without its word counts only in a list of nothing but ids: among other words a number
- * is more likely a price. Parts that are not ids come back as written. A missing chip is harmless, a
- * wrong one is not.
+ * an id. Only a count's id is read without its word, and only in a list of nothing but ids: a bare
+ * number is more likely a price than a gap or a plan. Parts that are not ids come back as written.
+ * A missing chip is harmless, a wrong one is not.
  */
 export function parseCitation(inner: string): CitationPart[] | null {
   const segments = inner.split(SEPARATOR)
@@ -36,7 +36,7 @@ export function parseCitation(inner: string): CitationPart[] | null {
       return { ref: full, bare: false }
     }
     const id = segment.trim()
-    return kind && ID[kind].test(id) ? { ref: { kind, id }, bare: true } : null
+    return kind === 'scenario' && ID[kind].test(id) ? { ref: { kind, id }, bare: true } : null
   })
   if (!refs[0]) return null
   const onlyIds = refs.every((r) => r !== null)

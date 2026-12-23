@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { CitationContext } from '@/features/copilot/panel/citationContext'
 import { useOpenCitation, type CitationProblem } from '@/features/copilot/panel/useOpenCitation'
+import { TOUCH_HEIGHT } from '@/features/copilot/touch'
 
 const NOUN = { scenario: 'count', gap: 'gap', plan: 'plan' }
 
@@ -25,7 +26,12 @@ export function CitationScope({ children }: { children: ReactNode }) {
           <p>
             {words(problem)}{' '}
             {problem.kind === 'not-drawn' && (
-              <Button variant="link" size="xs" onClick={() => showDetails(problem.ref)}>
+              <Button
+                variant="link"
+                size="xs"
+                className={TOUCH_HEIGHT}
+                onClick={() => showDetails(problem.ref)}
+              >
                 Show details
               </Button>
             )}
