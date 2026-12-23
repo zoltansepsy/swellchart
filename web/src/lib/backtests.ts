@@ -237,6 +237,18 @@ export function dayText(date: string | number): string {
   return Number.isNaN(at.getTime()) ? '—' : dayFormat.format(at)
 }
 
+/** The day of a moment in local time, "13 Dec 2026", as `momentText` gives it. */
+export function localDayText(iso: string, timeZone?: string): string {
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return '—'
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(at)
+}
+
 /** The day before an exclusive end. */
 export function lastDay(end: string): string {
   return new Date(Date.parse(end) - DAY_MS).toISOString().slice(0, 10)

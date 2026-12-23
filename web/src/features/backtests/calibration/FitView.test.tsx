@@ -132,6 +132,30 @@ describe('a fit', () => {
     expect(within(dialog).getByRole('row', { name: /Channel/ })).toHaveTextContent('Channel21')
   })
 
+  it('says that nothing changes when the tuned weights are already in force', async () => {
+    const report = tunedReport()
+    fakeApi({ 'GET /analysis-settings': [200, inForceWith(report.tuning!.weights_tuned!)] })
+    show(fixtureDetailOf(report))
+    await userEvent.click(applyWeights())
+    const dialog = screen.getByRole('alertdialog')
+    expect(await within(dialog).findByText(/no weight changes/)).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent('change for everyone')
+    expect(dialog).not.toHaveTextContent('next bar close')
+  })
+
+  it('puts the weight changes first and gives the focus back on Cancel', async () => {
+    fakeApi({ 'GET /analysis-settings': [200, inForceWith({})] })
+    show(fixtureDetailOf(tunedReport()))
+    const opener = applyWeights()
+    await userEvent.click(opener)
+    const dialog = screen.getByRole('alertdialog')
+    const table = await within(dialog).findByRole('table')
+    const intro = within(dialog).getByText(/Every member sees a measured figure/)
+    expect(table.compareDocumentPosition(intro)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await vi.waitFor(() => expect(opener).toHaveFocus())
+  })
+
   it('cannot apply tuned weights before those in force are read', async () => {
     fakeApi({ 'GET /analysis-settings': () => new Promise<never>(() => {}) })
     show(fixtureDetailOf(tunedReport()))

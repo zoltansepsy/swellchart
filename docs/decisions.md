@@ -441,7 +441,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
   ends favours counts that resolve fast. A figure is checked against the count's engine version and
   settings hash, which covers swing and wave settings and the window length, not gap settings or
   the enabled timeframes: a count or plan made under others of those can show a figure until it is
-  made again. The reward-to-risk minimum is the only plan filter checked.
+  made again. The reward-to-risk minimum is the only plan filter checked. Apply does not notice
+  when only the guideline weights were changed by a direct API call while its dialog was open (the old values are kept
+  as `weights_before` and undo restores them); when weights become editable, send the weights the admin saw and answer
+  409 if they differ.
 - **Undecided counts are in no sample.** The default 30-day run-out is short for 1d and 1w: on
   synthetic random walks about 18% of counts on 1d (55 of 309) and 29% on 1w (30 of 102) stayed
   unresolved. Following them further moved the rate little (1d 71.7% to 73.8%, 1w 75.0% to 74.0%,

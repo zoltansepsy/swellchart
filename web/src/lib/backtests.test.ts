@@ -6,6 +6,7 @@ import {
   dayText,
   durationText,
   lastDay,
+  localDayText,
   momentText,
   rangeText,
   rText,
@@ -22,6 +23,10 @@ describe('dates', () => {
   it('shows a moment with its year', () => {
     expect(momentText('2026-12-20T14:05:00Z', 'UTC')).toBe('20 Dec 2026, 14:05')
     expect(momentText('x')).toBe('—')
+  })
+  it('gives the day of a moment where the reader is', () => {
+    expect(localDayText('2026-12-12T23:30:00Z', 'Europe/Budapest')).toBe('13 Dec 2026')
+    expect(localDayText('x')).toBe('—')
   })
 })
 

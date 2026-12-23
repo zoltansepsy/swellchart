@@ -31,7 +31,8 @@ export function CalibratedText({ figure }: { figure: CalibratedLikelihood }) {
     <span className="block">
       {sentence(figure)}{' '}
       <span className="text-muted-foreground">
-        95% interval {percent(figure.low)}–{percent(figure.high)}%.
+        95% interval {percent(figure.low)}–{percent(figure.high)}%. Counts overlap in time, so the
+        true range is wider.
         {figure.pooled && ` Measured on ${list(figure.timeframes)} together.`}
         {figure.method === 'rescored' && ' Rescored with tuned weights, not replayed.'}
       </span>

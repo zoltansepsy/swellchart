@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Outlet } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -109,7 +109,19 @@ describe('the report', { timeout: 30_000 }, () => {
     expect(screen.getByRole('img', { name: /Running total of R/ })).toHaveTextContent(
       '1 trade closed after the run’s range ended.',
     )
-    expect(screen.getByText('range ends')).toBeInTheDocument()
+    // The axis reaches the late exit: the range ends inside the plot, and the line ends at its edge.
+    const chart = screen.getByRole('img', { name: /Running total of R/ })
+    const plot = chart.querySelector('rect[fill="transparent"]')!
+    const width = Number(plot.getAttribute('width'))
+    const marker = screen.getByText('range ends').previousElementSibling!
+    expect(Number(marker.getAttribute('x1'))).toBeLessThan(width - 1)
+    const drawn = [...chart.querySelectorAll('path.stroke-foreground')]
+    const end = drawn.at(-1)!.getAttribute('d')!.split(/[ML]/).at(-1)!
+    expect(Number(end.split(',')[0])).toBeCloseTo(width, 1)
+    // The pointer at the right edge reads the late trade.
+    fireEvent.pointerMove(plot, { clientX: 0 })
+    fireEvent.pointerMove(plot, { clientX: width })
+    expect(slider).toHaveAttribute('aria-valuetext', expect.stringMatching(/^10 Feb 2027: /))
     expect(screen.getByRole('rowheader', { name: /^2027/ })).toBeInTheDocument()
     // By keyboard: to the first trade, and back to the late one.
     act(() => slider.focus())

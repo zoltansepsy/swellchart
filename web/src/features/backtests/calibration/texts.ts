@@ -1,5 +1,5 @@
 /** The words of calibration (spec: Users and access; the verdicts of calibration/report.py). Pure. */
-import { countText, dayText, listText, rangeText } from '@/lib/backtests'
+import { countText, localDayText, listText, rangeText } from '@/lib/backtests'
 import type {
   CalibrationBasis,
   CalibrationChange,
@@ -162,20 +162,26 @@ export const FIT_STATUS: Record<FitStatus, string> = {
 }
 
 /**
- * The change that applied what comes back once the newest one is undone; null: nothing comes back.
- * `history` newest first. The newest itself may have applied the same fit, so it is left out.
+ * The change that applied what comes back once the newest one is undone; null: nothing comes back,
+ * or it lies before the loaded history. `history` newest first.
  */
 export function comesBack(history: readonly CalibrationChange[]): CalibrationChange | null {
-  const before = history[1]
-  if (!before?.curves) return null
-  if (before.kind === 'applied') return before
-  return history.slice(1).find((c) => c.kind === 'applied' && c.fit_id === before.fit_id) ?? before
+  // Undoing restores what the change below the newest one left in force.
+  let left = history[1]
+  while (left && left.kind !== 'applied') {
+    // An undo left what was in force before the change it undid.
+    const id: number | null = left.undoes_id
+    const undone = history.findIndex((c) => c.id === id)
+    left = undone < 0 ? undefined : history[undone + 1]
+  }
+  return left?.curves ? left : null
 }
 
 /** What is in force once the newest change is undone. */
 export function afterUndo(history: readonly CalibrationChange[]): string {
   const back = comesBack(history)
-  return back
-    ? `The calibration applied on ${dayText(back.applied_at)} comes back.`
+  if (back) return `The calibration applied on ${localDayText(back.applied_at)} comes back.`
+  return history[1]?.curves
+    ? 'An earlier calibration comes back.'
     : 'No calibration will be in force. Members see only the relative likelihood.'
 }

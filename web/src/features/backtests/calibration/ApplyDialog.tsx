@@ -18,12 +18,14 @@ import {
   fitSample,
   testSentence,
   weightsVerdict,
+  weightChanges,
 } from '@/features/backtests/calibration/texts'
 import { WorseWarning } from '@/features/backtests/calibration/TuningCard'
 import { WeightsTable } from '@/features/backtests/calibration/WeightsTable'
 import { errorMessage } from '@/features/settings/messages'
+import { useReturnFocus } from '@/hooks/useReturnFocus'
 import { ApiError } from '@/lib/api'
-import { dayText, rangeText } from '@/lib/backtests'
+import { localDayText, rangeText } from '@/lib/backtests'
 import type { Calibration, CalibrationBasis, CurveSet, FitReport, Weights } from '@/lib/calibration'
 
 export interface ApplyChoice {
@@ -68,10 +70,17 @@ function WeightChanges({ now, tuned }: { now: WeightsInForce; tuned: Weights }) 
     )
   }
   if (!now.weights) return <p role="status">Reading the guideline weights in force…</p>
+  if (weightChanges(now.weights, tuned).length === 0) {
+    return <p>The tuned weights are already in force: no weight changes.</p>
+  }
   return (
     <>
       <p>The guideline weights change for everyone:</p>
       <WeightsTable from={now.weights} to={tuned} fromLabel="Now" toLabel="Tuned" />
+      <p>
+        Counts are recalculated at each timeframe’s next bar close. Until then they show no measured
+        figure.
+      </p>
     </>
   )
 }
@@ -93,6 +102,22 @@ function Body({
   const verdict = tuning && weightsVerdict(tuning)
   return (
     <div className="flex flex-col gap-2">
+      {/* First: what changes for everyone must not start below the fold. */}
+      {choice.weights && tuning?.weights_tuned && (
+        <>
+          <WeightChanges now={now} tuned={tuning.weights_tuned} />
+          {verdict &&
+            (tuning.verdict === 'worse' ? (
+              <WorseWarning>{verdict}</WorseWarning>
+            ) : (
+              <p>{verdict}</p>
+            ))}
+          <p>
+            Rescored, not replayed: the stored counts were scored again with the new weights. A new
+            backtest with these weights is the real check.
+          </p>
+        </>
+      )}
       <p>
         Every member sees a measured figure with its sample size next to the relative likelihood of{' '}
         {bases.join(' and ')}.
@@ -123,28 +148,9 @@ function Body({
           )
         })}
       </div>
-      {choice.weights && tuning?.weights_tuned && (
-        <>
-          <WeightChanges now={now} tuned={tuning.weights_tuned} />
-          {verdict &&
-            (tuning.verdict === 'worse' ? (
-              <WorseWarning>{verdict}</WorseWarning>
-            ) : (
-              <p>{verdict}</p>
-            ))}
-          <p>
-            Counts are recalculated at each timeframe’s next bar close. Until then they show no
-            measured figure.
-          </p>
-          <p>
-            Rescored, not replayed: the stored counts were scored again with the new weights. A new
-            backtest with these weights is the real check.
-          </p>
-        </>
-      )}
       <p>
         {choice.seen.current
-          ? `It replaces the calibration applied on ${dayText(choice.seen.current.applied_at)}.`
+          ? `It replaces the calibration applied on ${localDayText(choice.seen.current.applied_at)}.`
           : 'There is none in force now.'}
       </p>
       <p>You can undo it on the Calibration page.</p>
@@ -168,6 +174,7 @@ export function ApplyDialog({
   const now = useWeightsInForce(choice?.weights ? choice.openedAt : null)
   const unread = choice?.weights === true && !now.weights
   const sent = useRef(false)
+  const returnFocus = useReturnFocus(choice !== null)
   // The calibration moved on: it has to be looked at again.
   const stale = apply.error instanceof ApiError && apply.error.status === 409
 
@@ -201,9 +208,12 @@ export function ApplyDialog({
 
   return (
     <AlertDialog open={choice !== null} onOpenChange={(open) => !open && close()}>
-      <AlertDialogContent className="max-h-[85dvh] grid-rows-[minmax(0,1fr)] data-[size=default]:sm:max-w-lg">
+      <AlertDialogContent
+        className="max-h-[85dvh] grid-rows-[minmax(0,1fr)] data-[size=default]:sm:max-w-lg"
+        onCloseAutoFocus={returnFocus}
+      >
         {/* Scrolls by itself, so the buttons below stay in sight. */}
-        <AlertDialogHeader className="min-h-0 overflow-y-auto" tabIndex={0}>
+        <AlertDialogHeader className="scroll-shadow min-h-0 overflow-y-auto" tabIndex={0}>
           <AlertDialogTitle>Apply this calibration for every member?</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div>{choice && <Body report={report} choice={choice} now={now} />}</div>

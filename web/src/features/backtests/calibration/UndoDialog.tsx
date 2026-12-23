@@ -17,6 +17,7 @@ import { useRevert, useWeightsInForce } from '@/features/backtests/api'
 import { afterUndo, comesBack, weightChanges } from '@/features/backtests/calibration/texts'
 import { WeightsTable } from '@/features/backtests/calibration/WeightsTable'
 import { errorMessage } from '@/features/settings/messages'
+import { useReturnFocus } from '@/hooks/useReturnFocus'
 import { ApiError } from '@/lib/api'
 import type { CalibrationChange } from '@/lib/calibration'
 
@@ -42,6 +43,7 @@ export function UndoDialog({
   const revert = useRevert()
   const [keep, setKeep] = useState(false)
   const sent = useRef(false)
+  const returnFocus = useReturnFocus(history !== null)
   const switchId = useId()
   const newest = history?.[0]
   const back = history ? comesBack(history) : null
@@ -85,9 +87,12 @@ export function UndoDialog({
 
   return (
     <AlertDialog open={history !== null} onOpenChange={(open) => !open && close()}>
-      <AlertDialogContent className="max-h-[85dvh] grid-rows-[minmax(0,1fr)] data-[size=default]:sm:max-w-md">
+      <AlertDialogContent
+        className="max-h-[85dvh] grid-rows-[minmax(0,1fr)] data-[size=default]:sm:max-w-md"
+        onCloseAutoFocus={returnFocus}
+      >
         {/* Scrolls by itself, so the buttons below stay in sight. */}
-        <AlertDialogHeader className="min-h-0 overflow-y-auto" tabIndex={0}>
+        <AlertDialogHeader className="scroll-shadow min-h-0 overflow-y-auto" tabIndex={0}>
           <AlertDialogTitle>Undo the last change?</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="flex flex-col gap-2">

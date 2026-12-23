@@ -14,7 +14,7 @@ describe('a calibrated figure', () => {
 
   it('says what was counted, in the words of the contract', () => {
     expect(text(<CalibratedText figure={countFigure()} />)).toBe(
-      'Of 214 past counts that price decided, first shown at a similar likelihood, 43% reached their first target before price broke the count. 95% interval 36–50%.',
+      'Of 214 past counts that price decided, first shown at a similar likelihood, 43% reached their first target before price broke the count. 95% interval 36–50%. Counts overlap in time, so the true range is wider.',
     )
     expect(text(<CalibratedText figure={planFigure()} />)).toContain(
       'Of 96 past plans that were closed, made at a similar likelihood, 41% reached the first target before the stop.',

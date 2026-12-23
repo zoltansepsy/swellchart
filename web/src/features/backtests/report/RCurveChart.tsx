@@ -18,6 +18,8 @@ import { TEST_START } from '@/lib/calibration'
 
 const MARGIN = { top: 20, right: 16, bottom: 28, left: 48 }
 const DAY_MS = 86_400_000
+/** Width the label "range ends" needs left of its line. */
+const END_LABEL_ROOM = 60
 
 /** Ticks at the start of each year, or quarter for a short range. */
 function timeTicks(start: number, end: number): { value: number; label: string }[] {
@@ -229,9 +231,9 @@ export function RCurveChart({ points, start, end, missingMonths, height }: RCurv
                     strokeDasharray="2 3"
                   />
                   <text
-                    x={at(rangeEnd) - 4}
+                    x={at(rangeEnd) + (at(rangeEnd) < END_LABEL_ROOM ? 4 : -4)}
                     y={inner.h - 6}
-                    textAnchor="end"
+                    textAnchor={at(rangeEnd) < END_LABEL_ROOM ? 'start' : 'end'}
                     fontSize={10}
                     className="fill-muted-foreground"
                   >

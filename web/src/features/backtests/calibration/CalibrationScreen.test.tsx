@@ -9,6 +9,7 @@ import { CalibrationScreen } from '@/features/backtests/calibration/CalibrationS
 import { afterUndo } from '@/features/backtests/calibration/texts'
 import { seedBacktests } from '@/test/backtestFixtures'
 import {
+  fixtureChange,
   fixtureFit,
   fixtureHistory,
   inForce,
@@ -128,6 +129,62 @@ describe('CalibrationScreen', () => {
     expect(within(dialog).queryByRole('table')).toBeNull()
     expect(dialog).toHaveTextContent('The guideline weights stay as they are.')
     expect(await within(dialog).findByText(/it will show no figure until they match/)).toBeVisible()
+  })
+
+  // Newest first: the curves of fit 3, the same fit with its weights, and that undone.
+  const undoneOnce = () => [
+    fixtureChange({ id: 3, kind: 'reverted', undoes_id: 2, applied_at: '2026-12-06T12:00:00Z' }),
+    fixtureChange({
+      id: 2,
+      applied_at: '2026-12-05T12:00:00Z',
+      weights_after: { momentum: 2 },
+    }),
+    fixtureChange({ id: 1, applied_at: '2026-12-01T12:00:00Z' }),
+  ]
+
+  it('follows earlier undos to the calibration that returns', () => {
+    const undoneTwice = [
+      fixtureChange({ id: 4, kind: 'reverted', undoes_id: 3, applied_at: '2026-12-07T12:00:00Z' }),
+      ...undoneOnce(),
+    ]
+    expect(afterUndo(undoneTwice)).toBe('The calibration applied on 1 Dec 2026 comes back.')
+  })
+
+  it('does not warn about kept weights that match the calibration after an undo', async () => {
+    fakeApi({ 'GET /analysis-settings': [200, analysisSettings] })
+    const history = [
+      fixtureChange({ id: 4, fit_id: 5, applied_at: '2026-12-07T12:00:00Z' }),
+      ...undoneOnce(),
+    ]
+    show(admin({ calibration: { ...inForce(), latest_change_id: 4 }, history }))
+    await userEvent.click(screen.getByRole('button', { name: 'Undo the last change' }))
+    const dialog = screen.getByRole('alertdialog')
+    expect(dialog).toHaveTextContent('applied on 1 Dec 2026 comes back')
+    await userEvent.click(within(dialog).getByRole('switch'))
+    await vi.waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Undo for everyone' })).toBeEnabled(),
+    )
+    expect(dialog).not.toHaveTextContent('until they match')
+  })
+
+  it('does not undo with kept weights before they are read', async () => {
+    fakeApi({ 'GET /analysis-settings': () => new Promise<never>(() => {}) })
+    show(admin({ calibration: inForce(), history: fixtureHistory() }))
+    await userEvent.click(screen.getByRole('button', { name: 'Undo the last change' }))
+    const dialog = screen.getByRole('alertdialog')
+    await userEvent.click(within(dialog).getByRole('switch'))
+    expect(dialog).toHaveTextContent('Reading them…')
+    expect(within(dialog).getByRole('button', { name: 'Undo for everyone' })).toBeDisabled()
+  })
+
+  it.each(['Cancel', 'Escape'])('gives the focus back after %s', async (how) => {
+    fakeApi({})
+    show(admin({ calibration: inForce(), history: fixtureHistory() }))
+    const opener = screen.getByRole('button', { name: 'Undo the last change' })
+    await userEvent.click(opener)
+    if (how === 'Escape') await userEvent.keyboard('{Escape}')
+    else await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await vi.waitFor(() => expect(opener).toHaveFocus())
   })
 
   it('names the earlier date when the same fit was applied twice', () => {
