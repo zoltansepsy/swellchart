@@ -3,6 +3,26 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · The live poll reads a fixed number of rows (#75, part 1)
+
+- **What was wrong.** Every poll read the week's 1m bars to rebuild the 1d and 1w bar, and 200 bars of spike
+  history per check. Measured on production before: 171,842 rows in 17 minutes, about 1 MB a minute. The "after"
+  numbers are measured on production after the deployment and recorded on #75.
+- **Higher bars are built by the database** (`CandleSession.resampled`), one row per bar, inside the ingest's
+  transaction and lock. The SQL repeats the rules of `aggregate_runs`; a property test on Postgres holds the two
+  together. Whoever changes one changes both.
+- **Not from the stored lower bars:** a bar of only spikes keeps their prices, so a higher bar built from it would
+  let them in. **No cache of the week either:** `candle_version` does not count appends, the newest bar or volume,
+  so a second worker's or a repair's write could be missed.
+- **Volumes** of live bars and of `rebuild` can differ in the last bits (another order of adding). Nothing compares
+  them.
+- **The spike history is read only when it can matter:** a bar can be a spike only if a peer has the same minute
+  and none confirms it. Without such a bar the ATR is not needed.
+- **Row budget:** a poll that adds a minute reads at most 40 candle rows, or 440 when the venues disagree, on any
+  day of the week (a test in memory). On Postgres an ingest of one minute gets at most 60 rows back from all its
+  statements, 460 when they disagree. The tests fail above that.
+- **Still to do (part 2):** hole checks, gap fills, analysis windows, stored counts and the nightly archive.
+
 ## 2026-12-23 · No target, plan level or zone at or below zero (#73)
 
 - **Decided.** A projection or a zone member at or below zero is dropped, a band as a whole when

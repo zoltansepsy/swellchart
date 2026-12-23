@@ -63,6 +63,28 @@ def relative_range(bars: pl.DataFrame) -> pl.Expr:
     return (pl.col("h") - pl.col("l")) / ((pl.col("h") + pl.col("l")) / 2)
 
 
+def contradicted(
+    bars: pl.DataFrame, peers: Sequence[pl.DataFrame], confirm_ratio: float
+) -> list[bool]:
+    """Per bar of the conformed frame, oldest first: a peer has a bar for the same minute and none
+    confirms it (relative range at least `confirm_ratio` of the bar's). Only such a bar can be a
+    spike."""
+    peer_ranges: list[dict[datetime, float]] = []
+    for peer in peers:
+        p = conform(peer)
+        rel = p.select("ts_open", relative_range(p).alias("rel"))
+        peer_ranges.append(dict(rel.iter_rows()))
+    out: list[bool] = []
+    for ts, h, low in bars.select("ts_open", "h", "l").iter_rows():
+        checked = [r[ts] for r in peer_ranges if ts in r]
+        if not checked:
+            out.append(False)
+            continue
+        own = (h - low) / ((h + low) / 2)
+        out.append(not any(rel >= confirm_ratio * own for rel in checked))
+    return out
+
+
 def flag_spikes(
     bars: pl.DataFrame,
     *,
@@ -83,12 +105,7 @@ def flag_spikes(
     frame = conform(bars)
     if frame.is_empty():
         return frame
-    peer_ranges: list[dict[datetime, float]] = []
-    for peer in peers:
-        p = conform(peer)
-        rel = p.select("ts_open", relative_range(p).alias("rel"))
-        peer_ranges.append(dict(rel.iter_rows()))
-
+    contra = contradicted(frame, peers, confirm_ratio)
     wilder = Wilder(atr_period)
     prev_close: float | None = None
 
@@ -105,14 +122,9 @@ def flag_spikes(
                 feed(h, low, c)
 
     flags: list[bool] = []
-    for ts, h, low, c in frame.select("ts_open", "h", "l", "c").iter_rows():
+    for i, (h, low, c) in enumerate(frame.select("h", "l", "c").iter_rows()):
         atr = wilder.value
-        spike = False
-        if atr is not None and (h - low) > atr_multiple * atr:
-            checked = [r[ts] for r in peer_ranges if ts in r]
-            if checked:
-                own = (h - low) / ((h + low) / 2)
-                spike = not any(rel >= confirm_ratio * own for rel in checked)
+        spike = contra[i] and atr is not None and (h - low) > atr_multiple * atr
         flags.append(spike)
         if not spike:
             feed(h, low, c)

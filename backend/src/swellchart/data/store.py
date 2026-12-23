@@ -19,6 +19,8 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.data.frame import CANDLE_COLUMNS, Candle, Instrument, empty_candles
 from swellchart.data.health import FeedRow
+from swellchart.data.resample import RESAMPLE_SQL
+from swellchart.data.timeframes import DURATION
 from swellchart.db import exact_connection, get_pool
 from swellchart.domain import FeedState, InstrumentKind, Timeframe
 
@@ -90,6 +92,19 @@ class CandleSession(Protocol):
 
     def read_head(self, instrument_id: int, tf: Timeframe, start: datetime, n: int) -> pl.DataFrame:
         """The first n bars at or after `start`, oldest first."""
+        ...
+
+    def resampled(
+        self,
+        instrument_id: int,
+        base: Timeframe,
+        tf: Timeframe,
+        start: datetime,
+        end: datetime,
+    ) -> pl.DataFrame:
+        """The `tf` bars that the stored `base` bars of [start, end) make, oldest first, by the
+        rules of `resample`. The database builds them, so only the result is sent. `start` and
+        `end` are borders of `tf`."""
         ...
 
     def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int: ...
@@ -272,6 +287,23 @@ class _PgSession:
             [instrument_id, tf.value, start, n],
         ).fetchall()
         return _frame(rows)
+
+    def resampled(
+        self,
+        instrument_id: int,
+        base: Timeframe,
+        tf: Timeframe,
+        start: datetime,
+        end: datetime,
+    ) -> pl.DataFrame:
+        params = {
+            "step": DURATION[tf],
+            "id": instrument_id,
+            "base": base.value,
+            "start": start,
+            "end": end,
+        }
+        return _frame(self._conn.execute(RESAMPLE_SQL, params).fetchall())
 
     def _bump(
         self, cur: Cursor[Any], instrument_id: int, tf: Timeframe, first_ts: datetime
