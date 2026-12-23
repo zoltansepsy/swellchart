@@ -3,6 +3,52 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Backtest report screen and calibrated figures (UI·8, #30)
+
+- **visx, not ECharts.** visx is already installed (gap statistics), draws SVG that takes our tokens in every theme and
+  can be read by screen readers. ECharts is a large canvas library with its own theming.
+- **Three additions to the API, none to the database or the backtest service.** `POST /backtests/estimate` (the same range
+  check and trim as the start, stores nothing), `GET /backtests/{id}/curve` (closed trades in exit order, as columns) and
+  `detail` on a queued run. The curve is read from `backtest_trade`, so it also works for runs that already finished and
+  the hand-deployed service needs no redeploy.
+- **Nothing starts by itself.** A start needs an estimate on screen and a confirmation. Double clicks and lost answers end
+  at the rule of one queued or running run per member; after an error the list is read again before anything is said.
+- **15m is off by default** in the form (the API's default stays all timeframes): it is about 85% of the time. The form shows
+  what each timeframe adds. A calibration still works from the lowest replayed timeframe up.
+- **The estimate is shown as time and CPU hours**, not as money: the price is not in the code. It says that it comes from
+  generated data.
+- **Dates.** The API's end is exclusive; the screen shows and asks for the last day included, in UTC.
+- **"few" below 30** closed trades or counts, the size of a calibration block (`MIN_BLOCK`). A mark, not a filter.
+- **Test years** (2025 on) are set apart in the R-curve, its table and every calibration text. The boundary is a constant in the
+  web that mirrors `calibration/periods.py`.
+- **Live events.** `backtest` events refresh the list and the open run. Only finished, failed and cancelled runs and fits enter
+  the notification tray: a long run sends hundreds of progress events. Active runs are also read every 60 s.
+- **Navigation.** Backtests is in the desktop header and the tablet rail. The phone's tab bar is full, so there it is reached from
+  Trade plans, search and notifications.
+- **Runs are personal, also for admins.** The screen lists only one's own. The calibration screen is for admins; a trader
+  sees no trace of it.
+- **Where the calibrated figure stands.** Next to the relative likelihood, never instead of it, always with its sample size: short on
+  the Scenarios list, one sentence in the details and on open plans, on the highlighted count in the chart. Order, bars and
+  colours follow the relative likelihood. Not in search, hover text, history or replay.
+- **A figure that is no longer valid disappears** without a notice to members; admins see why on the Calibration screen.
+- **Applying** shows the run, sample sizes, the verdict on the test years and the weight changes first. Undo covers only the newest
+  change (`before` stays an API option). Other members' open screens show a change at their next refresh.
+- **Curves with tuned weights are marked "rescored"** wherever they or their figures appear.
+- **Left out:** deleting or comparing runs, single trades, exports, intervals the API does not give (win rates).
+- **Calibration counts are followed by price** (#71), so the screen says "before price broke the count", never "invalidated",
+  wherever a calibration speaks: the figures, the fit view and the report's likelihood section. The report's count tables keep
+  their own words and numbers, and say that a calibration counts differently.
+- **What a fit left out stands next to each curve**, by reason, for the timeframes it was fitted on. A timeframe whose
+  undecided counts are 10% or more of those the run showed (30 or more when the run cannot be read) is called out above
+  the curves, as 1d and 1w will be on real data.
+- **A fit without tuning** is offered when the API refuses tuning for lack of scoring data. A "worse" verdict does not block
+  applying; the advice against it stands before the button.
+- **Rescored sample sizes** in the apply dialog are stated as replayed: the fitted-on periods are those of the replay.
+- **A start never throws in the web.** It ends as started, already active, unknown or refused, and the dialog stays open for
+  all but the first.
+- **No closed trade** gives no total, worst drop or result ("—") and says that there are no rates.
+- **Bundle:** BUNDLE
+
 ## 2026-12-23 · CME data 8 hours late, Bitcoin only (#80)
 
 - **Databento pay-as-you-go, Bitcoin only** (the owner's choice). Its data ends 8 hours before now and that end moves with the clock (measured on 2026-12-23). Bitcoin's history costs about $14.80 and its polls about $0.85 a month; all five products would be $84.75 and $2.60. The owner approved up to $80 for the Bitcoin history; the runbook's commands stop at $20 (`--max-total`), close to the expected price.
