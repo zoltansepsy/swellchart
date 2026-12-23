@@ -288,8 +288,9 @@ screen yet):
 1. `POST /calibration/fits` `{"backtest_id": 7}` queues a fit of your succeeded run of the current
    engine version. `"tune": true` (the default) also tunes the guideline weights, which needs the
    scoring data that runs started by an admin keep (the newest 3 succeeded, in the private bucket
-   `backtest-features`); without usable data the curves are still fitted and the report says why
-   tuning is unavailable. The backtest service works it off before its next run, so it waits while a
+   `backtest-features`); a run without it needs `"tune": false`, or the request
+   answers 409. Data that turns out unreadable or does not reproduce leaves only the tuning out: the
+   curves are fitted and the report says why. The backtest service works it off before its next run, so it waits while a
    backtest runs. A fit whose process dies or that the service is stopped during fails with the
    reason: queue it again.
 2. `GET /calibration/fits/{id}` shows the report: each curve with its test on 2025 on, what tuning

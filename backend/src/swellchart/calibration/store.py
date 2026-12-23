@@ -14,6 +14,8 @@ reverts run one at a time.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 from uuid import UUID
@@ -128,7 +130,7 @@ def check_expected(newest: int | None, expected: int | None) -> None:
 
 _FIT_COLUMNS = (
     "id, user_id, run_id, tune, status, engine_version, settings_hash, attempts, {report}, error, "
-    "created_at, started_at, finished_at"
+    "created_at, started_at, finished_at, report->'excluded' as excluded"
 )
 _FIT_SELECT = f"select {_FIT_COLUMNS.format(report='report')} from calibration_fit"
 _FIT_LIST = f"select {_FIT_COLUMNS.format(report='null::jsonb as report')} from calibration_fit"
@@ -137,6 +139,20 @@ _ROW_SELECT = (
     "engine_version, settings_hash, fitted_on, weights_before, weights_after from calibration"
 )
 _WAITING = "(status = 'queued' or (status = 'running' and started_at < %s))"
+
+
+@contextmanager
+def _fit_still_there() -> Iterator[None]:
+    """A change names the fit it comes from, which goes with its admin: removed just then, the
+    insert fails. Nothing is written, and a second try records the change without the fit."""
+    try:
+        yield
+    except errors.ForeignKeyViolation as exc:
+        if exc.diag.constraint_name != "calibration_fit_id_fkey":
+            raise
+        raise CalibrationConflict(
+            "The fit this comes from has just been removed: try again."
+        ) from None
 
 
 def _fit(r: dict[str, Any]) -> FitRow:
@@ -397,7 +413,7 @@ class PostgresCalibrationStore:
         engine_version: str,
         now: datetime,
     ) -> CalibrationRow:
-        with exact_connection(self._pool()) as conn, conn.transaction():
+        with _fit_still_there(), exact_connection(self._pool()) as conn, conn.transaction():
             overrides = self._lock_settings(conn, member, expected_current)
             rows = _query(
                 conn, f"{_FIT_SELECT} where id = %s and user_id = %s", [fit_id, member.user_id]
@@ -418,7 +434,7 @@ class PostgresCalibrationStore:
         keep_weights: bool,
         now: datetime,
     ) -> CalibrationRow:
-        with exact_connection(self._pool()) as conn, conn.transaction():
+        with _fit_still_there(), exact_connection(self._pool()) as conn, conn.transaction():
             overrides = self._lock_settings(conn, member, expected_current)
             rows = [_row(r) for r in _query(conn, f"{_ROW_SELECT} order by id", [])]
             change = prepare_revert(rows, before, overrides, keep_weights=keep_weights)

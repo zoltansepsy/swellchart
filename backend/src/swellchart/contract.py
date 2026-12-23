@@ -65,9 +65,10 @@ class TargetZone(_Model):
 
 
 class CalibratedLikelihood(_Model):
-    """Of `sample_size` past counts (or closed plans) with a similar relative likelihood when first
-    shown (or made), the share that reached the first target before price broke the count (or hit
-    the stop). A count breaks through its hard level or its superseding one."""
+    """Of `sample_size` past counts that price decided (or closed plans), with a similar relative
+    likelihood when first shown (or made), the share that reached the first target before price
+    broke the count (or hit the stop). A count breaks through its hard level or its superseding
+    one; one that price had not decided when the backtest ended is in no sample."""
 
     probability: float = Field(ge=0.01, le=0.99)
     sample_size: int = Field(ge=1)

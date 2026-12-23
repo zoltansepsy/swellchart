@@ -1,8 +1,9 @@
 """The shapes of calibration: the observation everything is fitted on, and the fit's report.
 
 The report's models are stored as they are (`model_dump(mode="json")`) and returned by the API
-unchanged, so there is one definition. None holds an equity or a personal setting: a report is
-shared once it is applied.
+unchanged, so there is one definition. A report is shared once it is applied, so none holds an
+equity. Of the admin's personal settings, `fitted_on.min_reward_to_risk` is in it, and the plans
+curve starts at about their minimum relative likelihood.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ from swellchart.domain import (
 Verdict = Literal["better", "worse", "no_clear_difference", "not_enough_data"]
 TuningStatus = Literal["tuned", "kept", "not_enough_data", "unavailable"]
 PeriodName = Literal["train", "validation", "test"]
+# Counts or plans a curve could not use, over the whole run: basis, timeframe, reason.
+Excluded = dict[CalibrationBasis, dict[Timeframe, dict[str, int]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +186,7 @@ class FitReport(_Model):
     earlier_fits: int  # fits that looked at the same test years before this one
     # Of the counts observations, those price decided only after the count had left the set.
     decided_after_left: int
+    excluded: Excluded
     replayed: CurveSet
     tuning: Tuning | None
     rescored: CurveSet | None
@@ -217,6 +221,7 @@ class FitRow:
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    excluded: dict[str, Any] | None = None  # the report's `excluded`, which lists carry too
 
 
 @dataclass(frozen=True, slots=True)

@@ -18,7 +18,14 @@ from swellchart import ENGINE_VERSION
 from swellchart.api.auth import AdminDep, UserDep
 from swellchart.api.backtests import AnalysisStoreDep, BacktestStoreDep
 from swellchart.calibration.apply import CalibrationConflict, prepare_apply, stale_reasons
-from swellchart.calibration.model import CalibrationRow, Curve, FitReport, FitRow, FittedOn
+from swellchart.calibration.model import (
+    CalibrationRow,
+    Curve,
+    Excluded,
+    FitReport,
+    FitRow,
+    FittedOn,
+)
 from swellchart.calibration.store import (
     ActiveFitExists,
     CalibrationStore,
@@ -126,6 +133,9 @@ class FitOut(BaseModel):
     engine_version: str
     error: str | None
     detail: str | None  # why it is still queued
+    # Counts and plans left out of the curves, by basis, timeframe and reason; null until it
+    # succeeded.
+    excluded: Excluded | None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
@@ -140,6 +150,7 @@ class FitOut(BaseModel):
             "engine_version": fit.engine_version,
             "error": fit.error,
             "detail": WAITS if busy and fit.status is FitStatus.QUEUED else None,
+            "excluded": fit.excluded,
             "created_at": fit.created_at,
             "started_at": fit.started_at,
             "finished_at": fit.finished_at,

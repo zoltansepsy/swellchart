@@ -321,6 +321,50 @@ def test_a_first_settings_change_makes_the_row(cal: Calibrations) -> None:
     assert cal.settings_row() == {"a": 1}
 
 
+def test_what_was_left_out_is_listed_without_the_report(cal: Calibrations) -> None:
+    fit_id = cal.fit()
+    (listed,) = cal.store.list_fits(cal.rig.alice, 10)
+    found = cal.store.get_fit(cal.rig.alice, fit_id)
+    assert found is not None
+    assert found.report is not None
+    assert listed.report is None
+    assert listed.excluded == found.excluded == found.report["excluded"]
+    assert set(found.excluded or {}) == {"counts", "plans"}
+
+
+def test_an_undo_while_the_fit_it_restores_is_removed_is_a_conflict(cal: Calibrations) -> None:
+    first = cal.apply(cal.fit(), None, weights=False)
+    second = cal.apply(cal.fit(), first.id, weights=False)
+    with ConnectionPool(str(URL), min_size=2, max_size=2, timeout=30, open=True) as two:
+        store = PostgresCalibrationStore(two)
+
+        def undo() -> Any:
+            return store.revert(
+                cal.alice,
+                before=None,
+                expected_current=second.id,
+                keep_weights=False,
+                now=NOW,
+            )
+
+        with ThreadPoolExecutor(1) as threads:
+            with two.connection() as conn, conn.transaction():
+                conn.execute("delete from calibration_fit where id = %s", [first.fit_id])
+                undone = threads.submit(undo)
+                with pytest.raises(TimeoutError):
+                    undone.result(timeout=1)  # waits to see whether the fit stays
+            with pytest.raises(CalibrationConflict, match="just been removed"):
+                undone.result(timeout=30)
+    assert len(cal.store.history(10)) == 2
+    assert undo_again(cal, second.id).fit_id is None
+
+
+def undo_again(cal: Calibrations, expected: int) -> Any:
+    return cal.store.revert(
+        cal.alice, before=None, expected_current=expected, keep_weights=False, now=NOW
+    )
+
+
 def test_removing_the_user_removes_fits_and_keeps_the_history(cal: Calibrations) -> None:
     fit_id = cal.fit()
     row = cal.apply(fit_id, None, weights=False)

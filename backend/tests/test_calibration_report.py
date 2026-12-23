@@ -12,7 +12,7 @@ import pytest
 from swellchart.calibration import report as report_module
 from swellchart.calibration.model import FitReport, Observation
 from swellchart.calibration.report import build_fit_report
-from swellchart.domain import CalibrationBasis, CalibrationMethod, Timeframe
+from swellchart.domain import CalibrationBasis, CalibrationMethod, CountResolution, Timeframe
 from tests.calibration_fakes import SyntheticRun, at, spliced, synthetic_run, without_target
 
 
@@ -23,6 +23,7 @@ def fit(run: SyntheticRun, *, tune: bool = True, earlier: int = 0) -> FitReport:
 def before_the_test_years(report: FitReport) -> dict[str, Any]:
     """Everything that may not depend on an observation made in them."""
     out = report.model_dump(mode="json")
+    out.pop("excluded")  # of the whole run, and nothing is chosen by it
     for name in ("replayed", "rescored"):
         out[name].pop("tests")
     tuning = out["tuning"]
@@ -147,3 +148,24 @@ def test_how_many_were_decided_after_the_count_had_left_is_reported() -> None:
         fit(SyntheticRun(replace(run.inputs, scenarios=scenarios), run.years)).decided_after_left
         == 7
     )
+
+
+def test_what_a_curve_could_not_use_is_said_by_timeframe_and_reason() -> None:
+    run = synthetic_run()
+    hourly = [s for s in run.inputs.scenarios if s.timeframe is Timeframe.H1]
+    undecided = {s.scenario_id for s in hourly[:3]}
+    unknown = hourly[3].scenario_id
+    scenarios = [
+        replace(s, resolved_at=None, resolved_away=None, resolution=CountResolution.UNRESOLVED)
+        if s.scenario_id in undecided
+        else replace(s, open_target=None)
+        if s.scenario_id == unknown
+        else s
+        for s in run.inputs.scenarios
+    ]
+    report = fit(SyntheticRun(replace(run.inputs, scenarios=scenarios), run.years))
+    assert report.excluded == {
+        CalibrationBasis.COUNTS: {Timeframe.H1: {"not_recorded": 1, "unresolved": 3}},
+        CalibrationBasis.PLANS: {},
+    }
+    assert FitReport.model_validate(report.model_dump(mode="json")) == report

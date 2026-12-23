@@ -140,6 +140,10 @@ def test_fit_apply_and_undo(
     listed = client.get("/calibration/fits", headers=admin).json()["fits"]
     assert [f["id"] for f in listed] == [fit_id]
     assert "report" not in listed[0]
+    assert early["excluded"] is None
+    excluded = done["report"]["excluded"]
+    assert set(excluded) == {"counts", "plans"}
+    assert listed[0]["excluded"] == done["excluded"] == excluded
 
     applied = client.post(
         f"/calibration/fits/{fit_id}/apply",

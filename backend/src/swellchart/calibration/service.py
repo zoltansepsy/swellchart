@@ -18,9 +18,9 @@ import os
 import signal
 import threading
 from collections.abc import Callable, Iterator
-from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
+from concurrent.futures import BrokenExecutor, ProcessPoolExecutor, wait
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from swellchart.backtest.service import child_init, feature_files, is_infrastructure
@@ -41,6 +41,10 @@ PROCESS_DIED = (
     "The fit's process died, most likely out of memory. Nothing was fitted: queue it again."
 )
 STOPPED = "The backtest service was stopped while the fit ran. Queue it again."
+# A fit takes seconds to minutes. Below the store's STALE_AFTER, so that the service that runs a
+# fit ends it before another takes it over.
+FIT_TIME_LIMIT = timedelta(minutes=8)
+TOO_SLOW = "The fit did not finish within its time limit and was stopped. Queue it again."
 
 
 class FitError(RuntimeError):
@@ -53,6 +57,10 @@ class FitError(RuntimeError):
 
     def __str__(self) -> str:
         return self.message
+
+
+class FitTimeoutError(RuntimeError):
+    """The child was stopped at `FIT_TIME_LIMIT`."""
 
 
 class _Stopped(BaseException):
@@ -142,6 +150,9 @@ class CalibrationService:
                 except _Stopped:
                     self._store.fail_fit(fit, STOPPED, self._clock())
                     raise
+                except FitTimeoutError:
+                    log.error("fit %d: stopped at its time limit", fit.id)
+                    self._store.fail_fit(fit, TOO_SLOW, self._clock())
                 except BrokenExecutor:
                     log.error("fit %d: its process died", fit.id)
                     self._store.fail_fit(fit, PROCESS_DIED, self._clock())
@@ -165,20 +176,26 @@ def _report_in_child(fit: FitRow, earlier_fits: int) -> dict[str, Any]:
 
 
 def in_child(
-    work: Callable[[FitRow, int], dict[str, Any]], fit: FitRow, earlier_fits: int
+    work: Callable[[FitRow, int], dict[str, Any]],
+    fit: FitRow,
+    earlier_fits: int,
+    limit: timedelta = FIT_TIME_LIMIT,
 ) -> dict[str, Any]:
     """`work` in one fresh process, so a fit's memory goes back before the replay's workers
-    start. BrokenExecutor when the process dies."""
+    start. BrokenExecutor when the process dies, FitTimeoutError after `limit`."""
     pool = ProcessPoolExecutor(
         max_workers=1,
         mp_context=multiprocessing.get_context("spawn"),
         initializer=child_init,
     )
     try:
-        return pool.submit(work, fit, earlier_fits).result()
-    except _Stopped:
+        future = pool.submit(work, fit, earlier_fits)
+        if not wait([future], limit.total_seconds()).done:
+            raise FitTimeoutError
+        return future.result()
+    except (_Stopped, FitTimeoutError):
         for child in multiprocessing.active_children():
-            child.terminate()  # or leaving the pool would wait for the fit
+            child.kill()  # or leaving the pool would wait for the fit
         raise
     finally:
         pool.shutdown(cancel_futures=True)

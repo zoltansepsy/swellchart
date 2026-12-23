@@ -394,6 +394,7 @@ class MemoryCalibrationStore:
                     mine,
                     status=FitStatus.SUCCEEDED,
                     report=report,
+                    excluded=report.get("excluded"),
                     error=None,
                     finished_at=now,
                 )

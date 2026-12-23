@@ -17,6 +17,7 @@ from swellchart.calibration.model import (
     Curve,
     CurveSet,
     CurveTest,
+    Excluded,
     FitReport,
     FittedOn,
     Observation,
@@ -285,6 +286,18 @@ def _unavailable(reason: str, weights: dict[Guideline, float]) -> Tuning:
     )
 
 
+def _excluded(inputs: ReportInputs, replayed: Sequence[Timeframe]) -> Excluded:
+    """Why counts and plans are not observations. A timeframe with none left out is not listed."""
+    out: Excluded = {CalibrationBasis.COUNTS: {}, CalibrationBasis.PLANS: {}}
+    for tf in replayed:
+        counts = count_observations([s for s in inputs.scenarios if s.timeframe is tf])[1]
+        plans = plan_observations([x for x in inputs.trades if x.trade.timeframe is tf])[1]
+        for basis, found in ((CalibrationBasis.COUNTS, counts), (CalibrationBasis.PLANS, plans)):
+            if found:
+                out[basis][tf] = dict(sorted(found.items()))
+    return out
+
+
 def build_fit_report(
     inputs: ReportInputs,
     features: pl.DataFrame | None,
@@ -344,6 +357,7 @@ def build_fit_report(
         ),
         earlier_fits=earlier_fits,
         decided_after_left=sum(o.away for o in counts),
+        excluded=_excluded(inputs, replayed),
         replayed=replayed_set,
         tuning=tuning,
         rescored=rescored,

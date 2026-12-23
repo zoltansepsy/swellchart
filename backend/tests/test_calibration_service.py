@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import signal
 import time
 from concurrent.futures.process import BrokenProcessPool
+from datetime import timedelta
 from functools import partial
 from typing import Any
 
@@ -16,12 +18,14 @@ from swellchart.backtest.__main__ import BacktestCliDeps, main
 from swellchart.calibration.features import FeatureFiles
 from swellchart.calibration.model import FitRow
 from swellchart.calibration.service import (
+    FIT_TIME_LIMIT,
     PROCESS_DIED,
     STOPPED,
+    TOO_SLOW,
     CalibrationService,
     in_child,
 )
-from swellchart.calibration.store import MAX_ATTEMPTS
+from swellchart.calibration.store import MAX_ATTEMPTS, STALE_AFTER
 from swellchart.data.storage import StorageError
 from swellchart.domain import FitStatus
 from tests.archive_fakes import MemoryStorage
@@ -134,6 +138,36 @@ def test_a_child_that_dies_fails_the_fit_and_the_next_one_runs() -> None:
 
 def die(fit: FitRow, earlier_fits: int) -> dict[str, Any]:
     os._exit(9)
+
+
+def hang(fit: FitRow, earlier_fits: int) -> dict[str, Any]:
+    time.sleep(600)
+    return {}
+
+
+def test_a_child_that_hangs_is_stopped_and_the_next_fit_runs() -> None:
+    fits = Fits()
+    hung = fits.queue()
+    next_one = fits.queue(fits.seed(BOB), BOB)
+    compute = fits.service._compute
+    children: list[int] = []
+
+    def hangs_first(fit: FitRow, earlier: int) -> dict[str, Any]:
+        if fit.id == hung:
+            try:
+                return in_child(hang, fit, earlier, timedelta(seconds=5))
+            finally:
+                children.extend(c.pid or 0 for c in multiprocessing.active_children())
+        return compute(fit, earlier)
+
+    fits.service._compute = hangs_first
+    started = time.monotonic()
+    assert fits.service.drain() == 2
+    assert time.monotonic() - started < 60
+    assert not children
+    assert (fits.status(hung), fits.status(next_one)) == (FitStatus.FAILED, FitStatus.SUCCEEDED)
+    assert fits.store.fits[hung].error == TOO_SLOW
+    assert FIT_TIME_LIMIT < STALE_AFTER
 
 
 def stop_the_parent(fit: FitRow, earlier_fits: int) -> dict[str, Any]:
