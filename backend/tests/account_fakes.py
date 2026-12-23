@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
@@ -9,15 +10,25 @@ from typing import Any
 from uuid import UUID
 
 from swellchart.account import parse
+from swellchart.account.changes import diff_positions
 from swellchart.account.exits import protect
 from swellchart.account.model import (
+    AccountInfo,
+    AccountRef,
+    FeeRates,
+    Fill,
+    KeyFacts,
+    PositionFlag,
     ProtectedPosition,
+    SavedState,
     SealedKey,
     StoredConnection,
     StoredFill,
     StoredPosition,
+    Wallet,
 )
-from swellchart.domain import AccountStatus
+from swellchart.account.stream import StreamError
+from swellchart.domain import AccountReason, AccountStatus, MarginMode
 from tests.bybit_fakes import POSITION
 
 
@@ -102,3 +113,111 @@ def protected(stop: str | None = None, **changed: Any) -> ProtectedPosition:
     assert read is not None
     read = replace(read, stop_loss=None if stop is None else Decimal(stop), take_profit=None)
     return protect(replace(read, **changed), [])
+
+
+class MemorySyncStore:
+    """What the session and the supervisor are told and tell; the rules are tested on Postgres."""
+
+    def __init__(self, *refs: AccountRef) -> None:
+        self.refs = list(refs)
+        self.sealed: dict[int, SealedKey] = {}
+        self.calls: list[tuple[str, Any]] = []
+        self.current = True  # False: the key was replaced, and nothing more is written
+        self.positions: list[StoredPosition] = []
+        self.fills_through: datetime | None = None
+        self.marks: dict[int, Decimal] = {}
+
+    def named(self, name: str) -> list[Any]:
+        return [value for called, value in self.calls if called == name]
+
+    def _write(self, name: str, value: Any) -> bool:
+        if self.current:
+            self.calls.append((name, value))
+        return self.current
+
+    def active(self) -> list[AccountRef]:
+        return list(self.refs)
+
+    def sealed_key(self, ref: AccountRef) -> SealedKey | None:
+        return self.sealed.get(ref.account_id)
+
+    def save_checks(
+        self,
+        ref: AccountRef,
+        facts: KeyFacts,
+        info: AccountInfo | None,
+        outcome: tuple[AccountStatus, AccountReason] | None,
+        now: datetime,
+    ) -> bool:
+        return self._write("checks", outcome)
+
+    def problem(
+        self, ref: AccountRef, status: AccountStatus, reason: AccountReason, now: datetime
+    ) -> bool:
+        return self._write("problem", (status, reason))
+
+    def save_state(
+        self,
+        ref: AccountRef,
+        wallet: Wallet,
+        positions: Sequence[ProtectedPosition],
+        read_at: datetime,
+        now: datetime,
+    ) -> SavedState | None:
+        if not self._write("state", list(positions)):
+            return None
+        self.positions = list(
+            diff_positions(self.positions, positions, MarginMode.ISOLATED, read_at, now).rows
+        )
+        return SavedState(tuple(self.positions), self.fills_through)
+
+    def save_fills(
+        self, ref: AccountRef, fills: Sequence[Fill], through: datetime, now: datetime
+    ) -> bool:
+        self.fills_through = through
+        return self._write("fills", list(fills))
+
+    def save_fees(self, ref: AccountRef, fees: FeeRates, now: datetime) -> bool:
+        return self._write("fees", fees)
+
+    def finish_round(self, ref: AccountRef, now: datetime) -> bool:
+        return self._write("finished", now)
+
+    def flag_positions(self, ref: AccountRef, flags: Sequence[PositionFlag], now: datetime) -> bool:
+        return self._write("flags", list(flags))
+
+    def mark_price(self, instrument_id: int, after: datetime) -> Decimal | None:
+        return self.marks.get(instrument_id)
+
+    def overdue(self, before: datetime) -> list[AccountRef]:
+        self.calls.append(("overdue", before))
+        return list(self.refs)
+
+    def report_overdue(self, ref: AccountRef, now: datetime) -> None:
+        self.calls.append(("reported", ref))
+
+    def prune(self, now: datetime) -> None:
+        self.calls.append(("pruned", now))
+
+
+class FakeStream:
+    def __init__(self) -> None:
+        self.connects = 0
+        self.closed = True
+        self.changes: list[bool | StreamError] = []
+        self.refuse: list[StreamError] = []
+
+    def connect(self) -> None:
+        self.connects += 1
+        if self.refuse:
+            raise self.refuse.pop(0)
+        self.closed = False
+
+    def wait(self, timeout: float) -> bool:
+        change = self.changes.pop(0) if self.changes else False
+        if isinstance(change, StreamError):
+            raise change
+        return change
+
+    def close(self) -> None:
+        self.closed = True
