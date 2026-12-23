@@ -1,7 +1,7 @@
 -- Trade planner: what the database itself guarantees (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(32);
+select plan(37);
 
 insert into auth.users (id, instance_id, aud, role, email, encrypted_password) values
   ('a1111111-1111-4111-8111-111111111111', '00000000-0000-0000-0000-000000000000',
@@ -19,7 +19,7 @@ insert into scenario (id, as_of, instrument_id, tf, degree, pattern, direction, 
 
 select has_column('trade_plan', c, 'trade_plan has ' || c)
   from unnest(array['analysis_instrument_id', 'tf', 'as_of', 'entry_kind', 'entry_price', 'detail',
-    'armed_at', 'status_changed_at', 'status_reason']) as c;
+    'armed_at', 'status_changed_at', 'status_reason', 'entry_bar']) as c;
 select col_not_null('trade_plan', c, c || ' is required')
   from unnest(array['analysis_instrument_id', 'tf', 'as_of', 'entry_kind', 'entry_price']) as c;
 
@@ -126,6 +126,19 @@ select throws_ok($$
     '2026-12-21 10:00+00', 'long', 'wave_c', 'stop', '{}', 100, 90, '[]', 0, 1, 1, 10
   from instrument i where i.key = 'BTCUSDT@bybit-perp'
 $$, '23514', null, 'the reward-to-risk is positive');
+
+-- entry_bar: the bar a moving entry keeps once the plan is no longer proposed.
+select col_is_null('trade_plan', 'entry_bar', 'entry_bar is optional');
+select throws_ok($$
+  update trade_plan set entry_bar = as_of where setup_type = 'wave_5' and status = 'proposed'
+$$, '23514', null, 'a proposed plan keeps no bar');
+select throws_ok($$
+  update trade_plan set status = 'dismissed', entry_bar = as_of - interval '1 hour'
+  where setup_type = 'wave_5'
+$$, '23514', null, 'the kept bar is not before the plan''s as_of');
+select lives_ok($$
+  update trade_plan set status = 'dismissed', entry_bar = as_of where setup_type = 'wave_5'
+$$, 'a plan that left proposed keeps its bar');
 
 -- journal checks ------------------------------------------------------------------------------
 

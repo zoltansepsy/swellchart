@@ -117,6 +117,16 @@ describe('a moving entry', () => {
     expect(path.map((p) => p.price)).toEqual([97_480, 97_440])
   })
 
+  it('keeps a taken or closed plan’s path at the bar the API kept', () => {
+    const { entry } = fixtureArmedThrustPlan()
+    for (const status of ['taken', 'closed'] as const) {
+      // Later status changes move status_changed_at, never the line's bar.
+      const plan = fixtureThrustPlan({ status, entry, status_changed_at: '2026-12-21T22:00:00Z' })
+      const path = planDrawing(plan, 'perp').lines[0]!.path!
+      expect(path.map((p) => p.price)).toEqual([97_480, 97_440])
+    }
+  })
+
   it('has no path or guide for a fixed entry', () => {
     const drawn = planDrawing(plan, 'perp')
     expect(drawn.lines[0]!.path).toBeUndefined()

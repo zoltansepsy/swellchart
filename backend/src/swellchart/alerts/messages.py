@@ -88,9 +88,10 @@ def _levels(market: Instrument, p: PlanBrief) -> list[str]:
     return parts
 
 
-def new_plan(market: Instrument, p: PlanBrief) -> Text:
+def new_plan(market: Instrument, p: PlanBrief, tz: ZoneInfo, now: datetime) -> Text:
     moves = p.moving and p.status is PlanStatus.PROPOSED
-    until = f" until the next {p.timeframe.value} bar close" if moves else ""
+    # The end of the bar the level is for, as a time: the alert can be read hours later.
+    until = f" until {stamp(p.until, tz, now)}" if moves and p.until is not None else ""
     levels = [
         f"Entry {format_price(p.entry, market.tick_size)}{until}",
         *_levels(market, p),
@@ -101,8 +102,8 @@ def new_plan(market: Instrument, p: PlanBrief) -> Text:
     return _text(
         _plan_title("New plan", market, p),
         f"{SETUP_LABELS[p.setup_type]} ({p.entry_kind.value}). " + " · ".join(levels),
-        "The entry follows the triangle's B–D line: move the order at every bar close. "
-        "Size and stop stay the same."
+        "The entry follows the triangle's B–D line, so the level moves with every bar: move the "
+        "order at each bar close. Size and stop stay the same."
         if moves
         else "",
         "Entry already reached." if p.armed_on_creation else "",

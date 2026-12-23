@@ -40,7 +40,7 @@ from swellchart.data.hours import ALWAYS_OPEN, TradingHours
 from swellchart.data.timeframes import DURATION
 from swellchart.domain import EntryKind, PlanStatus, Side, TradeOutcome
 from swellchart.planner.lifecycle import StoredPlan
-from swellchart.planner.plans import PlanDraft, draft_at
+from swellchart.planner.plans import PlanDraft, draft_at, order_end
 from swellchart.planner.sizing import per_unit_cost
 from swellchart.settings import RiskSettings
 
@@ -71,7 +71,7 @@ def _steps(d: PlanDraft) -> tuple[tuple[float, float], ...] | None:
         return None
     out = []
     bar = d.as_of
-    while bar < d.expires_at:
+    while bar < order_end(d):
         m = draft_at(d, bar)
         first = m.targets[0]
         out.append((m.entry.price.perp, first.low.perp if d.side is Side.LONG else first.high.perp))
@@ -88,6 +88,7 @@ def planned_trades(plans: Sequence[StoredPlan], proxy_until: datetime | None) ->
         long = d.side is Side.LONG
         first = d.targets[0]
         expired = p.status is PlanStatus.EXPIRED and p.status_changed_at is not None
+        window_end = p.status_changed_at if expired and p.status_changed_at else d.expires_at
         out.append(
             PlannedTrade(
                 plan_id=p.id,
@@ -100,7 +101,8 @@ def planned_trades(plans: Sequence[StoredPlan], proxy_until: datetime | None) ->
                 confidence=d.scenario.relative_confidence,
                 scenario_rank=d.scenario.rank,
                 made_at=d.as_of,
-                window_end=p.status_changed_at if expired and p.status_changed_at else d.expires_at,
+                # A moving entry's order also ends with its line, armed or not.
+                window_end=min(window_end, order_end(d)),
                 entry=d.entry.price.perp,
                 stop=d.stop.perp,
                 target=first.low.perp if long else first.high.perp,

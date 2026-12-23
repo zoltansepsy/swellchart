@@ -49,6 +49,7 @@ from swellchart.planner.lifecycle import (
     StoredPlan,
     dismiss_status,
     event_payload,
+    frozen_bar,
     journal_status,
 )
 from swellchart.planner.line import BreakLine, MovingEntry
@@ -347,6 +348,7 @@ def stored_from_row(row: dict[str, Any]) -> StoredPlan:
         armed_at=row["armed_at"],
         status_changed_at=row["status_changed_at"],
         status_reason=row["status_reason"],
+        entry_bar=row["entry_bar"],
     )
 
 
@@ -365,7 +367,7 @@ _PLAN_COLUMNS = (
     "id, user_id, scenario_id, scenario_as_of, instrument_id, analysis_instrument_id, tf, as_of, "
     "side, setup_type, counter_trend, entry_kind, entry, entry_price, stop, targets, rr_tp1, qty, "
     "leverage, liq_price, risk_usd, funding_estimate_usd, warnings, detail, status, armed_at, "
-    "status_changed_at, status_reason, expires_at, created_at"
+    "status_changed_at, status_reason, expires_at, created_at, entry_bar"
 )
 _INSERT_COLUMNS = (
     "user_id",
@@ -417,6 +419,12 @@ _RISK = (
     "where user_id = %s and status in ('armed', 'taken')"
 )
 _EVENT = "insert into event (type, ref_id, user_id, payload) values ('plan', %s, %s, %s)"
+
+
+def _entry_bar(d: PlanDraft, at: datetime) -> datetime | None:
+    """`trade_plan.entry_bar` for a plan that stops being proposed at `at`: moving entries only.
+    Written with coalesce, so the first one stays."""
+    return None if d.entry.moving is None else frozen_bar(d, at)
 
 
 def _line_ends(entry: dict[str, Any]) -> tuple[str | None, str | None]:
@@ -504,13 +512,15 @@ class PostgresPlanStore:
             for a in advances:
                 row = conn.execute(
                     "update trade_plan set status = %s, armed_at = coalesce(armed_at, %s), "
-                    "status_changed_at = %s, status_reason = %s "
+                    "status_changed_at = %s, status_reason = %s, "
+                    "entry_bar = coalesce(entry_bar, %s) "
                     "where id = %s and user_id = %s and status = %s returning id",
                     [
                         a.to_status.value,
                         a.armed_at,
                         at,
                         a.reason,
+                        _entry_bar(a.plan.draft, a.armed_at or at),
                         a.plan.id,
                         user_id,
                         a.plan.status.value,
@@ -618,6 +628,12 @@ class PostgresPlanStore:
         )
         risk = float(conn.execute(_RISK, [user_id]).fetchone()[0])
         stored = _fetch(conn, user_id, plan_id)
+        assert stored.status_changed_at is not None  # noqa: S101
+        conn.execute(
+            "update trade_plan set entry_bar = coalesce(entry_bar, %s) "
+            "where id = %s and user_id = %s",
+            [_entry_bar(stored.draft, stored.status_changed_at), plan_id, user_id],
+        )
         payload = event_payload(
             kind, plan_id, stored.draft, status, reason, risk, over_guard(risk, guard)
         )
@@ -788,6 +804,7 @@ class MemoryPlanStore:
                 armed_at=current.armed_at or a.armed_at,
                 status_changed_at=at,
                 status_reason=a.reason,
+                entry_bar=current.entry_bar or _entry_bar(a.plan.draft, a.armed_at or at),
             )
             changed.append(current.id)
             if a.armed_at is not None:
@@ -895,8 +912,13 @@ class MemoryPlanStore:
         guard: Guard | None,
     ) -> None:
         p = self.plans[plan_id]
+        at = self.clock()
         self.plans[plan_id] = dataclasses.replace(
-            p, status=status, status_changed_at=self.clock(), status_reason=reason
+            p,
+            status=status,
+            status_changed_at=at,
+            status_reason=reason,
+            entry_bar=p.entry_bar or _entry_bar(p.draft, at),
         )
         self._event(user_id, kind, self.plans[plan_id], reason, guard)
 

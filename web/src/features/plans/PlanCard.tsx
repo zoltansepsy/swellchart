@@ -96,12 +96,11 @@ function LineRows({
       </>
     )
   }
-  const taken = plan.status === 'taken' || plan.status === 'closed'
   return (
     <Sub>
       {plan.armed_at !== null
         ? `The B–D line at the ${clock(line.at)} bar, which reached it`
-        : `The B–D line when ${taken ? 'you took it' : 'the plan ended'}`}
+        : `The B–D line at the ${clock(line.at)} bar, where it stopped moving`}
     </Sub>
   )
 }

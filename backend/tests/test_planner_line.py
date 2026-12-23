@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import datetime
 
 import pytest
 from hypothesis import given, settings
@@ -10,7 +11,14 @@ from hypothesis import strategies as st
 
 from swellchart.domain import Direction, Side
 from swellchart.planner.line import BreakLine
-from swellchart.planner.plans import PlanDraft, _moved, clamp_bar, draft_at
+from swellchart.planner.plans import (
+    PlanDraft,
+    _moved,
+    clamp_bar,
+    draft_at,
+    net_reward_to_risk,
+    order_end,
+)
 from swellchart.settings import PriceScale
 from tests.plan_fakes import (
     HOUR,
@@ -81,6 +89,11 @@ def test_a_later_bar_has_its_own_levels_at_the_same_size(direction: Direction) -
     assert later.sizing.notional_usd == pytest.approx(d.sizing.qty * later.entry.price.perp)
     assert later.sizing.margin_usd == pytest.approx(later.sizing.notional_usd / d.sizing.leverage)
     assert later.expires_at == d.expires_at
+    assert d.sizing.funding_estimate_usd != 0
+    assert later.sizing.funding_estimate_usd == pytest.approx(
+        d.sizing.funding_estimate_usd * later.sizing.notional_usd / d.sizing.notional_usd
+    )
+    assert later.sizing.funding_estimate_usd != d.sizing.funding_estimate_usd
 
 
 def test_the_arithmetic_gives_the_draft_itself_for_its_own_bar() -> None:
@@ -100,9 +113,23 @@ def test_a_fixed_entry_is_the_same_draft_at_every_bar() -> None:
 def test_bars_outside_the_plans_life_are_clamped() -> None:
     d = thrust_draft()
     assert clamp_bar(d, T0) == d.as_of
-    assert clamp_bar(d, d.expires_at + 10 * HOUR) == d.expires_at - HOUR
+    assert clamp_bar(d, d.expires_at + 10 * HOUR) == order_end(d) - HOUR
     assert draft_at(d, T0) is d
-    assert draft_at(d, d.expires_at + 10 * HOUR) == draft_at(d, d.expires_at - HOUR)
+    assert draft_at(d, d.expires_at + 10 * HOUR) == draft_at(d, order_end(d) - HOUR)
+
+
+def _unrounded_rr(d: PlanDraft, bar: datetime) -> float:
+    """Reward to risk at the bar's level before rounding to ticks."""
+    moving = d.entry.moving
+    assert moving is not None
+    basis = d.basis.value
+    return net_reward_to_risk(
+        moving.line.level(bar) + basis,
+        d.stop.perp,
+        moving.line.target(bar) + basis,
+        moving.fee_per_side,
+        moving.slippage,
+    )
 
 
 def _check_never_worse(d: PlanDraft) -> None:
@@ -110,16 +137,17 @@ def _check_never_worse(d: PlanDraft) -> None:
     bar = d.as_of + HOUR
     long = d.side is Side.LONG
     tick = 0.1
-    while bar < d.expires_at:
+    while bar < order_end(d):
         now = draft_at(d, bar)
         moved = now.entry.price.perp - before.entry.price.perp
         assert moved <= tick / 10 if long else moved >= -tick / 10
         assert now.sizing.risk_usd <= before.sizing.risk_usd + d.sizing.qty * tick
-        assert now.rr_tp1 >= before.rr_tp1 - 0.2
+        # Rounding to ticks moves a large ratio by more than a bar of the line does.
+        assert _unrounded_rr(d, bar) >= _unrounded_rr(d, bar - HOUR) - 1e-9
         before, bar = now, bar + HOUR
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=60, deadline=None, derandomize=True)
 @given(
     fall=st.floats(0, 3.5),
     direction=st.sampled_from([Direction.UP, Direction.DOWN]),

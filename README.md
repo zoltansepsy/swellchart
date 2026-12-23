@@ -134,6 +134,7 @@ the portfolio guard), `GET /plans/{id}`, `POST /plans/{id}/dismiss` and `POST /p
 A triangle thrust plan's entry is a stop order on the triangle's B–D line, so it moves with every
 bar of the plan's timeframe: `GET /plans` gives the level of the current bar and
 `entry.line.levels` one per bar. An order placed on the exchange has to be moved at each bar close.
+Once the plan is armed, taken, expired or dismissed, its figures stay at the level of that bar.
 
 ## Telegram alerts
 

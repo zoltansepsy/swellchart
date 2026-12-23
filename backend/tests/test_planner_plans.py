@@ -29,6 +29,7 @@ from swellchart.planner.plans import (
     make_plan,
     net_reward_to_risk,
     opposing,
+    order_end,
     perp_basis,
     to_tick,
 )
@@ -349,11 +350,12 @@ def test_the_first_entry_is_rounded_outward_and_keeps_the_line() -> None:
 
 def test_the_order_expires_when_the_line_reaches_wave_e() -> None:
     # The level is 103.01 - 0.1 an hour and the stop's level 102: 101.91 at the eleventh bar.
-    assert thrust_draft().expires_at == THRUST_AS_OF + 11 * HOUR
+    assert order_end(thrust_draft()) == THRUST_AS_OF + 11 * HOUR
+    assert thrust_draft().expires_at == THRUST_AS_OF + 20 * HOUR  # the plan's bar limit
     flat = triangle(Direction.DOWN, [110, 100, 107, 101, 106.9, 105])
     (setup,) = thrust_setups(flat, last_close=106)
     made = thrust_draft(setup, last_close=106)
-    assert made.expires_at == THRUST_AS_OF + 20 * HOUR
+    assert order_end(made) == made.expires_at == THRUST_AS_OF + 20 * HOUR
 
 
 def test_a_thrust_is_sized_at_its_first_level() -> None:

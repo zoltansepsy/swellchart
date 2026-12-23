@@ -39,7 +39,7 @@ from swellchart.planner.lifecycle import (
     level_bar,
     management_hints,
 )
-from swellchart.planner.plans import Price2, draft_at
+from swellchart.planner.plans import Price2, draft_at, order_end
 from swellchart.planner.sizing import SizingLimit, portfolio_guard
 from swellchart.planner.store import Guard, PlanStore, get_plan_store
 from swellchart.settings import UserSettings
@@ -155,7 +155,7 @@ def _line(plan: StoredPlan, now: datetime) -> EntryLineOut | None:
     step = DURATION[d.timeframe]
     levels = []
     bar = d.as_of
-    while bar < d.expires_at:
+    while bar < order_end(d):
         levels.append(LinePointOut(at=bar, price=_pair_out(draft_at(d, bar).entry.price)))
         bar += step
 
@@ -264,7 +264,8 @@ class PlanOut(BaseModel):
             ),
             as_of=d.as_of,
             created_at=plan.created_at,
-            expires_at=d.expires_at,
+            # A moving entry's waiting order can end before the plan's bar limit.
+            expires_at=order_end(d) if plan.status is PlanStatus.PROPOSED else d.expires_at,
             armed_at=plan.armed_at,
             status_changed_at=plan.status_changed_at,
             status_reason=plan.status_reason,

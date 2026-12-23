@@ -19,11 +19,12 @@ from swellchart.planner.lifecycle import (
     dismiss_status,
     draft_now,
     event_payload,
+    frozen_bar,
     journal_status,
     level_bar,
     management_hints,
 )
-from swellchart.planner.plans import PlanTarget, Price2
+from swellchart.planner.plans import PlanTarget, Price2, order_end
 from swellchart.waves.position import Zone
 from swellchart.waves.snapshot import Snapshot
 from tests.plan_fakes import (
@@ -315,36 +316,61 @@ def test_the_target_before_entry_is_the_bars_own() -> None:
     assert result.reason == "first target reached before entry"
 
 
-def test_the_plan_expires_when_the_line_gets_to_wave_e_or_at_the_bar_limit() -> None:
+def test_a_waiting_thrust_expires_when_the_line_gets_to_wave_e_or_at_the_bar_limit() -> None:
     quiet = (102.0, 102.0, 102.0, 102.0)
-    end = thrust().draft.expires_at
+    plan = thrust()
+    end = order_end(plan.draft)
+    assert (end, plan.draft.expires_at) == (THRUST_AS_OF + 11 * HOUR, THRUST_AS_OF + 20 * HOUR)
     assert walk(thrust(), quiet, as_of=end - HOUR) is None
     result = walk(thrust(), quiet, as_of=end)
     assert result is not None
     assert result.reason == "the B–D line reached the end of wave E"
-    short_life = thrust()
-    short_life = replace(
-        short_life, draft=replace(short_life.draft, expires_at=THRUST_AS_OF + 2 * HOUR)
-    )
+    # A bar after the line's end cannot reach the entry.
+    late = walk(thrust(), *[quiet] * 11, (102.0, 104.0, 102.0, 103.0))
+    assert late is not None
+    assert (late.armed_at, late.reason) == (None, "the B–D line reached the end of wave E")
+    short_life = replace(plan, draft=replace(plan.draft, expires_at=THRUST_AS_OF + 2 * HOUR))
     limited = walk(short_life, quiet, as_of=THRUST_AS_OF + 2 * HOUR)
     assert limited is not None
     assert limited.reason == "bar limit reached"
 
 
+def test_an_armed_thrust_keeps_the_bar_limit_when_the_line_gets_to_wave_e() -> None:
+    quiet = (102.0, 102.0, 102.0, 102.0)
+    armed = thrust(PlanStatus.ARMED, armed_at=THRUST_AS_OF + HOUR)
+    assert walk(armed, quiet, as_of=order_end(armed.draft)) is None
+    assert walk(armed, quiet, as_of=armed.draft.expires_at - HOUR) is None
+    result = walk(armed, quiet, as_of=armed.draft.expires_at)
+    assert result is not None
+    assert result.reason == "bar limit reached"
+
+
+def test_an_entry_reached_in_the_lines_last_bar_arms_the_thrust() -> None:
+    quiet = (102.0, 102.0, 102.0, 102.0)
+    reaching = (102.0, 102.15, 102.0, 102.1)  # the eleventh bar's level is 102.1
+    result = walk(thrust(), *[quiet] * 10, reaching)
+    assert result is not None
+    assert (result.to_status, result.armed_at, result.reason) == (
+        PlanStatus.ARMED,
+        THRUST_AS_OF + 11 * HOUR,
+        None,
+    )
+
+
 def test_the_bar_whose_level_a_plan_shows() -> None:
     at = THRUST_AS_OF
     mid = at + 3 * HOUR + HOUR / 2
+    d = thrust().draft
     assert level_bar(thrust(), mid) == at + 3 * HOUR
     assert level_bar(thrust(), at + 3 * HOUR) == at + 3 * HOUR
-    armed = thrust(PlanStatus.ARMED, armed_at=at + 2 * HOUR)
-    assert level_bar(armed, at + 9 * HOUR) == at + HOUR  # the bar that closed then
-    then_expired = replace(armed, status=PlanStatus.EXPIRED, status_changed_at=at + 7 * HOUR)
-    assert level_bar(then_expired, at + 9 * HOUR) == at + HOUR
-    dismissed = thrust(PlanStatus.DISMISSED, status_changed_at=mid)
-    assert level_bar(dismissed, at + 9 * HOUR) == at + 3 * HOUR
-    taken = thrust(PlanStatus.TAKEN, status_changed_at=at + 5 * HOUR)
-    assert level_bar(taken, at + 9 * HOUR) == at + 4 * HOUR
-    assert draft_now(armed, at + 9 * HOUR).entry.price.perp == 103.0
+    assert frozen_bar(d, at + 2 * HOUR) == at + HOUR  # a bar close: the bar that closed then
+    assert frozen_bar(d, mid) == at + 3 * HOUR
+    assert frozen_bar(d, at + 50 * HOUR) == at + 10 * HOUR  # the line's last bar
+    # Whatever the plan does later, the kept bar stays.
+    for status in (PlanStatus.ARMED, PlanStatus.TAKEN, PlanStatus.CLOSED, PlanStatus.EXPIRED):
+        kept = thrust(status, entry_bar=at + HOUR, status_changed_at=at + 7 * HOUR)
+        assert level_bar(kept, at + 9 * HOUR) == at + HOUR
+        assert draft_now(kept, at + 9 * HOUR).entry.price.perp == 103.0
     fixed = stored()
     assert draft_now(fixed, at) is fixed.draft
 

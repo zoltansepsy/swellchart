@@ -148,7 +148,10 @@ def _plan_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
     if kind == "proposed":
         if plan.status not in (PlanStatus.PROPOSED, PlanStatus.ARMED):
             return []
-        alert_type, text = AlertType.NEW_PLAN, messages.new_plan(market, plan)
+        alert_type, text = (
+            AlertType.NEW_PLAN,
+            messages.new_plan(market, plan, _tz(recipient), ctx.now),
+        )
     else:
         # An armed plan that expired in the same step is moot; one armed when it was made was
         # already announced by its new-plan alert.

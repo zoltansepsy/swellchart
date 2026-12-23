@@ -23,7 +23,7 @@ from swellchart.data.timeframes import DURATION
 from swellchart.domain import Degree, Direction, EntryKind, Pattern, SetupType, Side, Timeframe
 from swellchart.indicators import atr as atr_series
 from swellchart.planner.exchange import PerpSpec
-from swellchart.planner.line import BreakLine, MovingEntry
+from swellchart.planner.line import MovingEntry
 from swellchart.planner.setups import Setup
 from swellchart.planner.sizing import (
     SizingError,
@@ -389,12 +389,8 @@ def make_plan(
     warnings.extend(PlanWarning(w.code.value, w.message) for w in sizing.warnings)
 
     moving: MovingEntry | None = None
-    expires_at = ctx.as_of + risk.plan_expiry_bars * DURATION[ctx.timeframe]
     if setup.line is not None:
         moving = MovingEntry(setup.line, float(tick), risk.fee_per_side, risk.slippage)
-        expires_at = _line_expiry(
-            setup.line, setup.stop_level, ctx.as_of, ctx.timeframe, risk.plan_expiry_bars
-        )
 
     armed = setup.entry_kind is EntryKind.LIMIT and (
         ctx.last_close <= entry_perp - b if long else ctx.last_close >= entry_perp - b
@@ -432,7 +428,7 @@ def make_plan(
         warnings=tuple(warnings),
         entry_wave=setup.entry_wave,
         traded_wave=setup.traded_wave,
-        expires_at=expires_at,
+        expires_at=ctx.as_of + risk.plan_expiry_bars * DURATION[ctx.timeframe],
         armed_on_creation=armed,
     )
 
@@ -440,23 +436,27 @@ def make_plan(
 # A moving entry -------------------------------------------------------------------------------
 
 
-def _line_expiry(
-    line: BreakLine, stop_level: float, as_of: datetime, tf: Timeframe, bars: int
-) -> datetime:
-    """The open of the first bar, within the bar limit, whose level is no longer beyond wave E's
-    extreme (the stop's level); else the usual limit."""
-    for n in range(1, bars):
-        at = as_of + n * DURATION[tf]
+def order_end(d: PlanDraft) -> datetime:
+    """Until when the plan's order can wait: `expires_at`, or earlier for a moving entry, at the
+    open of the first bar whose level is no longer beyond wave E's extreme (the invalidation).
+    Only the waiting order ends there: once its entry was reached a plan keeps `expires_at`."""
+    moving = d.entry.moving
+    if moving is None:
+        return d.expires_at
+    line, stop = moving.line, d.invalidation.spot
+    at = d.as_of + DURATION[d.timeframe]
+    while at < d.expires_at:
         level = line.level(at)
-        if not (level > stop_level if line.up else level < stop_level):
+        if not (level > stop if line.up else level < stop):
             return at
-    return as_of + bars * DURATION[tf]
+        at += DURATION[d.timeframe]
+    return d.expires_at
 
 
 def clamp_bar(d: PlanDraft, bar: datetime) -> datetime:
     """`bar` held to the bars the plan's order can wait in: from `as_of` to the last before
-    `expires_at`."""
-    return max(d.as_of, min(bar, d.expires_at - DURATION[d.timeframe]))
+    `order_end`."""
+    return max(d.as_of, min(bar, order_end(d) - DURATION[d.timeframe]))
 
 
 def draft_at(d: PlanDraft, bar: datetime) -> PlanDraft:

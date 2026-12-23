@@ -17,7 +17,7 @@ import polars as pl
 
 from swellchart.data.timeframes import DURATION, bucket_start
 from swellchart.domain import PlanStatus, ScenarioStatus, Side
-from swellchart.planner.plans import PlanDraft, clamp_bar, draft_at
+from swellchart.planner.plans import PlanDraft, clamp_bar, draft_at, order_end
 from swellchart.waves.model import PATTERN_WAVES
 from swellchart.waves.snapshot import Snapshot
 
@@ -43,6 +43,9 @@ class StoredPlan:
     armed_at: datetime | None
     status_changed_at: datetime | None
     status_reason: str | None
+    # A moving entry only: ts_open of the bar whose level the plan keeps. Set once, when it first
+    # stops being proposed (`frozen_bar`), and never moved.
+    entry_bar: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,17 +78,19 @@ def _wave_label(draft: PlanDraft, wave: int) -> str:
     return PATTERN_WAVES[draft.scenario.pattern][wave - 1][0]
 
 
-def level_bar(plan: StoredPlan, now: datetime) -> datetime:
-    """ts_open of the bar whose level a moving plan shows: the bar that reached the entry; for a
-    plan that ended or was taken without that, the bar of the change; otherwise the current bar."""
-    d = plan.draft
-    end = plan.armed_at
-    if end is None and plan.status not in OPEN:
-        end = plan.status_changed_at
+def frozen_bar(d: PlanDraft, at: datetime) -> datetime:
+    """ts_open of the bar a moving plan keeps when it stops being proposed at `at`: the bar that
+    reached the entry, or the bar of the change."""
     # A microsecond back, so a bar's close (the worker's `armed_at` and status changes) means the
     # bar that closed then; a change made mid-bar stays in its own bar.
-    at = now if end is None else end - timedelta(microseconds=1)
-    return clamp_bar(d, bucket_start(at, d.timeframe))
+    return clamp_bar(d, bucket_start(at - timedelta(microseconds=1), d.timeframe))
+
+
+def level_bar(plan: StoredPlan, now: datetime) -> datetime:
+    """ts_open of the bar whose level a moving plan shows: the kept one, else the current bar."""
+    if plan.entry_bar is not None:
+        return plan.entry_bar
+    return clamp_bar(plan.draft, bucket_start(now, plan.draft.timeframe))
 
 
 def draft_now(plan: StoredPlan, now: datetime) -> PlanDraft:
@@ -101,7 +106,10 @@ def _walk(plan: StoredPlan, bars: pl.DataFrame) -> tuple[datetime | None, str | 
     entry is assumed first."""
     d = plan.draft
     long = d.side is Side.LONG
-    rows = bars.filter(pl.col("ts_open") >= d.as_of).sort("ts_open")
+    # A moving entry's order ends with its line: a later bar cannot reach it.
+    rows = bars.filter((pl.col("ts_open") >= d.as_of) & (pl.col("ts_open") < order_end(d))).sort(
+        "ts_open"
+    )
     if "is_spike" in rows.columns:
         rows = rows.filter(~pl.col("is_spike").fill_null(False))
     limit = d.entry.kind.value == "limit"
@@ -145,14 +153,14 @@ def _scenario_reason(
     return None
 
 
-def _end_reason(d: PlanDraft) -> str:
-    """Why the plan's last bar was its last: the line got to wave E's extreme, or the limit."""
+def _line_reason(d: PlanDraft, as_of: datetime) -> str | None:
+    """The reason a still-waiting moving order ends before the plan's bar limit, or at it."""
     moving = d.entry.moving
-    if moving is not None:
-        level, stop = moving.line.level(d.expires_at), d.invalidation.spot
-        if not (level > stop if moving.line.up else level < stop):
-            return LINE_REACHED_STOP
-    return BAR_LIMIT
+    if moving is None or as_of < order_end(d):
+        return None
+    level, stop = moving.line.level(order_end(d)), d.invalidation.spot
+    beyond = level > stop if moving.line.up else level < stop
+    return None if beyond else LINE_REACHED_STOP
 
 
 def advance(
@@ -173,8 +181,11 @@ def advance(
         armed_at, reason = _walk(plan, bars)
     if reason is None:
         reason = _scenario_reason(plan, scenario, ended)
+    # The line's end is about the waiting order only, not one whose entry was reached.
+    if reason is None and plan.status is PlanStatus.PROPOSED and armed_at is None:
+        reason = _line_reason(plan.draft, as_of)
     if reason is None and as_of >= plan.draft.expires_at:
-        reason = _end_reason(plan.draft)
+        reason = BAR_LIMIT
     if reason is not None:
         return Advance(plan, PlanStatus.EXPIRED, armed_at, reason)
     if armed_at is not None:

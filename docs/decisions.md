@@ -12,10 +12,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
   value at that bar's open, so it is known before the bar starts. A touch fills it, as with every
   other stop entry and in the backtester; a gap over the line fills at the open. This replaces "a
   close beyond the line" of #23's notes.
-- **The plan's row never changes.** It keeps the line; the entry, target, reward to risk and money
-  figures are computed for the bar in question wherever they are read (`planner.plans.draft_at`).
-  No versions, no writes, events or alerts because the line moved. After the entry was reached they
-  stay at that bar's level.
+- **The line moving writes nothing.** The row keeps the line; the entry, target, reward to risk and
+  money figures are computed for the bar in question wherever they are read
+  (`planner.plans.draft_at`). No versions, writes, events or alerts because the line moved.
+- **The level is kept once the plan stops being proposed** (armed, taken, expired or dismissed,
+  whichever is first), in `trade_plan.entry_bar`, and nothing later moves it. It is stored because
+  no other column says it: `status_changed_at` is overwritten by every later change, so a plan
+  expired and then marked taken would have lost its bar.
 - **Size, leverage and stop are fixed when the plan is made.** D never passes B, so the line only
   moves toward the stop: the risk shrinks and reward to risk grows. The first level is the
   conservative one, and a member with an order placed changes only its trigger price. The portfolio
@@ -23,8 +26,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   stop distance's share.
 - **Target:** the widest part (the longer of A and B) from the bar's level, in the count's scale.
   One target.
-- **Expiry:** as every plan, and when the line reaches the end of wave E. The triangle's apex is not
-  used: with legs of equal duration at the 0.618 ratio the lines cross before E ends.
+- **Expiry:** as every plan. A plan still waiting for its entry also ends when the line reaches the
+  end of wave E (`planner.plans.order_end`); `GET /plans` shows that as `expires_at` while it is
+  proposed. Once the entry was reached the line no longer matters and the plan has the normal
+  `plan_expiry_bars` limit, also when the entry came in the line's last bar. The triangle's apex is
+  not used: with legs of equal duration at the 0.618 ratio the lines cross before E ends.
 - **No plan when the line was already broken** by the time E is confirmed, and none when price has
   gone beyond the end of wave E since E's bar: the stop would already have been hit. Measured on
   #23's "triangle after E" rig (40 runs each, default wave settings, at the first close where the
@@ -39,8 +45,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
   many bars passed). One that expired because its count went does not.
 - **Backtest.** The simulated order follows the line bar by bar. R is measured in the risk the size
   was made for, so a thrust filled late and stopped loses less than 1 R. Other setups' results do
-  not change. The engine version stays, as counts do not change: do not merge while a backtest is
-  running, or its years mix planners.
+  not change.
+- **Engine version 0.4.0.** Counts do not change, but a replayed year now holds plans it did not
+  before, and the version is what keeps the backtester from mixing years of two planners in one
+  report. Stored beams restart once. The backtest service does not deploy on merge: until it is
+  deployed by hand it keeps running the old planner and labels its results 0.3.0.
+- **The new-plan alert names the time** its level holds until, in the member's zone, not "the next
+  bar close": quiet hours can hold an alert for hours.
 - **End of correction also after a combination** (wave Y or Z), as the spec's table says: the last
   leg at a projection of the one before (0.618, 1, 1.618), the stop beyond the combination's extreme.
 - **What would change it:** backtests showing that touches of the line fail more often than closes
