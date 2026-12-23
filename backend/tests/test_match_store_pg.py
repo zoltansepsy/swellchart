@@ -35,6 +35,7 @@ pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is
 MADE = clock(8)
 NOW = clock(16)
 GUARD = Guard(100_000.0, 0.05)
+SCENARIO_AS_OF = clock(7)
 
 
 @dataclass
@@ -77,7 +78,8 @@ class Rig:
             d,
             instrument_id=self.perp,
             analysis_instrument_id=self.spot,
-            scenario=replace(d.scenario, id=self.scenarios[scenario], as_of=d.as_of - HOUR),
+            scenario=replace(d.scenario, id=self.scenarios[scenario], as_of=SCENARIO_AS_OF),
+            armed_on_creation=False,
         )
         return self.plans.apply(member.id, [], [d], made, None).inserted[0]
 
@@ -189,7 +191,7 @@ def rig(pool: ConnectionPool) -> Iterator[Rig]:
                 "position, labels, status, rank, score, relative_confidence, invalidation, "
                 "engine_version, settings_hash) values (%s, %s, %s, '1h', 'Minor', 'impulse', "
                 "'up', 'in wave 3', '{}', 'active', 1, 1, 0.5, '{}', 'test', 'test')",
-                [scenario_id, clock(7), instruments[1]],
+                [scenario_id, SCENARIO_AS_OF, instruments[1]],
             )
     sync = PostgresAccountSyncStore(pool)
     members = []
