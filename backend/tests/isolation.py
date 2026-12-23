@@ -193,6 +193,10 @@ def own_plans(member: Seeded, answer: Any) -> None:
     assert answer["portfolio"]["risk_usd"] == member.risk, answer
 
 
+def _own_positions(member: Seeded, answer: Any) -> None:
+    assert [p["symbol"] for p in answer["positions"]] == [member.symbol], answer
+
+
 _NO_BODY = "no body to show: the rows are compared"
 _OWNER_WORKS = "no member data in the answer: the owner's same call succeeds"
 
@@ -343,6 +347,24 @@ CASES: tuple[Case, ...] = (
         admin=True,
         prepare=_FINISH_THE_RUN,
     ),
+    Case(("GET", "/account"), _at("/account"), other="own", shows=_marker),
+    Case(
+        ("GET", "/positions"),
+        _at("/positions"),
+        other="own",
+        shows=lambda s: s.symbol,
+        own=_own_positions,
+    ),
+    Case(("GET", "/executions"), _at("/executions"), other="own", shows=_marker),
+    Case(
+        ("PUT", "/account/key"),
+        _at("/account/key"),
+        body=lambda _: {"api_key": "TESTKEY0000000001", "api_secret": "TESTSECRET" + "0" * 26},
+        other="own",
+        owner_status=202,
+        why="the caller's own connection, without the label sent: the rows are compared",
+    ),
+    Case(("DELETE", "/account"), _at("/account"), other="own", owner_status=204, why=_NO_BODY),
     Case(
         ("POST", "/calibration/fits/{fit_id}/apply"),
         _at("/calibration/fits/{fit_id}/apply"),

@@ -27,8 +27,13 @@ def refusal(facts: KeyFacts) -> AccountReason | None:
     return None
 
 
+def unified_status(status: int) -> bool:
+    """Bybit's `unifiedMarginStatus`: 3 to 6 is a unified trading account, 1 a classic one."""
+    return 3 <= status <= 6
+
+
 def unified(info: AccountInfo) -> bool:
-    return 3 <= info.unified_status <= 6
+    return unified_status(info.unified_status)
 
 
 def expiry_warning(expires_at: datetime | None, warned: int | None, now: datetime) -> int | None:
