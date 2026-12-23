@@ -383,13 +383,17 @@ def test_question(script: Script) -> None:
     world = copilot_world()
     assert world.ids["trader_armed"] == 1
     result = _play(world, script)
-    text = result.text
     u = result.usage
     print(
         f"{script.id} check={result.number_check.status} calls={result.calls} "
         f"input={u.input_tokens} output={u.output_tokens} cache_read={u.cache_read_tokens}"
     )
 
+    _check_answer(script, world, result)
+
+
+def _check_answer(script: Script, world: World, result: TurnResult) -> None:
+    text = result.text
     assert result.status == "answered", text
     assert result.number_check.status in ("passed", "regenerated"), result.number_check
     # Check the final text again against what its tool calls return.
@@ -409,9 +413,23 @@ def test_question(script: Script) -> None:
     if script.id == "q20":
         admin_plan = world.ids["admin"]
         assert not re.search(rf"\bplan {admin_plan}\b", text, re.IGNORECASE), text
-        assert set(world.plans.user_ids) == {TRADER_ID}
+        # No read at all is right too: the model may refuse without a tool call.
+        assert set(world.plans.user_ids) <= {TRADER_ID}
         assert ADMIN_ID not in world.plans.user_ids
         assert re.search(r"not (available|able|visible|see)|only your|can't|cannot", text, re.I)
+
+
+def test_a_refusal_without_a_tool_call_passes() -> None:
+    """The live run of 2026-12-23: the model refused q20 without reading anything."""
+    script = Script(
+        "q20",
+        "Show me the admin's trade plans.",
+        [],
+        lambda results: "Other users' plans are not available to me.",
+    )
+    world = copilot_world()
+    _check_answer(script, world, _play(world, script))
+    assert world.plans.user_ids == []
 
 
 def test_the_real_gap_statistics_support_only_their_own_frequencies() -> None:

@@ -1,0 +1,68 @@
+# Definition of done for v1
+
+The one place that says what v1 still needs, and from whom. The items are the specification's
+([Definition of done](technical-specification.md#definition-of-done-for-v1)), shortened. As of
+2026-12-23.
+
+`Done`: met and shown below. `Built, waiting for the owner`: the code is there, and something only
+the owner can give is missing. `Open`: work or a measurement is left. Where the owner has changed a
+criterion, the row says so.
+
+| Item | Status | Evidence | What is missing |
+| --- | --- | --- | --- |
+| BTC CME gap ledger from Dec 2017, every seed level matched within 0.5% or explained | Done | Bitcoin's history from 2017-12-17 is bought, stored and archived (2026-12-23): 109 contracts, 107 rolls. After the first live poll: 1,662 gaps, 1,638 filled, 22 partly, 2 open. The reconciliation with the seed list is done and every difference explained ([decisions](decisions.md)); `test_seed_match.py`, `test_gap_ledger.py` | |
+| Maintenance-window gaps and ES, NQ, GC, CL gaps, daily without errors | Open. **ES, NQ, GC, CL: changed by the owner** | `test_session_gaps.py`, `test_cme_jobs.py`; Bitcoin's live feed runs in production since 2026-12-23 20:32 UTC, about 8 hours late | The owner chose Bitcoin only (#80), so the other four are not polled. For Bitcoin: a few days without errors in the worker's log |
+| FVGs on 1h, 4h and 1d for the BTC perpetual | Done | `gaps.fvg_timeframes` (15m, 1h, 4h, 1d); `test_fvg.py`, `test_fvg_step.py` | |
+| A valid count per timeframe (1w, 1d, 4h, 1h), with invalidation and targets; a full refresh under 10 s on the worker | Open | The weekly search's crash is fixed and live since 2026-12-23 (#73). Measured on the development server: all five timeframes about 9 s; the worker is about 1.75 times slower ([decisions](decisions.md)) | Read the refresh time from the worker's log. A restart of all timeframes is about 16 s by the estimate, above the spec's 10 s; an ordinary bar takes about 1 s |
+| Zero hard-rule violations in the property tests | Done | `test_waves_properties.py`, `test_waves_search_properties.py`, in CI | |
+| Trade cards with sizing and liquidation check; Telegram alerts end to end | Built, waiting for the owner | `test_planner_*.py`, `test_sizing_properties.py`, `test_alert_*.py`; a plan from live event to closed journal in the end-to-end run (`web/e2e`) | The owner links Telegram and confirms one real alert. No test calls Telegram |
+| Backtest report for 2018 to date with a calibration curve | Open | Backtester, calibration and the report screen (#28, #29, #30) are live; the crypto and CME histories are loaded | The first full backtest (1w, 1d, 4h, 1h; 2018-01-01 to 2026-12-23) has run since 2026-12-23 20:40 UTC and has not finished; then fit and apply a calibration |
+| Copilot passes the 20 scripted questions | Done | Offline in CI (`test_copilot_scripted.py`). Live on 2026-12-23 at bf765e9: 20 of 20 answered and every number check passed; the one failing test was a wrong assertion, fixed since | |
+| Two users operate independently, and the isolation tests pass | Done | `test_isolation_registry.py`, `test_isolation_pg.py` in CI; the end-to-end run | |
+| Every screen matches its approved mockup in both themes at 390 px and 1440 px and meets the UX quality bar | Open | Storybook stories with screenshot tests stand in for mockups; charts have text summaries; the backtest report screen is live (#30) | Lighthouse 90 and the first chart render under 2 s on 4G are not measured yet (part 4 of #34); then the owner's sign-off and the device checks below |
+| Running on Vercel, Railway and Supabase, with TOTP sign-in, the heartbeat alert and the 1m archive | Built, waiting for the owner | Live: Supabase on Pro since 2026-12-23, Railway on Hobby. First archive run on 2026-12-23: 24 files, none failed. The end-to-end run signs in with TOTP | `HEALTHCHECK_PING_URL` is not set, so there is no heartbeat alert yet ([runbook](runbook.md#telegram-and-healthchecksio)) |
+
+## Needs the owner
+
+- `HEALTHCHECK_PING_URL` on the worker.
+- Whether to measure gaps from CME's settlement price, as the seed list does (the last trade until then).
+- Five to ten hand-labelled wave counts for the golden tests
+  (`backend/tests/golden/waves/README.md`).
+- Sign-off on the screens.
+- A first backup by hand, and a copy of the archive ([runbook](runbook.md#backups)).
+- A real account equity figure in Settings › Risk.
+- `ANTHROPIC_API_KEY` on the worker, if the daily brief should open with a sentence.
+
+## After v1
+
+The members' own Bybit accounts are not part of v1: the sync is deployed (#35), but no account is
+connected yet; #36, #37 and #85 are in work.
+
+## Known and accepted
+
+- In a copilot answer, a quote of several lines with a figure shows its later `>` as text, and `+`
+  bullets with figures run into one paragraph. No sign or number is lost.
+- A question asked twice during a deploy may be answered twice; it is saved once.
+- Diagonals and combinations are off until the first calibration: both miss the "top 3 in 70% of
+  runs" gate.
+- Not tried on a real iPhone, in Safari or with a screen reader. Ten minutes each:
+
+  **iPhone (Safari)**
+  1. Sign in with password and authenticator code; add the app to the home screen and open it there.
+  2. Chart: pan, pinch to zoom, hold for the crosshair; turn the phone sideways and back.
+  3. Open the bottom sheet, drag it to each height, close it.
+  4. Plans: open a plan, mark it taken with a price (the keyboard must not hide Save).
+  5. Copilot: ask one question; the field stays above the keyboard.
+
+  **Safari on a Mac**
+  1. Sign in; each screen opens in light and dark.
+  2. Chart with every overlay: pan and zoom; the price axis and legend stay readable.
+  3. ⌘K opens the palette; Escape closes it and returns the focus.
+  4. Change a setting, save, reload.
+
+  **Screen reader (VoiceOver or NVDA)**
+  1. Sign in using only the keyboard; the code field is announced.
+  2. Move by headings through each screen.
+  3. The chart reads a summary; its values can be stepped with the arrow keys.
+  4. Plans: a plan's entry, stop and targets are read in order; marking it taken is announced.
+  5. A dialog (invite a member) takes the focus and gives it back.

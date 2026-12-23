@@ -30,6 +30,7 @@ from tests.isolation import (
     SHARED_TOOLS,
     Case,
     Route,
+    Seeded,
     app_routes,
     member_parameter,
 )
@@ -112,8 +113,11 @@ def _property_names(schema: Any) -> Iterator[str]:
             yield from _property_names(value)
 
 
-# A member comes from the session, never from what the caller or the model writes.
-_NAMES_A_MEMBER = re.compile("user|member|email|owner|account(?!_equity)")
+# A member comes from the session, never from what the caller or the model writes. This catches the
+# usual names only: a member taken under another name passes.
+_NAMES_A_MEMBER = re.compile(
+    r"user|member|email|owner|trader|(?<![a-z])uid(?![a-z])|account(?!_equity)"
+)
 
 
 def _inputs(schema: Any, components: dict[str, Any]) -> Any:
@@ -168,3 +172,27 @@ def test_every_event_type_is_classified() -> None:
 @pytest.mark.parametrize("case", CASES, ids=lambda c: _name(c.route))
 def test_every_case_proves_the_owner_side(case: Case) -> None:
     assert case.shows is not None or case.why
+
+
+def test_a_members_money_is_found_as_a_number_of_its_own() -> None:
+    member = Seeded(
+        user_id=uuid4(),
+        session_id=uuid4(),
+        marker="alice-0f",
+        email="alice-0f@example.test",
+        equity=1_234_567.25,
+        messages=1,
+        risk=1_111.25,
+        plan_id=1,
+        taken_plan_id=2,
+        conversation_id=3,
+        question_key=uuid4(),
+        backtest_id=4,
+        fit_id=5,
+        instrument_id=6,
+        instrument_key="X",
+        symbol="ALICE0FUSDT",
+    )
+    assert member.traces_in('{"level": 11110.0, "at": "09:00:00.111100Z"}') == []
+    assert member.traces_in('{"risk_usd": 1111.25}') == ["1111"]
+    assert member.traces_in("equity of $1,234,567, by alice-0f") == ["alice-0f", "1,234,567"]

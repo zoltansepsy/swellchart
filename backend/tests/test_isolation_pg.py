@@ -46,7 +46,7 @@ from swellchart.domain import EventType
 from swellchart.env import get_env
 from swellchart.gaps.read_store import get_gap_reader
 from swellchart.planner.store import get_plan_store
-from swellchart.settings import AnalysisSettings
+from swellchart.settings import AnalysisSettings, WaveSettings
 from swellchart.waves.as_of import get_as_of_reader
 from swellchart.waves.nest_store import get_nest_reader
 from swellchart.waves.store import get_scenario_store
@@ -140,10 +140,45 @@ class World:
         with self.pool.connection() as conn:
             conn.execute(statement, params)
 
+    @property
+    def members(self) -> tuple[Seeded, ...]:
+        return (self.alice, self.bob, self.ada, self.abe)
+
+    def leave_only(self, member: Seeded) -> None:
+        """Every other member and all their rows are gone, as after removing them."""
+        others = [m.user_id for m in self.members if m.user_id != member.user_id]
+        self.run("delete from auth.users where id = any(%s)", [others])
+        get_stats_cache.cache_clear()
+
     def call(self, case: Case, owner: Seeded, caller: Seeded) -> Any:
         method, _ = case.route
         body = None if case.body is None else case.body(owner)
         return self.client.request(method, case.path(owner), json=body, headers=_headers(caller))
+
+
+def _analyse(conn: Connection[Any], instrument_id: int) -> dict[str, Any] | None:
+    """Has the wave engine's settings name the seeded instrument: for any other the analysis
+    summary answers early, with nothing in it. Returns the settings to put back."""
+    row = conn.execute("select data from analysis_settings where id = 1").fetchone()
+    key = conn.execute("select key from instrument where id = %s", [instrument_id]).fetchone()
+    assert key is not None
+    before = None if row is None else dict(row[0])
+    waves = dict((before or {}).get("waves", {}))
+    # Added to the list, not replacing it: backtests run on the first instrument named.
+    waves["instruments"] = [*waves.get("instruments", WaveSettings().instruments), key[0]]
+    conn.execute(
+        "insert into analysis_settings (id, data) values (1, %s) "
+        "on conflict (id) do update set data = excluded.data",
+        [Jsonb({**(before or {}), "waves": waves})],
+    )
+    return before
+
+
+def _restore_settings(conn: Connection[Any], before: dict[str, Any] | None) -> None:
+    if before is None:
+        conn.execute("delete from analysis_settings where id = 1")
+    else:
+        conn.execute("update analysis_settings set data = %s where id = 1", [Jsonb(before)])
 
 
 def _clean_up(
@@ -188,10 +223,12 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
             row = conn.execute("select bot_username from telegram_bot_state").fetchone()
         assert row is not None
         bot, created, shared = row[0], Created(), None
+        settings_before: dict[str, Any] | None = None
         try:
             with pool.connection() as conn:
                 conn.execute("update telegram_bot_state set bot_username = 'isolation_bot'")
                 shared = seed_shared(conn)
+                settings_before = _analyse(conn, shared.instrument_id)
             roles: tuple[tuple[str, Literal["admin", "trader"]], ...] = (
                 ("alice", "trader"),
                 ("bob", "trader"),
@@ -203,6 +240,9 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
                 yield World(client, pool, shared, *members)
         finally:
             _clean_up(pool, bot, shared, created)
+            if shared is not None:
+                with pool.connection() as conn:
+                    _restore_settings(conn, settings_before)
     finally:
         pool.close()
         get_pool.cache_clear()
@@ -257,9 +297,16 @@ def test_a_shared_route_answers_every_member_the_same(world: World, path: str) -
     his = world.client.get(url, headers=_headers(world.bob))
     assert (hers.status_code, his.status_code) == (200, 200), hers.text
     assert hers.json() == his.json()
-    members = (world.alice, world.bob, world.ada, world.abe)
-    theirs = [v for m in members for v in (m.marker, m.email, str(m.user_id))]
-    assert not [v for v in theirs if v in hers.text], hers.text
+    if path == "/analysis/summary":
+        assert hers.json()["analysed"], "the early answer for an unanalysed instrument"
+    assert not [v for m in world.members for v in m.traces_in(hers.text)], hers.text
+
+    # Without the other members the answer must not change: one that shows everyone's entries,
+    # stops or sizes would be the same for two members, and would name nobody.
+    world.leave_only(world.alice)
+    alone = world.client.get(url, headers=_headers(world.alice))
+    assert alone.status_code == 200, alone.text
+    assert alone.json() == hers.json(), "the answer held other members' rows"
 
 
 @pytest.mark.parametrize("path", SHARED_POSTS)
@@ -269,6 +316,12 @@ def test_a_shared_post_answers_every_member_the_same(world: World, path: str) ->
     his = world.client.post(path, json=body, headers=_headers(world.bob))
     assert (hers.status_code, his.status_code) == (200, 200), hers.text
     assert hers.json() == his.json()
+    assert not [v for m in world.members for v in m.traces_in(hers.text)], hers.text
+
+    world.leave_only(world.alice)
+    alone = world.client.post(path, json=body, headers=_headers(world.alice))
+    assert alone.status_code == 200, alone.text
+    assert alone.json() == hers.json(), "the answer held other members' rows"
 
 
 def test_an_admin_cancel_shows_only_the_status(world: World) -> None:
@@ -485,8 +538,19 @@ def test_copilot_tools_serve_only_the_asker(world: World) -> None:
         "get_candles": {"instrument": key, "timeframe": "1h"},
     }
     assert set(inputs) == SHARED_TOOLS, "give every shared tool an input here"
+    now = datetime.now(UTC)  # one moment, so that ages in the answers agree
+    answers: dict[str, ToolOutcome] = {}
     for name, asked in inputs.items():
-        now = datetime.now(UTC)  # one moment, so that ages in the answers agree
         answer = _toolbox(alice, now).run(name, asked)
         assert not answer.is_error, f"{name}: {answer.content}"
         assert answer == _toolbox(bob, now).run(name, asked), name
+        found = [v for m in world.members for v in m.traces_in(answer.content)]
+        assert not found, f"{name}: {answer.content}"
+        answers[name] = answer
+    assert _data(answers["get_analysis_summary"])["analysed"]
+
+    world.leave_only(alice)
+    for name, asked in inputs.items():
+        assert _toolbox(alice, now).run(name, asked) == answers[name], (
+            f"{name} answered with other members' rows"
+        )

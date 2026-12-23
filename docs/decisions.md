@@ -3,6 +3,24 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · CME history bought, seed list reconciled (#34, #80)
+
+- **Cost:** Bitcoin's CME history cost $14.80 by Databento's estimates (the owner's limit was $80).
+- **Reconciliation.** With the default tolerance the report matches 10 of the seed list's 14 levels, and 9 agree. Every difference has one cause: the list measures from CME's settlement price (15:00 Chicago time), Swellchart from the last trade before the 16:00 close. All 14 levels lie within 0.16% of the last trade at 15:00, and against the list's own levels our data agrees on open or filled for all 14. Checked in production.
+- **Open for the owner:** whether Swellchart should measure from the settlement price too. The last trade stays until they decide.
+
+## 2026-12-23 · End-to-end run, runbook and Definition of done (v1 hardening, #34)
+
+- **One end-to-end test over the real stack**, in CI (job `e2e`) and with `pnpm e2e`: invite, first sign-in with TOTP, settings, a plan from live event to closed journal, removal. It uses a local Supabase and refuses any other database before connecting; the script sets every variable of the backend, so `.env` supplies none. Exchanges, the model and Telegram are left out: their own tests cover them, and none may be called from CI.
+- **Realtime isolation is proven in order:** the other member's page must receive a later shared event, and none of its websocket frames may name the first member. The first member's own frames do name them, so the check can see it. The test waits for Realtime to say it follows the database before the events are made.
+- **The plan is seeded, not computed:** the smoke run is about the app, the planner has its own tests. The seed stores candles only where an instrument has none of that timeframe, marks them by their volume and removes only those, so a developer's history stays.
+- **A shared route or tool is also asked with every other member gone** and must answer the same: two members getting one answer does not show that the answer holds nobody's rows. Members' equity and risk are searched for too.
+- **Backups by hand stay the second line** beside Pro's daily ones: they cover what a lost project takes with it, and the free plan has none. Personal data, settings, analysis state and the accounts, weekly; no candle bars, which can be fetched again; the archive bucket is copied separately. The dumps are piped straight into `gpg`, so no plain file is written.
+- **A restore is data only, into a new project at the backup's migrations** (the commit is in the file name; later migrations are pushed afterwards, or their rows would be lost), in one transaction with `session_replication_role = replica` (the `postgres` role cannot disable triggers), and refuses a database that has accounts. Tried on the local database on 2026-12-23: the same row counts, the members' rows identical, and both signed in with password and TOTP. A hosted project may encrypt authenticator secrets with its own key; then those members are reset. Deploying, the backfill and a worker on restored data are not rehearsed.
+- **CME candles are a third backup file** (a `copy` of their rows), as they are bought: the archive holds only complete months of 1m bars, and no command rebuilds the 15m to 1w bars from it. Without the file, only buying the history again would bring them back. Crypto candles are fetched again.
+- **`docs/definition-of-done.md`** is the one place that says what v1 still needs, and from whom.
+- **Left as is:** copilot quotes of several lines and "+" bullets with figures, a question asked twice during a deploy, diagonals and combinations until the first calibration, and checks on an iPhone, Safari and a screen reader (the owner's, with steps in the checklist).
+
 ## 2026-12-23 · Backtest report screen and calibrated figures (UI·8, #30)
 
 - **visx, not ECharts.** visx is already installed (gap statistics), draws SVG that takes our tokens in every theme and
@@ -3636,7 +3654,8 @@ are the planner's, in place until the owner changes them.
 
 - **One repository, three parts.** `backend/` is the Python package for the API, worker and engines;
   `web/` is the React app; `supabase/` is the Supabase CLI project with the migrations. Vercel builds
-  `web/`, and Railway builds `backend/` once and runs it as two services.
+  `web/`, and Railway builds `backend/` once and runs it as two services (three since #28; live since
+  December 2026, see the [runbook](runbook.md)).
 - **Package managers: uv and pnpm.** uv pins Python 3.12 (the spec's version) and locks the
   dependencies; pnpm is pinned through `packageManager` in `web/package.json`.
 - **Linters.** Python: ruff (format and lint) and mypy in strict mode. Web: oxlint (the default in the
