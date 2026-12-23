@@ -13,7 +13,7 @@ from swellchart.account import parse
 from swellchart.account.exits import protect
 from swellchart.account.model import OrderRead, PositionRead
 from swellchart.domain import FillSide, Side
-from tests.bybit_fakes import POSITION
+from tests.bybit_fakes import LIMIT_ORDER, POSITION
 
 
 def position(side: Side = Side.LONG, qty: str = "1", idx: int = 0, **changed: Any) -> PositionRead:
@@ -160,3 +160,8 @@ def test_stop_coverage(orders: list[OrderRead], more: list[OrderRead], rng: Any)
     rng.shuffle(shuffled)
     assert protect(p, shuffled) == found
     assert (protect(p, orders + more).stop_qty or Decimal(0)) >= covered
+
+
+def test_a_plain_order_as_bybit_documents_it_is_a_take_profit() -> None:
+    found = protect(position(qty="0.01"), [parse.order(LIMIT_ORDER)])
+    assert (found.stop, found.take_profit) == (None, d("45000.00"))

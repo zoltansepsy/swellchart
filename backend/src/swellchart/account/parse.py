@@ -314,6 +314,8 @@ def order(raw: object) -> OrderRead:
     if direction not in (0, 1, 2):
         raise _bad("triggerDirection")
     stop_type = row.get("stopOrderType")
+    if stop_type == "UNKNOWN":  # what Bybit answers for a plain order
+        stop_type = ""
     return OrderRead(
         symbol=_text(row.get("symbol"), "symbol", longest=60),
         position_idx=_position_idx(row.get("positionIdx")),
