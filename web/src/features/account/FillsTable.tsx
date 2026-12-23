@@ -1,5 +1,3 @@
-import type { UseQueryResult } from '@tanstack/react-query'
-
 import { Button } from '@/components/ui/button'
 import {
   Table,
@@ -11,11 +9,12 @@ import {
 } from '@/components/ui/table'
 import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton } from '@/components/Skeletons'
-import type { Fill } from '@/lib/account'
+import type { Connection, Fill } from '@/lib/account'
 import { formatClock } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
-import { amountText, FILL_KIND, priceText, sizeText } from './format'
-import { useFills } from './queries'
+import { ageText, amountText, FILL_KIND, priceText, sizeText } from './format'
+import { unreachable, useFills, useOlderFills } from './queries'
+import { isOld } from './statusText'
 
 const small = 'block text-xs text-muted-foreground'
 
@@ -53,33 +52,40 @@ function Row({
 }
 
 export function FillsSection({
+  connection,
   instruments,
   now,
 }: {
+  connection: Connection
   instruments: readonly Instrument[] | undefined
   now: number
 }) {
   const query = useFills()
-  const fills = query.data?.pages.flatMap((page) => page.executions)
+  const older = useOlderFills()
+  const lost = unreachable(query)
+  // The older of the server's last full read and of when this list was fetched.
+  const readAt = Math.min(Date.parse(connection.last_sync_at!), query.dataUpdatedAt)
+  const none =
+    isOld(connection, now) || lost
+      ? `No fills when last read, ${ageText(new Date(readAt).toISOString(), now)}.`
+      : 'No fills yet.'
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-sm font-medium">Recent fills</h2>
       <QueryStates
-        // A failed older page must not replace the fills that are shown.
-        query={{
-          data: fills,
-          error: query.error,
-          isPending: query.isPending,
-          isError: fills === undefined && query.isError,
-          isFetching: query.isFetching,
-          refetch: query.refetch as unknown as UseQueryResult<Fill[]>['refetch'],
-        }}
+        query={query}
         label="your fills"
         skeleton={<ListSkeleton rows={3} label="your fills" />}
-        empty={<p className="text-sm text-muted-foreground">No fills yet.</p>}
+        isEmpty={(data) => data.executions.length === 0}
+        empty={<p className="text-sm text-muted-foreground">{none}</p>}
       >
-        {(shown) => (
+        {({ executions, next }) => (
           <>
+            {lost && (
+              <p className="text-sm text-warning">
+                These fills could not be refreshed. Newer ones may be missing.
+              </p>
+            )}
             <div className="rounded-lg border bg-card">
               {/* Cells wrap, so the four columns fit a phone. */}
               <Table className="[&_td]:px-1.5 [&_td]:whitespace-normal [&_th]:px-1.5">
@@ -92,26 +98,26 @@ export function FillsSection({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {shown.map((f) => (
+                  {executions.map((f) => (
                     <Row key={f.exec_id} fill={f} instruments={instruments} now={now} />
                   ))}
                 </TableBody>
               </Table>
             </div>
-            {query.isFetchNextPageError && (
+            {older.isError && (
               <p role="alert" className="text-sm text-destructive">
                 Could not load older fills.
               </p>
             )}
-            {query.hasNextPage && (
+            {next !== null && (
               <Button
                 type="button"
                 variant="outline"
                 className="h-10 self-start md:h-8"
-                disabled={query.isFetchingNextPage}
-                onClick={() => void query.fetchNextPage()}
+                disabled={older.isPending}
+                onClick={() => older.mutate(next)}
               >
-                {query.isFetchingNextPage ? 'Loading…' : 'Show older fills'}
+                {older.isPending ? 'Loading…' : 'Show older fills'}
               </Button>
             )}
           </>

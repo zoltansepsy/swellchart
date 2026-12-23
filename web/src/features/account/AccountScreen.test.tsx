@@ -7,6 +7,7 @@ import { ApiError } from '@/lib/api'
 import type { Connection, Position } from '@/lib/account'
 import { AccountHarness } from '@/test/AccountHarness'
 import {
+  ago,
   connected,
   fill,
   firstCheck,
@@ -90,6 +91,38 @@ describe('with a connected account', () => {
     expect(screen.queryByRole('link', { name: 'Connect a new key' }) !== null).toBe(
       changes.status === 'stopped',
     )
+  })
+
+  it('marks everything old once the last full read is over 15 minutes ago', async () => {
+    // The server has not been heard from since it said `stale: false`.
+    show({ account: connected({ last_sync_at: ago(2 * 3_600_000) }), positions: [] })
+    expect(await screen.findByText('Connected, but not up to date')).toBeInTheDocument()
+    expect(screen.getByText(/last fully read 2 h ago/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Old: read/).length).toBeGreaterThan(1)
+    expect(screen.getByText('No open positions when last read, 2 h ago.')).toBeInTheDocument()
+    expect(screen.queryByText('No open positions.')).not.toBeInTheDocument()
+  })
+
+  it('grows old on its own tick while the server gives no answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      fakeApi({
+        'GET /account': [503, { detail: 'Down' }],
+        'GET /positions': [503, { detail: 'Down' }],
+        'GET /executions?limit=50': [503, { detail: 'Down' }],
+      })
+      show({ positions: [], fills: { executions: [], next: null } })
+      expect(await screen.findByText('No open positions.')).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(16 * 60_000)
+      expect(screen.getByText('The server cannot be reached')).toBeInTheDocument()
+      expect(
+        screen.getByText(/No open positions when last read, 1[78] min ago/),
+      ).toBeInTheDocument()
+      expect(screen.getByText(/No fills when last read/)).toBeInTheDocument()
+      expect(screen.getAllByText(/Old: read/).length).toBeGreaterThan(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it.each([

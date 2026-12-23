@@ -11,19 +11,25 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The secret leaves the page before it is sent.** The form's inputs are not in React state, the request is not a TanStack
   mutation (its cache keeps the variables), and the secret field is emptied before the request starts. Cost: after any failure
   the secret must be pasted again. The field is a masked text field, not a password field, so the browser does not offer to
-  store it.
+  store it. Its cost: the mask is for the eye only. A screen reader reads the pasted secret aloud, where a password field
+  would give bullets. A password field would have the browser offer to keep the secret, and sync it, which is worse.
 - **No key is asked for before the server's address is known**: it could not be bound, and an unbound key is refused and
   deleted.
 - **"Bybit" is in the navigation only while an account is connected.** Members without one see nothing new outside Settings.
   `/account` always answers. On a phone the way in is the Settings list; the tab bar keeps its five places.
 - **Unknown reasons have a sentence.** Texts per reason are one table in `features/account/statusText.ts`; a reason it does
   not know shows the sentence of its status. `relay_down` (#85) already has its sentence.
-- **Old figures stay visible and say so**: after a failure, a stop or a new key the last figures stay, marked "Old". Before
-  the first full sync no list is shown, because an empty one would say there are no positions; equity and fees show if they
-  were read.
+- **Old figures stay visible and say so**: after a failure, a stop or a new key the last figures stay, marked "Old", and
+  an empty list says when it was last read. "Old" is what the server says (`stale`) **or** a last full read over 15 minutes
+  ago by the page's own clock, so a server that stops answering cannot leave old figures looking current. A failed refresh
+  replaces "Connected" with "The server cannot be reached". Before the first full sync no list is shown, because an empty
+  one would say there are no positions; equity and fees show if they were read.
 - **A position with only a trailing stop "has no fixed stop"**, the words of its alert (#84).
 - **Page refresh:** every 3 s while a new key is checked, every 15 s after 3 minutes, else every minute while the page is
   open. Live events refresh sooner.
+- **Only the newest page of fills is read again.** A stored fill does not change (its plan link is not shown yet), so it is
+  laid over the fills held. If they share none, only the newest page stays: there could be a hole between. "Show older
+  fills" is a request of its own, so a refresh cannot cancel it. When #36 shows the plan link, this has to be looked at.
 - **Account events are not in the notification tray.** Every fill and position change is one; those that matter arrive as
   alerts.
 - **Five alert switches** in `alerts`: sync failing, margin mode, position without a stop, the same on other markets (off by

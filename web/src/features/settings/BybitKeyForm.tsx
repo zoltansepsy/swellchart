@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react'
-import { useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -8,7 +8,12 @@ import { errorMessage } from './messages'
 
 // As API_KEY_PATTERN and API_SECRET_PATTERN in backend/src/swellchart/account/seal.py.
 const KEY = /^[A-Za-z0-9]{10,64}$/
-const SECRET = /^[A-Za-z0-9]{20,128}$/
+const LETTERS_AND_NUMBERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+// Not a RegExp: the browser keeps the text of the last match, and this one is not to be kept.
+const isSecret = (value: string) =>
+  value.length >= 20 &&
+  value.length <= 128 &&
+  [...value].every((c) => LETTERS_AND_NUMBERS.includes(c))
 
 /** Keeps password managers, autocorrect and spelling services away from the fields. */
 const PRIVATE_INPUT = {
@@ -33,6 +38,7 @@ function Field({
   ref,
   className,
   maxLength,
+  defaultValue,
 }: {
   id: string
   label: string
@@ -41,6 +47,7 @@ function Field({
   ref: Ref<HTMLInputElement>
   className?: string
   maxLength?: number
+  defaultValue?: string
 }) {
   const described = [help ? `${id}-help` : null, problem ? `${id}-problem` : null]
     .filter(Boolean)
@@ -56,6 +63,7 @@ function Field({
         ref={ref}
         type="text"
         maxLength={maxLength}
+        defaultValue={defaultValue}
         className={`h-10 md:h-8 ${className ?? ''}`}
         aria-invalid={problem ? true : undefined}
         aria-describedby={described || undefined}
@@ -81,10 +89,13 @@ function Field({
 export function BybitKeyForm({
   onSaved,
   onCancel,
+  name,
 }: {
   onSaved: () => void
   /** Given when the key replaces one that works. */
   onCancel?: () => void
+  /** The name of the key being replaced, so saving does not drop it. */
+  name?: string
 }) {
   const save = useSaveKey()
   const key = useRef<HTMLInputElement>(null)
@@ -95,6 +106,12 @@ export function BybitKeyForm({
   const [problems, setProblems] = useState({ key: false, secret: false })
   const [failure, setFailure] = useState<string | null>(null)
 
+  // Opened by "Replace key": carry the focus into what opened.
+  const replaces = onCancel !== undefined
+  useEffect(() => {
+    if (replaces) key.current?.focus()
+  }, [replaces])
+
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     // A ref, not the state: a second submit can arrive before the next render.
@@ -104,7 +121,7 @@ export function BybitKeyForm({
       api_secret: secret.current!.value.trim(),
       label: label.current!.value.trim() || null,
     }
-    const bad = { key: !KEY.test(body.api_key), secret: !SECRET.test(body.api_secret) }
+    const bad = { key: !KEY.test(body.api_key), secret: !isSecret(body.api_secret) }
     setProblems(bad)
     setFailure(null)
     if (bad.key || bad.secret) {
@@ -120,6 +137,7 @@ export function BybitKeyForm({
       onSaved()
     } catch (error) {
       setFailure(errorMessage(error))
+      secret.current?.focus() // where the next step is
     } finally {
       sending.current = false
       setPending(false)
@@ -163,6 +181,7 @@ export function BybitKeyForm({
         help="For example: main account, read-only"
         ref={label}
         maxLength={60}
+        defaultValue={name}
       />
       {failure && (
         <p role="alert" className="text-sm text-destructive">

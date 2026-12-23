@@ -16,8 +16,8 @@ import { EquitySection } from './EquitySection'
 import { FillsSection } from './FillsTable'
 import { ageText, dateTimeText } from './format'
 import { PositionCard } from './PositionCard'
-import { useAccount, usePositions } from './queries'
-import { shownStatus } from './statusText'
+import { unreachable, useAccount, usePositions } from './queries'
+import { isOld, shownStatus } from './statusText'
 import { StatusNote } from './StatusNote'
 
 const MARGIN_WARNING: Record<Exclude<MarginMode, 'isolated'>, string> = {
@@ -64,6 +64,12 @@ function NotConnected({ account, isAdmin }: { account: Account; isAdmin: boolean
 function Positions({ connection: c, now }: { connection: Connection; now: number }) {
   const query = usePositions()
   const instruments = useInstruments().data
+  const old = isOld(c, now) || unreachable(query)
+  // The older of the server's last full read and of when this list was fetched.
+  const readAt = Math.min(Date.parse(c.last_sync_at!), query.dataUpdatedAt)
+  const none = old
+    ? `No open positions when last read, ${ageText(new Date(readAt).toISOString(), now)}.`
+    : 'No open positions.'
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-sm font-medium">Open positions</h2>
@@ -72,7 +78,7 @@ function Positions({ connection: c, now }: { connection: Connection; now: number
         label="your positions"
         skeleton={<ListSkeleton rows={2} label="your positions" />}
         isEmpty={(data) => data.positions.length === 0}
-        empty={<p className="text-sm text-muted-foreground">No open positions.</p>}
+        empty={<p className="text-sm text-muted-foreground">{none}</p>}
       >
         {(data) => (
           <ul className="flex flex-col gap-3">
@@ -83,7 +89,7 @@ function Positions({ connection: c, now }: { connection: Connection; now: number
                   marginMode={c.margin_mode}
                   instruments={instruments}
                   now={now}
-                  stale={c.stale}
+                  stale={old}
                 />
               </li>
             ))}
@@ -104,14 +110,18 @@ function State({
   connection: c,
   now,
   isAdmin,
+  lost,
 }: {
   connection: Connection
   now: number
   isAdmin: boolean
+  /** The server has stopped answering. */
+  lost: boolean
 }) {
   const status = shownStatus(c.status)
   const synced = c.last_sync_at
-  if (synced !== null && status === 'ok' && !c.stale) {
+  const old = isOld(c, now)
+  if (synced !== null && status === 'ok' && !old && !lost) {
     return (
       <p className="text-sm text-muted-foreground">
         Last full sync{' '}
@@ -122,7 +132,7 @@ function State({
     )
   }
   return (
-    <StatusNote connection={c} now={now} isAdmin={isAdmin}>
+    <StatusNote connection={c} now={now} isAdmin={isAdmin} unreachable={lost}>
       {synced === null && status !== 'stopped' && (
         <p>Your equity, positions and fills appear here after the first full sync.</p>
       )}
@@ -135,6 +145,9 @@ function State({
           They may have changed.
         </p>
       )}
+      {synced !== null && status === 'ok' && old && !lost && (
+        <p>Your account was last fully read {ageText(synced, now)}.</p>
+      )}
       {status === 'stopped' && reconnect}
     </StatusNote>
   )
@@ -144,16 +157,18 @@ function Connected({
   connection: c,
   now,
   isAdmin,
+  lost,
 }: {
   connection: Connection
   now: number
   isAdmin: boolean
+  lost: boolean
 }) {
   const instruments = useInstruments().data
   const synced = c.last_sync_at !== null
   return (
     <div className="flex flex-col gap-4">
-      <State connection={c} now={now} isAdmin={isAdmin} />
+      <State connection={c} now={now} isAdmin={isAdmin} lost={lost} />
       {c.margin_mode !== null && c.margin_mode !== 'isolated' && (
         <div className="flex gap-2 rounded-lg border border-warning/60 bg-warning/10 p-3 text-sm">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
@@ -167,7 +182,7 @@ function Connected({
       {synced && (
         <>
           <Positions connection={c} now={now} />
-          <FillsSection instruments={instruments} now={now} />
+          <FillsSection connection={c} instruments={instruments} now={now} />
         </>
       )}
     </div>
@@ -197,7 +212,12 @@ export function AccountScreen() {
         >
           {(account) =>
             account.connection ? (
-              <Connected connection={account.connection} now={now} isAdmin={isAdmin} />
+              <Connected
+                connection={account.connection}
+                now={now}
+                isAdmin={isAdmin}
+                lost={unreachable(query)}
+              />
             ) : (
               <NotConnected account={account} isAdmin={isAdmin} />
             )

@@ -508,7 +508,7 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 4. **Trade plans.** Cards as specified above, filterable by status, with journal entry.
 5. **Settings.** The user's own settings (risk, plan filters, fees, alerts, display), account equity, followed instruments, alert rules and Telegram link. An admin also sees the shared analysis settings, the watched instruments and Members (invite, reset sign-in, remove). After v1, also the user's Bybit connection: status, key checks, expiry and equity source.
 6. **Bybit account** (after v1). Equity and wallet, margin mode, open positions, fee rates and recent fills, each with its age. Shown in the navigation while an account is connected.
-6. **Copilot.** Chat drawer available on every screen.
+7. **Copilot.** Chat drawer available on every screen.
 
 ### Alerts (Telegram)
 

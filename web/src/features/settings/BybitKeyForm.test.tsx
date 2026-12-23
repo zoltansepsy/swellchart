@@ -105,6 +105,7 @@ describe('BybitKeyForm', () => {
     expect(alert).toHaveTextContent(said)
     expect(alert).toHaveTextContent('Paste it again to retry.')
     expect(secret.value).toBe('')
+    expect(secret).toHaveFocus()
     expect(key.value).toBe(KEY)
     expect(onSaved).not.toHaveBeenCalled()
     for (const call of logged.mock.calls) {

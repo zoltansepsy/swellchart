@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { accountKeys } from '@/features/account/queries'
 import type { Account, Connection } from '@/lib/account'
 import {
+  ago,
   ahead,
   connected,
   firstCheck,
@@ -120,8 +121,97 @@ describe('a connected key', () => {
     [ahead(10 * DAY), /, in 10 days$/, true],
   ])('shows the expiry %s', async (expires, text, warns) => {
     renderSection(connected({ key_expires_at: expires }))
-    expect((await found('Key expires')).parentElement).toHaveTextContent(text)
+    expect((await found('Key expiry')).parentElement).toHaveTextContent(text)
     expect(screen.queryByText(/Renew it at Bybit, or replace it here/) !== null).toBe(warns)
+  })
+
+  it.each<[string, number, boolean]>([
+    ['stopped with a key that expired', -5 * DAY, true],
+    ['stopped with a key still in date', 10 * DAY, true],
+    ['not yet stopped with a key that expired', -5 * DAY, false],
+  ])('%s', async (_, offset, stopped) => {
+    renderSection(
+      connected({
+        key_expires_at: ahead(offset),
+        ...(stopped && { status: 'stopped', needs_new_key: true, stale: true }),
+      }),
+    )
+    const row = (await found('Key expiry')).parentElement
+    expect(row).toHaveTextContent(offset < 0 ? /expired on \d/ : /in 10 days/)
+    expect(screen.queryByText(/Renew it at Bybit/) !== null).toBe(!stopped)
+    expect(screen.queryByText(/expires today/)).not.toBeInTheDocument()
+  })
+
+  it('does not call old figures connected', async () => {
+    renderSection(connected({ last_sync_at: ago(20 * 60_000) }))
+    expect(await found('Connected, but not up to date')).toBeInTheDocument()
+  })
+
+  it('says when the server cannot be reached', async () => {
+    fakeApi({ 'GET /account': [503, { detail: 'Down' }] })
+    const client = renderSection(connected())
+    expect(await found('Connected')).toBeInTheDocument()
+    await client().refetchQueries({ queryKey: accountKeys.status })
+    expect(await found('The server cannot be reached')).toBeInTheDocument()
+    expect(screen.getByText(/last fully read 2 min ago/)).toBeInTheDocument()
+    expect(screen.queryByText('Connected')).not.toBeInTheDocument()
+  })
+
+  it('moves the focus into the form and back to the button', async () => {
+    const user = userEvent.setup()
+    renderSection(connected())
+    await user.click(await screen.findByRole('button', { name: 'Replace key' }))
+    expect(screen.getByLabelText('API key')).toHaveFocus()
+    expect(screen.getByLabelText('Name (optional)')).toHaveValue('Main account')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Replace key' })).toHaveFocus()
+  })
+
+  it('gives the focus back when the dialog is left with Escape', async () => {
+    const user = userEvent.setup()
+    renderSection(connected())
+    const button = await screen.findByRole('button', { name: 'Disconnect' })
+    await user.click(button)
+    await screen.findByRole('alertdialog')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(button).toHaveFocus())
+  })
+
+  it('saves a replacement, announces it and focuses the state of the check', async () => {
+    const calls = fakeApi({
+      'PUT /account/key': [202, firstCheck()],
+      'GET /account': [200, firstCheck()],
+    })
+    const user = userEvent.setup()
+    renderSection(connected())
+    await user.click(await screen.findByRole('button', { name: 'Replace key' }))
+    const region = screen.getAllByRole('status').find((e) => e.textContent === '')!
+    await user.paste('TESTKEYTESTKEY1234')
+    await user.click(screen.getByLabelText('API secret'))
+    await user.paste('TESTSECRETTESTSECRET123456')
+    await user.click(screen.getByRole('button', { name: 'Replace key' }))
+    expect(await found('Checking the key')).toBeInTheDocument()
+    expect(region).toHaveTextContent('Key saved.')
+    const status = screen.getByText('Checking the key').closest('[role="status"]')
+    await waitFor(() => expect(status).toHaveFocus())
+    expect(form()).not.toBeInTheDocument()
+    expect(calls[0]!.body).toMatchObject({ label: 'Main account' })
+  })
+
+  it('asks for the status again when saving fails: the key may be stored', async () => {
+    const calls = fakeApi({
+      'PUT /account/key': [502, { detail: 'Bad gateway' }],
+      'GET /account': [200, firstCheck()],
+    })
+    const user = userEvent.setup()
+    renderSection(notConnected)
+    await user.click(await screen.findByLabelText('API key'))
+    await user.paste('TESTKEYTESTKEY1234')
+    await user.click(screen.getByLabelText('API secret'))
+    await user.paste('TESTSECRETTESTSECRET123456')
+    await user.click(screen.getByRole('button', { name: 'Connect' }))
+    expect(await found('Checking the key')).toBeInTheDocument()
+    expect(calls.map((c) => c.method)).toContain('GET')
   })
 
   it('opens and cancels the form to replace the key', async () => {
@@ -167,7 +257,8 @@ describe('a connected key', () => {
     expect(dialog).toHaveTextContent('The key still works at Bybit until you delete it there.')
     expect(calls).toHaveLength(0)
     await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
-    expect(await found('Disconnected. Delete the key at Bybit too.')).toBeInTheDocument()
+    const line = await found('Disconnected. Delete the key at Bybit too.')
+    await waitFor(() => expect(line).toHaveFocus())
     expect(form()).toBeInTheDocument()
     expect(calls).toEqual([{ method: 'DELETE', path: '/account', body: undefined }])
     expect(client().getQueryData(accountKeys.positions)).toBeUndefined()

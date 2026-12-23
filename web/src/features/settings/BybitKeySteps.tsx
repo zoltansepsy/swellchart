@@ -53,9 +53,14 @@ export function BybitKeySteps({ addresses }: { addresses: string[] }) {
     <section className="flex flex-col gap-2 rounded-lg border bg-card p-4">
       <h3 className="text-sm font-medium">Make the key at Bybit</h3>
       <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-sm">
-        <li>Sign in at bybit.com on a computer. Open the menu of your profile and choose API.</li>
         <li>
-          Create a new key and choose <strong>System-generated API keys</strong>.
+          Sign in at bybit.com on a computer. Open the menu of your profile and choose API. Only
+          bybit.com accounts can be connected, not accounts on Bybit's regional sites.
+        </li>
+        <li>
+          Create a new key and choose <strong>System-generated API keys</strong>. Keep{' '}
+          <strong>API Transaction</strong> as the API Key Usage, not “Connect to Third-Party
+          Applications”.
         </li>
         <li>
           Choose <strong>Read-Only</strong>. Never use a key that can trade or withdraw.

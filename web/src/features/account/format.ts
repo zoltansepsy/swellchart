@@ -92,7 +92,7 @@ const dateTimeFormat = new Intl.DateTimeFormat('en-GB', {
 export const dayText = (iso: string): string => dayFormat.format(new Date(iso))
 export const dateTimeText = (iso: string): string => dateTimeFormat.format(new Date(iso))
 
-/** Calendar days from now to `iso` in the viewer's time zone, never below 0. */
+/** Calendar days from now to `iso` in the viewer's time zone, never below 0. For future times. */
 export function daysUntil(iso: string, now: number): number {
   const day = (time: number) => {
     const d = new Date(time)

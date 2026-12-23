@@ -4,9 +4,11 @@ import { formatRate, formatUsd } from '@/features/plans/format'
 import type { Connection } from '@/lib/account'
 import { Age } from './Age'
 import { amountText, MARGIN_MODE } from './format'
+import { isOld } from './statusText'
 
 /** What the account is worth, coin by coin, and what Bybit charges it. */
 export function EquitySection({ connection: c, now }: { connection: Connection; now: number }) {
+  const old = isOld(c, now)
   return (
     <>
       <section className="flex flex-col gap-2 rounded-lg border bg-card p-4">
@@ -15,9 +17,9 @@ export function EquitySection({ connection: c, now }: { connection: Connection; 
           <p className="text-sm text-muted-foreground">Not read yet.</p>
         ) : (
           <>
-            <p className="price text-2xl font-semibold">{formatUsd(c.equity.usd)}</p>
+            <p className="price text-xl font-semibold">{formatUsd(c.equity.usd)}</p>
             <p className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
-              <Age iso={c.equity.read_at} now={now} stale={c.stale} />
+              <Age iso={c.equity.read_at} now={now} stale={old} />
               <span>
                 {c.margin_mode === null ? 'Margin mode not read yet' : MARGIN_MODE[c.margin_mode]}
               </span>
@@ -55,7 +57,7 @@ export function EquitySection({ connection: c, now }: { connection: Connection; 
             <p className="price text-sm">
               Maker {formatRate(c.fees.maker)} · Taker {formatRate(c.fees.taker)}
             </p>
-            <Age iso={c.fees.read_at} now={now} stale={c.stale} className="self-start" />
+            <Age iso={c.fees.read_at} now={now} stale={old} className="self-start" />
           </>
         )}
         <p className="text-xs text-muted-foreground">

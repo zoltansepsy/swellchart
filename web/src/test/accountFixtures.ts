@@ -201,5 +201,5 @@ export function seedAccount(
 ) {
   client.setQueryData(accountKeys.status, account)
   if (held) client.setQueryData(accountKeys.positions, { positions: held })
-  if (page) client.setQueryData(accountKeys.fills, { pages: [page], pageParams: [null] })
+  if (page) client.setQueryData(accountKeys.fills, page)
 }

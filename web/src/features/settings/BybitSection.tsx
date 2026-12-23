@@ -1,5 +1,5 @@
 import { Check, CircleDashed, Loader2, X, type LucideIcon } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Link } from 'react-router'
 
 import { QueryStates } from '@/components/QueryStates'
@@ -14,10 +14,11 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { ageText, dateTimeText, dayText, daysUntil, inDays } from '@/features/account/format'
-import { useAccount, useDisconnect } from '@/features/account/queries'
+import { unreachable, useAccount, useDisconnect } from '@/features/account/queries'
 import { StatusNote } from '@/features/account/StatusNote'
 import { useMe } from '@/features/auth/me'
 import { useNow } from '@/hooks/useNow'
+import { useReturnFocus } from '@/hooks/useReturnFocus'
 import type { Account, Connection, KeyChecks } from '@/lib/account'
 import { cn } from '@/lib/utils'
 import { BybitKeyForm } from './BybitKeyForm'
@@ -42,7 +43,7 @@ function NotReady({ account, isAdmin }: { account: Account; isAdmin: boolean }) 
   return (
     <Notice>
       {isAdmin
-        ? "The server's address is missing, and every key must be bound to it. Set WORKER_OUTBOUND_IPS on the API to the worker's addresses. The README explains it under Bybit account."
+        ? "The server's address is missing, and every key must be bound to it. Set WORKER_OUTBOUND_IPS on the API to the fixed addresses from the README. The README explains it under Bybit account."
         : "The server's address is not known yet, and your key must be bound to it. Do not make the key yet: an admin has to add the address first."}
     </Notice>
   )
@@ -93,7 +94,11 @@ function Age({ iso, now }: { iso: string | null; now: number }) {
 }
 
 function Details({ connection: c, now }: { connection: Connection; now: number }) {
-  const expiresIn = c.key_expires_at === null ? null : daysUntil(c.key_expires_at, now)
+  const expires = c.key_expires_at
+  const expired = expires !== null && Date.parse(expires) <= now
+  const expiresIn = expires === null || expired ? null : daysUntil(expires, now)
+  // With a new key needed there is nothing left to renew: the status says what to do.
+  const warn = c.checked_at !== null && !c.needs_new_key
   return (
     <>
       <dl className="flex flex-col gap-1.5 text-sm">
@@ -106,17 +111,21 @@ function Details({ connection: c, now }: { connection: Connection; now: number }
           <Age iso={c.last_sync_at} now={now} />
         </Row>
         {c.checked_at !== null && (
-          <Row term="Key expires">
-            {c.key_expires_at === null
+          <Row term="Key expiry">
+            {expires === null
               ? 'No expiry date'
-              : `${dayText(c.key_expires_at)}, ${inDays(expiresIn!)}`}
+              : expired
+                ? `expired on ${dayText(expires)}`
+                : `${dayText(expires)}, ${inDays(expiresIn!)}`}
           </Row>
         )}
       </dl>
-      {c.checked_at !== null && expiresIn !== null && expiresIn <= 14 && (
+      {warn && expires !== null && (expired || expiresIn! <= 14) && (
         <Notice className="border-warning/60 bg-warning/10 text-foreground">
-          Your key expires {inDays(expiresIn)}. Renew it at Bybit, or replace it here with a new
-          one.
+          {expired
+            ? `Your key expired on ${dayText(expires)}.`
+            : `Your key expires ${inDays(expiresIn!)}.`}{' '}
+          Renew it at Bybit, or replace it here with a new one.
         </Notice>
       )}
       <div className="flex flex-col gap-1.5">
@@ -134,9 +143,12 @@ function Details({ connection: c, now }: { connection: Connection; now: number }
 function DisconnectButton({ onDisconnected }: { onDisconnected: () => void }) {
   const disconnect = useDisconnect()
   const [open, setOpen] = useState(false)
+  const returnFocus = useReturnFocus(open)
+  const done = useRef(false)
   const confirm = async () => {
     try {
       await disconnect.mutateAsync()
+      done.current = true
       setOpen(false)
       onDisconnected()
     } catch {
@@ -157,7 +169,10 @@ function DisconnectButton({ onDisconnected }: { onDisconnected: () => void }) {
         Disconnect
       </Button>
       <AlertDialog open={open} onOpenChange={(next) => !disconnect.isPending && setOpen(next)}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          // Once disconnected the button is gone and the section takes the focus itself.
+          onCloseAutoFocus={(e) => (done.current ? e.preventDefault() : returnFocus(e))}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Disconnect Bybit?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -193,22 +208,47 @@ function Connected({
   connection,
   now,
   isAdmin,
+  lost,
+  statusRef,
+  onSaved,
   onDisconnected,
 }: {
   account: Account
   connection: Connection
   now: number
   isAdmin: boolean
+  /** The server has stopped answering. */
+  lost: boolean
+  statusRef: Ref<HTMLDivElement>
+  onSaved: () => void
   onDisconnected: () => void
 }) {
   const [replacing, setReplacing] = useState(false)
+  const replaceButton = useRef<HTMLButtonElement>(null)
+  const cancelled = useRef(false)
+  useEffect(() => {
+    if (!replacing && cancelled.current) {
+      cancelled.current = false
+      replaceButton.current?.focus()
+    }
+  }, [replacing])
+  const cancel = () => {
+    cancelled.current = true
+    setReplacing(false)
+  }
   const ready = canTakeKey(account)
   const needsKey = connection.needs_new_key
   const formShown = needsKey || (replacing && ready)
   return (
     <>
       <div className="flex flex-col gap-4 rounded-lg border bg-card p-4">
-        <StatusNote connection={connection} now={now} isAdmin={isAdmin} />
+        <StatusNote
+          ref={statusRef}
+          connection={connection}
+          now={now}
+          isAdmin={isAdmin}
+          unreachable={lost}
+        />
         <Details connection={connection} now={now} />
         <div className="flex flex-wrap gap-2">
           <Button asChild className="h-10 md:h-8">
@@ -216,6 +256,7 @@ function Connected({
           </Button>
           {!needsKey && ready && !replacing && (
             <Button
+              ref={replaceButton}
               type="button"
               variant="outline"
               className="h-10 md:h-8"
@@ -238,8 +279,12 @@ function Connected({
           )}
           <BybitKeySteps addresses={account.worker_ips} />
           <BybitKeyForm
-            onSaved={() => setReplacing(false)}
-            onCancel={needsKey ? undefined : () => setReplacing(false)}
+            name={connection.label ?? undefined}
+            onSaved={() => {
+              setReplacing(false)
+              onSaved()
+            }}
+            onCancel={needsKey ? undefined : cancel}
           />
         </>
       )}
@@ -247,49 +292,87 @@ function Connected({
   )
 }
 
+const SAID = {
+  saved: 'Key saved.',
+  disconnected: 'Disconnected. Delete the key at Bybit too.',
+}
+
 /** Settings › Bybit connection: connect your own read-only key, see its state, take it away. */
 export function BybitSection() {
   const me = useMe()
   const query = useAccount()
   const now = useNow(30_000)
-  const [disconnected, setDisconnected] = useState(false)
+  const [done, setDone] = useState<keyof typeof SAID | null>(null)
   const isAdmin = me.data?.role === 'admin'
+
+  // The control that had the focus is gone after a save or a disconnect: move it to the outcome,
+  // once that is on the page.
+  const line = useRef<HTMLParagraphElement>(null)
+  const status = useRef<HTMLDivElement>(null)
+  const focusDue = useRef(false)
+  const connection = query.data?.connection
+  useEffect(() => {
+    if (!focusDue.current) return
+    const target =
+      done === 'saved'
+        ? status.current
+        : done === 'disconnected' && !connection
+          ? line.current
+          : null
+    if (target) {
+      focusDue.current = false
+      target.focus()
+    }
+  })
+  const finish = (what: keyof typeof SAID) => {
+    focusDue.current = true
+    setDone(what)
+  }
+
   return (
-    <QueryStates query={query} label="Bybit connection" skeleton={<SettingsSkeleton />}>
-      {(account) => (
-        <div className="flex flex-col gap-4">
-          {account.connection ? (
-            <Connected
-              account={account}
-              connection={account.connection}
-              now={now}
-              isAdmin={isAdmin}
-              onDisconnected={() => setDisconnected(true)}
-            />
-          ) : (
-            <>
-              {disconnected && (
-                <p role="status" className="text-sm">
-                  Disconnected. Delete the key at Bybit too.
+    <div className="flex flex-col gap-4">
+      {/* Always here, so that screen readers hear its text arrive. */}
+      <p
+        ref={line}
+        role="status"
+        tabIndex={-1}
+        className={cn(
+          'rounded-sm text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+          done === null && 'sr-only',
+        )}
+      >
+        {done !== null && SAID[done]}
+      </p>
+      <QueryStates query={query} label="Bybit connection" skeleton={<SettingsSkeleton />}>
+        {(account) => (
+          <div className="flex flex-col gap-4">
+            {account.connection ? (
+              <Connected
+                account={account}
+                connection={account.connection}
+                now={now}
+                isAdmin={isAdmin}
+                lost={unreachable(query)}
+                statusRef={status}
+                onSaved={() => finish('saved')}
+                onDisconnected={() => finish('disconnected')}
+              />
+            ) : canTakeKey(account) ? (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  Connect your own Bybit account so Swellchart can show your equity, positions and
+                  fills. The key can only read: Swellchart never places, changes or cancels an
+                  order. Only you see your account.
                 </p>
-              )}
-              {canTakeKey(account) ? (
-                <>
-                  <p className="text-sm text-muted-foreground">
-                    Connect your own Bybit account so Swellchart can show your equity, positions and
-                    fills. The key can only read: Swellchart never places, changes or cancels an
-                    order. Only you see your account.
-                  </p>
-                  <BybitKeySteps addresses={account.worker_ips} />
-                  <BybitKeyForm onSaved={() => setDisconnected(false)} />
-                </>
-              ) : (
-                <NotReady account={account} isAdmin={isAdmin} />
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </QueryStates>
+                <BybitKeySteps addresses={account.worker_ips} />
+                <BybitKeyForm onSaved={() => finish('saved')} />
+              </>
+            ) : (
+              <NotReady account={account} isAdmin={isAdmin} />
+            )}
+          </div>
+        )}
+      </QueryStates>
+    </div>
   )
 }

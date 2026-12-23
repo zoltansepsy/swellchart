@@ -240,7 +240,9 @@ it. If a later-numbered migration is already in the database, `supabase db push`
    value in the worker's variables and your password manager, the public value in the API's, with
    `WORKER_OUTBOUND_IPS`.
 3. Deploy the worker first (its log says `Bybit account sync on, directly` or `on, through the relay`), then the API.
-4. At Bybit, create a **system-generated** API key: **Read-Only**, bound to every address of step 1,
+4. At Bybit (bybit.com only: accounts on its regional sites cannot be connected), create a
+   **system-generated** API key with **API Transaction** as its use: **Read-Only**, bound to every
+   address of step 1,
    with reading of orders and positions of the unified account and nothing else. No withdrawal, no
    transfers.
 5. Connect it in the web app: Settings › Bybit connection. (Without the web app:
