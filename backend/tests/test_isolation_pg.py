@@ -16,6 +16,7 @@ from uuid import UUID
 
 import jwt
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg import Connection
 from psycopg.errors import CheckViolation
@@ -27,7 +28,7 @@ from swellchart.api import auth
 from swellchart.api.app import create_app
 from swellchart.api.backtests import get_coverage_reader, get_today
 from swellchart.api.copilot import get_chat_model, get_copilot_data
-from swellchart.api.gaps import get_stats_cache
+from swellchart.api.gaps import get_now, get_stats_cache
 from swellchart.api.routes import get_auth_admin
 from swellchart.calibration.serve import NO_CALIBRATION
 from swellchart.copilot.model import ModelReply, ModelRequest
@@ -52,16 +53,20 @@ from tests.backtest_fakes import MemoryCoverageReader, month_spans
 from tests.conftest import SIGNING_KEY, SUPABASE_URL, FakeJwksClient, Headers
 from tests.copilot_fakes import text_reply
 from tests.isolation import (
+    BROWSER_FUNCTIONS,
     CASES,
     MIXED_TABLES,
     OWNER_WHERE,
     PERSONAL_EVENTS,
+    SHARED_CALLS,
     SHARED_EVENTS,
     SHARED_TABLES,
     SHARED_TOOLS,
     Case,
+    Created,
     Seeded,
     SharedSeeds,
+    own_plans,
     owned_tables,
     rows_of,
     seed_member,
@@ -139,6 +144,22 @@ class World:
         return self.client.request(method, case.path(owner), json=body, headers=_headers(caller))
 
 
+def _clean_up(
+    pool: ConnectionPool, bot: str | None, shared: SharedSeeds | None, created: Created
+) -> None:
+    with pool.connection() as conn:
+        conn.execute("update telegram_bot_state set bot_username = %s", [bot])
+        conn.execute("delete from auth.users where id = any(%s)", [created.users])
+        instruments = list(created.instruments)
+        if shared is not None:
+            conn.execute("delete from event where payload->>'isolation' = %s", [shared.scenario_id])
+            conn.execute("delete from gap where id = %s", [shared.gap_id])
+            conn.execute("delete from scenario_head where id = %s", [shared.scenario_id])
+            conn.execute("delete from scenario where id = %s", [shared.scenario_id])
+            instruments.append(shared.instrument_id)
+        conn.execute("delete from instrument where id = any(%s)", [instruments])
+
+
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
     assert URL is not None
@@ -161,31 +182,23 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
         app.dependency_overrides[get_coverage_reader] = lambda: coverage
         with pool.connection() as conn:
             row = conn.execute("select bot_username from telegram_bot_state").fetchone()
-            assert row is not None
-            bot = row[0]
-            conn.execute("update telegram_bot_state set bot_username = 'isolation_bot'")
-            shared = seed_shared(conn)
-        roles: tuple[tuple[str, Literal["admin", "trader"]], ...] = (
-            ("alice", "trader"),
-            ("bob", "trader"),
-            ("ada", "admin"),
-            ("abe", "admin"),
-        )
-        members = [seed_member(pool, name, role, shared) for name, role in roles]
-        with TestClient(app) as client:
-            yield World(client, pool, shared, *members)
-        with pool.connection() as conn:
-            conn.execute(
-                "delete from auth.users where id = any(%s)", [[m.user_id for m in members]]
+        assert row is not None
+        bot, created, shared = row[0], Created(), None
+        try:
+            with pool.connection() as conn:
+                conn.execute("update telegram_bot_state set bot_username = 'isolation_bot'")
+                shared = seed_shared(conn)
+            roles: tuple[tuple[str, Literal["admin", "trader"]], ...] = (
+                ("alice", "trader"),
+                ("bob", "trader"),
+                ("ada", "admin"),
+                ("abe", "admin"),
             )
-            conn.execute("delete from event where payload->>'isolation' = %s", [shared.scenario_id])
-            conn.execute("delete from gap where id = %s", [shared.gap_id])
-            conn.execute("delete from scenario where id = %s", [shared.scenario_id])
-            conn.execute(
-                "delete from instrument where id = any(%s)",
-                [[shared.instrument_id, *(m.instrument_id for m in members)]],
-            )
-            conn.execute("update telegram_bot_state set bot_username = %s", [bot])
+            members = [seed_member(pool, name, role, shared, created) for name, role in roles]
+            with TestClient(app) as client:
+                yield World(client, pool, shared, *members)
+        finally:
+            _clean_up(pool, bot, shared, created)
     finally:
         pool.close()
         get_pool.cache_clear()
@@ -210,6 +223,8 @@ def test_the_other_member_gets_nothing(world: World, case: Case) -> None:
     if case.shows is not None:
         secrets.append(case.shows(owner))
     assert not [s for s in secrets if s in theirs.text], theirs.text
+    if case.own is not None:
+        case.own(other, theirs.json())
     assert world.rows(owner) == before
 
     # The same call by the owner: the ids were right, so what the other got was about ownership.
@@ -217,6 +232,30 @@ def test_the_other_member_gets_nothing(world: World, case: Case) -> None:
     assert mine.status_code == case.owner_status, mine.text
     if case.shows is not None:
         assert case.shows(owner) in mine.text
+    if case.own is not None:
+        case.own(owner, mine.json())
+
+
+@pytest.mark.parametrize("path", SHARED_CALLS)
+def test_a_shared_route_answers_every_member_the_same(world: World, path: str) -> None:
+    app = world.client.app
+    assert isinstance(app, FastAPI)
+    now = datetime.now(UTC)
+    app.dependency_overrides[get_now] = lambda: now  # one moment, so that ages agree
+    with world.pool.connection() as conn:
+        row = conn.execute(
+            "select key from instrument where id = %s", [world.shared.instrument_id]
+        ).fetchone()
+    assert row is not None
+    url = SHARED_CALLS[path] % {"instrument": row[0], "scenario": world.shared.scenario_id}
+
+    hers = world.client.get(url, headers=_headers(world.alice))
+    his = world.client.get(url, headers=_headers(world.bob))
+    assert (hers.status_code, his.status_code) == (200, 200), hers.text
+    assert hers.json() == his.json()
+    members = (world.alice, world.bob, world.ada, world.abe)
+    theirs = [v for m in members for v in (m.marker, m.email, str(m.user_id))]
+    assert not [v for v in theirs if v in hers.text], hers.text
 
 
 def test_an_admin_cancel_shows_only_the_status(world: World) -> None:
@@ -294,7 +333,15 @@ def test_browsers_read_only_events(world: World) -> None:
             "select schemaname || '.' || tablename from pg_policies where policyname = 'own rows'"
         ).fetchall()
         owned = owned_tables(conn)
+        executable = conn.execute(
+            "select distinct p.oid::regprocedure::text from pg_proc p "
+            "join pg_namespace n on n.oid = p.pronamespace "
+            "cross join unnest(array['anon', 'authenticated']) as r(role) "
+            "where n.nspname in ('public', 'private') "
+            "and has_function_privilege(r.role, p.oid, 'execute')"
+        ).fetchall()
     assert unprotected == []
+    assert sorted(f for (f,) in executable) == sorted(BROWSER_FUNCTIONS)
     assert sorted(granted) == [("authenticated", "public.event", "select")]
     needs = {t for t, has_user in owned.items() if has_user} - {"private.app_user"}
     assert not needs - {p[0] for p in policies}, "these need the 'own rows' policy"
@@ -404,6 +451,8 @@ def test_copilot_tools_serve_only_the_asker(world: World) -> None:
     assert bob.marker in listed
     assert alice.marker not in listed
     assert alice.marker in hers.run("list_plans", {}).content
+    own_plans(bob, _data(his.run("list_plans", {})))
+    own_plans(alice, _data(hers.run("list_plans", {})))
     sizing = {"entry": 100.0, "stop": 90.0}
     assert _data(his.run("compute_sizing", sizing))["equity_usd"] == bob.equity
     assert _data(hers.run("compute_sizing", sizing))["equity_usd"] == alice.equity
@@ -426,4 +475,5 @@ def test_copilot_tools_serve_only_the_asker(world: World) -> None:
     for name, asked in inputs.items():
         now = datetime.now(UTC)  # one moment, so that ages in the answers agree
         answer = _toolbox(alice, now).run(name, asked)
+        assert not answer.is_error, f"{name}: {answer.content}"
         assert answer == _toolbox(bob, now).run(name, asked), name

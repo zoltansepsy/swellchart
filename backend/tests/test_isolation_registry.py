@@ -23,6 +23,7 @@ from tests.isolation import (
     PERSONAL_EVENTS,
     PERSONAL_TOOLS,
     PUBLIC_ROUTES,
+    SHARED_CALLS,
     SHARED_EVENTS,
     SHARED_ROUTES,
     SHARED_TOOLS,
@@ -110,6 +111,37 @@ def _property_names(schema: Any) -> Iterator[str]:
             yield from _property_names(value)
 
 
+# A member comes from the session, never from what the caller or the model writes.
+_NAMES_A_MEMBER = re.compile("user|member|email|owner|account(?!_equity)")
+
+
+def _inputs(schema: Any, components: dict[str, Any]) -> Any:
+    """`schema` with its references filled in."""
+    if isinstance(schema, dict):
+        if ref := schema.get("$ref"):
+            return _inputs(components[ref.rsplit("/", 1)[1]], components)
+        return {k: _inputs(v, components) for k, v in schema.items()}
+    if isinstance(schema, list):
+        return [_inputs(v, components) for v in schema]
+    return schema
+
+
+def test_no_route_outside_admin_takes_a_member() -> None:
+    api = create_app().openapi()
+    components = api.get("components", {}).get("schemas", {})
+    for method, path in sorted(set(ROUTES) - ADMIN_ROUTES):
+        operation = api["paths"][path][method.lower()]
+        named = [p["name"] for p in operation.get("parameters", [])]
+        body = _inputs(operation.get("requestBody", {}), components)
+        named += list(_property_names(body))
+        found = [n for n in named if _NAMES_A_MEMBER.search(n)]
+        assert not found, f"{method} {path} takes {found} from the caller"
+
+
+def test_every_shared_route_has_a_call() -> None:
+    assert {("GET", path) for path in SHARED_CALLS} == SHARED_ROUTES
+
+
 def test_every_copilot_tool_is_classified_and_takes_no_member() -> None:
     offered = {tool["name"] for tool in TOOL_PARAMS}
     named = PERSONAL_TOOLS | SHARED_TOOLS
@@ -118,11 +150,9 @@ def test_every_copilot_tool_is_classified_and_takes_no_member() -> None:
         f"Add these tools to PERSONAL_TOOLS or SHARED_TOOLS in tests/isolation.py: "
         f"{sorted((tool_names() | offered) - named)}; remove: {sorted(named - tool_names())}"
     )
-    # A tool's member comes from the session, never from what the model writes.
-    who = re.compile("user|member|email|account")
     schemas = [input_model(name).model_json_schema() for name in tool_names()]
     schemas += [tool["input_schema"] for tool in TOOL_PARAMS]
-    assert not sorted({p for s in schemas for p in _property_names(s) if who.search(p)})
+    assert not sorted({p for s in schemas for p in _property_names(s) if _NAMES_A_MEMBER.search(p)})
 
 
 def test_every_event_type_is_classified() -> None:

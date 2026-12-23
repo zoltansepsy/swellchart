@@ -16,10 +16,9 @@ Adding something:
 
 from __future__ import annotations
 
-import random
 import secrets
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Literal, get_args, get_type_hints
@@ -33,9 +32,9 @@ from psycopg_pool import ConnectionPool
 
 from swellchart import ENGINE_VERSION
 from swellchart.api.auth import require_admin, require_signed_in, require_user
-from swellchart.domain import EventType
+from swellchart.domain import Direction, EventType, Pattern, SetupType
 from swellchart.planner.store import PostgresPlanStore
-from tests.plan_fakes import HOUR, T0, draft
+from tests.plan_fakes import HOUR, T0, draft, snapshot
 
 Route = tuple[str, str]  # ("GET", "/plans/{plan_id}")
 
@@ -91,6 +90,35 @@ NAMED_MEMBER: dict[Route, str] = {
 }
 
 
+# Numbers a member's answers hold, fixed and different per member: drawn at random they could be
+# equal, or one inside another, and a member's own answer would then look like a leak.
+_NUMBERS: dict[str, tuple[float, int, float]] = {
+    # name: equity, copilot messages today, risk of their taken plan
+    "alice": (1_234_567.25, 41, 11.25),
+    "bob": (2_345_678.5, 57, 22.5),
+    "ada": (3_456_789.75, 63, 33.75),
+    "abe": (4_567_891.25, 79, 44.5),
+}
+
+# The shared routes, each as a call that answers 200: `test_isolation_pg.py` makes it as two
+# members and compares. Filled with %(instrument)s and %(scenario)s.
+SHARED_CALLS: dict[str, str] = {
+    "/analysis-settings": "/analysis-settings",
+    "/analysis-settings/defaults": "/analysis-settings/defaults",
+    "/analysis/summary": "/analysis/summary?instrument=%(instrument)s",
+    "/calibration": "/calibration",
+    "/candles": "/candles?instrument=%(instrument)s&tf=1h",
+    "/gaps": "/gaps?instrument=%(instrument)s",
+    "/gaps/reconciliation": "/gaps/reconciliation?instrument=%(instrument)s",
+    "/gaps/stats": "/gaps/stats?instrument=%(instrument)s",
+    "/instruments": "/instruments",
+    "/pivots": "/pivots?instrument=%(instrument)s&tf=1h&sensitivity=coarse",
+    "/scenarios": "/scenarios?instrument=%(instrument)s&tf=1h",
+    "/scenarios/{scenario_id}": "/scenarios/%(scenario)s",
+    "/settings/defaults": "/settings/defaults",
+}
+
+
 @dataclass(frozen=True)
 class SharedSeeds:
     """Market rows the members' rows point at."""
@@ -112,13 +140,23 @@ class Seeded:
     email: str
     equity: float  # in their settings
     messages: int  # copilot messages counted today
-    plan_id: int
+    risk: float  # of their taken plan, so their portfolio risk
+    plan_id: int  # proposed
+    taken_plan_id: int
     conversation_id: int
     question_key: UUID
     backtest_id: int
     fit_id: int
     instrument_id: int
     instrument_key: str  # watched by everyone, followed by this member alone
+
+
+@dataclass
+class Created:
+    """What the seeding has made so far, to delete even when it fails half way."""
+
+    users: list[UUID] = field(default_factory=list)
+    instruments: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -132,6 +170,8 @@ class Case:
     shows: Callable[[Seeded], str] | None = None  # must be in the owner's own answer
     why: str = ""  # required when `shows` is None
     admin: bool = False  # both callers are admins
+    # Checks that an answer holds the caller's rows and no more, for lists and sums.
+    own: Callable[[Seeded, Any], None] | None = None
     # SQL run on the owner's rows before both calls, with %(backtest_id)s and %(engine)s.
     prepare: str | None = None
 
@@ -142,6 +182,14 @@ def _at(template: str) -> Callable[[Seeded], str]:
 
 def _marker(s: Seeded) -> str:
     return s.marker
+
+
+def own_plans(member: Seeded, answer: Any) -> None:
+    """A plan list (the route's or the tool's) holds this member's two plans and their risk."""
+    assert sorted(p["id"] for p in answer["plans"]) == sorted(
+        [member.plan_id, member.taken_plan_id]
+    ), answer
+    assert answer["portfolio"]["risk_usd"] == member.risk, answer
 
 
 _NO_BODY = "no body to show: the rows are compared"
@@ -182,7 +230,7 @@ CASES: tuple[Case, ...] = (
         other="own",
         why="an empty list: the rows are compared",
     ),
-    Case(("GET", "/plans"), _at("/plans"), other="own", shows=_marker),
+    Case(("GET", "/plans"), _at("/plans"), other="own", shows=_marker, own=own_plans),
     Case(("GET", "/plans/{plan_id}"), _at("/plans/{plan_id}"), shows=_marker),
     Case(("POST", "/plans/{plan_id}/dismiss"), _at("/plans/{plan_id}/dismiss"), shows=_marker),
     Case(
@@ -355,6 +403,11 @@ MIXED_TABLES: frozenset[str] = frozenset({"public.event"})  # a row has a user o
 # %(user)s (for example `account_id in (select id from exchange_account where user_id = %(user)s)`).
 OWNER_WHERE: dict[str, str] = {}
 
+# The functions of `public` and `private` a browser role may execute, each with the reason.
+BROWSER_FUNCTIONS: dict[str, str] = {
+    "private.is_member()": "the RLS policy on `event` asks it: it answers only about the caller",
+}
+
 PERSONAL_EVENTS: frozenset[EventType] = frozenset(
     {EventType.PLAN, EventType.ALERT, EventType.BACKTEST}
 )
@@ -468,12 +521,26 @@ def seed_shared(conn: Connection[Any]) -> SharedSeeds:
     tag = uuid4().hex[:8]
     instrument_id, _ = add_instrument(conn, f"ISO{tag}")
     as_of = T0 + 3 * HOUR
+    # A whole count with its head: without one, the scenario routes and tools find nothing to share.
+    count = snapshot(
+        Pattern.IMPULSE,
+        Direction.UP,
+        (100, 110, 104, 116),
+        scenario_id=f"ISO-{tag}",
+        as_of=as_of,
+    )
+    row = replace(count, instrument_id=instrument_id, engine_version="test").to_row()
     conn.execute(
-        "insert into scenario (id, as_of, instrument_id, tf, degree, pattern, direction, "
-        "position, labels, status, rank, score, relative_confidence, invalidation, "
-        "engine_version, settings_hash) values (%s, %s, %s, '1h', 'Minor', 'impulse', 'up', "
-        "'in wave 3', '{}', 'active', 1, 1, 0.5, '{}', 'test', 'test')",
-        [f"ISO-{tag}", as_of, instrument_id],
+        sql.SQL("insert into scenario ({}) values ({})").format(
+            sql.SQL(", ").join(map(sql.Identifier, row)),
+            sql.SQL(", ").join(sql.Placeholder() * len(row)),
+        ),
+        [Jsonb(v) if isinstance(v, dict) or k == "targets" else v for k, v in row.items()],
+    )
+    conn.execute(
+        "insert into scenario_head (id, instrument_id, tf, status, rank, current, first_as_of, "
+        "as_of, fingerprint) values (%s, %s, '1h', 'active', 1, true, %s, %s, %s)",
+        [f"ISO-{tag}", instrument_id, as_of, as_of, tag],
     )
     gap_id = _one(
         conn,
@@ -486,15 +553,18 @@ def seed_shared(conn: Connection[Any]) -> SharedSeeds:
 
 
 def seed_member(
-    pool: ConnectionPool, name: str, role: Literal["admin", "trader"], shared: SharedSeeds
+    pool: ConnectionPool,
+    name: str,
+    role: Literal["admin", "trader"],
+    shared: SharedSeeds,
+    created: Created,
 ) -> Seeded:
     """A member who has set their password, signed in, with at least one row in every personal
     table. `test_every_personal_table_is_seeded` fails when a new one is missing here."""
     user_id, session_id, question_key = uuid4(), uuid4(), uuid4()
     marker = f"{name}-{uuid4().hex[:12]}"
     email = f"{marker}@example.test"
-    equity = random.randint(1_000_001, 9_999_999) / 100  # noqa: S311 - not a secret
-    messages = random.randint(11, 89)  # noqa: S311
+    equity, messages, risk = _NUMBERS[name]
     now = datetime.now(UTC)
     with pool.connection() as conn:
         conn.execute(
@@ -511,6 +581,8 @@ def seed_member(
             "insert into auth.sessions (id, user_id) values (%s, %s)", [session_id, user_id]
         )
         instrument_id, instrument_key = add_instrument(conn, f"ISO{uuid4().hex[:10]}")
+    created.users.append(user_id)
+    created.instruments.append(instrument_id)
 
     plans = PostgresPlanStore(pool)
     made = draft()
@@ -519,8 +591,22 @@ def seed_member(
         instrument_id=shared.instrument_id,
         analysis_instrument_id=shared.instrument_id,
         scenario=replace(made.scenario, id=shared.scenario_id, as_of=shared.scenario_as_of),
+        # In the plan itself (`stop.rule`), not only in its journal, which is read separately.
+        invalidation_rule=marker,
+        armed_on_creation=False,  # so that only the taken plan counts in the portfolio risk
     )
-    (plan_id,) = plans.apply(user_id, [], [made], T0 + 40 * HOUR, None).inserted
+    assert made.setup_type is not SetupType.WAVE_5  # one plan per scenario, setup and entry kind
+    second = replace(made, setup_type=SetupType.WAVE_5, sizing=replace(made.sizing, risk_usd=risk))
+    plan_id, taken_plan_id = plans.apply(user_id, [], [made, second], T0 + 40 * HOUR, None).inserted
+    plans.add_journal(
+        user_id,
+        taken_plan_id,
+        taken=True,
+        fill_price=103.8,
+        exit_price=None,
+        notes=marker,
+        guard=None,
+    )
     plans.add_journal(
         user_id,
         plan_id,
@@ -641,7 +727,9 @@ def seed_member(
         email=email,
         equity=equity,
         messages=messages,
+        risk=risk,
         plan_id=plan_id,
+        taken_plan_id=taken_plan_id,
         conversation_id=conversation_id,
         question_key=question_key,
         backtest_id=run_id,
