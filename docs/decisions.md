@@ -36,6 +36,48 @@ Newest first. Each entry says what was decided, why, and what would change it.
   medians 655 → 313 ms, 2.1×; one of the three rounds alone gave 1.9×). Grouping in Polars or storing the result
   waits until there are more than 50,000 computed gaps.
 
+## 2026-12-23 · Bybit account sync, part 2: sync and alerts (#35)
+
+- **Stream messages only trigger a REST read**; their content is not stored. One parser, and a lost or repeated message
+  cannot leave wrong rows. Cost: a change shows after about 3-5 s, up to 30 s for an account with constant changes.
+- **Rounds run in seconds 30-55 of a minute**, away from the live market polls that share the address.
+- **One snapshot row an hour**, rewritten by each read. Snapshots and unmatched fills are kept 400 days, account events 30.
+- **The first sync reads 7 days of fills**, the most one Bybit request covers. A round reads about 60 pages (300 with
+  those of windows that turned out too big); the next goes on from where it got, and the late hour is read again only
+  after a walk that reached its end. The place is kept in the session, so a restart starts again from the stored mark.
+  A window of one minute is read to its end by cursor, whatever the budget.
+- **Limit, for #36:** while a walk catches up over several rounds, a fill that Bybit lists late, behind the place
+  already reached, is missed unless it falls in the last hour when the next walk starts. So `fills_through` is not a
+  promise of completeness then. Smallest fix: remember when the first unfinished walk ran, and after the catch-up start
+  again one hour before that.
+- **"Stop" is where the whole position is closed.** Partial stops add up; if they do not cover it, the furthest one is
+  kept with the quantity covered.
+- **A trailing stop alone does not count as protection.** Bybit starts it once its `activePrice` is reached; the
+  position read has the distance only, and whether the `TrailingStop` order's price still means "activation" later is
+  not documented. So a position with nothing else gets "no stop", which says that its trailing stop may not be active.
+- **`MmRateClose` is not a stop:** it closes on the account's margin rate, not at a price the member chose.
+- **`MovePosition` and stock-split executions** stay `other`: stored as fills, they start, change and close nothing
+  (positions come from the position list alone).
+- **"No stop" waits 2 minutes**, is read again first when the last read is older than a minute, and needs a new episode
+  to repeat. A position warning is checked once more before it is sent.
+- **"Near liquidation" fires within 5% of the liquidation price** and re-arms beyond 6%.
+- **A fee rate that cannot be read fails nothing else:** it is tried again after 15 minutes, and `bybit status` shows it.
+- **`blocked` stays through an outage**, so the member is told once. A lasting failure after the key and account checks
+  passed does replace it: the block may be fixed, and "sync failing" must be able to show.
+- **Key-refused and near-liquidation alerts ignore quiet hours.** The spec says so only for feeds and the heartbeat.
+- **No switches for the account alerts yet.** They follow the spec's defaults; #37 adds the settings with their fields.
+- **Account sync uses at most 2 of the worker's 5 database connections**, with a 5 s lock and 10 s statement timeout,
+  so the market jobs always have the rest.
+- **The worker logs an unexpected error's type and lines, not its text:** a database error can quote a row, amounts
+  included.
+- **A new key that fails is retried after 20 s only three times**, then like any other (60, 120, 300 s).
+- **An empty page that repeats its cursor stays an error.** The round fails as `unexpected_answer` and the log names the
+  path. Check how Bybit ends a list at the first real connection.
+- **A sealing key that does not match deletes the stored keys** (`stopped / sealing_key_changed`). Set the worker's
+  private key before the API's public key, and never paste another pair's.
+- **Static addresses on Railway may be shared** with other customers, so binding narrows who could use a stolen key but
+  does not prove it is us.
+
 ## 2026-12-23 · Bybit account sync, part 1: keys, client and API (#35)
 
 - **An own client instead of `ccxt` for account calls** (the spec says ccxt). ccxt's Bybit object can sign orders and

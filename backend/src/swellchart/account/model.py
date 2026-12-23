@@ -239,3 +239,11 @@ class StoredConnection:
     last_sync_at: datetime | None
     failing_since: datetime | None
     snapshot: Snapshot | None
+
+
+@dataclass(frozen=True, slots=True)
+class SavedState:
+    """What the worker needs back after storing a read."""
+
+    positions: tuple[StoredPosition, ...]
+    fills_through: datetime | None  # executions are complete up to here

@@ -15,7 +15,8 @@ import random
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Final
 from urllib.parse import urlencode
@@ -180,6 +181,7 @@ class BybitReader:
         self._gate = gate
         self._clock = clock
         self._offset_ms = 0
+        self.pages_read = 0  # of the paged lists: what a round's budget counts
         self._http = httpx.Client(
             transport=ReadOnlyTransport(transport or httpx.HTTPTransport(trust_env=False)),
             timeout=TIMEOUT_S,
@@ -190,37 +192,52 @@ class BybitReader:
     def close(self) -> None:
         self._http.close()
 
+    def now_ms(self) -> int:
+        """Our clock, corrected by what Bybit's has been read to be."""
+        return int(self._clock().timestamp() * 1000) + self._offset_ms
+
     # The reads ------------------------------------------------------------------------------------
 
     def key_facts(self) -> KeyFacts:
-        return parse.key_facts(self._get("/v5/user/query-api"))
+        path = "/v5/user/query-api"
+        result = self._get(path)
+        with _naming(path):
+            return parse.key_facts(result)
 
     def account_info(self) -> AccountInfo:
-        return parse.account_info(self._get("/v5/account/info"))
+        path = "/v5/account/info"
+        result = self._get(path)
+        with _naming(path):
+            return parse.account_info(result)
 
     def wallet(self) -> Wallet:
-        return parse.wallet(self._get("/v5/account/wallet-balance", (("accountType", "UNIFIED"),)))
+        path = "/v5/account/wallet-balance"
+        result = self._get(path, (("accountType", "UNIFIED"),))
+        with _naming(path):
+            return parse.wallet(result)
 
     def positions(self) -> list[PositionRead]:
-        found = (
-            parse.position(row, coin)
-            for coin in SETTLE_COINS
-            for row in self._all_rows(
-                "/v5/position/list",
-                (("category", "linear"), ("settleCoin", coin), ("limit", "200")),
+        path = "/v5/position/list"
+        found: list[PositionRead] = []
+        for coin in SETTLE_COINS:
+            rows = self._all_rows(
+                path, (("category", "linear"), ("settleCoin", coin), ("limit", "200"))
             )
-        )
-        return [p for p in found if p is not None]
+            with _naming(path):
+                found += [p for row in rows if (p := parse.position(row, coin)) is not None]
+        return found
 
     def orders(self) -> list[OrderRead]:
-        return [
-            parse.order(row)
-            for coin in SETTLE_COINS
-            for row in self._all_rows(
-                "/v5/order/realtime",
+        path = "/v5/order/realtime"
+        found: list[OrderRead] = []
+        for coin in SETTLE_COINS:
+            rows = self._all_rows(
+                path,
                 (("category", "linear"), ("settleCoin", coin), ("openOnly", "0"), ("limit", "50")),
             )
-        ]
+            with _naming(path):
+                found += [parse.order(row) for row in rows]
+        return found
 
     def fills(self, start: datetime, end: datetime, max_pages: int) -> list[Fill] | None:
         """Fills of a window of at most 7 days, newest first; None when `max_pages` did not hold
@@ -237,14 +254,14 @@ class BybitReader:
         )
         if rows is None:
             return None
-        return [f for f in map(parse.fill, rows) if f is not None]
+        with _naming("/v5/execution/list"):
+            return [f for f in map(parse.fill, rows) if f is not None]
 
     def fee_rates(self) -> FeeRates:
-        return parse.fee_rates(
-            self._get(
-                "/v5/account/fee-rate", (("category", "linear"), ("symbol", parse.FEE_SYMBOL))
-            )
-        )
+        path = "/v5/account/fee-rate"
+        result = self._get(path, (("category", "linear"), ("symbol", parse.FEE_SYMBOL)))
+        with _naming(path):
+            return parse.fee_rates(result)
 
     # One call -------------------------------------------------------------------------------------
 
@@ -281,7 +298,7 @@ class BybitReader:
         self._gate.wait()
         if signed:
             request.headers.update(
-                self._key.headers(self._now_ms(), RECV_WINDOW_MS, request.url.query.decode())
+                self._key.headers(self.now_ms(), RECV_WINDOW_MS, request.url.query.decode())
             )
         response = self._send(request)
         kind: ErrorKind
@@ -326,10 +343,7 @@ class BybitReader:
         if not (isinstance(nanos, str) and re.fullmatch(r"[0-9]{16,22}", nanos)):
             raise BybitError("unexpected", "timeNano")
         self._offset_ms = 0
-        self._offset_ms = int(nanos) // 1_000_000 - self._now_ms()
-
-    def _now_ms(self) -> int:
-        return int(self._clock().timestamp() * 1000) + self._offset_ms
+        self._offset_ms = int(nanos) // 1_000_000 - self.now_ms()
 
     # Pages ----------------------------------------------------------------------------------------
 
@@ -348,20 +362,36 @@ class BybitReader:
         seen: set[str] = set()
         for _ in range(max_pages):
             result = self._get(path, params, cursor)
+            self.pages_read += 1
             page = result.get("list")
             if not isinstance(page, list) or not all(isinstance(row, dict) for row in page):
-                raise BybitError("unexpected", "list")
+                raise _unreadable(path, "list")
             rows += page
             following = result.get("nextPageCursor")
             if following is None or following == "":
                 return rows
             if not isinstance(following, str) or not _CURSOR.fullmatch(following):
-                raise BybitError("unexpected", "nextPageCursor")
+                raise _unreadable(path, "nextPageCursor")
             if following in seen:
-                raise BybitError("unexpected", "nextPageCursor")
+                raise _unreadable(path, "nextPageCursor")
             seen.add(following)
             cursor = following
         return None
+
+
+def _unreadable(path: str, name: str) -> BybitError:
+    """For an answer that was accepted and then could not be read: the log names the path."""
+    log.warning("Bybit %s: unreadable %s", path, name)
+    return BybitError("unexpected", name)
+
+
+@contextmanager
+def _naming(path: str) -> Iterator[None]:
+    try:
+        yield
+    except BybitError as error:
+        log.warning("Bybit %s: %s", path, error)
+        raise
 
 
 def _envelope(response: httpx.Response) -> tuple[int | None, Mapping[str, Any] | None]:

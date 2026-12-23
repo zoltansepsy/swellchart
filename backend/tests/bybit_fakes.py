@@ -28,7 +28,16 @@ QUERY_API: dict[str, Any] = {
     "ips": ["203.0.113.7", "203.0.113.8"],
     "expiredAt": "1970-01-01T00:00:00Z",
 }
-ACCOUNT_INFO: dict[str, Any] = {"unifiedMarginStatus": 5, "marginMode": "ISOLATED_MARGIN"}
+ACCOUNT_INFO: dict[str, Any] = {
+    "marginMode": "ISOLATED_MARGIN",
+    "updatedTime": "1697078946000",
+    "unifiedMarginStatus": 5,
+    "dcpStatus": "OFF",
+    "timeWindow": 10,
+    "smpGroup": 0,
+    "isMasterTrader": False,
+    "spotHedgingStatus": "OFF",
+}
 WALLET: dict[str, Any] = {
     "list": [
         {
@@ -61,8 +70,8 @@ POSITION: dict[str, Any] = {
     "unrealisedPnl": "-1.2",
     "stopLoss": "41000",
     "takeProfit": "0.00",
-    "trailingStop": "",
-    "openTime": "1703000000000",
+    "trailingStop": "0.00",
+    "openTime": 1703000000000,
 }
 ORDER: dict[str, Any] = {
     "symbol": "BTCUSDT",
@@ -77,11 +86,33 @@ ORDER: dict[str, Any] = {
     "reduceOnly": True,
     "closeOnTrigger": True,
 }
+# A plain order as the documented example of open orders answers it (figures changed).
+LIMIT_ORDER: dict[str, Any] = {
+    "symbol": "BTCUSDT",
+    "positionIdx": 0,
+    "side": "Sell",
+    "orderStatus": "New",
+    "stopOrderType": "UNKNOWN",
+    "orderType": "Limit",
+    "qty": "0.01",
+    "price": "45000.00",
+    "triggerPrice": "0.00",
+    "triggerDirection": 0,
+    "triggerBy": "UNKNOWN",
+    "takeProfit": "",
+    "stopLoss": "",
+    "reduceOnly": True,
+    "closeOnTrigger": False,
+}
 EXECUTION: dict[str, Any] = {
     "execId": "7e2ae69c-4edf-5800-a352-893d52b446aa",
     "orderId": "8c065341-7b52-4ca9-ac2c-37e31ac55c94",
     "symbol": "BTCUSDT",
     "side": "Buy",
+    "orderType": "Market",
+    "stopOrderType": "UNKNOWN",
+    "leavesQty": "0",
+    "seq": 4688002127,
     "execType": "Trade",
     "execQty": "0.01",
     "execPrice": "43000.5",
@@ -92,7 +123,15 @@ EXECUTION: dict[str, Any] = {
     "isMaker": False,
 }
 FEE_RATE: dict[str, Any] = {
-    "list": [{"symbol": "BTCUSDT", "takerFeeRate": "0.00055", "makerFeeRate": "0.0002"}]
+    "category": "linear",
+    "list": [
+        {
+            "symbol": "BTCUSDT",
+            "takerFeeRate": "0.00055",
+            "makerFeeRate": "0.0002",
+            "rpiMakerFeeRate": "0.0001",
+        }
+    ],
 }
 
 

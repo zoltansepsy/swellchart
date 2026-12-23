@@ -7,7 +7,7 @@ import sys
 import warnings
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -230,3 +230,19 @@ def test_status_shows_no_amounts(
     assert "cross" not in out
     assert "position" not in out
     assert "98765" not in out
+
+
+def test_status_names_a_fee_rate_that_cannot_be_read(
+    store: MemoryAccountStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    synced = replace(connection(None, NOW), status=AccountStatus.OK, last_sync_at=NOW)
+    for fees_at, problem in (
+        (None, True),
+        (NOW - timedelta(hours=3), True),
+        (NOW - timedelta(minutes=50), False),
+    ):
+        store.connections[USER] = replace(synced, fees_at=fees_at)
+        assert admin_cli.main(["bybit", "status", str(USER)]) == 0
+        out = capsys.readouterr().out
+        assert "fee rate read: " in out
+        assert ("problem: the fee rate cannot be read" in out) is problem, fees_at

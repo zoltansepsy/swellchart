@@ -21,7 +21,7 @@ import argparse
 import getpass
 import sys
 import warnings
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from swellchart.account.seal import KeySealer, SealError, generate_seal_keys
@@ -215,8 +215,14 @@ def _status(user_id: UUID) -> int:
         ("account type", found.account_type),
         ("key expires", found.key_expires_at or "never, or not checked"),
         ("last sync", found.last_sync_at or "never"),
+        ("fee rate read", found.fees_at or "never"),
     ):
         print(f"{name}: {shown(value)}")
+    # The fee rate is read hourly and fails on its own, without failing the sync.
+    if found.last_sync_at is not None and (
+        found.fees_at is None or found.last_sync_at - found.fees_at > timedelta(hours=2)
+    ):
+        print("problem: the fee rate cannot be read; the worker's log says why")
     return 0
 
 

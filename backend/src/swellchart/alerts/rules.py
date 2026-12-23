@@ -17,7 +17,16 @@ from swellchart.alerts.model import FEED_STALE_GRACE, AlertDraft, FeedEvent, Rec
 from swellchart.alerts.quiet import quiet_until
 from swellchart.alerts.sources import PlanBrief, ScenarioBrief
 from swellchart.data.frame import Instrument
-from swellchart.domain import AlertType, EventType, PlanStatus, ScenarioEventType
+from swellchart.domain import (
+    AccountReason,
+    AccountStatus,
+    AlertType,
+    EventType,
+    MarginMode,
+    PlanStatus,
+    ScenarioEventType,
+    Side,
+)
 from swellchart.settings import AlertSettings, AnalysisSettings
 from swellchart.waves.lifecycle import EventRow
 
@@ -311,14 +320,85 @@ def _health_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
     ]
 
 
+def _account_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
+    """A member's own account: only ever that member. `feeds` is empty: a stale market feed does
+    not pause these."""
+    p = e.payload
+    kind = p.get("kind")
+    recipient = ctx.recipients.get(e.user_id) if e.user_id is not None else None
+    if e.user_id is None or recipient is None:
+        return []
+    market = ctx.by_id.get(p.get("instrument_id") or 0)
+    episode: dict[str, Any] | None = None  # of a position: checked again before sending
+    if kind == "status":
+        status = AccountStatus(p["status"])
+        if status not in (AccountStatus.STOPPED, AccountStatus.BLOCKED):
+            return []
+        reason = AccountReason(p["reason"])
+        alert_type = AlertType.ACCOUNT_KEY
+        key = f"account:key:{int(p['key_version'])}:{reason.value}"
+        ref = str(kind)
+        text = messages.account_key(status, reason)
+    elif kind == "key_expiry":
+        days = int(p["days"])
+        alert_type, key, ref = AlertType.ACCOUNT_KEY_EXPIRY, f"account:expiry:{days}", str(kind)
+        expires = datetime.fromisoformat(str(p["expires_at"]))
+        text = messages.key_expiry(expires, _tz(recipient), ctx.now)
+    elif kind == "margin_mode":
+        mode = MarginMode(p["mode"])
+        alert_type, ref = AlertType.ACCOUNT_MARGIN_MODE, str(kind)
+        key = f"account:margin:{mode.value}"
+        text = messages.margin_mode(mode)
+    elif kind == "sync_failing":
+        alert_type, key, ref = AlertType.ACCOUNT_SYNC_FAILING, "account:failing", str(kind)
+        since = datetime.fromisoformat(str(p["since"]))
+        text = messages.sync_failing(since, AccountReason(p["reason"]), _tz(recipient), ctx.now)
+    elif kind in ("no_stop", "near_liquidation"):
+        symbol, side = str(p["symbol"]), Side(p["side"])
+        ref = f"{symbol}:{int(p['position_idx'])}"
+        opened_at = p.get("opened_at")
+        episode = {"side": side.value, "opened_at": opened_at}
+        # One key per time the flag was set: a stop removed again, or a price that comes near
+        # again, is a new warning.
+        warning = f"position:{ref}:{side.value}:{p.get('flagged_at') or '-'}"
+        if kind == "no_stop":
+            # Plans are made on one instrument; other positions have their switch with #37.
+            if market is None or market.key != ctx.analysis.data.plan_instrument:
+                return []
+            alert_type, key = AlertType.POSITION_NO_STOP, f"{warning}:no_stop"
+            text = messages.no_stop(symbol, side, trailing=bool(p.get("trailing")))
+        else:
+            alert_type, key = AlertType.POSITION_NEAR_LIQUIDATION, f"{warning}:liq"
+            tick = None if market is None else market.tick_size
+            text = messages.near_liquidation(
+                symbol, side, mark=str(p["mark"]), liq=str(p["liq"]), tick=tick
+            )
+    else:
+        return []  # a position, fill or disconnection: news for the app, not an alert
+    link = (
+        messages.screen_link(ctx.web_url, "/settings")
+        if market is None
+        else messages.screen_link(ctx.web_url, "/chart", instrument=market.key)
+    )
+    users = frozenset({e.user_id})
+    return [_Alert(alert_type, key, {e.user_id: text}, link, ref, (), users, payload=episode)]
+
+
 _ROUTES = {
     EventType.PLAN: _plan_alerts,
     EventType.SCENARIO: _scenario_alerts,
     EventType.GAP: _gap_alerts,
     EventType.HEALTH: _health_alerts,
+    EventType.ACCOUNT: _account_alerts,
 }
 
-_URGENT = (AlertType.FEED_STALE, AlertType.FEED_RECOVERED)
+# Sent in quiet hours too, and without settings that validate.
+_URGENT = (
+    AlertType.FEED_STALE,
+    AlertType.FEED_RECOVERED,
+    AlertType.ACCOUNT_KEY,
+    AlertType.POSITION_NEAR_LIQUIDATION,
+)
 
 
 def drafts_for_events(events: Sequence[FeedEvent], ctx: RouteContext) -> list[AlertDraft]:

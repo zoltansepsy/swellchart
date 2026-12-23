@@ -10,6 +10,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
+from websockets.sync.client import reconnect
 
 from swellchart.account.hosts import Host
 from swellchart.api import auth
@@ -156,10 +157,19 @@ def no_real_telegram(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def no_real_bybit(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No test can reach Bybit with an account key: the host cannot resolve."""
-    monkeypatch.setattr(
-        "swellchart.account.client.HOST", Host(rest="bybit.invalid", stream="bybit.invalid")
-    )
+    """No test can reach Bybit with an account key: the hosts cannot resolve, and the websocket
+    library opens no socket beyond this machine."""
+    nowhere = Host(rest="bybit.invalid", stream="bybit.invalid")
+    monkeypatch.setattr("swellchart.account.client.HOST", nowhere)
+    monkeypatch.setattr("swellchart.account.stream.HOST", nowhere)
+    open_socket = reconnect.open_socket
+
+    def local_only(connector: reconnect, deadline: Any) -> Any:
+        if connector.ws_uri.host not in ("127.0.0.1", "bybit.invalid"):
+            raise AssertionError("a test tried to open a websocket beyond this machine")
+        return open_socket(connector, deadline)
+
+    monkeypatch.setattr(reconnect, "open_socket", local_only)
 
 
 @pytest.fixture
