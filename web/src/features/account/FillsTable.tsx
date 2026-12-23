@@ -1,3 +1,5 @@
+import type { UseQueryResult } from '@tanstack/react-query'
+
 import { Button } from '@/components/ui/button'
 import {
   Table,
@@ -64,7 +66,14 @@ export function FillsSection({
       <h2 className="text-sm font-medium">Recent fills</h2>
       <QueryStates
         // A failed older page must not replace the fills that are shown.
-        query={{ ...query, data: fills, isError: fills === undefined && query.isError }}
+        query={{
+          data: fills,
+          error: query.error,
+          isPending: query.isPending,
+          isError: fills === undefined && query.isError,
+          isFetching: query.isFetching,
+          refetch: query.refetch as unknown as UseQueryResult<Fill[]>['refetch'],
+        }}
         label="your fills"
         skeleton={<ListSkeleton rows={3} label="your fills" />}
         empty={<p className="text-sm text-muted-foreground">No fills yet.</p>}
@@ -72,7 +81,8 @@ export function FillsSection({
         {(shown) => (
           <>
             <div className="rounded-lg border bg-card">
-              <Table className="[&_td]:px-1.5 [&_th]:px-1.5">
+              {/* Cells wrap, so the four columns fit a phone. */}
+              <Table className="[&_td]:px-1.5 [&_td]:whitespace-normal [&_th]:px-1.5">
                 <TableHeader>
                   <TableRow>
                     <TableHead>When</TableHead>

@@ -75,7 +75,7 @@ export function PositionCard({
             <span className="text-xs text-muted-foreground">Hedge mode</span>
           )}
         </div>
-        <p className="flex flex-col items-end">
+        <p className="ml-auto flex flex-col items-end">
           <span className="text-xs text-muted-foreground">Unrealised result</span>
           <span
             className={cn(

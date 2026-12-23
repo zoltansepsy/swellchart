@@ -137,6 +137,30 @@ const SHOTS: Shot[] = [
     themes: DARK,
     ready: lazySection('Telegram', (page) => page.getByRole('button', { name: 'Link again' })),
   },
+  {
+    story: 'settings-bybit--not-connected',
+    viewports: BOTH,
+    themes: THEMES,
+    ready: lazySection('Bybit connection', (page) => page.getByRole('button', { name: 'Connect' })),
+  },
+  {
+    story: 'settings-bybit--connected',
+    viewports: BOTH,
+    themes: THEMES,
+    ready: lazySection('Bybit connection', (page) => page.getByText('Key checks')),
+  },
+  {
+    story: 'settings-bybit--stopped',
+    viewports: BOTH,
+    themes: DARK,
+    ready: lazySection('Bybit connection', (page) => page.getByRole('button', { name: 'Connect' })),
+  },
+  {
+    story: 'settings-bybit--not-set-up-admin',
+    viewports: BOTH,
+    themes: DARK,
+    ready: lazySection('Bybit connection', (page) => page.getByText(/BYBIT_KEY_SEAL/)),
+  },
 ]
 
 for (const { story, viewports, themes, ready } of SHOTS) {

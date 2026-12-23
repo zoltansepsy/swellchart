@@ -28,61 +28,68 @@ const meta = preview.meta({
 const DAY = 86_400_000
 
 /** The account is built on each render, so its ages are read against the story's clock. */
-const story = (account: () => Account, role: Me['role'] = 'trader') =>
-  meta.story({
-    render: () => (
-      <SettingsHarness
-        path="/settings/bybit"
-        role={role}
-        seed={(c) => seedAccount(c, { account: account() })}
-      />
-    ),
-  })
+const show =
+  (account: () => Account, role: Me['role'] = 'trader') =>
+  () => (
+    <SettingsHarness
+      path="/settings/bybit"
+      role={role}
+      seed={(c) => seedAccount(c, { account: account() })}
+    />
+  )
 
-export const NotConnected = story(() => notConnected)
-export const NotSetUp = story(() => notSetUp)
-export const NotSetUpAdmin = story(() => notSetUp, 'admin')
-export const NoAddress = story(() => noAddress)
-export const Checking = story(() => firstCheck())
-export const Connected = story(() => connected())
-export const Expiring = story(() => connected({ key_expires_at: ahead(10 * DAY) }))
-export const Failing = story(() =>
-  connected({
-    status: 'failing',
-    reason: 'unavailable',
-    stale: true,
-    failing_since: new Date(Date.now() - DAY / 24).toISOString(),
-  }),
-)
-export const Blocked = story(() =>
-  connected({
-    status: 'blocked',
-    reason: 'ip_mismatch',
-    stale: true,
-    checks: {
-      read_only: true,
-      personal_key: true,
-      no_withdraw: true,
-      ip_bound: true,
-      unified: null,
-    },
-  }),
-)
-export const Stopped = story(() =>
-  connected({
-    status: 'stopped',
-    reason: 'not_read_only',
-    needs_new_key: true,
-    stale: true,
-    checks: {
-      read_only: false,
-      personal_key: true,
-      no_withdraw: true,
-      ip_bound: true,
-      unified: true,
-    },
-  }),
-)
+export const NotConnected = meta.story({ render: show(() => notConnected) })
+export const NotSetUp = meta.story({ render: show(() => notSetUp) })
+export const NotSetUpAdmin = meta.story({ render: show(() => notSetUp, 'admin') })
+export const NoAddress = meta.story({ render: show(() => noAddress) })
+export const Checking = meta.story({ render: show(() => firstCheck()) })
+export const Connected = meta.story({ render: show(() => connected()) })
+export const Expiring = meta.story({
+  render: show(() => connected({ key_expires_at: ahead(10 * DAY) })),
+})
+export const Failing = meta.story({
+  render: show(() =>
+    connected({
+      status: 'failing',
+      reason: 'unavailable',
+      stale: true,
+      failing_since: new Date(Date.now() - DAY / 24).toISOString(),
+    }),
+  ),
+})
+export const Blocked = meta.story({
+  render: show(() =>
+    connected({
+      status: 'blocked',
+      reason: 'ip_mismatch',
+      stale: true,
+      checks: {
+        read_only: true,
+        personal_key: true,
+        no_withdraw: true,
+        ip_bound: true,
+        unified: null,
+      },
+    }),
+  ),
+})
+export const Stopped = meta.story({
+  render: show(() =>
+    connected({
+      status: 'stopped',
+      reason: 'not_read_only',
+      needs_new_key: true,
+      stale: true,
+      checks: {
+        read_only: false,
+        personal_key: true,
+        no_withdraw: true,
+        ip_bound: true,
+        unified: true,
+      },
+    }),
+  ),
+})
 export const Loading = meta.story({
   render: () => (
     <SettingsHarness path="/settings/bybit" seed={(c) => seedPending(c, accountKeys.status)} />
