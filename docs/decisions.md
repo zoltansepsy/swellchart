@@ -3,6 +3,55 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Bybit fills matched to plans (#36, part 1)
+
+- **`fills_through` is held back during a catch-up** to the time of its first round, so the next walk starts one hour
+  before that and reads what Bybit listed late. This closes the limit noted under #35 part 2.
+- **A trade is one position from flat to flat**, rebuilt from the fills on every read. What was open before the first
+  known fill comes from the live position and the fills themselves, so the history may start anywhere.
+- **Entries are matched per order**, to the plan with the nearest entry price: two plans can share one Bybit position.
+  A plan has at most one matched trade; a second one goes in by hand.
+- **Nothing is stored until the member confirms.** A proposal is worked out again on every read. "None of my plans" is
+  stored on the fills (`execution.no_plan`).
+- **The member confirms the fills they saw.** `GET /matches` lists a match's entry and exit fills and `POST /matches`
+  names them; exactly those are linked. This replaces the spec's `POST /executions/{id}/match`, whose one id left the
+  server to work out the group again, with whatever had arrived since. Fills that come later show as `update`. Two
+  orders can go to two plans. A match is moved or undone as a whole: all of its entry fills are named.
+- **The rest of a partly filled order follows the member's decision** for that order within the trade: the same plan,
+  whatever its window or price, or none.
+- **The journal keeps the prices the member confirmed**, in one entry per match (`journal.from_fills`) that a changed
+  match replaces. Fills go when the account is disconnected; the entry stays.
+- **Taking a match back, or moving it, puts the plan back as it stood**: the journal entry keeps the status, reason and
+  `status_changed_at` from before the match (`before_*`). An entry made by hand since then still counts. A plan that was
+  open and whose time is over by then is `expired`, at the time it ran out (`expires_at`; for a proposed plan the end of
+  its order, which a moving entry's line can bring earlier), so an undo never makes a plan live whose time is over; one still in time is judged by the worker at the next bar close. The plan event
+  `reopened` sends no alert.
+- **A plan that already has fills in a trade is changed only by naming at least one of them** (otherwise 409), so that
+  choosing it from `other_plans` cannot silently drop what it holds. The fills of both orders are named together.
+- **A plan with an exit entered by hand is offered nothing**, neither a new trade nor the rest of an order: confirming
+  would be refused. A part of an order older than the plan does not follow it either.
+- **A linked fill can always be taken back or moved** by its stored `trade_plan_id`, also when the history no longer
+  makes a trade of it (a fill of kind `other`, or beyond the newest 10,000). Such a match is shown as stored.
+- **A plan with a linked fill or a match entry has its trade.** After a disconnect and reconnect the fills come back
+  unlinked: a plan with a match entry and no linked fills is offered its own again first: a trade's entries inside the plan's
+  window, each order whose own average, or the average of all of them, is within 0.5% of the journal's price, the
+  nearer of the two counting (a plan may have had them all, or two plans shared the position). Limits: a price edited further than that, or a fill after the window, is not offered (it
+  can still be confirmed by naming the fills); the offer shows the fills' average, not the price the member had edited;
+  and "none of my plans" on those fills before confirming them leaves the plan closed with its match entry (confirm,
+  then undo). Nor after a reconnect does an order with a part older than the plan go to that plan: it counts from its
+  first part, so an older plan can be offered all of it.
+- **Pruning keeps every fill after the first linked one of an account and symbol.** Dropping the unlinked rest of a
+  matched trade would leave it open for ever and merge the next position into it.
+- **A confirmation does no matching under the account lock.** It only rebuilds trades, and not even that when the named
+  fills are all linked to one plan.
+- **An exit is proposed only when the position is flat and the fills are complete past that moment.**
+- **Dismissed plans are not matched**: the journal by hand still works for them.
+- **A fill that turns a position is linked by what it opened**, never as the exit of the trade it closed.
+- **Fills of kind `other` cut the history** of their symbol: nothing before them is proposed.
+- **`other_plans` lists every plan the entry could also go to**, also for a confirmed match, so that a member can move it.
+- **Limits:** the newest 200 plans (and every taken plan with linked fills) and the newest 10,000 fills of their
+  instruments.
+
 ## 2026-12-23 · CME history bought, seed list reconciled (#34, #80)
 
 - **Cost:** Bitcoin's CME history cost $14.80 by Databento's estimates (the owner's limit was $80).
@@ -133,15 +182,15 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Stream messages only trigger a REST read**; their content is not stored. One parser, and a lost or repeated message
   cannot leave wrong rows. Cost: a change shows after about 3-5 s, up to 30 s for an account with constant changes.
 - **Rounds run in seconds 30-55 of a minute**, away from the live market polls that share the address.
-- **One snapshot row an hour**, rewritten by each read. Snapshots and unmatched fills are kept 400 days, account events 30.
+- **One snapshot row an hour**, rewritten by each read. Snapshots and unmatched fills are kept 400 days (since #36 not those after the first linked fill of a symbol),
+  account events 30.
 - **The first sync reads 7 days of fills**, the most one Bybit request covers. A round reads about 60 pages (300 with
   those of windows that turned out too big); the next goes on from where it got, and the late hour is read again only
   after a walk that reached its end. The place is kept in the session, so a restart starts again from the stored mark.
   A window of one minute is read to its end by cursor, whatever the budget.
-- **Limit, for #36:** while a walk catches up over several rounds, a fill that Bybit lists late, behind the place
-  already reached, is missed unless it falls in the last hour when the next walk starts. So `fills_through` is not a
-  promise of completeness then. Smallest fix: remember when the first unfinished walk ran, and after the catch-up start
-  again one hour before that.
+- **Limit, solved by #36:** while a walk caught up over several rounds, a fill that Bybit listed late, behind the place
+  already reached, was missed unless it fell in the last hour when the next walk started. `fills_through` is now held
+  back to the time of the catch-up's first round (see the #36 entry above).
 - **"Stop" is where the whole position is closed.** Partial stops add up; if they do not cover it, the furthest one is
   kept with the quantity covered.
 - **A trailing stop alone does not count as protection.** Bybit starts it once its `activePrice` is reached; the

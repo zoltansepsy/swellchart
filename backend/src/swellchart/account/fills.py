@@ -7,6 +7,11 @@ then, may `fills_through` move to its end.
 A walk has a budget of pages, so a busy stretch takes several. `FillCursor` keeps how far the last
 one got, and the next goes on from there: the late hour is read again only after a walk that
 reached its end, or a busy hour would be read over and over and nothing after it.
+
+A catch-up's later rounds do not look behind the place already reached, so a fill that Bybit lists
+late would be lost. `FillCursor.complete` therefore holds `fills_through` back to the time the
+catch-up's first round began: the walk after the catch-up starts an hour before that, and reads it.
+The mark is what is stored, so this holds across a restart too.
 """
 
 from __future__ import annotations
@@ -41,14 +46,26 @@ class FillCursor:
 
     def __init__(self) -> None:
         self._reached: datetime | None = None  # by a walk that has not finished
+        self._began: datetime | None = None  # when the first walk of this catch-up ran
 
     def start(self, fills_through: datetime | None, now: datetime) -> datetime:
         if fills_through is None:  # nothing stored, or forgotten
             self._reached = None
+        if self._reached is None:
+            self._began = now
         return self._reached or start_of(fills_through, now)
 
+    def complete(self, through: datetime) -> datetime:
+        """What may be stored as `fills_through`. A catch-up's later rounds do not look behind the
+        place already reached, so nothing after its first round is complete until it is read
+        again."""
+        return through if self._began is None else min(through, self._began)
+
     def reached(self, through: datetime, end: datetime) -> None:
-        self._reached = through if through < end else None
+        if through < end:
+            self._reached = through
+        else:
+            self._reached = self._began = None
 
 
 def walk(

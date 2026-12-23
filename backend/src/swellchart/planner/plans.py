@@ -9,7 +9,7 @@ the ones the user trades, the spot ones are approximate equivalents for the char
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -477,13 +477,31 @@ def draft_at(d: PlanDraft, bar: datetime) -> PlanDraft:
     return d if bar == d.as_of else _moved(d, bar)
 
 
+def moving_entries(d: PlanDraft) -> Callable[[datetime], float]:
+    """`draft_at(d, bar).entry.price.perp` of a moving plan, for asking about many bars: the
+    order's end is worked out once, and nothing else of the draft is."""
+    last = order_end(d) - DURATION[d.timeframe]
+
+    def at(bar: datetime) -> float:
+        bar = max(d.as_of, min(bar, last))
+        return d.entry.price.perp if bar == d.as_of else _entry_level(d, bar)
+
+    return at
+
+
+def _entry_level(d: PlanDraft, bar: datetime) -> float:
+    moving = d.entry.moving
+    assert moving is not None  # noqa: S101
+    level = moving.line.level(bar) + d.basis.value
+    return to_tick(level, Decimal(str(moving.tick)), "up" if d.side is Side.LONG else "down")
+
+
 def _moved(d: PlanDraft, bar: datetime) -> PlanDraft:
     moving = d.entry.moving
     assert moving is not None  # noqa: S101
     line, b = moving.line, d.basis.value
     tick = Decimal(str(moving.tick))
-    long = d.side is Side.LONG
-    entry = to_tick(line.level(bar) + b, tick, "up" if long else "down")
+    entry = _entry_level(d, bar)
     target = to_tick(line.target(bar) + b, tick, "nearest")
     stop = d.stop.perp
     rr = net_reward_to_risk(entry, stop, target, moving.fee_per_side, moving.slippage)

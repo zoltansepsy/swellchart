@@ -47,6 +47,7 @@ from swellchart.planner.lifecycle import (
     JournalEntry,
     PlanConflict,
     PlanEventKind,
+    Standing,
     StoredPlan,
     dismiss_status,
     event_payload,
@@ -365,6 +366,12 @@ def stored_from_row(row: dict[str, Any]) -> StoredPlan:
     )
 
 
+JOURNAL_COLUMNS = (
+    "id, trade_plan_id, taken, fill_price, exit_price, notes, created_at, from_fills, "
+    "before_status, before_reason, before_changed_at"
+)
+
+
 def journal_from_row(row: dict[str, Any]) -> JournalEntry:
     return JournalEntry(
         row["id"],
@@ -373,10 +380,16 @@ def journal_from_row(row: dict[str, Any]) -> JournalEntry:
         row["exit_price"],
         row["notes"],
         row["created_at"],
+        row["from_fills"],
+        None
+        if row["before_status"] is None
+        else Standing(
+            PlanStatus(row["before_status"]), row["before_reason"], row["before_changed_at"]
+        ),
     )
 
 
-_PLAN_COLUMNS = (
+PLAN_COLUMNS = (
     "id, user_id, scenario_id, scenario_as_of, instrument_id, analysis_instrument_id, tf, as_of, "
     "side, setup_type, counter_trend, entry_kind, entry, entry_price, stop, targets, rr_tp1, qty, "
     "leverage, liq_price, risk_usd, funding_estimate_usd, warnings, detail, status, armed_at, "
@@ -497,7 +510,7 @@ class PostgresPlanStore:
 
     def _select(self, where: str, params: list[Any], tail: str = "") -> list[StoredPlan]:
         with exact_connection(self._pool()) as conn, conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(f"select {_PLAN_COLUMNS} from trade_plan where {where} {tail}", params)
+            cur.execute(f"select {PLAN_COLUMNS} from trade_plan where {where} {tail}", params)
             return [stored_from_row(r) for r in cur.fetchall()]
 
     def open_plans(
@@ -604,8 +617,8 @@ class PostgresPlanStore:
             return out
         with exact_connection(self._pool()) as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "select id, trade_plan_id, taken, fill_price, exit_price, notes, created_at "
-                "from journal where user_id = %s and trade_plan_id = any(%s) "
+                f"select {JOURNAL_COLUMNS} from journal "
+                "where user_id = %s and trade_plan_id = any(%s) "
                 "order by created_at, id",
                 [user_id, list(plan_ids)],
             )
@@ -617,49 +630,14 @@ class PostgresPlanStore:
         with exact_connection(self._pool()) as conn:
             return float(conn.execute(_RISK, [user_id]).fetchone()[0])  # type: ignore[index]
 
-    def _locked(self, conn: Any, user_id: UUID, plan_id: int) -> PlanStatus | None:
-        row = conn.execute(
-            "select status from trade_plan where id = %s and user_id = %s for update",
-            [plan_id, user_id],
-        ).fetchone()
-        return PlanStatus(row[0]) if row is not None else None
-
-    def _change(
-        self,
-        conn: Any,
-        user_id: UUID,
-        plan_id: int,
-        kind: PlanEventKind,
-        status: PlanStatus,
-        reason: str,
-        guard: Guard | None,
-    ) -> None:
-        conn.execute(
-            "update trade_plan set status = %s, status_changed_at = now(), status_reason = %s "
-            "where id = %s and user_id = %s",
-            [status.value, reason, plan_id, user_id],
-        )
-        risk = float(conn.execute(_RISK, [user_id]).fetchone()[0])
-        stored = _fetch(conn, user_id, plan_id)
-        assert stored.status_changed_at is not None  # noqa: S101
-        conn.execute(
-            "update trade_plan set entry_bar = coalesce(entry_bar, %s) "
-            "where id = %s and user_id = %s",
-            [_entry_bar(stored.draft, stored.status_changed_at), plan_id, user_id],
-        )
-        payload = event_payload(
-            kind, plan_id, stored.draft, status, reason, risk, over_guard(risk, guard)
-        )
-        conn.execute(_EVENT, [str(plan_id), user_id, Jsonb(payload)])
-
     def dismiss(self, user_id: UUID, plan_id: int, guard: Guard | None) -> StoredPlan | None:
         with exact_connection(self._pool()) as conn, conn.transaction():
-            status = self._locked(conn, user_id, plan_id)
+            status = lock_plan(conn, user_id, plan_id)
             if status is None:
                 return None
             new = dismiss_status(status)
-            self._change(conn, user_id, plan_id, "dismissed", new, "dismissed", guard)
-            stored = _fetch(conn, user_id, plan_id)
+            change_status(conn, user_id, plan_id, "dismissed", new, "dismissed", guard)
+            stored = fetch_plan(conn, user_id, plan_id)
         return stored
 
     def add_journal(
@@ -676,7 +654,7 @@ class PostgresPlanStore:
     ) -> StoredPlan | None:
         try:
             with exact_connection(self._pool()) as conn, conn.transaction():
-                status = self._locked(conn, user_id, plan_id)
+                status = lock_plan(conn, user_id, plan_id)
                 if status is None:
                     return None
                 if key is not None:
@@ -688,7 +666,7 @@ class PostgresPlanStore:
                     if saved is not None:
                         if saved[0] != plan_id:
                             raise PlanConflict(_KEY_USED)
-                        return _fetch(conn, user_id, plan_id)
+                        return fetch_plan(conn, user_id, plan_id)
                 new = journal_status(status, taken=taken, exit_price=exit_price)
                 conn.execute(
                     "insert into journal "
@@ -698,8 +676,8 @@ class PostgresPlanStore:
                 )
                 if new is not status:
                     kind: PlanEventKind = "closed" if new is PlanStatus.CLOSED else "taken"
-                    self._change(conn, user_id, plan_id, kind, new, "journal", guard)
-                stored = _fetch(conn, user_id, plan_id)
+                    change_status(conn, user_id, plan_id, kind, new, "journal", guard)
+                stored = fetch_plan(conn, user_id, plan_id)
         except UniqueViolation as exc:
             # Two plans, one key, at once: the plan's lock does not serialise those.
             if exc.diag.constraint_name != "journal_entry_key":
@@ -708,10 +686,75 @@ class PostgresPlanStore:
         return stored
 
 
-def _fetch(conn: Any, user_id: UUID, plan_id: int) -> StoredPlan:
+def lock_plan(conn: Any, user_id: UUID, plan_id: int) -> PlanStatus | None:
+    """The plan's status, with its row locked until the transaction ends; None when the user has
+    no such plan."""
+    row = conn.execute(
+        "select status from trade_plan where id = %s and user_id = %s for update",
+        [plan_id, user_id],
+    ).fetchone()
+    return PlanStatus(row[0]) if row is not None else None
+
+
+def change_status(
+    conn: Any,
+    user_id: UUID,
+    plan_id: int,
+    kind: PlanEventKind,
+    status: PlanStatus,
+    reason: str,
+    guard: Guard | None,
+) -> None:
+    """Sets the status of a locked plan and says so in a `plan` event."""
+    conn.execute(
+        "update trade_plan set status = %s, status_changed_at = now(), status_reason = %s "
+        "where id = %s and user_id = %s",
+        [status.value, reason, plan_id, user_id],
+    )
+    risk = float(conn.execute(_RISK, [user_id]).fetchone()[0])
+    stored = fetch_plan(conn, user_id, plan_id)
+    assert stored.status_changed_at is not None  # noqa: S101
+    conn.execute(
+        "update trade_plan set entry_bar = coalesce(entry_bar, %s) where id = %s and user_id = %s",
+        [_entry_bar(stored.draft, stored.status_changed_at), plan_id, user_id],
+    )
+    payload = event_payload(
+        kind, plan_id, stored.draft, status, reason, risk, over_guard(risk, guard)
+    )
+    conn.execute(_EVENT, [str(plan_id), user_id, Jsonb(payload)])
+
+
+def restore_status(
+    conn: Any, user_id: UUID, plan_id: int, standing: Standing, guard: Guard | None
+) -> None:
+    """Puts a locked plan back where it stood and says so in a `reopened` event. A plan set back
+    to `proposed` follows its line again."""
+    status = standing.status
+    # In one statement: `entry_bar` is only allowed on a plan that is not proposed.
+    conn.execute(
+        "update trade_plan set status = %s, status_reason = %s, status_changed_at = %s, "
+        "entry_bar = case when %s then null else entry_bar end where id = %s and user_id = %s",
+        [
+            status.value,
+            standing.reason,
+            standing.changed_at,
+            status is PlanStatus.PROPOSED,
+            plan_id,
+            user_id,
+        ],
+    )
+    risk = float(conn.execute(_RISK, [user_id]).fetchone()[0])
+    stored = fetch_plan(conn, user_id, plan_id)
+    payload = event_payload(
+        "reopened", plan_id, stored.draft, status, standing.reason, risk, over_guard(risk, guard)
+    )
+    conn.execute(_EVENT, [str(plan_id), user_id, Jsonb(payload)])
+
+
+def fetch_plan(conn: Any, user_id: UUID, plan_id: int) -> StoredPlan:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            f"select {_PLAN_COLUMNS} from trade_plan where id = %s and user_id = %s",
+            f"select {PLAN_COLUMNS} from trade_plan where id = %s and user_id = %s",
             [plan_id, user_id],
         )
         row = cur.fetchone()

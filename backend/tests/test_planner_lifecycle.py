@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import polars as pl
 import pytest
 
 from swellchart.domain import Direction, EntryKind, Pattern, PlanStatus, ScenarioStatus, Side
 from swellchart.planner.lifecycle import (
+    BAR_LIMIT,
+    LINE_REACHED_STOP,
     NOTE,
+    OPEN,
     Advance,
+    JournalEntry,
     PlanConflict,
+    Standing,
     StoredPlan,
     advance,
     dismiss_status,
@@ -23,6 +28,7 @@ from swellchart.planner.lifecycle import (
     journal_status,
     level_bar,
     management_hints,
+    without_match,
 )
 from swellchart.planner.plans import PlanTarget, Price2, order_end
 from swellchart.waves.position import Zone
@@ -381,3 +387,59 @@ def test_a_moving_entry_has_a_hint_to_move_the_order() -> None:
         "Until it fills, move the order to the new entry at every bar close."
     )
     assert hints[1:] == management_hints(Side.LONG)
+
+
+EXPIRED = Standing(PlanStatus.EXPIRED, "scenario invalidated", MADE - HOUR)
+
+
+def entry(
+    *, taken: bool = True, exit_: float | None = None, before: Standing | None = None
+) -> JournalEntry:
+    price = 100.0 if taken else None
+    return JournalEntry(1, taken, price, exit_, None, MADE, before is not None, before)
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        EXPIRED,
+        Standing(PlanStatus.ARMED, None, MADE),
+        Standing(PlanStatus.PROPOSED, None, None),
+        Standing(PlanStatus.TAKEN, "journal", MADE),
+    ],
+)
+def test_without_its_match_a_plan_stands_where_it_stood(before: Standing) -> None:
+    entries = [entry(before=before), entry(taken=False)]
+    if before.status is PlanStatus.TAKEN:
+        entries.append(entry())
+    plan = stored(PlanStatus.CLOSED)
+    end = plan.draft.expires_at
+    assert without_match(plan, entries, end - timedelta(microseconds=1)) == before
+    over = Standing(PlanStatus.EXPIRED, BAR_LIMIT, end)
+    assert without_match(plan, entries, end) == (over if before.status in OPEN else before)
+
+
+def test_a_waiting_thrusts_time_ends_with_its_order() -> None:
+    plan = StoredPlan(1, USER, thrust_draft(), PlanStatus.TAKEN, THRUST_AS_OF, None, None, None)
+    end = order_end(plan.draft)
+    assert end < plan.draft.expires_at
+    waiting = Standing(PlanStatus.PROPOSED, None, None)
+    entries = [entry(before=waiting)]
+    assert without_match(plan, entries, end - timedelta(microseconds=1)) == waiting
+    over = Standing(PlanStatus.EXPIRED, LINE_REACHED_STOP, end)
+    assert without_match(plan, entries, end) == over
+    # One whose entry was reached keeps the bar limit.
+    armed = Standing(PlanStatus.ARMED, None, THRUST_AS_OF)
+    assert without_match(plan, [entry(before=armed)], end) == armed
+
+
+@pytest.mark.parametrize(
+    ("exit_", "status"), [(None, PlanStatus.TAKEN), (110.0, PlanStatus.CLOSED)]
+)
+def test_an_entry_made_by_hand_since_the_match_counts(
+    exit_: float | None, status: PlanStatus
+) -> None:
+    entries = [entry(before=EXPIRED), entry(exit_=exit_)]
+    assert without_match(stored(PlanStatus.TAKEN), entries, MADE) == Standing(
+        status, "journal", MADE
+    )

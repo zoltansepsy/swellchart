@@ -136,6 +136,28 @@ def stored_position(r: Mapping[str, Any]) -> StoredPosition:
     )
 
 
+def stored_fill(r: Mapping[str, Any]) -> StoredFill:
+    """An `execution` row, with its instrument's key as `instrument`."""
+    return StoredFill(
+        exec_id=r["exec_id"],
+        order_id=r["order_id"],
+        symbol=r["symbol"],
+        instrument_id=r["instrument_id"],
+        instrument=r["instrument"],
+        trade_plan_id=r["trade_plan_id"],
+        ts=r["ts"],
+        side=FillSide(r["side"]),
+        kind=FillKind(r["kind"]),
+        qty=r["qty"],
+        price=r["price"],
+        closed_qty=r["closed_qty"],
+        fee=r["fee"],
+        fee_coin=r["fee_coin"],
+        maker=r["maker"],
+        no_plan=r["no_plan"],
+    )
+
+
 def _coins(raw: Mapping[str, Mapping[str, str | None]]) -> tuple[CoinBalance, ...]:
     return tuple(
         CoinBalance(
@@ -270,26 +292,7 @@ class PostgresAccountStore:
             f"where {' and '.join(where)} order by e.ts desc, e.exec_id desc limit %(limit)s",
             params,
         )
-        return [
-            StoredFill(
-                exec_id=r["exec_id"],
-                order_id=r["order_id"],
-                symbol=r["symbol"],
-                instrument_id=r["instrument_id"],
-                instrument=r["instrument"],
-                trade_plan_id=r["trade_plan_id"],
-                ts=r["ts"],
-                side=FillSide(r["side"]),
-                kind=FillKind(r["kind"]),
-                qty=r["qty"],
-                price=r["price"],
-                closed_qty=r["closed_qty"],
-                fee=r["fee"],
-                fee_coin=r["fee_coin"],
-                maker=r["maker"],
-            )
-            for r in rows
-        ]
+        return [stored_fill(r) for r in rows]
 
 
 def get_account_store() -> AccountStore:

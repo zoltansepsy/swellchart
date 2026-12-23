@@ -173,6 +173,7 @@ def test_journal_taken_then_closed(
     assert taken.status_code == 200
     assert taken.json()["status"] == "taken"
     assert taken.json()["journal"][0]["fill_price"] == 113.8
+    assert taken.json()["journal"][0]["from_fills"] is False
     closed = client.post(
         url, json={"taken": True, "exit_price": 125.0, "notes": "tp1"}, headers=trader
     )
@@ -267,6 +268,7 @@ def test_journal_bodies_are_validated(
         {"taken": True, "fill_price": 0},
         {"taken": True, "fill_price": -1},
         {"taken": True, "notes": "x" * 2001},
+        {"taken": True, "notes": "a\x00b"},
         {"taken": True, "extra": 1},
         {},
     ):

@@ -8,13 +8,14 @@ cannot open one, and no answer holds any part of a key. It never calls Bybit.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import AwareDatetime, BaseModel, ConfigDict, SecretStr
 
 from swellchart.account import checks
+from swellchart.account.freshness import sync_is_stale
 from swellchart.account.model import (
     StoredConnection,
     StoredFill,
@@ -36,7 +37,6 @@ from swellchart.env import Env, get_env
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["account"])
 
-STALE_AFTER = timedelta(minutes=15)
 LABEL_LENGTH = 60
 BAD_KEY = "Paste the API key exactly as Bybit shows it. Only system-generated keys work."
 NOT_SET_UP = "Bybit connection is not set up on the server yet"
@@ -194,6 +194,7 @@ class ExecutionOut(BaseModel):
     fee_coin: str
     maker: bool
     trade_plan_id: int | None
+    no_plan: bool  # said by the member to belong to none of their plans
 
 
 class ExecutionsOut(BaseModel):
@@ -234,9 +235,7 @@ def _connection(found: StoredConnection, now: datetime) -> ConnectionOut:
         margin_mode=found.margin_mode,
         last_sync_at=found.last_sync_at,
         failing_since=found.failing_since,
-        stale=found.status is not AccountStatus.OK
-        or found.last_sync_at is None
-        or now - found.last_sync_at > STALE_AFTER,
+        stale=sync_is_stale(found.status, found.last_sync_at, now),
         equity=None
         if snapshot is None
         else EquityOut(
@@ -313,6 +312,7 @@ def _execution(f: StoredFill) -> ExecutionOut:
         fee_coin=f.fee_coin,
         maker=f.maker,
         trade_plan_id=f.trade_plan_id,
+        no_plan=f.no_plan,
     )
 
 

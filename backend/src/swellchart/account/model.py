@@ -206,6 +206,7 @@ class StoredFill:
     fee: Decimal
     fee_coin: str
     maker: bool
+    no_plan: bool = False  # the member said it belongs to none of their plans
 
 
 @dataclass(frozen=True, slots=True)

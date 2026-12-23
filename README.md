@@ -219,6 +219,16 @@ changes or cancels an order. Only the global site (`api.bybit.com`) is supported
 Without the private key the worker logs `Bybit account sync off` and runs as before. A change of
 the sealing keys makes every member connect again.
 
+The fills of a plan's instrument are matched to the member's plans. `GET /matches` answers the
+proposed and confirmed matches with their fills and changes nothing; `POST /matches` names fills and
+says which plan they are the trade of (with the prices to keep in the journal), or that they belong
+to none (the screens come with #37).
+
+**Push the migration `20261223000500_journal_match.sql`, then merge.** It only adds columns and
+indexes, so the running version works with it, while the new API cannot serve `GET /plans` without
+it. If a later-numbered migration is already in the database, `supabase db push` needs
+`--include-all`.
+
 ### Turning it on
 
 1. Railway › worker › Settings › Networking: enable Static Outbound IPs, note **every** address and

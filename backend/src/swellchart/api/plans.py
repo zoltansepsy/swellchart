@@ -144,6 +144,7 @@ class JournalOut(BaseModel):
     exit_price: float | None
     notes: str | None
     created_at: datetime
+    from_fills: bool = False  # written by confirming a match, see /matches
 
 
 def _pair_out(p: Price2) -> PricePairOut:
@@ -289,6 +290,7 @@ class PlanOut(BaseModel):
                     exit_price=j.exit_price,
                     notes=j.notes,
                     created_at=j.created_at,
+                    from_fills=j.from_fills,
                 )
                 for j in journal
             ],
@@ -308,13 +310,18 @@ class PlanListOut(BaseModel):
     portfolio: PortfolioOut
 
 
+# Postgres stores no NUL character: refused here, not by the database.
+NO_NUL = r"^[^\x00]*$"
+Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000, pattern=NO_NUL)]
+
+
 class JournalIn(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     taken: bool
     fill_price: float | None = Field(default=None, gt=0)
     exit_price: float | None = Field(default=None, gt=0)
-    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None
+    notes: Notes | None = None
 
     @model_validator(mode="after")
     def _a_plan_not_taken_has_notes_only(self) -> Self:
@@ -326,14 +333,14 @@ class JournalIn(BaseModel):
         return self
 
 
-def _settings(store: UserSettingsStore, user_id: UUID) -> UserSettings:
+def member_settings(store: UserSettingsStore, user_id: UUID) -> UserSettings:
     try:
         return UserSettings.from_overrides(store.load_overrides(user_id))
     except PydanticValidationError:
         return UserSettings()
 
 
-def _guard(settings: UserSettings) -> Guard | None:
+def member_guard(settings: UserSettings) -> Guard | None:
     equity = settings.risk.account_equity_usd
     return Guard(equity, settings.risk.portfolio_risk_warning) if equity is not None else None
 
@@ -342,7 +349,7 @@ def _not_found() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, "Plan not found")
 
 
-def _one(
+def one_plan(
     plans: PlanStore,
     user_id: UUID,
     plan: StoredPlan | None,
@@ -384,7 +391,7 @@ def list_plans(
         user_id, statuses=status_, instrument_id=instrument_id, tf=tf, limit=limit
     )
     journals = plans.journal(user_id, [p.id for p in stored])
-    settings = _settings(users, user_id)
+    settings = member_settings(users, user_id)
     equity = settings.risk.account_equity_usd
     risk_usd = plans.portfolio_risk(user_id)
     limit_ = settings.risk.portfolio_risk_warning
@@ -408,7 +415,7 @@ def list_plans(
 def get_plan(
     member: UserDep, plans: PlanStoreDep, now: NowDep, calibrator: CalibratorDep, plan_id: int
 ) -> PlanOut:
-    return _one(plans, member.user_id, plans.get(member.user_id, plan_id), now, calibrator)
+    return one_plan(plans, member.user_id, plans.get(member.user_id, plan_id), now, calibrator)
 
 
 @router.post("/plans/{plan_id}/dismiss")
@@ -421,12 +428,12 @@ def dismiss_plan(
     plan_id: int,
 ) -> PlanOut:
     """Dismiss a proposed or armed plan; it is never proposed again."""
-    guard = _guard(_settings(users, member.user_id))
+    guard = member_guard(member_settings(users, member.user_id))
     try:
         plan = plans.dismiss(member.user_id, plan_id, guard)
     except PlanConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, exc.message) from exc
-    return _one(plans, member.user_id, plan, now, calibrator)
+    return one_plan(plans, member.user_id, plan, now, calibrator)
 
 
 @router.post("/plans/{plan_id}/journal")
@@ -446,7 +453,7 @@ def journal_plan(
     `key` is made by the browser, one per entry: a repeat stores nothing and returns the plan. It is
     a query parameter because `JournalIn` forbids unknown fields: a key in the body would make the
     previous API, which still runs for minutes beside a newer web app, refuse every entry."""
-    guard = _guard(_settings(users, member.user_id))
+    guard = member_guard(member_settings(users, member.user_id))
     try:
         plan = plans.add_journal(
             member.user_id,
@@ -460,4 +467,4 @@ def journal_plan(
         )
     except PlanConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, exc.message) from exc
-    return _one(plans, member.user_id, plan, now, calibrator)
+    return one_plan(plans, member.user_id, plan, now, calibrator)

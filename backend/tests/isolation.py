@@ -378,6 +378,13 @@ CASES: tuple[Case, ...] = (
         own=_own_positions,
     ),
     Case(("GET", "/executions"), _at("/executions"), other="own", shows=_marker),
+    Case(("GET", "/matches"), _at("/matches"), other="own", shows=_marker),
+    Case(
+        ("POST", "/matches"),
+        _at("/matches"),
+        body=lambda s: {"fills": [f"{s.marker}-fill"], "plan_id": s.plan_id, "fill_price": 103.8},
+        shows=_marker,
+    ),
     Case(
         ("PUT", "/account/key"),
         _at("/account/key"),
@@ -797,6 +804,21 @@ def seed_member(
             "kind, qty, price, fee, fee_coin, maker) "
             "values (%s, %s, %s, %s, %s, %s, 'buy', 'trade', 1, 100, 0.1, 'USDT', false)",
             [account_id, user_id, marker, marker, symbol, now],
+        )
+        # A fill on the plans' instrument, for the journal match.
+        conn.execute(
+            "insert into execution (account_id, user_id, exec_id, order_id, symbol, instrument_id, "
+            "ts, side, kind, qty, price, fee, fee_coin, maker) values (%s, %s, %s, %s, %s, %s, %s, "
+            "'buy', 'trade', 1, 103.8, 0.1, 'USDT', false)",
+            [
+                account_id,
+                user_id,
+                f"{marker}-fill",
+                f"{marker}-order",
+                symbol,
+                shared.instrument_id,
+                T0 + 41 * HOUR,
+            ],
         )
     return Seeded(
         user_id=user_id,

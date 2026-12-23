@@ -339,7 +339,8 @@ class AccountSession:
         for found, through in walking.walk(
             self._reader.fills, start, now, pages=lambda: self._reader.pages_read
         ):
-            self._stored(self._store.save_fills(self.ref, found, through, self._clock()))
+            complete = self._fills.complete(through)
+            self._stored(self._store.save_fills(self.ref, found, complete, self._clock()))
             self._fills.reached(through, now)
             reached, count = through, count + len(found)
         if reached < now:
