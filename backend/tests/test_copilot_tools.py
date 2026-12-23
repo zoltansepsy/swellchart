@@ -426,6 +426,7 @@ def test_a_late_market_says_so_in_every_market_tool(world: World) -> None:
     calls = [
         ("get_analysis_summary", {"instrument": "BTC@cme-continuous"}),
         ("list_gaps", {"instrument": "BTC@cme-continuous"}),
+        ("get_gap_stats", {"instrument": "BTC@cme-continuous"}),
         ("get_candles", {"instrument": "BTC@cme-continuous", "timeframe": "1m"}),
     ]
     for name, args in calls:

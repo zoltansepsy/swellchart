@@ -240,7 +240,7 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "get_gap_stats",
         "How often an instrument's gaps have filled (Kaplan–Meier): fill rates at 24 hours, 7, "
         "30 and 90 days and to date, with sample sizes, split by kind, tier and timeframe, and "
-        "the median time to fill.",
+        "the median time to fill." + _LATE,
         {"instrument": _STRING, "kind": _enum(*(k.value for k in GapKind))},
         ["instrument"],
     ),
@@ -458,7 +458,7 @@ def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:
             seconds = rate.pop("seconds", None)  # a fixed horizon is named by `horizon`
             if rate["horizon"] == "to_date" and seconds is not None:
                 rate["longest_followed"] = _duration(seconds)
-    return out
+    return _with_delay(ctx, i.instrument, out)
 
 
 def _duration(seconds: int) -> str:
