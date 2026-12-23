@@ -160,11 +160,12 @@ export function ChartLegend({
                 feedStale ? 'text-warning' : 'text-muted-foreground',
               )}
               title={
-                delay
-                  ? `This market's data arrives ${delay} late`
-                  : feedStale
-                    ? 'The data feed is stale'
-                    : STATUS_TITLE[stream]
+                [
+                  feedStale && 'The data feed is stale',
+                  delay && `This market's data arrives ${delay} late`,
+                ]
+                  .filter(Boolean)
+                  .join('. ') || STATUS_TITLE[stream]
               }
             >
               {feedStale && <AlertTriangle className="size-3" aria-hidden />}

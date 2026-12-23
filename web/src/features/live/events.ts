@@ -119,7 +119,12 @@ export function describeEvent(
     : EVENT_META[row.type].label
   const summary =
     str(row.payload.summary) ?? (row.type === 'plan' ? describePlanEvent(row.payload) : null)
-  if (summary) return { title, detail: summary + gapEventTime(row) }
+  if (summary) {
+    const when = gapEventTime(row)
+    // Real summaries end without a full stop.
+    const stop = when && !/[.!?]$/.test(summary) ? '.' : ''
+    return { title, detail: summary + stop + when }
+  }
   if (health) return { title, detail: nameFor(health.instrument) }
   const key = str(row.payload.instrument) ?? row.ref_id
   if (key) {

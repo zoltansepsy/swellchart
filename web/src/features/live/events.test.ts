@@ -127,13 +127,14 @@ describe('describeEvent for plans', () => {
 
 describe('describeEvent for gaps', () => {
   const at = '2026-12-01T02:11:00Z'
+  const summary = 'BTC@cme-continuous: weekend gap up of 2026-11-27 filled at 90,000.00 (BTCZ2026)'
   const gap = (payload: Record<string, unknown>): EventRow => ({
     id: 20,
     ts: '2026-12-01T10:11:00Z',
     type: 'gap',
     ref_id: '3',
     user_id: null,
-    payload: { summary: 'Gap.', ...payload },
+    payload: { summary, ...payload },
   })
 
   it.each([
@@ -142,12 +143,13 @@ describe('describeEvent for gaps', () => {
     ['formed', 'formed_at', 'Formed'],
   ])('says when a %s gap happened', (action, field, verb) => {
     const detail = describeEvent(gap({ action, [field]: at })).detail
-    expect(detail).toMatch(new RegExp(`^Gap\\. ${verb} 1 Dec \\d\\d:11\\.$`))
+    expect(detail).toContain(`(BTCZ2026). ${verb} `)
+    expect(detail).toMatch(/ 1 Dec \d\d:11\.$/)
   })
 
   it('adds nothing without a time or for another change', () => {
-    expect(describeEvent(gap({ action: 'filled' })).detail).toBe('Gap.')
-    expect(describeEvent(gap({ action: 'filled', filled_at: 'soon' })).detail).toBe('Gap.')
-    expect(describeEvent(gap({ action: 'revised', formed_at: at })).detail).toBe('Gap.')
+    expect(describeEvent(gap({ action: 'filled' })).detail).toBe(summary)
+    expect(describeEvent(gap({ action: 'filled', filled_at: 'soon' })).detail).toBe(summary)
+    expect(describeEvent(gap({ action: 'revised', formed_at: at })).detail).toBe(summary)
   })
 })

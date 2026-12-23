@@ -256,7 +256,10 @@ describe('ChartLegend with late data', () => {
 
   it('says it beside Stale too', () => {
     renderLegend({ feedStale: true })
-    expect(screen.getByText('Stale · about 8 h late')).toBeInTheDocument()
+    expect(screen.getByText('Stale · about 8 h late')).toHaveAttribute(
+      'title',
+      "The data feed is stale. This market's data arrives about 8 h late",
+    )
   })
 
   it('leaves it out in a replay', () => {
