@@ -27,7 +27,7 @@ from swellchart.account.client import (
 from swellchart.account.errors import BybitError
 from swellchart.account.route import DirectRoute
 from swellchart.account.seal import ApiKey
-from tests.bybit_fakes import KEY, NOW, SECRET, FakeBybit, Sleeps, error, ok, reader
+from tests.bybit_fakes import KEY, NOW, SECRET, FakeBybit, FakeRoute, Sleeps, error, ok, reader
 
 INFO = "/v5/account/info"
 HOST = "bybit.invalid"  # what `no_real_bybit` sets
@@ -100,6 +100,22 @@ def test_the_client_has_no_other_way_out() -> None:
     real = BybitReader(ApiKey(KEY, SECRET), CallGate(), clock=lambda: NOW, route=DirectRoute())
     assert real._http._mounts == {}
     assert isinstance(real._http._transport, ReadOnlyTransport)
+
+
+def test_a_route_that_is_not_up_signs_sends_and_takes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorder, fake = Recorder(monkeypatch), FakeBybit()
+    route = FakeRoute(fake)
+    route.up = False
+    waits: list[float] = []
+    gate = CallGate(spacing=5, clock=lambda: 0.0, sleep=waits.append)
+    bybit = reader(fake, gate=gate, route=route)
+    for _ in range(2):
+        with pytest.raises(BybitError) as caught:
+            bybit.wallet()
+        assert caught.value.kind == "relay"
+    assert (recorder.queries, fake.requests, waits) == ([], [], [])
 
 
 @pytest.mark.parametrize("path", REFUSED)

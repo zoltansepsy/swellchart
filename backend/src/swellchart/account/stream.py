@@ -90,6 +90,11 @@ def _open(route: Route) -> ClientConnection:
     return connection
 
 
+def try_stream(route: Route) -> None:
+    """The handshake without a key: whether the way to the stream works."""
+    _open(route).close()
+
+
 class PrivateStream:
     def __init__(
         self,

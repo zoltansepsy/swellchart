@@ -17,7 +17,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Final
 from urllib.parse import urlencode
 
@@ -178,6 +178,34 @@ def _open_http(route: Route) -> httpx.Client:
     )
 
 
+def _millis(nanos: object) -> int | None:
+    """Bybit's `timeNano` in milliseconds; None when it is not one."""
+    if isinstance(nanos, str) and re.fullmatch(r"[0-9]{16,22}", nanos):
+        return int(nanos) // 1_000_000
+    return None
+
+
+def server_time(route: Route) -> datetime:
+    """Bybit's public time through `route`, unsigned: whether the way there works."""
+    path = "/v5/market/time"
+    millis: int | None = None
+    with _open_http(route) as http:
+        request = http.build_request("GET", f"https://{HOST.rest}{path}")
+        check_allowed(request, PUBLIC_PATHS)
+        try:
+            response = http.send(request)
+            code, result = _envelope(response)
+            if response.status_code == 200 and code == 0 and result is not None:
+                millis = _millis(result.get("timeNano"))
+        except ForbiddenCall:
+            raise
+        except Exception as error:
+            log.warning("Bybit %s: %s", path, type(error).__name__)
+    if millis is None:
+        raise BybitError("unavailable", path)
+    return datetime.fromtimestamp(millis / 1000, UTC)
+
+
 class BybitReader:
     """One account's reads. Its own HTTP client, so members never share cookies or connections."""
 
@@ -303,6 +331,10 @@ class BybitReader:
         request = self._http.build_request("GET", url)
         # Before the key is touched, and on what will be sent: not on the string passed in.
         check_allowed(request, SIGNED_PATHS if signed else PUBLIC_PATHS)
+        # Before a slot is taken or anything signed: nothing waits for a call that cannot be made.
+        if not self._route.ready():
+            log.warning("Bybit %s: the relay is down", path)
+            raise BybitError("relay", path)
         self._gate.wait()
         if signed:
             request.headers.update(
@@ -346,12 +378,11 @@ class BybitReader:
         return None
 
     def _correct_clock(self) -> None:
-        result = self._attempt("/v5/market/time", "", signed=False)
-        nanos = result.get("timeNano")
-        if not (isinstance(nanos, str) and re.fullmatch(r"[0-9]{16,22}", nanos)):
+        millis = _millis(self._attempt("/v5/market/time", "", signed=False).get("timeNano"))
+        if millis is None:
             raise BybitError("unexpected", "timeNano")
         self._offset_ms = 0
-        self._offset_ms = int(nanos) // 1_000_000 - self.now_ms()
+        self._offset_ms = millis - self.now_ms()
 
     # Pages ----------------------------------------------------------------------------------------
 
