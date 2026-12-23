@@ -37,6 +37,20 @@ describe('alert labels', () => {
     for (const type of types) expect(alertTypeLabel(type)).toBeTruthy()
   })
 
+  it.each<[AlertType, string]>([
+    ['account_key', 'Bybit key refused'],
+    ['account_key_expiry', 'Bybit key expiring'],
+    ['account_sync_failing', 'Bybit sync failing'],
+    ['account_margin_mode', 'Margin mode'],
+    ['position_no_stop', 'Position without a stop'],
+    ['position_near_liquidation', 'Near liquidation'],
+  ])('names %s and says why it was dropped', (type, label) => {
+    expect(alertTypeLabel(type)).toBe(label)
+    expect(alertStatusText(item({ type, status: 'expired', reason: 'outdated' }), now)).toBe(
+      'Dropped: no longer true',
+    )
+  })
+
   it.each<[Partial<AlertItem>, string]>([
     [{ status: 'sent', sent_at: new Date(2026, 11, 22, 14, 5).toISOString() }, 'Sent 14:05'],
     [{ status: 'sending' }, 'Sending'],

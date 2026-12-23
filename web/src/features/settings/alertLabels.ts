@@ -13,7 +13,23 @@ const TYPES: Record<AlertType, string> = {
   feed_recovered: 'Feed recovered',
   test: 'Test',
   daily_brief: 'Daily brief',
+  account_key: 'Bybit key refused',
+  account_key_expiry: 'Bybit key expiring',
+  account_sync_failing: 'Bybit sync failing',
+  account_margin_mode: 'Margin mode',
+  position_no_stop: 'Position without a stop',
+  position_near_liquidation: 'Near liquidation',
 }
+
+/** Dropped as outdated, these stopped being true; for the others, the feed changed again. */
+const ACCOUNT_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
+  'account_key',
+  'account_key_expiry',
+  'account_sync_failing',
+  'account_margin_mode',
+  'position_no_stop',
+  'position_near_liquidation',
+])
 
 export const alertTypeLabel = (type: AlertType): string => TYPES[type]
 
@@ -41,7 +57,10 @@ export function alertStatusText(item: AlertItem, now: Date): string {
       if (item.reason === 'not_linked') return 'Not delivered: no linked chat'
       return 'Not delivered'
     case 'expired':
-      if (item.reason === 'outdated') return 'Dropped: the feed changed again'
+      if (item.reason === 'outdated')
+        return ACCOUNT_TYPES.has(item.type)
+          ? 'Dropped: no longer true'
+          : 'Dropped: the feed changed again'
       if (item.reason === 'too_old') return 'Dropped: not sent within 24 hours'
       return 'Dropped: the data feed stayed stale'
   }

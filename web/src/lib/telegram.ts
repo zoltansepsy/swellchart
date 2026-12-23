@@ -15,6 +15,12 @@ export type AlertType =
   | 'feed_recovered'
   | 'test'
   | 'daily_brief'
+  | 'account_key'
+  | 'account_key_expiry'
+  | 'account_sync_failing'
+  | 'account_margin_mode'
+  | 'position_no_stop'
+  | 'position_near_liquidation'
 
 export type AlertStatus = 'pending' | 'sending' | 'sent' | 'suppressed' | 'failed' | 'expired'
 
