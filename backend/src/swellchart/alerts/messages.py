@@ -274,6 +274,8 @@ ACCOUNT_REASONS: dict[AccountReason, str] = {
     AccountReason.RATE_LIMITED: "Bybit is refusing requests because there are too many. "
     "Swellchart keeps trying.",
     AccountReason.UNAVAILABLE: "Bybit cannot be reached. Swellchart keeps trying.",
+    AccountReason.RELAY_DOWN: "Swellchart's fixed connection to Bybit is down. Nothing is "
+    "wrong with your key. Swellchart keeps trying.",
     AccountReason.CLOCK: "Bybit refuses the server's time. Swellchart keeps trying.",
     AccountReason.UNEXPECTED_ANSWER: "Bybit's answer could not be read. Swellchart keeps trying.",
 }

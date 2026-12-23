@@ -105,6 +105,7 @@ TABLE: dict[str, tuple[AccountStatus, AccountReason, int]] = {
     "busy": (FAILING, AccountReason.RATE_LIMITED, 2),
     "banned": (FAILING, AccountReason.RATE_LIMITED, 2),
     "unavailable": (FAILING, AccountReason.UNAVAILABLE, 2),
+    "relay": (FAILING, AccountReason.RELAY_DOWN, 2),
     "clock": (FAILING, AccountReason.CLOCK, 2),
     "unexpected": (FAILING, AccountReason.UNEXPECTED_ANSWER, 2),
 }

@@ -416,6 +416,20 @@ def test_a_failing_sync_is_reported_once_and_recovers(
     )
 
 
+def test_a_relay_outage_is_stored_and_reported_once(
+    pool: ConnectionPool, store: PostgresAccountSyncStore, user: UUID
+) -> None:
+    ref = connect(pool, store, user, at=NOW - 20 * MINUTE)
+    down = (AccountStatus.FAILING, AccountReason.RELAY_DOWN)
+    store.problem(ref, *down, NOW - 5 * MINUTE)
+    assert account(pool, user, "status, reason") == ("failing", "relay_down")
+
+    store.report_overdue(ref, NOW)
+    store.report_overdue(ref, NOW)
+    [report] = events(pool, user, "sync_failing")
+    assert report["reason"] == "relay_down"
+
+
 def test_a_blocked_account_is_not_reported_as_failing(
     pool: ConnectionPool, store: PostgresAccountSyncStore, user: UUID
 ) -> None:
