@@ -98,6 +98,8 @@ export function ScenariosScreen({
           <TimeframePicker />
           <p className="text-xs text-muted-foreground">
             Bars show relative likelihood among current counts, not probabilities.
+            {all?.some((s) => s.calibrated) &&
+              ' “Calibrated” is measured on past counts, with their number (n).'}
           </p>
         </header>
 

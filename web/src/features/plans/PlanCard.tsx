@@ -33,6 +33,7 @@ import { PlanActions, PlanJournal } from '@/features/plans/PlanJournal'
 import { RiskRuler } from '@/features/plans/RiskRuler'
 import { chartInstrumentFor, useShowPlanOnChart } from '@/features/plans/showOnChart'
 import { useNow } from '@/features/plans/useNow'
+import { CalibratedText } from '@/features/scenarios/Calibrated'
 import { likelihoodText, patternName } from '@/features/scenarios/format'
 import { formatBasis } from '@/features/scenarios/notation'
 import { WaveText } from '@/features/scenarios/WaveText'
@@ -184,6 +185,12 @@ export function PlanCard({
           View count
         </Button>
       </div>
+
+      {scenario.calibrated && ['proposed', 'armed', 'taken'].includes(plan.status) && (
+        <p className="text-xs text-muted-foreground">
+          <CalibratedText figure={scenario.calibrated} />
+        </p>
+      )}
 
       <RiskRuler plan={plan} decimals={decimals} />
 

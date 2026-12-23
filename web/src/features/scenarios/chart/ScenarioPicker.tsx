@@ -5,6 +5,7 @@ import { useId } from 'react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
+import { CalibratedText } from '@/features/scenarios/Calibrated'
 import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
 import { RankBadge } from '@/features/scenarios/RankBadge'
@@ -140,8 +141,9 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
               <Info aria-hidden />
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-56 p-2 text-xs">
+          <PopoverContent className="flex w-56 flex-col gap-1.5 p-2 text-xs">
             Relative likelihood among current counts, not a probability.
+            {highlighted?.calibrated && <CalibratedText figure={highlighted.calibrated} />}
           </PopoverContent>
         </Popover>
       </div>
@@ -157,6 +159,12 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
             {hasLevel(highlighted.invalidation.price) ? 'Inv ' : 'Inv: '}
             {levelText(highlighted.invalidation.price, decimals)}
           </span>
+          {highlighted.calibrated && (
+            <span className="price text-muted-foreground">
+              {' · '}calibrated {Math.round(highlighted.calibrated.probability * 100)}%, n{' '}
+              {highlighted.calibrated.sample_size.toLocaleString('en-US')}
+            </span>
+          )}
         </p>
       )}
     </div>

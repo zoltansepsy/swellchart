@@ -1,3 +1,4 @@
+import { withFigure } from '@/test/calibrationFixtures'
 import type { Plan } from '@/lib/plans'
 import { PlanCard } from '@/features/plans/PlanCard'
 import { PlanDetails } from '@/features/plans/PlanDetails'
@@ -46,3 +47,6 @@ export const JournalForm = meta.story({ render: () => <Frame plan={fixturePlan()
 export const Thrust = meta.story({ render: () => <Frame plan={fixtureThrustPlan()} /> })
 export const ThrustArmed = meta.story({ render: () => <Frame plan={fixtureArmedThrustPlan()} /> })
 export const NotFound = meta.story({ render: () => <Frame /> })
+export const Calibrated = meta.story({
+  render: () => <Frame plan={withFigure(fixturePlan())} />,
+})

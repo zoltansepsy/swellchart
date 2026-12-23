@@ -17,6 +17,7 @@ import {
   triggerWord,
 } from '@/features/scenarios/format'
 import { useLastClose } from '@/features/scenarios/lastClose'
+import { CalibratedText } from '@/features/scenarios/Calibrated'
 import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
 import { formatBasis } from '@/features/scenarios/notation'
 import { RankBadge } from '@/features/scenarios/RankBadge'
@@ -123,6 +124,14 @@ export function ScenarioDetails({ id }: { id: string }) {
         <p className="text-xs text-muted-foreground">
           Relative likelihood among current counts, not a probability.
         </p>
+        {s.calibrated && (
+          <div className="mt-1 flex flex-col gap-0.5">
+            <h5 className="text-xs font-medium">Calibrated probability</h5>
+            <p className="text-xs">
+              <CalibratedText figure={s.calibrated} />
+            </p>
+          </div>
+        )}
       </section>
 
       <section aria-labelledby="scenario-invalidation" className="flex flex-col gap-1">
