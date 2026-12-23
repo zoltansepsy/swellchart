@@ -44,6 +44,14 @@ class Env(BaseSettings):
     # The web app's origin, for the links in alerts (https://app.example.com). The worker only.
     web_app_url: str | None = None
 
+    # Bybit account sync (M9, `swellchart.account`). The pair comes from `swellchart-admin bybit
+    # keygen`. The API seals members' keys with the public value; only the worker opens them with
+    # the private one, which the API must never have. Unset or empty: that half is off.
+    bybit_key_seal_public_key: str | None = None
+    bybit_key_seal_private_key: SecretStr | None = None
+    # API only: the worker's static outbound addresses (a JSON list), for members' IP binding.
+    worker_outbound_ips: list[str] = Field(default_factory=list)
+
     # Dead-man's-switch URL the worker pings every minute (for example Healthchecks.io).
     healthcheck_ping_url: str | None = None
 

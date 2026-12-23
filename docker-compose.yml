@@ -10,6 +10,8 @@ services:
       SUPABASE_URL: http://host.docker.internal:54321
       # Tokens are issued for the address the browser uses, not the container's.
       SUPABASE_JWT_ISSUER: http://127.0.0.1:54321/auth/v1
+      # Both read the same .env; only the worker may hold the key that opens members' exchange keys.
+      BYBIT_KEY_SEAL_PRIVATE_KEY: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["8000:8000"]
 
