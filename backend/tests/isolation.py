@@ -156,9 +156,10 @@ class Seeded:
     symbol: str  # of their open Bybit position
 
     def traces_in(self, text: str) -> list[str]:
-        """What in `text`, an answer everyone gets, gives this member away: who they are, and
-        their money (also as it reads in a sentence)."""
-        found = [v for v in (self.marker, self.email, str(self.user_id)) if v in text]
+        """What in `text`, an answer everyone gets, gives this member away: who they are, the
+        symbol of their position and their money (also as it reads in a sentence)."""
+        own = (self.marker, self.email, str(self.user_id), self.symbol)
+        found = [v for v in own if v in text]
         for amount in (self.equity, self.risk):
             for shown in (str(int(amount)), f"{int(amount):,}"):
                 # As a whole number: a price of 11110 does not hold a risk of 1111.
