@@ -326,3 +326,23 @@ def test_other_positions_give_no_setups() -> None:
     assert detect(snapshot(IMP, UP, [100, 110, 104, 125, 118, 130], in_progress=False)) == []
     assert detect(snapshot(IMP, UP, [100, 105])) == []  # wave 1 in progress
     assert FINER[Sensitivity.COARSE] is Sensitivity.MEDIUM
+
+
+def test_a_stored_zone_at_or_below_zero_is_no_target_of_a_short() -> None:
+    # Snapshots stored before 0.4.1 can hold such zones.
+    zones = [zone(100, 104), zone(-5, 3), zone(0, 2)]
+    s = snapshot(ZZ, DOWN, [130, 110, 120, 118], targets=zones)
+    fine = finer(T0 + 2 * HOUR, [(116, L)], (118, H))
+    st = only(detect(s, fine=fine, last_close=117.0), SetupType.WAVE_C, EntryKind.STOP)
+    assert st is not None
+    assert st.side is Side.SHORT
+    assert st.targets == (zone(100, 104),)
+
+
+def test_a_projection_at_or_below_zero_does_not_end_a_correction() -> None:
+    # A 130 → 10, B to 20: every projection of C (20 - r × 120) is below zero. A cluster width of
+    # 100 (ATR 200) reaches from C's end at 5 to the one at -54.
+    s = snapshot(ZZ, DOWN, [130, 10, 20, 5], in_progress=False, status=ScenarioStatus.COMPLETED)
+    fine = finer(T0 + 3 * HOUR, [(12, H)], (8, L))
+    got = detect(s, fine=fine, last_close=9.0, atr=200.0)
+    assert only(got, SetupType.END_OF_CORRECTION, EntryKind.STOP) is None

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from decimal import Decimal
 from typing import Any
@@ -109,39 +110,43 @@ def test_risk_within_cap(case: tuple[SizingInputs, PerpSpec]) -> None:
     assert r.risk_pct <= HARD_RISK_CAP * (1 + 1e-9)
 
 
+def _at_tier_limit(equity_usd: float) -> tuple[SizingInputs, PerpSpec]:
+    """A position of tier 1's limit, a rounding error above it (50000.00000000001)."""
+    inputs = SizingInputs(
+        side=Side.LONG,
+        entry=1000.0000000000001,
+        stop=996.0937500000001,
+        equity_usd=equity_usd,
+        risk_per_trade=0.015625,
+        risk_per_trade_cap=0.015625,
+        max_leverage=5.0,
+        margin_budget_per_trade=0.5,
+        liquidation_safety_multiple=1.0,
+        fee_per_side=0.0,
+        slippage=0.0,
+        funding_rate=0.0,
+        holding_hours=0.0,
+    )
+    return inputs, HIGH_MMR_SPEC
+
+
 @PROP
 @given(_cases())
-# A position of exactly tier 1's limit, a rounding error above it (50000.00000000001).
-@example(
-    (
-        SizingInputs(
-            side=Side.LONG,
-            entry=1000.0000000000001,
-            stop=996.0937500000001,
-            equity_usd=20_000.0,
-            risk_per_trade=0.015625,
-            risk_per_trade_cap=0.015625,
-            max_leverage=5.0,
-            margin_budget_per_trade=0.5,
-            liquidation_safety_multiple=1.0,
-            fee_per_side=0.0,
-            slippage=0.0,
-            funding_rate=0.0,
-            holding_hours=0.0,
-        ),
-        HIGH_MMR_SPEC,
-    )
-)
+# Sized to the limit and rounded up over it (tier 1), and the same notional from a hair more
+# equity, which is tier 2.
+@example(_at_tier_limit(20_000.0))
+@example(_at_tier_limit(math.nextafter(20_000.0, 1e9)))
 def test_liquidation_beyond_the_stop_by_the_safety_multiple(
     case: tuple[SizingInputs, PerpSpec],
 ) -> None:
     inputs, spec = case
     r = _size(inputs, spec)
     k = inputs.liquidation_safety_multiple
-    # A position sized to a tier's limit can come out a rounding error above it.
-    tier = spec.tier_for(r.notional_usd * (1 - 1e-9))
+    # A rounding error above a tier's limit, the position can be in either of the two tiers.
+    n = r.notional_usd
+    near = (spec.tier_for(n * (1 - 1e-9)), spec.tier_for(n))
+    tier = next((t for t in near if t is not None and t.tier_id == r.risk_tier), None)
     assert tier is not None
-    assert r.risk_tier == tier.tier_id
     assert r.liquidation_price == pytest.approx(
         liquidation_price(r.side, r.entry, r.leverage, tier.maintenance_margin_rate)
     )
