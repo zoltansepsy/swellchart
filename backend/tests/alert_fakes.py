@@ -415,7 +415,7 @@ class MemoryAlertStore:
         ]
         for r in mine:
             if r.status is AlertStatus.PENDING:
-                r.status, r.reason = AlertStatus.SUPPRESSED, AlertReason.DUPLICATE
+                r.status, r.reason = AlertStatus.EXPIRED, AlertReason.OUTDATED
         delivered: dict[AlertType, datetime] = {}
         for r in mine:
             at = r.sent_at or r.claimed_at

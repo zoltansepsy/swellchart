@@ -324,7 +324,8 @@ def admin_messages(store: MemoryAlertStore, events: dict[int, str], until: int) 
 
 def test_a_short_gap_sends_nothing(store: MemoryAlertStore) -> None:
     assert admin_messages(store, {0: "stale", 28: "live"}, until=600) == []
-    assert statuses(store, ADMIN_ID) == [SUPPRESSED, SUPPRESSED]
+    # "Stale" was still waiting when the feed came back; "live again" then has nothing to follow.
+    assert statuses(store, ADMIN_ID) == [(AlertStatus.EXPIRED, AlertReason.OUTDATED), SUPPRESSED]
 
 
 def test_an_outage_is_reported_after_the_grace_and_then_its_end(store: MemoryAlertStore) -> None:

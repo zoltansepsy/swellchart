@@ -326,7 +326,7 @@ def _insert_drafts(
 def _feed_draft(conn: Connection[Any], d: AlertDraft, now: datetime) -> tuple[AlertDraft, bool]:
     feed = [t.value for t in FEED_ALERTS]
     conn.execute(
-        "update alert set status = 'suppressed', reason = 'duplicate' "
+        "update alert set status = 'expired', reason = 'outdated' "
         "where user_id = %s and ref_id = %s and type = any(%s) and status = 'pending'",
         [d.user_id, d.ref_id, feed],
     )

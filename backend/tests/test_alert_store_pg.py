@@ -472,7 +472,7 @@ def test_a_gap_shorter_than_the_grace_sends_nothing(world: World) -> None:
         d = draft(world.admin, key=kind.value, event_id=e, ref_id="F", type=kind)
         world.store.commit_events([e], [replace(d, deliver_after=deliver)], at)
     assert world.store.claim_due(NOW + timedelta(minutes=10), 10) == []
-    assert statuses(world, world.admin) == [("suppressed", "duplicate")] * 2
+    assert statuses(world, world.admin) == [("expired", "outdated"), ("suppressed", "duplicate")]
 
 
 def test_proximity_fired_comes_with_each_users_settings(world: World) -> None:

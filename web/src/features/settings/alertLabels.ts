@@ -33,6 +33,8 @@ export function alertStatusText(item: AlertItem, now: Date): string {
         return `Waiting until ${formatClock(item.deliver_after, now)}`
       return 'Sending'
     case 'suppressed':
+      // "Live again" is only sent to someone who was told "stale".
+      if (item.type === 'feed_recovered') return 'Not sent: you were not told the feed was stale'
       return 'Not sent: same alert within your repeat window'
     case 'failed':
       if (item.reason === 'chat_blocked') return 'Not delivered: chat blocked'
