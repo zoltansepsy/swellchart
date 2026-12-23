@@ -122,7 +122,7 @@ export function useOlderFills() {
 }
 
 /** Who is signed in. An answer that arrives after this changed belongs to someone else. */
-const signedIn = (client: QueryClient) => client.getQueryData<Me>(queryKeys.me)?.user_id
+export const signedIn = (client: QueryClient) => client.getQueryData<Me>(queryKeys.me)?.user_id
 
 async function cacheStatus(client: QueryClient, answer: Account) {
   await client.cancelQueries({ queryKey: accountKeys.status }) // a poll from before the save
@@ -184,6 +184,10 @@ export function useDisconnect() {
       )
       client.removeQueries({ queryKey: accountKeys.positions })
       client.removeQueries({ queryKey: accountKeys.fills })
+      // The fills are deleted with the account, so no trade can be confirmed any more, and the
+      // plans lose what was worked out from it.
+      client.removeQueries({ queryKey: queryKeys.matches })
+      void client.invalidateQueries({ queryKey: queryKeys.plans })
     },
   })
 }

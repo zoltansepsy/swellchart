@@ -64,6 +64,19 @@ describe('an answer that arrives after the user has changed', () => {
   })
 })
 
+describe('a disconnect', () => {
+  it('drops the matches and reads the plans again', async () => {
+    fakeApi({ 'DELETE /account': [204] })
+    const { client, result } = hook(useDisconnect)
+    client.setQueryData(accountKeys.status, connected())
+    client.setQueryData([...queryKeys.matches, 'list'], { matches: [] })
+    client.setQueryData([...queryKeys.plans, 'one', '1'], { id: 1 })
+    await act(() => result.current.mutateAsync())
+    expect(client.getQueryData([...queryKeys.matches, 'list'])).toBeUndefined()
+    expect(client.getQueryState([...queryKeys.plans, 'one', '1'])?.isInvalidated).toBe(true)
+  })
+})
+
 const page = (ids: number[], next: string | null) => ({
   executions: ids.map((i) => fill({ exec_id: `e-${i}`, ts: ago((100 - i) * 60_000) })),
   next,

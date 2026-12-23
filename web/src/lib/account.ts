@@ -120,6 +120,8 @@ export interface Fill {
   fee_coin: string
   maker: boolean
   trade_plan_id: number | null
+  /** The member said it belongs to none of their plans. Absent from an older API. */
+  no_plan?: boolean
 }
 
 export interface FillPage {

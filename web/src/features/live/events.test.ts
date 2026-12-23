@@ -39,7 +39,7 @@ describe('isEventRow', () => {
 
 describe('account events', () => {
   it('refresh the account and are not listed in the tray', () => {
-    expect(EVENT_INVALIDATES.account).toEqual([['account']])
+    expect(EVENT_INVALIDATES.account).toEqual([['account'], ['matches']])
     expect(inTray(row({ type: 'account' }))).toBe(false)
     expect(inTray(row({ type: 'alert' }))).toBe(true)
   })
@@ -49,7 +49,7 @@ describe('EVENT_INVALIDATES', () => {
   it('maps each type to its query roots', () => {
     expect(EVENT_INVALIDATES.scenario).toEqual([['scenarios'], ['analysis']])
     expect(EVENT_INVALIDATES.gap).toEqual([['gaps'], ['analysis']])
-    expect(EVENT_INVALIDATES.plan).toEqual([['plans']])
+    expect(EVENT_INVALIDATES.plan).toEqual([['plans'], ['matches']])
     expect(EVENT_INVALIDATES.alert).toEqual([['alerts']])
     expect(EVENT_INVALIDATES.health).toEqual([['instruments']])
     // Not the roots: the curve and the estimate must not refetch with every progress event.

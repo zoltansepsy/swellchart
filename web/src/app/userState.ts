@@ -1,11 +1,13 @@
 import { useCopilot } from '@/stores/copilot'
 import { useLive } from '@/stores/live'
+import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
 
 /** UI state that came from one user's data; dropped when another user signs in. */
 export function resetUserScopedState() {
   useLive.getState().reset()
   useCopilot.getState().reset()
+  useMatchReview.getState().close()
   useUi.getState().clearSelection()
   useUi.setState({
     scenarioOrder: [],
