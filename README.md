@@ -7,6 +7,8 @@ orders. The analysis is shared; each user's settings, plans, journal and alerts 
 
 - Design: [docs/technical-specification.md](docs/technical-specification.md)
 - Assumptions and decisions: [docs/decisions.md](docs/decisions.md)
+- Release, backup and restore, and what to do when something is wrong: [docs/runbook.md](docs/runbook.md)
+- What v1 still needs: [docs/definition-of-done.md](docs/definition-of-done.md)
 
 ## Layout
 
@@ -676,7 +678,18 @@ The same checks run in CI (`.github/workflows/ci.yml`):
   && corepack pnpm test && corepack pnpm build && corepack pnpm build-storybook --quiet)
 (cd web && corepack pnpm visual:docker)   # screenshots, in the Playwright image CI uses (Docker)
 supabase db start && supabase db lint --schema public,private --level warning --fail-on error
+(cd web && corepack pnpm e2e)             # the whole app, needs `supabase start` (below)
 ```
+
+### End-to-end run
+
+`pnpm e2e` builds the web app against the local Supabase, starts that build and the API, and runs
+`web/e2e` in Playwright's Chromium (`pnpm exec playwright install chromium` once): invitation,
+first sign-in with TOTP, settings, a plan from live event to closed journal, removal. It needs
+`supabase start` (the database alone is not enough: sign-in and Realtime are used). It writes
+synthetic candles and accounts `e2e-*@example.com` to the local database
+(`backend/tests/e2e_seed.py`, which refuses any other) and removes them afterwards. No exchange,
+model or Telegram is called. Local Supabase limits sign-ins to 30 per 5 minutes, so do not loop it.
 
 The repository tests (`backend/tests/test_*_pg.py`) need a database and are skipped
 without one. With `supabase db start` running, and the pgTAP tests alongside:
@@ -735,4 +748,4 @@ performance" story (`window.__gridBench.run({ mode })`). Numbers are in `docs/de
 
 Add a migration with `supabase migration new <name>`, apply it locally with `supabase db reset`, and
 keep `backend/src/swellchart/domain.py` in step with any changed check constraint. Push to the hosted
-project with `supabase db push`.
+project as the [runbook](docs/runbook.md#release) says (plain `supabase db push` is local).
