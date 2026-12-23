@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import math
 import random
 import threading
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -13,14 +15,16 @@ from uuid import uuid4
 
 import pytest
 
+from swellchart.account import parse
 from swellchart.account.client import CallGate
-from swellchart.account.model import AccountRef
+from swellchart.account.model import AccountRef, Fill
 from swellchart.account.session import AccountSession, next_round
 from swellchart.account.stream import StreamError
 from swellchart.domain import AccountReason, AccountStatus
 from tests.account_fakes import FakeStream, MemorySyncStore
 from tests.bybit_fakes import (
     ACCOUNT_INFO,
+    EXECUTION,
     KEY,
     NOW,
     POSITION,
@@ -317,3 +321,116 @@ def test_run_stops_when_asked_and_closes() -> None:
     world.session.step = step  # type: ignore[method-assign]
     world.session.run(stop)
     assert world.stream.closed
+
+
+class Executions:
+    """The fills of a busy account, filtered by time and paged by a hundred."""
+
+    def __init__(self, world: World, fills: list[Fill]) -> None:
+        self.world, self.fills = world, fills
+        world.reader.fills = self.read  # type: ignore[method-assign]
+
+    def read(self, start: datetime, end: datetime, max_pages: int) -> list[Fill] | None:
+        found = [f for f in self.fills if start <= f.ts <= end]
+        needed = max(1, math.ceil(len(found) / 100))
+        self.world.reader.pages_read += min(needed, max_pages)
+        return None if needed > max_pages else found
+
+
+@pytest.mark.parametrize(
+    ("count", "over"),
+    [
+        (4_000, timedelta(minutes=10)),
+        (4_000, timedelta(hours=1)),
+        (2_500, timedelta(seconds=50)),
+    ],
+)
+def test_a_busy_hour_does_not_stop_the_fills(
+    caplog: pytest.LogCaptureFixture, count: int, over: timedelta
+) -> None:
+    caplog.set_level(logging.INFO)
+    one = parse.fill(EXECUTION)
+    assert one is not None
+    burst = NOW - timedelta(minutes=20)
+    fills = [replace(one, exec_id=str(n), ts=burst - over * n / count) for n in range(count)]
+    after = [
+        replace(one, exec_id=f"later{n}", ts=NOW + timedelta(minutes=n)) for n in range(0, 20, 5)
+    ]
+    world = World()
+    world.stream.refuse = [StreamError("connect")] * 100  # full rounds only
+    Executions(world, fills + after)
+    world.step(5)
+    for _ in range(5):
+        world.next_full()
+    stored = {f.exec_id for found in world.store.named("fills") for f in found}
+    assert stored == {f.exec_id for f in fills + after}
+    assert world.store.fills_through is not None
+    assert world.now - world.store.fills_through < timedelta(seconds=5)
+    assert str(KEY) not in caplog.text
+
+
+def test_a_walk_that_ends_short_says_so_with_counts_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    one = parse.fill(EXECUTION)
+    assert one is not None
+    world = World()
+    Executions(
+        world,
+        [replace(one, exec_id=str(n), ts=NOW - timedelta(seconds=n * 5)) for n in range(12_000)],
+    )
+    world.step(5)
+    assert "more to read in the next round" in caplog.text
+    assert one.order_id not in caplog.text
+
+
+def test_a_fee_rate_that_cannot_be_read_fails_nothing_else(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    world = World()
+    world.fail("/v5/account/fee-rate", *[error(10005)] * 20)
+    world.start()
+    assert world.store.named("problem") == []
+    assert "fee rate not read" in caplog.text
+    reads = world.fake.paths.count(WALLET)
+    world.stream.changes = [True]
+    world.session.listen(1)
+    world.step(5)
+    assert world.fake.paths.count(WALLET) == reads + 1  # stream messages are still followed
+    assert world.next_full() > 240
+    asked = world.fake.paths.count("/v5/account/fee-rate")
+    for _ in range(3):
+        world.next_full()
+    assert world.fake.paths.count("/v5/account/fee-rate") > asked  # tried again within the hour
+    world.fake.script.clear()
+    for _ in range(4):
+        world.next_full()
+    assert world.store.named("fees")
+
+
+def without_a_stop() -> World:
+    world = World()
+    world.fake.pages["/v5/position/list"] = {"USDT": [[POSITION | {"stopLoss": ""}]]}
+    world.fake.pages["/v5/order/realtime"] = {"USDT": [[]]}
+    world.stream.refuse = [StreamError("connect")] * 100
+    world.step(5)
+    return world
+
+
+def test_a_stop_set_meanwhile_is_read_before_no_stop_is_said() -> None:
+    world = without_a_stop()
+    world.fake.pages["/v5/position/list"] = {"USDT": [[POSITION]]}  # set seconds later
+    reads = world.fake.paths.count(WALLET)
+    for _ in range(3):
+        world.step(61)
+    assert world.fake.paths.count(WALLET) > reads
+    assert world.store.named("flags") == []
+
+
+def test_no_stop_is_not_said_when_the_position_cannot_be_read_again() -> None:
+    world = without_a_stop()
+    world.fail(WALLET, *[error(10016)] * 20)
+    for _ in range(3):
+        world.step(61)
+    assert world.store.named("flags") == []

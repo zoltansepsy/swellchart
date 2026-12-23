@@ -174,7 +174,8 @@ class MemorySyncStore:
     def save_fills(
         self, ref: AccountRef, fills: Sequence[Fill], through: datetime, now: datetime
     ) -> bool:
-        self.fills_through = through
+        # Like the SQL's `greatest`.
+        self.fills_through = max(self.fills_through or through, through)
         return self._write("fills", list(fills))
 
     def save_fees(self, ref: AccountRef, fees: FeeRates, now: datetime) -> bool:

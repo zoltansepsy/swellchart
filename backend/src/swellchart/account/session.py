@@ -31,6 +31,7 @@ from swellchart.account.model import (
     Fill,
     KeyFacts,
     OrderRead,
+    PositionFlag,
     PositionRead,
     StoredPosition,
     Wallet,
@@ -53,6 +54,8 @@ NUDGE_DELAY: Final = timedelta(seconds=3)
 LIGHT_BURST: Final = 6.0
 LIGHT_EVERY_S: Final = 30.0
 FEES_EVERY: Final = timedelta(hours=1)
+FEES_RETRY: Final = timedelta(minutes=15)
+NO_STOP_FRESH: Final = timedelta(seconds=60)  # "no stop" is said only from a read this new
 WATCH_EVERY: Final = timedelta(minutes=1)
 MARK_FRESH: Final = timedelta(minutes=3)
 STREAM_RETRY_S: Final = (5.0, 15.0, 60.0, 300.0)
@@ -133,7 +136,8 @@ class AccountSession:
         self._nudged_at: datetime | None = None
         self._tokens = LIGHT_BURST
         self._tokens_at = now
-        self._fees_at: datetime | None = None
+        self._fees_due = now
+        self._fills = walking.FillCursor()
         self._watched_at = now
         self._margin_mode: MarginMode | None = None
         self._positions: list[StoredPosition] = []
@@ -284,10 +288,23 @@ class AccountSession:
         self._checked_at = self._clock()
         self._nudged_at = None  # this round reads what it was about
         self._light_round()
-        if self._fees_at is None or self._clock() - self._fees_at >= FEES_EVERY:
+        if self._clock() >= self._fees_due:
+            self._read_fees()
+
+    def _read_fees(self) -> None:
+        """The fee rate fails on its own: the round has read everything else, and stands. `bybit
+        status` shows how old the stored rate is."""
+        try:
             fees = self._reader.fee_rates()
             self._stored(self._store.save_fees(self.ref, fees, self._clock()))
-            self._fees_at = self._clock()
+        except _Ended:
+            raise
+        except Exception as error:
+            why = str(error) if isinstance(error, BybitError) else where_it_failed(error)
+            log.warning("account %s: fee rate not read: %s", self.ref.account_id, why)
+            self._fees_due = self._clock() + FEES_RETRY
+            return
+        self._fees_due = self._clock() + FEES_EVERY
 
     def _light_round(self) -> None:
         self._nudged_at = None
@@ -300,18 +317,30 @@ class AccountSession:
         if saved is None:
             raise _Ended
         self._positions = list(saved.positions)
-        now = self._clock()
-        for found, through in walking.walk(
-            self._reader.fills,
-            walking.start_of(saved.fills_through, now),
-            now,
-            pages=lambda: self._reader.pages_read,
-        ):
-            self._stored(self._store.save_fills(self.ref, found, through, self._clock()))
+        self._read_fills(saved.fills_through)
         self._stored(self._store.finish_round(self.ref, self._clock()))
         self._last_complete = self._clock()
         self._round_ok = True
         self._failed_kind, self._same_failures, self._failures = None, 0, 0
+
+    def _read_fills(self, fills_through: datetime | None) -> None:
+        now = self._clock()
+        began, count = self._reader.pages_read, 0
+        start = self._fills.start(fills_through, now)
+        reached = start
+        for found, through in walking.walk(
+            self._reader.fills, start, now, pages=lambda: self._reader.pages_read
+        ):
+            self._stored(self._store.save_fills(self.ref, found, through, self._clock()))
+            self._fills.reached(through, now)
+            reached, count = through, count + len(found)
+        if reached < now:
+            log.info(
+                "account %s: %d fills from %d pages, more to read in the next round",
+                self.ref.account_id,
+                count,
+                self._reader.pages_read - began,
+            )
 
     def _stored(self, written: bool) -> None:
         if not written:
@@ -350,15 +379,16 @@ class AccountSession:
         if self._last_complete is None or now - self._last_complete > STALE_AFTER:
             return
         try:
-            marks = {}
-            if self._margin_mode is MarginMode.ISOLATED:
-                for p in self._positions:
-                    if p.instrument_id is None or p.liq_price is None:
-                        continue
-                    mark = self._marks(p.instrument_id, now - MARK_FRESH)
-                    if mark is not None:
-                        marks[(p.symbol, p.position_idx)] = mark
-            flags = watch(self._positions, marks, self._margin_mode, self._last_complete, now)
+            flags = self._due_flags(now)
+            stale_for_no_stop = now - self._last_complete > NO_STOP_FRESH
+            if stale_for_no_stop and any(f.flag == "no_stop" for f in flags):
+                # The stop may have been set since: look again, and flag what is still true.
+                if self._may_read(now):
+                    self._round(self._light_round)
+                now = self._clock()
+                flags = self._due_flags(now)
+                if now - self._last_complete > NO_STOP_FRESH:
+                    flags = [f for f in flags if f.flag != "no_stop"]
             if flags:
                 self._stored(self._store.flag_positions(self.ref, flags, now))
                 self._positions = apply_flags(self._positions, flags, now)
@@ -366,6 +396,17 @@ class AccountSession:
             raise
         except Exception as error:
             log.error("account %s: watch: %s", self.ref.account_id, where_it_failed(error))
+
+    def _due_flags(self, now: datetime) -> list[PositionFlag]:
+        marks = {}
+        if self._margin_mode is MarginMode.ISOLATED:
+            for p in self._positions:
+                if p.instrument_id is None or p.liq_price is None:
+                    continue
+                mark = self._marks(p.instrument_id, now - MARK_FRESH)
+                if mark is not None:
+                    marks[(p.symbol, p.position_idx)] = mark
+        return watch(self._positions, marks, self._margin_mode, self._last_complete, now)
 
     # The stream -----------------------------------------------------------------------------------
 
