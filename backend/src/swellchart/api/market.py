@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import AwareDatetime, BaseModel
 
 from swellchart.api.auth import UserDep
+from swellchart.data.health import delay_seconds
 from swellchart.data.store import MarketReader, get_market_reader
 from swellchart.domain import FeedState, InstrumentKind, Timeframe
 
@@ -29,6 +30,7 @@ class InstrumentOut(BaseModel):
     # None: no live feed has been recorded yet.
     feed_status: FeedState | None
     last_bar_close: datetime | None
+    delay_seconds: int | None  # how late the source is; None: an exchange feed or no feed
 
 
 class CandleOut(BaseModel):
@@ -66,6 +68,7 @@ def list_instruments(_: UserDep, reader: MarketReaderDep) -> list[InstrumentOut]
                 tick_size=i.tick_size,
                 multiplier=i.multiplier,
                 feed_status=None if feed is None else feed.status,
+                delay_seconds=delay_seconds(feed.source_delay) if feed else None,
                 last_bar_close=None if feed is None else feed.last_bar_close,
             )
         )

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from html import escape
 from zoneinfo import ZoneInfo
@@ -37,6 +37,8 @@ class BriefView:
     unavailable: tuple[str, ...]  # names of markets whose section failed
     gaps: tuple[GapFills, ...]
     plans: tuple[tuple[Instrument, PlanBrief], ...]
+    # Instrument id -> how late its data is ("about 8 h"), for the markets that are.
+    late: Mapping[int, str] = field(default_factory=dict)
 
 
 def _day(at: datetime, tz: ZoneInfo) -> str:
@@ -92,6 +94,8 @@ def _section(s: Section, v: BriefView, *, opening: bool, changes: bool) -> list[
     lines: list[str] = []
     if opening and s.lead.text:
         lines.append(f"In short: {s.lead.text}")
+    if late := v.late.get(f.instrument_id):
+        lines.append(f"The data arrives {late} late")
     if s.behind:
         lines.append("Not up to date yet: " + ", ".join(t.value for t in s.behind))
     if s.stale:
@@ -134,6 +138,12 @@ def _gaps(v: BriefView) -> list[str]:
         )
     lines = _capped(lines, GAPS_SHOWN) if lines else ["None filled."]
     lines += [f"{instrument_name(m.instrument)}: the data feed is stale" for m in v.gaps if m.stale]
+    lines += [
+        f"{instrument_name(m.instrument)}: the data arrives {late} late, so later fills are not "
+        "in yet"
+        for m in v.gaps
+        if (late := v.late.get(m.instrument.id))
+    ]
     return ["<b>CME gaps filled</b>", *(escape(line) for line in lines)]
 
 

@@ -188,3 +188,12 @@ def test_a_level_at_or_below_zero_is_said_in_words(level: float) -> None:
     assert "invalid above" not in body
     assert "superseded below" not in body
     assert "26,820" not in body
+
+
+def test_a_late_market_is_said_to_be_late() -> None:
+    assert render_brief(view(late={})).body == GOLDEN
+    s = section()
+    late = {BINANCE.id: "about 8 h", CME_BTC.id: "about 8 h"}
+    body = render_brief(view(sections=(s,), late=late)).body
+    assert "The data arrives about 8 h late\nTop counts" in body
+    assert "BTC · CME continuous: the data arrives about 8 h late, so later fills" in body

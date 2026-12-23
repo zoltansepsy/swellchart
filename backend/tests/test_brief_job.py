@@ -523,3 +523,14 @@ def test_old_sections_are_removed_and_a_failure_to_do_so_does_not_stop_briefs() 
     w.clock.now = BAR.replace(hour=7)
     w.brief.store.prune = _unreadable  # type: ignore[method-assign,assignment]
     assert w.job().run() == 1
+
+
+def test_the_brief_says_which_markets_are_late() -> None:
+    w = World()
+    w.member(ANNA, follows=(CME_BTC.id,))
+    w.clock.now = BAR.replace(hour=7)
+    market = w.brief.market
+    market.record_bar(CME_BTC.id, BAR, timedelta(minutes=15), BAR, timedelta(hours=8))
+    assert w.job().run() == 1
+    message = w.store.rows[0].draft.message
+    assert "BTC · CME continuous: the data arrives about 8 h late" in message

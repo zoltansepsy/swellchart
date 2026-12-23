@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 
 from swellchart.copilot import tools
+from swellchart.copilot.numbers import NumberPool, check
 from swellchart.copilot.prompt import SYSTEM_PROMPT
 from swellchart.copilot.tools import TOOL_PARAMS, input_model
 from swellchart.domain import ScenarioEventType, Timeframe
@@ -18,7 +19,7 @@ from swellchart.waves.lifecycle import EventRow
 from swellchart.waves.store import MemoryScenarioStore
 from tests.conftest import ADMIN_ID, TRADER_ID, MemoryUserSettingsStore
 from tests.copilot_fakes import NOW, World, copilot_world, iso
-from tests.data_fakes import BINANCE, MemoryCandleStore, minute_bars
+from tests.data_fakes import BINANCE, CME_BTC, MemoryCandleStore, minute_bars
 from tests.plan_fakes import THRUST_AS_OF, thrust_draft
 
 KEY = BINANCE.key
@@ -417,3 +418,23 @@ def test_an_invalidation_at_or_below_zero_is_no_number(world: World, level: floa
         assert set(inv) == {"rule", "trigger", "level"}
     assert sid not in {lv["scenario_id"] for lv in summary["invalidations"]}
     assert listed["scenarios"][1]["invalidation"]["price"] > 0
+
+
+def test_a_late_market_says_so_in_every_market_tool(world: World) -> None:
+    market = world.data.market
+    assert isinstance(market, MemoryCandleStore)
+    calls = [
+        ("get_analysis_summary", {"instrument": "BTC@cme-continuous"}),
+        ("list_gaps", {"instrument": "BTC@cme-continuous"}),
+        ("get_candles", {"instrument": "BTC@cme-continuous", "timeframe": "1m"}),
+    ]
+    for name, args in calls:
+        assert "data_delay" not in run(world, name, args)
+    market.record_bar(CME_BTC.id, NOW, timedelta(minutes=15), NOW, timedelta(hours=8))
+    for name, args in calls:
+        got = run(world, name, args)
+        assert got["data_delay"].startswith("about 8 h late")
+        pool = NumberPool()
+        pool.add_json(got)
+        assert check("CME data is about 8 hours late", pool) == []
+    assert "data_delay" not in run(world, "list_gaps", {"instrument": KEY})

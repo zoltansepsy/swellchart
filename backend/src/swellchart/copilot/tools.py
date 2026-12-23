@@ -25,6 +25,7 @@ from swellchart.api.scenarios import get_scenario, list_scenarios
 from swellchart.api.sizing import SizingIn, get_funding_rate, get_perp_spec, sizing
 from swellchart.calibration.serve import NO_CALIBRATION, Calibrator
 from swellchart.contract import NO_LEVEL, has_level
+from swellchart.data.health import delay_text
 from swellchart.data.perps import PerpFacts
 from swellchart.data.store import MarketReader
 from swellchart.db import AnalysisSettingsStore, UserSettingsStore
@@ -170,6 +171,7 @@ def _object(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
     }
 
 
+_LATE = " data_delay, when present, says how late this market's data is: tell the user."
 _MOVING = (
     " A triangle thrust plan's entry follows the triangle's B-D line: entry.price is for the bar "
     "opening at entry.line.at, and entry.line.levels also holds the next bar's."
@@ -201,7 +203,7 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "count and its alternatives) with score, relative confidence, invalidation and targets, "
         "how the timeframes nest, conflicts between timeframes, open gaps inside target zones "
         "and the invalidation ladder. Start here for questions about wave counts. instrument is "
-        "a key such as BTCUSDT@binance-spot." + _BEYOND,
+        "a key such as BTCUSDT@binance-spot." + _BEYOND + _LATE,
         {"instrument": _STRING},
         ["instrument"],
     ),
@@ -225,7 +227,7 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "Gaps of one instrument, newest first, at most 50, with zone, fill target, fill state, "
         "age and distance from the latest price. CME session gaps are on BTC@cme-continuous and "
         "ES@cme-continuous; fair value gaps and maintenance gaps are on the spot and perpetual "
-        "instruments. status defaults to unfilled (open or partially filled).",
+        "instruments. status defaults to unfilled (open or partially filled)." + _LATE,
         {"instrument": _STRING, "status": _enum("open", "partial", "filled", "unfilled")},
         ["instrument"],
     ),
@@ -257,7 +259,7 @@ TOOL_PARAMS: list[dict[str, Any]] = [
         "ranges are merged into rows of several bars (bars_per_row) so at most a few hundred "
         "rows come back. Without range: the latest bars. range.start and range.end are ISO 8601 "
         "UTC dates or date-times; end is exclusive. Bars flagged as bad prints are left out "
-        "(spikes_excluded).",
+        "(spikes_excluded)." + _LATE,
         {
             "instrument": _STRING,
             "timeframe": _enum(*(t.value for t in Timeframe)),
@@ -288,9 +290,24 @@ TOOL_PARAMS: list[dict[str, Any]] = [
 # Tools --------------------------------------------------------------------------------------------
 
 
+def _with_delay(ctx: ToolContext, key: str, result: object) -> object:
+    """The result with `data_delay` when the instrument's data arrives an hour or more late."""
+    market = ctx.data.market
+    found = next((i for i in market.instruments() if i.key == key), None)
+    feed = None if found is None else market.feed_states().get(found.id)
+    late = delay_text(feed.source_delay) if feed else None
+    if late is None:
+        return result
+    if isinstance(result, BaseModel):
+        result = result.model_dump(mode="json", exclude_none=True)
+    if not isinstance(result, dict):
+        return result
+    return {"data_delay": f"{late} late: the newest price and fill states are that old", **result}
+
+
 def _summary(ctx: ToolContext, i: InstrumentIn) -> object:
     d = ctx.data
-    return analysis_summary(
+    out = analysis_summary(
         _=ctx.member,
         reader=d.market,
         store=d.scenarios,
@@ -301,6 +318,7 @@ def _summary(ctx: ToolContext, i: InstrumentIn) -> object:
         calibrator=d.calibrator,
         instrument=i.instrument,
     )
+    return _with_delay(ctx, i.instrument, out)
 
 
 def _scenario(ctx: ToolContext, i: ScenarioIdIn) -> object:
@@ -352,7 +370,7 @@ def _gaps(ctx: ToolContext, i: ListGapsIn) -> object:
             seconds = gap.pop(f"{name}_seconds", None)
             if seconds is not None:
                 gap[name] = _duration(seconds)
-    return out
+    return _with_delay(ctx, i.instrument, out)
 
 
 def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:
@@ -474,7 +492,7 @@ def _candles(ctx: ToolContext, i: CandlesIn) -> object:
             f"Only the newest {CANDLE_READ_LIMIT} bars of the range were read; use a longer "
             "timeframe for the rest."
         )
-    return out
+    return _with_delay(ctx, found.key, out)
 
 
 def _sizing(ctx: ToolContext, i: SizingToolIn) -> object:

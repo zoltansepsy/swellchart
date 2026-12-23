@@ -94,6 +94,7 @@ def test_instruments_lists_only_watched_ones_in_order(
             "multiplier": 1.0,
             "feed_status": None,
             "last_bar_close": None,
+            "delay_seconds": None,
         },
         {
             "key": "BTCUSDT@bybit-perp",
@@ -104,6 +105,7 @@ def test_instruments_lists_only_watched_ones_in_order(
             "multiplier": 1.0,
             "feed_status": None,
             "last_bar_close": None,
+            "delay_seconds": None,
         },
         {
             "key": "BTC@cme-continuous",
@@ -114,6 +116,7 @@ def test_instruments_lists_only_watched_ones_in_order(
             "multiplier": 5.0,
             "feed_status": None,
             "last_bar_close": None,
+            "delay_seconds": None,
         },
         {
             "key": "ES@cme-continuous",
@@ -124,6 +127,7 @@ def test_instruments_lists_only_watched_ones_in_order(
             "multiplier": 50.0,
             "feed_status": None,
             "last_bar_close": None,
+            "delay_seconds": None,
         },
     ]
     assert BITSTAMP.key not in {i["key"] for i in response.json()}
@@ -134,10 +138,15 @@ def test_instruments_carry_the_recorded_feed_state(
 ) -> None:
     close = T0 + MIN
     store.feeds[BYBIT.id] = FeedRow(BYBIT.id, MIN, close, close, FeedState.STALE, close)
+    store.feeds[CME_BTC.id] = FeedRow(
+        CME_BTC.id, MIN, close, close, FeedState.LIVE, close, timedelta(hours=8)
+    )
     by_key = {i["key"]: i for i in client.get("/instruments", headers=trader).json()}
     assert by_key[BYBIT.key]["feed_status"] == "stale"
     assert datetime.fromisoformat(by_key[BYBIT.key]["last_bar_close"]) == close
     assert by_key[BINANCE.key]["feed_status"] is None
+    assert by_key[CME_BTC.key]["delay_seconds"] == 28_800
+    assert by_key[BYBIT.key]["delay_seconds"] is None
     assert CME_BTC.key in by_key
     assert CME_ES.key in by_key
 

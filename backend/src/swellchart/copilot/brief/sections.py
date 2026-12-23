@@ -233,19 +233,22 @@ def _count(s: Snapshot) -> CountFact:
 def gap_fills(
     reader: GapReader, market: MarketReader, instrument: Instrument, bar_close: datetime
 ) -> GapFills:
-    """The market's computed primary CME gaps filled in the 25 hours before `bar_close`."""
+    """The market's computed primary CME gaps filled in the 25 hours of data the source has added
+    before `bar_close`: a source that is hours late reaches that much further back, so a fill
+    found after yesterday's brief is in today's."""
+    feed = market.feed_states().get(instrument.id)
+    delay = (feed.source_delay if feed else None) or timedelta(0)
     page = reader.list_gaps(
         GapFilter(
             instrument_ids=(instrument.id,),
             kinds=(GapKind.CME_SESSION, GapKind.MAINTENANCE),
             tiers=(GapTier.PRIMARY,),
-            filled_from=bar_close - GAPS_WINDOW,
+            filled_from=bar_close - delay - GAPS_WINDOW,
             filled_to=bar_close,
         ),
         limit=_GAPS_READ,
         offset=0,
     )
     rows = sorted(page.rows, key=lambda g: (g.filled_at or bar_close, g.id), reverse=True)
-    feed = market.feed_states().get(instrument.id)
     stale = feed is not None and feed.status is FeedState.STALE
     return GapFills(instrument, tuple(rows), stale)
