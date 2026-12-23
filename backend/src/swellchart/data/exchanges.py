@@ -175,8 +175,9 @@ def bars_between(
 
 
 class RetryingClient:
-    """Retries transient errors with backoff. Backfills and the CLI use it; live jobs do not,
-    because the next run is their retry."""
+    """Retries transient errors with backoff. Backfills and the CLI use it; live jobs do not:
+    the poll retries within its minute itself (`CryptoFeed.poll`), and the next run retries the
+    others."""
 
     def __init__(
         self,

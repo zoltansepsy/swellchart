@@ -3,13 +3,15 @@
 Every minute a feed asks for the bars since its newest stored bar (minus a short overlap, so a
 minute an exchange revised or published late is stored again), validates and stores them through
 `CandleService.ingest`, records feed health, and hands what the ingest closed or revised to the
-bar-close dispatcher.
+bar-close dispatcher. A refused poll is tried again within its minute.
 """
 
 from __future__ import annotations
 
 import logging
+import random
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -18,7 +20,13 @@ from typing import Protocol
 import polars as pl
 
 from swellchart.data.backfill import utcnow
-from swellchart.data.exchanges import CryptoSource, ExchangeClient, bars_between, fetch_bars
+from swellchart.data.exchanges import (
+    CryptoSource,
+    ExchangeClient,
+    FeedUnavailable,
+    bars_between,
+    fetch_bars,
+)
 from swellchart.data.frame import Instrument
 from swellchart.data.health import FeedHealth, FeedTransition
 from swellchart.data.quality import HoleRange
@@ -32,6 +40,10 @@ log = logging.getLogger(__name__)
 
 LIVE_START = timedelta(hours=1)  # where a feed with no stored bars starts
 CADENCE = timedelta(minutes=1)
+# A refused poll is tried again within its minute, at spread-out moments: the outgoing address is
+# shared, and a rate limit counts everyone on it.
+RETRY_WAITS: tuple[tuple[float, float], ...] = ((3.0, 6.0), (8.0, 14.0))  # seconds, uniform
+RETRY_UNTIL = timedelta(seconds=25)  # no try starts later than this after the poll began
 _PRICES = ["o", "h", "l", "c", "v"]
 
 
@@ -98,6 +110,8 @@ class CryptoFeed:
         settings: DataSettings,
         *,
         clock: Callable[[], datetime] = utcnow,
+        sleep: Callable[[float], None] = time.sleep,
+        spread: Callable[[float, float], float] = random.uniform,
     ) -> None:
         self.source = source
         self.instrument = instrument
@@ -108,11 +122,34 @@ class CryptoFeed:
         self._sink = sink
         self._settings = settings
         self._clock = clock
+        self._sleep = sleep
+        self._spread = spread
 
     def poll(self, now: datetime) -> PollReport:
+        """One minute's poll. A transient refusal is tried again, at most twice and not late in
+        the minute; any other error is raised at once."""
         inst = self.instrument
+        # Read before the first try: bars a failed try stored still revive the feed.
         last = self._reader.latest_bar(inst.id, Timeframe.M1)
         prev_close = None if last is None else last.ts_open + CADENCE
+        started = self._clock()
+        waits = list(RETRY_WAITS)
+        while True:
+            try:
+                return self._poll_once(now, prev_close)
+            except FeedUnavailable as exc:
+                if not waits:
+                    raise
+                wait = self._spread(*waits.pop(0))
+                if self._clock() - started + timedelta(seconds=wait) > RETRY_UNTIL:
+                    raise
+                log.info("%s: %s; trying again in %.0f s", inst.key, exc, wait)
+                self._sleep(wait)
+                now = self._clock()
+
+    def _poll_once(self, now: datetime, prev_close: datetime | None) -> PollReport:
+        inst = self.instrument
+        last = self._reader.latest_bar(inst.id, Timeframe.M1)
         if last is None:
             since = bucket_start(now, Timeframe.M1) - LIVE_START
             log.warning(

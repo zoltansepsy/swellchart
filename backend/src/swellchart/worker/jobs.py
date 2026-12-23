@@ -4,6 +4,7 @@ and risk tiers, stale checks and the bar-close dispatch lanes."""
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -74,6 +75,7 @@ def build_market_worker(
     clock: Callable[[], datetime] = utcnow,
     watermarks: WatermarkStore | None = None,
     hours: Callable[[Instrument], TradingHours | None] = trading_hours_for,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> MarketWorker:
     service = CandleService(store, settings.data)
     health = SerialFeedHealth(
@@ -111,6 +113,7 @@ def build_market_worker(
                 dispatcher,
                 settings.data,
                 clock=clock,
+                sleep=sleep,
             )
         )
         if source.perp:
