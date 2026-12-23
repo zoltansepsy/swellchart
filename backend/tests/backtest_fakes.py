@@ -17,6 +17,7 @@ from swellchart.backtest.model import (
     ChunkOutput,
     ChunkRow,
     ChunkSpec,
+    ClosedTrade,
     NewRun,
     ReportInputs,
     RunRow,
@@ -376,6 +377,18 @@ class MemoryBacktestStore:
         mine = [r for r in self.runs.values() if r.user_id == user_id]
         newest = sorted(mine, key=lambda r: (r.created_at, r.id), reverse=True)[:limit]
         return [replace(r, analysis_settings={}, user_settings={}, report=None) for r in newest]
+
+    def closed_trades(self, user_id: uuid.UUID, run_id: int) -> list[ClosedTrade] | None:
+        self.user_ids.append(user_id)
+        run = self._mine(user_id, run_id)
+        if run is None or run.status is not BacktestStatus.SUCCEEDED:
+            return None
+        rows = [
+            ClosedTrade(x.exit_at, x.r, x.trade.setup_type, x.trade.timeframe, x.trade.proxy)
+            for x in self._inputs(run).trades
+            if x.exit_at is not None and x.r is not None
+        ]
+        return sorted(rows, key=lambda t: t.exit_at)
 
     def claim(self, now: datetime, engine_version: str) -> RunRow | None:
         queued = [r for r in self.runs.values() if r.status is BacktestStatus.QUEUED]

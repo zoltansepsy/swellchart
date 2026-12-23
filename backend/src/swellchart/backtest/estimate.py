@@ -37,10 +37,22 @@ def estimate_seconds(
     workers: int,
 ) -> int:
     """Wall time, assigning the years as the service does: newest first, each to the next free
-    worker. A year cannot be split, so the longest worker decides."""
-    per_day = sum(timedelta(days=1) / DURATION[tf] * SECONDS_PER_CLOSE[tf] for tf in timeframes)
+    worker. A year cannot be split, so the longest worker decides. Linear in the timeframes: the
+    same worker is the longest whatever they are."""
     busy = [0.0] * max(1, workers)
     for c in sorted(chunks, key=lambda c: c.year, reverse=True):
-        days = (c.record_end - c.warmup_start) / timedelta(days=1) + runout_days
-        heapq.heapreplace(busy, busy[0] + days * per_day)
+        heapq.heapreplace(busy, busy[0] + _chunk_seconds(c, timeframes, runout_days))
     return round(max(busy))
+
+
+def cpu_seconds(
+    chunks: Sequence[ChunkSpec], timeframes: Sequence[Timeframe], *, runout_days: int
+) -> int:
+    """CPU time of the whole run, all years together: what the service is paid for."""
+    return round(sum(_chunk_seconds(c, timeframes, runout_days) for c in chunks))
+
+
+def _chunk_seconds(c: ChunkSpec, timeframes: Sequence[Timeframe], runout_days: int) -> float:
+    per_day = sum(timedelta(days=1) / DURATION[tf] * SECONDS_PER_CLOSE[tf] for tf in timeframes)
+    days = (c.record_end - c.warmup_start) / timedelta(days=1) + runout_days
+    return days * per_day

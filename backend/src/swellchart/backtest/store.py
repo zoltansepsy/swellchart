@@ -35,6 +35,7 @@ from swellchart.backtest.model import (
     ChunkOutput,
     ChunkRow,
     ChunkSpec,
+    ClosedTrade,
     NewRun,
     PlannedTrade,
     ReportInputs,
@@ -79,6 +80,11 @@ class BacktestStore(Protocol):
 
     def list_runs(self, user_id: UUID, limit: int) -> list[RunRow]:
         """Newest first."""
+        ...
+
+    def closed_trades(self, user_id: UUID, run_id: int) -> list[ClosedTrade] | None:
+        """Of a succeeded run of the user, by exit time; ties in (year, plan id) order, as the
+        report's drawdown takes them. None: the user has no such run."""
         ...
 
     # The service: the queue is its only read across users -----------------------------------
@@ -552,6 +558,34 @@ class PostgresBacktestStore:
                 [user_id, limit],
             )
         return [_run(r) for r in rows]
+
+    def closed_trades(self, user_id: UUID, run_id: int) -> list[ClosedTrade] | None:
+        # Nothing writes to a succeeded run's rows.
+        with exact_connection(self._pool()) as conn:
+            found = conn.execute(
+                "select 1 from backtest_run where id = %s and user_id = %s "
+                "and status = 'succeeded'",
+                [run_id, user_id],
+            ).fetchone()
+            if found is None:
+                return None
+            rows = _rows(
+                conn,
+                "select exit_at, r, setup_type, tf, proxy from backtest_trade "
+                "where run_id = %s and user_id = %s and exit_at is not null and r is not null "
+                "order by exit_at, year, plan_id",
+                [run_id, user_id],
+            )
+        return [
+            ClosedTrade(
+                r["exit_at"],
+                float(r["r"]),
+                SetupType(r["setup_type"]),
+                Timeframe(r["tf"]),
+                r["proxy"],
+            )
+            for r in rows
+        ]
 
     def claim(self, now: datetime, engine_version: str) -> RunRow | None:
         with exact_connection(self._pool()) as conn, conn.transaction():
