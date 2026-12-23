@@ -690,22 +690,26 @@ def change_status(
     plan_id: int,
     kind: PlanEventKind,
     status: PlanStatus,
-    reason: str,
+    reason: str | None,
     guard: Guard | None,
 ) -> None:
-    """Sets the status of a locked plan and says so in a `plan` event."""
+    """Sets the status of a locked plan and says so in a `plan` event. A plan set back to
+    `proposed` follows its line again."""
+    # In one statement: `entry_bar` is only allowed on a plan that is not proposed.
     conn.execute(
-        "update trade_plan set status = %s, status_changed_at = now(), status_reason = %s "
-        "where id = %s and user_id = %s",
-        [status.value, reason, plan_id, user_id],
+        "update trade_plan set status = %s, status_changed_at = now(), status_reason = %s, "
+        "entry_bar = case when %s then null else entry_bar end where id = %s and user_id = %s",
+        [status.value, reason, status is PlanStatus.PROPOSED, plan_id, user_id],
     )
     risk = float(conn.execute(_RISK, [user_id]).fetchone()[0])
     stored = fetch_plan(conn, user_id, plan_id)
     assert stored.status_changed_at is not None  # noqa: S101
-    conn.execute(
-        "update trade_plan set entry_bar = coalesce(entry_bar, %s) where id = %s and user_id = %s",
-        [_entry_bar(stored.draft, stored.status_changed_at), plan_id, user_id],
-    )
+    if status is not PlanStatus.PROPOSED:  # that update cleared it, see above
+        conn.execute(
+            "update trade_plan set entry_bar = coalesce(entry_bar, %s) "
+            "where id = %s and user_id = %s",
+            [_entry_bar(stored.draft, stored.status_changed_at), plan_id, user_id],
+        )
     payload = event_payload(
         kind, plan_id, stored.draft, status, reason, risk, over_guard(risk, guard)
     )
