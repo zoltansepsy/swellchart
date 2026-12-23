@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable
 from typing import Any, Final, Literal, Protocol
 
+from websockets.exceptions import InvalidStatus
 from websockets.sync.client import ClientConnection, reconnect
 
 from swellchart.account import hosts
@@ -34,9 +35,12 @@ StreamKind = Literal["connect", "auth", "subscribe", "silent", "closed"]
 
 
 class StreamError(Exception):
-    def __init__(self, kind: StreamKind) -> None:
+    """`status` is the HTTP status of a handshake that was answered and refused."""
+
+    def __init__(self, kind: StreamKind, status: int | None = None) -> None:
         super().__init__(f"private stream: {kind}")
         self.kind: StreamKind = kind
+        self.status = status
 
 
 class Stream(Protocol):
@@ -69,6 +73,7 @@ def _wire_logger() -> logging.Logger:
 def _open(route: Route) -> ClientConnection:
     """The websocket handshake, TLS to Bybit's name included, on a socket of the route's."""
     connection = None
+    status: int | None = None
     try:
         connector = _NoRedirects(
             _url(),
@@ -82,10 +87,12 @@ def _open(route: Route) -> ClientConnection:
             logger=_wire_logger(),
         )
         connection = connector.connect()
+    except InvalidStatus as error:
+        status = error.response.status_code
     except Exception as error:
         logging.getLogger(__name__).debug("connecting: %s", type(error).__name__)
     if connection is None:
-        raise StreamError("connect")
+        raise StreamError("connect", status)
     connection.pending_legacy_warning = False  # closed by `close`, not by a `with`
     return connection
 

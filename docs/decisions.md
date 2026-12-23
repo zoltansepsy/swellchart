@@ -22,6 +22,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   that server (a database's, for example). OpenSSH 9.2, 9.6 and 10.2 also refuse unix paths while `permitopen` names
   targets, but its documentation does not say so. The service also has no sessions and no remote forwarding. Tests run
   the README's config against a real `sshd`.
+- **The unit has its own `/run`** (review of #88). `/run/sshd` belongs to the normal `ssh.service`, which removes it when
+  it stops, as an update of `openssh-server` on Ubuntu 24.04 does; the relay then reset every connection while
+  `systemctl` said `active`. `Type=notify`, so that a service that cannot listen fails at once.
+- **Limits on the open port:** `PerSourceMaxStartups 5`, `TasksMax=64`, `MemoryMax=128M`. A leaked key, or connections
+  that never sign in, can neither use up the owner's server nor keep the worker out from another address.
+- **The unit starts `sshd` with `-E` into a pipe to the journal.** With `-e` (or neither), OpenSSH 9.6p1 of Ubuntu 24.04
+  stops counting a connection before it has signed in, so `PerSourceMaxStartups` and `MaxStartups` do nothing: 63 of
+  120 idle connections got in where `-E` let in 5. Measured in a container; Debian 12's 9.2p1 counts either way.
 - **Its own reason, `relay_down`,** and so a migration, although the issue expected none: `bybit status` reads only the
   database. A tunnel that may not reach Bybit counts as down too.
 - **Retries:** 1, 5, 15, 60 s; 5 minutes when the relay refuses the key, the host key is wrong or a target is forbidden.

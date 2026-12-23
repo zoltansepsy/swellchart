@@ -297,7 +297,11 @@ addresses. The worker opens an SSH tunnel to it that leads only to Bybit. The se
 no key of yours. You add a second, separate SSH service to it; its normal SSH is not changed, so you cannot lock
 yourself out. It takes about 20 minutes. Replace `<relay address>` with the server's IPv4 address.
 
-**1. On your own computer: make the key pair.** Keep this terminal open until step 8.
+**Who does what.** Alone, you do every step. Or an operator, whoever sets the worker's variables, does steps 1, 7 and 8
+on their own computer and you do only steps 2 to 6, **on the server**. They need one thing from the operator, the public
+key line of step 1. You send back the host key line of step 3 and the address of step 5. All three are public.
+
+**1. On your own computer (the operator's, if there is one): make the key pair.** Keep this terminal open until step 8.
 
 ```sh
 cd backend
@@ -328,7 +332,14 @@ cat /etc/swellchart-relay/host_key.pub
 Expected: one line, `ssh-ed25519 AAAA… swellchart-relay-host`. Note it: it is `BYBIT_RELAY_HOST_KEY`. The worker
 refuses any other server.
 
-**4. On the server: who may come in, and what for.** Put the line of step 1 in place of `<public key>`.
+**4. On the server: who may come in, and what for.** First see that port 2222 is free:
+
+```sh
+sudo ss -ltnH 'sport = :2222'
+```
+
+Expected: nothing. If it prints a line, choose another port here and below, but not 25, 465, 587 or 2525: Railway
+blocks those. Then put the line of step 1 in place of `<public key>`.
 
 ```sh
 sudo tee /etc/swellchart-relay/authorized_keys >/dev/null <<'EOF'
@@ -350,6 +361,8 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
 LoginGraceTime 20
+# One address cannot fill the queue of those who have not signed in yet and keep the worker out.
+PerSourceMaxStartups 5
 
 AllowTcpForwarding local
 PermitOpen api.bybit.com:443 stream.bybit.com:443
@@ -368,8 +381,7 @@ EOF
 sudo chmod 644 /etc/swellchart-relay/authorized_keys /etc/swellchart-relay/sshd_config
 ```
 
-Expected: nothing is printed. If port 2222 is taken (`sudo ss -ltn | grep :2222` prints a line), choose another one
-here and below, but not 25, 465, 587 or 2525: Railway blocks those.
+Expected: nothing is printed.
 
 **5. On the server: start it.** It checks its settings first and does not start with a mistake in them.
 
@@ -381,9 +393,21 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStartPre=/usr/bin/install -d -m 0755 /run/sshd
+# "started" only once it listens.
+Type=notify
+# A /run of its own. The normal SSH service removes /run/sshd whenever it stops, as an update of openssh-server
+# can make it do, and this service could then take no connection. The other paths are for looking up names.
+RuntimeDirectory=swellchart-relay
+TemporaryFileSystem=/run:mode=0755
+BindReadOnlyPaths=/run/swellchart-relay:/run/sshd -/run/systemd/resolve -/run/resolvconf -/run/NetworkManager
+BindPaths=/run/systemd/notify
+# More than the relay ever needs, so that whoever holds the key or finds the port cannot use up the server.
+TasksMax=64
+MemoryMax=128M
 ExecStartPre=/usr/sbin/sshd -t -f /etc/swellchart-relay/sshd_config
-ExecStart=/usr/sbin/sshd -D -e -f /etc/swellchart-relay/sshd_config
+# The log goes through a pipe that sshd opens itself (-E). With -e, the OpenSSH 9.6 of Ubuntu 24.04 loses count of
+# who has not signed in yet, and PerSourceMaxStartups does nothing.
+ExecStart=/bin/bash -c 'exec /usr/sbin/sshd -D -E /proc/self/fd/2 -f /etc/swellchart-relay/sshd_config 2> >(trap "" TERM; exec cat >&2)'
 Restart=always
 RestartSec=10
 
@@ -397,13 +421,15 @@ curl -4 -s https://api.ipify.org; echo
 ```
 
 Expected: `active`, then the server's IPv4 address. **That address** is the one to bind at Bybit; usually it is
-`<relay address>`. Not `active`: `sudo journalctl -u swellchart-relay -n 20` names the wrong line.
+`<relay address>`. A service that cannot start says so at `enable --now`: `sudo journalctl -u swellchart-relay -n 20`
+names the wrong line or the port that is taken.
 
-**6. The firewall.** `sudo ufw status`: if it says `active`, run `sudo ufw allow 2222/tcp comment 'swellchart relay'`. If
-your hosting provider has a firewall in its control panel, allow incoming TCP 2222 there too. Railway's addresses
-change, so the port is open to everyone; only the key of step 1 gets in.
+**6. On the server and at your provider: the firewall.** `sudo ufw status`: if it says `active`, run
+`sudo ufw allow 2222/tcp comment 'swellchart relay'`. If your hosting provider has a firewall in its control panel, allow incoming TCP 2222 there too. Railway's addresses
+change, so the port is open to everyone; only the key of step 1 gets in. With an operator, you are done: send them the
+line of step 3, the address of step 5 and the port if it is not 2222.
 
-**7. Back on your own computer: test it.** Put the line of step 3 between the quotes.
+**7. Back on your own computer (the operator's): test it.** Put the line of step 3 between the quotes.
 
 ```sh
 export BYBIT_RELAY_ADDRESS=<relay address> BYBIT_RELAY_PORT=2222
@@ -412,7 +438,8 @@ export BYBIT_RELAY_PRIVATE_KEY="$(base64 < "$dir/key" | tr -d '\n')"
 uv run swellchart-admin bybit relay-check
 ```
 
-Expected: it ends in `The relay works.` Otherwise:
+Expected: it ends in `The relay works.` Stop it with Ctrl-C if you must: one that is killed can leave its `ssh` and a
+copy of the key behind (`pkill -f swellchart-relay-; rm -rf /dev/shm/swellchart-relay-*`). Otherwise:
 
 | It says | Look at |
 |---|---|
@@ -421,6 +448,7 @@ Expected: it ends in `The relay works.` Otherwise:
 | `it refuses the key or the user` | the public key in step 4 |
 | `it does not allow the connection to Bybit` | the `permitopen` and `PermitOpen` lines of step 4 |
 | `does not answer through it` | on the server: `getent ahostsv4 api.bybit.com` must print addresses |
+| `answered with HTTP 403` | Bybit refuses this server's address, so this server cannot be the relay |
 
 Then see that the key can do nothing else. Each of these **must fail**:
 
@@ -446,7 +474,7 @@ identification has changed, which is right here), or `Connection refused` or `ti
 the internet or on another port. If one of them gives a prompt, prints something else
 or keeps waiting, stop: run `sudo systemctl disable --now swellchart-relay` on the server and compare step 4.
 
-**8. Hand the key to the worker, and forget it.**
+**8. On your own computer (the operator's): hand the key to the worker, and forget it.**
 
 ```sh
 printf '%s\n' "$BYBIT_RELAY_PRIVATE_KEY"
@@ -460,16 +488,21 @@ In Railway › worker › Variables set `BYBIT_RELAY_ADDRESS`, `BYBIT_RELAY_PORT
 rm -r "$dir"; unset BYBIT_RELAY_PRIVATE_KEY
 ```
 
-and close the terminal. The key needs no backup: a new one takes two minutes. Expected in the worker's log after it has
-redeployed: `Bybit relay up`, and `Bybit account sync on, through the relay` once the sealing key is set.
+and close the terminal. The key needs no backup: a new one takes two minutes.
 
-**A new key** (once a year, or when the old one may have leaked): steps 1, 4 (the first block only), 7 and 8. If it
-leaked, also `sudo systemctl restart swellchart-relay`, which ends the connections of the old one.
+The worker opens the tunnel only once it also has the sealing key (`BYBIT_KEY_SEAL_PRIVATE_KEY`, step 2 of
+[Turning it on](#turning-it-on)). Until then its log says only `Bybit account sync off: BYBIT_KEY_SEAL_PRIVATE_KEY is
+not set`, and the relay's variables are not read. With the sealing key, after the redeploy: `Bybit relay up` and
+`Bybit account sync on, through the relay`.
+
+**A new key** (once a year, or when the old one may have leaked): steps 1, 4 (the `authorized_keys` command only), 7 and 8.
+If it leaked, also `sudo systemctl restart swellchart-relay`, which ends the connections of the old one.
 
 **When it stops working.** `bybit status` says `relay_down` and the worker's log says why; it keeps trying, at least
 every 5 minutes, and the sync catches up by itself. On the server: `systemctl status swellchart-relay` and
-`sudo journalctl -u swellchart-relay -n 50`. After an update of `openssh-server`, run
-`sudo systemctl restart swellchart-relay`. fail2ban bans addresses that fail to sign in; if the log on the server is
+`sudo journalctl -u swellchart-relay -n 50`. `Missing privilege separation directory: /run/sshd` there means that the
+installed unit is not the one of step 5: run that step's commands again, then `sudo systemctl restart swellchart-relay`.
+After an update of `openssh-server`, run `sudo systemctl restart swellchart-relay` too. fail2ban bans addresses that fail to sign in; if the log on the server is
 silent, look for a ban with `sudo fail2ban-client status sshd`.
 
 **To remove everything.** Without its variables the worker calls Bybit directly, so first delete the members' keys at

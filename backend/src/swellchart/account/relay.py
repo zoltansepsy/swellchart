@@ -307,6 +307,8 @@ class RelayTunnel:
                         break
                 elif cause_of(_text(printed), was_up=True) == "forbidden":
                     break  # a tunnel that may not reach Bybit is broken
+                elif not all(os.path.exists(self.path(end)) for end in ("rest", "stream")):
+                    break  # ssh still runs, but nothing can reach it
         finally:
             self._up.clear()
             _end(process)

@@ -15,7 +15,7 @@ import pytest
 
 from swellchart import admin_cli
 from swellchart.account import route as route_module
-from swellchart.account.errors import BybitError
+from swellchart.account.client import PublicCallError
 from swellchart.account.model import Snapshot
 from swellchart.account.relay import CAUSES
 from swellchart.account.seal import KeyOpener, KeySealer, generate_seal_keys
@@ -317,7 +317,7 @@ def test_relay_check_reaches_both_of_bybits_hosts(
 ) -> None:
     def server_time(route: object) -> datetime:
         if broken == "rest":
-            raise BybitError("unavailable", "/v5/market/time")
+            raise PublicCallError("/v5/market/time", None)
         return datetime.now(UTC)
 
     def try_stream(route: object) -> None:
@@ -334,6 +334,38 @@ def test_relay_check_reaches_both_of_bybits_hosts(
         assert "does not answer through it" in err
     else:
         assert "answers through the relay (its clock differs by 0.0 s)" in out
+
+
+@pytest.mark.parametrize(
+    ("end", "status", "why"),
+    [
+        ("rest", 403, "Bybit refuses this server's address"),
+        ("rest", 200, "not the answer expected"),
+        ("stream", 403, "Bybit refuses this server's address"),
+    ],
+)
+def test_relay_check_tells_an_answer_from_no_answer(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    relay_set: None,
+    end: str,
+    status: int,
+    why: str,
+) -> None:
+    def server_time(route: object) -> datetime:
+        if end == "rest":
+            raise PublicCallError("/v5/market/time", status)
+        return datetime.now(UTC)
+
+    def try_stream(route: object) -> None:
+        raise StreamError("connect", status)
+
+    monkeypatch.setattr(admin_cli, "server_time", server_time)
+    monkeypatch.setattr(admin_cli, "try_stream", try_stream)
+    assert check(monkeypatch, Tunnel()) == 1
+    err = capsys.readouterr().err
+    assert f"answered with HTTP {status}: {why}" in err
+    assert "PermitOpen" not in err
 
 
 @pytest.mark.parametrize("reason", [AccountReason.RELAY_DOWN, AccountReason.UNAVAILABLE])

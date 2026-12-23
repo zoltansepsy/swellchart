@@ -88,8 +88,8 @@ def _replaced(text: str, old: str, new: str) -> str:
 class FakeRelay:
     """The second SSH service of the runbook, with `rest` and `stream` ("127.0.0.1:port") in the
     places of Bybit's two hosts. `first` goes on top of the config (sshd keeps the first value),
-    `without` removes a line and `any_target` takes the permitted targets out of the key's line
-    and the config."""
+    `without` removes a line and `unlisted` takes the permitted targets out of the key's line
+    ("key"), the config ("config") or both."""
 
     def __init__(
         self,
@@ -99,7 +99,7 @@ class FakeRelay:
         *,
         first: str = "",
         without: str = "",
-        any_target: bool = False,
+        unlisted: tuple[str, ...] = (),
     ) -> None:
         folder.mkdir()
         self.folder = folder
@@ -118,8 +118,9 @@ class FakeRelay:
         for bybit, target in real.items():
             config = _replaced(config, bybit, target)
             authorized = _replaced(authorized, bybit, target)
-        if any_target:
+        if "key" in unlisted:
             authorized = re.sub(r',permitopen="[^"]*"', "", authorized)
+        if "config" in unlisted:
             first = "PermitOpen any\n" + first
         if without:
             config = _replaced(config, without + "\n", "")
@@ -131,9 +132,13 @@ class FakeRelay:
 
         self.port = free_port()
         self.log = folder / "sshd.log"
-        with self.log.open("wb") as log:
+        # -E as in the runbook's unit: with -e, OpenSSH 9.6 does not keep its startup limits.
+        with self.log.open("ab") as log:
             self.process = subprocess.Popen(  # noqa: S603
-                [sshd(), "-D", "-e", "-f", str(folder / "sshd_config"), "-p", str(self.port)],
+                [
+                    *(sshd(), "-D", "-E", str(self.log)),
+                    *("-f", str(folder / "sshd_config"), "-p", str(self.port)),
+                ],
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=log,

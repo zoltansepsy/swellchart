@@ -178,6 +178,14 @@ def _open_http(route: Route) -> httpx.Client:
     )
 
 
+class PublicCallError(BybitError):
+    """`status` is the HTTP status of Bybit's answer; None when no answer came."""
+
+    def __init__(self, path: str, status: int | None) -> None:
+        super().__init__("unavailable", path)
+        self.status = status
+
+
 def _millis(nanos: object) -> int | None:
     """Bybit's `timeNano` in milliseconds; None when it is not one."""
     if isinstance(nanos, str) and re.fullmatch(r"[0-9]{16,22}", nanos):
@@ -189,20 +197,22 @@ def server_time(route: Route) -> datetime:
     """Bybit's public time through `route`, unsigned: whether the way there works."""
     path = "/v5/market/time"
     millis: int | None = None
+    status: int | None = None
     with _open_http(route) as http:
         request = http.build_request("GET", f"https://{HOST.rest}{path}")
         check_allowed(request, PUBLIC_PATHS)
         try:
             response = http.send(request)
+            status = response.status_code
             code, result = _envelope(response)
-            if response.status_code == 200 and code == 0 and result is not None:
+            if status == 200 and code == 0 and result is not None:
                 millis = _millis(result.get("timeNano"))
         except ForbiddenCall:
             raise
         except Exception as error:
             log.warning("Bybit %s: %s", path, type(error).__name__)
     if millis is None:
-        raise BybitError("unavailable", path)
+        raise PublicCallError(path, status)
     return datetime.fromtimestamp(millis / 1000, UTC)
 
 

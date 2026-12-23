@@ -11,19 +11,21 @@ import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
 import certifi
 import httpx
 import pytest
-from websockets.sync.server import serve
+from websockets.http11 import Request, Response
+from websockets.sync.server import ServerConnection, serve
 
 from swellchart.account import client as client_module
 from swellchart.account import relay as relay_module
 from swellchart.account import route as route_module
 from swellchart.account import stream as stream_module
-from swellchart.account.client import BybitReader, CallGate, server_time
+from swellchart.account.client import BybitReader, CallGate, PublicCallError, server_time
 from swellchart.account.errors import BybitError
 from swellchart.account.relay import RelaySettings, RelayTunnel
 from swellchart.account.route import DirectRoute, RelayRoute, route_from
@@ -41,7 +43,7 @@ from tests.relay_fakes import (
     wait_until,
 )
 from tests.test_account_client import chain_text
-from tests.test_account_stream import Server, _silent
+from tests.test_account_stream import LocalRoute, Server, _silent, point_at, serving
 
 NAME = "bybit.invalid"  # what `no_real_bybit` calls both of Bybit's hosts
 READS = ("key_facts", "account_info", "wallet", "positions", "orders", "fee_rates")
@@ -375,6 +377,33 @@ def test_nothing_secret_is_logged_at_debug(
     ]
     for secret in (KEY, SECRET, *signatures, *private):
         assert secret not in text
+
+
+@pytest.mark.parametrize(("answer", "status"), [(403, 403), (200, 200), (None, None)])
+def test_a_public_call_says_what_answered(
+    bybit: Bybit, answer: int | None, status: int | None
+) -> None:
+    """What `relay-check` reports: Bybit's HTTP status, or that nothing came."""
+    route = bybit.route()
+    assert route.tunnel.ready(10)
+    if answer is None:
+        bybit.world.cable.unplug()
+    else:
+        bybit.world.fake.script["/v5/market/time"] = [httpx.Response(answer, text="not JSON")]
+    with pytest.raises(PublicCallError) as caught:
+        server_time(route)
+    assert caught.value.status == status
+
+
+def test_a_refused_handshake_keeps_its_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbid(connection: ServerConnection, request: Request) -> Response:
+        return connection.respond(HTTPStatus.FORBIDDEN, "no")
+
+    with serving(Server().handle, process_request=forbid, logger=_silent()) as port:
+        point_at(monkeypatch, port)
+        with pytest.raises(StreamError) as caught:
+            try_stream(LocalRoute())
+    assert caught.value.status == 403
 
 
 # Only one module opens connections ----------------------------------------------------------------

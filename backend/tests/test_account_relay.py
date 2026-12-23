@@ -22,6 +22,7 @@ from swellchart.account import relay as relay_module
 from swellchart.account.relay import (
     CAUSES,
     Cause,
+    End,
     RelaySettings,
     RelaySettingsError,
     RelayTunnel,
@@ -200,15 +201,36 @@ def a_tunnel(settings: RelaySettings, **options: Any) -> RelayTunnel:
 def test_the_command_for_bybits_hosts(key: str) -> None:
     tunnel = a_tunnel(RelaySettings("192.0.2.7", 2222, "relay", HOST_KEY, key))
     try:
-        command = tunnel.command()
-        assert command[0] == "ssh"
-        forwards = [command[i + 1] for i, part in enumerate(command) if part == "-L"]
-        assert forwards[0].endswith("/rest:api.bybit.com:443")
-        assert forwards[1].endswith("/stream:stream.bybit.com:443")
-        assert command[-6:] == ["-p", "2222", "-l", "relay", "--", "192.0.2.7"]
-        assert not any("PRIVATE KEY" in part for part in command)
-        assert "StrictHostKeyChecking=yes" in command
-        assert max(len(tunnel.path("rest")), len(tunnel.path("stream"))) < 100
+        rest, stream = tunnel.path("rest"), tunnel.path("stream")
+        folder = os.path.dirname(rest)
+        options = [
+            "BatchMode=yes",
+            "IdentitiesOnly=yes",
+            "IdentityAgent=none",
+            "PreferredAuthentications=publickey",
+            "StrictHostKeyChecking=yes",
+            "HostKeyAlias=swellchart-relay",
+            "HostKeyAlgorithms=ssh-ed25519",
+            f"UserKnownHostsFile={folder}/known_hosts",
+            "GlobalKnownHostsFile=/dev/null",
+            "UpdateHostKeys=no",
+            "ExitOnForwardFailure=yes",
+            "ConnectTimeout=10",
+            "ConnectionAttempts=1",
+            "ServerAliveInterval=15",
+            "ServerAliveCountMax=3",
+            "ControlMaster=no",
+            "ControlPath=none",
+            "LogLevel=INFO",
+        ]
+        assert tunnel.command() == [
+            *("ssh", "-F", "none", "-N", "-T", "-i", f"{folder}/key"),
+            *(part for option in options for part in ("-o", option)),
+            *("-L", f"{rest}:api.bybit.com:443"),
+            *("-L", f"{stream}:stream.bybit.com:443"),
+            *("-p", "2222", "-l", "relay", "--", "192.0.2.7"),
+        ]
+        assert max(len(rest), len(stream)) < 100
     finally:
         tunnel.stop()
 
@@ -426,6 +448,58 @@ def test_stop_ends_the_process_and_removes_everything(
     assert not tunnel.ready(1)
 
 
+def test_a_target_the_relay_does_not_permit_ends_the_tunnel(
+    relay: FakeRelay, tunnels: list[RelayTunnel]
+) -> None:
+    other = Listener()
+    try:
+        targets = {"rest": other.address, "stream": other.address}
+        tunnel = started(tunnels, relay.settings(), targets=targets)
+        assert tunnel.ready(10), tunnel.problem
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(tunnel.path("rest"))
+            wait_until(lambda: tunnel.problem, 5)
+        assert tunnel.problem == CAUSES["forbidden"]
+        assert not tunnel.ready()
+        assert not other.reached()
+    finally:
+        other.sock.close()
+
+
+@pytest.mark.parametrize("end", ["rest", "stream"])
+def test_a_socket_that_disappears_ends_the_tunnel_and_it_comes_back(
+    relay: FakeRelay, tunnels: list[RelayTunnel], end: End
+) -> None:
+    tunnel = started(tunnels, relay.settings())
+    assert tunnel.ready(10), tunnel.problem
+    os.unlink(tunnel.path(end))
+    wait_until(lambda: tunnel.problem, 5)
+    assert tunnel.problem == CAUSES["lost"]
+    wait_until(lambda: tunnel.ready() and os.path.exists(tunnel.path(end)), 10)
+
+
+def test_idle_connections_from_one_address_do_not_keep_the_worker_out(
+    relay: FakeRelay, tunnels: list[RelayTunnel], caplog: pytest.LogCaptureFixture
+) -> None:
+    """120 from another address of this machine, more than `MaxStartups` allows in all: only five
+    are let in to sign in, and the tunnel comes up at its first try."""
+    idle = []
+    try:
+        for _ in range(120):
+            sock = socket.socket()
+            idle.append(sock)
+            sock.settimeout(10)
+            sock.bind(("127.0.0.2", 0))
+            sock.connect(("127.0.0.1", relay.port))
+        assert sum(sock.recv(4) == b"SSH-" for sock in idle) == 5
+        tunnel = started(tunnels, relay.settings())
+        assert tunnel.ready(10), tunnel.problem
+        assert "Bybit relay down" not in caplog.text
+    finally:
+        for sock in idle:
+            sock.close()
+
+
 # The key can do nothing else ----------------------------------------------------------------------
 
 
@@ -490,6 +564,25 @@ def through_a_unix_forward(relay: FakeRelay, tmp_path: Path, target: Listener) -
             process.communicate()
 
 
+@pytest.mark.parametrize("unlisted", ["key", "config"])
+def test_each_list_of_targets_is_enough_on_its_own(
+    tmp_path: Path, behind: dict[str, Listener], unlisted: str
+) -> None:
+    """The key's `permitopen` without the config's `PermitOpen`, and the other way round."""
+    relay = FakeRelay(
+        tmp_path / "relay",
+        behind["rest"].address,
+        behind["stream"].address,
+        unlisted=(unlisted,),
+    )
+    try:
+        printed = refused(relay, "-W", behind["other"].address, "127.0.0.1")
+        assert "administratively prohibited" in printed
+        assert not behind["other"].reached()
+    finally:
+        relay.close()
+
+
 @pytest.mark.parametrize("allowed", [False, True])
 def test_unix_sockets_are_closed_without_the_permitted_targets_too(
     tmp_path: Path, behind: dict[str, Listener], allowed: bool
@@ -502,7 +595,7 @@ def test_unix_sockets_are_closed_without_the_permitted_targets_too(
         behind["rest"].address,
         behind["stream"].address,
         first="AllowStreamLocalForwarding yes\n" if allowed else "",
-        any_target=True,
+        unlisted=("key", "config"),
     )
     try:
         assert through_a_unix_forward(relay, tmp_path, behind["unix"]) is allowed

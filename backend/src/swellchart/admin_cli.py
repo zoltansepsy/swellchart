@@ -27,8 +27,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from swellchart.account import route as routes
-from swellchart.account.client import server_time
-from swellchart.account.errors import BybitError
+from swellchart.account.client import PublicCallError, server_time
 from swellchart.account.relay import CAUSES, RelaySettingsError, RelayTunnel, relay_settings
 from swellchart.account.seal import KeySealer, SealError, generate_seal_keys
 from swellchart.account.store import get_account_store
@@ -176,7 +175,14 @@ def _through(tunnel: RelayTunnel, route: routes.Route) -> int:
         host = routes.HOST.stream
         try_stream(route)
         print(f"{host}: answers through the relay")
-    except (BybitError, StreamError):
+    except (PublicCallError, StreamError) as error:
+        if error.status is not None:  # Bybit answered, so the way to it works
+            why = (
+                "Bybit refuses this server's address"
+                if error.status == 403
+                else "not the answer expected"
+            )
+            return _fail(f"the tunnel is open, but {host} answered with HTTP {error.status}: {why}")
         for _ in range(10):  # the tunnel's thread may be about to say why
             if tunnel.problem:
                 return _fail(f"the tunnel does not reach Bybit: {tunnel.problem}")
