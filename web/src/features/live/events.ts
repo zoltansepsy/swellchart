@@ -17,7 +17,15 @@ import { describePlanEvent } from '@/lib/plans'
 import { queryKeys } from '@/lib/queryKeys'
 import type { SelectionKind } from '@/stores/ui'
 
-export const EVENT_TYPES = ['scenario', 'gap', 'plan', 'alert', 'health', 'backtest', 'account'] as const
+export const EVENT_TYPES = [
+  'scenario',
+  'gap',
+  'plan',
+  'alert',
+  'health',
+  'backtest',
+  'account',
+] as const
 export type EventType = (typeof EVENT_TYPES)[number]
 
 /** A row of the `event` table, as Realtime delivers it. */
