@@ -63,6 +63,37 @@ def aggregate_runs(keyed: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+# The rules of `aggregate_runs` in SQL, over stored bars, so that the database sends only the result
+# (the two are held together by tests/test_data_resample_pg.py). date_bin's origin is a Monday, so
+# 1w bars start on Mondays; every shorter bar starts at a multiple of its length either way.
+RESAMPLE_SQL = """
+with b as (
+  select date_bin(%(step)s::interval, ts_open, timestamptz '1970-01-05 00:00+00') as bucket,
+         ts_open, o, h, l, c, v, contract_symbol, is_spike
+  from candle
+  where instrument_id = %(id)s and tf = %(base)s and ts_open >= %(start)s and ts_open < %(end)s
+), marked as (
+  select *, (coalesce(contract_symbol, '') is distinct from
+             lag(coalesce(contract_symbol, ''))
+               over (partition by bucket order by ts_open))::int as starts
+  from b
+), runs as (
+  select *, sum(starts) over (partition by bucket order by ts_open) as run from marked
+)
+select (case when run = 1 then bucket else min(ts_open) end) at time zone 'UTC' as ts_open,
+  coalesce((array_agg(o order by ts_open) filter (where not is_spike))[1],
+           (array_agg(o order by ts_open))[1]) as o,
+  coalesce(max(h) filter (where not is_spike), max(h)) as h,
+  coalesce(min(l) filter (where not is_spike), min(l)) as l,
+  coalesce((array_agg(c order by ts_open desc) filter (where not is_spike))[1],
+           (array_agg(c order by ts_open desc))[1]) as c,
+  sum(v order by ts_open) as v,
+  (array_agg(contract_symbol order by ts_open))[1] as contract_symbol,
+  bool_and(is_spike) as is_spike
+from runs group by bucket, run order by 1
+"""
+
+
 @dataclass(frozen=True, slots=True)
 class BarChanges:
     closed: tuple[Bucket, ...] = ()  # data became complete in this call, oldest first

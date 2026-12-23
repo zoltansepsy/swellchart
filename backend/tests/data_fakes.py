@@ -19,6 +19,7 @@ from swellchart.data.frame import (
     empty_candles,
 )
 from swellchart.data.health import FeedRow
+from swellchart.data.resample import resample
 from swellchart.data.timeframes import DURATION
 from swellchart.domain import FeedState, InstrumentKind, Timeframe
 
@@ -111,6 +112,8 @@ class MemoryCandleStore:
         self.change_log: dict[tuple[int, Timeframe], list[datetime]] = {}
         # Rows `read_candles` returned, per timeframe: tests that bound the work read it.
         self.rows_read: dict[Timeframe, int] = {}
+        # All candle rows returned by any read: what the database would send.
+        self.sent = 0
 
     def add_instrument(self, inst: Instrument) -> None:
         self._instruments.append(inst)
@@ -142,7 +145,11 @@ class MemoryCandleStore:
             frame = frame.filter(pl.col("ts_open") < end)
         out = frame.sort("ts_open", descending=True).head(limit)
         self.rows_read[tf] = self.rows_read.get(tf, 0) + out.height
-        return out
+        return self._send(out)
+
+    def _send(self, frame: pl.DataFrame) -> pl.DataFrame:
+        self.sent += frame.height
+        return frame
 
     def latest_bar(self, instrument_id: int, tf: Timeframe) -> Candle | None:
         frame = self.read_candles(instrument_id, tf, start=None, end=None, limit=1)
@@ -219,19 +226,31 @@ class MemoryCandleStore:
         if tf is Timeframe.M1:
             self.range_reads.append((instrument_id, start, end))
         frame = self.bars.get((instrument_id, tf), empty_candles())
-        return frame.filter((pl.col("ts_open") >= start) & (pl.col("ts_open") < end))
+        return self._send(frame.filter((pl.col("ts_open") >= start) & (pl.col("ts_open") < end)))
 
     def read_head(self, instrument_id: int, tf: Timeframe, start: datetime, n: int) -> pl.DataFrame:
         if tf is Timeframe.M1:
             self.head_reads.append((instrument_id, start))
         frame = self.bars.get((instrument_id, tf), empty_candles())
-        return frame.filter(pl.col("ts_open") >= start).head(n)
+        return self._send(frame.filter(pl.col("ts_open") >= start).head(n))
 
     def read_tail(
         self, instrument_id: int, tf: Timeframe, before: datetime, n: int
     ) -> pl.DataFrame:
         frame = self.bars.get((instrument_id, tf), empty_candles())
-        return frame.filter(pl.col("ts_open") < before).tail(n)
+        return self._send(frame.filter(pl.col("ts_open") < before).tail(n))
+
+    def resampled(
+        self,
+        instrument_id: int,
+        base: Timeframe,
+        tf: Timeframe,
+        start: datetime,
+        end: datetime,
+    ) -> pl.DataFrame:
+        frame = self.bars.get((instrument_id, base), empty_candles())
+        part = frame.filter((pl.col("ts_open") >= start) & (pl.col("ts_open") < end))
+        return self._send(resample(part, tf))
 
     def upsert(self, instrument_id: int, tf: Timeframe, bars: pl.DataFrame) -> int:
         self._note_changes(instrument_id, tf, bars, None)
