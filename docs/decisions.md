@@ -3,6 +3,18 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Hole checks and rebuilds read little; the caches wait (#75, part 2)
+
+- **The hole check asks for the missing minutes** (`CandleSession.missing_minutes`) instead of reading 72 hours of
+  bars. A window without a hole returns no rows.
+- **`rebuild` builds its bars with the live path's query**, so both give the same bars to the last bit (volume
+  included), and it no longer reads a week's 1m bars back. An older-history load runs through it.
+- **The caches and digests are postponed** (the analysis windows, gap fills' minutes, stored counts, search state,
+  pivots and the nightly archive check). 2026-12-23: after part 1 the worker needs about 23 GB a month, and the paid
+  plan, to which the owner is moving, includes 250 GB.
+- **Come back to them** when there are more markets or CME goes live: the traffic grows with both, so work out the
+  table on #75 again first.
+
 ## 2026-12-23 · Isolation suite, journal entry ids and quieter feeds (v1 hardening, #34)
 
 - **Isolation is checked from the code, not from a list someone keeps.** `tests/isolation.py` names what each route, table, event type and copilot tool is; tests compare it with the app's routes, the database catalog, `EventType` and the tool list. Something new and unclassified fails CI. Each personal route is called by its owner (must work and show their data) and by a second member (404, or only their own data), and the owner's rows are compared before and after.
