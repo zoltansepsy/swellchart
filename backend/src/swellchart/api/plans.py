@@ -438,9 +438,14 @@ def journal_plan(
     calibrator: CalibratorDep,
     plan_id: int,
     body: JournalIn,
+    key: UUID | None = None,
 ) -> PlanOut:
     """Record a journal entry: `taken` marks the plan taken (with `fill_price`), an `exit_price`
-    closes it; `taken: false` is a note on a plan not taken. Prices are the perpetual's."""
+    closes it; `taken: false` is a note on a plan not taken. Prices are the perpetual's.
+
+    `key` is made by the browser, one per entry: a repeat stores nothing and returns the plan. It is
+    a query parameter because `JournalIn` forbids unknown fields: a key in the body would make the
+    previous API, which still runs for minutes beside a newer web app, refuse every entry."""
     guard = _guard(_settings(users, member.user_id))
     try:
         plan = plans.add_journal(
@@ -451,6 +456,7 @@ def journal_plan(
             exit_price=body.exit_price,
             notes=body.notes or None,
             guard=guard,
+            key=key,
         )
     except PlanConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, exc.message) from exc

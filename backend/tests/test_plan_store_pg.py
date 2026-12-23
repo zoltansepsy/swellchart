@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
+from threading import Barrier
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -15,7 +17,7 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from swellchart.domain import EntryKind, PlanStatus, SetupType, Timeframe
-from swellchart.planner.lifecycle import Advance, PlanConflict
+from swellchart.planner.lifecycle import Advance, PlanConflict, StoredPlan
 from swellchart.planner.plans import PlanDraft
 from swellchart.planner.store import Guard, PostgresPlanStore
 from tests.plan_fakes import HOUR, T0, THRUST_AS_OF, draft, thrust_draft
@@ -377,6 +379,77 @@ def test_a_refused_journal_entry_leaves_no_row(rig: Rig) -> None:
         )
     assert rig.count("journal", rig.alice) == before
     assert len(rig.events(rig.alice)) == events
+
+
+def save(
+    rig: Rig, plan_id: int, key: UUID, *, exit_price: float | None = None, user: UUID | None = None
+) -> StoredPlan | None:
+    return rig.store.add_journal(
+        user or rig.alice,
+        plan_id,
+        taken=True,
+        fill_price=None,
+        exit_price=exit_price,
+        notes=None,
+        guard=None,
+        key=key,
+    )
+
+
+def test_a_repeated_entry_is_stored_once(rig: Rig) -> None:
+    first, second = apply(rig, rig.alice, rig.make(0), rig.make(1))
+    take, leave = uuid4(), uuid4()
+    taken = save(rig, first, take)
+    events = len(rig.events(rig.alice))
+    again = save(rig, first, take)
+    assert again == taken
+    assert rig.count("journal", rig.alice) == 1
+    assert len(rig.events(rig.alice)) == events
+    closed = save(rig, first, leave, exit_price=110.0)
+    repeat = save(rig, first, leave, exit_price=110.0)  # no "already closed"
+    assert repeat == closed
+    assert repeat is not None
+    assert repeat.status is PlanStatus.CLOSED
+    assert rig.count("journal", rig.alice) == 2
+    with pytest.raises(PlanConflict, match="another plan"):
+        save(rig, second, take)
+    assert rig.count("journal", rig.alice) == 2
+    # a key is its member's own
+    (theirs,) = apply(rig, rig.bob, rig.make())
+    assert save(rig, theirs, take, user=rig.bob) is not None
+    assert rig.count("journal", rig.bob) == 1
+
+
+@pytest.mark.parametrize("plans", [1, 2], ids=["one-plan", "two-plans"])
+def test_two_requests_with_one_key_store_one_row(rig: Rig, plans: int) -> None:
+    ids = apply(rig, rig.alice, *[rig.make(i) for i in range(plans)])
+    key = uuid4()
+    assert URL is not None
+    with ConnectionPool(URL, min_size=2, max_size=2, timeout=5, open=True) as pool:
+        store = PostgresPlanStore(pool)
+        start = Barrier(2)
+
+        def send(plan_id: int) -> str:
+            start.wait()
+            try:
+                store.add_journal(
+                    rig.alice,
+                    plan_id,
+                    taken=True,
+                    fill_price=None,
+                    exit_price=None,
+                    notes=None,
+                    guard=None,
+                    key=key,
+                )
+            except PlanConflict:
+                return "conflict"
+            return "saved"
+
+        with ThreadPoolExecutor(2) as threads:
+            answers = sorted(threads.map(send, [ids[0], ids[-1]]))
+    assert answers == (["saved", "saved"] if plans == 1 else ["conflict", "saved"])
+    assert rig.count("journal", rig.alice) == 1
 
 
 def test_deleting_the_user_removes_their_plans_and_journal(rig: Rig) -> None:

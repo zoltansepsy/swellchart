@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import UUID
 
+from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -136,7 +137,15 @@ class PlanStore(Protocol):
         exit_price: float | None,
         notes: str | None,
         guard: Guard | None,
-    ) -> StoredPlan | None: ...
+        key: UUID | None = None,
+    ) -> StoredPlan | None:
+        """None when the user has no such plan; PlanConflict when its status does not allow the
+        entry. A `key` the user has used on this plan returns it unchanged, on another plan it is a
+        PlanConflict."""
+        ...
+
+
+_KEY_USED = "This entry was already saved for another plan"
 
 
 def over_guard(risk_usd: float, guard: Guard | None) -> bool | None:
@@ -663,22 +672,39 @@ class PostgresPlanStore:
         exit_price: float | None,
         notes: str | None,
         guard: Guard | None,
+        key: UUID | None = None,
     ) -> StoredPlan | None:
-        with exact_connection(self._pool()) as conn, conn.transaction():
-            status = self._locked(conn, user_id, plan_id)
-            if status is None:
-                return None
-            new = journal_status(status, taken=taken, exit_price=exit_price)
-            conn.execute(
-                "insert into journal "
-                "(user_id, trade_plan_id, taken, fill_price, exit_price, notes) "
-                "values (%s, %s, %s, %s, %s, %s)",
-                [user_id, plan_id, taken, fill_price, exit_price, notes],
-            )
-            if new is not status:
-                kind: PlanEventKind = "closed" if new is PlanStatus.CLOSED else "taken"
-                self._change(conn, user_id, plan_id, kind, new, "journal", guard)
-            stored = _fetch(conn, user_id, plan_id)
+        try:
+            with exact_connection(self._pool()) as conn, conn.transaction():
+                status = self._locked(conn, user_id, plan_id)
+                if status is None:
+                    return None
+                if key is not None:
+                    # Before the status check: the first request may have closed the plan.
+                    saved = conn.execute(
+                        "select trade_plan_id from journal where user_id = %s and entry_key = %s",
+                        [user_id, key],
+                    ).fetchone()
+                    if saved is not None:
+                        if saved[0] != plan_id:
+                            raise PlanConflict(_KEY_USED)
+                        return _fetch(conn, user_id, plan_id)
+                new = journal_status(status, taken=taken, exit_price=exit_price)
+                conn.execute(
+                    "insert into journal "
+                    "(user_id, trade_plan_id, taken, fill_price, exit_price, notes, entry_key) "
+                    "values (%s, %s, %s, %s, %s, %s, %s)",
+                    [user_id, plan_id, taken, fill_price, exit_price, notes, key],
+                )
+                if new is not status:
+                    kind: PlanEventKind = "closed" if new is PlanStatus.CLOSED else "taken"
+                    self._change(conn, user_id, plan_id, kind, new, "journal", guard)
+                stored = _fetch(conn, user_id, plan_id)
+        except UniqueViolation as exc:
+            # Two plans, one key, at once: the plan's lock does not serialise those.
+            if exc.diag.constraint_name != "journal_entry_key":
+                raise
+            raise PlanConflict(_KEY_USED) from exc
         return stored
 
 
@@ -714,6 +740,7 @@ class MemoryPlanStore:
     follows: set[tuple[UUID, int]] = field(default_factory=set)
     watched: set[int] | None = None  # None: every instrument is watched
     user_ids: list[UUID] = field(default_factory=list)
+    entry_keys: dict[tuple[UUID, UUID], int] = field(default_factory=dict)  # -> plan id
     _next_plan: int = 1
     _next_entry: int = 1
 
@@ -945,15 +972,22 @@ class MemoryPlanStore:
         exit_price: float | None,
         notes: str | None,
         guard: Guard | None,
+        key: UUID | None = None,
     ) -> StoredPlan | None:
         self.user_ids.append(user_id)
         p = self.plans.get(plan_id)
         if p is None or p.user_id != user_id:
             return None
+        if key is not None and (saved := self.entry_keys.get((user_id, key))) is not None:
+            if saved != plan_id:
+                raise PlanConflict(_KEY_USED)
+            return p
         new = journal_status(p.status, taken=taken, exit_price=exit_price)
         entry = JournalEntry(self._next_entry, taken, fill_price, exit_price, notes, self.clock())
         self._next_entry += 1
         self.journals.setdefault(plan_id, []).append(entry)
+        if key is not None:
+            self.entry_keys[(user_id, key)] = plan_id
         if new is not p.status:
             kind: PlanEventKind = "closed" if new is PlanStatus.CLOSED else "taken"
             self._transition(user_id, plan_id, new, kind, "journal", guard)
