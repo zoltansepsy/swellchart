@@ -263,7 +263,7 @@ ALWAYS_ON = {"quiet_hours": ("00:00", "23:59")}
             {"status": "stopped", "reason": "not_read_only", "key_version": 3},
             AlertType.ACCOUNT_KEY,
             "account:key:3:not_read_only",
-            "This key can trade. Swellchart deleted it and stopped the sync.",
+            "Swellchart removed its copy and stopped the sync. Delete this key at Bybit now.",
             True,
         ),
         (
@@ -302,7 +302,7 @@ ALWAYS_ON = {"quiet_hours": ("00:00", "23:59")}
             "no_stop",
             POSITION,
             AlertType.POSITION_NO_STOP,
-            "position:BTCUSDT:0:no_stop",
+            "position:BTCUSDT:0:long:-:no_stop",
             "Your long BTCUSDT position has no stop.",
             False,
         ),
@@ -310,7 +310,7 @@ ALWAYS_ON = {"quiet_hours": ("00:00", "23:59")}
             "near_liquidation",
             POSITION | {"mark": "41000", "liq": "40000.0"},
             AlertType.POSITION_NEAR_LIQUIDATION,
-            "position:BTCUSDT:0:liq",
+            "position:BTCUSDT:0:long:-:liq",
             "mark price 41,000.0 is 2.5% from the liquidation price 40,000.0",
             True,
         ),
@@ -361,3 +361,24 @@ def test_account_links_and_what_makes_no_alert() -> None:
 
 def test_every_reason_has_a_sentence() -> None:
     assert set(messages.ACCOUNT_REASONS) == set(AccountReason)
+
+
+def test_each_episode_of_a_position_has_its_own_key() -> None:
+    ctx = account_context()
+    keys = set()
+    for side, opened_at in (("long", NOW), ("short", NOW), ("long", NOW + timedelta(minutes=12))):
+        for kind, extra in (("no_stop", {}), ("near_liquidation", {"mark": "1", "liq": "1"})):
+            position = POSITION | {"side": side, "opened_at": opened_at.isoformat()} | extra
+            [d] = drafts_for_events([account_event(kind, **position)], ctx)
+            assert d.payload == {"side": side, "opened_at": opened_at.isoformat()}
+            assert d.ref_id == "BTCUSDT:0"
+            keys.add(d.dedupe_key)
+    assert len(keys) == 6
+
+
+def test_a_trailing_stop_is_named() -> None:
+    ctx = account_context()
+    [d] = drafts_for_events([account_event("no_stop", **POSITION | {"trailing": True})], ctx)
+    assert "trailing stop may not be active yet" in d.message
+    for reason in (AccountReason.NOT_READ_ONLY, AccountReason.CAN_WITHDRAW):
+        assert "Delete this key at Bybit now." in messages.ACCOUNT_REASONS[reason]

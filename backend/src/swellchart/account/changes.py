@@ -42,7 +42,9 @@ def _row(
     new: ProtectedPosition, old: StoredPosition | None, read_at: datetime, now: datetime
 ) -> StoredPosition:
     p = new.position
-    unprotected = new.stop is None and p.trailing_stop is None
+    # A trailing stop does not count: Bybit starts it only once its activation price is reached,
+    # and the position does not say whether it has been.
+    unprotected = new.stop is None
     return StoredPosition(
         symbol=p.symbol,
         position_idx=p.position_idx,

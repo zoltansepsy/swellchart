@@ -221,12 +221,17 @@ def feed_recovered(market: Instrument) -> Text:
 
 _DELETED = "Swellchart deleted it and stopped the sync."
 _NEW_KEY = "Create a read-only key, bound to the addresses shown in Settings, and connect again."
+# A key that can move money still works at Bybit: only our copy is gone.
+_DANGEROUS = (
+    "Swellchart removed its copy and stopped the sync. Delete this key at Bybit now. Then create "
+    "a read-only key, bound to the addresses shown in Settings, and connect again."
+)
 
 # What happened and what to do, for each reason.
 ACCOUNT_REASONS: dict[AccountReason, str] = {
-    AccountReason.NOT_READ_ONLY: f"This key can trade. {_DELETED} {_NEW_KEY}",
+    AccountReason.NOT_READ_ONLY: f"This key can trade. {_DANGEROUS}",
     AccountReason.THIRD_PARTY_KEY: f"This key belongs to a third-party app. {_DELETED} {_NEW_KEY}",
-    AccountReason.CAN_WITHDRAW: f"This key can withdraw funds. {_DELETED} {_NEW_KEY}",
+    AccountReason.CAN_WITHDRAW: f"This key can withdraw funds. {_DANGEROUS}",
     AccountReason.IP_NOT_BOUND: f"This key is not bound to an IP address. {_DELETED} {_NEW_KEY}",
     AccountReason.SEALING_KEY_CHANGED: "The server can no longer open the stored key, so it was "
     "deleted. Connect your key again.",
@@ -288,10 +293,11 @@ def _side(side: Side) -> str:
     return "long" if side is Side.LONG else "short"
 
 
-def no_stop(symbol: str, side: Side) -> Text:
+def no_stop(symbol: str, side: Side, *, trailing: bool) -> Text:
     return _text(
         f"Position without a stop · {symbol}",
         f"Your {_side(side)} {symbol} position has no stop.",
+        "Its trailing stop may not be active yet." if trailing else "",
     )
 
 

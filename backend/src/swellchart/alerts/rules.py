@@ -329,6 +329,7 @@ def _account_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
     if e.user_id is None or recipient is None:
         return []
     market = ctx.by_id.get(p.get("instrument_id") or 0)
+    episode: dict[str, Any] | None = None  # of a position: checked again before sending
     if kind == "status":
         status = AccountStatus(p["status"])
         if status not in (AccountStatus.STOPPED, AccountStatus.BLOCKED):
@@ -355,14 +356,17 @@ def _account_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
     elif kind in ("no_stop", "near_liquidation"):
         symbol, side = str(p["symbol"]), Side(p["side"])
         ref = f"{symbol}:{int(p['position_idx'])}"
+        opened_at = p.get("opened_at")
+        episode = {"side": side.value, "opened_at": opened_at}
+        warning = f"position:{ref}:{side.value}:{opened_at or '-'}"
         if kind == "no_stop":
             # Plans are made on one instrument; other positions have their switch with #37.
             if market is None or market.key != ctx.analysis.data.plan_instrument:
                 return []
-            alert_type, key = AlertType.POSITION_NO_STOP, f"position:{ref}:no_stop"
-            text = messages.no_stop(symbol, side)
+            alert_type, key = AlertType.POSITION_NO_STOP, f"{warning}:no_stop"
+            text = messages.no_stop(symbol, side, trailing=bool(p.get("trailing")))
         else:
-            alert_type, key = AlertType.POSITION_NEAR_LIQUIDATION, f"position:{ref}:liq"
+            alert_type, key = AlertType.POSITION_NEAR_LIQUIDATION, f"{warning}:liq"
             tick = None if market is None else market.tick_size
             text = messages.near_liquidation(
                 symbol, side, mark=str(p["mark"]), liq=str(p["liq"]), tick=tick
@@ -375,7 +379,7 @@ def _account_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
         else messages.screen_link(ctx.web_url, "/chart", instrument=market.key)
     )
     users = frozenset({e.user_id})
-    return [_Alert(alert_type, key, {e.user_id: text}, link, ref, (), users)]
+    return [_Alert(alert_type, key, {e.user_id: text}, link, ref, (), users, payload=episode)]
 
 
 _ROUTES = {

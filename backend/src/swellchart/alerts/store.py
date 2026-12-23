@@ -241,6 +241,21 @@ _PAUSED = (
 )
 
 
+# A position's warning that is no longer true: the position closed, or the flag was cleared, maybe
+# before the alert was even made.
+_POSITION_MOVED_ON = (
+    "update alert a set status = 'expired', reason = 'outdated' "
+    "where a.status = 'pending' and a.deliver_after <= %s "
+    "and a.type in ('position_no_stop', 'position_near_liquidation') and not exists ("
+    "select 1 from exchange_account x join position p on p.account_id = x.id "
+    "where x.user_id = a.user_id and p.symbol || ':' || p.position_idx = a.ref_id "
+    "and p.side = a.payload ->> 'side' "
+    "and p.opened_at is not distinct from (a.payload ->> 'opened_at')::timestamptz "
+    "and case a.type when 'position_no_stop' then p.no_stop_since is not null "
+    "else p.near_liq_at is not null end)"
+)
+
+
 _MAY_RECEIVE = (
     "exists (select 1 from private.app_user m where m.user_id = a.user_id "
     "and not m.must_change_password)"
@@ -500,6 +515,7 @@ class PostgresAlertStore:
                 "and f.status <> case a.type when 'feed_stale' then 'stale' else 'live' end",
                 [now, [t.value for t in FEED_ALERTS]],
             )
+            conn.execute(_POSITION_MOVED_ON, [now])
             conn.execute(
                 "update alert a set status = 'failed', reason = 'not_linked' "
                 "where a.status = 'pending' and a.deliver_after <= %s "

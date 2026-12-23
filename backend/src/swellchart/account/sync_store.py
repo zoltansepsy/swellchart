@@ -218,6 +218,10 @@ def _set_problem(
     reason: AccountReason,
     now: datetime,
 ) -> None:
+    # An outage does not undo what the member still has to do at Bybit: `blocked` stays until a
+    # round completes, or another reason of the member's comes.
+    if row["status"] == AccountStatus.BLOCKED.value and status is AccountStatus.FAILING:
+        return
     conn.execute(
         "update exchange_account set status = %(status)s, reason = %(reason)s, "
         "failing_since = case when %(status)s = 'failing' "
@@ -564,7 +568,7 @@ class PostgresAccountSyncStore:
         found = conn.execute(
             f"update position set {column} = %s where account_id = %s and symbol = %s "
             f"and position_idx = %s and opened_at is not distinct from %s and {condition} "
-            "returning side, instrument_id, liq_price",
+            "returning side, instrument_id, liq_price, trailing_stop is not null",
             [
                 now if flag.on else None,
                 ref.account_id,
@@ -575,7 +579,7 @@ class PostgresAccountSyncStore:
         ).fetchone()
         if found is None:
             return
-        side, instrument_id, liq = found
+        side, instrument_id, liq, trailing = found
         name = ref_id(flag.symbol, flag.position_idx)
         if not flag.on:
             _outdate(conn, ref.user_id, (AlertType.POSITION_NEAR_LIQUIDATION,), name)
@@ -586,8 +590,12 @@ class PostgresAccountSyncStore:
             "position_idx": flag.position_idx,
             "side": side,
             "instrument_id": instrument_id,
+            # Which episode of the position: a later one is warned about again.
+            "opened_at": None if flag.opened_at is None else flag.opened_at.isoformat(),
         }
-        if flag.flag == "near_liquidation":
+        if flag.flag == "no_stop":
+            payload["trailing"] = trailing
+        else:
             payload |= {"mark": str(flag.mark), "liq": str(liq)}
         _event(conn, ref.user_id, now, name, payload)
 

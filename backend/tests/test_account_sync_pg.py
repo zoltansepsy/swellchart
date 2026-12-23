@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from swellchart.account import parse
@@ -28,6 +29,7 @@ from swellchart.account.model import (
 )
 from swellchart.account.store import PostgresAccountStore
 from swellchart.account.sync_store import PostgresAccountSyncStore
+from swellchart.alerts.store import PostgresAlertStore
 from swellchart.domain import AccountReason, AccountStatus, MarginMode
 from tests.account_fakes import protected
 from tests.bybit_fakes import ACCOUNT_INFO, EXECUTION, FEE_RATE, QUERY_API, WALLET
@@ -461,3 +463,72 @@ def test_old_rows_are_pruned(
     assert snapshots == 1
     assert events(pool, user, "stale") == []
     assert events(pool, user, "execution") != []
+
+
+def test_an_outage_does_not_end_blocked(
+    pool: ConnectionPool, store: PostgresAccountSyncStore, user: UUID
+) -> None:
+    ref = connect(pool, store, user, at=NOW - 20 * MINUTE)
+    ip = (AccountStatus.BLOCKED, AccountReason.IP_MISMATCH)
+    down = (AccountStatus.FAILING, AccountReason.UNAVAILABLE)
+    assert store.problem(ref, *ip, NOW)
+    assert store.problem(ref, *down, NOW + MINUTE)
+    assert account(pool, user, "status, reason, failing_since") == ("blocked", "ip_mismatch", None)
+    assert ref not in store.overdue(NOW)
+    assert store.problem(ref, *ip, NOW + 2 * MINUTE)
+    assert len(events(pool, user, "status")) == 1  # one "sync blocked"
+
+    permission = (AccountStatus.BLOCKED, AccountReason.MISSING_PERMISSION)
+    store.problem(ref, *permission, NOW + 3 * MINUTE)
+    assert account(pool, user, "status, reason") == ("blocked", "missing_permission")
+    store.finish_round(ref, NOW + 4 * MINUTE)
+    store.problem(ref, *down, NOW + 5 * MINUTE)
+    assert account(pool, user, "status, reason") == ("failing", "unavailable")
+
+
+@pytest.mark.parametrize("alert_type", ["position_no_stop", "position_near_liquidation"])
+def test_a_position_warning_is_checked_again_when_claimed(
+    pool: ConnectionPool, store: PostgresAccountSyncStore, user: UUID, alert_type: str
+) -> None:
+    ref = connect(pool, store, user)
+    store.save_checks(ref, FACTS, INFO, None, NOW)
+    open_position = protected(liq_price=Decimal("43000"))
+    saved = store.save_state(ref, MONEY, [open_position], NOW, NOW)
+    assert saved is not None
+    [p] = saved.positions
+    assert p.opened_at is not None
+    kind = "no_stop" if alert_type == "position_no_stop" else "near_liquidation"
+    flag = PositionFlag(p.symbol, 0, p.opened_at, kind, True, Decimal("43100"))  # type: ignore[arg-type]
+    store.flag_positions(ref, [flag], NOW)
+
+    def alert(side: str, opened_at: datetime) -> None:
+        run(
+            pool,
+            "insert into alert (user_id, type, ref_id, dedupe_key, summary, message, payload, "
+            "deliver_after) values (%s, %s, 'BTCUSDT:0', %s, 's', 'm', %s, %s)",
+            [
+                user,
+                alert_type,
+                str(uuid4()),
+                Jsonb({"side": side, "opened_at": opened_at.isoformat()}),
+                NOW,
+            ],
+        )
+
+    def states() -> list[str]:
+        rows = run(pool, "select status from alert where user_id = %s order by id", [user])
+        return [r[0] for r in rows]
+
+    alerts = PostgresAlertStore(pool)
+    alert("long", p.opened_at)
+    alert("short", p.opened_at)  # made after the position it was about had gone
+    alert("long", p.opened_at - DAY)
+    alerts.claim_due(NOW, 10)
+    assert states()[1:] == ["expired", "expired"]
+    assert states()[0] != "expired"
+
+    run(pool, "update alert set status = 'pending' where user_id = %s", [user])
+    store.save_state(ref, MONEY, [], NOW + MINUTE, NOW + MINUTE)
+    alert("long", p.opened_at)  # the engine ran after the position closed
+    alerts.claim_due(NOW + 2 * MINUTE, 10)
+    assert states()[-1] == "expired"

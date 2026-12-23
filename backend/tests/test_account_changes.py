@@ -88,10 +88,12 @@ def test_no_stop_is_remembered_until_a_stop_appears() -> None:
     row = replace(row, no_stop_alerted_at=NOW)
     [later] = diff([row], [protected()], minutes=5).rows
     assert (later.no_stop_since, later.no_stop_alerted_at) == (NOW, NOW)
-    for guarded in (protected(stop="41000"), protected(trailing_stop=Decimal("5"))):
-        found = diff([later], [guarded], minutes=10)
-        assert (found.rows[0].no_stop_since, found.rows[0].no_stop_alerted_at) == (None, None)
-        assert found.expire == ((AlertType.POSITION_NO_STOP, "BTCUSDT:0"),)
+    found = diff([later], [protected(stop="41000")], minutes=10)
+    assert (found.rows[0].no_stop_since, found.rows[0].no_stop_alerted_at) == (None, None)
+    assert found.expire == ((AlertType.POSITION_NO_STOP, "BTCUSDT:0"),)
+    # A trailing stop may still wait for its activation price.
+    [trailing] = diff([later], [protected(trailing_stop=Decimal("5"))], minutes=10).rows
+    assert trailing.no_stop_since == NOW
 
 
 def flags(
