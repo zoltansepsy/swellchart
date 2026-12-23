@@ -410,10 +410,10 @@ def test_a_scenario_alert_names_its_bar_only_when_it_is_read_late() -> None:
     ctx = scenario_context()
     fresh = scenario_event(1, "invalidated")
     [on_time] = drafts_for_events([fresh], ctx)[:1]
-    assert "Bar of" not in on_time.message
+    assert "Bar closed" not in on_time.message
     late = replace(fresh, ts=datetime.fromisoformat(str(fresh.payload["as_of"])) + LATE)
     [delayed] = drafts_for_events([late], ctx)[:1]
-    assert "Bar of " in delayed.message
+    assert "Bar closed " in delayed.message
     assert "found about 8 h later: the data arrived late." in delayed.message
 
 

@@ -300,7 +300,7 @@ def _late_bar(
     """Says which bar it was, only when it was read hours after it closed."""
     if delay_text(found - as_of) is None:
         return _same(users, text)
-    return _happened(ctx, users, text, "Bar of", as_of, found)
+    return _happened(ctx, users, text, "Bar closed", as_of, found)
 
 
 # What the alert says happened, and the payload's time for it.
