@@ -262,9 +262,9 @@ class PostgresAccountStore:
             where.append("(e.ts, e.exec_id) < (%(ts)s, %(exec_id)s)")
             params["ts"], params["exec_id"] = before
         rows = self._rows(  # the conditions are fixed strings, the values parameters
-            "select e.*, i.key as instrument from execution e "
+            "select e.*, i.key as instrument from execution e "  # noqa: S608
             "left join instrument i on i.id = e.instrument_id "
-            f"where {' and '.join(where)} order by e.ts desc, e.exec_id desc limit %(limit)s",  # noqa: S608
+            f"where {' and '.join(where)} order by e.ts desc, e.exec_id desc limit %(limit)s",
             params,
         )
         return [
