@@ -73,7 +73,7 @@ export function Outcome({ report }: { report: BacktestReport }) {
               />
               <p className="text-xs text-muted-foreground">
                 The dashed line is where both would be equal. Relative likelihood only ranks the
-                counts of one moment, so it is not expected to lie on it. Bars are 95% intervals.
+                counts of one moment, so it is not expected to lie on it. Bars are 95% intervals.{' '}
                 {basis === 'counts' ? 'Counts' : 'Plans'} overlap in time, so the true intervals are
                 wider.
               </p>

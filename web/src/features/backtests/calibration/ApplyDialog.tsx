@@ -201,8 +201,9 @@ export function ApplyDialog({
 
   return (
     <AlertDialog open={choice !== null} onOpenChange={(open) => !open && close()}>
-      <AlertDialogContent className="max-h-[85dvh] overflow-y-auto data-[size=default]:sm:max-w-lg">
-        <AlertDialogHeader>
+      <AlertDialogContent className="max-h-[85dvh] grid-rows-[minmax(0,1fr)] data-[size=default]:sm:max-w-lg">
+        {/* Scrolls by itself, so the buttons below stay in sight. */}
+        <AlertDialogHeader className="min-h-0 overflow-y-auto" tabIndex={0}>
           <AlertDialogTitle>Apply this calibration for every member?</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div>{choice && <Body report={report} choice={choice} now={now} />}</div>

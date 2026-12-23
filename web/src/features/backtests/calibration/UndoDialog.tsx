@@ -85,8 +85,9 @@ export function UndoDialog({
 
   return (
     <AlertDialog open={history !== null} onOpenChange={(open) => !open && close()}>
-      <AlertDialogContent className="max-h-[85dvh] overflow-y-auto data-[size=default]:sm:max-w-md">
-        <AlertDialogHeader>
+      <AlertDialogContent className="max-h-[85dvh] grid-rows-[minmax(0,1fr)] data-[size=default]:sm:max-w-md">
+        {/* Scrolls by itself, so the buttons below stay in sight. */}
+        <AlertDialogHeader className="min-h-0 overflow-y-auto" tabIndex={0}>
           <AlertDialogTitle>Undo the last change?</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="flex flex-col gap-2">
