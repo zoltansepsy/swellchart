@@ -1,0 +1,164 @@
+"""`swellchart-admin bybit` (M9·1). The keys here are obviously fake."""
+
+from __future__ import annotations
+
+import getpass
+import warnings
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import UTC, datetime
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+import pytest
+
+from swellchart import admin_cli
+from swellchart.account.model import Snapshot
+from swellchart.account.seal import KeyOpener, KeySealer, generate_seal_keys
+from swellchart.domain import AccountReason, AccountStatus
+from swellchart.env import get_env
+from swellchart.users import Member
+from tests.account_fakes import MemoryAccountStore, connection
+
+KEY = "TESTKEY0000000001"
+SECRET = "TESTSECRET000000000000000000000001"
+PAIR = generate_seal_keys()
+USER = UUID("22222222-2222-4222-8222-222222222222")
+NOW = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
+
+
+class Members:
+    def get(self, user_id: UUID) -> Member | None:
+        if user_id != USER:
+            return None
+        return Member(USER, "trader", "Friend", False, "friend@example.com")
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch) -> Iterator[MemoryAccountStore]:
+    found = MemoryAccountStore()
+    monkeypatch.setattr(admin_cli, "PostgresMemberStore", Members)
+    monkeypatch.setattr(admin_cli, "get_account_store", lambda: found)
+    monkeypatch.setenv("BYBIT_KEY_SEAL_PUBLIC_KEY", PAIR.public)
+    get_env.cache_clear()
+    yield found
+    get_env.cache_clear()
+
+
+def answers(monkeypatch: pytest.MonkeyPatch, *typed: str) -> list[str]:
+    asked: list[str] = []
+    values = iter(typed)
+
+    def fake(prompt: str = "Password: ") -> str:
+        asked.append(prompt)
+        return next(values)
+
+    monkeypatch.setattr(getpass, "getpass", fake)
+    return asked
+
+
+def test_keygen_needs_no_environment(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def forbidden() -> None:
+        raise AssertionError("keygen must not touch the database or the environment")
+
+    monkeypatch.setattr(admin_cli, "PostgresMemberStore", forbidden)
+    monkeypatch.setattr(admin_cli, "get_env", forbidden)
+    assert admin_cli.main(["bybit", "keygen"]) == 0
+    values = dict(
+        line.split("=", 1) for line in capsys.readouterr().out.splitlines() if "=" in line
+    )
+    sealed = KeySealer(values["BYBIT_KEY_SEAL_PUBLIC_KEY"]).seal(USER, KEY, SECRET)
+    KeyOpener(values["BYBIT_KEY_SEAL_PRIVATE_KEY"]).open(USER, sealed)
+
+
+def test_connect_reads_the_key_hidden_and_prints_none_of_it(
+    store: MemoryAccountStore,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    asked = answers(monkeypatch, f" {KEY} ", SECRET)
+    assert admin_cli.main(["bybit", "connect", str(USER)]) == 0
+    assert len(asked) == 2
+    out = "".join(capsys.readouterr())
+    for part in (KEY, KEY[:6], SECRET, SECRET[:6]):
+        assert part not in out
+    opened = KeyOpener(PAIR.private).open(USER, store.keys[USER])
+    assert opened.headers(0, 0, "")["X-BAPI-API-KEY"] == KEY
+
+
+def test_connect_refuses_what_is_not_a_key(
+    store: MemoryAccountStore,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    answers(monkeypatch, "my-secret-word", SECRET)
+    assert admin_cli.main(["bybit", "connect", str(USER)]) == 1
+    out = "".join(capsys.readouterr())
+    assert "my-secret-word" not in out
+    assert SECRET not in out
+    assert store.keys == {}
+
+
+def test_connect_never_reads_a_key_that_would_be_shown(
+    store: MemoryAccountStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read: list[str] = []
+
+    def echoing(prompt: str = "Password: ") -> str:
+        warnings.warn("Can not control echo", getpass.GetPassWarning, stacklevel=2)
+        read.append(prompt)
+        return KEY
+
+    monkeypatch.setattr(getpass, "getpass", echoing)
+    assert admin_cli.main(["bybit", "connect", str(USER)]) == 1
+    assert read == []
+    assert store.keys == {}
+
+
+@pytest.mark.parametrize("public", ["", "nonsense", PAIR.private])
+def test_connect_needs_the_public_key(
+    store: MemoryAccountStore,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    public: str,
+) -> None:
+    monkeypatch.setenv("BYBIT_KEY_SEAL_PUBLIC_KEY", public)
+    get_env.cache_clear()
+    asked = answers(monkeypatch, KEY, SECRET)
+    assert admin_cli.main(["bybit", "connect", str(USER)]) == 1
+    assert asked == []  # not asked for what could not be stored
+    assert PAIR.private not in "".join(capsys.readouterr())
+
+
+def test_connect_takes_no_key_as_an_argument(store: MemoryAccountStore) -> None:
+    with pytest.raises(SystemExit):
+        admin_cli.main(["bybit", "connect", str(USER), KEY])
+    assert store.keys == {}
+
+
+@pytest.mark.parametrize("command", ["connect", "status"])
+def test_an_unknown_member(store: MemoryAccountStore, command: str) -> None:
+    assert admin_cli.main(["bybit", command, str(uuid4())]) == 1
+
+
+def test_status_shows_no_amounts(
+    store: MemoryAccountStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert admin_cli.main(["bybit", "status", str(USER)]) == 0
+    assert capsys.readouterr().out == "Not connected\n"
+    store.connections[USER] = replace(
+        connection("Main", NOW),
+        status=AccountStatus.BLOCKED,
+        reason=AccountReason.IP_MISMATCH,
+        read_only=True,
+        snapshot=Snapshot(NOW, Decimal("98765.4321"), ()),
+    )
+    assert admin_cli.main(["bybit", "status", str(USER)]) == 0
+    out = capsys.readouterr().out
+    assert "status: blocked\nreason: ip_mismatch\n" in out
+    assert "read only: yes" in out
+    assert "IP bound: not checked" in out
+    assert "open positions: 0" in out
+    assert "98765" not in out
