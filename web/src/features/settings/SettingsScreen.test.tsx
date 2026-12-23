@@ -9,6 +9,7 @@ import { seedError, seedPending } from '@/test/seed'
 import { SettingsHarness } from '@/test/SettingsHarness'
 import { settingsKeys } from '@/features/settings/queries'
 import { ApiError } from '@/lib/api'
+import { connected, seedAccount } from '@/test/accountFixtures'
 
 beforeEach(resetStores)
 afterEach(() => vi.unstubAllGlobals())
@@ -24,6 +25,15 @@ describe('on desktop', () => {
     expect(within(nav).getByRole('link', { name: 'Account' })).toHaveAttribute(
       'aria-current',
       'page',
+    )
+  })
+
+  it('has the Bybit connection section', async () => {
+    render(<SettingsHarness path="/settings" />)
+    const nav = await screen.findByRole('navigation', { name: 'Settings sections' })
+    expect(within(nav).getByRole('link', { name: 'Bybit connection' })).toHaveAttribute(
+      'href',
+      '/settings/bybit',
     )
   })
 
@@ -90,6 +100,20 @@ describe('on a phone', () => {
     ).toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: /Settings/ }))
     expect(await screen.findByRole('link', { name: /Risk and sizing/ })).toBeInTheDocument()
+  })
+
+  it('has a row for the Bybit account only while one is connected', async () => {
+    const { unmount } = render(<SettingsHarness path="/settings" />)
+    expect(await screen.findByRole('link', { name: /Bybit connection/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Bybit account/ })).not.toBeInTheDocument()
+    unmount()
+    render(
+      <SettingsHarness path="/settings" seed={(c) => seedAccount(c, { account: connected() })} />,
+    )
+    expect(await screen.findByRole('link', { name: /Bybit account/ })).toHaveAttribute(
+      'href',
+      '/account',
+    )
   })
 
   it('works without waiting for the network', async () => {

@@ -74,3 +74,32 @@ export const FILL_KIND: Record<Exclude<FillKind, 'trade'>, string> = {
   block: 'Block trade',
   other: 'Other',
 }
+
+const dayFormat = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+})
+const dateTimeFormat = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
+export const dayText = (iso: string): string => dayFormat.format(new Date(iso))
+export const dateTimeText = (iso: string): string => dateTimeFormat.format(new Date(iso))
+
+/** Calendar days from now to `iso` in the viewer's time zone, never below 0. */
+export function daysUntil(iso: string, now: number): number {
+  const day = (time: number) => {
+    const d = new Date(time)
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())
+  }
+  return Math.max(0, Math.round((day(Date.parse(iso)) - day(now)) / 86_400_000))
+}
+
+export const inDays = (days: number): string =>
+  days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`
