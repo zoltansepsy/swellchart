@@ -3,6 +3,20 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · CME data 8 hours late, Bitcoin only (#80)
+
+- **Databento pay-as-you-go, Bitcoin only** (the owner's choice). Its data ends 8 hours before now and that end moves with the clock (measured on 2026-12-23). Bitcoin's history costs about $14.80 and its polls about $0.85 a month; all five products would be $84.75 and $2.60. The owner approved up to $16 for the Bitcoin history.
+- **A CME feed is judged against the end of the data its source offers**, not against the clock: stale when more than two bar-lengths of trading time passed between its last bar and `now − delay`. The delay is measured at each poll that brings a new bar and stored in `feed_status.source_delay`. A poll without new bars does not touch it, so a source that stops moving, an error or a used-up budget makes the feed stale after 30 trading minutes, as before. When a source with little delay stops between two polls, the last partial batch records up to 15 minutes more, so that case can take up to 45. This replaces the note under "Alerts" that a CME delay above 30 minutes pauses gap alerts, and the specification's "two bar-lengths" now counts from the source's end.
+- **`data.cme_max_delay_hours` (8) limits how late a source may normally be.** A source further behind counts as stale. With a plan that has recent data nothing has to change, but setting it to 1 makes a source that falls hours behind stale again.
+- **Only `data.cme_products` (default BTC) are polled, backfilled and checked.** An inactive product costs nothing and has no feed status: its row is removed when the worker starts. Its bars and gaps stay. A named product can still be backfilled by hand.
+- **The app says how late the data is** from one hour up, wherever it shows a CME price, feed status or gap. Gap alerts say when price filled, entered or formed the gap, and how much later it was found. A scenario alert names its bar only when it was read an hour or more late.
+- **`MAX_GAP_AGE` stays 24 hours.** With 8 hours of delay a gap alert still has 16 hours of room; what a backfill finds stays silent.
+- **The daily brief looks back 25 hours plus the delay**, so a fill found after yesterday's brief is in today's.
+- **"Near a CME gap" alerts stay on** and name the time of the price: price may have moved on since.
+- **A gap filled in the last 8 hours can still count as open** in wave target zones and the ledger. CME fills are not estimated from spot.
+- **History is loaded in parts with the archive run between them** (`swellchart-archive run --after-backfill`): the nightly job's code without its 60-minute wait after a backfill, and with retries for a busy partition.
+- **CME minutes older than 90 days are not spike-checked against the crypto peers.** The crypto history is loaded and archived first, so Binance's and Bybit's minutes of that time are no longer in Postgres. An accepted choice.
+
 ## 2026-12-23 · Copilot wording, number check and gap statistics speed (v1 hardening, #34)
 
 - **The tools rename and convert, the API does not.** The copilot gets time to fill in minutes, hours or days,
@@ -828,8 +842,8 @@ does not. **This is not met.**
   the gap, or the gap formed, more than 24 hours ago (`entered_at`, `filled_at`, `formed_at`): its
   row is as new as the run that found it. That happens after an outage, a backfill or a newly added
   market, when a run reads days of history at once; an hour would be too short a limit after a
-  short outage. (It does not cover a CME data delay: above 30 minutes the CME feed is stale and
-  gap alerts pause.) The fill fold works out `entered_at`, when price first entered a gap, and puts it
+  short outage. (A CME data delay: see #80.) The fill fold works out `entered_at`, when price first
+  entered a gap, and puts it
   in the event, but `gap_fill` does not store it: a live run rescans at least 7 days from its stored
   state, so an entry older than that state is at least 7 days old and too old to alert anyway. A
   `partial` event without the time is therefore not alerted, and gap fill tracking does not wait for
