@@ -2,8 +2,8 @@
 cannot open and reads what the worker stored. Every method takes the user id; no answer holds the
 sealed key, its sealing key's id or the digest of Bybit's user id.
 
-The API writes one `account` event, when a member disconnects. The other `account` events and the
-account alerts are written by the worker (M9·1, part 2).
+The API writes one `account` event, when a member disconnects. The other `account` events are the
+worker's, whose half is in `sync_store`.
 """
 
 from __future__ import annotations
@@ -104,6 +104,36 @@ on conflict (user_id) do update set
 
 def _decimal(raw: str | None) -> Decimal | None:
     return None if raw is None else Decimal(raw)
+
+
+def stored_position(r: Mapping[str, Any]) -> StoredPosition:
+    """A `position` row, with its instrument's key as `instrument`."""
+    return StoredPosition(
+        symbol=r["symbol"],
+        position_idx=r["position_idx"],
+        instrument_id=r["instrument_id"],
+        instrument=r["instrument"],
+        read_at=r["ts"],
+        opened_at=r["opened_at"],
+        side=Side(r["side"]),
+        qty=r["qty"],
+        entry_price=r["entry_price"],
+        mark_price=r["mark_price"],
+        liq_price=r["liq_price"],
+        leverage=r["leverage"],
+        margin=r["margin"],
+        settle_coin=r["settle_coin"],
+        auto_add_margin=r["auto_add_margin"],
+        unrealised_pnl=r["unrealised_pnl"],
+        stop=r["stop"],
+        stop_qty=r["stop_qty"],
+        take_profit=r["take_profit"],
+        trailing_stop=r["trailing_stop"],
+        exits=tuple(_exit(e) for e in r["exits"]),
+        no_stop_since=r["no_stop_since"],
+        no_stop_alerted_at=r["no_stop_alerted_at"],
+        near_liq_at=r["near_liq_at"],
+    )
 
 
 def _coins(raw: Mapping[str, Mapping[str, str | None]]) -> tuple[CoinBalance, ...]:
@@ -212,35 +242,7 @@ class PostgresAccountStore:
             "where a.user_id = %s order by p.symbol, p.position_idx",
             [user_id],
         )
-        return [
-            StoredPosition(
-                symbol=r["symbol"],
-                position_idx=r["position_idx"],
-                instrument_id=r["instrument_id"],
-                instrument=r["instrument"],
-                read_at=r["ts"],
-                opened_at=r["opened_at"],
-                side=Side(r["side"]),
-                qty=r["qty"],
-                entry_price=r["entry_price"],
-                mark_price=r["mark_price"],
-                liq_price=r["liq_price"],
-                leverage=r["leverage"],
-                margin=r["margin"],
-                settle_coin=r["settle_coin"],
-                auto_add_margin=r["auto_add_margin"],
-                unrealised_pnl=r["unrealised_pnl"],
-                stop=r["stop"],
-                stop_qty=r["stop_qty"],
-                take_profit=r["take_profit"],
-                trailing_stop=r["trailing_stop"],
-                exits=tuple(_exit(e) for e in r["exits"]),
-                no_stop_since=r["no_stop_since"],
-                no_stop_alerted_at=r["no_stop_alerted_at"],
-                near_liq_at=r["near_liq_at"],
-            )
-            for r in rows
-        ]
+        return [stored_position(r) for r in rows]
 
     def executions(
         self,
