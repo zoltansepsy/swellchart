@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
+import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
@@ -22,7 +23,8 @@ from swellchart.data.store import CandleSession
 from swellchart.data.timeframes import DURATION, ORDER, bucket_start, higher_timeframes
 from swellchart.domain import Timeframe
 from swellchart.settings import DataSettings
-from tests.data_fakes import BINANCE, BYBIT, CME_BTC, MemoryCandleStore
+from tests.data_fakes import BINANCE, BYBIT, CME_BTC, MemoryCandleStore, flat_bars
+from tests.test_live_feed import build
 
 log = logging.getLogger(__name__)
 MIN = timedelta(minutes=1)
@@ -265,3 +267,54 @@ def test_a_spike_is_always_a_contradicted_bar(seed: int) -> None:
     spikes = flag_spikes(bars, peers=[peer])["is_spike"].to_list()
     checked = contradicted(bars, [peer], 0.5)
     assert all(c for c, spike in zip(checked, spikes, strict=True) if spike)
+
+
+# The row budget ------------------------------------------------------------------------------
+
+# A full week so far, an empty one, and the middle of one.
+POLLS = [
+    datetime(2026, 12, 27, 23, 59, tzinfo=UTC),  # Sunday
+    datetime(2026, 12, 28, 0, 1, tzinfo=UTC),  # Monday
+    datetime(2026, 12, 30, 12, 0, tzinfo=UTC),  # Wednesday
+]
+ROWS_A_POLL = 40
+
+
+def _poll_rows(now: datetime, wide: str | None) -> list[int]:
+    """Candle rows each market's poll reads for one new minute, with the week so far stored.
+    `wide` is the venue whose new bar is 30 times too wide."""
+    newest = now - MIN
+    start = bucket_start(now, Timeframe.W1) - timedelta(days=1)
+    n = (newest - start) // MIN + 1
+    bars = {inst.key: flat_bars(start, n) for inst in (BINANCE, BYBIT)}
+    if wide is not None:
+        bars[wide] = pl.concat([bars[wide].head(n - 1), flat_bars(newest, 1, half_range=20.0)])
+    at = now + timedelta(seconds=5)
+    rig = build(bars, clock_now=at)
+    for inst in (BINANCE, BYBIT):
+        rig.store.upsert(inst.id, Timeframe.M1, bars[inst.key].head(n - 1))
+    rows = []
+    for inst in (BINANCE, BYBIT):
+        before = rig.store.sent
+        report = rig.feeds[inst.key].poll(at)
+        assert report.newest_close == now
+        assert rig.store.latest_ts(inst.id, Timeframe.M1) == newest
+        rows.append(rig.store.sent - before)
+    if wide is not None:
+        inst = BINANCE if wide == BINANCE.key else BYBIT
+        assert rig.store.frame(inst, Timeframe.M1)["is_spike"].to_list()[-1]
+    return rows
+
+
+@pytest.mark.parametrize(
+    ("wide", "budget"),
+    [
+        (None, ROWS_A_POLL),
+        (BINANCE.key, ROWS_A_POLL + 2 * SPIKE_HISTORY_BARS),
+        (BYBIT.key, ROWS_A_POLL + 2 * SPIKE_HISTORY_BARS),
+    ],
+)
+def test_a_poll_reads_a_fixed_number_of_rows(wide: str | None, budget: int) -> None:
+    counts = [_poll_rows(now, wide) for now in POLLS]
+    assert max(max(rows) for rows in counts) <= budget, counts
+    assert counts[0] == counts[1] == counts[2]

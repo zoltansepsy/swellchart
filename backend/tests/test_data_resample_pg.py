@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 import os
 import random
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -19,10 +20,15 @@ from hypothesis import strategies as st
 from psycopg_pool import ConnectionPool
 
 from swellchart.data.frame import CANDLE_SCHEMA, Instrument
+from swellchart.data.quality import SPIKE_HISTORY_BARS
 from swellchart.data.resample import resample
+from swellchart.data.service import CandleService
 from swellchart.data.store import CandleSession, PostgresCandleStore
-from swellchart.data.timeframes import bucket_end, bucket_start, higher_timeframes
+from swellchart.data.timeframes import ORDER, bucket_end, bucket_start, higher_timeframes
 from swellchart.domain import InstrumentKind, Timeframe
+from swellchart.settings import DataSettings
+from tests.data_fakes import MemoryCandleStore, flat_bars
+from tests.pg_traffic import Traffic, traffic_pool
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
@@ -150,3 +156,124 @@ def test_a_range_without_bars_gives_none(pool: ConnectionPool, inst: Instrument)
         got = s.resampled(inst.id, Timeframe.M1, Timeframe.W1, start, start + timedelta(days=7))
     assert got.is_empty()
     assert dict(got.schema) == CANDLE_SCHEMA
+
+
+# The live ingest -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def venues(pool: ConnectionPool) -> Iterator[tuple[Instrument, Instrument]]:
+    """Two markets of one asset."""
+    pair = _create(pool), _create(pool)
+    yield pair
+    for instrument in pair:
+        _delete(pool, instrument)
+
+
+def _peered(a: Instrument, b: Instrument) -> DataSettings:
+    return DataSettings().model_copy(update={"spike_peers": {a.key: [b.key], b.key: [a.key]}})
+
+
+def _market(start: datetime, n: int, seed: int) -> pl.DataFrame:
+    """`n` minutes with random volumes and, now and then, a bar 30 times too wide."""
+    rng = random.Random(seed)  # noqa: S311
+    rows = []
+    for i in range(n):
+        o, c = 100 + rng.random(), 100 + rng.random()
+        half = 30.0 if i > 20 and rng.random() < 0.03 else 1.0
+        row = (start + i * MIN, o, max(o, c) + half, min(o, c) - half, c, rng.random())
+        rows.append((*row, None, False))
+    return pl.DataFrame(rows, schema=CANDLE_SCHEMA, orient="row")
+
+
+def _stored(pool: ConnectionPool, instrument: Instrument, tf: Timeframe) -> pl.DataFrame:
+    store = PostgresCandleStore(pool)
+    frame = store.read_candles(instrument.id, tf, start=None, end=None, limit=1_000_000)
+    return frame.reverse()
+
+
+def test_two_writers(pool: ConnectionPool, venues: tuple[Instrument, Instrument]) -> None:
+    assert URL is not None
+    start = datetime(2026, 11, 8, 22, 0, tzinfo=UTC)  # two hours before a Monday
+    bars = {venue.id: _market(start, 300, seed) for seed, venue in enumerate(venues)}
+    now = start + timedelta(days=1)
+    settings_ = _peered(*venues)
+    queue = [(v, bars[v.id].slice(at, 7)) for at in range(0, 300, 7) for v in venues]
+    errors: list[BaseException] = []
+
+    def write(chunks: list[tuple[Instrument, pl.DataFrame]]) -> None:
+        try:
+            with ConnectionPool(URL, min_size=1, max_size=2, open=True) as own:
+                service = CandleService(PostgresCandleStore(own), settings_)
+                for venue, chunk in chunks:
+                    service.ingest(venue, chunk, now=now)
+        except BaseException as exc:
+            errors.append(exc)
+
+    # Each writer takes every other minute-chunk of both markets.
+    halves = [queue[0::4] + queue[1::4], queue[2::4] + queue[3::4]]
+    halves = [sorted(h, key=lambda q: (q[1]["ts_open"][0], q[0].id)) for h in halves]
+    threads = [threading.Thread(target=write, args=[half]) for half in halves]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=120)
+    assert not errors
+    assert not any(thread.is_alive() for thread in threads)
+
+    alone = MemoryCandleStore(list(venues))
+    service = CandleService(alone, settings_)
+    for venue, chunk in queue:
+        service.ingest(venue, chunk, now=now)
+    for venue in venues:
+        minutes = _stored(pool, venue, Timeframe.M1)
+        assert minutes.equals(alone.frame(venue, Timeframe.M1))
+        assert minutes["is_spike"].sum() > 0
+        for tf in ORDER[1:]:
+            assert_same_bars(_stored(pool, venue, tf), resample(minutes, tf))
+
+
+def test_live_bars_equal_a_rebuild(pool: ConnectionPool, inst: Instrument) -> None:
+    start = datetime(2026, 11, 30, 23, 0, tzinfo=UTC)  # a Monday, into December
+    store = PostgresCandleStore(pool)
+    service = CandleService(store, DataSettings())
+    bars = _market(start, 90, 3)
+    for at in range(bars.height):
+        service.ingest(inst, bars.slice(at, 1), now=start + timedelta(days=1))
+    live = {tf: _stored(pool, inst, tf) for tf in ORDER[1:]}
+    service.rebuild(inst, start, start + timedelta(minutes=90))
+    for tf, frame in live.items():
+        assert_same_bars(frame, _stored(pool, inst, tf))
+    with pool.connection() as conn:
+        conn.execute("delete from candle where instrument_id = %s", [inst.id])
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        datetime(2026, 12, 27, 23, 59, tzinfo=UTC),  # Sunday: a full week is stored
+        datetime(2026, 12, 28, 0, 1, tzinfo=UTC),  # Monday: the week has just begun
+    ],
+)
+@pytest.mark.parametrize("wide", [False, True])
+def test_a_minute_reads_a_fixed_number_of_rows(
+    pool: ConnectionPool, venues: tuple[Instrument, Instrument], now: datetime, wide: bool
+) -> None:
+    assert URL is not None
+    newest = now - MIN
+    start = bucket_start(now, Timeframe.W1) - timedelta(days=1)
+    stored = (newest - start) // MIN
+    with PostgresCandleStore(pool).session() as s:
+        for venue in venues:
+            s.upsert(venue.id, Timeframe.M1, flat_bars(start, stored))
+    traffic = Traffic()
+    budget = 60 + (2 * SPIKE_HISTORY_BARS if wide else 0)
+    with traffic_pool(URL, traffic) as counted:
+        service = CandleService(PostgresCandleStore(counted), _peered(*venues))
+        for i, venue in enumerate(venues):
+            half = 20.0 if wide and i == 0 else 0.5
+            traffic.clear()
+            service.ingest(venue, flat_bars(newest, 1, half_range=half), now=now)
+            rows = traffic.total_rows(without=["from instrument"])
+            assert 0 < rows <= budget, traffic.rows
+    assert _stored(pool, venues[0], Timeframe.M1)["is_spike"].to_list()[-1] is wide
