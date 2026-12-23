@@ -129,6 +129,20 @@ def test_a_spike_confirmed_by_the_peer_is_kept() -> None:
     assert not flag_spikes(bars, peers=peers)["is_spike"].any()
 
 
+def test_of_two_peers_one_confirming_is_enough() -> None:
+    bars, confirming = with_spike_candidate(10.0)
+    _, contradicting = with_spike_candidate(1.0)
+    for peers in ([*confirming, *contradicting], [*contradicting, *confirming]):
+        assert not flag_spikes(bars, peers=peers)["is_spike"].any()
+
+
+def test_a_spike_neither_of_two_peers_confirms_is_flagged() -> None:
+    bars, first = with_spike_candidate(1.0)
+    _, second = with_spike_candidate(2.0)
+    out = flag_spikes(bars, peers=[*first, *second])
+    assert out["is_spike"].to_list() == [False] * 20 + [True]
+
+
 def test_a_bar_without_a_peer_minute_is_not_flagged() -> None:
     bars, peers = with_spike_candidate(None)
     assert not flag_spikes(bars, peers=peers)["is_spike"].any()

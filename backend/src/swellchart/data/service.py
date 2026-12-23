@@ -97,8 +97,8 @@ def _datetimes(series: pl.Series) -> list[datetime]:
     return [ts for ts in series.to_list() if isinstance(ts, datetime)]
 
 
-def _week_runs(starts: Sequence[datetime], tf: Timeframe) -> list[tuple[datetime, datetime]]:
-    """Runs [lo, hi) of consecutive buckets of `tf`."""
+def _bucket_runs(starts: Sequence[datetime], tf: Timeframe) -> list[tuple[datetime, datetime]]:
+    """Runs [lo, hi) of consecutive buckets of `tf`; a run can span many weeks."""
     runs: list[tuple[datetime, datetime]] = []
     for start in sorted(set(starts)):
         if runs and runs[-1][1] == start:
@@ -356,7 +356,7 @@ class CandleService:
                     )
                 starts -= skipped
             # The database builds the bars, so a poll reads one row per bar, not the week's minutes.
-            for lo, hi in _week_runs(sorted(starts), tf):
+            for lo, hi in _bucket_runs(sorted(starts), tf):
                 s.replace_range(inst.id, tf, lo, hi, s.resampled(inst.id, base, tf, lo, hi))
             touched_buckets[tf] = starts
         return {

@@ -15,13 +15,19 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from swellchart.data.frame import CANDLE_SCHEMA, Instrument
-from swellchart.data.quality import SPIKE_HISTORY_BARS, contradicted, flag_spikes
+from swellchart.data.frame import CANDLE_SCHEMA, Instrument, conform
+from swellchart.data.quality import (
+    SPIKE_HISTORY_BARS,
+    contradicted,
+    flag_spikes,
+    relative_range,
+)
 from swellchart.data.resample import BarChanges, classify_buckets, resample
-from swellchart.data.service import CandleService, IngestResult, _week_runs
+from swellchart.data.service import CandleService, IngestResult, _bucket_runs
 from swellchart.data.store import CandleSession
 from swellchart.data.timeframes import DURATION, ORDER, bucket_start, higher_timeframes
 from swellchart.domain import Timeframe
+from swellchart.indicators import Wilder
 from swellchart.settings import DataSettings
 from tests.data_fakes import BINANCE, BYBIT, CME_BTC, MemoryCandleStore, flat_bars
 from tests.test_live_feed import build
@@ -31,8 +37,57 @@ MIN = timedelta(minutes=1)
 PEERED = (BINANCE, BYBIT, CME_BTC)  # CME_BTC: both as peers, and contracts that change
 
 
+def old_flag_spikes(
+    bars: pl.DataFrame,
+    *,
+    peers: Sequence[pl.DataFrame],
+    history: pl.DataFrame | None = None,
+    atr_period: int = 14,
+    atr_multiple: float = 10.0,
+    confirm_ratio: float = 0.5,
+) -> pl.DataFrame:
+    """`quality.flag_spikes` as it was before #75, its peer rule inline."""
+    frame = conform(bars)
+    if frame.is_empty():
+        return frame
+    peer_ranges: list[dict[datetime, float]] = []
+    for peer in peers:
+        p = conform(peer)
+        rel = p.select("ts_open", relative_range(p).alias("rel"))
+        peer_ranges.append(dict(rel.iter_rows()))
+
+    wilder = Wilder(atr_period)
+    prev_close: float | None = None
+
+    def feed(h: float, low: float, c: float) -> None:
+        nonlocal prev_close
+        rng = h - low
+        tr = rng if prev_close is None else max(rng, abs(h - prev_close), abs(low - prev_close))
+        wilder.update(tr)
+        prev_close = c
+
+    if history is not None and not history.is_empty():
+        for h, low, c, spike in conform(history).select("h", "l", "c", "is_spike").iter_rows():
+            if not spike:
+                feed(h, low, c)
+
+    flags: list[bool] = []
+    for ts, h, low, c in frame.select("ts_open", "h", "l", "c").iter_rows():
+        atr = wilder.value
+        spike = False
+        if atr is not None and (h - low) > atr_multiple * atr:
+            checked = [r[ts] for r in peer_ranges if ts in r]
+            if checked:
+                own = (h - low) / ((h + low) / 2)
+                spike = not any(rel >= confirm_ratio * own for rel in checked)
+        flags.append(spike)
+        if not spike:
+            feed(h, low, c)
+    return frame.with_columns(pl.Series("is_spike", flags, dtype=pl.Boolean))
+
+
 class OldService(CandleService):
-    """`_flag` and `_resample` as they were before #75, verbatim."""
+    """`_flag` and `_resample` as they were before #75, with `flag_spikes` as it was too."""
 
     def _flag(
         self,
@@ -56,7 +111,7 @@ class OldService(CandleService):
             return bars
         history = s.read_tail(inst.id, Timeframe.M1, first, SPIKE_HISTORY_BARS)
         peer_frames = [s.read_range(p.id, Timeframe.M1, first, last + MIN) for p in peers]
-        return flag_spikes(
+        return old_flag_spikes(
             bars,
             peers=peer_frames,
             history=history,
@@ -106,7 +161,7 @@ class OldService(CandleService):
                     continue
                 if week_bars is None:
                     week_bars = s.read_range(inst.id, base, week, week + DURATION[Timeframe.W1])
-                for lo, hi in _week_runs(sorted(starts), tf):
+                for lo, hi in _bucket_runs(sorted(starts), tf):
                     part = week_bars.filter((pl.col("ts_open") >= lo) & (pl.col("ts_open") < hi))
                     s.replace_range(inst.id, tf, lo, hi, resample(part, tf))
                 touched_buckets[tf] |= starts
