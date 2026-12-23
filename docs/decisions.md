@@ -46,6 +46,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
   those of windows that turned out too big); the next goes on from where it got, and the late hour is read again only
   after a walk that reached its end. The place is kept in the session, so a restart starts again from the stored mark.
   A window of one minute is read to its end by cursor, whatever the budget.
+- **Limit, for #36:** while a walk catches up over several rounds, a fill that Bybit lists late, behind the place
+  already reached, is missed unless it falls in the last hour when the next walk starts. So `fills_through` is not a
+  promise of completeness then. Smallest fix: remember when the first unfinished walk ran, and after the catch-up start
+  again one hour before that.
 - **"Stop" is where the whole position is closed.** Partial stops add up; if they do not cover it, the furthest one is
   kept with the quantity covered.
 - **A trailing stop alone does not count as protection.** Bybit starts it once its `activePrice` is reached; the
@@ -58,7 +62,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   to repeat. A position warning is checked once more before it is sent.
 - **"Near liquidation" fires within 5% of the liquidation price** and re-arms beyond 6%.
 - **A fee rate that cannot be read fails nothing else:** it is tried again after 15 minutes, and `bybit status` shows it.
-- **`blocked` stays through an outage**, so the member is told once.
+- **`blocked` stays through an outage**, so the member is told once. A lasting failure after the key and account checks
+  passed does replace it: the block may be fixed, and "sync failing" must be able to show.
 - **Key-refused and near-liquidation alerts ignore quiet hours.** The spec says so only for feeds and the heartbeat.
 - **No switches for the account alerts yet.** They follow the spec's defaults; #37 adds the settings with their fields.
 - **Account sync uses at most 2 of the worker's 5 database connections**, with a 5 s lock and 10 s statement timeout,

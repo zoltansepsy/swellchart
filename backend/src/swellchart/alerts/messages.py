@@ -294,9 +294,11 @@ def _side(side: Side) -> str:
 
 
 def no_stop(symbol: str, side: Side, *, trailing: bool) -> Text:
+    # A trailing stop may be active already: only a fixed one is surely missing.
+    stop = "fixed stop" if trailing else "stop"
     return _text(
-        f"Position without a stop · {symbol}",
-        f"Your {_side(side)} {symbol} position has no stop.",
+        f"Position without a {stop} · {symbol}",
+        f"Your {_side(side)} {symbol} position has no {stop}.",
         "Its trailing stop may not be active yet." if trailing else "",
     )
 

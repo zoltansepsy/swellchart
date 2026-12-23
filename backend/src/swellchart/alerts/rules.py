@@ -358,7 +358,9 @@ def _account_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
         ref = f"{symbol}:{int(p['position_idx'])}"
         opened_at = p.get("opened_at")
         episode = {"side": side.value, "opened_at": opened_at}
-        warning = f"position:{ref}:{side.value}:{opened_at or '-'}"
+        # One key per time the flag was set: a stop removed again, or a price that comes near
+        # again, is a new warning.
+        warning = f"position:{ref}:{side.value}:{p.get('flagged_at') or '-'}"
         if kind == "no_stop":
             # Plans are made on one instrument; other positions have their switch with #37.
             if market is None or market.key != ctx.analysis.data.plan_instrument:

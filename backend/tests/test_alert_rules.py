@@ -363,22 +363,12 @@ def test_every_reason_has_a_sentence() -> None:
     assert set(messages.ACCOUNT_REASONS) == set(AccountReason)
 
 
-def test_each_episode_of_a_position_has_its_own_key() -> None:
-    ctx = account_context()
-    keys = set()
-    for side, opened_at in (("long", NOW), ("short", NOW), ("long", NOW + timedelta(minutes=12))):
-        for kind, extra in (("no_stop", {}), ("near_liquidation", {"mark": "1", "liq": "1"})):
-            position = POSITION | {"side": side, "opened_at": opened_at.isoformat()} | extra
-            [d] = drafts_for_events([account_event(kind, **position)], ctx)
-            assert d.payload == {"side": side, "opened_at": opened_at.isoformat()}
-            assert d.ref_id == "BTCUSDT:0"
-            keys.add(d.dedupe_key)
-    assert len(keys) == 6
-
-
 def test_a_trailing_stop_is_named() -> None:
     ctx = account_context()
     [d] = drafts_for_events([account_event("no_stop", **POSITION | {"trailing": True})], ctx)
+    assert "position has no fixed stop." in d.message
     assert "trailing stop may not be active yet" in d.message
+    [plain] = drafts_for_events([account_event("no_stop", **POSITION)], ctx)
+    assert "position has no stop." in plain.message
     for reason in (AccountReason.NOT_READ_ONLY, AccountReason.CAN_WITHDRAW):
         assert "Delete this key at Bybit now." in messages.ACCOUNT_REASONS[reason]

@@ -81,7 +81,13 @@ class AccountSyncStore(Protocol):
     ) -> bool: ...
 
     def problem(
-        self, ref: AccountRef, status: AccountStatus, reason: AccountReason, now: datetime
+        self,
+        ref: AccountRef,
+        status: AccountStatus,
+        reason: AccountReason,
+        now: datetime,
+        *,
+        checked: bool = False,
     ) -> bool:
         """`stopped` deletes the key in the same write."""
         ...
@@ -217,10 +223,13 @@ def _set_problem(
     status: AccountStatus,
     reason: AccountReason,
     now: datetime,
+    *,
+    checked: bool = False,
 ) -> None:
-    # An outage does not undo what the member still has to do at Bybit: `blocked` stays until a
-    # round completes, or another reason of the member's comes.
-    if row["status"] == AccountStatus.BLOCKED.value and status is AccountStatus.FAILING:
+    # An outage does not undo what the member still has to do at Bybit: `blocked` stays. But once
+    # the key and account checks pass, a lasting failure is something else, and must show.
+    blocked = row["status"] == AccountStatus.BLOCKED.value
+    if blocked and status is AccountStatus.FAILING and not checked:
         return
     conn.execute(
         "update exchange_account set status = %(status)s, reason = %(reason)s, "
@@ -401,12 +410,18 @@ class PostgresAccountSyncStore:
         return True
 
     def problem(
-        self, ref: AccountRef, status: AccountStatus, reason: AccountReason, now: datetime
+        self,
+        ref: AccountRef,
+        status: AccountStatus,
+        reason: AccountReason,
+        now: datetime,
+        *,
+        checked: bool = False,
     ) -> bool:
         with self._locked(ref) as (conn, row):
             if row is None:
                 return False
-            _set_problem(conn, ref, row, status, reason, now)
+            _set_problem(conn, ref, row, status, reason, now, checked=checked)
         return True
 
     def save_state(
@@ -590,7 +605,8 @@ class PostgresAccountSyncStore:
             "position_idx": flag.position_idx,
             "side": side,
             "instrument_id": instrument_id,
-            # Which episode of the position: a later one is warned about again.
+            # When this warning began: the next one of the same position is another alert.
+            "flagged_at": now.isoformat(),
             "opened_at": None if flag.opened_at is None else flag.opened_at.isoformat(),
         }
         if flag.flag == "no_stop":

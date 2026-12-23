@@ -342,6 +342,7 @@ class Executions:
     [
         (4_000, timedelta(minutes=10)),
         (4_000, timedelta(hours=1)),
+        (8_000, timedelta(hours=1)),  # more than one round's pages
         (2_500, timedelta(seconds=50)),
     ],
 )
@@ -434,3 +435,75 @@ def test_no_stop_is_not_said_when_the_position_cannot_be_read_again() -> None:
     for _ in range(3):
         world.step(61)
     assert world.store.named("flags") == []
+
+
+def test_a_fill_listed_late_after_a_finished_walk_is_read() -> None:
+    one = parse.fill(EXECUTION)
+    assert one is not None
+    world = World()
+    world.stream.refuse = [StreamError("connect")] * 100
+    executions = Executions(world, [replace(one, ts=NOW - timedelta(minutes=5))])
+    world.step(5)
+    executions.fills.append(replace(one, exec_id="late", ts=NOW - timedelta(minutes=30)))
+    world.next_full()
+    assert "late" in {f.exec_id for found in world.store.named("fills") for f in found}
+
+
+@pytest.mark.parametrize(
+    ("path", "checked"), [(CHECKS[0], False), ("/v5/account/wallet-balance", True)]
+)
+def test_a_failure_says_whether_the_checks_had_passed(path: str, checked: bool) -> None:
+    world = World()
+    world.stream.refuse = [StreamError("connect")] * 100
+    world.fail(path, *[error(10016)] * 20)
+    world.step(5)
+    for _ in range(4):
+        world.next_full()
+    assert world.store.named("problem")
+    assert set(world.store.checked) == {checked}
+
+
+def slow_fills(world: World, seconds: float, meanwhile: Any = None) -> None:
+    def read(start: datetime, end: datetime, max_pages: int) -> list[Fill]:
+        world.now += seconds * SECOND
+        if meanwhile is not None:
+            meanwhile()
+        world.reader.pages_read += 1
+        return []
+
+    world.reader.fills = read  # type: ignore[method-assign]
+
+
+def test_the_age_for_no_stop_counts_from_the_positions_not_the_end_of_the_round() -> None:
+    world = World()
+    world.stream.refuse = [StreamError("connect")] * 100
+    world.fake.pages["/v5/position/list"] = {"USDT": [[POSITION | {"stopLoss": ""}]]}
+    world.fake.pages["/v5/order/realtime"] = {"USDT": [[]]}
+
+    def set_the_stop() -> None:
+        world.fake.pages["/v5/position/list"] = {"USDT": [[POSITION]]}
+
+    slow_fills(world, 150, set_the_stop)
+    world.step(5)
+    world.step(1)  # the watch, right after a round that read the positions 150 s ago
+    assert world.store.named("flags") == []
+
+
+def test_an_old_read_that_cannot_be_renewed_says_no_stop_to_nobody() -> None:
+    world = World()
+    world.stream.refuse = [StreamError("connect")] * 100
+    world.fake.pages["/v5/position/list"] = {"USDT": [[POSITION | {"stopLoss": ""}]]}
+    world.fake.pages["/v5/order/realtime"] = {"USDT": [[]]}
+    slow_fills(world, 150, lambda: world.fail(WALLET, *[error(10016)] * 20))
+    world.step(5)
+    world.step(1)  # the round has only just ended, but its positions are old
+    assert world.store.named("flags") == []
+
+
+def test_slow_fills_do_not_keep_no_stop_from_being_said() -> None:
+    world = without_a_stop()
+    slow_fills(world, 90)
+    for _ in range(3):
+        world.next_full()
+    [(flag, _)] = world.store.flagged
+    assert flag.flag == "no_stop"

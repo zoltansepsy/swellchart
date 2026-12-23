@@ -364,6 +364,8 @@ def test_flags_are_set_once_and_a_cleared_one_takes_its_alert_back(
     assert store.flag_positions(ref, [no_stop, near], NOW)
     [first] = events(pool, user, "no_stop")
     assert (first["side"], first["instrument_id"]) == ("long", p.instrument_id)
+    assert p.opened_at is not None
+    assert (first["opened_at"], first["flagged_at"]) == (p.opened_at.isoformat(), NOW.isoformat())
     [second] = events(pool, user, "near_liquidation")
     assert (second["mark"], second["liq"]) == ("43100", "43000")
 
@@ -532,3 +534,50 @@ def test_a_position_warning_is_checked_again_when_claimed(
     alert("long", p.opened_at)  # the engine ran after the position closed
     alerts.claim_due(NOW + 2 * MINUTE, 10)
     assert states()[-1] == "expired"
+
+
+def test_after_good_checks_another_failure_replaces_blocked(
+    pool: ConnectionPool, store: PostgresAccountSyncStore, user: UUID
+) -> None:
+    ref = connect(pool, store, user, at=NOW - 20 * MINUTE)
+    store.problem(ref, AccountStatus.BLOCKED, AccountReason.IP_MISMATCH, NOW)
+    broken = (AccountStatus.FAILING, AccountReason.UNEXPECTED_ANSWER)
+    store.problem(ref, *broken, NOW + MINUTE, checked=True)
+    assert account(pool, user, "status, reason") == ("failing", "unexpected_answer")
+    assert ref in store.overdue(NOW)  # "sync failing" can be said now
+
+
+@pytest.mark.parametrize("alert_type", ["position_no_stop", "position_near_liquidation"])
+def test_a_warning_whose_flag_was_cleared_is_not_sent(
+    pool: ConnectionPool, store: PostgresAccountSyncStore, user: UUID, alert_type: str
+) -> None:
+    ref = connect(pool, store, user)
+    store.save_checks(ref, FACTS, INFO, None, NOW)
+    saved = store.save_state(ref, MONEY, [protected(liq_price=Decimal("43000"))], NOW, NOW)
+    assert saved is not None
+    [p] = saved.positions
+    assert p.opened_at is not None
+    kind = "no_stop" if alert_type == "position_no_stop" else "near_liquidation"
+    flag = PositionFlag(p.symbol, 0, p.opened_at, kind, True, Decimal("43100"))  # type: ignore[arg-type]
+    store.flag_positions(ref, [flag], NOW)
+    # The position stays open: the stop appears, or the price leaves the band.
+    if kind == "no_stop":
+        stopped = protected(stop="41000", liq_price=Decimal("43000"))
+        store.save_state(ref, MONEY, [stopped], NOW + MINUTE, NOW + MINUTE)
+    else:
+        store.flag_positions(ref, [replace(flag, on=False)], NOW + MINUTE)
+    run(  # the engine ran late: nothing was waiting to be taken back
+        pool,
+        "insert into alert (user_id, type, ref_id, dedupe_key, summary, message, payload, "
+        "deliver_after) values (%s, %s, 'BTCUSDT:0', %s, 's', 'm', %s, %s)",
+        [
+            user,
+            alert_type,
+            str(uuid4()),
+            Jsonb({"side": "long", "opened_at": p.opened_at.isoformat()}),
+            NOW,
+        ],
+    )
+    PostgresAlertStore(pool).claim_due(NOW + 2 * MINUTE, 10)
+    [(status,)] = run(pool, "select status from alert where user_id = %s", [user])
+    assert status == "expired"

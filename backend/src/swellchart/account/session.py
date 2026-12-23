@@ -130,6 +130,8 @@ class AccountSession:
         self._checked_at: datetime | None = None  # the last good check of key and account
         self._last_complete: datetime | None = None
         self._round_ok = False
+        self._checks_passed = False  # in the round that is running
+        self._positions_read = now  # when the stored positions were read
         self._failed_kind: ErrorKind | None = None
         self._same_failures = 0
         self._failures = 0
@@ -254,6 +256,7 @@ class AccountSession:
     def _round(self, work: Callable[[], None]) -> None:
         """Runs a round and counts its failure."""
         kind: ErrorKind
+        self._checks_passed = False
         try:
             work()
             return
@@ -286,6 +289,7 @@ class AccountSession:
             return
         self._stored(self._store.save_checks(self.ref, facts, info, None, self._clock()))
         self._checked_at = self._clock()
+        self._checks_passed = True
         self._nudged_at = None  # this round reads what it was about
         self._light_round()
         if self._clock() >= self._fees_due:
@@ -317,6 +321,10 @@ class AccountSession:
         if saved is None:
             raise _Ended
         self._positions = list(saved.positions)
+        self._positions_read = read_at
+        # Now, while the read is new: the fills of a busy account can take longer than "no stop"
+        # may be old.
+        self._flag_new_read()
         self._read_fills(saved.fills_through)
         self._stored(self._store.finish_round(self.ref, self._clock()))
         self._last_complete = self._clock()
@@ -366,7 +374,9 @@ class AccountSession:
             if status is not AccountStatus.FAILING:
                 self._checked_at = None
                 self._stop_listening()
-            self._stored(self._store.problem(self.ref, status, reason, now))
+            # A failure after good checks is not the thing the member was blocked for.
+            checked = self._checks_passed
+            self._stored(self._store.problem(self.ref, status, reason, now, checked=checked))
             if status is AccountStatus.STOPPED:
                 raise _Ended
             if status is AccountStatus.BLOCKED:  # the member has to act: no need to hurry
@@ -379,25 +389,37 @@ class AccountSession:
         if self._last_complete is None or now - self._last_complete > STALE_AFTER:
             return
         try:
-            flags = self._due_flags(now)
-            stale_for_no_stop = now - self._last_complete > NO_STOP_FRESH
-            if stale_for_no_stop and any(f.flag == "no_stop" for f in flags):
+            flags = self._due_flags(now, self._last_complete)
+            old = now - self._positions_read > NO_STOP_FRESH
+            if old and any(f.flag == "no_stop" for f in flags):
                 # The stop may have been set since: look again, and flag what is still true.
                 if self._may_read(now):
                     self._round(self._light_round)
                 now = self._clock()
-                flags = self._due_flags(now)
-                if now - self._last_complete > NO_STOP_FRESH:
+                flags = self._due_flags(now, self._last_complete)
+                if now - self._positions_read > NO_STOP_FRESH:
                     flags = [f for f in flags if f.flag != "no_stop"]
-            if flags:
-                self._stored(self._store.flag_positions(self.ref, flags, now))
-                self._positions = apply_flags(self._positions, flags, now)
+            self._flag(flags, now)
         except _Ended:
             raise
         except Exception as error:
             log.error("account %s: watch: %s", self.ref.account_id, where_it_failed(error))
 
-    def _due_flags(self, now: datetime) -> list[PositionFlag]:
+    def _flag_new_read(self) -> None:
+        try:
+            now = self._clock()
+            self._flag(self._due_flags(now, self._positions_read), now)
+        except _Ended:
+            raise
+        except Exception as error:
+            log.error("account %s: watch: %s", self.ref.account_id, where_it_failed(error))
+
+    def _flag(self, flags: list[PositionFlag], now: datetime) -> None:
+        if flags:
+            self._stored(self._store.flag_positions(self.ref, flags, now))
+            self._positions = apply_flags(self._positions, flags, now)
+
+    def _due_flags(self, now: datetime, last_read: datetime | None) -> list[PositionFlag]:
         marks = {}
         if self._margin_mode is MarginMode.ISOLATED:
             for p in self._positions:
@@ -406,7 +428,7 @@ class AccountSession:
                 mark = self._marks(p.instrument_id, now - MARK_FRESH)
                 if mark is not None:
                     marks[(p.symbol, p.position_idx)] = mark
-        return watch(self._positions, marks, self._margin_mode, self._last_complete, now)
+        return watch(self._positions, marks, self._margin_mode, last_read, now)
 
     # The stream -----------------------------------------------------------------------------------
 

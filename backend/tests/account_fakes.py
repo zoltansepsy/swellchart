@@ -10,7 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from swellchart.account import parse
-from swellchart.account.changes import diff_positions
+from swellchart.account.changes import apply_flags, diff_positions
 from swellchart.account.exits import protect
 from swellchart.account.model import (
     AccountInfo,
@@ -126,6 +126,8 @@ class MemorySyncStore:
         self.positions: list[StoredPosition] = []
         self.fills_through: datetime | None = None
         self.marks: dict[int, Decimal] = {}
+        self.checked: list[bool] = []  # of each problem
+        self.flagged: list[tuple[PositionFlag, datetime]] = []
 
     def named(self, name: str) -> list[Any]:
         return [value for called, value in self.calls if called == name]
@@ -152,8 +154,15 @@ class MemorySyncStore:
         return self._write("checks", outcome)
 
     def problem(
-        self, ref: AccountRef, status: AccountStatus, reason: AccountReason, now: datetime
+        self,
+        ref: AccountRef,
+        status: AccountStatus,
+        reason: AccountReason,
+        now: datetime,
+        *,
+        checked: bool = False,
     ) -> bool:
+        self.checked.append(checked)
         return self._write("problem", (status, reason))
 
     def save_state(
@@ -185,6 +194,8 @@ class MemorySyncStore:
         return self._write("finished", now)
 
     def flag_positions(self, ref: AccountRef, flags: Sequence[PositionFlag], now: datetime) -> bool:
+        self.flagged += [(f, now) for f in flags]
+        self.positions = apply_flags(self.positions, flags, now)
         return self._write("flags", list(flags))
 
     def mark_price(self, instrument_id: int, after: datetime) -> Decimal | None:

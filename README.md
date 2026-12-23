@@ -239,7 +239,8 @@ the sealing keys makes every member connect again.
 `stopped / not_read_only` or `stopped / can_withdraw` means the key that was pasted can trade or
 withdraw. Swellchart removed its copy, but the key still works at Bybit: **delete it at Bybit at
 once**, check the account's open orders, positions, withdrawal history and list of API keys, and
-only then make a new read-only one.
+only then make a new read-only one. If you see an order, withdrawal or key you do not know, delete
+that key, change your Bybit password and contact Bybit's support.
 
 To switch the sync off in an emergency, delete the key at Bybit (nothing can read the account with
 it from then on) and unset `BYBIT_KEY_SEAL_PRIVATE_KEY` on the worker, then redeploy it. That stops
@@ -259,6 +260,8 @@ curl -sH "Authorization: $AUTH" "https://<the API's address>/executions?limit=20
 unset AUTH
 ```
 
+- Add to an open position and see whether its `opened_at` in `/positions` changes. Bybit does not
+  say; a new one counts as a new position, so its two minutes without a stop start again.
 - Equity, each position's size, entry, stop and liquidation price, and the last fills match Bybit's
   app. `margin_mode` is `isolated`.
 - Moving a stop at Bybit changes the stored one within about 10 seconds. Do not remove a stop to
