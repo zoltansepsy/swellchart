@@ -173,6 +173,7 @@ def test_journal_taken_then_closed(
     assert taken.status_code == 200
     assert taken.json()["status"] == "taken"
     assert taken.json()["journal"][0]["fill_price"] == 113.8
+    assert taken.json()["journal"][0]["from_fills"] is False
     closed = client.post(
         url, json={"taken": True, "exit_price": 125.0, "notes": "tp1"}, headers=trader
     )
