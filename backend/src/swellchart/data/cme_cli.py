@@ -4,11 +4,13 @@ DATABENTO_API_KEY except for `status`).
     uv run swellchart-data cme check                 # costs cents: tick sizes, latest bars
     uv run swellchart-data cme backfill --estimate   # free: what the history would cost
     uv run swellchart-data cme backfill --max-cost 60
+    uv run swellchart-data cme backfill BTC@cme-continuous --max-total 16
     uv run swellchart-data cme backfill ES@cme-continuous --start 2026-01-01
     uv run swellchart-data cme status
 
 With no KEY, `backfill` and `check` take the active products (`data.cme_products`); a named
-product may be inactive.
+product may be inactive. `--max-cost` limits one run; `--max-total` limits what all backfill runs
+ever spent, this one included (the log's estimates, `databento_cost`).
 
 Exit codes: 0 done, 1 Databento or the data failed, 2 usage or no key, 3 over the budget.
 """
@@ -36,7 +38,13 @@ from swellchart.data.cme import (
     active_products,
     product_for,
 )
-from swellchart.data.cme_costs import BudgetExceeded, CostGuard, plan_estimates
+from swellchart.data.cme_costs import (
+    ALL_TIME,
+    BudgetExceeded,
+    CostGuard,
+    TotalExceeded,
+    plan_estimates,
+)
 from swellchart.data.cme_ingest import CmeBackfill, CmeIngest, ContractResolver
 from swellchart.data.cme_store import CmeStore
 from swellchart.data.databento_client import (
@@ -117,6 +125,13 @@ def default_cme_deps() -> CmeCliDeps:
     )
 
 
+def _usd(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value) or value < 0:  # NaN would pass every limit check
+        raise argparse.ArgumentTypeError(f"not an amount in USD: {text}")
+    return value
+
+
 def add_cme_parser(
     commands: argparse._SubParsersAction[argparse.ArgumentParser],
     when: Callable[[str], datetime],
@@ -138,7 +153,13 @@ def add_cme_parser(
     backfill.add_argument("--restart", action="store_true", help="fetch from --start again")
     backfill.add_argument("--estimate", action="store_true", help="print the cost and stop (free)")
     backfill.add_argument(
-        "--max-cost", type=float, metavar="USD", help="budget for this run (exit 3 above it)"
+        "--max-cost", type=_usd, metavar="USD", help="budget for this run (exit 3 above it)"
+    )
+    backfill.add_argument(
+        "--max-total",
+        type=_usd,
+        metavar="USD",
+        help="limit on all backfill spending ever, this run included (exit 3 before passing it)",
     )
     check = sub.add_parser("check", help="tick sizes against Databento's definitions, latest bars")
     check.add_argument("keys", nargs="*", metavar="KEY", help=keys_help)
@@ -201,8 +222,28 @@ def _components(
     return service, resolver, ingest
 
 
+def _print_total(deps: CmeCliDeps, total: float) -> None:
+    spent = deps.cme.spent(CostPurpose.BACKFILL, ALL_TIME)
+    print(f"spent so far ${spent:.2f} of ${total:.2f}", flush=True)
+
+
 def _backfill(deps: CmeCliDeps, products: list[CmeProduct] | None, args: argparse.Namespace) -> int:
     client = RetryingDatabento(deps.client())  # no key: stop before touching the database
+    if args.max_total is None:
+        return _run_backfill(deps, client, products, args)
+    _print_total(deps, args.max_total)
+    try:
+        return _run_backfill(deps, client, products, args)
+    finally:
+        _print_total(deps, args.max_total)
+
+
+def _run_backfill(
+    deps: CmeCliDeps,
+    client: RetryingDatabento,
+    products: list[CmeProduct] | None,
+    args: argparse.Namespace,
+) -> int:
     settings = deps.settings()
     products = _or_active(products, settings)
     budget = args.max_cost if args.max_cost is not None else settings.data.cme_backfill_budget_usd
@@ -232,11 +273,15 @@ def _backfill(deps: CmeCliDeps, products: list[CmeProduct] | None, args: argpars
             ranges.extend((product.key, r) for r in backfill.requests_for(product, lo, hi))
     if not todo:
         return 0
+    total_limit: float | None = args.max_total
+    left_usd = math.inf
+    if total_limit is not None:
+        left_usd = max(total_limit - deps.cme.spent(CostPurpose.BACKFILL, ALL_TIME), 0.0)
     planned, fits = plan_estimates(
         client,
         deps.cme,
         ranges,
-        budget_usd=budget,
+        budget_usd=min(budget, left_usd),
         purpose=CostPurpose.BACKFILL,
         now=now,
         estimate_only=args.estimate,
@@ -249,6 +294,14 @@ def _backfill(deps: CmeCliDeps, products: list[CmeProduct] | None, args: argpars
     print(f"total ${total:.2f} of a budget of ${budget:.2f}")
     if args.estimate:
         return 0
+    if total_limit is not None and total > left_usd:
+        print(
+            f"this run, about ${total:.2f}, would pass the total of ${total_limit:.2f}: nothing "
+            "was bought. Compare what was spent with the approved total and ask the owner before "
+            "raising anything",
+            file=sys.stderr,
+        )
+        return 3
     if not fits:
         needed = math.ceil(total * 100) / 100
         print(
@@ -263,10 +316,18 @@ def _backfill(deps: CmeCliDeps, products: list[CmeProduct] | None, args: argpars
         purpose=CostPurpose.BACKFILL,
         budget_usd=budget + DEFINITIONS_ALLOWANCE_USD,
         clock=deps.clock,
+        total_usd=total_limit,  # no allowance on top: definitions count too
     )
     for product, _ in todo:
         try:
             report = backfill.run(product, guard, start=start, end=end, restart=args.restart)
+        except TotalExceeded as exc:
+            print(
+                f"swellchart-data: {exc}; stopped. Progress is saved. Compare what was spent "
+                "with the approved total and ask the owner before raising anything",
+                file=sys.stderr,
+            )
+            return 3
         except BudgetExceeded as exc:
             print(f"swellchart-data: {exc}; progress is saved, rerun to resume", file=sys.stderr)
             return 3

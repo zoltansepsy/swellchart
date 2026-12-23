@@ -16,6 +16,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A gap filled in the last 8 hours can still count as open** in wave target zones and the ledger. CME fills are not estimated from spot.
 - **History is loaded in parts with the archive run between them** (`swellchart-archive run --after-backfill`): the nightly job's code without its 60-minute wait after a backfill, and with retries for a busy partition.
 - **CME minutes older than 90 days are not spike-checked against the crypto peers.** The crypto history is loaded and archived first, so Binance's and Bybit's minutes of that time are no longer in Postgres. An accepted choice.
+- **`cme backfill --max-total` is the limit on the purchase** (review of #83): it counts every `backfill` row of `databento_cost` over all time (pending, fetched and failed), so parts, reruns, crashes and `--restart` cannot pass it, and definition requests get no allowance above it. It was not made a setting: the runbook names it in each buying command. Two backfills at once could both pass the check, so the runbook runs one at a time.
+- **Every download attempt has its own cost row.** A retried week is counted each time, whether or not Databento bills a dropped stream. The live poll's monthly budget counts the same rows.
+- **The loop is not run again after the key is on the worker.** Live polls do not move `backfill_progress`; moving a backfill to the last stored minute instead could skip a hole the worker left.
+- **The feed check ignores inactive products**, in case an old worker writes a removed row again during a deployment.
+- **Crypto stale alerts and the health payload change slightly**: just after midnight the alert names the last bar's date, and the payload has `delay_seconds: null`. Thresholds are unchanged.
 
 ## 2026-12-23 · Copilot wording, number check and gap statistics speed (v1 hardening, #34)
 

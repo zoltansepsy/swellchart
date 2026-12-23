@@ -432,6 +432,7 @@ uv run swellchart-data cme check                       # costs cents: tick sizes
 uv run swellchart-data cme check ES@cme-continuous     # the same for a named product
 uv run swellchart-data cme backfill --estimate         # free: the cost per product and in total
 uv run swellchart-data cme backfill --max-cost 60      # resumes where it stopped; one UTC week per step
+uv run swellchart-data cme backfill --max-total 40     # never above $40 over all backfill runs ever
 uv run swellchart-data cme backfill ES@cme-continuous --start 2026-01-01 [--restart]
 uv run swellchart-data cme status                      # no network
 ```
@@ -442,8 +443,10 @@ Exit codes: 1 Databento or data failure, 2 usage or no key, 3 over the budget.
 ### Buying the Bitcoin history
 
 Buy only `BTC@cme-continuous` (with MBT, which fills its gaps), and only up to the total the owner approved:
-**$16** for the whole history (the estimate was about $14.80 on 2026-12-23). `--max-cost 3` limits one part,
-not the sum, so check the sum with the estimate before starting and do not add products or keys to the loop.
+**$16** for the whole history (the estimate was about $14.80 on 2026-12-23). Every buying command has
+`--max-total 16`: before it starts and before each request it adds up everything backfills ever spent
+(`databento_cost`, every download attempt counted) and stops before the sum would pass $16. `--max-cost 3`
+limits one part; the lower limit wins. Do not add products or keys to the loop, and run one backfill at a time.
 
 It is about 4.6 million 1m rows (contracts and continuous series), roughly 800 MB if they were all in
 Postgres at once. So it is loaded in nine parts, with the archive run between them: each part adds about 90
@@ -467,10 +470,10 @@ to 150 MB, and the archive moves it to Storage. 15m to 1w bars stay (about 100 t
    ```sh
    (set -e
    for end in 2018-12-31 2019-12-30 2020-12-28 2021-12-27 2022-12-26 2023-12-25 2024-12-30 2025-12-29; do
-     uv run swellchart-data cme backfill BTC@cme-continuous --end "$end" --max-cost 3
+     uv run swellchart-data cme backfill BTC@cme-continuous --end "$end" --max-cost 3 --max-total 16
      uv run swellchart-archive run --after-backfill
    done
-   uv run swellchart-data cme backfill BTC@cme-continuous --max-cost 3
+   uv run swellchart-data cme backfill BTC@cme-continuous --max-cost 3 --max-total 16
    uv run swellchart-archive run --after-backfill)
    ```
 
@@ -478,11 +481,13 @@ to 150 MB, and the archive moves it to Storage. 15m to 1w bars stay (about 100 t
    300 MB between parts: stop if it is more than that above the size noted in step 2. Run no other backfill
    at the same time.
 4. **To resume** after any stop, run the same commands again. Finished parts print "up to date" and cost
-   nothing; an unfinished part goes on at the week it stopped. No stored minute is bought twice: only a week
-   that was interrupted between the download and saving its progress is bought again (about 3 cents). Never
-   use `--restart` or another `--start`. "another archive run is in progress" (the nightly one, 03:30 UTC):
-   wait and run the loop again. Exit code 3: the part would cost more than `--max-cost`; it stops before
-   buying, or keeps the weeks it already stored.
+   nothing; an unfinished part goes on at the week it stopped. Only a week that was interrupted between the
+   download and saving its progress is bought again (about 3 cents). Never use `--restart` or another `--start`.
+   "another archive run is in progress" (the nightly one, 03:30 UTC): wait and run the loop again.
+   **Exit code 3**: a limit would be passed; the command stopped before buying, and keeps the weeks it already
+   stored. Stop there, compare "spent so far" with the approved $16 and ask the owner before raising anything.
+   **Do not run the loop again once the key is on the worker** (step 6): the live poll does not move the
+   backfill's progress, so the last command would buy the polled days a second time.
 5. When all parts are in:
 
    ```sh
