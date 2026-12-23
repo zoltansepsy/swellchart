@@ -11,10 +11,15 @@ from html import escape
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from swellchart.alerts.model import LATE_AFTER, TELEGRAM_TEXT_LIMIT, ClaimedAlert
+from swellchart.alerts.model import (
+    FEED_STALE_GRACE,
+    LATE_AFTER,
+    TELEGRAM_TEXT_LIMIT,
+    ClaimedAlert,
+)
 from swellchart.alerts.sources import PlanBrief, ScenarioBrief
 from swellchart.data.frame import Instrument
-from swellchart.domain import Direction, Pattern, PlanStatus, SetupType, Side
+from swellchart.domain import AlertType, Direction, Pattern, PlanStatus, SetupType, Side
 
 _VENUES = {"binance": "Binance", "bybit": "Bybit", "bitstamp": "Bitstamp", "cme": "CME"}
 
@@ -216,7 +221,10 @@ def render_batch(
     ids: list[int] = []
     for a in alerts:
         block = a.message
-        if now - a.created_at > LATE_AFTER:
+        late_after = LATE_AFTER
+        if a.type is AlertType.FEED_STALE:  # it is held back on purpose
+            late_after += FEED_STALE_GRACE
+        if now - a.created_at > late_after:
             block = f"{stamp(a.created_at, tz, now)}\n{block}"
         if len(block) > TELEGRAM_TEXT_LIMIT:  # cutting HTML would break its tags
             block = escape(a.summary[: TELEGRAM_TEXT_LIMIT // 6])

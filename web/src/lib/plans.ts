@@ -192,8 +192,10 @@ export const dismissPlan = (id: number) =>
     signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
   })
 
-export const postJournal = (id: number, body: JournalIn) =>
-  api<Plan>(`/plans/${id}/journal`, {
+/** `key`: a UUID per entry. The API stores a key once, so a lost answer can be sent again. It goes
+ * in the query because an older API refuses unknown body fields. */
+export const postJournal = (id: number, body: JournalIn, key: string) =>
+  api<Plan>(`/plans/${id}/journal?key=${encodeURIComponent(key)}`, {
     method: 'POST',
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),

@@ -6,14 +6,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from swellchart.alerts import messages
-from swellchart.alerts.model import AlertDraft, FeedEvent, Recipient
+from swellchart.alerts.model import FEED_STALE_GRACE, AlertDraft, FeedEvent, Recipient
 from swellchart.alerts.quiet import quiet_until
 from swellchart.alerts.sources import PlanBrief, ScenarioBrief
 from swellchart.data.frame import Instrument
@@ -344,20 +344,21 @@ def drafts_for_events(events: Sequence[FeedEvent], ctx: RouteContext) -> list[Al
                         continue
                     targets.add((user_id, alert.key))
                 text = alert.text[user_id]
-                drafts.append(
-                    make_draft(
-                        recipient,
-                        ctx.now,
-                        type=alert.type,
-                        dedupe_key=alert.key,
-                        summary=text.summary,
-                        message=messages.with_link(text.body, alert.link),
-                        link=alert.link,
-                        ref_id=alert.ref_id,
-                        event_id=e.id,
-                        feeds=alert.feeds,
-                        urgent=alert.type in _URGENT,
-                        payload=alert.payload,
-                    )
+                draft = make_draft(
+                    recipient,
+                    ctx.now,
+                    type=alert.type,
+                    dedupe_key=alert.key,
+                    summary=text.summary,
+                    message=messages.with_link(text.body, alert.link),
+                    link=alert.link,
+                    ref_id=alert.ref_id,
+                    event_id=e.id,
+                    feeds=alert.feeds,
+                    urgent=alert.type in _URGENT,
+                    payload=alert.payload,
                 )
+                if alert.type is AlertType.FEED_STALE:
+                    draft = replace(draft, deliver_after=draft.deliver_after + FEED_STALE_GRACE)
+                drafts.append(draft)
     return drafts

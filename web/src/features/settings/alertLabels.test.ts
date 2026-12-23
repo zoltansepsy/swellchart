@@ -53,6 +53,10 @@ describe('alert labels', () => {
       { status: 'suppressed', reason: 'duplicate' },
       'Not sent: same alert within your repeat window',
     ],
+    [
+      { type: 'feed_recovered', status: 'suppressed', reason: 'duplicate' },
+      'Not sent: you were not told the feed was stale',
+    ],
     [{ status: 'failed', reason: 'chat_blocked' }, 'Not delivered: chat blocked'],
     [{ status: 'failed', reason: 'not_linked' }, 'Not delivered: no linked chat'],
     [{ status: 'failed', reason: 'rejected' }, 'Not delivered'],

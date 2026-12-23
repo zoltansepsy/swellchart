@@ -370,6 +370,31 @@ describe('PlanCard: one write per press', () => {
     await vi.waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2))
   })
 
+  it('sends a second try of the same entry under the same key, an edited one under another', async () => {
+    const calls = fakeApi({ 'POST /plans/101/journal': [500], 'GET /plans/101': [200, {}] })
+    const posts = () => calls.filter((c) => c.method === 'POST')
+    const saveAgain = async (sent: number) => {
+      await vi.waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Save' })).not.toHaveAttribute('aria-disabled'),
+      )
+      await click('Save')
+      await vi.waitFor(() => expect(posts()).toHaveLength(sent))
+    }
+    show()
+    await click('Add a note')
+    await userEvent.type(screen.getByLabelText('Notes'), 'hm')
+    await click('Save')
+    await screen.findByRole('alert')
+    await saveAgain(2)
+    await screen.findByRole('alert')
+    await userEvent.type(screen.getByLabelText('Notes'), ' more')
+    await saveAgain(3)
+    const [first, repeat, edited] = posts().map((c) => c.path)
+    expect(first).toMatch(/^\/plans\/101\/journal\?key=[0-9a-f-]{36}$/)
+    expect(repeat).toBe(first)
+    expect(edited).not.toBe(first)
+  })
+
   it('ignores Escape in the sheet while a request runs, wherever the focus is', async () => {
     fakeApi({ 'POST /plans/101/journal': hang })
     const onOpenChange = vi.fn()
@@ -413,7 +438,7 @@ describe('PlanCard: one write per press', () => {
       </Providers>,
     )
     expect(await saveNote()).toHaveTextContent(
-      'No clear answer came from the server, so this may have been saved. Check the journal above before saving again.',
+      'No clear answer came from the server, so this may have been saved. Saving again while this form is open is safe: the same entry is stored once.',
     )
     expect(client!.getQueryData(planKeys.one('101'))).toEqual(stored)
     expect(screen.getByLabelText('Notes')).toHaveValue('hm')

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from swellchart.alerts.model import Recipient
+from swellchart.alerts.model import FEED_STALE_GRACE, Recipient
 from swellchart.alerts.rules import RouteContext, drafts_for_events
 from swellchart.domain import AlertType, PlanStatus
 from tests.alert_fakes import (
@@ -181,10 +181,12 @@ def test_feed_alerts_go_to_admins_and_ignore_quiet_hours() -> None:
     )
     [stale] = drafts_for_events([health_event(1, "stale")], ctx)
     assert (stale.user_id, stale.type) == (ADMIN_ID, AlertType.FEED_STALE)
-    assert (stale.deliver_after, stale.held, stale.feeds) == (NOW, False, ())
+    # Never held by quiet hours; only the grace every "stale" waits.
+    assert (stale.deliver_after, stale.held, stale.feeds) == (NOW + FEED_STALE_GRACE, False, ())
     assert "No bar since 12:58 UTC. Alerts that depend on it are paused." in stale.message
     [live] = drafts_for_events([health_event(2, "live")], ctx)
     assert live.type is AlertType.FEED_RECOVERED
+    assert live.deliver_after == NOW
     assert live.link == "http://app.test/chart?instrument=BTCUSDT%40bybit-perp"
 
 

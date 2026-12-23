@@ -475,6 +475,11 @@ def input_model(name: str) -> type[BaseModel]:
     return _TOOLS[name][0]
 
 
+def tool_names() -> frozenset[str]:
+    """The tools `ToolBox` can run."""
+    return frozenset(_TOOLS)
+
+
 def _round(value: object) -> object:
     """Floats to 10 significant digits: enough for any price, without binary noise."""
     if isinstance(value, float):

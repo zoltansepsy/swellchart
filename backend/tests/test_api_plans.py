@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime
 from typing import Any, cast
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -184,6 +185,62 @@ def test_journal_taken_then_closed(
     assert note.status_code == 200
     assert note.json()["status"] == "closed"
     assert [p["kind"] for _, p in store.events] == ["taken", "closed"]
+
+
+def test_a_repeated_entry_is_stored_once(
+    client: TestClient, store: MemoryPlanStore, trader: Headers
+) -> None:
+    plan_id = seed(store, TRADER_ID, status=PlanStatus.ARMED)
+    url = f"/plans/{plan_id}/journal"
+    take, leave = uuid4(), uuid4()
+    taken = {"taken": True, "fill_price": 113.8}
+    first = client.post(url, params={"key": str(take)}, json=taken, headers=trader)
+    again = client.post(url, params={"key": str(take)}, json=taken, headers=trader)
+    assert again.status_code == 200
+    assert again.json() == first.json()
+    assert len(again.json()["journal"]) == 1
+    exit_ = {"taken": True, "exit_price": 125.0}
+    client.post(url, params={"key": str(leave)}, json=exit_, headers=trader)
+    closed = client.post(url, params={"key": str(leave)}, json=exit_, headers=trader)
+    assert closed.status_code == 200  # not "already closed"
+    assert closed.json()["status"] == "closed"
+    assert len(closed.json()["journal"]) == 2
+    assert [p["kind"] for _, p in store.events] == ["taken", "closed"]
+
+    other = seed(store, TRADER_ID)
+    elsewhere = client.post(
+        f"/plans/{other}/journal", params={"key": str(take)}, json=taken, headers=trader
+    )
+    assert elsewhere.status_code == 409
+    assert elsewhere.json()["detail"] == "This entry was already saved for another plan"
+    assert store.journals.get(other, []) == []
+
+
+def test_keys_belong_to_their_member(
+    client: TestClient, store: MemoryPlanStore, trader: Headers, admin: Headers
+) -> None:
+    mine = seed(store, TRADER_ID)
+    theirs = seed(store, ADMIN_ID)
+    params = {"key": str(uuid4())}
+    body = {"taken": True}
+    for url, headers in ((f"/plans/{mine}/journal", trader), (f"/plans/{theirs}/journal", admin)):
+        response = client.post(url, params=params, json=body, headers=headers)
+        assert response.status_code == 200
+        assert len(response.json()["journal"]) == 1
+    # another member's plan is a 404, also with a key they have used
+    url = f"/plans/{theirs}/journal"
+    assert client.post(url, params=params, json=body, headers=trader).status_code == 404
+
+
+def test_entries_without_a_key_are_each_stored(
+    client: TestClient, store: MemoryPlanStore, trader: Headers
+) -> None:
+    url = f"/plans/{seed(store, TRADER_ID)}/journal"
+    for _ in range(2):
+        response = client.post(url, json={"taken": True}, headers=trader)
+    assert len(response.json()["journal"]) == 2
+    bad = client.post(url, params={"key": "not-a-uuid"}, json={"taken": True}, headers=trader)
+    assert bad.status_code == 422
 
 
 def test_journal_not_taken(client: TestClient, store: MemoryPlanStore, trader: Headers) -> None:

@@ -159,7 +159,8 @@ scenario invalidations and targets, new plans and entries, feed problems for adm
 hours (alerts are held and sent when they end, also those delayed into them by a stale feed or a
 retry; only feed alerts and the test alert are not held) and the window in which a repeat is not
 sent again. A feed that keeps flapping sends at most one "stale" and one "live again" per window,
-and the last state always arrives.
+and the last state always arrives. A "feed stale" alert is sent only when the feed is still stale 2
+minutes after it was marked so, and "live again" only to someone who was told it was stale.
 The worker checks for events every 5 seconds and for price near an open BTC gap every minute.
 Alerts that depend on a stale feed wait until it is live again, or are dropped after 6 hours. Any
 alert not sent within 24 hours is dropped (quiet hours never cause this), as is a "stale" or "live
@@ -512,6 +513,10 @@ supabase test db
 (cd backend && SWELLCHART_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
   uv run pytest tests/test_*_pg.py)
 ```
+
+`backend/tests/isolation.py` says what is personal and what is shared: each route, table, event
+type and copilot tool. The `test_isolation_*.py` tests fail on anything new that is not named there,
+and call every personal route as a second member.
 
 ## Visual tests
 

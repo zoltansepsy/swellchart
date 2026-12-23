@@ -162,7 +162,11 @@ def feed_delivery(
     feed, `same_at` when this draft's state was last delivered. A duplicate only if the member's
     last message already says this, within the window; else it goes once the window since the
     last message saying the same has passed. So a flapping feed sends at most one of each per
-    window, and the last state always arrives."""
+    window, and the last state always arrives.
+
+    "Live again" is only news to someone who was told "stale": without that it is a duplicate."""
+    if draft.type is AlertType.FEED_RECOVERED and last is not AlertType.FEED_STALE:
+        return True, draft.deliver_after
     window = draft.dedupe_window
     if window <= timedelta(0):
         return False, draft.deliver_after
@@ -322,7 +326,7 @@ def _insert_drafts(
 def _feed_draft(conn: Connection[Any], d: AlertDraft, now: datetime) -> tuple[AlertDraft, bool]:
     feed = [t.value for t in FEED_ALERTS]
     conn.execute(
-        "update alert set status = 'suppressed', reason = 'duplicate' "
+        "update alert set status = 'expired', reason = 'outdated' "
         "where user_id = %s and ref_id = %s and type = any(%s) and status = 'pending'",
         [d.user_id, d.ref_id, feed],
     )

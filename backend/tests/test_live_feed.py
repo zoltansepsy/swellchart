@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 import polars as pl
 import pytest
 
-from swellchart.data.exchanges import FeedUnavailable, source_for
+from swellchart.data.exchanges import FeedError, FeedUnavailable, source_for
 from swellchart.data.frame import Instrument
 from swellchart.data.health import FeedHealth
 from swellchart.data.live import CryptoFeed, SerialFeedHealth
@@ -46,6 +47,8 @@ def build(
     page_limit: int = 1000,
     clock_now: datetime = NOW,
     settings: AnalysisSettings | None = None,
+    clock: Callable[[], datetime] | None = None,
+    sleep: Callable[[float], None] = lambda _: None,
 ) -> Rig:
     store = MemoryCandleStore()
     settings = settings or AnalysisSettings()
@@ -78,7 +81,8 @@ def build(
             health,
             dispatcher,
             settings.data,
-            clock=lambda: clock_now,
+            clock=clock or (lambda: clock_now),
+            sleep=sleep,
         )
     return Rig(store, health, dispatcher, runs, feeds, exchanges)
 
@@ -238,6 +242,56 @@ def test_a_range_that_fails_does_not_keep_the_repaired_bars_from_the_pipeline(
     assert [b.as_of for b in rig.run_lane(BINANCE.key, NOW + 60 * MIN)][:1] == [T0 + 15 * MIN]
 
 
+def test_repair_logs_every_failed_range_and_raises_the_permanent_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = build(both(T0 - timedelta(hours=2), 240))
+    rig.exchanges[BINANCE.key].hidden_once = {T0 + 2 * MIN, T0 + 4 * MIN, T0 + 7 * MIN}
+    rig.poll(BINANCE.key)
+    feed = rig.feeds[BINANCE.key]
+
+    def refetch(instrument: Instrument, start: datetime, end: datetime) -> pl.DataFrame:
+        if start == T0 + 2 * MIN:
+            raise FeedUnavailable("busy")
+        if start == T0 + 4 * MIN:
+            raise FeedError("bad symbol")
+        raise FeedError("bad request")
+
+    monkeypatch.setattr(feed, "refetch", refetch)
+    caplog.clear()
+    with caplog.at_level("WARNING"), pytest.raises(FeedError, match="bad symbol"):
+        feed.repair(NOW)
+    logged = [(r.levelname, r.getMessage().rsplit(": ", 1)[1]) for r in caplog.records]
+    assert logged == [("WARNING", "busy"), ("ERROR", "bad symbol"), ("ERROR", "bad request")]
+
+
+def test_a_repair_that_gave_up_starts_the_next_one_after_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rig = build(both(T0 - timedelta(hours=2), 240))
+    rig.exchanges[BINANCE.key].hidden_once = {T0 + m * MIN for m in (2, 4, 6, 9)}
+    rig.poll(BINANCE.key)
+    feed = rig.feeds[BINANCE.key]
+    refetch = feed.refetch
+    asked: list[int] = []
+
+    def old_ones_fail(instrument: Instrument, start: datetime, end: datetime) -> pl.DataFrame:
+        asked.append((start - T0) // MIN)
+        if start < T0 + 9 * MIN:
+            raise FeedUnavailable("svc error")
+        return refetch(instrument, start, end)
+
+    monkeypatch.setattr(feed, "refetch", old_ones_fail)
+    with pytest.raises(FeedUnavailable):
+        feed.repair(NOW)
+    assert asked == [2, 4, 6]
+    asked.clear()
+    with pytest.raises(FeedUnavailable):
+        feed.repair(NOW)
+    assert asked == [9, 2, 4, 6]
+    assert T0 + 9 * MIN in rig.store.frame(BINANCE, Timeframe.M1)["ts_open"].to_list()
+
+
 def _spike_rig(bybit_spike: bool) -> Rig:
     start = T0 - timedelta(minutes=30)
     binance = minute_bars(start, [(100, 100.5, 99.5, 100)] * 120)
@@ -315,3 +369,115 @@ def test_a_revision_of_an_older_bar_is_dispatched_with_its_own_as_of() -> None:
     assert m15 == [T0 + 15 * MIN, T0 + 30 * MIN]
     revised = [r for r in rig.runs if r[0] == BINANCE.key and r[1] is Timeframe.M15]
     assert revised[0] == (BINANCE.key, Timeframe.M15, 100.5)
+
+
+# A refused poll is tried again within its minute -------------------------------------------------
+
+
+@dataclass
+class Clock:
+    now: datetime = NOW
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        self.now += timedelta(seconds=seconds)
+
+    waits: list[float] = field(default_factory=list)
+
+
+def retrying(failures: int) -> tuple[Rig, FakeExchange, Clock]:
+    clock = Clock()
+    rig = build(both(T0 - timedelta(hours=2), 240), clock=clock, sleep=clock.sleep)
+    exchange = rig.exchanges[BYBIT.key]
+    exchange.failures = failures
+    return rig, exchange, clock
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+def test_a_refused_poll_is_tried_again_after_a_spread_out_wait(failures: int) -> None:
+    rig, exchange, clock = retrying(failures)
+    report = rig.feeds[BYBIT.key].poll(NOW)
+    assert report.newest_close == T0 + 15 * MIN
+    assert exchange.calls == failures + 1
+    for wait, (low, high) in zip(clock.waits, ((3, 6), (8, 14)), strict=False):
+        assert low <= wait <= high
+    assert len(clock.waits) == failures
+
+
+def test_the_third_refusal_is_raised() -> None:
+    rig, exchange, clock = retrying(3)
+    with pytest.raises(FeedUnavailable):
+        rig.feeds[BYBIT.key].poll(NOW)
+    assert exchange.calls == 3
+    assert len(clock.waits) == 2
+    assert sum(clock.waits) <= 20
+
+
+def test_a_second_refused_minute_is_tried_only_once() -> None:
+    rig, exchange, clock = retrying(100)
+    feed = rig.feeds[BYBIT.key]
+    for minute, calls in ((0, 3), (1, 4), (2, 5)):
+        clock.now = NOW + minute * MIN
+        with pytest.raises(FeedUnavailable):
+            feed.poll(clock.now)
+        assert exchange.calls == calls
+    assert len(clock.waits) == 2
+
+    exchange.failures = 0
+    clock.now = NOW + 3 * MIN
+    feed.poll(clock.now)
+    exchange.failures, before = 1, exchange.calls
+    clock.now = NOW + 4 * MIN
+    feed.poll(clock.now)  # a minute that worked allows retries again
+    assert exchange.calls == before + 2
+
+
+def test_no_try_starts_late_in_the_minute(monkeypatch: pytest.MonkeyPatch) -> None:
+    rig, exchange, clock = retrying(1)
+    refuse = exchange.fetch_ohlcv
+
+    def slow(symbol: str, tf: Timeframe, since: datetime, limit: int) -> pl.DataFrame:
+        clock.now += timedelta(seconds=23)  # a request that timed out twice over
+        return refuse(symbol, tf, since, limit)
+
+    monkeypatch.setattr(exchange, "fetch_ohlcv", slow)
+    with pytest.raises(FeedUnavailable):
+        rig.feeds[BYBIT.key].poll(NOW)
+    assert clock.waits == []
+
+
+def test_a_permanent_error_is_not_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    rig, exchange, clock = retrying(0)
+    calls: list[datetime] = []
+
+    def broken(symbol: str, tf: Timeframe, since: datetime, limit: int) -> pl.DataFrame:
+        calls.append(since)
+        raise FeedError("bad symbol")
+
+    monkeypatch.setattr(exchange, "fetch_ohlcv", broken)
+    with pytest.raises(FeedError, match="bad symbol"):
+        rig.feeds[BYBIT.key].poll(NOW)
+    assert len(calls) == 1
+    assert clock.waits == []
+
+
+def test_a_retry_starts_from_the_newest_stored_bar_and_records_the_feed() -> None:
+    clock = Clock()
+    rig = build(both(T0 - timedelta(hours=6), 600), page_limit=50, clock=clock, sleep=clock.sleep)
+    rig.store.upsert(BYBIT.id, Timeframe.M1, flat(T0 - timedelta(hours=1), 5))
+    exchange = rig.exchanges[BYBIT.key]
+    check = exchange._check
+
+    def second_page_refused_once() -> None:
+        exchange.failures = 1 if exchange.calls == 1 else 0
+        check()
+
+    exchange._check = second_page_refused_once  # type: ignore[method-assign]
+    report = rig.feeds[BYBIT.key].poll(NOW)
+    first, again = (request[1] for request in exchange.requests[:2])
+    assert again > first + 40 * MIN  # the first page was stored and is not asked for again
+    assert report.transition is None
+    assert rig.store.feeds[BYBIT.id].last_bar_close == T0 + 15 * MIN

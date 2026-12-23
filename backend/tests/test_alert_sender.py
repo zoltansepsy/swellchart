@@ -6,10 +6,18 @@ import re
 from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from swellchart.alerts.model import AlertDraft, Claimed
+from swellchart.alerts.messages import render_batch
+from swellchart.alerts.model import (
+    FEED_STALE_GRACE,
+    LATE_AFTER,
+    AlertDraft,
+    Claimed,
+    ClaimedAlert,
+)
 from swellchart.alerts.ratelimit import RateLimiter
 from swellchart.alerts.sender import AlertSender
 from swellchart.alerts.telegram import ErrorKind, TelegramError
@@ -135,6 +143,16 @@ def test_several_due_alerts_go_in_one_message_and_late_ones_show_their_time() ->
     sender.run(NOW + timedelta(minutes=3, seconds=30))
     [(_, text)] = telegram.sent
     assert text == "14:05 CET\n<b>a</b>\n\n14:06 CET\n<b>b</b>"
+
+
+@pytest.mark.parametrize(
+    ("late", "stamped"),
+    [(FEED_STALE_GRACE, False), (FEED_STALE_GRACE + LATE_AFTER + timedelta(seconds=1), True)],
+)
+def test_a_stale_feed_alert_is_late_only_beyond_its_grace(late: timedelta, stamped: bool) -> None:
+    alert = ClaimedAlert(1, AlertType.FEED_STALE, "stale", "<b>stale</b>", NOW, 0)
+    [(text, _)] = render_batch([alert], ZoneInfo("UTC"), NOW + late)
+    assert text == ("13:05 UTC\n<b>stale</b>" if stamped else "<b>stale</b>")
 
 
 def test_a_long_batch_is_split_at_alert_boundaries() -> None:

@@ -25,7 +25,9 @@ function untilAborted<T>(answer: T | Promise<T>, signal?: AbortSignal | null): P
 
 /**
  * Stubs `fetch` for the API client. Handlers are keyed "METHOD /path" with the path as sent
- * (so an encoded key stays encoded). Returns the calls made. Undo with vi.unstubAllGlobals().
+ * (so an encoded key stays encoded). A journal entry's `key` is random: a handler without a query
+ * also matches a path whose only parameter is `key`. Returns the calls made, with the full path.
+ * Undo with vi.unstubAllGlobals().
  */
 export function fakeApi(handlers: Record<string, FakeHandler | FakeResponse>) {
   const calls: FakeCall[] = []
@@ -39,7 +41,10 @@ export function fakeApi(handlers: Record<string, FakeHandler | FakeResponse>) {
       const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
       const path = url.pathname + url.search
       calls.push({ method, path, body })
-      const handler = handlers[`${method} ${path}`]
+      const keyOnly = url.searchParams.size === 1 && url.searchParams.has('key')
+      const handler =
+        handlers[`${method} ${path}`] ??
+        (keyOnly ? handlers[`${method} ${url.pathname}`] : undefined)
       if (!handler) throw new TypeError(`fakeApi: no handler for ${method} ${path}`)
       const answer = typeof handler === 'function' ? handler({ body, path }) : handler
       const [status, payload] = await untilAborted(answer, init.signal)

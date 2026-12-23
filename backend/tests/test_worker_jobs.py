@@ -43,6 +43,7 @@ def make(
         client_for,
         settings_loader=AnalysisSettings,
         clock=lambda: NOW,
+        sleep=lambda _: None,
     )
     return market, exchanges, asked
 
@@ -94,7 +95,7 @@ def test_run_a_job_and_unavailable_is_logged(caplog: pytest.LogCaptureFixture) -
     register_market_jobs(scheduler, market)
     scheduler.get_job(f"live:{BINANCE.key}").func()
     assert market.feeds[0]._reader.latest_bar(BINANCE.id, Timeframe.M1) is not None
-    exchanges["bybit"].failures = 1
+    exchanges["bybit"].failures = 3  # the poll and both its retries
     with caplog.at_level(logging.WARNING):
         scheduler.get_job(f"live:{BYBIT.key}").func()
     assert "live:BTCUSDT@bybit-perp" in caplog.text
