@@ -95,8 +95,8 @@ def test_the_last_runbook_step_reads_the_old_minutes_from_the_archive(
 ) -> None:
     schedule = load_session_calendar(pool).schedule("cme-crypto")
     # Three July weeks: up over the first weekend (100 -> 130), down through it over the second
-    # (130 -> 90, which fills the first gap and leaves the second open), and a recent week that
-    # stays in Postgres.
+    # (130 -> 90, which fills the first gap and leaves the second unfilled: the flat bars' half
+    # point of range only reaches into it), and a recent week that stays in Postgres.
     weeks = [
         (utc(2026, 7, 5, 22), 100.0),
         (utc(2026, 7, 12, 22), 130.0),
@@ -150,7 +150,7 @@ def test_the_last_runbook_step_reads_the_old_minutes_from_the_archive(
     ):
         assert main(["gaps", *command], gaps_deps=lambda: deps) == 0, capsys.readouterr()
     out = capsys.readouterr().out
-    assert "no 1m data" not in out
+    assert "no 1m data, nothing to do" not in out  # empty months are only "skipped"
     assert "seed BTC@cme-continuous: 14 rows (14 inserted" in out
 
     july = query(
@@ -161,6 +161,7 @@ def test_the_last_runbook_step_reads_the_old_minutes_from_the_archive(
         utc(2026, 7, 6),
         utc(2026, 7, 27),
     )
-    assert [(d, status) for d, status, _ in july[:2]] == [("up", "filled"), ("down", "open")]
-    assert july[0][2] == utc(2026, 7, 19, 22)  # the first minute of the third week
+    assert [(d, status) for d, status, _ in july[:2]] == [("up", "filled"), ("down", "partial")]
+    assert july[0][2] == utc(2026, 7, 19, 22, 1)  # the close of the third week's first minute
+    assert july[1][2] is None
     assert query(pool, "select count(*) from event") == events
