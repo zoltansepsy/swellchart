@@ -149,6 +149,7 @@ class Seeded:
     fit_id: int
     instrument_id: int
     instrument_key: str  # watched by everyone, followed by this member alone
+    symbol: str  # of their open Bybit position
 
 
 @dataclass
@@ -401,7 +402,10 @@ SHARED_TABLES: frozenset[str] = frozenset(
 MIXED_TABLES: frozenset[str] = frozenset({"public.event"})  # a row has a user or none
 # Personal tables without a user_id column: table -> the condition naming a member's rows, with
 # %(user)s (for example `account_id in (select id from exchange_account where user_id = %(user)s)`).
-OWNER_WHERE: dict[str, str] = {}
+OWNER_WHERE: dict[str, str] = {
+    f"public.{table}": "account_id in (select id from exchange_account where user_id = %(user)s)"
+    for table in ("account_snapshot", "position")
+}
 
 # The functions of `public` and `private` a browser role may execute, each with the reason.
 BROWSER_FUNCTIONS: dict[str, str] = {
@@ -409,7 +413,7 @@ BROWSER_FUNCTIONS: dict[str, str] = {
 }
 
 PERSONAL_EVENTS: frozenset[EventType] = frozenset(
-    {EventType.PLAN, EventType.ALERT, EventType.BACKTEST}
+    {EventType.PLAN, EventType.ALERT, EventType.BACKTEST, EventType.ACCOUNT}
 )
 SHARED_EVENTS: frozenset[EventType] = frozenset(
     {EventType.SCENARIO, EventType.GAP, EventType.HEALTH}
@@ -563,6 +567,7 @@ def seed_member(
     table. `test_every_personal_table_is_seeded` fails when a new one is missing here."""
     user_id, session_id, question_key = uuid4(), uuid4(), uuid4()
     marker = f"{name}-{uuid4().hex[:12]}"
+    symbol = f"{name.upper()}{uuid4().hex[:8].upper()}USDT"
     email = f"{marker}@example.test"
     equity, messages, risk = _NUMBERS[name]
     now = datetime.now(UTC)
@@ -720,6 +725,30 @@ def seed_member(
             "returning id",
             [user_id, run_id, ENGINE_VERSION, marker, marker, now],
         )
+        # The connected Bybit account. The sealed key is noise: nothing here opens it.
+        account_id = _one(
+            conn,
+            "insert into exchange_account (user_id, label, sealed_key, seal_key_id, "
+            "key_saved_at) values (%s, %s, %s, 'seed', %s) returning id",
+            [user_id, marker, secrets.token_bytes(60), now - timedelta(hours=1)],
+        )
+        conn.execute(
+            "insert into account_snapshot (account_id, ts, read_at, equity_usd, coins) "
+            "values (%s, %s, %s, 1, '{}')",
+            [account_id, now.replace(minute=0, second=0, microsecond=0), now],
+        )
+        conn.execute(
+            "insert into position (account_id, symbol, position_idx, ts, side, qty, "
+            "entry_price, settle_coin, auto_add_margin) "
+            "values (%s, %s, 0, %s, 'long', 1, 100, 'USDT', false)",
+            [account_id, symbol, now],
+        )
+        conn.execute(
+            "insert into execution (account_id, user_id, exec_id, order_id, symbol, ts, side, "
+            "kind, qty, price, fee, fee_coin, maker) "
+            "values (%s, %s, %s, %s, %s, %s, 'buy', 'trade', 1, 100, 0.1, 'USDT', false)",
+            [account_id, user_id, marker, marker, symbol, now],
+        )
     return Seeded(
         user_id=user_id,
         session_id=session_id,
@@ -736,4 +765,5 @@ def seed_member(
         fit_id=fit_id,
         instrument_id=instrument_id,
         instrument_key=instrument_key,
+        symbol=symbol,
     )
