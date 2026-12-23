@@ -91,6 +91,14 @@ def test_an_altered_byte_does_not_open() -> None:
         assert_clean(refused.value)
 
 
+@pytest.mark.parametrize("ciphertext", [b"", b"x", b"x" * 47, b"x" * 100])
+def test_noise_does_not_open(ciphertext: bytes) -> None:
+    opener = KeyOpener(PAIR.private)
+    with pytest.raises(SealError) as refused:
+        opener.open(USER, SealedKey(ciphertext, opener.key_id))
+    assert_clean(refused.value)
+
+
 @pytest.mark.parametrize(
     "payload",
     [
