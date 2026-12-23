@@ -352,6 +352,7 @@ class AccountReason(StrEnum):  # exchange_account.reason
     RESTRICTED = "restricted"
     RATE_LIMITED = "rate_limited"
     UNAVAILABLE = "unavailable"
+    RELAY_DOWN = "relay_down"
     CLOCK = "clock"
     UNEXPECTED_ANSWER = "unexpected_answer"
 

@@ -14,9 +14,11 @@ import time
 from collections.abc import Callable
 from typing import Any, Final, Literal, Protocol
 
+from websockets.exceptions import InvalidStatus
 from websockets.sync.client import ClientConnection, reconnect
 
 from swellchart.account import hosts
+from swellchart.account.route import Route
 from swellchart.account.seal import ApiKey
 
 HOST = hosts.BYBIT  # looked up at call time, so that tests can point it nowhere
@@ -33,9 +35,12 @@ StreamKind = Literal["connect", "auth", "subscribe", "silent", "closed"]
 
 
 class StreamError(Exception):
-    def __init__(self, kind: StreamKind) -> None:
+    """`status` is the HTTP status of a handshake that was answered and refused."""
+
+    def __init__(self, kind: StreamKind, status: int | None = None) -> None:
         super().__init__(f"private stream: {kind}")
         self.kind: StreamKind = kind
+        self.status = status
 
 
 class Stream(Protocol):
@@ -65,16 +70,50 @@ def _wire_logger() -> logging.Logger:
     return logger
 
 
+def _open(route: Route) -> ClientConnection:
+    """The websocket handshake, TLS to Bybit's name included, on a socket of the route's."""
+    connection = None
+    status: int | None = None
+    try:
+        connector = _NoRedirects(
+            _url(),
+            sock=route.stream_socket(OPEN_TIMEOUT_S),
+            proxy=None,
+            open_timeout=OPEN_TIMEOUT_S,
+            close_timeout=2,
+            ping_interval=None,  # Bybit's own ping, below
+            max_size=4 * 2**20,
+            max_queue=1024,
+            logger=_wire_logger(),
+        )
+        connection = connector.connect()
+    except InvalidStatus as error:
+        status = error.response.status_code
+    except Exception as error:
+        logging.getLogger(__name__).debug("connecting: %s", type(error).__name__)
+    if connection is None:
+        raise StreamError("connect", status)
+    connection.pending_legacy_warning = False  # closed by `close`, not by a `with`
+    return connection
+
+
+def try_stream(route: Route) -> None:
+    """The handshake without a key: whether the way to the stream works."""
+    _open(route).close()
+
+
 class PrivateStream:
     def __init__(
         self,
         key: ApiKey,
         *,
         now_ms: Callable[[], int],
+        route: Route,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._key = key
         self._now_ms = now_ms
+        self._route = route
         self._clock = clock
         self._socket: ClientConnection | None = None
         self._pinged = self._heard = 0.0
@@ -124,25 +163,7 @@ class PrivateStream:
             logging.getLogger(__name__).debug("closing the stream: %s", type(error).__name__)
 
     def _open(self) -> None:
-        connection = None
-        try:
-            connector = _NoRedirects(
-                _url(),
-                proxy=None,
-                open_timeout=OPEN_TIMEOUT_S,
-                close_timeout=2,
-                ping_interval=None,  # Bybit's own ping, below
-                max_size=4 * 2**20,
-                max_queue=1024,
-                logger=_wire_logger(),
-            )
-            connection = connector.connect()
-        except Exception as error:
-            logging.getLogger(__name__).debug("connecting: %s", type(error).__name__)
-        if connection is None:
-            raise StreamError("connect")
-        connection.pending_legacy_warning = False  # closed by `close`, not by a `with`
-        self._socket = connection
+        self._socket = _open(self._route)
         self._pinged = self._heard = self._clock()
 
     def _ask(self, message: str, op: Literal["auth", "subscribe"]) -> None:

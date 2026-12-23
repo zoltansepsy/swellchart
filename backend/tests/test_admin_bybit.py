@@ -14,10 +14,14 @@ from uuid import UUID, uuid4
 import pytest
 
 from swellchart import admin_cli
+from swellchart.account import route as route_module
+from swellchart.account.client import PublicCallError
 from swellchart.account.model import Snapshot
+from swellchart.account.relay import CAUSES
 from swellchart.account.seal import KeyOpener, KeySealer, generate_seal_keys
+from swellchart.account.stream import StreamError
 from swellchart.domain import AccountReason, AccountStatus, MarginMode
-from swellchart.env import get_env
+from swellchart.env import RelaySecrets, get_env
 from swellchart.users import Member
 from tests.account_fakes import MemoryAccountStore, connection
 
@@ -246,3 +250,132 @@ def test_status_names_a_fee_rate_that_cannot_be_read(
         out = capsys.readouterr().out
         assert "fee rate read: " in out
         assert ("problem: the fee rate cannot be read" in out) is problem, fees_at
+
+
+class Tunnel:
+    def __init__(self, problem: str | None = None) -> None:
+        self.problem = problem
+        self.stopped = False
+
+    def ready(self, within: float = 0.0) -> bool:
+        return self.problem is None
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+class Relayed:
+    def __init__(self, tunnel: Tunnel) -> None:
+        self.tunnel = tunnel
+
+
+@pytest.fixture
+def relay_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    def never() -> None:
+        raise AssertionError("relay-check needs no database")
+
+    monkeypatch.setattr(admin_cli, "PostgresMemberStore", never)
+    monkeypatch.setattr(admin_cli, "get_account_store", never)
+    monkeypatch.setattr(admin_cli, "relay_settings", lambda secrets: "settings")
+
+
+def check(monkeypatch: pytest.MonkeyPatch, tunnel: Tunnel) -> int:
+    monkeypatch.setattr(route_module, "relay_route", lambda settings: Relayed(tunnel))
+    code = admin_cli.main(["bybit", "relay-check"])
+    assert tunnel.stopped
+    return code
+
+
+def test_relay_check_without_a_relay(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(admin_cli, "RelaySecrets", lambda: RelaySecrets(_env_file=None))
+    assert admin_cli.main(["bybit", "relay-check"]) == 1
+    assert "no relay is set" in capsys.readouterr().err
+    monkeypatch.setattr(
+        admin_cli,
+        "RelaySecrets",
+        lambda: RelaySecrets(_env_file=None, bybit_relay_address="relay.example"),
+    )
+    assert admin_cli.main(["bybit", "relay-check"]) == 1
+    assert "BYBIT_RELAY_HOST_KEY is not set" in capsys.readouterr().err
+
+
+def test_relay_check_names_why_the_tunnel_does_not_open(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], relay_set: None
+) -> None:
+    assert check(monkeypatch, Tunnel(CAUSES["refused"])) == 1
+    assert "the tunnel does not open: it refuses the key or the user" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("broken", [None, "rest", "stream"])
+def test_relay_check_reaches_both_of_bybits_hosts(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    relay_set: None,
+    broken: str | None,
+) -> None:
+    def server_time(route: object) -> datetime:
+        if broken == "rest":
+            raise PublicCallError("/v5/market/time", None)
+        return datetime.now(UTC)
+
+    def try_stream(route: object) -> None:
+        if broken == "stream":
+            raise StreamError("connect")
+
+    monkeypatch.setattr(admin_cli, "server_time", server_time)
+    monkeypatch.setattr(admin_cli, "try_stream", try_stream)
+    assert check(monkeypatch, Tunnel()) == (0 if broken is None else 1)
+    out, err = capsys.readouterr()
+    assert "tunnel: open, host key as pinned" in out
+    assert ("The relay works." in out) is (broken is None)
+    if broken:
+        assert "does not answer through it" in err
+    else:
+        assert "answers through the relay (its clock differs by 0.0 s)" in out
+
+
+@pytest.mark.parametrize(
+    ("end", "status", "why"),
+    [
+        ("rest", 403, "Bybit refuses this server's address"),
+        ("rest", 200, "not the answer expected"),
+        ("stream", 403, "Bybit refuses this server's address"),
+    ],
+)
+def test_relay_check_tells_an_answer_from_no_answer(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    relay_set: None,
+    end: str,
+    status: int,
+    why: str,
+) -> None:
+    def server_time(route: object) -> datetime:
+        if end == "rest":
+            raise PublicCallError("/v5/market/time", status)
+        return datetime.now(UTC)
+
+    def try_stream(route: object) -> None:
+        raise StreamError("connect", status)
+
+    monkeypatch.setattr(admin_cli, "server_time", server_time)
+    monkeypatch.setattr(admin_cli, "try_stream", try_stream)
+    assert check(monkeypatch, Tunnel()) == 1
+    err = capsys.readouterr().err
+    assert f"answered with HTTP {status}: {why}" in err
+    assert "PermitOpen" not in err
+
+
+@pytest.mark.parametrize("reason", [AccountReason.RELAY_DOWN, AccountReason.UNAVAILABLE])
+def test_status_points_to_the_log_when_the_relay_is_down(
+    store: MemoryAccountStore, capsys: pytest.CaptureFixture[str], reason: AccountReason
+) -> None:
+    store.connections[USER] = replace(
+        connection("Main", NOW), status=AccountStatus.FAILING, reason=reason
+    )
+    assert admin_cli.main(["bybit", "status", str(USER)]) == 0
+    out = capsys.readouterr().out
+    assert f"reason: {reason.value}\n" in out
+    assert ('search for "Bybit relay"' in out) is (reason is AccountReason.RELAY_DOWN)

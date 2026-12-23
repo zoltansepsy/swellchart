@@ -15,6 +15,7 @@ ErrorKind = Literal[
     "busy",
     "banned",
     "unavailable",
+    "relay",  # the tunnel to the relay is down (`account.relay`)
     "unexpected",
 ]
 

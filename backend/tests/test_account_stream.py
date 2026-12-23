@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http import HTTPStatus
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from websockets.http11 import Request, Response
@@ -19,6 +20,7 @@ from websockets.sync.server import ServerConnection, serve
 
 from swellchart.account import hosts
 from swellchart.account import stream as stream_module
+from swellchart.account.route import DirectRoute
 from swellchart.account.seal import ApiKey
 from swellchart.account.stream import PrivateStream, StreamError
 from tests.bybit_fakes import KEY, SECRET
@@ -62,8 +64,20 @@ def point_at(monkeypatch: pytest.MonkeyPatch, port: int) -> None:
     monkeypatch.setattr(stream_module, "_url", lambda: f"ws://127.0.0.1:{port}/v5/private")
 
 
+class LocalRoute(DirectRoute):
+    """Connects to wherever `point_at` says the stream is."""
+
+    def stream_socket(self, timeout: float) -> socket.socket:
+        url = urlsplit(stream_module._url())
+        sock = socket.create_connection((url.hostname, url.port or 443), timeout)
+        sock.settimeout(None)
+        return sock
+
+
 def private_stream(**options: Any) -> PrivateStream:
-    return PrivateStream(ApiKey(KEY, SECRET), now_ms=lambda: 1_000_000, **options)
+    return PrivateStream(
+        ApiKey(KEY, SECRET), now_ms=lambda: 1_000_000, route=LocalRoute(), **options
+    )
 
 
 def test_the_address_is_bybits_and_encrypted(monkeypatch: pytest.MonkeyPatch) -> None:

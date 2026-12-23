@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import socket
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -13,6 +14,7 @@ from typing import Any
 import httpx
 
 from swellchart.account.client import BybitReader, CallGate
+from swellchart.account.route import Route
 from swellchart.account.seal import ApiKey
 
 KEY = "TESTKEY0000000001"
@@ -206,13 +208,29 @@ class Sleeps(list[float]):
         self.append(seconds)
 
 
+class FakeRoute:
+    """The fake Bybit, reached without a socket. `up` as a tunnel would say it."""
+
+    def __init__(self, fake: FakeBybit) -> None:
+        self.fake = fake
+        self.up = True
+
+    def ready(self) -> bool:
+        return self.up
+
+    def transport(self) -> httpx.BaseTransport:
+        return httpx.MockTransport(self.fake)
+
+    def stream_socket(self, timeout: float) -> socket.socket:
+        raise ConnectionError("the fake Bybit has no stream")
+
+
 def reader(
     fake: FakeBybit,
     *,
     gate: CallGate | None = None,
     now: datetime = NOW,
+    route: Route | None = None,
 ) -> BybitReader:
     gate = gate or CallGate(spacing=0, sleep=Sleeps())
-    return BybitReader(
-        ApiKey(KEY, SECRET), gate, clock=lambda: now, transport=httpx.MockTransport(fake)
-    )
+    return BybitReader(ApiKey(KEY, SECRET), gate, clock=lambda: now, route=route or FakeRoute(fake))

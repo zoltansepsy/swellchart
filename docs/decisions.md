@@ -3,6 +3,45 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Bybit through a relay with a fixed address (#85)
+
+- **A server the owner already has, instead of Railway Pro.** With `BYBIT_RELAY_*` set, the worker reaches Bybit for
+  members' accounts only through an SSH tunnel to it. Market data and alerts go out directly. Unset: directly, as before.
+- **The relay sees nothing.** TLS runs from the worker to Bybit, with the normal certificate and name checks. No Bybit
+  key, sealing key or database access is on the relay. What it could do is cut the connection.
+- **The OpenSSH client, supervised by one thread,** not a Python SSH library: its record, its keepalive and pinning, and
+  it does not share Python's interpreter lock with the wave search. Cost: a few MB in the image.
+- **Unix sockets, one per Bybit host.** The URL keeps Bybit's name, so the allow-list and the certificate check are
+  unchanged, and a client on a unix socket cannot open a direct connection.
+- **Never another way out.** Only `account/route.py` opens connections, and a test fails when another module does.
+  Incomplete relay settings switch the sync off; they never mean "direct".
+- **A second SSH service on the relay,** with its own port and config. `stream.bybit.com` has IPv6 addresses, the key is
+  bound to an IPv4 one, and `sshd` takes the address family of forwarded connections only from a global setting. It also
+  leaves the server's normal SSH untouched.
+- **`AllowStreamLocalForwarding no` beside `permitopen`.** Without targets listed, the key could reach a unix socket on
+  that server (a database's, for example). OpenSSH 9.2, 9.6 and 10.2 also refuse unix paths while `permitopen` names
+  targets, but its documentation does not say so. The service also has no sessions and no remote forwarding. Tests run
+  the README's config against a real `sshd`.
+- **The unit has its own `/run`** (review of #88). `/run/sshd` belongs to the normal `ssh.service`, which removes it when
+  it stops, as an update of `openssh-server` on Ubuntu 24.04 does; the relay then reset every connection while
+  `systemctl` said `active`. `Type=notify`, so that a service that cannot listen fails at once.
+- **Limits on the open port:** `PerSourceMaxStartups 5`, `TasksMax=64`, `MemoryMax=128M`. They protect the owner's
+  server from whoever holds the key or finds the port, and one address that never signs in cannot keep the worker out.
+  They do not promise the worker a place: 40 connections with the relay's key, or five idle ones from each of 40
+  addresses, fill the 64 tasks, and a new tunnel then fails with `it cannot be reached` (the server's log says
+  `fork: Resource temporarily unavailable`). A tunnel that is already up keeps working.
+- **The unit starts `sshd` with `-E` into a pipe to the journal.** With `-e` (or neither), OpenSSH 9.6p1 of Ubuntu 24.04
+  stops counting a connection before it has signed in, so `PerSourceMaxStartups` and `MaxStartups` do nothing: 63 of
+  120 idle connections got in where `-E` let in 5. Measured in a container; Debian 12's 9.2p1 counts either way.
+- **Its own reason, `relay_down`,** and so a migration, although the issue expected none: `bybit status` reads only the
+  database. A tunnel that may not reach Bybit counts as down too.
+- **Retries:** 1, 5, 15, 60 s; 5 minutes when the relay refuses the key, the host key is wrong or a target is forbidden.
+  A dead connection is found within a minute.
+- **The tunnel's key is in a 0600 file, in memory where possible,** from the start of `ssh` until it has signed in. `ssh`
+  gets none of the worker's environment, and what it prints is not logged, only the cause it is read as.
+- **Whoever controls the relay shares its address,** so binding narrows who could use a stolen key and proves nothing.
+  Bybit's limits per address are shared too with anything else on that server that calls Bybit.
+
 ## 2026-12-23 · Bybit fills matched to plans (#36, part 1)
 
 - **`fills_through` is held back during a catch-up** to the time of its first round, so the next walk starts one hour

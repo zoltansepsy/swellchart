@@ -34,16 +34,17 @@ log = logging.getLogger(__name__)
 _SECRET_BODY = "/account/key"  # noqa: S105
 
 
-def _report_private_sealing_key() -> None:
-    """The API must not be given the key that opens members' exchange keys. It never loads it
-    (`env.WorkerSecrets`), but a variable set on this service is a mistake to repair."""
-    name = "BYBIT_KEY_SEAL_PRIVATE_KEY"
-    if any(key.upper() == name and value for key, value in os.environ.items()):
-        log.error("%s is set on the API: remove it, only the worker may hold it", name)
+def _report_worker_secrets() -> None:
+    """The API must not be given what only the worker holds: the key that opens members' exchange
+    keys, and the relay's key. It never loads them (`env.WorkerSecrets`, `env.RelaySecrets`), but
+    a variable set on this service is a mistake to repair."""
+    for name in ("BYBIT_KEY_SEAL_PRIVATE_KEY", "BYBIT_RELAY_PRIVATE_KEY"):
+        if any(key.upper() == name and value for key, value in os.environ.items()):
+            log.error("%s is set on the API: remove it, only the worker may hold it", name)
 
 
 def create_app() -> FastAPI:
-    _report_private_sealing_key()
+    _report_worker_secrets()
     app = FastAPI(title="Swellchart API", version=__version__)
     # Added first, so it is inside CORS: a 500 carries the header too.
     app.add_middleware(ErrorResponse)

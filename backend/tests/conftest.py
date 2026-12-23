@@ -161,6 +161,7 @@ def no_real_bybit(monkeypatch: pytest.MonkeyPatch) -> None:
     library opens no socket beyond this machine."""
     nowhere = Host(rest="bybit.invalid", stream="bybit.invalid")
     monkeypatch.setattr("swellchart.account.client.HOST", nowhere)
+    monkeypatch.setattr("swellchart.account.route.HOST", nowhere)
     monkeypatch.setattr("swellchart.account.stream.HOST", nowhere)
     open_socket = reconnect.open_socket
 

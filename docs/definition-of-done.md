@@ -36,7 +36,8 @@ criterion, the row says so.
 ## After v1
 
 The members' own Bybit accounts are not part of v1: the sync is deployed (#35), but no account is
-connected yet; #36, #37 and #85 are in work.
+connected yet; #36, #37 and #85 are in work. With the relay (#85), `BYBIT_RELAY_*` goes on the worker and the relay's
+address in `WORKER_OUTBOUND_IPS` ([runbook](runbook.md#variables-per-service)).
 
 ## Known and accepted
 

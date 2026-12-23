@@ -145,6 +145,16 @@ def test_the_api_reports_the_private_sealing_key_without_its_value(
     assert PAIR.private.removeprefix(PRIVATE_PREFIX) not in caplog.text
 
 
+def test_the_api_reports_the_relays_key_without_its_value(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("BYBIT_RELAY_PRIVATE_KEY", "a-private-key-that-must-not-show")
+    create_app()
+    [record] = [r for r in caplog.records if r.name == "swellchart.api.app"]
+    assert "BYBIT_RELAY_PRIVATE_KEY is set on the API" in record.getMessage()
+    assert "a-private-key-that-must-not-show" not in caplog.text
+
+
 @pytest.mark.parametrize("value", [None, ""])
 def test_the_api_says_nothing_without_it(
     value: str | None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture

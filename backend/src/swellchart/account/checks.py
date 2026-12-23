@@ -90,6 +90,8 @@ def verdict(kind: ErrorKind) -> tuple[AccountStatus, AccountReason, int]:
             return AccountStatus.FAILING, AccountReason.RATE_LIMITED, 2
         case "unavailable":
             return AccountStatus.FAILING, AccountReason.UNAVAILABLE, 2
+        case "relay":
+            return AccountStatus.FAILING, AccountReason.RELAY_DOWN, 2
         case "clock":
             return AccountStatus.FAILING, AccountReason.CLOCK, 2
         case "unexpected":

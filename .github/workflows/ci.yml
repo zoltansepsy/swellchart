@@ -27,6 +27,9 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run ruff check .
       - run: uv run mypy src tests
+      # The relay's tests run a real sshd (backend/tests/relay_fakes.py) and fail without one.
+      - run: |
+          test -x /usr/sbin/sshd || { sudo apt-get update && sudo apt-get install -y openssh-server; }
       - run: uv run pytest
 
   web:

@@ -17,7 +17,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Final
 from urllib.parse import urlencode
 
@@ -34,6 +34,7 @@ from swellchart.account.model import (
     PositionRead,
     Wallet,
 )
+from swellchart.account.route import Route
 from swellchart.account.seal import ApiKey
 from swellchart.alerts.telegram import protect_token_in_logs
 
@@ -165,6 +166,56 @@ class CallGate:
             raise BybitError("banned", "paused after a ban")
 
 
+def _open_http(route: Route) -> httpx.Client:
+    """The one place a client is built: the allowlist, no redirects, nothing from the
+    environment."""
+    protect_token_in_logs()  # httpx and httpcore log URLs and headers below warnings
+    return httpx.Client(
+        transport=ReadOnlyTransport(route.transport()),
+        timeout=TIMEOUT_S,
+        follow_redirects=False,
+        trust_env=False,
+    )
+
+
+class PublicCallError(BybitError):
+    """`status` is the HTTP status of Bybit's answer; None when no answer came."""
+
+    def __init__(self, path: str, status: int | None) -> None:
+        super().__init__("unavailable", path)
+        self.status = status
+
+
+def _millis(nanos: object) -> int | None:
+    """Bybit's `timeNano` in milliseconds; None when it is not one."""
+    if isinstance(nanos, str) and re.fullmatch(r"[0-9]{16,22}", nanos):
+        return int(nanos) // 1_000_000
+    return None
+
+
+def server_time(route: Route) -> datetime:
+    """Bybit's public time through `route`, unsigned: whether the way there works."""
+    path = "/v5/market/time"
+    millis: int | None = None
+    status: int | None = None
+    with _open_http(route) as http:
+        request = http.build_request("GET", f"https://{HOST.rest}{path}")
+        check_allowed(request, PUBLIC_PATHS)
+        try:
+            response = http.send(request)
+            status = response.status_code
+            code, result = _envelope(response)
+            if status == 200 and code == 0 and result is not None:
+                millis = _millis(result.get("timeNano"))
+        except ForbiddenCall:
+            raise
+        except Exception as error:
+            log.warning("Bybit %s: %s", path, type(error).__name__)
+    if millis is None:
+        raise PublicCallError(path, status)
+    return datetime.fromtimestamp(millis / 1000, UTC)
+
+
 class BybitReader:
     """One account's reads. Its own HTTP client, so members never share cookies or connections."""
 
@@ -174,20 +225,15 @@ class BybitReader:
         gate: CallGate,
         *,
         clock: Callable[[], datetime],
-        transport: httpx.BaseTransport | None = None,
+        route: Route,
     ) -> None:
-        protect_token_in_logs()  # httpx and httpcore log URLs and headers below warnings
+        self._route = route
         self._key = key
         self._gate = gate
         self._clock = clock
         self._offset_ms = 0
         self.pages_read = 0  # of the paged lists: what a round's budget counts
-        self._http = httpx.Client(
-            transport=ReadOnlyTransport(transport or httpx.HTTPTransport(trust_env=False)),
-            timeout=TIMEOUT_S,
-            follow_redirects=False,
-            trust_env=False,
-        )
+        self._http = _open_http(route)
 
     def close(self) -> None:
         self._http.close()
@@ -295,6 +341,10 @@ class BybitReader:
         request = self._http.build_request("GET", url)
         # Before the key is touched, and on what will be sent: not on the string passed in.
         check_allowed(request, SIGNED_PATHS if signed else PUBLIC_PATHS)
+        # Before a slot is taken or anything signed: nothing waits for a call that cannot be made.
+        if not self._route.ready():
+            log.warning("Bybit %s: the relay is down", path)
+            raise BybitError("relay", path)
         self._gate.wait()
         if signed:
             request.headers.update(
@@ -338,12 +388,11 @@ class BybitReader:
         return None
 
     def _correct_clock(self) -> None:
-        result = self._attempt("/v5/market/time", "", signed=False)
-        nanos = result.get("timeNano")
-        if not (isinstance(nanos, str) and re.fullmatch(r"[0-9]{16,22}", nanos)):
+        millis = _millis(self._attempt("/v5/market/time", "", signed=False).get("timeNano"))
+        if millis is None:
             raise BybitError("unexpected", "timeNano")
         self._offset_ms = 0
-        self._offset_ms = int(nanos) // 1_000_000 - self.now_ms()
+        self._offset_ms = millis - self.now_ms()
 
     # Pages ----------------------------------------------------------------------------------------
 

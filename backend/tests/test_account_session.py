@@ -31,6 +31,7 @@ from tests.bybit_fakes import (
     QUERY_API,
     SECRET,
     FakeBybit,
+    FakeRoute,
     Sleeps,
     error,
     ok,
@@ -51,7 +52,8 @@ class World:
         self.store = MemorySyncStore(self.ref)
         self.stream = FakeStream()
         gate = CallGate(spacing=0, clock=lambda: (self.now - NOW).total_seconds(), sleep=Sleeps())
-        self.reader = reader(self.fake, gate=gate)
+        self.route = FakeRoute(self.fake)
+        self.reader = reader(self.fake, gate=gate, route=self.route)
         self.session = AccountSession(
             self.ref,
             store=self.store,
@@ -81,6 +83,15 @@ class World:
                 return (self.now - began).total_seconds()
             self.now += delay * SECOND
         raise AssertionError("no full round")
+
+    def next_full_without_a_read(self) -> None:
+        """Steps until the next round has failed, however long it waits."""
+        failures = len(self.store.named("problem"))
+        for _ in range(100):
+            self.now += self.step() * SECOND
+            if len(self.store.named("problem")) > failures:
+                return
+        raise AssertionError("no round")
 
     def fail(self, path: str, *answers: Any) -> None:
         self.fake.script[path] = list(answers)
@@ -211,6 +222,23 @@ def test_an_outage_never_touches_the_key_and_the_sync_resumes() -> None:
     assert not world.session.ended
     finished = len(world.store.named("finished"))
     assert world.next_full() <= 360  # backed off, at most 300 s and its jitter
+    assert len(world.store.named("finished")) > finished
+
+
+def test_a_relay_outage_is_its_own_failure_and_the_sync_resumes() -> None:
+    world = World()
+    world.start()
+    world.route.up = False
+    sent = len(world.fake.requests)
+    for _ in range(6):
+        world.next_full_without_a_read()
+    assert set(world.store.named("problem")) == {(AccountStatus.FAILING, AccountReason.RELAY_DOWN)}
+    assert not world.session.ended
+    assert len(world.fake.requests) == sent
+
+    world.route.up = True
+    finished = len(world.store.named("finished"))
+    world.next_full()
     assert len(world.store.named("finished")) > finished
 
 

@@ -1,7 +1,8 @@
 """The worker's Bybit account sync (M9·1): one thread per stored key, started and stopped every 15
 seconds, a check for syncs that are overdue and a daily prune.
 
-Without BYBIT_KEY_SEAL_PRIVATE_KEY none of it runs, and nothing else changes.
+Without BYBIT_KEY_SEAL_PRIVATE_KEY none of it runs, and nothing else changes. With BYBIT_RELAY_*
+set, Bybit is reached through the relay (`account.relay`).
 """
 
 from __future__ import annotations
@@ -16,13 +17,15 @@ from apscheduler.schedulers.base import BaseScheduler
 
 from swellchart.account.client import BybitReader, CallGate
 from swellchart.account.model import AccountRef
+from swellchart.account.relay import RelaySettingsError
+from swellchart.account.route import RelayRoute, Route, route_from
 from swellchart.account.seal import ApiKey, KeyOpener, SealError
 from swellchart.account.session import AccountSession, Marks, where_it_failed
 from swellchart.account.stream import PrivateStream
 from swellchart.account.supervisor import AccountSupervisor
 from swellchart.account.sync_store import AccountSyncStore, PostgresAccountSyncStore
 from swellchart.data.backfill import utcnow
-from swellchart.env import WorkerSecrets
+from swellchart.env import RelaySecrets, WorkerSecrets
 
 log = logging.getLogger("swellchart.worker")
 
@@ -57,10 +60,12 @@ def shared_marks(store: AccountSyncStore) -> Marks:
 def build_account_worker(
     *,
     secrets: WorkerSecrets | None = None,
+    relay: RelaySecrets | None = None,
     store: AccountSyncStore | None = None,
     clock: Callable[[], datetime] = utcnow,
 ) -> AccountWorker | None:
-    """None, with one line in the log, without a usable sealing key."""
+    """None, with one line in the log, without a usable sealing key or with a relay setting that
+    is missing or wrong."""
     private = (secrets or WorkerSecrets()).bybit_key_seal_private_key
     if private is None or not private.get_secret_value().strip():
         log.info("Bybit account sync off: BYBIT_KEY_SEAL_PRIVATE_KEY is not set")
@@ -72,23 +77,31 @@ def build_account_worker(
         log.error("Bybit account sync off: BYBIT_KEY_SEAL_PRIVATE_KEY is %s", error)
     if opener is None:
         return None
+    route: Route | None = None
+    try:
+        route = route_from(relay or RelaySecrets())
+    except RelaySettingsError as error:  # it names the variable, never the value
+        log.error("Bybit account sync off: %s", error)
+    if route is None:
+        return None
 
     store = store or PostgresAccountSyncStore()
     gate = CallGate()  # one for all: they share an address, and a ban is on the address
     marks = shared_marks(store)
 
     def session(ref: AccountRef, key: ApiKey) -> AccountSession:
-        reader = BybitReader(key, gate, clock=clock)
+        reader = BybitReader(key, gate, clock=clock, route=route)
         return AccountSession(
             ref,
             store=store,
             reader=reader,
-            stream=PrivateStream(key, now_ms=reader.now_ms),
+            stream=PrivateStream(key, now_ms=reader.now_ms, route=route),
             marks=marks,
             clock=clock,
         )
 
-    log.info("Bybit account sync on")
+    how = "through the relay" if isinstance(route, RelayRoute) else "directly"
+    log.info("Bybit account sync on, %s", how)
     return AccountWorker(store, AccountSupervisor(store, opener, session, clock=clock), clock())
 
 
