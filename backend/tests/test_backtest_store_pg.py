@@ -258,7 +258,7 @@ def test_closed_trades_of_a_finished_run_in_exit_order(rig: Rig) -> None:
     run = rig.store.create(rig.alice, rig.new(), NOW)
     rig.store.claim(NOW, "test")
     rig.store.ensure_chunks(rig.alice, run.id, 1, [SPEC], "test")
-    (closed, still), scenarios = results()
+    (still, closed), scenarios = results()
     assert closed.exit_at is not None
     later = replace(
         closed,
