@@ -214,7 +214,8 @@ changes or cancels an order. Only the global site (`api.bybit.com`) is supported
 |---|---|---|
 | `BYBIT_KEY_SEAL_PUBLIC_KEY` | API only | seals members' keys; unset: none can be connected |
 | `BYBIT_KEY_SEAL_PRIVATE_KEY` | worker only, **never the API** | opens them; unset: the sync is off |
-| `WORKER_OUTBOUND_IPS` | API only | the worker's static addresses, a JSON list, shown to members |
+| `WORKER_OUTBOUND_IPS` | API only | the worker's fixed addresses (Railway's static ones, or the relay's), a JSON list, shown to members |
+| `BYBIT_RELAY_ADDRESS`, `_PORT` (22), `_USER` (`swellchart-relay`), `_HOST_KEY`, `_PRIVATE_KEY` | worker only | the [relay](#a-relay-with-a-fixed-address); all unset: Bybit is called directly; some unset: the sync is off |
 
 Without the private key the worker logs `Bybit account sync off` and runs as before. A change of
 the sealing keys makes every member connect again.
@@ -231,13 +232,14 @@ it. If a later-numbered migration is already in the database, `supabase db push`
 
 ### Turning it on
 
-1. Railway › worker › Settings › Networking: enable Static Outbound IPs, note **every** address and
-   redeploy. The worker now calls every exchange from a new address: watch the market feeds for an
-   hour.
+1. **A fixed address: Railway Pro or a relay.** On the Pro plan: Railway › worker › Settings › Networking, enable
+   Static Outbound IPs, note **every** address and redeploy; the worker then calls every exchange from a new address, so
+   watch the market feeds for an hour. Otherwise set up a [relay](#a-relay-with-a-fixed-address); its address is the
+   one to bind.
 2. On your own computer run `cd backend && uv run swellchart-admin bybit keygen`. Put the private
    value in the worker's variables and your password manager, the public value in the API's, with
    `WORKER_OUTBOUND_IPS`.
-3. Deploy the worker first (its log says `Bybit account sync on`), then the API.
+3. Deploy the worker first (its log says `Bybit account sync on, directly` or `on, through the relay`), then the API.
 4. At Bybit, create a **system-generated** API key: **Read-Only**, bound to every address of step 1,
    with reading of orders and positions of the unified account and nothing else. No withdrawal, no
    transfers.
@@ -245,7 +247,8 @@ it. If a later-numbered migration is already in the database, `supabase db push`
    public key (the Settings screen comes with #37).
 6. Within a minute `uv run swellchart-admin bybit status <user id>` says `ok`, with every check
    passed. `missing_permission`: the worker's log names the refused path; add only the matching read
-   permission. A `problem:` line about the fee rate: the same, the log names the path.
+   permission. A `problem:` line about the fee rate: the same, the log names the path. `relay_down`: the worker's log
+   says why (`Bybit relay down: …`).
 
 ### A key that can do too much, and switching off
 
@@ -284,6 +287,8 @@ unset AUTH
   Bybit and connect the right one again. **Never test with a key that can trade.**
 - The worker's log shows no `unreadable nextPageCursor`: Bybit's documentation does not say how the
   last page of a list looks.
+- With a relay: the worker's log says `Bybit account sync on, through the relay` and `Bybit relay up`. `stopped` or
+  `blocked / ip_mismatch` means the key is bound to another address than the relay's.
 
 ### A relay with a fixed address
 
@@ -432,12 +437,13 @@ attempt 2222 <relay address> id                       # a command
 attempt 2222 -W example.com:443 <relay address>       # another website
 attempt 2222 -W 127.0.0.1:22 <relay address>          # another service on the server
 attempt 2222 -N -R 8022:127.0.0.1:22 <relay address>  # opening a port on the server
-attempt 22 <relay address>                            # the server's normal SSH
+attempt 22 <relay address>                            # the normal SSH of the server
 ```
 
 Expected: `exit code 255` each time. The first two say `open failed`, the next two `administratively prohibited`, the
-fifth `remote port forwarding failed`. The last says `Host key verification failed`, or `Connection refused` or `timed
-out` if the normal SSH is closed to the internet or on another port. If one of them gives a prompt, prints something else
+fifth `remote port forwarding failed`. The last says `Host key verification failed` (after a warning that the host
+identification has changed, which is right here), or `Connection refused` or `timed out` if the normal SSH is closed to
+the internet or on another port. If one of them gives a prompt, prints something else
 or keeps waiting, stop: run `sudo systemctl disable --now swellchart-relay` on the server and compare step 4.
 
 **8. Hand the key to the worker, and forget it.**

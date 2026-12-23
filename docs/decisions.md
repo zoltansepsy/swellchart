@@ -3,6 +3,34 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Bybit through a relay with a fixed address (#85)
+
+- **A server the owner already has, instead of Railway Pro.** With `BYBIT_RELAY_*` set, the worker reaches Bybit for
+  members' accounts only through an SSH tunnel to it. Market data and alerts go out directly. Unset: directly, as before.
+- **The relay sees nothing.** TLS runs from the worker to Bybit, with the normal certificate and name checks. No Bybit
+  key, sealing key or database access is on the relay. What it could do is cut the connection.
+- **The OpenSSH client, supervised by one thread,** not a Python SSH library: its record, its keepalive and pinning, and
+  it does not share Python's interpreter lock with the wave search. Cost: a few MB in the image.
+- **Unix sockets, one per Bybit host.** The URL keeps Bybit's name, so the allow-list and the certificate check are
+  unchanged, and a client on a unix socket cannot open a direct connection.
+- **Never another way out.** Only `account/route.py` opens connections, and a test fails when another module does.
+  Incomplete relay settings switch the sync off; they never mean "direct".
+- **A second SSH service on the relay,** with its own port and config. `stream.bybit.com` has IPv6 addresses, the key is
+  bound to an IPv4 one, and `sshd` takes the address family of forwarded connections only from a global setting. It also
+  leaves the server's normal SSH untouched.
+- **`AllowStreamLocalForwarding no` beside `permitopen`.** Without targets listed, the key could reach a unix socket on
+  that server (a database's, for example). OpenSSH 9.2, 9.6 and 10.2 also refuse unix paths while `permitopen` names
+  targets, but its documentation does not say so. The service also has no sessions and no remote forwarding. Tests run
+  the README's config against a real `sshd`.
+- **Its own reason, `relay_down`,** and so a migration, although the issue expected none: `bybit status` reads only the
+  database. A tunnel that may not reach Bybit counts as down too.
+- **Retries:** 1, 5, 15, 60 s; 5 minutes when the relay refuses the key, the host key is wrong or a target is forbidden.
+  A dead connection is found within a minute.
+- **The tunnel's key is in a 0600 file, in memory where possible,** from the start of `ssh` until it has signed in. `ssh`
+  gets none of the worker's environment, and what it prints is not logged, only the cause it is read as.
+- **Whoever controls the relay shares its address,** so binding narrows who could use a stolen key and proves nothing.
+  Bybit's limits per address are shared too with anything else on that server that calls Bybit.
+
 ## 2026-12-23 · Bybit fills matched to plans (#36, part 1)
 
 - **`fills_through` is held back during a catch-up** to the time of its first round, so the next walk starts one hour

@@ -693,7 +693,7 @@ After v1, each user can connect their own Bybit account with a read-only API key
 
 ### Key and permissions
 
-- Each user creates a Bybit V5 API key with read-only access and binds it to the worker's static outbound IP address, which Settings shows. IP binding is required, because a key may read someone's main account: the worker refuses a key that `query-api` reports with no bound IP. This needs a Railway plan with a static outbound IP.
+- Each user creates a Bybit V5 API key with read-only access and binds it to the worker's fixed outgoing address, which Settings shows. IP binding is required, because a key may read someone's main account: the worker refuses a key that `query-api` reports with no bound IP. This needs a fixed address: a Railway plan with static outbound IPs, or a relay, a server with a fixed IPv4 address to which the worker opens an SSH tunnel that leads only to Bybit. TLS runs from the worker to Bybit, so the relay sees no key. When the tunnel is down the sync waits; it never uses another way.
 - The user pastes the key and secret into Settings. The API seals them with the worker's public key (a libsodium sealed box) and stores only the sealed value in `exchange_account`; only the worker holds the private key (`BYBIT_KEY_SEAL_PRIVATE_KEY`). Neither the API nor the web app can read a key back, an admin included; they read synced data from Postgres. A user replaces their key by pasting a new one, and removes it by disconnecting.
 - On start and at every 5-minute reconciliation, the worker calls `GET /v5/user/query-api` ([Bybit docs](https://bybit-exchange.github.io/docs/v5/user/apikey-info)), because a key's permissions can be edited on Bybit at any time. It accepts the key only if `readOnly` is 1, `type` is 1 (a personal key, not one linked to a third-party app) and `permissions.Wallet` has no `Withdraw`. Otherwise it stops that account's sync, discards the key from memory and sends that user an always-on alert.
 - Bybit expires keys without a bound IP after 90 days, and 7 days after a password change ([Bybit docs](https://bybit-exchange.github.io/docs/v5/user/create-subuid-apikey)); an IP-bound key does not expire this way. The worker still reads `expiredAt`: when it is present, it alerts 14 days before it and again 2 days before.
@@ -802,7 +802,7 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 - [x] Bybit account for M9: the owner's main account, in isolated margin mode (decided December 2026). The sync checks that it is a unified trading account.
 - [x] Users: the owner plus invited traders, starting with a trader friend who tests it; analysis shared, trading data per user (decided December 2026, see Users and access).
 - [ ] Budget for Databento: run the cost estimate for the 1m backfill since 2017 before buying.
-- [ ] Platform plans: Supabase Pro is needed for the data volume; confirm the Railway and Vercel tiers for a 4 vCPU worker, and, for M9, a static outbound IP on Railway for the Bybit key.
+- [ ] Platform plans: Supabase Pro is needed for the data volume; confirm the Railway and Vercel tiers for a 4 vCPU worker, and, for M9, a fixed address for the Bybit key (decided December 2026: a relay).
 - [ ] Account equity figure to size plans against (each user sets their own).
 - [ ] Five to ten hand-labelled BTC wave counts for the golden tests.
 - [ ] Exact gap convention used for the seed list (close-to-open on which bars), so the reconciliation compares like with like.
