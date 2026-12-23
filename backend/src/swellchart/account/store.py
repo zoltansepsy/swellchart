@@ -49,11 +49,27 @@ ACCOUNT_ALERTS = (
 )
 
 
-class AccountStore(Protocol):
+class AccountReader(Protocol):
+    """What those who only read the account need (planner, sizing, copilot)."""
+
     def connection(self, user_id: UUID) -> StoredConnection | None:
         """The member's connection with its newest snapshot; never the sealed key."""
         ...
 
+    def positions(self, user_id: UUID) -> list[StoredPosition]: ...
+
+
+class NoAccount:
+    """A reader for nobody: a backtest never reads the live account."""
+
+    def connection(self, user_id: UUID) -> StoredConnection | None:
+        return None
+
+    def positions(self, user_id: UUID) -> list[StoredPosition]:
+        return []
+
+
+class AccountStore(AccountReader, Protocol):
     def save_key(self, user_id: UUID, sealed: SealedKey, label: str | None, now: datetime) -> None:
         """Connects, or replaces the key: a new `key_version`, not checked yet."""
         ...
@@ -61,8 +77,6 @@ class AccountStore(Protocol):
     def disconnect(self, user_id: UUID, now: datetime) -> bool:
         """Deletes the key and everything synced with it; False when nothing was connected."""
         ...
-
-    def positions(self, user_id: UUID) -> list[StoredPosition]: ...
 
     def executions(
         self,
@@ -80,6 +94,7 @@ _CONNECTION = """
 select a.id, a.label, a.status, a.reason, a.key_saved_at, a.checked_at, a.read_only,
   a.personal_key, a.can_withdraw, a.ip_bound, a.account_type, a.margin_mode, a.key_expires_at,
   a.maker_fee_rate, a.taker_fee_rate, a.fees_at, a.last_sync_at, a.failing_since,
+  a.state_read_at,
   s.read_at, s.equity_usd, s.coins
 from exchange_account a
 left join lateral (
@@ -217,6 +232,7 @@ class PostgresAccountStore:
             last_sync_at=r["last_sync_at"],
             failing_since=r["failing_since"],
             snapshot=snapshot,
+            state_read_at=r["state_read_at"],
         )
 
     def save_key(self, user_id: UUID, sealed: SealedKey, label: str | None, now: datetime) -> None:

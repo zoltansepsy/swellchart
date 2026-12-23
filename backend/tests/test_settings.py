@@ -81,9 +81,12 @@ def test_overrides_merge_over_defaults_per_section() -> None:
     assert s.alerts.dedupe_window_minutes == 30
 
 
-def test_bybit_equity_is_rejected_until_the_account_sync_exists() -> None:
+def test_equity_comes_from_the_members_figure_unless_they_choose_bybit() -> None:
+    assert UserSettings().risk.equity_source == "manual"
+    chosen = UserSettings.from_overrides({"risk": {"equity_source": "bybit"}})
+    assert chosen.risk.equity_source == "bybit"
     with pytest.raises(ValidationError):
-        UserSettings.from_overrides({"risk": {"equity_source": "bybit"}})
+        UserSettings.from_overrides({"risk": {"equity_source": "binance"}})
 
 
 def test_unknown_setting_is_rejected() -> None:

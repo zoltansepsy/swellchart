@@ -69,9 +69,9 @@ class _Section(BaseModel):
 
 
 class RiskSettings(_Section):
-    # Where sizing reads equity from. M9 (Bybit account sync) adds "bybit"; until then only the
-    # manual figure exists, so a setting that cannot be honoured is rejected.
-    equity_source: Literal["manual"] = "manual"
+    # Where sizing reads equity from: the member's own figure below, or the equity of their
+    # connected Bybit account (M9). Never one in place of the other: `account.figures`.
+    equity_source: Literal["manual", "bybit"] = "manual"
     account_equity_usd: float | None = Field(default=None, gt=0)
     risk_per_trade: float = Field(default=0.01, gt=0, description="Share of equity risked per plan")
     risk_per_trade_cap: float = Field(default=0.02, gt=0, le=0.02, description="Hard cap")

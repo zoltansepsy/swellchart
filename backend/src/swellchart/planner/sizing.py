@@ -43,6 +43,8 @@ class SizingWarningCode(StrEnum):
     RISK_REDUCED = "risk_reduced"
     FUNDING_RATE_ASSUMED = "funding_rate_assumed"
     PORTFOLIO_RISK = "portfolio_risk"
+    ACCOUNT_EQUITY_OLD = "account_equity_old"  # sized on an old figure of the Bybit account
+    ACCOUNT_FEE_OLD = "account_fee_old"
 
 
 class SizingErrorCode(StrEnum):
@@ -229,7 +231,11 @@ def _percent(fraction: float) -> str:
 
 
 def portfolio_guard(
-    risks_usd: Iterable[float], equity_usd: float, *, limit: float
+    risks_usd: Iterable[float],
+    equity_usd: float,
+    *,
+    limit: float,
+    what: str = "Armed and taken plans",
 ) -> SizingWarning | None:
     """Warn when the summed risk of the armed and taken plans is above `limit` x equity (equal is
     allowed)."""
@@ -240,7 +246,7 @@ def portfolio_guard(
         above = "just above" if share == cap else "above"
         return SizingWarning(
             SizingWarningCode.PORTFOLIO_RISK,
-            f"Armed and taken plans risk {share} of equity, {above} your {cap} limit",
+            f"{what} risk {share} of equity, {above} your {cap} limit",
         )
     return None
 

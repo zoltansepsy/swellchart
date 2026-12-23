@@ -195,6 +195,11 @@ def test_what_was_synced_is_read_exactly_and_only_by_its_member(
     assert found is not None
     assert found.snapshot is not None
     assert found.snapshot.equity_usd == Decimal("12345678901.123456789")
+    assert found.state_read_at is None
+    run(pool, "update exchange_account set state_read_at = %s where user_id = %s", [NOW, user])
+    again = store.connection(user)
+    assert again is not None
+    assert again.state_read_at == NOW
     [coin] = found.snapshot.coins
     assert (coin.coin, coin.wallet, coin.order_im) == ("USDT", Decimal("2.5"), None)
     [position] = store.positions(user)

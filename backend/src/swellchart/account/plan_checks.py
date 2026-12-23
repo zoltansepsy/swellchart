@@ -1,0 +1,141 @@
+"""What a plan card says about the member's open position (M9·2, #36). Pure.
+
+Worked out whenever a plan is read and never stored: the position moves, the plan does not.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Literal
+
+from swellchart.account.figures import stamp
+from swellchart.account.freshness import is_old
+from swellchart.account.live import LiveAccount
+from swellchart.account.model import StoredPosition
+from swellchart.account.risk import loss
+from swellchart.domain import MarginMode, PlanStatus, Side
+from swellchart.planner.lifecycle import StoredPlan
+from swellchart.planner.plans import PlanWarning, PlanWarningCode
+
+STOP_TOLERANCE = 0.0005  # a stop this far from the plan's, as a share of it, counts as the same
+RISK_TOLERANCE = 1.05  # a position may risk this much of its plans' risk before it is "more"
+_LIVE = frozenset({PlanStatus.PROPOSED, PlanStatus.ARMED, PlanStatus.TAKEN})
+StopDiffers = Literal["closer", "further"]
+
+
+def positions_read_at(live: LiveAccount) -> str | None:
+    """The time to name beside what the positions say when they are old, else None."""
+    read_at = None if live.connection is None else live.connection.state_read_at
+    return None if read_at is None or not is_old(read_at, live.now) else stamp(read_at)
+
+
+def plan_position(plan: StoredPlan, live: LiveAccount) -> StoredPosition | None:
+    """The open position of a taken plan: on its instrument and side."""
+    if plan.status is not PlanStatus.TAKEN:
+        return None
+    d = plan.draft
+    return next(
+        (p for p in live.positions if p.instrument_id == d.instrument_id and p.side is d.side),
+        None,
+    )
+
+
+def sharing(plan: StoredPlan, taken: Sequence[StoredPlan]) -> list[StoredPlan]:
+    """The taken plans on the plan's position, this one included."""
+    d = plan.draft
+    others = [
+        p
+        for p in taken
+        if p.id != plan.id and p.draft.instrument_id == d.instrument_id and p.draft.side is d.side
+    ]
+    return [plan, *others]
+
+
+def stop_differs(
+    plan: StoredPlan, p: StoredPosition, shared: Sequence[StoredPlan]
+) -> tuple[StopDiffers, float] | None:
+    """How the position's stop differs from the plan's, and where it is. With several plans on the
+    position, the nearest of its stops counts: each plan may have its own."""
+    planned = plan.draft.stop.perp
+    if len(shared) > 1:
+        stops = [float(e.price) for e in p.exits if e.kind == "stop"]
+    else:
+        stops = [] if p.stop is None else [float(p.stop)]
+    if not stops:
+        return None
+    stop = min(stops, key=lambda s: abs(s - planned))
+    if abs(stop - planned) <= STOP_TOLERANCE * planned:
+        return None
+    closer = stop > planned if plan.draft.side is Side.LONG else stop < planned
+    return ("closer" if closer else "further"), stop
+
+
+def covers_all(p: StoredPosition) -> bool:
+    return p.stop_qty is not None and p.stop_qty >= p.qty
+
+
+def _price(value: float) -> str:
+    return f"{value:,.8f}".rstrip("0").rstrip(".")
+
+
+def plan_warnings(
+    plan: StoredPlan, live: LiveAccount, shared: Sequence[StoredPlan]
+) -> list[PlanWarning]:
+    """`shared` as `sharing` gives it."""
+    connection = live.connection
+    if connection is None or plan.status not in _LIVE:
+        return []
+    old = positions_read_at(live)
+    suffix = "" if old is None else f" As of {old}."
+    out: list[PlanWarning] = []
+
+    def add(code: PlanWarningCode, text: str) -> None:
+        out.append(PlanWarning(code.value, text + suffix))
+
+    if connection.margin_mode in (MarginMode.CROSS, MarginMode.PORTFOLIO):
+        add(
+            PlanWarningCode.ACCOUNT_NOT_ISOLATED,
+            f"Your Bybit account uses {connection.margin_mode.value} margin, not isolated: a loss "
+            "on this trade could take more than its margin.",
+        )
+    p = plan_position(plan, live)
+    if p is None:
+        return out
+    name = f"your {p.symbol} position"
+    if not covers_all(p):
+        if p.stop is not None:
+            text = f"The stops cover {p.stop_qty:f} of the {p.qty:f} of {name}."
+        elif p.trailing_stop is not None:
+            text = (
+                f"The only stop on {name} is a trailing stop, which may not be active: nothing "
+                "else closes it."
+            )
+        else:
+            text = f"There is no stop on {name}."
+        add(PlanWarningCode.POSITION_NO_STOP, text)
+    differs = stop_differs(plan, p, shared)
+    if differs is not None:
+        how, stop = differs
+        add(
+            PlanWarningCode.POSITION_STOP_DIFFERS,
+            f"The stop on {name}, {_price(stop)}, is "
+            f"{'closer' if how == 'closer' else 'further away'} than the plan's, "
+            f"{_price(plan.draft.stop.perp)}.",
+        )
+    stop_at = plan.draft.stop.perp if p.stop is None else float(p.stop)
+    risks = loss(p.side, float(p.qty), float(p.entry_price), stop_at, live.figures.risk)
+    planned = sum(s.draft.sizing.risk_usd for s in shared)
+    if risks > RISK_TOLERANCE * planned:
+        whose = "the plan's" if len(shared) == 1 else f"the {len(shared)} plans' together"
+        where = "its stop" if p.stop is not None else "the plan's stop"
+        add(
+            PlanWarningCode.POSITION_SIZE_RISKS_MORE,
+            f"At its size {name} risks ${risks:,.0f} to {where}, more than {whose} "
+            f"${planned:,.0f}.",
+        )
+    if p.auto_add_margin:
+        add(
+            PlanWarningCode.POSITION_AUTO_MARGIN,
+            f"Auto-add margin is on for {name}: Bybit can add to its margin from your balance.",
+        )
+    return out
