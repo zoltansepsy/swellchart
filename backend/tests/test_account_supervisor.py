@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import replace
 from datetime import timedelta
 from uuid import uuid4
@@ -89,3 +90,30 @@ def test_a_key_sealed_for_another_sealing_key_is_refused() -> None:
     assert world.store.named("problem") == [
         (AccountStatus.STOPPED, AccountReason.SEALING_KEY_CHANGED)
     ]
+
+
+def test_a_hung_session_holds_up_nothing() -> None:
+    world = World()
+    release = threading.Event()
+
+    class Hung(FakeSession):
+        def run(self, stop: threading.Event) -> None:
+            self.started.set()
+            release.wait(30)  # a call that does not come back, whatever it is told
+
+    hung = Hung()
+    world.supervisor._make_session = lambda ref, key: hung
+    world.supervisor.sync()
+    assert hung.started.wait(5)
+
+    world.supervisor._make_session = world.make
+    world.store.refs = [replace(world.ref, key_version=2)]
+    began = time.monotonic()
+    world.supervisor.sync()
+    world.supervisor.sync()
+    assert time.monotonic() - began < 2
+    [(ref, replacement)] = world.sessions
+    assert ref.key_version == 2
+    assert replacement.started.wait(5)
+    release.set()
+    world.supervisor.stop_all()
