@@ -119,11 +119,15 @@ class FeedHealth:
         after_bars: float = 2.0,
         hours: Callable[[Instrument], TradingHours | None] = trading_hours_for,
         max_delay: timedelta = timedelta(0),
+        ignored: Collection[str] = (),
     ) -> None:
         self._store = store
         self._after_bars = after_bars
         self._hours = hours
         self._max_delay = max_delay
+        # Instrument keys `check` leaves alone (CME products that are switched off): an old worker
+        # may write such a row again during a deployment, and nothing here would refresh it.
+        self._ignored = frozenset(ignored)
 
     def _delay(self, row: FeedRow) -> timedelta:
         return min(row.source_delay or timedelta(0), self._max_delay)
@@ -171,7 +175,7 @@ class FeedHealth:
         for instrument_id, row in self._store.feed_states().items():
             inst = by_id.get(instrument_id)
             hours = None if inst is None else self._hours(inst)
-            if inst is None or hours is None:
+            if inst is None or hours is None or inst.key in self._ignored:
                 continue
             stale = is_stale(
                 row.last_bar_close,

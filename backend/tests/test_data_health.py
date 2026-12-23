@@ -12,7 +12,7 @@ from swellchart.data.health import (
 )
 from swellchart.data.hours import ALWAYS_OPEN, TradingHours, trading_hours_for
 from swellchart.domain import FeedState, InstrumentKind
-from tests.data_fakes import BINANCE, CME_ES, MemoryCandleStore, ins
+from tests.data_fakes import BINANCE, CME_BTC, CME_ES, MemoryCandleStore, ins
 from tests.session_fakes import CME_ES_P, calendar
 
 MIN = timedelta(minutes=1)
@@ -202,3 +202,15 @@ def test_forget_feeds() -> None:
     assert store.forget_feeds([]) == 0
     assert store.forget_feeds([BINANCE.id, 999]) == 1
     assert store.feeds == {}
+
+
+def test_the_check_leaves_an_ignored_feed_alone() -> None:
+    store = MemoryCandleStore()
+    store.record_bar(CME_BTC.id, CLOSE, timedelta(minutes=15), CLOSE)
+    later = CLOSE + timedelta(days=30)
+
+    def hours(instrument: Instrument) -> TradingHours:
+        return ALWAYS_OPEN
+
+    assert FeedHealth(store, hours=hours, ignored={CME_BTC.key}).check(later) == []
+    assert [t.status for t in FeedHealth(store, hours=hours).check(later)] == [FeedState.STALE]

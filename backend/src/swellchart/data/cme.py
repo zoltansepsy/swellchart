@@ -54,6 +54,12 @@ def active_products(roots: Collection[str]) -> list[CmeProduct]:
     return [p for p in CME_PRODUCTS if p.root in roots]
 
 
+def inactive_keys(roots: Collection[str]) -> set[str]:
+    """The instrument keys of the CME products that are not active."""
+    active = {p.key for p in active_products(roots)}
+    return {p.key for p in CME_PRODUCTS} - active
+
+
 def product_for(key: str) -> CmeProduct:
     """MBT is not a product to backfill: it only fills BTC."""
     for product in CME_PRODUCTS:

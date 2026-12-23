@@ -11,7 +11,7 @@ from datetime import datetime
 
 from apscheduler.schedulers.base import BaseScheduler
 
-from swellchart.data.cme import CME_PRODUCTS, active_products
+from swellchart.data.cme import active_products, inactive_keys
 from swellchart.data.cme_costs import BudgetExceeded, CostGuard
 from swellchart.data.cme_ingest import CmeIngest, ContractResolver
 from swellchart.data.cme_live import CmeFeed, CmePollReport
@@ -72,8 +72,7 @@ def databento_key(env: Env) -> str | None:
 def forget_inactive_feeds(store: FeedStore, settings: AnalysisSettings) -> int:
     """Drop the feed rows of CME products that are switched off: nothing polls them, so they would
     turn stale and warn. Their bars and gaps stay."""
-    active = {p.key for p in active_products(settings.data.cme_products)}
-    inactive = {p.key for p in CME_PRODUCTS} - active
+    inactive = inactive_keys(settings.data.cme_products)
     ids = [i.id for i in store.instruments() if i.key in inactive]
     dropped = store.forget_feeds(ids)
     if dropped:

@@ -13,6 +13,7 @@ from typing import Any, Protocol
 from apscheduler.schedulers.base import BaseScheduler
 
 from swellchart.data.backfill import utcnow
+from swellchart.data.cme import inactive_keys
 from swellchart.data.exchanges import CRYPTO_SOURCES, ExchangeClient, FeedUnavailable
 from swellchart.data.frame import Instrument
 from swellchart.data.health import FeedHealth, FeedStore
@@ -84,6 +85,7 @@ def build_market_worker(
             after_bars=settings.data.stale_after_bars,
             hours=hours,
             max_delay=timedelta(hours=settings.data.cme_max_delay_hours),
+            ignored=inactive_keys(settings.data.cme_products),
         )
     )
     dispatcher = BarCloseDispatcher(
