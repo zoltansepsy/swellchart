@@ -17,6 +17,7 @@ import {
   liqMultiple,
   nearEdge,
   planTitle,
+  priceRange,
   spotLabel,
   warningTitle,
 } from '@/features/plans/format'
@@ -177,5 +178,14 @@ describe('a typed price', () => {
       ok: false,
       field: 'price',
     })
+  })
+})
+
+describe('priceRange', () => {
+  it('writes one price when both are the same', () => {
+    const format = (n: number) => n.toFixed(1)
+    expect(priceRange(1, 2, format)).toBe('1.0–2.0')
+    expect(priceRange(2, 1, format, ' to ')).toBe('2.0 to 1.0')
+    expect(priceRange(3, 3, format)).toBe('3.0')
   })
 })

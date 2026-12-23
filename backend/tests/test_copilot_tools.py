@@ -18,6 +18,7 @@ from swellchart.waves.store import MemoryScenarioStore
 from tests.conftest import ADMIN_ID, TRADER_ID, MemoryUserSettingsStore
 from tests.copilot_fakes import NOW, World, copilot_world, iso
 from tests.data_fakes import BINANCE, MemoryCandleStore, minute_bars
+from tests.plan_fakes import THRUST_AS_OF, thrust_draft
 
 KEY = BINANCE.key
 NAMES = {
@@ -161,6 +162,21 @@ def test_plans_are_the_askers_only(world: World) -> None:
     for name in ("trader_armed", "trader_proposed"):
         assert error(world, "get_trade_plan", {"id": world.ids[name]}, world.admin)
     assert set(world.plans.user_ids) == {ADMIN_ID}
+
+
+def test_a_thrust_plans_tools_give_the_current_and_the_next_level(world: World) -> None:
+    applied = world.plans.apply(TRADER_ID, [], [thrust_draft()], THRUST_AS_OF, None)
+    (plan_id,) = applied.inserted
+    one = run(world, "get_trade_plan", {"id": plan_id})
+    listed = run(world, "list_plans", {})["plans"]
+    (mine,) = [p for p in listed if p["id"] == plan_id]
+    for plan in (one, mine):
+        line = plan["entry"]["line"]
+        assert 1 <= len(line["levels"]) <= 2
+        assert line["levels"][0]["at"] == line["at"]
+        assert line["levels"][0]["price"] == plan["entry"]["price"]
+    others = [p for p in listed if p["id"] != plan_id]
+    assert all(p["entry"].get("line") is None for p in others)
 
 
 class Recording(MemoryUserSettingsStore):

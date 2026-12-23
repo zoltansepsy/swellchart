@@ -10,13 +10,16 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from swellchart.alerts.sources import plan_brief
+from swellchart.api.gaps import get_now
 from swellchart.data.store import get_market_reader
 from swellchart.db import get_user_settings_store
 from swellchart.domain import PlanStatus
+from swellchart.planner.lifecycle import Advance
 from swellchart.planner.store import MemoryPlanStore, get_plan_store
 from tests.conftest import ADMIN_ID, TRADER_ID, Headers, MemoryUserSettingsStore
 from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore
-from tests.plan_fakes import HOUR, T0, draft
+from tests.plan_fakes import HOUR, T0, THRUST_AS_OF, draft, thrust_draft
 
 MADE = T0 + 40 * HOUR
 
@@ -243,3 +246,136 @@ def test_the_portfolio_guard(
     assert client.get("/plans", headers=trader).json()["portfolio"]["warning"] is None
     user_store.overrides.pop(TRADER_ID)
     assert client.get("/plans", headers=trader).json()["portfolio"]["risk_pct"] is None
+
+
+# The triangle thrust: a moving entry ------------------------------------------------------------
+
+
+def at_time(client: TestClient, now: datetime) -> None:
+    cast(FastAPI, client.app).dependency_overrides[get_now] = lambda: now
+
+
+def seed_thrust(plans: MemoryPlanStore, status: PlanStatus = PlanStatus.PROPOSED) -> int:
+    (plan_id,) = plans.apply(TRADER_ID, [], [thrust_draft()], THRUST_AS_OF, None).inserted
+    if status is PlanStatus.ARMED:  # reached in the second bar
+        plans.plans[plan_id] = replace(
+            plans.plans[plan_id],
+            status=status,
+            armed_at=THRUST_AS_OF + 2 * HOUR,
+            entry_bar=THRUST_AS_OF + HOUR,
+        )
+    return plan_id
+
+
+def test_a_moving_entry_shows_the_current_bars_figures(
+    client: TestClient, store: MemoryPlanStore, trader: Headers
+) -> None:
+    url = f"/plans/{seed_thrust(store)}"
+    at_time(client, THRUST_AS_OF + HOUR / 2)
+    first = client.get(url, headers=trader).json()
+    assert first["entry"]["price"] == {"perp": 103.1, "spot": 103.1}
+    assert first["targets"][0]["zone"] == [113.0, 113.0]
+    line = first["entry"]["line"]
+    assert datetime.fromisoformat(line["at"]) == THRUST_AS_OF
+    assert (line["b"]["price"]["perp"], line["d"]["price"]["perp"]) == (107, 105)
+    assert len(line["levels"]) == 11  # a level for every bar the order can wait in
+    assert [p["price"]["perp"] for p in line["levels"][:2]] == [103.1, 103.0]
+    assert first["hints"][0].startswith("Until it fills, move the order")
+
+    at_time(client, THRUST_AS_OF + HOUR)
+    second = client.get(url, headers=trader).json()
+    assert second["entry"]["price"]["perp"] == 103.0
+    assert second["targets"][0]["zone"] == [112.9, 112.9]
+    assert second["reward_to_risk"] > first["reward_to_risk"]
+    assert second["sizing"]["risk_usd"] < first["sizing"]["risk_usd"]
+    assert second["sizing"]["liquidation_price"] < first["sizing"]["liquidation_price"]
+    assert second["sizing"]["qty"] == first["sizing"]["qty"]
+    listed = client.get("/plans", headers=trader).json()["plans"]
+    assert listed[0]["entry"]["price"]["perp"] == 103.0
+
+
+def test_an_armed_moving_entry_stays_at_the_bar_that_reached_it(
+    client: TestClient, store: MemoryPlanStore, trader: Headers
+) -> None:
+    url = f"/plans/{seed_thrust(store, PlanStatus.ARMED)}"
+    at_time(client, THRUST_AS_OF + 50 * HOUR)
+    plan = client.get(url, headers=trader).json()
+    assert plan["entry"]["price"]["perp"] == 103.0  # the second bar's
+    assert datetime.fromisoformat(plan["entry"]["line"]["at"]) == THRUST_AS_OF + HOUR
+    assert not plan["hints"][0].startswith("Until it fills")
+
+
+def test_a_fixed_entry_has_no_line_and_the_same_figures_whenever_it_is_read(
+    client: TestClient, store: MemoryPlanStore, trader: Headers
+) -> None:
+    url = f"/plans/{seed(store, TRADER_ID)}"
+    at_time(client, MADE)
+    first = client.get(url, headers=trader).json()
+    at_time(client, MADE + 100 * HOUR)
+    assert client.get(url, headers=trader).json() == first
+    assert first["entry"]["line"] is None
+
+
+def _figures(plan: dict[str, Any]) -> tuple[Any, ...]:
+    """What the card, the table and the chart path are drawn from."""
+    return (
+        plan["entry"]["price"],
+        plan["entry"]["line"]["at"],
+        plan["entry"]["line"]["levels"],
+        plan["targets"],
+        plan["reward_to_risk"],
+        plan["sizing"],
+    )
+
+
+@pytest.mark.parametrize("before", ["proposed", "armed", "expired"])
+def test_a_taken_and_closed_thrust_keeps_the_bar_it_left_proposed_at(
+    client: TestClient, store: MemoryPlanStore, trader: Headers, before: str
+) -> None:
+    plan_id = seed_thrust(store)
+    url = f"/plans/{plan_id}"
+    mid = THRUST_AS_OF + HOUR + HOUR / 2  # inside the second bar
+    if before != "proposed":
+        stored = store.plans[plan_id]
+        armed_at = THRUST_AS_OF + 2 * HOUR if before == "armed" else None
+        status = PlanStatus.ARMED if before == "armed" else PlanStatus.EXPIRED
+        reason = None if before == "armed" else "scenario superseded"
+        step = Advance(stored, status, armed_at, reason)
+        store.apply(TRADER_ID, [step], [], THRUST_AS_OF + 2 * HOUR, None)
+    seen: list[tuple[Any, ...]] = []
+
+    def read(now: datetime) -> dict[str, Any]:
+        at_time(client, now)
+        plan: dict[str, Any] = client.get(url, headers=trader).json()
+        brief = plan_brief(store, TRADER_ID, plan_id, now)
+        assert brief is not None
+        assert brief.entry == plan["entry"]["price"]["perp"]  # the texts' level
+        assert brief.risk_usd == plan["sizing"]["risk_usd"]
+        seen.append(_figures(plan))
+        return plan
+
+    if before != "proposed":
+        read(mid)
+    store.clock = lambda: mid
+    client.post(f"{url}/journal", headers=trader, json={"taken": True})
+    assert read(mid)["status"] == "taken"
+    read(THRUST_AS_OF + 5 * HOUR)
+    store.clock = lambda: THRUST_AS_OF + 8 * HOUR
+    client.post(f"{url}/journal", headers=trader, json={"taken": True, "exit_price": 110})
+    assert read(THRUST_AS_OF + 30 * HOUR)["status"] == "closed"
+    assert all(f == seen[0] for f in seen)
+    assert seen[0][0] == {"perp": 103.0, "spot": 103.0}
+    assert datetime.fromisoformat(seen[0][1]) == THRUST_AS_OF + HOUR
+
+
+def test_a_waiting_thrust_expires_with_its_line_and_an_armed_one_at_the_bar_limit(
+    client: TestClient, store: MemoryPlanStore, trader: Headers
+) -> None:
+    url = f"/plans/{seed_thrust(store)}"
+    at_time(client, THRUST_AS_OF)
+    waiting = client.get(url, headers=trader).json()
+    assert datetime.fromisoformat(waiting["expires_at"]) == THRUST_AS_OF + 11 * HOUR
+    store.plans.clear()
+    url = f"/plans/{seed_thrust(store, PlanStatus.ARMED)}"
+    armed = client.get(url, headers=trader).json()
+    assert datetime.fromisoformat(armed["expires_at"]) == THRUST_AS_OF + 20 * HOUR

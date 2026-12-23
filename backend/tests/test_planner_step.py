@@ -39,7 +39,16 @@ from swellchart.waves.step import WaveResult
 from swellchart.waves.store import ScenarioStore
 from tests.conftest import MemoryUserSettingsStore
 from tests.data_fakes import BINANCE, BITSTAMP, BYBIT, MemoryCandleStore, minute_bars
-from tests.plan_fakes import HOUR, T0, FakeScenarios, bars, finer, snapshot
+from tests.plan_fakes import (
+    HOUR,
+    T0,
+    THRUST_AS_OF,
+    FakeScenarios,
+    bars,
+    finer,
+    snapshot,
+    triangle,
+)
 from tests.swing_fakes import spec
 
 AS_OF = T0 + 40 * HOUR
@@ -458,3 +467,77 @@ def test_the_gap_warning_is_measured_from_the_plans_stop_level_as_of_the_bar() -
     gap_warnings = [m for m in warnings if "gap" in m.lower()]
     assert len(gap_warnings) == 1
     assert "gap 1" in gap_warnings[0]
+
+
+# The triangle thrust ----------------------------------------------------------------------------
+
+QUIET = [(102.05, 102.08, 102.02, 102.05)] * 3  # under every level of the order's first ten bars
+
+
+def thrust_bar(rig: Rig, *scenarios: Snapshot, hours: int = 0, **kw: Any) -> PlanResult:
+    at = THRUST_AS_OF + hours * HOUR
+    rig.minutes(at, perp=102.0, spot=102.0)
+    return rig.run(*scenarios, as_of=at, **{"rows": QUIET, **kw})
+
+
+def thrust_count(n: int = 1, **kw: Any) -> Snapshot:
+    return triangle(scenario_id=f"BTCUSDT@binance-spot:1h:{n}", rank=n, **kw)
+
+
+def kinds(rig: Rig) -> list[str]:
+    return [p["kind"] for _, p in rig.plans.events]
+
+
+def test_a_moving_entry_writes_nothing_until_it_is_reached() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    thrust_bar(rig, thrust_count())
+    (plan,) = rig.stored(ALICE)
+    assert plan.draft.setup_type.value == "triangle_thrust"
+    for n in range(1, 10):
+        thrust_bar(rig, thrust_count(), hours=n)
+    assert rig.stored(ALICE) == [plan]
+    assert kinds(rig) == ["proposed"]
+    # The tenth bar's order is at 102.2 (the line falls 0.1 an hour): a high of 102.2 reaches it.
+    thrust_bar(rig, thrust_count(), hours=10, rows=[(102.0, 102.2, 102.0, 102.0)] * 3)
+    assert kinds(rig) == ["proposed", "armed"]
+
+
+def test_two_counts_with_one_triangle_give_one_plan() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    rig.follow(BOB, 50_000)
+    thrust_bar(rig, thrust_count(1), thrust_count(2))
+    (mine,), (other,) = rig.stored(ALICE), rig.stored(BOB)
+    assert mine.draft.scenario.id.endswith(":1")
+    assert other.draft.sizing.qty > mine.draft.sizing.qty
+    rig.plans.dismiss(ALICE, mine.id, None)
+    thrust_bar(rig, thrust_count(1), thrust_count(2), hours=1)
+    assert len(rig.stored(ALICE)) == 1
+
+
+def test_a_triangle_whose_plan_ran_out_is_not_planned_again_by_its_other_count() -> None:
+    rig = Rig()
+    rig.follow(ALICE, 10_000, plan_expiry_bars=2)
+    thrust_bar(rig, thrust_count(1), thrust_count(2))
+    thrust_bar(rig, thrust_count(1), thrust_count(2), hours=2)
+    (plan,) = rig.stored(ALICE)
+    assert plan.status_reason == "bar limit reached"
+
+
+@pytest.mark.parametrize("status", [ScenarioStatus.INVALIDATED, ScenarioStatus.SUPERSEDED])
+def test_a_plan_whose_count_ends_expires_and_a_new_count_plans_again(
+    status: ScenarioStatus,
+) -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    thrust_bar(rig, thrust_count(1))
+    ended = thrust_count(1, status=status)
+    rig.scenarios.set(ended=[ended])
+    nxt = THRUST_AS_OF + HOUR
+    rig.minutes(nxt, perp=102.0, spot=102.0)
+    rig.step(rig.bar((), as_of=nxt, rows=QUIET))
+    (plan,) = rig.stored(ALICE)
+    assert plan.status_reason == f"scenario {status.value}"
+    thrust_bar(rig, thrust_count(2), hours=2)  # a new count of the same triangle
+    assert [p.status for p in rig.stored(ALICE)] == [PlanStatus.EXPIRED, PlanStatus.PROPOSED]

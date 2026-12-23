@@ -4,6 +4,10 @@ planner › cost model and statuses). Pure: the caller supplies the months of 1m
 - Entry: fills at the entry price when a bar touches it, while the order is valid. A stop entry
   that a bar opens beyond fills at that open (the same rule as a gapped stop exit), and is missed
   when the open is already at or beyond the target.
+- A triangle thrust's entry and target move with the B-D line: each 1m bar is read against the
+  levels of the plan's bar it falls in, and the target freezes where the order filled. R stays
+  measured in the risk the size was made for (the first level), so a later fill closer to the stop
+  loses less than 1 R.
 - The first target trading before the entry: the plan is missed.
 - In the trade: the stop or the first target; both in one bar, the stop came first. In the fill bar
   only the stop counts. A bar that opens beyond the stop exits at its open.
@@ -33,8 +37,10 @@ from swellchart.backtest.coverage import HOLE_MARGIN, Hole, HoleFinder, opens_of
 from swellchart.backtest.model import PlannedTrade, TradeResult
 from swellchart.data.exchanges import FundingRate
 from swellchart.data.hours import ALWAYS_OPEN, TradingHours
+from swellchart.data.timeframes import DURATION
 from swellchart.domain import EntryKind, PlanStatus, Side, TradeOutcome
 from swellchart.planner.lifecycle import StoredPlan
+from swellchart.planner.plans import PlanDraft, draft_at, order_end
 from swellchart.planner.sizing import per_unit_cost
 from swellchart.settings import RiskSettings
 
@@ -59,6 +65,20 @@ class FundingModel:
     interval_hours: float
 
 
+def _steps(d: PlanDraft) -> tuple[tuple[float, float], ...] | None:
+    """The (entry, near target edge) of each bar a moving plan's order can wait in."""
+    if d.entry.moving is None:
+        return None
+    out = []
+    bar = d.as_of
+    while bar < order_end(d):
+        m = draft_at(d, bar)
+        first = m.targets[0]
+        out.append((m.entry.price.perp, first.low.perp if d.side is Side.LONG else first.high.perp))
+        bar += DURATION[d.timeframe]
+    return tuple(out)
+
+
 def planned_trades(plans: Sequence[StoredPlan], proxy_until: datetime | None) -> list[PlannedTrade]:
     """What the simulation needs of each plan, in perpetual prices. `proxy_until` is the
     perpetual's first 1m bar (None: it has none, so every plan is a proxy)."""
@@ -68,6 +88,7 @@ def planned_trades(plans: Sequence[StoredPlan], proxy_until: datetime | None) ->
         long = d.side is Side.LONG
         first = d.targets[0]
         expired = p.status is PlanStatus.EXPIRED and p.status_changed_at is not None
+        window_end = p.status_changed_at if expired and p.status_changed_at else d.expires_at
         out.append(
             PlannedTrade(
                 plan_id=p.id,
@@ -80,7 +101,8 @@ def planned_trades(plans: Sequence[StoredPlan], proxy_until: datetime | None) ->
                 confidence=d.scenario.relative_confidence,
                 scenario_rank=d.scenario.rank,
                 made_at=d.as_of,
-                window_end=p.status_changed_at if expired and p.status_changed_at else d.expires_at,
+                # A moving entry's order also ends with its line, armed or not.
+                window_end=min(window_end, order_end(d)),
                 entry=d.entry.price.perp,
                 stop=d.stop.perp,
                 target=first.low.perp if long else first.high.perp,
@@ -88,6 +110,7 @@ def planned_trades(plans: Sequence[StoredPlan], proxy_until: datetime | None) ->
                 qty=d.sizing.qty,
                 risk_usd=d.sizing.risk_usd,
                 proxy=proxy_until is None or d.as_of < proxy_until,
+                steps=_steps(d),
             )
         )
     return out
@@ -137,6 +160,7 @@ class _Running:
     trade: PlannedTrade
     filled_at: datetime | None = None
     price: float = 0.0  # what it filled at
+    target: float = 0.0  # the target of the bar that filled it
     seen: bool = False  # a 1m bar fell inside the order's window
     mark: float = 0.0  # the last close seen in the trade
     last: datetime | None = None  # its bar's ts_open
@@ -227,6 +251,18 @@ def _open(r: _Running, costs: Costs, m: FundingModel) -> TradeResult:
     )
 
 
+def _levels(
+    t: PlannedTrade, ts: npt.NDArray[np.datetime64]
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """The order's entry and target at each of the 1m bars `ts` (none before `made_at`)."""
+    if t.steps is None:
+        return np.full(len(ts), t.entry), np.full(len(ts), t.target)
+    made = np.datetime64(t.made_at.astimezone(UTC).replace(tzinfo=None), "us")
+    bar = (ts - made) // np.timedelta64(DURATION[t.timeframe])
+    levels = np.array(t.steps)[np.minimum(bar.astype(np.int64), len(t.steps) - 1)]
+    return levels[:, 0], levels[:, 1]
+
+
 def _wait(r: _Running, month: _Month, costs: Costs, m: FundingModel) -> int | None:
     """Look for the entry; the index to go on from in the trade, or None when not filled here."""
     t = r.trade
@@ -235,25 +271,27 @@ def _wait(r: _Running, month: _Month, costs: Costs, m: FundingModel) -> int | No
     if start < stop:
         r.seen = True
         h, low = month.h[start:stop], month.l[start:stop]
+        entry, target = _levels(t, month.ts[start:stop])
         if t.entry_kind is EntryKind.LIMIT:
-            touch = low <= t.entry if long else h >= t.entry
+            touch = low <= entry if long else h >= entry
         else:
-            touch = h >= t.entry if long else low <= t.entry
-        target = h >= t.target if long else low <= t.target
-        i_e, i_t = _first(touch), _first(target)
+            touch = h >= entry if long else low <= entry
+        reached = h >= target if long else low <= target
+        i_e, i_t = _first(touch), _first(reached)
         if i_t is not None and (i_e is None or i_t < i_e):
             r.result, r.known_at = _unfilled(t, TradeOutcome.MISSED), month.time(start + i_t)
             return None
         if i_e is not None:
             i = start + i_e
-            r.price = t.entry
+            level, r.target = float(entry[i_e]), float(target[i_e])
+            r.price = level
             if t.entry_kind is EntryKind.STOP:
                 opened = float(month.o[i])
-                if opened >= t.target if long else opened <= t.target:
+                if opened >= r.target if long else opened <= r.target:
                     r.result = _unfilled(t, TradeOutcome.MISSED)
                     r.known_at = month.time(i)
                     return None
-                r.price = max(t.entry, opened) if long else min(t.entry, opened)
+                r.price = max(level, opened) if long else min(level, opened)
             r.filled_at = r.last = month.time(i)
             r.mark = float(month.c[i])
             # In the fill bar only the stop counts (stop first).
@@ -278,7 +316,7 @@ def _hold(
     if start < stop:
         o, h, low = month.o[start:stop], month.h[start:stop], month.l[start:stop]
         stopped = low <= t.stop if long else h >= t.stop
-        reached = h >= t.target if long else low <= t.target
+        reached = h >= r.target if long else low <= r.target
         i_s, i_t = _first(stopped), _first(reached)
         if i_s is not None and (i_t is None or i_s <= i_t):
             # A bar that opens beyond the stop exits at its open.
@@ -288,7 +326,7 @@ def _hold(
             return
         if i_t is not None:
             at = month.time(start + i_t)
-            r.result, r.known_at = _closed(r, TradeOutcome.TARGET, at, t.target, costs, m), at
+            r.result, r.known_at = _closed(r, TradeOutcome.TARGET, at, r.target, costs, m), at
             return
         r.mark = float(month.c[stop - 1])
         r.last = month.time(stop - 1)

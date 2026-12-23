@@ -5,12 +5,17 @@ from datetime import timedelta
 
 import pytest
 
-from swellchart.domain import Pattern
+from swellchart.domain import Pattern, PivotKind
+from swellchart.settings import WaveSettings
 from swellchart.waves.position import hard_level
+from swellchart.waves.search import count_thrust
+from swellchart.waves.subwaves import SubwaveChecker
 from swellchart.waves.thrust import thrust_of, triangle_thrust
+from tests.plan_fakes import finer, snapshot
 from tests.wave_fakes import DOWN, T0, UP, mirror_linear, points, wave_count
 
 TRI = Pattern.CONTRACTING_TRIANGLE
+H, L = PivotKind.HIGH, PivotKind.LOW
 BASE = [100.0, 110.0, 103.0, 109.0, 105.0, 108.0]  # A 10, B 7, C 6, D 4, E 3; ten days apart
 
 
@@ -111,3 +116,21 @@ def test_thrust_of_a_fits_points() -> None:
     assert thrust_of(pts, "linear", e_complete=False) is not None
     assert thrust_of(pts[:5], "linear") is None
     assert thrust_of([], "linear") is None
+
+
+def test_count_thrust_finds_the_triangle_inside_an_impulses_wave_4() -> None:
+    """The impulse's wave 4 (160 to 148) is made of the legs 140, 154, 144, 153.5, 148."""
+    hour = timedelta(hours=1)
+    s = snapshot(Pattern.IMPULSE, UP, [100, 130, 112, 160, 148, 150], step=10 * hour)
+    fine, _ = finer(
+        s.points[3].ts,
+        [(p, L if i % 2 == 0 else H) for i, p in enumerate([140, 154, 144, 153.5, 148])],
+        step=2 * hour,
+    )
+    count = s.count()
+    found = count_thrust(count, WaveSettings(), SubwaveChecker(fine, WaveSettings()))
+    assert found is not None
+    assert (found.b_end.price, found.d_end.price, found.e_end.price) == (154, 153.5, 148)
+    assert found.e_complete
+    off = WaveSettings(triangles=False)
+    assert count_thrust(count, off, SubwaveChecker(fine, off)) is None

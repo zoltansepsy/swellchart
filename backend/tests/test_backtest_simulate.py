@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -23,10 +24,13 @@ from swellchart.backtest.simulate import (
 )
 from swellchart.data.exchanges import FundingRate
 from swellchart.domain import EntryKind, PlanStatus, SetupType, Side, Timeframe, TradeOutcome
-from swellchart.planner.lifecycle import StoredPlan
+from swellchart.planner.lifecycle import LINE_REACHED_STOP, StoredPlan, advance
 from swellchart.planner.plans import net_reward_to_risk
+from swellchart.planner.store import MemoryPlanStore
 from tests.backtest_fakes import ALICE, draft
 from tests.data_fakes import minute_bars
+from tests.plan_fakes import bars as hourly_bars
+from tests.plan_fakes import thrust_draft, triangle
 
 T0 = datetime(2024, 3, 1, 10, 0, tzinfo=UTC)
 MINUTE = timedelta(minutes=1)
@@ -471,3 +475,169 @@ def test_a_plan_made_inside_a_long_hole_is_unknown(made: int) -> None:
         data_end=T0 + 200 * MINUTE,
     )
     assert r.outcome is TradeOutcome.UNKNOWN
+
+
+# A moving entry: the levels of the plan's bar each 1m bar falls in ------------------------------
+
+
+def moving_trade(side: Side = Side.LONG, **kw: Any) -> PlannedTrade:
+    """Entry 100 in the first hour and 99 in the second (101 for a short), targets 12 away."""
+    sign = 1.0 if side is Side.LONG else -1.0
+    entries = [100.0, 100.0 - sign, 100.0 - 2 * sign]
+    steps = tuple((e, e + 12 * sign) for e in entries)
+    values: dict[str, Any] = {
+        "side": side,
+        "entry_kind": EntryKind.STOP,
+        "entry": entries[0],
+        "stop": 100.0 - 5 * sign,
+        "target": entries[0] + 12 * sign,
+        "window_end": T0 + timedelta(hours=3),
+        "steps": steps,
+    }
+    return trade(**{**values, **kw})
+
+
+# Under the first hour's order, at the second's.
+UNDER = (98.0, 99.5, 97.0, 98.0)
+
+
+@pytest.mark.parametrize("side", [Side.LONG, Side.SHORT])
+def test_each_minute_is_read_against_its_bars_level(side: Side) -> None:
+    rows = [UNDER] * 61
+    if side is Side.SHORT:
+        rows = [mirrored(r) for r in rows]
+    r = run(rows, moving_trade(side))
+    assert r.filled_at == T0 + 60 * MINUTE
+    assert r.fill_price == (99 if side is Side.LONG else 101)
+
+
+@pytest.mark.parametrize("side", [Side.LONG, Side.SHORT])
+def test_the_target_is_the_filling_bars_and_a_gap_fills_at_the_open(side: Side) -> None:
+    gap = (103.0, 104.0, 102.0, 103.0)
+    hit = (103.0, 111.0, 103.0, 111.0)  # the second bar's target, not the first's
+    rows = [(96.0, 96.5, 95.5, 96.0)] * 60 + [gap, hit]
+    if side is Side.SHORT:
+        rows = [mirrored(r) for r in rows]
+    r = run(rows, moving_trade(side))
+    assert r.fill_price == (103 if side is Side.LONG else 97)
+    assert r.outcome is TradeOutcome.TARGET
+    assert r.exit_price == (111 if side is Side.LONG else 89)
+
+
+def test_an_open_beyond_the_bars_target_is_missed() -> None:
+    rows = [(96.0, 96.5, 95.5, 96.0)] * 60 + [(111.5, 112.0, 111.0, 111.5)]
+    r = run(rows, moving_trade())
+    assert r.outcome is TradeOutcome.MISSED
+
+
+def test_a_later_fill_closer_to_the_stop_loses_less_than_one_r() -> None:
+    r = run([UNDER] * 61 + [(98.0, 98.0, 94.0, 94.0)], moving_trade())
+    assert r.outcome is TradeOutcome.STOP
+    assert r.r == pytest.approx(
+        pnl_per_unit(Side.LONG, 99, 95, COSTS) / risk_per_unit(100, 95, COSTS)
+    )
+    assert r.r is not None
+    assert r.r > -1
+
+
+def test_a_hole_in_the_minutes_keeps_each_one_in_its_bar() -> None:
+    first = minute_bars(T0, [(96.0, 96.5, 95.5, 96.0)])
+    later = minute_bars(T0 + 60 * MINUTE, [UNDER])
+    frame = pl.concat([first, later])
+    (r,) = simulate(
+        [moving_trade()],
+        lambda a, b: iter([frame]),
+        COSTS,
+        NO_FUNDING,
+        max_holding=timedelta(days=1),
+        data_end=T0 + 61 * MINUTE,
+        hours=None,
+    )
+    assert r.filled_at == T0 + 60 * MINUTE
+    assert r.fill_price == 99
+
+
+@settings(max_examples=50, deadline=None)
+@given(
+    st.lists(st.integers(-6, 6), min_size=2, max_size=90),
+    st.sampled_from([Side.LONG, Side.SHORT]),
+)
+def test_levels_that_do_not_move_give_the_same_result(changes: list[int], side: Side) -> None:
+    price, rows = 100.0, []
+    for i, change in enumerate(changes):
+        o, price = price, max(50.0, price + change)
+        rows.append((o, max(o, price) + i % 3, min(o, price) - i % 2, price))
+    fixed = moving_trade(side, steps=None)
+    constant = moving_trade(side, steps=((fixed.entry, fixed.target),) * 3)
+    a, b = run(rows, fixed), run(rows, constant)
+    assert replace(b, trade=a.trade) == a
+
+
+def test_planned_trades_give_a_moving_plan_its_levels() -> None:
+    d = thrust_draft()
+    plan = StoredPlan(1, ALICE, d, PlanStatus.PROPOSED, d.as_of, None, None, None)
+    (t,) = planned_trades([plan], None)
+    assert t.steps is not None
+    assert len(t.steps) == 11
+    assert t.steps[0] == (t.entry, t.target) == (103.1, 113.0)
+    assert t.steps[1] == (103.0, 112.9)
+
+
+# The live lifecycle and the simulation on the same prices. The thrust's level is 103.1 - 0.1 per
+# hour, its line reaches wave E after 11 bars, its bar limit is 20.
+
+HELD = (102.0, 102.0, 102.0, 102.0)
+
+
+@pytest.mark.parametrize(
+    ("fill_hour", "armed", "filled"),
+    [
+        (0, True, True),  # filled at once, then price stays under the line's end
+        (10, True, True),  # filled in the line's last bar
+        (11, False, False),  # after the line reached wave E
+    ],
+)
+def test_the_lines_end_is_the_same_live_and_in_the_backtest(
+    fill_hour: int, armed: bool, filled: bool
+) -> None:
+    d = thrust_draft()
+    reach = (102.0, 103.2 - 0.1 * fill_hour - 0.05, 102.0, 102.0)
+    rows = [HELD] * 22
+    rows[fill_hour] = reach
+    if fill_hour == 0:
+        rows[15] = (104.0, 114.0, 104.0, 113.5)  # the target, long after the line's end
+
+    store = MemoryPlanStore()
+    store.apply(ALICE, [], [d], d.as_of, None)
+    armed_events = []
+    for n in range(1, 21):
+        (plan,) = store.plans.values()
+        frame = hourly_bars(rows[:n], t0=d.as_of)
+        step = advance(plan, triangle(), None, frame, d.as_of + timedelta(hours=n))
+        if step is not None:
+            store.apply(ALICE, [step], [], d.as_of + timedelta(hours=n), None)
+            armed_events += [n] if step.armed_at is not None else []
+    (plan,) = store.plans.values()
+    assert plan.status is PlanStatus.EXPIRED
+    assert plan.status_reason == ("bar limit reached" if armed else LINE_REACHED_STOP)
+    assert armed_events == ([fill_hour + 1] if armed else [])
+
+    minutes = pl.concat(
+        [minute_bars(d.as_of + timedelta(hours=n), [row]) for n, row in enumerate(rows)]
+    )
+    (result,) = simulate(
+        planned_trades([plan], None),
+        lambda a, b: iter([minutes]),
+        COSTS,
+        NO_FUNDING,
+        max_holding=timedelta(days=1),
+        data_end=d.as_of + timedelta(hours=22),
+        hours=None,
+    )
+    assert (result.filled_at is not None) is filled
+    if filled:
+        assert result.filled_at == d.as_of + timedelta(hours=fill_hour)
+    else:
+        assert result.outcome is TradeOutcome.EXPIRED
+    if fill_hour == 0:
+        assert result.outcome is TradeOutcome.TARGET

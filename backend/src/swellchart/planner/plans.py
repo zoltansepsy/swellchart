@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -23,11 +23,14 @@ from swellchart.data.timeframes import DURATION
 from swellchart.domain import Degree, Direction, EntryKind, Pattern, SetupType, Side, Timeframe
 from swellchart.indicators import atr as atr_series
 from swellchart.planner.exchange import PerpSpec
+from swellchart.planner.line import MovingEntry
 from swellchart.planner.setups import Setup
 from swellchart.planner.sizing import (
     SizingError,
     SizingInputs,
     SizingResult,
+    funding_estimate,
+    liquidation_price,
     per_unit_cost,
     size_position,
     stop_price,
@@ -113,6 +116,9 @@ class PlanEntry:
     price: Price2
     zone: tuple[Price2, Price2] | None
     rule: str
+    # An entry that moves every bar (the triangle thrust): `price` is then the level of one bar,
+    # `draft_at` gives another bar's.
+    moving: MovingEntry | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -382,6 +388,10 @@ def make_plan(
         )
     warnings.extend(PlanWarning(w.code.value, w.message) for w in sizing.warnings)
 
+    moving: MovingEntry | None = None
+    if setup.line is not None:
+        moving = MovingEntry(setup.line, float(tick), risk.fee_per_side, risk.slippage)
+
     armed = setup.entry_kind is EntryKind.LIMIT and (
         ctx.last_close <= entry_perp - b if long else ctx.last_close >= entry_perp - b
     )
@@ -407,7 +417,7 @@ def make_plan(
         setup_type=setup.setup_type,
         side=side,
         counter_trend=opp is not None,
-        entry=PlanEntry(setup.entry_kind, _pair(entry_perp, b), zone, setup.entry_rule),
+        entry=PlanEntry(setup.entry_kind, _pair(entry_perp, b), zone, setup.entry_rule, moving),
         stop=_pair(stop_perp, b),
         invalidation=inv,
         invalidation_rule=setup.stop_rule,
@@ -420,4 +430,83 @@ def make_plan(
         traded_wave=setup.traded_wave,
         expires_at=ctx.as_of + risk.plan_expiry_bars * DURATION[ctx.timeframe],
         armed_on_creation=armed,
+    )
+
+
+# A moving entry -------------------------------------------------------------------------------
+
+
+def order_end(d: PlanDraft) -> datetime:
+    """Until when the plan's order can wait: `expires_at`, or earlier for a moving entry, at the
+    open of the first bar whose level is no longer beyond wave E's extreme (the invalidation).
+    Only the waiting order ends there: once its entry was reached a plan keeps `expires_at`."""
+    moving = d.entry.moving
+    if moving is None:
+        return d.expires_at
+    line, stop = moving.line, d.invalidation.spot
+    at = d.as_of + DURATION[d.timeframe]
+    while at < d.expires_at:
+        level = line.level(at)
+        if not (level > stop if line.up else level < stop):
+            return at
+        at += DURATION[d.timeframe]
+    return d.expires_at
+
+
+def clamp_bar(d: PlanDraft, bar: datetime) -> datetime:
+    """`bar` held to the bars the plan's order can wait in: from `as_of` to the last before
+    `order_end`."""
+    return max(d.as_of, min(bar, order_end(d) - DURATION[d.timeframe]))
+
+
+def draft_at(d: PlanDraft, bar: datetime) -> PlanDraft:
+    """The plan as it stands for the bar that opens at `bar`: entry, target, reward to risk and
+    money figures at that bar's level of the line, with size, leverage and stop fixed. The draft
+    itself when its entry is fixed or the bar is the one it was made for."""
+    if d.entry.moving is None:
+        return d
+    bar = clamp_bar(d, bar)
+    return d if bar == d.as_of else _moved(d, bar)
+
+
+def _moved(d: PlanDraft, bar: datetime) -> PlanDraft:
+    moving = d.entry.moving
+    assert moving is not None  # noqa: S101
+    line, b = moving.line, d.basis.value
+    tick = Decimal(str(moving.tick))
+    long = d.side is Side.LONG
+    entry = to_tick(line.level(bar) + b, tick, "up" if long else "down")
+    target = to_tick(line.target(bar) + b, tick, "nearest")
+    stop = d.stop.perp
+    rr = net_reward_to_risk(entry, stop, target, moving.fee_per_side, moving.slippage)
+    old = d.targets[0]
+    first = replace(old, low=_pair(target, b), high=_pair(target, b), rr=rr)
+    size = d.sizing
+    cost = per_unit_cost(entry, stop, moving.fee_per_side, moving.slippage)
+    notional = size.qty * entry
+    risk_usd = size.qty * (abs(entry - stop) + cost)
+    sizing = replace(
+        size,
+        notional_usd=notional,
+        margin_usd=notional / size.leverage,
+        liquidation_price=liquidation_price(
+            d.side, entry, size.leverage, size.maintenance_margin_rate
+        ),
+        risk_usd=risk_usd,
+        risk_pct=risk_usd / size.equity_usd,
+        fees_usd=size.qty * cost,
+        funding_estimate_usd=funding_estimate(
+            d.side,
+            notional,
+            size.funding_rate,
+            size.holding_hours,
+            size.funding_interval_hours,
+        ),
+    )
+    return replace(
+        d,
+        entry=replace(d.entry, price=_pair(entry, b)),
+        targets=(first, *d.targets[1:]),
+        rr_tp1=rr,
+        sizing=sizing,
     )

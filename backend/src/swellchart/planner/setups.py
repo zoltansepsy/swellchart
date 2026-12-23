@@ -4,9 +4,10 @@ Pure functions over one `Snapshot`, the finer pivot level the count's subwaves a
 the analysed series' bars. Every price here is in the analysed series (spot); `plans.py` converts
 them to the perpetual. Nothing is personal: the same setups serve every user.
 
-Patterns that exist in v1 (impulse, zigzag, flat) give four setup types: wave 3 after wave 2,
-wave 5 after wave 4, wave C and the end of a correction. #66 adds the triangle thrust by appending a
-detector to `SETUP_DETECTORS`; wave Y would be another one.
+Five setup types: wave 3 after wave 2, wave 5 after wave 4, wave C, the end of a correction (after
+a zigzag, a flat or a combination) and the thrust out of a contracting triangle (from the
+triangle's own count, or from one whose last complete wave is a triangle). Detectors are the
+entries of `SETUP_DETECTORS`.
 """
 
 from __future__ import annotations
@@ -14,17 +15,20 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 
 import polars as pl
 
 from swellchart.domain import Direction, EntryKind, Pattern, PivotKind, Sensitivity, SetupType, Side
+from swellchart.planner.line import BreakLine
 from swellchart.settings import PriceScale, WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.waves.lifecycle import TERMINAL
 from swellchart.waves.measure import Geometry, from_scale, orient, to_scale
 from swellchart.waves.model import PivotLike, WaveCount
 from swellchart.waves.position import (
+    COMBINATION_RATIOS,
     FLAT_B_EXPANDED_BAND,
     FLAT_B_REGULAR_MAX,
     IMPULSE_W2_BAND,
@@ -36,7 +40,9 @@ from swellchart.waves.position import (
     ZIGZAG_B_BAND,
     Zone,
 )
+from swellchart.waves.search import count_thrust
 from swellchart.waves.snapshot import Snapshot
+from swellchart.waves.subwaves import SubwaveChecker
 from swellchart.waves.targets import Member, cluster_targets, cluster_width
 
 W2_BAND = IMPULSE_W2_BAND  # spec: "Wave 2 inside its 0.5–0.786 zone"
@@ -62,6 +68,9 @@ class Setup:
     targets: tuple[Zone, ...]  # analysed-series prices, nearest first
     entry_wave: int | None  # limit setups: the wave the order waits in (2 or 4)
     traded_wave: int | None  # 3, 5, or 3 for C; None for an end of correction
+    # The triangle thrust only: the entry and the target move along it (`entry` is the level of
+    # the bar that opens when the setup is detected).
+    line: BreakLine | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +88,8 @@ class SetupInput:
     atr: float | None
     tick: float
     settings: WaveSettings
+    bars: pl.DataFrame | None = None
+    as_of: datetime | None = None  # the close the setups are detected at
 
     def length(self, wave: int) -> float:
         return abs(self.y[wave] - self.y[wave - 1])
@@ -395,34 +406,45 @@ def _wave_c_stop(inp: SetupInput) -> Setup | None:
     )
 
 
-def _c_projection_hit(inp: SetupInput) -> bool:
-    """C ended within a cluster width of one of its projections from the end of B."""
-    p3 = inp.s.points[3].price
-    for r in WAVE_C_RATIOS:
-        level = inp.price(inp.y[2] + r * inp.length(1))
-        if abs(p3 - level) <= cluster_width(level, inp.atr, inp.settings) * (1 + _TOL):
+def _last_leg_hit(inp: SetupInput) -> bool:
+    """The last leg ended within a cluster width of a projection of the one before: C from the end
+    of B against A, and in a combination Y against W or Z against Y."""
+    n = len(inp.s.points) - 1
+    combination = inp.count.pattern is Pattern.COMBINATION
+    last = inp.s.points[n].price
+    for r in COMBINATION_RATIOS if combination else WAVE_C_RATIOS:
+        level = inp.price(inp.y[n - 1] + r * inp.length(n - 2))
+        if abs(last - level) <= cluster_width(level, inp.atr, inp.settings) * (1 + _TOL):
             return True
     return False
 
 
 def _end_of_correction(inp: SetupInput) -> Setup | None:
     s, count = inp.s, inp.count
-    if count.pattern not in (Pattern.ZIGZAG, Pattern.FLAT) or s.wave is not None:
+    if s.wave is not None:
         return None
-    if len(s.points) != 4 or not _c_projection_hit(inp):
+    if count.pattern is Pattern.COMBINATION:
+        complete = len(s.points) in (4, 6)  # after Y or after Z
+    else:
+        complete = count.pattern in (Pattern.ZIGZAG, Pattern.FLAT) and len(s.points) == 4
+    if not complete or not _last_leg_hit(inp):
         return None
     up = count.direction is Direction.DOWN  # the new trend runs against the correction
-    p3 = s.points[3]
+    end = s.points[-1]
+    stop_level = end.price
+    if count.pattern is Pattern.COMBINATION:  # a sideways Y can end short of W
+        prices = [p.price for p in s.points]
+        stop_level = min(prices) if up else max(prices)
 
     def members(entry: float, legs: list[PivotLike]) -> list[Member]:
-        return new_trend_members(p3.price, legs[1].price, legs[2].price, count.scale, up)
+        return new_trend_members(end.price, legs[1].price, legs[2].price, count.scale, up)
 
     return _stop(
         inp,
         SetupType.END_OF_CORRECTION,
         up,
-        p3,
-        p3.price,
+        end,
+        stop_level,
         "extreme of the correction",
         "lower-degree wave 1 after the correction",
         None,
@@ -430,7 +452,74 @@ def _end_of_correction(inp: SetupInput) -> Setup | None:
     )
 
 
-# One detector per setup type and entry kind, in output order. #66 appends the triangle thrust.
+def _thrust_bars(bars: pl.DataFrame, after: datetime, before: datetime) -> pl.DataFrame:
+    """The non-spike bars that opened after `after` and before `before`."""
+    rows = bars.filter((pl.col("ts_open") > after) & (pl.col("ts_open") < before))
+    if "is_spike" in rows.columns:
+        rows = rows.filter(~pl.col("is_spike").fill_null(False))
+    return rows
+
+
+def _triangle_thrust(inp: SetupInput) -> Setup | None:
+    """A stop order on the B-D line once wave E of a contracting triangle is a confirmed pivot:
+    of the triangle's own complete count, or of the triangle the last complete wave is made of."""
+    s, count = inp.s, inp.count
+    own = count.pattern is Pattern.CONTRACTING_TRIANGLE
+    if inp.as_of is None or inp.bars is None or own == s.in_progress:
+        return None  # a triangle still in progress, or another pattern that is complete
+    checker = SubwaveChecker(inp.finer, inp.settings, as_of=inp.as_of)
+    t = count_thrust(count, inp.settings, checker)
+    if t is None or not t.e_complete:
+        return None
+    pivots = (t.b_end, t.d_end, t.e_end)
+    if any(p.confirmed_at is None or p.confirmed_at > inp.as_of for p in pivots):
+        return None
+    up = t.direction is Direction.UP
+    line = BreakLine(
+        t.scale, up, t.b_end.ts, t.b_end.price, t.d_end.ts, t.d_end.price, inp.tick, t.widest
+    )
+    # No plan when the break is past, or when price has since gone beyond E (the stop's level).
+    # E's own bar is left out: inside one bar the order of prices is unknown.
+    since = _thrust_bars(inp.bars, t.e_end.ts, inp.as_of)
+    for ts, high, low in since.select("ts_open", "h", "l").iter_rows():
+        if line.reached(high, low, ts) or (low < t.stop if up else high > t.stop):
+            return None
+    entry, target = line.level(inp.as_of), line.target(inp.as_of)
+    if (inp.last_close >= entry) if up else (inp.last_close <= entry):
+        return None
+    if not (math.isfinite(target) and target > 0):
+        return None
+    verb = "Buy" if up else "Sell"
+    if own:
+        rule = f"{verb} stop one tick beyond the triangle's B–D line, which moves every bar"
+        stop_rule, basis = "end of wave E", "1 × widest part of the triangle"
+        traded = None
+    else:
+        wave, triangle = count.labels[-1], count.labels[-2]
+        rule = (
+            f"{verb} stop one tick beyond the B–D line of the triangle in wave {triangle}, "
+            "which moves every bar"
+        )
+        stop_rule, basis = f"end of wave {triangle}", f"{wave} = 1 × widest of {triangle}"
+        traded = s.wave
+    return Setup(
+        s,
+        SetupType.TRIANGLE_THRUST,
+        _side(up),
+        EntryKind.STOP,
+        entry,
+        None,
+        rule,
+        t.stop,
+        stop_rule,
+        (Zone(target, target, (basis,), 1.0),),
+        None,
+        traded,
+        line,
+    )
+
+
+# One detector per setup type and entry kind, in output order.
 SETUP_DETECTORS: tuple[Callable[[SetupInput], Setup | None], ...] = (
     _wave_3_limit,
     _wave_3_stop,
@@ -438,6 +527,7 @@ SETUP_DETECTORS: tuple[Callable[[SetupInput], Setup | None], ...] = (
     _wave_5_stop,
     _wave_c_stop,
     _end_of_correction,
+    _triangle_thrust,
 )
 
 
@@ -474,8 +564,10 @@ def detect_setups(
     atr: float | None,
     tick: float | Decimal,
     settings: WaveSettings,
+    as_of: datetime | None = None,
 ) -> list[Setup]:
-    """The setups this count offers now, in `SETUP_DETECTORS` order."""
+    """The setups this count offers now, in `SETUP_DETECTORS` order. Without `as_of`, the close
+    they are detected at, there is no triangle thrust: its entry depends on the time."""
     count = s.count()
     geometry = Geometry.of(count)
     inp = SetupInput(
@@ -489,6 +581,8 @@ def detect_setups(
         atr,
         float(tick),
         settings,
+        bars,
+        as_of,
     )
     out: list[Setup] = []
     for detect in SETUP_DETECTORS:

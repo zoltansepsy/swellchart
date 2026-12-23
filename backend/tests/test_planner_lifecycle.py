@@ -17,14 +17,27 @@ from swellchart.planner.lifecycle import (
     StoredPlan,
     advance,
     dismiss_status,
+    draft_now,
     event_payload,
+    frozen_bar,
     journal_status,
+    level_bar,
     management_hints,
 )
-from swellchart.planner.plans import PlanTarget, Price2
+from swellchart.planner.plans import PlanTarget, Price2, order_end
 from swellchart.waves.position import Zone
 from swellchart.waves.snapshot import Snapshot
-from tests.plan_fakes import HOUR, T0, bars, draft, long_setup, snapshot
+from tests.plan_fakes import (
+    HOUR,
+    T0,
+    THRUST_AS_OF,
+    bars,
+    draft,
+    long_setup,
+    snapshot,
+    thrust_draft,
+    triangle,
+)
 
 MADE = T0 + 40 * HOUR  # the bar close the plan was made at
 USER = uuid.UUID("22222222-2222-4222-8222-222222222222")
@@ -264,3 +277,107 @@ def test_event_payload_has_no_prices() -> None:
         "portfolio_risk_usd": 120.0,
         "portfolio_warning": True,
     }
+
+
+# A moving entry: the long triangle thrust, made at THRUST_AS_OF ----------------------------------
+
+# Entry 103.1 in the first bar and 103.0 in the second; target 113.0 and 112.9.
+
+
+def thrust(status: PlanStatus = PlanStatus.PROPOSED, **changes: datetime | None) -> StoredPlan:
+    plan = StoredPlan(1, USER, thrust_draft(), status, THRUST_AS_OF, None, None, None)
+    return replace(plan, **changes)  # type: ignore[arg-type]
+
+
+def walk(
+    plan: StoredPlan, *rows: tuple[float, float, float, float], as_of: datetime | None = None
+) -> Advance | None:
+    frame = bars(list(rows), t0=THRUST_AS_OF)
+    return advance(plan, triangle(), None, frame, as_of or THRUST_AS_OF + len(rows) * HOUR)
+
+
+def test_each_bar_has_to_reach_its_own_level() -> None:
+    quiet = (102.5, 103.05, 102.2, 102.5)
+    assert walk(thrust(), quiet) is None
+    armed = walk(thrust(), quiet, quiet)
+    assert armed is not None
+    assert (armed.to_status, armed.armed_at) == (PlanStatus.ARMED, THRUST_AS_OF + 2 * HOUR)
+
+
+def test_the_target_before_entry_is_the_bars_own() -> None:
+    # 112.95 is short of the first bar's target and past the second's; the low keeps the entry out.
+    plan = thrust()
+    stretched = replace(plan.draft, entry=replace(plan.draft.entry, kind=EntryKind.LIMIT))
+    limit = replace(plan, draft=stretched)
+    high = (110.0, 112.95, 104.0, 111.0)
+    assert walk(limit, high) is None
+    result = walk(limit, high, high)
+    assert result is not None
+    assert result.reason == "first target reached before entry"
+
+
+def test_a_waiting_thrust_expires_when_the_line_gets_to_wave_e_or_at_the_bar_limit() -> None:
+    quiet = (102.0, 102.0, 102.0, 102.0)
+    plan = thrust()
+    end = order_end(plan.draft)
+    assert (end, plan.draft.expires_at) == (THRUST_AS_OF + 11 * HOUR, THRUST_AS_OF + 20 * HOUR)
+    assert walk(thrust(), quiet, as_of=end - HOUR) is None
+    result = walk(thrust(), quiet, as_of=end)
+    assert result is not None
+    assert result.reason == "the B–D line reached the end of wave E"
+    # A bar after the line's end cannot reach the entry.
+    late = walk(thrust(), *[quiet] * 11, (102.0, 104.0, 102.0, 103.0))
+    assert late is not None
+    assert (late.armed_at, late.reason) == (None, "the B–D line reached the end of wave E")
+    short_life = replace(plan, draft=replace(plan.draft, expires_at=THRUST_AS_OF + 2 * HOUR))
+    limited = walk(short_life, quiet, as_of=THRUST_AS_OF + 2 * HOUR)
+    assert limited is not None
+    assert limited.reason == "bar limit reached"
+
+
+def test_an_armed_thrust_keeps_the_bar_limit_when_the_line_gets_to_wave_e() -> None:
+    quiet = (102.0, 102.0, 102.0, 102.0)
+    armed = thrust(PlanStatus.ARMED, armed_at=THRUST_AS_OF + HOUR)
+    assert walk(armed, quiet, as_of=order_end(armed.draft)) is None
+    assert walk(armed, quiet, as_of=armed.draft.expires_at - HOUR) is None
+    result = walk(armed, quiet, as_of=armed.draft.expires_at)
+    assert result is not None
+    assert result.reason == "bar limit reached"
+
+
+def test_an_entry_reached_in_the_lines_last_bar_arms_the_thrust() -> None:
+    quiet = (102.0, 102.0, 102.0, 102.0)
+    reaching = (102.0, 102.15, 102.0, 102.1)  # the eleventh bar's level is 102.1
+    result = walk(thrust(), *[quiet] * 10, reaching)
+    assert result is not None
+    assert (result.to_status, result.armed_at, result.reason) == (
+        PlanStatus.ARMED,
+        THRUST_AS_OF + 11 * HOUR,
+        None,
+    )
+
+
+def test_the_bar_whose_level_a_plan_shows() -> None:
+    at = THRUST_AS_OF
+    mid = at + 3 * HOUR + HOUR / 2
+    d = thrust().draft
+    assert level_bar(thrust(), mid) == at + 3 * HOUR
+    assert level_bar(thrust(), at + 3 * HOUR) == at + 3 * HOUR
+    assert frozen_bar(d, at + 2 * HOUR) == at + HOUR  # a bar close: the bar that closed then
+    assert frozen_bar(d, mid) == at + 3 * HOUR
+    assert frozen_bar(d, at + 50 * HOUR) == at + 10 * HOUR  # the line's last bar
+    # Whatever the plan does later, the kept bar stays.
+    for status in (PlanStatus.ARMED, PlanStatus.TAKEN, PlanStatus.CLOSED, PlanStatus.EXPIRED):
+        kept = thrust(status, entry_bar=at + HOUR, status_changed_at=at + 7 * HOUR)
+        assert level_bar(kept, at + 9 * HOUR) == at + HOUR
+        assert draft_now(kept, at + 9 * HOUR).entry.price.perp == 103.0
+    fixed = stored()
+    assert draft_now(fixed, at) is fixed.draft
+
+
+def test_a_moving_entry_has_a_hint_to_move_the_order() -> None:
+    hints = management_hints(Side.LONG, moving=True)
+    assert hints[0].startswith(
+        "Until it fills, move the order to the new entry at every bar close."
+    )
+    assert hints[1:] == management_hints(Side.LONG)

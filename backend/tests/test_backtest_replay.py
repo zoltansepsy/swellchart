@@ -36,11 +36,13 @@ from swellchart.domain import (
     EntryKind,
     GapKind,
     GapTier,
+    SetupType,
     Side,
     Timeframe,
     TradeOutcome,
 )
 from swellchart.pipeline import BarClose, Step
+from swellchart.planner.line import BreakLine, MovingEntry
 from swellchart.planner.plans import net_reward_to_risk
 from swellchart.planner.step import PlanStepError, PlanTrades
 from swellchart.settings import AnalysisSettings, UserSettings
@@ -573,3 +575,22 @@ def test_a_hole_that_crosses_an_end_of_the_years_plans_is_seen(
     without_minutes(market, *hole, BINANCE.id)
     out = run_chunk(scripted_job(), market, steps_factory=steps)
     assert [r.outcome for r in out.trades] == [TradeOutcome.UNKNOWN]
+
+
+def test_a_triangle_thrust_is_filled_at_the_level_of_its_bar() -> None:
+    at = T0 + 4 * H
+    # The B-D line falls 10 an hour: the order is at 1060 in the first bar and 1050 in the second,
+    # where the flat perpetual reaches it (the spot series is 10 below).
+    line = BreakLine("linear", True, at - 2 * H, 1069.9, at - H, 1059.9, 0.1, 100.0)
+    d = draft(at, entry=1060, stop=950, target=1160, kind=EntryKind.STOP, expires_at=at + 3 * H)
+    moving = MovingEntry(line, 0.1, 0.0005, 0.0002)
+    d = dataclasses.replace(
+        d,
+        setup_type=SetupType.TRIANGLE_THRUST,
+        entry=dataclasses.replace(d.entry, moving=moving),
+    )
+    out = run_chunk(scripted_job(), scripted_market(), steps_factory=scripted_steps({at: [d]}))
+    (result,) = out.trades
+    assert result.filled_at == at + H
+    assert result.fill_price == pytest.approx(1050)
+    assert result.trade.entry == 1060

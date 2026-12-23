@@ -664,13 +664,13 @@ def _finalize(
                 soft,
                 hit,
                 sub,
-                thrust=_thrust(count, settings, checker),
+                thrust=count_thrust(count, settings, checker),
             )
         )
     return out
 
 
-def _thrust(
+def count_thrust(
     count: WaveCount, settings: WaveSettings, checker: SubwaveChecker
 ) -> TriangleThrust | None:
     """The triangle thrust data of a count: its own when it is a (complete or running) triangle,
@@ -825,6 +825,7 @@ __all__ = [
     "Partial",
     "SearchInput",
     "SearchOutput",
+    "count_thrust",
     "history_hash",
     "merge_duplicates",
     "run_search",

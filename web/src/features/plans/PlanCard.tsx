@@ -2,6 +2,7 @@ import { Clock, Info, TriangleAlert } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { TF_SECONDS } from '@/features/chart/candles'
 import { useInstruments } from '@/features/instruments/instruments'
 import {
   decimalsOf,
@@ -16,10 +17,12 @@ import {
   liqMultiple,
   nearEdge,
   planTitle,
+  priceRange,
   spotLabel,
   warningTitle,
   type PlanAction,
 } from '@/features/plans/format'
+import { lineView } from '@/features/plans/line'
 import {
   CounterTrendBadge,
   PlanStatusBadge,
@@ -62,6 +65,46 @@ const Sub = ({ children }: { children: ReactNode }) => (
   <p className="text-xs text-muted-foreground">{children}</p>
 )
 
+/** What a moving entry's price is for: the bar it holds for, or the bar it stopped at. */
+function LineRows({
+  plan,
+  format,
+  now,
+}: {
+  plan: Plan
+  format: (n: number) => string
+  now: number
+}) {
+  const line = lineView(plan)
+  if (!line) return null
+  const clock = (at: string | number) => formatClock(new Date(at).toISOString(), new Date(now))
+  if (line.moving) {
+    const until = Date.parse(line.at) + TF_SECONDS[plan.timeframe] * 1000
+    return (
+      <>
+        <Sub>
+          <span className="price">
+            Follows the B–D line: this price until {clock(until)}
+            {line.next && `, then ${format(line.next.price.perp)}`}
+          </span>
+        </Sub>
+        <Sub>
+          <span className="price">
+            First {format(line.first.price.perp)} at {clock(line.first.at)}
+          </span>
+        </Sub>
+      </>
+    )
+  }
+  return (
+    <Sub>
+      {plan.armed_at !== null
+        ? `The B–D line at the ${clock(line.at)} bar, which reached it`
+        : `The B–D line at the ${clock(line.at)} bar, where it stopped moving`}
+    </Sub>
+  )
+}
+
 /** One trade plan in full (spec: Trade planner › Plan card). Analysis, not advice. */
 export function PlanCard({
   plan,
@@ -85,7 +128,7 @@ export function PlanCard({
   const p = (n: number) => formatPrice(n, decimals)
   const ps = (n: number) => formatPrice(n, spotDecimals)
   const range = (zone: readonly number[], format: (n: number) => string) =>
-    `${format(Math.min(...zone))}–${format(Math.max(...zone))}`
+    priceRange(Math.min(...zone), Math.max(...zone), format)
   const price = (pair: { perp: number; spot: number }) => (
     <PriceWithSpot
       perp={pair.perp}
@@ -161,6 +204,7 @@ export function PlanCard({
             <Sub>
               <WaveText text={entry.rule} degree={scenario.degree} capital />
             </Sub>
+            <LineRows plan={plan} format={p} now={now ?? clock} />
           </Row>
           <Row label="Stop">
             <p>{price(stop.price)}</p>

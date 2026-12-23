@@ -5,7 +5,7 @@ import type { Plan } from '@/lib/plans'
 import { ChartStory } from '@/test/ChartHarness'
 import { candlesState, fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
-import { planFromBars, seedPlanQueries } from '@/test/planFixtures'
+import { planFromBars, seedPlanQueries, thrustPlanFromBars } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
 import { useUi } from '@/stores/ui'
 import preview from '../../../../.storybook/preview'
@@ -56,13 +56,28 @@ function Story({ instrument, plan }: { instrument: Instrument; plan: Plan }) {
   )
 }
 
-function select(instrument: Instrument) {
+const thrust = thrustPlanFromBars(hourly, '1h')
+const thrustShort = thrustPlanFromBars(hourly, '1h', 'short')
+const thrustArmed: Plan = {
+  ...thrust,
+  status: 'armed',
+  // Reached twelve bars before the newest: the line holds that bar's level from there.
+  armed_at: thrust.entry.line!.levels[18]!.at,
+  status_changed_at: thrust.entry.line!.levels[18]!.at,
+  entry: {
+    ...thrust.entry,
+    price: thrust.entry.line!.levels[17]!.price,
+    line: { ...thrust.entry.line!, at: thrust.entry.line!.levels[17]!.at },
+  },
+}
+
+function select(instrument: Instrument, plan: Plan = long) {
   return () => {
     resetStores()
     useUi.setState({
       instrument: instrument.key,
       timeframe: '1h',
-      selection: { kind: 'plan', id: String(long.id) },
+      selection: { kind: 'plan', id: String(plan.id) },
     })
   }
 }
@@ -88,4 +103,26 @@ export const Spot = meta.story({
 export const Short = meta.story({
   beforeEach: select(PERP),
   render: () => <Story instrument={PERP} plan={mirrored(long)} />,
+})
+
+/** A triangle thrust: the entry follows the B–D line, joined to B and D by a dashed guide. */
+export const Thrust = meta.story({
+  beforeEach: select(PERP, thrust),
+  render: () => <Story instrument={PERP} plan={thrust} />,
+})
+
+export const ThrustSpot = meta.story({
+  beforeEach: select(SPOT, thrust),
+  render: () => <Story instrument={SPOT} plan={thrust} />,
+})
+
+export const ThrustShort = meta.story({
+  beforeEach: select(PERP, thrustShort),
+  render: () => <Story instrument={PERP} plan={thrustShort} />,
+})
+
+/** Armed: the line is level from the bar that reached it. */
+export const ThrustArmed = meta.story({
+  beforeEach: select(PERP, thrustArmed),
+  render: () => <Story instrument={PERP} plan={thrustArmed} />,
 })

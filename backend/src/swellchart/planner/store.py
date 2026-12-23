@@ -41,6 +41,7 @@ from swellchart.domain import (
 from swellchart.planner.lifecycle import (
     GUARDED,
     OPEN,
+    SPENT,
     Advance,
     JournalEntry,
     PlanConflict,
@@ -48,8 +49,10 @@ from swellchart.planner.lifecycle import (
     StoredPlan,
     dismiss_status,
     event_payload,
+    frozen_bar,
     journal_status,
 )
+from swellchart.planner.line import BreakLine, MovingEntry
 from swellchart.planner.plans import (
     Basis,
     PlanDraft,
@@ -153,6 +156,42 @@ def _zone(zone: tuple[Price2, Price2] | None) -> tuple[list[float] | None, list[
     return [zone[0].perp, zone[1].perp], [zone[0].spot, zone[1].spot]
 
 
+def _moving_to_row(m: MovingEntry | None) -> dict[str, Any] | None:
+    """Times as UTC ISO text: `_INSERT_PLAN` compares them as text."""
+    if m is None:
+        return None
+    line = m.line
+    return {
+        "scale": line.scale,
+        "up": line.up,
+        "b_ts": line.b_ts.astimezone(UTC).isoformat(),
+        "b_price": line.b_price,
+        "d_ts": line.d_ts.astimezone(UTC).isoformat(),
+        "d_price": line.d_price,
+        "offset": line.offset,
+        "widest": line.widest,
+        "tick": m.tick,
+        "fee_per_side": m.fee_per_side,
+        "slippage": m.slippage,
+    }
+
+
+def _moving_from_row(m: dict[str, Any] | None) -> MovingEntry | None:
+    if m is None:
+        return None
+    line = BreakLine(
+        m["scale"],
+        bool(m["up"]),
+        datetime.fromisoformat(m["b_ts"]),
+        float(m["b_price"]),
+        datetime.fromisoformat(m["d_ts"]),
+        float(m["d_price"]),
+        float(m["offset"]),
+        float(m["widest"]),
+    )
+    return MovingEntry(line, float(m["tick"]), float(m["fee_per_side"]), float(m["slippage"]))
+
+
 def draft_to_row(d: PlanDraft) -> dict[str, Any]:
     """The `trade_plan` columns a draft fills (jsonb values as plain dicts and lists)."""
     zone, zone_spot = _zone(d.entry.zone)
@@ -177,6 +216,7 @@ def draft_to_row(d: PlanDraft) -> dict[str, Any]:
             "zone": zone,
             "zone_spot": zone_spot,
             "rule": d.entry.rule,
+            "moving": _moving_to_row(d.entry.moving),
         },
         "entry_price": d.entry.price.perp,
         "stop": d.stop.perp,
@@ -267,7 +307,11 @@ def draft_from_row(row: dict[str, Any]) -> PlanDraft:
         side=Side(row["side"]),
         counter_trend=bool(row["counter_trend"]),
         entry=PlanEntry(
-            EntryKind(e["kind"]), Price2(float(e["price"]), float(e["spot"])), zone, e["rule"]
+            EntryKind(e["kind"]),
+            Price2(float(e["price"]), float(e["spot"])),
+            zone,
+            e["rule"],
+            _moving_from_row(e.get("moving")),
         ),
         stop=Price2(float(row["stop"]), float(detail["stop_spot"])),
         invalidation=Price2(float(inv["price"]), float(inv["spot"])),
@@ -304,6 +348,7 @@ def stored_from_row(row: dict[str, Any]) -> StoredPlan:
         armed_at=row["armed_at"],
         status_changed_at=row["status_changed_at"],
         status_reason=row["status_reason"],
+        entry_bar=row["entry_bar"],
     )
 
 
@@ -322,7 +367,7 @@ _PLAN_COLUMNS = (
     "id, user_id, scenario_id, scenario_as_of, instrument_id, analysis_instrument_id, tf, as_of, "
     "side, setup_type, counter_trend, entry_kind, entry, entry_price, stop, targets, rr_tp1, qty, "
     "leverage, liq_price, risk_usd, funding_estimate_usd, warnings, detail, status, armed_at, "
-    "status_changed_at, status_reason, expires_at, created_at"
+    "status_changed_at, status_reason, expires_at, created_at, entry_bar"
 )
 _INSERT_COLUMNS = (
     "user_id",
@@ -360,6 +405,13 @@ _INSERT_PLAN = (
     f"select {', '.join(f'%({c})s' for c in _INSERT_COLUMNS)} "
     "where not exists (select 1 from trade_plan where user_id = %(user_id)s "
     "and scenario_id = %(scenario_id)s and setup_type = %(setup_type)s and status <> 'expired') "
+    # One plan per triangle: two counts often hold the same one (its B and D name it).
+    "and (%(line_b)s::text is null or not exists (select 1 from trade_plan "
+    "where user_id = %(user_id)s and analysis_instrument_id = %(analysis_instrument_id)s "
+    "and tf = %(tf)s and setup_type = %(setup_type)s and side = %(side)s "
+    "and (status <> 'expired' or status_reason = any(%(spent)s)) "
+    "and entry->'moving'->>'b_ts' = %(line_b)s "
+    "and entry->'moving'->>'d_ts' = %(line_d)s)) "
     "on conflict (user_id, scenario_id, setup_type, entry_kind) do nothing returning id"
 )
 _RISK = (
@@ -367,6 +419,17 @@ _RISK = (
     "where user_id = %s and status in ('armed', 'taken')"
 )
 _EVENT = "insert into event (type, ref_id, user_id, payload) values ('plan', %s, %s, %s)"
+
+
+def _entry_bar(d: PlanDraft, at: datetime) -> datetime | None:
+    """`trade_plan.entry_bar` for a plan that stops being proposed at `at`: moving entries only.
+    Written with coalesce, so the first one stays."""
+    return None if d.entry.moving is None else frozen_bar(d, at)
+
+
+def _line_ends(entry: dict[str, Any]) -> tuple[str | None, str | None]:
+    moving = entry["moving"]
+    return (None, None) if moving is None else (moving["b_ts"], moving["d_ts"])
 
 
 def _insert_params(user_id: UUID, d: PlanDraft, at: datetime) -> dict[str, Any]:
@@ -380,6 +443,8 @@ def _insert_params(user_id: UUID, d: PlanDraft, at: datetime) -> dict[str, Any]:
         "status_changed_at": at if armed else None,
         "created_at": at,
     }
+    params["line_b"], params["line_d"] = _line_ends(row["entry"])
+    params["spent"] = list(SPENT)
     for key in _JSON_COLUMNS:
         params[key] = Jsonb(_jsonable(params[key]))
     return params
@@ -447,13 +512,15 @@ class PostgresPlanStore:
             for a in advances:
                 row = conn.execute(
                     "update trade_plan set status = %s, armed_at = coalesce(armed_at, %s), "
-                    "status_changed_at = %s, status_reason = %s "
+                    "status_changed_at = %s, status_reason = %s, "
+                    "entry_bar = coalesce(entry_bar, %s) "
                     "where id = %s and user_id = %s and status = %s returning id",
                     [
                         a.to_status.value,
                         a.armed_at,
                         at,
                         a.reason,
+                        _entry_bar(a.plan.draft, a.armed_at or at),
                         a.plan.id,
                         user_id,
                         a.plan.status.value,
@@ -561,6 +628,12 @@ class PostgresPlanStore:
         )
         risk = float(conn.execute(_RISK, [user_id]).fetchone()[0])
         stored = _fetch(conn, user_id, plan_id)
+        assert stored.status_changed_at is not None  # noqa: S101
+        conn.execute(
+            "update trade_plan set entry_bar = coalesce(entry_bar, %s) "
+            "where id = %s and user_id = %s",
+            [_entry_bar(stored.draft, stored.status_changed_at), plan_id, user_id],
+        )
         payload = event_payload(
             kind, plan_id, stored.draft, status, reason, risk, over_guard(risk, guard)
         )
@@ -691,6 +764,24 @@ class MemoryPlanStore:
         )
         self.events.append((user_id, payload))
 
+    def _has_twin(self, user_id: UUID, d: PlanDraft) -> bool:
+        """A plan of this user on the same triangle's B-D line that is live, dismissed or taken,
+        or expired for the trade's own reasons (`SPENT`)."""
+        if d.entry.moving is None:
+            return False
+        ends = (d.entry.moving.line.b_ts, d.entry.moving.line.d_ts)
+        return any(
+            p.user_id == user_id
+            and (p.status is not PlanStatus.EXPIRED or p.status_reason in SPENT)
+            and p.draft.analysis_instrument_id == d.analysis_instrument_id
+            and p.draft.timeframe is d.timeframe
+            and p.draft.setup_type is d.setup_type
+            and p.draft.side is d.side
+            and p.draft.entry.moving is not None
+            and (p.draft.entry.moving.line.b_ts, p.draft.entry.moving.line.d_ts) == ends
+            for p in self.plans.values()
+        )
+
     def apply(
         self,
         user_id: UUID,
@@ -713,6 +804,7 @@ class MemoryPlanStore:
                 armed_at=current.armed_at or a.armed_at,
                 status_changed_at=at,
                 status_reason=a.reason,
+                entry_bar=current.entry_bar or _entry_bar(a.plan.draft, a.armed_at or at),
             )
             changed.append(current.id)
             if a.armed_at is not None:
@@ -727,7 +819,7 @@ class MemoryPlanStore:
                 and p.draft.setup_type is d.setup_type
                 and (p.status is not PlanStatus.EXPIRED or p.draft.entry.kind is d.entry.kind)
                 for p in self.plans.values()
-            ):
+            ) or self._has_twin(user_id, d):
                 continue
             plan_id = self._next_plan
             self._next_plan += 1
@@ -820,8 +912,13 @@ class MemoryPlanStore:
         guard: Guard | None,
     ) -> None:
         p = self.plans[plan_id]
+        at = self.clock()
         self.plans[plan_id] = dataclasses.replace(
-            p, status=status, status_changed_at=self.clock(), status_reason=reason
+            p,
+            status=status,
+            status_changed_at=at,
+            status_reason=reason,
+            entry_bar=p.entry_bar or _entry_bar(p.draft, at),
         )
         self._event(user_id, kind, self.plans[plan_id], reason, guard)
 

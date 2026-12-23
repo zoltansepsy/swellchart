@@ -24,8 +24,8 @@ from swellchart.domain import (
 )
 from swellchart.planner.exchange import BYBIT_BTCUSDT_PERP
 from swellchart.planner.plans import Basis, PlanContext, PlanDraft, Skip, make_plan
-from swellchart.planner.setups import Setup
-from swellchart.settings import PriceScale, RiskSettings
+from swellchart.planner.setups import Setup, detect_setups
+from swellchart.settings import PriceScale, RiskSettings, WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.waves.model import WaveCount
 from swellchart.waves.position import Zone, hard_level
@@ -250,3 +250,106 @@ class FakeScenarios:
     def get(self, scenario_id: str) -> Snapshot | None:
         self.gets.append(scenario_id)
         return self.by_id.get(scenario_id)
+
+
+# The triangle thrust --------------------------------------------------------------------------
+
+H, L = PivotKind.HIGH, PivotKind.LOW
+TEN_HOURS = 10 * HOUR
+# The long example: a downward triangle whose B-D line falls 0.1 an hour. Points 10 h apart; E is
+# confirmed at T0 + 60 h. Its mirror (210 - price) is the short one.
+TRIANGLE = (110.0, 100.0, 107.0, 101.0, 105.0, 102.0)
+THRUST_AS_OF = T0 + 60 * HOUR
+# An impulse's wave 4 (160 to 148) as a triangle, from finer pivots 2 h apart.
+IMPULSE_W4 = (100.0, 130.0, 112.0, 160.0, 148.0, 150.0)
+W4_LEGS = (140.0, 154.0, 144.0, 153.5, 148.0)
+
+
+def triangle(
+    direction: Direction = Direction.DOWN,
+    prices: Sequence[float] | None = None,
+    *,
+    scale: PriceScale = "linear",
+    **kwargs: Any,
+) -> Snapshot:
+    """A complete contracting triangle. `direction` is its wave A's: DOWN thrusts up."""
+    if prices is None:
+        prices = TRIANGLE if direction is Direction.DOWN else [210 - p for p in TRIANGLE]
+    return snapshot(
+        Pattern.CONTRACTING_TRIANGLE,
+        direction,
+        prices,
+        in_progress=False,
+        scale=scale,
+        step=TEN_HOURS,
+        **kwargs,
+    )
+
+
+def triangle_wave(
+    pattern: Pattern, prices: Sequence[float], legs: Sequence[float], *, mirror: float | None = None
+) -> tuple[Snapshot, tuple[Pivot, ...]]:
+    """A count with its last wave in progress, whose last complete wave is a triangle over the
+    finer pivots `legs`; `mirror` runs it the other way (mirror - price)."""
+    up = mirror is None
+
+    def flip(p: float) -> float:
+        return p if mirror is None else mirror - p
+
+    s = snapshot(
+        pattern,
+        Direction.UP if up else Direction.DOWN,
+        [flip(p) for p in prices],
+        step=TEN_HOURS,
+    )
+    # The triangle's first leg runs from the wave's start: down from a high, up from a low.
+    kinds = (L, H) if s.points[-3].kind is H else (H, L)
+    fine, _ = finer(
+        s.points[-3].ts,
+        [(flip(p), kinds[i % 2]) for i, p in enumerate(legs)],
+        step=2 * HOUR,
+    )
+    return s, fine
+
+
+def thrust_setups(
+    s: Snapshot,
+    *,
+    fine: Sequence[Pivot] = (),
+    rows: pl.DataFrame | None = None,
+    as_of: datetime | None = THRUST_AS_OF,
+    last_close: float = 103.0,
+    tick: float = 0.01,
+    settings: WaveSettings | None = None,
+) -> list[Setup]:
+    found = detect_setups(
+        s,
+        finer=fine,
+        finer_provisional=None,
+        bars=bars([]) if rows is None else rows,
+        last_close=last_close,
+        atr=None,
+        tick=tick,
+        settings=settings or WaveSettings(),
+        as_of=as_of,
+    )
+    return [x for x in found if x.setup_type is SetupType.TRIANGLE_THRUST]
+
+
+def thrust_setup(direction: Direction = Direction.DOWN, **kwargs: Any) -> Setup:
+    """The long example's setup, or with `Direction.UP` the short one's."""
+    last = 103.0 if direction is Direction.DOWN else 107.0
+    s = triangle(direction, **kwargs)
+    (found,) = thrust_setups(s, last_close=last)
+    return found
+
+
+def thrust_context(**overrides: Any) -> PlanContext:
+    values: dict[str, Any] = {"as_of": THRUST_AS_OF, "last_close": 103.0}
+    values.update(overrides)
+    values.setdefault("basis", Basis(0.0, values["as_of"]))
+    return context(**values)
+
+
+def thrust_draft(setup: Setup | None = None, **ctx: Any) -> PlanDraft:
+    return draft(setup or thrust_setup(), **{"as_of": THRUST_AS_OF, "last_close": 103.0, **ctx})

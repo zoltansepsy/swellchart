@@ -3,11 +3,13 @@ import { PlanCard } from '@/features/plans/PlanCard'
 import { PlanDetails } from '@/features/plans/PlanDetails'
 import { resetStores } from '@/test/fixtures'
 import {
+  fixtureArmedThrustPlan,
   fixtureClosedPlan,
   fixtureExpiredPlan,
   fixturePlan,
   fixtureShortPlan,
   fixtureTakenPlan,
+  fixtureThrustPlan,
   seedPlanQueries,
 } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
@@ -41,4 +43,6 @@ export const Taken = meta.story({ render: () => <Frame plan={fixtureTakenPlan()}
 export const Closed = meta.story({ render: () => <Frame plan={fixtureClosedPlan()} /> })
 export const Expired = meta.story({ render: () => <Frame plan={fixtureExpiredPlan()} /> })
 export const JournalForm = meta.story({ render: () => <Frame plan={fixturePlan()} form /> })
+export const Thrust = meta.story({ render: () => <Frame plan={fixtureThrustPlan()} /> })
+export const ThrustArmed = meta.story({ render: () => <Frame plan={fixtureArmedThrustPlan()} /> })
 export const NotFound = meta.story({ render: () => <Frame /> })

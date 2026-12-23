@@ -9,7 +9,13 @@ import {
   type RulerModel,
 } from '@/features/plans/ruler'
 import type { Plan } from '@/lib/plans'
-import { allPlans, fixturePlan, fixtureShortPlan, pair } from '@/test/planFixtures'
+import {
+  allPlans,
+  fixturePlan,
+  fixtureShortPlan,
+  fixtureThrustPlan,
+  pair,
+} from '@/test/planFixtures'
 
 const x = (m: RulerModel, key: string) => m.marks.find((mark) => mark.key === key)!.x
 
@@ -85,5 +91,14 @@ describe('rulerModel', () => {
     expect(rulerModel(fixturePlan(), 1).description).toBe(
       'Risk ruler, long, loss side to profit side: liquidation ≈65,138.6 (−32.83% from entry, off scale), stop 94,950.0 (−2.09%), entry 96,980.0, target 1 101,200.0 to 101,900.0 (+4.35%), target 2 104,600.0 to 105,400.0 (+7.86%), target 3 109,900.0 to 110,800.0 (+13.32%). The liquidation is 15.7 times as far as the stop.',
     )
+  })
+})
+
+describe('rulerModel for a triangle thrust', () => {
+  it('says the entry moves and writes its single-price target once', () => {
+    const model = rulerModel(fixtureThrustPlan(), 1)
+    expect(model.description).toContain('entry 97,400.0, moving with the B–D line')
+    expect(model.description).toContain('target 1 102,000.0 (')
+    expectNoOverlap(fixtureThrustPlan())
   })
 })

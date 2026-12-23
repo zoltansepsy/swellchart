@@ -19,18 +19,21 @@ from swellchart.domain import (
     Side,
     Timeframe,
 )
+from swellchart.planner.exchange import BYBIT_BTCUSDT_PERP
 from swellchart.planner.plans import (
     Basis,
     PlanDraft,
+    PlanSizing,
     Skip,
     atr_value,
     make_plan,
     net_reward_to_risk,
     opposing,
+    order_end,
     perp_basis,
     to_tick,
 )
-from swellchart.planner.sizing import stop_price
+from swellchart.planner.sizing import SizingInputs, size_position, stop_price
 from swellchart.waves.position import Zone
 from swellchart.waves.refs import GapLevel, RawGap
 from swellchart.waves.snapshot import Snapshot
@@ -38,6 +41,7 @@ from swellchart.waves.trees import Conflict
 from tests.plan_fakes import (
     HOUR,
     T0,
+    THRUST_AS_OF,
     bars,
     context,
     draft,
@@ -47,6 +51,11 @@ from tests.plan_fakes import (
     plan,
     risk,
     snapshot,
+    thrust_context,
+    thrust_draft,
+    thrust_setup,
+    thrust_setups,
+    triangle,
 )
 
 END = T0 + 40 * HOUR
@@ -322,3 +331,57 @@ def test_the_counter_trend_warning_writes_the_patterns_name_in_words() -> None:
     )
     assert isinstance(allowed, PlanDraft)
     assert "(contracting triangle, " in allowed.warnings[0].message
+
+
+# The triangle thrust: a moving entry ------------------------------------------------------------
+
+
+def test_the_first_entry_is_rounded_outward_and_keeps_the_line() -> None:
+    long = thrust_draft()
+    assert long.entry.price.perp == 103.1  # 103.01 up to the tick
+    assert long.entry.moving is not None
+    assert long.entry.moving.tick == 0.1
+    costs = (long.entry.moving.fee_per_side, long.entry.moving.slippage)
+    assert costs == (risk().fee_per_side, risk().slippage)
+    assert long.targets[0].low.perp == 113.0
+    short = thrust_draft(thrust_setup(Direction.UP), last_close=107)
+    assert short.entry.price.perp == 106.9  # 106.99 down
+
+
+def test_the_order_expires_when_the_line_reaches_wave_e() -> None:
+    # The level is 103.01 - 0.1 an hour and the stop's level 102: 101.91 at the eleventh bar.
+    assert order_end(thrust_draft()) == THRUST_AS_OF + 11 * HOUR
+    assert thrust_draft().expires_at == THRUST_AS_OF + 20 * HOUR  # the plan's bar limit
+    flat = triangle(Direction.DOWN, [110, 100, 107, 101, 106.9, 105])
+    (setup,) = thrust_setups(flat, last_close=106)
+    made = thrust_draft(setup, last_close=106)
+    assert order_end(made) == made.expires_at == THRUST_AS_OF + 20 * HOUR
+
+
+def test_a_thrust_is_sized_at_its_first_level() -> None:
+    d = thrust_draft()
+    expected = size_position(
+        SizingInputs.from_settings(
+            risk(),
+            side=Side.LONG,
+            entry=103.1,
+            stop=d.stop.perp,
+            equity_usd=10_000,
+            funding_rate=0.0001,
+        ),
+        BYBIT_BTCUSDT_PERP,
+    )
+    assert d.sizing == PlanSizing.of(expected)
+
+
+def test_a_setup_skipped_for_reward_to_risk_can_pass_at_a_later_bar() -> None:
+    s = triangle()
+    (first,) = thrust_setups(s)
+    later = THRUST_AS_OF + 5 * HOUR
+    (then,) = thrust_setups(s, as_of=later, last_close=102.4)
+    strict = risk(min_reward_to_risk=7.0, account_equity_usd=10_000)
+    one = make_plan(first, strict, 10_000, thrust_context())
+    two = make_plan(then, strict, 10_000, thrust_context(as_of=later, last_close=102.4))
+    assert isinstance(one, Skip)
+    assert one.reason == "reward_to_risk"
+    assert isinstance(two, PlanDraft)

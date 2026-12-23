@@ -9,15 +9,15 @@ from the API (`dismiss_status`, `journal_status`). Pure functions: no I/O, no cl
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
 import polars as pl
 
-from swellchart.data.timeframes import DURATION
+from swellchart.data.timeframes import DURATION, bucket_start
 from swellchart.domain import PlanStatus, ScenarioStatus, Side
-from swellchart.planner.plans import PlanDraft
+from swellchart.planner.plans import PlanDraft, clamp_bar, draft_at, order_end
 from swellchart.waves.model import PATTERN_WAVES
 from swellchart.waves.snapshot import Snapshot
 
@@ -25,6 +25,12 @@ OPEN = (PlanStatus.PROPOSED, PlanStatus.ARMED)
 GUARDED = (PlanStatus.ARMED, PlanStatus.TAKEN)  # summed by the portfolio guard
 NOTE = "Analysis, not advice: Swellchart suggests and never places orders."
 PlanEventKind = Literal["proposed", "armed", "expired", "dismissed", "taken", "closed"]
+# Expiry reasons that are about the trade itself, not about the count that offered it: a
+# triangle thrust that ended for one of them is not planned again from another count.
+BAR_LIMIT = "bar limit reached"
+LINE_REACHED_STOP = "the B–D line reached the end of wave E"
+TARGET_FIRST = "first target reached before entry"
+SPENT = (BAR_LIMIT, LINE_REACHED_STOP, TARGET_FIRST)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +43,9 @@ class StoredPlan:
     armed_at: datetime | None
     status_changed_at: datetime | None
     status_reason: str | None
+    # A moving entry only: ts_open of the bar whose level the plan keeps. Set once, when it first
+    # stops being proposed (`frozen_bar`), and never moved.
+    entry_bar: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,19 +78,45 @@ def _wave_label(draft: PlanDraft, wave: int) -> str:
     return PATTERN_WAVES[draft.scenario.pattern][wave - 1][0]
 
 
+def frozen_bar(d: PlanDraft, at: datetime) -> datetime:
+    """ts_open of the bar a moving plan keeps when it stops being proposed at `at`: the bar that
+    reached the entry, or the bar of the change."""
+    # A microsecond back, so a bar's close (the worker's `armed_at` and status changes) means the
+    # bar that closed then; a change made mid-bar stays in its own bar.
+    return clamp_bar(d, bucket_start(at - timedelta(microseconds=1), d.timeframe))
+
+
+def level_bar(plan: StoredPlan, now: datetime) -> datetime:
+    """ts_open of the bar whose level a moving plan shows: the kept one, else the current bar."""
+    if plan.entry_bar is not None:
+        return plan.entry_bar
+    return clamp_bar(plan.draft, bucket_start(now, plan.draft.timeframe))
+
+
+def draft_now(plan: StoredPlan, now: datetime) -> PlanDraft:
+    """The plan's draft as it stands at `now`: only a moving entry differs from the stored one."""
+    if plan.draft.entry.moving is None:
+        return plan.draft
+    return draft_at(plan.draft, level_bar(plan, now))
+
+
 def _walk(plan: StoredPlan, bars: pl.DataFrame) -> tuple[datetime | None, str | None]:
     """Walk the bars after the plan was made (spot terms): the entry reached arms it, at that bar's
     close; the first target reached before it expires the plan. Entry and target in one bar: the
     entry is assumed first."""
     d = plan.draft
     long = d.side is Side.LONG
-    entry = d.entry.price.spot
-    target = d.targets[0].low.spot if long else d.targets[0].high.spot
-    rows = bars.filter(pl.col("ts_open") >= d.as_of).sort("ts_open")
+    # A moving entry's order ends with its line: a later bar cannot reach it.
+    rows = bars.filter((pl.col("ts_open") >= d.as_of) & (pl.col("ts_open") < order_end(d))).sort(
+        "ts_open"
+    )
     if "is_spike" in rows.columns:
         rows = rows.filter(~pl.col("is_spike").fill_null(False))
     limit = d.entry.kind.value == "limit"
     for ts, high, low in rows.select("ts_open", "h", "l").iter_rows():
+        m = draft_at(d, ts)  # this bar's levels: `d` itself unless the entry moves
+        entry = m.entry.price.spot
+        target = m.targets[0].low.spot if long else m.targets[0].high.spot
         if long:
             reached = low <= entry if limit else high >= entry
             hit = high >= target
@@ -91,7 +126,7 @@ def _walk(plan: StoredPlan, bars: pl.DataFrame) -> tuple[datetime | None, str | 
         if reached:
             return ts + DURATION[d.timeframe], None
         if hit:
-            return None, "first target reached before entry"
+            return None, TARGET_FIRST
     return None, None
 
 
@@ -118,6 +153,16 @@ def _scenario_reason(
     return None
 
 
+def _line_reason(d: PlanDraft, as_of: datetime) -> str | None:
+    """The reason a still-waiting moving order ends before the plan's bar limit, or at it."""
+    moving = d.entry.moving
+    if moving is None or as_of < order_end(d):
+        return None
+    level, stop = moving.line.level(order_end(d)), d.invalidation.spot
+    beyond = level > stop if moving.line.up else level < stop
+    return None if beyond else LINE_REACHED_STOP
+
+
 def advance(
     plan: StoredPlan,
     scenario: Snapshot | None,
@@ -136,8 +181,11 @@ def advance(
         armed_at, reason = _walk(plan, bars)
     if reason is None:
         reason = _scenario_reason(plan, scenario, ended)
+    # The line's end is about the waiting order only, not one whose entry was reached.
+    if reason is None and plan.status is PlanStatus.PROPOSED and armed_at is None:
+        reason = _line_reason(plan.draft, as_of)
     if reason is None and as_of >= plan.draft.expires_at:
-        reason = "bar limit reached"
+        reason = BAR_LIMIT
     if reason is not None:
         return Advance(plan, PlanStatus.EXPIRED, armed_at, reason)
     if armed_at is not None:
@@ -164,9 +212,19 @@ def journal_status(status: PlanStatus, *, taken: bool, exit_price: float | None)
     return status
 
 
-def management_hints(side: Side) -> list[str]:
+def management_hints(side: Side, *, moving: bool = False) -> list[str]:
+    """`moving`: the entry still moves (a proposed triangle thrust), so the order has to."""
     extreme = "lows" if side is Side.LONG else "highs"
+    before = (
+        [
+            "Until it fills, move the order to the new entry at every bar close. "
+            "Size, stop and leverage stay the same."
+        ]
+        if moving
+        else []
+    )
     return [
+        *before,
         "Take 30–50% at the first target and move the stop to break-even.",
         f"Trail the stop behind the lower-degree wave 4 {extreme}.",
     ]

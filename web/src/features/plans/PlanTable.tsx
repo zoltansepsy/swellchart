@@ -1,3 +1,5 @@
+import { TrendingDown, TrendingUp } from 'lucide-react'
+
 import {
   Table,
   TableBody,
@@ -8,6 +10,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { decimalsOf, expiryShort, formatShare, nearEdge, planTitle } from '@/features/plans/format'
+import { lineView } from '@/features/plans/line'
 import { PlanStatusBadge, SideBadge } from '@/features/plans/parts'
 import { useNow } from '@/features/plans/useNow'
 import { formatPrice } from '@/lib/format'
@@ -48,6 +51,8 @@ export function PlanTable({
           const decimals = decimalsOf(plan.instrument, instruments)
           const selected = selectedId === String(plan.id)
           const target = plan.targets[0]
+          // The line only moves toward the stop: down for a long.
+          const Moves = plan.side === 'long' ? TrendingDown : TrendingUp
           const numbers = [
             formatPrice(plan.entry.price.perp, decimals),
             formatPrice(plan.stop.price.perp, decimals),
@@ -80,7 +85,15 @@ export function PlanTable({
               </TableCell>
               {numbers.map((value, i) => (
                 <TableCell key={i} className="price py-1.5 text-right">
-                  {value}
+                  {i === 0 && lineView(plan)?.moving ? (
+                    <span className="inline-flex items-center justify-end gap-1">
+                      <Moves aria-hidden className="size-3.5 text-muted-foreground" />
+                      {value}
+                      <span className="sr-only">, moves every bar</span>
+                    </span>
+                  ) : (
+                    value
+                  )}
                 </TableCell>
               ))}
               <TableCell className="py-1.5">{expiryShort(plan, now)}</TableCell>
