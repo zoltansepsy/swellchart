@@ -324,7 +324,10 @@ class _PgSession:
             "where instrument_id = %s and tf = %s and ts_open >= %s and ts_open < %s",
             [instrument_id, tf.value, start, end],
         ).fetchone()
-        return None if row is None or row[0] is None else (row[0], row[1])
+        if row is None or row[0] is None:
+            return None
+        # In the session's zone, adding a duration to them would be wall-clock arithmetic.
+        return row[0].astimezone(UTC), row[1].astimezone(UTC)
 
     def missing_minutes(self, instrument_id: int, start: datetime, end: datetime) -> list[datetime]:
         # The range is repeated inside: only it lets the planner skip the other months' partitions.

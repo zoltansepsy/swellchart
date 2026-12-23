@@ -73,3 +73,23 @@ def test_a_full_window_returns_no_rows(pool: ConnectionPool, inst: Instrument) -
         assert s.missing_minutes(inst.id, T0, end) == []
         assert traffic.total_rows() == 0
         raise psycopg.Rollback
+
+
+def test_the_hole_check_of_a_full_window_reads_next_to_nothing(
+    pool: ConnectionPool,  # noqa: F811
+    inst: Instrument,  # noqa: F811
+) -> None:
+    """Through the service: reading the 4,320 bars back again fails here."""
+    assert URL is not None
+    end = T0 + timedelta(hours=72)
+    settings_ = AnalysisSettings().data.model_copy(update={"hole_check_instruments": [inst.key]})
+    with PostgresCandleStore(pool).session() as s:
+        s.upsert(inst.id, Timeframe.M1, flat_bars(T0, 72 * 60))
+    traffic = Traffic()
+    with traffic_pool(URL, traffic) as counted:
+        service = CandleService(PostgresCandleStore(counted), settings_)
+        result = service.repair_holes(inst, T0, end, None, now=end)
+    assert result.holes == []
+    assert 0 < traffic.total_rows() <= 10, traffic.rows
+    with pool.connection() as conn:
+        conn.execute("delete from candle where instrument_id = %s", [inst.id])

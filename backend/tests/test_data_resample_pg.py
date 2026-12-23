@@ -23,7 +23,7 @@ from swellchart.data.frame import CANDLE_SCHEMA, Instrument
 from swellchart.data.quality import SPIKE_HISTORY_BARS
 from swellchart.data.resample import resample
 from swellchart.data.service import CandleService
-from swellchart.data.store import CandleSession, PostgresCandleStore
+from swellchart.data.store import CandleSession, PostgresCandleStore, _PgSession
 from swellchart.data.timeframes import ORDER, bucket_end, bucket_start, higher_timeframes
 from swellchart.domain import InstrumentKind, Timeframe
 from swellchart.settings import DataSettings
@@ -306,6 +306,68 @@ def test_a_rebuilt_week_reads_no_minutes(
         for tf, frame in kept.items():
             assert frame.height > 0
             assert frame.equals(_stored(pool, instrument, tf)), tf
+
+
+def test_a_delete_during_a_rebuild_rolls_the_week_back(
+    pool: ConnectionPool, inst: Instrument, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delete that takes no lock, just after the 15m bars are written."""
+    week = datetime(2026, 11, 16, tzinfo=UTC)
+    end = week + timedelta(days=7)
+    store = PostgresCandleStore(pool)
+    service = CandleService(store, DataSettings())
+    with store.session() as s:
+        s.upsert(inst.id, Timeframe.M1, _market(week, 2 * 24 * 60, 7))
+    service.rebuild(inst, week, end)
+    kept = {tf: _stored(pool, inst, tf) for tf in ORDER[1:]}
+    replace_range = _PgSession.replace_range
+
+    def replace_then_delete(
+        self: _PgSession,
+        instrument_id: int,
+        tf: Timeframe,
+        lo: datetime,
+        hi: datetime,
+        bars: pl.DataFrame,
+    ) -> None:
+        replace_range(self, instrument_id, tf, lo, hi, bars)
+        if tf is Timeframe.M15:
+            _drop_minutes(pool, inst, week, end)
+
+    monkeypatch.setattr(_PgSession, "replace_range", replace_then_delete)
+    with pytest.raises(RuntimeError, match="changed while it was rebuilt"):
+        service.rebuild(inst, week, end)
+    assert _stored(pool, inst, Timeframe.M1).is_empty()
+    for tf, frame in kept.items():
+        assert frame.height > 0
+        assert frame.equals(_stored(pool, inst, tf)), tf
+    with pool.connection() as conn:
+        conn.execute("delete from candle where instrument_id = %s", [inst.id])
+
+
+def test_a_rebuild_does_not_depend_on_the_session_time_zone(
+    pool: ConnectionPool, inst: Instrument
+) -> None:
+    """The last minute left is the one before Budapest's clocks go back, and the higher bars of
+    the minutes after it (archived) must stay."""
+    assert URL is not None
+    week = datetime(2026, 10, 19, tzinfo=UTC)
+    end = week + timedelta(days=7)
+    cut = datetime(2026, 10, 25, 1, 0, tzinfo=UTC)
+    store = PostgresCandleStore(pool)
+    with store.session() as s:
+        s.upsert(inst.id, Timeframe.M1, _market(week, 7 * 24 * 60, 9))
+    CandleService(store, DataSettings()).rebuild(inst, week, end)
+    _drop_minutes(pool, inst, cut, end)
+    CandleService(store, DataSettings()).rebuild(inst, week, end)
+    want = {tf: _stored(pool, inst, tf) for tf in ORDER[1:]}
+    budapest = {"options": "-c timezone=Europe/Budapest"}
+    with ConnectionPool(URL, min_size=1, max_size=1, kwargs=budapest, open=True) as local:
+        CandleService(PostgresCandleStore(local), DataSettings()).rebuild(inst, week, end)
+    for tf, frame in want.items():
+        assert frame.equals(_stored(pool, inst, tf)), tf
+    with pool.connection() as conn:
+        conn.execute("delete from candle where instrument_id = %s", [inst.id])
 
 
 @pytest.mark.parametrize(

@@ -438,6 +438,13 @@ class CandleService:
                         continue
                     part = s.resampled(instrument.id, tf, higher, lo, hi)
                     s.replace_range(instrument.id, higher, lo, hi, part)
+                # Each query above saw its own snapshot. The lock keeps the service's writers out,
+                # not a delete by hand: then roll the week back, not replace bars from what is left.
+                if s.bar_bounds(instrument.id, tf, week, week_end) != bounds:
+                    raise RuntimeError(
+                        f"{instrument.key}: the {tf.value} bars of the week of {week.date()} "
+                        "changed while it was rebuilt; nothing of that week was written"
+                    )
             weeks += 1
             week = week_end
         return weeks

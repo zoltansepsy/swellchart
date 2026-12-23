@@ -6,7 +6,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
 ## 2026-12-23 · Hole checks and rebuilds read little; the caches wait (#75, part 2)
 
 - **The hole check asks for the missing minutes** (`CandleSession.missing_minutes`) instead of reading 72 hours of
-  bars. A window without a hole returns no rows.
+  bars. For a market that never closes, a window without a hole returns
+  no rows; with closed hours the query returns every closed minute (about 2,900 for a CME weekend) and Python drops
+  them.
 - **`rebuild` builds its bars with the live path's query**, so both give the same bars to the last bit (volume
   included), and it no longer reads a week's 1m bars back. An older-history load runs through it.
 - **The caches and digests are postponed** (the analysis windows, gap fills' minutes, stored counts, search state,
