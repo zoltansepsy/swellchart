@@ -19,7 +19,14 @@ import pytest
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from swellchart.alerts.model import AlertDraft, Delivery, Fire, NotLinked, Rearm
+from swellchart.alerts.model import (
+    FEED_STALE_GRACE,
+    AlertDraft,
+    Delivery,
+    Fire,
+    NotLinked,
+    Rearm,
+)
 from swellchart.alerts.store import PostgresAlertStore
 from swellchart.domain import AlertReason, AlertStatus, AlertType
 
@@ -453,6 +460,19 @@ def test_a_flapping_feed_is_held_to_one_of_each_a_window(world: World) -> None:
     assert deliver(30) == []
     state(31, AlertType.FEED_STALE)
     assert deliver(31) == ["feed_stale"]
+
+
+def test_a_gap_shorter_than_the_grace_sends_nothing(world: World) -> None:
+    world.link(world.admin, 5001)
+    for kind, at, deliver in (
+        (AlertType.FEED_STALE, NOW, NOW + FEED_STALE_GRACE),
+        (AlertType.FEED_RECOVERED, NOW + timedelta(seconds=28), NOW + timedelta(seconds=28)),
+    ):
+        e = world.event("health")
+        d = draft(world.admin, key=kind.value, event_id=e, ref_id="F", type=kind)
+        world.store.commit_events([e], [replace(d, deliver_after=deliver)], at)
+    assert world.store.claim_due(NOW + timedelta(minutes=10), 10) == []
+    assert statuses(world, world.admin) == [("suppressed", "duplicate")] * 2
 
 
 def test_proximity_fired_comes_with_each_users_settings(world: World) -> None:

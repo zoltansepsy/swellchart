@@ -23,6 +23,8 @@ DONE_GRACE = timedelta(minutes=30)  # how long a handled event's marker is kept
 PAUSE_MAX_AGE = timedelta(hours=6)  # an alert paused by a stale feed longer than this is dropped
 CLAIM_TIMEOUT = timedelta(minutes=2)  # a claim older than this was left by a crash
 TEST_ALERT_INTERVAL = timedelta(minutes=1)
+# "Feed stale" waits this long: a short gap, such as two refused polls, ends before it is sent.
+FEED_STALE_GRACE = timedelta(minutes=2)
 FEED_ALERTS = (AlertType.FEED_STALE, AlertType.FEED_RECOVERED)
 UNHELD_ALERTS = (*FEED_ALERTS, AlertType.TEST)  # quiet hours never hold these
 RETRY_DELAYS = (

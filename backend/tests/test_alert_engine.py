@@ -11,7 +11,7 @@ import pytest
 from psycopg import OperationalError, errors
 
 from swellchart.alerts.engine import AlertEngine
-from swellchart.alerts.model import AlertDraft, CommitResult, Delivery
+from swellchart.alerts.model import FEED_STALE_GRACE, AlertDraft, CommitResult, Delivery
 from swellchart.alerts.sources import PlanBrief
 from swellchart.domain import AlertReason, AlertStatus, PlanStatus
 from swellchart.settings import AnalysisSettings
@@ -114,7 +114,8 @@ def test_quiet_hours_hold_and_urgent_ignores_them(store: MemoryAlertStore) -> No
         (AlertReason.QUIET_HOURS, NOW.replace(hour=14, minute=0))
     ]
     urgent = store.rows[-1]
-    assert (urgent.draft.user_id, urgent.deliver_after, urgent.reason) == (ADMIN_ID, NOW, None)
+    soon = NOW + FEED_STALE_GRACE  # not held until 14:00: only the grace every "stale" waits
+    assert (urgent.draft.user_id, urgent.deliver_after, urgent.reason) == (ADMIN_ID, soon, None)
 
 
 def test_running_again_adds_nothing(store: MemoryAlertStore) -> None:
@@ -261,19 +262,22 @@ def test_a_flapping_feed_sends_one_of_each_a_window_and_ends_on_the_last_state(
 
     for minute in range(0, 61, 1):
         step(minute, {0: "stale", 5: "live"}.get(minute % 10))
+    # "Stale" goes out 2 minutes after its event, and the 30-minute window of the next one runs
+    # from then: 2 + 30 = 32. The one of minute 60 waits until 62.
     assert sent == [
-        (0, "stale"),
+        (2, "stale"),
         (5, "recovered"),
-        (30, "stale"),
+        (32, "stale"),
         (35, "recovered"),
-        (60, "stale"),
     ]
     sent.clear()
-    # It stays down: the admin's last message says so.
+    # It stays down.
     step(62, None)
-    assert sent == []
+    assert sent == [(62, "stale")]
+    sent.clear()
     step(70, "stale")
-    assert sent == []  # already told at minute 60
+    step(72, None)
+    assert sent == []  # already told at minute 62
 
 
 def test_an_outage_right_after_a_recovery_is_delivered_later(store: MemoryAlertStore) -> None:
@@ -294,8 +298,42 @@ def test_an_outage_right_after_a_recovery_is_delivered_later(store: MemoryAlertS
         store.events.append(replace(health_event(event_id, status), ts=at(minute)))
         engine(store).run(at(minute))
         deliver(minute)
-    assert deliver(29) == []
-    assert deliver(30) == ["feed_stale"]
+        if status == "stale" and minute == 0:
+            assert deliver(2) == ["feed_stale"]  # after the grace
+    assert deliver(31) == []
+    assert deliver(32) == ["feed_stale"]  # the window after the message of minute 2
+
+
+def admin_messages(store: MemoryAlertStore, events: dict[int, str], until: int) -> list[str]:
+    """Runs the engine and the sender every 4 seconds; `events` by second. Returns what the
+    admin was sent, as "second type"."""
+    sent: list[str] = []
+    for second in range(0, until, 4):
+        at = NOW + timedelta(seconds=second)
+        if status := events.get(second):
+            store.events.append(replace(health_event(second + 1, status), ts=at))
+            engine(store).run(at)
+        for claimed in store.claim_due(at, 100):
+            if claimed.user_id != ADMIN_ID:
+                continue
+            sent += [f"{second} {a.type.value}" for a in claimed.alerts]
+            ids = tuple(a.id for a in claimed.alerts)
+            store.finish([Delivery(ADMIN_ID, claimed.chat_id, ids, "sent")], at)
+    return sent
+
+
+def test_a_short_gap_sends_nothing(store: MemoryAlertStore) -> None:
+    assert admin_messages(store, {0: "stale", 28: "live"}, until=600) == []
+    assert statuses(store, ADMIN_ID) == [SUPPRESSED, SUPPRESSED]
+
+
+def test_an_outage_is_reported_after_the_grace_and_then_its_end(store: MemoryAlertStore) -> None:
+    sent = admin_messages(store, {0: "stale", 180: "live"}, until=600)
+    assert sent == ["120 feed_stale", "180 feed_recovered"]
+
+
+def test_live_again_is_no_news_without_a_stale_message(store: MemoryAlertStore) -> None:
+    assert admin_messages(store, {0: "live"}, until=600) == []
 
 
 def test_a_lookup_the_database_refuses_is_retried_and_holds_up_nothing(
