@@ -47,7 +47,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A start never throws in the web.** It ends as started, already active, unknown or refused, and the dialog stays open for
   all but the first.
 - **No closed trade** gives no total, worst drop or result ("—") and says that there are no rates.
-- **Bundle:** BUNDLE
+- **Bundle:** the main chunk grows from 938.6 to 941.6 kB (293.1 to 293.9 kB gzip). The screens load on demand: list 11.4 kB,
+  run 8.5 kB, report 35.2 kB, calibration 18.0 kB.
 
 ## 2026-12-23 · CME data 8 hours late, Bitcoin only (#80)
 
