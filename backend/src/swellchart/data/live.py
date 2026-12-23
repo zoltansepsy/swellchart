@@ -124,19 +124,29 @@ class CryptoFeed:
         self._clock = clock
         self._sleep = sleep
         self._spread = spread
+        # Retries only after a minute that worked: during a long refusal or a ban, one call a
+        # minute. A new worker counts as having worked.
+        self._last_poll_worked = True
         # Where the last repair gave up: the next one starts after it. In memory only, so a
         # restart begins with the oldest again.
         self._holes_after: datetime | None = None
 
     def poll(self, now: datetime) -> PollReport:
         """One minute's poll. A transient refusal is tried again, at most twice and not late in
-        the minute; any other error is raised at once."""
+        the minute, unless the previous minute's poll failed too; any other error is raised at
+        once."""
+        waits = list(RETRY_WAITS) if self._last_poll_worked else []
+        self._last_poll_worked = False
+        report = self._poll_with_retries(now, waits)
+        self._last_poll_worked = True
+        return report
+
+    def _poll_with_retries(self, now: datetime, waits: list[tuple[float, float]]) -> PollReport:
         inst = self.instrument
         # Read before the first try: bars a failed try stored still revive the feed.
         last = self._reader.latest_bar(inst.id, Timeframe.M1)
         prev_close = None if last is None else last.ts_open + CADENCE
         started = self._clock()
-        waits = list(RETRY_WAITS)
         while True:
             try:
                 return self._poll_once(now, prev_close)
@@ -228,9 +238,7 @@ class CryptoFeed:
             self._sink.submit_result(ingest, now)
         if repaired.holes:
             log.info("%s: %d hole ranges remain", self.instrument.key, len(repaired.holes))
-        for rng, error in repaired.failures:
-            if error is repaired.failure:  # raised below, and logged by the job
-                continue
+        for rng, error in repaired.failures:  # the job logs the raised one without its range
             level = logging.WARNING if isinstance(error, FeedUnavailable) else logging.ERROR
             log.log(level, "%s: %s to %s: %s", self.instrument.key, rng.start, rng.end, error)
         if repaired.failure is not None:

@@ -262,7 +262,7 @@ def test_repair_logs_every_failed_range_and_raises_the_permanent_error(
     with caplog.at_level("WARNING"), pytest.raises(FeedError, match="bad symbol"):
         feed.repair(NOW)
     logged = [(r.levelname, r.getMessage().rsplit(": ", 1)[1]) for r in caplog.records]
-    assert logged == [("WARNING", "busy"), ("ERROR", "bad request")]
+    assert logged == [("WARNING", "busy"), ("ERROR", "bad symbol"), ("ERROR", "bad request")]
 
 
 def test_a_repair_that_gave_up_starts_the_next_one_after_it(
@@ -414,6 +414,25 @@ def test_the_third_refusal_is_raised() -> None:
     assert exchange.calls == 3
     assert len(clock.waits) == 2
     assert sum(clock.waits) <= 20
+
+
+def test_a_second_refused_minute_is_tried_only_once() -> None:
+    rig, exchange, clock = retrying(100)
+    feed = rig.feeds[BYBIT.key]
+    for minute, calls in ((0, 3), (1, 4), (2, 5)):
+        clock.now = NOW + minute * MIN
+        with pytest.raises(FeedUnavailable):
+            feed.poll(clock.now)
+        assert exchange.calls == calls
+    assert len(clock.waits) == 2
+
+    exchange.failures = 0
+    clock.now = NOW + 3 * MIN
+    feed.poll(clock.now)
+    exchange.failures, before = 1, exchange.calls
+    clock.now = NOW + 4 * MIN
+    feed.poll(clock.now)  # a minute that worked allows retries again
+    assert exchange.calls == before + 2
 
 
 def test_no_try_starts_late_in_the_minute(monkeypatch: pytest.MonkeyPatch) -> None:
