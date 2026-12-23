@@ -1,8 +1,9 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Wallet } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 
 import { useLayout } from '@/app/layout'
+import { useAccountConnected } from '@/features/account/queries'
 import { useMe } from '@/features/auth/me'
 import { cn } from '@/lib/utils'
 import { AccountSection } from './AccountSection'
@@ -25,6 +26,7 @@ const WatchedInstrumentsSection = lazy(() =>
 const MembersSection = lazy(() =>
   import('./MembersSection').then((m) => ({ default: m.MembersSection })),
 )
+const BybitSection = lazy(() => import('./BybitSection').then((m) => ({ default: m.BybitSection })))
 
 function SectionBody({ id }: { id: SectionId }) {
   switch (id) {
@@ -67,6 +69,8 @@ function SectionBody({ id }: { id: SectionId }) {
       return <FollowedInstrumentsSection />
     case 'telegram':
       return <TelegramSection />
+    case 'bybit':
+      return <BybitSection />
     case 'analysis':
       return <AnalysisSection />
     case 'watched':
@@ -157,12 +161,27 @@ function PhoneList({ sections, who }: { sections: Section[]; who: string | null 
     { title: 'Your settings', items: sections.filter((s) => s.group === 'personal') },
     { title: 'Admin', items: sections.filter((s) => s.group === 'admin') },
   ].filter((g) => g.items.length > 0)
+  const connected = useAccountConnected()
   return (
     <div className="flex flex-col gap-4 p-4">
       <header className="flex flex-col gap-0.5">
         <h1 className="text-xl font-semibold">Settings</h1>
         {who && <p className="text-sm text-muted-foreground">Signed in as {who}</p>}
       </header>
+      {connected && (
+        // The way to the account screen on a phone: the tab bar keeps its places.
+        <Link
+          to="/account"
+          className="flex min-h-14 items-center gap-3 rounded-lg border bg-card px-3 py-2"
+        >
+          <Wallet className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="text-sm font-medium">Bybit account</span>
+            <span className="text-xs text-muted-foreground">Your equity, positions and fills</span>
+          </span>
+          <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+        </Link>
+      )}
       {groups.map((group) => (
         <section key={group.title} aria-label={group.title} className="flex flex-col gap-1.5">
           <h2 className="px-1 text-xs text-muted-foreground">{group.title}</h2>

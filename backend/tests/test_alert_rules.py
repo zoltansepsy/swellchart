@@ -335,24 +335,29 @@ def test_each_account_alert_reaches_its_member_only(
 def test_account_links_and_what_makes_no_alert() -> None:
     ctx = account_context()
     [d] = drafts_for_events([account_event("no_stop", **POSITION)], ctx)
-    assert (d.ref_id, d.link) == ("BTCUSDT:0", "http://app.test/chart?instrument=" + quote(BYBIT))
+    assert (d.ref_id, d.link) == ("BTCUSDT:0", "http://app.test/account")
     [d] = drafts_for_events([account_event("margin_mode", mode="portfolio")], ctx)
-    assert d.link == "http://app.test/settings"
+    assert d.link == "http://app.test/account"
+    for kind, payload in (
+        ("status", {"status": "blocked", "reason": "ip_mismatch", "key_version": 1}),
+        ("key_expiry", {"days": 7, "expires_at": (NOW + timedelta(days=5)).isoformat()}),
+        ("sync_failing", {"since": NOW.isoformat(), "reason": "unavailable"}),
+    ):
+        [d] = drafts_for_events([account_event(kind, **payload)], ctx)
+        assert d.link == "http://app.test/settings/bybit", kind
     for silent in (
         account_event("status", status="failing", reason="unavailable", key_version=1),
         account_event("status", status="ok", reason=None, key_version=1),
         account_event("position", change="opened", symbol="BTCUSDT", position_idx=0),
         account_event("execution", count=1, symbols=["BTCUSDT"]),
         account_event("disconnected"),
-        # Only a position on the plan instrument is warned about for its missing stop.
-        account_event("no_stop", **POSITION | {"instrument_id": None, "symbol": "DOGEUSDT"}),
-        account_event("no_stop", **POSITION | {"instrument_id": BINANCE.id}),
     ):
         assert drafts_for_events([silent], ctx) == [], silent.payload
     # Near liquidation is for any symbol.
     other = POSITION | {"instrument_id": None, "symbol": "DOGEUSDT", "mark": "1.1", "liq": "1"}
     [d] = drafts_for_events([account_event("near_liquidation", **other)], ctx)
     assert "mark price 1.1 is 10.0% from the liquidation price 1." in d.message
+    assert d.link == "http://app.test/account"
     # The key alert goes even when the member's settings no longer validate.
     broken = context([recipient(broken=True)])
     refused = account_event("status", status="stopped", reason="key_expired", key_version=1)
@@ -362,6 +367,20 @@ def test_account_links_and_what_makes_no_alert() -> None:
 
 def test_every_reason_has_a_sentence() -> None:
     assert set(messages.ACCOUNT_REASONS) == set(AccountReason)
+
+
+@pytest.mark.parametrize(
+    ("reason", "said"),
+    [
+        (AccountReason.THIRD_PARTY_KEY, "keep “API Transaction” as its use"),
+        (AccountReason.KEY_REJECTED, "Only accounts at bybit.com can be connected"),
+        (AccountReason.KEY_REJECTED, "If you no longer have the secret, make a new key"),
+        (AccountReason.MISSING_PERMISSION, "something Swellchart needs"),
+        (AccountReason.MISSING_PERMISSION, "tell your admin"),
+    ],
+)
+def test_a_refused_key_says_what_to_do_differently(reason: AccountReason, said: str) -> None:
+    assert said in messages.ACCOUNT_REASONS[reason]
 
 
 def test_a_trailing_stop_is_named() -> None:
@@ -431,3 +450,57 @@ def test_the_stale_text_says_what_delay_is_normal() -> None:
     old = replace(e, payload={**e.payload, "last_bar_close": "2026-12-21T12:58:00+00:00"})
     [d] = drafts_for_events([old], ctx)
     assert "No bar since 21 Dec 12:58 UTC." in d.message
+
+
+SWITCHED: list[tuple[str, str, dict[str, Any]]] = [
+    ("account_sync_failing", "sync_failing", {"since": NOW.isoformat(), "reason": "unavailable"}),
+    ("account_margin_mode", "margin_mode", {"mode": "cross"}),
+    ("position_no_stop", "no_stop", POSITION),
+    ("position_near_liquidation", "near_liquidation", POSITION | {"mark": "41000", "liq": "40000"}),
+]
+
+
+@pytest.mark.parametrize(("switch", "kind", "payload"), SWITCHED)
+def test_each_account_switch_turns_its_alert_off(
+    switch: str, kind: str, payload: dict[str, Any]
+) -> None:
+    on = account_context(**{switch: True})
+    assert len(drafts_for_events([account_event(kind, **payload)], on)) == 1
+    off = account_context(**{switch: False})
+    assert drafts_for_events([account_event(kind, **payload)], off) == []
+
+
+def test_the_key_alerts_cannot_be_switched_off() -> None:
+    ctx = account_context(
+        account_sync_failing=False,
+        account_margin_mode=False,
+        position_no_stop=False,
+        position_no_stop_other_symbols=False,
+        position_near_liquidation=False,
+    )
+    for kind, payload in (
+        ("status", {"status": "stopped", "reason": "key_rejected", "key_version": 1}),
+        ("key_expiry", {"days": 1, "expires_at": (NOW + timedelta(hours=5)).isoformat()}),
+    ):
+        assert len(drafts_for_events([account_event(kind, **payload)], ctx)) == 1, kind
+
+
+@pytest.mark.parametrize("instrument_id", [None, BINANCE.id])
+def test_a_missing_stop_on_another_market_has_its_own_switch(instrument_id: int | None) -> None:
+    """A market Swellchart does not have, and one plans are not made on."""
+    e = account_event(
+        "no_stop", **POSITION | {"instrument_id": instrument_id, "symbol": "DOGEUSDT"}
+    )
+    assert drafts_for_events([e], account_context()) == []
+    [d] = drafts_for_events([e], account_context(position_no_stop_other_symbols=True))
+    assert d.link == "http://app.test/account"
+    off = account_context(position_no_stop=False, position_no_stop_other_symbols=True)
+    assert drafts_for_events([e], off) == []
+
+
+def test_near_liquidation_ignores_quiet_hours_but_obeys_its_switch() -> None:
+    e = account_event("near_liquidation", **POSITION | {"mark": "41000", "liq": "40000"})
+    [d] = drafts_for_events([e], account_context(**ALWAYS_ON))
+    assert not d.held
+    off = account_context(**ALWAYS_ON, position_near_liquidation=False)
+    assert drafts_for_events([e], off) == []

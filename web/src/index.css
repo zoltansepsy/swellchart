@@ -124,3 +124,11 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+/*
+ * Masks a secret that is typed into a text field. Not a password field: a browser offers to store
+ * those, and this value must not be kept.
+ */
+@utility secret-text {
+  -webkit-text-security: disc;
+}

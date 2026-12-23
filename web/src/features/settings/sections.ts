@@ -10,6 +10,7 @@ import {
   Star,
   UserRound,
   Users,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -24,6 +25,7 @@ export type SectionId =
   | 'display'
   | 'instruments'
   | 'telegram'
+  | 'bybit'
   | 'analysis'
   | 'watched'
   | 'members'
@@ -92,6 +94,13 @@ export const SECTIONS: readonly Section[] = [
     group: 'personal',
     description: 'Where alerts are sent',
     icon: Send,
+  },
+  {
+    id: 'bybit',
+    label: 'Bybit connection',
+    group: 'personal',
+    description: 'Read your equity, positions and fills',
+    icon: Wallet,
   },
   {
     id: 'analysis',

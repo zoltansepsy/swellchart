@@ -60,6 +60,23 @@ describe('startEventFeed', () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.plans })
   })
 
+  it('refreshes the Bybit account for an account event and leaves it out of the tray', () => {
+    const { queryClient, channels, state } = setup()
+    const spy = vi.spyOn(queryClient, 'invalidateQueries')
+    channels[0]!.onRow({
+      id: 9,
+      ts: '2026-12-21T14:00:00Z',
+      type: 'account',
+      ref_id: null,
+      user_id: 'u',
+      payload: { kind: 'execution', count: 1 },
+    })
+    expect(state().events).toHaveLength(0)
+    expect(state().unread).toBe(0)
+    vi.advanceTimersByTime(250)
+    expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.account })
+  })
+
   it('patches the cached feed status at once for a health event', () => {
     const { queryClient, channels } = setup()
     const cached = () =>

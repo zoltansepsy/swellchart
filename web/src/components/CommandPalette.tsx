@@ -3,7 +3,7 @@ import { Check } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 
-import { SCREENS } from '@/app/nav'
+import { useScreens } from '@/app/useScreens'
 import {
   Command,
   CommandDialog,
@@ -36,6 +36,7 @@ export function CommandPalette() {
   const setOpen = useUi((s) => s.setPaletteOpen)
   const navigate = useNavigate()
   const returnFocus = useReturnFocus(open)
+  const screens = useScreens()
   const instrument = useUi((s) => s.instrument)
   const showGaps = useUi((s) => s.showGaps)
   const showFvgs = useUi((s) => s.showFvgs)
@@ -154,7 +155,7 @@ export function CommandPalette() {
             </CommandItem>
           </CommandGroup>
           <CommandGroup heading="Screens">
-            {SCREENS.map(({ path, label, icon: Icon }) => (
+            {screens.map(({ path, label, icon: Icon }) => (
               <CommandItem key={path} onSelect={() => run(() => void navigate(path))}>
                 <Icon aria-hidden />
                 {label}

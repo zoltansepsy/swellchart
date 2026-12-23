@@ -36,7 +36,12 @@
       "gap_proximity": true,
       "minor_gaps": false,
       "daily_brief": false,
-      "daily_brief_time": "08:00"
+      "daily_brief_time": "08:00",
+      "account_sync_failing": true,
+      "account_margin_mode": true,
+      "position_no_stop": true,
+      "position_no_stop_other_symbols": false,
+      "position_near_liquidation": true
     },
     "display": {
       "show_minor_gaps": false

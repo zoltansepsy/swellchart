@@ -5,6 +5,7 @@ import {
   FlaskConical,
   Layers,
   ListChecks,
+  Wallet,
   Waves,
   type LucideIcon,
 } from 'lucide-react'
@@ -16,7 +17,15 @@ import { describePlanEvent } from '@/lib/plans'
 import { queryKeys } from '@/lib/queryKeys'
 import type { SelectionKind } from '@/stores/ui'
 
-export const EVENT_TYPES = ['scenario', 'gap', 'plan', 'alert', 'health', 'backtest'] as const
+export const EVENT_TYPES = [
+  'scenario',
+  'gap',
+  'plan',
+  'alert',
+  'health',
+  'backtest',
+  'account',
+] as const
 export type EventType = (typeof EVENT_TYPES)[number]
 
 /** A row of the `event` table, as Realtime delivers it. */
@@ -59,6 +68,7 @@ export const EVENT_INVALIDATES: Record<EventType, readonly QueryKey[]> = {
     [...queryKeys.backtests, 'run'],
     [...queryKeys.calibration, 'fits'],
   ],
+  account: [queryKeys.account],
 }
 
 export const EVENT_META: Record<
@@ -71,10 +81,16 @@ export const EVENT_META: Record<
   alert: { label: 'Alert', icon: Bell, selects: null },
   health: { label: 'Data feed', icon: Activity, selects: null },
   backtest: { label: 'Backtest', icon: FlaskConical, selects: null },
+  account: { label: 'Bybit account', icon: Wallet, selects: null },
 }
 
-/** Whether an event is listed in the tray. Every type is, but a backtest's steps on the way. */
+/**
+ * Whether an event is listed in the notification tray. Every type is, but a backtest's steps on
+ * the way, and account events: every fill and position change is one, and the ones that matter
+ * arrive as alerts too.
+ */
 export function inTray(row: EventRow): boolean {
+  if (row.type === 'account') return false
   return row.type !== 'backtest' || isTrayBacktestEvent(row.payload)
 }
 

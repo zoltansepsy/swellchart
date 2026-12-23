@@ -240,15 +240,18 @@ it. If a later-numbered migration is already in the database, `supabase db push`
    value in the worker's variables and your password manager, the public value in the API's, with
    `WORKER_OUTBOUND_IPS`.
 3. Deploy the worker first (its log says `Bybit account sync on, directly` or `on, through the relay`), then the API.
-4. At Bybit, create a **system-generated** API key: **Read-Only**, bound to every address of step 1,
+4. At Bybit (bybit.com only: accounts on its regional sites cannot be connected), create a
+   **system-generated** API key with **API Transaction** as its use: **Read-Only**, bound to every
+   address of step 1,
    with reading of orders and positions of the unified account and nothing else. No withdrawal, no
    transfers.
-5. Connect it: `uv run swellchart-admin bybit connect <user id>` with the API's `DATABASE_URL` and
-   public key (the Settings screen comes with #37).
-6. Within a minute `uv run swellchart-admin bybit status <user id>` says `ok`, with every check
-   passed. `missing_permission`: the worker's log names the refused path; add only the matching read
-   permission. A `problem:` line about the fee rate: the same, the log names the path. `relay_down`: the worker's log
-   says why (`Bybit relay down: …`).
+5. Connect it in the web app: Settings › Bybit connection. (Without the web app:
+   `uv run swellchart-admin bybit connect <user id>` with the API's `DATABASE_URL` and public key.)
+6. Within a minute the section says Connected, with every check passed
+   (`uv run swellchart-admin bybit status <user id>` says the same). `missing_permission`: the
+   worker's log names the refused path; add only the matching read permission. A `problem:` line
+   about the fee rate in `bybit status`: the same, the log names the path. `relay_down`: the
+   worker's log says why (`Bybit relay down: …`).
 
 ### A key that can do too much, and switching off
 
@@ -264,23 +267,13 @@ every member's sync; the sealed keys stay stored until their members disconnect.
 
 ### First connection: what to check
 
-There is no screen before #37. Read your own account from the API, with your own sign-in: in the
-signed-in web app open the browser's developer tools › Network, and copy the `Authorization` header
-of any request to the API. It works until the session's token expires; do not save it anywhere.
+Open the Bybit account screen (`/account`; on a phone, Settings › Bybit account).
 
-```sh
-read -rs AUTH                       # paste the header's value: Bearer …
-curl -sH "Authorization: $AUTH" https://<the API's address>/account
-curl -sH "Authorization: $AUTH" https://<the API's address>/positions
-curl -sH "Authorization: $AUTH" "https://<the API's address>/executions?limit=20"
-unset AUTH
-```
-
-- Add to an open position and see whether its `opened_at` in `/positions` changes. Bybit does not
-  say; a new one counts as a new position, so its two minutes without a stop start again.
+- Add to an open position and see whether its "Opened" time changes. Bybit does not say; a new
+  one counts as a new position, so its two minutes without a stop start again.
 - Equity, each position's size, entry, stop and liquidation price, and the last fills match Bybit's
-  app. `margin_mode` is `isolated`.
-- Moving a stop at Bybit changes the stored one within about 10 seconds. Do not remove a stop to
+  app. The margin mode reads Isolated margin.
+- Moving a stop at Bybit changes the one on the screen within about 10 seconds. Do not remove a stop to
   test the alert.
 - A search of the API's and the worker's logs for the first 6 characters of the key finds nothing.
 - A second read-only key **without** a bound address ends as `stopped / ip_not_bound`. Delete it at
@@ -972,7 +965,7 @@ Playwright takes screenshots of the Storybook stories (the app shell at phone, t
 the loading, empty and error states, the notification tray, a bottom sheet, the chart with its panes, overlays
 and states, the gap ledger, statistics, inspector and gap overlays,
 the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip, the copilot panel,
-the backtests, their reports, calibration and the calibrated figures), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+the backtests, their reports, calibration, the calibrated figures and the Bybit account screen), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:

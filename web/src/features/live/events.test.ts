@@ -37,6 +37,14 @@ describe('isEventRow', () => {
   })
 })
 
+describe('account events', () => {
+  it('refresh the account and are not listed in the tray', () => {
+    expect(EVENT_INVALIDATES.account).toEqual([['account']])
+    expect(inTray(row({ type: 'account' }))).toBe(false)
+    expect(inTray(row({ type: 'alert' }))).toBe(true)
+  })
+})
+
 describe('EVENT_INVALIDATES', () => {
   it('maps each type to its query roots', () => {
     expect(EVENT_INVALIDATES.scenario).toEqual([['scenarios'], ['analysis']])

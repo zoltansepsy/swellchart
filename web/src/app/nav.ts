@@ -1,5 +1,13 @@
 import type { LucideIcon } from 'lucide-react'
-import { CandlestickChart, FlaskConical, Layers, ListChecks, Settings, Waves } from 'lucide-react'
+import {
+  CandlestickChart,
+  FlaskConical,
+  Layers,
+  ListChecks,
+  Settings,
+  Wallet,
+  Waves,
+} from 'lucide-react'
 
 export interface Screen {
   path: string
@@ -9,6 +17,8 @@ export interface Screen {
   inTabBar: boolean
   /** In the desktop header although not in the phone's tab bar. */
   inHeader?: boolean
+  /** Only while the member has a Bybit account connected. */
+  whenConnected?: boolean
 }
 
 /** The screens of the spec (UI, alerts and API → Screens). The copilot is a drawer, not a screen. */
@@ -18,5 +28,13 @@ export const SCREENS: readonly Screen[] = [
   { path: '/plans', label: 'Plans', icon: ListChecks, inTabBar: true },
   { path: '/gaps', label: 'Gaps', icon: Layers, inTabBar: true },
   { path: '/backtests', label: 'Backtests', icon: FlaskConical, inTabBar: false, inHeader: true },
+  {
+    path: '/account',
+    label: 'Bybit',
+    icon: Wallet,
+    inTabBar: false,
+    inHeader: true,
+    whenConnected: true,
+  },
   { path: '/settings', label: 'Settings', icon: Settings, inTabBar: false },
 ]

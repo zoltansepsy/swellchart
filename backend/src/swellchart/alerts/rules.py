@@ -63,7 +63,14 @@ def audience(instrument_key: str, ctx: RouteContext) -> frozenset[UUID]:
     return frozenset(users)
 
 
-def wants(s: AlertSettings, t: AlertType, *, rank: int | None = None, minor: bool = False) -> bool:
+def wants(
+    s: AlertSettings,
+    t: AlertType,
+    *,
+    rank: int | None = None,
+    minor: bool = False,
+    other: bool = False,
+) -> bool:
     match t:
         case AlertType.NEW_PLAN:
             return s.new_plan
@@ -83,15 +90,16 @@ def wants(s: AlertSettings, t: AlertType, *, rank: int | None = None, minor: boo
             return s.daily_brief
         case AlertType.FEED_STALE | AlertType.FEED_RECOVERED | AlertType.TEST:
             return True
-        case (
-            AlertType.ACCOUNT_KEY
-            | AlertType.ACCOUNT_KEY_EXPIRY
-            | AlertType.ACCOUNT_SYNC_FAILING
-            | AlertType.ACCOUNT_MARGIN_MODE
-            | AlertType.POSITION_NO_STOP
-            | AlertType.POSITION_NEAR_LIQUIDATION
-        ):
-            return True  # fixed for now: #37 adds the switches with their form fields
+        case AlertType.ACCOUNT_KEY | AlertType.ACCOUNT_KEY_EXPIRY:
+            return True  # without a working key every other account alert is silent
+        case AlertType.ACCOUNT_SYNC_FAILING:
+            return s.account_sync_failing
+        case AlertType.ACCOUNT_MARGIN_MODE:
+            return s.account_margin_mode
+        case AlertType.POSITION_NO_STOP:
+            return s.position_no_stop and (not other or s.position_no_stop_other_symbols)
+        case AlertType.POSITION_NEAR_LIQUIDATION:
+            return s.position_near_liquidation
 
 
 def make_draft(
@@ -142,6 +150,7 @@ class _Alert:
     users: frozenset[UUID]
     rank: int | None = None
     minor: bool = False
+    other: bool = False  # a position on a market plans are not made on
     payload: Mapping[str, Any] | None = None
 
 
@@ -386,6 +395,7 @@ def _account_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
         return []
     market = ctx.by_id.get(p.get("instrument_id") or 0)
     episode: dict[str, Any] | None = None  # of a position: checked again before sending
+    other = False
     if kind == "status":
         status = AccountStatus(p["status"])
         if status not in (AccountStatus.STOPPED, AccountStatus.BLOCKED):
@@ -418,9 +428,8 @@ def _account_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
         # again, is a new warning.
         warning = f"position:{ref}:{side.value}:{p.get('flagged_at') or '-'}"
         if kind == "no_stop":
-            # Plans are made on one instrument; other positions have their switch with #37.
-            if market is None or market.key != ctx.analysis.data.plan_instrument:
-                return []
+            # Plans are made on one instrument; other markets have their own switch.
+            other = market is None or market.key != ctx.analysis.data.plan_instrument
             alert_type, key = AlertType.POSITION_NO_STOP, f"{warning}:no_stop"
             text = messages.no_stop(symbol, side, trailing=bool(p.get("trailing")))
         else:
@@ -431,13 +440,22 @@ def _account_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
             )
     else:
         return []  # a position, fill or disconnection: news for the app, not an alert
-    link = (
-        messages.screen_link(ctx.web_url, "/settings")
-        if market is None
-        else messages.screen_link(ctx.web_url, "/chart", instrument=market.key)
-    )
+    screen = "/account" if alert_type in _ON_ACCOUNT_SCREEN else "/settings/bybit"
+    link = messages.screen_link(ctx.web_url, screen)
     users = frozenset({e.user_id})
-    return [_Alert(alert_type, key, {e.user_id: text}, link, ref, (), users, payload=episode)]
+    return [
+        _Alert(
+            alert_type,
+            key,
+            {e.user_id: text},
+            link,
+            ref,
+            (),
+            users,
+            other=other,
+            payload=episode,
+        )
+    ]
 
 
 _ROUTES = {
@@ -453,6 +471,13 @@ _URGENT = (
     AlertType.FEED_STALE,
     AlertType.FEED_RECOVERED,
     AlertType.ACCOUNT_KEY,
+    AlertType.POSITION_NEAR_LIQUIDATION,
+)
+
+# Account alerts about the account itself link there; the others to the connection's settings.
+_ON_ACCOUNT_SCREEN = (
+    AlertType.ACCOUNT_MARGIN_MODE,
+    AlertType.POSITION_NO_STOP,
     AlertType.POSITION_NEAR_LIQUIDATION,
 )
 
@@ -482,6 +507,7 @@ def drafts_for_events(events: Sequence[FeedEvent], ctx: RouteContext) -> list[Al
                     alert.type,
                     rank=alert.rank,
                     minor=alert.minor,
+                    other=alert.other,
                 ):
                     continue
                 if alert.type is AlertType.TARGET_REACHED:

@@ -3,6 +3,49 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Bybit in the web app, part 1: connect, see the account, alert switches (#37)
+
+- **Split in two.** Part 1 needs only #35, so the owner can connect in the app. Position lines, plan-card warnings, journal
+  matches and the equity source follow after #36.
+- **No new endpoint.** The screens use the five routes of #35.
+- **The secret leaves the page before it is sent.** The form's inputs are not in React state, the request is not a TanStack
+  mutation (its cache keeps the variables), and the secret field is emptied before the request starts. Cost: after any failure
+  the secret must be pasted again. The field is a masked text field, not a password field, so the browser does not offer to
+  store it. Its cost: the mask is for the eye only. A screen reader reads the pasted secret aloud, where a password field
+  would give bullets. A password field would have the browser offer to keep the secret, and sync it, which is worse.
+- **No key is asked for before the server's address is known**: it could not be bound, and an unbound key is refused and
+  deleted.
+- **"Bybit" is in the navigation only while an account is connected.** Members without one see nothing new outside Settings.
+  `/account` always answers. On a phone the way in is the Settings list; the tab bar keeps its five places.
+- **Unknown reasons have a sentence.** Texts per reason are one table in `features/account/statusText.ts`; a reason it does
+  not know shows the sentence of its status. `relay_down` (#85) already has its sentence.
+- **Old figures stay visible and say so**: after a failure, a stop or a new key the last figures stay, marked "Old", and
+  an empty list says when it was last read. "Old" is what the server says (`stale`) **or** a last full read over 15 minutes
+  ago by the page's own clock, so a server that stops answering cannot leave old figures looking current. A failed refresh
+  replaces "Connected" with "The server cannot be reached". Before the first full sync no list is shown, because an empty
+  one would say there are no positions; equity and fees show if they were read.
+- **Today's limit: "Old" compares the server's time with the device's clock.** A clock that is off by minutes marks
+  current figures as old, or (slow) makes old ones look newer. #36 part 2 adds the server's time to `GET /account`, and
+  #37 part 2 measures on that.
+- **A save that seems to fail is checked.** If `key_saved_at` has changed, the answer was lost and the key counts as
+  saved. While the status cannot be read either, it is asked again after 2, 5 and 10 s.
+- **A position with only a trailing stop "has no fixed stop"**, the words of its alert (#84).
+- **Page refresh:** every 3 s while a new key is checked, every 15 s after 3 minutes, else every minute while the page is
+  open. Live events refresh sooner.
+- **Only the newest page of fills is read again.** A stored fill does not change (its plan link is not shown yet), so it is
+  laid over the fills held. If they share none, only the newest page stays: there could be a hole between. "Show older
+  fills" is a request of its own, so a refresh cannot cancel it. When #36 shows the plan link, this has to be looked at.
+  Known hole: a fill Bybit lists late and that sorts below the newest 50 reaches an open page only on reload. Rare.
+- **Account events are not in the notification tray.** Every fill and position change is one; those that matter arrive as
+  alerts.
+- **Five alert switches** in `alerts`: sync failing, margin mode, position without a stop, the same on other markets (off by
+  default), near liquidation. A refused key and an expiring key are always alerted. Near liquidation ignores quiet hours, but
+  can be turned off.
+- **Account alerts link to the account screen or to Settings › Bybit connection**, no longer to the chart, which does not
+  show positions yet.
+- **A backtest service from before this change refuses new runs**, because a run stores all of a member's settings and it
+  does not know the new ones. Redeploy it before starting a run.
+
 ## 2026-12-23 · Bybit through a relay with a fixed address (#85)
 
 - **A server the owner already has, instead of Railway Pro.** With `BYBIT_RELAY_*` set, the worker reaches Bybit for

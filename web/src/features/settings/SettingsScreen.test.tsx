@@ -9,6 +9,9 @@ import { seedError, seedPending } from '@/test/seed'
 import { SettingsHarness } from '@/test/SettingsHarness'
 import { settingsKeys } from '@/features/settings/queries'
 import { ApiError } from '@/lib/api'
+import { connected, seedAccount } from '@/test/accountFixtures'
+import { userSettings } from '@/test/settingsFixtures'
+import type { UserSettings } from '@/lib/settings'
 
 beforeEach(resetStores)
 afterEach(() => vi.unstubAllGlobals())
@@ -24,6 +27,15 @@ describe('on desktop', () => {
     expect(within(nav).getByRole('link', { name: 'Account' })).toHaveAttribute(
       'aria-current',
       'page',
+    )
+  })
+
+  it('has the Bybit connection section', async () => {
+    render(<SettingsHarness path="/settings" />)
+    const nav = await screen.findByRole('navigation', { name: 'Settings sections' })
+    expect(within(nav).getByRole('link', { name: 'Bybit connection' })).toHaveAttribute(
+      'href',
+      '/settings/bybit',
     )
   })
 
@@ -92,6 +104,20 @@ describe('on a phone', () => {
     expect(await screen.findByRole('link', { name: /Risk and sizing/ })).toBeInTheDocument()
   })
 
+  it('has a row for the Bybit account only while one is connected', async () => {
+    const { unmount } = render(<SettingsHarness path="/settings" />)
+    expect(await screen.findByRole('link', { name: /Bybit connection/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Bybit account/ })).not.toBeInTheDocument()
+    unmount()
+    render(
+      <SettingsHarness path="/settings" seed={(c) => seedAccount(c, { account: connected() })} />,
+    )
+    expect(await screen.findByRole('link', { name: /Bybit account/ })).toHaveAttribute(
+      'href',
+      '/account',
+    )
+  })
+
   it('works without waiting for the network', async () => {
     fakeApi({})
     render(<SettingsHarness path="/settings/risk" />)
@@ -99,4 +125,26 @@ describe('on a phone', () => {
       expect(screen.getByRole('textbox', { name: /^Max leverage/ })).toBeVisible(),
     )
   })
+})
+
+it('shows the alerts page when the server does not send the account switches yet', async () => {
+  const missing = [
+    'account_sync_failing',
+    'account_margin_mode',
+    'position_no_stop',
+    'position_no_stop_other_symbols',
+    'position_near_liquidation',
+  ]
+  const alerts = Object.fromEntries(
+    Object.entries(userSettings.alerts).filter(([key]) => !missing.includes(key)),
+  ) as UserSettings['alerts']
+  render(
+    <SettingsHarness
+      path="/settings/alerts"
+      seed={(c) => c.setQueryData(settingsKeys.mine, { ...userSettings, alerts })}
+    />,
+  )
+  for (const name of ['Position near liquidation', 'Position without a stop', 'Sync failing'])
+    expect(await screen.findByRole('switch', { name })).not.toBeChecked()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
