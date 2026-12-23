@@ -123,14 +123,29 @@ backtest variables are Railway's, the web app's are Vercel's.
 
 5. Storage: `candles-archive` and `backtest-features` are created private on first use. Check that
    neither is public: `select id, public from storage.buckets;`
-6. Set the [variables](#variables-per-service), deploy, then invite the first admin and load the
-   history ([README](../README.md#market-data)).
+6. **A new installation only:** set the [variables](#variables-per-service), deploy, then invite
+   the first admin and load the history ([README](../README.md#market-data)). To bring back a lost
+   project, do **not** go on here: a database with accounts refuses the restore. Follow
+   [After losing the project](#after-losing-the-project).
+
+## Commands against production
+
+`swellchart-admin`, `swellchart-data` and `swellchart-archive` read their variables from the
+environment, else from `.env`: run plainly, they work on your **local** setup. For production give
+them the service's variables, from `backend/`:
+
+```sh
+# [platform docs]
+railway run --service <api> uv run swellchart-admin list
+railway run --service <worker> uv run swellchart-data status
+railway run --service <worker> uv run swellchart-archive status
+```
 
 ## Members
 
-First admin, invite, reset sign-in and remove: [README](../README.md#users). Against production
-the commands need the API's variables, for example
-`railway run --service <api> uv run swellchart-admin list` from `backend/`. **[platform docs]**
+First admin: `swellchart-admin invite <email> --admin`
+([README](../README.md#local-development)). Invite, reset sign-in and remove:
+[README](../README.md#users). Against production: as [above](#commands-against-production).
 
 - A trader is invited, reset and removed in Settings › Members too.
 - After removing an **admin** who ran backtests, delete their scoring files by hand: Supabase ›
@@ -153,7 +168,9 @@ its own copy, and a project that is lost takes its backups with it. So the backu
 second line: weekly, and before a risky migration.
 
 What it holds: everything in the schemas `public` and `private` except the candle bars, and the
-accounts (`auth.users`, identities and authenticators). Candles can be fetched again. Members' Bybit
+accounts (`auth.users`, identities and authenticators). Crypto candles can be fetched again from the
+exchanges. **CME candles are bought from Databento and are not in the backup**: the 1m bars older
+than 90 days are in the archive bucket, the rest would have to be bought again. Members' Bybit
 keys are in it sealed: after a restore they open only with the same `BYBIT_KEY_SEAL_PRIVATE_KEY`.
 
 **The files hold password hashes and authenticator secrets.** They are encrypted as they are made
@@ -162,7 +179,9 @@ passphrase somewhere else.
 
 ### Back up
 
-You need Docker and `gpg`. The connection is the **session** pooler's (port 5432).
+You need Docker and `gpg`. The connection is the **session** pooler's (port 5432). Run it in the
+folder the backups go to, outside the repository. The file names carry the commit that production
+runs, which a restore needs.
 
 ```sh
 # [tried locally] bash. The password is typed, never part of a command line.
@@ -170,23 +189,29 @@ set -o pipefail
 export PGHOST=<session pooler host> PGPORT=5432 PGUSER=<user> PGDATABASE=postgres
 read -rsp 'Database password: ' PGPASSWORD && export PGPASSWORD
 export GPG_TTY=$(tty)
-PG="docker run --rm -i ${PGNET:-} -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE postgres:17-alpine"
-day=$(date +%F)
+# No -i here: with it, Docker reads the keyboard and eats the passphrase you type into gpg.
+PG="docker run --rm ${PGNET:-} -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE postgres:17-alpine"
+repo=<path of your checkout>
+git -C "$repo" fetch -q origin && commit=$(git -C "$repo" rev-parse --short origin/main)   # production's
+name="$(date +%F)-$commit"
 
 $PG pg_dump --format=custom --data-only \
   --schema=public --schema=private \
   --exclude-table-data-and-children=public.candle \
-  | gpg --symmetric --cipher-algo AES256 -o "swellchart-data-$day.gpg"
+  | gpg --symmetric --cipher-algo AES256 -o "swellchart-data-$name.gpg"
 
 $PG pg_dump --format=custom --data-only \
   --table=auth.users --table=auth.identities --table=auth.mfa_factors \
-  | gpg --symmetric --cipher-algo AES256 -o "swellchart-auth-$day.gpg"
+  | gpg --symmetric --cipher-algo AES256 -o "swellchart-auth-$name.gpg"
 
-# Read both back: each lists its tables, or the backup is no good.
-for f in swellchart-data-$day.gpg swellchart-auth-$day.gpg; do
-  gpg -qd "$f" | docker run --rm -i postgres:17-alpine pg_restore --list | grep -c 'TABLE DATA'
+# Read both back to the end. Each must say "ok"; anything else is no backup: make it again.
+for f in "swellchart-data-$name.gpg" "swellchart-auth-$name.gpg"; do
+  gpg -qd "$f" | docker run --rm -i postgres:17-alpine pg_restore --data-only -f /dev/null \
+    && echo "$f: ok" || echo "$f: NOT A BACKUP"
 done
 ```
+
+Take it **before** you push a new migration, so that the commit in the name matches the database.
 
 `pg_dump` warns about circular foreign keys on `calibration`; that is expected, the restore turns
 foreign keys off.
@@ -194,26 +219,40 @@ foreign keys off.
 `PGNET` is empty for a hosted project; for the local stack it is
 `--network supabase_network_swellchart`, with `PGHOST=supabase_db_swellchart`.
 
-The archived 1m files (check them first; the copy is not automatic):
+### Copy the archive
+
+The archived 1m files are not in the database backup, and the copy is not automatic. Each copy gets
+its own dated folder:
 
 ```sh
-(cd backend && uv run swellchart-archive verify)          # with the worker's variables
-supabase link --project-ref <ref>                         # [platform docs]
-supabase storage cp -r ss:///candles-archive ./candles-archive --remote --experimental
+(cd backend && railway run --service <worker> uv run swellchart-archive verify)   # [platform docs]
+supabase link --project-ref <ref>                                                # [platform docs]
+# [tried locally, without --remote: local is its default]
+supabase storage cp -r ss:///candles-archive "./candles-archive-$(date +%F)" --remote --experimental
 ```
-
-`storage cp` was tried against the local stack, without `--remote` (local is its default).
 
 ### Restore
 
-Into a **new** project (or a reset local database) whose migrations are applied, and that nobody
-has signed in to yet. The script refuses a database that has accounts. Candle bars stay empty.
+Into a **new** project (or a reset local database) that nobody has signed in to yet; the script
+refuses a database that has accounts. Candle bars stay empty.
+
+**The database must be at the backup's migrations, not newer:** the restore empties every table, so
+rows that a later migration added would be lost without a word. The commit is in the file name. Push
+its migrations from a second checkout, so that this file stays open as it is:
+
+```sh
+# [platform docs] DB_URL as under "Release"; the NEW project.
+git -C "$repo" worktree add ../swellchart-restore <commit>
+(cd "$repo/../swellchart-restore" && supabase db push --remote="$DB_URL")
+```
+
+(Locally: `supabase db reset` from that checkout.) Then restore:
 
 ```sh
 # [tried locally] bash, with the variables of "Back up" set to the NEW project. Nothing is committed
 # unless every file could be decrypted and read.
 set -o pipefail
-data=swellchart-data-<date>.gpg auth=swellchart-auth-<date>.gpg
+data=swellchart-data-<date>-<commit>.gpg auth=swellchart-auth-<date>-<commit>.gpg
 sql() { gpg -qd "$1" | docker run --rm -i postgres:17-alpine pg_restore --data-only -f -; }
 {
   cat <<'SQL'
@@ -229,28 +268,61 @@ select 'truncate ' || string_agg(format('%I.%I', schemaname, tablename), ', ')
   from pg_tables where schemaname in ('public', 'private') \gexec
 SQL
   sql "$auth" && sql "$data" && echo 'commit;'
-} | $PG psql -v ON_ERROR_STOP=1 -q -o /dev/null
+} | ${PG/--rm/--rm -i} psql -v ON_ERROR_STOP=1 -q -o /dev/null   # psql reads from the pipe
 ```
 
 A refusal shows the error and then `broken pipe`, and nothing is changed.
 
-Then:
+Afterwards push the migrations that came after the backup, from the main checkout
+(`supabase db push --include-all --remote="$DB_URL"`; locally `supabase migration up
+--include-all`), and `git -C "$repo" worktree remove ../swellchart-restore`.
 
-1. Check the row counts, per member:
+### After losing the project
+
+In this order:
+
+1. [Supabase from nothing](#supabase-from-nothing), steps 1 to 5, with step 2 as under "Restore"
+   (the backup's commit). **Invite nobody.**
+2. [Restore](#restore), then push the later migrations.
+3. Copy the archive back. Uploading file by file puts each at the path the database expects,
+   whether the bucket is new, empty or already holds files (the first lines make it, private, if it
+   is missing):
+
+   ```sh
+   # [tried locally, without --remote] bash, from inside the dated folder of the copy
+   url=https://<ref>.supabase.co                  # the NEW project
+   read -rs KEY                                   # its service role key
+   printf 'header = "Authorization: Bearer %s"\nheader = "apikey: %s"\n' "$KEY" "$KEY" |
+     curl -sS --config - -H 'Content-Type: application/json' "$url/storage/v1/bucket" \
+       -d '{"id":"candles-archive","name":"candles-archive","public":false}'; echo   # "already exists" is fine
+   find . -type f | sed 's|^\./||' | while read -r f; do
+     supabase storage cp "$f" "ss:///candles-archive/$f" --remote --experimental </dev/null
+   done
+   unset KEY
+   ```
+
+   `409 Duplicate` means that file is there already: its name carries its checksum, so it is the same
+   one. Then run `swellchart-archive verify`. **Without a copy**, run `delete from candle_archive;`
+   instead, so that nothing looks for files that are gone.
+4. Set the new project's variables on the API, the worker and the backtest service.
+   `BYBIT_KEY_SEAL_PRIVATE_KEY` must be **the same as before, and set before the worker starts**: a
+   worker with another private key **deletes** members' stored keys, and putting the right one back
+   afterwards does not bring them back.
+5. Deploy. Point the web app at the new project (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` on
+   Vercel) and redeploy it: the values are built into it.
+6. Check the row counts, per member:
    `select u.email, count(p.id) from auth.users u left join trade_plan p on p.user_id = u.id group by 1;`
-2. Sign in as yourself, with your password and authenticator code. A new project has new token
+7. Sign in as yourself, with your password and authenticator code. A new project has new token
    keys, so everyone signs in again. If codes are refused, Supabase encrypted the authenticator
    secrets with the old project's key: reset the member's sign-in (`swellchart-admin reset`).
-3. Storage: copy the archive back (`supabase storage cp -r ./candles-archive ss:///candles-archive
-   ...`) and run `swellchart-archive verify`. **Without a copy**, first
-   `delete from candle_archive;`, so that nothing looks for files that are gone.
-4. Fetch the candles again, from the start, then the gaps ([README](../README.md#market-data),
-   [session gaps](../README.md#session-gaps-cme)):
-   `uv run swellchart-data backfill --restart`. The restored progress rows say the history is
-   already there, so `--restart` matters.
+8. Fetch the crypto candles again, from the start, then the gaps
+   ([README](../README.md#market-data), [session gaps](../README.md#session-gaps-cme)):
+   `swellchart-data backfill --restart`. The restored progress rows say the history is already
+   there, so `--restart` matters. CME history costs money and its spending limit counts what was
+   spent before: ask the owner first ([README](../README.md#cme-futures-databento)).
 
-The steps after the restore script (archive, backfill, a worker on the restored data) have not been
-rehearsed.
+The restore script and the archive commands were tried locally. Nothing after them (deploy,
+backfill, a worker on restored data) has been rehearsed.
 
 ## Limits
 
@@ -269,7 +341,7 @@ select bucket_id, count(*), pg_size_pretty(sum((metadata->>'size')::bigint))
   from storage.objects group by 1;
 ```
 
-The worker reads about 0.8 GB a day since #78 (issue #75 has the table and how to measure it).
+The worker reads about 0.55 GB a day since #79 (issue #75 has the figures and how they were measured).
 
 Near the size limit:
 
@@ -282,9 +354,12 @@ The archive has no second copy unless you make one.
 
 ## When something is wrong
 
+The `swellchart-*` commands here work on production as [above](#commands-against-production).
+
 | Symptom | How to see it | What to do |
 | --- | --- | --- |
 | **Feed stale** (banner in the app, alert to admins) | worker log: `Feed ... is stale`; `uv run swellchart-data status`; `select * from feed_status` | It recovers by itself and fills the last 72 h of holes. `swellchart-data check` shows whether the exchange answers from here. For an older hole: `swellchart-data repair <key> --start <date>`. A Binance HTTP 451: `BINANCE_API_URL`. |
+| **Sealing key lost**, or a wrong one was on the worker | Bybit accounts show `stopped`, reason `sealing_key_changed`, or nothing opens them | `swellchart-admin bybit keygen`, then the new private key on the worker **first**, then the public key on the API, then every member connects their key again ([README](../README.md#bybit-account)). The stored keys cannot be recovered. |
 | **Bybit `retCode 10006`** ("Too many visits") | worker log | The outgoing address is shared and someone else used up the limit. The poll is tried again within its minute and no bar is lost. Act only if it lasts for hours: redeploy the worker, which may get another address. |
 | **Worker silent** | Healthchecks alert; no new log lines | Railway › the worker's deployments and logs; redeploy. Keep **one** replica. Holes of the last 72 h are filled on restart. |
 | **Alerts do not arrive** | Settings › Telegram: the recent alerts and what happened to each | `dropped` or `suppressed` says why (quiet hours, a repeat, an outdated feed message). Not linked: link again. Nothing at all: `TELEGRAM_BOT_TOKEN` on the worker, its log, and no second worker on the same bot. |
