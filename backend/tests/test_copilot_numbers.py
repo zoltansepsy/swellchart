@@ -287,6 +287,63 @@ def test_the_reviewed_answer_is_caught() -> None:
     assert [t.text for t in check(text, NumberPool())] == ["88,888", "97,250USDT", "74 per cent"]
 
 
+@pytest.mark.parametrize(
+    ("text", "failed"),
+    [
+        ("9 in 10 gaps fill", "9 in 10"),
+        ("9/10 gaps fill", "9/10"),
+        ("**9/10** gaps fill", "9/10"),
+        ("9 out of 10 times", "9 out of 10"),
+        ("win rate: 80", "80"),
+        ("a fill rate of about 75", "75"),
+        ("The hit rate is 64.", "64"),
+        ("odds are 3 to 2", "3 to 2"),
+        ("The odds are 3:1.", "3:1"),
+    ],
+)
+def test_a_made_up_frequency_is_flagged(text: str, failed: str) -> None:
+    assert [t.text for t in check(text, NumberPool())] == [failed]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "wave 3 in 5",
+        "subwave 3 of 5",
+        "3 of 5 counts",
+        "on 12/10",
+        "since 1/10",
+        "12/10 was busy",
+        "24/7 markets",
+        "within 1 in the morning",
+        "fill rate: 24h",
+        "fill rate at 7 days",
+        "win rate of 3 in the table",
+    ],
+)
+def test_wording_that_is_no_frequency(text: str) -> None:
+    assert check(text, NumberPool()) == []
+
+
+def test_a_frequency_matches_a_rate_within_five_points() -> None:
+    assert check("9 in 10 gaps fill", _pool(0.92)) == []
+    assert check("about 5 in 6 of them", _pool(0.833)) == []
+    assert check("win rate: 62%", _pool(0.62)) == []
+    assert check("a win rate of 62", _pool(0.62)) == []
+    assert check("odds are 3 to 2", _pool(0.6)) == []
+    assert [t.text for t in check("9 in 10 gaps fill", _pool(0.8))] == ["9 in 10"]
+
+
+def test_both_counts_support_a_frequency_unless_it_is_out_of_ten_or_a_hundred() -> None:
+    assert check("3 out of 4 gaps filled", _pool(3, 4)) == []
+    assert [t.text for t in check("3 out of 4 gaps filled", _pool(3))] == ["3 out of 4"]
+    assert [t.text for t in check("9 in 10 gaps filled", _pool(9, 10))] == ["9 in 10"]
+
+
+def test_a_questions_frequency_keeps_its_two_numbers() -> None:
+    assert [t.value for t in extract("3 out of 4", counts=True)] == [3, 4]
+
+
 def test_small_percentages_and_ratios_do_not_match_whole_numbers() -> None:
     pool = NumberPool()
     pool.add_json({"rank": 1, "count": 3, "ids": [2, 4, 5, 6], "label": "3"})
@@ -346,6 +403,13 @@ def test_an_argument_is_supported_exactly_when_small() -> None:
         "leverage of ",
         "(%) |\n|-|\n| 1 |",
         "one half ",
+        "9 in 10 ",
+        "9/10 ",
+        "3 out of 4 ",
+        "win rate: 80 ",
+        "fill rate of about ",
+        "odds are 3 to 2 ",
+        "odds ",
     ],
 )
 def test_the_longest_answer_is_quick_whatever_it_holds(unit: str) -> None:

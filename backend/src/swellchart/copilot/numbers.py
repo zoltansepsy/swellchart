@@ -131,6 +131,24 @@ _RATIO_WORD = re.compile(
 )
 # "waves 4 to 1" counts down; it is not a reward of 4 for a risk of 1.
 _LABEL = re.compile(r"\b(?:target|TP|wave|rank|from|between)s? ?#?$", _I)
+# A frequency is a percentage in other words: "9 in 10", "3 out of 4", "9/10". "3 of 5" is left
+# alone, because "subwave 3 of 5" is a label.
+_FREQUENCY = re.compile(
+    r"(?<![\w.,:/$€£])(\d{1,3})(?: {1,3}(?:out of|in) {1,3}|(/))(\d{1,3})(?![\w/%]|[.,]\d| \d{3})",
+    _I,
+)
+_DATE_BEFORE = re.compile(r"\b(?:on|since|from|until|by) {0,3}$", _I)
+# A rate written without its sign: "win rate: 80".
+_BARE_RATE = re.compile(
+    r"\b(?:win|fill|hit|success|strike)[ -]rates?(?: {1,3}(?:is|was|of|about|around|near|roughly))"
+    r"{0,3} {0,3}[:=]? {0,3}(\d{1,3}(?:\.\d{1,4})?)(?![\w]|[.,]\d| {0,3}(?:of|in|to)\b)",
+    _I,
+)
+# "odds are 3 to 2": three in five.
+_ODDS = re.compile(
+    r"\bodds\b[^\d.!?\n]{0,30}(?<![\d.,])(\d{1,3}) {0,3}(?:to|:|-) {0,3}(\d{1,3})(?![\d%]|[.,]\d)",
+    _I,
+)
 
 _NUMBER = re.compile(
     r"(?<!\d)(?<!\d[.,])"
@@ -208,6 +226,7 @@ class NumberToken:
     kind: Kind
     value: float  # absolute value in display units (62 for "62%")
     quantum: float  # one unit of the last shown digit, scaled
+    pair: tuple[float, float] | None = None  # "3 out of 4": the two counts, which also support it
 
 
 def _normalize(text: str) -> tuple[str, list[int]]:
@@ -465,9 +484,16 @@ def extract(text: str, *, counts: bool = False, year: int | None = None) -> list
     normal, origin = _normalize(text)
     masked = mask(normal)
 
-    def token(start: int, end: int, kind: Kind, value: float, quantum: float) -> NumberToken:
+    def token(
+        start: int,
+        end: int,
+        kind: Kind,
+        value: float,
+        quantum: float,
+        pair: tuple[float, float] | None = None,
+    ) -> NumberToken:
         a, b = origin[start], origin[end - 1] + 1
-        return NumberToken(text[a:b], a, b, kind, value, quantum)
+        return NumberToken(text[a:b], a, b, kind, value, quantum, pair)
 
     out: list[NumberToken] = []
     taken = bytearray(len(masked))
@@ -478,6 +504,39 @@ def extract(text: str, *, counts: bool = False, year: int | None = None) -> list
             out.append(token(start, end, "ratio", float(num), 10.0 ** -_decimals(num)))
 
     unmarked = masked.translate(_MARKDOWN)
+
+    def share(
+        start: int, end: int, part: int, whole: int, pair: tuple[float, float] | None = None
+    ) -> None:
+        if not any(taken[start:end]):
+            taken[start:end] = b"\x01" * (end - start)
+            value, quantum = 100 * part / whole, min(5.0, 100 / whole)
+            out.append(token(start, end, "percent", value, quantum, pair))
+
+    if not counts:  # reading a question's numbers, "3 out of 4" is a 3 and a 4
+        for m in _FREQUENCY.finditer(unmarked):
+            a, b = int(m.group(1)), int(m.group(3))
+            before = unmarked[max(m.start() - 12, 0) : m.start()]
+            if not (a <= b and 2 <= b <= 100) or _LABEL.search(before):
+                continue
+            if m.group(2) and (b not in (10, 100) or _DATE_BEFORE.search(before)):
+                continue
+            share(*m.span(), a, b, None if b in (10, 100) else (a, b))
+        for m in _ODDS.finditer(unmarked):
+            a, b = int(m.group(1)), int(m.group(2))
+            if a + b:
+                share(m.start(1), m.end(2), a, a + b)
+        for m in _BARE_RATE.finditer(unmarked):
+            start, end = m.span(1)
+            n = _NUMBER.match(masked, start)
+            if n is None or n.end() != end or not 1 < float(m.group(1)) <= 100:
+                continue
+            f = _neighbours(masked, n)
+            if f.unit or f.money or f.scale != 1 or any(taken[start:end]):
+                continue
+            taken[start:end] = b"\x01" * (end - start)
+            quantum = 10.0 ** -_decimals(m.group(1))
+            out.append(token(start, end, "percent", float(m.group(1)), quantum))
     for pattern in _RATIOS:
         for m in pattern.finditer(unmarked):
             before = unmarked[max(m.start() - 12, 0) : m.start()]
@@ -579,6 +638,8 @@ def matches(token: NumberToken, pool: NumberPool) -> bool:
     lo, hi = x - q / 2 * (1 + _EPS), x + q * (1 - _EPS)
     if pool.has_between(lo, hi, kind=token.kind, hi_open=True):
         return True
+    if token.pair is not None:
+        return all(pool.has_between(n - _EPS, n + _EPS) for n in token.pair)
     if token.kind in ("price", "number") and x >= _RELATIVE_FROM:
         return pool.has_between(x / (1 + _RELATIVE), x / (1 - _RELATIVE))
     return False
