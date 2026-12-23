@@ -335,35 +335,23 @@ class CandleService:
             if base is Timeframe.M1
             else None
         )
-        by_week: dict[datetime, list[datetime]] = defaultdict(list)
-        for ts in touched:
-            by_week[bucket_start(ts, Timeframe.W1)].append(ts)
-
-        touched_buckets: dict[Timeframe, set[datetime]] = {
-            tf: set() for tf in higher_timeframes(base)
-        }
-        for week, week_touched in sorted(by_week.items()):
-            week_bars: pl.DataFrame | None = None
-            for tf in touched_buckets:
-                starts = {bucket_start(ts, tf) for ts in week_touched}
-                if cutoff is not None:
-                    skipped = {b for b in starts if b < cutoff}
-                    if skipped:
-                        log.info(
-                            "Not rebuilding %d %s bars of %s older than the 1m retention",
-                            len(skipped),
-                            tf.value,
-                            inst.key,
-                        )
-                    starts -= skipped
-                if not starts:
-                    continue
-                if week_bars is None:
-                    week_bars = s.read_range(inst.id, base, week, week + DURATION[Timeframe.W1])
-                for lo, hi in _week_runs(sorted(starts), tf):
-                    part = week_bars.filter((pl.col("ts_open") >= lo) & (pl.col("ts_open") < hi))
-                    s.replace_range(inst.id, tf, lo, hi, resample(part, tf))
-                touched_buckets[tf] |= starts
+        touched_buckets: dict[Timeframe, set[datetime]] = {}
+        for tf in higher_timeframes(base):
+            starts = {bucket_start(ts, tf) for ts in touched}
+            if cutoff is not None:
+                skipped = {b for b in starts if b < cutoff}
+                if skipped:
+                    log.info(
+                        "Not rebuilding %d %s bars of %s older than the 1m retention",
+                        len(skipped),
+                        tf.value,
+                        inst.key,
+                    )
+                starts -= skipped
+            # The database builds the bars, so a poll reads one row per bar, not the week's minutes.
+            for lo, hi in _week_runs(sorted(starts), tf):
+                s.replace_range(inst.id, tf, lo, hi, s.resampled(inst.id, base, tf, lo, hi))
+            touched_buckets[tf] = starts
         return {
             tf: classify_buckets(tf, sorted(starts), prev_last, new_last, base)
             for tf, starts in touched_buckets.items()

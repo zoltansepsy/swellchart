@@ -1,0 +1,237 @@
+"""The live poll reads a fixed number of rows (#75), and stores the same bars as the loop that
+read the whole week: `OldService` keeps that loop as the reference."""
+
+from __future__ import annotations
+
+import logging
+import random
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import polars as pl
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from swellchart.data.frame import CANDLE_SCHEMA, Instrument
+from swellchart.data.quality import SPIKE_HISTORY_BARS, flag_spikes
+from swellchart.data.resample import BarChanges, classify_buckets, resample
+from swellchart.data.service import CandleService, IngestResult, _week_runs
+from swellchart.data.store import CandleSession
+from swellchart.data.timeframes import DURATION, ORDER, bucket_start, higher_timeframes
+from swellchart.domain import Timeframe
+from swellchart.settings import DataSettings
+from tests.data_fakes import BINANCE, BYBIT, CME_BTC, MemoryCandleStore
+
+log = logging.getLogger(__name__)
+MIN = timedelta(minutes=1)
+PEERED = (BINANCE, BYBIT, CME_BTC)  # CME_BTC: both as peers, and contracts that change
+
+
+class OldService(CandleService):
+    """`_flag` and `_resample` as they were before #75, verbatim."""
+
+    def _flag(
+        self,
+        s: CandleSession,
+        inst: Instrument,
+        bars: pl.DataFrame,
+        by_key: Mapping[str, Instrument],
+    ) -> pl.DataFrame:
+        peer_keys = self._settings.spike_peers.get(inst.key)
+        if not peer_keys:
+            return bars.with_columns(pl.lit(False).alias("is_spike"))
+        peers: list[Instrument] = []
+        for key in peer_keys:
+            if key in by_key:
+                peers.append(by_key[key])
+            elif key not in self._warned:
+                self._warned.add(key)
+                log.warning("Unknown spike peer %s for %s: skipped", key, inst.key)
+        first, last = bars["ts_open"].min(), bars["ts_open"].max()
+        if not isinstance(first, datetime) or not isinstance(last, datetime):
+            return bars
+        history = s.read_tail(inst.id, Timeframe.M1, first, SPIKE_HISTORY_BARS)
+        peer_frames = [s.read_range(p.id, Timeframe.M1, first, last + MIN) for p in peers]
+        return flag_spikes(
+            bars,
+            peers=peer_frames,
+            history=history,
+            atr_multiple=self._settings.spike_atr_multiple,
+            confirm_ratio=self._settings.spike_confirm_ratio,
+        )
+
+    def _resample(
+        self,
+        s: CandleSession,
+        inst: Instrument,
+        base: Timeframe,
+        touched: Sequence[datetime],
+        prev_last: datetime | None,
+        now: datetime,
+    ) -> dict[Timeframe, BarChanges]:
+        new_last = s.latest_ts(inst.id, base)
+        if new_last is None:
+            return {}
+        cutoff = (
+            now - timedelta(days=self._settings.one_minute_days_in_postgres)
+            if base is Timeframe.M1
+            else None
+        )
+        by_week: dict[datetime, list[datetime]] = defaultdict(list)
+        for ts in touched:
+            by_week[bucket_start(ts, Timeframe.W1)].append(ts)
+
+        touched_buckets: dict[Timeframe, set[datetime]] = {
+            tf: set() for tf in higher_timeframes(base)
+        }
+        for week, week_touched in sorted(by_week.items()):
+            week_bars: pl.DataFrame | None = None
+            for tf in touched_buckets:
+                starts = {bucket_start(ts, tf) for ts in week_touched}
+                if cutoff is not None:
+                    skipped = {b for b in starts if b < cutoff}
+                    if skipped:
+                        log.info(
+                            "Not rebuilding %d %s bars of %s older than the 1m retention",
+                            len(skipped),
+                            tf.value,
+                            inst.key,
+                        )
+                    starts -= skipped
+                if not starts:
+                    continue
+                if week_bars is None:
+                    week_bars = s.read_range(inst.id, base, week, week + DURATION[Timeframe.W1])
+                for lo, hi in _week_runs(sorted(starts), tf):
+                    part = week_bars.filter((pl.col("ts_open") >= lo) & (pl.col("ts_open") < hi))
+                    s.replace_range(inst.id, tf, lo, hi, resample(part, tf))
+                touched_buckets[tf] |= starts
+        return {
+            tf: classify_buckets(tf, sorted(starts), prev_last, new_last, base)
+            for tf, starts in touched_buckets.items()
+        }
+
+
+# The same bars as the old loop ---------------------------------------------------------------
+
+# A Sunday/Monday border, a month border in mid-week, and a Monday that starts a month.
+ANCHORS = [
+    datetime(2026, 11, 9, tzinfo=UTC),
+    datetime(2026, 12, 1, tzinfo=UTC),
+    datetime(2027, 2, 1, tzinfo=UTC),
+]
+
+
+def _grid(rng: random.Random, start: datetime) -> list[datetime]:
+    """A few hours of minutes, shared by the venues, with now and then a long hole."""
+    grid, ts = [], start
+    for _ in range(rng.randrange(40, 120)):
+        ts += MIN * (rng.choice([rng.randrange(2, 30), 700]) if rng.random() < 0.02 else 1)
+        grid.append(ts)
+    return grid
+
+
+def _bars(rng: random.Random, grid: list[datetime], inst: Instrument) -> pl.DataFrame:
+    """The grid with holes of its own, and on some minutes a bar 30 times too wide."""
+    rows = []
+    switch = rng.choice(grid)
+    for ts in grid:
+        if rng.random() < 0.03:
+            continue
+        o, c = 100 + rng.random(), 100 + rng.random()
+        half = 30.0 if rng.random() < 0.06 else 1.0
+        contract = ("BTCG7" if ts < switch else "BTCH7") if inst is CME_BTC else None
+        rows.append(
+            (ts, o, max(o, c) + half, min(o, c) - half, c, rng.random() * 10, contract, False)
+        )
+    return pl.DataFrame(rows, schema=CANDLE_SCHEMA, orient="row")
+
+
+def _chunks(rng: random.Random, bars: pl.DataFrame) -> list[pl.DataFrame]:
+    out, at = [], 0
+    while at < bars.height:
+        n = rng.choice([1, 3, 10, 30, 60])
+        out.append(bars.slice(at, n))
+        at += n
+    return out
+
+
+@dataclass
+class Totals:
+    spikes: int = 0
+    reflagged: int = 0
+    rechecked: int = 0
+
+
+def _run(seed: int, anchor: datetime, archived: bool) -> Totals:
+    rng = random.Random(seed)  # noqa: S311
+    stores = [MemoryCandleStore(), MemoryCandleStore()]
+    data = DataSettings()
+    services = [OldService(stores[0], data), CandleService(stores[1], data)]
+    start = anchor - timedelta(minutes=rng.randrange(0, 600))
+    grid = _grid(rng, start)
+    queue = [(inst, c) for inst in PEERED for c in _chunks(rng, _bars(rng, grid, inst))]
+    # Mostly in time order, some bars late, the venues interleaved.
+    queue.sort(key=lambda q: (q[1]["ts_open"][0], q[0].id))
+    for _ in range(rng.randrange(0, len(queue) // 3 + 1)):
+        queue.insert(rng.randrange(len(queue)), queue.pop(rng.randrange(len(queue))))
+    if rng.random() < 0.5:
+        # One venue's first bars arrive after everything else: its later flags change.
+        first = next(q for q in queue if q[0] is BINANCE)
+        queue.append(queue.pop(next(i for i, q in enumerate(queue) if q is first)))
+    now = anchor + timedelta(days=3)
+    totals = Totals()
+
+    def ingest(inst: Instrument, chunk: pl.DataFrame) -> None:
+        old, new = (s.ingest(inst, chunk, now=now) for s in services)
+        _assert_same_result(old, new)
+        totals.spikes += len(new.spikes)
+        totals.reflagged += len(new.reflagged)
+        totals.rechecked += len(new.rechecked)
+
+    held_back: list[tuple[Instrument, pl.DataFrame]] = []
+    if archived:
+        held_back, queue = queue[::4], [q for i, q in enumerate(queue) if i % 4]
+    for inst, chunk in queue:
+        ingest(inst, chunk)
+    if archived:
+        # The week's first days leave Postgres; late bars then meet a partly archived week.
+        for store in stores:
+            for inst in PEERED:
+                key = (inst.id, Timeframe.M1)
+                store.bars[key] = store.frame(inst, Timeframe.M1).filter(
+                    pl.col("ts_open") >= anchor
+                )
+        short = data.model_copy(update={"one_minute_days_in_postgres": 1})
+        services = [OldService(stores[0], short), CandleService(stores[1], short)]
+        now = anchor + timedelta(days=1, minutes=rng.randrange(0, 600))
+        for inst, chunk in held_back:
+            ingest(inst, chunk)
+
+    for inst in PEERED:
+        for tf in ORDER:
+            old, new = (s.frame(inst, tf) for s in stores)
+            assert new.equals(old), (inst.key, tf)
+    return totals
+
+
+def _assert_same_result(old: IngestResult, new: IngestResult) -> None:
+    assert new.changes == old.changes
+    assert new.spikes == old.spikes
+    assert new.reflagged == old.reflagged
+    assert new.rechecked == old.rechecked
+
+
+@settings(max_examples=20, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(seed=st.integers(0, 2**32), anchor=st.sampled_from(ANCHORS), archived=st.booleans())
+def test_ingest_equals_the_old_loop(seed: int, anchor: datetime, archived: bool) -> None:
+    _run(seed, anchor, archived)
+
+
+def test_the_comparison_meets_spikes_late_bars_and_rechecks() -> None:
+    totals = _run(1, ANCHORS[2], archived=False)
+    assert totals.spikes > 0
+    assert totals.reflagged > 0
+    assert totals.rechecked > 0
