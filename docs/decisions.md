@@ -3,6 +3,29 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-23 · Copilot wording, number check and gap statistics speed (v1 hardening, #34)
+
+- **The tools rename and convert, the API does not.** The copilot gets time to fill in minutes, hours or days,
+  `distance_beyond_invalidation_pct` for gaps beyond an invalidation, and `fees_and_slippage_usd`. The web app's
+  fields are unchanged.
+- **The prompt asks for the narrow answer first** and one line per count after it, and says an invalidation is
+  explained with its own count's rule. The number check cannot catch a wrong explanation around right numbers.
+- **Frequencies are read as percentages:** "9 in 10", "9 out of 10", "9/10", "win rate: 80" and "odds are 3 to 2"
+  need a rate within about 5 points in this turn's tool results. "3 out of 4" also passes when both counts are
+  there. "a of b" stays unread, because "subwave 3 of 5" is a label. Numbers written as words are still not read.
+  In a question they are read as their two numbers, as before.
+- **The scripted tests accept a denied promise** ("not a guarantee") and a refusal without a tool call (another
+  member's plans). The live run of 2026-12-22 passed 16 of 20; the 4 failures were these assertions. It has not
+  been repeated since: it costs about $1 (owner).
+- **An invalidation at or below zero is no level** (wave B of an upward flat or triangle: price cannot break the
+  count). The engine and the stored value are unchanged. The copilot's tools, the daily brief and the web app say
+  "no level above zero", the chart draws no line or price tag, and the analysis API's ladder leaves the row out.
+  `GET /scenarios` still returns the number, and the web app reads it.
+- **Gap statistics:** `group_stats` on 85,000 synthetic gaps took 653 ms, now 293 ms (10,000: 58 → 21 ms), best
+  of three interleaved rounds of five runs. Kept, by the rule: at least twice as fast with equal results (2.2×;
+  medians 655 → 313 ms, 2.1×; one of the three rounds alone gave 1.9×). Grouping in Polars or storing the result
+  waits until there are more than 50,000 computed gaps.
+
 ## 2026-12-23 · Bybit account sync, part 1: keys, client and API (#35)
 
 - **An own client instead of `ccxt` for account calls** (the spec says ccxt). ccxt's Bybit object can sign orders and

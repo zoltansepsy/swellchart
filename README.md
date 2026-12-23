@@ -464,7 +464,11 @@ Gaps whose fill state is not computed yet are left out of the statistics and cou
 the analysis summary, scenarios, gaps and their fill statistics, candles, the asker's own plans
 and position sizing. Every price, ratio and percentage in an answer is checked against this
 turn's tool results and the question; unmatched numbers trigger one regeneration and are then removed with a
-note. The number check is a safety net for ordinary wording, not a proof: it does not read
+note. Frequencies ("9 in 10", "9/10", "odds are 3 to 2") and a rate written without its sign ("win
+rate: 80") are read as percentages. The tools give times to fill in minutes, hours or days, and name
+`distance_beyond_invalidation_pct` and `fees_and_slippage_usd`; the API's own fields are unchanged.
+A count whose invalidation is at or below zero (wave B of an upward flat or triangle) is shown
+everywhere as having no level above zero. The number check is a safety net for ordinary wording, not a proof: it does not read
 numbers written as words, and every number the user wrote counts as known
 (`docs/decisions.md`). Conversations are stored per user (`GET /copilot/conversations`); each user may send
 `copilot.max_messages_per_user_per_day` messages per UTC day (`GET /copilot/usage`), at most two
