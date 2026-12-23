@@ -46,7 +46,9 @@ backtest variables are Railway's, the web app's are Vercel's.
 | `DATABENTO_API_KEY` | worker | yes | Databento | no CME data |
 | `BYBIT_KEY_SEAL_PUBLIC_KEY` | API | no | `swellchart-admin bybit keygen` | no Bybit key can be saved. Set the worker's private key first ([README](../README.md#bybit-account)) |
 | `BYBIT_KEY_SEAL_PRIVATE_KEY` | worker, **never the API** | yes | the same pair; keep a copy with the backup passphrase | account sync is off; a lost or mismatched one makes every member paste their key again |
-| `WORKER_OUTBOUND_IPS` | API | no | the worker's static outbound addresses, as a JSON list | Settings has no address for members to bind their key to |
+| `BYBIT_RELAY_ADDRESS`, `_PORT`, `_USER`, `_HOST_KEY` | worker | no | the relay's setup ([README](../README.md#a-relay-with-a-fixed-address)); port and user have defaults | all empty: Bybit is called directly; only some set: account sync is off |
+| `BYBIT_RELAY_PRIVATE_KEY` | worker, **never the API** | yes | the same setup; needs no backup, make a new one | with another `BYBIT_RELAY_*` set, account sync is off |
+| `WORKER_OUTBOUND_IPS` | API | no | the worker's static outbound addresses, or the relay's address, as a JSON list | Settings has no address for members to bind their key to |
 | `BINANCE_API_URL` | worker | no | only if Binance answers HTTP 451 | |
 | `BACKTEST_WORKERS`, `BACKTEST_CHUNK_MAX_RSS_MB` | backtest | no | 4 and 1536 | the same |
 | `VITE_SUPABASE_URL` | web | no | Supabase › API | no sign-in |
@@ -378,6 +380,7 @@ The `swellchart-*` commands here work on production as [above](#commands-against
 | --- | --- | --- |
 | **Feed stale** (banner in the app, alert to admins) | worker log: `Feed ... is stale`; `uv run swellchart-data status`; `select * from feed_status` | It recovers by itself and fills the last 72 h of holes. `swellchart-data check` shows whether the exchange answers from here. For an older hole: `swellchart-data repair <key> --start <date>`. A Binance HTTP 451: `BINANCE_API_URL`. |
 | **Sealing key lost**, or a wrong one was on the worker | Bybit accounts show `stopped`, reason `sealing_key_changed`, or nothing opens them | `swellchart-admin bybit keygen`, then the new private key on the worker **first**, then the public key on the API, then every member connects their key again ([README](../README.md#bybit-account)). The stored keys cannot be recovered. |
+| **Relay down**, or its server lost | `bybit status` says `relay_down`; the worker's log says why | [README](../README.md#a-relay-with-a-fixed-address), "When it stops working". Server lost: set up a new one there, new variables on the worker, the new address in `WORKER_OUTBOUND_IPS`, and every member binds their key to it at Bybit. |
 | **Bybit `retCode 10006`** ("Too many visits") | worker log | The outgoing address is shared and someone else used up the limit. The poll is tried again within its minute and no bar is lost. Act only if it lasts for hours: redeploy the worker, which may get another address. |
 | **Worker silent** | Healthchecks alert; no new log lines | Railway › the worker's deployments and logs; redeploy. Keep **one** replica. Holes of the last 72 h are filled on restart. |
 | **Alerts do not arrive** | Settings › Telegram: the recent alerts and what happened to each | `dropped` or `suppressed` says why (quiet hours, a repeat, an outdated feed message). Not linked: link again. Nothing at all: `TELEGRAM_BOT_TOKEN` on the worker, its log, and no second worker on the same bot. |

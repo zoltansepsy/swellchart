@@ -31,7 +31,7 @@ from swellchart.account.relay import (
     retry_after,
 )
 from swellchart.env import RelaySecrets
-from tests.relay_fakes import Cable, FakeRelay, keypair, wait_until
+from tests.relay_fakes import Cable, FakeRelay, keypair, runbook, wait_until
 
 HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A" * 43
 
@@ -366,6 +366,39 @@ def never_up(tunnel: RelayTunnel, cause: Cause) -> None:
 
     wait_until(failed, 15)
     assert tunnel.problem == CAUSES[cause]
+
+
+def test_a_dead_ssh_is_not_ready_before_the_thread_notices(key: str) -> None:
+    class Ended:
+        def poll(self) -> int:
+            return 255
+
+    tunnel = RelayTunnel(RelaySettings("127.0.0.1", 2222, "u", HOST_KEY, key), {})
+    try:
+        tunnel._up.set()
+        tunnel._process = Ended()  # type: ignore[assignment]
+        assert not tunnel.ready()
+    finally:
+        tunnel.stop()
+
+
+def test_the_runbooks_unit_keeps_what_it_needs() -> None:
+    """Each of these was found by running the unit: none may be tidied away."""
+    lines = runbook("/etc/systemd/system/swellchart-relay.service").splitlines()
+    assert {
+        "Type=notify",
+        "SyslogIdentifier=swellchart-relay",
+        "RuntimeDirectory=swellchart-relay",
+        "TemporaryFileSystem=/run:mode=0755",
+        "BindReadOnlyPaths=/run/swellchart-relay:/run/sshd -/run/systemd/resolve "
+        "-/run/resolvconf -/run/NetworkManager",
+        "BindPaths=/run/systemd/notify",
+        "TasksMax=64",
+        "MemoryMax=128M",
+    } <= set(lines)
+    (start,) = [line for line in lines if line.startswith("ExecStart=")]
+    assert "-E /proc/self/fd/2" in start
+    assert "-e" not in start.replace("'", " ").split()
 
 
 def test_it_comes_up(relay: FakeRelay, tunnels: list[RelayTunnel]) -> None:

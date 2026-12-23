@@ -25,8 +25,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The unit has its own `/run`** (review of #88). `/run/sshd` belongs to the normal `ssh.service`, which removes it when
   it stops, as an update of `openssh-server` on Ubuntu 24.04 does; the relay then reset every connection while
   `systemctl` said `active`. `Type=notify`, so that a service that cannot listen fails at once.
-- **Limits on the open port:** `PerSourceMaxStartups 5`, `TasksMax=64`, `MemoryMax=128M`. A leaked key, or connections
-  that never sign in, can neither use up the owner's server nor keep the worker out from another address.
+- **Limits on the open port:** `PerSourceMaxStartups 5`, `TasksMax=64`, `MemoryMax=128M`. They protect the owner's
+  server from whoever holds the key or finds the port, and one address that never signs in cannot keep the worker out.
+  They do not promise the worker a place: 40 connections with the relay's key, or five idle ones from each of 40
+  addresses, fill the 64 tasks, and a new tunnel then fails with `it cannot be reached` (the server's log says
+  `fork: Resource temporarily unavailable`). A tunnel that is already up keeps working.
 - **The unit starts `sshd` with `-E` into a pipe to the journal.** With `-e` (or neither), OpenSSH 9.6p1 of Ubuntu 24.04
   stops counting a connection before it has signed in, so `PerSourceMaxStartups` and `MaxStartups` do nothing: 63 of
   120 idle connections got in where `-E` let in 5. Measured in a container; Debian 12's 9.2p1 counts either way.
