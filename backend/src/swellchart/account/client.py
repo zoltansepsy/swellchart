@@ -17,12 +17,22 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Final, Literal
+from typing import Any, Final
 from urllib.parse import urlencode
 
 import httpx
 
-from swellchart.account import hosts
+from swellchart.account import hosts, parse
+from swellchart.account.errors import BybitError, ErrorKind
+from swellchart.account.model import (
+    AccountInfo,
+    FeeRates,
+    Fill,
+    KeyFacts,
+    OrderRead,
+    PositionRead,
+    Wallet,
+)
 from swellchart.account.seal import ApiKey
 from swellchart.alerts.telegram import protect_token_in_logs
 
@@ -45,24 +55,13 @@ PUBLIC_PATHS: Final = frozenset({b"/v5/market/time"})  # never signed
 
 RECV_WINDOW_MS: Final = 10_000
 TIMEOUT_S: Final = 10.0
+SETTLE_COINS: Final = ("USDT", "USDC")  # all that `category=linear` has
+FEE_SYMBOL: Final = "BTCUSDT"
+MAX_PAGES: Final = 50
 BAN_PAUSE_S: Final = 600.0
 RETRY_DELAY_S: Final = (2.0, 4.0)
 _CURSOR = re.compile(r"[A-Za-z0-9%._~:,=+/-]{1,1024}")
 _SIGNING_HEADERS = ("x-bapi-api-key", "x-bapi-sign", "x-bapi-timestamp", "x-bapi-recv-window")
-
-ErrorKind = Literal[
-    "rejected",
-    "expired",
-    "ip",
-    "permission",
-    "not_unified",
-    "restricted",
-    "clock",
-    "busy",
-    "banned",
-    "unavailable",
-    "unexpected",
-]
 
 _CODES: Final[Mapping[int, ErrorKind]] = {
     10002: "clock",
@@ -90,15 +89,6 @@ _CODES: Final[Mapping[int, ErrorKind]] = {
 
 class ForbiddenCall(Exception):  # noqa: N818
     """A request outside the allowlist: a programming error, and nothing was signed or sent."""
-
-
-class BybitError(Exception):
-    """`where` is a path or a field name written in this code, never anything Bybit sent."""
-
-    def __init__(self, kind: ErrorKind, where: str, code: int | None = None) -> None:
-        super().__init__(f"{kind} ({where}, code {code})")
-        self.kind: ErrorKind = kind
-        self.code = code
 
 
 def check_allowed(request: httpx.Request, paths: frozenset[bytes]) -> None:
@@ -201,6 +191,60 @@ class BybitReader:
     def close(self) -> None:
         self._http.close()
 
+    # The reads ------------------------------------------------------------------------------------
+
+    def key_facts(self) -> KeyFacts:
+        return parse.key_facts(self._get("/v5/user/query-api"))
+
+    def account_info(self) -> AccountInfo:
+        return parse.account_info(self._get("/v5/account/info"))
+
+    def wallet(self) -> Wallet:
+        return parse.wallet(self._get("/v5/account/wallet-balance", (("accountType", "UNIFIED"),)))
+
+    def positions(self) -> list[PositionRead]:
+        found = (
+            parse.position(row, coin)
+            for coin in SETTLE_COINS
+            for row in self._all_rows(
+                "/v5/position/list",
+                (("category", "linear"), ("settleCoin", coin), ("limit", "200")),
+            )
+        )
+        return [p for p in found if p is not None]
+
+    def orders(self) -> list[OrderRead]:
+        return [
+            parse.order(row)
+            for coin in SETTLE_COINS
+            for row in self._all_rows(
+                "/v5/order/realtime",
+                (("category", "linear"), ("settleCoin", coin), ("openOnly", "0"), ("limit", "50")),
+            )
+        ]
+
+    def fills(self, start: datetime, end: datetime, max_pages: int) -> list[Fill] | None:
+        """Fills of a window of at most 7 days, newest first; None when `max_pages` did not hold
+        them all, and then none of them counts."""
+        rows = self._rows(
+            "/v5/execution/list",
+            (
+                ("category", "linear"),
+                ("startTime", str(int(start.timestamp() * 1000))),
+                ("endTime", str(int(end.timestamp() * 1000))),
+                ("limit", "100"),
+            ),
+            max_pages,
+        )
+        if rows is None:
+            return None
+        return [f for f in map(parse.fill, rows) if f is not None]
+
+    def fee_rates(self) -> FeeRates:
+        return parse.fee_rates(
+            self._get("/v5/account/fee-rate", (("category", "linear"), ("symbol", FEE_SYMBOL)))
+        )
+
     # One call -------------------------------------------------------------------------------------
 
     def _get(
@@ -285,6 +329,12 @@ class BybitReader:
         return int(self._clock().timestamp() * 1000) + self._offset_ms
 
     # Pages ----------------------------------------------------------------------------------------
+
+    def _all_rows(self, path: str, params: Sequence[tuple[str, str]]) -> list[Mapping[str, Any]]:
+        rows = self._rows(path, params, MAX_PAGES)
+        if rows is None:
+            raise BybitError("unexpected", path)
+        return rows
 
     def _rows(
         self, path: str, params: Sequence[tuple[str, str]], max_pages: int

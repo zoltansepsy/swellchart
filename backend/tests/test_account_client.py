@@ -18,13 +18,13 @@ from swellchart.account import hosts
 from swellchart.account.client import (
     PUBLIC_PATHS,
     SIGNED_PATHS,
-    BybitError,
     BybitReader,
     CallGate,
     ForbiddenCall,
     ReadOnlyTransport,
     check_allowed,
 )
+from swellchart.account.errors import BybitError
 from swellchart.account.seal import ApiKey
 from tests.bybit_fakes import KEY, NOW, SECRET, FakeBybit, Sleeps, error, ok, reader
 
