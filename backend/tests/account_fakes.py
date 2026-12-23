@@ -4,10 +4,21 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
-from swellchart.account.model import SealedKey, StoredConnection, StoredFill, StoredPosition
+from swellchart.account import parse
+from swellchart.account.exits import protect
+from swellchart.account.model import (
+    ProtectedPosition,
+    SealedKey,
+    StoredConnection,
+    StoredFill,
+    StoredPosition,
+)
 from swellchart.domain import AccountStatus
+from tests.bybit_fakes import POSITION
 
 
 def connection(label: str | None, now: datetime) -> StoredConnection:
@@ -83,3 +94,11 @@ class MemoryAccountStore:
             reverse=True,
         )
         return found[:limit]
+
+
+def protected(stop: str | None = None, **changed: Any) -> ProtectedPosition:
+    """The documented example position, with or without a stop on it."""
+    read = parse.position(POSITION, "USDT")
+    assert read is not None
+    read = replace(read, stop_loss=None if stop is None else Decimal(stop), take_profit=None)
+    return protect(replace(read, **changed), [])
