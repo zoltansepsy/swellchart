@@ -208,6 +208,27 @@ def test_targets_behind_the_entry_are_dropped() -> None:
     assert result.reason == "no_targets"
 
 
+def test_a_zone_a_negative_basis_takes_to_or_below_zero_is_no_target() -> None:
+    zones = (
+        Zone(100.0, 104.0, ("kept",), 1.0),
+        Zone(50.0, 60.0, ("to zero",), 1.0),
+        Zone(20.0, 30.0, ("below zero",), 1.0),
+    )
+    s = snapshot(Pattern.ZIGZAG, Direction.DOWN, [130, 110, 120, 118])
+    setup = replace(
+        long_setup(),
+        scenario=s,
+        side=Side.SHORT,
+        entry=116.0,
+        entry_zone=None,
+        entry_kind=EntryKind.STOP,
+        stop_level=120.0,
+        targets=zones,
+    )
+    d = draft(setup, basis=Basis(-50.0, END), last_close=117.0)
+    assert [t.basis for t in d.targets] == [("kept",)]
+
+
 def test_a_tiny_account_cannot_meet_the_minimum_order() -> None:
     result = make_plan(long_setup(), risk(account_equity_usd=10), 10, context())
     assert isinstance(result, Skip)

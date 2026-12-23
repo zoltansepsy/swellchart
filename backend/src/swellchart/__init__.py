@@ -7,4 +7,4 @@ __version__ = "0.1.0"
 
 # Recorded on every scenario snapshot (spec: Core tables). Bump it whenever a change to the
 # engines can change their output, so stored snapshots stay reproducible.
-ENGINE_VERSION = "0.4.0"
+ENGINE_VERSION = "0.4.1"

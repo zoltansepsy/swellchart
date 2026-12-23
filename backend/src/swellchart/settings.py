@@ -135,7 +135,9 @@ class WaveSettings(_Section):
     stored_per_timeframe: int = Field(default=20, ge=1)
     shown_per_timeframe: int = Field(default=5, ge=1)
     max_anchors_per_timeframe: int = Field(default=8, ge=1)
-    search_budget_seconds: float = Field(default=5.0, gt=0)
+    # The hard limit; the beam narrows at half of it, about 15% above what a restart is estimated
+    # to need on the production worker. The backtester searches without a limit (#73).
+    search_budget_seconds: float = Field(default=15.0, gt=0)
     fib_sigma: float = Field(default=0.05, gt=0)  # calibrate
     confidence_temperature: float = Field(default=0.1, gt=0)  # calibrate
     flat_min_b_retracement: float = Field(default=0.90, ge=0.5, le=1.0)

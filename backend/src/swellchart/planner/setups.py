@@ -225,7 +225,8 @@ def _stop_entry(
 
 
 def _zones_beyond(zones: Sequence[Zone], entry: float, up: bool) -> tuple[Zone, ...]:
-    return tuple(z for z in zones if (z.low > entry if up else z.high < entry))
+    # z.low > 0: snapshots stored before 0.4.1 can hold zones at or below zero.
+    return tuple(z for z in zones if z.low > 0 and (z.low > entry if up else z.high < entry))
 
 
 def _limit(
@@ -414,7 +415,9 @@ def _last_leg_hit(inp: SetupInput) -> bool:
     last = inp.s.points[n].price
     for r in COMBINATION_RATIOS if combination else WAVE_C_RATIOS:
         level = inp.price(inp.y[n - 1] + r * inp.length(n - 2))
-        if abs(last - level) <= cluster_width(level, inp.atr, inp.settings) * (1 + _TOL):
+        if level > 0 and abs(last - level) <= cluster_width(level, inp.atr, inp.settings) * (
+            1 + _TOL
+        ):
             return True
     return False
 

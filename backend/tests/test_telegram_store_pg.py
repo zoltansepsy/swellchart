@@ -17,7 +17,11 @@ from swellchart.alerts.links import Block, Link, PostgresTelegramStore, Unblock,
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
 
-NOW = datetime.now(UTC).replace(microsecond=0)
+
+@pytest.fixture
+def now() -> datetime:
+    """When the test runs, not when it was collected: codes expire minutes after it."""
+    return datetime.now(UTC).replace(microsecond=0)
 
 
 @pytest.fixture
@@ -76,30 +80,30 @@ def events(pool: ConnectionPool, user: UUID) -> list[str]:
 
 
 def test_codes_are_digests_and_replace_older_ones(
-    store: PostgresTelegramStore, pool: ConnectionPool, users: tuple[UUID, UUID]
+    store: PostgresTelegramStore, pool: ConnectionPool, users: tuple[UUID, UUID], now: datetime
 ) -> None:
     one, _ = users
-    store.create_code(one, code_digest("a"), NOW + timedelta(minutes=15))
-    store.create_code(one, code_digest("b"), NOW + timedelta(minutes=15))
+    store.create_code(one, code_digest("a"), now + timedelta(minutes=15))
+    store.create_code(one, code_digest("b"), now + timedelta(minutes=15))
     rows = query(pool, "select code_digest from telegram_link_code where user_id = %s", [one])
     assert [bytes(r[0]) for r in rows] == [code_digest("b")]
 
 
 def test_updates_link_once_move_the_chat_and_advance_the_offset(
-    store: PostgresTelegramStore, pool: ConnectionPool, users: tuple[UUID, UUID]
+    store: PostgresTelegramStore, pool: ConnectionPool, users: tuple[UUID, UUID], now: datetime
 ) -> None:
     one, two = users
     store.set_bot_username("SwellBot")
-    store.create_code(one, code_digest("a"), NOW + timedelta(minutes=15))
-    outcome = store.apply_update(10, link("a"), NOW)
+    store.create_code(one, code_digest("a"), now + timedelta(minutes=15))
+    outcome = store.apply_update(10, link("a"), now)
     assert (outcome.user_id, outcome.display_name, outcome.linked) == (one, "User 0", True)
-    assert store.update_offset(NOW) == 11
-    assert store.apply_update(10, link("a"), NOW).handled is False
-    assert store.apply_update(11, link("a", 8), NOW).user_id is None  # single use
-    store.create_code(two, code_digest("c"), NOW + timedelta(minutes=10))
-    assert store.apply_update(12, link("c"), NOW + timedelta(minutes=11)).user_id is None
-    store.create_code(two, code_digest("d"), NOW + timedelta(minutes=10))
-    assert store.apply_update(13, link("d"), NOW).user_id == two
+    assert store.update_offset(now) == 11
+    assert store.apply_update(10, link("a"), now).handled is False
+    assert store.apply_update(11, link("a", 8), now).user_id is None  # single use
+    store.create_code(two, code_digest("c"), now + timedelta(minutes=10))
+    assert store.apply_update(12, link("c"), now + timedelta(minutes=11)).user_id is None
+    store.create_code(two, code_digest("d"), now + timedelta(minutes=10))
+    assert store.apply_update(13, link("d"), now).user_id == two
     assert store.status(one).link is None
     status = store.status(two)
     assert status.bot_username == "SwellBot"
@@ -111,27 +115,27 @@ def test_updates_link_once_move_the_chat_and_advance_the_offset(
 
 
 def test_block_unblock_and_unlink(
-    store: PostgresTelegramStore, pool: ConnectionPool, users: tuple[UUID, UUID]
+    store: PostgresTelegramStore, pool: ConnectionPool, users: tuple[UUID, UUID], now: datetime
 ) -> None:
     one, _ = users
-    store.create_code(one, code_digest("a"), NOW + timedelta(minutes=15))
-    store.apply_update(1, link("a"), NOW)
-    store.apply_update(2, Block(7), NOW)
+    store.create_code(one, code_digest("a"), now + timedelta(minutes=15))
+    store.apply_update(1, link("a"), now)
+    store.apply_update(2, Block(7), now)
     status = store.status(one)
     assert status.link is not None
-    assert status.link.blocked_at == NOW
-    store.apply_update(3, Unblock(7), NOW)
+    assert status.link.blocked_at == now
+    store.apply_update(3, Unblock(7), now)
     status = store.status(one)
     assert status.link is not None
     assert status.link.blocked_at is None
-    store.apply_update(4, Unlink(7), NOW)
+    store.apply_update(4, Unlink(7), now)
     assert store.status(one).link is None
-    assert store.unlink(one, NOW) is False
-    store.create_code(one, code_digest("b"), NOW + timedelta(minutes=15))
-    store.apply_update(5, link("b"), NOW)
-    store.create_code(one, code_digest("e"), NOW + timedelta(minutes=15))
-    assert store.unlink(one, NOW) is True
-    assert store.apply_update(6, link("e"), NOW).user_id is None  # unlinking drops codes
+    assert store.unlink(one, now) is False
+    store.create_code(one, code_digest("b"), now + timedelta(minutes=15))
+    store.apply_update(5, link("b"), now)
+    store.create_code(one, code_digest("e"), now + timedelta(minutes=15))
+    assert store.unlink(one, now) is True
+    assert store.apply_update(6, link("e"), now).user_id is None  # unlinking drops codes
     assert events(pool, one) == [
         "telegram_linked",
         "telegram_blocked",
@@ -143,12 +147,12 @@ def test_block_unblock_and_unlink(
 
 
 def test_removing_a_user_removes_their_links_and_alerts(
-    store: PostgresTelegramStore, pool: ConnectionPool, users: tuple[UUID, UUID]
+    store: PostgresTelegramStore, pool: ConnectionPool, users: tuple[UUID, UUID], now: datetime
 ) -> None:
     one, _ = users
-    store.create_code(one, code_digest("a"), NOW + timedelta(minutes=15))
-    store.apply_update(1, link("a"), NOW)
-    store.create_code(one, code_digest("b"), NOW + timedelta(minutes=15))
+    store.create_code(one, code_digest("a"), now + timedelta(minutes=15))
+    store.apply_update(1, link("a"), now)
+    store.create_code(one, code_digest("b"), now + timedelta(minutes=15))
     query(pool, "insert into alert (user_id, type, dedupe_key) values (%s, 'test', 'k')", [one])
     query(pool, "delete from auth.users where id = %s", [one])
     for table in ("telegram_link", "telegram_link_code", "alert", "event"):
@@ -156,12 +160,12 @@ def test_removing_a_user_removes_their_links_and_alerts(
 
 
 def test_an_old_offset_is_not_trusted(
-    store: PostgresTelegramStore, users: tuple[UUID, UUID]
+    store: PostgresTelegramStore, users: tuple[UUID, UUID], now: datetime
 ) -> None:
-    store.apply_update(500, None, NOW)
-    later = NOW + timedelta(days=8)
+    store.apply_update(500, None, now)
+    later = now + timedelta(days=8)
     store.set_bot_username("SwellBot")  # a restart does not make the offset recent
-    assert store.update_offset(NOW + timedelta(hours=23)) == 501
+    assert store.update_offset(now + timedelta(hours=23)) == 501
     assert store.update_offset(later) == 0
     assert store.apply_update(3, None, later).handled is True  # Telegram restarted its ids
     assert store.update_offset(later) == 4
