@@ -172,10 +172,16 @@ def test_the_route_of_the_accounts(
     monkeypatch.setattr(route_module, "RelayTunnel", FakeTunnel)
     FakeTunnel.started = 0
     routes: list[object] = []
-    monkeypatch.setattr(
-        account_jobs, "BybitReader", lambda *a, route, **k: routes.append(route) or FakeReader()
-    )
-    monkeypatch.setattr(account_jobs, "PrivateStream", lambda *a, route, **k: routes.append(route))
+
+    def reader(*args: Any, route: object, **options: Any) -> FakeReader:
+        routes.append(route)
+        return FakeReader()
+
+    def stream(*args: Any, route: object, **options: Any) -> None:
+        routes.append(route)
+
+    monkeypatch.setattr(account_jobs, "BybitReader", reader)
+    monkeypatch.setattr(account_jobs, "PrivateStream", stream)
     values: dict[str, Any] = {}
     if relayed:
         values = {
