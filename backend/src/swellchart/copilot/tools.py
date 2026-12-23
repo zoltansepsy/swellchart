@@ -367,6 +367,9 @@ def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:
         instrument=[i.instrument],
         kind=[i.kind] if i.kind else None,
     ).model_dump(mode="json", exclude_none=True)
+    # Nothing here is grouped by size, and the size limits are percentages that would support
+    # any made-up "1 in 10".
+    del out["size_buckets"]
     # Times in words: a model handed seconds quotes seconds.
     for group in out["groups"]:
         median = group.pop("median_seconds", None)
@@ -387,7 +390,7 @@ def _duration(seconds: int) -> str:
         value, unit = seconds / 3600, "hour"
     else:
         value, unit = seconds / 86_400, "day"
-    text = f"{value:.1f}".removesuffix(".0")
+    text = f"{value:,.1f}".removesuffix(".0")
     return f"{text} {unit}" if text == "1" else f"{text} {unit}s"
 
 

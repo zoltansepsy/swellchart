@@ -378,8 +378,35 @@ def test_only_a_count_and_its_own_total_support_a_frequency() -> None:
     two = NumberPool()
     two.add_json([{"filled": 3, "n": 7}, {"filled": 1, "n": 4}])
     assert [t.text for t in check("3 out of 4 gaps filled", two)] == ["3 out of 4"]
-    # Out of ten or a hundred it is a percentage said aloud, and needs the rate.
-    assert check("9 in 10 gaps filled", _group(filled=9, n=10))
+    # Also out of ten or a hundred: the rate is not filled / n once a recent gap is open.
+    assert check("9 in 10 gaps filled", _group(filled=9, open=1, n=10)) == []
+    assert check("9 out of 10 gaps have filled", _group(filled=9, open=1, n=10)) == []
+    assert check("7 in 10 gaps filled", _group(filled=9, open=1, n=10))
+
+
+def test_a_rates_count_is_a_part_of_the_total_but_censored_and_beyond_are_not() -> None:
+    pool = NumberPool()
+    rate = {"rate": 0.35, "filled": 2, "censored": 1, "beyond": 4}
+    pool.add_json({"filled": 5, "open": 2, "n": 7, "rates": [rate]})
+    assert check("2 in 7 filled within a day", pool) == []
+    assert check("1 in 7 gaps", pool)
+    assert check("4 in 7 gaps", pool)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The odds are 3 to 1",
+        "They have 3 to 1 odds",
+        "The odds are 3 to 1 against a fill",
+        "The odds against a fill are 3 to 1",
+        "They have 3 to 1 odds against",
+    ],
+)
+def test_odds_against_are_the_other_side(text: str) -> None:
+    rate, opposite = (0.25, 0.75) if "against" in text else (0.75, 0.25)
+    assert check(text, _pool(rate)) == []
+    assert check(text, _pool(opposite))
 
 
 @pytest.mark.parametrize(
@@ -394,6 +421,12 @@ def test_only_a_count_and_its_own_total_support_a_frequency() -> None:
         ("the win rate is now 80", "80"),
         ("fill rate at 30 days: 80", "80"),
         ("fill rate within 7 days is 80", "80"),
+        ("fill rate at 7d: 80", "80"),
+        ("fill rate after 30 days: 80", "80"),
+        ("fill rate over 30 days is 80", "80"),
+        ("The fill rate is 80 and most gaps stay open", "80"),
+        ("The fill rate is 80 while other gaps wait", "80"),
+        ("A fill rate of 80 means most gaps fill", "80"),
         ("a fill rate of 80 for CME gaps", "80"),
         ("They have 3 to 2 odds.", "3 to 2"),
     ],
@@ -413,6 +446,14 @@ def test_a_variant_is_flagged_when_made_up_and_passes_when_right(text: str, fail
         ("The win rate of 5 closed plans is 60%.", [0.6]),
         ("The fill rate of 12 gaps is unknown.", []),
         ("win rate: 3 of 5", []),
+        ("The fill rates at 7, 30 and 90 days are all 83%.", [0.833]),
+        ("The fill rates at 7 and 30 days are 83%.", [0.833]),
+        ("The fill rates at 7 or 30 days are 83%.", [0.833]),
+        ("The fill rate within 7 to 30 days is 83%.", [0.833]),
+        ("The fill rate at 7-30 days is 83%.", [0.833]),
+        ("The fill rate after 7, 30 and 90 days is 83%.", [0.833]),
+        ("The win rate over 20 closed positions is 60%.", [0.6]),
+        ("The fill rate over 43 weekends is 83%.", [0.833]),
         ("Subwave 3 in 5 is under way.", []),
         ("The odds favour waves 3 to 5.", []),
     ],

@@ -432,6 +432,8 @@ def test_the_real_gap_statistics_support_only_their_own_frequencies() -> None:
         if not check(f"{a} out of {b} fill", pool)
     }
     assert check("Only 1 in 5 of them ever fill, and 2 out of 5 within 7 days.", pool)
+    for made_up in ("1 in 10", "1 in 12", "1 in 20", "The fill rate is 5"):
+        assert check(f"{made_up} gaps fill.", pool), made_up
 
 
 def _top(results: list[Any]) -> dict[str, Any]:

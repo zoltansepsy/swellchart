@@ -141,18 +141,29 @@ _FREQUENCY = re.compile(
 )
 _DATE_BEFORE = re.compile(r"\b(?:on|since|from|until|by) {0,3}$", _I)
 # A rate written without its sign: "win rate: 80", "fill rate at 30 days: 80" (a duration is masked
-# to spaces by now). Not a count: "3/5", "rate of 6 tracked gaps", "80 in 3".
+# to spaces by now, so "at" and the like count only before at least three of them: "at 7, 30 and 90
+# days" is a list of horizons). Not a count: "3/5", "80 in 3".
 _BARE_RATE = re.compile(
     r"\b(?:win|fill|hit|success|strike)[ -]rates?"
-    r"(?: {1,12}(?:is|was|of|about|around|near|roughly|now|at|within|after|over)){0,4}"
+    r"(?: {1,12}(?:is|was|of|about|around|near|roughly|now)"
+    r"| {1,3}(?:at|within|after|over) {3,12}){0,4}"
     r" {0,12}[:=]? {0,3}(\d{1,3}(?:\.\d{1,4})?)"
     r"(?!\w|[.,]\d| ?[/-] ?\d"
-    r"| {0,3}(?:of|in|to)\b {0,3}(?!(?:19|20)\d\d)\d"
-    r"|(?: (?!(?:of|in|to|for|on|at|across|over|among|with|from|per)\b)[A-Za-z-]{1,20}){0,3}"
-    r" (?:gaps|plans|trades|counts|setups|signals|cases|samples|scenarios|zones)\b)",
+    r"| {0,3}(?:of|in|to)\b {0,3}(?!(?:19|20)\d\d)\d)",
     _I,
 )
-# "odds are 3 to 2", "3 to 2 odds": three in five.
+# Nor the count in "rate of 6 tracked gaps": the number stands right after one of these words and
+# a few words later comes what is counted, with no new clause between.
+_COUNT_BEFORE = re.compile(r"\b(?:of|over|after) {1,3}$", _I)
+_COUNT_AFTER = re.compile(
+    r"(?: (?!(?:of|in|to|for|on|at|across|over|among|with|from|per|and|or|but|while|whereas|"
+    r"because|as|so|which|means|meaning|though|although|yet)\b)[A-Za-z-]{1,20}){0,3}"
+    r" (?:gaps|plans|trades|counts|setups|signals|cases|samples|scenarios|zones)\b",
+    _I,
+)
+# "odds are 3 to 2", "3 to 2 odds": three in five; "3 to 2 against": two in five.
+_AGAINST = re.compile(r"\bagainst\b", _I)
+_AGAINST_AFTER = re.compile(r" {0,3}against\b", _I)
 _ODDS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"\bodds\b[^\d.!?\n]{0,30}(?<![\d.,])(\d{1,3}) {0,3}(?:to|:|-) {0,3}(\d{1,3})"
@@ -537,17 +548,23 @@ def extract(text: str, *, counts: bool = False, year: int | None = None) -> list
                 continue
             if m.group(2) and (b not in (10, 100) or _DATE_BEFORE.search(before)):
                 continue
-            share(*m.span(), a, b, None if b in (10, 100) else (a, b))
+            share(*m.span(), a, b, (a, b))
         for pattern in _ODDS:
             for m in pattern.finditer(unmarked):
                 a, b = int(m.group(1)), int(m.group(2))
                 before = unmarked[max(m.start(1) - 12, 0) : m.start(1)]
                 if a + b and not _LABEL.search(before):
-                    share(m.start(1), m.end(2), a, a + b)
+                    against = _AGAINST.search(unmarked, m.start(), m.start(1)) or (
+                        _AGAINST_AFTER.match(unmarked, m.end())
+                    )
+                    share(m.start(1), m.end(2), b if against else a, a + b)
         for m in _BARE_RATE.finditer(unmarked):
             start, end = m.span(1)
             n = _NUMBER.match(masked, start)
             if n is None or n.end() != end or not 1 < float(m.group(1)) <= 100:
+                continue
+            before = unmarked[max(start - 10, 0) : start]
+            if _COUNT_BEFORE.search(before) and _COUNT_AFTER.match(unmarked, end):
                 continue
             f = _neighbours(masked, n)
             if f.unit or f.money or f.scale != 1 or any(taken[start:end]):

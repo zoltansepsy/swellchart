@@ -121,6 +121,7 @@ def test_gaps_default_to_unfilled(world: World) -> None:
 def test_gap_stats_give_times_in_words(world: World) -> None:
     got = run(world, "get_gap_stats", {"instrument": "BTC@cme-continuous", "kind": "cme_session"})
     (group,) = got["groups"]
+    assert "size_buckets" not in got
     assert group["median_time_to_fill"] == "20 hours"
     assert "median_seconds" not in group
     assert all("seconds" not in r for r in group["rates"])
@@ -140,6 +141,7 @@ def test_gap_stats_give_times_in_words(world: World) -> None:
         (47 * 3600, "47 hours"),
         (48 * 3600, "2 days"),
         (1_440_000, "16.7 days"),
+        (2015 * 86_400, "2,015 days"),
     ],
 )
 def test_durations(seconds: int, words: str) -> None:
