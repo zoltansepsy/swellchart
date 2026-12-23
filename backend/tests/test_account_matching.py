@@ -18,6 +18,7 @@ from swellchart.account.matching import (
     MatchData,
     MatchState,
     UnknownPlan,
+    Unplanned,
     change,
     matches,
     window,
@@ -671,15 +672,13 @@ def test_any_mix_keeps_the_rules(
 _STEPS = st.lists(st.tuples(st.integers(0, 3), st.integers(0, 3)), max_size=8)
 
 
-@settings(max_examples=300, deadline=None)
-@given(_FILLS, _PLANS, st.integers(0, 14), _STEPS, st.booleans())
-def test_every_offered_match_can_be_confirmed(
+def _history(
     rows: list[tuple[bool, int, int, int, bool]],
     plan_rows: list[tuple[bool, int, int]],
     seen: int,
     steps: list[tuple[int, int]],
     reconnect: bool,
-) -> None:
+) -> tuple[dict[int, StoredPlan], dict[int, list[JournalEntry]], list[StoredFill]]:
     """A history: some fills arrive, the member confirms part of what is offered, says "none" or
     closes a plan by hand, perhaps connects again, and the rest of the fills arrive."""
     every = sorted(
@@ -744,6 +743,105 @@ def test_every_offered_match_can_be_confirmed(
     if reconnect:
         fills = [replace(f, trade_plan_id=None, no_plan=False) for f in fills]
     fills = [*fills, *every[seen:]]
+    return plans, journal, fills
+
+
+@settings(max_examples=300, deadline=None)
+@given(_FILLS, _PLANS, st.integers(0, 14), _STEPS, st.booleans())
+def test_every_offered_match_can_be_confirmed(
+    rows: list[tuple[bool, int, int, int, bool]],
+    plan_rows: list[tuple[bool, int, int]],
+    seen: int,
+    steps: list[tuple[int, int]],
+    reconnect: bool,
+) -> None:
+    plans, journal, fills = _history(rows, plan_rows, seen, steps, reconnect)
+
+    def now() -> MatchData:
+        return data(list(plans.values()), fills, journal=journal)
+
     for m in matches(now()):
         if m.state is not MatchState.CONFIRMED:
             change(now(), ids(m.fills), ids(m.exit_fills), m.plan.id)
+
+
+# "None of my plans" can be corrected ------------------------------------------------------------
+
+
+def unplanned(found: MatchData) -> list[Unplanned]:
+    return matching.matches_and_unplanned(found)[1]
+
+
+def marked(fills: list[StoredFill], *ids: str) -> list[StoredFill]:
+    return [replace(f, no_plan=True) if f.exec_id in ids else f for f in fills]
+
+
+def test_fills_said_to_be_nobodys_are_listed_with_the_plans_that_can_take_them() -> None:
+    plans = [planned(17), planned(18, entry=90_000.0)]
+    fills = marked(worked_example(), "e1", "e2")
+    (item,) = unplanned(data(plans, fills))
+    assert (ids(item.fills), ids(item.exit_fills)) == (["e1", "e2"], ["e3", "e4"])
+    assert (item.fill_price, item.exit_price, item.closed_at) == (95_006.0, 100_000.0, clock(15))
+    assert item.other_plans == (17, 18)
+    for plan_id in item.other_plans:
+        assert change(data(plans, fills), ids(item.fills), ids(item.exit_fills), plan_id).plan
+    # Nothing to correct without a plan that can take them.
+    assert unplanned(data([planned(17, status=PlanStatus.DISMISSED)], fills)) == []
+    assert unplanned(data([planned(17, created=clock(11))], fills)) == []
+
+
+def test_a_plan_with_a_match_of_its_own_is_offered_no_unplanned_fills() -> None:
+    fills = linked(two_orders(), 1, "a")
+    fills = marked(fills, "b")
+    plans = [planned(1, status=PlanStatus.TAKEN), planned(2)]
+    (item,) = unplanned(data(plans, fills, journal={1: [entry(95_000.0)]}))
+    assert item.other_plans == (2,)
+
+
+def test_a_plan_whose_fills_are_gone_can_take_unplanned_ones() -> None:
+    plans = [planned(17, status=PlanStatus.CLOSED)]
+    fills = marked(worked_example()[:2], "e1", "e2")
+    journal = {17: [entry(95_006.0, 100_000.0)]}
+    (item,) = unplanned(data(plans, fills, journal=journal))
+    assert item.other_plans == (17,)
+    assert change(data(plans, fills, journal=journal), ids(item.fills), [], 17).opens
+    # Not when it was closed by hand since: confirming would be refused.
+    journal = {17: [entry(95_006.0), entry(95_000.0, 99_000.0, matched=False)]}
+    assert unplanned(data(plans, fills, journal=journal)) == []
+
+
+def test_only_the_newest_unplanned_trades_are_listed() -> None:
+    fills = []
+    for n in range(25):
+        at = clock(9) + timedelta(minutes=2 * n)
+        fills.append(replace(stored_fill(f"o{n:02}", at, BUY, "1", "95000"), no_plan=True))
+        fills.append(
+            stored_fill(f"c{n:02}", at + timedelta(minutes=1), SELL, "1", "96000", closed="1")
+        )
+    found = unplanned(data([planned(1)], fills))
+    assert len(found) == 20
+    assert ids(found[0].fills) == ["o24"]
+
+
+@settings(max_examples=300, deadline=None)
+@given(_FILLS, _PLANS, st.integers(0, 14), _STEPS, st.booleans(), st.sets(st.integers(0, 13)))
+def test_every_unplanned_item_can_be_confirmed_for_each_of_its_plans(
+    rows: list[tuple[bool, int, int, int, bool]],
+    plan_rows: list[tuple[bool, int, int]],
+    seen: int,
+    steps: list[tuple[int, int]],
+    reconnect: bool,
+    said: set[int],
+) -> None:
+    plans, journal, fills = _history(rows, plan_rows, seen, steps, reconnect)
+    # And "none of my plans" on any unlinked fills, as earlier histories may have left them.
+    fills = [
+        replace(f, no_plan=True) if n in said and f.trade_plan_id is None else f
+        for n, f in enumerate(fills)
+    ]
+    found = data(list(plans.values()), fills, journal=journal)
+    for item in unplanned(found):
+        assert item.other_plans
+        for plan_id in item.other_plans:
+            done = change(found, ids(item.fills), ids(item.exit_fills), plan_id)
+            assert set(done.opens) == set(ids(item.fills))

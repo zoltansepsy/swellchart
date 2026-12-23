@@ -12,10 +12,12 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import AwareDatetime, BaseModel, ConfigDict, SecretStr
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr
 
 from swellchart.account import checks
-from swellchart.account.freshness import sync_is_stale
+from swellchart.account.figures import EquityProblem
+from swellchart.account.freshness import is_old, sync_is_stale
+from swellchart.account.live import LiveAccount
 from swellchart.account.model import (
     StoredConnection,
     StoredFill,
@@ -24,6 +26,7 @@ from swellchart.account.model import (
 from swellchart.account.seal import API_KEY_PATTERN, API_SECRET_PATTERN, KeySealer, SealError
 from swellchart.account.store import AccountStore, get_account_store
 from swellchart.api.auth import UserDep
+from swellchart.api.plans import UserStoreDep, member_live
 from swellchart.domain import (
     AccountReason,
     AccountStatus,
@@ -139,10 +142,32 @@ class ConnectionOut(BaseModel):
     fees: FeesOut | None
 
 
+class FiguresOut(BaseModel):
+    """The equity and fee that plans are sized with, and both equity figures when known."""
+
+    equity_source: Literal["manual", "bybit"]  # the member's choice: PUT /settings
+    equity_usd: float | None  # in force; null: see equity_problem
+    equity_problem: EquityProblem | None
+    equity_message: str | None  # the problem in words
+    manual_equity_usd: float | None
+    bybit_equity_usd: float | None
+    bybit_equity_read_at: AwareDatetime | None
+    bybit_equity_old: bool
+    fee_per_side: float
+    fee_source: Literal["own", "account", "default"]
+    fee_read_at: AwareDatetime | None
+    fee_old: bool
+
+
 class AccountOut(BaseModel):
     available: bool  # the server can take a key
     worker_ips: list[str]  # bind all of them
     connection: ConnectionOut | None
+    figures: FiguresOut
+    as_of: AwareDatetime = Field(
+        description="The server's time (UTC) when this answer was made. Measure the age of every "
+        "time in it from this, not from the device's clock."
+    )
 
 
 class ExitOut(BaseModel):
@@ -206,7 +231,7 @@ def _number(value: object) -> float | None:
     return None if value is None else float(str(value))
 
 
-def _connection(found: StoredConnection, now: datetime) -> ConnectionOut:
+def connection_out(found: StoredConnection, now: datetime) -> ConnectionOut:
     snapshot = found.snapshot
     fees = None
     if found.maker_fee_rate is not None and found.taker_fee_rate is not None and found.fees_at:
@@ -257,14 +282,41 @@ def _connection(found: StoredConnection, now: datetime) -> ConnectionOut:
     )
 
 
+def figures_out(live: LiveAccount) -> FiguresOut:
+    equity, fee = live.figures.equity, live.figures.fee
+    snapshot = None if live.connection is None else live.connection.snapshot
+    return FiguresOut(
+        equity_source=equity.source,
+        equity_usd=equity.usd,
+        equity_problem=equity.problem,
+        equity_message=equity.message,
+        manual_equity_usd=live.figures.manual_usd,
+        bybit_equity_usd=None if snapshot is None else float(snapshot.equity_usd),
+        bybit_equity_read_at=None if snapshot is None else snapshot.read_at,
+        bybit_equity_old=snapshot is not None and is_old(snapshot.read_at, live.now),
+        fee_per_side=fee.per_side,
+        fee_source=fee.source,
+        fee_read_at=fee.read_at,
+        fee_old=fee.old,
+    )
+
+
 def _account(
-    user: UserDep, store: AccountStore, sealer: KeySealer | None, env: Env, now: datetime
+    user: UserDep,
+    store: AccountStore,
+    users: UserStoreDep,
+    sealer: KeySealer | None,
+    env: Env,
+    now: datetime,
 ) -> AccountOut:
-    found = store.connection(user.user_id)
+    live = member_live(users, store, user.user_id, now)
+    found = live.connection
     return AccountOut(
         available=sealer is not None,
         worker_ips=env.worker_outbound_ips,
-        connection=None if found is None else _connection(found, now),
+        connection=None if found is None else connection_out(found, now),
+        figures=figures_out(live),
+        as_of=now,
     )
 
 
@@ -343,6 +395,7 @@ def put_key(
     body: AccountKeyIn,
     user: UserDep,
     store: StoreDep,
+    users: UserStoreDep,
     sealer: SealerDep,
     env: EnvDep,
     now: NowDep,
@@ -357,7 +410,7 @@ def put_key(
     if problem := label_problem(label, *pair):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
     store.save_key(user.user_id, sealer.seal(user.user_id, *pair), label, now)
-    return _account(user, store, sealer, env, now)
+    return _account(user, store, users, sealer, env, now)
 
 
 @router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)
@@ -368,9 +421,14 @@ def disconnect(user: UserDep, store: StoreDep, now: NowDep) -> None:
 
 @router.get("/account")
 def account(
-    user: UserDep, store: StoreDep, sealer: SealerDep, env: EnvDep, now: NowDep
+    user: UserDep,
+    store: StoreDep,
+    users: UserStoreDep,
+    sealer: SealerDep,
+    env: EnvDep,
+    now: NowDep,
 ) -> AccountOut:
-    return _account(user, store, sealer, env, now)
+    return _account(user, store, users, sealer, env, now)
 
 
 @router.get("/positions")

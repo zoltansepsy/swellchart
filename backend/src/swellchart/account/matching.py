@@ -34,6 +34,7 @@ class MatchState(StrEnum):
     PROPOSED = "proposed"  # nothing stored
     UPDATE = "update"  # confirmed, and the fills now say more: closed since, or more entry fills
     CONFIRMED = "confirmed"  # as stored
+    NONE = "none"  # the member said the fills belong to none of their plans
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +62,24 @@ class Match:
     closed_at: datetime | None
     notes: str | None
     other_plans: tuple[int, ...]  # that these fills could belong to as well, best first
+
+
+@dataclass(frozen=True, slots=True)
+class Unplanned:
+    """A trade's opening fills that the member said belong to none of their plans, and the plans
+    they can still go to."""
+
+    side: Side
+    instrument_id: int
+    fills: tuple[Part, ...]
+    exit_fills: tuple[Part, ...]
+    fill_price: float
+    exit_price: float | None
+    closed_at: datetime | None
+    other_plans: tuple[int, ...]  # never empty, best first
+
+
+UNPLANNED_SHOWN = 20  # the newest
 
 
 class UnknownPlan(Exception):  # noqa: N818
@@ -275,6 +294,19 @@ def _assign(
     return assigned, homes
 
 
+def _ranked(plans: Sequence[StoredPlan], entry: Sequence[Part]) -> tuple[int, ...]:
+    """The plans whose window holds the entry's first fill, the nearest entry price first."""
+    at, price = entry[0].fill.ts, float(vwap(entry))
+    ranked = []
+    for plan in plans:
+        start, end = window(plan)
+        if start <= at <= end:
+            planned = _planned(plan)(at)
+            distance = abs(price - planned) / planned
+            ranked.append((distance, -plan.created_at.timestamp(), -plan.id))
+    return tuple(-plan_id for _, _, plan_id in sorted(ranked))
+
+
 def _others(
     plan: StoredPlan,
     plans: Sequence[StoredPlan],
@@ -282,24 +314,33 @@ def _others(
     index: int | None,
     entry: Sequence[Part],
 ) -> tuple[int, ...]:
-    at, price = entry[0].fill.ts, float(vwap(entry))
     key = (plan.draft.instrument_id, plan.draft.side)
-    ranked = []
-    for other in plans:
-        if (
-            other.id == plan.id
-            or other.status not in _TAKES
-            or (other.draft.instrument_id, other.draft.side) != key
-            or other.id in book.apart
-            or book.homes.get(other.id, index) != index
-        ):
-            continue
-        start, end = window(other)
-        if start <= at <= end:
-            planned = _planned(other)(at)
-            distance = abs(price - planned) / planned
-            ranked.append((distance, -other.created_at.timestamp(), -other.id))
-    return tuple(-plan_id for _, _, plan_id in sorted(ranked))
+    return _ranked(
+        [
+            other
+            for other in plans
+            if other.id != plan.id
+            and other.status in _TAKES
+            and (other.draft.instrument_id, other.draft.side) == key
+            and other.id not in book.apart
+            and book.homes.get(other.id, index) == index
+        ],
+        entry,
+    )
+
+
+def _exit(
+    data: MatchData, trade: Trade, entry: Sequence[Part]
+) -> tuple[tuple[Part, ...], float | None]:
+    """What closed an entry, and its price once the trade is flat and the fills are complete past
+    that moment."""
+    closes = tuple(p for p in trade.closes if p.fill.ts >= entry[0].fill.ts)
+    complete = (
+        trade.flat_at is not None
+        and data.fills_through is not None
+        and trade.flat_at <= data.fills_through
+    )
+    return closes, float(vwap(closes)) if complete and closes else None
 
 
 def _rebuilt(
@@ -309,13 +350,7 @@ def _rebuilt(
     trade = book.found[index]
     linked = [p for p in trade.opens if p.fill.trade_plan_id == plan.id]
     entry = _by_time([*linked, *new])
-    closes = tuple(p for p in trade.closes if p.fill.ts >= entry[0].fill.ts)
-    complete = (
-        trade.flat_at is not None
-        and data.fills_through is not None
-        and trade.flat_at <= data.fills_through
-    )
-    seen = float(vwap(closes)) if complete and closes else None
+    closes, seen = _exit(data, trade, entry)
     stored = book.matched.get(plan.id)
     average = float(vwap(entry))
     stored_fill = average if stored is None or stored.fill_price is None else stored.fill_price
@@ -365,9 +400,61 @@ def _as_stored(plan: StoredPlan, data: MatchData, book: _Book) -> Match:
     )
 
 
+def _unplanned(data: MatchData, book: _Book) -> list[Unplanned]:
+    """One item per trade with opening fills marked `no_plan`, the newest first, with the plans
+    that could take them: each could confirm exactly these fills (`change`)."""
+    # A plan that holds opening fills could only take these along with its own.
+    holding = {
+        plan_id for plan_id, fills in book.linked.items() if any(opened_qty(f) > 0 for f in fills)
+    }
+    plans = [
+        p
+        for p in data.plans
+        if p.id not in holding
+        and p.status is not PlanStatus.DISMISSED
+        and not _closed_by_hand(data.journal.get(p.id, ()))
+        and (p.status in _TAKES or book.lost(p.id) is not None)
+    ]
+    found: list[Unplanned] = []
+    for trade in book.found:
+        entry = _by_time(
+            [p for p in trade.opens if p.fill.no_plan and p.fill.trade_plan_id is None]
+        )
+        if not entry or trade.instrument_id is None:
+            continue
+        key = (trade.instrument_id, trade.side)
+        others = _ranked([p for p in plans if (p.draft.instrument_id, p.draft.side) == key], entry)
+        if not others:
+            continue
+        closes, exit_ = _exit(data, trade, entry)
+        found.append(
+            Unplanned(
+                trade.side,
+                trade.instrument_id,
+                entry,
+                () if exit_ is None else closes,
+                float(vwap(entry)),
+                exit_,
+                None if exit_ is None else trade.flat_at,
+                others,
+            )
+        )
+    found.sort(key=lambda u: (u.fills[0].fill.ts, u.fills[0].fill.exec_id), reverse=True)
+    return found[:UNPLANNED_SHOWN]
+
+
 def matches(data: MatchData) -> list[Match]:
     """Every plan's match, proposed or confirmed, the newest trade first."""
+    return _matches(data, _book(data))
+
+
+def matches_and_unplanned(data: MatchData) -> tuple[list[Match], list[Unplanned]]:
+    """Both lists from one building of the trades."""
     book = _book(data)
+    return _matches(data, book), _unplanned(data, book)
+
+
+def _matches(data: MatchData, book: _Book) -> list[Match]:
     entries, followers = _entries(book.found)
     assigned, homes = _assign(data.plans, data, book, entries)
     result: list[Match] = []

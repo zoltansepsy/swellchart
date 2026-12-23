@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
@@ -18,6 +18,8 @@ from swellchart.db import get_user_settings_store
 from swellchart.domain import PlanStatus
 from swellchart.planner.lifecycle import Advance
 from swellchart.planner.store import MemoryPlanStore, get_plan_store
+from tests.account_fakes import MemoryAccountStore
+from tests.account_figure_fakes import connect, synced, worked_positions
 from tests.conftest import ADMIN_ID, TRADER_ID, Headers, MemoryUserSettingsStore
 from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore
 from tests.plan_fakes import HOUR, T0, THRUST_AS_OF, draft, thrust_draft
@@ -72,6 +74,17 @@ def test_an_empty_list(client: TestClient, store: MemoryPlanStore, trader: Heade
             "risk_pct": None,
             "limit": 0.05,
             "warning": None,
+            "equity_source": "manual",
+            "equity_read_at": None,
+            "equity_old": False,
+            "matched_risk_usd": 0.0,
+            "positions_risk_usd": 0.0,
+            "total_risk_usd": 0.0,
+            "total_risk_pct": None,
+            "unlimited": False,
+            "positions": [],
+            "positions_read_at": None,
+            "positions_old": False,
         },
     }
 
@@ -438,3 +451,117 @@ def test_a_waiting_thrust_expires_with_its_line_and_an_armed_one_at_the_bar_limi
     url = f"/plans/{seed_thrust(store, PlanStatus.ARMED)}"
     armed = client.get(url, headers=trader).json()
     assert datetime.fromisoformat(armed["expires_at"]) == THRUST_AS_OF + 20 * HOUR
+
+
+# The member's Bybit account ----------------------------------------------------------------------
+
+
+def _portfolio_world(
+    client: TestClient,
+    store: MemoryPlanStore,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    *,
+    eth_auto_add: bool = False,
+    matched: bool = True,
+) -> tuple[int, int]:
+    """The plan's worked example: an armed plan, a taken one, and three positions."""
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_now] = lambda: MADE
+    user_store.overrides[TRADER_ID] = {"risk": {"account_equity_usd": 20_000}}
+    armed = seed(store, TRADER_ID, status=PlanStatus.ARMED, risk=200.0)
+    taken = seed(store, TRADER_ID, status=PlanStatus.TAKEN, risk=200.0)
+    found = store.plans[taken]
+    d = replace(found.draft, instrument_id=1, stop=replace(found.draft.stop, perp=93_000.0))
+    store.plans[taken] = replace(found, draft=d)
+    if matched:
+        store.matched = {taken}
+    connect(
+        account_store,
+        TRADER_ID,
+        synced(MADE),
+        worked_positions(MADE, eth_auto_add=eth_auto_add),
+    )
+    return armed, taken
+
+
+def test_positions_count_in_place_of_the_plans_matched_with_them(
+    client: TestClient,
+    store: MemoryPlanStore,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    trader: Headers,
+) -> None:
+    _portfolio_world(client, store, user_store, account_store)
+    found = client.get("/plans", headers=trader).json()["portfolio"]
+    assert (found["risk_usd"], found["matched_risk_usd"]) == (400.0, 200.0)
+    assert found["positions_risk_usd"] == pytest.approx(1_071.825)
+    assert found["total_risk_usd"] == pytest.approx(1_271.825)
+    assert found["total_risk_pct"] == pytest.approx(0.06359125)
+    assert found["risk_pct"] == 0.02  # plans only, as before
+    assert found["warning"] == "Open positions and plans risk 6.36% of equity, above your 5% limit"
+    assert (found["unlimited"], found["positions_old"]) == (False, False)
+    assert [(p["symbol"], p["basis"]) for p in found["positions"]] == [
+        ("BTCUSDT", "stop"),
+        ("ETHUSDT", "liquidation"),
+        ("SOLUSDT", "margin"),
+    ]
+    store.matched = set()
+    found = client.get("/plans", headers=trader).json()["portfolio"]
+    assert found["total_risk_usd"] == pytest.approx(1_471.825)
+
+
+@pytest.mark.parametrize("equity", [20_000, None])
+def test_a_position_without_a_limit_warns_also_without_equity(
+    client: TestClient,
+    store: MemoryPlanStore,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    trader: Headers,
+    equity: int | None,
+) -> None:
+    _portfolio_world(client, store, user_store, account_store, eth_auto_add=True)
+    if equity is None:
+        user_store.overrides[TRADER_ID] = {}
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_now] = lambda: MADE + timedelta(hours=1)
+    found = client.get("/plans", headers=trader).json()["portfolio"]
+    assert (found["unlimited"], found["total_risk_usd"], found["positions_risk_usd"]) == (
+        True,
+        None,
+        None,
+    )
+    assert found["warning"].startswith(
+        "The loss on ETHUSDT has no fixed limit: no stop closes the whole position. "
+        "Positions as read on "
+    )
+    assert found["positions_old"] is True
+
+
+def test_a_taken_plan_shows_its_position_and_warnings(
+    client: TestClient,
+    store: MemoryPlanStore,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    trader: Headers,
+) -> None:
+    armed, taken = _portfolio_world(client, store, user_store, account_store)
+    found = store.plans[taken]
+    other = seed(store, TRADER_ID, status=PlanStatus.TAKEN, risk=1.0)
+    small = replace(found.draft, sizing=replace(found.draft.sizing, risk_usd=1.0))
+    store.plans[other] = replace(store.plans[other], draft=small)
+    plan = client.get(f"/plans/{taken}", headers=trader).json()
+    assert plan["position"]["symbol"] == "BTCUSDT"
+    assert plan["position"]["shared_with"] == [other]
+    assert plan["position"]["risk_usd"] == pytest.approx(212.2)
+    assert plan["position"]["risk_basis"] == "stop"
+    assert [w["code"] for w in plan["warnings"]][-1] == "position_size_risks_more"
+    listed = {p["id"]: p for p in client.get("/plans", headers=trader).json()["plans"]}
+    assert listed[taken] == plan
+    assert listed[armed]["position"] is None
+    closed = client.post(
+        f"/plans/{taken}/journal",
+        headers=trader,
+        json={"taken": True, "exit_price": 96_000.0},
+    ).json()
+    assert (closed["status"], closed["position"]) == ("closed", None)

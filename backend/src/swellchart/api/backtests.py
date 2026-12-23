@@ -22,7 +22,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from swellchart import ENGINE_VERSION
+from swellchart.account.figures import figures
+from swellchart.account.store import AccountReader, get_account_store
 from swellchart.api.auth import UserDep
+from swellchart.api.gaps import NowDep
 from swellchart.backtest.chunks import plan_chunks
 from swellchart.backtest.coverage import CoverageReader, PostgresCoverageReader, covered, trim
 from swellchart.backtest.estimate import DEFAULT_WORKERS, cpu_seconds, estimate_seconds
@@ -65,6 +68,7 @@ BacktestStoreDep = Annotated[BacktestStore, Depends(get_backtest_store)]
 MarketReaderDep = Annotated[MarketReader, Depends(get_market_reader)]
 AnalysisStoreDep = Annotated[AnalysisSettingsStore, Depends(get_analysis_settings_store)]
 UserStoreDep = Annotated[UserSettingsStore, Depends(get_user_settings_store)]
+AccountReaderDep = Annotated[AccountReader, Depends(get_account_store)]
 TodayDep = Annotated[date, Depends(get_today)]
 CoverageDep = Annotated[CoverageReader, Depends(get_coverage_reader)]
 
@@ -363,11 +367,14 @@ def start_backtest(
     reader: MarketReaderDep,
     analysis_store: AnalysisStoreDep,
     user_store: UserStoreDep,
+    accounts: AccountReaderDep,
     today: TodayDep,
     coverage: CoverageDep,
+    now: NowDep,
 ) -> BacktestOut:
     settings = AnalysisSettings.from_overrides(analysis_store.load_overrides())
-    user = UserSettings.from_overrides(user_store.load_overrides(member.user_id))
+    stored = user_store.load_overrides(member.user_id)
+    user = UserSettings.from_overrides(stored)
     cover = _covered_range(body, settings, reader, today, coverage)
     analysed = settings.data.timeframes
     chosen = body.timeframes or analysed
@@ -378,10 +385,15 @@ def start_backtest(
     data = settings.model_dump(mode="json")
     data["data"]["timeframes"] = [t.value for t in analysed if t in chosen]
     settings = AnalysisSettings.model_validate(data)
-    equity = body.equity_usd or user.risk.account_equity_usd
+    used = figures(user.risk, stored, accounts.connection(member.user_id), now)
+    equity = body.equity_usd or used.equity.usd
     if equity is None:
-        raise _refused("Set your account equity in Settings or pass equity_usd")
-    risk = user.risk.model_copy(update={"account_equity_usd": equity})
+        if used.equity.source == "manual" or used.equity.message is None:
+            raise _refused("Set your account equity in Settings or pass equity_usd")
+        raise _refused(used.equity.message)
+    read_at = None if body.equity_usd else used.equity.read_at
+    # Plain numbers: a replay never reads the account.
+    risk = used.risk.model_copy(update={"equity_source": "manual", "account_equity_usd": equity})
     snapshot = UserSettings.model_validate(
         user.model_copy(update={"risk": risk}).model_dump(mode="json")
     )
@@ -405,6 +417,9 @@ def start_backtest(
             "requested_end": cover.requested_end.isoformat(),
             "trim_reason": cover.trim_reason,
             "estimated_seconds": estimate,
+            "equity_source": "request" if body.equity_usd else used.equity.source,
+            "equity_read_at": None if read_at is None else read_at.isoformat(),
+            "fee_source": used.fee.source,
             # Scoring data for tuning: only an admin can use it, and Storage is not free.
             "features": member.is_admin,
         },

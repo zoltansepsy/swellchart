@@ -53,9 +53,18 @@ def post(client: TestClient, headers: Headers, *fills: str, **body: Any) -> Any:
 ENTRY = ("e1", "e2")
 
 
-def fill_out(exec_id: str, order: str, qty: float, price: float, at: str) -> dict[str, Any]:
+def fill_out(
+    exec_id: str, order: str, qty: float, price: float, at: str, *, linked: bool = False
+) -> dict[str, Any]:
     ts = f"2026-12-23T{at}:00Z"
-    return {"exec_id": exec_id, "order_id": order, "qty": qty, "price": price, "ts": ts}
+    return {
+        "exec_id": exec_id,
+        "order_id": order,
+        "qty": qty,
+        "price": price,
+        "ts": ts,
+        "linked": linked,
+    }
 
 
 def test_every_route_needs_sign_in(client: TestClient, world: World) -> None:
@@ -66,7 +75,7 @@ def test_every_route_needs_sign_in(client: TestClient, world: World) -> None:
 
 def test_no_account_is_an_empty_list(client: TestClient, world: World, trader: Headers) -> None:
     body = client.get("/matches", headers=trader).json()
-    assert body == {"matches": [], "complete_to": None, "stale": False}
+    assert body == {"matches": [], "none": [], "complete_to": None, "stale": False}
     assert post(client, trader, "e1", plan_id=None).status_code == 404
 
 
@@ -100,6 +109,7 @@ def test_a_proposal_and_what_it_leaves_alone(
                 "other_plans": [15],
             }
         ],
+        "none": [],
         "complete_to": "2026-12-23T15:05:00Z",
         "stale": False,
     }
@@ -294,3 +304,42 @@ def test_nan_is_refused(client: TestClient, world: World, trader: Headers) -> No
         content='{"fills": ["e1"], "plan_id": 17, "fill_price": NaN}',
     )
     assert response.status_code == 422
+
+
+def test_linked_says_which_fills_the_match_already_holds(
+    client: TestClient, world: World, trader: Headers
+) -> None:
+    world.connect()
+    world.plan()
+    world.account.fills[TRADER_ID] = world.account.fills[TRADER_ID][:2]
+    assert post(client, trader, "e1", plan_id=17, fill_price=95010.0).status_code == 200
+    shown = mine(client, trader, 17)
+    assert shown["state"] == "update"
+    assert [(f["exec_id"], f["linked"]) for f in shown["fills"]] == [("e1", True), ("e2", False)]
+
+
+def test_none_of_my_plans_can_be_corrected(
+    client: TestClient, world: World, trader: Headers
+) -> None:
+    world.connect()
+    world.plan()
+    assert post(client, trader, *ENTRY, plan_id=None).status_code == 200
+    body = client.get("/matches", headers=trader).json()
+    assert [m["plan_id"] for m in body["matches"]] == []
+    (item,) = body["none"]
+    assert (item["plan_id"], item["state"], item["other_plans"]) == (None, "none", [17])
+    assert [(f["exec_id"], f["linked"]) for f in item["fills"]] == [("e1", False), ("e2", False)]
+    assert [f["exec_id"] for f in item["exit_fills"]] == ["e3", "e4"]
+    assert (item["fill_price"], item["exit_price"]) == (95006.0, 100000.0)
+    done = post(
+        client,
+        trader,
+        *[f["exec_id"] for f in item["fills"]],
+        exit_fills=[f["exec_id"] for f in item["exit_fills"]],
+        plan_id=17,
+        fill_price=item["fill_price"],
+        exit_price=item["exit_price"],
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["plan"]["status"] == "closed"
+    assert client.get("/matches", headers=trader).json()["none"] == []
