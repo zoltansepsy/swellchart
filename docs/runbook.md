@@ -44,6 +44,9 @@ backtest variables are Railway's, the web app's are Vercel's.
 | `WEB_APP_URL` | worker | no | the web app's address | alerts without links |
 | `HEALTHCHECK_PING_URL` | worker | yes | Healthchecks.io | nobody is told that the worker stopped (**unset today**) |
 | `DATABENTO_API_KEY` | worker | yes | Databento | no CME data (**unset today**) |
+| `BYBIT_KEY_SEAL_PUBLIC_KEY` | API | no | `swellchart-admin bybit keygen` | no Bybit key can be saved (**unset today**; set it only once the worker syncs accounts) |
+| `BYBIT_KEY_SEAL_PRIVATE_KEY` | worker, **never the API** | yes | the same pair; keep a copy with the backup passphrase | account sync is off; losing it means every member pastes their key again |
+| `WORKER_OUTBOUND_IPS` | API | no | the worker's static outbound addresses, as a JSON list | Settings has no address for members to bind their key to |
 | `BINANCE_API_URL` | worker | no | only if Binance answers HTTP 451 | |
 | `BACKTEST_WORKERS`, `BACKTEST_CHUNK_MAX_RSS_MB` | backtest | no | 4 and 1536 | the same |
 | `VITE_SUPABASE_URL` | web | no | Supabase › API | no sign-in |
@@ -150,7 +153,8 @@ its own copy, and a project that is lost takes its backups with it. So the backu
 second line: weekly, and before a risky migration.
 
 What it holds: everything in the schemas `public` and `private` except the candle bars, and the
-accounts (`auth.users`, identities and authenticators). Candles can be fetched again.
+accounts (`auth.users`, identities and authenticators). Candles can be fetched again. Members' Bybit
+keys are in it sealed: after a restore they open only with the same `BYBIT_KEY_SEAL_PRIVATE_KEY`.
 
 **The files hold password hashes and authenticator secrets.** They are encrypted as they are made
 (no plain file is written). Keep them on your own computer, not on a shared server, and keep the

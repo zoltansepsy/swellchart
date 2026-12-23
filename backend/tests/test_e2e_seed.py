@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from swellchart.env import Env, get_env
+from swellchart.env import Env, WorkerSecrets, get_env
 from tests import e2e_seed
 from tests.plan_fakes import btc_draft
 
@@ -79,4 +79,5 @@ def test_the_seeded_plan_is_one_the_planner_would_make() -> None:
 def test_the_script_sets_every_setting_so_that_env_files_supply_none() -> None:
     script = (Path(__file__).parents[2] / "web" / "scripts" / "e2e.sh").read_text()
     exported = set(re.findall(r"^export (\w+)=", script, re.MULTILINE))
-    assert not {name.upper() for name in Env.model_fields} - exported
+    settings = [*Env.model_fields, *WorkerSecrets.model_fields]
+    assert not {name.upper() for name in settings} - exported
