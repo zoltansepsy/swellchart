@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
@@ -28,7 +29,18 @@ from tests.databento_fakes import (
 START = ["--start", "2026-12-07", "--end", "2026-12-16"]
 
 
-def make(client: FakeDatabento | None = None) -> tuple[CmeCliDeps, FakeDatabento, MemoryCmeStore]:
+ALL = ["BTC", "ES", "NQ", "GC", "CL"]
+
+
+def settings_of(products: list[str] | None = None) -> Callable[[], AnalysisSettings]:
+    """The settings with these active products (None: the default)."""
+    values = {} if products is None else {"data": {"cme_products": products}}
+    return lambda: AnalysisSettings.model_validate(values)
+
+
+def make(
+    client: FakeDatabento | None = None, products: list[str] | None = None
+) -> tuple[CmeCliDeps, FakeDatabento, MemoryCmeStore]:
     candles = cme_candles()
     cme = MemoryCmeStore(candles)
     fake = client or es_client(cost_per_row=0.001)
@@ -37,7 +49,7 @@ def make(client: FakeDatabento | None = None) -> tuple[CmeCliDeps, FakeDatabento
         return fake
 
     deps = CmeCliDeps(
-        get_client, candles, cme, MemoryProgressStore(), AnalysisSettings, lambda: NOW
+        get_client, candles, cme, MemoryProgressStore(), settings_of(products), lambda: NOW
     )
     return deps, fake, cme
 
@@ -106,7 +118,7 @@ def test_a_small_run_fits_the_default_budget() -> None:
 
 
 def test_without_keys_the_products_run_in_order(capsys: pytest.CaptureFixture[str]) -> None:
-    deps, _, _ = make()
+    deps, _, _ = make(products=ALL[::-1])
     assert run(deps, "backfill", "--estimate", *START) == 0
     lines = [line.split(":")[0] for line in capsys.readouterr().out.splitlines() if "→" in line]
     assert lines == [
@@ -129,7 +141,11 @@ SPECS = {  # root: (Databento id, tick, multiplier)
 
 
 def check_deps(
-    now: datetime, days: list[datetime], *, es_tick: float = 0.25
+    now: datetime,
+    days: list[datetime],
+    *,
+    es_tick: float = 0.25,
+    products: list[str] | None = ALL,
 ) -> tuple[CmeCliDeps, FakeDatabento]:
     """Every product has a few hours of v.0 bars on each of `days` (UTC midnights)."""
     exp = datetime(2026, 12, 18, tzinfo=UTC)
@@ -146,7 +162,7 @@ def check_deps(
         ]
     )
     fake = FakeDatabento(pl.concat(frames), defs, available=now)
-    deps, _, _ = make(fake)
+    deps, _, _ = make(fake, products)
     deps.clock = lambda: now
     return deps, fake
 
@@ -193,6 +209,78 @@ def test_check_reports_a_product_it_could_not_check(capsys: pytest.CaptureFixtur
     deps, _ = check_deps(NOW, [day(1)])  # bars only three weeks back
     assert run(deps, "check") == 1
     assert "NOT CHECKED" in capsys.readouterr().out
+
+
+def requested(fake: FakeDatabento) -> set[str]:
+    return {s for r in fake.fetched() for s in r.symbols if "." in s}
+
+
+def test_the_default_backfill_and_estimate_take_the_active_products(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    deps, fake = check_deps(NOW, [day(15)], products=None)
+    assert run(deps, "backfill", "--estimate", *START) == 0
+    out = capsys.readouterr().out
+    assert "BTC@cme-continuous: 2026-12-07" in out
+    assert "ES@" not in out
+    assert run(deps, "backfill", "--max-cost", "100", *START) == 0
+    costed = {s for k, r in fake.requests if k == "cost" and r for s in r.symbols if "." in s}
+    assert costed == {"BTC.v.0", "BTC.v.1", "MBT.v.0"}
+    assert requested(fake) == costed
+
+
+def test_an_inactive_product_can_be_named(capsys: pytest.CaptureFixture[str]) -> None:
+    deps, _, _ = make()
+    assert run(deps, "backfill", "ES@cme-continuous", "--estimate", *START) == 0
+    assert "ES@cme-continuous: 2026-12-07" in capsys.readouterr().out
+
+
+def test_no_active_product(capsys: pytest.CaptureFixture[str]) -> None:
+    deps, fake, _ = make(products=[])
+    assert run(deps, "backfill") == 2
+    assert run(deps, "check") == 2
+    assert "no active CME product (data.cme_products)" in capsys.readouterr().err
+    assert fake.requests == []
+
+
+def test_no_key_stops_before_the_settings_are_read() -> None:
+    deps, _, _ = make()
+
+    def refuse() -> DatabentoClient:
+        raise DatabentoNotConfigured("DATABENTO_API_KEY is not set")
+
+    def unread() -> AnalysisSettings:
+        raise AssertionError("the settings must not be read without a key")
+
+    deps.client, deps.settings = refuse, unread
+    assert run(deps, "backfill") == 2
+    assert run(deps, "check") == 2
+
+
+def test_check_takes_keys_and_asks_for_mbt_only_with_btc(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    deps, fake = check_deps(NOW, [day(20)], products=None)
+    assert run(deps, "check") == 0
+    assert requested(fake) == {"BTC.v.0", "BTC.v.1", "MBT.v.0"}
+    fake.requests.clear()
+    assert run(deps, "check", "ES@cme-continuous") == 0
+    assert requested(fake) == {"ES.v.0", "ES.v.1"}
+
+
+def test_status_shows_the_delay_and_what_is_not_active(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    deps, _, _ = make()
+    by_key = {i.key: i for i in deps.candles.instruments()}
+    deps.candles.record_bar(
+        by_key["BTC@cme-continuous"].id, NOW, timedelta(minutes=15), NOW, timedelta(hours=8)
+    )
+    assert run(deps, "status") == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].endswith("feed live, data about 8 h late")
+    assert lines[1].startswith("ES@cme-continuous")
+    assert lines[1].endswith("no feed; not active (data.cme_products)")
 
 
 def test_status_needs_no_client(capsys: pytest.CaptureFixture[str]) -> None:

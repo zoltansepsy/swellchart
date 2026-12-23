@@ -1,6 +1,6 @@
 """The worker's CME job (spec: System architecture): one 15-minute poll of Databento for every
-product, and a bar-close dispatch lane for each watched continuous series. Nothing is registered
-without a Databento key."""
+active product (`data.cme_products`), and a bar-close dispatch lane for each watched continuous
+series of those. Nothing is registered without a Databento key."""
 
 from __future__ import annotations
 
@@ -11,12 +11,13 @@ from datetime import datetime
 
 from apscheduler.schedulers.base import BaseScheduler
 
-from swellchart.data.cme import CME_PRODUCTS
+from swellchart.data.cme import CME_PRODUCTS, active_products
 from swellchart.data.cme_costs import BudgetExceeded, CostGuard
 from swellchart.data.cme_ingest import CmeIngest, ContractResolver
 from swellchart.data.cme_live import CmeFeed, CmePollReport
 from swellchart.data.cme_store import CmeStore
 from swellchart.data.databento_client import DatabentoClient, DatabentoUnavailable
+from swellchart.data.health import FeedStore
 from swellchart.data.live import SerialFeedHealth
 from swellchart.data.service import CandleService
 from swellchart.domain import CostPurpose
@@ -68,6 +69,18 @@ def databento_key(env: Env) -> str | None:
     return secret.get_secret_value().strip() or None
 
 
+def forget_inactive_feeds(store: FeedStore, settings: AnalysisSettings) -> int:
+    """Drop the feed rows of CME products that are switched off: nothing polls them, so they would
+    turn stale and warn. Their bars and gaps stay."""
+    active = {p.key for p in active_products(settings.data.cme_products)}
+    inactive = {p.key for p in CME_PRODUCTS} - active
+    ids = [i.id for i in store.instruments() if i.key in inactive]
+    dropped = store.forget_feeds(ids)
+    if dropped:
+        log.info("Dropped the feed status of %d inactive CME product(s)", dropped)
+    return dropped
+
+
 def build_cme_worker(
     store: MarketStore,
     cme: CmeStore,
@@ -91,7 +104,7 @@ def build_cme_worker(
     )
     by_key = {i.key: i for i in store.instruments()}
     feeds: list[CmeFeed] = []
-    for product in CME_PRODUCTS:
+    for product in active_products(settings.data.cme_products):
         instrument = by_key.get(product.key)
         if instrument is None:
             log.error("Instrument %s is not in the database: run the migrations", product.key)

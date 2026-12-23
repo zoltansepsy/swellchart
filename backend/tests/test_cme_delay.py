@@ -17,8 +17,9 @@ from swellchart.data.frame import Instrument
 from swellchart.data.health import FeedHealth, FeedRow, FeedTransition
 from swellchart.data.live import SerialFeedHealth
 from swellchart.data.service import CandleService
-from swellchart.domain import CostPurpose, FeedState
+from swellchart.domain import CostPurpose, FeedState, Timeframe
 from swellchart.settings import AnalysisSettings
+from swellchart.worker.cme_jobs import CmeWorker, build_cme_worker, forget_inactive_feeds
 from swellchart.worker.dispatch import BarCloseDispatcher
 from tests.data_fakes import INSTRUMENTS, MemoryCandleStore
 from tests.databento_fakes import (
@@ -218,3 +219,65 @@ def test_switching_to_a_plan_without_delay() -> None:
     frozen = MONDAY + H
     r.play(MONDAY + H, MONDAY + 2 * H, lambda now: min(now - MIN, frozen))
     went_stale(r, frozen + 29 * MIN, frozen + 33 * MIN)
+
+
+# Products ----------------------------------------------------------------------------------------
+
+
+def all_bars(start: datetime, end: datetime) -> pl.DataFrame:
+    n = int((end - start) / MIN)
+    symbols = {"BTC.v.0": BTC_ID, "MBT.v.0": MBT_ID, "ES.v.0": ES_ID}
+    return pl.concat([cme_rows(s, start, n, iid=i) for s, i in symbols.items()])
+
+
+def worker_of(
+    store: MemoryCandleStore, client: FakeDatabento, products: list[str] | None
+) -> CmeWorker:
+    values = {} if products is None else {"data": {"cme_products": products}}
+    cme = MemoryCmeStore(store)
+    dispatcher = BarCloseDispatcher(store, settings=AnalysisSettings, run=lambda bar: None)
+    health = SerialFeedHealth(FeedHealth(store, hours=calendar().hours_for, max_delay=LATE))
+    return build_cme_worker(
+        store,
+        cme,
+        AnalysisSettings.model_validate(values),
+        client,
+        dispatcher=dispatcher,
+        health=health,
+        clock=lambda: MONDAY,
+    )
+
+
+def lane_keys(worker: CmeWorker) -> set[str]:
+    return set(worker.dispatcher.lanes)
+
+
+def test_an_inactive_product_does_nothing() -> None:
+    store = MemoryCandleStore(INSTRUMENTS_P)
+    client = FakeDatabento(all_bars(MONDAY - LATE - 2 * H, MONDAY), definitions())
+    client.available = MONDAY - LATE
+    worker = worker_of(store, client, None)
+    worker.poll_all(MONDAY + 2 * MIN)
+    symbols = {s for r in client.fetched() for s in r.symbols if "." in s}
+    assert symbols == {"BTC.v.0", "BTC.v.1", "MBT.v.0"}
+    es = next(i for i in store.instruments() if i.key == ES.key)
+    assert es.id not in store.feed_states()
+    assert lane_keys(worker) == {BTC.key}
+    assert all(e["ref_id"] != ES.key for e in store.events)
+
+
+def test_switching_a_product_on_and_off() -> None:
+    store = MemoryCandleStore(INSTRUMENTS_P)
+    client = FakeDatabento(all_bars(MONDAY - LATE - 2 * H, MONDAY), definitions())
+    client.available = MONDAY - LATE
+    worker = worker_of(store, client, ["BTC", "ES"])
+    worker.poll_all(MONDAY + 2 * MIN)
+    es = next(i for i in store.instruments() if i.key == ES.key)
+    assert es.id in store.feed_states()
+    assert lane_keys(worker) == {BTC.key, ES.key}
+    on = AnalysisSettings.model_validate({"data": {"cme_products": ["BTC", "ES"]}})
+    assert forget_inactive_feeds(store, on) == 0
+    assert forget_inactive_feeds(store, AnalysisSettings()) == 1
+    assert es.id not in store.feed_states()
+    assert store.latest_bar(es.id, Timeframe.M1) is not None
+    assert store.events == []

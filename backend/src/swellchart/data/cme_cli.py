@@ -7,6 +7,9 @@ DATABENTO_API_KEY except for `status`).
     uv run swellchart-data cme backfill ES@cme-continuous --start 2026-01-01
     uv run swellchart-data cme status
 
+With no KEY, `backfill` and `check` take the active products (`data.cme_products`); a named
+product may be inactive.
+
 Exit codes: 0 done, 1 Databento or the data failed, 2 usage or no key, 3 over the budget.
 """
 
@@ -25,7 +28,14 @@ import polars as pl
 
 from swellchart.data.archive import ArchiveError
 from swellchart.data.backfill import ProgressStore
-from swellchart.data.cme import CME_MBT, CME_PRODUCTS, CmeProduct, ContractInfo, product_for
+from swellchart.data.cme import (
+    CME_MBT,
+    CME_PRODUCTS,
+    CmeProduct,
+    ContractInfo,
+    active_products,
+    product_for,
+)
 from swellchart.data.cme_costs import BudgetExceeded, CostGuard, plan_estimates
 from swellchart.data.cme_ingest import CmeBackfill, CmeIngest, ContractResolver
 from swellchart.data.cme_store import CmeStore
@@ -37,6 +47,7 @@ from swellchart.data.databento_client import (
     RetryingDatabento,
 )
 from swellchart.data.frame import Candle, Instrument
+from swellchart.data.health import delay_text
 from swellchart.data.service import CandleService
 from swellchart.data.timeframes import bucket_start
 from swellchart.domain import CostPurpose, DatabentoSchema, DatabentoSType, Timeframe
@@ -120,7 +131,8 @@ def add_cme_parser(
     backfill = sub.add_parser(
         "backfill", help="fetch history; asks Databento for a cost estimate first; resumes"
     )
-    backfill.add_argument("keys", nargs="*", metavar="KEY")
+    keys_help = "default: the active products (data.cme_products)"
+    backfill.add_argument("keys", nargs="*", metavar="KEY", help=keys_help)
     backfill.add_argument("--start", type=when, help="default: data.backfill_start")
     backfill.add_argument("--end", type=when, help="default: now")
     backfill.add_argument("--restart", action="store_true", help="fetch from --start again")
@@ -128,13 +140,23 @@ def add_cme_parser(
     backfill.add_argument(
         "--max-cost", type=float, metavar="USD", help="budget for this run (exit 3 above it)"
     )
-    sub.add_parser("check", help="tick sizes against Databento's definitions, latest bars")
+    check = sub.add_parser("check", help="tick sizes against Databento's definitions, latest bars")
+    check.add_argument("keys", nargs="*", metavar="KEY", help=keys_help)
     status = sub.add_parser("status", help="progress, contracts, rolls and costs (no network)")
     status.add_argument("keys", nargs="*", metavar="KEY")
 
 
-def _products(keys: list[str]) -> list[CmeProduct]:
-    return [product_for(k) for k in keys] if keys else list(CME_PRODUCTS)
+class NoActiveProductError(Exception):
+    """No KEY given and `data.cme_products` is empty."""
+
+
+def _or_active(products: list[CmeProduct] | None, settings: AnalysisSettings) -> list[CmeProduct]:
+    found = products or active_products(settings.data.cme_products)
+    if not found:
+        raise NoActiveProductError(
+            "no active CME product (data.cme_products); name one, e.g. BTC@cme-continuous"
+        )
+    return found
 
 
 def _floor_minute(ts: datetime) -> datetime:
@@ -144,7 +166,7 @@ def _floor_minute(ts: datetime) -> datetime:
 def run_cme(args: argparse.Namespace, deps: CmeCliDeps) -> int:
     keys: list[str] = getattr(args, "keys", [])
     try:
-        products = _products(keys)
+        products = [product_for(k) for k in keys] or None
     except KeyError:
         bad = next(k for k in keys if k not in {p.key for p in CME_PRODUCTS})
         extra = ": MBT is only a fill-in source for BTC" if bad == CME_MBT.key else ""
@@ -154,8 +176,11 @@ def run_cme(args: argparse.Namespace, deps: CmeCliDeps) -> int:
         if args.cme_command == "status":
             return _status(deps, products)
         if args.cme_command == "check":
-            return _check(deps)
+            return _check(deps, products)
         return _backfill(deps, products, args)
+    except NoActiveProductError as exc:
+        print(f"swellchart-data: {exc}", file=sys.stderr)
+        return 2
     except DatabentoNotConfigured:
         print("swellchart-data: DATABENTO_API_KEY is not set", file=sys.stderr)
         return 2
@@ -176,9 +201,10 @@ def _components(
     return service, resolver, ingest
 
 
-def _backfill(deps: CmeCliDeps, products: list[CmeProduct], args: argparse.Namespace) -> int:
+def _backfill(deps: CmeCliDeps, products: list[CmeProduct] | None, args: argparse.Namespace) -> int:
     client = RetryingDatabento(deps.client())  # no key: stop before touching the database
     settings = deps.settings()
+    products = _or_active(products, settings)
     budget = args.max_cost if args.max_cost is not None else settings.data.cme_backfill_budget_usd
     start = args.start or datetime.fromisoformat(settings.data.backfill_start).replace(tzinfo=UTC)
     now = deps.clock()
@@ -249,9 +275,10 @@ def _backfill(deps: CmeCliDeps, products: list[CmeProduct], args: argparse.Names
     return 0
 
 
-def _check(deps: CmeCliDeps) -> int:
+def _check(deps: CmeCliDeps, products: list[CmeProduct] | None) -> int:
     client = RetryingDatabento(deps.client())  # no key: stop before touching the database
     settings = deps.settings()
+    products = _or_active(products, settings)
     now = deps.clock()
     _, resolver, _ = _components(deps, client)
     available = client.available_end(DatabentoSchema.OHLCV_1M)
@@ -266,7 +293,8 @@ def _check(deps: CmeCliDeps) -> int:
     last_day = datetime.combine(min(now, available).date(), datetime.min.time(), tzinfo=UTC)
     by_key = {i.key: i for i in deps.candles.instruments()}
     mismatch = False
-    for product in (*CME_PRODUCTS, CME_MBT):
+    sources = dict.fromkeys(p.fill_from for p in products if p.fill_from is not None)
+    for product in (*products, *sources):
         # The last full UTC day with bars: weekends and holidays have none.
         rows = pl.DataFrame()
         for back in range(1, CHECK_LOOKBACK_DAYS + 1):
@@ -322,13 +350,14 @@ def _mismatch(tick: float, multiplier: float, info: ContractInfo) -> bool:
     )
 
 
-def _status(deps: CmeCliDeps, products: list[CmeProduct]) -> int:
+def _status(deps: CmeCliDeps, products: list[CmeProduct] | None) -> int:
     now = deps.clock()
+    active = {p.key for p in active_products(deps.settings().data.cme_products)}
     by_key = {i.key: i for i in deps.candles.instruments()}
     progress = {(p.instrument_id, p.tf): p for p in deps.progress.all_progress()}
     feeds = deps.candles.feed_states()
     epoch = datetime(2000, 1, 1, tzinfo=UTC)
-    for product in products:
+    for product in products or CME_PRODUCTS:
         inst = by_key.get(product.key)
         if inst is None:
             print(f"{product.key}: not in the database: run the migrations")
@@ -348,7 +377,14 @@ def _status(deps: CmeCliDeps, products: list[CmeProduct]) -> int:
         if product.fill_from is not None:
             fills = deps.cme.fills(inst.id, epoch, now + timedelta(days=1))
             parts.append(f"{len(fills)} minutes filled from {product.fill_from.root}")
-        parts.append(f"feed {feed.status.value}" if feed else "no feed")
+        if feed is None:
+            parts.append("no feed")
+        else:
+            late = delay_text(feed.source_delay)
+            suffix = f", data {late} late" if late else ""
+            parts.append(f"feed {feed.status.value}{suffix}")
+        if product.key not in active:
+            parts.append("not active (data.cme_products)")
         print("; ".join(parts))
     first = datetime(now.year, now.month, 1, tzinfo=UTC)
     spent = deps.cme.cost_summary(first)

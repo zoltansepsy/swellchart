@@ -323,6 +323,9 @@ class DataSettings(_Section):
     # Each poll asks again for this many minutes before the newest stored bar, so late bars and
     # MBT fill-ins at the window's edge are reconsidered.
     cme_poll_overlap_minutes: int = Field(default=15, ge=0, le=120)
+    # The CME products that are polled, backfilled and checked by default, and whose feeds are
+    # watched. Every one costs money at Databento; an inactive one costs nothing. Empty: CME off.
+    cme_products: list[CmeRoot] = Field(default_factory=lambda: list[CmeRoot](["BTC"]))
     # Databento's pay-as-you-go data ends 8 hours before now. A CME feed is judged against that
     # end, up to this far behind; a source that lags more counts as stale. After buying a plan
     # with recent data, set it to 1.
