@@ -4,17 +4,22 @@ Needs DATABASE_URL, SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
 
     uv run swellchart-archive status
     uv run swellchart-archive run [KEY ...] [--no-delete] [--no-compact] [--replace-corrupt]
+    uv run swellchart-archive run --after-backfill
     uv run swellchart-archive verify [KEY ...] [--month YYYY-MM]
     uv run swellchart-archive read KEY --start 2026-08-01 --end 2026-09-01 [--contract SYMBOL]
 
 `run` is what the worker does every night; run it by hand once after a full backfill. `read` prints
 the row count and a checksum of the range, which is the same before and after a run deletes rows.
+
+`run --after-backfill` is for loading history in parts: it does not wait 60 minutes after a
+backfill step and retries busy partitions. It exits 1 when something is left undone.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -46,6 +51,7 @@ class ArchiveCliDeps:
     candles: MarketReader
     settings: Callable[[], DataSettings]
     clock: Callable[[], datetime]
+    sleep: Callable[[float], None] = time.sleep
 
 
 def default_deps() -> ArchiveCliDeps:
@@ -88,6 +94,10 @@ def _select(candles: MarketReader, keys: list[str]) -> list[Instrument] | None:
     return [by_key[k] for k in keys]
 
 
+def _database_line(deps: ArchiveCliDeps) -> str:
+    return f"database: {deps.store.database_bytes() / 1e6:.0f} MB"
+
+
 def _run(deps: ArchiveCliDeps, args: argparse.Namespace) -> int:
     if _select(deps.candles, args.keys) is None:
         return 2
@@ -96,6 +106,7 @@ def _run(deps: ArchiveCliDeps, args: argparse.Namespace) -> int:
         delete=not args.no_delete,
         compact=not args.no_compact,
         replace_corrupt=args.replace_corrupt,
+        quiet_minutes=0 if args.after_backfill else None,
     )
     if run.skipped:
         print(run.skipped)
@@ -104,11 +115,19 @@ def _run(deps: ArchiveCliDeps, args: argparse.Namespace) -> int:
         label = r.month.strftime("%Y-%m") if r.month else "-"
         note = f" {r.note}" if r.note else ""
         print(f"{r.instrument} {label} {r.action.value} rows={r.rows} deleted={r.deleted}{note}")
-    for month in run.compacted:
+    failed = any(r.action is MonthAction.FAILED for r in run.months)
+    compacted, busy = run.compacted, run.compaction_busy
+    if args.after_backfill and not (args.no_delete or args.no_compact or failed):
+        more, busy = deps.archiver.finish_compaction(sleep=deps.sleep)
+        compacted += more
+    for month in compacted:
         print(f"compacted {month:%Y-%m}")
-    for month in run.compaction_busy:
+    for month in busy:
         print(f"compaction of {month:%Y-%m} postponed: partition busy")
-    return 1 if any(r.action is MonthAction.FAILED for r in run.months) else 0
+    print(_database_line(deps))
+    # After a backfill something left undone stops the loop that loads the next part.
+    undone = args.after_backfill and (busy or any(r.note for r in run.months))
+    return 1 if failed or undone else 0
 
 
 def _status(deps: ArchiveCliDeps, args: argparse.Namespace) -> int:
@@ -139,6 +158,7 @@ def _status(deps: ArchiveCliDeps, args: argparse.Namespace) -> int:
                 f"  archive: {len(months)} months, {months[0].month:%Y-%m} to "
                 f"{months[-1].month:%Y-%m}, {total} rows, last verified {verified:%Y-%m-%d %H:%M}"
             )
+    print(_database_line(deps))
     return 0
 
 
@@ -195,6 +215,12 @@ def main(argv: list[str] | None = None, *, deps: Callable[[], ArchiveCliDeps] | 
         "--replace-corrupt",
         action="store_true",
         help="rewrite a damaged archive file from Postgres (re-backfill the month first)",
+    )
+
+    run_cmd.add_argument(
+        "--after-backfill",
+        action="store_true",
+        help="right after a backfill has ended: no 60-minute wait, and retries busy partitions",
     )
 
     status_cmd = commands.add_parser("status", help="what is in Postgres and in the archive")

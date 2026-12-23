@@ -117,10 +117,14 @@ class MemoryArchiveStore:
         self.compactions: list[date] = []
         self.busy_partitions: set[date] = set()
         self.continuous: dict[int, int] = {}
+        self.size = 123_000_000
 
     @contextmanager
     def run_lock(self) -> Iterator[bool]:
         yield self.run_lock_free
+
+    def database_bytes(self) -> int:
+        return self.size
 
     def continuous_ids(self) -> dict[int, int]:
         return dict(self.continuous)
