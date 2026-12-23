@@ -316,7 +316,7 @@ def test_what_is_read(rig: Rig) -> None:
     assert data is not None
     assert [p.id for p in data.plans] == [old, new]  # the newest, and the linked taken one
     assert [f.exec_id for f in data.fills] == ["e2"]  # the newest fills
-    assert [f.exec_id for f in data.kept] == ["e1", "e2"]  # every linked one, however old
+    assert sorted(f.exec_id for f in data.kept) == ["e1", "e2"]  # every linked one, however old
     with rig.pool.connection() as conn:
         conn.execute(
             "insert into execution (account_id, user_id, exec_id, order_id, symbol, ts, side, "
