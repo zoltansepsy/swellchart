@@ -161,6 +161,34 @@ def test_a_gap_beyond_an_invalidation_says_what_its_distance_is_from(world: Worl
     assert all("distance_pct" in g for g in listed["gaps"])
 
 
+def test_listed_gaps_give_their_age_and_fill_time_in_words(world: World) -> None:
+    args = {"instrument": "BTC@cme-continuous", "status": "filled"}
+    (gap,) = run(world, "list_gaps", args)["gaps"]
+    assert (gap["age"], gap["time_to_fill"]) == ("10 days", "10 days")
+    (open_gap, _) = run(world, "list_gaps", {"instrument": "BTC@cme-continuous"})["gaps"]
+    assert open_gap["age"] == "10 days"
+    assert "time_to_fill" not in open_gap
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("get_analysis_summary", {"instrument": KEY}),
+        ("get_scenario", {"id": "btc-1d-000001"}),
+        ("list_scenarios", {"instrument": KEY, "timeframe": "1d"}),
+        ("list_gaps", {"instrument": "BTC@cme-continuous", "status": "filled"}),
+        ("get_gap_stats", {"instrument": "BTC@cme-continuous"}),
+        ("get_trade_plan", {"id": 1}),
+        ("list_plans", {}),
+        ("get_candles", {"instrument": KEY, "timeframe": "1d"}),
+        ("compute_sizing", {"entry": 95_000, "stop": 93_500}),
+    ],
+)
+def test_no_tool_gives_the_model_seconds(world: World, name: str, args: object) -> None:
+    for node in _walk(run(world, name, args)):
+        assert not [k for k in node if "seconds" in k]
+
+
 def test_fees_say_they_hold_the_slippage(world: World) -> None:
     sized = run(world, "compute_sizing", {"entry": 95_000, "stop": 93_500})
     assert sized["fees_and_slippage_usd"] > 0

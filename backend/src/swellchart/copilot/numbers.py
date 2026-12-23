@@ -130,24 +130,36 @@ _RATIO_WORD = re.compile(
     _I,
 )
 # "waves 4 to 1" counts down; it is not a reward of 4 for a risk of 1.
-_LABEL = re.compile(r"\b(?:target|TP|wave|rank|from|between)s? ?#?$", _I)
-# A frequency is a percentage in other words: "9 in 10", "3 out of 4", "9/10". "3 of 5" is left
-# alone, because "subwave 3 of 5" is a label.
+_LABEL = re.compile(r"\b(?:target|TP|(?:sub)?wave|rank|from|between)s? ?#?$", _I)
+# A frequency is a percentage in other words: "9 in 10", "9 out of every 10", "9-in-10", "9/10".
+# "3 of 5" is left alone, because "subwave 3 of 5" is a label.
 _FREQUENCY = re.compile(
-    r"(?<![\w.,:/$€£])(\d{1,3})(?: {1,3}(?:out of|in) {1,3}|(/))(\d{1,3})(?![\w/%]|[.,]\d| \d{3})",
+    r"(?<![\w.,:/$€£])(\d{1,3})"
+    r"(?:[ -]{1,3}(?:out[ -]of|in)(?:[ -]{1,3}every)?[ -]{1,3}|(/))"
+    r"(\d{1,3})(?![\w/%]|[.,]\d| \d{3})",
     _I,
 )
 _DATE_BEFORE = re.compile(r"\b(?:on|since|from|until|by) {0,3}$", _I)
-# A rate written without its sign: "win rate: 80".
+# A rate written without its sign: "win rate: 80", "fill rate at 30 days: 80" (a duration is masked
+# to spaces by now). Not a count: "3/5", "rate of 6 tracked gaps", "80 in 3".
 _BARE_RATE = re.compile(
-    r"\b(?:win|fill|hit|success|strike)[ -]rates?(?: {1,3}(?:is|was|of|about|around|near|roughly))"
-    r"{0,3} {0,3}[:=]? {0,3}(\d{1,3}(?:\.\d{1,4})?)(?![\w]|[.,]\d| {0,3}(?:of|in|to)\b)",
+    r"\b(?:win|fill|hit|success|strike)[ -]rates?"
+    r"(?: {1,12}(?:is|was|of|about|around|near|roughly|now|at|within|after|over)){0,4}"
+    r" {0,12}[:=]? {0,3}(\d{1,3}(?:\.\d{1,4})?)"
+    r"(?!\w|[.,]\d| ?[/-] ?\d"
+    r"| {0,3}(?:of|in|to)\b {0,3}(?!(?:19|20)\d\d)\d"
+    r"|(?: (?!(?:of|in|to|for|on|at|across|over|among|with|from|per)\b)[A-Za-z-]{1,20}){0,3}"
+    r" (?:gaps|plans|trades|counts|setups|signals|cases|samples|scenarios|zones)\b)",
     _I,
 )
-# "odds are 3 to 2": three in five.
-_ODDS = re.compile(
-    r"\bodds\b[^\d.!?\n]{0,30}(?<![\d.,])(\d{1,3}) {0,3}(?:to|:|-) {0,3}(\d{1,3})(?![\d%]|[.,]\d)",
-    _I,
+# "odds are 3 to 2", "3 to 2 odds": three in five.
+_ODDS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\bodds\b[^\d.!?\n]{0,30}(?<![\d.,])(\d{1,3}) {0,3}(?:to|:|-) {0,3}(\d{1,3})"
+        r"(?![\d%]|[.,]\d)",
+        _I,
+    ),
+    re.compile(r"(?<![\w.,:])(\d{1,3}) {0,3}(?:to|:|-) {0,3}(\d{1,3})[ -]{1,3}odds\b", _I),
 )
 
 _NUMBER = re.compile(
@@ -226,7 +238,9 @@ class NumberToken:
     kind: Kind
     value: float  # absolute value in display units (62 for "62%")
     quantum: float  # one unit of the last shown digit, scaled
-    pair: tuple[float, float] | None = None  # "3 out of 4": the two counts, which also support it
+    # A frequency or odds: how many percentage points a rate may lie to either side of it.
+    window: float | None = None
+    pair: tuple[int, int] | None = None  # "3 out of 4": the count and total, which also support it
 
 
 def _normalize(text: str) -> tuple[str, list[int]]:
@@ -490,10 +504,11 @@ def extract(text: str, *, counts: bool = False, year: int | None = None) -> list
         kind: Kind,
         value: float,
         quantum: float,
-        pair: tuple[float, float] | None = None,
+        window: float | None = None,
+        pair: tuple[int, int] | None = None,
     ) -> NumberToken:
         a, b = origin[start], origin[end - 1] + 1
-        return NumberToken(text[a:b], a, b, kind, value, quantum, pair)
+        return NumberToken(text[a:b], a, b, kind, value, quantum, window, pair)
 
     out: list[NumberToken] = []
     taken = bytearray(len(masked))
@@ -506,12 +521,13 @@ def extract(text: str, *, counts: bool = False, year: int | None = None) -> list
     unmarked = masked.translate(_MARKDOWN)
 
     def share(
-        start: int, end: int, part: int, whole: int, pair: tuple[float, float] | None = None
+        start: int, end: int, part: int, whole: int, pair: tuple[int, int] | None = None
     ) -> None:
         if not any(taken[start:end]):
             taken[start:end] = b"\x01" * (end - start)
-            value, quantum = 100 * part / whole, min(5.0, 100 / whole)
-            out.append(token(start, end, "percent", value, quantum, pair))
+            # Half a step of "in `whole`", at most 5 points.
+            value, window = 100 * part / whole, min(5.0, 50 / whole)
+            out.append(token(start, end, "percent", value, 2 * window, window, pair))
 
     if not counts:  # reading a question's numbers, "3 out of 4" is a 3 and a 4
         for m in _FREQUENCY.finditer(unmarked):
@@ -522,10 +538,12 @@ def extract(text: str, *, counts: bool = False, year: int | None = None) -> list
             if m.group(2) and (b not in (10, 100) or _DATE_BEFORE.search(before)):
                 continue
             share(*m.span(), a, b, None if b in (10, 100) else (a, b))
-        for m in _ODDS.finditer(unmarked):
-            a, b = int(m.group(1)), int(m.group(2))
-            if a + b:
-                share(m.start(1), m.end(2), a, a + b)
+        for pattern in _ODDS:
+            for m in pattern.finditer(unmarked):
+                a, b = int(m.group(1)), int(m.group(2))
+                before = unmarked[max(m.start(1) - 12, 0) : m.start(1)]
+                if a + b and not _LABEL.search(before):
+                    share(m.start(1), m.end(2), a, a + b)
         for m in _BARE_RATE.finditer(unmarked):
             start, end = m.span(1)
             n = _NUMBER.match(masked, start)
@@ -572,6 +590,7 @@ class NumberPool:
         self._values: list[float] = []
         self._ratios: list[float] = []
         self._percents: list[float] = []  # in percent units: 62 for 62 %
+        self._parts: set[tuple[int, int]] = set()  # a count and the total it is part of
 
     def add(self, value: float, *, quantity: bool = False) -> None:
         """A `quantity` (a price bar, a size, an amount of money) is a figure, never a ratio or a
@@ -592,11 +611,26 @@ class NumberPool:
         elif isinstance(data, str):
             self.add_text(data)
         elif isinstance(data, Mapping):
+            self._add_parts(data)
             for key, value in data.items():
                 self.add_json(value, quantity=quantity or _is_quantity(str(key)))
         elif isinstance(data, list | tuple):
             for value in data:
                 self.add_json(value, quantity=quantity)
+
+    def _add_parts(self, group: Mapping[object, object]) -> None:
+        """The counts of one group of gap statistics with its total `n`, which no other tool
+        result has: its own `filled` and `open`, and each rate's `filled`."""
+        total, rates = group.get("n"), group.get("rates")
+        if not isinstance(total, int):
+            return
+        parts = [group.get("filled"), group.get("open")]
+        if isinstance(rates, list):
+            parts += [r.get("filled") for r in rates if isinstance(r, Mapping)]
+        self._parts.update((part, total) for part in parts if isinstance(part, int))
+
+    def has_part(self, part: int, total: int) -> bool:
+        return (part, total) in self._parts
 
     def add_text(self, text: str, *, counts: bool = False) -> None:
         for token in extract(text, counts=counts):
@@ -614,6 +648,7 @@ class NumberPool:
         pool._values = list(self._values)
         pool._ratios = list(self._ratios)
         pool._percents = list(self._percents)
+        pool._parts = set(self._parts)
         return pool
 
     def has_between(
@@ -635,11 +670,14 @@ class NumberPool:
 def matches(token: NumberToken, pool: NumberPool) -> bool:
     """A pool value of the token's kind that rounds or truncates to it at its precision."""
     x, q = token.value, token.quantum
+    if token.window is not None:
+        w = token.window * (1 + _EPS)
+        if pool.has_between(x - w, x + w, kind="percent"):
+            return True
+        return token.pair is not None and pool.has_part(*token.pair)
     lo, hi = x - q / 2 * (1 + _EPS), x + q * (1 - _EPS)
     if pool.has_between(lo, hi, kind=token.kind, hi_open=True):
         return True
-    if token.pair is not None:
-        return all(pool.has_between(n - _EPS, n + _EPS) for n in token.pair)
     if token.kind in ("price", "number") and x >= _RELATIVE_FROM:
         return pool.has_between(x / (1 + _RELATIVE), x / (1 - _RELATIVE))
     return False
@@ -656,7 +694,8 @@ def check(text: str, pool: NumberPool, *, year: int | None = None) -> list[Numbe
     """The tokens of `text` that no pool value supports, in order. A "100%" with no other number
     in its clause is a figure of speech ("they sum to 100%")."""
     failed = [t for t in extract(text, year=year) if not matches(t, pool)]
-    whole = [t for t in failed if t.kind == "percent" and t.value == 100]
+    # "10 in 10" is a claim, not the figure of speech "100%".
+    whole = [t for t in failed if t.kind == "percent" and t.value == 100 and t.window is None]
     if not whole:
         return failed
     masked = _SCENARIO_ID.sub(_blank, text)  # a cited scenario is not a number of the clause

@@ -337,7 +337,7 @@ def _gaps(ctx: ToolContext, i: ListGapsIn) -> object:
         if i.status in (None, "unfilled")
         else [GapStatus(i.status)]
     )
-    return list_gaps(
+    out = list_gaps(
         _=ctx.member,
         reader=d.gaps,
         market=d.market,
@@ -346,7 +346,13 @@ def _gaps(ctx: ToolContext, i: ListGapsIn) -> object:
         instrument=[i.instrument],
         status_=wanted,
         limit=GAP_LIST_LIMIT,
-    )
+    ).model_dump(mode="json", exclude_none=True)
+    for gap in out["gaps"]:
+        for name in ("age", "time_to_fill"):
+            seconds = gap.pop(f"{name}_seconds", None)
+            if seconds is not None:
+                gap[name] = _duration(seconds)
+    return out
 
 
 def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:

@@ -318,7 +318,6 @@ def test_a_made_up_frequency_is_flagged(text: str, failed: str) -> None:
         "within 1 in the morning",
         "fill rate: 24h",
         "fill rate at 7 days",
-        "win rate of 3 in the table",
     ],
 )
 def test_wording_that_is_no_frequency(text: str) -> None:
@@ -334,10 +333,92 @@ def test_a_frequency_matches_a_rate_within_five_points() -> None:
     assert [t.text for t in check("9 in 10 gaps fill", _pool(0.8))] == ["9 in 10"]
 
 
-def test_both_counts_support_a_frequency_unless_it_is_out_of_ten_or_a_hundred() -> None:
-    assert check("3 out of 4 gaps filled", _pool(3, 4)) == []
-    assert [t.text for t in check("3 out of 4 gaps filled", _pool(3))] == ["3 out of 4"]
-    assert [t.text for t in check("9 in 10 gaps filled", _pool(9, 10))] == ["9 in 10"]
+def test_every_rate_rounded_to_a_tenth_passes_and_the_next_tenth_does_not() -> None:
+    for thousandths in range(500, 950):
+        pool = _pool(thousandths / 1000)
+        nearest = (thousandths + 50) // 100
+        assert check(f"{nearest} in 10 gaps fill", pool) == [], thousandths
+        for other in (nearest - 1, nearest + 1):
+            # At a half, both tenths are the nearest.
+            tie = abs(other * 100 - thousandths) == 50
+            assert bool(check(f"{other} in 10 gaps fill", pool)) is not tie, (thousandths, other)
+
+
+@pytest.mark.parametrize(
+    ("text", "low", "high"),
+    [
+        ("3 in 4 fill", 0.70, 0.80),
+        ("4 in 5 fill", 0.75, 0.85),
+        ("2 in 3 fill", 0.617, 0.716),
+        ("10 in 10 fill", 0.95, 1.0),
+        ("15 in 20 fill", 0.725, 0.775),
+        ("The odds are 3 to 2.", 0.55, 0.65),
+        ("They have 3 to 2 odds.", 0.55, 0.65),
+        ("The odds are 3 to 1.", 0.70, 0.80),
+    ],
+)
+def test_a_frequencys_window_is_the_same_on_both_sides(text: str, low: float, high: float) -> None:
+    assert check(text, _pool(low)) == []
+    assert check(text, _pool(high)) == []
+    assert check(text, _pool(low - 0.002))
+    if high < 1:
+        assert check(text, _pool(high + 0.002))
+
+
+def _group(**counts: int) -> NumberPool:
+    pool = NumberPool()
+    pool.add_json({"groups": [{"rates": [], **counts}], "size_buckets": [{"index": 3}]})
+    return pool
+
+
+def test_only_a_count_and_its_own_total_support_a_frequency() -> None:
+    assert check("3 out of 4 gaps filled", _group(filled=3, open=1, n=4)) == []
+    assert check("1 in 4 are open", _group(filled=3, open=1, n=4).copy()) == []
+    assert check("3 out of 4 gaps filled", _pool(3, 4))  # two numbers that only occur
+    two = NumberPool()
+    two.add_json([{"filled": 3, "n": 7}, {"filled": 1, "n": 4}])
+    assert [t.text for t in check("3 out of 4 gaps filled", two)] == ["3 out of 4"]
+    # Out of ten or a hundred it is a percentage said aloud, and needs the rate.
+    assert check("9 in 10 gaps filled", _group(filled=9, n=10))
+
+
+@pytest.mark.parametrize(
+    ("text", "failed"),
+    [
+        ("9 out of every 10 gaps fill", "9 out of every 10"),
+        ("9 in every 10 gaps fill", "9 in every 10"),
+        ("a 9-in-10 chance", "9-in-10"),
+        ("a win rate of 80 in the last year", "80"),
+        ("a win rate of 80 in 2025", "80"),
+        ("the win rate is 80 to date", "80"),
+        ("the win rate is now 80", "80"),
+        ("fill rate at 30 days: 80", "80"),
+        ("fill rate within 7 days is 80", "80"),
+        ("a fill rate of 80 for CME gaps", "80"),
+        ("They have 3 to 2 odds.", "3 to 2"),
+    ],
+)
+def test_a_variant_is_flagged_when_made_up_and_passes_when_right(text: str, failed: str) -> None:
+    assert [t.text for t in check(text, NumberPool())] == [failed]
+    rate = {"9": 0.9, "8": 0.8, "3": 0.6}[failed[0]]
+    assert check(text, _pool(rate)) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "figures"),
+    [
+        ("The fill rate of 6 tracked gaps is 83%.", [0.833]),
+        ("Fill rate: 10/12 (83%)", [0.833]),
+        ("win rate: 3/5", []),
+        ("The win rate of 5 closed plans is 60%.", [0.6]),
+        ("The fill rate of 12 gaps is unknown.", []),
+        ("win rate: 3 of 5", []),
+        ("Subwave 3 in 5 is under way.", []),
+        ("The odds favour waves 3 to 5.", []),
+    ],
+)
+def test_a_count_or_a_label_is_no_percentage(text: str, figures: list[float]) -> None:
+    assert check(text, _pool(*figures)) == []
 
 
 def test_a_questions_frequency_keeps_its_two_numbers() -> None:
@@ -409,6 +490,10 @@ def test_an_argument_is_supported_exactly_when_small() -> None:
         "win rate: 80 ",
         "fill rate of about ",
         "odds are 3 to 2 ",
+        "3 to 2 odds ",
+        "9-in-",
+        "fill rate of 6 tracked ",
+        "fill rate within            ",
         "odds ",
     ],
 )

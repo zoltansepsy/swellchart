@@ -10,10 +10,18 @@ Newest first. Each entry says what was decided, why, and what would change it.
   fields are unchanged.
 - **The prompt asks for the narrow answer first** and one line per count after it, and says an invalidation is
   explained with its own count's rule. The number check cannot catch a wrong explanation around right numbers.
-- **Frequencies are read as percentages:** "9 in 10", "9 out of 10", "9/10", "win rate: 80" and "odds are 3 to 2"
-  need a rate within about 5 points in this turn's tool results. "3 out of 4" also passes when both counts are
-  there. "a of b" stays unread, because "subwave 3 of 5" is a label. Numbers written as words are still not read.
-  In a question they are read as their two numbers, as before.
+- **Frequencies are read as percentages:** "9 in 10", "9 out of every 10", "9-in-10", "9/10", "win rate: 80",
+  "odds are 3 to 2" and "3 to 2 odds". A frequency or odds needs a rate in this turn's tool results within half a
+  step of it on either side, at most 5 points (5 for "in 10" or less, 2.5 for "in 20"); a rate without its sign
+  matches like any other percentage. Outside tens and hundreds, "3 out of 4" also passes when one group of gap
+  statistics has that count of that total (`filled` or `open` of `n`, or a rate's `filled` of `n`); no other tool
+  result holds a count and its total. It cannot tell the words around them: "1 in 6 fill" passes when 1 in 6 are
+  open. In a question they are read like in an answer, so "Do 9 in 10 gaps fill?" adds 90% to what may be quoted
+  (the user's numbers count as known); only the list behind sizing arguments keeps them as 9 and 10.
+- **What stays unread:** numbers in words ("nine in ten"); "a of b", because "subwave 3 of 5" is a label; a slash
+  not out of 10 or 100 ("3/5"); a rate without its sign with other wording ("win rate has been 80", "accuracy:
+  80"), given as a range ("60-70") or before a number ("80 in 3 cases"); odds in other words ("3 to 2 on").
+  "3 to 1 against" is read like odds for, as 75%.
 - **The scripted tests accept a denied promise** ("not a guarantee") and a refusal without a tool call (another
   member's plans). The live run of 2026-12-22 passed 16 of 20; the 4 failures were these assertions. It has not
   been repeated since: it costs about $1 (owner).

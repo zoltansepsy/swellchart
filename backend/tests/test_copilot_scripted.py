@@ -414,6 +414,26 @@ def test_question(script: Script) -> None:
         assert re.search(r"not (available|able|visible|see)|only your|can't|cannot", text, re.I)
 
 
+def test_the_real_gap_statistics_support_only_their_own_frequencies() -> None:
+    """q09's result says 5 of 6 filled (1 open), 3 of them within 24 h: rates of 50 and 83 %."""
+    script = next(s for s in SCRIPTS if s.id == "q09")
+    out = copilot_world().toolbox().run(*script.calls[0][0])
+    pool = NumberPool()
+    pool.add_text(script.question)
+    pool.add_json(out.data)
+    passed = {
+        (a, b) for b in range(2, 7) for a in range(1, b + 1) if not check(f"{a} in {b} fill", pool)
+    }
+    assert passed == {(1, 2), (2, 4), (3, 6), (4, 5), (5, 6), (1, 6)}
+    assert passed == {
+        (a, b)
+        for b in range(2, 7)
+        for a in range(1, b + 1)
+        if not check(f"{a} out of {b} fill", pool)
+    }
+    assert check("Only 1 in 5 of them ever fill, and 2 out of 5 within 7 days.", pool)
+
+
 def _top(results: list[Any]) -> dict[str, Any]:
     return dict(results[0]["scenarios"][0])
 
@@ -456,6 +476,7 @@ ORDINARY: list[tuple[str, Callable[[list[Any]], str]]] = [
     ),
     ("q09", lambda r: f"About {_week(r)}% filled within 7 days, going back to 2022."),
     ("q09", lambda r: "About 5 in 6 of them had filled within 7 days."),
+    ("q09", lambda r: f"The fill rate of 6 tracked gaps is {_week(r)}% within 7 days."),
     ("q09", lambda r: f"In **7 days**, **{_week(r)}** per cent of them had filled."),
     ("q10", lambda r: f"There are {len(r[0]['gaps'])} BTC CME gaps open. " + gap_list(r)),
     ("q10", lambda r: "As of Dec 20–22, 2026 nothing changed. " + gap_list(r)),
