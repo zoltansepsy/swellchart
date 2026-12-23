@@ -438,7 +438,7 @@ describe('PlanCard: one write per press', () => {
       </Providers>,
     )
     expect(await saveNote()).toHaveTextContent(
-      'No clear answer came from the server, so this may have been saved. Saving again is safe: the same entry is stored once.',
+      'No clear answer came from the server, so this may have been saved. Saving again while this form is open is safe: the same entry is stored once.',
     )
     expect(client!.getQueryData(planKeys.one('101'))).toEqual(stored)
     expect(screen.getByLabelText('Notes')).toHaveValue('hm')

@@ -40,7 +40,7 @@ function failureText(error: Error, dismissing: boolean): string {
       : `${lost} Check the plan above before trying again.`
   }
   // The form keeps its key while the content is the same, so the API stores it once.
-  const safe = `${lost} Saving again is safe: the same entry is stored once.`
+  const safe = `${lost} Saving again while this form is open is safe: the same entry is stored once.`
   return notReloaded.has(error)
     ? `${safe} It could not be reloaded: reload the page to check the journal.`
     : safe
