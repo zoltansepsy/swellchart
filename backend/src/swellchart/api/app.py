@@ -1,5 +1,8 @@
 """FastAPI application. Run locally with `uv run swellchart-api`."""
 
+import logging
+import os
+
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,8 +27,22 @@ from swellchart.api.telegram import router as telegram_router
 from swellchart.api.watchlist import router as watchlist_router
 from swellchart.env import get_env
 
+log = logging.getLogger(__name__)
+
+# Its unknown field names are not echoed: a client's mistake could put a secret there.
+_SECRET_BODY = "/account/key"  # noqa: S105
+
+
+def _report_private_sealing_key() -> None:
+    """The API must not be given the key that opens members' exchange keys. It never loads it
+    (`env.WorkerSecrets`), but a variable set on this service is a mistake to repair."""
+    name = "BYBIT_KEY_SEAL_PRIVATE_KEY"
+    if any(key.upper() == name and value for key, value in os.environ.items()):
+        log.error("%s is set on the API: remove it, only the worker may hold it", name)
+
 
 def create_app() -> FastAPI:
+    _report_private_sealing_key()
     app = FastAPI(title="Swellchart API", version=__version__)
     # Added first, so it is inside CORS: a 500 carries the header too.
     app.add_middleware(ErrorResponse)
@@ -39,13 +56,18 @@ def create_app() -> FastAPI:
     app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     @app.exception_handler(RequestValidationError)
-    def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+    def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
         # FastAPI's default echoes each rejected value back as JSON, which fails for the
         # non-finite floats (Infinity, NaN) that a client can send: a 500 instead of a 422.
         detail = [
             {k: v for k, v in error.items() if k not in {"input", "ctx", "url"}}
             for error in exc.errors()
         ]
+        # The name of an unknown field is the sender's text too.
+        if getattr(request.scope.get("route"), "path", None) == _SECRET_BODY:
+            for error in detail:
+                if error["type"] == "extra_forbidden":
+                    error["loc"] = error["loc"][:-1]
         return JSONResponse({"detail": detail}, status.HTTP_422_UNPROCESSABLE_CONTENT)
 
     @app.get("/health", tags=["health"])

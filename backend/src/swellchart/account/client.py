@@ -56,7 +56,6 @@ PUBLIC_PATHS: Final = frozenset({b"/v5/market/time"})  # never signed
 RECV_WINDOW_MS: Final = 10_000
 TIMEOUT_S: Final = 10.0
 SETTLE_COINS: Final = ("USDT", "USDC")  # all that `category=linear` has
-FEE_SYMBOL: Final = "BTCUSDT"
 MAX_PAGES: Final = 50
 BAN_PAUSE_S: Final = 600.0
 RETRY_DELAY_S: Final = (2.0, 4.0)
@@ -242,7 +241,9 @@ class BybitReader:
 
     def fee_rates(self) -> FeeRates:
         return parse.fee_rates(
-            self._get("/v5/account/fee-rate", (("category", "linear"), ("symbol", FEE_SYMBOL)))
+            self._get(
+                "/v5/account/fee-rate", (("category", "linear"), ("symbol", parse.FEE_SYMBOL))
+            )
         )
 
     # One call -------------------------------------------------------------------------------------
@@ -288,6 +289,8 @@ class BybitReader:
         result: Mapping[str, Any] | None = None
         if response is None:
             kind = "unavailable"
+        elif response.status_code == 401:  # "need to use the correct key"
+            kind = "rejected"
         elif response.status_code == 403:
             kind = "banned"
         elif response.status_code == 429:

@@ -36,10 +36,32 @@ def unified(info: AccountInfo) -> bool:
     return unified_status(info.unified_status)
 
 
-def expiry_warning(expires_at: datetime | None, warned: int | None, now: datetime) -> int | None:
-    """Which warning (14 or 2 days) is due now, each once. `warned` is the last one given."""
+def kept_warning(
+    warned: int | None, warned_for: datetime | None, expires_at: datetime | None
+) -> int | None:
+    """What `expiry_warned_days` still means for a key that now expires at `expires_at`.
+
+    A warning belongs to one expiry: `warned_for`, the `key_expires_at` stored with it. A key can
+    get a new one (Bybit sets 7 days after a password change; the member renews it at Bybit), so
+    when the expiry changes or disappears the warnings start again. Whoever stores a new
+    `key_expires_at` must store this, or the warning due now, in the same write.
+    """
+    if expires_at is None or expires_at != warned_for:
+        return None
+    return warned
+
+
+def expiry_warning(
+    expires_at: datetime | None,
+    warned: int | None,
+    warned_for: datetime | None,
+    now: datetime,
+) -> int | None:
+    """Which warning (14 or 2 days) is due now, each once per expiry. `warned` is the last one
+    given, `warned_for` the expiry it was about (the stored `key_expires_at`)."""
     if expires_at is None:
         return None
+    warned = kept_warning(warned, warned_for, expires_at)
     left = expires_at - now
     first, last = EXPIRY_WARNINGS_DAYS
     if left <= timedelta(days=last):

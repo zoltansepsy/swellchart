@@ -45,24 +45,53 @@ def test_unified(status: int, unified: bool) -> None:
     assert checks.unified(AccountInfo(status, MarginMode.ISOLATED)) is unified
 
 
+class Stored:
+    """The two columns a check writes, as `kept_warning` says to."""
+
+    def __init__(self) -> None:
+        self.expires_at: datetime | None = None
+        self.warned: int | None = None
+
+    def check(self, expires_at: datetime | None, now: datetime) -> int | None:
+        due = checks.expiry_warning(expires_at, self.warned, self.expires_at, now)
+        self.warned = due or checks.kept_warning(self.warned, self.expires_at, expires_at)
+        self.expires_at = expires_at
+        return due
+
+
 def test_expiry_warns_at_14_and_2_days_once_each() -> None:
     expires = NOW + timedelta(days=30)
-    warned: int | None = None
+    stored = Stored()
     given = []
     for hour in range(31 * 24):
-        due = checks.expiry_warning(expires, warned, NOW + timedelta(hours=hour))
-        if due is not None:
-            warned = due
+        if due := stored.check(expires, NOW + timedelta(hours=hour)):
             given.append((due, (expires - NOW - timedelta(hours=hour)).days))
     assert given == [(14, 14), (2, 2)]
 
 
 def test_expiry_first_seen_late() -> None:
-    assert checks.expiry_warning(NOW + timedelta(days=10), None, NOW) == 14
-    assert checks.expiry_warning(NOW + timedelta(days=10), 14, NOW) is None
-    assert checks.expiry_warning(NOW + timedelta(days=1), None, NOW) == 2
-    assert checks.expiry_warning(NOW + timedelta(days=1), 2, NOW) is None
-    assert checks.expiry_warning(None, None, NOW) is None
+    for days, due in ((10, 14), (1, 2)):
+        expires = NOW + timedelta(days=days)
+        assert checks.expiry_warning(expires, None, None, NOW) == due
+        assert checks.expiry_warning(expires, due, expires, NOW) is None
+    assert checks.expiry_warning(None, None, None, NOW) is None
+
+
+@pytest.mark.parametrize("renewed", [None, NOW + timedelta(days=90)], ids=["none", "later"])
+def test_a_later_expiry_of_the_same_key_is_announced_again(renewed: datetime | None) -> None:
+    stored = Stored()
+    # A password change: Bybit sets 7 days; both warnings go out.
+    soon = NOW + timedelta(days=7)
+    assert stored.check(soon, NOW) == 14
+    assert stored.check(soon, soon - timedelta(days=2)) == 2
+    # The member renews the key at Bybit.
+    assert stored.check(renewed, soon - timedelta(days=1)) is None
+    assert stored.warned is None
+    # The next expiry, weeks later.
+    later = NOW + timedelta(days=200)
+    assert stored.check(later, later - timedelta(days=30)) is None
+    assert stored.check(later, later - timedelta(days=13)) == 14
+    assert stored.check(later, later - timedelta(days=1)) == 2
 
 
 STOPPED, BLOCKED, FAILING = AccountStatus.STOPPED, AccountStatus.BLOCKED, AccountStatus.FAILING

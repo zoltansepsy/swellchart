@@ -20,11 +20,12 @@ from swellchart.account.model import (
     StoredFill,
     StoredPosition,
 )
-from swellchart.account.seal import KeyOpener, generate_seal_keys
+from swellchart.account.seal import PRIVATE_PREFIX, KeyOpener, generate_seal_keys
 from swellchart.account.store import get_account_store
 from swellchart.api.account import BAD_KEY, NOT_SET_UP, get_now
+from swellchart.api.app import create_app
 from swellchart.domain import AccountReason, AccountStatus, FillKind, FillSide, MarginMode, Side
-from swellchart.env import Env
+from swellchart.env import Env, WorkerSecrets
 from tests.account_fakes import MemoryAccountStore, connection
 from tests.conftest import ADMIN_ID, TRADER_ID, Headers
 
@@ -116,6 +117,56 @@ def test_a_rejected_key_is_not_echoed_or_stored(
         assert secret not in response.text
         assert secret not in caplog.text
     assert store.keys == {}
+
+
+def test_a_secret_sent_as_a_field_name_is_not_echoed(
+    client: TestClient, store: MemoryAccountStore, trader: Headers
+) -> None:
+    response = put(client, trader, **{SECRET: "x", KEY: "y"})
+    assert response.status_code == 422
+    assert SECRET not in response.text
+    assert KEY not in response.text
+    assert [(e["type"], e["loc"]) for e in response.json()["detail"]] == [
+        ("extra_forbidden", ["body"])
+    ] * 2
+    assert store.keys == {}
+
+
+@pytest.mark.parametrize("name", ["BYBIT_KEY_SEAL_PRIVATE_KEY", "bybit_key_seal_private_key"])
+def test_the_api_reports_the_private_sealing_key_without_its_value(
+    name: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv(name, PAIR.private)
+    create_app()
+    [record] = [r for r in caplog.records if r.name == "swellchart.api.app"]
+    assert record.levelno == logging.ERROR
+    assert "BYBIT_KEY_SEAL_PRIVATE_KEY is set on the API" in record.getMessage()
+    assert PAIR.private not in caplog.text
+    assert PAIR.private.removeprefix(PRIVATE_PREFIX) not in caplog.text
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_the_api_says_nothing_without_it(
+    value: str | None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.delenv("BYBIT_KEY_SEAL_PRIVATE_KEY", raising=False)
+    if value is not None:
+        monkeypatch.setenv("BYBIT_KEY_SEAL_PRIVATE_KEY", value)
+    create_app()
+    assert not [r for r in caplog.records if r.name == "swellchart.api.app"]
+
+
+def test_only_the_workers_settings_load_the_private_sealing_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BYBIT_KEY_SEAL_PRIVATE_KEY", PAIR.private)
+    env = Env(_env_file=None)
+    assert not hasattr(env, "bybit_key_seal_private_key")
+    assert PAIR.private not in str(env.model_dump())
+    secrets = WorkerSecrets(_env_file=None)
+    assert secrets.bybit_key_seal_private_key is not None
+    assert secrets.bybit_key_seal_private_key.get_secret_value() == PAIR.private
+    assert PAIR.private not in repr(secrets)
 
 
 def test_the_message_for_a_bad_key(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import getpass
+import sys
 import warnings
 from collections.abc import Iterator
 from dataclasses import replace
@@ -15,7 +16,7 @@ import pytest
 from swellchart import admin_cli
 from swellchart.account.model import Snapshot
 from swellchart.account.seal import KeyOpener, KeySealer, generate_seal_keys
-from swellchart.domain import AccountReason, AccountStatus
+from swellchart.domain import AccountReason, AccountStatus, MarginMode
 from swellchart.env import get_env
 from swellchart.users import Member
 from tests.account_fakes import MemoryAccountStore, connection
@@ -48,6 +49,7 @@ def store(monkeypatch: pytest.MonkeyPatch) -> Iterator[MemoryAccountStore]:
 def answers(monkeypatch: pytest.MonkeyPatch, *typed: str) -> list[str]:
     asked: list[str] = []
     values = iter(typed)
+    terminal(monkeypatch, "y")
 
     def fake(prompt: str = "Password: ") -> str:
         asked.append(prompt)
@@ -55,6 +57,68 @@ def answers(monkeypatch: pytest.MonkeyPatch, *typed: str) -> list[str]:
 
     monkeypatch.setattr(getpass, "getpass", fake)
     return asked
+
+
+def terminal(monkeypatch: pytest.MonkeyPatch, answer: str | None, tty: bool = True) -> list[str]:
+    """What the confirmation is asked, answered with `answer` (None: end of input)."""
+    asked: list[str] = []
+
+    def fake(prompt: str = "") -> str:
+        asked.append(prompt)
+        if answer is None:
+            raise EOFError
+        return answer
+
+    monkeypatch.setattr("builtins.input", fake)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: tty)
+    return asked
+
+
+def test_connect_says_whose_account_it_is_before_asking_for_the_key(
+    store: MemoryAccountStore,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    asked = answers(monkeypatch, KEY, SECRET)
+    confirmations = terminal(monkeypatch, "n")
+    assert admin_cli.main(["bybit", "connect", str(USER)]) == 1
+    out = capsys.readouterr().out
+    assert "Member: friend@example.com\nNo account is connected.\n" in out
+    assert len(confirmations) == 1
+    assert asked == []
+    assert store.keys == {}
+
+    store.connections[USER] = connection("Main", NOW)
+    assert admin_cli.main(["bybit", "connect", str(USER)]) == 1
+    assert "already connected (label 'Main'): its key will be replaced" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer", ["", "no", "yess", None])
+def test_only_yes_confirms(
+    store: MemoryAccountStore, monkeypatch: pytest.MonkeyPatch, answer: str | None
+) -> None:
+    asked = answers(monkeypatch, KEY, SECRET)
+    terminal(monkeypatch, answer)
+    assert admin_cli.main(["bybit", "connect", str(USER)]) == 1
+    assert asked == []
+    assert store.keys == {}
+
+
+def test_without_a_terminal_connect_needs_yes(
+    store: MemoryAccountStore,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    asked = answers(monkeypatch, KEY, SECRET)
+    confirmations = terminal(monkeypatch, "y", tty=False)
+    assert admin_cli.main(["bybit", "connect", str(USER)]) == 1
+    assert "--yes" in capsys.readouterr().err
+    assert (asked, store.keys) == ([], {})
+
+    assert admin_cli.main(["bybit", "connect", str(USER), "--yes"]) == 0
+    assert "Member: friend@example.com" in capsys.readouterr().out
+    assert confirmations == []
+    assert set(store.keys) == {USER}
 
 
 def test_keygen_needs_no_environment(
@@ -112,6 +176,7 @@ def test_connect_never_reads_a_key_that_would_be_shown(
         return KEY
 
     monkeypatch.setattr(getpass, "getpass", echoing)
+    terminal(monkeypatch, "y")
     assert admin_cli.main(["bybit", "connect", str(USER)]) == 1
     assert read == []
     assert store.keys == {}
@@ -153,6 +218,7 @@ def test_status_shows_no_amounts(
         status=AccountStatus.BLOCKED,
         reason=AccountReason.IP_MISMATCH,
         read_only=True,
+        margin_mode=MarginMode.CROSS,
         snapshot=Snapshot(NOW, Decimal("98765.4321"), ()),
     )
     assert admin_cli.main(["bybit", "status", str(USER)]) == 0
@@ -160,5 +226,7 @@ def test_status_shows_no_amounts(
     assert "status: blocked\nreason: ip_mismatch\n" in out
     assert "read only: yes" in out
     assert "IP bound: not checked" in out
-    assert "open positions: 0" in out
+    assert "margin" not in out
+    assert "cross" not in out
+    assert "position" not in out
     assert "98765" not in out

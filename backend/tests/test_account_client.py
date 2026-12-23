@@ -275,7 +275,6 @@ def test_a_passing_problem_is_tried_once_more(
         httpx.Response(200, json={"retCode": False, "result": {}}),
         httpx.Response(200, json={"retCode": 0}),
         httpx.Response(200, json={"retCode": 0, "result": []}),
-        httpx.Response(401),
         httpx.Response(404),
         httpx.Response(201, json={"retCode": 0, "result": {}}),
     ],
@@ -286,6 +285,19 @@ def test_an_odd_answer_is_unexpected(answer: httpx.Response) -> None:
     with pytest.raises(BybitError) as failed:
         reader(fake)._get(INFO)
     assert failed.value.kind == "unexpected"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [httpx.Response(401), httpx.Response(401, json={"retCode": 10003, "result": {}})],
+)
+def test_http_401_is_a_refused_key(answer: httpx.Response) -> None:
+    fake = FakeBybit()
+    fake.script[INFO] = [answer]
+    with pytest.raises(BybitError) as failed:
+        reader(fake)._get(INFO)
+    assert (failed.value.kind, failed.value.code) == ("rejected", None)
+    assert len(fake.requests) == 1
 
 
 @pytest.mark.parametrize("code", [10002, -1])

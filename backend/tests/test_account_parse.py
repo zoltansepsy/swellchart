@@ -155,7 +155,9 @@ def test_an_odd_number_is_refused_without_its_value(raw: object) -> None:
     refused(lambda: parse.decimal_of(raw, "x"), "x")
 
 
-@pytest.mark.parametrize("field", ["symbol", "side", "size", "avgPrice", "positionIdx"])
+@pytest.mark.parametrize(
+    "field", ["symbol", "side", "size", "avgPrice", "positionIdx", "autoAddMargin"]
+)
 def test_a_position_needs_its_fields(field: str) -> None:
     row = {k: v for k, v in POSITION.items() if k != field}
     refused(lambda: parse.position(row, "USDT"), field)
@@ -174,7 +176,7 @@ def test_no_position_is_skipped_quietly() -> None:
 def test_hedge_mode_and_the_optional_fields() -> None:
     short = parse.position(
         {k: POSITION[k] for k in ("symbol", "avgPrice", "size")}
-        | {"side": "Sell", "positionIdx": 2},
+        | {"side": "Sell", "positionIdx": 2, "autoAddMargin": 1},
         "USDC",
     )
     assert short is not None
@@ -183,7 +185,7 @@ def test_hedge_mode_and_the_optional_fields() -> None:
         None,
         None,
         None,
-        False,
+        True,
     )
 
 
@@ -268,10 +270,24 @@ def test_ip_binding(ips: list[str] | None, bound: bool) -> None:
     assert parse.key_facts({**QUERY_API, "ips": ips}).ip_bound is bound
 
 
-@pytest.mark.parametrize("entry", ["Withdraw", "withdraw", " WITHDRAWAL "])
+@pytest.mark.parametrize(
+    "entry", ["Withdraw", "withdraw", " WITHDRAWAL ", "SubMemberWithdraw", "FiatWithdraw"]
+)
 def test_withdraw_in_any_spelling(entry: str) -> None:
     facts = parse.key_facts({**QUERY_API, "permissions": {"Wallet": ["AccountTransfer", entry]}})
     assert facts.can_withdraw
+
+
+def test_the_row_asked_for_is_the_one_read() -> None:
+    [unified] = WALLET["list"]
+    fund = {**unified, "accountType": "FUND", "totalEquity": "999"}
+    assert parse.wallet({"list": [fund, unified]}).equity_usd == dec("3.31216591")
+    [btc] = FEE_RATE["list"]
+    eth = {**btc, "symbol": "ETHUSDT", "takerFeeRate": "0.9"}
+    assert parse.fee_rates({"list": [eth, btc]}).taker == dec("0.00055")
+    refused(lambda: parse.wallet({"list": [fund]}), "accountType")
+    refused(lambda: parse.wallet({"list": []}), "accountType")
+    refused(lambda: parse.fee_rates({"list": [eth]}), "symbol")
 
 
 def test_an_expiry_date() -> None:
@@ -294,7 +310,18 @@ EXAMPLES: list[tuple[Callable[[Any], object], dict[str, Any]]] = [
     (parse.key_facts, QUERY_API),
     (parse.account_info, ACCOUNT_INFO),
     (parse.wallet, WALLET),
-    (parse.wallet, {"list": [{"totalEquity": "1", "coin": [WALLET["list"][0]["coin"][0]]}]}),
+    (
+        parse.wallet,
+        {
+            "list": [
+                {
+                    "accountType": "UNIFIED",
+                    "totalEquity": "1",
+                    "coin": [WALLET["list"][0]["coin"][0]],
+                }
+            ]
+        },
+    ),
     (parse.fee_rates, FEE_RATE),
     (lambda row: parse.position(row, "USDT"), POSITION),
     (parse.order, ORDER),

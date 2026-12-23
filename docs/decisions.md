@@ -25,10 +25,23 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Only system-generated (HMAC) keys and the global site** (`api.bybit.com`). Other Bybit sites have other hosts.
 - **A key's label must not hold the key**: the label is stored and shown in the clear.
 - **A fill without `feeCurrency`** is taken to be in USDT when its symbol names it, else in USDC (execution rows are
-  asked for all settle coins at once). A missing `execFee` counts as 0, a missing `autoAddMargin` as off.
+  asked for all settle coins at once). A missing `execFee` counts as 0. A missing `autoAddMargin` is unreadable: "on"
+  can lose more than the margin, so it is never guessed.
 - **`swellchart-admin bybit`** makes the sealing keys and can connect an account before the Settings screen exists
   (#37). It refuses to read a key where typing cannot be hidden. Do not set the public key on the API before the sync
-  (part 2) runs on the worker: a key would wait in `checking`.
+  (part 2) runs on the worker: a key would wait in `checking`. `connect` names the member and asks before it asks for
+  the key; `status` shows nothing of what the account holds.
+- **HTTP 401 is a refused key** (stopped after three rounds in a row, like codes 10003, 10004 and 10007).
+- **HTTP 403 pauses every account's calls for 10 minutes** and shows as `rate_limited`. Bybit documents three causes:
+  the IP rate limit, a GET with an empty JSON body (the client sends no body) and a US IP address. For the last one the
+  reason shown is misleading: a worker hosted in the US would never sync.
+- **Sub-account keys are accepted:** nothing checks whether a key belongs to a main or a sub-account.
+- **The private sealing key is read by the worker's own settings class.** The API never loads it and logs an error if
+  the variable is set on it.
+- **For part 2:** executions of type `MovePosition` and the stock-split types are stored as `other` and must not be
+  treated as trades; decide whether `stopOrderType` `MmRateClose` counts as a stop; an empty page that repeats its
+  cursor is an error, which would fail every read, so check how Bybit ends a list at the first real connection; when
+  `key_expires_at` changes or disappears, reset `expiry_warned_days` (`checks.kept_warning`).
 
 ## 2026-12-23 · Hole checks and rebuilds read little; the caches wait (#75, part 2)
 

@@ -29,6 +29,8 @@ from swellchart.domain import FillKind, FillSide, MarginMode, Side
 
 Row = Mapping[str, Any]
 
+FEE_SYMBOL = "BTCUSDT"  # whose fee tier is read
+
 _DECIMAL = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]{1,3})?")
 _MAX_EXPONENT = 30  # far beyond any price or amount, and well inside a float
 _SIDES = {"Buy": FillSide.BUY, "Sell": FillSide.SELL}
@@ -153,6 +155,15 @@ def _position_idx(raw: object) -> int:
     return value
 
 
+def _row_of(result: object, field: str, value: str) -> Row:
+    """The row of `list` that is what was asked for: never just the first one."""
+    for raw in _list(_object(result, "result").get("list"), "list"):
+        row = _object(raw, "list")
+        if row.get(field) == value:
+            return row
+    raise _bad(field)
+
+
 # The key and the account --------------------------------------------------------------------------
 
 
@@ -173,7 +184,7 @@ def key_facts(result: object) -> KeyFacts:
     return KeyFacts(
         read_only=_int(row.get("readOnly"), "readOnly") == 1,
         key_type=_int(row.get("type"), "type"),
-        can_withdraw=any(entry.strip().lower().startswith("withdraw") for entry in wallet),
+        can_withdraw=any("withdraw" in entry.lower() for entry in wallet),
         ip_bound=_ip_bound(row["ips"]),
         expires_at=_expiry(row.get("expiredAt")),
         uid=uid,
@@ -229,10 +240,7 @@ def account_info(result: object) -> AccountInfo:
 
 
 def wallet(result: object) -> Wallet:
-    accounts = _list(_object(result, "result").get("list"), "list")
-    if not accounts:
-        raise _bad("list")
-    account = _object(accounts[0], "list")
+    account = _row_of(result, "accountType", "UNIFIED")
     coins = account.get("coin")
     return Wallet(
         equity_usd=decimal_of(account.get("totalEquity"), "totalEquity"),
@@ -253,10 +261,7 @@ def _coin(raw: object) -> CoinBalance:
 
 
 def fee_rates(result: object) -> FeeRates:
-    rows = _list(_object(result, "result").get("list"), "list")
-    if not rows:
-        raise _bad("list")
-    row = _object(rows[0], "list")
+    row = _row_of(result, "symbol", FEE_SYMBOL)
     maker = decimal_of(row.get("makerFeeRate"), "makerFeeRate")
     taker = decimal_of(row.get("takerFeeRate"), "takerFeeRate")
     if not (-1 < maker < 1 and -1 < taker < 1):
@@ -279,8 +284,8 @@ def position(raw: object, settle_coin: str) -> PositionRead | None:
     margin = decimal_maybe(row.get("positionIM"), "positionIM")
     if margin is not None and margin < 0:
         raise _bad("positionIM")
-    added = row.get("autoAddMargin")
-    if added is not None and _int(added, "autoAddMargin") not in (0, 1):
+    added = _int(row.get("autoAddMargin"), "autoAddMargin")  # "on" can lose more than its margin
+    if added not in (0, 1):
         raise _bad("autoAddMargin")
     return PositionRead(
         symbol=_text(row.get("symbol"), "symbol", longest=60),

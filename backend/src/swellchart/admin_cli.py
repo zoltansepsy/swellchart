@@ -11,7 +11,7 @@ the user enrolls TOTP and replaces it.
 Bybit accounts (spec: Bybit account sync):
 
     uv run swellchart-admin bybit keygen            # the sealing keys, printed once
-    uv run swellchart-admin bybit connect USER_ID   # asks for the key; BYBIT_KEY_SEAL_PUBLIC_KEY
+    uv run swellchart-admin bybit connect USER_ID   # confirms the member, then asks for the key
     uv run swellchart-admin bybit status USER_ID
 """
 
@@ -29,7 +29,15 @@ from swellchart.account.store import get_account_store
 from swellchart.api.account import BAD_KEY, clean_key
 from swellchart.db import PostgresMemberStore
 from swellchart.env import get_env
-from swellchart.users import Role, SupabaseAuthAdmin, UserError, invite, remove, reset_sign_in
+from swellchart.users import (
+    Member,
+    Role,
+    SupabaseAuthAdmin,
+    UserError,
+    invite,
+    remove,
+    reset_sign_in,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -54,21 +62,26 @@ def main(argv: list[str] | None = None) -> int:
     bybit_cmd = commands.add_parser("bybit", help="members' Bybit accounts")
     bybit = bybit_cmd.add_subparsers(dest="bybit_command", required=True)
     bybit.add_parser("keygen", help="make a sealing key pair and print both halves, once")
-    for name, text in (
-        ("connect", "ask for a member's read-only API key, seal and store it"),
-        ("status", "what the last check of a member's account found"),
-    ):
-        bybit.add_parser(name, help=text).add_argument("user_id", type=UUID)
+    connect_cmd = bybit.add_parser(
+        "connect", help="ask for a member's read-only API key, seal and store it"
+    )
+    connect_cmd.add_argument("user_id", type=UUID)
+    connect_cmd.add_argument(
+        "--yes", action="store_true", help="do not ask whether this is the right member"
+    )
+    status_cmd = bybit.add_parser("status", help="what the last check of a member's account found")
+    status_cmd.add_argument("user_id", type=UUID)
 
     args = parser.parse_args(argv)
     if args.command == "bybit" and args.bybit_command == "keygen":
         return _keygen()  # needs no environment: it runs on any computer
     members = PostgresMemberStore()
     if args.command == "bybit":
-        if members.get(args.user_id) is None:
+        member = members.get(args.user_id)
+        if member is None:
             return _fail("no such member")
         if args.bybit_command == "connect":
-            return _connect(args.user_id)
+            return _connect(member, args.yes)
         return _status(args.user_id)
     if args.command == "list":
         for m in members.list():
@@ -130,7 +143,28 @@ def _ask(prompt: str) -> str | None:
             return None
 
 
-def _connect(user_id: UUID) -> int:
+def _confirmed(member: Member, yes: bool) -> str | None:
+    """Says whose account is about to be connected; why not to go on, or None."""
+    found = get_account_store().connection(member.user_id)
+    print(f"Member: {member.email}")
+    if found is None:
+        print("No account is connected.")
+    else:
+        label = "no label" if found.label is None else f"label {found.label!r}"
+        print(f"An account is already connected ({label}): its key will be replaced.")
+    if yes:
+        return None
+    if not sys.stdin.isatty():
+        return "not a terminal: check the member above and pass --yes"
+    try:
+        answer = input("Connect this member's account? [y/N] ")
+    except (EOFError, KeyboardInterrupt):
+        answer = ""
+    return None if answer.strip().lower() in ("y", "yes") else "nothing changed"
+
+
+def _connect(member: Member, yes: bool) -> int:
+    user_id = member.user_id
     public = get_env().bybit_key_seal_public_key
     if not public:
         return _fail("BYBIT_KEY_SEAL_PUBLIC_KEY is not set")
@@ -138,6 +172,8 @@ def _connect(user_id: UUID) -> int:
         sealer = KeySealer(public)
     except SealError as exc:
         return _fail(f"BYBIT_KEY_SEAL_PUBLIC_KEY: {exc}")
+    if refusal := _confirmed(member, yes):
+        return _fail(refusal)
     key = _ask("Bybit API key (read-only): ")
     secret = None if key is None else _ask("API secret: ")
     if key is None or secret is None:
@@ -151,7 +187,8 @@ def _connect(user_id: UUID) -> int:
 
 
 def _status(user_id: UUID) -> int:
-    """No amounts: this may end up in a shared terminal or a log."""
+    """What is needed to see why a key does not work, and nothing about what the account holds:
+    an admin sees no other member's data."""
     store = get_account_store()
     found = store.connection(user_id)
     if found is None:
@@ -176,10 +213,8 @@ def _status(user_id: UUID) -> int:
         ("can withdraw", found.can_withdraw),
         ("IP bound", found.ip_bound),
         ("account type", found.account_type),
-        ("margin mode", found.margin_mode),
         ("key expires", found.key_expires_at or "never, or not checked"),
         ("last sync", found.last_sync_at or "never"),
-        ("open positions", len(store.positions(user_id))),
     ):
         print(f"{name}: {shown(value)}")
     return 0

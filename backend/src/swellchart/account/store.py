@@ -2,7 +2,8 @@
 cannot open and reads what the worker stored. Every method takes the user id; no answer holds the
 sealed key, its sealing key's id or the digest of Bybit's user id.
 
-The `alert` types and the `account` events are written by the worker (M9·1, part 2).
+The API writes one `account` event, when a member disconnects. The other `account` events and the
+account alerts are written by the worker (M9·1, part 2).
 """
 
 from __future__ import annotations
