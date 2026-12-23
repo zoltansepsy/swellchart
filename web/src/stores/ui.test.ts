@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { resetStores } from '@/test/fixtures'
+import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
-beforeEach(() => {
-  useUi.setState(useUi.getInitialState(), true)
-  localStorage.clear()
-})
+beforeEach(resetStores)
 
 const get = () => useUi.getState()
 
@@ -238,11 +237,66 @@ describe('ui store', () => {
       get().setInstrument('ES@cme-continuous')
       expect(get().scenarioImplicit).toBeNull()
     })
-    it('explain opens the copilot on a topic, and closing it forgets the topic', () => {
+    it('explain opens the copilot and hands the topic to the chat', () => {
       get().explain({ kind: 'scenario', id: 'a', title: 'Impulse up (1d)' })
-      expect(get()).toMatchObject({ copilotOpen: true, copilotTopic: { id: 'a' } })
+      expect(get().copilotOpen).toBe(true)
+      expect(useCopilot.getState().drafts['new-1']).toMatchObject({ topic: { id: 'a' } })
       get().setCopilotOpen(false)
-      expect(get()).toMatchObject({ copilotOpen: false, copilotTopic: null })
+      expect(useCopilot.getState().drafts).toEqual({})
+    })
+
+    it('the copilot covers the inspector or side panel and closing brings it back', () => {
+      for (const [mode, panel] of [
+        ['desktop', 'inspector'],
+        ['tablet', 'watchlist'],
+        ['tablet', 'details'],
+      ] as const) {
+        resetStores()
+        get().setLayoutMode(mode)
+        if (panel === 'inspector') get().setInspectorOpen(true)
+        else get().setSidePanel(panel)
+        get().setCopilotOpen(true)
+        expect(get()).toMatchObject({
+          copilotOpen: true,
+          inspectorOpen: false,
+          sidePanel: 'closed',
+          underCopilot: panel,
+        })
+        get().setCopilotOpen(false)
+        expect(get()).toMatchObject({
+          copilotOpen: false,
+          underCopilot: null,
+          inspectorOpen: panel === 'inspector',
+          sidePanel: panel === 'inspector' ? 'closed' : panel,
+        })
+      }
+    })
+
+    it('the last thing asked for takes the right edge, except on phone', () => {
+      for (const act of [
+        () => get().select({ kind: 'gap', id: '1' }),
+        () => get().setInspectorOpen(true),
+      ]) {
+        get().setCopilotOpen(true)
+        act()
+        expect(get()).toMatchObject({ copilotOpen: false, underCopilot: null })
+      }
+      get().setLayoutMode('tablet')
+      get().setCopilotOpen(true)
+      get().setSidePanel('watchlist')
+      expect(get().copilotOpen).toBe(false)
+      get().setLayoutMode('phone')
+      get().setCopilotOpen(true)
+      get().select({ kind: 'gap', id: '1' })
+      expect(get().copilotOpen).toBe(true)
+    })
+
+    it('a cleared selection does not come back when the copilot closes', () => {
+      get().select({ kind: 'gap', id: '1' })
+      get().setCopilotOpen(true)
+      get().clearSelection()
+      get().setCopilotOpen(false)
+      expect(get().inspectorOpen).toBe(false)
     })
     it('showScenarios is on, toggles and is saved', () => {
       expect(get().showScenarios).toBe(true)
@@ -250,7 +304,7 @@ describe('ui store', () => {
       expect(get().showScenarios).toBe(false)
       const saved = JSON.parse(localStorage.getItem('swellchart-ui')!).state
       expect(saved.showScenarios).toBe(false)
-      expect(saved).not.toHaveProperty('copilotTopic')
+      expect(saved).not.toHaveProperty('underCopilot')
       expect(saved).not.toHaveProperty('scenarioImplicit')
     })
   })

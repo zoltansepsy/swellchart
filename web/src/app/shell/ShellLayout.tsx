@@ -1,4 +1,4 @@
-import { Outlet } from 'react-router'
+import { Outlet, useLocation } from 'react-router'
 
 import type { Layout } from '@/app/layout'
 import { BottomDrawer } from '@/app/shell/BottomDrawer'
@@ -26,6 +26,8 @@ export function ShellLayout({ layout }: { layout: Layout }) {
   const { mode, fullscreenChart: fullscreen } = layout
   const inspectorOpen = useUi((s) => s.inspectorOpen)
   const sidePanelOpen = useUi((s) => s.sidePanel !== 'closed')
+  const copilotOpen = useUi((s) => s.copilotOpen) && mode !== 'phone'
+  const onChart = useLocation().pathname === '/chart'
   // The banner stops at the panel's edge (w-80 = 20 rem) instead of running under it.
   const panelOpen = (mode === 'desktop' && inspectorOpen) || (mode === 'tablet' && sidePanelOpen)
   return (
@@ -50,7 +52,11 @@ export function ShellLayout({ layout }: { layout: Layout }) {
           <main
             id="main"
             tabIndex={-1}
-            className="relative min-h-0 flex-1 overflow-auto outline-none"
+            // Lists make room beside the copilot; padding would resize the chart, so it is overlaid.
+            className={cn(
+              'relative min-h-0 flex-1 overflow-auto outline-none',
+              mode === 'desktop' && copilotOpen && !onChart && 'pr-112',
+            )}
           >
             <Outlet />
           </main>
@@ -58,7 +64,13 @@ export function ShellLayout({ layout }: { layout: Layout }) {
             id="stale-banner-slot"
             className={cn(
               'pointer-events-none absolute top-2 left-2 z-20',
-              panelOpen ? 'right-[20.5rem]' : 'right-2',
+              copilotOpen
+                ? mode === 'desktop'
+                  ? 'right-[28.5rem]'
+                  : 'right-[24.5rem]'
+                : panelOpen
+                  ? 'right-[20.5rem]'
+                  : 'right-2',
             )}
           >
             <ConnectedStaleBanner />
@@ -66,13 +78,13 @@ export function ShellLayout({ layout }: { layout: Layout }) {
           {mode === 'tablet' && !fullscreen && <SidePanel />}
           {mode === 'desktop' && <Inspector />}
           {mode === 'desktop' && <BottomDrawer />}
+          <CopilotDrawer mode={mode} />
         </div>
       </div>
       {mode === 'phone' && !fullscreen && <TabBar />}
       {mode === 'phone' && <DetailSheet />}
       {mode === 'phone' && <MarketSheet />}
       <CommandPalette />
-      <CopilotDrawer />
     </div>
   )
 }

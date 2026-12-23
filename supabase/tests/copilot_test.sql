@@ -1,7 +1,7 @@
 -- Copilot: what the database itself guarantees (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(17);
+select plan(22);
 
 insert into auth.users (id, instance_id, aud, role, email, encrypted_password) values
   ('c1111111-1111-4111-8111-111111111111', '00000000-0000-0000-0000-000000000000',
@@ -67,6 +67,34 @@ select throws_ok($$
   values ('c1111111-1111-4111-8111-111111111111', repeat('x', 121))
 $$, '23514', null, 'a title is at most 120 characters');
 
+-- Question keys --------------------------------------------------------------------------------
+
+select lives_ok($$
+  insert into copilot_message (conversation_id, user_id, role, content, question_key)
+  select id, user_id, 'user', 'q', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' from copilot_conversation
+  where user_id = 'c1111111-1111-4111-8111-111111111111'
+$$, 'a question can carry a key');
+select throws_ok($$
+  insert into copilot_message (conversation_id, user_id, role, content, question_key)
+  select id, user_id, 'user', 'q', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' from copilot_conversation
+  where user_id = 'c1111111-1111-4111-8111-111111111111'
+$$, '23505', null, 'a member has one question per key');
+select lives_ok($$
+  insert into copilot_message (conversation_id, user_id, role, content, question_key)
+  select id, user_id, 'user', 'q', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' from copilot_conversation
+  where user_id = 'c2222222-2222-4222-8222-222222222222'
+$$, 'two members can use the same key');
+select lives_ok($$
+  insert into copilot_message (conversation_id, user_id, role, content)
+  select id, user_id, 'user', 'q' from copilot_conversation, generate_series(1, 2)
+  where user_id = 'c1111111-1111-4111-8111-111111111111'
+$$, 'questions without a key do not collide');
+select throws_ok($$
+  insert into copilot_message (conversation_id, user_id, role, content, status, question_key)
+  select id, user_id, 'assistant', 'a', 'answered', gen_random_uuid() from copilot_conversation
+  where user_id = 'c1111111-1111-4111-8111-111111111111'
+$$, '23514', null, 'an answer has no key');
+
 -- Cascade -------------------------------------------------------------------------------------
 
 delete from auth.users where id = 'c1111111-1111-4111-8111-111111111111';
@@ -85,7 +113,7 @@ select is(
     where user_id = 'c2222222-2222-4222-8222-222222222222')
   + (select count(*) from copilot_usage
     where user_id = 'c2222222-2222-4222-8222-222222222222'),
-  3::bigint, 'and leaves other users'' rows');
+  4::bigint, 'and leaves other users'' rows');
 
 select * from finish();
 rollback;

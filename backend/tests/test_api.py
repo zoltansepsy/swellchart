@@ -3,6 +3,7 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from swellchart.settings import AnalysisSettings, UserSettings
@@ -287,3 +288,22 @@ def test_admin_cannot_remove_their_own_account(
     response = client.delete(f"/admin/users/{ADMIN_ID}", headers=admin)
     assert response.status_code == 409
     assert members.get(ADMIN_ID) is not None
+
+
+def test_an_unhandled_error_is_readable_across_origins(client: TestClient) -> None:
+    app = client.app
+    assert isinstance(app, FastAPI)
+
+    @app.get("/broken")
+    def broken() -> None:
+        raise RuntimeError("boom")
+
+    origin = "http://localhost:5173"
+    with TestClient(app, raise_server_exceptions=False) as browser:
+        response = browser.get("/broken", headers={"Origin": origin})
+    assert response.status_code == 500
+    assert response.headers["access-control-allow-origin"] == origin
+    assert response.json() == {"detail": "Internal Server Error"}
+    # Still raised to the server, which logs it.
+    with pytest.raises(RuntimeError, match="boom"):
+        client.get("/broken")

@@ -14,7 +14,12 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from swellchart.copilot.model import Usage
-from swellchart.copilot.store import ConversationGoneError, NewTurn, PostgresConversationStore
+from swellchart.copilot.store import (
+    ConversationGoneError,
+    DuplicateQuestionError,
+    NewTurn,
+    PostgresConversationStore,
+)
 from swellchart.domain import ChatRole, TurnStatus
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
@@ -171,3 +176,41 @@ def test_removing_a_user_removes_their_rows(
     assert store.used(one, DAY) == 0
     assert len(store.list_conversations(two, 10)) == 1
     assert store.used(two, DAY) == 1
+
+
+def test_a_question_key_is_saved_once_per_user(
+    pool: ConnectionPool, store: PostgresConversationStore, users: tuple[UUID, UUID]
+) -> None:
+    one, _ = users
+    key = uuid4()
+    store.reserve(one, DAY, 5)
+    saved = store.save_turn(one, replace(turn(), question_key=key))
+    assert store.saved_turn(one, key) == saved
+    assert store.saved_turn(one, uuid4()) is None
+    before = tokens(pool, one)
+    for conversation_id in (None, saved.conversation.id):
+        with pytest.raises(DuplicateQuestionError):
+            store.save_turn(one, replace(turn(conversation_id), question_key=key))
+    # Nothing of the refused turns stays: no conversation, message or tokens.
+    assert [c.id for c in store.list_conversations(one, 10)] == [saved.conversation.id]
+    assert len(store.messages(one, saved.conversation.id, 10)[0]) == 2
+    assert tokens(pool, one) == before
+    # A later turn of the conversation does not change what the key returns.
+    store.save_turn(one, replace(turn(saved.conversation.id), question_key=uuid4()))
+    replayed = store.saved_turn(one, key)
+    assert replayed is not None
+    assert (replayed.user_message, replayed.reply) == (saved.user_message, saved.reply)
+    assert store.delete_conversation(one, saved.conversation.id)
+    assert store.saved_turn(one, key) is None
+
+
+def test_two_members_can_use_one_key(
+    store: PostgresConversationStore, users: tuple[UUID, UUID]
+) -> None:
+    one, two = users
+    key = uuid4()
+    mine = store.save_turn(one, replace(turn(), question_key=key, reply="mine"))
+    assert store.saved_turn(two, key) is None
+    theirs = store.save_turn(two, replace(turn(), question_key=key, reply="theirs"))
+    assert store.saved_turn(one, key) == mine
+    assert store.saved_turn(two, key) == theirs

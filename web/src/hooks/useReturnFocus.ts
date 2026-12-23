@@ -40,3 +40,28 @@ export function useFocusToggleOnClose(
     wasOpen.current = open
   }, [open, toggleSelector, panel])
 }
+
+/** Like useFocusToggleOnClose, but first tries the element that had focus when the panel opened. */
+export function useOpenerOrToggleOnClose(
+  open: boolean,
+  toggleSelector: string,
+  panel: RefObject<HTMLElement | null>,
+) {
+  const opener = useRef<HTMLElement | null>(null)
+  const wasOpen = useRef(false)
+  useLayoutEffect(() => {
+    const active = document.activeElement
+    if (open && !wasOpen.current) {
+      const outside = active !== document.body && !panel.current?.contains(active)
+      opener.current = active instanceof HTMLElement && outside ? active : null
+    } else if (!open && wasOpen.current) {
+      if (!active || active === document.body || panel.current?.contains(active)) {
+        const target = opener.current?.isConnected
+          ? opener.current
+          : document.querySelector<HTMLElement>(toggleSelector)
+        target?.focus()
+      }
+    }
+    wasOpen.current = open
+  }, [open, toggleSelector, panel])
+}

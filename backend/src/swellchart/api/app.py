@@ -11,6 +11,7 @@ from swellchart.api.analysis import router as analysis_router
 from swellchart.api.backtests import router as backtests_router
 from swellchart.api.calibration import router as calibration_router
 from swellchart.api.copilot import router as copilot_router
+from swellchart.api.errors import ErrorResponse
 from swellchart.api.gaps import router as gaps_router
 from swellchart.api.market import router as market_router
 from swellchart.api.pivots import router as pivots_router
@@ -25,6 +26,8 @@ from swellchart.env import get_env
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Swellchart API", version=__version__)
+    # Added first, so it is inside CORS: a 500 carries the header too.
+    app.add_middleware(ErrorResponse)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=get_env().cors_origins,

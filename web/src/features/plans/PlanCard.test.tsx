@@ -19,6 +19,7 @@ import {
   fixtureThrustPlan,
 } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
+import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
 vi.mock('@/lib/supabase', () => ({
@@ -74,6 +75,18 @@ describe('PlanCard', () => {
       expect(text).toContain(part)
     }
     expect(within(card).getByRole('img', { name: /^Risk ruler/ })).toBeInTheDocument()
+  })
+
+  it('"Explain" opens the copilot on the plan', async () => {
+    show()
+    await click('Explain')
+    expect(useUi.getState().copilotOpen).toBe(true)
+    const chat = useCopilot.getState()
+    expect(chat.drafts[chat.active]!.topic).toEqual({
+      kind: 'plan',
+      id: '101',
+      title: 'Long · Wave 3 after wave 2 · 1h',
+    })
   })
 
   it('shows warnings and why the risk was reduced', () => {

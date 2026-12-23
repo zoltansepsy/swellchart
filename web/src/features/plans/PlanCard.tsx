@@ -356,6 +356,15 @@ export function PlanCard({
             Show on chart
           </Button>
         )}
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() =>
+            useUi.getState().explain({ kind: 'plan', id: String(plan.id), title: planTitle(plan) })
+          }
+        >
+          Explain
+        </Button>
       </PlanActions>
 
       <p className="flex gap-1.5 text-xs text-muted-foreground">

@@ -10,6 +10,7 @@ import { fixtureBars } from '@/test/candles'
 import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { fixtureDetail, fixtureScenarios, fixtureTerminal } from '@/test/scenarioFixtures'
+import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
 const scenarios = fixtureScenarios({ bars: fixtureBars({ count: 300, tf: '1d' }), tf: '1d' })
@@ -105,9 +106,12 @@ describe('ScenarioDetails', () => {
   it('"Explain" opens the copilot on the count', async () => {
     view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureDetail(s)))
     await userEvent.click(await screen.findByRole('button', { name: 'Explain' }))
-    expect(useUi.getState()).toMatchObject({
-      copilotOpen: true,
-      copilotTopic: { kind: 'scenario', id, title: expect.stringMatching(/\(1d\)$/) },
+    expect(useUi.getState().copilotOpen).toBe(true)
+    const chat = useCopilot.getState()
+    expect(chat.drafts[chat.active]!.topic).toMatchObject({
+      kind: 'scenario',
+      id,
+      title: expect.stringMatching(/\(1d\)$/),
     })
   })
 

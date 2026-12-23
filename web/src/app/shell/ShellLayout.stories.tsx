@@ -8,6 +8,8 @@ import { Providers } from '@/test/Providers'
 import { seedPlanQueries } from '@/test/planFixtures'
 import { withSelectedScenario } from '@/test/scenarioFixtures'
 import { standInScreens } from '@/test/StandIns'
+import { fixtureMessage, fixtureReply, seedCopilot } from '@/test/copilotFixtures'
+import { useCopilot } from '@/stores/copilot'
 import { useLive } from '@/stores/live'
 import { useUi } from '@/stores/ui'
 import type { Instrument } from '@/lib/market'
@@ -59,6 +61,24 @@ const meta = preview.meta({
   beforeEach: seed(),
 })
 
+/** The copilot open on a conversation, in the given layout. */
+function copilot(layout: Layout) {
+  return {
+    beforeEach: seed(() => {
+      useUi.getState().setLayoutMode(layout.mode)
+      useCopilot.getState().claim('user-1')
+      useCopilot.setState({ active: '17' })
+      useUi.setState({ copilotOpen: true })
+    }),
+    render: () => (
+      <Shell
+        layout={layout}
+        seed={(c) => seedCopilot(c, { messages: [fixtureMessage(), fixtureReply()] })}
+      />
+    ),
+  }
+}
+
 export const Desktop = meta.story({ render: () => <Shell layout={DESKTOP} /> })
 
 export const DesktopPanelsOpen = meta.story({
@@ -100,3 +120,9 @@ export const PhoneMarketSheet = meta.story({
 })
 
 export const PhoneLandscape = meta.story({ render: () => <Shell layout={LANDSCAPE} /> })
+
+export const CopilotOpen = meta.story(copilot(DESKTOP))
+
+export const CopilotOpenTablet = meta.story(copilot(TABLET))
+
+export const CopilotOpenPhone = meta.story(copilot(PHONE))

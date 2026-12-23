@@ -3,6 +3,72 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-22 · Copilot drawer, Explain and palette questions (UI·9, #32)
+
+- **Nothing is sent until the user presses Send.** Explain and a question typed in the command palette fill the
+  composer; "Try again" and "Ask again" are the only other senders. Each message costs money and counts against
+  the daily cap.
+- **Explain starts a new chat** with the topic as a removable chip and an editable question. Text the user already
+  typed is kept. The topic stays for follow-ups in that chat; closing the drawer drops an untouched question.
+- **Not modal on desktop and tablet.** The copilot is a panel on the right edge (28 rem, 24 rem) so the chart stays
+  usable beside it. The right edge shows one panel, the last one asked for: opening the copilot covers the inspector
+  or side panel and closing it brings them back; selecting something elsewhere shows its details instead. Lists make
+  room on desktop; the chart is overlaid, not resized. Phone: a full-width sheet.
+- **A question outlives the drawer.** The request runs outside React with a 5-minute limit (#31 asks for at least 4).
+  Closing, navigating and layout changes do not stop it; the copilot button then shows a dot. There is no Stop: the
+  server finishes and counts the turn anyway.
+- **Every question has its own key.** The web makes a UUID per question; the API saves it on the question
+  (`copilot_message.question_key`, unique per user). Matching saved answers to questions by text, topic, newer ids,
+  the browser clock and notes in `localStorage` failed two reviews (two markets with the same words, two devices,
+  two tabs), so none of it is left. A saved key is answered again for nothing; a running key is refused with 409.
+- **Lost contact is not a failure.** After a timeout, a dropped connection (3 s or later), a 504 or a proxy's 502, and
+  after a reload, the app asks `GET /copilot/questions/{key}` every 8 s while the drawer is open. `answered` shows
+  it, `running` keeps waiting, `unknown` ends it (after a reload only 5 s later, as the post may still be on its
+  way). Checking ends 5.5 minutes after asking, but only on an answer from the API or three failed lookups in a
+  row, and at once on 401 or 403.
+- **Asking again sends the same key at once**, to the conversation of the question. The server makes a second send
+  harmless, so there is no lookup first. "It counts as another message" is shown only where it would: after a turn
+  that may have spent tokens without being saved, and under a saved but incomplete answer (a new question).
+- **Running keys are held in the API process.** With two processes, a question posted twice at once could be run
+  twice; the unique index still keeps one. There is one process, but a deploy can run the old and the
+  new one side by side for a moment: a question still running in the old one then reads as unknown.
+- **Chat state is per tab** (`sessionStorage`): open chat, drafts, pending questions. Cleared when the user changes.
+- **Citations** are buttons with short labels ("1d #123", "Gap 4512"). Ids are looked up only when pressed, as the
+  backend does not check them. Unknown ids say so; an ended count or untracked gap says why it is not drawn and offers
+  its details. A gap also ends a replay and leaves the 2 × 2 grid, which draw no gaps. A plan of a market that is not
+  watched is not drawn either. Plan cards have Explain too.
+- **The web reads more citation forms than the API's `citations` field.** The real model also writes `[Gap 4520]`,
+  lists (`[scenario a, b, c]`, `[scenario a, gap 4512]`) and ids followed by words. The word is read in any case. A
+  missing chip is harmless and a wrong one is not, so: a comma between two digits without a space is a thousands
+  separator and never splits; an id without its word gets a chip only after a count, in a list of nothing but ids; a count needs
+  the whole id shape (`…-<tf>-<digits>`), a gap or plan a whole number. A bracket that does not start with a kind and
+  an id stays as written. A count of another market than the chart's names it on the chip. The API's field lists only
+  the single form; the web does not use it.
+- **Answers are markdown with an allow-list** (`react-markdown`, `remark-gfm`): no HTML, images or links; the only
+  interactive elements are citations. **Markdown must not change a figure.** Square brackets, `>` and `+` opening a
+  line or list item with a figure after them, `*` between figures (unless it closes emphasis) and list numbers of
+  three digits or more (they would be cut off) are hidden from the parser; tables keep cells beyond the header's,
+  numbered lists keep their numbers and a code fence shows what follows its opening. A line starting with `- ` stays
+  a bullet. An answer that cannot be drawn (very deep nesting) shows as plain text; if the panel itself cannot be
+  loaded or drawn, "Try again" reloads the page.
+- **Known:** a quote of several lines with a figure shows its later ">" as text, and "+" bullets with figures run
+  into one paragraph. No sign is lost. Dropping the mark before a letter would also drop it in "> BTC 96,000".
+- **Touch targets** are 44 px on phones and touch screens. A chip keeps its small look; only its line grows.
+- **Number check:** removed numbers show the note and how many, not the values: showing a rejected number would
+  invite its use. A passed check is one quiet line.
+- **Usage** is always shown with "Analysis, not advice."; from 10 left it is a warning; at 0 Send is off.
+- **Palette:** "Ask the copilot" is always offered with the typed text; first when it ends with "?" or has four words,
+  otherwise last.
+- **Enter** sends on desktop and tablet and is a new line on phone.
+- **Deleting a conversation** asks inline. The day's count stays (#31).
+- **An unhandled API error carries the CORS header** (`api/errors.py`): without it the browser reports a network
+  error, and the app would look for the answer of a turn that had already failed.
+- **Bundle:** the panel and the markdown library load on first use (59.9 kB gzip). The main chunk is 292.9 kB
+  gzip, about 2.6 kB of it from this change.
+- **Follow-ups:** daily brief; streaming; stopping a turn; showing which data was read; renaming and searching
+  conversations; a shortcut key; more than 200 conversations; looking for an answer while the drawer is closed.
+- **Owner questions, answered with reversible defaults:** see the list in the pull request.
+
 ## 2026-12-22 · Calibration and guideline weight tuning (M7·2, #29)
 
 - **Two calibrations, one method.** The spec fits on plans. Plans exist only above the reward and
@@ -223,6 +289,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   the 24-hour limit apply. No new setting and no endpoint.
 - **Owner questions, answered with reversible defaults:** the key on the worker; quiet hours; the
   3-hour limit; primary CME gaps only; an opening without figures.
+
 
 ## 2026-12-22 · Plans screen, risk ruler, journal and the plan overlay (UI·7, #27)
 

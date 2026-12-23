@@ -8,6 +8,7 @@ import * as realtime from '@/features/live/realtime'
 import { useRealtimeEvents } from '@/features/live/useRealtimeEvents'
 import { events, resetStores } from '@/test/fixtures'
 import { useLive } from '@/stores/live'
+import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
 beforeEach(resetStores)
@@ -90,15 +91,20 @@ describe('resetUserScopedState', () => {
     useUi.getState().setScenarioOrder(['a'])
     useUi.getState().setCopilotOpen(true)
     useUi.getState().setPaletteOpen(true)
+    useCopilot.getState().claim('user-a')
+    useCopilot.getState().setDraft('new-1', { text: 'Mine' })
 
     resetUserScopedState()
+
+    expect(useCopilot.getState().owner).toBeNull()
+    expect(useCopilot.getState().drafts).toEqual({})
+    expect(sessionStorage.getItem('swellchart-copilot')).not.toContain('Mine')
 
     expect(useLive.getState()).toMatchObject({ events: [], unread: 0, connection: 'idle' })
     expect(useUi.getState()).toMatchObject({
       selection: null,
       scenarioOrder: [],
       scenarioImplicit: null,
-      copilotTopic: null,
       copilotOpen: false,
       paletteOpen: false,
       inspectorOpen: false,

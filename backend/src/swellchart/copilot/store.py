@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime
 from typing import Any, Protocol
 from uuid import UUID
 
+from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -56,6 +57,7 @@ class NewTurn:
     model: str
     usage: Usage
     day: date  # the UTC day the turn was counted on
+    question_key: UUID | None = None  # the client's name for the question, once per user
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,10 @@ class SavedTurn:
 
 class ConversationGoneError(Exception):
     """The conversation was deleted while the turn ran."""
+
+
+class DuplicateQuestionError(Exception):
+    """The user already has a saved question with this key."""
 
 
 class ConversationStore(Protocol):
@@ -100,7 +106,12 @@ class ConversationStore(Protocol):
     def used(self, user_id: UUID, day: date) -> int: ...
 
     def save_turn(self, user_id: UUID, turn: NewTurn) -> SavedTurn:
-        """Stores the question and the reply; raises ConversationGoneError."""
+        """Stores the question and the reply; raises ConversationGoneError, or
+        DuplicateQuestionError with nothing stored."""
+        ...
+
+    def saved_turn(self, user_id: UUID, question_key: UUID) -> SavedTurn | None:
+        """The saved question with this key and its reply, if this user has one."""
         ...
 
 
@@ -108,6 +119,7 @@ _CONVERSATION = "id, title, created_at, updated_at"
 _MESSAGE = (
     "id, conversation_id, role, content, status, number_check, topic, tool_calls, model, created_at"
 )
+_QUESTION_KEY = "copilot_message_question_key"  # the unique index
 _TOKENS = (
     "input_tokens = input_tokens + %(input)s, output_tokens = output_tokens + %(output)s, "
     "cache_read_tokens = cache_read_tokens + %(read)s, "
@@ -228,6 +240,41 @@ class PostgresConversationStore:
         return 0 if row is None else int(row[0])
 
     def save_turn(self, user_id: UUID, turn: NewTurn) -> SavedTurn:
+        try:
+            return self._save_turn(user_id, turn)
+        except UniqueViolation as error:
+            if error.diag.constraint_name != _QUESTION_KEY:
+                raise
+            raise DuplicateQuestionError from error
+
+    def saved_turn(self, user_id: UUID, question_key: UUID) -> SavedTurn | None:
+        with exact_connection(self._pool()) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"select {_MESSAGE} from copilot_message "  # noqa: S608
+                "where user_id = %s and question_key = %s",
+                [user_id, question_key],
+            )
+            question = cur.fetchone()
+            if question is None:
+                return None
+            # Saved together, so the reply is the next message of that conversation.
+            cur.execute(
+                f"select {_MESSAGE} from copilot_message "  # noqa: S608
+                "where user_id = %s and conversation_id = %s and id > %s order by id limit 1",
+                [user_id, question["conversation_id"], question["id"]],
+            )
+            reply = cur.fetchone()
+            cur.execute(
+                f"select {_CONVERSATION} from copilot_conversation "  # noqa: S608
+                "where id = %s and user_id = %s",
+                [question["conversation_id"], user_id],
+            )
+            conversation = cur.fetchone()
+        if reply is None or conversation is None:  # deleted between the reads
+            return None
+        return SavedTurn(Conversation(**conversation), _stored(question), _stored(reply))
+
+    def _save_turn(self, user_id: UUID, turn: NewTurn) -> SavedTurn:
         with exact_connection(self._pool()) as conn, conn.cursor(row_factory=dict_row) as cur:
             conversation_id = turn.conversation_id
             if conversation_id is None:
@@ -247,13 +294,15 @@ class PostgresConversationStore:
                 if cur.fetchone() is None:
                     raise ConversationGoneError
             cur.execute(
-                "insert into copilot_message (conversation_id, user_id, role, content, topic) "  # noqa: S608
-                f"values (%s, %s, 'user', %s, %s) returning {_MESSAGE}",
+                "insert into copilot_message "  # noqa: S608
+                "(conversation_id, user_id, role, content, topic, question_key) "
+                f"values (%s, %s, 'user', %s, %s, %s) returning {_MESSAGE}",
                 [
                     conversation_id,
                     user_id,
                     turn.question,
                     Jsonb(turn.topic) if turn.topic is not None else None,
+                    turn.question_key,
                 ],
             )
             question = cur.fetchone()
@@ -303,6 +352,7 @@ class MemoryConversationStore:
         self.conversations: dict[int, tuple[UUID, Conversation]] = {}
         self.stored: list[StoredMessage] = []
         self.usage: dict[tuple[UUID, date], tuple[int, Usage]] = {}
+        self.keys: dict[tuple[UUID, UUID], int] = {}  # (user, question key) -> question id
         self.user_ids: list[UUID] = []
         self._next_conversation = 0
         self._next_message = 0
@@ -368,8 +418,19 @@ class MemoryConversationStore:
             self._next_message, conversation_id, role, content, None, None, None, [], None, at
         )
 
+    def saved_turn(self, user_id: UUID, question_key: UUID) -> SavedTurn | None:
+        self.user_ids.append(user_id)
+        question_id = self.keys.get((user_id, question_key))
+        for at, question in enumerate(self.stored):
+            if question.id == question_id:  # a deleted conversation took its rows with it
+                conversation = self.conversations[question.conversation_id][1]
+                return SavedTurn(conversation, question, self.stored[at + 1])
+        return None
+
     def save_turn(self, user_id: UUID, turn: NewTurn) -> SavedTurn:
         self.user_ids.append(user_id)
+        if turn.question_key is not None and self.saved_turn(user_id, turn.question_key):
+            raise DuplicateQuestionError
         at = self._clock()
         if turn.conversation_id is None:
             self._next_conversation += 1
@@ -391,6 +452,8 @@ class MemoryConversationStore:
             model=turn.model,
         )
         self.stored += [question, reply]
+        if turn.question_key is not None:
+            self.keys[(user_id, turn.question_key)] = question.id
         if (user_id, turn.day) in self.usage:
             count, tokens = self.usage[(user_id, turn.day)]
             self.usage[(user_id, turn.day)] = (count, tokens + turn.usage)

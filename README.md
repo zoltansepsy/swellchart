@@ -470,6 +470,13 @@ numbers written as words, and every number the user wrote counts as known
 at a time (429 `chat_in_progress`). A reply is one JSON body and can take a few minutes.
 `GET /copilot/conversations/{id}?before=<message id>` pages back through older messages.
 
+`POST /copilot/chat` takes an optional `key` (a UUID the client makes per question). A saved question
+with that key is answered again with no model call and nothing counted; while its turn runs, a second
+post gets 409 `answer_in_progress`. `GET /copilot/questions/{key}` says `answered` (with the same body
+as the chat reply), `running` or `unknown`. Keys are per user. "Running" is known to one API process
+only, so run one API process (two would at worst pay twice for a question sent twice at once; it is
+still saved once).
+
 The API needs `ANTHROPIC_API_KEY`; without it `POST /copilot/chat` answers 503 and everything
 else works. In production, push the schema (`supabase db push`) and set `ANTHROPIC_API_KEY` on
 the API service and, for the opening of the daily brief, on the worker (optional).
@@ -478,6 +485,12 @@ The 20 scripted questions run offline with a fake model in CI. To run them again
 model (this costs money):
 `cd backend && ANTHROPIC_API_KEY=... SWELLCHART_COPILOT_LIVE=1 uv run pytest tests/test_copilot_scripted.py -s`.
 `test_copilot_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`.
+
+In the web app the copilot is a panel on the right of every screen (a full-width sheet on phones),
+opened from the header or tab bar, from "Explain" on a count, gap or plan, or by typing a question in the
+command palette. Explain and the palette only fill the question field: nothing is sent until Send.
+Cited counts, gaps and plans are buttons that select the item on the chart. The chat lives in
+`web/src/features/copilot`; everything under `panel/` loads on first use.
 
 ## Checks
 
@@ -505,7 +518,7 @@ supabase test db
 Playwright takes screenshots of the Storybook stories (the app shell at phone, tablet and desktop widths,
 the loading, empty and error states, the notification tray, a bottom sheet, the chart with its panes, overlays
 and states, the gap ledger, statistics, inspector and gap overlays,
-the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay and the phone timeframe strip), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip and the copilot panel), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:

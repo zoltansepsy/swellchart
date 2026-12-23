@@ -12,6 +12,7 @@ import { fakeApi } from '@/test/fakeApi'
 import { instruments, resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { fixtureGap, gapPage } from '@/test/gapFixtures'
+import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
 beforeEach(resetStores)
@@ -62,6 +63,18 @@ describe('GapDetails', () => {
       'href',
       '/gaps?tab=stats&market=BTC%40cme-continuous&type=session',
     )
+  })
+
+  it('"Explain" opens the copilot on the gap', async () => {
+    renderDetails('1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Explain' }))
+    expect(useUi.getState().copilotOpen).toBe(true)
+    const chat = useCopilot.getState()
+    expect(chat.drafts[chat.active]!.topic).toEqual({
+      kind: 'gap',
+      id: '1',
+      title: expect.stringMatching(/^BTC session gap up of /),
+    })
   })
 
   it('shows a partial fill', async () => {

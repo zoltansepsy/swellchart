@@ -43,6 +43,7 @@ export function GapDetails({ id }: { id: string }) {
   const instruments = useInstruments().data ?? []
   const show = useShowGapOnChart()
   const clear = useUi((s) => s.clearSelection)
+  const explain = useUi((s) => s.explain)
 
   if (lookup.status === 'pending') return <CardSkeleton label="gap" />
   if (lookup.status === 'missing') {
@@ -164,6 +165,14 @@ export function GapDetails({ id }: { id: string }) {
           onClick={() => show(g)}
         >
           Show on chart
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() =>
+            explain({ kind: 'gap', id: String(g.id), title: gapTitle(g, instruments) })
+          }
+        >
+          Explain
         </Button>
         <Button asChild variant="ghost">
           <Link
