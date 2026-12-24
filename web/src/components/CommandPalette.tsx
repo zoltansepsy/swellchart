@@ -23,6 +23,7 @@ import { instrumentLabel, useInstruments } from '@/features/instruments/instrume
 import { formatPct, formatPrice } from '@/lib/format'
 import { useCopilot } from '@/stores/copilot'
 import type { PivotChoice } from '@/stores/ui'
+import { useAccountConnected } from '@/features/account/queries'
 import { SHOWN_COUNTS, useScenarios } from '@/features/scenarios/api'
 import { likelihoodText, scenarioTitle } from '@/features/scenarios/format'
 import { TIMEFRAMES, useUi } from '@/stores/ui'
@@ -48,6 +49,9 @@ export function CommandPalette() {
   const toggleGaps = useUi((s) => s.toggleGaps)
   const toggleFvgs = useUi((s) => s.toggleFvgs)
   const toggleScenarios = useUi((s) => s.toggleScenarios)
+  const showPositions = useUi((s) => s.showPositions)
+  const togglePositions = useUi((s) => s.togglePositions)
+  const connected = useAccountConnected()
   const setCopilotOpen = useUi((s) => s.setCopilotOpen)
   const { data: instruments, isPending } = useInstruments()
   const client = useQueryClient()
@@ -153,6 +157,11 @@ export function CommandPalette() {
             <CommandItem onSelect={() => run(toggleScenarios)}>
               Scenarios {showScenarios ? 'off' : 'on'}
             </CommandItem>
+            {connected && (
+              <CommandItem onSelect={() => run(togglePositions)}>
+                Positions {showPositions ? 'off' : 'on'}
+              </CommandItem>
+            )}
           </CommandGroup>
           <CommandGroup heading="Screens">
             {screens.map(({ path, label, icon: Icon }) => (

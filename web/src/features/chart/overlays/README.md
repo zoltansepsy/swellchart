@@ -117,3 +117,19 @@ chart draws plans: a plan is about now, and the grid and replay show none.
 - Hit ids are `plan:<id>:entry|stop|liq|zone|t1|t2|t3`. A click reselects the same selection
   object, which reopens the details without scrolling.
 - Tags `plan-entry`, `plan-stop`, `plan-t1`, `plan-liq` at priority 10.
+
+## Positions (#37)
+
+`features/account/chart`; `PositionLayer` is in the chart screen's `overlays`, before the plan.
+
+- Lines only on the position's own instrument, at exact prices. Other charts of the same coin show
+  `PositionChip` in the legend instead.
+- Entry (side colour, solid, 2 px), each stop and take-profit (dashed) and the liquidation price
+  (dotted), across the whole pane, each with a filled pill at the right. Pills never overlap.
+- No autoscale: a far liquidation price must not squeeze the candles.
+- Old positions stay, in the `muted` tone, with the time they were read.
+- The primitive's data changes only when a drawn figure does (`toChartPositions` leaves out the mark
+  price, the result and the read time), so a minute's poll redraws nothing.
+- Hit ids are `pos:<symbol>:<idx>:<part><n>`, part `entry`, `stop`, `tp` or `liq`. A tap or click
+  pins the card until the next one elsewhere.
+- Tags at priority 15: entry, nearest stop, nearest take-profit, liquidation.

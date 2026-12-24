@@ -33,6 +33,8 @@ interface UiState {
   showFvgs: boolean
   /** The wave counts drawn on the chart. */
   showScenarios: boolean
+  /** The open Bybit positions on the chart. */
+  showPositions: boolean
   /** Indicator panes under the price chart. */
   panes: Record<ChartPane, boolean>
   selection: Selection | null
@@ -69,6 +71,7 @@ interface UiState {
   toggleGaps: () => void
   toggleFvgs: () => void
   toggleScenarios: () => void
+  togglePositions: () => void
   togglePane: (pane: ChartPane) => void
   /** Selects one item and opens whichever detail surface the current layout shows. */
   select: (selection: Selection) => void
@@ -128,6 +131,7 @@ export const useUi = create<UiState>()(
       showGaps: true,
       showFvgs: true,
       showScenarios: true,
+      showPositions: true,
       panes: { volume: true, rsi: false, macd: false },
       selection: null,
       scenarioOrder: [],
@@ -176,6 +180,7 @@ export const useUi = create<UiState>()(
       toggleGaps: () => set((s) => ({ showGaps: !s.showGaps })),
       toggleFvgs: () => set((s) => ({ showFvgs: !s.showFvgs })),
       toggleScenarios: () => set((s) => ({ showScenarios: !s.showScenarios })),
+      togglePositions: () => set((s) => ({ showPositions: !s.showPositions })),
       togglePane: (pane) => set((s) => ({ panes: { ...s.panes, [pane]: !s.panes[pane] } })),
       select: (selection) => {
         const mode = get().layoutMode
@@ -255,6 +260,7 @@ export const useUi = create<UiState>()(
         showGaps,
         showFvgs,
         showScenarios,
+        showPositions,
         panes,
         drawerOpen,
         drawerTab,
@@ -268,6 +274,7 @@ export const useUi = create<UiState>()(
         showGaps,
         showFvgs,
         showScenarios,
+        showPositions,
         panes,
         drawerOpen,
         drawerTab,

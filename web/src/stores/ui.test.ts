@@ -39,6 +39,7 @@ describe('ui store', () => {
         'showGaps',
         'showFvgs',
         'showScenarios',
+        'showPositions',
         'panes',
         'drawerOpen',
         'drawerTab',
@@ -318,5 +319,16 @@ describe('ui store', () => {
     get().toggleGaps()
     get().toggleFvgs()
     expect(get()).toMatchObject({ showGaps: false, showFvgs: false })
+  })
+
+  it('shows positions unless switched off, also for a state saved before the switch', async () => {
+    localStorage.setItem(
+      'swellchart-ui',
+      JSON.stringify({ state: { showGaps: false }, version: 0 }),
+    )
+    await useUi.persist.rehydrate()
+    expect(get()).toMatchObject({ showGaps: false, showPositions: true })
+    get().togglePositions()
+    expect(JSON.parse(localStorage.getItem('swellchart-ui')!).state.showPositions).toBe(false)
   })
 })
