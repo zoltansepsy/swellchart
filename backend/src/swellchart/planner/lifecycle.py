@@ -32,6 +32,9 @@ BAR_LIMIT = "bar limit reached"
 LINE_REACHED_STOP = "the B–D line reached the end of wave E"
 TARGET_FIRST = "first target reached before entry"
 SPENT = (BAR_LIMIT, LINE_REACHED_STOP, TARGET_FIRST)
+# Two plans whose entries and stops both differ by at most this share of the smaller stop distance
+# are one trade: neighbouring counts often differ by a pivot.
+SAME_TRADE = 0.25
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +87,31 @@ class PlanConflict(Exception):  # noqa: N818
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+
+def same_trade(p: StoredPlan, d: PlanDraft) -> bool:
+    """`d` repeats `p`, another count's plan. Same series, timeframe, setup, side and entry kind,
+    entry and stop close together, and `p` made less than twice its waiting time ago. A plan that
+    expired because its count went away does not block (as for a triangle)."""
+    old = p.draft
+    if old.entry.moving is not None or d.entry.moving is not None:
+        return False  # triangles have their own rule, by the B-D line
+    if (
+        old.analysis_instrument_id != d.analysis_instrument_id
+        or old.timeframe is not d.timeframe
+        or old.setup_type is not d.setup_type
+        or old.side is not d.side
+        or old.entry.kind is not d.entry.kind
+    ):
+        return False
+    if p.status is PlanStatus.EXPIRED and p.status_reason not in SPENT:
+        return False
+    if old.expires_at + (old.expires_at - old.as_of) <= d.as_of:
+        return False
+    apart = max(abs(old.entry.price.perp - d.entry.price.perp), abs(old.stop.perp - d.stop.perp))
+    return apart <= SAME_TRADE * min(
+        abs(old.entry.price.perp - old.stop.perp), abs(d.entry.price.perp - d.stop.perp)
+    )
 
 
 def _wave_label(draft: PlanDraft, wave: int) -> str:

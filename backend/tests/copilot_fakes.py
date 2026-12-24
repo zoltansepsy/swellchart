@@ -14,7 +14,15 @@ from swellchart.api.gaps import StatsCache
 from swellchart.copilot.model import ModelReply, ModelRequest, Usage
 from swellchart.copilot.tools import CopilotData, ToolBox, ToolContext
 from swellchart.data.perps import PerpFacts
-from swellchart.domain import Degree, Direction, GapKind, GapStatus, PlanStatus, Timeframe
+from swellchart.domain import (
+    Degree,
+    Direction,
+    GapKind,
+    GapStatus,
+    PlanStatus,
+    SetupType,
+    Timeframe,
+)
 from swellchart.gaps.stats import StatsRow
 from swellchart.planner.store import MemoryPlanStore
 from swellchart.settings import AnalysisSettings
@@ -173,9 +181,10 @@ def _gaps() -> MemoryGapReader:
 def _plan(plans: MemoryPlanStore, user: Any, name: str, status: PlanStatus) -> int:
     d = btc_draft(NOW - timedelta(hours=1))
     d = replace(d, scenario=replace(d.scenario, id=name))
-    applied = plans.apply(user, [], [d], NOW, None)
+    # Saved as another setup: a member's second plan with the same prices would be the same trade.
+    applied = plans.apply(user, [], [replace(d, setup_type=SetupType.WAVE_C)], NOW, None)
     plan_id = applied.inserted[0]
-    plans.plans[plan_id] = replace(plans.plans[plan_id], status=status, armed_at=NOW)
+    plans.plans[plan_id] = replace(plans.plans[plan_id], draft=d, status=status, armed_at=NOW)
     return plan_id
 
 

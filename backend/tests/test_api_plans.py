@@ -15,7 +15,7 @@ from swellchart.alerts.sources import plan_brief
 from swellchart.api.gaps import get_now
 from swellchart.data.store import get_market_reader
 from swellchart.db import get_user_settings_store
-from swellchart.domain import PlanStatus
+from swellchart.domain import PlanStatus, SetupType
 from swellchart.planner.lifecycle import Advance
 from swellchart.planner.store import MemoryPlanStore, get_plan_store
 from tests.account_fakes import MemoryAccountStore
@@ -48,9 +48,10 @@ def seed(
     d = replace(d, scenario=replace(d.scenario, id=f"s{len(plans.plans) + 1}"))
     if risk is not None:
         d = replace(d, sizing=replace(d.sizing, risk_usd=risk))
-    applied = plans.apply(user, [], [d], MADE, None)
+    # Saved as another setup: a member's second plan with the same prices would be the same trade.
+    applied = plans.apply(user, [], [replace(d, setup_type=SetupType.WAVE_C)], MADE, None)
     plan_id = applied.inserted[0]
-    plans.plans[plan_id] = replace(plans.plans[plan_id], status=status)
+    plans.plans[plan_id] = replace(plans.plans[plan_id], draft=d, status=status)
     plans.events.clear()
     plans.user_ids.clear()
     return plan_id

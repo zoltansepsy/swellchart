@@ -42,6 +42,7 @@ from swellchart.domain import (
 from swellchart.planner.lifecycle import (
     GUARDED,
     OPEN,
+    SAME_TRADE,
     SPENT,
     Advance,
     JournalEntry,
@@ -53,6 +54,7 @@ from swellchart.planner.lifecycle import (
     event_payload,
     frozen_bar,
     journal_status,
+    same_trade,
 )
 from swellchart.planner.line import BreakLine, MovingEntry
 from swellchart.planner.plans import (
@@ -459,6 +461,15 @@ _INSERT_PLAN = (
     "and (status <> 'expired' or status_reason = any(%(spent)s)) "
     "and entry->'moving'->>'b_ts' = %(line_b)s "
     "and entry->'moving'->>'d_ts' = %(line_d)s)) "
+    # One plan per trade: neighbouring counts often propose the same one (`lifecycle.same_trade`).
+    "and (%(line_b)s::text is not null or not exists (select 1 from trade_plan "
+    "where user_id = %(user_id)s and analysis_instrument_id = %(analysis_instrument_id)s "
+    "and tf = %(tf)s and setup_type = %(setup_type)s and side = %(side)s "
+    "and entry_kind = %(entry_kind)s "
+    "and (status <> 'expired' or status_reason = any(%(spent)s)) "
+    "and expires_at + (expires_at - as_of) > %(as_of)s "
+    "and greatest(abs(entry_price - %(entry_price)s), abs(stop - %(stop)s)) "
+    "<= %(same_trade)s * least(abs(entry_price - stop), abs(%(entry_price)s - %(stop)s)))) "
     "on conflict (user_id, scenario_id, setup_type, entry_kind) do nothing returning id"
 )
 # Armed and taken plans' risk, and the part of it of taken plans with confirmed fills.
@@ -495,6 +506,7 @@ def _insert_params(user_id: UUID, d: PlanDraft, at: datetime) -> dict[str, Any]:
     }
     params["line_b"], params["line_d"] = _line_ends(row["entry"])
     params["spent"] = list(SPENT)
+    params["same_trade"] = SAME_TRADE
     for key in _JSON_COLUMNS:
         params[key] = Jsonb(_jsonable(params[key]))
     return params
@@ -889,10 +901,11 @@ class MemoryPlanStore:
         self.events.append((user_id, payload))
 
     def _has_twin(self, user_id: UUID, d: PlanDraft) -> bool:
-        """A plan of this user on the same triangle's B-D line that is live, dismissed or taken,
-        or expired for the trade's own reasons (`SPENT`)."""
+        """A plan of this user that stands for the same trade: for a moving entry one on the same
+        triangle's B-D line that is live, dismissed or taken, or expired for the trade's own reasons
+        (`SPENT`); otherwise one by `lifecycle.same_trade`."""
         if d.entry.moving is None:
-            return False
+            return any(p.user_id == user_id and same_trade(p, d) for p in self.plans.values())
         ends = (d.entry.moving.line.b_ts, d.entry.moving.line.d_ts)
         return any(
             p.user_id == user_id

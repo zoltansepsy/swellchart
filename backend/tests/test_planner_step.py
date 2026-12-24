@@ -637,3 +637,65 @@ def test_one_users_failing_account_read_leaves_the_others_planned() -> None:
     with pytest.raises(PlanStepError):
         rig.run(wave2())
     assert (len(rig.stored(ALICE)), len(rig.stored(BOB))) == (0, 1)
+
+
+# One plan per trade ------------------------------------------------------------------------------
+
+
+def count(n: int, prices: tuple[float, float, float] = (100, 110, 104), **kw: Any) -> Snapshot:
+    sid = f"BTCUSDT@binance-spot:1h:{n}"
+    return snapshot(Pattern.IMPULSE, Direction.UP, prices, scenario_id=sid, rank=n, **kw)
+
+
+def nearly(n: int = 2) -> Snapshot:
+    return count(n, (100, 110.2, 104))  # its limit is 0.08 above the other one's
+
+
+def planned(rig: Rig, user: uuid.UUID = ALICE) -> list[tuple[str, PlanStatus]]:
+    return [(p.draft.scenario.id[-1], p.status) for p in rig.stored(user)]
+
+
+def later(rig: Rig, hours: int, *scenarios: Snapshot) -> PlanResult:
+    at = AS_OF + hours * HOUR
+    rig.minutes(at, perp=110.0, spot=100.0)
+    return rig.run(*scenarios, as_of=at)
+
+
+def test_two_counts_with_nearly_the_same_trade_give_one_plan() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    rig.follow(BOB, 50_000)
+    rig.run(count(1), nearly())
+    assert planned(rig) == planned(rig, BOB) == [("1", PlanStatus.PROPOSED)]
+    rig.plans.dismiss(ALICE, rig.stored(ALICE)[0].id, None)
+    later(rig, 1, count(1), nearly())
+    assert planned(rig) == [("1", PlanStatus.DISMISSED)]
+
+
+def test_a_trade_stays_taken_after_the_bar_limit_until_twice_the_waiting_time() -> None:
+    rig = Rig()
+    rig.follow(ALICE, 10_000, plan_expiry_bars=2)
+    rig.run(count(1), nearly())
+    later(rig, 2, count(1), nearly())
+    (first,) = rig.stored(ALICE)
+    assert first.status_reason == "bar limit reached"
+    later(rig, 3, count(1), nearly())
+    assert len(rig.stored(ALICE)) == 1
+    later(rig, 4, count(1), nearly())
+    assert planned(rig) == [("1", PlanStatus.EXPIRED), ("2", PlanStatus.PROPOSED)]
+
+
+def test_a_trade_is_planned_again_when_the_first_plans_count_left_the_set() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    rig.run(count(1))
+    later(rig, 1, nearly())
+    assert planned(rig) == [("1", PlanStatus.EXPIRED), ("2", PlanStatus.PROPOSED)]
+    assert rig.stored(ALICE)[0].status_reason == "scenario left the stored set"
+
+
+def test_clearly_different_prices_give_their_own_plan() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    rig.run(count(1), count(2, (90, 110, 98)))
+    assert planned(rig) == [("1", PlanStatus.PROPOSED), ("2", PlanStatus.PROPOSED)]

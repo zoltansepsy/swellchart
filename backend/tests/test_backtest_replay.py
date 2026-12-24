@@ -114,7 +114,7 @@ def scripted_drafts() -> dict[datetime, list[Any]]:
         ],
         at(3): [one(3, "c", entry=1000, stop=950, target=1120)],
         at(4): [one(4, "d", entry=900, stop=850, target=1120)],
-        at(5): [one(5, "e", entry=900, stop=850, target=1100)],
+        at(5): [one(5, "e", entry=880, stop=830, target=1100)],
         at(7): [one(7, "runout", entry=1000, stop=950, target=1120)],
     }
 

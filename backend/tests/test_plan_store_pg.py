@@ -10,15 +10,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
 from threading import Barrier
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import pytest
 from psycopg_pool import ConnectionPool
 
-from swellchart.domain import EntryKind, PlanStatus, SetupType, Timeframe
+from swellchart.domain import EntryKind, PlanStatus, SetupType, Side, Timeframe
 from swellchart.planner.lifecycle import Advance, PlanConflict, StoredPlan
-from swellchart.planner.plans import PlanDraft
+from swellchart.planner.plans import PlanDraft, Price2
 from swellchart.planner.store import Guard, PostgresPlanStore
 from tests.plan_fakes import HOUR, T0, THRUST_AS_OF, draft, thrust_draft
 
@@ -27,6 +27,21 @@ pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is
 
 MADE = T0 + 40 * HOUR
 SCENARIO_AS_OF = T0 + 3 * HOUR
+
+
+def shifted(d: PlanDraft, entry: float, stop: float) -> PlanDraft:
+    """`d` with its entry (and zone) and its stop moved by these amounts."""
+
+    def move(p: Price2, by: float) -> Price2:
+        return Price2(p.perp + by, p.spot + by)
+
+    zone = d.entry.zone
+    moved = None if zone is None else (move(zone[0], entry), move(zone[1], entry))
+    return replace(
+        d,
+        entry=replace(d.entry, price=move(d.entry.price, entry), zone=moved),
+        stop=move(d.stop, stop),
+    )
 
 
 @dataclass
@@ -51,6 +66,8 @@ class Rig:
     ) -> PlanDraft:
         d = draft()
         sizing = replace(d.sizing, risk_usd=risk) if risk is not None else d.sizing
+        # Each scenario is its own trade: equal prices would give one plan.
+        d = shifted(d, 10.0 * scenario, 10.0 * scenario)
         return replace(
             d,
             instrument_id=self.perp,
@@ -620,3 +637,82 @@ def test_a_taken_plan_with_confirmed_fills_is_matched_risk(rig: Rig) -> None:
     [(_, _, payload)] = [e for e in rig.events(rig.alice) if e[2]["kind"] == "dismissed"]
     # 500 of plans - 200 matched + 100 of positions = 400, under the limit of 500.
     assert (payload["portfolio_risk_usd"], payload["portfolio_warning"]) == (500.0, False)
+
+
+# One plan per trade ------------------------------------------------------------------------------
+
+
+def repeat(rig: Rig, entry: float = 0.0, stop: float = 0.0, **changes: object) -> PlanDraft:
+    """Another count's draft of the trade `rig.make()` offers."""
+    d = rig.make()
+    d = replace(d, scenario=replace(d.scenario, id=rig.scenarios[1]))
+    return replace(shifted(d, entry, stop), **changes)  # type: ignore[arg-type]
+
+
+def test_two_counts_with_one_trade_give_one_plan(rig: Rig) -> None:
+    (plan_id,) = apply(rig, rig.alice, rig.make(), repeat(rig))
+    assert apply(rig, rig.alice, repeat(rig, 0.1, -0.1)) == []
+    assert len(apply(rig, rig.bob, repeat(rig))) == 1  # another member
+    rig.store.dismiss(rig.alice, plan_id, None)
+    assert apply(rig, rig.alice, repeat(rig)) == []
+
+
+def test_another_trade_gets_its_own_plan(rig: Rig) -> None:
+    first = rig.make()
+    apply(rig, rig.alice, first)
+    risk = first.entry.price.perp - first.stop.perp
+    assert apply(rig, rig.alice, repeat(rig, 0.24 * risk)) == []
+    assert len(apply(rig, rig.alice, repeat(rig, 0.3 * risk))) == 1
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"setup_type": SetupType.WAVE_5},
+        {"timeframe": Timeframe.H4},
+        {"side": Side.SHORT},
+        {"kind": EntryKind.STOP},
+    ],
+    ids=["setup", "timeframe", "side", "entry-kind"],
+)
+def test_another_setup_timeframe_side_or_entry_kind_is_another_trade(
+    rig: Rig, changes: dict[str, Any]
+) -> None:
+    apply(rig, rig.alice, rig.make())
+    d = repeat(rig)
+    changes = dict(changes)
+    if kind := changes.pop("kind", None):
+        d = replace(d, entry=replace(d.entry, kind=kind))
+    if changes.get("side") is Side.SHORT:  # its stop is above its entry
+        d = replace(d, stop=shifted(d, 0, 2 * (d.entry.price.perp - d.stop.perp)).stop)
+    assert len(apply(rig, rig.alice, replace(d, **changes))) == 1
+
+
+@pytest.mark.parametrize(
+    ("reason", "again"),
+    [
+        ("scenario superseded", True),
+        ("scenario left the stored set", True),
+        ("bar limit reached", False),
+        ("first target reached before entry", False),
+    ],
+)
+def test_an_expired_plan_blocks_its_trade_unless_its_count_went_away(
+    rig: Rig, reason: str, again: bool
+) -> None:
+    (plan_id,) = apply(rig, rig.alice, rig.make())
+    with rig.pool.connection() as conn:
+        conn.execute(
+            "update trade_plan set status = 'expired', status_reason = %s where id = %s",
+            [reason, plan_id],
+        )
+    assert bool(apply(rig, rig.alice, repeat(rig))) is again
+
+
+def test_a_trade_is_planned_again_after_twice_the_waiting_time(rig: Rig) -> None:
+    first = rig.make()
+    apply(rig, rig.alice, first)
+    free = first.expires_at + (first.expires_at - first.as_of)
+    assert apply(rig, rig.alice, repeat(rig, as_of=free - HOUR, expires_at=free + HOUR)) == []
+    later = repeat(rig, as_of=free, expires_at=free + HOUR)
+    assert len(apply(rig, rig.alice, later)) == 1

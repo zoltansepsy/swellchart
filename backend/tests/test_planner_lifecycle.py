@@ -28,6 +28,7 @@ from swellchart.planner.lifecycle import (
     journal_status,
     level_bar,
     management_hints,
+    same_trade,
     without_match,
 )
 from swellchart.planner.plans import PlanTarget, Price2, order_end
@@ -443,3 +444,26 @@ def test_an_entry_made_by_hand_since_the_match_counts(
     assert without_match(stored(PlanStatus.TAKEN), entries, MADE) == Standing(
         status, "journal", MADE
     )
+
+
+def test_the_same_trade_is_within_a_quarter_of_the_smaller_stop_distance() -> None:
+    plan = stored()  # entry 103.8, stop 99.9: a stop distance of 3.9
+    d = plan.draft
+
+    def moved(entry: float = 0.0, stop: float = 0.0) -> bool:
+        return same_trade(
+            plan,
+            replace(
+                d,
+                entry=replace(d.entry, price=Price2(d.entry.price.perp + entry, 0)),
+                stop=Price2(d.stop.perp + stop, 0),
+            ),
+        )
+
+    assert moved()
+    assert moved(0.9, 0.9)
+    assert not moved(entry=1.1)
+    assert not moved(stop=-1.1)
+    assert not moved(stop=0.9, entry=-0.9)  # the smaller stop distance is now 2.1
+    moving = thrust_draft()
+    assert not same_trade(replace(plan, draft=moving), moving)  # triangles have their own rule
