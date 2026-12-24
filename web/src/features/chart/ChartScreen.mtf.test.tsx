@@ -65,6 +65,27 @@ describe('ChartScreen modes', () => {
     expect(candlesHook.mock.lastCall?.[0]).toBe(MTF_INSTRUMENT)
   })
 
+  it.each(['desktop', 'phone'] as const)(
+    'paints its skeleton once before it mounts the chart, in the chart’s place (%s)',
+    async (layoutMode) => {
+      let paint = () => {}
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+        paint = () => frame(0)
+        return 1
+      })
+      useUi.setState({ layoutMode })
+      view()
+      const skeleton = screen.getByRole('status', { name: 'Loading chart' })
+      const place = skeleton.parentElement
+      expect(screen.queryByRole('group', { name: 'single chart' })).toBeNull()
+
+      act(() => paint())
+      const chart = await screen.findByRole('group', { name: 'single chart' })
+      expect(chart.parentElement).toBe(place)
+      vi.restoreAllMocks()
+    },
+  )
+
   it('draws the selected plan on the live chart', async () => {
     view()
     const chart = await screen.findByRole('group', { name: 'single chart' })
