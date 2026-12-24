@@ -29,7 +29,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
     the newest. An exit better than that counts as another way out.
   - Any other plan, closed another way or not at all, blocks for twice its waiting time. One that ended because its count
     went away does not block.
-  - The same count's own plan of the same setup still blocks until it expires, as before.
+  - The same count's own plan of the same setup blocks both entry kinds until it expires. A closed, dismissed or taken
+    plan never does, so it blocks for good; after an expiry only the other entry kind is free.
 - **The backtest differs here.** It takes no plans, and it simulates them only after the replay, so a filled trade that is
   still open after twice the waiting time can be planned a second time there. Knowing that during the replay would mean
   following every order on the 1m bars while replaying: not done.
@@ -907,9 +908,10 @@ In the web app:
   2 / 35; legs 0.618 and 5% turn 0 / 4 / 36. So shallow triangles with a fast turn are often gone or
   not counted by then.
 - **One plan per triangle.** The same triangle in two counts gives one plan, from the best-ranked
-  count that passes the member's filters. A dismissed plan blocks the other count's too, and so does
-  one that expired for the trade's own reasons (the line reached E, the target went first, or too
-  many bars passed). One that expired because its count went does not.
+  count that passes the member's filters. A dismissed, taken or closed plan blocks the other count's
+  too, also one closed at its stop, and so does one that expired for the trade's own reasons (the
+  line reached E, the target went first, or too many bars passed). One that expired because its count
+  went does not.
 - **Backtest.** The simulated order follows the line bar by bar. R is measured in the risk the size
   was made for, so a thrust filled late and stopped loses less than 1 R. Other setups' results do
   not change.
