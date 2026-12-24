@@ -785,6 +785,21 @@ def test_a_taken_or_closed_plan_blocks_by_how_it_ended(
         assert bool(apply(rig, rig.alice, later)) is (end != "taken")
 
 
+def test_an_exit_typed_after_a_match_without_one_counts(rig: Rig) -> None:
+    first = rig.make()
+    (plan_id,) = apply(rig, rig.alice, first)
+    # A match confirmed while the trade was open, then the exit typed by hand.
+    with rig.pool.connection() as conn:
+        conn.execute(
+            "insert into journal (user_id, trade_plan_id, taken, fill_price, exit_price, "
+            "from_fills, before_status, created_at) "
+            "values (%s, %s, true, 104, null, true, 'armed', '2000-01-01')",
+            [rig.alice, plan_id],
+        )
+    journal(rig, plan_id, exit_price=first.stop.perp)
+    assert len(apply(rig, rig.alice, repeat(rig))) == 1
+
+
 def test_the_exit_of_the_accounts_fills_comes_before_a_typed_one(rig: Rig) -> None:
     first = rig.make()
     (plan_id,) = apply(rig, rig.alice, first)
