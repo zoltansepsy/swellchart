@@ -16,6 +16,7 @@ from swellchart.domain import (
     SetupType,
     Side,
 )
+from swellchart.planner.plans import net_reward_to_risk
 from swellchart.planner.setups import (
     FINER,
     Setup,
@@ -292,6 +293,64 @@ def test_end_of_correction_after_a_zigzag() -> None:
     assert st.targets == cluster_targets(
         members, (), start=st.entry, up=True, atr=None, settings=SETTINGS
     )
+
+
+def corrected() -> Snapshot:
+    """A down zigzag that ended at 107.64, so the new trend runs up."""
+    return snapshot(
+        ZZ, DOWN, [130, 110, 120, 107.64], in_progress=False, status=ScenarioStatus.COMPLETED
+    )
+
+
+def end_of_correction(
+    fine: tuple[tuple[Pivot, ...], Pivot | None], kind: EntryKind = EntryKind.LIMIT
+) -> Setup | None:
+    got = detect(corrected(), fine=fine, last_close=109.0)
+    return only(got, SetupType.END_OF_CORRECTION, kind)
+
+
+def test_end_of_correction_limit_waits_in_lower_degree_wave_2() -> None:
+    fine = finer(T0 + 3 * HOUR, [(110, H)], (108.5, L))  # (ii) retraced 0.636 of (i)
+    st = end_of_correction(fine)
+    assert st is not None
+    assert (st.side, st.entry_wave, st.traded_wave) == (Side.LONG, None, None)
+    assert st.entry == pytest.approx(110 - 0.618 * 2.36)
+    assert st.entry_zone == pytest.approx((110 - 0.786 * 2.36, 110 - 0.5 * 2.36))
+    assert (st.stop_level, st.stop_rule) == (107.64, "extreme of the correction")
+    members = new_trend_members(107.64, 110.0, st.entry, "linear", True)
+    assert st.targets == cluster_targets(
+        members, (), start=st.entry, up=True, atr=None, settings=SETTINGS
+    )
+
+
+@pytest.mark.parametrize(
+    "fine",
+    [
+        finer(T0 + 3 * HOUR, [(110, H)], (109.2, L)),  # (ii) too shallow
+        finer(T0 + 3 * HOUR, [(110, H)], (107.9, L)),  # (ii) too deep
+        finer(T0 + 3 * HOUR, [(110, H), (108.5, L)], (109.5, H)),  # (iii) has started
+    ],
+    ids=["shallow", "deep", "third-leg"],
+)
+def test_no_end_of_correction_limit_outside_wave_2(
+    fine: tuple[tuple[Pivot, ...], Pivot | None],
+) -> None:
+    assert end_of_correction(fine) is None
+
+
+def test_only_the_limit_of_an_end_of_correction_pays_its_risk() -> None:
+    # A wave (i) large enough that the stop's buffer is small beside it.
+    fine = finer(T0 + 3 * HOUR, [(114, H)], (110.2, L))
+    limit, stop = end_of_correction(fine), end_of_correction(fine, EntryKind.STOP)
+    assert limit is not None
+    assert stop is not None
+
+    def rr(s: Setup) -> float:
+        buffered = s.stop_level * (1 - 0.001)
+        return net_reward_to_risk(s.entry, buffered, s.targets[0].low, 0.0005, 0.0002)
+
+    assert rr(limit) >= 2.0
+    assert rr(stop) < 1.0
 
 
 def test_end_of_correction_needs_c_at_a_projection() -> None:

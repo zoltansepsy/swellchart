@@ -142,6 +142,19 @@ ROWS = (
         stop_rule="extreme of the correction",
     ),
     Row(
+        "end of a correction after C, limit",
+        "_end_of_correction_limit",
+        SetupType.END_OF_CORRECTION,
+        EntryKind.LIMIT,
+        Pattern.ZIGZAG,
+        (100, 120, 110, 122.36),
+        (100, 120, 110, 138),
+        fine=(120, 121.5),
+        in_progress=False,
+        stop=3,
+        stop_rule="extreme of the correction",
+    ),
+    Row(
         "end of a correction after Y",
         "_end_of_correction",
         SetupType.END_OF_CORRECTION,
@@ -155,6 +168,19 @@ ROWS = (
         stop_rule="extreme of the correction",
     ),
     Row(
+        "end of a correction after Y, limit",
+        "_end_of_correction_limit",
+        SetupType.END_OF_CORRECTION,
+        EntryKind.LIMIT,
+        Pattern.COMBINATION,
+        (100, 120, 110, 130),
+        (100, 120, 110, 155),
+        fine=(128, 129.2),
+        in_progress=False,
+        stop="extreme",
+        stop_rule="extreme of the correction",
+    ),
+    Row(
         "end of a correction after Z",
         "_end_of_correction",
         SetupType.END_OF_CORRECTION,
@@ -163,6 +189,19 @@ ROWS = (
         (100, 120, 110, 130, 120, 140),
         (100, 120, 110, 130, 120, 200),
         fine=(138, 139),
+        in_progress=False,
+        stop="extreme",
+        stop_rule="extreme of the correction",
+    ),
+    Row(
+        "end of a correction after Z, limit",
+        "_end_of_correction_limit",
+        SetupType.END_OF_CORRECTION,
+        EntryKind.LIMIT,
+        Pattern.COMBINATION,
+        (100, 120, 110, 130, 120, 140),
+        (100, 120, 110, 130, 120, 200),
+        fine=(138, 139.2),
         in_progress=False,
         stop="extreme",
         stop_rule="extreme of the correction",
@@ -285,7 +324,7 @@ def test_a_row_of_the_setup_table(row: Row, direction: Direction, scale: PriceSc
     if row.setup_type is SetupType.TRIANGLE_THRUST:
         entry, targets = _thrust_levels(row, s, fine, sign, scale)
     elif row.kind is EntryKind.LIMIT:
-        entry, targets = _limit_levels(row, s, long, scale)
+        entry, targets = _limit_levels(row, s, fine, long, scale)
     else:
         entry = fine[0].price + sign * TICK
         if row.setup_type is SetupType.END_OF_CORRECTION:
@@ -300,8 +339,14 @@ def test_a_row_of_the_setup_table(row: Row, direction: Direction, scale: PriceSc
 
 
 def _limit_levels(
-    row: Row, s: Snapshot, long: bool, scale: PriceScale
+    row: Row, s: Snapshot, fine: Sequence[Pivot], long: bool, scale: PriceScale
 ) -> tuple[float, tuple[Zone, ...]]:
+    if row.setup_type is SetupType.END_OF_CORRECTION:
+        end = s.points[-1].price
+        y0, y1 = (to_scale(p, scale) for p in (end, fine[0].price))
+        entry = from_scale(y1 - 0.618 * (y1 - y0), scale)
+        members = new_trend_members(end, fine[0].price, entry, scale, long)
+        return entry, cluster_targets(members, (), start=entry, up=long, atr=ATR, settings=SETTINGS)
     wave = 2 if row.setup_type is SetupType.WAVE_3 else 4
     ratio = 0.618 if wave == 2 else 0.382
     a, b = (to_scale(s.points[i].price, scale) for i in (wave - 2, wave - 1))
