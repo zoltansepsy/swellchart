@@ -11,11 +11,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   question, or when the member signs out or another signs in. Closing the sheet or panel is no cancel.
 - **The form comes back open, with its values, and does not take the focus.** The sheet stays closed after a turn. The list
   and the inspector show the same entry when both show the plan.
-- **Two cards of one plan:** only the one that sent or asked announces a failure or the far-price question; the other shows
-  the same words as plain text. A new entry, opened on either, takes the other's "Saved" line away.
+- **Two cards of one plan:** normally one announces a failure or the far-price question, the one that sent or asked; the
+  other shows the same words as plain text. A new entry, opened on either, takes the other's "Saved" line away. Known limits:
+  closing and reopening the inspector during a request can make two announce, and a request sent from the list with the
+  phone's sheet opened over it is shown there as plain text.
 - **The focus stays where the member is.** The Plans list moves it to its heading only when its own card ended the form or
-  held the focus, not for a form ended in the inspector or the phone's sheet. A card whose form held the focus puts it back
-  on a button, whoever ended the form.
+  held the focus, not for a form ended in the inspector or the phone's sheet. A card that loses its form with the focus in
+  it puts the focus on a button, or on the "Saved" line when the new status takes the button away; a card that leaves the
+  list with the focus in it hands it to the heading.
 - **A plan that changed meanwhile does not remove it**, not even one that is closed now: that is also what a lost answer
   looks like, and the same key then returns the stored plan. A line says what changed. The question about a far price is
   worked out again from the plan's current entry.
