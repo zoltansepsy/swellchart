@@ -16,6 +16,8 @@
     "build-storybook": "storybook build",
     "visual": "playwright test --workers=2",
     "e2e": "sh scripts/e2e.sh",
+    "bundle:check": "node scripts/bundle-size.mjs",
+    "perf:load": "node scripts/lighthouse.mjs",
     "visual:docker": "storybook build --quiet && sh scripts/playwright-docker.sh node node_modules/@playwright/test/cli.js test --workers=2",
     "perf:chart": "storybook build --quiet && sh scripts/playwright-docker.sh env CHART_PERF=1 node node_modules/@playwright/test/cli.js test --workers=1 visual/perf.spec.ts",
     "perf:grid": "storybook build --quiet && sh scripts/playwright-docker.sh env CHART_PERF=1 node node_modules/@playwright/test/cli.js test --workers=1 visual/perf-grid.spec.ts",

@@ -1,0 +1,45 @@
+// `pnpm bundle:check`, after `pnpm build`: what every visit downloads before the app can run, gzipped:
+// the entry script and its `modulepreload` files, and the stylesheets named in dist/index.html.
+// Fails above the budget. `node scripts/bundle-size.mjs <dir>` measures another build.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
+
+/** kB (1000 bytes) gzipped: the measured size plus 5%. Raise it on purpose, with the reason. */
+const BUDGET = { scripts: 195, styles: 21 }
+
+const dir = process.argv[2] ?? 'dist'
+const html = readFileSync(join(dir, 'index.html'), 'utf8')
+
+const tags = (name) => [...html.matchAll(new RegExp(`<${name}\\b[^>]*>`, 'g'))].map((m) => m[0])
+const attribute = (tag, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1]
+
+const scripts = [
+  ...tags('script').map((t) => attribute(t, 'src')),
+  ...tags('link')
+    .filter((t) => attribute(t, 'rel') === 'modulepreload')
+    .map((t) => attribute(t, 'href')),
+].filter(Boolean)
+const styles = tags('link')
+  .filter((t) => attribute(t, 'rel') === 'stylesheet')
+  .map((t) => attribute(t, 'href'))
+if (scripts.length === 0 || styles.length === 0) {
+  console.error(`No script or stylesheet found in ${dir}/index.html`)
+  process.exit(1)
+}
+
+let failed = false
+for (const [kind, files] of Object.entries({ scripts, styles })) {
+  let total = 0
+  for (const file of files) {
+    const size = gzipSync(readFileSync(join(dir, file))).length / 1000
+    total += size
+    console.log(`  ${file}  ${size.toFixed(1)} kB`)
+  }
+  const over = total > BUDGET[kind]
+  failed ||= over
+  console.log(
+    `${kind}: ${total.toFixed(1)} kB gzip, budget ${BUDGET[kind]} kB${over ? ' — OVER' : ''}`,
+  )
+}
+process.exit(failed ? 1 : 0)

@@ -28,7 +28,10 @@ export SUPABASE_JWT_ISSUER=''
 export SUPABASE_JWT_SECRET="$(value JWT_SECRET)"
 export SUPABASE_SERVICE_ROLE_KEY="$(value SERVICE_ROLE_KEY)"
 export REQUIRE_MFA=true
-export CORS_ORIGINS="[\"http://127.0.0.1:$E2E_WEB_PORT\"]"
+# The load measurement serves the app over HTTPS (playwright.e2e.config.ts).
+scheme=http
+[ -z "${E2E_LIGHTHOUSE:-}" ] || scheme=https
+export CORS_ORIGINS="[\"$scheme://127.0.0.1:$E2E_WEB_PORT\"]"
 export DATABENTO_API_KEY=''
 export ANTHROPIC_API_KEY=''
 export TELEGRAM_BOT_TOKEN=''
