@@ -100,6 +100,20 @@ describe('PositionPrimitive', () => {
     expect(shown[2]! - shown[1]!).toBeGreaterThanOrEqual(PILL_STEP)
   })
 
+  // Numbered in the order the price reaches them: upwards for a short's stops and a long's
+  // take-profits, downwards for a long's stops and a short's take-profits.
+  it.each([
+    ['upwards', [970, 980, 990]],
+    ['downwards', [990, 980, 970]],
+  ])('keeps the label of the exit reached first, %s', (_, prices) => {
+    const primitive = new PositionPrimitive()
+    // Room for two pills: one label and "+2 more".
+    attach(primitive, 40)
+    primitive.setDrawing(drawing(...prices))
+    primitive.updateAllViews()
+    expect(primitive.pillPositions.map((y) => !Number.isNaN(y))).toEqual([true, false, false])
+  })
+
   it('asks for a redraw only for another drawing', () => {
     const primitive = new PositionPrimitive()
     const requestUpdate = attach(primitive)

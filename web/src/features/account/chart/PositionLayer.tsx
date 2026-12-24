@@ -11,7 +11,7 @@ import type { MarginMode } from '@/lib/account'
 import type { Instrument } from '@/lib/market'
 import { parsePositionHit, positionDrawing, positionSummary } from './drawing'
 import { PositionHoverCard, type PinnedHit } from './PositionHoverCard'
-import { HIT, PositionPrimitive, TOUCH_HIT } from './PositionPrimitive'
+import { PositionPrimitive, TOUCH_HIT } from './PositionPrimitive'
 import { useDrawnPositions } from './useDrawn'
 
 /** How far a pointer goes, in px, before it counts as panning. */
@@ -53,9 +53,14 @@ function PositionOverlay({
   const [pinned, setPinned] = useState<PinnedHit | null>(null)
   useEffect(() => {
     const element = chart.chartElement()
+    // The library's click says no pointer type: the press that led to it does.
     let down: { x: number; y: number; touch: boolean } | null = null
     const onDown = (e: PointerEvent) => {
-      down = { x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch' }
+      down = {
+        x: e.clientX,
+        y: e.clientY,
+        touch: e.pointerType === 'touch' || e.pointerType === 'pen',
+      }
     }
     // A drag or the wheel moves the chart from under a pinned card.
     const onMove = (e: PointerEvent) => {
@@ -68,13 +73,14 @@ function PositionOverlay({
     element.addEventListener('wheel', onWheel, { capture: true, passive: true })
     const onClick = (param: Parameters<Parameters<typeof chart.subscribeClick>[0]>[0]) => {
       const point = param.point
-      let id: unknown =
-        param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? store.getState().hovered?.id
-      // The library looks for what is under the pointer only when the crosshair moves, and a tap
-      // moves none. Only the first pane has these lines.
-      if (!parsePositionHit(id) && point && (param.paneIndex ?? 0) === 0) {
-        id = primitive.hitTest(point.x, point.y, down?.touch ? TOUCH_HIT : HIT)?.externalId
-      }
+      // A finger moves no crosshair, so what the library says is hovered is nothing, or what a long
+      // press left behind: a tap asks the lines themselves. Only the first pane has them. A mouse
+      // always has fresh hover, which may name another overlay's line.
+      const id: unknown = !down?.touch
+        ? (param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? store.getState().hovered?.id)
+        : point && (param.paneIndex ?? 0) === 0
+          ? primitive.hitTest(point.x, point.y, TOUCH_HIT)?.externalId
+          : undefined
       setPinned(
         typeof id === 'string' && point && parsePositionHit(id)
           ? { id, x: point.x, y: point.y }

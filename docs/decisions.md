@@ -12,10 +12,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Every stop and take-profit is drawn**, partial ones with their size. A trailing stop is a distance, so it is named, not drawn.
 - **Old positions stay on the chart in grey with the time they were read.** Hiding them would look like "no position".
 - **A position is dated by the read that brought it**, on the chart as on the plan card, not by the account's last full sync.
-- **A tap reaches a line from further than a pointer** (16 px). The chart library gives a tap no hover information, so the lines
-  are looked for where the finger was. A drag or the wheel closes the card.
+- **A tap reaches a line from further than a pointer** (16 px). The chart library gives a tap no hover information, or what a
+  long press left behind, so for a finger the lines are looked for where it was; a mouse goes by the hover. A drag or the wheel
+  closes the card.
 - **A card says what is left to close when the price gets there**: the exits reached before it have closed their part.
-- **Labels without room make way for "+N more"**, the entry and the liquidation price last. No label overlaps another.
+- **Labels without room make way for "+N more"**, the entry and the liquidation price last, and the exits reached first stay
+  longest. No label overlaps another.
+- **Axis tags are short:** in hedge mode the side stands in place of "Bybit", and only the entry's tag says "(old)". The axis
+  is as wide as its longest tag.
 - **The switch for positions shows only while an account is connected**, and has no shortcut.
 - **Not in the grid or in replay**, like plans: a position is about now.
 - **A plan card says "no open position" only when that is known:** the account is connected, read in full and not old, no trade
@@ -29,7 +33,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The portfolio banner shows a warning without equity too:** a loss without a limit does not depend on it. Figures from an old
   read say when they were read, in the short form of the banner as well.
 - **The backtest form names Bybit's figure only when the account's own answer says its source is Bybit.** Until then it waits
-  for one more read, and opens without a figure when that fails.
+  for one more read, and opens without a figure when that fails. A form on screen stays, with what was typed in it.
 - **How old a figure is comes from the server's clock:** `as_of` of `GET /account` plus the time since that answer arrived. A
   device clock that is wrong, or a tab that was asleep, raises no false alarm. The account screen and the confirming of
   trades still use the device's clock.

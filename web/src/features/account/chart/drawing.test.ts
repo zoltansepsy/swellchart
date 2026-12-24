@@ -122,10 +122,10 @@ describe('positionDrawing', () => {
     ])
     const two = chart({ position_idx: 2, side: 'short', liq_price: 110_000 })
     expect(positionDrawing([two], options).tags.map((t) => t.label)).toEqual([
-      'Bybit short',
-      'Bybit short stop',
-      'Bybit short TP',
-      'Bybit short liq',
+      'Short',
+      'Short stop',
+      'Short TP',
+      'Short liq',
     ])
     expect(positionDrawing([chart({ side: 'short' })], options).lines[0]!.tone).toBe('bear')
   })
@@ -141,7 +141,7 @@ describe('positionDrawing', () => {
     expect(new Set(tags.map((t) => t.tone))).toEqual(new Set(['muted']))
     expect(lines[0]!.label).toBe(`Bybit long 0.12 BTC · as of ${stampText(AT)}`)
     expect(lines[1]!.label).toBe('Bybit stop · old')
-    expect(tags[0]!.label).toBe('Bybit (old)')
+    expect(tags.map((t) => t.label)).toEqual(['Bybit (old)', 'Bybit stop', 'Bybit TP', 'Bybit liq'])
   })
 })
 

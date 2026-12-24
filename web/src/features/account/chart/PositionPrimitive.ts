@@ -7,7 +7,7 @@ import type {
 } from 'lightweight-charts'
 
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
-import type { PositionDrawing, PositionLine } from './drawing'
+import { parsePositionHit, type PositionDrawing, type PositionLine } from './drawing'
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 
@@ -49,7 +49,7 @@ export class PositionPrimitive implements ISeriesPrimitive {
   private pillY = new Float64Array(0)
   /** The lines from the highest price down: the order their pills are stacked in. */
   private order = new Int32Array(0)
-  /** The same lines, the most important label first. */
+  /** The same lines, the label to keep first ahead. */
   private byRank = new Int32Array(0)
   private kept = new Uint8Array(0)
   private stack = new Int32Array(0)
@@ -78,9 +78,14 @@ export class PositionPrimitive implements ISeriesPrimitive {
     this.order = Int32Array.from(lines.map((_, i) => i)).sort(
       (a, b) => lines[b]!.price - lines[a]!.price,
     )
+    // Within a kind, the one the price reaches first: the number in its id, on either side.
+    const reached = lines.map((l) => parsePositionHit(l.id)?.n ?? 0)
     this.byRank = this.order
       .slice()
-      .sort((a, b) => KEEP_FIRST[lines[a]!.kind] - KEEP_FIRST[lines[b]!.kind])
+      .sort(
+        (a, b) =>
+          KEEP_FIRST[lines[a]!.kind] - KEEP_FIRST[lines[b]!.kind] || reached[a]! - reached[b]!,
+      )
     this.kept = new Uint8Array(lines.length)
     this.stack = new Int32Array(lines.length + 1)
     this.hidden = 0

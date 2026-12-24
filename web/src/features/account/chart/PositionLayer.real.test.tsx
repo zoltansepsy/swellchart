@@ -56,6 +56,8 @@ function mount(instrument: Instrument = PERP, seed: Parameters<typeof seedAccoun
       </ChartContext>
     </Providers>,
   )
+  const clickAt = (point: { x: number; y: number }, id: string | undefined) =>
+    act(() => clicks.forEach((h) => h({ point, hoveredObjectId: id } as never)))
   cleanup = () => {
     view.unmount()
     chart.destroy()
@@ -67,10 +69,8 @@ function mount(instrument: Instrument = PERP, seed: Parameters<typeof seedAccoun
     chart,
     labels: () => drawn.mock.lastCall?.[0]?.lines.map((l) => l.label) ?? [],
     tones: () => new Set(drawn.mock.lastCall?.[0]?.lines.map((l) => l.tone)),
-    click: (id: string | undefined) =>
-      act(() =>
-        clicks.forEach((h) => h({ point: { x: 100, y: 50 }, hoveredObjectId: id } as never)),
-      ),
+    click: (id: string | undefined) => clickAt({ x: 100, y: 50 }, id),
+    clickAt,
   }
 }
 
@@ -163,6 +163,37 @@ describe('PositionLayer', () => {
     expect(screen.getByTestId('position-card')).toHaveTextContent('Bybit position · Stop')
     m.click(undefined)
     expect(screen.queryByTestId('position-card')).toBeNull()
+  })
+
+  /** A click on the drawn stop's line, 2 px off, after a press by that kind of pointer. */
+  async function clickByStop(pointerType: string, hovered: string | undefined, away = 2) {
+    const m = mount(
+      PERP,
+      held({ exits: [{ kind: 'stop', price: 98_000, qty: null, source: 'position' }] }),
+    )
+    await act(async () => {})
+    const primitive = m.attach.mock.calls
+      .map((c) => c[0])
+      .find((p) => p instanceof PositionPrimitive)!
+    primitive.updateAllViews!()
+    const y = m.chart.context.controller.candles.priceToCoordinate(98_000)!
+    const press = new MouseEvent('pointerdown', { bubbles: true })
+    Object.defineProperty(press, 'pointerType', { value: pointerType })
+    act(() => void m.chart.context.controller.chart.chartElement().dispatchEvent(press))
+    m.clickAt({ x: 100, y: y + away }, hovered)
+    return screen.queryByTestId('position-card')
+  }
+
+  it("opens no card for a mouse click on another overlay's line beside the stop", async () => {
+    expect(await clickByStop('mouse', 'plan:1:stop')).toBeNull()
+  })
+
+  it('asks the lines themselves for a tap, whatever is still hovered', async () => {
+    expect(await clickByStop('touch', 'plan:1:stop')).toHaveTextContent('Bybit position · Stop')
+  })
+
+  it('ignores a line left hovered when the tap is on empty space', async () => {
+    expect(await clickByStop('touch', 'pos:BTCUSDT:0:stop0', 40)).toBeNull()
   })
 
   it('closes a pinned card when the chart is dragged or wheeled', async () => {

@@ -92,6 +92,9 @@ export function positionDrawing(
     const side: Tone = p.side === 'long' ? 'bull' : 'bear'
     const tone = (t: Tone): Tone => (o.asOf === null ? t : 'muted')
     const word = hedged(p) ? `Bybit ${p.side}` : 'Bybit'
+    // The axis is as wide as its longest tag, and a phone has little to spare: in hedge mode the
+    // side takes the place of "Bybit", which the labels on the lines say.
+    const axis = hedged(p) ? (p.side === 'long' ? 'Long' : 'Short') : 'Bybit'
     const add = (
       kind: PositionPart,
       n: number,
@@ -107,7 +110,8 @@ export function positionDrawing(
         price,
         tone: tone(color),
         // The price follows the label on the axis.
-        label: o.asOf === null ? label : `${label} (old)`,
+        // Only the entry's tag says it is old; every line's own label does too.
+        label: o.asOf === null || part !== 'entry' ? label : `${label} (old)`,
         priority: 15,
       })
 
@@ -128,7 +132,7 @@ export function positionDrawing(
       2,
       `Bybit ${p.side} ${sizeText(p.qty, p.symbol)}${stopNote}${age}`,
     )
-    tag('entry', p.entry_price, side, word)
+    tag('entry', p.entry_price, side, axis)
 
     const exits = (
       kind: 'stop' | 'take_profit',
@@ -142,7 +146,7 @@ export function positionDrawing(
         add(part, n, e.price, color, [10, 4], 2, `${word} ${name}${size}${oldSuffix(o)}`)
       })
       // The first the price gets to, which for a stop in profit is not the one nearest the entry.
-      if (found[0]) tag(part, found[0].price, color, `${word} ${name}`)
+      if (found[0]) tag(part, found[0].price, color, `${axis} ${name}`)
     }
     exits('stop', 'stop', 'invalidation', 'stop')
     exits('take_profit', 'tp', 'target', 'TP')
@@ -150,7 +154,7 @@ export function positionDrawing(
     if (p.liq_price !== null) {
       const about = estimated(o.marginMode) ? ' ≈' : ''
       add('liq', 0, p.liq_price, 'invalidation', [2, 3], 1, `${word} liq${about}${oldSuffix(o)}`)
-      tag('liq', p.liq_price, 'invalidation', `${word} liq`)
+      tag('liq', p.liq_price, 'invalidation', `${axis} liq`)
     }
   }
   return { lines, tags }
