@@ -11,6 +11,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   screen.
 - **Every stop and take-profit is drawn**, partial ones with their size. A trailing stop is a distance, so it is named, not drawn.
 - **Old positions stay on the chart in grey with the time they were read.** Hiding them would look like "no position".
+- **A position is dated by the read that brought it**, on the chart as on the plan card, not by the account's last full sync.
+- **A tap reaches a line from further than a pointer** (16 px). The chart library gives a tap no hover information, so the lines
+  are looked for where the finger was. A drag or the wheel closes the card.
+- **A card says what is left to close when the price gets there**: the exits reached before it have closed their part.
+- **Labels without room make way for "+N more"**, the entry and the liquidation price last. No label overlaps another.
 - **The switch for positions shows only while an account is connected**, and has no shortcut.
 - **Not in the grid or in replay**, like plans: a position is about now.
 - **A plan card says "no open position" only when that is known:** the account is connected, read in full and not old, no trade
@@ -19,10 +24,12 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Warnings are sorted by what can cost most:** no full stop, auto-add margin, size, stop, margin mode, old figures, then the
   plan's own. The first three are red, but not on old figures.
 - **Texts say what the member can check at Bybit**, never to buy, sell or change a position.
-- **Risk on the margin reads "At least"**: it is what a liquidation takes at least.
+- **Risk on the margin reads "At least"**: it is what a liquidation takes at least. So do the banner's sums that contain one.
 - **The equity source can be switched without a connection**, as the API allows; the panel says first that no plans are made then.
 - **The portfolio banner shows a warning without equity too:** a loss without a limit does not depend on it. Figures from an old
   read say when they were read, in the short form of the banner as well.
+- **The backtest form names Bybit's figure only when the account's own answer says its source is Bybit.** Until then it waits
+  for one more read, and opens without a figure when that fails.
 - **How old a figure is comes from the server's clock:** `as_of` of `GET /account` plus the time since that answer arrived. A
   device clock that is wrong, or a tab that was asleep, raises no false alarm. The account screen and the confirming of
   trades still use the device's clock.
