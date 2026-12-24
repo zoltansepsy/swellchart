@@ -58,7 +58,8 @@ export function isEventRow(value: unknown): value is EventRow {
 export const EVENT_INVALIDATES: Record<EventType, readonly QueryKey[]> = {
   scenario: [queryKeys.scenarios, queryKeys.analysis],
   gap: [queryKeys.gaps, queryKeys.analysis],
-  plan: [queryKeys.plans],
+  // A plan that changes may change what its Bybit fills can be matched with.
+  plan: [queryKeys.plans, queryKeys.matches],
   alert: [queryKeys.alerts],
   // The instruments list carries feed_status: patched at once, then refetched.
   health: [queryKeys.instruments],
@@ -68,7 +69,8 @@ export const EVENT_INVALIDATES: Record<EventType, readonly QueryKey[]> = {
     [...queryKeys.backtests, 'run'],
     [...queryKeys.calibration, 'fits'],
   ],
-  account: [queryKeys.account],
+  // A match saved on another device changes a plan's journal and sends only this.
+  account: [queryKeys.account, queryKeys.matches, queryKeys.plans],
 }
 
 export const EVENT_META: Record<

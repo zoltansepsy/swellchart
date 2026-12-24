@@ -36,13 +36,19 @@ export function accountInterval(data: Account | undefined, now: number): number 
 }
 
 /**
- * Nothing is synced: what is held of positions and fills is from another account (a new key of
+ * Nothing is synced: what is held of positions, fills and matches is from another account (a new key of
  * another Bybit user clears the last sync) and must not come back as this one's.
  */
 function forgetUnsynced(client: QueryClient, answer: Account): Account {
   if (!answer.connection?.last_sync_at) {
     client.removeQueries({ queryKey: accountKeys.positions })
     client.removeQueries({ queryKey: accountKeys.fills })
+    // Matches can be there before the first sync ends, so they go only with a new key. Reset, so
+    // that a mounted bell hears of it.
+    const before = client.getQueryData<Account>(accountKeys.status)
+    if (before && before.connection?.key_saved_at !== answer.connection?.key_saved_at) {
+      void client.resetQueries({ queryKey: queryKeys.matches })
+    }
   }
   return answer
 }
@@ -122,7 +128,7 @@ export function useOlderFills() {
 }
 
 /** Who is signed in. An answer that arrives after this changed belongs to someone else. */
-const signedIn = (client: QueryClient) => client.getQueryData<Me>(queryKeys.me)?.user_id
+export const signedIn = (client: QueryClient) => client.getQueryData<Me>(queryKeys.me)?.user_id
 
 async function cacheStatus(client: QueryClient, answer: Account) {
   await client.cancelQueries({ queryKey: accountKeys.status }) // a poll from before the save
@@ -184,6 +190,10 @@ export function useDisconnect() {
       )
       client.removeQueries({ queryKey: accountKeys.positions })
       client.removeQueries({ queryKey: accountKeys.fills })
+      // The fills are deleted with the account, so no trade can be confirmed any more, and the
+      // plans lose what was worked out from it.
+      client.removeQueries({ queryKey: queryKeys.matches })
+      void client.invalidateQueries({ queryKey: queryKeys.plans })
     },
   })
 }

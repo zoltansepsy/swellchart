@@ -8,6 +8,7 @@ import { planKeys } from '@/features/plans/api'
 import { PlanCard } from '@/features/plans/PlanCard'
 import { withFigure } from '@/test/calibrationFixtures'
 import { fakeApi } from '@/test/fakeApi'
+import { closedMatch, confirmedMatch, match, seedMatches, updateMatch } from '@/test/matchFixtures'
 import { resetStores } from '@/test/fixtures'
 import {
   fixtureArmedThrustPlan,
@@ -21,6 +22,7 @@ import {
 } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
 import { useCopilot } from '@/stores/copilot'
+import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
 
 vi.mock('@/lib/supabase', () => ({
@@ -533,5 +535,48 @@ describe('PlanCard with an entry that moves', () => {
     taken.unmount()
     show({ plan: fixtureThrustPlan({ status: 'expired' }) })
     expect(text()).toMatch(/The B–D line at the \d\d:00 bar, where it stopped moving/)
+  })
+})
+
+describe('PlanCard: the Bybit trade', () => {
+  const journal = fixtureTakenPlan().journal
+  const matched = fixtureTakenPlan({
+    journal: [{ ...journal[0]!, from_fills: true }, journal[1]!],
+  })
+
+  const card = (matches: Parameters<typeof seedMatches>[1] | null, plan = matched) =>
+    render(
+      <Providers seed={(c) => matches && seedMatches(c, matches)}>
+        <PlanCard plan={plan} variant="panel" now={NOW} />
+      </Providers>,
+    )
+
+  it.each([
+    ['proposed', match({ plan_id: 103 }), 'This Bybit trade looks like this plan.'],
+    ['updated', updateMatch(), 'More fills came in for this trade.'],
+    ['closed', closedMatch(), 'This trade is closed at Bybit. Confirm its exit.'],
+  ])('offers a %s match for review', async (_, m, text) => {
+    card([m])
+    expect(screen.getByText(text)).toBeInTheDocument()
+    await click(/^Review:/)
+    expect(useMatchReview.getState().match).toEqual(m)
+  })
+
+  it('has no box for a confirmed match, and can change it from the journal', async () => {
+    const m = confirmedMatch()
+    card([m])
+    expect(screen.queryByRole('button', { name: /^Review/ })).not.toBeInTheDocument()
+    expect(screen.getByText('From your Bybit fills')).toBeInTheDocument()
+    await click('Change the match')
+    expect(useMatchReview.getState().match).toEqual(m)
+  })
+
+  it.each([
+    ['no match', []],
+    ['no account', null],
+  ])('offers no change with %s', (_, matches) => {
+    card(matches)
+    expect(screen.getByText('From your Bybit fills')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change the match' })).not.toBeInTheDocument()
   })
 })

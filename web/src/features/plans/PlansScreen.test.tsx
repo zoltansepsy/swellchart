@@ -14,6 +14,7 @@ import { ApiError } from '@/lib/api'
 import type { PlanList } from '@/lib/plans'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
+import { match, seedMatches, updateMatch, confirmedMatch } from '@/test/matchFixtures'
 import { setViewport } from '@/test/media'
 import {
   fixturePlan,
@@ -23,7 +24,10 @@ import {
   seedPlanQueries,
 } from '@/test/planFixtures'
 import { seedError, seedPending } from '@/test/seed'
+import { matchKeys } from '@/features/matches/queries'
+import { connected, ago, seedAccount } from '@/test/accountFixtures'
 import { Providers } from '@/test/Providers'
+import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
 
 vi.mock('@/lib/supabase', () => ({
@@ -293,5 +297,52 @@ describe('a plan that leaves the filter under an open form', () => {
     await act(async () => answer())
     await vi.waitFor(() => expect(cards()).toHaveLength(1))
     expect(screen.getByLabelText('Notes')).toHaveFocus()
+  })
+})
+
+describe('PlansScreen: trades to confirm', () => {
+  const section = () => screen.queryByRole('region', { name: 'Trades to confirm' })
+  const seeded =
+    (matches = [match()], more = {}) =>
+    (c: QueryClient) => {
+      seedPlanQueries(c)
+      seedMatches(c, matches, more)
+    }
+
+  it('lists what waits for an answer, and opens it', async () => {
+    show('/plans', seeded([match(), updateMatch(), confirmedMatch({ plan_id: 104 })]))
+    expect(within(section()!).getAllByRole('listitem')).toHaveLength(2)
+    expect(section()).toHaveTextContent('Opened')
+    await userEvent.click(
+      within(section()!).getByRole('button', { name: 'Review: More fills for plan #103' }),
+    )
+    expect(useMatchReview.getState().match?.plan_id).toBe(103)
+  })
+
+  it('is not there with nothing to answer, or without an account', () => {
+    const { unmount } = show('/plans', seeded([confirmedMatch()]))
+    expect(section()).not.toBeInTheDocument()
+    unmount()
+    show()
+    expect(section()).not.toBeInTheDocument()
+  })
+
+  it('says that the account is old', () => {
+    show('/plans', seeded([match()], { account: connected({ last_sync_at: ago(3_600_000) }) }))
+    expect(section()).toHaveTextContent(/last read .+ Newer fills may be missing/)
+  })
+
+  it('says that the trades could not be checked, with a retry', async () => {
+    fakeApi({
+      'GET /matches': [200, { matches: [match()], none: [], complete_to: null, stale: false }],
+    })
+    show('/plans', (c) => {
+      seedPlanQueries(c)
+      seedAccount(c)
+      seedError(c, matchKeys.list, new ApiError(503, 'down'))
+    })
+    expect(screen.getByText('Your Bybit trades could not be checked.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('region', { name: 'Trades to confirm' })).toBeInTheDocument()
   })
 })

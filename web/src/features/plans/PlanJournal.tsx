@@ -20,10 +20,12 @@ import {
   type JournalMode,
   type PlanAction,
 } from '@/features/plans/format'
+import { useMatches } from '@/features/matches/queries'
 import { errorMessage } from '@/features/settings/messages'
 import { ApiError } from '@/lib/api'
 import { formatClock, formatPrice } from '@/lib/format'
 import type { Plan } from '@/lib/plans'
+import { useMatchReview } from '@/stores/matchReview'
 
 // While a request runs, buttons are `aria-disabled`, not `disabled`: a disabled button loses the
 // focus to the page.
@@ -60,6 +62,7 @@ function changedText(status: Plan['status']): string {
 }
 
 export function JournalHistory({ plan, decimals }: { plan: Plan; decimals: number }) {
+  const match = useMatches().data?.matches.find((m) => m.plan_id === plan.id)
   if (plan.journal.length === 0) {
     return <p className="text-sm text-muted-foreground">No journal entries yet.</p>
   }
@@ -74,6 +77,20 @@ export function JournalHistory({ plan, decimals }: { plan: Plan; decimals: numbe
             </time>
           </p>
           {j.notes && <p className="break-words whitespace-pre-wrap">{j.notes}</p>}
+          {j.from_fills && (
+            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+              From your Bybit fills
+              {match && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => useMatchReview.getState().open(match)}
+                >
+                  Change the match
+                </Button>
+              )}
+            </p>
+          )}
         </li>
       ))}
     </ol>

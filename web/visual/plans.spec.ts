@@ -35,6 +35,11 @@ const screen = async (page: Page) => {
 const details = async (page: Page) => {
   await root(page).locator('article, [role="status"], h2').first().waitFor()
 }
+/** The open form takes the focus, which scrolls to it: a shot taken earlier shows another part. */
+const form = async (page: Page) => {
+  await details(page)
+  await root(page).locator('form input:focus').waitFor()
+}
 const ruler = async (page: Page) => {
   await root(page).locator('[role="img"]').first().waitFor()
 }
@@ -60,7 +65,7 @@ const SHOTS: Shot[] = [
   { story: 'plans-details--default', viewports: ['phone'], themes: ['dark'], ready: details },
   { story: 'plans-details--short', viewports: DESKTOP, themes: ['light'], ready: details },
   { story: 'plans-details--taken', viewports: DESKTOP, themes: ['dark'], ready: details },
-  { story: 'plans-details--journal-form', viewports: DESKTOP, themes: ['dark'], ready: details },
+  { story: 'plans-details--journal-form', viewports: DESKTOP, themes: ['dark'], ready: form },
   { story: 'plans-risk-ruler--gallery', viewports: DESKTOP, themes: THEMES, ready: ruler },
   {
     story: 'plans-risk-ruler--gallery',

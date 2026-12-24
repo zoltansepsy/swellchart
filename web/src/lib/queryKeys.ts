@@ -20,4 +20,5 @@ export const queryKeys = {
   backtests: ['backtests'],
   calibration: ['calibration'],
   account: ['account'],
+  matches: ['matches'],
 } as const

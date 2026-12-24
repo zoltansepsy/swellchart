@@ -6,18 +6,25 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
  * runs before Radix moves focus into the surface) and returns the handler for `onCloseAutoFocus`
  * that focuses it again.
  */
-export function useReturnFocus(open: boolean): (event: Event) => void {
+export function useReturnFocus(open: boolean, fallback?: string): (event: Event) => void {
   const opener = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
     const active = document.activeElement
     if (open && active instanceof HTMLElement && active !== document.body) opener.current = active
   }, [open])
-  return useCallback((event: Event) => {
-    event.preventDefault()
-    // If the opener is gone (a list item that was removed), land on the main content, not <body>.
-    const target = opener.current?.isConnected ? opener.current : document.getElementById('main')
-    target?.focus()
-  }, [])
+  return useCallback(
+    (event: Event) => {
+      event.preventDefault()
+      // If the opener is gone (a list item that was removed), land on `fallback` when it is there (a
+      // surface still open underneath), else on the main content, not <body>.
+      const target = opener.current?.isConnected
+        ? opener.current
+        : (fallback && document.querySelector<HTMLElement>(fallback)) ||
+          document.getElementById('main')
+      target?.focus()
+    },
+    [fallback],
+  )
 }
 
 /**

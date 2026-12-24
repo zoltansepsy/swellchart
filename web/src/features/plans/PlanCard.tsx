@@ -30,6 +30,7 @@ import {
   SideBadge,
 } from '@/features/plans/parts'
 import { PlanActions, PlanJournal } from '@/features/plans/PlanJournal'
+import { PlanMatch } from '@/features/plans/PlanMatch'
 import { RiskRuler } from '@/features/plans/RiskRuler'
 import { chartInstrumentFor, useShowPlanOnChart } from '@/features/plans/showOnChart'
 import { useNow } from '@/features/plans/useNow'
@@ -320,6 +321,8 @@ export function PlanCard({
           ))}
         </ul>
       )}
+
+      <PlanMatch planId={plan.id} />
 
       <div className="flex flex-col gap-0.5 text-sm">
         <p className="flex items-center gap-1.5">

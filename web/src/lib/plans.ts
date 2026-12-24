@@ -108,6 +108,8 @@ export interface Journal {
   exit_price: number | null
   notes: string | null
   created_at: string
+  /** Written by a match of Bybit fills. Absent from an older API. */
+  from_fills?: boolean
 }
 
 export interface Plan {
@@ -184,7 +186,7 @@ export const fetchPlans = (q: PlanListQuery, signal?: AbortSignal) =>
 export const fetchPlan = (id: number, signal?: AbortSignal) => api<Plan>(`/plans/${id}`, { signal })
 
 /** A write that gets no answer is given up, so its form does not wait for ever. */
-const WRITE_TIMEOUT_MS = 20_000
+export const WRITE_TIMEOUT_MS = 20_000
 
 export const dismissPlan = (id: number) =>
   api<Plan>(`/plans/${id}/dismiss`, {

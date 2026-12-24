@@ -1,14 +1,25 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NotificationTray } from '@/features/live/NotificationTray'
+import { MatchDialogHost } from '@/features/matches/MatchDialogHost'
 import { events, resetStores } from '@/test/fixtures'
+import { match, matchList, seedMatches } from '@/test/matchFixtures'
+import { firstCheck } from '@/test/accountFixtures'
+import { fakeApi } from '@/test/fakeApi'
+import { useAccount } from '@/features/account/queries'
 import { Providers } from '@/test/Providers'
 import { useLive } from '@/stores/live'
+import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
 
+vi.mock('@/lib/supabase', () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
+}))
+
 beforeEach(resetStores)
+afterEach(() => vi.unstubAllGlobals())
 
 const tray = () =>
   render(
@@ -69,5 +80,96 @@ describe('NotificationTray', () => {
     tray()
     await userEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
     expect(screen.getByRole('heading', { name: 'Nothing new' })).toBeInTheDocument()
+  })
+})
+
+describe('NotificationTray: trades to confirm', () => {
+  const five = [101, 102, 103, 104, 105].map((id) => match({ plan_id: id }))
+  const withMatches = (matches = [match()]) =>
+    render(
+      <Providers seed={(c) => seedMatches(c, matches)}>
+        <NotificationTray />
+      </Providers>,
+    )
+
+  it.each<[number, number, string]>([
+    [1, 0, 'Notifications, 1 trade to confirm'],
+    [2, 1, 'Notifications, 2 trades to confirm, 1 unread'],
+  ])('counts %s trades and %s events in the label', async (trades, unread, label) => {
+    for (const row of events.slice(0, unread)) useLive.getState().receive(row)
+    withMatches(five.slice(0, trades))
+    const bell = await screen.findByRole('button', { name: label })
+    expect(bell).toHaveTextContent(String(trades + unread))
+  })
+
+  it('shows at most three rows and a link to the rest, and opening it clears nothing', async () => {
+    withMatches([...five, match({ plan_id: 106, state: 'confirmed' })])
+    await userEvent.click(await screen.findByRole('button', { name: /5 trades/ }))
+    const group = screen.getByRole('region', { name: 'Trades to confirm' })
+    expect(within(group).getAllByRole('button')).toHaveLength(3)
+    expect(within(group).getByRole('link', { name: 'All 5 on the Plans screen' })).toHaveAttribute(
+      'href',
+      '/plans',
+    )
+    expect(screen.queryByText('Nothing new')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Notifications, 5 trades to confirm', hidden: true }),
+    ).toBeInTheDocument()
+  })
+
+  it('opens the dialog from a row and closes', async () => {
+    withMatches()
+    await userEvent.click(await screen.findByRole('button', { name: /to confirm/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Is this your plan #101/ }))
+    expect(useMatchReview.getState().match?.plan_id).toBe(101)
+    expect(screen.queryByRole('region', { name: 'Trades to confirm' })).not.toBeInTheDocument()
+  })
+
+  it('leaves the focus in the dialog, and gets it back from there', async () => {
+    render(
+      <Providers seed={(c) => seedMatches(c, [match()])}>
+        <NotificationTray />
+        <MatchDialogHost />
+      </Providers>,
+    )
+    const bell = await screen.findByRole('button', { name: /to confirm/ })
+    await userEvent.click(bell)
+    await userEvent.click(screen.getByRole('button', { name: /Is this your plan #101/ }))
+    const title = await screen.findByRole('heading', { name: 'Is this trade one of your plans?' })
+    await waitFor(() => expect(title).toHaveFocus())
+    await userEvent.click(screen.getByRole('button', { name: 'Later' }))
+    await waitFor(() => expect(bell).toHaveFocus())
+  })
+
+  it('says nothing new only when there is neither', async () => {
+    withMatches([])
+    await userEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
+    expect(screen.getByText('Nothing new')).toBeInTheDocument()
+  })
+})
+
+describe('NotificationTray: a key of another Bybit user', () => {
+  it('forgets the old account’s trades at once', async () => {
+    let matches = [match()]
+    fakeApi({
+      'GET /matches': () => [200, matchList(matches)],
+      'GET /account': () => {
+        matches = []
+        return [200, firstCheck()]
+      },
+    })
+    function Status() {
+      const account = useAccount()
+      return <button onClick={() => void account.refetch()}>read the account</button>
+    }
+    render(
+      <Providers seed={(c) => seedMatches(c, [match()])}>
+        <NotificationTray />
+        <Status />
+      </Providers>,
+    )
+    await screen.findByRole('button', { name: 'Notifications, 1 trade to confirm' })
+    await userEvent.click(screen.getByRole('button', { name: 'read the account' }))
+    expect(await screen.findByRole('button', { name: 'Notifications' })).toBeInTheDocument()
   })
 })

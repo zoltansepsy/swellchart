@@ -3,6 +3,7 @@ import type { EventRow } from '@/features/live/events'
 import type { Instrument } from '@/lib/market'
 import { useCopilot } from '@/stores/copilot'
 import { useLive } from '@/stores/live'
+import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
 
 const LAST_BAR = '2026-12-21T14:00:00Z'
@@ -114,4 +115,5 @@ export function resetStores() {
   sessionStorage.clear()
   useUi.setState(useUi.getInitialState(), true)
   useLive.getState().reset()
+  useMatchReview.getState().close()
 }

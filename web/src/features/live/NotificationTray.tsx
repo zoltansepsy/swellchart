@@ -8,11 +8,17 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { describeEvent, EVENT_META, eventHref, type EventRow } from '@/features/live/events'
 import { instrumentName, useInstruments } from '@/features/instruments/instruments'
+import { needsAnswer, useMatches } from '@/features/matches/queries'
+import { TrayMatches } from '@/features/matches/TrayMatches'
 import { formatClock } from '@/lib/format'
 import { useLive } from '@/stores/live'
+import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
 
-/** The bell with this session's live events, newest first. New ones slide in; no pop-ups. */
+/**
+ * The bell with this session's live events, newest first, and above them the Bybit trades that wait
+ * for an answer. New ones slide in; no pop-ups.
+ */
 export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const events = useLive((s) => s.events)
   const unread = useLive((s) => s.unread)
@@ -21,6 +27,17 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
   const { data: instruments } = useInstruments()
   const [open, setOpen] = useState(defaultOpen)
   const bell = useRef<HTMLButtonElement>(null)
+  // Opening the tray does not clear these: only an answer does.
+  const waiting = useMatches().data?.matches.filter(needsAnswer) ?? []
+  const count = unread + waiting.length
+  const label = [
+    'Notifications',
+    waiting.length > 0 &&
+      `${waiting.length} ${waiting.length === 1 ? 'trade' : 'trades'} to confirm`,
+    unread > 0 && `${unread} unread`,
+  ]
+    .filter(Boolean)
+    .join(', ')
 
   const nameFor = (key: string) => {
     const found = instruments?.find((i) => i.key === key)
@@ -86,41 +103,57 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger asChild>
-        <Button
-          ref={bell}
-          variant="ghost"
-          size="icon-sm"
-          className="relative"
-          aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
-        >
+        <Button ref={bell} variant="ghost" size="icon-sm" className="relative" aria-label={label}>
           <Bell />
-          {unread > 0 && (
+          {count > 0 && (
             <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-xs text-primary-foreground">
-              {unread > 9 ? '9+' : unread}
+              {count > 9 ? '9+' : count}
             </span>
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(22rem,calc(100vw-1rem))] p-0">
+      <PopoverContent
+        align="end"
+        className="flex max-h-[min(var(--radix-popover-content-available-height),32rem)] w-[min(22rem,calc(100vw-1rem))] flex-col p-0"
+      >
         <h2 className="border-b px-3 py-2 text-sm font-medium">Notifications</h2>
-        {events.length === 0 ? (
-          <EmptyState compact icon={Bell} title="Nothing new" />
-        ) : (
-          <ol aria-label="Recent events" className="max-h-96 divide-y overflow-y-auto">
-            <AnimatePresence initial={false}>
-              {events.map((row) => (
-                <motion.li
-                  key={row.id}
-                  initial={{ opacity: 0, y: -8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  {item(row)}
-                </motion.li>
-              ))}
-            </AnimatePresence>
-          </ol>
-        )}
+        {/* One scroll for the trades and the events: on a short screen both must be reachable. */}
+        <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto">
+          {waiting.length > 0 && (
+            <TrayMatches
+              matches={waiting}
+              instruments={instruments}
+              onOpen={(match) => {
+                // As for an event: the dialog gives the focus back to the bell.
+                bell.current?.focus()
+                useMatchReview.getState().open(match)
+                setOpen(false)
+              }}
+              onNavigate={() => {
+                bell.current?.focus()
+                setOpen(false)
+              }}
+            />
+          )}
+          {events.length === 0 ? (
+            waiting.length === 0 && <EmptyState compact icon={Bell} title="Nothing new" />
+          ) : (
+            <ol aria-label="Recent events" className="divide-y">
+              <AnimatePresence initial={false}>
+                {events.map((row) => (
+                  <motion.li
+                    key={row.id}
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.2 }}
+                  >
+                    {item(row)}
+                  </motion.li>
+                ))}
+              </AnimatePresence>
+            </ol>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   )

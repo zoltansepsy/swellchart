@@ -3,6 +3,41 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-24 · Bybit in the web app, part 2: confirming matches (#37)
+
+- **Split in two.** Matches need only #36 part 1. Position lines, plan-card warnings and the equity source follow.
+- **The member confirms what the dialog shows.** It works on a copy made when it opens and sends exactly the fills listed. A fill
+  that arrives meanwhile is named, and joins only when the member includes it.
+- **One dialog, four ways in:** the tray, the Plans screen, the plan card and the journal. The bell counts trades to confirm until
+  they are answered; opening the tray does not clear them.
+- **Orders can be left out, single fills cannot:** the rest of an order follows its first linked fill anyway (#36).
+- **Choosing a plan that already holds fills of the trade keeps them:** its linked fills, as they were when it was chosen,
+  are shown and sent, with averages over all. A plan offered for the trade that has a match has it in this trade, so the
+  two can be joined. Fills only offered to that plan are not taken along.
+- **One check decides what is sent** (`check` in `review/draft.ts`): why nothing may be sent, and every stored note, entry
+  price and exit price that this request would replace or delete, on which plan. The dialog lists the one and obeys the
+  other. A table test runs it over each state, choice and change made elsewhere.
+- **Nothing written is replaced unseen.** Where both plans have notes, the field holds both, the chosen plan's first, if they
+  fit. Stored prices move with a match whose fills all go to another plan, unless that plan has its own. A plan whose
+  journal entry outlived its fills (a reconnect) starts from the stored prices. What was typed survives reading the list
+  again, and "none of my plans" followed by "Change this".
+- **The list of what is lost is seen before it is sent:** Enter in a field goes to the list, and a second Enter or the
+  button sends. Only a save keeps the dialog open; reading the list again may be given up.
+- **An answer given elsewhere blocks sending** until it is read: the trade stored for any plan, or taken back, since the
+  dialog opened, or the stored prices or notes of this or the chosen plan's match changed. A save whose answer got lost is
+  recognised in the list and said to have been saved.
+- **Account events read the plans again too:** saving a match elsewhere can change a journal and send nothing else.
+- **A plan closed by hand takes no fills** (the API's rule): the dialog says so and leaves only the other choices.
+- **Prices are rounded to the market's decimals plus two** before they are shown, so the field shows what is saved. A changed
+  plan or order works them out again unless the member typed one. Stored prices are kept while the match's own fills stay
+  as they are, and a stored exit price also when no exit fill is listed.
+- **Taking a match back is "None of my plans"**, the API's only way. The result page offers "Change this", which is the undo.
+- **No second question for a price far from the entry**, unlike a journal entry by hand: a match can be changed later, and the
+  fills' average stands beside the field.
+- **`GET /matches` is not polled by the shell** (1-2 s for a busy account): account and plan events refresh it, and every minute
+  while a list or the dialog is open. If it gets slow, refresh it on fills only. After a save the cached list holds the
+  saved match until it is read again, so an answered trade is not offered twice.
+
 ## 2026-12-23 · Bybit equity, fees and positions in use (#36, part 2)
 
 - **No fallback between equity sources.** With `bybit` and no usable figure there are no new plans, and sizing says why.
