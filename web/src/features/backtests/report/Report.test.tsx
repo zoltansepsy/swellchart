@@ -98,6 +98,7 @@ describe('the report', { timeout: 30_000 }, () => {
       stop_wrong_side: 1,
       a_reason_from_later: 7,
       confidence: 5,
+      no_equity: 8,
     }
     await show(report)
     const table = screen.getByRole('table', { name: 'Setups by what became of them' })
@@ -109,6 +110,7 @@ describe('the report', { timeout: 30_000 }, () => {
     ).toEqual([
       'Became a plan3',
       'First target too close for the risk40',
+      'No account equity to size it with8',
       'Another reason7',
       'No valid stop6',
       'Likelihood below the minimum5',

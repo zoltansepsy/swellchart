@@ -23,7 +23,7 @@ const TEXT: Record<string, string> = {
   stop_wrong_side: 'Could not be sized',
   liquidation_infeasible: 'Could not be sized',
   below_min_order: 'Could not be sized',
-  // NEW PLANNER REASONS (#95: setups the one-plan rule drops, members without equity) go here.
+  no_equity: 'No account equity to size it with',
 }
 const OTHER = 'Another reason'
 
