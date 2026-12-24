@@ -37,6 +37,9 @@ import type { JournalIn, Plan } from '@/lib/plans'
 import { useJournalDrafts, type JournalDraft } from '@/stores/journalDrafts'
 import { useMatchReview } from '@/stores/matchReview'
 
+/** Where the focus goes after a form: the button of an action, or the "Saved" line. */
+type ReturnTarget = PlanAction | 'saved'
+
 // While a request runs, buttons are `aria-disabled`, not `disabled`: a disabled button loses the
 // focus to the page.
 const BUSY = 'aria-disabled:opacity-50'
@@ -210,7 +213,13 @@ export function PlanActions({
 
   const buttons = useRef(new Map<PlanAction, HTMLButtonElement>())
   const status = useRef<HTMLParagraphElement>(null)
-  const returnTo = useRef<PlanAction | null>(null)
+  const returnTo = useRef<ReturnTarget | null>(null)
+  const root = useRef<HTMLDivElement>(null)
+  // The member may have gone on to another card of this plan while the request ran.
+  const holdsFocus = () => {
+    const at = document.activeElement
+    return !at || at === document.body || (root.current?.closest('article')?.contains(at) ?? false)
+  }
   // From here, not from the buttons: a form also opens with the card (a kept draft) and closes when
   // another card, or a request from before the card came back, ends it. Before the effect below, so
   // that the list has moved the focus when a card is about to leave.
@@ -229,7 +238,8 @@ export function PlanActions({
     // Only when focus was lost with the form: the screen may have moved it to its heading.
     if (document.activeElement && document.activeElement !== document.body) return
     const fallback = buttons.current.values().next().value
-    ;(buttons.current.get(from) ?? status.current ?? fallback)?.focus()
+    const button = from === 'saved' ? undefined : buttons.current.get(from)
+    ;(button ?? status.current ?? fallback)?.focus()
   }, [open, done])
 
   const toggle = (action: PlanAction) => {
@@ -240,10 +250,12 @@ export function PlanActions({
     setDone(null)
     setOpenedStatus(plan.status)
     setChosen(next)
-    const { start, drop } = useJournalDrafts.getState()
-    if (next !== null && next !== 'dismiss') start(plan.id, next, plan.status)
-    // Closing the confirmation must not take away a form opened on another card of this plan.
-    else if (open !== 'dismiss') drop(plan.id)
+    const { drafts, start, drop } = useJournalDrafts.getState()
+    if (next === null || next === 'dismiss') {
+      // Closing the confirmation must not take away a form opened on another card of this plan.
+      if (open !== 'dismiss') drop(plan.id)
+      // Nor does opening the form that another card has open empty it.
+    } else if (drafts[plan.id]?.mode !== next) start(plan.id, next, plan.status)
   }
   const close = () => {
     if (busy()) return
@@ -254,7 +266,8 @@ export function PlanActions({
   }
   const succeeded = (mode: PlanAction, next: Plan) => {
     const message = doneMessage(mode, next.status)
-    returnTo.current = mode
+    // The plan this card shows may still have the button that the new status takes away.
+    if (holdsFocus()) returnTo.current = actionsFor(next.status).includes(mode) ? mode : 'saved'
     setChosen(null)
     setDone(message)
     onStatusChange?.(next, message)
@@ -277,7 +290,7 @@ export function PlanActions({
   const error = open === 'dismiss' ? dismiss.error : (draft?.error ?? null)
 
   return (
-    <div className="flex flex-col gap-2" data-busy={pending || undefined}>
+    <div ref={root} className="flex flex-col gap-2" data-busy={pending || undefined}>
       <div className="flex flex-wrap gap-2">
         {children}
         {actions.map((action) => (
@@ -305,7 +318,8 @@ export function PlanActions({
       )}
       {open === 'dismiss' && (
         <DismissConfirm
-          pending={dismiss.isPending}
+          pending={pending}
+          dismissing={dismiss.isPending}
           onConfirm={() =>
             once(() =>
               dismiss.mutate(plan.id, {
@@ -355,10 +369,13 @@ export function PlanActions({
 
 function DismissConfirm({
   pending,
+  dismissing,
   onConfirm,
   onCancel,
 }: {
+  /** A request for this plan runs, this one or an entry sent from another card. */
   pending: boolean
+  dismissing: boolean
   onConfirm: () => void
   onCancel: () => void
 }) {
@@ -388,7 +405,7 @@ function DismissConfirm({
         aria-disabled={pending || undefined}
         onClick={onConfirm}
       >
-        {pending && <Loader2 aria-hidden className="animate-spin" />}
+        {dismissing && <Loader2 aria-hidden className="animate-spin" />}
         Dismiss plan
       </Button>
       <Button
@@ -422,7 +439,7 @@ function JournalForm({
   /** Opened by this card's button, not brought back with a kept draft. */
   takeFocus: boolean
   /** Set when the form goes while it holds the focus, whoever ended it. */
-  returnTo: RefObject<PlanAction | null>
+  returnTo: RefObject<ReturnTarget | null>
   announces: boolean
   onAsk: (price: string) => void
   onSend: (body: JournalIn, sent: { content: string; key: string }) => void
@@ -445,9 +462,10 @@ function JournalForm({
   useLayoutEffect(() => {
     const node = form.current
     return () => {
-      if (node?.contains(document.activeElement)) returnTo.current = mode
+      // Whoever ended it did not say where to: a note's button is there in every status.
+      if (node?.contains(document.activeElement)) returnTo.current ??= 'note'
     }
-  }, [returnTo, mode])
+  }, [returnTo])
 
   const exit = mode === 'exit'
   const firstTarget = plan.targets[0]

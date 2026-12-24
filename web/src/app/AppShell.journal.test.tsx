@@ -6,12 +6,18 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { AppShell } from '@/app/AppShell'
 import { planKeys } from '@/features/plans/api'
 import { planListQuery } from '@/features/plans/filters'
+import { PlanDetails } from '@/features/plans/PlanDetails'
 import { PlansScreen } from '@/features/plans/PlansScreen'
 import type { PlanList } from '@/lib/plans'
-import { fakeApi } from '@/test/fakeApi'
+import { fakeApi, type FakeResponse } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
 import { setViewport } from '@/test/media'
-import { fixtureClosedPlan, seedPlanQueries } from '@/test/planFixtures'
+import {
+  fixtureClosedPlan,
+  fixturePlan,
+  fixtureTakenPlan,
+  seedPlanQueries,
+} from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
 import { useUi } from '@/stores/ui'
 
@@ -97,5 +103,118 @@ describe.each([
     expect(screen.getByRole(role, role === 'dialog' ? {} : { name: 'Inspector' })).toContainElement(
       document.activeElement as HTMLElement,
     )
+  })
+})
+
+const PHONE = { width: 390, height: 844, coarse: true }
+const LANDSCAPE = { width: 844, height: 390, coarse: true }
+const DESKTOP = { width: 1440, height: 900 }
+
+/** A journal request that answers when the test says so. */
+function slowApi(id: number) {
+  let answer: (response: FakeResponse) => void = () => {}
+  fakeApi({
+    [`POST /plans/${id}/journal`]: () => new Promise<FakeResponse>((done) => (answer = done)),
+  })
+  return (response: FakeResponse) => act(async () => answer(response))
+}
+
+let cache: QueryClient
+
+function showPlans(path: string, size: Parameters<typeof setViewport>[0]) {
+  act(() => setViewport(size))
+  render(
+    <Providers
+      path={path}
+      screens={[
+        { path: 'plans', element: <PlansScreen /> },
+        { path: 'chart', element: <p>chart</p> },
+      ]}
+      seed={(c) => {
+        cache = c
+        seedPlanQueries(c)
+      }}
+    >
+      <AppShell />
+    </Providers>,
+  )
+}
+
+const listCard = (id: number) => {
+  const main = within(screen.getByRole('main', { hidden: true }))
+  const cards = main.getAllByRole('article', { hidden: true })
+  return within(cards.find((c) => c.textContent.includes(`#${id}`))!)
+}
+
+describe.each([
+  ['sheet', PHONE, 'dialog'],
+  ['inspector', DESKTOP, 'complementary'],
+] as const)('a card that sent, with the member in the %s form', (_, size, role) => {
+  it('leaves the focus there when the answer comes', async () => {
+    const answer = slowApi(103)
+    showPlans('/plans?status=taken', size)
+    const list = listCard(103)
+    await userEvent.click(list.getByRole('button', { name: 'Add a note' }))
+    await userEvent.type(list.getByLabelText('Notes'), 'from the list')
+    await userEvent.click(list.getByRole('button', { name: 'Save' }))
+    await act(async () => useUi.getState().select({ kind: 'plan', id: '103' }))
+    const name = role === 'complementary' ? { name: 'Inspector' } : {}
+    const details = within(await screen.findByRole(role, name))
+    await userEvent.click(await details.findByLabelText('Notes'))
+
+    await answer([200, fixtureTakenPlan()])
+
+    expect(screen.queryByRole('form', { hidden: true })).not.toBeInTheDocument()
+    expect(screen.getByRole(role, name)).toContainElement(document.activeElement as HTMLElement)
+  })
+})
+
+describe.each([
+  ['Log the exit', 103, 'all', fixtureClosedPlan({ id: 103 })],
+  ['Log the exit', 103, 'taken', fixtureClosedPlan({ id: 103 })],
+  ['Mark as taken', 101, 'all', fixturePlan({ status: 'taken' })],
+  ['Mark as taken', 101, 'open', fixturePlan({ status: 'taken' })],
+] as const)('"%s" answered after a turn, plan %i under "%s"', (action, id, filter, saved) => {
+  it('keeps the focus on the page', async () => {
+    const answer = slowApi(id)
+    showPlans(filter === 'open' ? '/plans' : `/plans?status=${filter}`, PHONE)
+    await userEvent.click(listCard(id).getByRole('button', { name: action }))
+    await userEvent.type(listCard(id).getByLabelText(/price \(perpetual\)/), '97000')
+    await userEvent.click(listCard(id).getByRole('button', { name: 'Save' }))
+    await act(async () => setViewport(LANDSCAPE))
+    await act(async () => setViewport(PHONE))
+    await userEvent.click(listCard(id).getByLabelText('Notes'))
+
+    await answer([200, saved])
+
+    expect(listCard(id).queryByRole('form')).not.toBeInTheDocument()
+    expect(listCard(id).getByRole('button', { name: 'Add a note' })).toHaveFocus()
+    if (filter === 'all') return
+    // The reload drops the plan from the filter.
+    const key = planKeys.list(planListQuery(filter))
+    act(() => {
+      const page = cache.getQueryData<PlanList>(key)!
+      cache.setQueryData(key, { ...page, plans: page.plans.filter((p) => p.id !== id) })
+    })
+    await vi.waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
+  })
+})
+
+describe.each([
+  ['Log the exit', 103, fixtureClosedPlan({ id: 103 }), 'Exit logged: the plan is closed.'],
+  ['Mark as taken', 101, fixturePlan({ status: 'taken' }), 'Marked taken.'],
+] as const)('"%s" in the only card of plan %i', (action, id, saved, message) => {
+  it('puts the focus on the "Saved" line, as the button is gone', async () => {
+    fakeApi({ [`POST /plans/${id}/journal`]: [200, saved] })
+    render(
+      <Providers seed={seedPlanQueries}>
+        <PlanDetails id={String(id)} />
+      </Providers>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: action }))
+    await userEvent.type(screen.getByLabelText(/price \(perpetual\)/), '97000{Enter}')
+
+    expect(await screen.findByText(message)).toHaveFocus()
+    expect(screen.queryByRole('button', { name: action })).not.toBeInTheDocument()
   })
 })

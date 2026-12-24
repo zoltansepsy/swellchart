@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -73,6 +73,14 @@ describe('a half-written journal entry', () => {
       'aria-expanded',
       'true',
     )
+  })
+
+  // Safari does not give a clicked button the focus, so it is still in the field.
+  it('returns to the button that closed it, wherever the focus was', async () => {
+    show(fixturePlan())
+    await click('Mark as taken')
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as taken' }))
+    expect(screen.getByRole('button', { name: 'Mark as taken' })).toHaveFocus()
   })
 
   it('does not show on another plan', async () => {
@@ -272,6 +280,24 @@ describe('two cards of one plan', () => {
       expect(field(first)).toHaveValue('theirs')
     },
   )
+
+  it('keep the text when the action it was typed under is opened again on the first', async () => {
+    const [first, second] = await askThenType()
+    await userEvent.click(button(first, 'Add a note'))
+    expect(field(first)).toHaveValue('theirs')
+    expect(field(second)).toHaveValue('theirs')
+    expect(field(first)).toHaveFocus()
+  })
+
+  it('disable the question of one while the other sends', async () => {
+    slowApi()
+    const [first, second] = await askThenType()
+    await userEvent.click(button(second, 'Save'))
+    for (const name of ['Keep', 'Dismiss plan']) {
+      expect(button(first, name)).toHaveAttribute('aria-disabled', 'true')
+    }
+    expect(button(first, 'Dismiss plan').querySelector('svg')).not.toBeInTheDocument()
+  })
 
   it('leave the focus where the question was, and do not move it when the other saves', async () => {
     fakeApi({ 'POST /plans/101/journal': [200, fixturePlan()] })
