@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
+from swellchart.account.figures import figures
+from swellchart.account.store import AccountReader, get_account_store
 from swellchart.api.auth import UserDep
+from swellchart.api.gaps import NowDep
 from swellchart.data.perps import (
     PerpFacts,
     PerpReader,
@@ -32,6 +35,7 @@ from swellchart.settings import RiskSettings, UserSettings
 router = APIRouter(tags=["plans"])
 
 UserStoreDep = Annotated[UserSettingsStore, Depends(get_user_settings_store)]
+AccountReaderDep = Annotated[AccountReader, Depends(get_account_store)]
 
 
 def _refusal(code: str, message: str) -> HTTPException:
@@ -114,6 +118,10 @@ class SizingOut(BaseModel):
     funding_estimate_usd: float
     limits: list[SizingLimit]
     warnings: list[SizingWarningOut]
+    equity_source: Literal["manual", "bybit", "request"]
+    equity_read_at: AwareDatetime | None  # of a Bybit figure
+    fee_per_side: float
+    fee_source: Literal["own", "account", "default", "request"]
 
 
 @router.post("/sizing")
@@ -121,16 +129,21 @@ def sizing(
     member: UserDep,
     body: SizingIn,
     store: UserStoreDep,
+    accounts: AccountReaderDep,
     spec: PerpSpecDep,
     live_funding: FundingRateDep,
+    now: NowDep,
 ) -> SizingOut:
-    """Deterministic size, leverage and liquidation for the given inputs. Saves nothing."""
-    settings = UserSettings.from_overrides(store.load_overrides(member.user_id))
+    """Deterministic size, leverage and liquidation for the given inputs. Saves nothing. Equity
+    and fee are those in force for the member unless the body gives them."""
+    stored = store.load_overrides(member.user_id)
+    settings = UserSettings.from_overrides(stored)
+    used = figures(settings.risk, stored, accounts.connection(member.user_id), now)
     overrides = body.model_dump(
         include={"risk_per_trade", "max_leverage", "fee_per_side", "slippage"}, exclude_none=True
     )
     try:
-        risk = RiskSettings.model_validate({**settings.risk.model_dump(), **overrides})
+        risk = RiskSettings.model_validate({**used.risk.model_dump(), **overrides})
     except ValidationError as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -141,9 +154,12 @@ def sizing(
             "invalid_input",
             f"Funding rate must be within ±{spec.max_funding_rate:.3%} per interval, Bybit's limit",
         )
-    equity = body.equity_usd if body.equity_usd is not None else risk.account_equity_usd
+    equity = body.equity_usd if body.equity_usd is not None else used.equity.usd
     if equity is None:
-        raise _refusal("no_equity", "No account equity: set it in Settings or send equity_usd")
+        message = used.equity.message or "No account equity"
+        if used.equity.problem == "no_manual_figure":
+            message = f"{message} or send equity_usd"
+        raise _refusal("no_equity", message)
     inputs = SizingInputs.from_settings(
         risk,
         side=body.side,
@@ -157,4 +173,21 @@ def sizing(
         result = size_position(inputs, spec)
     except SizingError as exc:
         raise _refusal(exc.code, exc.message) from exc
-    return SizingOut.model_validate(dataclasses.asdict(result))
+    # A figure the body gives is not the account's: nothing to say about the account's age.
+    given = set()
+    if body.equity_usd is not None:
+        given.add(SizingWarningCode.ACCOUNT_EQUITY_OLD)
+    if body.fee_per_side is not None:
+        given.add(SizingWarningCode.ACCOUNT_FEE_OLD)
+    warnings = (*result.warnings, *(w for w in used.warnings if w.code not in given))
+    from_request = body.equity_usd is not None
+    return SizingOut.model_validate(
+        {
+            **dataclasses.asdict(result),
+            "warnings": [dataclasses.asdict(w) for w in warnings],
+            "equity_source": "request" if from_request else used.equity.source,
+            "equity_read_at": None if from_request else used.equity.read_at,
+            "fee_per_side": risk.fee_per_side,
+            "fee_source": "request" if body.fee_per_side is not None else used.fee.source,
+        }
+    )

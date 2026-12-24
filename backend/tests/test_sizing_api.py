@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from swellchart.account.model import StoredConnection
 from swellchart.api.sizing import get_perp_spec
 from swellchart.planner.exchange import BYBIT_BTCUSDT_PERP, PerpSpec, RiskTier
+from tests.account_fakes import MemoryAccountStore
+from tests.account_figure_fakes import connect, synced
 from tests.conftest import TRADER_ID, Headers, MemoryUserSettingsStore
 
 LONG: dict[str, Any] = {
@@ -205,3 +209,73 @@ def test_settings_refuse_infinity(client: TestClient, trader: Headers) -> None:
     )
     assert response.status_code == 422
     assert all("input" not in error for error in response.json()["detail"])
+
+
+# The member's Bybit account ----------------------------------------------------------------------
+
+
+def test_equity_and_fee_come_from_the_connected_account(
+    client: TestClient,
+    trader: Headers,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+) -> None:
+    user_store.overrides[TRADER_ID] = {
+        "risk": {"account_equity_usd": 10_000, "equity_source": "bybit"}
+    }
+    read = datetime.now(UTC) - timedelta(days=2)
+    connect(account_store, TRADER_ID, synced(read))
+    payload = {k: v for k, v in LONG.items() if k != "equity_usd"}
+    body = client.post("/sizing", headers=trader, json=payload).json()
+    assert (body["equity_usd"], body["equity_source"]) == (20_000, "bybit")
+    assert (body["fee_per_side"], body["fee_source"]) == (0.00055, "account")
+    assert datetime.fromisoformat(body["equity_read_at"]) == read
+    assert [w["code"] for w in body["warnings"]] == ["account_equity_old", "account_fee_old"]
+    # What the body gives beats both, and says nothing about the account's age.
+    body = client.post("/sizing", headers=trader, json={**LONG, "fee_per_side": 0.001}).json()
+    assert (body["equity_usd"], body["equity_source"], body["equity_read_at"]) == (
+        10_000,
+        "request",
+        None,
+    )
+    assert (body["fee_per_side"], body["fee_source"], body["warnings"]) == (0.001, "request", [])
+
+
+@pytest.mark.parametrize(
+    ("connection", "message"),
+    [
+        (None, "none is connected"),
+        (synced(datetime(2026, 12, 23, tzinfo=UTC), equity=None), "has not been read yet"),
+        (synced(datetime(2026, 12, 23, tzinfo=UTC), equity="0"), "holds nothing to size on"),
+    ],
+)
+def test_a_bybit_figure_that_cannot_be_used_is_refused_in_words(
+    client: TestClient,
+    trader: Headers,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    connection: StoredConnection | None,
+    message: str,
+) -> None:
+    user_store.overrides[TRADER_ID] = {
+        "risk": {"account_equity_usd": 10_000, "equity_source": "bybit"}
+    }
+    if connection is not None:
+        connect(account_store, TRADER_ID, connection)
+    payload = {k: v for k, v in LONG.items() if k != "equity_usd"}
+    response = client.post("/sizing", headers=trader, json=payload)
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "no_equity"
+    assert message in response.json()["detail"]["message"]
+
+
+def test_equity_from_the_body_has_no_read_time(
+    client: TestClient,
+    trader: Headers,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+) -> None:
+    user_store.overrides[TRADER_ID] = {"risk": {"equity_source": "bybit"}}
+    connect(account_store, TRADER_ID, synced(datetime.now(UTC)))
+    body = client.post("/sizing", headers=trader, json=LONG).json()
+    assert (body["equity_source"], body["equity_read_at"]) == ("request", None)

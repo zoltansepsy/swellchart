@@ -470,7 +470,9 @@ SHARED_EVENTS: frozenset[EventType] = frozenset(
     {EventType.SCENARIO, EventType.GAP, EventType.HEALTH}
 )
 
-PERSONAL_TOOLS: frozenset[str] = frozenset({"get_trade_plan", "list_plans", "compute_sizing"})
+PERSONAL_TOOLS: frozenset[str] = frozenset(
+    {"get_trade_plan", "list_plans", "compute_sizing", "get_account_summary"}
+)
 SHARED_TOOLS: frozenset[str] = frozenset(
     {
         "get_analysis_summary",

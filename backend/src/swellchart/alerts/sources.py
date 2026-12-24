@@ -12,6 +12,7 @@ from uuid import UUID
 from swellchart.data.timeframes import DURATION
 from swellchart.domain import Direction, EntryKind, Pattern, PlanStatus, SetupType, Side, Timeframe
 from swellchart.planner.lifecycle import StoredPlan, draft_now, level_bar
+from swellchart.planner.sizing import SizingWarningCode
 from swellchart.planner.store import PlanStore
 from swellchart.waves.lifecycle import EventRow
 from swellchart.waves.snapshot import Snapshot
@@ -38,6 +39,7 @@ class PlanBrief:
     armed_at: datetime | None
     moving: bool = False  # the entry follows a triangle's B-D line: the prices are one bar's
     until: datetime | None = None  # a moving entry only: the close of the bar the prices are for
+    old_equity: str | None = None  # the warning of a plan sized on an old Bybit equity figure
 
 
 def plan_brief(
@@ -76,6 +78,10 @@ def brief_of(stored: StoredPlan, now: datetime | None = None) -> PlanBrief:
         armed_at=stored.armed_at,
         moving=moving,
         until=level_bar(stored, now) + DURATION[d.timeframe] if moving else None,
+        old_equity=next(
+            (w.message for w in d.warnings if w.code == SizingWarningCode.ACCOUNT_EQUITY_OLD.value),
+            None,
+        ),
     )
 
 

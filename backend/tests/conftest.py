@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from websockets.sync.client import reconnect
 
 from swellchart.account.hosts import Host
+from swellchart.account.store import get_account_store
 from swellchart.api import auth
 from swellchart.api.app import create_app
 from swellchart.api.calibrated import get_calibrator
@@ -23,6 +24,7 @@ from swellchart.data.perps import PerpFacts
 from swellchart.db import get_analysis_settings_store, get_member_store, get_user_settings_store
 from swellchart.env import Env, get_env
 from swellchart.users import Member, UserError
+from tests.account_fakes import MemoryAccountStore
 
 SUPABASE_URL = "https://project.supabase.test"
 ADMIN_ID = uuid.UUID("11111111-1111-4111-8111-111111111111")
@@ -259,12 +261,18 @@ def user_store() -> MemoryUserSettingsStore:
 
 
 @pytest.fixture
+def account_store() -> MemoryAccountStore:
+    return MemoryAccountStore()
+
+
+@pytest.fixture
 def client(
     env: Env,
     members: MemoryMemberStore,
     auth_admin: FakeAuthAdmin,
     analysis_store: MemoryAnalysisSettingsStore,
     user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
     monkeypatch.setattr(auth, "_jwks_client", lambda url: FakeJwksClient())
@@ -276,5 +284,6 @@ def client(
     app.dependency_overrides[get_user_settings_store] = lambda: user_store
     app.dependency_overrides[get_perp_facts] = lambda: PerpFacts((), None)
     app.dependency_overrides[get_calibrator] = lambda: NO_CALIBRATION
+    app.dependency_overrides[get_account_store] = lambda: account_store
     with TestClient(app) as test_client:
         yield test_client

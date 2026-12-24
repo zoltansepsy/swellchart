@@ -141,6 +141,12 @@ class PlanWarningCode(StrEnum):
     GAP_BEYOND_INVALIDATION = "gap_beyond_invalidation"
     CONFLICTING_TIMEFRAME = "conflicting_timeframe"
     COUNTER_TREND = "counter_trend"
+    # Added when a plan is read, from the member's Bybit account (`account.plan_checks`).
+    ACCOUNT_NOT_ISOLATED = "account_not_isolated"
+    POSITION_NO_STOP = "position_no_stop"
+    POSITION_STOP_DIFFERS = "position_stop_differs"
+    POSITION_SIZE_RISKS_MORE = "position_size_risks_more"
+    POSITION_AUTO_MARGIN = "position_auto_margin"
     # #7's sizing warnings (risk_reduced, funding_rate_assumed) are passed through.
 
 

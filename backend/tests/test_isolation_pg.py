@@ -25,6 +25,7 @@ from psycopg_pool import ConnectionPool
 
 from swellchart import ENGINE_VERSION
 from swellchart.account.seal import generate_seal_keys
+from swellchart.account.store import get_account_store
 from swellchart.api import auth
 from swellchart.api.app import create_app
 from swellchart.api.backtests import get_coverage_reader, get_today
@@ -263,7 +264,7 @@ def test_the_other_member_gets_nothing(world: World, case: Case) -> None:
     theirs = world.call(case, owner, other)
     expected = 404 if case.other == "404" else case.owner_status
     assert theirs.status_code == expected, theirs.text
-    secrets = [owner.marker, owner.email, str(owner.user_id)]
+    secrets = [owner.marker, owner.email, str(owner.user_id), owner.symbol]
     if case.shows is not None:
         secrets.append(case.shows(owner))
     assert not [s for s in secrets if s in theirs.text], theirs.text
@@ -494,6 +495,7 @@ def _toolbox(member: Seeded, now: datetime | None = None) -> ToolBox:
         stats=get_stats_cache(),
         now=now or datetime.now(UTC),
         as_of=get_as_of_reader(),
+        account=get_account_store(),
         calibrator=NO_CALIBRATION,
     )
     settings = AnalysisSettings.from_overrides(data.analysis.load_overrides())
@@ -519,6 +521,11 @@ def test_copilot_tools_serve_only_the_asker(world: World) -> None:
     assert alice.marker in hers.run("list_plans", {}).content
     own_plans(bob, _data(his.run("list_plans", {})))
     own_plans(alice, _data(hers.run("list_plans", {})))
+    mine, theirs = _toolbox(alice), _toolbox(bob)
+    account = mine.run("get_account_summary", {})
+    assert [p["symbol"] for p in _data(account)["positions"]] == [alice.symbol]
+    assert not bob.traces_in(account.content), account.content
+    assert alice.symbol not in theirs.run("get_account_summary", {}).content
     sizing = {"entry": 100.0, "stop": 90.0}
     assert _data(his.run("compute_sizing", sizing))["equity_usd"] == bob.equity
     assert _data(hers.run("compute_sizing", sizing))["equity_usd"] == alice.equity

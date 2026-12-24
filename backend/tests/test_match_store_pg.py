@@ -18,7 +18,7 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from swellchart.account.match_store import PostgresMatchStore
-from swellchart.account.matching import MatchState, UnknownPlan, matches
+from swellchart.account.matching import MatchState, UnknownPlan, matches, matches_and_unplanned
 from swellchart.account.model import AccountRef, Fill, SealedKey, StoredFill
 from swellchart.account.store import PostgresAccountStore
 from swellchart.account.sync_store import PostgresAccountSyncStore
@@ -559,3 +559,19 @@ def test_after_a_reconnect_each_plan_is_offered_its_own_fills(rig: Rig) -> None:
     assert data is not None
     offered = {m.plan.id: [p.fill.exec_id for p in m.fills] for m in matches(data)}
     assert offered == {first: ["a"], second: ["b"]}
+
+
+def test_fills_said_to_be_nobodys_are_read_again_and_can_be_confirmed(rig: Rig) -> None:
+    plan_id = rig.plan(rig.alice)
+    rig.fills(rig.alice, worked_example())
+    rig.confirm(rig.alice, ENTRY, None)
+    data = rig.matching.read(rig.alice.id)
+    assert data is not None
+    found, unplanned = matches_and_unplanned(data)
+    assert [m.plan.id for m in found] == []
+    [item] = unplanned
+    assert ([p.fill.exec_id for p in item.fills], item.other_plans) == (ENTRY, (plan_id,))
+    assert item.exit_price == 100_000.0
+    plan, _ = rig.confirm(rig.alice, ENTRY, plan_id, item.exit_price, exit_fills=EXIT)
+    assert plan.status is PlanStatus.CLOSED
+    assert rig.plans.matched_risk(rig.alice.id) == 0  # closed: it left the guard

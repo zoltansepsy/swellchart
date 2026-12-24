@@ -27,7 +27,8 @@ from swellchart.api.app import create_app
 from swellchart.domain import AccountReason, AccountStatus, FillKind, FillSide, MarginMode, Side
 from swellchart.env import Env, WorkerSecrets
 from tests.account_fakes import MemoryAccountStore, connection
-from tests.conftest import ADMIN_ID, TRADER_ID, Headers
+from tests.account_figure_fakes import synced
+from tests.conftest import ADMIN_ID, TRADER_ID, Headers, MemoryUserSettingsStore
 
 KEY = "TESTKEY0000000001"
 SECRET = "TESTSECRET000000000000000000000001"
@@ -58,6 +59,21 @@ def test_nothing_connected(client: TestClient, store: MemoryAccountStore, trader
         "available": True,
         "worker_ips": ["203.0.113.7"],
         "connection": None,
+        "figures": {
+            "equity_source": "manual",
+            "equity_usd": None,
+            "equity_problem": "no_manual_figure",
+            "equity_message": "No account equity: set it in Settings",
+            "manual_equity_usd": None,
+            "bybit_equity_usd": None,
+            "bybit_equity_read_at": None,
+            "bybit_equity_old": False,
+            "fee_per_side": 0.0005,
+            "fee_source": "default",
+            "fee_read_at": None,
+            "fee_old": False,
+        },
+        "as_of": "2026-12-23T10:00:00Z",
     }
     assert client.get("/positions", headers=trader).json() == {"positions": []}
     assert client.get("/executions", headers=trader).json() == {"executions": [], "next": None}
@@ -411,3 +427,53 @@ def test_no_response_has_a_key_field(client: TestClient) -> None:
     assert "read_only" in fields  # the walk reaches the nested models
     forbidden = re.compile(r"api_?key$|secret|seal|cipher|key_version|uid|digest")
     assert not sorted(f for f in fields if forbidden.search(f))
+
+
+def test_the_figures_in_force_and_both_equity_figures(
+    client: TestClient,
+    store: MemoryAccountStore,
+    trader: Headers,
+    user_store: MemoryUserSettingsStore,
+) -> None:
+    user_store.overrides[TRADER_ID] = {"risk": {"account_equity_usd": 15_000}}
+    read = NOW - timedelta(minutes=16)
+    store.connections[TRADER_ID] = synced(read)
+    found = client.get("/account", headers=trader).json()
+    assert found["as_of"] == "2026-12-23T10:00:00Z"
+    assert found["figures"] == {
+        "equity_source": "manual",
+        "equity_usd": 15_000.0,
+        "equity_problem": None,
+        "equity_message": None,
+        "manual_equity_usd": 15_000.0,
+        "bybit_equity_usd": 20_000.0,
+        "bybit_equity_read_at": "2026-12-23T09:44:00Z",
+        "bybit_equity_old": True,
+        "fee_per_side": 0.00055,
+        "fee_source": "account",
+        "fee_read_at": "2026-12-23T09:44:00Z",
+        "fee_old": False,
+    }
+    response = client.put("/settings", headers=trader, json={"risk": {"equity_source": "bybit"}})
+    assert response.status_code == 200, response.text
+    figures = client.get("/account", headers=trader).json()["figures"]
+    assert (figures["equity_source"], figures["equity_usd"], figures["manual_equity_usd"]) == (
+        "bybit",
+        20_000.0,
+        15_000.0,
+    )
+
+
+def test_an_old_fee_is_marked_and_the_message_is_for_the_member(
+    client: TestClient, store: MemoryAccountStore, trader: Headers
+) -> None:
+    store.connections[TRADER_ID] = synced(datetime(2026, 12, 20, tzinfo=UTC))
+    figures = client.get("/account", headers=trader).json()["figures"]
+    assert figures["fee_old"] is True
+    assert figures["equity_message"] == "No account equity: set it in Settings"
+    sized = client.post(
+        "/sizing", headers=trader, json={"side": "long", "entry": 95_000, "stop": 93_000}
+    )
+    assert sized.json()["detail"]["message"] == (
+        "No account equity: set it in Settings or send equity_usd"
+    )

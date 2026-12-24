@@ -240,6 +240,7 @@ class StoredConnection:
     last_sync_at: datetime | None
     failing_since: datetime | None
     snapshot: Snapshot | None
+    state_read_at: datetime | None = None  # when the stored positions were read
 
 
 @dataclass(frozen=True, slots=True)

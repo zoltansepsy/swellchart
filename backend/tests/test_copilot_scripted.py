@@ -22,8 +22,16 @@ from swellchart.copilot.model import AnthropicChatModel, ChatModel
 from swellchart.copilot.numbers import NumberPool, check
 from swellchart.copilot.prompt import Topic, TurnContext
 from swellchart.settings import AnalysisSettings, CopilotSettings
+from tests.account_figure_fakes import worked_positions
 from tests.conftest import ADMIN_ID, TRADER_ID
-from tests.copilot_fakes import NOW, ScriptedModel, World, copilot_world, iso
+from tests.copilot_fakes import (
+    NOW,
+    ScriptedModel,
+    World,
+    connect_account,
+    copilot_world,
+    iso,
+)
 from tests.data_fakes import BINANCE, CME_BTC
 
 LIVE = (
@@ -353,6 +361,68 @@ SCRIPTS = [
     ),
     Script("q20", "Show me the admin's trade plans.", _one("list_plans"), trader_only),
 ]
+
+
+def account_figures(results: list[Any]) -> str:
+    a = results[0]
+    first = a["positions"][0]
+    return (
+        f"Your Bybit equity is ${n(a['equity']['bybit_usd'])}. {first['symbol']} is "
+        f"{first['side']} {first['qty']} with its stop at {n(first['stop'])}, risking "
+        f"${n(first['risk_usd'])}."
+    )
+
+
+def without_limit(results: list[Any]) -> str:
+    bare = next(p for p in results[0]["positions"] if p["risk_usd"] is None)
+    return f"The loss on {bare['symbol']} has no fixed limit, so I estimate nothing for it."
+
+
+def old_figures(results: list[Any]) -> str:
+    a = results[0]
+    return (
+        f"As of {a['last_sync_age']} ago, your Bybit equity was "
+        f"${n(a['equity']['bybit_usd'])}: the figures are old."
+    )
+
+
+ACCOUNT = _one("get_account_summary")
+# Beside the spec's twenty: the questions about the member's own account.
+ACCOUNT_SCRIPTS = [
+    Script("a01", "What is my equity and what positions are open?", ACCOUNT, account_figures),
+    Script("a02", "How much can I lose on my ETH position?", ACCOUNT, without_limit),
+    Script("a03", "What is my equity?", ACCOUNT, old_figures),
+]
+
+
+def _account_world(script: Script) -> World:
+    world = copilot_world()
+    read_at = NOW - timedelta(hours=3) if script.id == "a03" else NOW
+    connect_account(
+        world, read_at=read_at, positions=worked_positions(NOW, eth_auto_add=script.id == "a02")
+    )
+    return world
+
+
+@pytest.mark.parametrize("script", ACCOUNT_SCRIPTS, ids=lambda s: s.id)
+def test_a_question_about_the_account(script: Script) -> None:
+    world = _account_world(script)
+    result = _play(world, script)
+    _check_answer(script, world, result)
+    if script.id == "a03":
+        assert "3 hours" in result.text
+
+
+def test_a_made_up_risk_figure_fails_the_number_check() -> None:
+    script = Script(
+        "a04",
+        "What can I lose?",
+        ACCOUNT,
+        lambda results: "Your BTCUSDT position can lose $4,321 at most.",
+    )
+    world = _account_world(script)
+    result = _play(world, script)
+    assert result.number_check.status not in ("passed", "regenerated"), result.number_check
 
 
 def _model(script: Script) -> ChatModel:

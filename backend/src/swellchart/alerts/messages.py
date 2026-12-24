@@ -137,6 +137,7 @@ def new_plan(market: Instrument, p: PlanBrief, tz: ZoneInfo, now: datetime) -> T
         else "",
         "Entry already reached." if p.armed_on_creation else "",
         "Counter-trend." if p.counter_trend else "",
+        p.old_equity or "",
     )
 
 

@@ -29,6 +29,8 @@ from swellchart.domain import (
     TradeOutcome,
 )
 from swellchart.settings import AnalysisSettings, BacktestSettings
+from tests.account_fakes import MemoryAccountStore
+from tests.account_figure_fakes import connect, synced
 from tests.backtest_fakes import MemoryBacktestStore, MemoryCoverageReader, month_spans
 from tests.conftest import (
     ADMIN_ID,
@@ -157,6 +159,43 @@ def test_the_bodys_equity_wins_and_one_is_needed(
     response = client.post("/backtests", json={"equity_usd": 2_500}, headers=trader)
     assert response.status_code == 202
     assert store.runs[1].user_settings["risk"]["account_equity_usd"] == 2_500
+
+
+def test_a_bybit_members_figures_are_frozen_in_the_snapshot(
+    client: TestClient,
+    store: MemoryBacktestStore,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    trader: Headers,
+) -> None:
+    user_store.overrides[TRADER_ID] = {
+        "risk": {"account_equity_usd": 10_000, "equity_source": "bybit"}
+    }
+    assert client.post("/backtests", json={}, headers=trader).status_code == 422
+    read = datetime(2026, 12, 20, 9, 55, tzinfo=UTC)
+    connect(account_store, TRADER_ID, synced(read))
+    assert client.post("/backtests", json={}, headers=trader).status_code == 202
+    run = store.runs[1]
+    risk = run.user_settings["risk"]
+    assert (risk["equity_source"], risk["account_equity_usd"], risk["fee_per_side"]) == (
+        "manual",
+        20_000,
+        0.00055,
+    )
+    assert run.equity_usd == 20_000
+    assert (run.request["equity_source"], run.request["fee_source"]) == ("bybit", "account")
+    assert run.request["equity_read_at"] == read.isoformat()
+    # The member sees it, on the run and in the list.
+    shown = client.get("/backtests/1", headers=trader).json()
+    (listed,) = client.get("/backtests", headers=trader).json()["runs"]
+    for found in (shown, listed):
+        assert (found["equity_source"], found["fee_source"]) == ("bybit", "account")
+        assert datetime.fromisoformat(found["equity_read_at"]) == read
+    # A run from before these were stored.
+    for key in ("equity_source", "equity_read_at", "fee_source"):
+        del store.runs[1].request[key]
+    old = client.get("/backtests/1", headers=trader).json()
+    assert (old["equity_source"], old["equity_read_at"], old["fee_source"]) == (None, None, None)
 
 
 @pytest.mark.parametrize(

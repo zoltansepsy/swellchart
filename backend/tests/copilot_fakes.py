@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
+from swellchart.account.model import StoredPosition
 from swellchart.api.gaps import StatsCache
 from swellchart.copilot.model import ModelReply, ModelRequest, Usage
 from swellchart.copilot.tools import CopilotData, ToolBox, ToolContext
@@ -23,6 +24,8 @@ from swellchart.waves.nest_store import MemoryNestReader
 from swellchart.waves.position import Zone
 from swellchart.waves.refs import ConfluenceRef, GapRef
 from swellchart.waves.store import MemoryScenarioStore
+from tests.account_fakes import MemoryAccountStore
+from tests.account_figure_fakes import connect, synced, worked_positions
 from tests.conftest import (
     ADMIN_ID,
     TRADER_ID,
@@ -201,6 +204,7 @@ def copilot_world() -> World:
         stats_cache=StatsCache(),
         now=NOW,
         as_of=MemoryAsOfReader(scenarios),
+        account=MemoryAccountStore(),
     )
     return World(
         data=data,
@@ -287,3 +291,18 @@ class ScriptedModel:
 
 def iso(at: datetime) -> str:
     return at.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def connect_account(
+    world: World,
+    *,
+    read_at: datetime = NOW,
+    positions: Sequence[StoredPosition] | None = None,
+    **changed: Any,
+) -> None:
+    """The trader's synced Bybit account, with a labelled key."""
+    store = world.data.account
+    assert isinstance(store, MemoryAccountStore)
+    found = synced(read_at, label="my secret label", read_only=True, ip_bound=True, **changed)
+    held_ = worked_positions(read_at) if positions is None else positions
+    connect(store, TRADER_ID, found, held_)

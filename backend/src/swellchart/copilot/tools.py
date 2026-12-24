@@ -18,9 +18,13 @@ from typing import Any, Literal, Self
 from fastapi import HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from swellchart.account.freshness import sync_is_stale
+from swellchart.account.risk import risk_of
+from swellchart.account.store import AccountReader
+from swellchart.api.account import connection_out, figures_out
 from swellchart.api.analysis import analysis_summary
 from swellchart.api.gaps import StatsCache, gap_stats, list_gaps
-from swellchart.api.plans import PlanOut, get_plan, list_plans
+from swellchart.api.plans import PlanOut, get_plan, list_plans, member_live, portfolio_out
 from swellchart.api.scenarios import get_scenario, list_scenarios
 from swellchart.api.sizing import SizingIn, get_funding_rate, get_perp_spec, sizing
 from swellchart.calibration.serve import NO_CALIBRATION, Calibrator
@@ -65,6 +69,7 @@ class CopilotData:
     stats_cache: StatsCache
     now: datetime
     as_of: AsOfReader  # the analysis summary takes one, for replays the copilot does not ask
+    account: AccountReader
     calibrator: Calibrator = NO_CALIBRATION
 
 
@@ -111,6 +116,10 @@ class GapStatsIn(InstrumentIn):
 
 class PlanIdIn(_In):
     id: int = Field(ge=1)
+
+
+class NoIn(_In):
+    pass
 
 
 class ListPlansIn(_In):
@@ -273,6 +282,15 @@ TOOL_PARAMS: list[dict[str, Any]] = [
             "range": _object({"start": _STRING, "end": _STRING}, []),
         },
         ["instrument", "timeframe"],
+    ),
+    _tool(
+        "get_account_summary",
+        "The asking user's own Bybit account as last synced, read-only: equity (the Bybit figure "
+        "and their own), margin mode, fee tier, open positions with what each can lose, and the "
+        "portfolio guard. Other users' accounts are never available. When old is true, say how "
+        "old the figures are.",
+        {},
+        [],
     ),
     _tool(
         "compute_sizing",
@@ -486,7 +504,13 @@ def _near_levels(plan: PlanOut) -> PlanOut:
 def _plan(ctx: ToolContext, i: PlanIdIn) -> object:
     d = ctx.data
     out = get_plan(
-        member=ctx.member, plans=d.plans, now=d.now, calibrator=d.calibrator, plan_id=i.id
+        member=ctx.member,
+        plans=d.plans,
+        users=d.users,
+        accounts=d.account,
+        now=d.now,
+        calibrator=d.calibrator,
+        plan_id=i.id,
     )
     return _with_cme_delay(ctx, _near_levels(out))
 
@@ -497,6 +521,7 @@ def _plans(ctx: ToolContext, i: ListPlansIn) -> object:
         member=ctx.member,
         plans=d.plans,
         users=d.users,
+        accounts=d.account,
         market=d.market,
         now=d.now,
         calibrator=d.calibrator,
@@ -574,9 +599,100 @@ def _sizing(ctx: ToolContext, i: SizingToolIn) -> object:
         member=ctx.member,
         body=body,
         store=ctx.data.users,
+        accounts=ctx.data.account,
         spec=get_perp_spec(facts),
         live_funding=get_funding_rate(facts),
+        now=ctx.data.now,
     )
+
+
+def _account(ctx: ToolContext, i: NoIn) -> object:
+    """What GET /account, GET /positions and the portfolio of GET /plans answer, without the key,
+    its checks and label, the worker's addresses, ids and the coin list."""
+    d = ctx.data
+    user_id = ctx.member.user_id
+    live = member_live(d.users, d.account, user_id, d.now)
+    figs = figures_out(live)
+    if live.connection is None:
+        return {
+            "connected": False,
+            "equity": {
+                "in_use": figs.equity_source,
+                "in_use_usd": figs.equity_usd,
+                "problem": figs.equity_message,
+                "manual_usd": figs.manual_equity_usd,
+            },
+            "note": "No Bybit account is connected.",
+        }
+    found = connection_out(live.connection, d.now)
+    portfolio = portfolio_out(d.plans, user_id, live)
+    age = None
+    if found.last_sync_at is not None:
+        age = _duration(max(0, int((d.now - found.last_sync_at).total_seconds())))
+    equity_age = None
+    if figs.bybit_equity_read_at is not None:
+        equity_age = _duration(max(0, int((d.now - figs.bybit_equity_read_at).total_seconds())))
+    positions = []
+    for p in live.positions:
+        risk = risk_of(p, live)
+        positions.append(
+            {
+                "symbol": p.symbol,
+                "side": p.side.value,
+                "qty": float(p.qty),
+                "entry_price": float(p.entry_price),
+                "mark_price": _float(p.mark_price),
+                "liquidation_price": _float(p.liq_price),
+                "leverage": _float(p.leverage),
+                "margin_usd": _float(p.margin),
+                "unrealised_pnl_usd": _float(p.unrealised_pnl),
+                "stop": _float(p.stop),
+                "stop_covers_all": p.stop_qty is not None and p.stop_qty >= p.qty,
+                "take_profit": _float(p.take_profit),
+                "trailing_stop_distance": _float(p.trailing_stop),
+                "auto_add_margin": p.auto_add_margin,
+                "risk_usd": risk.usd,
+                "risk_basis": risk.basis.value,
+            }
+        )
+    fees = found.fees
+    return {
+        "connected": True,
+        "status": found.status.value,
+        "old": sync_is_stale(found.status, found.last_sync_at, d.now) or portfolio.positions_old,
+        "last_sync_at": None
+        if found.last_sync_at is None
+        else found.last_sync_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        "last_sync_age": age,
+        "equity": {
+            "in_use": figs.equity_source,
+            "in_use_usd": figs.equity_usd,
+            "problem": figs.equity_message,
+            "bybit_usd": figs.bybit_equity_usd,
+            "manual_usd": figs.manual_equity_usd,
+            "bybit_age": equity_age,
+        },
+        "margin_mode": None if found.margin_mode is None else found.margin_mode.value,
+        "fees": {
+            "maker_pct": None if fees is None else fees.maker,
+            "taker_pct": None if fees is None else fees.taker,
+            "in_use_pct": figs.fee_per_side,
+        },
+        "positions": positions,
+        "portfolio": {
+            "plans_risk_usd": portfolio.risk_usd,
+            "positions_risk_usd": portfolio.positions_risk_usd,
+            "total_risk_usd": portfolio.total_risk_usd,
+            "total_risk_pct": portfolio.total_risk_pct,
+            "limit_pct": portfolio.limit,
+            "unlimited": portfolio.unlimited,
+            "warning": portfolio.warning,
+        },
+    }
+
+
+def _float(value: object) -> float | None:
+    return None if value is None else float(str(value))
 
 
 _TOOLS: dict[str, tuple[type[BaseModel], Callable[[ToolContext, Any], object]]] = {
@@ -588,6 +704,7 @@ _TOOLS: dict[str, tuple[type[BaseModel], Callable[[ToolContext, Any], object]]] 
     "get_trade_plan": (PlanIdIn, _plan),
     "list_plans": (ListPlansIn, _plans),
     "get_candles": (CandlesIn, _candles),
+    "get_account_summary": (NoIn, _account),
     "compute_sizing": (SizingToolIn, _sizing),
 }
 

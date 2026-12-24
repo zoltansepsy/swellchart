@@ -7,14 +7,35 @@ answers 404 exactly as an unknown id does. Analysis, not advice: nothing here pl
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 from pydantic import ValidationError as PydanticValidationError
 
+from swellchart.account.freshness import is_old
+from swellchart.account.live import LiveAccount, read_live
+from swellchart.account.plan_checks import (
+    TakenPlans,
+    covers_all,
+    plan_position,
+    plan_warnings,
+    positions_read_at,
+    sharing,
+    stop_differs,
+)
+from swellchart.account.risk import RiskBasis, positions_usd, risk_of
+from swellchart.account.store import AccountReader, get_account_store
 from swellchart.api.auth import UserDep
 from swellchart.api.calibrated import CalibratorDep
 from swellchart.api.gaps import NowDep
@@ -54,6 +75,7 @@ DEFAULT_LIMIT, MAX_LIMIT = 50, 200
 PlanStoreDep = Annotated[PlanStore, Depends(get_plan_store)]
 UserStoreDep = Annotated[UserSettingsStore, Depends(get_user_settings_store)]
 MarketReaderDep = Annotated[MarketReader, Depends(get_market_reader)]
+AccountReaderDep = Annotated[AccountReader, Depends(get_account_store)]
 
 
 class PricePairOut(BaseModel):
@@ -147,6 +169,60 @@ class JournalOut(BaseModel):
     from_fills: bool = False  # written by confirming a match, see /matches
 
 
+class PlanPositionOut(BaseModel):
+    """The member's open position on a taken plan's instrument and side."""
+
+    symbol: str
+    position_idx: int
+    side: Side
+    qty: float
+    entry_price: float
+    stop: float | None
+    stop_covers_all: bool
+    stop_differs: Literal["closer", "further"] | None  # from the plan's stop
+    liq_price: float | None
+    auto_add_margin: bool
+    risk_usd: float | None  # what it can lose; null: no fixed limit
+    risk_basis: RiskBasis = Field(
+        description="What risk_usd is measured to. margin: at least that much, since margin added "
+        "by hand may be missing."
+    )
+    read_at: datetime
+    old: bool
+    shared_with: list[int] = Field(
+        description="The member's other taken plans on the same position."
+    )
+
+
+def _position_out(
+    plan: StoredPlan, live: LiveAccount, shared: Sequence[StoredPlan]
+) -> PlanPositionOut | None:
+    p = plan_position(plan, live)
+    if p is None or plan not in shared:
+        return None
+    risk = risk_of(p, live)
+    differs = stop_differs(plan, p, shared)
+    read_at = live.connection.state_read_at if live.connection is not None else None
+    read_at = read_at or p.read_at
+    return PlanPositionOut(
+        symbol=p.symbol,
+        position_idx=p.position_idx,
+        side=p.side,
+        qty=float(p.qty),
+        entry_price=float(p.entry_price),
+        stop=None if p.stop is None else float(p.stop),
+        stop_covers_all=covers_all(p),
+        stop_differs=None if differs is None else differs[0],
+        liq_price=None if p.liq_price is None else float(p.liq_price),
+        auto_add_margin=p.auto_add_margin,
+        risk_usd=risk.usd,
+        risk_basis=risk.basis,
+        read_at=read_at,
+        old=is_old(read_at, live.now),
+        shared_with=sorted(s.id for s in shared if s.id != plan.id),
+    )
+
+
 def _pair_out(p: Price2) -> PricePairOut:
     return PricePairOut(perp=p.perp, spot=p.spot)
 
@@ -202,6 +278,7 @@ class PlanOut(BaseModel):
     status_changed_at: datetime | None
     status_reason: str | None
     journal: list[JournalOut]
+    position: PlanPositionOut | None = None  # taken plans only
 
     @classmethod
     def of(
@@ -211,7 +288,11 @@ class PlanOut(BaseModel):
         calibrated: CalibratedLikelihood | None = None,
         *,
         now: datetime,
+        live: LiveAccount,
+        taken: TakenPlans,
     ) -> PlanOut:
+        """`taken` is read when there is a position."""
+        shared = sharing(plan, live, taken)
         d = draft_now(plan, now)  # a moving entry's figures are those of the bar in question
         ref = d.scenario
         zone = d.entry.zone
@@ -270,7 +351,10 @@ class PlanOut(BaseModel):
                     "limits": [SizingLimit(x) for x in d.sizing.limits],
                 }
             ),
-            warnings=[PlanWarningOut(code=w.code, message=w.message) for w in d.warnings],
+            warnings=[
+                PlanWarningOut(code=w.code, message=w.message)
+                for w in (*d.warnings, *plan_warnings(plan, live, shared))
+            ],
             hints=management_hints(
                 d.side,
                 moving=d.entry.moving is not None and plan.status is PlanStatus.PROPOSED,
@@ -294,15 +378,37 @@ class PlanOut(BaseModel):
                 )
                 for j in journal
             ],
+            position=_position_out(plan, live, shared),
         )
 
 
+class PositionRiskOut(BaseModel):
+    symbol: str
+    instrument: str | None
+    position_idx: int
+    side: Side
+    qty: float
+    risk_usd: float | None  # null: no fixed limit
+    basis: RiskBasis
+
+
 class PortfolioOut(BaseModel):
-    equity_usd: float | None
+    equity_usd: float | None  # in force: the member's own, or their Bybit account's
     risk_usd: float  # armed and taken plans
     risk_pct: float | None
     limit: float
-    warning: str | None
+    warning: str | None  # about `total_risk_usd`
+    equity_source: Literal["manual", "bybit"]
+    equity_read_at: AwareDatetime | None
+    equity_old: bool
+    matched_risk_usd: float  # part of risk_usd, measured by the positions instead
+    positions_risk_usd: float | None  # null: no fixed limit
+    total_risk_usd: float | None  # risk_usd - matched_risk_usd + positions_risk_usd
+    total_risk_pct: float | None  # a fraction of equity
+    unlimited: bool
+    positions: list[PositionRiskOut]
+    positions_read_at: AwareDatetime | None
+    positions_old: bool
 
 
 class PlanListOut(BaseModel):
@@ -333,16 +439,101 @@ class JournalIn(BaseModel):
         return self
 
 
-def member_settings(store: UserSettingsStore, user_id: UUID) -> UserSettings:
+def member_live(
+    users: UserSettingsStore, accounts: AccountReader, user_id: UUID, now: datetime
+) -> LiveAccount:
+    """The member's figures in force and positions; stored settings that no longer validate count
+    as the defaults."""
+    overrides = users.load_overrides(user_id)
     try:
-        return UserSettings.from_overrides(store.load_overrides(user_id))
+        risk = UserSettings.from_overrides(overrides).risk
     except PydanticValidationError:
-        return UserSettings()
+        risk, overrides = UserSettings().risk, {}
+    return read_live(accounts, user_id, risk, overrides, now)
 
 
-def member_guard(settings: UserSettings) -> Guard | None:
-    equity = settings.risk.account_equity_usd
-    return Guard(equity, settings.risk.portfolio_risk_warning) if equity is not None else None
+def member_guard(live: LiveAccount) -> Guard:
+    return Guard(
+        live.figures.equity.usd, live.figures.risk.portfolio_risk_warning, positions_usd(live)
+    )
+
+
+def taken_plans(plans: PlanStore, user_id: UUID, live: LiveAccount) -> TakenPlans:
+    """Which plans can share a position; read only when there is one."""
+    if not live.positions:
+        return TakenPlans()
+    taken = plans.list_plans(
+        user_id, statuses=[PlanStatus.TAKEN], instrument_id=None, tf=None, limit=MAX_LIMIT
+    )
+    return TakenPlans(taken, plans.plans_with_fills(user_id))
+
+
+def _names(symbols: list[str]) -> str:
+    return symbols[0] if len(symbols) == 1 else f"{', '.join(symbols[:-1])} and {symbols[-1]}"
+
+
+def portfolio_out(plans: PlanStore, user_id: UUID, live: LiveAccount) -> PortfolioOut:
+    """The portfolio guard: plans, and open positions in place of the taken plans matched with
+    them."""
+    equity = live.figures.equity
+    limit = live.figures.risk.portfolio_risk_warning
+    risk_usd = plans.portfolio_risk(user_id)
+    matched = plans.matched_risk(user_id)
+    risks = [(p, risk_of(p, live)) for p in live.positions]
+    positions = positions_usd(live)
+    total = None if positions is None else risk_usd - matched + positions
+    # A position measured by its margin can lose more: margin added by hand may be missing from it.
+    lower = any(r.basis is RiskBasis.MARGIN for _, r in risks)
+    warning: str | None = None
+    if total is None:
+        unlimited = sorted({p.symbol for p, r in risks if r.usd is None})
+        warning = (
+            f"The loss on {_names(unlimited)} has no fixed limit: no stop closes the whole position"
+        )
+        # The plans can be over the limit by themselves: say that too.
+        if equity.usd is not None:
+            alone = portfolio_guard([risk_usd], equity.usd, limit=limit)
+            if alone is not None:
+                warning = f"{warning}. {alone.message}"
+    elif equity.usd is not None:
+        with_positions = bool(risks) or matched > 0
+        what = "Open positions and plans" if with_positions else "Armed and taken plans"
+        found = portfolio_guard([total], equity.usd, limit=limit, what=what, at_least=lower)
+        warning = None if found is None else found.message
+    old = positions_read_at(live)
+    if warning is not None and risks and old is not None:
+        warning = f"{warning}. Positions as read on {old}"
+    connection = live.connection
+    read_at = None if connection is None else connection.state_read_at
+    return PortfolioOut(
+        equity_usd=equity.usd,
+        risk_usd=risk_usd,
+        risk_pct=risk_usd / equity.usd if equity.usd is not None else None,
+        limit=limit,
+        warning=warning,
+        equity_source=equity.source,
+        equity_read_at=equity.read_at,
+        equity_old=equity.old,
+        matched_risk_usd=matched,
+        positions_risk_usd=positions,
+        total_risk_usd=total,
+        total_risk_pct=total / equity.usd if total is not None and equity.usd else None,
+        unlimited=positions is None,
+        positions=[
+            PositionRiskOut(
+                symbol=p.symbol,
+                instrument=p.instrument,
+                position_idx=p.position_idx,
+                side=p.side,
+                qty=float(p.qty),
+                risk_usd=r.usd,
+                basis=r.basis,
+            )
+            for p, r in risks
+        ],
+        positions_read_at=read_at,
+        positions_old=connection is not None and is_old(read_at, live.now),
+    )
 
 
 def _not_found() -> HTTPException:
@@ -353,14 +544,19 @@ def one_plan(
     plans: PlanStore,
     user_id: UUID,
     plan: StoredPlan | None,
-    now: datetime,
+    live: LiveAccount,
     calibrator: Calibrator,
+    taken: TakenPlans | None = None,
 ) -> PlanOut:
     if plan is None:
         raise _not_found()
     journal = plans.journal(user_id, [plan.id])[plan.id]
+    if taken is None:
+        taken = taken_plans(plans, user_id, live)
     # The figure is that of the plan as it was made, also when its entry has moved since.
-    return PlanOut.of(plan, journal, calibrator.for_plan(plan.draft), now=now)
+    return PlanOut.of(
+        plan, journal, calibrator.for_plan(plan.draft), now=live.now, live=live, taken=taken
+    )
 
 
 @router.get("/plans")
@@ -368,6 +564,7 @@ def list_plans(
     member: UserDep,
     plans: PlanStoreDep,
     users: UserStoreDep,
+    accounts: AccountReaderDep,
     market: MarketReaderDep,
     now: NowDep,
     calibrator: CalibratorDep,
@@ -391,31 +588,39 @@ def list_plans(
         user_id, statuses=status_, instrument_id=instrument_id, tf=tf, limit=limit
     )
     journals = plans.journal(user_id, [p.id for p in stored])
-    settings = member_settings(users, user_id)
-    equity = settings.risk.account_equity_usd
-    risk_usd = plans.portfolio_risk(user_id)
-    limit_ = settings.risk.portfolio_risk_warning
-    warning = portfolio_guard([risk_usd], equity, limit=limit_) if equity is not None else None
+    live = member_live(users, accounts, user_id, now)
+    taken = taken_plans(plans, user_id, live)
     return PlanListOut(
         plans=[
-            PlanOut.of(p, journals.get(p.id, []), calibrator.for_plan(p.draft), now=now)
+            PlanOut.of(
+                p,
+                journals.get(p.id, []),
+                calibrator.for_plan(p.draft),
+                now=now,
+                live=live,
+                taken=taken,
+            )
             for p in stored
         ],
-        portfolio=PortfolioOut(
-            equity_usd=equity,
-            risk_usd=risk_usd,
-            risk_pct=risk_usd / equity if equity is not None else None,
-            limit=limit_,
-            warning=warning.message if warning is not None else None,
-        ),
+        portfolio=portfolio_out(plans, user_id, live),
     )
 
 
 @router.get("/plans/{plan_id}")
 def get_plan(
-    member: UserDep, plans: PlanStoreDep, now: NowDep, calibrator: CalibratorDep, plan_id: int
+    member: UserDep,
+    plans: PlanStoreDep,
+    users: UserStoreDep,
+    accounts: AccountReaderDep,
+    now: NowDep,
+    calibrator: CalibratorDep,
+    plan_id: int,
 ) -> PlanOut:
-    return one_plan(plans, member.user_id, plans.get(member.user_id, plan_id), now, calibrator)
+    plan = plans.get(member.user_id, plan_id)
+    if plan is None:
+        raise _not_found()
+    live = member_live(users, accounts, member.user_id, now)
+    return one_plan(plans, member.user_id, plan, live, calibrator)
 
 
 @router.post("/plans/{plan_id}/dismiss")
@@ -423,17 +628,18 @@ def dismiss_plan(
     member: UserDep,
     plans: PlanStoreDep,
     users: UserStoreDep,
+    accounts: AccountReaderDep,
     now: NowDep,
     calibrator: CalibratorDep,
     plan_id: int,
 ) -> PlanOut:
     """Dismiss a proposed or armed plan; it is never proposed again."""
-    guard = member_guard(member_settings(users, member.user_id))
+    live = member_live(users, accounts, member.user_id, now)
     try:
-        plan = plans.dismiss(member.user_id, plan_id, guard)
+        plan = plans.dismiss(member.user_id, plan_id, member_guard(live))
     except PlanConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, exc.message) from exc
-    return one_plan(plans, member.user_id, plan, now, calibrator)
+    return one_plan(plans, member.user_id, plan, live, calibrator)
 
 
 @router.post("/plans/{plan_id}/journal")
@@ -441,6 +647,7 @@ def journal_plan(
     member: UserDep,
     plans: PlanStoreDep,
     users: UserStoreDep,
+    accounts: AccountReaderDep,
     now: NowDep,
     calibrator: CalibratorDep,
     plan_id: int,
@@ -453,7 +660,7 @@ def journal_plan(
     `key` is made by the browser, one per entry: a repeat stores nothing and returns the plan. It is
     a query parameter because `JournalIn` forbids unknown fields: a key in the body would make the
     previous API, which still runs for minutes beside a newer web app, refuse every entry."""
-    guard = member_guard(member_settings(users, member.user_id))
+    live = member_live(users, accounts, member.user_id, now)
     try:
         plan = plans.add_journal(
             member.user_id,
@@ -462,9 +669,9 @@ def journal_plan(
             fill_price=body.fill_price,
             exit_price=body.exit_price,
             notes=body.notes or None,
-            guard=guard,
+            guard=member_guard(live),
             key=key,
         )
     except PlanConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, exc.message) from exc
-    return one_plan(plans, member.user_id, plan, now, calibrator)
+    return one_plan(plans, member.user_id, plan, live, calibrator)

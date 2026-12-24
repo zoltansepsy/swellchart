@@ -17,19 +17,26 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from swellchart.account.freshness import sync_is_stale
 from swellchart.account.match_store import MatchStore, get_match_store
-from swellchart.account.matching import Match, MatchState, UnknownPlan, matches
+from swellchart.account.matching import (
+    Match,
+    MatchState,
+    UnknownPlan,
+    Unplanned,
+    matches_and_unplanned,
+)
 from swellchart.account.trades import Part
 from swellchart.api.auth import UserDep
 from swellchart.api.calibrated import CalibratorDep
 from swellchart.api.gaps import NowDep
 from swellchart.api.plans import (
     NO_NUL,
+    AccountReaderDep,
     Notes,
     PlanOut,
     PlanStoreDep,
     UserStoreDep,
     member_guard,
-    member_settings,
+    member_live,
     one_plan,
 )
 from swellchart.domain import Side
@@ -48,9 +55,13 @@ class FillOut(BaseModel):
     qty: float  # how much of the fill opened, or closed, this trade
     price: float
     ts: AwareDatetime
+    linked: bool = Field(
+        description="Already stored as part of this match: the fill is linked to its plan. "
+        "False for every fill of a match without a plan."
+    )
 
     @classmethod
-    def of(cls, p: Part) -> FillOut:
+    def of(cls, p: Part, plan_id: int | None) -> FillOut:
         f = p.fill
         return cls(
             exec_id=f.exec_id,
@@ -58,11 +69,12 @@ class FillOut(BaseModel):
             qty=float(p.qty),
             price=float(f.price),
             ts=f.ts,
+            linked=plan_id is not None and f.trade_plan_id == plan_id,
         )
 
 
 class MatchOut(BaseModel):
-    plan_id: int
+    plan_id: int | None  # null: a `none` entry
     state: MatchState
     instrument: str
     side: Side
@@ -74,7 +86,8 @@ class MatchOut(BaseModel):
     exit_price: float | None  # null: still open, or its fills are not complete yet
     closed_at: AwareDatetime | None
     notes: str | None
-    other_plans: list[int]  # that these fills could belong to as well, best first
+    # The plans these fills could belong to as well, best first; in `none`, those they can go to.
+    other_plans: list[int]
 
     @classmethod
     def of(cls, m: Match) -> MatchOut:
@@ -84,8 +97,8 @@ class MatchOut(BaseModel):
             instrument=m.plan.draft.instrument,
             side=m.plan.draft.side,
             qty=float(sum(p.qty for p in m.fills)),
-            fills=[FillOut.of(p) for p in m.fills],
-            exit_fills=[FillOut.of(p) for p in m.exit_fills],
+            fills=[FillOut.of(p, m.plan.id) for p in m.fills],
+            exit_fills=[FillOut.of(p, m.plan.id) for p in m.exit_fills],
             opened_at=m.fills[0].fill.ts,
             fill_price=m.fill_price,
             exit_price=m.exit_price,
@@ -94,9 +107,32 @@ class MatchOut(BaseModel):
             other_plans=list(m.other_plans),
         )
 
+    @classmethod
+    def unplanned(cls, u: Unplanned, instrument: str) -> MatchOut:
+        return cls(
+            plan_id=None,
+            state=MatchState.NONE,
+            instrument=instrument,
+            side=u.side,
+            qty=float(sum(p.qty for p in u.fills)),
+            fills=[FillOut.of(p, None) for p in u.fills],
+            exit_fills=[FillOut.of(p, None) for p in u.exit_fills],
+            opened_at=u.fills[0].fill.ts,
+            fill_price=u.fill_price,
+            exit_price=u.exit_price,
+            closed_at=u.closed_at,
+            notes=None,
+            other_plans=list(u.other_plans),
+        )
+
 
 class MatchesOut(BaseModel):
     matches: list[MatchOut]  # newest first
+    none: list[MatchOut] = Field(
+        description="Fills the member said belong to none of their plans, one entry per trade "
+        "(plan_id null, state none), newest first, at most 20, only those a plan in other_plans "
+        "can still take: confirm them with POST /matches to correct it."
+    )
     # Fills are read up to here; one Bybit lists up to an hour late can still be added before it.
     complete_to: AwareDatetime | None
     stale: bool  # the sync is not working; false without an account
@@ -135,9 +171,12 @@ def list_matches(member: UserDep, store: MatchStoreDep, now: NowDep) -> MatchesO
     """The caller's trades that belong to their plans, proposed and confirmed. Reads only."""
     data = store.read(member.user_id)
     if data is None:
-        return MatchesOut(matches=[], complete_to=None, stale=False)
+        return MatchesOut(matches=[], none=[], complete_to=None, stale=False)
+    found, unplanned = matches_and_unplanned(data)
+    instruments = {p.draft.instrument_id: p.draft.instrument for p in data.plans}
     return MatchesOut(
-        matches=[MatchOut.of(m) for m in matches(data)],
+        matches=[MatchOut.of(m) for m in found],
+        none=[MatchOut.unplanned(u, instruments[u.instrument_id]) for u in unplanned],
         complete_to=data.fills_through,
         stale=sync_is_stale(data.status, data.last_sync_at, now),
     )
@@ -149,6 +188,7 @@ def set_match(
     store: MatchStoreDep,
     plans: PlanStoreDep,
     users: UserStoreDep,
+    accounts: AccountReaderDep,
     now: NowDep,
     calibrator: CalibratorDep,
     body: MatchIn,
@@ -157,7 +197,7 @@ def set_match(
     member's plans. The plan's fills become exactly those named; sending the same again changes
     nothing."""
     user_id = member.user_id
-    guard = member_guard(member_settings(users, user_id))
+    live = member_live(users, accounts, user_id, now)
     try:
         changed = store.set_match(
             user_id,
@@ -168,7 +208,7 @@ def set_match(
             exit_price=body.exit_price,
             notes=body.notes or None,
             now=now,
-            guard=guard,
+            guard=member_guard(live),
         )
     except UnknownPlan as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Plan not found") from exc
@@ -178,6 +218,6 @@ def set_match(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Fill not found")
     plan, left = changed
     return MatchChangedOut(
-        plan=None if plan is None else one_plan(plans, user_id, plan, now, calibrator),
-        left=None if left is None else one_plan(plans, user_id, left, now, calibrator),
+        plan=None if plan is None else one_plan(plans, user_id, plan, live, calibrator),
+        left=None if left is None else one_plan(plans, user_id, left, live, calibrator),
     )
