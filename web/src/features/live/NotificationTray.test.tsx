@@ -1,17 +1,25 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NotificationTray } from '@/features/live/NotificationTray'
 import { MatchDialogHost } from '@/features/matches/MatchDialogHost'
 import { events, resetStores } from '@/test/fixtures'
-import { match, seedMatches } from '@/test/matchFixtures'
+import { match, matchList, seedMatches } from '@/test/matchFixtures'
+import { firstCheck } from '@/test/accountFixtures'
+import { fakeApi } from '@/test/fakeApi'
+import { useAccount } from '@/features/account/queries'
 import { Providers } from '@/test/Providers'
 import { useLive } from '@/stores/live'
 import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
 
+vi.mock('@/lib/supabase', () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
+}))
+
 beforeEach(resetStores)
+afterEach(() => vi.unstubAllGlobals())
 
 const tray = () =>
   render(
@@ -137,5 +145,31 @@ describe('NotificationTray: trades to confirm', () => {
     withMatches([])
     await userEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
     expect(screen.getByText('Nothing new')).toBeInTheDocument()
+  })
+})
+
+describe('NotificationTray: a key of another Bybit user', () => {
+  it('forgets the old account’s trades at once', async () => {
+    let matches = [match()]
+    fakeApi({
+      'GET /matches': () => [200, matchList(matches)],
+      'GET /account': () => {
+        matches = []
+        return [200, firstCheck()]
+      },
+    })
+    function Status() {
+      const account = useAccount()
+      return <button onClick={() => void account.refetch()}>read the account</button>
+    }
+    render(
+      <Providers seed={(c) => seedMatches(c, [match()])}>
+        <NotificationTray />
+        <Status />
+      </Providers>,
+    )
+    await screen.findByRole('button', { name: 'Notifications, 1 trade to confirm' })
+    await userEvent.click(screen.getByRole('button', { name: 'read the account' }))
+    expect(await screen.findByRole('button', { name: 'Notifications' })).toBeInTheDocument()
   })
 })

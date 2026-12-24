@@ -145,7 +145,7 @@ describe('a status without a full sync', () => {
     const { client, result } = hook(() => useAccount())
     client.setQueryData(accountKeys.positions, { positions: [] })
     client.setQueryData(accountKeys.fills, page([1], null))
-    client.setQueryData(queryKeys.matches, { matches: [] })
+    client.setQueryData(queryKeys.matches, { matches: [{}], none: [] })
     await act(() => result.current.refetch())
     expect(client.getQueryData(accountKeys.positions)).toBeUndefined()
     expect(client.getQueryData(accountKeys.fills)).toBeUndefined()

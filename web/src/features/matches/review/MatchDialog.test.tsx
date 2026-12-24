@@ -7,9 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BottomSheet } from '@/components/BottomSheet'
 import { accountKeys } from '@/features/account/queries'
 import { MatchDialogHost } from '@/features/matches/MatchDialogHost'
+// The host loads it lazily: loaded here, the first test does not wait for that on a busy machine.
+import '@/features/matches/review/MatchDialog'
 import { matchKeys } from '@/features/matches/queries'
 import { planKeys } from '@/features/plans/api'
 import type { Match, MatchChanged, Matches } from '@/lib/matches'
+import type { Journal } from '@/lib/plans'
 import { queryKeys } from '@/lib/queryKeys'
 import { fakeApi, type FakeResponse } from '@/test/fakeApi'
 import { member, resetStores } from '@/test/fixtures'
@@ -47,7 +50,7 @@ let client: QueryClient
 
 interface Server {
   post?: FakeResponse | (() => Promise<FakeResponse>)
-  list?: () => Match[]
+  list?: () => Match[] | Promise<Match[]>
 }
 
 /** The dialog open on `open`, the list holding `list`. */
@@ -58,7 +61,7 @@ async function show(
   wrap = (node: React.ReactNode) => node,
 ) {
   const calls = fakeApi({
-    'GET /matches': () => [200, matchList(later ? later() : list)],
+    'GET /matches': async () => [200, matchList(later ? await later() : list)],
     'POST /matches': typeof post === 'function' ? post : () => post,
     'GET /plans/101': [200, fixturePlan()],
     'GET /plans/103': [200, fixtureTakenPlan()],
@@ -302,7 +305,15 @@ describe('MatchDialog', () => {
   })
 
   it('offers to change what was saved: after a confirm', async () => {
-    const { posts } = await show(twoOrders())
+    // The server holds what was sent.
+    let list: Match[] = [twoOrders()]
+    const { posts } = await show(twoOrders(), list, {
+      post: async () => {
+        list = [confirmedMatch({ plan_id: 101, notes: null, fill_price: 101_279.167 })]
+        return [200, changed(101)]
+      },
+      list: () => list,
+    })
     await user().click(button('Confirm'))
     expect(await screen.findByRole('heading', { name: 'Saved' })).toHaveFocus()
     expect(screen.getByRole('dialog')).toHaveTextContent(
@@ -319,14 +330,22 @@ describe('MatchDialog', () => {
 
   it('offers to change what was saved: after a move', async () => {
     const open = confirmedMatch({ other_plans: [104] })
-    const { posts } = await show(open, [open], {
-      post: [
-        200,
-        {
-          plan: fixturePlan({ id: 104, status: 'taken' }),
-          left: fixturePlan({ id: 103, status: 'proposed' }),
-        },
-      ],
+    let list: Match[] = [open]
+    let plan = 103
+    const { posts } = await show(open, list, {
+      post: async () => {
+        plan = plan === 103 ? 104 : 103
+        list = [{ ...open, plan_id: plan, other_plans: [plan === 104 ? 103 : 104] }]
+        list[0]!.fill_price = 101_279.167
+        return [
+          200,
+          {
+            plan: fixturePlan({ id: plan, status: 'taken' }),
+            left: fixturePlan({ id: plan === 104 ? 103 : 104, status: 'proposed' }),
+          },
+        ]
+      },
+      list: () => list,
     })
     await user().click(await screen.findByRole('radio', { name: /#104/ }))
     await user().click(button('Save the change'))
@@ -481,6 +500,281 @@ describe('MatchDialog', () => {
     })
   })
 
+  /** Lets a request that should not be made be made. */
+  const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 20)))
+  const send = () => fireEvent.submit(document.querySelector('form')!)
+  const arrive = (matches: Match[]) =>
+    act(() => void client.setQueryData(matchKeys.list, matchList(matches)))
+  const elsewhere = () => confirmedMatch({ plan_id: 104, fills: firstOrder(true), notes: 'Phone' })
+  const journal = (over: Partial<Journal> = {}): Journal => ({
+    id: 9,
+    taken: true,
+    fill_price: 101_000,
+    exit_price: null,
+    notes: null,
+    created_at: '2026-12-21T14:00:00Z',
+    from_fills: true,
+    ...over,
+  })
+
+  describe('a trade stored elsewhere for another plan', () => {
+    const blocked = async (posts: () => unknown[]) => {
+      expect(await screen.findByText(/changed elsewhere meanwhile/)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Confirm|None of|Remove|Save/ })).toBeNull()
+      send()
+      await settle()
+      expect(posts()).toHaveLength(0)
+    }
+
+    it('is not confirmed over', async () => {
+      const { posts } = await show(match())
+      arrive([elsewhere()])
+      await blocked(posts)
+    })
+
+    it('is not taken away by "none of my plans"', async () => {
+      const { dialog, posts } = await show(match())
+      await user().click(radio('None of my plans'))
+      arrive([elsewhere()])
+      await blocked(posts)
+      expect(dialog).not.toHaveTextContent('No journal changes')
+    })
+
+    it('is noticed by a copy without a plan', async () => {
+      const { posts } = await show(match({ plan_id: null, state: 'none' }), [])
+      await user().click(radio('None of my plans'))
+      arrive([elsewhere()])
+      await blocked(posts)
+    })
+  })
+
+  it('keeps the edited prices of a match that moves to another plan', async () => {
+    const open = confirmedMatch({ other_plans: [104], fill_price: 101_000, exit_price: 103_500 })
+    const { dialog, posts } = await show(open, [open], { post: [200, changed(104)] })
+    await user().click(await screen.findByRole('radio', { name: /#104/ }))
+    expect(entry().value).toBe('101000')
+    expect(screen.getByLabelText('Exit price')).toHaveValue('103500')
+    expect(dialog).not.toHaveTextContent('Confirming deletes')
+    await user().click(button('Save the change'))
+    await screen.findByRole('heading', { name: 'Saved' })
+    expect(posts()[0]).toMatchObject({ plan_id: 104, fill_price: 101_000, exit_price: 103_500 })
+  })
+
+  it('says which prices go when the other plan has its own', async () => {
+    const open = confirmedMatch({ other_plans: [104], fill_price: 101_111, exit_price: 103_500 })
+    const { dialog } = await show(open)
+    act(() =>
+      client.setQueryData(
+        planKeys.one('104'),
+        fixturePlan({ id: 104, journal: [journal({ exit_price: 102_000 })] }),
+      ),
+    )
+    await user().click(await screen.findByRole('radio', { name: /#104/ }))
+    await waitFor(() => expect(entry().value).toBe('101000'))
+    expect(dialog).toHaveTextContent(
+      'deletes from plan #103’s journal:entry price 101,111.0exit price 103,500.0',
+    )
+  })
+
+  it('takes the other plan’s notes from the list, not from an older copy of the plan', async () => {
+    const open = match({ fills: [secondOrder()], other_plans: [104] })
+    const theirs = confirmedMatch({ plan_id: 104, fills: firstOrder(true), notes: 'New' })
+    await show(open, [open, theirs])
+    act(() =>
+      client.setQueryData(
+        planKeys.one('104'),
+        fixturePlan({ id: 104, journal: [journal({ notes: 'Old' })] }),
+      ),
+    )
+    await user().click(await screen.findByRole('radio', { name: /#104/ }))
+    expect(screen.getByLabelText('Notes')).toHaveValue('New')
+  })
+
+  it.each([
+    ['notes', { notes: 'Edited' }],
+    ['price', { fill_price: 100_500 }],
+  ])('reads again when the chosen plan’s %s change elsewhere', async (_, change) => {
+    const open = match({ fills: [secondOrder()], other_plans: [104] })
+    const theirs = confirmedMatch({ plan_id: 104, fills: firstOrder(true), notes: 'Theirs' })
+    const { posts } = await show(open, [open, theirs])
+    await user().click(await screen.findByRole('radio', { name: /#104/ }))
+    arrive([open, { ...theirs, ...change }])
+    expect(await screen.findByText(/changed elsewhere meanwhile/)).toBeInTheDocument()
+    send()
+    await settle()
+    expect(posts()).toEqual([])
+  })
+
+  it.each([
+    ['notes', { notes: 'Edited' }],
+    ['entry price', { fill_price: 100_500 }],
+  ])('reads again when the match’s own %s changed elsewhere', async (_, change) => {
+    const open = confirmedMatch()
+    const { posts } = await show(open)
+    arrive([{ ...open, ...change }])
+    expect(await screen.findByText(/changed elsewhere meanwhile/)).toBeInTheDocument()
+    send()
+    await settle()
+    expect(posts()).toEqual([])
+  })
+
+  it('goes on saying which notes are replaced while the member types', async () => {
+    const phone = 'x'.repeat(1_500)
+    const open = match()
+    let list: Match[] = [open]
+    const { dialog } = await show(open, list, {
+      post: [409, { detail: 'No.' }],
+      list: () => list,
+    })
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'y'.repeat(600) } })
+    list = [confirmedMatch({ plan_id: 101, fills: firstOrder(true), notes: phone })]
+    await user().click(button('Confirm'))
+    await user().click(await screen.findByRole('button', { name: 'Show what is known now' }))
+    await screen.findByRole('heading', { name: 'Change this match' })
+    expect(dialog).toHaveTextContent(phone)
+    await user().type(screen.getByLabelText('Notes'), 'z')
+    expect(dialog).toHaveTextContent(phone)
+  })
+
+  it('takes no typing while the list is read again', async () => {
+    let read: () => void = () => {}
+    let slow = false
+    await show(match(), [match()], {
+      post: [409, { detail: 'No.' }],
+      list: () =>
+        slow ? new Promise<Match[]>((done) => (read = () => done([match()]))) : [match()],
+    })
+    await user().type(screen.getByLabelText('Notes'), 'first')
+    await user().click(button('Confirm'))
+    const again = await screen.findByRole('button', { name: 'Show what is known now' })
+    slow = true
+    await user().click(again)
+    expect(screen.getByLabelText('Notes')).toHaveAttribute('readonly')
+    await user().type(screen.getByLabelText('Notes'), ' second')
+    expect(screen.getByLabelText('Notes')).toHaveValue('first')
+    act(() => read())
+    await waitFor(() => expect(screen.getByLabelText('Notes')).not.toHaveAttribute('readonly'))
+  })
+
+  it('goes on knowing its own save after the member types', async () => {
+    let list: Match[] = [match()]
+    await show(match(), list, {
+      post: async () => {
+        list = [match({ state: 'confirmed', fills: firstOrder(true) })]
+        return [503, { detail: 'down' }]
+      },
+      list: () => list,
+    })
+    await user().click(button('Confirm'))
+    expect(await screen.findByText('This was saved.')).toBeInTheDocument()
+    await user().type(screen.getByLabelText('Notes'), 'x')
+    expect(screen.getByText('This was saved.')).toBeInTheDocument()
+    expect(screen.queryByText(/changed elsewhere/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Confirm|Save/ })).not.toBeInTheDocument()
+  })
+
+  it('knows "none of my plans" was saved from the list of trades without a plan', async () => {
+    let saved = false
+    fakeApi({
+      'GET /matches': () => [
+        200,
+        saved
+          ? { ...matchList([]), none: [match({ plan_id: null, state: 'none' })] }
+          : matchList([match()]),
+      ],
+      'POST /matches': () => {
+        saved = true
+        return [503, { detail: 'down' }]
+      },
+      'GET /plans/101': [200, fixturePlan()],
+    })
+    render(
+      <Providers
+        seed={(c) => {
+          seedPlanQueries(c, { plans: plans() })
+          seedMatches(c, [match()])
+        }}
+      >
+        <MatchDialogHost />
+      </Providers>,
+    )
+    act(() => useMatchReview.getState().open(match()))
+    await user().click(await screen.findByRole('radio', { name: 'None of my plans' }))
+    await user().click(button('None of my plans'))
+    expect(await screen.findByText('This was saved.')).toBeInTheDocument()
+    expect(screen.queryByText(/changed elsewhere|may have been saved/)).not.toBeInTheDocument()
+  })
+
+  it('asks for a plan again when it could not be read, and sends nothing until then', async () => {
+    const open = match({ plan_id: 110 })
+    let reads = 0
+    const calls = fakeApi({
+      'GET /matches': [200, matchList([open])],
+      'GET /plans/110': () => {
+        reads += 1
+        return [503, { detail: 'down' }]
+      },
+    })
+    let held!: QueryClient
+    const client_isIdle = () => held.isFetching() === 0
+    render(
+      <Providers
+        seed={(c) => {
+          held = c
+          seedMatches(c, [open])
+        }}
+      >
+        <MatchDialogHost />
+      </Providers>,
+    )
+    act(() => useMatchReview.getState().open(open))
+    await screen.findByRole('dialog')
+    // The query retries once by itself.
+    await waitFor(() => expect(reads).toBeGreaterThan(0))
+    await waitFor(() => expect(client_isIdle()).toBe(true))
+    const before = reads
+    await user().click(button('Confirm'))
+    expect(screen.getByRole('alert')).toHaveTextContent('Plan #110 is not loaded yet.')
+    await waitFor(() => expect(reads).toBeGreaterThan(before))
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  describe('after "none of my plans" and "Change this"', () => {
+    const undo = async (second: FakeResponse) => {
+      let list: Match[] = [match()]
+      let posted = 0
+      const shown = await show(match(), list, {
+        post: async () => {
+          posted += 1
+          if (posted > 1) return second
+          list = []
+          return [200, { plan: null, left: null }]
+        },
+        list: () => list,
+      })
+      await user().type(screen.getByLabelText('Notes'), 'Kept')
+      await user().click(radio('None of my plans'))
+      await user().click(button('None of my plans'))
+      await user().click(await screen.findByRole('button', { name: 'Change this' }))
+      await user().click(radio(/#101/))
+      return shown
+    }
+
+    it('still holds what was typed', async () => {
+      await undo([200, changed(101)])
+      expect(screen.getByLabelText('Notes')).toHaveValue('Kept')
+    })
+
+    it('can be tried again after a refusal', async () => {
+      await undo([409, { detail: 'This plan is already closed in its journal' }])
+      await user().click(button('Confirm'))
+      await user().click(await screen.findByRole('button', { name: 'Show what is known now' }))
+      await screen.findByRole('heading', { name: 'Choose a plan for this trade' })
+      expect(radio(/#101/)).not.toBeChecked()
+      expect(button('Confirm')).toBeInTheDocument()
+    })
+  })
+
   it('keeps the notes of a match that joins a plan with none', async () => {
     const open = confirmedMatch({ other_plans: [104], notes: 'Mine' })
     const { posts } = await show(open, [open], { post: [200, changed(104)] })
@@ -519,7 +813,7 @@ describe('MatchDialog', () => {
     const { dialog } = await show(open, [open, theirs])
     await user().click(await screen.findByRole('radio', { name: /#104/ }))
     expect(screen.getByLabelText('Notes')).toHaveValue(mine)
-    expect(dialog).toHaveTextContent('Confirming replaces these notes of plan #104:')
+    expect(dialog).toHaveTextContent('Confirming replaces in plan #104’s journal:')
     expect(dialog).toHaveTextContent(long)
   })
 
@@ -530,9 +824,10 @@ describe('MatchDialog', () => {
     const { dialog, posts } = await show(open, [open, theirs], { post: [200, changed(104)] })
     await user().click(await screen.findByRole('radio', { name: /#104/ }))
     expect(dialog).toHaveTextContent('It already holds 2 other fills of this trade.')
+    const more = matchFill({ exec_id: 'm', order_id: 'o-4' })
     const later = updateMatch({
       plan_id: 104,
-      fills: [...firstOrder(true), matchFill({ exec_id: 'm', order_id: 'o-4', linked: true })],
+      fills: [...firstOrder(true), offered, more],
       notes: null,
     })
     act(() => void client.setQueryData(matchKeys.list, matchList([open, later])))
@@ -590,7 +885,7 @@ describe('MatchDialog', () => {
     it('starts from the stored prices, and says what they are', async () => {
       const { dialog, posts } = await open()
       expect(screen.getByLabelText('Exit price')).toHaveValue('103500')
-      expect(dialog).toHaveTextContent('Your journal says 101,000.0')
+      expect(dialog).not.toHaveTextContent('Confirming replaces')
       expect(dialog).toHaveTextContent('will be marked closed')
       await user().click(button('Confirm'))
       await screen.findByRole('heading', { name: 'Saved' })
@@ -604,7 +899,7 @@ describe('MatchDialog', () => {
     it('says so before the stored exit price goes', async () => {
       const { dialog, posts } = await open()
       await user().clear(screen.getByLabelText('Exit price'))
-      expect(dialog).toHaveTextContent('Confirming removes the exit price 103,500.0')
+      expect(dialog).toHaveTextContent('replaces in plan #101’s journal:exit price 103,500.0')
       await user().click(button('Confirm'))
       await screen.findByRole('heading', { name: 'Saved' })
       expect(posts()[0]).toMatchObject({ exit_price: null })

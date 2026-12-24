@@ -6,6 +6,7 @@ import {
   draftFor,
   fieldText,
   matchBody,
+  notesFor,
   ordersOf,
   removesMatch,
   savedMatch,
@@ -13,6 +14,7 @@ import {
   tickedOrders,
   withSaved,
 } from '@/features/matches/review/draft'
+import { effectText } from './messages'
 import type { Match, MatchFill } from '@/lib/matches'
 import {
   closedMatch,
@@ -63,10 +65,14 @@ describe('draftFor', () => {
     expect(d.fillPrice).toBeCloseTo(101_218.75, 6)
   })
 
-  it('keeps an edited stored price while all of its fills are named', () => {
+  it('keeps an edited stored price while all of its fills are named, also for another plan', () => {
     const m = confirmedMatch({ fill_price: 101_000 })
     expect(draftFor(m, 103, none, [m]).fillPrice).toBe(101_000)
-    expect(draftFor(m, 104, none, [m]).fillPrice).toBeCloseTo(101_279.1667, 3)
+    expect(draftFor(m, 104, none, [m]).fillPrice).toBe(101_000)
+    expect(draftFor(m, 104, new Set(['o-2']), [m]).fillPrice).toBe(101_000)
+    // A proposal stores nothing, so there is nothing to carry over.
+    const offered = twoOrders({ fill_price: 101_000 })
+    expect(draftFor(offered, 104, none, [offered]).fillPrice).toBeCloseTo(101_279.1667, 3)
   })
 
   it('keeps a stored exit price without exit fills', () => {
@@ -165,6 +171,23 @@ describe('changesSince', () => {
   })
 })
 
+describe('changesSince: what a member stored', () => {
+  it('counts a price only where the fills are the same', () => {
+    const opened = closedMatch()
+    expect(changesSince(opened, [{ ...opened, exit_price: 103_000 }]).edited).toBe(true)
+    // A closing fill Bybit lists late moves the average by itself.
+    const late = { ...opened, exit_fills: [exitFill(), exitFill({ exec_id: 'y' })] }
+    expect(changesSince(opened, [{ ...late, exit_price: 103_000 }]).edited).toBe(false)
+  })
+})
+
+describe('notesFor', () => {
+  it('does not say a text twice', () => {
+    const typed = { text: 'Typed', from: 104, theirs: '' }
+    expect(notesFor(match(), 101, 'Theirs\n\nTyped', typed)).toBe('Theirs\n\nTyped')
+  })
+})
+
 describe('savedMatch', () => {
   const save = (m: Match, choice: number | null, fillPrice = 101_279.167) => {
     const d = draftFor(m, choice, none, [m])
@@ -228,5 +251,14 @@ describe('withSaved', () => {
       notes: '',
     })
     expect(withSaved([open, other], gone, 105)).toEqual([])
+  })
+})
+
+describe('effectText', () => {
+  it('does not say a closed plan will be marked closed', () => {
+    const m = closedMatch()
+    const draft = draftFor(m, 103, none, [m])
+    expect(effectText(m, draft, 103, 'closed')).toBe('Plan #103’s journal will hold these prices.')
+    expect(effectText(m, draft, 103, 'taken')).toContain('will be marked closed')
   })
 })

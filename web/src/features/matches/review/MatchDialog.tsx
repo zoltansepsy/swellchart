@@ -104,7 +104,8 @@ function Review({
         setForm((f) => ({
           match: result.saved,
           version: f.version + 1,
-          typed: {},
+          // "None of my plans" sent nothing of what was typed.
+          typed: result.sent.plan_id === null ? result.typed : {},
           declined: result.declined,
         }))
         setResult(null)

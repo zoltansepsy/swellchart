@@ -27,26 +27,28 @@ import {
   parsePrice,
   priceProblem,
 } from '@/features/plans/format'
+import { ApiError } from '@/lib/api'
 import type { Match, MatchChanged, MatchIn, Matches } from '@/lib/matches'
 import {
   average,
   canLeaveOut,
   changesSince,
+  check,
   draftFor,
   fieldText,
-  heldBy,
-  isStored,
   latestOf,
   matchBody,
   notesFor,
   orderProblem,
   ordersOf,
+  prefill,
   removesMatch,
   savedMatch,
   shownPrice,
+  storedFor,
+  storedOf,
   tickedOrders,
   toggleOrder,
-  wasSaved,
   type Choice,
   type TypedNotes,
 } from './draft'
@@ -75,6 +77,8 @@ export interface Saved {
   sent: MatchIn
   /** The fills offered that the member left out. */
   declined: ReadonlySet<string>
+  /** What was typed: "none of my plans" sends none of it. */
+  typed: Typed
 }
 
 export interface Typed {
@@ -121,6 +125,7 @@ export function MatchForm({
   const instruments = useInstruments().data
   const { data } = useMatches({ watch: true })
   const all = data?.matches ?? []
+  const none = data?.none ?? []
   const set = useSetMatch()
 
   const [chosen, setChosen] = useState<Choice | undefined>(match.plan_id ?? undefined)
@@ -135,53 +140,66 @@ export function MatchForm({
   } | null>(null)
   // `isPending` arrives a render late, so a double click would send twice: this is set at once.
   const inFlight = useRef(false)
+  // While the list is read again, what is typed would be lost.
+  const [reading, setReading] = useState(false)
 
   const choice: Choice = chosen ?? null
   const draft = draftFor(match, choice, leftOut, heldCopy ? [heldCopy] : [])
   const ticked = tickedOrders(match, choice, leftOut)
-  const picked = usePlan(choice === null ? null : String(choice)).plan
+  const lookup = usePlan(choice === null ? null : String(choice))
+  const picked = lookup.plan
+  const own = usePlan(match.plan_id === null ? null : String(match.plan_id)).plan
+  const plan = (id: number) => (id === choice ? picked : id === match.plan_id ? own : undefined)
   const decimals = decimalsOf(match.instrument, instruments)
   const symbol = symbolOfMatch(match)
   const price = (value: number) => formatExactPrice(shownPrice(value, decimals), decimals)
   const asField = (value: number) => fieldText(shownPrice(value, decimals))
 
-  // What the chosen plan's journal holds from fills. It may have been edited.
-  const stored = picked?.journal.find((j) => j.from_fills)
-  // An entry whose fills are gone (the account was connected again) is kept as it is written.
-  const lost = !!stored && !draft.held && !(isStored(match) && choice === match.plan_id)
-  const fillDefault = (lost ? stored.fill_price : null) ?? draft.fillPrice
-  const storedExit = stored?.exit_price ?? null
-  const exitDefault = lost ? (storedExit ?? draft.exitPrice) : (draft.exitPrice ?? storedExit)
-
-  const fillText = typed.fill ?? asField(fillDefault)
-  const exitText = typed.exit ?? (exitDefault === null ? '' : asField(exitDefault))
+  const stored = choice === null ? null : storedOf(choice, all, picked)
+  const start = prefill(match, choice, draft, stored)
+  const fillText = typed.fill ?? asField(start.fill)
+  const exitText = typed.exit ?? (start.exit === null ? '' : asField(start.exit))
   // With no exit at Bybit, the field may be emptied: the journal then loses its price.
-  const exitDropped = draft.exit.length === 0 && storedExit !== null && exitText.trim() === ''
-  const showExit = draft.exit.length > 0 || exitDefault !== null
-  const sending = { ...draft, fillPrice: fillDefault, exitPrice: exitDropped ? null : exitDefault }
-  const theirs =
-    (choice === match.plan_id
-      ? match.notes
-      : (stored?.notes ?? heldBy(match, choice, all)?.notes)) ?? ''
-  const { text: notes, replaced } = notesFor(match, choice, theirs, typed.notes)
-  const closedByHand =
-    picked?.journal.some((j) => j.taken && !j.from_fills && j.exit_price !== null) ?? false
+  const exitDropped = draft.exit.length === 0 && exitText.trim() === ''
+  const showExit = draft.exit.length > 0 || start.exit !== null
+  const sending = { ...draft, fillPrice: start.fill, exitPrice: exitDropped ? null : start.exit }
+  const theirs = (choice === match.plan_id ? match.notes : stored?.notes) ?? ''
+  const notes = notesFor(match, choice, theirs, typed.notes)
+  const { block, losses } = check({
+    match,
+    choice: chosen,
+    draft,
+    all: data ? all : [match],
+    none,
+    plan,
+    heldAt: heldCopy,
+    sentBefore: set.isPending ? null : sentCopy,
+    form: {
+      fillPrice: parsePrice(fillText) ?? NaN,
+      exitPrice: showExit && !exitDropped ? parsePrice(exitText) : null,
+      notes: notes.trim(),
+    },
+    decimals,
+  })
+  const closedByHand = block === 'closedByHand'
+  // Sending would overwrite what is stored: it is read first.
+  const unread = block === 'saved' || block === 'changed'
 
   const pending = set.isPending
+  const busy = pending || reading
   const dirty =
     chosen !== (match.plan_id ?? undefined) || leftOut.size > 0 || Object.keys(typed).length > 0
   useLayoutEffect(() => {
-    guardRef.current = { busy: pending, dirty }
-  }, [guardRef, pending, dirty])
+    guardRef.current = { busy, dirty }
+  }, [guardRef, busy, dirty])
   // Not a layout effect: the opener has to be remembered before the focus moves in.
   useEffect(() => titleRef.current?.focus(), [titleRef])
 
   const failure = set.error ? failureOf(set.error) : null
-  const latest = latestOf(match, all)
-  const changes = !pending && data && failure?.next !== 'refresh' ? changesSince(match, all) : null
-  // The answer got lost, but the list shows it arrived.
-  const arrivedSaved = !!set.error && sentCopy !== null && wasSaved(match, sentCopy, all)
-  const stale = arrivedSaved || !!changes?.edited || !!changes?.gone
+  // A "none" copy can be corrected although no list holds it any more.
+  const latest = latestOf(match, all, none) ?? (match.state === 'none' ? match : null)
+  const changes = !busy && data && failure?.next !== 'refresh' ? changesSince(match, all) : null
+  const stale = unread || !!changes?.gone
   const arrived = changes?.fills.filter((f) => !declined.has(f.exec_id)) ?? []
   const leftBefore = changes?.fills.filter((f) => declined.has(f.exec_id)) ?? []
 
@@ -199,11 +217,17 @@ export function MatchForm({
       else setLeftOut(next.leftOut)
     })
 
-  const showKnown = async () => {
+  const showKnown = async (keep: Typed) => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setReading(true)
     await client.refetchQueries({ queryKey: matchKeys.list })
-    const list = client.getQueryData<Matches>(matchKeys.list)?.matches ?? []
-    const next = latestOf(match, list)
-    if (next) onRestart(next, typed)
+    inFlight.current = false
+    setReading(false)
+    const list = client.getQueryData<Matches>(matchKeys.list)
+    const next =
+      latestOf(match, list?.matches ?? [], list?.none) ?? (match.state === 'none' ? match : null)
+    if (next) onRestart(next, keep)
     else onClose()
   }
 
@@ -218,8 +242,7 @@ export function MatchForm({
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (inFlight.current || failure?.next === 'close' || failure?.next === 'refresh') return
-    // Sending would overwrite what was stored meanwhile: it is read first.
-    if (arrivedSaved || changes?.edited) return
+    if (unread) return
     if (chosen === undefined) {
       setProblem({ field: 'plan', message: 'Choose a plan.' })
       return
@@ -235,6 +258,7 @@ export function MatchForm({
       if (closedByHand) return
       // Without the plan it is not known what confirming would replace.
       if (!picked) {
+        lookup.retry()
         setProblem({ field: 'plan', message: `Plan #${chosen} is not loaded yet. Try again.` })
         return
       }
@@ -259,7 +283,11 @@ export function MatchForm({
     set.mutate(
       { body: sent, saved },
       {
-        onSuccess: (answer) => onSaved({ answer, saved, sent, declined: unticked }),
+        onSuccess: (answer) => onSaved({ answer, saved, sent, declined: unticked, typed }),
+        // A refusal is a clear answer: nothing was stored.
+        onError: (error) => {
+          if (error instanceof ApiError && error.status < 500) setSentCopy(null)
+        },
         onSettled: () => {
           inFlight.current = false
           guardRef.current = { busy: false, dirty }
@@ -268,17 +296,9 @@ export function MatchForm({
     )
   }
 
-  const field = (
-    kind: 'fill' | 'exit',
-    label: string,
-    text: string,
-    fills: Match['fills'],
-    journal: number | null | undefined,
-  ) => {
-    const same = journal != null && (parsePrice(text) === journal || text === asField(journal))
-    const agrees =
-      same && (fills.length === 0 || asField(average(fills)) === asField(journal as number))
+  const field = (kind: 'fill' | 'exit', label: string, text: string, fills: Match['fills']) => {
     const error = problem?.field === kind ? problem.message : null
+    const hint = fills.length > 0 || kind === 'exit'
     return (
       <div className="flex flex-col gap-1">
         <Label htmlFor={`${id}-${kind}`}>{label}</Label>
@@ -288,31 +308,22 @@ export function MatchForm({
           autoComplete="off"
           className="price"
           value={text}
-          readOnly={pending}
+          readOnly={busy}
           onChange={(e) => edit(() => setTyped((t) => ({ ...t, [kind]: e.target.value })))}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${id}-${kind}-error` : `${id}-${kind}-hint`}
         />
-        <div id={`${id}-${kind}-hint`} className="text-xs text-muted-foreground">
-          {fills.length > 0 && (
-            <p>
-              Average of these fills: <span className="price">{price(average(fills))}</span>
-            </p>
-          )}
-          {kind === 'exit' && fills.length === 0 && <p>No exit price from Bybit yet.</p>}
-          {journal != null && !agrees && !(kind === 'exit' && exitDropped) && (
-            <p>
-              Your journal says <span className="price">{price(journal)}</span>
-              {!same && '. Confirming replaces it.'}
-            </p>
-          )}
-          {kind === 'exit' && exitDropped && (
-            <p className="text-warning">
-              Confirming removes the exit price <span className="price">{price(storedExit!)}</span>{' '}
-              from your journal.
-            </p>
-          )}
-        </div>
+        {hint && (
+          <p id={`${id}-${kind}-hint`} className="text-xs text-muted-foreground">
+            {fills.length > 0 ? (
+              <>
+                Average of these fills: <span className="price">{price(average(fills))}</span>
+              </>
+            ) : (
+              'No exit price from Bybit yet.'
+            )}
+          </p>
+        )}
         {error && (
           <p id={`${id}-${kind}-error`} role="alert" className="text-xs text-destructive">
             {error}
@@ -340,7 +351,7 @@ export function MatchForm({
   return (
     <form
       noValidate
-      data-busy={pending || undefined}
+      data-busy={busy || undefined}
       className="flex flex-col gap-3"
       onSubmit={submit}
     >
@@ -354,7 +365,7 @@ export function MatchForm({
       {(stale || (changes && (changes.fills.length > 0 || changes.closed))) && (
         <div role="status" className="flex flex-col items-start gap-1 text-sm text-warning">
           <p>
-            {arrivedSaved
+            {block === 'saved'
               ? 'This was saved.'
               : stale
                 ? 'This trade was changed elsewhere meanwhile.'
@@ -370,7 +381,7 @@ export function MatchForm({
               size="sm"
               variant="outline"
               onClick={() => {
-                if (stale) return onRestart(latest, typed)
+                if (stale) return void showKnown(typed)
                 // The button goes away with what it said.
                 titleRef.current?.focus()
                 onUpdate(latest)
@@ -395,7 +406,7 @@ export function MatchForm({
         decimals={decimals}
         markNew={match.state === 'update'}
         ticked={canLeaveOut(match) ? ticked : undefined}
-        busy={pending}
+        busy={busy}
         onToggle={toggle}
       />
       {canLeaveOut(match) && (groupText || leftOutText) && (
@@ -436,11 +447,11 @@ export function MatchForm({
         suggested={match.state === 'proposed'}
         decimals={decimals}
         choice={chosen}
-        busy={pending}
+        busy={busy}
         onChoose={(next) =>
           edit(() => {
             setChosen(next)
-            setHeldCopy(heldBy(match, next, all))
+            setHeldCopy(storedFor(match, next, all))
           })
         }
       />
@@ -451,6 +462,7 @@ export function MatchForm({
       )}
       <p role="status" className="text-sm">
         {chosen !== undefined &&
+          !unread &&
           (chosen !== null && closedByHand
             ? closedByHandText(chosen)
             : effectText(match, sending, chosen, picked?.status))}
@@ -458,15 +470,15 @@ export function MatchForm({
 
       {chosen !== null && chosen !== undefined && !closedByHand && (
         <>
-          {field('fill', 'Entry price', fillText, draft.entry, stored?.fill_price)}
-          {showExit && field('exit', 'Exit price', exitText, draft.exit, storedExit)}
+          {field('fill', 'Entry price', fillText, draft.entry)}
+          {showExit && field('exit', 'Exit price', exitText, draft.exit)}
           <div className="flex flex-col gap-1">
             <Label htmlFor={`${id}-notes`}>Notes</Label>
             <Textarea
               id={`${id}-notes`}
               maxLength={NOTES_MAX}
               value={notes}
-              readOnly={pending}
+              readOnly={busy}
               onChange={(e) =>
                 edit(() =>
                   setTyped((t) => ({
@@ -480,14 +492,6 @@ export function MatchForm({
             <p id={`${id}-notes-hint`} className="text-xs text-muted-foreground">
               Optional · {(NOTES_MAX - notes.length).toLocaleString('en-US')} characters left
             </p>
-            {replaced && (
-              <div className="text-xs text-warning">
-                <p>Confirming replaces these notes of plan #{chosen}:</p>
-                <blockquote className="whitespace-pre-wrap break-words border-l-2 pl-2">
-                  {replaced}
-                </blockquote>
-              </div>
-            )}
           </div>
           {!showExit && (
             <p className="text-xs text-muted-foreground">
@@ -497,8 +501,35 @@ export function MatchForm({
         </>
       )}
 
+      {!unread && !closedByHand && losses.length > 0 && (
+        <div className="flex flex-col gap-1 text-sm text-warning">
+          {losses.map((l) => (
+            <div key={l.plan}>
+              <p>
+                Confirming {l.deleted ? 'deletes from' : 'replaces in'} plan #{l.plan}’s journal:
+              </p>
+              <ul className="list-disc pl-5">
+                {l.fill !== null && (
+                  <li>
+                    entry price <span className="price">{price(l.fill)}</span>
+                  </li>
+                )}
+                {l.exit !== null && (
+                  <li>
+                    exit price <span className="price">{price(l.exit)}</span>
+                  </li>
+                )}
+                {l.notes !== null && (
+                  <li className="break-words whitespace-pre-wrap">notes: “{l.notes}”</li>
+                )}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+
       <OldAccountNote stale={data?.stale ?? false} />
-      {failure && !arrivedSaved && (
+      {failure && block !== 'saved' && (
         <p role="alert" className="text-sm text-destructive">
           {failure.text}
         </p>
@@ -515,14 +546,18 @@ export function MatchForm({
               type="button"
               variant="ghost"
               className={`h-10 md:h-8 ${BUSY}`}
-              aria-disabled={pending || undefined}
+              aria-disabled={busy || undefined}
               onClick={() => !inFlight.current && onClose()}
             >
               {secondary}
             </Button>
-            {chosen !== null && closedByHand ? null : arrivedSaved ||
-              changes?.edited ? null : failure?.next === 'refresh' ? (
-              <Button type="button" className="h-10 md:h-8" onClick={() => void showKnown()}>
+            {closedByHand || unread ? null : failure?.next === 'refresh' ? (
+              <Button
+                type="button"
+                className="h-10 md:h-8"
+                aria-disabled={reading || undefined}
+                onClick={() => void showKnown(typed)}
+              >
                 Show what is known now
               </Button>
             ) : (
@@ -530,7 +565,7 @@ export function MatchForm({
                 type="submit"
                 variant={removes ? 'destructive' : 'default'}
                 className={`h-10 md:h-8 ${BUSY}`}
-                aria-disabled={pending || undefined}
+                aria-disabled={busy || undefined}
               >
                 {pending && <Loader2 aria-hidden className="animate-spin" />}
                 {chosen === undefined ? 'Confirm' : primary}

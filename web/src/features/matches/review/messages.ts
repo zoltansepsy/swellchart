@@ -51,9 +51,9 @@ export function effectText(
   }
   const plan = `Plan #${choice}`
   const parts: string[] = []
-  if (draft.exitPrice !== null) {
+  if (draft.exitPrice !== null && status !== 'closed') {
     parts.push(`${plan} will be marked closed, with these prices in its journal.`)
-  } else if (status === 'taken' || status === undefined) {
+  } else if (status === 'taken' || status === 'closed' || status === undefined) {
     parts.push(`${plan}’s journal will hold these prices.`)
   } else {
     parts.push(`${plan} will be marked taken, with these prices in its journal.`)

@@ -69,7 +69,8 @@ export const EVENT_INVALIDATES: Record<EventType, readonly QueryKey[]> = {
     [...queryKeys.backtests, 'run'],
     [...queryKeys.calibration, 'fits'],
   ],
-  account: [queryKeys.account, queryKeys.matches],
+  // A match saved on another device changes a plan's journal and sends only this.
+  account: [queryKeys.account, queryKeys.matches, queryKeys.plans],
 }
 
 export const EVENT_META: Record<

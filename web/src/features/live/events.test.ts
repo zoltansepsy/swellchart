@@ -39,7 +39,7 @@ describe('isEventRow', () => {
 
 describe('account events', () => {
   it('refresh the account and are not listed in the tray', () => {
-    expect(EVENT_INVALIDATES.account).toEqual([['account'], ['matches']])
+    expect(EVENT_INVALIDATES.account).toEqual([['account'], ['matches'], ['plans']])
     expect(inTray(row({ type: 'account' }))).toBe(false)
     expect(inTray(row({ type: 'alert' }))).toBe(true)
   })
