@@ -19,7 +19,7 @@ from swellchart.settings import RiskSettings
 EquityProblem = Literal["no_manual_figure", "not_connected", "not_read", "not_positive"]
 
 _MESSAGES: dict[EquityProblem, str] = {
-    "no_manual_figure": "No account equity: set it in Settings or send equity_usd",
+    "no_manual_figure": "No account equity: set it in Settings",
     "not_connected": "Equity comes from your Bybit account, and none is connected. Connect it or "
     "switch to your own figure in Settings.",
     "not_read": "Equity comes from your Bybit account, which has not been read yet. Wait for the "
@@ -116,15 +116,16 @@ def figures(
         warnings.append(
             SizingWarning(
                 SizingWarningCode.ACCOUNT_EQUITY_OLD,
-                f"Sized on your Bybit equity as read on {stamp(equity.read_at)}: the sync has not "
-                "worked since.",
+                f"Sized on your Bybit equity as read on {stamp(equity.read_at)}: the sync was not "
+                "working when this was sized.",
             )
         )
     if fee.old and fee.read_at is not None:
         warnings.append(
             SizingWarning(
                 SizingWarningCode.ACCOUNT_FEE_OLD,
-                f"The fee is your Bybit tier as read on {stamp(fee.read_at)}: it may have changed.",
+                f"The fee was your Bybit tier as read on {stamp(fee.read_at)}, more than a day old "
+                "when this was sized.",
             )
         )
     used = risk.model_copy(update={"account_equity_usd": equity.usd, "fee_per_side": fee.per_side})

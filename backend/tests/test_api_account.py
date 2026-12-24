@@ -63,7 +63,7 @@ def test_nothing_connected(client: TestClient, store: MemoryAccountStore, trader
             "equity_source": "manual",
             "equity_usd": None,
             "equity_problem": "no_manual_figure",
-            "equity_message": "No account equity: set it in Settings or send equity_usd",
+            "equity_message": "No account equity: set it in Settings",
             "manual_equity_usd": None,
             "bybit_equity_usd": None,
             "bybit_equity_read_at": None,
@@ -461,4 +461,19 @@ def test_the_figures_in_force_and_both_equity_figures(
         "bybit",
         20_000.0,
         15_000.0,
+    )
+
+
+def test_an_old_fee_is_marked_and_the_message_is_for_the_member(
+    client: TestClient, store: MemoryAccountStore, trader: Headers
+) -> None:
+    store.connections[TRADER_ID] = synced(datetime(2026, 12, 20, tzinfo=UTC))
+    figures = client.get("/account", headers=trader).json()["figures"]
+    assert figures["fee_old"] is True
+    assert figures["equity_message"] == "No account equity: set it in Settings"
+    sized = client.post(
+        "/sizing", headers=trader, json={"side": "long", "entry": 95_000, "stop": 93_000}
+    )
+    assert sized.json()["detail"]["message"] == (
+        "No account equity: set it in Settings or send equity_usd"
     )

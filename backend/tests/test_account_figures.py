@@ -67,8 +67,8 @@ def test_a_figure_is_old_one_second_after_fifteen_minutes() -> None:
     assert [(w.code, w.message) for w in old.warnings] == [
         (
             SizingWarningCode.ACCOUNT_EQUITY_OLD,
-            "Sized on your Bybit equity as read on 2026-12-23 11:44 UTC: the sync has not worked "
-            "since.",
+            "Sized on your Bybit equity as read on 2026-12-23 11:44 UTC: the sync was not "
+            "working when this was sized.",
         )
     ]
     # A member's own figure has no age.

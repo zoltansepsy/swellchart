@@ -6,15 +6,17 @@ Worked out whenever a plan is read and never stored: the position moves, the pla
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Literal
 
 from swellchart.account.figures import stamp
 from swellchart.account.freshness import is_old
 from swellchart.account.live import LiveAccount
+from swellchart.account.matching import window
 from swellchart.account.model import StoredPosition
-from swellchart.account.risk import loss
+from swellchart.account.risk import loss_at_stops
 from swellchart.domain import MarginMode, PlanStatus, Side
-from swellchart.planner.lifecycle import StoredPlan
+from swellchart.planner.lifecycle import StoredPlan, draft_now
 from swellchart.planner.plans import PlanWarning, PlanWarningCode
 
 STOP_TOLERANCE = 0.0005  # a stop this far from the plan's, as a share of it, counts as the same
@@ -40,13 +42,35 @@ def plan_position(plan: StoredPlan, live: LiveAccount) -> StoredPosition | None:
     )
 
 
-def sharing(plan: StoredPlan, taken: Sequence[StoredPlan]) -> list[StoredPlan]:
+@dataclass(frozen=True, slots=True)
+class TakenPlans:
+    """The member's taken plans, and which of their plans have fills linked."""
+
+    plans: Sequence[StoredPlan] = ()
+    filled: frozenset[int] = frozenset()
+
+
+def _may_hold(plan: StoredPlan, p: StoredPosition, filled: frozenset[int]) -> bool:
+    """Whether a taken plan can be part of the open position. Left out is only a plan marked taken
+    before the position was opened, whose order had ended by then and which has no fills linked:
+    it is of an earlier trade that was never closed in the journal."""
+    if p.opened_at is None or plan.status_changed_at is None or plan.id in filled:
+        return True
+    # Marked taken while the order still waited: it can have filled afterwards.
+    return plan.status_changed_at >= p.opened_at or window(plan)[1] >= p.opened_at
+
+
+def sharing(plan: StoredPlan, live: LiveAccount, taken: TakenPlans) -> list[StoredPlan]:
     """The taken plans on the plan's position, this one included."""
     d = plan.draft
+    position = plan_position(plan, live)
     others = [
         p
-        for p in taken
-        if p.id != plan.id and p.draft.instrument_id == d.instrument_id and p.draft.side is d.side
+        for p in taken.plans
+        if p.id != plan.id
+        and p.draft.instrument_id == d.instrument_id
+        and p.draft.side is d.side
+        and (position is None or _may_hold(p, position, taken.filled))
     ]
     return [plan, *others]
 
@@ -122,12 +146,13 @@ def plan_warnings(
             f"{'closer' if how == 'closer' else 'further away'} than the plan's, "
             f"{_price(plan.draft.stop.perp)}.",
         )
-    stop_at = plan.draft.stop.perp if p.stop is None else float(p.stop)
-    risks = loss(p.side, float(p.qty), float(p.entry_price), stop_at, live.figures.risk)
-    planned = sum(s.draft.sizing.risk_usd for s in shared)
+    risks = loss_at_stops(p, plan.draft.stop.perp, live.figures.risk)
+    # What each card shows: a moving entry's figures are those of the bar in question.
+    planned = sum(draft_now(s, live.now).sizing.risk_usd for s in shared)
     if risks > RISK_TOLERANCE * planned:
         whose = "the plan's" if len(shared) == 1 else f"the {len(shared)} plans' together"
-        where = "its stop" if p.stop is not None else "the plan's stop"
+        stops = sum(e.kind == "stop" for e in p.exits)
+        where = "the plan's stop" if not stops else "its stop" if stops == 1 else "its stops"
         add(
             PlanWarningCode.POSITION_SIZE_RISKS_MORE,
             f"At its size {name} risks ${risks:,.0f} to {where}, more than {whose} "

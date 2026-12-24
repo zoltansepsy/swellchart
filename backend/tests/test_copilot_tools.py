@@ -15,7 +15,7 @@ from swellchart.copilot import tools
 from swellchart.copilot.numbers import NumberPool, check
 from swellchart.copilot.prompt import SYSTEM_PROMPT
 from swellchart.copilot.tools import TOOL_PARAMS, input_model
-from swellchart.domain import ScenarioEventType, Timeframe
+from swellchart.domain import MarginMode, ScenarioEventType, Timeframe
 from swellchart.waves.lifecycle import EventRow
 from swellchart.waves.store import MemoryScenarioStore
 from tests.account_figure_fakes import worked_positions
@@ -582,3 +582,17 @@ def test_the_accounts_figures_support_numbers(world: World, answer: str, passes:
 def test_the_prompt_says_what_the_copilot_must_never_say_about_the_account() -> None:
     assert "Never tell the user to open, close, add to or reduce a position" in SYSTEM_PROMPT
     assert "say so and estimate nothing" in SYSTEM_PROMPT
+
+
+def test_sizing_and_plans_use_the_askers_account(world: World) -> None:
+    connect_account(world)
+    sized = run(world, "compute_sizing", {"entry": 95_000, "stop": 93_500})
+    assert sized["equity_usd"] == 10_000.0  # the member's own figure, as chosen
+    # The account's taker fee, not the default.
+    without = sized["fees_and_slippage_usd"] / sized["qty"]
+    connect_account(world, taker="0.002")
+    dearer = run(world, "compute_sizing", {"entry": 95_000, "stop": 93_500})
+    assert dearer["fees_and_slippage_usd"] / dearer["qty"] > 2 * without
+    connect_account(world, mode=MarginMode.CROSS)
+    codes = [w["code"] for p in run(world, "list_plans", {})["plans"] for w in p["warnings"]]
+    assert "account_not_isolated" in codes

@@ -39,7 +39,7 @@ class PlanBrief:
     armed_at: datetime | None
     moving: bool = False  # the entry follows a triangle's B-D line: the prices are one bar's
     until: datetime | None = None  # a moving entry only: the close of the bar the prices are for
-    old_equity: bool = False  # sized on a Bybit equity figure that was old
+    old_equity: str | None = None  # the warning of a plan sized on an old Bybit equity figure
 
 
 def plan_brief(
@@ -78,7 +78,10 @@ def brief_of(stored: StoredPlan, now: datetime | None = None) -> PlanBrief:
         armed_at=stored.armed_at,
         moving=moving,
         until=level_bar(stored, now) + DURATION[d.timeframe] if moving else None,
-        old_equity=any(w.code == SizingWarningCode.ACCOUNT_EQUITY_OLD.value for w in d.warnings),
+        old_equity=next(
+            (w.message for w in d.warnings if w.code == SizingWarningCode.ACCOUNT_EQUITY_OLD.value),
+            None,
+        ),
     )
 
 

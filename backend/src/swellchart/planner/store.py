@@ -132,6 +132,10 @@ class PlanStore(Protocol):
         those by their positions."""
         ...
 
+    def plans_with_fills(self, user_id: UUID) -> frozenset[int]:
+        """The user's plans that have fills linked to them."""
+        ...
+
     def dismiss(self, user_id: UUID, plan_id: int, guard: Guard | None) -> StoredPlan | None:
         """None when the user has no such plan; PlanConflict when its status does not allow it."""
         ...
@@ -654,6 +658,15 @@ class PostgresPlanStore:
         with exact_connection(self._pool()) as conn:
             return _risks(conn, user_id)[1]
 
+    def plans_with_fills(self, user_id: UUID) -> frozenset[int]:
+        with exact_connection(self._pool()) as conn:
+            rows = conn.execute(
+                "select distinct trade_plan_id from execution "
+                "where user_id = %s and trade_plan_id is not null",
+                (user_id,),
+            ).fetchall()
+        return frozenset(int(r[0]) for r in rows)
+
     def dismiss(self, user_id: UUID, plan_id: int, guard: Guard | None) -> StoredPlan | None:
         with exact_connection(self._pool()) as conn, conn.transaction():
             status = lock_plan(conn, user_id, plan_id)
@@ -1016,6 +1029,10 @@ class MemoryPlanStore:
     def matched_risk(self, user_id: UUID) -> float:
         self.user_ids.append(user_id)
         return self._matched(user_id)
+
+    def plans_with_fills(self, user_id: UUID) -> frozenset[int]:
+        self.user_ids.append(user_id)
+        return frozenset(i for i in self.matched if self.plans[i].user_id == user_id)
 
     def _transition(
         self,

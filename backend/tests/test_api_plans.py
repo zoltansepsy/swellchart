@@ -19,7 +19,7 @@ from swellchart.domain import PlanStatus
 from swellchart.planner.lifecycle import Advance
 from swellchart.planner.store import MemoryPlanStore, get_plan_store
 from tests.account_fakes import MemoryAccountStore
-from tests.account_figure_fakes import connect, synced, worked_positions
+from tests.account_figure_fakes import connect, held, synced, worked_positions
 from tests.conftest import ADMIN_ID, TRADER_ID, Headers, MemoryUserSettingsStore
 from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore
 from tests.plan_fakes import HOUR, T0, THRUST_AS_OF, draft, thrust_draft
@@ -499,7 +499,7 @@ def test_positions_count_in_place_of_the_plans_matched_with_them(
     assert found["total_risk_usd"] == pytest.approx(1_271.825)
     assert found["total_risk_pct"] == pytest.approx(0.06359125)
     assert found["risk_pct"] == 0.02  # plans only, as before
-    assert found["warning"] == "Open positions and plans risk 6.36% of equity, above your 5% limit"
+    assert found["warning"].startswith("Open positions and plans risk at least 6.36%")
     assert (found["unlimited"], found["positions_old"]) == (False, False)
     assert [(p["symbol"], p["basis"]) for p in found["positions"]] == [
         ("BTCUSDT", "stop"),
@@ -538,6 +538,68 @@ def test_a_position_without_a_limit_warns_also_without_equity(
     assert found["positions_old"] is True
 
 
+def test_plans_over_the_limit_by_themselves_are_said_beside_a_position_without_one(
+    client: TestClient,
+    store: MemoryPlanStore,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    trader: Headers,
+) -> None:
+    _portfolio_world(client, store, user_store, account_store, eth_auto_add=True)
+    user_store.overrides[TRADER_ID] = {"risk": {"account_equity_usd": 5_000}}
+    found = client.get("/plans", headers=trader).json()["portfolio"]
+    assert found["warning"] == (
+        "The loss on ETHUSDT has no fixed limit: no stop closes the whole position. "
+        "Armed and taken plans risk 8% of equity, above your 5% limit"
+    )
+
+
+def test_a_total_with_a_position_measured_by_its_margin_is_a_lower_bound(
+    client: TestClient,
+    store: MemoryPlanStore,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    trader: Headers,
+) -> None:
+    _portfolio_world(client, store, user_store, account_store)
+    found = client.get("/plans", headers=trader).json()["portfolio"]
+    assert found["warning"] == (
+        "Open positions and plans risk at least 6.36% of equity, above your 5% limit"
+    )
+
+
+def test_an_account_never_read_has_old_positions_and_a_position_read_long_ago_is_old(
+    client: TestClient,
+    store: MemoryPlanStore,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    trader: Headers,
+) -> None:
+    _, taken = _portfolio_world(client, store, user_store, account_store)
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_now] = lambda: MADE + timedelta(hours=1)
+    assert client.get(f"/plans/{taken}", headers=trader).json()["position"]["old"] is True
+    connect(account_store, TRADER_ID, synced(MADE, state_read_at=None, equity=None), [])
+    assert client.get("/plans", headers=trader).json()["portfolio"]["positions_old"] is True
+
+
+@pytest.mark.parametrize("action", ["dismiss", "journal"])
+def test_dismissing_and_journalling_guard_with_the_positions(
+    client: TestClient,
+    store: MemoryPlanStore,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    trader: Headers,
+    action: str,
+) -> None:
+    armed, _ = _portfolio_world(client, store, user_store, account_store)
+    store.events.clear()
+    body = None if action == "dismiss" else {"taken": True, "fill_price": 100.0}
+    assert client.post(f"/plans/{armed}/{action}", headers=trader, json=body).status_code == 200
+    # Plans alone are at 1-2% of equity: only the positions put them over.
+    assert [payload["portfolio_warning"] for _, payload in store.events] == [True]
+
+
 def test_a_taken_plan_shows_its_position_and_warnings(
     client: TestClient,
     store: MemoryPlanStore,
@@ -565,3 +627,26 @@ def test_a_taken_plan_shows_its_position_and_warnings(
         json={"taken": True, "exit_price": 96_000.0},
     ).json()
     assert (closed["status"], closed["position"]) == ("closed", None)
+
+
+@pytest.mark.parametrize("filled", [False, True])
+def test_a_plan_of_an_earlier_position_is_not_shared_unless_its_fills_are_linked(
+    client: TestClient,
+    store: MemoryPlanStore,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    trader: Headers,
+    filled: bool,
+) -> None:
+    _, taken = _portfolio_world(client, store, user_store, account_store)
+    other = seed(store, TRADER_ID, status=PlanStatus.TAKEN, risk=200.0)
+    d = replace(store.plans[taken].draft, expires_at=MADE - 2 * HOUR)
+    store.plans[other] = replace(store.plans[other], draft=d, status_changed_at=MADE - 2 * HOUR)
+    store.matched = {taken, other} if filled else {taken}
+    account_store.open_positions[TRADER_ID] = [
+        held("0.19", at=MADE, stop="93000", opened_at=MADE - HOUR)
+    ]
+    plan = client.get(f"/plans/{taken}", headers=trader).json()
+    assert plan["position"]["shared_with"] == ([other] if filled else [])
+    codes = [w["code"] for w in plan["warnings"]]
+    assert ("position_size_risks_more" in codes) is not filled

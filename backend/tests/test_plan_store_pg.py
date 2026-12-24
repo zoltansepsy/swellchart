@@ -613,6 +613,8 @@ def test_a_taken_plan_with_confirmed_fills_is_matched_risk(rig: Rig) -> None:
     assert rig.store.matched_risk(rig.alice) == 200.0
     assert rig.store.portfolio_risk(rig.alice) == 550.0
     assert rig.store.matched_risk(rig.bob) == 0
+    assert rig.store.plans_with_fills(rig.alice) == {taken, armed}
+    assert rig.store.plans_with_fills(rig.bob) == frozenset()
     guard = Guard(10_000.0, 0.05, positions_usd=100.0)
     rig.store.dismiss(rig.alice, armed, guard)
     [(_, _, payload)] = [e for e in rig.events(rig.alice) if e[2]["kind"] == "dismissed"]

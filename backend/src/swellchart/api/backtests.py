@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Annotated, Any, Self
+from typing import Annotated, Any, Literal, Self
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -235,6 +235,10 @@ class BacktestSummaryOut(BaseModel):
     timeframes: list[Timeframe] | None  # None in the list
     estimated_seconds: int | None  # without the time in the queue
     equity_usd: float
+    # Where the equity and fee came from when the run was queued; null for runs from before.
+    equity_source: Literal["manual", "bybit", "request"] | None = None
+    equity_read_at: datetime | None = None  # of a Bybit figure
+    fee_source: Literal["own", "account", "default"] | None = None
     progress: float  # 0 to 1
     chunks_total: int
     chunks_done: int
@@ -285,6 +289,9 @@ def _summary(run: RunRow, chunks: list[ChunkRow] | None) -> dict[str, Any]:
         "timeframes": run.analysis_settings.get("data", {}).get("timeframes"),
         "estimated_seconds": run.request.get("estimated_seconds"),
         "equity_usd": run.equity_usd,
+        "equity_source": run.request.get("equity_source"),
+        "equity_read_at": run.request.get("equity_read_at"),
+        "fee_source": run.request.get("fee_source"),
         "progress": progress,
         "chunks_total": run.chunks_total,
         "chunks_done": run.chunks_done,

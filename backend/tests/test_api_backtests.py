@@ -185,6 +185,17 @@ def test_a_bybit_members_figures_are_frozen_in_the_snapshot(
     assert run.equity_usd == 20_000
     assert (run.request["equity_source"], run.request["fee_source"]) == ("bybit", "account")
     assert run.request["equity_read_at"] == read.isoformat()
+    # The member sees it, on the run and in the list.
+    shown = client.get("/backtests/1", headers=trader).json()
+    (listed,) = client.get("/backtests", headers=trader).json()["runs"]
+    for found in (shown, listed):
+        assert (found["equity_source"], found["fee_source"]) == ("bybit", "account")
+        assert datetime.fromisoformat(found["equity_read_at"]) == read
+    # A run from before these were stored.
+    for key in ("equity_source", "equity_read_at", "fee_source"):
+        del store.runs[1].request[key]
+    old = client.get("/backtests/1", headers=trader).json()
+    assert (old["equity_source"], old["equity_read_at"], old["fee_source"]) == (None, None, None)
 
 
 @pytest.mark.parametrize(

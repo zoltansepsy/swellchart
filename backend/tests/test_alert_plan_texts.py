@@ -80,8 +80,8 @@ def test_another_plans_texts_are_unchanged() -> None:
 def test_a_plan_sized_on_an_old_bybit_figure_says_so() -> None:
     plans = MemoryPlanStore()
     d = draft()
-    old = replace(d, warnings=(PlanWarning("account_equity_old", "Sized on …"),))
-    line = "Sized on an old Bybit equity figure: the sync is not working."
+    line = "Sized on your Bybit equity as read on 2026-12-20 09:55 UTC: the sync was not working."
+    old = replace(d, warnings=(PlanWarning("account_equity_old", line),))
     for made, said in ((d, False), (old, True)):
         plans.plans.clear()
         (plan_id,) = plans.apply(TRADER_ID, [], [made], THRUST_AS_OF, None).inserted

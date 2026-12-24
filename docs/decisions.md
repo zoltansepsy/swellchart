@@ -13,7 +13,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   | Use | When the sync is paused, failing or blocked |
   |---|---|
   | New plans, `/sizing` | last known equity, with `account_equity_old` on the plan, in the answer and in the Telegram alert |
-  | Backtest | last known equity; `request.equity_read_at` says from when |
+  | Backtest | last known equity; the run's `equity_source` and `equity_read_at` say which and from when |
   | Fee | last known tier; a warning after a day |
   | Guard, plan-card warnings | last known positions, with their time in the text and `positions_old` / `position.old` |
   | Matches | still proposed; an exit only when the fills are complete past it; `stale` and `complete_to` say so |
@@ -21,6 +21,22 @@ Newest first. Each entry says what was decided, why, and what would change it.
   | Position alerts | already paused after 11 minutes (#35) |
   | Disconnected | nothing left: no equity (no new plans) when the source is `bybit`; default fee; plans count by their own risk |
 
+- **USDT and USDC count as USD** in what a position can lose.
+- **A margin mode not known yet counts as isolated.** So after a replaced key is refused, the old positions of a
+  cross-margin account are measured as isolated until a key is checked.
+- **Known limit: a position measured by its margin can lose far more.** The stored margin is Bybit's `positionIM`, and
+  margin added by hand may be missing. Long 0.1 at 95,000 with 10x, with enough margin added that no liquidation price
+  is given, counts $950 and can lose about $9,500. The guard's warning then says "at least", `position.risk_basis` says
+  `margin`, and the copilot is told to say "at least".
+- **The size warning counts each stop for what it closes.** What no stop closes is counted at the last one, or at the
+  plan's stop when there is none (`position.risk_usd` goes to the liquidation price or margin instead; with a full stop
+  both are the same figure). With several plans the nearest stop is compared and the plans' risks, as their cards show
+  them, are added.
+- **A taken plan of an earlier position is left out** of those sharing one: marked taken before Bybit's `openTime`, its
+  order ended by then, and no fills linked. A plan with any linked fill counts, so one whose exit is not confirmed can
+  hide a too large position until it is. **Limit:** Bybit does not say whether adding to a position changes `openTime`.
+  If it does, a plan from before the addition with no linked fills is left out, and the warning can then call a planned
+  size too large; confirming its fills counts it again.
 - **Positions are dated by the read that brought them** (`account.state_read_at`), not by the last whole sync.
 - **The fee is the taker rate on both sides**, unless the member typed their own: a stop always pays taker, so the risk
   is not understated for limit entries. Typing exactly 0.05% cannot be told from the default, so the tier applies.

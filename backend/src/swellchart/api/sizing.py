@@ -156,7 +156,10 @@ def sizing(
         )
     equity = body.equity_usd if body.equity_usd is not None else used.equity.usd
     if equity is None:
-        raise _refusal("no_equity", used.equity.message or "No account equity")
+        message = used.equity.message or "No account equity"
+        if used.equity.problem == "no_manual_figure":
+            message = f"{message} or send equity_usd"
+        raise _refusal("no_equity", message)
     inputs = SizingInputs.from_settings(
         risk,
         side=body.side,

@@ -267,3 +267,15 @@ def test_a_bybit_figure_that_cannot_be_used_is_refused_in_words(
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "no_equity"
     assert message in response.json()["detail"]["message"]
+
+
+def test_equity_from_the_body_has_no_read_time(
+    client: TestClient,
+    trader: Headers,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+) -> None:
+    user_store.overrides[TRADER_ID] = {"risk": {"equity_source": "bybit"}}
+    connect(account_store, TRADER_ID, synced(datetime.now(UTC)))
+    body = client.post("/sizing", headers=trader, json=LONG).json()
+    assert (body["equity_source"], body["equity_read_at"]) == ("request", None)

@@ -236,9 +236,10 @@ def portfolio_guard(
     *,
     limit: float,
     what: str = "Armed and taken plans",
+    at_least: bool = False,
 ) -> SizingWarning | None:
     """Warn when the summed risk of the armed and taken plans is above `limit` x equity (equal is
-    allowed)."""
+    allowed). `at_least`: the sum is a lower bound."""
     total = sum(risks_usd)
     if total > limit * equity_usd:
         share, cap = _percent(total / equity_usd), _percent(limit)
@@ -246,7 +247,8 @@ def portfolio_guard(
         above = "just above" if share == cap else "above"
         return SizingWarning(
             SizingWarningCode.PORTFOLIO_RISK,
-            f"{what} risk {share} of equity, {above} your {cap} limit",
+            f"{what} risk {'at least ' if at_least else ''}{share} of equity, {above} your {cap} "
+            "limit",
         )
     return None
 

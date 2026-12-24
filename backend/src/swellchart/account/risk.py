@@ -8,6 +8,7 @@ behind the position. USDT and USDC count as USD.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
 
 from swellchart.account.live import LiveAccount
@@ -41,14 +42,30 @@ def loss(side: Side, qty: float, entry: float, exit_: float, risk: RiskSettings)
     return max(0.0, qty * (against + cost))
 
 
-def position_risk(p: StoredPosition, mode: MarginMode | None, risk: RiskSettings) -> PositionRisk:
-    """`mode` None (a key not checked yet) counts as isolated."""
-    qty, entry = float(p.qty), float(p.entry_price)
+def _stopped(p: StoredPosition, risk: RiskSettings) -> tuple[float, Decimal]:
+    """What the stops lose, each for what it closes, and the quantity they leave open."""
     rest, usd = p.qty, 0.0
     for stop in (e for e in p.exits if e.kind == "stop"):
         covered = rest if stop.qty is None else min(stop.qty, rest)
-        usd += loss(p.side, float(covered), entry, float(stop.price), risk)
+        usd += loss(p.side, float(covered), float(p.entry_price), float(stop.price), risk)
         rest -= covered
+    return usd, rest
+
+
+def loss_at_stops(p: StoredPosition, planned_stop: float, risk: RiskSettings) -> float:
+    """What a position loses to its stops. What they leave open is counted at the last of them, or
+    at the plan's stop when there is none. Equal to `position_risk` when they close all of it."""
+    usd, rest = _stopped(p, risk)
+    if rest > 0:
+        last = next((float(e.price) for e in reversed(p.exits) if e.kind == "stop"), planned_stop)
+        usd += loss(p.side, float(rest), float(p.entry_price), last, risk)
+    return usd
+
+
+def position_risk(p: StoredPosition, mode: MarginMode | None, risk: RiskSettings) -> PositionRisk:
+    """`mode` None (a key not checked yet) counts as isolated."""
+    qty, entry = float(p.qty), float(p.entry_price)
+    usd, rest = _stopped(p, risk)
     if rest <= 0:
         return PositionRisk(usd, RiskBasis.STOP)
     if p.auto_add_margin or mode in _WHOLE_ACCOUNT:

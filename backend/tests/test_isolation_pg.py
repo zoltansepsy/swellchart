@@ -264,7 +264,7 @@ def test_the_other_member_gets_nothing(world: World, case: Case) -> None:
     theirs = world.call(case, owner, other)
     expected = 404 if case.other == "404" else case.owner_status
     assert theirs.status_code == expected, theirs.text
-    secrets = [owner.marker, owner.email, str(owner.user_id)]
+    secrets = [owner.marker, owner.email, str(owner.user_id), owner.symbol]
     if case.shows is not None:
         secrets.append(case.shows(owner))
     assert not [s for s in secrets if s in theirs.text], theirs.text

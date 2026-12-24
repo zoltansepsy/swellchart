@@ -3,21 +3,29 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 import pytest
 
 from swellchart.account.live import LiveAccount, read_live
 from swellchart.account.model import StoredConnection, StoredPosition
-from swellchart.account.plan_checks import plan_position, plan_warnings, sharing, stop_differs
+from swellchart.account.plan_checks import (
+    TakenPlans,
+    plan_position,
+    plan_warnings,
+    sharing,
+    stop_differs,
+)
+from swellchart.account.risk import risk_of
 from swellchart.domain import MarginMode, PlanStatus, Side
-from swellchart.planner.lifecycle import StoredPlan
+from swellchart.planner.lifecycle import StoredPlan, draft_now
 from swellchart.settings import UserSettings
 from tests.account_fakes import MemoryAccountStore
 from tests.account_figure_fakes import connect, held, stops, synced
 from tests.conftest import TRADER_ID
 from tests.match_fakes import clock, planned
+from tests.plan_fakes import HOUR, THRUST_AS_OF, thrust_draft
 
 NOW = clock(12)
 
@@ -42,12 +50,16 @@ def plan(
     return replace(made, draft=d)
 
 
+def shared(p: StoredPlan, found: LiveAccount, *others: StoredPlan) -> list[StoredPlan]:
+    return sharing(p, found, TakenPlans(others))
+
+
 def codes(p: StoredPlan, found: LiveAccount, *others: StoredPlan) -> list[str]:
-    return [w.code for w in plan_warnings(p, found, sharing(p, others))]
+    return [w.code for w in plan_warnings(p, found, shared(p, found, *others))]
 
 
 def texts(p: StoredPlan, found: LiveAccount, *others: StoredPlan) -> str:
-    return " | ".join(w.message for w in plan_warnings(p, found, sharing(p, others)))
+    return " | ".join(w.message for w in plan_warnings(p, found, shared(p, found, *others)))
 
 
 def test_a_position_as_planned_says_nothing() -> None:
@@ -126,7 +138,7 @@ def test_plans_sharing_a_position_compare_with_the_nearest_stop_and_their_summed
     other = plan(18, risk=500.0)
     assert "position_stop_differs" not in codes(plan(), found, other)
     assert "position_stop_differs" in codes(plan(), found)
-    # 0.15 to 91,000 is about 616: more than 200, less than 1.05 x 700.
+    # 0.1 to 93,000 and 0.05 to 91,000 is about 418: more than 1.05 x 200, less than 1.05 x 700.
     assert "position_size_risks_more" in codes(plan(), found)
     assert "position_size_risks_more" not in codes(plan(), found, other)
 
@@ -158,3 +170,118 @@ def test_without_an_account_nothing_is_said() -> None:
     store = MemoryAccountStore()
     nobody = read_live(store, TRADER_ID, UserSettings().risk, {}, NOW)
     assert plan_warnings(plan(), nobody, [plan()]) == []
+
+
+# Plans of 0.094 to 93,000 and 0.039 to 90,000, and a position with exactly those two stops.
+FIRST, SECOND = 199.47, 199.67
+
+
+def two_stops(first: tuple[str, str], second: tuple[str, str], qty: str) -> StoredPosition:
+    """`first` is reached first; `stop` is where the last one closes the rest."""
+    return replace(
+        held(qty, at=NOW, **stops(first, second)),
+        stop=Decimal(second[0]),
+        stop_qty=Decimal(qty),
+    )
+
+
+def test_each_stop_counts_for_what_it_closes() -> None:
+    found = live(two_stops(("93000", "0.094"), ("90000", "0.039"), "0.133"))
+    assert risk_of(found.positions[0], found).usd == pytest.approx(399.14, abs=0.01)
+    one, two = plan(risk=FIRST), plan(18, risk=SECOND)
+    two = replace(two, draft=replace(two.draft, stop=replace(two.draft.stop, perp=90_000.0)))
+    assert codes(one, found, two) == []
+    assert codes(two, found, one) == []
+
+
+def test_one_plan_with_its_stop_split_is_no_larger() -> None:
+    found = live(two_stops(("94000", "0.05"), ("92000", "0.05"), "0.1"))
+    assert risk_of(found.positions[0], found).usd == pytest.approx(212.2, abs=0.05)
+    assert "position_size_risks_more" not in codes(plan(risk=212.2), found)
+    assert "risks $212 to its stops" in texts(plan(risk=150.0), found)
+
+
+def test_what_the_stops_leave_open_counts_to_the_last_of_them() -> None:
+    position = replace(
+        held("0.1", at=NOW, **stops(("91000", "0.05"))),
+        stop=Decimal(91_000),
+        stop_qty=Decimal("0.05"),
+    )
+    # All 0.1 to 91,000 is about 424; the rest at the plan's stop would make it about 318.
+    assert "position_size_risks_more" in codes(plan(risk=350.0), live(position))
+
+
+def test_a_moving_entry_is_compared_with_the_risk_its_card_shows() -> None:
+    d = thrust_draft()
+    created = THRUST_AS_OF
+    moving = StoredPlan(17, TRADER_ID, d, PlanStatus.TAKEN, created, None, None, None)
+    moving = replace(moving, entry_bar=THRUST_AS_OF + 9 * HOUR)
+    shown = draft_now(moving, NOW).sizing.risk_usd
+    assert shown < d.sizing.risk_usd / 2
+    entry, stop = d.entry.price.perp, d.stop.perp
+    per_unit = abs(entry - stop) + entry * 0.00075 + stop * 0.00075
+    qty = Decimal(str(round(shown * 2 / per_unit, 6)))
+    position = held(
+        str(qty), d.side, at=NOW, entry=str(entry), stop=str(stop), instrument_id=d.instrument_id
+    )
+    assert "position_size_risks_more" in codes(moving, live(position))
+
+
+@pytest.mark.parametrize(("stop", "how"), [("96950", "closer"), ("97050", "further")])
+def test_a_short_stop_that_differs(stop: str, how: str) -> None:
+    short = plan()
+    short = replace(
+        short,
+        draft=replace(short.draft, side=Side.SHORT, stop=replace(short.draft.stop, perp=97_000.0)),
+    )
+    found = live(held("0.01", Side.SHORT, at=NOW, stop=stop))
+    differs = stop_differs(short, found.positions[0], [short])
+    assert differs is not None
+    assert differs[0] == how
+
+
+def test_only_plans_on_the_same_instrument_and_side_share() -> None:
+    mine, other = plan(), plan(18)
+    found = live(held("1", at=NOW))
+    assert len(shared(mine, found, other)) == 2
+    short = replace(other, draft=replace(other.draft, side=Side.SHORT))
+    elsewhere = replace(other, draft=replace(other.draft, instrument_id=2))
+    assert shared(mine, found, short) == [mine]
+    assert shared(mine, found, elsewhere) == [mine]
+
+
+OPENED = clock(10)
+
+
+def older(plan_id: int = 18, *, changed: int = 9, expires: int = 9) -> StoredPlan:
+    """A taken plan marked so before the position was opened, its order ended by then."""
+    made = plan(plan_id)
+    return replace(
+        made,
+        status_changed_at=clock(changed),
+        draft=replace(made.draft, expires_at=clock(expires)),
+    )
+
+
+def test_a_plan_of_an_earlier_position_does_not_hide_a_size() -> None:
+    found = live(held("0.2", at=NOW, stop="93000", opened_at=OPENED))
+    assert codes(plan(), found, older()) == ["position_size_risks_more"]
+    assert shared(plan(), found, older()) == [plan()]
+
+
+@pytest.mark.parametrize(
+    ("other", "opened", "filled"),
+    [
+        (older(changed=11), OPENED, False),  # marked taken since the position opened
+        (older(expires=11), OPENED, False),  # marked while its order still waited
+        (older(), OPENED, True),  # its fills are linked
+        (older(), None, False),  # Bybit gave no time
+        (replace(older(), status_changed_at=None), OPENED, False),
+    ],
+)
+def test_a_plan_that_can_be_of_the_open_position_counts(
+    other: StoredPlan, opened: datetime | None, filled: bool
+) -> None:
+    found = live(held("0.2", at=NOW, stop="93000", opened_at=opened))
+    taken = TakenPlans([other], frozenset({other.id}) if filled else frozenset())
+    assert sharing(plan(), found, taken) == [plan(), other]

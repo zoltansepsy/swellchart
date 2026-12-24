@@ -26,6 +26,7 @@ from pydantic import ValidationError as PydanticValidationError
 from swellchart.account.freshness import is_old
 from swellchart.account.live import LiveAccount, read_live
 from swellchart.account.plan_checks import (
+    TakenPlans,
     covers_all,
     plan_position,
     plan_warnings,
@@ -182,7 +183,10 @@ class PlanPositionOut(BaseModel):
     liq_price: float | None
     auto_add_margin: bool
     risk_usd: float | None  # what it can lose; null: no fixed limit
-    risk_basis: RiskBasis
+    risk_basis: RiskBasis = Field(
+        description="What risk_usd is measured to. margin: at least that much, since margin added "
+        "by hand may be missing."
+    )
     read_at: datetime
     old: bool
     shared_with: list[int] = Field(
@@ -285,10 +289,10 @@ class PlanOut(BaseModel):
         *,
         now: datetime,
         live: LiveAccount,
-        taken: Sequence[StoredPlan],
+        taken: TakenPlans,
     ) -> PlanOut:
-        """`taken` are the member's taken plans, read when there is a position."""
-        shared = sharing(plan, taken)
+        """`taken` is read when there is a position."""
+        shared = sharing(plan, live, taken)
         d = draft_now(plan, now)  # a moving entry's figures are those of the bar in question
         ref = d.scenario
         zone = d.entry.zone
@@ -454,13 +458,14 @@ def member_guard(live: LiveAccount) -> Guard:
     )
 
 
-def taken_plans(plans: PlanStore, user_id: UUID, live: LiveAccount) -> list[StoredPlan]:
+def taken_plans(plans: PlanStore, user_id: UUID, live: LiveAccount) -> TakenPlans:
     """Which plans can share a position; read only when there is one."""
     if not live.positions:
-        return []
-    return plans.list_plans(
+        return TakenPlans()
+    taken = plans.list_plans(
         user_id, statuses=[PlanStatus.TAKEN], instrument_id=None, tf=None, limit=MAX_LIMIT
     )
+    return TakenPlans(taken, plans.plans_with_fills(user_id))
 
 
 def _names(symbols: list[str]) -> str:
@@ -477,16 +482,23 @@ def portfolio_out(plans: PlanStore, user_id: UUID, live: LiveAccount) -> Portfol
     risks = [(p, risk_of(p, live)) for p in live.positions]
     positions = positions_usd(live)
     total = None if positions is None else risk_usd - matched + positions
+    # A position measured by its margin can lose more: margin added by hand may be missing from it.
+    lower = any(r.basis is RiskBasis.MARGIN for _, r in risks)
     warning: str | None = None
     if total is None:
         unlimited = sorted({p.symbol for p, r in risks if r.usd is None})
         warning = (
             f"The loss on {_names(unlimited)} has no fixed limit: no stop closes the whole position"
         )
+        # The plans can be over the limit by themselves: say that too.
+        if equity.usd is not None:
+            alone = portfolio_guard([risk_usd], equity.usd, limit=limit)
+            if alone is not None:
+                warning = f"{warning}. {alone.message}"
     elif equity.usd is not None:
         with_positions = bool(risks) or matched > 0
         what = "Open positions and plans" if with_positions else "Armed and taken plans"
-        found = portfolio_guard([total], equity.usd, limit=limit, what=what)
+        found = portfolio_guard([total], equity.usd, limit=limit, what=what, at_least=lower)
         warning = None if found is None else found.message
     old = positions_read_at(live)
     if warning is not None and risks and old is not None:
@@ -534,7 +546,7 @@ def one_plan(
     plan: StoredPlan | None,
     live: LiveAccount,
     calibrator: Calibrator,
-    taken: Sequence[StoredPlan] | None = None,
+    taken: TakenPlans | None = None,
 ) -> PlanOut:
     if plan is None:
         raise _not_found()
