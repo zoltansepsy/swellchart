@@ -699,3 +699,34 @@ def test_clearly_different_prices_give_their_own_plan() -> None:
     rig.follow(ALICE)
     rig.run(count(1), count(2, (90, 110, 98)))
     assert planned(rig) == [("1", PlanStatus.PROPOSED), ("2", PlanStatus.PROPOSED)]
+
+
+def refusals(result: PlanResult) -> list[str]:
+    return [s.reason for s in result.refused]
+
+
+def test_refused_setups_are_reported_and_counted_in_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = Rig()
+    rig.follow(ALICE, 10_000, min_relative_confidence=0.9)
+    rig.follow(BOB, 10_000, min_reward_to_risk=50)
+    with caplog.at_level(logging.INFO, logger="swellchart.planner.step"):
+        result = rig.run(wave2())
+    assert sorted(refusals(result)) == ["confidence", "reward_to_risk"]
+    assert "refused: confidence 1, reward_to_risk 1" in caplog.text
+    fine = Rig()
+    fine.follow(ALICE)
+    with caplog.at_level(logging.INFO, logger="swellchart.planner.step"):
+        assert fine.run(wave2()).refused == ()
+    assert "refused: none" in caplog.text
+
+
+def test_a_bar_without_a_basis_refuses_every_setup_once() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    rig.follow(BOB)
+    rig.market.bars.clear()
+    result = rig.run(wave2())
+    assert refusals(result) == ["no_basis"]
+    assert len(result.setups) == 1

@@ -74,6 +74,14 @@ class Setup:
     line: BreakLine | None = None
 
 
+# One count's one way into one trade: its scenario id, setup type and entry kind.
+SetupKey = tuple[str, SetupType, EntryKind]
+
+
+def setup_key(s: Setup) -> SetupKey:
+    return s.scenario.id, s.setup_type, s.entry_kind
+
+
 @dataclass(frozen=True, slots=True)
 class SetupInput:
     """What a detector reads. `y` is the count's oriented scale with the wave in progress's end

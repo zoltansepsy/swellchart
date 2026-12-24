@@ -23,6 +23,7 @@ from swellchart.backtest.replay import (
     ChunkMemoryError,
     MemoryGuard,
     ReplayContext,
+    SetupTracker,
     UnknownStepError,
     replay_chunk,
     replay_steps,
@@ -47,8 +48,9 @@ from swellchart.domain import (
 )
 from swellchart.pipeline import BarClose, Step
 from swellchart.planner.line import BreakLine, MovingEntry
-from swellchart.planner.plans import net_reward_to_risk
-from swellchart.planner.step import PlanStepError, PlanTrades
+from swellchart.planner.plans import Skip, net_reward_to_risk
+from swellchart.planner.setups import setup_key
+from swellchart.planner.step import PlanResult, PlanStepError, PlanTrades
 from swellchart.settings import AnalysisSettings, UserSettings
 from swellchart.swings.step import DetectSwings, SwingResult
 from swellchart.waves.refs import RawGap
@@ -65,6 +67,7 @@ from tests.backtest_fakes import (
     sources,
 )
 from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore, minute_bars
+from tests.plan_fakes import long_setup
 
 T0 = datetime(2024, 3, 4, 9, 0, tzinfo=UTC)
 H = timedelta(hours=1)
@@ -217,7 +220,6 @@ def pipeline_job(record_end: datetime, *, runout_days: int = 2) -> ChunkJob:
             "data": {"analysis_lookback_bars": 500},
             "waves": {"beam_width": 20},
         },
-        min_relative_confidence=0,
         min_reward_to_risk=0.5,
     )
 
@@ -283,6 +285,34 @@ def test_the_real_pipeline_replays_a_synthetic_impulse(real: Run) -> None:
     assert {p.user_id for p in real.context.plans.plans.values()} == {ALICE}
 
 
+def test_the_replay_counts_what_became_of_each_setup(real: Run) -> None:
+    setups = real.replay.stats.setups
+    assert setups["planned"] > 0
+    assert real.output.summary["setups"] == setups
+
+
+def test_a_setup_counts_once_by_how_it_ended() -> None:
+    setups = SetupTracker()
+    one, two, three = (long_setup(entry=e) for e in (103.0, 104.0, 105.0))
+    two = dataclasses.replace(two, setup_type=SetupType.WAVE_5)
+    three = dataclasses.replace(three, entry_kind=EntryKind.STOP)
+
+    def bar(*refused: Skip) -> PlanResult:
+        found = (one, two, three)
+        return PlanResult(
+            BINANCE.key, Timeframe.H1, T0, "planned", "planned", found, 1, 0, 0, 0, refused
+        )
+
+    setups.observe(bar(Skip(one, "confidence"), Skip(two, "opposing"), Skip(three, "no_basis")))
+    setups.observe(bar(Skip(one, "reward_to_risk"), Skip(two, "reward_to_risk")))
+    assert setups.counts(set()) == {"reward_to_risk": 2, "same_trade": 1}
+    assert setups.counts({setup_key(one)}) == {
+        "planned": 1,
+        "reward_to_risk": 1,
+        "same_trade": 1,
+    }
+
+
 def comparable(out: ReplayOutput) -> tuple[Any, ...]:
     stats = dataclasses.replace(out.stats, seconds=0, peak_rss_mb=0)
     return out.plans, out.scenarios, stats
@@ -315,7 +345,7 @@ def test_no_look_ahead() -> None:
         warmup_days=1,
         timeframes=ALL_TIMEFRAMES,
         analysis={"data": {"analysis_lookback_bars": 200}, "waves": {"beam_width": 5}},
-        min_relative_confidence=0,
+        min_relative_confidence=0,  # about look-ahead, not the limit: any count may plan
         min_reward_to_risk=0.5,
     )
     runs = []
@@ -650,7 +680,6 @@ def test_the_scoring_data_reproduces_nested_counts() -> None:
             warmup_days=1,
             timeframes=ALL_TIMEFRAMES,
             analysis={"data": {"analysis_lookback_bars": 200}, "waves": {"beam_width": 5}},
-            min_relative_confidence=0,
             min_reward_to_risk=0.5,
         ),
         features=True,
@@ -698,7 +727,6 @@ def test_the_scoring_data_reproduces_a_finished_triangle(monkeypatch: pytest.Mon
             warmup_days=1,
             runout_days=1,
             analysis={"data": {"analysis_lookback_bars": 500}, "waves": {"beam_width": 20}},
-            min_relative_confidence=0,
             min_reward_to_risk=0.5,
         ),
         features=True,
@@ -722,7 +750,6 @@ def test_a_replay_cut_off_at_any_time_gives_the_same_observations_up_to_it() -> 
             runout_days=0,
             timeframes=("1h", "4h"),
             analysis={"data": {"analysis_lookback_bars": 200}, "waves": {"beam_width": 5}},
-            min_relative_confidence=0,
             min_reward_to_risk=0.5,
         )
         return replay_chunk(job_, sources(world.candles, gaps=world.gaps))

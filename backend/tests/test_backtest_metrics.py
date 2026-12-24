@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -207,7 +208,7 @@ def test_the_report_groups_in_enum_order_and_leaves_empty_groups_out() -> None:
         settings=AnalysisSettings.from_overrides(run.analysis_settings),
         series=series([]),
     )
-    assert report["version"] == 2
+    assert report["version"] == 3
     assert report["proxy_until"] == "2024-01-05"
     plans = report["plans"]
     assert list(plans["by_setup"]) == ["wave_3", "wave_c"]
@@ -217,6 +218,27 @@ def test_the_report_groups_in_enum_order_and_leaves_empty_groups_out() -> None:
     assert list(report["scenarios"]["by_timeframe"]) == ["1h", "4h"]
     assert report["scenarios"]["by_confidence"]["0.35-0.5"]["scenarios"] == 2
     assert [c["year"] for c in report["chunks"]] == [2024, 2025]
+
+
+def test_the_setups_are_added_up_over_the_years() -> None:
+    def report(*summaries: dict[str, object]) -> Any:
+        chunks = [
+            ChunkRow(2024 + i, T0, T0 + H, ChunkStatus.SUCCEEDED, 1, s, None, T0, T0)
+            for i, s in enumerate(summaries)
+        ]
+        return build_report(
+            run=run_row(),
+            trades=[],
+            scenarios=[],
+            chunks=chunks,
+            settings=AnalysisSettings(),
+            series=series([]),
+        )["setups"]
+
+    first = {**COUNTED, "setups": {"planned": 2, "reward_to_risk": 5}}
+    second = {**COUNTED, "setups": {"confidence": 1, "reward_to_risk": 2}}
+    assert report(first, second) == {"confidence": 1, "planned": 2, "reward_to_risk": 7}
+    assert report(first, COUNTED) is None
 
 
 def test_per_month_figures_use_the_covered_time_only_and_the_holes_are_reported() -> None:
