@@ -44,6 +44,7 @@ from swellchart.planner.lifecycle import (
     OPEN,
     SAME_TRADE,
     SPENT,
+    STOP_TOLERANCE,
     Advance,
     JournalEntry,
     PlanConflict,
@@ -476,7 +477,8 @@ _INSERT_PLAN = (
     "(t.status <> 'expired' or t.status_reason = any(%(spent)s)) "
     "and t.expires_at + (t.expires_at - t.as_of) > %(as_of)s "
     "and not (t.status = 'closed' and coalesce(("
-    "select case t.side when 'long' then j.exit_price <= t.stop else j.exit_price >= t.stop end "
+    "select case t.side when 'long' then j.exit_price <= t.stop * (1 + %(stop_tolerance)s) "
+    "else j.exit_price >= t.stop * (1 - %(stop_tolerance)s) end "
     "from journal j where j.trade_plan_id = t.id and j.user_id = t.user_id "
     "and j.exit_price is not null "
     "order by j.from_fills desc, j.created_at desc, j.id desc limit 1), false)))) "
@@ -519,6 +521,7 @@ def _insert_params(user_id: UUID, d: PlanDraft, at: datetime) -> dict[str, Any]:
     params["line_b"], params["line_d"] = _line_ends(row["entry"])
     params["spent"] = list(SPENT)
     params["same_trade"] = SAME_TRADE
+    params["stop_tolerance"] = STOP_TOLERANCE
     for key in _JSON_COLUMNS:
         params[key] = Jsonb(_jsonable(params[key]))
     return params

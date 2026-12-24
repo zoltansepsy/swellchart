@@ -23,9 +23,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
   another's wave 3. When two counts of one bar offer it, the better ranked one gets the plan. Triangle thrusts keep their
   own rule, by the B–D line.
   - A taken plan blocks for as long as it is taken.
-  - A closed plan does not block when its journal's exit price is at or beyond its stop (long: at or below it, short: at or
-    above it). The exit of a match with the account's fills comes before one typed by hand, then the newest. An exit a
-    little better than the stop counts as another way out.
+  - A closed plan does not block when its journal's exit price is at or beyond its stop, or within 0.05% of it, the
+    tolerance within which the plan card calls a stop the same (`lifecycle.STOP_TOLERANCE`; long: at or below stop × 1.0005,
+    short: at or above stop × 0.9995). The exit of a match with the account's fills comes before one typed by hand, then
+    the newest. An exit better than that counts as another way out.
   - Any other plan, closed another way or not at all, blocks for twice its waiting time. One that ended because its count
     went away does not block.
   - The same count's own plan of the same setup still blocks until it expires, as before.

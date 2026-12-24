@@ -35,6 +35,9 @@ SPENT = (BAR_LIMIT, LINE_REACHED_STOP, TARGET_FIRST)
 # Two plans whose entries and stops both differ by at most this share of the smaller stop distance
 # are one trade: neighbouring counts often differ by a pivot.
 SAME_TRADE = 0.25
+# A stop price this far from a plan's, as a share of it, counts as the same stop: a stop-out filled
+# a little better than the plan's, and the plan card's check of a position (`account.plan_checks`).
+STOP_TOLERANCE = 0.0005
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,11 +102,14 @@ def recorded_exit(entries: Sequence[JournalEntry]) -> float | None:
 
 
 def _stopped_out(p: StoredPlan, exit_price: float | None) -> bool:
-    """Closed at or beyond its stop, going by the recorded exit price."""
+    """Closed at or beyond its stop, or within `STOP_TOLERANCE` of it, going by the recorded exit
+    price."""
     if p.status is not PlanStatus.CLOSED or exit_price is None:
         return False
     stop = p.draft.stop.perp
-    return exit_price <= stop if p.draft.side is Side.LONG else exit_price >= stop
+    if p.draft.side is Side.LONG:
+        return exit_price <= stop * (1 + STOP_TOLERANCE)
+    return exit_price >= stop * (1 - STOP_TOLERANCE)
 
 
 def same_trade(p: StoredPlan, d: PlanDraft, exit_price: float | None = None) -> bool:
