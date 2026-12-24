@@ -253,6 +253,8 @@ export function MatchForm({
   const held = heldFills(match, draft)
   const exitOrders = ordersOf(match, draft.exit)
   const removes = chosen === null && removesMatch(match, draft)
+  const groupText = choice !== match.plan_id && ordersOf(match).filter((o) => o.linked).length > 1
+  const leftOutText = ordersOf(match).some((o) => !ticked.has(o.id))
   const primary =
     chosen === null
       ? removes
@@ -315,12 +317,10 @@ export function MatchForm({
         busy={pending}
         onToggle={toggle}
       />
-      {canLeaveOut(match) && (
+      {canLeaveOut(match) && (groupText || leftOutText) && (
         <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-          {choice !== match.plan_id && ordersOf(match).filter((o) => o.linked).length > 1 && (
-            <p>These orders are already in the match, so they move together.</p>
-          )}
-          {ordersOf(match).some((o) => !ticked.has(o.id)) && (
+          {groupText && <p>These orders are already in the match, so they move together.</p>}
+          {leftOutText && (
             <p>
               An order you leave out is not linked. Swellchart may ask about it again, for this plan
               or another.

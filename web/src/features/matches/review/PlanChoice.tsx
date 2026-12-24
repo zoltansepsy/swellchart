@@ -80,7 +80,10 @@ export function PlanChoice({ own, others, suggested, decimals, choice, busy, onC
   const name = useId()
   const [shown, setShown] = useState(FIRST)
   const rest = others.length - shown
-  const plans = [...(own === null ? [] : [own]), ...others.slice(0, shown)]
+  const listed = [...(own === null ? [] : [own]), ...others.slice(0, shown)]
+  // A newer copy of the match may no longer offer the chosen plan: what is sent is always shown.
+  const plans =
+    typeof choice === 'number' && !listed.includes(choice) ? [...listed, choice] : listed
   return (
     <fieldset className="flex min-w-0 flex-col gap-1">
       <legend className="text-sm font-medium">Which plan?</legend>

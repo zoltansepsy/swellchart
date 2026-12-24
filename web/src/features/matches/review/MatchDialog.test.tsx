@@ -265,6 +265,14 @@ describe('MatchDialog', () => {
     expect(posts()[0]).toMatchObject({ fills: ['a', 'b', 'c'], notes: 'kept' })
   })
 
+  it('still shows the chosen plan when a newer copy no longer offers it', async () => {
+    await show(match({ other_plans: [104] }))
+    await user().click(await screen.findByRole('radio', { name: /#104/ }))
+    act(() => void client.setQueryData(matchKeys.list, matchList([twoOrders()])))
+    await user().click(await screen.findByRole('button', { name: 'Include it' }))
+    expect(radio(/#104/)).toBeChecked()
+  })
+
   it('says when the position was closed meanwhile, and shows the exit', async () => {
     await show(match())
     act(

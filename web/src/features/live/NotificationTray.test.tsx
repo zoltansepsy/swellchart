@@ -1,8 +1,9 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { NotificationTray } from '@/features/live/NotificationTray'
+import { MatchDialogHost } from '@/features/matches/MatchDialogHost'
 import { events, resetStores } from '@/test/fixtures'
 import { match, seedMatches } from '@/test/matchFixtures'
 import { Providers } from '@/test/Providers'
@@ -114,6 +115,22 @@ describe('NotificationTray: trades to confirm', () => {
     await userEvent.click(screen.getByRole('button', { name: /Is this your plan #101/ }))
     expect(useMatchReview.getState().match?.plan_id).toBe(101)
     expect(screen.queryByRole('region', { name: 'Trades to confirm' })).not.toBeInTheDocument()
+  })
+
+  it('leaves the focus in the dialog, and gets it back from there', async () => {
+    render(
+      <Providers seed={(c) => seedMatches(c, [match()])}>
+        <NotificationTray />
+        <MatchDialogHost />
+      </Providers>,
+    )
+    const bell = await screen.findByRole('button', { name: /to confirm/ })
+    await userEvent.click(bell)
+    await userEvent.click(screen.getByRole('button', { name: /Is this your plan #101/ }))
+    const title = await screen.findByRole('heading', { name: 'Is this trade one of your plans?' })
+    await waitFor(() => expect(title).toHaveFocus())
+    await userEvent.click(screen.getByRole('button', { name: 'Later' }))
+    await waitFor(() => expect(bell).toHaveFocus())
   })
 
   it('says nothing new only when there is neither', async () => {

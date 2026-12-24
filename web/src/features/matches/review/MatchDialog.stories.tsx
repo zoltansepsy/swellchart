@@ -54,7 +54,7 @@ function Open({ match: open, list = [open] }: { match: Match; list?: Match[] }) 
 }
 
 /** Answers what a save asks for, so that a story can show what follows it. */
-function answering(status: number, body: unknown) {
+function answering(status: number, body: unknown, list: Match[] = []) {
   return () => {
     const real = window.fetch
     window.fetch = async (input, init) => {
@@ -65,7 +65,7 @@ function answering(status: number, body: unknown) {
           headers: { 'content-type': 'application/json' },
         })
       if (init?.method === 'POST') return json(status, body)
-      if (url.endsWith('/matches')) return json(200, matchList([]))
+      if (url.endsWith('/matches')) return json(200, matchList(list))
       return real(input, init)
     }
     return () => {
@@ -122,7 +122,7 @@ export const NewFill = meta.story({
 })
 
 export const Refused = meta.story({
-  beforeEach: answering(409, { detail: 'These fills are older than the plan' }),
+  beforeEach: () => answering(409, { detail: 'These fills are older than the plan' }, [match()])(),
   render: () => <Open match={match()} />,
   play: async ({ userEvent }) => {
     await userEvent.click(await screen.findByRole('button', { name: 'Confirm' }))

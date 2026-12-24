@@ -128,7 +128,7 @@ function Result({
       <DialogTitle ref={titleRef} tabIndex={-1} className="pr-8 outline-none">
         Saved
       </DialogTitle>
-      <DialogDescription className="price">{text}</DialogDescription>
+      <DialogDescription className="tabular-nums">{text}</DialogDescription>
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="ghost" className="h-10 md:h-8" onClick={onChange}>
           Change this
