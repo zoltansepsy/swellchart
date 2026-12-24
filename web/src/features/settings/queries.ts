@@ -10,6 +10,7 @@ import {
   putUserSettings,
   type SettingsChange,
 } from '@/lib/settings'
+import { accountKeys } from '@/features/account/queries'
 import {
   inviteMember,
   listMembers,
@@ -43,6 +44,8 @@ export function useSaveUserSettings() {
       client.setQueryData(settingsKeys.mine, data)
       // Equity and the portfolio limit are read with the plans.
       void client.invalidateQueries({ queryKey: queryKeys.plans })
+      // GET /account says which equity and fee are in force.
+      void client.invalidateQueries({ queryKey: accountKeys.status })
     },
   })
 }

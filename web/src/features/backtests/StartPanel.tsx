@@ -34,6 +34,8 @@ interface StartPanelProps {
   analysed: Timeframe[]
   backfillStart: string
   equity: number | null
+  /** Where the pre-filled equity came from. */
+  equityHint?: string
   isAdmin: boolean
   dialogOpen: boolean
   onDialogOpenChange: (open: boolean) => void
@@ -46,10 +48,12 @@ interface StartPanelProps {
 function Field({
   label,
   error,
+  hint,
   children,
 }: {
   label: string
   error?: string
+  hint?: string
   children: (props: {
     id: string
     'aria-invalid': boolean
@@ -63,8 +67,13 @@ function Field({
       {children({
         id,
         'aria-invalid': !!error,
-        'aria-describedby': error ? `${id}-error` : undefined,
+        'aria-describedby': error ? `${id}-error` : hint ? `${id}-hint` : undefined,
       })}
+      {hint && !error && (
+        <span id={`${id}-hint`} className="text-xs text-muted-foreground">
+          {hint}
+        </span>
+      )}
       {error && (
         <span id={`${id}-error`} className="text-xs text-destructive">
           {error}
@@ -95,6 +104,7 @@ export function StartPanel({
   analysed,
   backfillStart,
   equity,
+  equityHint,
   isAdmin,
   dialogOpen,
   onDialogOpenChange,
@@ -246,7 +256,12 @@ export function StartPanel({
           </p>
         )}
       </fieldset>
-      <Field label="Account equity (USD)" error={errors.equity}>
+      <Field
+        label="Account equity (USD)"
+        error={errors.equity}
+        // Not beside a figure the member has changed.
+        hint={values.equity === String(equity) ? equityHint : undefined}
+      >
         {(a11y) => (
           <Input
             {...a11y}

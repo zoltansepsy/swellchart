@@ -106,3 +106,23 @@ describe('BacktestScreen', () => {
     expect(screen.getByRole('heading', { name: 'This backtest was not found' })).toBeInTheDocument()
   })
 })
+
+describe('what a run was sized with', () => {
+  it('names the account figure, when it was read and the fee', () => {
+    run(
+      queuedRun({
+        equity_source: 'bybit',
+        equity_read_at: '2026-12-21T14:00:00Z',
+        fee_source: 'account',
+      }),
+    )
+    expect(screen.getByText(/^Sized on/)).toHaveTextContent(
+      /your Bybit account as read .*\. Fees: your Bybit taker rate\./,
+    )
+  })
+
+  it('says nothing for a run from before it was stored', () => {
+    run(queuedRun({ equity_source: null }))
+    expect(screen.queryByText(/^Sized on/)).toBeNull()
+  })
+})

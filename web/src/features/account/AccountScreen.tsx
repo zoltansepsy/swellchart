@@ -155,11 +155,13 @@ function State({
 
 function Connected({
   connection: c,
+  figures,
   now,
   isAdmin,
   lost,
 }: {
   connection: Connection
+  figures: Account['figures']
   now: number
   isAdmin: boolean
   lost: boolean
@@ -176,7 +178,7 @@ function Connected({
         </div>
       )}
       {(synced || c.equity !== null || c.fees !== null) && (
-        <EquitySection connection={c} now={now} />
+        <EquitySection connection={c} figures={figures} now={now} />
       )}
       {/* Before the first full sync an empty list would say there are no positions. */}
       {synced && (
@@ -214,6 +216,7 @@ export function AccountScreen() {
             account.connection ? (
               <Connected
                 connection={account.connection}
+                figures={account.figures}
                 now={now}
                 isAdmin={isAdmin}
                 lost={unreachable(query)}

@@ -2,6 +2,8 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { QueryClient } from '@tanstack/react-query'
+
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
 import { setViewport } from '@/test/media'
@@ -147,4 +149,33 @@ it('shows the alerts page when the server does not send the account switches yet
   for (const name of ['Position near liquidation', 'Position without a stop', 'Sync failing'])
     expect(await screen.findByRole('switch', { name })).not.toBeChecked()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+describe('the equity notice and source', () => {
+  const risk = (source: 'manual' | 'bybit') => (c: QueryClient) =>
+    c.setQueryData(settingsKeys.mine, {
+      ...userSettings,
+      risk: { ...userSettings.risk, equity_source: source, account_equity_usd: null },
+    })
+
+  it.each([
+    ['manual', true],
+    ['bybit', false],
+  ] as const)('asks for an own figure with the %s source: %s', async (source, asks) => {
+    render(<SettingsHarness path="/settings/risk" seed={risk(source)} />)
+    await screen.findByRole('textbox', { name: /^Account equity/ })
+    expect(screen.queryByText(/^Set your account equity/) !== null).toBe(asks)
+  })
+
+  it('saves the chosen source', async () => {
+    const calls = fakeApi({ 'PUT /settings': [200, userSettings] })
+    render(<SettingsHarness path="/settings/risk" />)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Bybit account' }))
+    expect(screen.getByText('Not used while the source is your Bybit account.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
+      risk: { equity_source: 'bybit' },
+    })
+  })
 })

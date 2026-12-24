@@ -5,11 +5,13 @@ import { Link, useParams } from 'react-router'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { CardSkeleton } from '@/components/Skeletons'
+import { stampText } from '@/features/account/text'
 import { useBacktest } from '@/features/backtests/api'
 import { RunEnded } from '@/features/backtests/RunEnded'
 import { RunProgress } from '@/features/backtests/RunProgress'
 import { RunStatusBadge } from '@/features/backtests/RunStatusBadge'
 import { inOrder, STATUS_WORDS } from '@/features/backtests/startForm'
+import { formatUsd } from '@/features/plans/format'
 import { listText, marketText, rangeText, type Backtest } from '@/lib/backtests'
 import { formatClock } from '@/lib/format'
 
@@ -27,6 +29,30 @@ function Back() {
       <ArrowLeft className="size-4" aria-hidden />
       All backtests
     </Link>
+  )
+}
+
+const FEE_WORDS = {
+  own: 'your own rate',
+  account: 'your Bybit taker rate',
+  default: 'the default rate',
+}
+
+/** Which equity and fee the run was queued with; nothing for runs from before that was stored. */
+function SizedWith({ run }: { run: Backtest }) {
+  const source = run.equity_source
+  if (!source) return null
+  const from =
+    source === 'bybit'
+      ? `your Bybit account${run.equity_read_at ? ` as read ${stampText(run.equity_read_at)}` : ''}`
+      : source === 'manual'
+        ? 'your own figure'
+        : 'as given at the start'
+  return (
+    <p className="text-xs text-muted-foreground">
+      Sized on <span className="price">{formatUsd(run.equity_usd)}</span>, {from}
+      {run.fee_source && `. Fees: ${FEE_WORDS[run.fee_source]}`}.
+    </p>
   )
 }
 
@@ -48,6 +74,7 @@ function Header({ run }: { run: Backtest }) {
           Asked for {rangeText(run.requested_start, run.requested_end)}
         </p>
       )}
+      <SizedWith run={run} />
       {/* Announces a change of status, never a percentage. */}
       <span role="status" className="sr-only">
         Backtest {run.id} is {STATUS_WORDS[run.status]}

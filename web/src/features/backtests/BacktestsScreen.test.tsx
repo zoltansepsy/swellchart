@@ -6,6 +6,7 @@ import { Outlet, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BacktestsScreen } from '@/features/backtests/BacktestsScreen'
+import { settingsKeys } from '@/features/settings/queries'
 import {
   finishedRuns,
   fixtureEstimate,
@@ -18,9 +19,11 @@ import {
   trimmedEstimate,
 } from '@/test/backtestFixtures'
 import { noCalibration, seedCalibration } from '@/test/calibrationFixtures'
+import { connected, figures, seedAccount } from '@/test/accountFixtures'
 import { fakeApi, type FakeCall } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
+import { userSettings } from '@/test/settingsFixtures'
 
 vi.mock('@/lib/supabase', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
@@ -204,5 +207,42 @@ describe('BacktestsScreen', () => {
       }),
     )
     expect(screen.getByText(/There is 1m price data only from/)).not.toHaveTextContent('older')
+  })
+})
+
+describe('the equity the form starts from', () => {
+  const withSource = (source: 'manual' | 'bybit', equity: number | null) => (c: QueryClient) => {
+    empty(c)
+    c.setQueryData(settingsKeys.mine, {
+      ...userSettings,
+      risk: { ...userSettings.risk, equity_source: source },
+    })
+    seedAccount(c, {
+      account: {
+        ...connected(),
+        figures: figures({ equity_source: source, equity_usd: equity }),
+      },
+    })
+  }
+  const input = () => screen.getByRole('spinbutton', { name: /equity/i })
+
+  it('is the own figure with the manual source', () => {
+    fakeApi({})
+    show(withSource('manual', 20000))
+    expect(input()).toHaveValue(userSettings.risk.account_equity_usd)
+    expect(screen.queryByText(/From your Bybit account/)).toBeNull()
+  })
+
+  it('is the account figure with the Bybit source', () => {
+    fakeApi({})
+    show(withSource('bybit', 20000.004))
+    expect(input()).toHaveValue(20000)
+    expect(screen.getByText(/^From your Bybit account, read /)).toBeInTheDocument()
+  })
+
+  it('is empty, never the own figure, when the account has none', () => {
+    fakeApi({})
+    show(withSource('bybit', null))
+    expect(input()).toHaveValue(null)
   })
 })

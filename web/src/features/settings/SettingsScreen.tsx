@@ -5,9 +5,11 @@ import { Link, Navigate, useParams } from 'react-router'
 import { useLayout } from '@/app/layout'
 import { useAccountConnected } from '@/features/account/queries'
 import { useMe } from '@/features/auth/me'
+import type { RiskSettings } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 import { AccountSection } from './AccountSection'
 import { DisplayDevice } from './DisplayDevice'
+import { EquityPanel } from './EquityPanel'
 import { FollowedInstrumentsSection } from './FollowedInstrumentsSection'
 import { Notice } from './Notice'
 import { PersonalSettingsSection } from './PersonalSettingsSection'
@@ -36,12 +38,18 @@ function SectionBody({ id }: { id: SectionId }) {
       return (
         <PersonalSettingsSection
           page={RISK_PAGE}
-          before={(values) =>
-            (values as { risk: { account_equity_usd: number | null } }).risk.account_equity_usd ===
-            null ? (
-              <Notice>Set your account equity: plans are sized against it.</Notice>
-            ) : null
-          }
+          before={(values) => {
+            const { risk } = values as { risk: RiskSettings }
+            return (
+              <>
+                <EquityPanel riskPerTrade={risk.risk_per_trade} />
+                {/* With the Bybit source the own figure is not what is missing. */}
+                {risk.equity_source === 'manual' && risk.account_equity_usd === null && (
+                  <Notice>Set your account equity: plans are sized against it.</Notice>
+                )}
+              </>
+            )
+          }}
         />
       )
     case 'filters':
