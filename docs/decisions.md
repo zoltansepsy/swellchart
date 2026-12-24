@@ -5,45 +5,61 @@ Newest first. Each entry says what was decided, why, and what would change it.
 
 ## 2026-12-24 · Load time and chart panning (v1 hardening, #34)
 
-- **Measured first**, on the shared development server: Lighthouse 13.9.1, mobile, performance only,
-  median (lowest–highest), the builds' runs taking turns under the shared lock. The server speaks
-  HTTP/2, as Vercel does. Over HTTP/1.1 the lazy shell's 58 files queued for six connections and the
-  signed-in chart looked 3.5 s slower with applied throttling.
+- **Measured first**, on the shared development server: main and the branch's builds taking turns under
+  the shared lock, served over HTTP/2 as Vercel does. Median of 5. Timed in Chromium with the network
+  and the processor really slowed (`e2e/load.spec.ts`; CPU 4x; "4G" is 9 Mbit/s and 170 ms, "slow 4G"
+  Lighthouse's phone profile), nothing cached, to the frame that shows the thing:
 
-  | | Before | After |
+  | Seconds, main → now | 4G | Slow 4G |
   |---|---|---|
-  | Entry scripts, gzip | 293.5 kB | 185.0 kB |
-  | Sign-in, simulated (5 runs): score; LCP | 98 (96–99); 902 ms | 99 (97–100); 902 ms |
-  | Sign-in, applied (5): score; LCP | 78 (77–79); 4126 ms (4088–4281) | 85 (84–87); 3433 ms (3247–3501) |
-  | Chart, simulated (5): score; LCP | 56 (53–60); 4787 ms (4646–5045) | 56 (55–57); 4985 ms (4864–5148) |
-  | Chart, simulated, again (7) | 65 (55–66); 4494 ms (4450–4928) | 61 (56–64); 4811 ms (4678–5061) |
-  | Chart, applied (5) | 37 (35–40); 7443 ms (7084–7661) | 37 (36–40); 7525 ms (7119–7717) |
+  | Signed out, `/sign-in`: the form | 1.45 → 1.46 | 4.00 → 4.05 |
+  | Signed out, `/`: the form | 1.36 → 1.39 | 3.79 → 3.55 |
+  | Signed out, `/chart`: the form | 1.74 → 1.59 | 4.81 → 4.65 |
+  | Member's `/chart`: first paint | 2.07 → 2.06 | 5.51 → 4.99 |
+  | Member's `/chart`: largest paint | 2.87 → 2.06 | 6.62 → 4.99 |
+  | Member's `/chart`: first candles | 3.37 → 3.29 | 7.33 → 6.23 |
 
-- **Kept: the signed-in shell loads on demand** (`RequireAuth` and `AppShell` as lazy routes, Motion's
-  and the tooltips' providers with them). **This rests on applied throttling, not on the simulated
-  runs the plan named.** Simulated throttling gave sign-in the same 902 ms with 108 kB less script,
-  which its own 1.6 Mbit/s cannot do, so it cannot judge this change there; applied throttling shows
-  0.7 s and 7 points. The price: on the signed-in chart the simulated LCP was 0.2 and 0.3 s later (the
-  ranges overlap, or nearly), 0.08 s with applied throttling. By the simulated runs alone this change
-  would be dropped. What would change it: a measurement on a real phone that shows the chart slower.
+  A signed-out visitor loads the same code as before, so those rows are not a gain. The largest paint
+  of the chart is the instrument's name in the header, not the candles.
+
+  Lighthouse 13.9.1, mobile, performance only, simulated throttling: the signed-in chart went from 55
+  (54–62) to 74 (64–74), with LCP 4938 → 922 ms (two of the 5 runs: about 3.5 s); sign-in is 96
+  (91–98) on both. With applied throttling sign-in scores 78 (77–79) on main and 77 (76–78) here, FCP
+  4187 → 4262 ms.
+- **Kept: the member and the instruments are asked for before the app renders** (`app/earlyData.ts`),
+  under the hooks' own query options, so the screens use the answers. Only with a stored session that
+  has passed the second factor and is not within 90 s of its end, and not on `/sign-in`: otherwise
+  supabase-js would refresh it first, or there is nobody to ask for. A failed early request is asked
+  again when its screen mounts, one request more than before, and ends in the same screens.
+- **Kept: the chart mounts one paint after its skeleton.** With the instruments already answered,
+  mounting it would hold a slow phone before anything showed. A tab opened in the background mounts its
+  chart when it is first shown.
+- **Tried and dropped: loading the signed-in shell on demand** (`RequireAuth` and `AppShell` as lazy
+  routes). It took 108 kB of script off `/sign-in`, and was first kept on that page's figures alone.
+  But the router loads every matched route's code before it renders, so a signed-out member who opens
+  `/` or `/chart`, the usual way in (a bookmark, the installed app, an expired session), still
+  downloaded the shell, as 42 files instead of 2, and got the form later: the review measured 4.0 →
+  4.9 s on `/` and 5.2 → 5.4 s on `/chart` on slow 4G, against 4.1 → 3.3 s on `/sign-in`. The extra
+  files also outnumbered what the service worker kept. What would change it: a sign-in way that does
+  not pass through the shell's routes.
 - **The other rule:** keep a change only for 2 points, or 150 ms of FCP or LCP, on a page, with no
-  page that much worse. Dropped, each on top of the lazy shell:
-  - The command palette (cmdk) on first use: sign-in unchanged; chart LCP +55 ms simulated, −40 ms
-    applied.
-  - `LazyMotion` with `domMax` loaded later (`domAnimation` has no drag, which the bottom sheet
-    needs): chart LCP −163 ms simulated (7 runs, ranges overlapping), +61 ms applied.
-  - A preload of the Latin Inter file: sign-in LCP +279 ms applied, unchanged simulated.
-  - One chunk for the shell's modules (to spare the chart the 58 files): the build still made 55.
+  page that much worse. The command palette on first use, `LazyMotion`, a preload of the Inter font
+  and a single chunk for the shell were tried on top of the lazy shell and did not meet it; they were
+  not tried again without it.
 - **Not tried: Realtime and Auth as separate Supabase packages.** The unused parts (PostgREST,
   storage, functions) are about a quarter of the client's 63 kB gzip, under 20 kB: about 0.1 s at
   1.6 Mbit/s, under the rule's 150 ms.
-- **90 is not reached on the signed-in chart** (about 56 to 65 simulated). Its largest costs are about
-  400 kB of script (the shell, and the chart with Lightweight Charts) and requests that wait for each
-  other: code, then `/me`, then the instruments, then the candles.
-- **A size budget runs in CI** (`pnpm bundle:check`: 195 kB of scripts, 21 kB of styles, the measured
-  size plus 5%). Lighthouse does not, as its runs differ by more than the gains that count.
-- **Hashed files are cached for a year** by the browser (`vercel.json`). Not measurable here. Not
-  checked on Vercel: whether the header also goes on a 404 for a file a new deploy removed.
+- **90 is not reached on the signed-in chart.** What is left is about 390 kB of script (the app, and
+  the chart with Lightweight Charts), then the candles, which wait for both.
+- **A size budget runs in CI** (`pnpm bundle:check`: 300 kB of entry scripts, a little above today's
+  293.5 kB, and 21 kB of styles). Charts, the copilot's panel and Markdown stay out of the entry by
+  `bundle.test.ts`. Lighthouse is not in CI, as its runs differ by more than the gains that count.
+- **The service worker keeps 150 hashed files** (it kept 60, and a build has 87), so a member who opens
+  every screen keeps a whole build. `bundle:check` fails when a build outgrows it.
+- **The hashed files get no cache header of their own.** A year and `immutable` in `vercel.json` was
+  tried: the host sends a rule's headers on a 404 too, so a browser that asked for a file of another
+  build would keep "not found" for a year, past a rollback to that build. The service worker already
+  answers for the files it has.
 - **Panning with every overlay: nothing changed.** CPU profile of a frame, 50,000 bars, all panes,
   software rendering in Docker, median of 3 rounds, ms a frame:
 

@@ -1014,16 +1014,19 @@ cd web && CHART_PROFILE=1 corepack pnpm exec storybook build --quiet \
 
 - `pnpm bundle:check` (after `pnpm build`, and in CI) adds up what every visit downloads before the
   app can run, gzipped: the entry script, its preloads and the stylesheet. The budget is in
-  `scripts/bundle-size.mjs`; raise it only on purpose.
+  `scripts/bundle-size.mjs`; raise it only on purpose. It also fails when a build has more hashed files
+  than the service worker keeps (`public/sw.js`).
 - `pnpm perf:load` (after `pnpm build`) runs Lighthouse 5 times on `/sign-in` (mobile, performance
   only) and prints the median and the spread. `node scripts/lighthouse.mjs <dir> <dir>` compares
   builds, their runs taking turns. It serves over HTTP/2 as the host does, with a certificate made for
   the run (needs `openssl`).
 - `E2E_LIGHTHOUSE=1 pnpm e2e lighthouse` does the same for the signed-in chart (needs
   `supabase start`); `E2E_LIGHTHOUSE_DIRS` compares builds.
+- `E2E_LIGHTHOUSE=1 pnpm e2e load` times, on a slowed phone, the sign-in form for a signed-out visitor
+  and the first candles of a member's chart (`e2e/load.spec.ts`).
 - `PERF_THROTTLING=devtools` with either really slows the network and the processor. Check any change
-  to what is loaded with it too: Lighthouse's default, simulated throttling did not see 108 kB leave
-  the sign-in page.
+  to what is loaded with it too: in one trial Lighthouse's default, simulated throttling did not see
+  108 kB of script leave the sign-in page.
 
 Lighthouse is not in CI: its runs differ by more than the gains that count. Numbers are in
 `docs/decisions.md` and `docs/definition-of-done.md`.

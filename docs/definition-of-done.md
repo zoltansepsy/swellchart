@@ -27,11 +27,13 @@ criterion, the row says so.
 Measured on 2026-12-24 on the development server, against a local build and local Supabase, not
 production (Lighthouse 13.9.1, mobile, simulated throttling unless said; [decisions](decisions.md)).
 
-- [x] Lighthouse mobile 90 or more, sign-in: 99 (applied throttling: 85).
-- [ ] Lighthouse mobile 90 or more, signed-in chart: 56 to 65. Largest remaining cost: about 400 kB of
-  script, then `/me`, instruments and candles one after another.
-- [ ] First chart render under 2 s on 4G: not measured on 4G. The lab's slow 4G gives a largest paint
-  of 4.5 to 5.0 s.
+- [x] Lighthouse mobile 90 or more, sign-in: 96 (91 to 98), simulated. With applied throttling: 77
+  (76 to 78).
+- [ ] Lighthouse mobile 90 or more, signed-in chart: 74 (64 to 74). Largest remaining cost: about
+  390 kB of script, then the candles.
+- [ ] First chart render under 2 s on 4G: not measured on a real 4G network. With 4G emulated (9
+  Mbit/s, 170 ms, CPU 4x) the first candles show at 3.3 s; the largest paint, the instrument's name,
+  at 2.1 s. On Lighthouse's slow 4G: 6.2 s and 5.0 s.
 - [ ] 60 fps panning on a mid-range phone: not measured. Panning 50,000 bars with every overlay in
   software rendering spends most of a frame in the browser's drawing, which says little about a phone.
 
