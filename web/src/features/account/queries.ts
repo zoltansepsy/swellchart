@@ -13,6 +13,8 @@ import {
   type Account,
   type AccountKeyIn,
   type FillPage,
+  type Position,
+  type PositionExit,
 } from '@/lib/account'
 import type { Me } from '@/features/auth/me'
 import { queryKeys } from '@/lib/queryKeys'
@@ -58,6 +60,8 @@ const statusQuery = {
   queryFn: async ({ client }: { client: QueryClient }) =>
     forgetUnsynced(client, await getAccount()),
   staleTime: 30_000,
+  // A tab that comes back must not call figures old for up to a minute.
+  refetchOnWindowFocus: true,
 }
 
 export const useAccount = () =>
@@ -70,14 +74,61 @@ export const useAccount = () =>
 export const useAccountConnected = (): boolean =>
   useQuery({ ...statusQuery, select: (a: Account) => a.connection !== null }).data ?? false
 
-export const usePositions = () =>
-  useQuery({
-    queryKey: accountKeys.positions,
-    queryFn: getPositions,
-    staleTime: 30_000,
-    // The mark price and the result change without an event.
-    refetchInterval: MINUTE,
-  })
+const positionsQuery = {
+  queryKey: accountKeys.positions,
+  queryFn: getPositions,
+  staleTime: 30_000,
+  refetchOnWindowFocus: true,
+  // The mark price and the result change without an event.
+  refetchInterval: MINUTE,
+}
+
+export const usePositions = () => useQuery(positionsQuery)
+
+/** What the chart draws of a position: nothing that changes with the price. */
+export interface ChartPosition {
+  symbol: string
+  instrument: string
+  position_idx: number
+  side: Position['side']
+  qty: number
+  entry_price: number
+  liq_price: number | null
+  settle_coin: string
+  trailing: boolean
+  stop_covers_all: boolean
+  exits: { kind: PositionExit['kind']; price: number; qty: number | null }[]
+}
+
+/** Module level, so that TanStack sees one function and keeps the old value when nothing moved. */
+export function toChartPositions({ positions }: { positions: Position[] }): ChartPosition[] {
+  return positions.flatMap((p) =>
+    p.instrument === null
+      ? []
+      : [
+          {
+            symbol: p.symbol,
+            instrument: p.instrument,
+            position_idx: p.position_idx,
+            side: p.side,
+            qty: p.qty,
+            entry_price: p.entry_price,
+            liq_price: p.liq_price,
+            settle_coin: p.settle_coin,
+            trailing: p.trailing_stop !== null,
+            stop_covers_all: p.stop_covers_all,
+            exits: p.exits.map(({ kind, price, qty }) => ({ kind, price, qty })),
+          },
+        ],
+  )
+}
+
+export function useChartPositions() {
+  const connected = useAccountConnected()
+  const query = useQuery({ ...positionsQuery, select: toChartPositions, enabled: connected })
+  // Held positions of an account that was disconnected are not this one's.
+  return { ...query, data: connected ? query.data : undefined }
+}
 
 /** The server does not answer, so what is shown is what it said before. */
 export const unreachable = (q: { isRefetchError: boolean; fetchStatus: string }): boolean =>
@@ -194,6 +245,8 @@ export function useDisconnect() {
       // plans lose what was worked out from it.
       client.removeQueries({ queryKey: queryKeys.matches })
       void client.invalidateQueries({ queryKey: queryKeys.plans })
+      // The equity and fee in force are no longer the account's.
+      void client.invalidateQueries({ queryKey: accountKeys.status })
     },
   })
 }

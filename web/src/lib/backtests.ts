@@ -158,6 +158,10 @@ export interface BacktestSummary {
   /** Without the time in the queue. */
   estimated_seconds: number | null
   equity_usd: number
+  /** Where the equity and fee came from. Null for older runs, absent from an older API. */
+  equity_source?: 'manual' | 'bybit' | 'request' | null
+  equity_read_at?: string | null
+  fee_source?: 'own' | 'account' | 'default' | null
   progress: number
   chunks_total: number
   chunks_done: number

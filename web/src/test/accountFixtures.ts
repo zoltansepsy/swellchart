@@ -5,7 +5,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 
 import { accountKeys } from '@/features/account/queries'
-import type { Account, Connection, Fill, FillPage, Position } from '@/lib/account'
+import type { Account, Connection, Figures, Fill, FillPage, Position } from '@/lib/account'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -90,6 +90,24 @@ export const firstCheck = (changes: Partial<Connection> = {}): Account =>
     fees: null,
     ...changes,
   })
+
+export function figures(changes: Partial<Figures> = {}): Figures {
+  return {
+    equity_source: 'manual',
+    equity_usd: 15_000,
+    equity_problem: null,
+    equity_message: null,
+    manual_equity_usd: 15_000,
+    bybit_equity_usd: 20_000,
+    bybit_equity_read_at: ago(2 * MINUTE),
+    bybit_equity_old: false,
+    fee_per_side: 0.00055,
+    fee_source: 'account',
+    fee_read_at: ago(3 * HOUR),
+    fee_old: false,
+    ...changes,
+  }
+}
 
 export function position(changes: Partial<Position> = {}): Position {
   return {

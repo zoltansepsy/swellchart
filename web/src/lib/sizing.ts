@@ -9,7 +9,12 @@ export type Side = 'long' | 'short'
 /** Why the size is below the one the requested risk gives. */
 export type SizingLimit =
   'max_leverage' | 'liquidation_safety' | 'exchange_max_leverage' | 'exchange_risk_limit'
-export type SizingWarningCode = 'risk_reduced' | 'funding_rate_assumed' | 'portfolio_risk'
+export type SizingWarningCode =
+  | 'risk_reduced'
+  | 'funding_rate_assumed'
+  | 'portfolio_risk'
+  | 'account_equity_old'
+  | 'account_fee_old'
 export interface SizingWarning {
   code: SizingWarningCode
   message: string
@@ -59,6 +64,11 @@ export interface SizingResponse {
   funding_estimate_usd: number
   limits: SizingLimit[]
   warnings: SizingWarning[]
+  // Absent from an older API.
+  equity_source?: 'manual' | 'bybit' | 'request'
+  equity_read_at?: string | null
+  fee_per_side?: number
+  fee_source?: 'own' | 'account' | 'default' | 'request'
 }
 
 /**

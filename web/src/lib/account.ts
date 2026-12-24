@@ -65,7 +65,31 @@ export interface Connection {
   fees: { maker: number; taker: number; read_at: string } | null
 }
 
+export type EquityProblem = 'no_manual_figure' | 'not_connected' | 'not_read' | 'not_positive'
+
+/** The equity and fee that plans are sized with, and both equity figures when known. */
+export interface Figures {
+  equity_source: 'manual' | 'bybit'
+  /** In force; null: see `equity_problem`. */
+  equity_usd: number | null
+  equity_problem: EquityProblem | null
+  /** The problem in words. */
+  equity_message: string | null
+  manual_equity_usd: number | null
+  bybit_equity_usd: number | null
+  bybit_equity_read_at: string | null
+  bybit_equity_old: boolean
+  fee_per_side: number
+  fee_source: 'own' | 'account' | 'default'
+  fee_read_at: string | null
+  fee_old: boolean
+}
+
 export interface Account {
+  /** Absent from an older API, as is `as_of`. */
+  figures?: Figures
+  /** The server's time when it answered: ages are measured from it. */
+  as_of?: string
   /** The server can take a key. */
   available: boolean
   /** A key has to be bound to all of these. */
