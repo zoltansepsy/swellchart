@@ -1,5 +1,12 @@
 import { FlaskConical } from 'lucide-react'
-import { useEffect, useRef, useState, type ComponentProps } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type RefObject,
+} from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import { useLayout } from '@/app/layout'
@@ -60,10 +67,28 @@ function usePlanLink(params: URLSearchParams, setParams: ReturnType<typeof useSe
 function ListedPlan({
   plan,
   gone,
+  heading,
   ...card
-}: { plan: Plan; gone: boolean } & Omit<ComponentProps<typeof PlanCard>, 'plan' | 'variant'>) {
+}: { plan: Plan; gone: boolean; heading: RefObject<HTMLHeadingElement | null> } & Omit<
+  ComponentProps<typeof PlanCard>,
+  'plan' | 'variant'
+>) {
   const lookup = usePlan(gone ? String(plan.id) : null, { fresh: true })
-  return <PlanCard variant="list" plan={(gone && lookup.plan) || plan} {...card} />
+  const item = useRef<HTMLLIElement>(null)
+  // A card that leaves with the focus in it hands it to the heading; a layout effect's cleanup
+  // still finds the card in the page.
+  useLayoutEffect(() => {
+    const node = item.current
+    const title = heading.current
+    return () => {
+      if (node?.contains(document.activeElement)) title?.focus()
+    }
+  }, [heading])
+  return (
+    <li ref={item} data-plan={plan.id}>
+      <PlanCard variant="list" plan={(gone && lookup.plan) || plan} {...card} />
+    </li>
+  )
 }
 
 interface Pin {
@@ -117,9 +142,11 @@ export function PlansScreen() {
     setPinned({ filter, pins })
   }
   const entries = withPinned(page?.plans ?? [], pinned.pins)
-  const onFormChange = (plan: Plan, open: boolean) => {
+  const onFormChange = (plan: Plan, open: boolean, endedHere: boolean) => {
     const index = entries.findIndex((e) => e.plan.id === plan.id)
-    if (!open && !page?.plans.some((p) => p.id === plan.id)) keepFocus(plan.id)
+    // A form ended elsewhere (the inspector, the phone's sheet) leaves the focus where the user is.
+    // (A card that leaves while it holds the focus sees to it itself: `ListedPlan`.)
+    if (!open && endedHere && !page?.plans.some((p) => p.id === plan.id)) keepFocus(plan.id)
     setPinned((prev) => {
       const others = prev.pins.filter((p) => p.plan.id !== plan.id)
       return { filter: prev.filter, pins: open ? [...others, { plan, index }] : others }
@@ -190,15 +217,15 @@ export function PlansScreen() {
             <>
               <ul className="flex flex-col gap-3">
                 {entries.map(({ plan, gone }) => (
-                  <li key={plan.id} data-plan={plan.id}>
-                    <ListedPlan
-                      plan={plan}
-                      gone={gone}
-                      selected={selection?.kind === 'plan' && selection.id === String(plan.id)}
-                      onStatusChange={onStatusChange}
-                      onFormChange={onFormChange}
-                    />
-                  </li>
+                  <ListedPlan
+                    key={plan.id}
+                    plan={plan}
+                    gone={gone}
+                    heading={heading}
+                    selected={selection?.kind === 'plan' && selection.id === String(plan.id)}
+                    onStatusChange={onStatusChange}
+                    onFormChange={onFormChange}
+                  />
                 ))}
               </ul>
               {data.plans.length === PLAN_LIST_LIMIT && (

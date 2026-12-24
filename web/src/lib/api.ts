@@ -14,7 +14,8 @@ export class ApiError extends Error {
 
 /** Calls the Swellchart API with the signed-in user's Supabase access token. */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const { data } = await supabase.auth.getSession()
+  // The token may need a refresh, which can hang: the request's time limit covers that too.
+  const { data } = await unlessAborted(supabase.auth.getSession(), init.signal)
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
   if (init.body !== undefined) headers.set('Content-Type', 'application/json')
@@ -28,6 +29,17 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(response.status, detail)
   }
   return body as T
+}
+
+/** `promise`, unless `signal` aborts first: then rejects with its reason, as `fetch` does. */
+function unlessAborted<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return promise
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason as Error)
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
 }
 
 /**

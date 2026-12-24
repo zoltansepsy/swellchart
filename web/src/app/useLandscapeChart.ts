@@ -5,19 +5,20 @@ import { useUi } from '@/stores/ui'
 
 /**
  * A phone turned to landscape shows the chart full screen; turned back, it returns to the screen
- * it left (spec: Layout, phone). Settings are the exception: they stay, with their bars, so that
- * nothing typed there is lost. Returns whether the full screen applies.
+ * it left (spec: Layout, phone), with its query: the Plans filter. Settings are the exception: they
+ * stay, with their bars, so that nothing typed there is lost. Returns whether the full screen
+ * applies.
  */
 export function useLandscapeChart(turned: boolean): boolean {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const onSettings = pathname === '/settings' || pathname.startsWith('/settings/')
   const fullscreen = turned && !onSettings
   const navigate = useNavigate()
   const returnTo = useRef<string | null>(null)
-  const path = useRef(pathname)
+  const path = useRef({ pathname, search })
   // Declared before the effect below, so it runs first and the effect sees the current path.
   useEffect(() => {
-    path.current = pathname
+    path.current = { pathname, search }
   })
 
   useEffect(() => {
@@ -27,8 +28,8 @@ export function useLandscapeChart(turned: boolean): boolean {
       const ui = useUi.getState()
       ui.setDetailSheetOpen(false)
       ui.setMarketSheetOpen(false)
-      if (path.current !== '/chart') {
-        returnTo.current = path.current
+      if (path.current.pathname !== '/chart') {
+        returnTo.current = path.current.pathname + path.current.search
         void navigate('/chart', { replace: true })
       }
     } else if (returnTo.current) {

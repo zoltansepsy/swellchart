@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api, ApiError } from '@/lib/api'
+import { supabase } from '@/lib/supabase'
 
 const JSON_TYPE = { 'content-type': 'application/json' }
 
@@ -36,6 +37,13 @@ describe('api', () => {
       new Response('plain', { status: 200, headers: { 'content-type': 'text/plain' } }),
     )
     await expect(api('/x')).resolves.toBe('plain')
+  })
+
+  it('gives up on a session that does not come when the time limit passes', async () => {
+    vi.spyOn(supabase.auth, 'getSession').mockReturnValue(new Promise(() => {}))
+    const error = await api('/x', { signal: AbortSignal.timeout(20) }).catch((e: unknown) => e)
+    expect((error as DOMException).name).toBe('TimeoutError')
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('raises the API detail for an error', async () => {

@@ -43,7 +43,7 @@ function Frame({
     >
       <div className="w-80 rounded-lg border bg-card p-2 text-card-foreground">
         {plan && form ? (
-          <PlanCard variant="panel" plan={plan} initialAction="take" />
+          <PlanCard variant="panel" plan={plan} />
         ) : (
           <PlanDetails id={plan ? String(plan.id) : 'plan-1'} />
         )}
@@ -64,7 +64,12 @@ export const Short = meta.story({ render: () => <Frame plan={fixtureShortPlan()}
 export const Taken = meta.story({ render: () => <Frame plan={fixtureTakenPlan()} /> })
 export const Closed = meta.story({ render: () => <Frame plan={fixtureClosedPlan()} /> })
 export const Expired = meta.story({ render: () => <Frame plan={fixtureExpiredPlan()} /> })
-export const JournalForm = meta.story({ render: () => <Frame plan={fixturePlan()} form /> })
+export const JournalForm = meta.story({
+  render: () => <Frame plan={fixturePlan()} form />,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Mark as taken' }))
+  },
+})
 export const Thrust = meta.story({ render: () => <Frame plan={fixtureThrustPlan()} /> })
 export const ThrustArmed = meta.story({ render: () => <Frame plan={fixtureArmedThrustPlan()} /> })
 export const NotFound = meta.story({ render: () => <Frame /> })

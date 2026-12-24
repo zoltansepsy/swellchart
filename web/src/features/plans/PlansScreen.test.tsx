@@ -242,6 +242,24 @@ describe('a plan that leaves the filter under an open form', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
   })
 
+  it('does so for a form that comes back with the card', async () => {
+    fakeApi({ 'GET /plans/101': [200, fixturePlan({ status: 'expired' })] })
+    const first = show('/plans', capture)
+    await userEvent.click(within(card()).getByRole('button', { name: 'Mark as taken' }))
+    await userEvent.type(screen.getByLabelText('Notes'), 'half written')
+    first.unmount()
+
+    show('/plans', capture)
+    expire()
+    await vi.waitFor(() =>
+      expect(card()).toHaveTextContent('This plan expired while you were writing.'),
+    )
+    expect(screen.getByLabelText('Notes')).toHaveValue('half written')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(cards()).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+  })
+
   it('does so for the last card in the list', async () => {
     fakeApi({ 'GET /plans/101': [200, fixturePlan({ status: 'expired' })] })
     show('/plans', (c) => {

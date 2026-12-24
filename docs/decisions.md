@@ -3,6 +3,36 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-24 · A half-written journal entry survives a turned phone (#101)
+
+- **The entry is kept in memory, one per plan** (`stores/journalDrafts.ts`): action, price, notes, the far price asked about,
+  the key and the state of the request. Never in browser storage: a reload loses it, as before.
+- **It goes when** it is saved, cancelled (Cancel, Escape, the action's own button), replaced by another action or the dismiss
+  question, or when the member signs out or another signs in. Closing the sheet or panel is no cancel.
+- **The form comes back open, with its values, and does not take the focus.** The sheet stays closed after a turn. The list
+  and the inspector show the same entry when both show the plan.
+- **Two cards of one plan:** normally one announces a failure or the far-price question, the one that sent or asked; the
+  other shows the same words as plain text. A new entry, opened on either, takes the other's "Saved" line away. Known limits:
+  closing and reopening the inspector during a request can make two announce, and a request sent from the list with the
+  phone's sheet opened over it is shown there as plain text.
+- **The focus stays where the member is.** The Plans list moves it to its heading only when its own card ended the form or
+  held the focus, not for a form ended in the inspector or the phone's sheet. A card that loses its form with the focus in
+  it puts the focus on a button, or on the "Saved" line when the new status takes the button away; a card that leaves the
+  list with the focus in it hands it to the heading.
+- **A plan that changed meanwhile does not remove it**, not even one that is closed now: that is also what a lost answer
+  looks like, and the same key then returns the stored plan. A line says what changed. The question about a far price is
+  worked out again from the plan's current entry.
+- **The key lives with the entry**, so saving again after a turn stores it once. A new key is made only when prices or notes
+  differ from what was last sent. While a request runs the form comes back locked, and its answer reaches the entry although
+  the card that sent it is gone; no "Saved" line shows then, the entry is in the journal.
+  So that an entry cannot stay locked for good, a request's time limit also covers reading the session, which can hang on a
+  token refresh (`lib/api.ts`).
+- **Turning back returns to the screen with its query**: the exit form is only under the filters "Taken" and "All", which
+  were lost.
+- **Known limits:** after a turn, a plan that has left the filter meanwhile is not put back in the list; its entry waits under
+  the plan's new filter. The New backtest form still loses its values when a phone is turned: it is prefilled, and nothing in
+  it is written text.
+
 ## 2026-12-24 · Taps on the chart and forms that survive a resize (#97, #99)
 
 - **A finger and a mouse are told apart by the press that led to the click** (`features/chart/clickTarget.ts`). A mouse goes
@@ -24,9 +54,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A phone turned on the settings stays there**, with its bars. This is a deliberate exception to the spec's "turning to
   landscape opens a full-screen chart": switching would unmount the forms, the Bybit key fields among them. Another screen
   opened from the turned settings is replaced by the chart, as if the phone had been turned there.
-- **Left as they are:** the details of a selection sit in the inspector, side panel or phone sheet, three containers, so a
-  plan card's half-written journal entry is still lost when the width crosses 768 or 1280 px, or a phone is turned (#101).
-  The gap ledger's "show more" count is lost as well; the copilot's draft is kept.
+- **Left as it is:** the gap ledger's "show more" count is lost when the width crosses 768 or 1280 px, or a phone is turned:
+  the details sit in three containers. The copilot's draft is kept, and since #101 a half-written journal entry.
 
 ## 2026-12-24 · Plan limits on the engine's own scale (#93)
 

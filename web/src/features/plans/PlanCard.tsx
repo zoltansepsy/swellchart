@@ -19,7 +19,6 @@ import {
   planTitle,
   priceRange,
   spotLabel,
-  type PlanAction,
 } from '@/features/plans/format'
 import { lineView } from '@/features/plans/line'
 import {
@@ -50,9 +49,8 @@ interface Props {
   variant: 'list' | 'panel'
   selected?: boolean
   onStatusChange?: (plan: Plan, message: string) => void
-  onFormChange?: (plan: Plan, open: boolean) => void
+  onFormChange?: (plan: Plan, open: boolean, endedHere: boolean) => void
   now?: number
-  initialAction?: PlanAction
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -109,15 +107,7 @@ function LineRows({
 }
 
 /** One trade plan in full (spec: Trade planner › Plan card). Analysis, not advice. */
-export function PlanCard({
-  plan,
-  variant,
-  selected,
-  onStatusChange,
-  onFormChange,
-  now,
-  initialAction,
-}: Props) {
+export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange, now }: Props) {
   const clock = useNow()
   const instruments = useInstruments().data
   const instrument = useUi((s) => s.instrument)
@@ -352,7 +342,6 @@ export function PlanCard({
         decimals={decimals}
         onStatusChange={onStatusChange}
         onFormChange={onFormChange}
-        initialAction={initialAction}
       >
         {chartInstrumentFor(plan, instrument, instruments ?? []) !== null && (
           <Button size="sm" variant="secondary" onClick={() => showOnChart(plan)}>

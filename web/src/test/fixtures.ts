@@ -2,6 +2,7 @@ import type { Me } from '@/features/auth/me'
 import type { EventRow } from '@/features/live/events'
 import type { Instrument } from '@/lib/market'
 import { useCopilot } from '@/stores/copilot'
+import { useJournalDrafts } from '@/stores/journalDrafts'
 import { useLive } from '@/stores/live'
 import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
@@ -116,4 +117,5 @@ export function resetStores() {
   useUi.setState(useUi.getInitialState(), true)
   useLive.getState().reset()
   useMatchReview.getState().close()
+  useJournalDrafts.getState().reset()
 }
