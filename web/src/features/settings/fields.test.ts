@@ -54,6 +54,12 @@ describe('the field tables', () => {
     }
   })
 
+  it('shows the minimum likelihood as a percent', () => {
+    const spec = specOf('risk.min_relative_confidence')
+    expect(toRaw(spec, 0.05)).toBe('5')
+    expect(parse(spec, '7', ctx)).toEqual({ ok: true, value: 0.07 })
+  })
+
   it('emit timeframe sets in the default order', () => {
     const spec = specOf('data.timeframes')
     const parsed = parse(spec, ['15m', '1w', '1d', '4h', '1h'], ctx)

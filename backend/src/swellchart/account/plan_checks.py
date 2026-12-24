@@ -16,11 +16,10 @@ from swellchart.account.matching import window
 from swellchart.account.model import StoredPosition
 from swellchart.account.risk import loss, loss_at_stops
 from swellchart.domain import MarginMode, PlanStatus, Side
-from swellchart.planner.lifecycle import StoredPlan, draft_now
+from swellchart.planner.lifecycle import STOP_TOLERANCE, StoredPlan, draft_now
 from swellchart.planner.plans import PlanDraft, PlanWarning, PlanWarningCode
 from swellchart.settings import RiskSettings
 
-STOP_TOLERANCE = 0.0005  # a stop this far from the plan's, as a share of it, counts as the same
 RISK_TOLERANCE = 1.05  # a position may risk this much of its plans' risk before it is "more"
 _LIVE = frozenset({PlanStatus.PROPOSED, PlanStatus.ARMED, PlanStatus.TAKEN})
 StopDiffers = Literal["closer", "further"]

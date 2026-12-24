@@ -85,6 +85,47 @@ describe('the report', { timeout: 30_000 }, () => {
     expect(screen.getByText(/This report was made before this was recorded/)).toBeInTheDocument()
   })
 
+  it('counts the setups, the plans first and then the most frequent', async () => {
+    const report = oneYearReport()
+    report.setups = {
+      reward_to_risk: 40,
+      stop_side: 2,
+      planned: 3,
+      stop_invalid: 4,
+      below_min_order: 1,
+      liquidation_infeasible: 1,
+      invalid_input: 1,
+      stop_wrong_side: 1,
+      a_reason_from_later: 7,
+      confidence: 5,
+      no_equity: 8,
+    }
+    await show(report)
+    const table = screen.getByRole('table', { name: 'Setups by what became of them' })
+    expect(
+      within(table)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => row.textContent),
+    ).toEqual([
+      'Became a plan3',
+      'First target too close for the risk40',
+      'No account equity to size it with8',
+      'Another reason7',
+      'No valid stop6',
+      'Likelihood below the minimum5',
+      'Could not be sized4',
+    ])
+  })
+
+  // The API sends null for a report from before they were counted.
+  it.each([null, undefined])('has no setups section when they are %s', async (setups) => {
+    await show({ ...versionOneReport(), setups })
+    expect(
+      screen.queryByRole('heading', { name: 'What became of the setups' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('says why there are no plans', async () => {
     await show(noPlansReport(), emptyCurve())
     const first = screen.getByRole('heading', { name: 'Read this first' }).parentElement!

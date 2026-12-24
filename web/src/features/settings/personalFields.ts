@@ -4,6 +4,10 @@
  */
 import type { FormPage } from './form/fields'
 import { clean } from './form/units'
+import { likelihoodHint } from './likelihoodHint'
+
+/** When the likelihood limits are looked at again (docs/decisions.md). */
+const REVISIT_LIMIT = 'Revisit once 30 plans have closed on both sides'
 
 export const RISK_PAGE: FormPage = {
   id: 'risk',
@@ -156,25 +160,27 @@ export const FILTERS_PAGE: FormPage = {
         },
         {
           path: 'risk.min_relative_confidence',
-          label: 'Min relative confidence',
-          help: 'A ranking from 0 to 1, not a probability.',
-          kind: 'number',
+          label: 'Minimum relative likelihood',
+          help: 'Up to 20 wave counts on a timeframe share 100%, so an average count has 5%. A higher minimum means fewer plans, and nothing shows that they are better: from 2018 to 2024, counts with a higher value did not reach their target more often.',
+          kind: 'percent',
           ge: 0,
           le: 1,
-          calibrate: true,
+          calibrate: REVISIT_LIMIT,
+          hint: (get) => likelihoodHint(get('risk.min_relative_confidence')),
         },
         {
           path: 'risk.max_opposing_confidence',
-          label: 'Opposing scenario limit',
-          help: 'No plan while a higher-degree opposing scenario is above this, unless it is labelled counter-trend.',
-          kind: 'number',
+          label: 'Opposing likelihood limit',
+          help: 'How much of the next higher timeframe’s likelihood may point against a plan. 50% means: no plan when more than half of it points the other way.',
+          kind: 'percent',
           ge: 0,
           le: 1,
+          calibrate: REVISIT_LIMIT,
         },
         {
           path: 'risk.propose_counter_trend',
           label: 'Counter-trend plans',
-          help: 'Propose plans against an opposing higher-timeframe count, labelled counter-trend.',
+          help: 'Also propose plans above that limit, labelled counter-trend.',
           kind: 'toggle',
         },
         {

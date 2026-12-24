@@ -4,6 +4,7 @@ import { scaleLinear } from '@visx/scale'
 import { useId } from 'react'
 
 import { useLayout } from '@/app/layout'
+import { xAxis } from '@/features/backtests/report/xAxis'
 import { useElementWidth } from '@/features/gaps/stats/useElementWidth'
 import { countText, FEW, shareText } from '@/lib/backtests'
 import type { Bin, CurveBlock } from '@/lib/calibration'
@@ -47,7 +48,8 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
     w: Math.max(0, w - MARGIN.left - MARGIN.right),
     h: height - MARGIN.top - MARGIN.bottom,
   }
-  const x = scaleLinear<number>({ domain: [0, 1], range: [0, inner.w] })
+  const { end, ticks } = xAxis(bins, blocks)
+  const x = scaleLinear<number>({ domain: [0, end], range: [0, inner.w] })
   const y = scaleLinear<number>({ domain: [0, 1], range: [inner.h, 0] })
   const most = Math.max(1, ...bins.map((b) => b.n))
   const radius = (n: number) => 3 + 5 * Math.sqrt(n / most)
@@ -88,7 +90,7 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
               <AxisBottom
                 top={inner.h}
                 scale={x}
-                tickValues={TICKS}
+                tickValues={ticks}
                 tickFormat={(v) => percent(Number(v))}
                 stroke="currentColor"
                 tickStroke="currentColor"
@@ -120,8 +122,8 @@ export function ReliabilityChart({ title, bins, blocks, xLabel }: ReliabilityCha
               <line
                 x1={x(0)}
                 y1={y(0)}
-                x2={x(1)}
-                y2={y(1)}
+                x2={x(end)}
+                y2={y(end)}
                 className="stroke-muted-foreground"
                 strokeDasharray="4 3"
               />

@@ -519,6 +519,9 @@ def test_a_taken_or_closed_plan_blocks_by_how_it_ended(side: Side) -> None:
     assert blocks(PlanStatus.TAKEN, None, late=True)  # for as long as it is taken
     assert not blocks(PlanStatus.CLOSED, stop)
     assert not blocks(PlanStatus.CLOSED, stop - toward)  # beyond it
+    # Within the tolerance of the stop is stopped out too, a little further is another way out.
+    assert not blocks(PlanStatus.CLOSED, stop * (1 + toward * 0.0004))
+    assert blocks(PlanStatus.CLOSED, stop * (1 + toward * 0.0006))
     for exit_price in (entry + 10 * toward, entry + toward, entry - toward, None):
         assert blocks(PlanStatus.CLOSED, exit_price)
         assert not blocks(PlanStatus.CLOSED, exit_price, late=True)

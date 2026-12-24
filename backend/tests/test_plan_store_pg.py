@@ -732,6 +732,8 @@ def test_a_moving_plan_is_not_the_trade_of_a_fixed_entry(rig: Rig) -> None:
         ("taken", False),
         ("stop", True),
         ("beyond the stop", True),
+        ("just inside the tolerance", True),
+        ("just outside the tolerance", False),
         ("target", False),
         ("by hand in profit", False),
         ("by hand in loss", False),
@@ -757,6 +759,8 @@ def test_a_taken_or_closed_plan_blocks_by_how_it_ended(
         "without a price": None,
         "stop": stop,
         "beyond the stop": stop - to_target,
+        "just inside the tolerance": stop * (1 + to_target * 0.0004),
+        "just outside the tolerance": stop * (1 + to_target * 0.0006),
         "target": first.targets[0].low.perp if side is Side.LONG else entry - 10,
         "by hand in profit": entry + to_target,
         "by hand in loss": entry - to_target,
@@ -779,6 +783,21 @@ def test_a_taken_or_closed_plan_blocks_by_how_it_ended(
     later = replace(second, as_of=free, expires_at=free + HOUR)
     if not again:  # by age: only a taken plan still blocks
         assert bool(apply(rig, rig.alice, later)) is (end != "taken")
+
+
+def test_an_exit_typed_after_a_match_without_one_counts(rig: Rig) -> None:
+    first = rig.make()
+    (plan_id,) = apply(rig, rig.alice, first)
+    # A match confirmed while the trade was open, then the exit typed by hand.
+    with rig.pool.connection() as conn:
+        conn.execute(
+            "insert into journal (user_id, trade_plan_id, taken, fill_price, exit_price, "
+            "from_fills, before_status, created_at) "
+            "values (%s, %s, true, 104, null, true, 'armed', '2000-01-01')",
+            [rig.alice, plan_id],
+        )
+    journal(rig, plan_id, exit_price=first.stop.perp)
+    assert len(apply(rig, rig.alice, repeat(rig))) == 1
 
 
 def test_the_exit_of_the_accounts_fills_comes_before_a_typed_one(rig: Rig) -> None:

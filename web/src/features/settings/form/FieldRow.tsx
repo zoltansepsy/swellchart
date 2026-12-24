@@ -12,6 +12,7 @@ export function FieldRow({ spec, form }: { spec: FieldSpec; form: SettingsFormSt
   const id = fieldId(spec.path)
   const helpId = `${id}-help`
   const errorId = `${id}-error`
+  const hintId = `${id}-hint`
   const error = form.errors[spec.path]
   const disabled = spec.enabledWhen ? !spec.enabledWhen(form.get) : false
   const edited = form.dirtyPaths.includes(spec.path)
@@ -24,7 +25,11 @@ export function FieldRow({ spec, form }: { spec: FieldSpec; form: SettingsFormSt
   const differs =
     !readonly && (error !== undefined || !sameValue(spec, form.get(spec.path), fallback))
   const defaultText = displayValue(spec, fallback)
-  const describedBy = [spec.help ? helpId : null, error ? errorId : null].filter(Boolean).join(' ')
+  // With an error the form holds the server's value, not what is typed: a hint would be about that.
+  const hint = error === undefined ? spec.hint?.(form.get) : null
+  const describedBy = [spec.help ? helpId : null, hint ? hintId : null, error ? errorId : null]
+    .filter(Boolean)
+    .join(' ')
 
   const label = (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -42,7 +47,11 @@ export function FieldRow({ spec, form }: { spec: FieldSpec; form: SettingsFormSt
               calibrate
             </span>
           </TooltipTrigger>
-          <TooltipContent>Revisit after the first backtest</TooltipContent>
+          <TooltipContent>
+            {typeof spec.calibrate === 'string'
+              ? spec.calibrate
+              : 'Revisit after the first backtest'}
+          </TooltipContent>
         </Tooltip>
       )}
     </span>
@@ -52,10 +61,13 @@ export function FieldRow({ spec, form }: { spec: FieldSpec; form: SettingsFormSt
       {spec.help}
     </p>
   )
-  const hint = spec.hint?.(form.get)
   const footer = (
     <>
-      {hint && <p className="price text-xs text-muted-foreground">{hint}</p>}
+      {hint && (
+        <p id={hintId} className="price text-xs text-muted-foreground">
+          {hint}
+        </p>
+      )}
       {error && (
         <p id={errorId} className="text-xs text-destructive">
           {error}
