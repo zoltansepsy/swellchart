@@ -113,7 +113,7 @@ describe('positionDrawing', () => {
     expect(new Set(tags.map((t) => t.tone))).toEqual(new Set(['muted']))
     expect(lines[0]!.label).toBe(`Bybit long 0.12 BTC · as of ${stampText(AT)}`)
     expect(lines[1]!.label).toBe('Bybit stop · old')
-    expect(tags[0]!.label).toBe('Bybit · old')
+    expect(tags[0]!.label).toBe('Bybit (old)')
   })
 })
 

@@ -96,7 +96,8 @@ export function positionDrawing(
         id: `pos-${p.symbol}-${p.position_idx}-${part}`,
         price,
         tone: tone(color),
-        label: `${label}${oldSuffix(o)}`,
+        // The price follows the label on the axis.
+        label: o.asOf === null ? label : `${label} (old)`,
         priority: 15,
       })
 

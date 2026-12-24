@@ -144,7 +144,7 @@ const WARNING_INFO: Record<string, WarningInfo> = {
     title: 'Auto-add margin is on',
     rank: 2,
     severe: true,
-    action: 'Bybit can add margin from your balance. You can turn this off at Bybit.',
+    action: 'You can turn this off at Bybit.',
   },
   position_size_risks_more: {
     title: 'More at risk than planned',

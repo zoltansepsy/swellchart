@@ -17,6 +17,8 @@ interface Shot {
   palette?: Palette
   /** What to wait for before the shot: the chart drawing, or a landmark in the page. */
   ready: 'chart' | ((page: Page) => Promise<void>)
+  /** A card with a position is taller than the window: its warnings are at the end. */
+  fullPage?: boolean
 }
 
 const BOTH: ViewportName[] = ['phone', 'desktop']
@@ -110,26 +112,41 @@ const SHOTS: Shot[] = [
     viewports: DESKTOP,
     themes: THEMES,
     ready: details,
+    fullPage: true,
   },
   {
     story: 'plans-details--taken-with-position',
     viewports: ['phone'],
     themes: ['dark'],
     ready: details,
+    fullPage: true,
   },
-  { story: 'plans-details--position-warnings', viewports: DESKTOP, themes: THEMES, ready: details },
+  {
+    story: 'plans-details--position-warnings',
+    viewports: DESKTOP,
+    themes: THEMES,
+    ready: details,
+    fullPage: true,
+  },
   {
     story: 'plans-details--position-warnings',
     viewports: ['phone'],
     themes: ['dark'],
     ready: details,
+    fullPage: true,
   },
-  { story: 'plans-details--old-position', viewports: DESKTOP, themes: ['dark'], ready: details },
+  {
+    story: 'plans-details--old-position',
+    viewports: DESKTOP,
+    themes: ['dark'],
+    ready: details,
+    fullPage: true,
+  },
   { story: 'plans-screen--unlimited', viewports: DESKTOP, themes: ['dark'], ready: screen },
   { story: 'plans-screen--no-bybit-equity', viewports: DESKTOP, themes: ['dark'], ready: screen },
 ]
 
-for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {
+for (const { story, viewports, themes, palette = 'standard', ready, fullPage } of SHOTS) {
   for (const viewport of viewports) {
     for (const theme of themes) {
       test(`${story} at ${viewport}, ${theme}, ${palette}`, async ({ page }) => {
@@ -137,7 +154,7 @@ for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {
         await openStory(page, story, { theme, palette })
         if (ready === 'chart') await settle(page)
         else await ready(page)
-        await expect(page).toHaveScreenshot(shotName(story, viewport, theme, palette))
+        await expect(page).toHaveScreenshot(shotName(story, viewport, theme, palette), { fullPage })
       })
     }
   }

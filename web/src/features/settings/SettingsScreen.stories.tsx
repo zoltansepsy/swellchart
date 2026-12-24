@@ -102,7 +102,15 @@ function Equity({ source, account }: { source: 'manual' | 'bybit'; account: Bybi
 }
 
 export const EquityManual = meta.story({
-  render: () => <Equity source="manual" account={{ ...connected(), figures: figures() }} />,
+  render: () => (
+    <Equity
+      source="manual"
+      account={{
+        ...connected(),
+        figures: figures({ manual_equity_usd: 25_000, equity_usd: 25_000 }),
+      }}
+    />
+  ),
 })
 export const EquityBybit = meta.story({
   render: () => (
@@ -110,7 +118,11 @@ export const EquityBybit = meta.story({
       source="bybit"
       account={{
         ...connected(),
-        figures: figures({ equity_source: 'bybit', equity_usd: 20_000 }),
+        figures: figures({
+          manual_equity_usd: 25_000,
+          equity_source: 'bybit',
+          equity_usd: 20_000,
+        }),
       }}
     />
   ),
@@ -122,6 +134,7 @@ export const EquityOld = meta.story({
       account={{
         ...connected({ status: 'failing', stale: true, last_sync_at: ago(3 * 3600_000) }),
         figures: figures({
+          manual_equity_usd: 25_000,
           equity_source: 'bybit',
           equity_usd: 20_000,
           bybit_equity_read_at: ago(3 * 3600_000),
@@ -138,6 +151,7 @@ export const EquityNotConnected = meta.story({
       account={{
         ...notConnected,
         figures: figures({
+          manual_equity_usd: 25_000,
           equity_source: 'bybit',
           equity_usd: null,
           equity_problem: 'not_connected',
