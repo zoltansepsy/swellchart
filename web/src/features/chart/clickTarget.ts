@@ -80,7 +80,7 @@ function listen(chart: IChartApi, hovered: () => string | undefined): ChartClick
   // The library calls a pinch whose first finger stayed put a tap too.
   let pinched = false
   const onDown = (e: PointerEvent) => {
-    pinched = !e.isPrimary
+    pinched = e.isPrimary === false
     touch = e.pointerType === 'touch' || e.pointerType === 'pen'
   }
   const onClick = (param: MouseEventParams) => {

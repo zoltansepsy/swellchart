@@ -3,6 +3,24 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-24 · Taps on the chart and forms that survive a resize (#97, #99)
+
+- **A finger and a mouse are told apart by the press that led to the click** (`features/chart/clickTarget.ts`). A mouse goes
+  by the library's hover information, as before. A finger ignores it, since a tap moves no crosshair and a long press leaves
+  the old object behind, and asks each overlay's own hit test with a 16 px reach.
+- **One shape reacts to a tap:** lines (hit priority 1) before labels and pills (top layer, or priority 2) before bands
+  (priority 0), then the nearest, then position, plan, wave count, CME gap, FVG. So a finger on a pill selects a line within
+  reach of it, also one of another count.
+- **"Card" means what is drawn by the finger.** A tap that reaches anything else, or nothing, closes the position card. The
+  inspector, side panel and phone sheet keep their selection: closing them on an empty tap would take the selected plan off
+  the chart.
+- **A pinch is no tap**, though the library reports one when the first finger stays put.
+- **Settings are one tree for every width:** only the list and the header around the section differ, so crossing 768 px
+  keeps unsaved values, errors, the analysis tab and the Bybit key fields. On a phone `/settings` is still the list.
+- **Left as they are:** the details of a selection sit in the inspector, side panel or phone sheet, three containers, so a
+  plan card's half-written journal entry is still lost when the width crosses 768 or 1280 px. Keeping it needs the form's
+  state outside the card. The gap ledger's "show more" count is lost as well; the copilot's draft is kept.
+
 ## 2026-12-24 · Plan limits on the engine's own scale (#93)
 
 - **No plan could ever be made.** The likelihood is a share among about 20 close counts, so an average one has 5% and the
