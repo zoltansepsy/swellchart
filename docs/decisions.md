@@ -15,11 +15,11 @@ The numbers marked TBD(#96) wait for the replays; until then both settings are 0
 - **Size.** A count loses up to `waves.oversized_wave_penalty` when its largest wave, the one in progress included, holds
   more than 25 legs of the next finer level: nothing at 25, all of it from 55, on a log scale between. A finished triangle
   that takes the higher score of its twin with wave E still open (often the other level's, which counts coarser legs)
-  keeps its own size penalty.
-- **Neither works alone.** With recent start points only, the shown counts stay the same: old, large counts score as well
-  and win ties. With the penalty only, 15m hardly changes.
-- **Why 25 and 55.** The largest wave of a correct count has 19 to 23 legs on the acceptance rigs, and the subwave fits stop
-  at 25. A ramp from 9 to 21 was wrong: correct triangles in the top 3 fell from 78 to 4 of 80. The upper end hardly
+  gets the larger of the two size penalties.
+- **Neither works alone.** With recent start points only, the shown counts mostly stay the same (36 of 50 on 10 random
+  walks) and are as old: old, large counts score as well and win ties. With the penalty only, 15m hardly changes.
+- **Why 25 and 55.** The largest wave of a correct count has at most 23 legs on the acceptance rigs, and the diagonal,
+  triangle and combination fits stop at 25. A ramp from 9 to 21 was wrong: correct triangles in the top 3 fell from 78 to 4 of 80. The upper end hardly
   matters: 21–55, 25–55 and 21–89 gave the same results. Both are constants, not settings.
 - **A penalty, not a guideline.** A guideline scoring 1.0 would lift counts with little evidence, join the weight tuning and
   change the calibration's columns. The penalty also steers the beam, because partial counts have the same score.
@@ -68,6 +68,9 @@ The numbers marked TBD(#96) wait for the replays; until then both settings are 0
   to nearly half are in wave 2 or B on random-walk candles, with one finished wave as evidence. The same points read three
   ways (impulse, zigzag, flat) can fill several of the five places; their plans merge only when side, entry kind, entry and
   stop are close (#93).
+- **To replace with the new defaults: TBD(#96).** The hint about how many counts had a minimum likelihood (#98,
+  `web/src/features/settings/likelihoodHint.ts`, 840 counts scored the old way) and the text about 0.15 in
+  `web/src/features/settings/analysisFields.ts` need counts scored the new way.
 - **What would change this:** at least 30 closed trades per side and a difference above two standard errors.
 - **Undo:** set both settings to 0 in Settings › Analysis › Waves.
 
