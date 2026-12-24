@@ -8,7 +8,7 @@ import type { Degree } from '@/lib/contract'
 import type { CandleTimeframe } from '@/lib/market'
 
 export interface RiskSettings {
-  equity_source: 'manual'
+  equity_source: 'manual' | 'bybit'
   account_equity_usd: number | null
   risk_per_trade: number
   risk_per_trade_cap: number

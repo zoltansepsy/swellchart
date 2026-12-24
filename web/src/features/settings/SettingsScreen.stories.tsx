@@ -1,4 +1,7 @@
 import preview from '../../../.storybook/preview'
+import type { Account as BybitAccount } from '@/lib/account'
+import type { UserSettings } from '@/lib/settings'
+import { ago, connected, figures, notConnected, seedAccount } from '@/test/accountFixtures'
 import { settingsKeys } from '@/features/settings/queries'
 import { telegramKeys } from '@/features/settings/telegramQueries'
 import { ApiError } from '@/lib/api'
@@ -77,6 +80,87 @@ export const Error = meta.story({
       seed={(c) =>
         seedError(c, settingsKeys.mine, new ApiError(503, 'The database is not reachable.'))
       }
+    />
+  ),
+})
+
+/** The risk page with an account and the equity figures of GET /account. */
+function Equity({ source, account }: { source: 'manual' | 'bybit'; account: BybitAccount }) {
+  return (
+    <SettingsHarness
+      path="/settings/risk"
+      seed={(c) => {
+        const settings = c.getQueryData<UserSettings>(settingsKeys.mine)!
+        c.setQueryData(settingsKeys.mine, {
+          ...settings,
+          risk: { ...settings.risk, equity_source: source },
+        })
+        seedAccount(c, { account })
+      }}
+    />
+  )
+}
+
+export const EquityManual = meta.story({
+  render: () => (
+    <Equity
+      source="manual"
+      account={{
+        ...connected(),
+        figures: figures({ manual_equity_usd: 25_000, equity_usd: 25_000 }),
+      }}
+    />
+  ),
+})
+export const EquityBybit = meta.story({
+  render: () => (
+    <Equity
+      source="bybit"
+      account={{
+        ...connected(),
+        figures: figures({
+          manual_equity_usd: 25_000,
+          equity_source: 'bybit',
+          equity_usd: 20_000,
+        }),
+      }}
+    />
+  ),
+})
+export const EquityOld = meta.story({
+  render: () => (
+    <Equity
+      source="bybit"
+      account={{
+        ...connected({ status: 'failing', stale: true, last_sync_at: ago(3 * 3600_000) }),
+        figures: figures({
+          manual_equity_usd: 25_000,
+          equity_source: 'bybit',
+          equity_usd: 20_000,
+          bybit_equity_read_at: ago(3 * 3600_000),
+          bybit_equity_old: true,
+        }),
+      }}
+    />
+  ),
+})
+export const EquityNotConnected = meta.story({
+  render: () => (
+    <Equity
+      source="bybit"
+      account={{
+        ...notConnected,
+        figures: figures({
+          manual_equity_usd: 25_000,
+          equity_source: 'bybit',
+          equity_usd: null,
+          equity_problem: 'not_connected',
+          equity_message:
+            'Equity comes from your Bybit account, and none is connected. Connect it or switch to your own figure in Settings.',
+          bybit_equity_usd: null,
+          bybit_equity_read_at: null,
+        }),
+      }}
     />
   ),
 })

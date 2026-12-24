@@ -16,7 +16,7 @@ import { formatClock } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
 import { ageText, amountText, FILL_KIND, priceText, sizeText } from './format'
 import { unreachable, useFills, useOlderFills } from './queries'
-import { isOld } from './statusText'
+import { isOld } from './freshness'
 
 const small = 'block text-xs text-muted-foreground'
 

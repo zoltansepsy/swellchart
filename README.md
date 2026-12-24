@@ -280,6 +280,8 @@ Open the Bybit account screen (`/account`; on a phone, Settings › Bybit accoun
 - Equity, each position's size, entry, stop and liquidation price, and the last fills match Bybit's
   app. The margin mode reads Isolated margin.
 - A small filled order that fits a plan shows under "Trades to confirm" on the Plans screen.
+- The position lines on the chart of the perpetual match Bybit's app: entry, stop, take-profit and liquidation price.
+- Settings › Risk and sizing shows both equity figures, your own and the one of the account.
 - Moving a stop at Bybit changes the one on the screen within about 10 seconds. Do not remove a stop to
   test the alert.
 - A search of the API's and the worker's logs for the first 6 characters of the key finds nothing.
@@ -973,7 +975,8 @@ Playwright takes screenshots of the Storybook stories (the app shell at phone, t
 the loading, empty and error states, the notification tray, a bottom sheet, the chart with its panes, overlays
 and states, the gap ledger, statistics, inspector and gap overlays,
 the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip, the copilot panel,
-the backtests, their reports, calibration, the calibrated figures, the Bybit account screen and the confirming of its trades), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+the backtests, their reports, calibration, the calibrated figures, the Bybit account screen and the confirming of its trades,
+its positions on the chart, the position box and warnings of a plan, and the equity source), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:

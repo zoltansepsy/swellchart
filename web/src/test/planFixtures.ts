@@ -4,7 +4,16 @@ import { TF_SECONDS, type Bar } from '@/features/chart/candles'
 import { planKeys } from '@/features/plans/api'
 import { inFilter, PLAN_FILTERS, planListQuery } from '@/features/plans/filters'
 import type { Timeframe } from '@/lib/contract'
-import type { Journal, LinePoint, Plan, PlanTarget, Portfolio, PricePair } from '@/lib/plans'
+import type {
+  Journal,
+  LinePoint,
+  Plan,
+  PlanPosition,
+  PlanTarget,
+  Portfolio,
+  PricePair,
+} from '@/lib/plans'
+import { ago } from '@/test/accountFixtures'
 
 /** Perpetual minus spot in every fixture. */
 const BASIS = 67.65
@@ -256,6 +265,28 @@ export function fixturePortfolio(over: Partial<Portfolio> = {}): Portfolio {
     risk_pct: 0.02,
     limit: 0.05,
     warning: null,
+    ...over,
+  }
+}
+
+/** The open position of the taken fixture plan: bigger than planned, with a full stop. */
+export function planPosition(over: Partial<PlanPosition> = {}): PlanPosition {
+  return {
+    symbol: 'BTCUSDT',
+    position_idx: 0,
+    side: 'long',
+    qty: 0.12,
+    entry_price: 101_250,
+    stop: 98_000,
+    stop_covers_all: true,
+    stop_differs: null,
+    liq_price: 91_420,
+    auto_add_margin: false,
+    risk_usd: 212.2,
+    risk_basis: 'stop',
+    read_at: ago(2 * 60_000),
+    old: false,
+    shared_with: [],
     ...over,
   }
 }

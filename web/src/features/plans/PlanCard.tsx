@@ -1,4 +1,4 @@
-import { Clock, Info, TriangleAlert } from 'lucide-react'
+import { Clock, Info } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -19,7 +19,6 @@ import {
   planTitle,
   priceRange,
   spotLabel,
-  warningTitle,
   type PlanAction,
 } from '@/features/plans/format'
 import { lineView } from '@/features/plans/line'
@@ -31,6 +30,8 @@ import {
 } from '@/features/plans/parts'
 import { PlanActions, PlanJournal } from '@/features/plans/PlanJournal'
 import { PlanMatch } from '@/features/plans/PlanMatch'
+import { PlanPosition } from '@/features/plans/PlanPosition'
+import { PlanWarnings } from '@/features/plans/PlanWarnings'
 import { RiskRuler } from '@/features/plans/RiskRuler'
 import { chartInstrumentFor, useShowPlanOnChart } from '@/features/plans/showOnChart'
 import { useNow } from '@/features/plans/useNow'
@@ -195,6 +196,8 @@ export function PlanCard({
 
       <RiskRuler plan={plan} decimals={decimals} />
 
+      <PlanPosition plan={plan} decimals={decimals} />
+
       <div className={cn('grid gap-x-6 gap-y-3', variant === 'list' && 'sm:grid-cols-2')}>
         <dl className={grid}>
           <Row label="Entry">
@@ -309,18 +312,7 @@ export function PlanCard({
         </dl>
       </div>
 
-      {plan.warnings.length > 0 && (
-        <ul aria-label="Warnings" className="flex flex-col gap-1.5">
-          {plan.warnings.map((w, i) => (
-            <li key={i} className="flex gap-2 text-sm">
-              <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
-              <p className="min-w-0 break-words">
-                <span className="font-medium">{warningTitle(w.code)}.</span> {w.message}
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
+      <PlanWarnings plan={plan} />
 
       <PlanMatch planId={plan.id} />
 

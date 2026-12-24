@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CommandPalette } from '@/components/CommandPalette'
 import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
+import { seedAccount } from '@/test/accountFixtures'
 import { seedCopilot } from '@/test/copilotFixtures'
 import { fakeApi } from '@/test/fakeApi'
 import { fixtureBars } from '@/test/candles'
@@ -56,6 +57,20 @@ describe('command palette wave counts', () => {
     renderPalette()
     await userEvent.click(await screen.findByRole('option', { name: /Scenarios off/ }))
     expect(useUi.getState().showScenarios).toBe(false)
+  })
+
+  it('offers the positions switch only with a connected account', async () => {
+    const { unmount } = renderPalette()
+    await screen.findByRole('option', { name: /Gaps off/ })
+    expect(screen.queryByRole('option', { name: /Positions/ })).toBeNull()
+    unmount()
+    render(
+      <Providers seed={(client) => seedAccount(client)}>
+        <CommandPalette />
+      </Providers>,
+    )
+    await userEvent.click(await screen.findByRole('option', { name: 'Positions off' }))
+    expect(useUi.getState().showPositions).toBe(false)
   })
 })
 

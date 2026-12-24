@@ -1,5 +1,5 @@
 import { useAccount } from '@/features/account/queries'
-import { isOld } from '@/features/account/statusText'
+import { isOld } from '@/features/account/freshness'
 import { stampText } from '@/features/account/text'
 import { useNow } from '@/hooks/useNow'
 

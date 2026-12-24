@@ -346,3 +346,19 @@ describe('PlansScreen: trades to confirm', () => {
     expect(await screen.findByRole('region', { name: 'Trades to confirm' })).toBeInTheDocument()
   })
 })
+
+describe('trades without a plan', () => {
+  it('are listed closed, and open the dialog with nothing chosen', async () => {
+    const trade = match({ plan_id: null, state: 'none', other_plans: [101] })
+    show('/plans', (c) => {
+      seedPlanQueries(c)
+      seedMatches(c, [], { none: [trade] })
+    })
+    const summary = await screen.findByText('Trades without a plan (1)')
+    expect(summary.closest('details')).not.toHaveAttribute('open')
+    await userEvent.click(summary)
+    await userEvent.click(screen.getByRole('button', { name: /^Choose a plan: Long BTCUSDT/ }))
+    expect(useMatchReview.getState().match).toBe(trade)
+    expect(screen.queryByRole('heading', { name: 'Trades to confirm' })).toBeNull()
+  })
+})

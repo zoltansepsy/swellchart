@@ -112,7 +112,44 @@ export interface Journal {
   from_fills?: boolean
 }
 
+/** What the position's risk is measured to; `margin`: at least that much. */
+export type RiskBasis = 'stop' | 'liquidation' | 'margin' | 'unlimited' | 'unknown'
+
+/** The member's open position on a taken plan's instrument and side. */
+export interface PlanPosition {
+  symbol: string
+  position_idx: number
+  side: Side
+  qty: number
+  entry_price: number
+  stop: number | null
+  stop_covers_all: boolean
+  /** From the plan's stop. */
+  stop_differs: 'closer' | 'further' | null
+  liq_price: number | null
+  auto_add_margin: boolean
+  /** What it can lose; null: no fixed limit. */
+  risk_usd: number | null
+  risk_basis: RiskBasis
+  read_at: string
+  old: boolean
+  /** The other taken plans on the same position. Absent from an older API. */
+  shared_with?: number[]
+}
+
+export interface PositionRisk {
+  symbol: string
+  instrument: string | null
+  position_idx: number
+  side: Side
+  qty: number
+  risk_usd: number | null
+  basis: RiskBasis
+}
+
 export interface Plan {
+  /** Taken plans only. Absent from an older API. */
+  position?: PlanPosition | null
   id: number
   status: PlanStatus
   /** The perpetual. */
@@ -152,6 +189,18 @@ export interface Portfolio {
   risk_pct: number | null
   limit: number
   warning: string | null
+  // The rest is absent from an older API. For the totals, null means "no fixed limit".
+  equity_source?: 'manual' | 'bybit'
+  equity_read_at?: string | null
+  equity_old?: boolean
+  matched_risk_usd?: number
+  positions_risk_usd?: number | null
+  total_risk_usd?: number | null
+  total_risk_pct?: number | null
+  unlimited?: boolean
+  positions?: PositionRisk[]
+  positions_read_at?: string | null
+  positions_old?: boolean
 }
 
 export interface PlanList {

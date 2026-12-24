@@ -15,20 +15,26 @@ export const RISK_PAGE: FormPage = {
         {
           path: 'risk.equity_source',
           label: 'Equity source',
-          help: 'Manual. Your Bybit account equity becomes an option after v1.',
-          kind: 'readonly',
-          format: () => 'Manual',
+          help: 'Which equity sizes new plans.',
+          kind: 'select',
+          options: [
+            { value: 'manual', label: 'My own figure' },
+            { value: 'bybit', label: 'Bybit account' },
+          ],
         },
         {
           path: 'risk.account_equity_usd',
           label: 'Account equity',
-          help: "What plans are sized against. Plans can't be sized without it.",
+          help: 'Your own figure. Plans need one of the two.',
           kind: 'number',
           unit: 'USD',
           nullable: true,
           grouping: true,
           gt: 0,
           hint: (get) => {
+            if (get('risk.equity_source') === 'bybit') {
+              return 'Not used while the source is your Bybit account.'
+            }
             const equity = get('risk.account_equity_usd')
             const risk = get('risk.risk_per_trade')
             if (typeof equity !== 'number' || typeof risk !== 'number') return null
@@ -60,7 +66,7 @@ export const RISK_PAGE: FormPage = {
         {
           path: 'risk.portfolio_risk_warning',
           label: 'Portfolio risk warning',
-          help: 'Warn when the risk of all armed and taken plans together exceeds this.',
+          help: 'Warn when the risk of armed and taken plans and open positions together exceeds this.',
           kind: 'percent',
           gt: 0,
         },
@@ -194,7 +200,7 @@ export const FEES_PAGE: FormPage = {
         {
           path: 'risk.fee_per_side',
           label: 'Fee per side',
-          help: 'Set it to your Bybit fee tier.',
+          help: 'Used on both sides. At the default value, a connected Bybit account’s own taker rate is used instead.',
           kind: 'percent',
           ge: 0,
         },

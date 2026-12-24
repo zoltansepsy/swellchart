@@ -17,6 +17,8 @@ interface Shot {
   palette?: Palette
   /** What to wait for before the shot: the chart drawing, or a landmark in the page. */
   ready: 'chart' | ((page: Page) => Promise<void>)
+  /** The whole page: for a card taller than the window, or one that scrolls itself. */
+  fullPage?: boolean
 }
 
 const BOTH: ViewportName[] = ['phone', 'desktop']
@@ -65,7 +67,14 @@ const SHOTS: Shot[] = [
   { story: 'plans-details--default', viewports: ['phone'], themes: ['dark'], ready: details },
   { story: 'plans-details--short', viewports: DESKTOP, themes: ['light'], ready: details },
   { story: 'plans-details--taken', viewports: DESKTOP, themes: ['dark'], ready: details },
-  { story: 'plans-details--journal-form', viewports: DESKTOP, themes: ['dark'], ready: form },
+  {
+    story: 'plans-details--journal-form',
+    viewports: DESKTOP,
+    themes: ['dark'],
+    ready: form,
+    // Whatever the focus scrolled to, the whole card is in the shot.
+    fullPage: true,
+  },
   { story: 'plans-risk-ruler--gallery', viewports: DESKTOP, themes: THEMES, ready: ruler },
   {
     story: 'plans-risk-ruler--gallery',
@@ -104,9 +113,47 @@ const SHOTS: Shot[] = [
   { story: 'chart-plans--thrust-spot', viewports: DESKTOP, themes: ['dark'], ready: 'chart' },
   { story: 'chart-plans--thrust-short', viewports: DESKTOP, themes: ['light'], ready: 'chart' },
   { story: 'chart-plans--thrust-armed', viewports: DESKTOP, themes: ['dark'], ready: 'chart' },
+  // A connected Bybit account: the position box, its warnings and the portfolio banner.
+  {
+    story: 'plans-details--taken-with-position',
+    viewports: DESKTOP,
+    themes: THEMES,
+    ready: details,
+    fullPage: true,
+  },
+  {
+    story: 'plans-details--taken-with-position',
+    viewports: ['phone'],
+    themes: ['dark'],
+    ready: details,
+    fullPage: true,
+  },
+  {
+    story: 'plans-details--position-warnings',
+    viewports: DESKTOP,
+    themes: THEMES,
+    ready: details,
+    fullPage: true,
+  },
+  {
+    story: 'plans-details--position-warnings',
+    viewports: ['phone'],
+    themes: ['dark'],
+    ready: details,
+    fullPage: true,
+  },
+  {
+    story: 'plans-details--old-position',
+    viewports: DESKTOP,
+    themes: ['dark'],
+    ready: details,
+    fullPage: true,
+  },
+  { story: 'plans-screen--unlimited', viewports: DESKTOP, themes: ['dark'], ready: screen },
+  { story: 'plans-screen--no-bybit-equity', viewports: DESKTOP, themes: ['dark'], ready: screen },
 ]
 
-for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {
+for (const { story, viewports, themes, palette = 'standard', ready, fullPage } of SHOTS) {
   for (const viewport of viewports) {
     for (const theme of themes) {
       test(`${story} at ${viewport}, ${theme}, ${palette}`, async ({ page }) => {
@@ -114,7 +161,7 @@ for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {
         await openStory(page, story, { theme, palette })
         if (ready === 'chart') await settle(page)
         else await ready(page)
-        await expect(page).toHaveScreenshot(shotName(story, viewport, theme, palette))
+        await expect(page).toHaveScreenshot(shotName(story, viewport, theme, palette), { fullPage })
       })
     }
   }

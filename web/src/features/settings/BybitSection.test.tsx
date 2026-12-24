@@ -336,7 +336,9 @@ describe('a connected key', () => {
     const line = await found('Disconnected. Delete the key at Bybit too.')
     await waitFor(() => expect(line).toHaveFocus())
     expect(form()).toBeInTheDocument()
-    expect(calls).toEqual([{ method: 'DELETE', path: '/account', body: undefined }])
+    expect(calls.filter((c) => c.method !== 'GET')).toEqual([
+      { method: 'DELETE', path: '/account', body: undefined },
+    ])
     expect(client().getQueryData(accountKeys.positions)).toBeUndefined()
     expect(client().getQueryData(accountKeys.fills)).toBeUndefined()
     await waitFor(() => expect(client().getMutationCache().getAll()).toHaveLength(0))

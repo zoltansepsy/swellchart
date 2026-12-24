@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AccountReason, AccountStatus } from '@/lib/account'
-import { connection } from '@/test/accountFixtures'
+import { connected, connection } from '@/test/accountFixtures'
+import { isOld, positionOld, readLongAgo, serverNow, syncOutage } from './freshness'
 import { statusText } from './statusText'
 
 const REASONS: AccountReason[] = [
@@ -75,5 +76,46 @@ describe('statusText', () => {
       connection({ status: 'checking', key_saved_at: new Date(now - ms).toISOString() })
     expect(statusText(saved(179_000), now).title).toBe('Checking the key')
     expect(statusText(saved(180_000), now).title).toBe('Still checking the key')
+  })
+})
+
+describe('readLongAgo and syncOutage', () => {
+  const at = Date.parse('2026-12-23T10:00:00Z')
+  const read = (ms: number) => new Date(at - ms).toISOString()
+
+  it('counts 15 minutes as new, and a second more as long ago', () => {
+    expect(readLongAgo(read(15 * 60_000), at)).toBe(false)
+    expect(readLongAgo(read(15 * 60_000 + 1000), at)).toBe(true)
+    expect(readLongAgo(null, at)).toBe(true)
+    expect(isOld(connection({ last_sync_at: read(60_000) }), at)).toBe(false)
+  })
+
+  it('is an outage when a read account is not being read, but not while a new key is checked', () => {
+    const c = (changes: Parameters<typeof connection>[0]) =>
+      connection({ last_sync_at: read(60_000), ...changes })
+    expect(syncOutage(c({}), at)).toBe(false)
+    expect(syncOutage(c({ status: 'failing', stale: true }), at)).toBe(true)
+    expect(syncOutage(c({ last_sync_at: read(16 * 60_000) }), at)).toBe(true)
+    expect(syncOutage(c({ status: 'checking', stale: true }), at)).toBe(false)
+    expect(syncOutage(c({ status: 'failing', stale: true, last_sync_at: null }), at)).toBe(false)
+  })
+
+  it("takes the server's time plus what passed since its answer, not the device's clock", () => {
+    const account = { ...connected(), as_of: '2026-12-23T10:00:00Z' }
+    // The device is a day off: only the minute since the answer counts.
+    const updated = Date.parse('2026-12-24T10:00:00Z')
+    expect(serverNow(account, updated, updated + 60_000)).toBe(at + 60_000)
+    expect(serverNow(account, updated, updated - 5_000)).toBe(at)
+    expect(serverNow(connected(), updated, updated + 60_000)).toBe(updated + 60_000)
+  })
+})
+
+describe('positionOld', () => {
+  const now = Date.parse('2026-12-23T10:00:00Z')
+
+  it('is old after 15 minutes, or when the server says so', () => {
+    expect(positionOld('2026-12-23T09:46:00Z', now)).toBe(false)
+    expect(positionOld('2026-12-23T09:44:00Z', now)).toBe(true)
+    expect(positionOld('2026-12-23T09:59:00Z', now, true)).toBe(true)
   })
 })

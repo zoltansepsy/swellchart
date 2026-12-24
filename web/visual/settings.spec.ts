@@ -8,6 +8,12 @@ interface Shot {
   themes: Theme[]
   /** Waits for something that appears just after the story mounts. */
   ready?: (page: Page) => Promise<void>
+  /**
+   * The page's height, for a story with state that a remount loses. A full-page capture can size
+   * the window to almost nothing for a moment, which a slow machine renders: the screen switches to
+   * the phone layout and back, and the story is on its first tab again.
+   */
+  height?: number
 }
 
 const BOTH: ViewportName[] = ['phone', 'desktop']
@@ -23,6 +29,11 @@ const lazySection = (name: string, content: (page: Page) => Locator) => async (p
   await page.getByRole('heading', { name }).first().waitFor()
   await page.getByRole('status', { name: 'Loading settings' }).waitFor({ state: 'detached' })
   await content(page).first().waitFor()
+}
+/** The equity figures sit above the form and arrive with the account. */
+const equity = async (page: Page) => {
+  await loaded('Risk and sizing')(page)
+  await page.getByRole('heading', { name: 'Equity for new plans' }).waitFor()
 }
 const dialog = async (page: Page) => {
   await page.getByRole('dialog').waitFor()
@@ -47,6 +58,16 @@ const SHOTS: Shot[] = [
     themes: THEMES,
     ready: loaded('Risk and sizing'),
   },
+  { story: 'settings-screen--equity-manual', viewports: DESKTOP, themes: DARK, ready: equity },
+  { story: 'settings-screen--equity-bybit', viewports: DESKTOP, themes: THEMES, ready: equity },
+  { story: 'settings-screen--equity-bybit', viewports: ['phone'], themes: DARK, ready: equity },
+  { story: 'settings-screen--equity-old', viewports: DESKTOP, themes: DARK, ready: equity },
+  {
+    story: 'settings-screen--equity-not-connected',
+    viewports: DESKTOP,
+    themes: DARK,
+    ready: equity,
+  },
   { story: 'settings-screen--alerts', viewports: BOTH, themes: THEMES, ready: loaded('Alerts') },
   {
     story: 'settings-screen--analysis',
@@ -64,6 +85,7 @@ const SHOTS: Shot[] = [
     story: 'settings-screen--analysis-waves',
     viewports: DESKTOP,
     themes: DARK,
+    height: 2567,
     ready: async (page) => {
       await page.getByText('Nesting and confluence').first().waitFor()
     },
@@ -163,14 +185,15 @@ const SHOTS: Shot[] = [
   },
 ]
 
-for (const { story, viewports, themes, ready } of SHOTS) {
+for (const { story, viewports, themes, ready, height } of SHOTS) {
   for (const viewport of viewports) {
     for (const theme of themes) {
       test(`${story} at ${viewport}, ${theme}`, async ({ page }) => {
-        await page.setViewportSize(VIEWPORTS[viewport])
+        const size = VIEWPORTS[viewport]
+        await page.setViewportSize(height ? { ...size, height } : size)
         await openStory(page, story, { theme })
         await ready?.(page)
-        await expect(page).toHaveScreenshot(shotName(story, viewport, theme), { fullPage: true })
+        await expect(page).toHaveScreenshot(shotName(story, viewport, theme), { fullPage: !height })
       })
     }
   }

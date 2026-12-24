@@ -9,6 +9,7 @@ import { AccountHarness } from '@/test/AccountHarness'
 import {
   ago,
   connected,
+  figures,
   fill,
   firstCheck,
   noAddress,
@@ -228,5 +229,18 @@ describe('with a connected account', () => {
     const alert = await screen.findByRole('alert')
     await userEvent.click(within(alert).getByRole('button'))
     await waitFor(() => expect(heading('No Bybit account connected')).toBeInTheDocument())
+  })
+})
+
+describe('the fee plans are sized with', () => {
+  it.each([
+    ['account', 'Plans use your taker rate on both sides.'],
+    ['own', 'Plans use your own rate, 0.0500%, from Settings › Fees and slippage.'],
+    ['default', 'Plans use the default rate, 0.0550%.'],
+  ] as const)('%s', async (source, text) => {
+    const fee_per_side = source === 'own' ? 0.0005 : 0.00055
+    show({ account: { ...connected(), figures: figures({ fee_source: source, fee_per_side }) } })
+    const rates = (await screen.findByRole('heading', { name: 'Fee rates' })).closest('section')!
+    expect(rates).toHaveTextContent(text)
   })
 })

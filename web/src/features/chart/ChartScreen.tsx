@@ -5,6 +5,8 @@ import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { ChartSkeleton } from '@/components/Skeletons'
 import { PHONE_LANDSCAPE_QUERY } from '@/app/layout'
+import { PositionChip } from '@/features/account/chart/PositionChip'
+import { PositionLayer } from '@/features/account/chart/PositionLayer'
 import { ChartView } from '@/features/chart/ChartView'
 import { ChartMarketOverlays } from '@/features/gaps/chart/ChartMarketOverlays'
 import { useCandles } from '@/features/chart/useCandles'
@@ -136,6 +138,7 @@ export function ChartScreen() {
             <ConflictChip instrument={instrument.key} timeframe={timeframe} />
           ) : null,
         },
+        { owner: 'positions', node: <PositionChip instrument={instrument} /> },
         { owner: 'modes', node: <ChartModeButtons instrument={instrument.key} /> },
       ]}
       overlays={
@@ -148,6 +151,7 @@ export function ChartScreen() {
             />
           )}
           <ChartMarketOverlays instrument={instrument} timeframe={timeframe} />
+          <PositionLayer instrument={instrument} />
           <PlanLayer instrument={instrument} />
         </>
       }

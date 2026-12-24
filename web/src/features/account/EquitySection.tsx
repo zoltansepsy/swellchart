@@ -1,13 +1,45 @@
 import { Link } from 'react-router'
 
 import { formatRate, formatUsd } from '@/features/plans/format'
-import type { Connection } from '@/lib/account'
+import type { Connection, Figures } from '@/lib/account'
 import { Age } from './Age'
 import { amountText, MARGIN_MODE } from './format'
-import { isOld } from './statusText'
+import { isOld } from './freshness'
+
+/** Which fee plans are sized with. */
+function FeeInUse({ figures }: { figures: Figures | undefined }) {
+  const settings = (
+    <Link to="/settings/fees" className="underline underline-offset-3">
+      Settings › Fees and slippage
+    </Link>
+  )
+  switch (figures?.fee_source) {
+    case 'account':
+      return 'Plans use your taker rate on both sides.'
+    case 'own':
+      return (
+        <>
+          Plans use your own rate, {formatRate(figures.fee_per_side)}, from {settings}.
+        </>
+      )
+    case 'default':
+      return `Plans use the default rate, ${formatRate(figures.fee_per_side)}.`
+    default:
+      return <>Plans use the fees in {settings}.</>
+  }
+}
 
 /** What the account is worth, coin by coin, and what Bybit charges it. */
-export function EquitySection({ connection: c, now }: { connection: Connection; now: number }) {
+export function EquitySection({
+  connection: c,
+  figures,
+  now,
+}: {
+  connection: Connection
+  /** Absent from an older API. */
+  figures?: Figures
+  now: number
+}) {
   const old = isOld(c, now)
   return (
     <>
@@ -61,11 +93,7 @@ export function EquitySection({ connection: c, now }: { connection: Connection; 
           </>
         )}
         <p className="text-xs text-muted-foreground">
-          Plans use the fees in{' '}
-          <Link to="/settings/fees" className="underline underline-offset-3">
-            Settings › Fees and slippage
-          </Link>
-          .
+          <FeeInUse figures={figures} />
         </p>
       </section>
     </>

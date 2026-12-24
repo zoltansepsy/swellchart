@@ -25,6 +25,7 @@ const SHOTS: Shot[] = [
   { story: 'states-emptystate--default', viewports: BOTH, themes: THEMES },
   { story: 'states-errorstate--default', viewports: BOTH, themes: THEMES },
   { story: 'states-skeletons--all', viewports: BOTH, themes: THEMES },
+  { story: 'live-staledatabanner--bybit-account', viewports: BOTH, themes: ['dark'] },
   { story: 'live-staledatabanner--one-feed', viewports: BOTH, themes: THEMES },
   { story: 'live-notificationtray--open', viewports: BOTH, themes: THEMES },
   {

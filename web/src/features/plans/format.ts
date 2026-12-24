@@ -123,15 +123,67 @@ export function expiryShort(plan: Plan, now: number = Date.now()): string {
   return formatClock(plan.status_changed_at ?? plan.expires_at, new Date(now))
 }
 
-const WARNING_TITLES: Record<string, string> = {
-  gap_beyond_invalidation: 'Open gap beyond the stop',
-  conflicting_timeframe: 'Conflicting timeframe',
-  counter_trend: 'Counter-trend',
-  risk_reduced: 'Risk reduced',
-  funding_rate_assumed: 'Funding rate assumed',
+interface WarningInfo {
+  title: string
+  /** The lower, the more it can cost: shown first. */
+  rank: number
+  severe?: true
+  /** What the member can do. */
+  action?: string
 }
 
-export const warningTitle = (code: string) => WARNING_TITLES[code] ?? 'Warning'
+const OWN_RANK = 10
+const WARNING_INFO: Record<string, WarningInfo> = {
+  position_no_stop: {
+    title: 'No full stop at Bybit',
+    rank: 1,
+    severe: true,
+    action: 'Swellchart cannot set one. You can set it at Bybit.',
+  },
+  position_auto_margin: {
+    title: 'Auto-add margin is on',
+    rank: 2,
+    severe: true,
+    action: 'You can turn this off at Bybit.',
+  },
+  position_size_risks_more: {
+    title: 'More at risk than planned',
+    rank: 3,
+    severe: true,
+    action: 'Compare the size and the stop at Bybit with this plan.',
+  },
+  position_stop_differs: {
+    title: 'Stop differs from the plan',
+    rank: 4,
+    action: 'If you moved it on purpose, there is nothing to do.',
+  },
+  account_not_isolated: {
+    title: 'Not isolated margin',
+    rank: 5,
+    action: 'This plan’s liquidation price does not hold for your account.',
+  },
+  account_equity_old: {
+    title: 'Sized on an old equity',
+    rank: 6,
+    action: 'The size stays as it was made. Check the connection on the Bybit account page.',
+  },
+  account_fee_old: { title: 'Old fee rate', rank: 7 },
+  gap_beyond_invalidation: { title: 'Open gap beyond the stop', rank: OWN_RANK },
+  conflicting_timeframe: { title: 'Conflicting timeframe', rank: OWN_RANK },
+  counter_trend: { title: 'Counter-trend', rank: OWN_RANK },
+  risk_reduced: { title: 'Risk reduced', rank: OWN_RANK },
+  funding_rate_assumed: { title: 'Funding rate assumed', rank: OWN_RANK },
+}
+
+const UNKNOWN_WARNING: WarningInfo = { title: 'Warning', rank: OWN_RANK + 1 }
+
+export const warningInfo = (code: string): WarningInfo =>
+  Object.hasOwn(WARNING_INFO, code) ? WARNING_INFO[code]! : UNKNOWN_WARNING
+
+/** By what can cost most; equal ranks keep the server's order. */
+export function sortWarnings<T extends { code: string }>(warnings: readonly T[]): T[] {
+  return [...warnings].sort((a, b) => warningInfo(a.code).rank - warningInfo(b.code).rank)
+}
 
 export const LIMIT_TEXT: Record<SizingLimit, string> = {
   max_leverage: 'your leverage cap',

@@ -1,5 +1,6 @@
 /** Every status and reason of a Bybit connection, in words. */
 import type { AccountReason, AccountStatus, Connection } from '@/lib/account'
+import { isOld } from './freshness'
 import { SLOW_CHECK_AFTER } from './queries'
 
 export interface StatusText {
@@ -105,13 +106,6 @@ const BY_STATUS: Record<AccountStatus, StatusText> = {
 /** The check of a new key takes longer than it normally does. */
 export const checkingSlowly = (c: Connection, now: number): boolean =>
   c.status === 'checking' && now - Date.parse(c.key_saved_at) >= SLOW_CHECK_AFTER
-
-/** As the server's own rule for `stale`, for when its last answer is no longer new. */
-const OLD_AFTER = 15 * 60_000
-
-/** Whether the figures may be out of date. */
-export const isOld = (c: Connection, now: number): boolean =>
-  c.stale || c.last_sync_at === null || now - Date.parse(c.last_sync_at) > OLD_AFTER
 
 /** The status this app shows: one it does not know reads as failing. */
 export const shownStatus = (status: AccountStatus): AccountStatus =>

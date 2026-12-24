@@ -1,7 +1,7 @@
 import type { Instrument } from '@/lib/market'
 
 /** Strips a quote currency: BTCUSDT → BTC, BTCUSD → BTC. */
-function baseSymbol(symbol: string): string {
+export function baseSymbol(symbol: string): string {
   return symbol.replace(/(USDT|USDC|BUSD|USD)$/, '')
 }
 

@@ -1,5 +1,7 @@
+import type { QueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 
+import { PositionLayer } from '@/features/account/chart/PositionLayer'
 import { ChartView } from '@/features/chart/ChartView'
 import type { Bar } from '@/features/chart/candles'
 import { macd, rsi } from '@/features/chart/indicators'
@@ -12,6 +14,7 @@ import { PlanOverlay } from '@/features/plans/chart/PlanOverlay'
 import { PivotLayer } from '@/features/pivots/chart/PivotLayer'
 import { createLiveTailStore } from '@/features/prices/liveTail'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
+import { position, seedAccount } from '@/test/accountFixtures'
 import { fixtureBars } from '@/test/candles'
 import { chartGapFixtures, fixturePivots } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
@@ -76,6 +79,8 @@ export interface BenchResult {
   scenarioMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
   /** The plan overlay's own cost during the pan run; null without it. */
   planMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
+  /** The position lines' own cost during the pan run; null without them. */
+  positionMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
   /** A stored bar replacing an older one: sync time and the frame that drew it. */
   olderPatch: {
     notConflatedSyncMs: number
@@ -265,6 +270,9 @@ function Bench({
             draw: markStats('scenario:draw'),
           }
         : null
+      const positionMarks = withCounts
+        ? { updateAllViews: markStats('pos:updateAllViews'), draw: markStats('pos:draw') }
+        : null
       const planMarks = withCounts
         ? { updateAllViews: markStats('plan:updateAllViews'), draw: markStats('plan:draw') }
         : null
@@ -343,6 +351,7 @@ function Bench({
         panZoomedOut,
         scenarioMarks,
         planMarks,
+        positionMarks,
         tick: {
           forming: tickStats(samples.filter((x) => !x.full)),
           full: tickStats(samples.filter((x) => x.full)),
@@ -440,7 +449,7 @@ function PerfMarketOverlays({
 }
 
 /** `?layer=` in the frame's address draws one overlay alone, so that its cost can be seen. */
-type Layer = 'none' | 'counts' | 'gaps' | 'pivots' | 'plan' | 'all'
+type Layer = 'none' | 'counts' | 'gaps' | 'pivots' | 'plan' | 'positions' | 'all'
 
 const layerOf = () => (new URLSearchParams(window.location.search).get('layer') ?? 'all') as Layer
 
@@ -486,6 +495,7 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
         feedStale={false}
         overlays={
           <>
+            {has('positions') && <PositionLayer instrument={instruments[0]!} />}
             <Bench history={data.history} older={data.older} withCounts={overlays} />
             {has('counts') && (
               <ScenarioLayer shown={scenarios} highlighted={scenarios[0] ?? null} />
@@ -497,6 +507,24 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
       />
     </div>
   )
+}
+
+/** One open position around the last close, on the chart's market so that its lines are drawn. */
+function seedPosition(client: QueryClient) {
+  const close = all().at(-1)!.close
+  seedAccount(client, {
+    positions: [
+      position({
+        instrument: instruments[0]!.key,
+        entry_price: close * 0.996,
+        liq_price: close * 0.97,
+        exits: [
+          { kind: 'stop', price: close * 0.985, qty: null, source: 'position' },
+          { kind: 'take_profit', price: close * 1.015, qty: 0.05, source: 'order' },
+        ],
+      }),
+    ],
+  })
 }
 
 const meta = preview.meta({
@@ -518,9 +546,10 @@ export const FiftyThousandBars = meta.story({
   beforeEach: () => {
     ;(globalThis as { __scenarioPerf?: boolean }).__scenarioPerf = true
     ;(globalThis as { __planPerf?: boolean }).__planPerf = true
+    ;(globalThis as { __posPerf?: boolean }).__posPerf = true
   },
   render: () => (
-    <Providers>
+    <Providers seed={seedPosition}>
       <FiftyThousand />
     </Providers>
   ),

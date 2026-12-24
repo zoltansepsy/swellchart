@@ -6,6 +6,9 @@ import { EmptyState } from '@/components/EmptyState'
 import { QueryStates } from '@/components/QueryStates'
 import { CardSkeleton, ListSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
+import { useAccount } from '@/features/account/queries'
+import { ageText } from '@/features/account/text'
+import { useServerNow } from '@/features/account/useServerNow'
 import { useMe } from '@/features/auth/me'
 import { useBacktests, useCalibration } from '@/features/backtests/api'
 import { RunList } from '@/features/backtests/RunList'
@@ -40,22 +43,50 @@ function Form(props: {
   onClose?: () => void
 }) {
   const query = combineQueries(useAnalysisSettings(), useUserSettings())
+  const account = useAccount()
+  const at = useServerNow()
+  const userSettings = query.data?.[1]
+  // Right after the source is switched, the held account answer can still be of the other one.
+  const behind =
+    userSettings?.risk.equity_source === 'bybit' && account.data?.figures?.equity_source !== 'bybit'
+  // Asked for once more, then the form opens without a figure: it must not wait for ever.
+  const waiting =
+    behind && !account.isFetchedAfterMount && !account.isError && account.fetchStatus !== 'paused'
+  const { refetch, isFetching } = account
+  useEffect(() => {
+    if (waiting && !isFetching) void refetch()
+  }, [waiting, isFetching, refetch])
+  // A form on screen stays: a connection that returns must not take away what was typed in it.
+  const [shown, setShown] = useState(false)
+  if (!shown && query.data && !waiting) setShown(true)
+  const skeleton = <CardSkeleton label="start form" />
   return (
-    <QueryStates
-      query={query}
-      label="start form"
-      skeleton={<CardSkeleton label="start form" />}
-      compact
-    >
-      {([analysis, user]) => (
-        <StartPanel
-          key={props.params.toString()}
-          {...props}
-          analysed={analysis.data.timeframes as Timeframe[]}
-          backfillStart={analysis.data.backfill_start}
-          equity={user.risk.account_equity_usd}
-        />
-      )}
+    <QueryStates query={query} label="start form" skeleton={skeleton} compact>
+      {([analysis, user]) => {
+        const bybit = user.risk.equity_source === 'bybit'
+        // The form reads its start values once, so it waits for the account's figure.
+        if (waiting && !shown) return skeleton
+        const answer = account.data?.figures
+        // Only an answer that says its equity is Bybit's may be labelled so.
+        const figures = answer?.equity_source === 'bybit' ? answer : undefined
+        // The own figure never stands in for the account's.
+        const equity = bybit ? (figures?.equity_usd ?? null) : user.risk.account_equity_usd
+        const read = bybit ? (figures?.bybit_equity_read_at ?? null) : null
+        return (
+          <StartPanel
+            key={props.params.toString()}
+            {...props}
+            analysed={analysis.data.timeframes as Timeframe[]}
+            backfillStart={analysis.data.backfill_start}
+            equity={equity === null ? null : Math.round(equity * 100) / 100}
+            equityHint={
+              equity !== null && read !== null
+                ? `From your Bybit account, read ${ageText(read, at)}.`
+                : undefined
+            }
+          />
+        )
+      }}
     </QueryStates>
   )
 }
