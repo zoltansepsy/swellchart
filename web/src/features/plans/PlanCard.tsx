@@ -49,7 +49,7 @@ interface Props {
   variant: 'list' | 'panel'
   selected?: boolean
   onStatusChange?: (plan: Plan, message: string) => void
-  onFormChange?: (plan: Plan, open: boolean) => void
+  onFormChange?: (plan: Plan, open: boolean, endedHere: boolean) => void
   now?: number
 }
 

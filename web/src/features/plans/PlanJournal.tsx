@@ -1,5 +1,14 @@
 import { Loader2 } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -150,8 +159,11 @@ export function PlanActions({
   plan: Plan
   decimals: number
   onStatusChange?: (plan: Plan, message: string) => void
-  /** A form or the confirmation opened or closed: the list keeps the card meanwhile. */
-  onFormChange?: (plan: Plan, open: boolean) => void
+  /**
+   * A form or the confirmation opened or closed: the list keeps the card meanwhile. `endedHere`:
+   * it closed by something done on this card, or took the focus of this card with it.
+   */
+  onFormChange?: (plan: Plan, open: boolean, endedHere: boolean) => void
   children?: ReactNode
 }) {
   // What this card opened. A journal form's values are in `useJournalDrafts`, so it comes back open
@@ -161,6 +173,16 @@ export function PlanActions({
   const dismiss = useDismissPlan()
   const journal = useJournalPlan()
   const draft = useJournalDrafts((s) => s.drafts[plan.id])
+  // Two cards of one plan show one entry: only the one that sent or asked announces.
+  const card = useId()
+  const announces = draft?.by === null || draft?.by === card
+  useEffect(
+    () => () => {
+      const { drafts, edit } = useJournalDrafts.getState()
+      if (drafts[plan.id]?.by === card) edit(plan.id, { by: null })
+    },
+    [plan.id, card],
+  )
   const actions = actionsFor(plan.status)
   // A status that changes under the open form (a live event) leaves it open, so nothing typed is
   // lost; a line says what happened.
@@ -171,6 +193,8 @@ export function PlanActions({
   const [openedStatus, setOpenedStatus] = useState(plan.status)
   const since = open === 'dismiss' ? openedStatus : draft?.status
   const pending = dismiss.isPending || draft?.sending === true
+  // A new entry, wherever it was opened, is not the one that was saved.
+  if (open !== null && done !== null) setDone(null)
   // `isPending` arrives a render late, so a double click would send twice: these are read at once.
   const inFlight = useRef(false)
   const busy = () =>
@@ -195,11 +219,12 @@ export function PlanActions({
     const now = open !== null
     if (now === reported.current) return
     reported.current = now
-    onFormChange?.(plan, now)
+    onFormChange?.(plan, now, returnTo.current !== null)
   })
   useEffect(() => {
     const from = returnTo.current
-    if (from === null || open !== null) return
+    if (from === null) return
+    // Spent even if a form still shows (another card's, under the question just closed).
     returnTo.current = null
     // Only when focus was lost with the form: the screen may have moved it to its heading.
     if (document.activeElement && document.activeElement !== document.body) return
@@ -210,6 +235,7 @@ export function PlanActions({
   const toggle = (action: PlanAction) => {
     if (busy()) return
     const next = open === action ? null : action
+    if (next === null) returnTo.current = open
     dismiss.reset()
     setDone(null)
     setOpenedStatus(plan.status)
@@ -236,7 +262,7 @@ export function PlanActions({
   const send = (mode: JournalMode, body: JournalIn, sent: { content: string; key: string }) => {
     if (busy()) return
     const { edit, settle } = useJournalDrafts.getState()
-    edit(plan.id, { sent, sending: true, error: null })
+    edit(plan.id, { sent, sending: true, error: null, by: card })
     // Not `mutate` with callbacks: those are skipped once the card is unmounted, and the draft has
     // to hear the answer all the same.
     void journal.mutateAsync({ id: plan.id, body, key: sent.key }).then(
@@ -298,12 +324,18 @@ export function PlanActions({
           draft={draft}
           decimals={decimals}
           takeFocus={chosen === draft.mode}
+          returnTo={returnTo}
+          announces={announces}
+          onAsk={(asked) => useJournalDrafts.getState().edit(plan.id, { asked, by: card })}
           onSend={(body, sent) => send(draft.mode, body, sent)}
           onCancel={close}
         />
       )}
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <p
+          role={open === 'dismiss' || announces ? 'alert' : undefined}
+          className="text-sm text-destructive"
+        >
           {failureText(error, open === 'dismiss')}
         </p>
       )}
@@ -378,6 +410,9 @@ function JournalForm({
   draft,
   decimals,
   takeFocus,
+  returnTo,
+  announces,
+  onAsk,
   onSend,
   onCancel,
 }: {
@@ -386,6 +421,10 @@ function JournalForm({
   decimals: number
   /** Opened by this card's button, not brought back with a kept draft. */
   takeFocus: boolean
+  /** Set when the form goes while it holds the focus, whoever ended it. */
+  returnTo: RefObject<PlanAction | null>
+  announces: boolean
+  onAsk: (price: string) => void
   onSend: (body: JournalIn, sent: { content: string; key: string }) => void
   onCancel: () => void
 }) {
@@ -402,6 +441,13 @@ function JournalForm({
   useEffect(() => {
     if (takeFocus) form.current?.querySelector<HTMLElement>('input, textarea')?.focus()
   }, [takeFocus])
+  // A layout effect's cleanup still finds the form in the page.
+  useLayoutEffect(() => {
+    const node = form.current
+    return () => {
+      if (node?.contains(document.activeElement)) returnTo.current = mode
+    }
+  }, [returnTo, mode])
 
   const exit = mode === 'exit'
   const firstTarget = plan.targets[0]
@@ -418,7 +464,7 @@ function JournalForm({
     setProblem(null)
     if (away > FAR_FROM_ENTRY && !confirmed) {
       // Only the confirmation's own button saves it: a repeated Enter or click does not.
-      edit({ asked: price })
+      onAsk(price)
       return
     }
     // The same entry goes again under its key; an edited one is a new entry. `taken` is left out:
@@ -506,7 +552,7 @@ function JournalForm({
         {errorFor('notes')}
       </div>
       {confirming && typed !== null && (
-        <div role="alert" className="flex flex-col gap-2 text-sm">
+        <div role={announces ? 'alert' : undefined} className="flex flex-col gap-2 text-sm">
           <p>
             <span className="price">{formatExactPrice(typed, decimals)}</span> is{' '}
             {Math.round(away * 100)}% from the plan’s entry of{' '}

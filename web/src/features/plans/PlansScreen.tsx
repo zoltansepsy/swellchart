@@ -117,9 +117,11 @@ export function PlansScreen() {
     setPinned({ filter, pins })
   }
   const entries = withPinned(page?.plans ?? [], pinned.pins)
-  const onFormChange = (plan: Plan, open: boolean) => {
+  const onFormChange = (plan: Plan, open: boolean, endedHere: boolean) => {
     const index = entries.findIndex((e) => e.plan.id === plan.id)
-    if (!open && !page?.plans.some((p) => p.id === plan.id)) keepFocus(plan.id)
+    // A form ended elsewhere (the inspector, the phone's sheet) leaves the focus where the user is.
+    const busyHere = endedHere || document.activeElement?.closest(`[data-plan="${plan.id}"]`)
+    if (!open && busyHere && !page?.plans.some((p) => p.id === plan.id)) keepFocus(plan.id)
     setPinned((prev) => {
       const others = prev.pins.filter((p) => p.plan.id !== plan.id)
       return { filter: prev.filter, pins: open ? [...others, { plan, index }] : others }

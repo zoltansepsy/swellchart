@@ -169,6 +169,32 @@ describe('a half-written journal entry', () => {
     expect(api.posts()[2]!.path).not.toBe(api.posts()[0]!.path)
   })
 
+  it('sends the same words as another action under another key', async () => {
+    const api = slowApi()
+    show(fixturePlan())
+    await click('Add a note')
+    await userEvent.type(notes(), 'same words')
+    await click('Save')
+    await api.answer([500])
+    await click('Mark as taken')
+    await userEvent.type(notes(), 'same words')
+    await click('Save')
+    await vi.waitFor(() => expect(api.posts()).toHaveLength(2))
+    expect(api.posts()[1]!.path).not.toBe(api.posts()[0]!.path)
+  })
+
+  it('takes the old failure away while it tries again', async () => {
+    const api = slowApi()
+    show(fixturePlan())
+    await click('Add a note')
+    await userEvent.type(notes(), 'again')
+    await click('Save')
+    await api.answer([500])
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    await click('Save')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('stays when the plan was closed meanwhile', async () => {
     fakeApi({
       'POST /plans/103/journal': [409, { detail: 'This plan is already closed' }],
@@ -204,8 +230,100 @@ describe('a half-written journal entry', () => {
   })
 })
 
+describe('focus when a form goes without its card asking', () => {
+  it('goes to the button of a locked form that held it and closed on success', async () => {
+    const api = slowApi()
+    const view = show(fixturePlan())
+    await click('Add a note')
+    await userEvent.type(notes(), 'sent')
+    await click('Save')
+    remount(view)
+    await userEvent.click(notes())
+    expect(notes()).toHaveFocus()
+
+    await api.answer([200, fixturePlan()])
+
+    expect(screen.getByRole('button', { name: 'Add a note' })).toHaveFocus()
+  })
+})
+
 describe('two cards of one plan', () => {
   const cards = () => screen.getAllByRole('article').map((c) => within(c))
+  const button = (card: ReturnType<typeof within>, name: string) =>
+    card.getByRole('button', { name })
+  const field = (card: ReturnType<typeof within>) => card.getByRole('textbox', { name: 'Notes' })
+
+  /** The first card asks to dismiss, then a note is typed on the second. */
+  async function askThenType() {
+    show(fixturePlan(), fixturePlan())
+    const [first, second] = cards()
+    await userEvent.click(button(first!, 'Dismiss'))
+    await userEvent.click(button(second!, 'Add a note'))
+    await userEvent.type(field(second!), 'theirs')
+    return [first!, second!] as const
+  }
+
+  it.each(['Keep', 'Dismiss'])(
+    'keep the text of one when the question of the other is closed with "%s"',
+    async (name) => {
+      const [first, second] = await askThenType()
+      await userEvent.click(button(first, name))
+      expect(field(second)).toHaveValue('theirs')
+      expect(field(first)).toHaveValue('theirs')
+    },
+  )
+
+  it('leave the focus where the question was, and do not move it when the other saves', async () => {
+    fakeApi({ 'POST /plans/101/journal': [200, fixturePlan()] })
+    const [first, second] = await askThenType()
+    await userEvent.click(button(first, 'Keep'))
+    expect(button(first, 'Dismiss')).toHaveFocus()
+
+    await userEvent.click(button(second, 'Save'))
+
+    expect(await second.findByText('Saved to the journal.')).toBeInTheDocument()
+    expect(button(second, 'Add a note')).toHaveFocus()
+  })
+
+  it('drop the "Saved" line when the other starts a new entry', async () => {
+    fakeApi({ 'POST /plans/101/journal': [200, fixturePlan()] })
+    show(fixturePlan(), fixturePlan())
+    const [first, second] = cards()
+    await userEvent.click(button(first!, 'Add a note'))
+    await userEvent.type(field(first!), 'one')
+    await userEvent.click(button(first!, 'Save'))
+    expect(await first!.findByText('Saved to the journal.')).toBeInTheDocument()
+
+    await userEvent.click(button(second!, 'Add a note'))
+
+    expect(screen.queryByText('Saved to the journal.')).not.toBeInTheDocument()
+  })
+
+  it('announce a failure only on the card that sent', async () => {
+    const api = slowApi()
+    show(fixturePlan(), fixturePlan())
+    const [first, second] = cards()
+    await userEvent.click(button(first!, 'Add a note'))
+    await userEvent.type(field(first!), 'hm')
+    await userEvent.click(button(second!, 'Save'))
+    await api.answer([500])
+
+    expect(screen.getAllByText(/may have been saved/)).toHaveLength(2)
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(second!.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('announce the far-price question only on the card that asked', async () => {
+    show(fixturePlan(), fixturePlan())
+    const [first, second] = cards()
+    await userEvent.click(button(first!, 'Mark as taken'))
+    await userEvent.type(first!.getByRole('textbox', { name: /price/ }), '9695')
+    await userEvent.click(button(second!, 'Save'))
+
+    expect(screen.getAllByText(/from the plan’s entry/)).toHaveLength(2)
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(second!.getByRole('alert')).toBeInTheDocument()
+  })
 
   it('show one entry and send it once', async () => {
     const api = slowApi()

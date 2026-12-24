@@ -12,6 +12,8 @@ export interface JournalDraft {
   notes: string
   /** The text whose far-from-the-entry price was asked about; editing it asks again. */
   asked: string | null
+  /** The card that last sent or asked, so that only it announces the answer; null once it is gone. */
+  by: string | null
   /** The key of the entry last sent, with what it said. */
   sent: { content: string; key: string } | null
   sending: boolean
@@ -54,6 +56,7 @@ export const useJournalDrafts = create<JournalDrafts>()((set) => ({
           price: '',
           notes: '',
           asked: null,
+          by: null,
           sent: null,
           sending: false,
           error: null,
