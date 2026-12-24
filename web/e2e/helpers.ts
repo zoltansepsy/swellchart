@@ -4,6 +4,11 @@ import { expect, type Browser, type Page } from '@playwright/test'
 
 import { totp } from '../src/test/totp.ts'
 
+/** The chart's live price streams: a run must not call an exchange, from the browser either. */
+export const NO_EXCHANGES = [
+  '--host-resolver-rules=MAP stream.bybit.com ~NOTFOUND, MAP data-stream.binance.vision ~NOTFOUND',
+]
+
 /** Runs a command of `backend/tests/e2e_seed.py` and returns what it printed. */
 export function seed<T>(...args: string[]): T {
   const out = execFileSync('uv', ['run', 'python', '-m', 'tests.e2e_seed', ...args], {

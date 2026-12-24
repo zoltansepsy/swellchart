@@ -26,6 +26,28 @@ import { useUi } from '@/stores/ui'
 // The grid and replay load when first used: they are not part of the chart's first paint.
 const ChartModes = lazy(() => import('@/features/mtf/ChartModes'))
 
+/**
+ * False until the screen has painted once. Mounting the chart holds a slow phone for some hundred
+ * milliseconds; with the instruments already answered it would do so before anything was shown.
+ * A return to the chart has the app on screen already, so it mounts the chart at once.
+ */
+function usePainted(): boolean {
+  const painted = useUi((s) => s.chartPainted)
+  useEffect(() => {
+    if (painted) return
+    // A frame's callback runs before its paint; a task queued from it runs after.
+    let timer: number | undefined
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => useUi.setState({ chartPainted: true }))
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+    }
+  }, [painted])
+  return painted
+}
+
 /** The chart route: the shell's instrument and timeframe, the data hooks, and ChartView. */
 export function ChartScreen() {
   const key = useUi((s) => s.instrument)
@@ -40,6 +62,7 @@ export function ChartScreen() {
   // get nothing to load, so there is no second stream and no extra requests.
   const grid = chartLayout === 'grid' && layoutMode === 'desktop'
   const special = grid || replayActive
+  const painted = usePainted()
   const instruments = useInstruments()
   const instrument = instruments.data?.find((i) => i.key === key)
   const hasStream = instrument ? liveSourceFor(instrument) !== null : false
@@ -90,7 +113,9 @@ export function ChartScreen() {
     )
   }
 
-  const chart = (
+  const chart = !painted ? (
+    <ChartSkeleton label="chart" />
+  ) : (
     <ChartView
       instrument={instrument}
       timeframe={timeframe}

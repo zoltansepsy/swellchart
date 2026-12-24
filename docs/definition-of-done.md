@@ -2,7 +2,7 @@
 
 The one place that says what v1 still needs, and from whom. The items are the specification's
 ([Definition of done](technical-specification.md#definition-of-done-for-v1)), shortened. As of
-2026-12-23.
+2026-12-24.
 
 `Done`: met and shown below. `Built, waiting for the owner`: the code is there, and something only
 the owner can give is missing. `Open`: work or a measurement is left. Where the owner has changed a
@@ -19,8 +19,46 @@ criterion, the row says so.
 | Backtest report for 2018 to date with a calibration curve | Open | Backtester, calibration and the report screen (#28, #29, #30) are live; the crypto and CME histories are loaded | The first full backtest (1w, 1d, 4h, 1h; 2018-01-01 to 2026-12-23) has run since 2026-12-23 20:40 UTC and has not finished; then fit and apply a calibration |
 | Copilot passes the 20 scripted questions | Done | Offline in CI (`test_copilot_scripted.py`). Live on 2026-12-23 at bf765e9: 20 of 20 answered and every number check passed; the one failing test was a wrong assertion, fixed since | |
 | Two users operate independently, and the isolation tests pass | Done | `test_isolation_registry.py`, `test_isolation_pg.py` in CI; the end-to-end run | |
-| Every screen matches its approved mockup in both themes at 390 px and 1440 px and meets the UX quality bar | Open | Storybook stories with screenshot tests stand in for mockups; charts have text summaries; the backtest report screen is live (#30) | Lighthouse 90 and the first chart render under 2 s on 4G are not measured yet (part 4 of #34); then the owner's sign-off and the device checks below |
+| Every screen matches its approved mockup in both themes at 390 px and 1440 px and meets the UX quality bar | Open | Storybook stories with screenshot tests stand in for mockups; charts have text summaries; the backtest report screen is live (#30) | **Lighthouse mobile 90 is met on sign-in, not on the signed-in app** ([measurements](#load-time-and-panning)); the first chart render under 2 s on 4G is not met in the lab and not measured on 4G. Then the owner's sign-off, the phone measurement and the device checks below |
 | Running on Vercel, Railway and Supabase, with TOTP sign-in, the heartbeat alert and the 1m archive | Built, waiting for the owner | Live: Supabase on Pro since 2026-12-23, Railway on Hobby. First archive run on 2026-12-23: 24 files, none failed. The end-to-end run signs in with TOTP | `HEALTHCHECK_PING_URL` is not set, so there is no heartbeat alert yet ([runbook](runbook.md#telegram-and-healthchecksio)) |
+
+## Load time and panning
+
+Measured on 2026-12-24 on the development server, against a local build and local Supabase, not
+production (Lighthouse 13.9.1, mobile, simulated throttling unless said; [decisions](decisions.md)).
+
+- [x] Lighthouse mobile 90 or more, sign-in: 96 (91 to 98), simulated. With applied throttling: 77
+  (76 to 78).
+- [ ] Lighthouse mobile 90 or more, signed-in chart: 74 (64 to 74), simulated; its largest paint of
+  0.9 s is too low to be real, as the 390 kB of script alone takes about 2 s at its 1.6 Mbit/s. With
+  applied throttling: 45 (45 to 51), against 37 (37 to 38) on `main` (the PR review's 3 runs each).
+  Largest remaining cost: the script, then the candles.
+- [ ] First chart render under 2 s on 4G: not measured on a real 4G network. With 4G emulated (9
+  Mbit/s, 170 ms, CPU 4x) the first candles show at 3.3 s; the largest paint, the instrument's name,
+  at 2.1 s. On Lighthouse's slow 4G: 6.2 s and 5.0 s.
+- [ ] 60 fps panning on a mid-range phone: not measured. Panning 50,000 bars with every overlay in
+  software rendering spends most of a frame in the browser's drawing, which says little about a phone.
+
+**Owner: on a mid-range Android phone**
+
+1. Phone: Settings › About phone, tap the build number seven times; turn on USB debugging; connect it
+   to a computer with Chrome.
+2. Phone: open the live app in Chrome and sign in. Computer: `chrome://inspect/#devices`, "Inspect" on
+   the app's tab.
+3. Chart on 15m. Pan back into history until at least 50,000 bars are loaded (the chart's text summary
+   gives the count). Turn on every pane (volume, RSI, MACD), the counts, gaps, FVGs, pivots, and open
+   a plan so that it is drawn.
+4. DevTools › Performance, CPU and network unthrottled: record, pan back and forth for 10 s, stop.
+5. Read off the frames track: the share of frames at 16.7 ms or less (the bar is 60 fps: nearly all),
+   the longest frame, and in "Bottom-up" whether scripting or painting and GPU take most of the time.
+
+**Owner: first chart render on 4G**
+
+1. Same phone on mobile data (4G, Wi-Fi off), signed in. In DevTools tick "Disable cache" (Network)
+   and "Bypass for network" (Application › Service workers). Do not clear the site data: it signs you
+   out.
+2. Performance tab: record, reload `/chart`, stop when the candles show.
+3. Read off the time from navigation start to the frame with candles (the bar: under 2 s), three times.
 
 ## Needs the owner
 

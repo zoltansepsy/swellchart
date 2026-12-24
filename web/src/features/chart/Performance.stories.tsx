@@ -87,10 +87,21 @@ export interface BenchResult {
   longTaskMs: number
 }
 
+type Panes = 'default' | 'all'
+
 declare global {
   interface Window {
     __chartBench?: {
-      run(options?: { seconds?: number; panes?: 'default' | 'all' }): Promise<BenchResult>
+      run(options?: { seconds?: number; panes?: Panes }): Promise<BenchResult>
+      /**
+       * The pan and zoom of `run` alone, or a still view for the pointer to drag, for a profile.
+       * `setUp` loads the bars first, so that the profile holds frames only.
+       */
+      profile: {
+        setUp(panes: Panes): Promise<void>
+        pan(seconds: number): Promise<number>
+        watch(seconds: number): Promise<number>
+      }
     }
   }
 }
@@ -163,6 +174,48 @@ function Bench({
   const [result, setResult] = useState<BenchResult | null>(null)
 
   useEffect(() => {
+    // Pan every frame; zoom between 2 and 12 px for the first 40% of the run, ramp down to
+    // 0.5 px (conflation: about 2,000 bars per 1,000 px) by 50% and stay there. Bar spacing is
+    // only set when it changes, as a real pan does not touch it.
+    const scriptedPan = async (seconds: number) => {
+      const time = chart.timeScale()
+      const start = time.scrollPosition()
+      performance.clearMeasures()
+      const deltas: { delta: number; spacing: number }[] = []
+      const begin = performance.now()
+      let applied = -1
+      await frames(seconds * 1000, (frame, delta) => {
+        const progress = (performance.now() - begin) / (seconds * 1000)
+        const spacing =
+          progress < 0.4
+            ? 7 + 5 * Math.sin(frame / 30)
+            : progress < 0.5
+              ? 0.5 + (3 - 0.5) * (1 - (progress - 0.4) / 0.1)
+              : 0.5
+        deltas.push({ delta, spacing })
+        time.scrollToPosition(start - frame * 2, false)
+        if (Math.abs(spacing - applied) > 0.005) {
+          time.applyOptions({ barSpacing: spacing })
+          applied = spacing
+        }
+      })
+      return deltas
+    }
+
+    const setUp = async (panes: Panes) => {
+      useUi.setState({
+        panes:
+          panes === 'all'
+            ? { volume: true, rsi: true, macd: true }
+            : { volume: true, rsi: false, macd: false },
+      })
+      await nextFrame()
+      await nextFrame()
+      controller.setData(`bench-${++runs}`, [...older, ...history], [])
+      await nextFrame()
+      await nextFrame()
+    }
+
     const run = async ({
       seconds = 4,
       panes = 'all',
@@ -193,6 +246,7 @@ function Bench({
       const prependMs = performance.now() - t
       await nextFrame()
 
+      const time = chart.timeScale()
       const longTasks: number[] = []
       const observer = new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) longTasks.push(entry.duration)
@@ -203,30 +257,7 @@ function Bench({
         // Not supported: no long-task numbers.
       }
 
-      // Pan every frame; zoom between 2 and 12 px for the first 40% of the run, ramp down to
-      // 0.5 px (conflation: about 2,000 bars per 1,000 px) by 50% and stay there. Bar spacing is
-      // only set when it changes, as a real pan does not touch it.
-      const time = chart.timeScale()
-      const start = time.scrollPosition()
-      performance.clearMeasures()
-      const deltas: { delta: number; spacing: number }[] = []
-      const begin = performance.now()
-      let applied = -1
-      await frames(seconds * 1000, (frame, delta) => {
-        const progress = (performance.now() - begin) / (seconds * 1000)
-        const spacing =
-          progress < 0.4
-            ? 7 + 5 * Math.sin(frame / 30)
-            : progress < 0.5
-              ? 0.5 + (3 - 0.5) * (1 - (progress - 0.4) / 0.1)
-              : 0.5
-        deltas.push({ delta, spacing })
-        time.scrollToPosition(start - frame * 2, false)
-        if (Math.abs(spacing - applied) > 0.005) {
-          time.applyOptions({ barSpacing: spacing })
-          applied = spacing
-        }
-      })
+      const deltas = await scriptedPan(seconds)
       const pan = stats(deltas.slice(1).map((f) => f.delta))
       const scenarioMarks = withCounts
         ? {
@@ -328,7 +359,18 @@ function Bench({
       setResult(r)
       return r
     }
-    window.__chartBench = { run }
+    window.__chartBench = {
+      run,
+      profile: {
+        setUp,
+        pan: async (seconds) => (await scriptedPan(seconds)).length,
+        watch: async (seconds) => {
+          let count = 0
+          await frames(seconds * 1000, () => count++)
+          return count
+        },
+      },
+    }
     return () => {
       delete window.__chartBench
     }
@@ -349,7 +391,15 @@ function Bench({
 }
 
 /** 300 CME gaps, 200 FVGs and the latest 1,000 pivots over the bars, as the market overlays draw them. */
-function PerfMarketOverlays({ bars }: { bars: readonly Bar[] }) {
+function PerfMarketOverlays({
+  bars,
+  gaps,
+  pivots,
+}: {
+  bars: readonly Bar[]
+  gaps: boolean
+  pivots: boolean
+}) {
   const { decimals } = useChart()
   const data = useMemo(() => {
     const { cme, fvgs } = chartGapFixtures({ bars, tf: '15m', count: 300, fvgCount: 200 })
@@ -364,28 +414,39 @@ function PerfMarketOverlays({ bars }: { bars: readonly Bar[] }) {
   }, [bars, decimals])
   return (
     <>
-      <GapBandsLayer
-        owner="fvgs"
-        look={FVG_LOOK}
-        bands={data.fvgs}
-        gaps={data.fvgById}
-        primary={false}
-        summary={null}
-      />
-      <GapBandsLayer
-        owner="gaps"
-        look={CME_LOOK}
-        bands={data.cme}
-        gaps={data.cmeById}
-        primary
-        summary={null}
-      />
-      <PivotLayer marks={data.marks} summary={null} />
+      {gaps && (
+        <>
+          <GapBandsLayer
+            owner="fvgs"
+            look={FVG_LOOK}
+            bands={data.fvgs}
+            gaps={data.fvgById}
+            primary={false}
+            summary={null}
+          />
+          <GapBandsLayer
+            owner="gaps"
+            look={CME_LOOK}
+            bands={data.cme}
+            gaps={data.cmeById}
+            primary
+            summary={null}
+          />
+        </>
+      )}
+      {pivots && <PivotLayer marks={data.marks} summary={null} />}
     </>
   )
 }
 
+/** `?layer=` in the frame's address draws one overlay alone, so that its cost can be seen. */
+type Layer = 'none' | 'counts' | 'gaps' | 'pivots' | 'plan' | 'all'
+
+const layerOf = () => (new URLSearchParams(window.location.search).get('layer') ?? 'all') as Layer
+
 function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
+  const layer = overlays ? layerOf() : 'none'
+  const has = (one: Layer) => layer === one || layer === 'all'
   const panes = useUi((s) => s.panes)
   const data = useMemo(() => {
     const bars = all()
@@ -426,13 +487,11 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
         overlays={
           <>
             <Bench history={data.history} older={data.older} withCounts={overlays} />
-            {overlays && (
-              <>
-                <ScenarioLayer shown={scenarios} highlighted={scenarios[0] ?? null} />
-                <PerfMarketOverlays bars={data.history} />
-                <PlanOverlay plan={plan} series="spot" revealKey={null} />
-              </>
+            {has('counts') && (
+              <ScenarioLayer shown={scenarios} highlighted={scenarios[0] ?? null} />
             )}
+            <PerfMarketOverlays bars={data.history} gaps={has('gaps')} pivots={has('pivots')} />
+            {has('plan') && <PlanOverlay plan={plan} series="spot" revealKey={null} />}
           </>
         }
       />

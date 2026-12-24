@@ -58,6 +58,8 @@ interface UiState {
   /** Swing pivots on the chart: off, or one sensitivity. */
   pivotSensitivity: PivotChoice
   chartLayout: ChartLayout
+  /** The chart screen has painted once since the page loaded. Not persisted. */
+  chartPainted: boolean
 
   setLayoutMode: (mode: LayoutMode) => void
   setTheme: (theme: Theme) => void
@@ -142,6 +144,7 @@ export const useUi = create<UiState>()(
       paletteOpen: false,
       pivotSensitivity: 'off',
       chartLayout: 'single',
+      chartPainted: false,
 
       setLayoutMode: (layoutMode) => set({ layoutMode }),
       setTheme: (theme) => set({ theme }),

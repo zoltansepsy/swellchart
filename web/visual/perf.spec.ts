@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 import { openStory, VIEWPORTS } from './helpers.ts'
+import { breakdown, record } from './profile.ts'
 
 interface Frames {
   frames: number
@@ -19,7 +20,12 @@ interface Bench {
     planMarks: { updateAllViews: unknown; draw: unknown } | null
   }>
 }
-type BenchWindow = { __chartBench?: Bench }
+interface ProfileBench {
+  setUp(panes: 'default' | 'all'): Promise<void>
+  pan(seconds: number): Promise<number>
+  watch(seconds: number): Promise<number>
+}
+type BenchWindow = { __chartBench?: Bench & { profile: ProfileBench } }
 
 /**
  * Chart performance with 50,000 bars (run with `pnpm perf:chart`; it takes about 40 s). Skipped
@@ -95,6 +101,81 @@ test('overlay cost, on and off', async ({ page }) => {
         console.log(
           `CHART_COMPARE ${JSON.stringify({ round, overlays: mode, panes, ...result.pan })}`,
         )
+      }
+    }
+  }
+})
+
+/**
+ * Where a panning frame's time goes, with each overlay alone and all of them
+ * (`CHART_PROFILE=1 CHART_PERF=1`, on a Storybook built with CHART_PROFILE=1): the scripted pan, and a
+ * real drag with the pointer over the chart, which also runs hit testing and the crosshair.
+ * Recorded, not gated.
+ */
+test('profile of a panning frame', async ({ page }) => {
+  test.skip(!process.env.CHART_PROFILE, 'Run with CHART_PROFILE=1')
+  test.setTimeout(900_000)
+  await page.setViewportSize(VIEWPORTS.desktop)
+  const cdp = await page.context().newCDPSession(page)
+  const layers = (process.env.CHART_LAYERS ?? 'none,counts,gaps,pivots,plan,all').split(',')
+  const rounds = Number(process.env.CHART_ROUNDS ?? 3)
+  const seconds = 4
+
+  const drag = async () => {
+    const { width, height } = VIEWPORTS.desktop
+    const frames = page.evaluate(
+      (s) => (window as unknown as BenchWindow).__chartBench!.profile.watch(s),
+      seconds,
+    )
+    await page.mouse.move(width * 0.3, height * 0.4)
+    await page.mouse.down()
+    const end = Date.now() + seconds * 1000
+    // Back and forth across the chart, further right than left, so that the view moves into history.
+    for (let i = 0; Date.now() < end; i++) {
+      const phase = (i % 120) / 120
+      const x = width * (0.3 + 0.4 * (phase < 0.75 ? phase / 0.75 : (1 - phase) / 0.25))
+      await page.mouse.move(x, height * (0.4 + 0.05 * Math.sin(i / 10)))
+      if (phase === 0 && i > 0) {
+        await page.mouse.up()
+        await page.mouse.move(width * 0.3, height * 0.4)
+        await page.mouse.down()
+      }
+    }
+    await page.mouse.up()
+    return frames
+  }
+
+  for (let round = 1; round <= rounds; round++) {
+    for (const layer of round % 2 === 1 ? layers : [...layers].reverse()) {
+      for (const run of ['pan', 'drag'] as const) {
+        await openStory(page, `chart-performance--fifty-thousand-bars&layer=${layer}`, {
+          fakeClock: false,
+        })
+        await page.locator('[data-chart-ready="true"]').waitFor({ timeout: 60_000 })
+        await page.waitForFunction(
+          () => (window as unknown as BenchWindow).__chartBench !== undefined,
+        )
+        await page.evaluate(() =>
+          (window as unknown as BenchWindow).__chartBench!.profile.setUp('all'),
+        )
+        await page.mouse.move(0, 0)
+        const { frames, profile } = await record(cdp, () =>
+          run === 'pan'
+            ? page.evaluate(
+                (s) => (window as unknown as BenchWindow).__chartBench!.profile.pan(s),
+                seconds,
+              )
+            : drag(),
+        )
+        const result = breakdown(profile, frames)
+        console.log(
+          `CHART_PROFILE ${JSON.stringify({ round, layer, run, frames, ...result, top: undefined })}`,
+        )
+        if (layer === 'all' || round === 1)
+          console.log(
+            `CHART_PROFILE_TOP ${layer} ${run} round ${round}\n` +
+              result.top.map(([name, ms]) => `  ${ms.toFixed(3)} ms  ${name}`).join('\n'),
+          )
       }
     }
   }

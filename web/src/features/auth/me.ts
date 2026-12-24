@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 
 import { api } from '@/lib/api'
 import { queryKeys } from '@/lib/queryKeys'
@@ -15,13 +15,15 @@ export interface Me {
 
 export const meQueryKey = queryKeys.me
 
+/** Also asked for before the app renders (app/earlyData). */
+export const meQuery = queryOptions({
+  queryKey: meQueryKey,
+  queryFn: () => api<Me>('/me'),
+  // A 403 (not a member) or 401 will not fix itself by retrying.
+  retry: false,
+  staleTime: Infinity,
+})
+
 export function useMe(enabled = true) {
-  return useQuery({
-    queryKey: meQueryKey,
-    queryFn: () => api<Me>('/me'),
-    enabled,
-    // A 403 (not a member) or 401 will not fix itself by retrying.
-    retry: false,
-    staleTime: Infinity,
-  })
+  return useQuery({ ...meQuery, enabled })
 }

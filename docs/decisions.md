@@ -3,6 +3,86 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-24 · Load time and chart panning (v1 hardening, #34)
+
+- **Measured first**, on the shared development server: main and the branch's builds taking turns under
+  the shared lock, served over HTTP/2 as Vercel does. Median of 5. Timed in Chromium with the network
+  and the processor really slowed (`e2e/load.spec.ts`; CPU 4x; "4G" is 9 Mbit/s and 170 ms, "slow 4G"
+  Lighthouse's phone profile), nothing cached, to the frame that shows the thing:
+
+  | Seconds, main → now | 4G | Slow 4G |
+  |---|---|---|
+  | Signed out, `/sign-in`: the form | 1.45 → 1.46 | 4.00 → 4.05 |
+  | Signed out, `/`: the form | 1.36 → 1.39 | 3.79 → 3.55 |
+  | Signed out, `/chart`: the form | 1.74 → 1.59 | 4.81 → 4.65 |
+  | Member's `/chart`: first paint | 2.07 → 2.06 | 5.51 → 4.99 |
+  | Member's `/chart`: largest paint | 2.87 → 2.06 | 6.62 → 4.99 |
+  | Member's `/chart`: first candles | 3.37 → 3.29 | 7.33 → 6.23 |
+
+  A signed-out visitor loads the same code as before, so those rows are not a gain. The largest paint
+  of the chart is the instrument's name in the header, not the candles.
+
+  Lighthouse 13.9.1, mobile, performance only, simulated throttling: the signed-in chart went from 55
+  (54–62) to 74 (64–74), with LCP 4938 → 922 ms (two of the 5 runs: about 3.5 s; 922 ms is too low to
+  be real for this much script); sign-in is 96
+  (91–98) on both. With applied throttling sign-in scores 78 (77–79) on main and 77 (76–78) here, FCP
+  4187 → 4262 ms.
+- **Kept: the member and the instruments are asked for before the app renders** (`app/earlyData.ts`),
+  under the hooks' own query options, so the screens use the answers. Only with a stored session that
+  has passed the second factor and is not within 90 s of its end, and not on `/sign-in`: otherwise
+  supabase-js would refresh it first, or there is nobody to ask for. A failed early request is asked
+  again when its screen mounts, one request more than before, and ends in the same screens.
+- **Kept: the chart mounts one paint after its skeleton.** With the instruments already answered,
+  mounting it would hold a slow phone before anything showed. A tab opened in the background mounts its
+  chart when it is first shown.
+- **Tried and dropped: loading the signed-in shell on demand** (`RequireAuth` and `AppShell` as lazy
+  routes). It took 108 kB of script off `/sign-in`, and was first kept on that page's figures alone.
+  But the router loads every matched route's code before it renders, so a signed-out member who opens
+  `/` or `/chart`, the usual way in (a bookmark, the installed app, an expired session), still
+  downloaded the shell, as 42 files instead of 2, and got the form later: the review measured 4.0 →
+  4.9 s on `/` and 5.2 → 5.4 s on `/chart` on slow 4G, against 4.1 → 3.3 s on `/sign-in`. The extra
+  files also outnumbered what the service worker kept. What would change it: a sign-in way that does
+  not pass through the shell's routes.
+- **The other rule:** keep a change only for 2 points, or 150 ms of FCP or LCP, on a page, with no
+  page that much worse. The command palette on first use, `LazyMotion`, a preload of the Inter font
+  and a single chunk for the shell were tried on top of the lazy shell and did not meet it; they were
+  not tried again without it.
+- **Not tried: Realtime and Auth as separate Supabase packages.** The unused parts (PostgREST,
+  storage, functions) are about a quarter of the client's 63 kB gzip, under 20 kB: about 0.1 s at
+  1.6 Mbit/s, under the rule's 150 ms.
+- **90 is not reached on the signed-in chart.** What is left is about 390 kB of script (the app, and
+  the chart with Lightweight Charts), then the candles, which wait for both.
+- **A size budget runs in CI** (`pnpm bundle:check`: 300 kB of entry scripts, a little above today's
+  293.5 kB, and 21 kB of styles). Charts, the copilot's panel and Markdown stay out of the entry by
+  `bundle.test.ts`. Lighthouse is not in CI, as its runs differ by more than the gains that count.
+- **The service worker keeps 150 hashed files** (it kept 60, and a build has 87), so a member who opens
+  every screen keeps a whole build. The file stored first is dropped first, so a stylesheet or font that
+  kept its name over several deploys can be dropped; the next online load stores it again.
+  `bundle:check` fails when a build outgrows the limit.
+- **The hashed files get no cache header of their own.** A year and `immutable` in `vercel.json` was
+  tried: the host sends a rule's headers on a 404 too, so a browser that asked for a file of another
+  build would keep "not found" for a year, past a rollback to that build. The service worker already
+  answers for the files it has.
+- **Panning with every overlay: nothing changed.** CPU profile of a frame, 50,000 bars, all panes,
+  software rendering in Docker, median of 3 rounds, ms a frame:
+
+  | | Total | Browser and drawing | Chart library | Our code | React |
+  |---|---|---|---|---|---|
+  | Scripted pan, no overlays | 27.1 | 19.8 | 5.4 | 0.5 | 0.4 |
+  | Scripted pan, all | 31.5 | 21.7 | 6.5 | 2.0 | 0.3 |
+  | Drag, no overlays | 16.2 | 13.7 | 1.4 | 0.2 | 0.3 |
+  | Drag, all | 25.9 | 22.1 | 2.0 | 1.2 | 0.5 |
+
+  Most of a frame is the browser and software drawing, so by the plan's rule nothing was changed: not
+  the crosshair's snapshots, the primitives' `updateAllViews` or hit testing. Our largest function is
+  `controller.timeToLogical`, 0.7 ms of a scripted frame. Alone, the gap bands cost the most of the
+  overlays.
+- **`perf:chart` stays out of CI** and is run by hand before a chart change is merged. Its gates are
+  unchanged.
+- **The end-to-end run's browser no longer reaches the exchanges.** The chart opened their public price
+  streams from it.
+- **Not measured:** a real phone, and 4G. The steps are in `docs/definition-of-done.md`.
+
 ## 2026-12-24 · Bybit in the web app, part 2: confirming matches (#37)
 
 - **Split in two.** Matches need only #36 part 1. Position lines, plan-card warnings and the equity source follow.

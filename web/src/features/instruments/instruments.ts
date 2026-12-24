@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 
 import type { HealthChange } from '@/features/live/events'
 import { api } from '@/lib/api'
@@ -8,13 +8,16 @@ import { queryKeys } from '@/lib/queryKeys'
 /** The wave series instrument (settings: wave_series_btc), so the chart and scenarios agree. */
 export const DEFAULT_INSTRUMENT = 'BTCUSDT@binance-spot'
 
+/** Also asked for before the app renders (app/earlyData). */
+export const instrumentsQuery = queryOptions({
+  queryKey: queryKeys.instruments,
+  queryFn: () => api<Instrument[]>('/instruments'),
+  staleTime: 5 * 60_000,
+})
+
 /** The watched instruments in id order, each with its feed status. */
 export function useInstruments() {
-  return useQuery({
-    queryKey: queryKeys.instruments,
-    queryFn: () => api<Instrument[]>('/instruments'),
-    staleTime: 5 * 60_000,
-  })
+  return useQuery(instrumentsQuery)
 }
 
 const VENUES: Record<string, string> = {

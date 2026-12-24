@@ -62,6 +62,8 @@ export const appScreens: RouteObject[] = [
 export const routes: RouteObject[] = [
   {
     path: '/sign-in',
+    // A tab from before a deploy asks for a file that is gone: offer the reload, in the app's words.
+    errorElement: <RouteError />,
     lazy: async () => ({
       Component: (await import('@/features/auth/SignInScreen')).SignInScreen,
     }),

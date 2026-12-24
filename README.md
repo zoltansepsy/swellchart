@@ -937,7 +937,8 @@ The same checks run in CI (`.github/workflows/ci.yml`):
 ```sh
 (cd backend && uv run ruff format --check . && uv run ruff check . && uv run mypy src tests && uv run pytest)
 (cd web && corepack pnpm format:check && corepack pnpm lint --deny-warnings && corepack pnpm typecheck \
-  && corepack pnpm test && corepack pnpm build && corepack pnpm build-storybook --quiet)
+  && corepack pnpm test && corepack pnpm build && corepack pnpm bundle:check \
+  && corepack pnpm build-storybook --quiet)
 (cd web && corepack pnpm visual:docker)   # screenshots, in the Playwright image CI uses (Docker)
 supabase db start && supabase db lint --schema public,private --level warning --fail-on error
 (cd web && corepack pnpm e2e)             # the whole app, needs `supabase start` (below)
@@ -951,7 +952,7 @@ first sign-in with TOTP, settings, a plan from live event to closed journal, rem
 `supabase start` (the database alone is not enough: sign-in and Realtime are used). It writes
 synthetic candles and accounts `e2e-*@example.com` to the local database
 (`backend/tests/e2e_seed.py`, which refuses any other) and removes them afterwards. No exchange,
-model or Telegram is called. Local Supabase limits sign-ins to 30 per 5 minutes, so do not loop it.
+model or Telegram is called: the browser cannot resolve the exchanges' stream hosts. Local Supabase limits sign-ins to 30 per 5 minutes, so do not loop it.
 
 The repository tests (`backend/tests/test_*_pg.py`) need a database and are skipped
 without one. With `supabase db start` running, and the pgTAP tests alongside:
@@ -994,7 +995,41 @@ frame that paints it) and of an older-bar patch is recorded. A tick's cost is Li
 rebuilding each updated series over all loaded bars, so the chart pushes only the candles on a tick
 and the other series every 5 s (a tick still paints for about 40 ms, and a push of all series for
 up to about 190 ms, with 55,000 bars). The same benchmark runs by hand from the "Chart/Performance" story.
-Numbers are in `docs/decisions.md`.
+Numbers are in `docs/decisions.md`. It is not part of CI (a software renderer on a shared runner says
+little about a phone): run it before merging a change to the chart or an overlay.
+
+To see where a panning frame's time goes, build Storybook with source maps and run the profile, which
+pans by script and by dragging the pointer, with each overlay alone (`?layer=` on the story) and all
+of them:
+
+```sh
+cd web && CHART_PROFILE=1 corepack pnpm exec storybook build --quiet \
+  && sh scripts/playwright-docker.sh env CHART_PERF=1 CHART_PROFILE=1 \
+     node node_modules/@playwright/test/cli.js test --workers=1 visual/perf.spec.ts -g profile
+```
+
+`CHART_LAYERS` (such as `none,all`) and `CHART_ROUNDS` narrow it.
+
+## Load time
+
+- `pnpm bundle:check` (after `pnpm build`, and in CI) adds up what every visit downloads before the
+  app can run, gzipped: the entry script, its preloads and the stylesheet. The budget is in
+  `scripts/bundle-size.mjs`; raise it only on purpose. It also fails when a build has more hashed files
+  than the service worker keeps (`public/sw.js`).
+- `pnpm perf:load` (after `pnpm build`) runs Lighthouse 5 times on `/sign-in` (mobile, performance
+  only) and prints the median and the spread. `node scripts/lighthouse.mjs <dir> <dir>` compares
+  builds, their runs taking turns. It serves over HTTP/2 as the host does, with a certificate made for
+  the run (needs `openssl`).
+- `E2E_LIGHTHOUSE=1 pnpm e2e lighthouse` does the same for the signed-in chart (needs
+  `supabase start`); `E2E_LIGHTHOUSE_DIRS` compares builds.
+- `E2E_LIGHTHOUSE=1 pnpm e2e load` times, on a slowed phone, the sign-in form for a signed-out visitor
+  and the first candles of a member's chart (`e2e/load.spec.ts`).
+- `PERF_THROTTLING=devtools` with either really slows the network and the processor. Check any change
+  to what is loaded with it too: in one trial Lighthouse's default, simulated throttling did not see
+  108 kB of script leave the sign-in page.
+
+Lighthouse is not in CI: its runs differ by more than the gains that count. Numbers are in
+`docs/decisions.md` and `docs/definition-of-done.md`.
 
 ## Grid performance
 

@@ -96,7 +96,9 @@ export function PriceChart({
     } else setFontReady(true)
     return () => {
       cancelled = true
-      made.destroy()
+      // React cleans this component up before the overlays inside it, and they still detach from the
+      // chart: removed now, it would be redrawn after that and throw "Object is disposed".
+      queueMicrotask(() => made.destroy())
       setController(null)
     }
   }, [store])
