@@ -9,6 +9,7 @@ import type {
 
 import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
+import { onFontsLoaded } from '@/features/chart/fonts'
 import type { CountDraw, LiveEnd, ScenarioDrawing } from '@/features/scenarios/chart/drawing'
 import { pctFrom } from '@/features/scenarios/format'
 import { formatPct } from '@/lib/format'
@@ -78,6 +79,7 @@ export class WavePrimitive implements ISeriesPrimitive {
   private paneWidth = 0
   private readonly widths = new Map<string, number>()
   private measurer: CanvasRenderingContext2D | null | undefined
+  private stopFonts: (() => void) | undefined
 
   private readonly opts: WavePrimitiveOptions
 
@@ -133,9 +135,14 @@ export class WavePrimitive implements ISeriesPrimitive {
 
   attached(param: SeriesAttachedParameter<Time, SeriesType>) {
     this.param = param
+    this.stopFonts = onFontsLoaded(() => {
+      this.widths.clear()
+      this.param?.requestUpdate()
+    })
   }
 
   detached() {
+    this.stopFonts?.()
     this.param = null
     for (const g of this.geometry) g.pills = []
   }

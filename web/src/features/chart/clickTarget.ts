@@ -9,6 +9,7 @@
 import type { IChartApi, MouseEventParams, PrimitiveHoveredItem } from 'lightweight-charts'
 import { useEffect, useRef } from 'react'
 
+import type { ChartState } from '@/features/chart/chartStore'
 import { useChart } from '@/features/chart/overlays/hooks'
 
 /** How far from a shape a finger still reaches it, in px. */
@@ -19,10 +20,13 @@ export const CLICK_ORDER = { positions: 0, plans: 1, scenarios: 2, gaps: 3, fvgs
 
 export type TouchHit = PrimitiveHoveredItem & { externalId: string; distance: number }
 
-/** Lines first, then labels and points, then bands, going by the hit test's own priorities. */
+/**
+ * A label or pill right under the finger first, then lines, then labels nearby, then bands. Labels
+ * and pills are on the top layer; a line has priority 1, a band 0.
+ */
 function tier(hit: TouchHit): number {
-  // Labels and pills are on the top layer; a point-style hit has priority 2.
-  if (hit.zOrder === 'top' || hit.hitTestPriority === 2) return 1
+  if (hit.zOrder === 'top' && hit.distance === 0) return -1
+  if (hit.zOrder === 'top') return 1
   return hit.hitTestPriority === 1 ? 0 : 2
 }
 
@@ -72,24 +76,29 @@ interface ChartClicks {
 
 const charts = new WeakMap<IChartApi, ChartClicks>()
 
-function listen(chart: IChartApi, hovered: () => string | undefined): ChartClicks {
+function listen(chart: IChartApi, state: () => ChartState): ChartClicks {
   const targets = new Set<ClickTarget>()
   const element = chart.chartElement()
   // The library's click says no pointer type: the press that led to it does.
   let touch = false
-  // The library calls a pinch whose first finger stayed put a tap too.
-  let pinched = false
+  // A click that is no tap on a shape: the library calls a pinch whose first finger stayed put a
+  // tap, and the tap that removes a long press's crosshair clicks too. A hovering pen shows a
+  // crosshair while it taps, so only a finger's is ignored.
+  let ignored = false
   const onDown = (e: PointerEvent) => {
-    pinched = e.isPrimary === false
+    const { crosshair, cursorByCode } = state()
+    const removesCrosshair = e.pointerType === 'touch' && crosshair !== null && !cursorByCode
+    ignored = e.isPrimary === false || removesCrosshair
     touch = e.pointerType === 'touch' || e.pointerType === 'pen'
   }
   const onClick = (param: MouseEventParams) => {
-    if (touch && pinched) return
+    if (touch && ignored) return
     const point = param.point
     // Before any of them reacts: a reaction may add or remove targets.
     const all = [...targets].sort((a, b) => a.order - b.order)
     if (!touch) {
-      const id: unknown = param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? hovered()
+      const id: unknown =
+        param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? state().hovered?.id
       for (const t of all) t.onClick(typeof id === 'string' ? id : null, point)
       return
     }
@@ -123,7 +132,7 @@ export function useClickTarget({ order, touchHit, onClick }: ClickTarget) {
   useEffect(() => {
     let clicks = charts.get(chart)
     if (!clicks) {
-      clicks = listen(chart, () => store.getState().hovered?.id)
+      clicks = listen(chart, () => store.getState())
       charts.set(chart, clicks)
     }
     const target: ClickTarget = {

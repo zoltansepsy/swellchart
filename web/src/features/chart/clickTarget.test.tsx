@@ -2,7 +2,7 @@ import { render } from '@testing-library/react'
 import type { IChartApi, MouseEventParams } from 'lightweight-charts'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 
-import { createChartStore } from '@/features/chart/chartStore'
+import { createChartStore, type ChartState } from '@/features/chart/chartStore'
 import {
   CLICK_ORDER,
   nearest,
@@ -28,13 +28,20 @@ const hit = (externalId: string, kind: Kind, distance = 0): TouchHit => ({
 })
 
 describe('which hit a finger means', () => {
-  it('is a line before a label or point, and that before a band, however near', () => {
+  it('is a line before a label or point beside the finger, and that before a band', () => {
     expect(
-      nearest([hit('band', 'band'), hit('label', 'label'), hit('line', 'line', 15)])?.externalId,
+      nearest([hit('band', 'band'), hit('label', 'label', 3), hit('line', 'line', 15)])?.externalId,
     ).toBe('line')
     expect(nearest([hit('band', 'band'), hit('pill', 'pill', 15)])?.externalId).toBe('pill')
     expect(nearest([hit('band', 'band'), hit('label', 'label', 15)])?.externalId).toBe('label')
   })
+
+  it.each(['label', 'pill'] as const)(
+    'is the %s right under the finger before any line',
+    (kind) => {
+      expect(nearest([hit('line', 'line'), hit('under', kind)])?.externalId).toBe('under')
+    },
+  )
 
   it('is the nearest of a kind, and the first of equals', () => {
     expect(nearest([hit('a', 'line', 9), hit('b', 'line', 2)])?.externalId).toBe('b')
@@ -115,12 +122,19 @@ describe('a tap', () => {
     const t = setup({
       plans: hit('plan:1:stop', 'line', 4),
       positions: hit('pos:a', 'line', 4),
-      scenarios: hit('scn|a|w1', 'pill'),
+      scenarios: hit('scn|a|w1', 'pill', 3),
       gaps: hit('gap:1', 'band'),
     })
     t.press('touch')
     t.click()
     expect(t.ids()).toEqual({ ...nothing, positions: 'pos:a' })
+  })
+
+  it('takes a gap label under the finger over the position line through it', () => {
+    const t = setup({ positions: hit('pos:a', 'line'), gaps: hit('gap:1', 'label') })
+    t.press('touch')
+    t.click()
+    expect(t.ids()).toEqual({ ...nothing, gaps: 'gap:1' })
   })
 
   it('on empty space, or off the price pane, leaves nothing to anyone', () => {
@@ -141,6 +155,33 @@ describe('a pinch', () => {
     t.click()
     expect(t.got.plans).not.toHaveBeenCalled()
     t.press('touch')
+    t.click()
+    expect(t.ids().plans).toBe('plan:1:stop')
+  })
+})
+
+describe('a tap with the crosshair up', () => {
+  const crosshair = { index: 1 } as ChartState['crosshair']
+
+  it('only removes it, and the next one reaches the shape', () => {
+    const t = setup({ plans: hit('plan:1:stop', 'line') })
+    t.store.setState({ crosshair })
+    t.press('touch')
+    t.click()
+    expect(t.got.plans).not.toHaveBeenCalled()
+    t.store.setState({ crosshair: null })
+    t.press('touch')
+    t.click()
+    expect(t.ids().plans).toBe('plan:1:stop')
+  })
+
+  it.each([
+    ['a hovering pen', 'pen', false],
+    ['the keyboard or another chart', 'touch', true],
+  ])('reaches the shape where the crosshair is from %s', (_, pointerType, cursorByCode) => {
+    const t = setup({ plans: hit('plan:1:stop', 'line') })
+    t.store.setState({ crosshair, cursorByCode })
+    t.press(pointerType)
     t.click()
     expect(t.ids().plans).toBe('plan:1:stop')
   })

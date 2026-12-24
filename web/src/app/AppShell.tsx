@@ -18,6 +18,6 @@ export function AppShell() {
   useShortcuts()
   useRealtimeEvents(me.data?.user_id)
   useDefaultInstrument()
-  useLandscapeChart(layout.fullscreenChart)
-  return <ShellLayout layout={layout} />
+  const fullscreenChart = useLandscapeChart(layout.fullscreenChart)
+  return <ShellLayout layout={{ ...layout, fullscreenChart }} />
 }

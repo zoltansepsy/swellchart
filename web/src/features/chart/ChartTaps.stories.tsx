@@ -35,7 +35,7 @@ declare global {
   interface Window {
     /** Page coordinates of a price at a time (seconds), on the chart as it is now. */
     __pointAt?: (time: number, price: number) => { x: number; y: number } | null
-    __tapData?: Record<string, { time: number; price: number; above?: boolean }>
+    __tapData?: Record<string, { time: number; price: number; above?: boolean; opens?: string }>
   }
 }
 
@@ -192,6 +192,7 @@ const label = {
   time: Date.parse(wave.end.ts!) / 1000,
   price: wave.end.price!,
   above: wave.end.price! > wave.start.price!,
+  opens: `scenario:${scenarios[0]!.scenario_id}`,
 }
 
 export const Waves = meta.story({

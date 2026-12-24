@@ -44,6 +44,31 @@ describe('PlanPrimitive', () => {
     expect(primitive.hitTest(50, toY(96_980))).toBeNull()
   })
 
+  it('reaches a finger 16 px off a line or a band, and no further', () => {
+    const { primitive } = make()
+    primitive.setDrawing({ ...drawing, to: null })
+    primitive.updateAllViews()
+    const at = (price: number, off: number) =>
+      primitive.hitTest(300, toY(price) + off, 16)?.externalId
+    // The stop is the lowest shape, T1 the highest band.
+    expect(at(94_950, 0)).toBe('plan:101:stop')
+    expect(at(94_950, 16)).toBe('plan:101:stop')
+    expect(at(94_950, 17)).toBeUndefined()
+    const top = Math.max(...drawing.bands.map((b) => b.high))
+    const highest = drawing.bands.find((b) => b.high === top)!
+    expect(at(top, 0)).toBe(highest.id)
+    expect(at(top, -16)).toBe(highest.id)
+    expect(at(top, -17)).toBeUndefined()
+  })
+
+  it('reaches no finger while it is scrolled out of view', () => {
+    // It ends 10 px left of the pane: within reach of a finger at the edge, had it been drawn.
+    const { primitive } = make(-1)
+    primitive.setDrawing(drawing)
+    primitive.updateAllViews()
+    expect(primitive.hitTest(2, toY(96_980), 16)).toBeNull()
+  })
+
   it('gives autoscale its range only while it draws', () => {
     const { primitive } = make()
     expect(primitive.autoscaleInfo()).toBeNull()

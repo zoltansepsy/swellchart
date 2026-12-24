@@ -5,10 +5,13 @@ import { useUi } from '@/stores/ui'
 
 /**
  * A phone turned to landscape shows the chart full screen; turned back, it returns to the screen
- * it left (spec: Layout, phone).
+ * it left (spec: Layout, phone). Settings are the exception: they stay, with their bars, so that
+ * nothing typed there is lost. Returns whether the full screen applies.
  */
-export function useLandscapeChart(fullscreen: boolean) {
+export function useLandscapeChart(turned: boolean): boolean {
   const { pathname } = useLocation()
+  const onSettings = pathname === '/settings' || pathname.startsWith('/settings/')
+  const fullscreen = turned && !onSettings
   const navigate = useNavigate()
   const returnTo = useRef<string | null>(null)
   const path = useRef(pathname)
@@ -18,7 +21,9 @@ export function useLandscapeChart(fullscreen: boolean) {
   })
 
   useEffect(() => {
-    if (fullscreen) {
+    // Turned back on settings, or gone there while turned: there is nowhere to return to.
+    if (onSettings) returnTo.current = null
+    else if (turned) {
       const ui = useUi.getState()
       ui.setDetailSheetOpen(false)
       ui.setMarketSheetOpen(false)
@@ -31,5 +36,7 @@ export function useLandscapeChart(fullscreen: boolean) {
       returnTo.current = null
       void navigate(back, { replace: true })
     }
-  }, [fullscreen, navigate])
+  }, [turned, onSettings, navigate])
+
+  return fullscreen
 }

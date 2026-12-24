@@ -12,7 +12,7 @@ test.use({ viewport: VIEWPORTS.phone, hasTouch: true, isMobile: true })
 declare global {
   interface Window {
     __pointAt?: (time: number, price: number) => { x: number; y: number } | null
-    __tapData?: Record<string, { time: number; price: number; above?: boolean }>
+    __tapData?: Record<string, { time: number; price: number; above?: boolean; opens?: string }>
   }
 }
 
@@ -75,8 +75,9 @@ test("a tap near a plan's line or a gap's band opens its details", async ({ page
 test('a tap on a wave label selects its count', async ({ page }) => {
   await open(page, 'waves')
   const opened = page.getByTestId('opened')
+  const opens = await page.evaluate(() => window.__tapData!.label!.opens!)
   await tap(page, await at(page, 'label'))
-  await expect(opened).toHaveText(/^scenario:/)
+  await expect(opened).toHaveText(opens)
 })
 
 test('of two shapes under a finger one reacts, and it takes the card of the other', async ({
@@ -114,6 +115,20 @@ test('after a long press on a shape, taps still go by where they are', async ({ 
   await tap(page, await at(page, 'empty'))
   await expect(opened).toHaveText('closed')
   await tap(page, await at(page, 'gap'))
+  await expect(opened).toHaveText('gap:7')
+})
+
+test('the tap that removes a long press’s crosshair opens nothing', async ({ page }) => {
+  await open(page, 'plan-and-gap')
+  const opened = page.getByTestId('opened')
+  const touch = await fingers(page)
+  await touch('touchStart', await at(page, 'empty'))
+  await page.waitForTimeout(900)
+  await touch('touchEnd')
+  const gap = await at(page, 'gap')
+  await tap(page, gap)
+  await expect(opened).toHaveText('closed')
+  await tap(page, gap)
   await expect(opened).toHaveText('gap:7')
 })
 

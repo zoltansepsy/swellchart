@@ -36,6 +36,24 @@ const expectState = (title: string, text: string, link: string, href: string) =>
 }
 
 describe('the empty Open view', () => {
+  it('names both steps without equity: the figure, and a market to follow', () => {
+    render(
+      <Providers>
+        <PlansEmpty
+          filter="open"
+          portfolio={{ ...fixturePortfolio(), equity_usd: null }}
+          onShowOpen={() => {}}
+        />
+      </Providers>,
+    )
+    expectState(
+      'Add your account equity to get trade plans',
+      'Plans are sized from your equity, and are made only for members who follow BTCUSDT on Binance spot or the Bybit perpetual.',
+      'Settings › Risk',
+      '/settings/risk',
+    )
+  })
+
   it('says when no market with plans is followed', () => {
     show({ followed: [] })
     expectState(
