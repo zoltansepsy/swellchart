@@ -7,13 +7,13 @@ export const LIGHTHOUSE = 'lighthouse@13.9.1'
 
 const run = promisify(execFile)
 
+/** What a browser needs to accept the measuring server's certificate, made anew for each run. */
+export const ACCEPT_OWN_CERTIFICATE = '--ignore-certificate-errors'
+
 /**
  * `simulate` (the default) estimates a slow phone from a fast load; PERF_THROTTLING=devtools really
  * slows the network and the processor, and is the cross-check.
  */
-/** What a browser needs to accept the measuring server's certificate, made anew for each run. */
-export const ACCEPT_OWN_CERTIFICATE = '--ignore-certificate-errors'
-
 export const THROTTLING = process.env.PERF_THROTTLING ?? 'simulate'
 
 /** Mobile, performance only, against a browser already listening on `port`. */
