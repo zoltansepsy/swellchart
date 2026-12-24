@@ -20,6 +20,8 @@ export interface RiskSettings {
   min_reward_to_risk: number
   min_relative_confidence: number
   max_opposing_confidence: number
+  propose_counter_trend: boolean
+  plan_expiry_bars: number
   fee_per_side: number
   slippage: number
   margin_mode: 'isolated'

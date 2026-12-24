@@ -66,7 +66,7 @@ describe('PlanCard', () => {
       'Proposed',
       '#101',
       'Impulse up · Minor',
-      'rank 1 · 41% relative likelihood when made',
+      'rank 1 · 41% relative likelihood when made, shared among up to 20 counts',
       'Limit 96,980.0 ≈ 96,912.35 spot',
       'Zone 95,950.0–97,640.0',
       '94,950.0 ≈ 94,882.35 spot',
