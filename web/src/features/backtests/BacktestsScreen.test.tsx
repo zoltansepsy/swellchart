@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query'
+import { onlineManager, type QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
@@ -273,5 +273,32 @@ describe('the equity the form starts from', () => {
     const field = await screen.findByRole('spinbutton', { name: /equity/i }, { timeout: 5000 })
     expect(field).toHaveValue(null)
     expect(screen.queryByText(/From your Bybit account/)).toBeNull()
+  })
+
+  describe('without a connection', () => {
+    afterEach(() => onlineManager.setOnline(true))
+
+    const field = () => screen.findByRole('spinbutton', { name: /equity/i })
+
+    it('opens without a figure', async () => {
+      onlineManager.setOnline(false)
+      fakeApi({})
+      show(behind)
+      expect(await field()).toHaveValue(null)
+    })
+
+    it('keeps the form and what was typed when the connection returns', async () => {
+      onlineManager.setOnline(false)
+      const asked = vi.fn()
+      vi.stubGlobal('fetch', (url: unknown) => {
+        asked(String(url))
+        return new Promise<Response>(() => {})
+      })
+      show(behind)
+      await userEvent.type(await field(), '5000')
+      await act(async () => onlineManager.setOnline(true))
+      await waitFor(() => expect(asked).toHaveBeenCalled())
+      expect(input()).toHaveValue(5000)
+    })
   })
 })

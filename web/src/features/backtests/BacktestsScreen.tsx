@@ -56,13 +56,16 @@ function Form(props: {
   useEffect(() => {
     if (waiting && !isFetching) void refetch()
   }, [waiting, isFetching, refetch])
+  // A form on screen stays: a connection that returns must not take away what was typed in it.
+  const [shown, setShown] = useState(false)
+  if (!shown && query.data && !waiting) setShown(true)
   const skeleton = <CardSkeleton label="start form" />
   return (
     <QueryStates query={query} label="start form" skeleton={skeleton} compact>
       {([analysis, user]) => {
         const bybit = user.risk.equity_source === 'bybit'
         // The form reads its start values once, so it waits for the account's figure.
-        if (waiting) return skeleton
+        if (waiting && !shown) return skeleton
         const answer = account.data?.figures
         // Only an answer that says its equity is Bybit's may be labelled so.
         const figures = answer?.equity_source === 'bybit' ? answer : undefined
