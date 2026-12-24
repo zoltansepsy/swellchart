@@ -37,6 +37,13 @@ describe('breakdownRows', () => {
       ['combination_legs', 'Combination legs'],
     ])
   })
+  it('labels the penalty for a wave too large for its degree', () => {
+    const { guidelines, penalties } = breakdownRows({ volume: 0.5, penalty_oversized_wave: -0.2 })
+    expect(guidelines.map((r) => r.key)).toEqual(['volume'])
+    expect(penalties).toEqual([
+      { key: 'penalty_oversized_wave', label: 'Wave too large for its degree', value: -0.2 },
+    ])
+  })
   it('humanises unknown keys and puts them last, alphabetically', () => {
     const { guidelines, penalties } = breakdownRows({
       zeta_thing: 0.1,

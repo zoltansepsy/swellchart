@@ -176,10 +176,17 @@ def test_valid_guideline_weights_round_trip_through_overrides() -> None:
 def test_wave_penalty_defaults_and_bounds() -> None:
     w = WaveSettings()
     assert (w.running_flat_penalty, w.unresolved_subwave_penalty) == (0.25, 0.10)
-    for field in ("running_flat_penalty", "unresolved_subwave_penalty"):
+    assert w.oversized_wave_penalty == 0
+    for field in ("running_flat_penalty", "unresolved_subwave_penalty", "oversized_wave_penalty"):
         for bad in (-0.01, 1.01):
             with pytest.raises(ValidationError):
                 WaveSettings(**{field: bad})
+
+
+def test_recent_anchors_default_and_bounds() -> None:
+    assert WaveSettings().recent_anchors_per_level == 0
+    with pytest.raises(ValidationError):
+        WaveSettings(recent_anchors_per_level=-1)
 
 
 def test_score_prior_weight_default_and_bounds() -> None:
