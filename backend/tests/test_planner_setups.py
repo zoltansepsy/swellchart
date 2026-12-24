@@ -338,6 +338,14 @@ def test_no_end_of_correction_limit_outside_wave_2(
     assert end_of_correction(fine) is None
 
 
+def test_the_end_of_correction_limit_comes_before_its_stop_entry() -> None:
+    # Both are the count's: the store keeps one open plan per count and setup, the first it gets.
+    fine = finer(T0 + 3 * HOUR, [(110, H)], (108.5, L))
+    got = detect(corrected(), fine=fine, last_close=109.0)
+    kinds = [s.entry_kind for s in got if s.setup_type is SetupType.END_OF_CORRECTION]
+    assert kinds == [EntryKind.LIMIT, EntryKind.STOP]
+
+
 def test_only_the_limit_of_an_end_of_correction_pays_its_risk() -> None:
     # A wave (i) large enough that the stop's buffer is small beside it.
     fine = finer(T0 + 3 * HOUR, [(114, H)], (110.2, L))

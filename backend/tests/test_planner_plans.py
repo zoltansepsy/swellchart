@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
@@ -217,6 +218,13 @@ def test_exactly_at_the_limit_is_not_opposed() -> None:
     rest = [parent(0.1, Direction.DOWN, rank=r) for r in (4, 5, 6)]
     assert opposing([*half, *rest], Side.LONG, 0.5) is None
     assert isinstance(plan(parent=(*half, *rest)), PlanDraft)
+
+
+def test_a_share_at_the_limit_is_not_pushed_over_by_float_noise() -> None:
+    against = [parent(c, Direction.UP, rank=r) for r, c in ((1, 0.1), (2, 0.2))]
+    other = parent(0.3, Direction.DOWN, rank=3)
+    assert math.fsum([0.1, 0.2]) / math.fsum([0.1, 0.2, 0.3]) > 0.5  # by one bit
+    assert opposing([*against, other], Side.LONG, 0.5) is None
 
 
 def test_a_parent_set_that_does_not_sum_to_one_is_normalised() -> None:
