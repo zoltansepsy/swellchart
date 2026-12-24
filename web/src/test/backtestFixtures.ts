@@ -104,7 +104,7 @@ function group<K extends string>(curve: CurveTrades, keys: K[], of: (i: number) 
   ) as Record<K, PlanStats>
 }
 
-const BUCKETS = ['<0.2', '0.2-0.35', '0.35-0.5', '0.5-0.65', '0.65-0.8', '>=0.8']
+const BUCKETS = ['<0.05', '0.05-0.06', '0.06-0.07', '0.07-0.08', '0.08-0.1', '0.1-0.15', '>=0.15']
 
 function countStats(n: number, hit: number): ScenarioStats {
   const resolved = Math.round(n * 0.94)
@@ -122,8 +122,12 @@ function countStats(n: number, hit: number): ScenarioStats {
   }
 }
 
-export function fixtureReliability(n: number, excluded: Record<string, number>): Reliability {
-  const edges = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
+export function fixtureReliability(
+  n: number,
+  excluded: Record<string, number>,
+  { from = 0.04, width = 0.02 } = {},
+): Reliability {
+  const edges = Array.from({ length: 7 }, (_, i) => Number((from + i * width).toFixed(2)))
   const weights = [0.24, 0.22, 0.2, 0.14, 0.1, 0.06, 0.04]
   const rates = [0.28, 0.33, 0.39, 0.44, 0.5, 0.52, 0.6]
   const bins = edges.map((low, i) => {
@@ -132,10 +136,10 @@ export function fixtureReliability(n: number, excluded: Record<string, number>):
     const half = 1.96 * Math.sqrt((rate * (1 - rate)) / count)
     return {
       low,
-      high: low + 0.1,
+      high: Number((low + width).toFixed(2)),
       n: count,
       hits: Math.round(count * rate),
-      mean_confidence: low + 0.04,
+      mean_confidence: low + 0.4 * width,
       rate,
       ci_low: Math.max(0, rate - half),
       ci_high: Math.min(1, rate + half),
@@ -173,11 +177,12 @@ function fixtureReportFor({
   counts,
 }: ReportOptions): BacktestReport {
   const all = fixtureStats(curve.r)
-  const bucket = (i: number) => BUCKETS[(i * 7) % 5]!
+  // No plan is made below the default minimum, so none is in the first group.
+  const bucket = (i: number) => BUCKETS[1 + ((i * 7) % 5)]!
   const bySetup = group(curve, SETUPS, (i) => curve.setup_type[i]!)
   return {
-    version: 2,
-    engine_version: '0.4.0',
+    version: 3,
+    engine_version: '0.5.0',
     instrument: 'BTCUSDT@binance-spot',
     plan_instrument: 'BTCUSDT@bybit-perp',
     range: { start, end, months: 12 * years.length, covered_days: 365 * years.length },
@@ -201,7 +206,18 @@ function fixtureReportFor({
       : ['No 1m data for 2019-05, 2019-06: no plan could be made or simulated there.'],
     equity_usd: 10_000,
     costs: { fee_per_side: 0.0005, slippage: 0.0002 },
-    confidence_buckets: [0.2, 0.35, 0.5, 0.65, 0.8],
+    confidence_buckets: [0.05, 0.06, 0.07, 0.08, 0.1, 0.15],
+    setups: {
+      ...(curve.r.length ? { planned: all.plans } : {}),
+      reward_to_risk: Math.round(counts * 0.3),
+      opposing: Math.round(counts * 0.07),
+      same_trade: Math.round(counts * 0.05),
+      confidence: Math.round(counts * 0.02),
+      stop_invalid: 3,
+      stop_side: 1,
+      no_targets: 2,
+      no_basis: 2,
+    },
     proxy_until: proxyUntil,
     plans: {
       all,
@@ -290,6 +306,8 @@ export const noPlansReport = () => {
 export const versionOneReport = (): BacktestReport => ({
   ...oneYearReport(),
   version: 1,
+  engine_version: '0.4.0',
+  setups: undefined,
   calibration: null,
 })
 

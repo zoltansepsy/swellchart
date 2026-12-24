@@ -96,7 +96,8 @@ export function fixtureSet(method: 'replayed' | 'rescored', verdict: Verdict = '
       low: -0.015,
       high: -0.001,
       verdict,
-      bins: fixtureReliability(412, {}).bins,
+      // Wide groups, as a curve fitted before engine 0.5.0 has: up to 80%.
+      bins: fixtureReliability(412, {}, { from: 0.1, width: 0.1 }).bins,
     })),
     missing: { plans: '64 plans were made and resolved between 2018 and 2025: a curve needs 100.' },
   }

@@ -139,6 +139,8 @@ export interface BacktestReport {
   plans: PlanGroups
   scenarios: ScenarioGroups
   chunks: Record<string, unknown>[]
+  /** The distinct setups by what became of them. Null or absent: before version 3. */
+  setups?: Record<string, number> | null
   /** Null or absent: a version 1 report. */
   calibration?: Record<CalibrationBasis, Reliability> | null
 }
