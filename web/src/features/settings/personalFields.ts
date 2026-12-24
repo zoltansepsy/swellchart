@@ -66,7 +66,7 @@ export const RISK_PAGE: FormPage = {
         {
           path: 'risk.portfolio_risk_warning',
           label: 'Portfolio risk warning',
-          help: 'Warn when the risk of all armed and taken plans together exceeds this.',
+          help: 'Warn when the risk of armed and taken plans and open positions together exceeds this.',
           kind: 'percent',
           gt: 0,
         },

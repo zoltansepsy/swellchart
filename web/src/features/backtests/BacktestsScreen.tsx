@@ -45,14 +45,27 @@ function Form(props: {
   const query = combineQueries(useAnalysisSettings(), useUserSettings())
   const account = useAccount()
   const at = useServerNow()
+  const userSettings = query.data?.[1]
+  // Right after the source is switched, the held account answer can still be of the other one.
+  const behind =
+    userSettings?.risk.equity_source === 'bybit' && account.data?.figures?.equity_source !== 'bybit'
+  // Asked for once more, then the form opens without a figure: it must not wait for ever.
+  const waiting =
+    behind && !account.isFetchedAfterMount && !account.isError && account.fetchStatus !== 'paused'
+  const { refetch, isFetching } = account
+  useEffect(() => {
+    if (waiting && !isFetching) void refetch()
+  }, [waiting, isFetching, refetch])
   const skeleton = <CardSkeleton label="start form" />
   return (
     <QueryStates query={query} label="start form" skeleton={skeleton} compact>
       {([analysis, user]) => {
         const bybit = user.risk.equity_source === 'bybit'
         // The form reads its start values once, so it waits for the account's figure.
-        if (bybit && account.isPending) return skeleton
-        const figures = account.data?.figures
+        if (waiting) return skeleton
+        const answer = account.data?.figures
+        // Only an answer that says its equity is Bybit's may be labelled so.
+        const figures = answer?.equity_source === 'bybit' ? answer : undefined
         // The own figure never stands in for the account's.
         const equity = bybit ? (figures?.equity_usd ?? null) : user.risk.account_equity_usd
         const read = bybit ? (figures?.bybit_equity_read_at ?? null) : null

@@ -167,6 +167,13 @@ describe('the equity notice and source', () => {
     expect(screen.queryByText(/^Set your account equity/) !== null).toBe(asks)
   })
 
+  it('says what the portfolio warning counts', async () => {
+    render(<SettingsHarness path="/settings/risk" />)
+    expect(
+      await screen.findByText(/armed and taken plans and open positions together/),
+    ).toBeInTheDocument()
+  })
+
   it('saves the chosen source', async () => {
     const calls = fakeApi({ 'PUT /settings': [200, userSettings] })
     render(<SettingsHarness path="/settings/risk" />)

@@ -449,7 +449,7 @@ function PerfMarketOverlays({
 }
 
 /** `?layer=` in the frame's address draws one overlay alone, so that its cost can be seen. */
-type Layer = 'none' | 'counts' | 'gaps' | 'pivots' | 'plan' | 'all'
+type Layer = 'none' | 'counts' | 'gaps' | 'pivots' | 'plan' | 'positions' | 'all'
 
 const layerOf = () => (new URLSearchParams(window.location.search).get('layer') ?? 'all') as Layer
 
@@ -495,7 +495,7 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
         feedStale={false}
         overlays={
           <>
-            {overlays && <PositionLayer instrument={instruments[0]!} />}
+            {has('positions') && <PositionLayer instrument={instruments[0]!} />}
             <Bench history={data.history} older={data.older} withCounts={overlays} />
             {has('counts') && (
               <ScenarioLayer shown={scenarios} highlighted={scenarios[0] ?? null} />

@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
 import { Outlet, useLocation } from 'react-router'
@@ -244,5 +244,34 @@ describe('the equity the form starts from', () => {
     fakeApi({})
     show(withSource('bybit', null))
     expect(input()).toHaveValue(null)
+  })
+
+  // Right after the switch, the held account answer is still of the other source.
+  const behind = (c: QueryClient) => {
+    withSource('bybit', 15_000)(c)
+    seedAccount(c, { account: { ...connected(), figures: figures() } })
+  }
+
+  it('waits for an answer about the Bybit account, and never labels the own figure so', async () => {
+    let answer!: (r: Response) => void
+    vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => (answer = resolve)))
+    show(behind)
+    await waitFor(() => expect(answer).toBeDefined())
+    expect(screen.queryByRole('spinbutton', { name: /equity/i })).toBeNull()
+    const account = {
+      ...connected(),
+      figures: figures({ equity_source: 'bybit', equity_usd: 20_000 }),
+    }
+    await act(async () => answer(Response.json(account)))
+    expect(await screen.findByRole('spinbutton', { name: /equity/i })).toHaveValue(20000)
+    expect(screen.getByText(/^From your Bybit account/)).toBeInTheDocument()
+  })
+
+  it('opens without a figure when the account request fails', async () => {
+    fakeApi({ 'GET /account': [500, { detail: 'no' }] })
+    show(behind)
+    const field = await screen.findByRole('spinbutton', { name: /equity/i }, { timeout: 5000 })
+    expect(field).toHaveValue(null)
+    expect(screen.queryByText(/From your Bybit account/)).toBeNull()
   })
 })
