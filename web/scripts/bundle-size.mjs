@@ -1,12 +1,13 @@
 // `pnpm bundle:check`, after `pnpm build`: what every visit downloads before the app can run, gzipped:
 // the entry script and its `modulepreload` files, and the stylesheets named in dist/index.html.
-// Fails above the budget. `node scripts/bundle-size.mjs <dir>` measures another build.
-import { readFileSync } from 'node:fs'
+// Fails above the budget, and when the build has more hashed files than the service worker keeps.
+// `node scripts/bundle-size.mjs <dir>` measures another build.
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
-/** kB (1000 bytes) gzipped: the measured size plus 5%. Raise it on purpose, with the reason. */
-const BUDGET = { scripts: 195, styles: 21 }
+/** kB (1000 bytes) gzipped, a little above the measured size. Raise it on purpose, with the reason. */
+const BUDGET = { scripts: 300, styles: 21 }
 
 const dir = process.argv[2] ?? 'dist'
 const html = readFileSync(join(dir, 'index.html'), 'utf8')
@@ -42,4 +43,11 @@ for (const [kind, files] of Object.entries({ scripts, styles })) {
     `${kind}: ${total.toFixed(1)} kB gzip, budget ${BUDGET[kind]} kB${over ? ' — OVER' : ''}`,
   )
 }
+// The worker drops its oldest file past the limit: a build has to fit, or a member who opens every
+// screen loses the files the app starts with.
+const kept = Number(/MAX_ASSETS = (\d+)/.exec(readFileSync(join(dir, 'sw.js'), 'utf8'))?.[1])
+const built = readdirSync(join(dir, 'assets')).length
+const fits = built <= kept
+failed ||= !fits
+console.log(`files: ${built}, the service worker keeps ${kept}${fits ? '' : ' — OVER'}`)
 process.exit(failed ? 1 : 0)

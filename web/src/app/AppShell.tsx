@@ -1,4 +1,3 @@
-import { MotionConfig } from 'motion/react'
 import { useEffect } from 'react'
 
 import { useLayout } from '@/app/layout'
@@ -6,7 +5,6 @@ import { ShellLayout } from '@/app/shell/ShellLayout'
 import { useDefaultInstrument } from '@/app/useDefaultInstrument'
 import { useLandscapeChart } from '@/app/useLandscapeChart'
 import { useShortcuts } from '@/app/useShortcuts'
-import { TooltipProvider } from '@/components/ui/tooltip'
 import { useMe } from '@/features/auth/me'
 import { useRealtimeEvents } from '@/features/live/useRealtimeEvents'
 import { useUi } from '@/stores/ui'
@@ -21,12 +19,5 @@ export function AppShell() {
   useRealtimeEvents(me.data?.user_id)
   useDefaultInstrument()
   useLandscapeChart(layout.fullscreenChart)
-  // Here rather than in App, so that the sign-in page loads neither library.
-  return (
-    <MotionConfig reducedMotion="user">
-      <TooltipProvider>
-        <ShellLayout layout={layout} />
-      </TooltipProvider>
-    </MotionConfig>
-  )
+  return <ShellLayout layout={layout} />
 }
