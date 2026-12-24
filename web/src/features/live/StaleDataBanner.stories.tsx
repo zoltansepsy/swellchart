@@ -1,3 +1,4 @@
+import { Providers } from '@/test/Providers'
 import preview from '../../../.storybook/preview'
 import { StaleDataBanner } from './StaleDataBanner'
 
@@ -29,3 +30,15 @@ export const ManyFeeds = meta.story({
   },
 })
 export const Disconnected = meta.story({ args: { disconnected: true } })
+
+export const BybitAccount = meta.story({
+  name: 'Bybit account',
+  args: { account: { readAt: '2026-12-21T09:50:00Z', sizing: true } },
+  decorators: [
+    (Story) => (
+      <Providers>
+        <Story />
+      </Providers>
+    ),
+  ],
+})

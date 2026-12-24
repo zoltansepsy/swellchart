@@ -1,6 +1,10 @@
 import { AlertTriangle } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { Link, useLocation } from 'react-router'
 
+import { useAccount } from '@/features/account/queries'
+import { syncOutage } from '@/features/account/statusText'
+import { stampText } from '@/features/account/text'
 import {
   delayText,
   instrumentName,
@@ -22,6 +26,8 @@ interface StaleDataBannerProps {
   feeds: StaleFeed[]
   /** Live updates have been down for a while. */
   disconnected: boolean
+  /** The Bybit account is not being read; `sizing`: its equity sizes new plans. */
+  account?: { readAt: string; sizing: boolean } | null
   timeZone?: string
   className?: string
 }
@@ -30,10 +36,11 @@ interface StaleDataBannerProps {
 export function StaleDataBanner({
   feeds,
   disconnected,
+  account,
   timeZone,
   className,
 }: StaleDataBannerProps) {
-  if (feeds.length === 0 && !disconnected) return null
+  if (feeds.length === 0 && !disconnected && !account) return null
   const paused = 'Alerts that depend on it are paused.'
   const lines: string[] = []
   if (feeds.length === 1) {
@@ -63,6 +70,21 @@ export function StaleDataBanner({
         {lines.map((line) => (
           <p key={line}>{line}</p>
         ))}
+        {account && (
+          <p>
+            Bybit account last read {stampText(account.readAt)}. Position alerts pause until it is
+            read again.
+            {account.sizing && (
+              <>
+                {' '}
+                New plans use the equity from then.{' '}
+                <Link to="/account" className="underline underline-offset-4">
+                  Bybit account
+                </Link>
+              </>
+            )}
+          </p>
+        )}
       </div>
     </div>
   )
@@ -70,8 +92,24 @@ export function StaleDataBanner({
 
 const DISCONNECT_GRACE_MS = 10_000
 
-/** The banner wired to the instruments list and the connection state. */
+/**
+ * The account's line, when it was read before and is not being read now. Judged at the time of the
+ * server's answer, not by the page's clock: a tab that was asleep must not claim an outage. The
+ * account screen says it itself.
+ */
+function useAccountOutage(): StaleDataBannerProps['account'] {
+  const { data, dataUpdatedAt } = useAccount()
+  const { pathname } = useLocation()
+  const connection = data?.connection
+  if (!connection || pathname === '/account') return null
+  const at = data.as_of ? Date.parse(data.as_of) : dataUpdatedAt
+  if (!syncOutage(connection, at)) return null
+  return { readAt: connection.last_sync_at!, sizing: data.figures?.equity_source === 'bybit' }
+}
+
+/** The banner wired to the instruments list, the connection state and the Bybit account. */
 export function ConnectedStaleBanner({ className }: { className?: string }) {
+  const account = useAccountOutage()
   const { data } = useInstruments()
   const since = useLive((s) => s.disconnectedSince)
   const feeds = useMemo(
@@ -99,6 +137,7 @@ export function ConnectedStaleBanner({ className }: { className?: string }) {
     <StaleDataBanner
       feeds={feeds}
       disconnected={since !== null && expiredFor === since}
+      account={account}
       className={className}
     />
   )
