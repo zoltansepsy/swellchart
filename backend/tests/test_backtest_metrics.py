@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -207,7 +208,7 @@ def test_the_report_groups_in_enum_order_and_leaves_empty_groups_out() -> None:
         settings=AnalysisSettings.from_overrides(run.analysis_settings),
         series=series([]),
     )
-    assert report["version"] == 2
+    assert report["version"] == 3
     assert report["proxy_until"] == "2024-01-05"
     plans = report["plans"]
     assert list(plans["by_setup"]) == ["wave_3", "wave_c"]
@@ -217,6 +218,33 @@ def test_the_report_groups_in_enum_order_and_leaves_empty_groups_out() -> None:
     assert list(report["scenarios"]["by_timeframe"]) == ["1h", "4h"]
     assert report["scenarios"]["by_confidence"]["0.35-0.5"]["scenarios"] == 2
     assert [c["year"] for c in report["chunks"]] == [2024, 2025]
+
+
+def test_the_default_buckets_split_likelihoods_the_engine_gives() -> None:
+    bounds = AnalysisSettings().backtest.confidence_buckets
+    assert bucket_label(0.055, bounds) == "0.05-0.06"
+    assert bucket_label(0.12, bounds) == "0.1-0.15"
+
+
+def test_the_setups_are_added_up_over_the_years() -> None:
+    def report(*summaries: dict[str, object]) -> Any:
+        chunks = [
+            ChunkRow(2024 + i, T0, T0 + H, ChunkStatus.SUCCEEDED, 1, s, None, T0, T0)
+            for i, s in enumerate(summaries)
+        ]
+        return build_report(
+            run=run_row(),
+            trades=[],
+            scenarios=[],
+            chunks=chunks,
+            settings=AnalysisSettings(),
+            series=series([]),
+        )["setups"]
+
+    first = {**COUNTED, "setups": {"planned": 2, "reward_to_risk": 5}}
+    second = {**COUNTED, "setups": {"confidence": 1, "reward_to_risk": 2}}
+    assert report(first, second) == {"confidence": 1, "planned": 2, "reward_to_risk": 7}
+    assert report(first, COUNTED) is None
 
 
 def test_per_month_figures_use_the_covered_time_only_and_the_holes_are_reported() -> None:
@@ -259,7 +287,7 @@ def test_per_month_figures_use_the_covered_time_only_and_the_holes_are_reported(
     assert everything["plans_per_month"] == pytest.approx(2 / (62 / 30.436875))
     # The unknown plan is counted and left out of expectancy.
     assert (everything["plans"], everything["unknown"], everything["expectancy_r"]) == (2, 1, -1)
-    assert report["plans"]["by_confidence"]["0.5-0.65"]["plans"] == 2
+    assert report["plans"]["by_confidence"][">=0.15"]["plans"] == 2
     (only,) = report["coverage"]
     assert (only["months_in_range"], only["months_with_data"]) == (12, 2)
     assert only["missing_months"][:2] == ["2024-02", "2024-04"]

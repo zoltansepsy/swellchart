@@ -66,11 +66,20 @@ class Setup:
     stop_level: float  # the level the stop goes beyond (the invalidation), analysed-series price
     stop_rule: str  # "start of wave 1", ...
     targets: tuple[Zone, ...]  # analysed-series prices, nearest first
-    entry_wave: int | None  # limit setups: the wave the order waits in (2 or 4)
+    # Wave 3 and 5 limits: the wave the order waits in (2 or 4). None for an end of a correction.
+    entry_wave: int | None
     traded_wave: int | None  # 3, 5, or 3 for C; None for an end of correction
     # The triangle thrust only: the entry and the target move along it (`entry` is the level of
     # the bar that opens when the setup is detected).
     line: BreakLine | None = None
+
+
+# One count's one way into one trade: its scenario id, setup type and entry kind.
+SetupKey = tuple[str, SetupType, EntryKind]
+
+
+def setup_key(s: Setup) -> SetupKey:
+    return s.scenario.id, s.setup_type, s.entry_kind
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,7 +431,9 @@ def _last_leg_hit(inp: SetupInput) -> bool:
     return False
 
 
-def _end_of_correction(inp: SetupInput) -> Setup | None:
+def _corrected(inp: SetupInput) -> tuple[PivotLike, bool, float] | None:
+    """A correction whose last leg ended at a projection: its end, whether the new trend runs up,
+    and the level the stop goes beyond."""
     s, count = inp.s, inp.count
     if s.wave is not None:
         return None
@@ -438,6 +449,58 @@ def _end_of_correction(inp: SetupInput) -> Setup | None:
     if count.pattern is Pattern.COMBINATION:  # a sideways Y can end short of W
         prices = [p.price for p in s.points]
         stop_level = min(prices) if up else max(prices)
+    return end, up, stop_level
+
+
+def _end_of_correction_limit(inp: SetupInput) -> Setup | None:
+    """A limit inside lower-degree wave 2 of the new trend, as wave 3 has one inside wave 2. The
+    stop order beyond lower-degree wave 1 risks more than its first target pays."""
+    found = _corrected(inp)
+    if found is None:
+        return None
+    end, up, stop_level = found
+    legs = lower_legs(end, inp.finer, inp.finer_provisional)
+    if len(legs) != 3 or not _beyond(legs[1].price, end.price, up):
+        return None
+    scale = inp.count.scale
+    y0, y1, y2 = (to_scale(p.price, scale) for p in legs)
+    length = y1 - y0  # signed
+    if not _in_band((y1 - y2) / length, W2_BAND):
+        return None
+    entry = from_scale(y1 - LIMIT_RETRACEMENT[2] * length, scale)
+    low, high = sorted(from_scale(y1 - f * length, scale) for f in W2_BAND)
+    targets = cluster_targets(
+        new_trend_members(end.price, legs[1].price, entry, scale, up),
+        (),
+        start=entry,
+        up=up,
+        atr=inp.atr,
+        settings=inp.settings,
+    )
+    verb = "Buy" if up else "Sell"
+    return Setup(
+        inp.s,
+        SetupType.END_OF_CORRECTION,
+        _side(up),
+        EntryKind.LIMIT,
+        entry,
+        (low, high),
+        f"{verb} limit at the {LIMIT_RETRACEMENT[2]:g} retracement of lower-degree wave 1 after "
+        f"the correction (zone {W2_BAND[0]:g}–{W2_BAND[1]:g})",
+        stop_level,
+        "extreme of the correction",
+        targets,
+        None,
+        None,
+    )
+
+
+def _end_of_correction(inp: SetupInput) -> Setup | None:
+    found = _corrected(inp)
+    if found is None:
+        return None
+    end, up, stop_level = found
+    count = inp.count
 
     def members(entry: float, legs: list[PivotLike]) -> list[Member]:
         return new_trend_members(end.price, legs[1].price, legs[2].price, count.scale, up)
@@ -529,6 +592,7 @@ SETUP_DETECTORS: tuple[Callable[[SetupInput], Setup | None], ...] = (
     _wave_5_limit,
     _wave_5_stop,
     _wave_c_stop,
+    _end_of_correction_limit,
     _end_of_correction,
     _triangle_thrust,
 )

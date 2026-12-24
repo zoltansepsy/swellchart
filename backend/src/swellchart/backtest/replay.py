@@ -13,6 +13,7 @@ import dataclasses
 import logging
 import resource
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -68,7 +69,8 @@ from swellchart.domain import (
 from swellchart.gaps.session_gaps import spot_key_for
 from swellchart.pipeline import BarClose, Step, run_bar_close
 from swellchart.planner.plans import BASIS_WINDOW, perp_basis
-from swellchart.planner.step import PlanTrades
+from swellchart.planner.setups import SetupKey, setup_key
+from swellchart.planner.step import PlanResult, PlanTrades
 from swellchart.planner.store import MemoryPlanStore
 from swellchart.settings import AnalysisSettings, UserSettings
 from swellchart.swings.step import DetectSwings
@@ -355,6 +357,37 @@ class ScenarioTracker:
         return tuple(out)
 
 
+class SetupTracker:
+    """What became of each setup first detected in the record range, one per count, setup type and
+    entry kind. It sees every bar: one already detected in the warm-up belongs to the chunk before,
+    and one first detected in the run-out to the chunk after."""
+
+    def __init__(self, record_start: datetime, record_end: datetime) -> None:
+        self._start = record_start
+        self._end = record_end
+        self._seen: set[SetupKey] = set()
+        self._latest: dict[SetupKey, str | None] = {}  # why it was last refused, if it was
+
+    def observe(self, result: PlanResult) -> None:
+        refused = {setup_key(s.setup): s.reason for s in result.refused}
+        for setup in result.setups:
+            key = setup_key(setup)
+            if key not in self._seen:
+                self._seen.add(key)
+                if self._start <= result.as_of < self._end:
+                    self._latest[key] = None
+            if key in self._latest:
+                self._latest[key] = refused.get(key)
+
+    def counts(self, planned: set[SetupKey]) -> dict[str, int]:
+        """By outcome: `planned`, else the latest refusal, else `same_trade`."""
+        found = Counter(
+            "planned" if key in planned else reason or "same_trade"
+            for key, reason in self._latest.items()
+        )
+        return dict(sorted(found.items()))
+
+
 def _context(job: ChunkJob, sources: ReplaySources) -> tuple[ReplayContext, datetime]:
     """The chunk's stores and readers, and where its replay ends."""
     # Merging over the defaults tolerates settings added since the run was queued.
@@ -466,6 +499,7 @@ def replay_chunk(
         ctx.market, ctx.wave.id, settings.data.timeframes, chunk.warmup_start, replay_end
     )
     recorder = FeatureRecorder() if job.features else None
+    setups = SetupTracker(chunk.record_start, chunk.record_end)
     ran = {"searched": 0, "tracked": 0, "skipped": 0}
     month = (closes[0][0].year, closes[0][0].month) if closes else None
     recorded = without_basis = 0
@@ -481,6 +515,8 @@ def replay_chunk(
         if chunk.record_start <= as_of < chunk.record_end:
             recorded += 1
             without_basis += not _has_basis(ctx, as_of)
+        if isinstance(made_now := bar.results.get("plans"), PlanResult):
+            setups.observe(made_now)
         waves = bar.results.get("waves")
         if isinstance(waves, WaveResult):
             ran[waves.ran] += 1
@@ -533,6 +569,12 @@ def replay_chunk(
             ctx.wave.key: minutes.missing_wave,
             ctx.perp.key: minutes.missing_perp,
         },
+        setups=setups.counts(
+            {
+                (p.draft.scenario.id, p.draft.setup_type, p.draft.entry.kind)
+                for p in ctx.plans.plans.values()
+            }
+        ),
     )
     log.info("replayed %s %d: %s", ctx.wave.key, chunk.year, stats)
     features = None if recorder is None else recorder.finish()

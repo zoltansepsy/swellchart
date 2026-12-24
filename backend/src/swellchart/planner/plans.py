@@ -270,17 +270,33 @@ class PlanContext:
 class Skip:
     setup: Setup
     # confidence | opposing | stop_invalid | stop_side | no_targets | reward_to_risk, or a
-    # SizingErrorCode value
+    # SizingErrorCode value. From the plans step: no_basis (no perpetual basis at this bar),
+    # no_follower, invalid_settings, no_equity, same_trade (the member already has a plan for it)
     reason: str
 
 
-def opposing(parent: Sequence[Snapshot], side: Side, limit: float) -> Snapshot | None:
-    """The best-ranked parent count above `limit` (strictly) whose next move is against `side`."""
+_EPS = 1e-9  # shares are sums of floats
+
+
+@dataclass(frozen=True, slots=True)
+class Opposition:
+    share: float  # of the parent timeframe's likelihood, 0 to 1
+    leading: Snapshot  # the best-ranked count against the plan
+
+
+def opposing(parent: Sequence[Snapshot], side: Side, limit: float) -> Opposition | None:
+    """What stands against `side` one timeframe up, when it holds more than `limit` of that
+    timeframe's likelihood. No single count can: about 20 share it."""
     against = Direction.DOWN if side is Side.LONG else Direction.UP
-    for s in sorted(parent, key=lambda p: (p.rank if p.rank is not None else 1 << 30, p.id)):
-        if s.relative_confidence > limit and next_move(s) is against:
-            return s
-    return None
+    total = math.fsum(s.relative_confidence for s in parent)
+    mine = [s for s in parent if next_move(s) is against]
+    if not mine or total <= 0:
+        return None
+    share = math.fsum(s.relative_confidence for s in mine) / total
+    if share <= limit + _EPS:
+        return None
+    leading = min(mine, key=lambda p: (p.rank if p.rank is not None else 1 << 30, p.id))
+    return Opposition(share, leading)
 
 
 def _pair(perp: float, basis: float) -> Price2:
@@ -296,7 +312,7 @@ def make_plan(
     b = ctx.basis.value
     tick = ctx.spec.tick_size
 
-    if s.relative_confidence < risk.min_relative_confidence:
+    if s.relative_confidence < risk.min_relative_confidence - _EPS:
         return Skip(setup, "confidence")
     opp = opposing(ctx.parent, side, risk.max_opposing_confidence)
     if opp is not None and not risk.propose_counter_trend:
@@ -389,13 +405,14 @@ def make_plan(
         if ctx.timeframe in (c.higher, c.lower):
             warnings.append(PlanWarning(PlanWarningCode.CONFLICTING_TIMEFRAME.value, c.summary))
     if opp is not None:
-        against = opp.pattern.value.replace("_", " ")
+        lead = opp.leading
+        pattern = lead.pattern.value.replace("_", " ")
         warnings.append(
             PlanWarning(
                 PlanWarningCode.COUNTER_TREND.value,
-                f"Against the {opp.timeframe.value} count {opp.id} ({against}, "
-                f"confidence {opp.relative_confidence:.2f}), which implies "
-                f"{next_move(opp).value}",
+                f"Against the {lead.timeframe.value} counts: {opp.share:.0%} of their likelihood "
+                f"points {next_move(lead).value}, led by {lead.id} ({pattern}, "
+                f"{lead.relative_confidence:.0%})",
             )
         )
     warnings.extend(PlanWarning(w.code.value, w.message) for w in sizing.warnings)

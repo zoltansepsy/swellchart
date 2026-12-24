@@ -220,6 +220,8 @@ class ReportOut(BaseModel):
     chunks: list[dict[str, Any]]
     # How often each relative likelihood reached its first target. None: a version 1 report.
     calibration: dict[CalibrationBasis, Reliability] | None = None
+    # The distinct setups by what became of them. None: a report from before version 3.
+    setups: dict[str, int] | None = None
 
 
 class BacktestSummaryOut(BaseModel):

@@ -3,6 +3,47 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-24 · Plan limits on the engine's own scale (#93)
+
+- **No plan could ever be made.** The likelihood is a share among about 20 close counts, so an average one has 5% and the
+  highest at first showing from 2018 to 2024 was 16.4%. The filter asked for 35%, and for one opposing count above 50%.
+- **The limits changed, not the temperature.** The likelihood does not predict results (63% reach the target whatever its
+  value). A sharper scale would only look more certain, and would change every stored likelihood and the calibration.
+- **Minimum relative likelihood 5%.** The best count always has at least that, so the limit can always be met. It drops only
+  shown counts well behind the leader. Stored values stay. `test_plan_limits.py` fails when a default can't be met.
+- **Opposing is a share.** The likelihood of the parent timeframe's counts whose next move is against the plan is added up; above
+  50% the plan is counter-trend. This departs from the spec's single scenario, which could never hold 50%. The 50% is the
+  spec's own number, "more than half" on this scale; the results do not choose it. Of the 86 plans of 2018–2024 (before the
+  one-per-trade rule) 24, 22, 12, 9, 5 and 14 had a share of 0–15%, 15–35%, 35–50%, 50–65%, 65–85% and 85–100%, so moving
+  the limit does change which plans are made. Only 13 of them closed: too few for a verdict. Counter-trend plans stay off by
+  default.
+- **One plan per trade.** Neighbouring counts proposed the same trade up to four times. A plan is not made when the member
+  has one on the same instrument and timeframe, with the same side and entry kind, and entry and stop within a quarter of
+  the smaller stop distance. The setup's name does not count: one count's end of a correction can be the same order as
+  another's wave 3. When two counts of one bar offer it, the better ranked one gets the plan. Triangle thrusts keep their
+  own rule, by the B–D line.
+  - A taken plan blocks for as long as it is taken.
+  - A closed plan does not block when its journal's exit price is at or beyond its stop (long: at or below it, short: at or
+    above it). The exit of a match with the account's fills comes before one typed by hand, then the newest. An exit a
+    little better than the stop counts as another way out.
+  - Any other plan, closed another way or not at all, blocks for twice its waiting time. One that ended because its count
+    went away does not block.
+  - The same count's own plan of the same setup still blocks until it expires, as before.
+- **The backtest differs here.** It takes no plans, and it simulates them only after the replay, so a filled trade that is
+  still open after twice the waiting time can be planned a second time there. Knowing that during the replay would mean
+  following every order on the 1m bars while replaying: not done.
+- **End of correction has a limit entry**, at 0.618 of lower-degree wave 1. The stop order beyond that wave risks more than its first
+  target pays, on the linear scale always, so the setup could never pass there. The limit is unproven until the next backtest.
+- **Known limits, unchanged for lack of evidence:** the wave 3 stop entry and most wave 5 setups cannot reach 2.0 to the
+  first target; setups come from the five best counts, though the fifth and sixth often tie; most unfilled orders wait all
+  20 bars.
+- **Refused setups are counted** in the planner's log line and in the report (version 3), so a filter that stops everything is seen.
+- **Report groups** are 5, 6, 7, 8, 10 and 15%; likelihood against outcome uses groups of 2%. Older reports keep theirs.
+- **Engine 0.5.0:** counts are the same, beams restart once. The 0.4.1 run can be read but no longer fitted, and it holds no
+  plans. The backtest service has to be deployed by hand before a new run.
+- **What would change this:** at least 30 closed plans on both sides of a limit, a difference in mean R above two
+  standard errors, and the same sign in 2018–2021 and 2022–2024. The test years 2025 and 2026 were not used.
+
 ## 2026-12-24 · Bybit in the web app, part 3: positions, warnings and equity source (#37)
 
 - **Position lines only on the position's own market.** Spot and CME charts of the same coin show a chip instead: a wick there

@@ -22,7 +22,7 @@ from tests.account_fakes import MemoryAccountStore
 from tests.account_figure_fakes import connect, held, synced, worked_positions
 from tests.conftest import ADMIN_ID, TRADER_ID, Headers, MemoryUserSettingsStore
 from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore
-from tests.plan_fakes import HOUR, T0, THRUST_AS_OF, draft, thrust_draft
+from tests.plan_fakes import HOUR, T0, THRUST_AS_OF, draft, shifted_plan, thrust_draft
 
 MADE = T0 + 40 * HOUR
 
@@ -46,6 +46,7 @@ def seed(
 ) -> int:
     d = draft()
     d = replace(d, scenario=replace(d.scenario, id=f"s{len(plans.plans) + 1}"))
+    d = shifted_plan(d, 10.0 * len(plans.plans))  # each seeded plan is its own trade
     if risk is not None:
         d = replace(d, sizing=replace(d.sizing, risk_usd=risk))
     applied = plans.apply(user, [], [d], MADE, None)

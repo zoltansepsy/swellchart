@@ -67,6 +67,8 @@ class ReplayStats:
     # The 1m data of the record range (`coverage.count_minutes`); missing minutes by instrument.
     covered_days: float = 0.0
     missing_minutes: dict[str, int] = field(default_factory=dict)
+    # Setups first detected in the record range, by what became of each (`replay.SetupTracker`).
+    setups: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

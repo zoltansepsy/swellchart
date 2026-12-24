@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -23,6 +24,7 @@ from swellchart.backtest.replay import (
     ChunkMemoryError,
     MemoryGuard,
     ReplayContext,
+    SetupTracker,
     UnknownStepError,
     replay_chunk,
     replay_steps,
@@ -47,8 +49,9 @@ from swellchart.domain import (
 )
 from swellchart.pipeline import BarClose, Step
 from swellchart.planner.line import BreakLine, MovingEntry
-from swellchart.planner.plans import net_reward_to_risk
-from swellchart.planner.step import PlanStepError, PlanTrades
+from swellchart.planner.plans import Skip, net_reward_to_risk
+from swellchart.planner.setups import Setup, setup_key
+from swellchart.planner.step import PlanResult, PlanStepError, PlanTrades
 from swellchart.settings import AnalysisSettings, UserSettings
 from swellchart.swings.step import DetectSwings, SwingResult
 from swellchart.waves.refs import RawGap
@@ -65,6 +68,7 @@ from tests.backtest_fakes import (
     sources,
 )
 from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore, minute_bars
+from tests.plan_fakes import long_setup
 
 T0 = datetime(2024, 3, 4, 9, 0, tzinfo=UTC)
 H = timedelta(hours=1)
@@ -114,7 +118,7 @@ def scripted_drafts() -> dict[datetime, list[Any]]:
         ],
         at(3): [one(3, "c", entry=1000, stop=950, target=1120)],
         at(4): [one(4, "d", entry=900, stop=850, target=1120)],
-        at(5): [one(5, "e", entry=900, stop=850, target=1100)],
+        at(5): [one(5, "e", entry=880, stop=830, target=1100)],
         at(7): [one(7, "runout", entry=1000, stop=950, target=1120)],
     }
 
@@ -217,7 +221,6 @@ def pipeline_job(record_end: datetime, *, runout_days: int = 2) -> ChunkJob:
             "data": {"analysis_lookback_bars": 500},
             "waves": {"beam_width": 20},
         },
-        min_relative_confidence=0,
         min_reward_to_risk=0.5,
     )
 
@@ -283,6 +286,73 @@ def test_the_real_pipeline_replays_a_synthetic_impulse(real: Run) -> None:
     assert {p.user_id for p in real.context.plans.plans.values()} == {ALICE}
 
 
+def test_the_replay_counts_what_became_of_each_setup(real: Run) -> None:
+    setups = real.replay.stats.setups
+    assert setups["planned"] > 0
+    assert real.output.summary["setups"] == setups
+
+
+def test_a_setup_counts_once_by_how_it_ended() -> None:
+    setups = SetupTracker(T0, T0 + H)
+    one, two, three = (long_setup(entry=e) for e in (103.0, 104.0, 105.0))
+    two = dataclasses.replace(two, setup_type=SetupType.WAVE_5)
+    three = dataclasses.replace(three, entry_kind=EntryKind.STOP)
+
+    def bar(*refused: Skip) -> PlanResult:
+        found = (one, two, three)
+        return PlanResult(
+            BINANCE.key, Timeframe.H1, T0, "planned", "planned", found, 1, 0, 0, 0, refused
+        )
+
+    setups.observe(bar(Skip(one, "confidence"), Skip(two, "opposing"), Skip(three, "no_basis")))
+    setups.observe(bar(Skip(one, "reward_to_risk"), Skip(two, "reward_to_risk")))
+    assert setups.counts(set()) == {"reward_to_risk": 2, "same_trade": 1}
+    assert setups.counts({setup_key(one)}) == {
+        "planned": 1,
+        "reward_to_risk": 1,
+        "same_trade": 1,
+    }
+
+
+def test_a_setup_belongs_to_the_range_it_was_first_detected_in() -> None:
+    early, inside, after = (long_setup(entry=e) for e in (103.0, 104.0, 105.0))
+    inside = dataclasses.replace(inside, setup_type=SetupType.WAVE_5)
+    after = dataclasses.replace(after, entry_kind=EntryKind.STOP)
+    setups = SetupTracker(T0, T0 + H)
+
+    def bar(at: datetime, *refused: Skip, found: tuple[Setup, ...]) -> PlanResult:
+        return PlanResult(
+            BINANCE.key, Timeframe.H1, at, "planned", "planned", found, 1, 0, 0, 0, refused
+        )
+
+    setups.observe(bar(T0 - H, found=(early,)))  # the warm-up's: the chunk before counts it
+    setups.observe(bar(T0, Skip(inside, "confidence"), found=(early, inside)))
+    # Past the range it is still followed, and a new one is the next chunk's.
+    setups.observe(bar(T0 + H, Skip(inside, "opposing"), found=(inside, after)))
+    assert setups.counts(set()) == {"opposing": 1}
+
+
+def test_a_split_range_counts_the_same_setups_as_the_whole() -> None:
+    def counted(start: datetime, end: datetime, runout_days: int) -> dict[str, int]:
+        # Every replay starts at the same warm-up, so both halves see what the whole run sees.
+        chunk = job(
+            record_start=start,
+            record_end=end,
+            warmup_days=(start - (START - timedelta(days=1))).days,
+            runout_days=runout_days,
+            analysis={"data": {"analysis_lookback_bars": 500}, "waves": {"beam_width": 20}},
+            min_reward_to_risk=0.5,
+        )
+        return replay_chunk(chunk, sources(synthetic_store())).stats.setups
+
+    first, mid = START + timedelta(days=1), START + timedelta(days=2)
+    whole = counted(first, END, 2)
+    halves = Counter(counted(first, mid, (END - mid).days + 2))
+    halves.update(counted(mid, END, 2))
+    assert sum(whole.values()) > 1
+    assert dict(halves) == whole
+
+
 def comparable(out: ReplayOutput) -> tuple[Any, ...]:
     stats = dataclasses.replace(out.stats, seconds=0, peak_rss_mb=0)
     return out.plans, out.scenarios, stats
@@ -315,7 +385,7 @@ def test_no_look_ahead() -> None:
         warmup_days=1,
         timeframes=ALL_TIMEFRAMES,
         analysis={"data": {"analysis_lookback_bars": 200}, "waves": {"beam_width": 5}},
-        min_relative_confidence=0,
+        min_relative_confidence=0,  # about look-ahead, not the limit: any count may plan
         min_reward_to_risk=0.5,
     )
     runs = []
@@ -650,7 +720,6 @@ def test_the_scoring_data_reproduces_nested_counts() -> None:
             warmup_days=1,
             timeframes=ALL_TIMEFRAMES,
             analysis={"data": {"analysis_lookback_bars": 200}, "waves": {"beam_width": 5}},
-            min_relative_confidence=0,
             min_reward_to_risk=0.5,
         ),
         features=True,
@@ -698,7 +767,6 @@ def test_the_scoring_data_reproduces_a_finished_triangle(monkeypatch: pytest.Mon
             warmup_days=1,
             runout_days=1,
             analysis={"data": {"analysis_lookback_bars": 500}, "waves": {"beam_width": 20}},
-            min_relative_confidence=0,
             min_reward_to_risk=0.5,
         ),
         features=True,
@@ -722,7 +790,6 @@ def test_a_replay_cut_off_at_any_time_gives_the_same_observations_up_to_it() -> 
             runout_days=0,
             timeframes=("1h", "4h"),
             analysis={"data": {"analysis_lookback_bars": 200}, "waves": {"beam_width": 5}},
-            min_relative_confidence=0,
             min_reward_to_risk=0.5,
         )
         return replay_chunk(job_, sources(world.candles, gaps=world.gaps))

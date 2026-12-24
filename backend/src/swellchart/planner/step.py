@@ -21,6 +21,7 @@ The perpetual's contract spec and funding quote are the stored live values, and 
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -88,6 +89,17 @@ class PlanResult:
     proposed: int
     armed: int
     expired: int
+    refused: tuple[Skip, ...] = ()  # this bar's refusals, of every user
+
+
+@dataclass(frozen=True, slots=True)
+class _Outcome:
+    """What one bar did for one user."""
+
+    proposed: int = 0
+    armed: int = 0
+    expired: int = 0
+    refused: tuple[Skip, ...] = ()
 
 
 class PlanStepError(RuntimeError):
@@ -243,6 +255,9 @@ class PlanTrades:
 
         store = self._user_settings or get_user_settings_store()
         proposed = armed = expired = failed = 0
+        # Reasons that are not one member's: nothing to judge a setup on, or nobody to plan for.
+        why = "no_basis" if ctx is None else None if followers else "no_follower"
+        refused = [Skip(s, why) for s in setups] if why else []
         for user in users:
             try:
                 outcome = self._plan_user(
@@ -262,13 +277,14 @@ class PlanTrades:
                 log.exception("plans %s %s: user %s failed", bar.instrument, tf.value, user)
                 failed += 1
                 continue
-            if outcome is not None:
-                proposed += outcome[0]
-                armed += outcome[1]
-                expired += outcome[2]
+            proposed += outcome.proposed
+            armed += outcome.armed
+            expired += outcome.expired
+            refused += outcome.refused
+        reasons = Counter(s.reason for s in refused)
         log.info(
             "plans %s %s as of %s: %d users (%d following), %d setups, "
-            "%d proposed, %d armed, %d expired",
+            "%d proposed, %d armed, %d expired, refused: %s",
             bar.instrument,
             tf.value,
             as_of,
@@ -278,6 +294,7 @@ class PlanTrades:
             proposed,
             armed,
             expired,
+            ", ".join(f"{reason} {n}" for reason, n in sorted(reasons.items())) or "none",
         )
         if failed:
             raise PlanStepError(f"plans failed for {failed} of {len(users)} users")
@@ -292,6 +309,7 @@ class PlanTrades:
             proposed,
             armed,
             expired,
+            tuple(refused),
         )
 
     def _detect(
@@ -337,7 +355,7 @@ class PlanTrades:
         analysis_id: int,
         bar: BarClose,
         follower: bool,
-    ) -> tuple[int, int, int] | None:
+    ) -> _Outcome:
         # The expiry pass needs no settings: it runs for every user with open plans, so a stored
         # settings value that no longer validates (or an unfollow) never strands their plans.
         open_plans = plans.open_plans(user, analysis_id, bar.timeframe)
@@ -360,26 +378,31 @@ class PlanTrades:
             log.warning("plans: user %s has invalid stored settings: no new plans", user)
         wanted = settings is not None and follower and ctx is not None and bool(setups)
         if not advances and not wanted:
-            return 0, 0, 0
+            if settings is None and follower and ctx is not None:
+                return _Outcome(refused=tuple(Skip(st, "invalid_settings") for st in setups))
+            return _Outcome()
         live = None
         if settings is not None:
             account = self._account or get_account_store()
             live = read_live(account, user, settings.risk, overrides, self._clock())
         drafts: list[PlanDraft] = []
-        skips: dict[str, int] = {}
+        drafted: list[Setup] = []  # the setup of each draft
+        skips: list[Skip] = []
         usable = None if live is None else live.figures.equity.usd
         if wanted and live is not None and ctx is not None and usable is not None:
             warnings = tuple(PlanWarning(w.code.value, w.message) for w in live.figures.warnings)
             for st in setups:
                 made = make_plan(st, live.figures.risk, usable, ctx)
                 if isinstance(made, Skip):
-                    skips[made.reason] = skips.get(made.reason, 0) + 1
+                    skips.append(made)
                 else:
                     drafts.append(replace(made, warnings=(*made.warnings, *warnings)))
-        if skips:
-            log.debug("plans: user %s skipped setups: %s", user, skips)
+                    drafted.append(st)
+        elif follower and ctx is not None:
+            why = "invalid_settings" if settings is None else "no_equity"
+            skips = [Skip(st, why) for st in setups]
         if not advances and not drafts:
-            return 0, 0, 0
+            return _Outcome(refused=tuple(skips))
         guard = None
         if live is not None:
             guard = Guard(
@@ -388,7 +411,8 @@ class PlanTrades:
                 positions_usd(live),
             )
         applied = plans.apply(user, advances, drafts, bar.as_of, guard)
-        return len(applied.inserted), applied.armed, applied.expired
+        skips += [Skip(drafted[i], "same_trade") for i in applied.blocked]
+        return _Outcome(len(applied.inserted), applied.armed, applied.expired, tuple(skips))
 
 
 def _last_close(bars: pl.DataFrame) -> float | None:

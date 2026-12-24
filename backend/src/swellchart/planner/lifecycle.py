@@ -32,6 +32,9 @@ BAR_LIMIT = "bar limit reached"
 LINE_REACHED_STOP = "the B–D line reached the end of wave E"
 TARGET_FIRST = "first target reached before entry"
 SPENT = (BAR_LIMIT, LINE_REACHED_STOP, TARGET_FIRST)
+# Two plans whose entries and stops both differ by at most this share of the smaller stop distance
+# are one trade: neighbouring counts often differ by a pivot.
+SAME_TRADE = 0.25
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +87,52 @@ class PlanConflict(Exception):  # noqa: N818
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+
+def recorded_exit(entries: Sequence[JournalEntry]) -> float | None:
+    """The exit price the journal holds: a match's (the account's own fills) before one typed by
+    hand, the newest of either. None when no entry has one."""
+    found = [e for e in entries if e.exit_price is not None]
+    if not found:
+        return None
+    return max(found, key=lambda e: (e.from_fills, e.created_at, e.id)).exit_price
+
+
+def _stopped_out(p: StoredPlan, exit_price: float | None) -> bool:
+    """Closed at or beyond its stop, going by the recorded exit price."""
+    if p.status is not PlanStatus.CLOSED or exit_price is None:
+        return False
+    stop = p.draft.stop.perp
+    return exit_price <= stop if p.draft.side is Side.LONG else exit_price >= stop
+
+
+def same_trade(p: StoredPlan, d: PlanDraft, exit_price: float | None = None) -> bool:
+    """`d` repeats the trade of `p`: same series, timeframe, side and entry kind, entry and stop
+    close together, whatever either setup is called (one count's end of a correction can be another
+    count's wave 3, the same order). `p` blocks while it is taken; otherwise until twice its waiting
+    time has passed, unless its count went away (as for a triangle) or it was closed at or beyond
+    its stop (`exit_price`, its `recorded_exit`)."""
+    old = p.draft
+    if old.entry.moving is not None or d.entry.moving is not None:
+        return False  # triangles have their own rule, by the B-D line
+    if (
+        old.analysis_instrument_id != d.analysis_instrument_id
+        or old.timeframe is not d.timeframe
+        or old.side is not d.side
+        or old.entry.kind is not d.entry.kind
+    ):
+        return False
+    if p.status is not PlanStatus.TAKEN:
+        if p.status is PlanStatus.EXPIRED and p.status_reason not in SPENT:
+            return False
+        if _stopped_out(p, exit_price):
+            return False
+        if old.expires_at + (old.expires_at - old.as_of) <= d.as_of:
+            return False
+    apart = max(abs(old.entry.price.perp - d.entry.price.perp), abs(old.stop.perp - d.stop.perp))
+    return apart <= SAME_TRADE * min(
+        abs(old.entry.price.perp - old.stop.perp), abs(d.entry.price.perp - d.stop.perp)
+    )
 
 
 def _wave_label(draft: PlanDraft, wave: int) -> str:

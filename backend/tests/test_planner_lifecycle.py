@@ -5,11 +5,21 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
+from typing import Any
 
 import polars as pl
 import pytest
 
-from swellchart.domain import Direction, EntryKind, Pattern, PlanStatus, ScenarioStatus, Side
+from swellchart.domain import (
+    Direction,
+    EntryKind,
+    Pattern,
+    PlanStatus,
+    ScenarioStatus,
+    SetupType,
+    Side,
+    Timeframe,
+)
 from swellchart.planner.lifecycle import (
     BAR_LIMIT,
     LINE_REACHED_STOP,
@@ -28,9 +38,11 @@ from swellchart.planner.lifecycle import (
     journal_status,
     level_bar,
     management_hints,
+    recorded_exit,
+    same_trade,
     without_match,
 )
-from swellchart.planner.plans import PlanTarget, Price2, order_end
+from swellchart.planner.plans import PlanDraft, PlanTarget, Price2, order_end
 from swellchart.waves.position import Zone
 from swellchart.waves.snapshot import Snapshot
 from tests.plan_fakes import (
@@ -443,3 +455,80 @@ def test_an_entry_made_by_hand_since_the_match_counts(
     assert without_match(stored(PlanStatus.TAKEN), entries, MADE) == Standing(
         status, "journal", MADE
     )
+
+
+def test_the_same_trade_is_within_a_quarter_of_the_smaller_stop_distance() -> None:
+    plan = stored()  # entry 103.8, stop 99.9: a stop distance of 3.9
+    d = plan.draft
+
+    def moved(entry: float = 0.0, stop: float = 0.0) -> bool:
+        return same_trade(plan, repriced(d, entry, stop))
+
+    assert moved()
+    assert moved(0.9, 0.9)
+    assert not moved(entry=1.1)
+    assert not moved(stop=-1.1)
+    assert not moved(stop=0.9, entry=-0.9)  # the smaller stop distance is now 2.1
+    moving = thrust_draft()
+    assert not same_trade(replace(plan, draft=moving), moving)  # triangles have their own rule
+
+
+def repriced(d: PlanDraft, entry: float = 0.0, stop: float = 0.0) -> PlanDraft:
+    return replace(
+        d,
+        entry=replace(d.entry, price=Price2(d.entry.price.perp + entry, 0)),
+        stop=Price2(d.stop.perp + stop, 0),
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "same"),
+    [
+        ("analysis_instrument_id", -1, False),
+        ("timeframe", Timeframe.H4, False),
+        ("side", Side.SHORT, False),
+        ("kind", EntryKind.STOP, False),
+        ("setup_type", SetupType.END_OF_CORRECTION, True),
+        ("instrument_id", -1, True),
+        ("counter_trend", True, True),
+    ],
+)
+def test_the_same_trade_one_field_at_a_time(field: str, value: Any, same: bool) -> None:
+    plan = stored()
+    d = plan.draft
+    if field == "kind":
+        other = replace(d, entry=replace(d.entry, kind=value))
+    else:
+        other = replace(d, **{field: value})
+    assert same_trade(plan, other) is same
+
+
+@pytest.mark.parametrize("side", list(Side))
+def test_a_taken_or_closed_plan_blocks_by_how_it_ended(side: Side) -> None:
+    long = side is Side.LONG
+    d = replace(stored().draft, side=side, stop=Price2(99.9 if long else 107.7, 0))
+    toward = 1 if long else -1
+    entry, stop = d.entry.price.perp, d.stop.perp
+    free = d.expires_at + (d.expires_at - d.as_of)
+
+    def blocks(status: PlanStatus, exit_price: float | None, *, late: bool = False) -> bool:
+        new = replace(d, as_of=free) if late else d
+        return same_trade(replace(stored(), draft=d, status=status), new, exit_price)
+
+    assert blocks(PlanStatus.TAKEN, None)
+    assert blocks(PlanStatus.TAKEN, None, late=True)  # for as long as it is taken
+    assert not blocks(PlanStatus.CLOSED, stop)
+    assert not blocks(PlanStatus.CLOSED, stop - toward)  # beyond it
+    for exit_price in (entry + 10 * toward, entry + toward, entry - toward, None):
+        assert blocks(PlanStatus.CLOSED, exit_price)
+        assert not blocks(PlanStatus.CLOSED, exit_price, late=True)
+
+
+def test_the_recorded_exit_is_the_matchs_before_a_typed_one() -> None:
+    def entry(n: int, exit_price: float | None, *, from_fills: bool = False) -> JournalEntry:
+        return JournalEntry(n, True, 100.0, exit_price, None, MADE + n * HOUR, from_fills)
+
+    assert recorded_exit([]) is None
+    assert recorded_exit([entry(1, None)]) is None
+    assert recorded_exit([entry(1, 90.0), entry(2, 95.0), entry(3, None)]) == 95.0
+    assert recorded_exit([entry(1, 90.0, from_fills=True), entry(2, 95.0)]) == 90.0

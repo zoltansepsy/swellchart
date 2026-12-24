@@ -27,7 +27,7 @@ from swellchart.planner.lifecycle import LINE_REACHED_STOP, PlanConflict
 from swellchart.planner.plans import PlanDraft, Price2, order_end
 from swellchart.planner.store import Guard, PostgresPlanStore
 from tests.match_fakes import clock, stored_fill, worked_example
-from tests.plan_fakes import HOUR, THRUST_AS_OF, draft, thrust_draft
+from tests.plan_fakes import HOUR, THRUST_AS_OF, draft, shifted_plan, thrust_draft
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
@@ -81,6 +81,8 @@ class Rig:
             scenario=replace(d.scenario, id=self.scenarios[scenario], as_of=SCENARIO_AS_OF),
             armed_on_creation=False,
         )
+        if scenario:  # the same prices from a second count would be one trade
+            d = shifted_plan(d, -2_000.0 * scenario)
         return self.plans.apply(member.id, [], [d], made, None).inserted[0]
 
     def fills(self, member: Member, fills: list[StoredFill], through: datetime = NOW) -> None:

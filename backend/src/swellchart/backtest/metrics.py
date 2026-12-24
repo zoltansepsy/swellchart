@@ -17,6 +17,7 @@ counts, which include counts superseded or dropped with neither outcome; `neithe
 from __future__ import annotations
 
 import statistics
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -39,7 +40,7 @@ from swellchart.domain import (
 )
 from swellchart.settings import AnalysisSettings, UserSettings
 
-REPORT_VERSION = 2  # 2 added `calibration`
+REPORT_VERSION = 3  # 2 added `calibration`, 3 `setups`
 _DAYS_PER_MONTH = 30.436875
 NO_BASIS_WARNING = 0.01  # the share of closes without a basis above which the report warns
 _CLOSED = (TradeOutcome.TARGET, TradeOutcome.STOP)
@@ -215,6 +216,16 @@ def _coverage(
     return total, years
 
 
+def _setups(chunks: Sequence[ChunkRow]) -> dict[str, int] | None:
+    """What became of the setups, over all years; None when a year did not count them."""
+    total: Counter[str] = Counter()
+    for c in chunks:
+        if c.summary is None or "setups" not in c.summary:
+            return None
+        total.update(c.summary["setups"])
+    return dict(sorted(total.items()))
+
+
 def _warnings(
     run: RunRow, years: Sequence[dict[str, Any]], trades: Sequence[TradeResult]
 ) -> list[str]:
@@ -343,6 +354,7 @@ def build_report(
         "costs": {"fee_per_side": risk.fee_per_side, "slippage": risk.slippage},
         "confidence_buckets": list(bounds),
         "proxy_until": next((t for t in proxy_times if t), None),
+        "setups": _setups(chunks),
         "plans": {
             "all": plans(trades),
             "by_setup": by_setup,

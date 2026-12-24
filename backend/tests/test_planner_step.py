@@ -637,3 +637,153 @@ def test_one_users_failing_account_read_leaves_the_others_planned() -> None:
     with pytest.raises(PlanStepError):
         rig.run(wave2())
     assert (len(rig.stored(ALICE)), len(rig.stored(BOB))) == (0, 1)
+
+
+# One plan per trade ------------------------------------------------------------------------------
+
+
+def count(n: int, prices: tuple[float, float, float] = (100, 110, 104), **kw: Any) -> Snapshot:
+    sid = f"BTCUSDT@binance-spot:1h:{n}"
+    return snapshot(Pattern.IMPULSE, Direction.UP, prices, scenario_id=sid, rank=n, **kw)
+
+
+def nearly(n: int = 2) -> Snapshot:
+    return count(n, (100, 110.2, 104))  # its limit is 0.08 above the other one's
+
+
+def planned(rig: Rig, user: uuid.UUID = ALICE) -> list[tuple[str, PlanStatus]]:
+    return [(p.draft.scenario.id[-1], p.status) for p in rig.stored(user)]
+
+
+def later(rig: Rig, hours: int, *scenarios: Snapshot) -> PlanResult:
+    at = AS_OF + hours * HOUR
+    rig.minutes(at, perp=110.0, spot=100.0)
+    return rig.run(*scenarios, as_of=at)
+
+
+def test_two_counts_with_nearly_the_same_trade_give_one_plan() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    rig.follow(BOB, 50_000)
+    rig.run(count(1), nearly())
+    assert planned(rig) == planned(rig, BOB) == [("1", PlanStatus.PROPOSED)]
+    rig.plans.dismiss(ALICE, rig.stored(ALICE)[0].id, None)
+    later(rig, 1, count(1), nearly())
+    assert planned(rig) == [("1", PlanStatus.DISMISSED)]
+
+
+def test_a_trade_stays_taken_after_the_bar_limit_until_twice_the_waiting_time() -> None:
+    rig = Rig()
+    rig.follow(ALICE, 10_000, plan_expiry_bars=2)
+    rig.run(count(1), nearly())
+    later(rig, 2, count(1), nearly())
+    (first,) = rig.stored(ALICE)
+    assert first.status_reason == "bar limit reached"
+    later(rig, 3, count(1), nearly())
+    assert len(rig.stored(ALICE)) == 1
+    later(rig, 4, count(1), nearly())
+    assert planned(rig) == [("1", PlanStatus.EXPIRED), ("2", PlanStatus.PROPOSED)]
+
+
+def test_a_trade_is_planned_again_when_the_first_plans_count_left_the_set() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    rig.run(count(1))
+    later(rig, 1, nearly())
+    assert planned(rig) == [("1", PlanStatus.EXPIRED), ("2", PlanStatus.PROPOSED)]
+    assert rig.stored(ALICE)[0].status_reason == "scenario left the stored set"
+
+
+def test_clearly_different_prices_give_their_own_plan() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    rig.run(count(1), count(2, (90, 110, 98)))
+    assert planned(rig) == [("1", PlanStatus.PROPOSED), ("2", PlanStatus.PROPOSED)]
+
+
+def refusals(result: PlanResult) -> list[str]:
+    return [s.reason for s in result.refused]
+
+
+def test_refused_setups_are_reported_and_counted_in_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = Rig()
+    rig.follow(ALICE, 10_000, min_relative_confidence=0.9)
+    rig.follow(BOB, 10_000, min_reward_to_risk=50)
+    with caplog.at_level(logging.INFO, logger="swellchart.planner.step"):
+        result = rig.run(wave2())
+    assert sorted(refusals(result)) == ["confidence", "reward_to_risk"]
+    assert "refused: confidence 1, reward_to_risk 1" in caplog.text
+    fine = Rig()
+    fine.follow(ALICE)
+    with caplog.at_level(logging.INFO, logger="swellchart.planner.step"):
+        assert fine.run(wave2()).refused == ()
+    assert "refused: none" in caplog.text
+
+
+def test_a_bar_without_a_basis_refuses_every_setup_once() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    rig.follow(BOB)
+    rig.market.bars.clear()
+    result = rig.run(wave2())
+    assert refusals(result) == ["no_basis"]
+    assert len(result.setups) == 1
+
+
+@pytest.mark.parametrize("side", ["long", "short"])
+def test_a_plan_closed_at_its_stop_frees_its_trade_in_the_step(side: str) -> None:
+    def seen(n: int) -> Snapshot:
+        if side == "long":
+            return count(n) if n == 1 else nearly(n)
+        down = (110, 100, 106) if n == 1 else (110, 99.8, 106)
+        sid = f"BTCUSDT@binance-spot:1h:{n}"
+        return snapshot(Pattern.IMPULSE, Direction.DOWN, down, scenario_id=sid, rank=n)
+
+    rows = [(105, 105.5, 104.5, 105)] * 3
+    for stopped, plans in ((True, 2), (False, 1)):
+        rig = Rig()
+        rig.follow(ALICE)
+        rig.run(seen(1), rows=rows)
+        (first,) = rig.stored(ALICE)
+        exit_price = first.draft.stop.perp if stopped else first.draft.targets[0].low.perp
+        rig.plans.add_journal(
+            ALICE,
+            first.id,
+            taken=True,
+            fill_price=first.draft.entry.price.perp,
+            exit_price=exit_price,
+            notes=None,
+            guard=None,
+        )
+        later(rig, 1, seen(2))
+        assert len(rig.stored(ALICE)) == plans
+
+
+def test_two_setups_of_one_bar_with_one_trade_go_to_the_better_ranked_count() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    result = rig.run(count(1), nearly())
+    assert len(result.setups) == 2
+    assert planned(rig) == [("1", PlanStatus.PROPOSED)]
+    assert [(s.setup.scenario.rank, s.reason) for s in result.refused] == [(2, "same_trade")]
+
+
+def test_every_setup_that_becomes_no_plan_has_a_reason(caplog: pytest.LogCaptureFixture) -> None:
+    rig = Rig()
+    rig.follow(ALICE, None)  # no equity
+    rig.follow(BOB, 10_000, risk_per_trade=0.5)  # no longer validates
+    with caplog.at_level(logging.INFO, logger="swellchart.planner.step"):
+        result = rig.run(wave2())
+    assert sorted(refusals(result)) == ["invalid_settings", "no_equity"]
+    assert "refused: invalid_settings 1, no_equity 1" in caplog.text
+
+
+def test_a_setup_nobody_follows_has_a_reason() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    armed_plan(rig)  # an open plan keeps the step running
+    rig.plans.follows.clear()
+    rig.minutes(AS_OF + 2 * HOUR, perp=110.0, spot=100.0)
+    assert refusals(rig.run(wave2(), as_of=AS_OF + 2 * HOUR)) == ["no_follower"]

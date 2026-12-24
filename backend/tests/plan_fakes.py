@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -23,7 +24,7 @@ from swellchart.domain import (
     Timeframe,
 )
 from swellchart.planner.exchange import BYBIT_BTCUSDT_PERP
-from swellchart.planner.plans import Basis, PlanContext, PlanDraft, Skip, make_plan
+from swellchart.planner.plans import Basis, PlanContext, PlanDraft, Price2, Skip, make_plan
 from swellchart.planner.setups import Setup, detect_setups
 from swellchart.settings import PriceScale, RiskSettings, WaveSettings
 from swellchart.swings.model import Pivot
@@ -226,6 +227,22 @@ def draft(setup: Setup | None = None, **ctx: object) -> PlanDraft:
     result = plan(setup, **ctx)
     assert isinstance(result, PlanDraft), result
     return result
+
+
+def shifted_plan(d: PlanDraft, entry: float, stop: float | None = None) -> PlanDraft:
+    """`d` with its entry (and zone) and its stop (as far, unless given) moved: another trade than
+    `d`'s when far enough, by the one-plan-per-trade rule."""
+
+    def move(p: Price2, by: float) -> Price2:
+        return Price2(p.perp + by, p.spot + by)
+
+    zone = d.entry.zone
+    moved = None if zone is None else (move(zone[0], entry), move(zone[1], entry))
+    return replace(
+        d,
+        entry=replace(d.entry, price=move(d.entry.price, entry), zone=moved),
+        stop=move(d.stop, entry if stop is None else stop),
+    )
 
 
 def btc_draft(as_of: datetime) -> PlanDraft:

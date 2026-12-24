@@ -171,6 +171,7 @@ def armed(
         instrument_id=BYBIT.id,
         scenario=replace(d.scenario, id=name),
         entry=replace(d.entry, price=Price2(entry, entry)),
+        stop=Price2(entry - 4, entry - 4),  # its own trade: close to its entry
     )
     plan_id = plans.apply(who, [], [d], BAR, None).inserted[0]
     plans.plans[plan_id] = replace(plans.plans[plan_id], status=status, armed_at=BAR)

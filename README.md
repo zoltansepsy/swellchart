@@ -133,6 +133,13 @@ converted to the perpetual with the current basis; both are kept. Read them with
 the portfolio guard), `GET /plans/{id}`, `POST /plans/{id}/dismiss` and `POST /plans/{id}/journal`.
 `test_plan_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`.
 
+The relative likelihood is a count's share among the up to 20 stored counts of its timeframe, so an
+average one has 5%: that is the default minimum for a plan. A plan is left out when more than half
+of the next higher timeframe's likelihood points the other way (the shares of those counts added
+up), unless counter-trend plans are on. Counts that propose nearly the same entry and stop give one
+plan, and a taken plan blocks that trade until it is closed. The step's log line counts, by reason,
+the setups that became no plan, once per member (once per bar for `no_basis` and `no_follower`).
+
 A triangle thrust plan's entry is a stop order on the triangle's B–D line, so it moves with every
 bar of the plan's timeframe: `GET /plans` gives the level of the current bar and
 `entry.line.levels` one per bar. An order placed on the exchange has to be moved at each bar close.
@@ -566,8 +573,8 @@ API's and the worker's are described with their features.
 
 `POST /backtests` queues a walk-forward backtest of the BTC wave series with the caller's own risk
 settings and the shared analysis settings as they are at that moment. `GET /backtests/{id}` shows
-its progress and, when done, the report (plans per setup, confidence and timeframe, and what became
-of the wave counts); `GET /backtests` lists your runs. Runs are personal.
+its progress and, when done, the report (plans per setup, confidence and timeframe, what became of
+the wave counts and what became of the setups); `GET /backtests` lists your runs. Runs are personal.
 
 The body may set `start`, `end`, `equity_usd` and `timeframes` (a subset of the analysed ones).
 The range is trimmed to the days with 1m data, and the response says what it covers and roughly

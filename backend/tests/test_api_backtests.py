@@ -462,7 +462,8 @@ def test_a_version_1_report_still_loads(
 ) -> None:
     seed_finished_run(client, store, trader)
     new = client.get("/backtests/1", headers=trader).json()["report"]
-    assert new["version"] == 2
+    assert new["version"] == 3
+    assert new["setups"] is None  # the seeded year did not count them
     assert new["calibration"]["plans"]["n"] == 1
     assert new["calibration"]["counts"]["excluded"] == {"not_recorded": 1}
     run = store.runs[1]
@@ -471,3 +472,7 @@ def test_a_version_1_report_still_loads(
     store.runs[1] = replace(run, report=old)
     body = client.get("/backtests/1", headers=trader).json()["report"]
     assert (body["version"], body["calibration"]) == (1, None)
+    second = {k: v for k, v in run.report.items() if k != "setups"} | {"version": 2}
+    store.runs[1] = replace(run, report=second)
+    body = client.get("/backtests/1", headers=trader).json()["report"]
+    assert (body["version"], body["setups"]) == (2, None)
