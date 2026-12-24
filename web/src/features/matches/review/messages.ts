@@ -106,6 +106,18 @@ export function arrivedText(
     : `${fills.length} more fills have arrived: ${size}, on average @ ${price(average(fills))}. They are not part of what you confirm.`
 }
 
+export function leftOutArrivedText(
+  fills: readonly MatchFill[],
+  symbol: string,
+  price: (value: number) => string,
+): string {
+  const size = sizeText(totalQty(fills), symbol)
+  return `You left out ${fillCount(fills.length)}: ${size} @ ${price(average(fills))}. ${fills.length === 1 ? 'It is' : 'They are'} not part of this match.`
+}
+
+export const closedByHandText = (plan: number): string =>
+  `Plan #${plan} is already closed in its journal, by hand, so it takes no fills. Choose another plan or “None of my plans”.`
+
 export interface Failure {
   text: string
   /** What the member can do: read the list again, only close, or try again from the form. */

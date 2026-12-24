@@ -140,13 +140,15 @@ describe('accountInterval', () => {
 })
 
 describe('a status without a full sync', () => {
-  it("drops the positions and fills held: they may be another account's", async () => {
+  it("drops the positions, fills and matches held: they may be another account's", async () => {
     fakeApi({ 'GET /account': [200, firstCheck()] })
     const { client, result } = hook(() => useAccount())
     client.setQueryData(accountKeys.positions, { positions: [] })
     client.setQueryData(accountKeys.fills, page([1], null))
+    client.setQueryData(queryKeys.matches, { matches: [] })
     await act(() => result.current.refetch())
     expect(client.getQueryData(accountKeys.positions)).toBeUndefined()
     expect(client.getQueryData(accountKeys.fills)).toBeUndefined()
+    expect(client.getQueryData(queryKeys.matches)).toBeUndefined()
   })
 })

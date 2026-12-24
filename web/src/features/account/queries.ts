@@ -36,13 +36,14 @@ export function accountInterval(data: Account | undefined, now: number): number 
 }
 
 /**
- * Nothing is synced: what is held of positions and fills is from another account (a new key of
+ * Nothing is synced: what is held of positions, fills and matches is from another account (a new key of
  * another Bybit user clears the last sync) and must not come back as this one's.
  */
 function forgetUnsynced(client: QueryClient, answer: Account): Account {
   if (!answer.connection?.last_sync_at) {
     client.removeQueries({ queryKey: accountKeys.positions })
     client.removeQueries({ queryKey: accountKeys.fills })
+    client.removeQueries({ queryKey: queryKeys.matches })
   }
   return answer
 }

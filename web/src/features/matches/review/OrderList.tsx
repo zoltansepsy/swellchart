@@ -1,10 +1,14 @@
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 
 import { sizeText, stampText } from '@/features/account/text'
 import { formatExactPrice } from '@/features/plans/format'
 import { formatPrice } from '@/lib/format'
 import type { MatchFill } from '@/lib/matches'
 import { shownPrice, type Order } from './draft'
+
+const NewMark = ({ children }: { children: ReactNode }) => (
+  <span className="ml-2 rounded-md border px-1 text-xs font-medium">{children}</span>
+)
 
 interface Props {
   title: string
@@ -39,12 +43,17 @@ export function OrderList({
       </h3>
       <ul className="flex flex-col divide-y rounded-lg border">
         {orders.map((o) => {
+          const fresh = markNew ? o.fills.filter((f) => f.linked === false).length : 0
           const line = (
             <span className="price min-w-0">
               {sizeText(o.qty, symbol)} @ {price(o.price)} · {stampText(o.at)}
               {o.fills.length > 1 && ` · ${o.fills.length} fills`}
-              {markNew && o.fills.every((f) => f.linked === false) && (
-                <span className="ml-2 rounded-md border px-1 text-xs font-medium">New</span>
+              {fresh > 0 && (
+                <NewMark>
+                  {fresh === o.fills.length
+                    ? 'New'
+                    : `${fresh} new ${fresh === 1 ? 'fill' : 'fills'}`}
+                </NewMark>
               )}
             </span>
           )
@@ -71,6 +80,7 @@ export function OrderList({
                     {o.fills.map((f) => (
                       <li key={f.exec_id} className="price">
                         {sizeText(f.qty, symbol)} @ {exact(f)} · {stampText(f.ts)}
+                        {markNew && f.linked === false && <NewMark>New</NewMark>}
                       </li>
                     ))}
                   </ul>

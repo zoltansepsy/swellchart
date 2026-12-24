@@ -9,7 +9,7 @@ import { decimalsOf, formatExactPrice } from '@/features/plans/format'
 import type { Match } from '@/lib/matches'
 import { useMatchReview } from '@/stores/matchReview'
 import { totalQty } from './draft'
-import { MatchForm, type Guard, type Saved } from './MatchForm'
+import { MatchForm, type Guard, type Saved, type Typed } from './MatchForm'
 import { resultText } from './messages'
 
 interface Props {
@@ -24,6 +24,7 @@ interface Props {
 /** Confirms, changes or takes back the match between Bybit fills and a trade plan. */
 export default function MatchDialog({ open, match, opening, onClose, onCloseAutoFocus }: Props) {
   const guardRef = useRef<Guard>({ busy: false, dirty: false })
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const close = () => {
     if (!guardRef.current.busy) onClose()
   }
@@ -31,7 +32,11 @@ export default function MatchDialog({ open, match, opening, onClose, onCloseAuto
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
       <DialogContent
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg"
-        onOpenAutoFocus={(e) => e.preventDefault()}
+        // Here, not in an effect: over a sheet, its focus trap is still on before this.
+        onOpenAutoFocus={(e) => {
+          e.preventDefault()
+          titleRef.current?.focus()
+        }}
         onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(e) => {
           if (guardRef.current.busy) e.preventDefault()
@@ -40,7 +45,13 @@ export default function MatchDialog({ open, match, opening, onClose, onCloseAuto
           if (guardRef.current.busy || guardRef.current.dirty) e.preventDefault()
         }}
       >
-        <Review key={opening} match={match} guardRef={guardRef} onClose={close} />
+        <Review
+          key={opening}
+          match={match}
+          guardRef={guardRef}
+          titleRef={titleRef}
+          onClose={close}
+        />
       </DialogContent>
     </Dialog>
   )
@@ -49,16 +60,22 @@ export default function MatchDialog({ open, match, opening, onClose, onCloseAuto
 function Review({
   match,
   guardRef,
+  titleRef,
   onClose,
 }: {
   match: Match
   guardRef: RefObject<Guard>
+  titleRef: RefObject<HTMLHeadingElement | null>
   onClose: () => void
 }) {
   // The copy the member works on. It changes only when they ask for it.
-  const [form, setForm] = useState({ match, version: 0 })
+  const [form, setForm] = useState<{
+    match: Match
+    version: number
+    typed: Typed
+    declined: ReadonlySet<string>
+  }>({ match, version: 0, typed: {}, declined: new Set() })
   const [result, setResult] = useState<Saved | null>(null)
-  const title = useRef<HTMLHeadingElement>(null)
 
   if (!result) {
     return (
@@ -66,9 +83,13 @@ function Review({
         key={form.version}
         match={form.match}
         guardRef={guardRef}
-        titleRef={title}
+        titleRef={titleRef}
+        initialTyped={form.typed}
+        declined={form.declined}
         onUpdate={(next) => setForm((f) => ({ ...f, match: next }))}
-        onRestart={(next) => setForm((f) => ({ match: next, version: f.version + 1 }))}
+        onRestart={(next, typed) =>
+          setForm((f) => ({ ...f, match: next, version: f.version + 1, typed }))
+        }
         onSaved={setResult}
         onClose={onClose}
       />
@@ -77,10 +98,15 @@ function Review({
   return (
     <Result
       result={result}
-      titleRef={title}
+      titleRef={titleRef}
       guardRef={guardRef}
       onChange={() => {
-        setForm((f) => ({ match: result.saved, version: f.version + 1 }))
+        setForm((f) => ({
+          match: result.saved,
+          version: f.version + 1,
+          typed: {},
+          declined: result.declined,
+        }))
         setResult(null)
       }}
       onClose={onClose}

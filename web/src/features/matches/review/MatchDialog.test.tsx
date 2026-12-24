@@ -18,6 +18,7 @@ import {
   exitFill,
   firstOrder,
   match,
+  matchFill,
   matchList,
   secondOrder,
   seedMatches,
@@ -382,6 +383,7 @@ describe('MatchDialog', () => {
     expect(screen.getAllByRole('radio')).toHaveLength(5)
     await user().click(button('Show 5 more plans'))
     expect(screen.getAllByRole('radio')).toHaveLength(10)
+    expect(radio(/#105/)).toHaveFocus()
   })
 
   it('goes on to the next trade', async () => {
@@ -429,6 +431,254 @@ describe('MatchDialog', () => {
     await screen.findByRole('dialog')
     await user().click(button('Later'))
     await waitFor(() => expect(button('opener')).toHaveFocus())
+  })
+
+  describe('over the bottom sheet, without a click first', () => {
+    const sheet = (opener: boolean) => (
+      <BottomSheet open onOpenChange={() => {}} title="Plan">
+        {opener ? <button>Review</button> : <p>plan</p>}
+      </BottomSheet>
+    )
+
+    it('takes the focus, and leaves it on the sheet when the opener is gone', async () => {
+      const calls = fakeApi({
+        'GET /matches': [200, matchList([match()])],
+        'POST /matches': [200, changed(101)],
+        'GET /plans/101': [200, fixturePlan()],
+      })
+      const tree = (opener: boolean) => (
+        <Providers
+          seed={(c) => {
+            seedPlanQueries(c, { plans: plans() })
+            seedMatches(c, [match()])
+          }}
+        >
+          {sheet(opener)}
+          <MatchDialogHost />
+        </Providers>
+      )
+      const view = render(tree(true))
+      button('Review').focus()
+      act(() => useMatchReview.getState().open(match()))
+      const title = await screen.findByRole('heading', { name: /one of your plans/ })
+      await waitFor(() => expect(title).toHaveFocus())
+      await user().tab()
+      expect(screen.getByRole('dialog', { name: /trade/ })).toContainElement(
+        document.activeElement as HTMLElement,
+      )
+      view.rerender(tree(false))
+      await user().click(button('Confirm'))
+      await screen.findByRole('heading', { name: 'Saved' })
+      expect(calls.some((c) => c.method === 'POST')).toBe(true)
+      await user().keyboard('{Escape}')
+      await waitFor(() => expect(document.querySelector('[data-bottom-sheet]')).toHaveFocus())
+    })
+  })
+
+  it('keeps the notes of a match that joins a plan with none', async () => {
+    const open = confirmedMatch({ other_plans: [104], notes: 'Mine' })
+    const { posts } = await show(open, [open], { post: [200, changed(104)] })
+    await user().click(await screen.findByRole('radio', { name: /#104/ }))
+    expect(screen.getByLabelText('Notes')).toHaveValue('Mine')
+    await user().click(button('Save the change'))
+    await screen.findByRole('heading', { name: 'Saved' })
+    expect(posts()[0]).toMatchObject({ plan_id: 104, notes: 'Mine' })
+  })
+
+  it('keeps both notes: the chosen plan’s and the typed ones', async () => {
+    const open = match({ fills: [secondOrder()], other_plans: [104] })
+    const theirs = confirmedMatch({ plan_id: 104, fills: firstOrder(true), notes: 'Theirs' })
+    const { posts } = await show(open, [open, theirs], { post: [200, changed(104)] })
+    await user().type(screen.getByLabelText('Notes'), 'Typed')
+    await user().click(await screen.findByRole('radio', { name: /#104/ }))
+    expect(screen.getByLabelText('Notes')).toHaveValue('Theirs\n\nTyped')
+    // And the other plan's notes do not travel on to another choice.
+    await user().click(radio(/#101/))
+    expect(screen.getByLabelText('Notes')).toHaveValue('Typed')
+    await user().click(radio(/#104/))
+    await user().click(button('Confirm'))
+    await screen.findByRole('heading', { name: 'Saved' })
+    expect(posts()[0]).toMatchObject({ notes: 'Theirs\n\nTyped' })
+  })
+
+  it('says which notes are replaced when both do not fit', async () => {
+    const long = 'x'.repeat(1_500)
+    const mine = 'y'.repeat(600)
+    const open = confirmedMatch({ other_plans: [104], notes: mine })
+    const theirs = confirmedMatch({
+      plan_id: 104,
+      fills: [matchFill({ exec_id: 'd', order_id: 'o-3', linked: true })],
+      notes: long,
+    })
+    const { dialog } = await show(open, [open, theirs])
+    await user().click(await screen.findByRole('radio', { name: /#104/ }))
+    expect(screen.getByLabelText('Notes')).toHaveValue(mine)
+    expect(dialog).toHaveTextContent('Confirming replaces these notes of plan #104:')
+    expect(dialog).toHaveTextContent(long)
+  })
+
+  it('takes only the linked fills of the held match, as they were when it was chosen', async () => {
+    const open = match({ fills: [secondOrder()], other_plans: [104] })
+    const offered = matchFill({ exec_id: 'n', order_id: 'o-3' })
+    const theirs = updateMatch({ plan_id: 104, fills: [...firstOrder(true), offered], notes: null })
+    const { dialog, posts } = await show(open, [open, theirs], { post: [200, changed(104)] })
+    await user().click(await screen.findByRole('radio', { name: /#104/ }))
+    expect(dialog).toHaveTextContent('It already holds 2 other fills of this trade.')
+    const later = updateMatch({
+      plan_id: 104,
+      fills: [...firstOrder(true), matchFill({ exec_id: 'm', order_id: 'o-4', linked: true })],
+      notes: null,
+    })
+    act(() => void client.setQueryData(matchKeys.list, matchList([open, later])))
+    await user().click(button('Confirm'))
+    await screen.findByRole('heading', { name: 'Saved' })
+    expect(posts()[0]).toMatchObject({ fills: ['a', 'b', 'c'] })
+  })
+
+  it('does not overwrite an answer given elsewhere', async () => {
+    const { posts } = await show(match())
+    const phone = match({ state: 'confirmed', fills: firstOrder(true), notes: 'From the phone' })
+    act(() => void client.setQueryData(matchKeys.list, matchList([phone])))
+    expect(await screen.findByText(/changed elsewhere meanwhile/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument()
+    fireEvent.submit(entry().closest('form')!)
+    expect(posts()).toEqual([])
+  })
+
+  it('keeps what was typed when the list is read again', async () => {
+    const open = match()
+    let list: Match[] = [open]
+    await show(open, list, { post: [409, { detail: 'No.' }], list: () => list })
+    await user().type(screen.getByLabelText('Notes'), 'A long note')
+    await user().clear(entry())
+    await user().type(entry(), '101,000')
+    list = [match({ state: 'confirmed', fills: firstOrder(true), notes: 'From the phone' })]
+    await user().click(button('Confirm'))
+    await user().click(await screen.findByRole('button', { name: 'Show what is known now' }))
+    await screen.findByRole('heading', { name: 'Change this match' })
+    expect(screen.getByLabelText('Notes')).toHaveValue('From the phone\n\nA long note')
+    expect(entry().value).toBe('101,000')
+  })
+
+  describe('a proposal for a plan whose journal entry survived', () => {
+    const kept = fixturePlan({
+      journal: [
+        {
+          id: 9,
+          taken: true,
+          fill_price: 101_000,
+          exit_price: 103_500,
+          notes: null,
+          created_at: '2026-12-21T14:00:00Z',
+          from_fills: true,
+        },
+      ],
+    })
+    const open = async () => {
+      const shown = await show(match())
+      act(() => client.setQueryData(planKeys.one('101'), kept))
+      await waitFor(() => expect(entry().value).toBe('101000'))
+      return shown
+    }
+
+    it('starts from the stored prices, and says what they are', async () => {
+      const { dialog, posts } = await open()
+      expect(screen.getByLabelText('Exit price')).toHaveValue('103500')
+      expect(dialog).toHaveTextContent('Your journal says 101,000.0')
+      expect(dialog).toHaveTextContent('will be marked closed')
+      await user().click(button('Confirm'))
+      await screen.findByRole('heading', { name: 'Saved' })
+      expect(posts()[0]).toMatchObject({
+        fill_price: 101_000,
+        exit_price: 103_500,
+        exit_fills: [],
+      })
+    })
+
+    it('says so before the stored exit price goes', async () => {
+      const { dialog, posts } = await open()
+      await user().clear(screen.getByLabelText('Exit price'))
+      expect(dialog).toHaveTextContent('Confirming removes the exit price 103,500.0')
+      await user().click(button('Confirm'))
+      await screen.findByRole('heading', { name: 'Saved' })
+      expect(posts()[0]).toMatchObject({ exit_price: null })
+    })
+  })
+
+  it('offers only other choices for a plan closed by hand', async () => {
+    const open = confirmedMatch()
+    const { dialog } = await show(open)
+    act(() =>
+      client.setQueryData(
+        planKeys.one('103'),
+        fixtureTakenPlan({
+          journal: [
+            {
+              id: 9,
+              taken: true,
+              fill_price: null,
+              exit_price: 103_500,
+              notes: null,
+              created_at: '2026-12-21T14:00:00Z',
+              from_fills: false,
+            },
+          ],
+        }),
+      ),
+    )
+    await waitFor(() => expect(dialog).toHaveTextContent('already closed in its journal, by hand'))
+    expect(screen.queryByLabelText('Entry price')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save the change' })).not.toBeInTheDocument()
+    await user().click(radio('None of my plans'))
+    expect(button('Remove the match')).toBeInTheDocument()
+  })
+
+  it('knows its own save when the answer got lost', async () => {
+    const open = confirmedMatch({ other_plans: [104] })
+    let list: Match[] = [open]
+    await show(open, list, {
+      post: async () => {
+        list = [{ ...open, plan_id: 104, other_plans: [103] }]
+        return [503, { detail: 'down' }]
+      },
+      list: () => list,
+    })
+    await user().click(await screen.findByRole('radio', { name: /#104/ }))
+    await user().click(button('Save the change'))
+    expect(await screen.findByText('This was saved.')).toBeInTheDocument()
+    expect(screen.queryByText(/changed elsewhere|may have been saved/)).not.toBeInTheDocument()
+  })
+
+  it('words an order the member left out as such', async () => {
+    let list: Match[] = [twoOrders()]
+    await show(twoOrders(), list, {
+      post: async () => {
+        list = [updateMatch({ plan_id: 101, notes: null, fill_price: 101_279.16666666667 })]
+        return [200, changed(101)]
+      },
+      list: () => list,
+    })
+    await user().click(box(/0\.04 BTC/))
+    await user().click(button('Confirm'))
+    await user().click(await screen.findByRole('button', { name: 'Change this' }))
+    expect(await screen.findByText(/You left out 1 fill/)).toBeInTheDocument()
+    expect(screen.queryByText(/has arrived/)).not.toBeInTheDocument()
+    await user().click(button('Include it'))
+    expect(screen.getByRole('heading', { name: /more fills/ })).toHaveFocus()
+  })
+
+  it('marks the new fills of an order that is partly in the match', async () => {
+    const [a, b] = firstOrder()
+    await show(updateMatch({ fills: [{ ...a!, linked: true }, b!] }))
+    expect(screen.getByText('1 new fill')).toBeInTheDocument()
+    expect(screen.getAllByText('New')).toHaveLength(1)
+  })
+
+  it('ties a price error to its field', async () => {
+    await show(match())
+    await user().clear(entry())
+    await user().click(button('Confirm'))
+    expect(entry()).toHaveAccessibleDescription('Enter a price above 0')
   })
 
   it('takes Escape for itself over the bottom sheet', async () => {

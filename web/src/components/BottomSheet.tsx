@@ -92,6 +92,7 @@ function Sheet({
     >
       <motion.div
         ref={sheet}
+        data-bottom-sheet
         data-snap={snap}
         style={{ y, height: `${tallest * 100}dvh` }}
         drag="y"

@@ -1,4 +1,5 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 
 import { Button } from '@/components/ui/button'
 import { usePlan } from '@/features/plans/api'
@@ -80,6 +81,7 @@ export function PlanChoice({ own, others, suggested, decimals, choice, busy, onC
   const name = useId()
   const [shown, setShown] = useState(FIRST)
   const rest = others.length - shown
+  const options = useRef<HTMLDivElement>(null)
   const listed = [...(own === null ? [] : [own]), ...others.slice(0, shown)]
   // A newer copy of the match may no longer offer the chosen plan: what is sent is always shown.
   const plans =
@@ -87,7 +89,7 @@ export function PlanChoice({ own, others, suggested, decimals, choice, busy, onC
   return (
     <fieldset className="flex min-w-0 flex-col gap-1">
       <legend className="text-sm font-medium">Which plan?</legend>
-      <div className="mt-1 flex flex-col divide-y rounded-lg border">
+      <div ref={options} className="mt-1 flex flex-col divide-y rounded-lg border">
         {plans.map((id) => (
           <Radio
             key={id}
@@ -106,7 +108,14 @@ export function PlanChoice({ own, others, suggested, decimals, choice, busy, onC
             size="sm"
             className="h-11 justify-start md:h-8"
             aria-disabled={busy || undefined}
-            onClick={() => !busy && setShown((n) => n + MORE)}
+            onClick={() => {
+              if (busy) return
+              // The button may go away: the focus moves to the first plan it brought.
+              flushSync(() => setShown((n) => n + MORE))
+              options.current
+                ?.querySelectorAll<HTMLInputElement>('input[type=radio]')
+                [listed.length]?.focus()
+            }}
           >
             Show {Math.min(rest, MORE)} more {Math.min(rest, MORE) === 1 ? 'plan' : 'plans'}
           </Button>

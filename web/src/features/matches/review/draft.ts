@@ -2,6 +2,7 @@
  * What the member is about to confirm, worked out from the match they opened and what they ticked
  * and chose. Pure. The dialog sends exactly the fills it shows.
  */
+import { NOTES_MAX } from '@/features/plans/format'
 import type { Match, MatchFill, MatchIn } from '@/lib/matches'
 
 /** null: "none of my plans". */
@@ -73,19 +74,21 @@ export interface Draft {
 
 /**
  * The chosen plan's own stored match. A plan in `other_plans` that has one has it in this trade, so
- * its fills must be named too: the API refuses to drop them. A proposal is not stored.
+ * its fills must be named too: the API refuses to drop them. A proposal is not stored. Only the
+ * linked fills: what is merely offered to that plan was never confirmed.
  */
-function heldBy(match: Match, choice: Choice, all: readonly Match[]): Match | null {
+export function heldBy(match: Match, choice: Choice, all: readonly Match[]): Match | null {
   if (choice === null || choice === match.plan_id) return null
-  return (
-    all.find(
-      (m) =>
-        m.plan_id === choice &&
-        isStored(m) &&
-        m.instrument === match.instrument &&
-        m.side === match.side,
-    ) ?? null
+  const held = all.find(
+    (m) =>
+      m.plan_id === choice &&
+      isStored(m) &&
+      m.instrument === match.instrument &&
+      m.side === match.side,
   )
+  if (!held) return null
+  const linked = (fills: readonly MatchFill[]) => fills.filter((f) => isLinked(f, held))
+  return { ...held, fills: linked(held.fills), exit_fills: linked(held.exit_fills) }
 }
 
 function union(a: readonly MatchFill[], b: readonly MatchFill[]): MatchFill[] {
@@ -177,23 +180,99 @@ export interface Changes {
   /** The position was closed since. */
   closed: boolean
   gone: boolean
+  /** Confirmed, or its stored prices or notes changed, since: sending now would overwrite that. */
+  edited: boolean
 }
 
-const NONE: Changes = { fills: [], closed: false, gone: false }
+const NONE: Changes = { fills: [], closed: false, gone: false, edited: false }
 
 /** What the newest list says that the match the member opened does not. */
 export function changesSince(match: Match, all: readonly Match[]): Changes {
-  const shown = new Set(ids(match.fills))
+  const shown = new Map(match.fills.map((f) => [f.exec_id, f]))
   const now = all.find(
     (m) => m.plan_id === match.plan_id && m.fills.some((f) => shown.has(f.exec_id)),
   )
   // Trades without a plan are not all listed, so a missing one says nothing.
   if (!now) return match.state === 'none' ? NONE : { ...NONE, gone: true }
+  const fills = now.fills.filter((f) => !shown.has(f.exec_id))
+  const closed = match.exit_price === null && now.exit_price !== null
+  const confirmed =
+    (isStored(now) && !isStored(match)) ||
+    now.fills.some((f) => {
+      const before = shown.get(f.exec_id)
+      return isLinked(f, now) && !(before && isLinked(before, match))
+    })
+  // With other fills the averages move by themselves; with the same ones only a member moves them.
+  const repriced =
+    fills.length === 0 &&
+    now.fills.length === match.fills.length &&
+    (now.fill_price !== match.fill_price ||
+      (match.exit_price !== null && now.exit_price !== match.exit_price))
   return {
-    fills: now.fills.filter((f) => !shown.has(f.exec_id)),
-    closed: match.exit_price === null && now.exit_price !== null,
+    fills,
+    closed,
     gone: false,
+    edited: confirmed || repriced || now.notes !== match.notes,
   }
+}
+
+/**
+ * Whether the newest list shows what was sent as stored: for a save whose answer got lost. `before`:
+ * the match the member had open.
+ */
+export function wasSaved(before: Match, sent: Match, all: readonly Match[]): boolean {
+  const fills = new Set(ids(sent.fills))
+  // Without a plan there is nothing to find: only that a stored match is gone says anything.
+  if (sent.plan_id === null) {
+    return isStored(before) && !all.some((m) => isStored(m) && shares(m, fills))
+  }
+  return all.some(
+    (m) =>
+      m.plan_id === sent.plan_id &&
+      isStored(m) &&
+      sent.fills.every((f) => m.fills.some((g) => g.exec_id === f.exec_id && isLinked(g, m))) &&
+      m.notes === sent.notes &&
+      m.fill_price === sent.fill_price &&
+      m.exit_price === sent.exit_price,
+  )
+}
+
+export interface TypedNotes {
+  text: string
+  /** The choice and that plan's stored notes when this was typed. */
+  from: Choice | undefined
+  theirs: string
+}
+
+/**
+ * What the notes field holds, and the chosen plan's stored notes that confirming would replace
+ * unseen. `theirs`: those stored notes ('' without). Both texts are kept where they fit.
+ */
+export function notesFor(
+  match: Match,
+  choice: Choice,
+  theirs: string,
+  typed: TypedNotes | undefined,
+): { text: string; replaced: string | null } {
+  const own = choice === match.plan_id
+  const asTyped = typed !== undefined && typed.from === choice && typed.theirs === theirs
+  let text: string
+  if (asTyped) text = typed.text
+  else if (own && !typed) text = theirs
+  else {
+    let mine = typed ? typed.text : (match.notes ?? '')
+    // Another plan's notes, put before the member's own, do not travel on.
+    if (typed && typed.from !== match.plan_id && typed.theirs) {
+      const prefix = `${typed.theirs}\n\n`
+      if (mine.startsWith(prefix)) mine = mine.slice(prefix.length)
+    }
+    const both = `${theirs}\n\n${mine}`
+    if (!theirs || mine.includes(theirs)) text = mine
+    else if (!mine) text = theirs
+    else text = both.length <= NOTES_MAX ? both : mine
+  }
+  const seen = own && (asTyped || !typed)
+  return { text, replaced: theirs && !seen && !text.includes(theirs) ? theirs : null }
 }
 
 /** The match as it was just stored: "Change this" starts from here. */

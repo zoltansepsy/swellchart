@@ -83,7 +83,7 @@ describe('draftFor', () => {
     const opened = match({ plan_id: 101, fills: [secondOrder(), firstOrder()[0]!] })
     const theirs = confirmedMatch({ plan_id: 104, fills: [...firstOrder(true)] })
     const d = draftFor(opened, 104, none, [opened, theirs])
-    expect(d.held).toBe(theirs)
+    expect(d.held).toEqual(theirs)
     expect(ids(d.entry)).toEqual(['a', 'b', 'c'])
     expect(d.fillPrice).toBeCloseTo(101_279.1667, 3)
   })
