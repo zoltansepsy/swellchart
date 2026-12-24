@@ -12,13 +12,28 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Minimum relative likelihood 5%.** The best count always has at least that, so the limit can always be met. It drops only
   shown counts well behind the leader. Stored values stay. `test_plan_limits.py` fails when a default can't be met.
 - **Opposing is a share.** The likelihood of the parent timeframe's counts whose next move is against the plan is added up; above
-  50% the plan is counter-trend. This departs from the spec's single scenario, which could never hold 50%. On 21 plans
-  the share was 0–13% or 88–100%, so the exact limit hardly matters. Counter-trend plans stay off by default.
-- **One plan per trade.** Neighbouring counts proposed the same trade up to four times. A plan is not made when another count's
-  plan has the same timeframe, setup, side and entry kind, and entry and stop within a quarter of the smaller stop distance,
-  for twice that plan's waiting time. A plan that ended because its count went away does not block.
+  50% the plan is counter-trend. This departs from the spec's single scenario, which could never hold 50%. The 50% is the
+  spec's own number, "more than half" on this scale; the results do not choose it. Of the 86 plans of 2018–2024 (before the
+  one-per-trade rule) 24, 22, 12, 9, 5 and 14 had a share of 0–15%, 15–35%, 35–50%, 50–65%, 65–85% and 85–100%, so moving
+  the limit does change which plans are made. Only 13 of them closed: too few for a verdict. Counter-trend plans stay off by
+  default.
+- **One plan per trade.** Neighbouring counts proposed the same trade up to four times. A plan is not made when the member
+  has one on the same instrument and timeframe, with the same side and entry kind, and entry and stop within a quarter of
+  the smaller stop distance. The setup's name does not count: one count's end of a correction can be the same order as
+  another's wave 3. When two counts of one bar offer it, the better ranked one gets the plan. Triangle thrusts keep their
+  own rule, by the B–D line.
+  - A taken plan blocks for as long as it is taken.
+  - A closed plan does not block when its journal's exit price is at or beyond its stop (long: at or below it, short: at or
+    above it). The exit of a match with the account's fills comes before one typed by hand, then the newest. An exit a
+    little better than the stop counts as another way out.
+  - Any other plan, closed another way or not at all, blocks for twice its waiting time. One that ended because its count
+    went away does not block.
+  - The same count's own plan of the same setup still blocks until it expires, as before.
+- **The backtest differs here.** It takes no plans, and it simulates them only after the replay, so a filled trade that is
+  still open after twice the waiting time can be planned a second time there. Knowing that during the replay would mean
+  following every order on the 1m bars while replaying: not done.
 - **End of correction has a limit entry**, at 0.618 of lower-degree wave 1. The stop order beyond that wave risks more than its first
-  target pays, always, so the setup could never pass. The limit is unproven until the next backtest.
+  target pays, on the linear scale always, so the setup could never pass there. The limit is unproven until the next backtest.
 - **Known limits, unchanged for lack of evidence:** the wave 3 stop entry and most wave 5 setups cannot reach 2.0 to the
   first target; setups come from the five best counts, though the fifth and sixth often tie; most unfilled orders wait all
   20 bars.

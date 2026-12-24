@@ -137,7 +137,8 @@ The relative likelihood is a count's share among the up to 20 stored counts of i
 average one has 5%: that is the default minimum for a plan. A plan is left out when more than half
 of the next higher timeframe's likelihood points the other way (the shares of those counts added
 up), unless counter-trend plans are on. Counts that propose nearly the same entry and stop give one
-plan. The step's log line says how many setups were refused, and why.
+plan, and a taken plan blocks that trade until it is closed. The step's log line counts, by reason,
+the setups that became no plan, once per member (once per bar for `no_basis` and `no_follower`).
 
 A triangle thrust plan's entry is a stop order on the triangle's B–D line, so it moves with every
 bar of the plan's timeframe: `GET /plans` gives the level of the current bar and
