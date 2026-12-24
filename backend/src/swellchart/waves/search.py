@@ -178,21 +178,34 @@ def _suffix_extremes(pivots: Sequence[Pivot]) -> list[tuple[float, Pivot]]:
 
 
 def select_anchors(
-    levels: Mapping[Sensitivity, LevelInput], max_anchors: int
+    levels: Mapping[Sensitivity, LevelInput], max_anchors: int, recent_per_level: int = 0
 ) -> dict[Sensitivity, tuple[Pivot, ...]]:
-    """At most `max_anchors` start pivots across both proposal levels: suffix extremes ranked by
-    significance (spec: Search step 1). Each level gets those that are among its own pivots."""
+    """At most `max_anchors` start pivots across both proposal levels (spec: Search step 1), all of
+    them suffix extremes. First each level's `recent_per_level` newest ones, its last pivot aside,
+    taken in rounds (newest coarse, newest medium, second coarse, ...); the places left go by
+    significance. Each level gets the chosen pivots that are among its own."""
     pool: dict[tuple[datetime, PivotKind], tuple[float, Pivot]] = {}
+    newest: list[list[tuple[datetime, PivotKind]]] = []
     for sens, _ in PROPOSERS:
         level = levels.get(sens)
         if level is None:
             continue
-        for sig, p in _suffix_extremes(level.pivots):
+        extremes = _suffix_extremes(level.pivots)  # newest first; the last pivot always leads
+        for sig, p in extremes:
             key = (p.ts, p.kind)
             if key not in pool or pool[key][0] < sig:
                 pool[key] = (sig, p)
+        newest.append([(p.ts, p.kind) for _, p in extremes[1 : 1 + recent_per_level]])
+    chosen: set[tuple[datetime, PivotKind]] = set()
+    for nth in range(recent_per_level):
+        for keys in newest:
+            if nth < len(keys) and len(chosen) < max_anchors:
+                chosen.add(keys[nth])
     ranked = sorted(pool.items(), key=lambda kv: (-kv[1][0], kv[0][0], kv[0][1].value))
-    chosen = {key for key, _ in ranked[:max_anchors]}
+    for key, _ in ranked:
+        if len(chosen) >= max_anchors:
+            break
+        chosen.add(key)
     out: dict[Sensitivity, tuple[Pivot, ...]] = {}
     for sens, _ in PROPOSERS:
         level = levels.get(sens)

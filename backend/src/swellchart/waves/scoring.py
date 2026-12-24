@@ -3,6 +3,7 @@ and Guideline scores)."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,11 +19,16 @@ from swellchart.waves.subwaves import SubwaveChecker, SubwaveStatus
 
 # The score of no evidence: the prior the weighted mean is shrunk toward.
 NEUTRAL_SCORE = 0.5
+# Finer legs in a count's largest wave: a correct count's waves hold up to about 23 (measured on the
+# acceptance rigs); from 55 on the count is at least one degree too large for its timeframe.
+OVERSIZED_FROM = 25
+OVERSIZED_FULL = 55
 
 
 class Penalty(StrEnum):
     RUNNING_FLAT = "running_flat"
     UNRESOLVED_SUBWAVES = "unresolved_subwaves"
+    OVERSIZED_WAVE = "oversized_wave"
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +47,17 @@ class Evaluation:
     count: WaveCount
     validation: Validation
     score: Score | None  # None when rejected
+
+
+def oversized(validation: Validation) -> float:
+    """0..1: how far the largest wave, the one in progress included, is too big for its degree."""
+    legs = [c.legs for c in validation.subwaves if c is not None]
+    if validation.open_legs is not None:
+        legs.append(validation.open_legs)
+    most = max(legs, default=1)
+    if most <= OVERSIZED_FROM:
+        return 0.0
+    return min(1.0, math.log(most / OVERSIZED_FROM) / math.log(OVERSIZED_FULL / OVERSIZED_FROM))
 
 
 def score(
@@ -71,6 +88,8 @@ def score(
             penalties[Penalty.UNRESOLVED_SUBWAVES] = (
                 settings.unresolved_subwave_penalty * unresolved / len(complete)
             )
+    if settings.oversized_wave_penalty > 0 and (excess := oversized(validation)) > 0:
+        penalties[Penalty.OVERSIZED_WAVE] = settings.oversized_wave_penalty * excess
     return combine(breakdown, penalties, settings)
 
 

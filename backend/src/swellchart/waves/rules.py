@@ -101,6 +101,8 @@ class Validation:
     # A leading diagonal's waves 1, 3 and 5: the variant read (FIVE: 5-3-5-3-5, THREE: 3-3-3-3-3);
     # None for other patterns and while no odd wave is complete.
     diagonal_subwaves: Structure | None = None
+    # Finer legs inside the wave in progress; None without one, or while size is not scored.
+    open_legs: int | None = None
 
     @property
     def accepted(self) -> bool:
@@ -592,9 +594,12 @@ def validate(
     results: list[RuleResult] = [_shape(count, g)]
     checks: list[SubwaveCheck | None] = [None] * k
     diagonal_subwaves: Structure | None = None
+    open_legs: int | None = None
 
     def done() -> Validation:
-        return Validation(tuple(results), tuple(checks), variant, truncated, diagonal_subwaves)
+        return Validation(
+            tuple(results), tuple(checks), variant, truncated, diagonal_subwaves, open_legs
+        )
 
     if first_failure and results[-1].status is RuleStatus.FAIL:
         return done()
@@ -644,4 +649,6 @@ def validate(
 
     if count.pattern is Pattern.IMPULSE and k == 5:
         results.append(_truncation(count, g, checks[4]))
+    if count.last_in_progress and settings.oversized_wave_penalty > 0:
+        open_legs = checker.legs(count.points[-2], count.points[-1])
     return done()
