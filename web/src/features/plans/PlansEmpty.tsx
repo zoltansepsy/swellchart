@@ -37,7 +37,8 @@ export function PlansEmpty({
           </Button>
         }
       >
-        {note?.text ?? 'Plans are sized from your equity, and none are made without it.'}
+        {note?.text ??
+          'Plans are sized from your equity, and are made only for members who follow BTCUSDT on Binance spot or the Bybit perpetual.'}
       </EmptyState>
     )
   }

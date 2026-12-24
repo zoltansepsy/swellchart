@@ -36,8 +36,11 @@ describe('whyNoPlans', () => {
     })
   })
 
-  it('is waiting when a count reaches the minimum exactly', () => {
-    expect(whyNoPlans({ ...input, summary: summaryWithBest(0.05) })).toEqual(waiting)
+  // Above the share every best count has, so the counts are really compared.
+  it.each([0.084, 0.084 - 1e-12])('is waiting when the best count, %s, reaches it', (best) => {
+    const risk = { ...userDefaults.risk, min_relative_confidence: 0.084 }
+    const summary = summaryWithBest(best)
+    expect(whyNoPlans({ ...input, risk, summary })).toEqual({ ...waiting, minimum: 0.084 })
   })
 
   const high = { ...userDefaults.risk, min_relative_confidence: 0.35 }

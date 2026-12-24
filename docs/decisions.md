@@ -69,8 +69,8 @@ In the web app:
 - **The empty Open list says why**, from what is already served: no market with plans followed, a minimum above every current
   count, or else waiting, with the member's own filters. A minimum up to one count in `waves.stored_per_timeframe` (the
   default) is met by the best count, so the counts are not asked for. Only the title shows while the settings and the
-  followed list are read, so that no text or button changes under the pointer. A member who follows is not told to
-  follow when something else could not be read. No new route.
+  followed list are read, so that no text or button changes under the pointer. No state tells a member who follows to
+  follow, unless the shared settings could not be read. No new route.
 - **The hint under the minimum says how many of 100 counts had it when first shown**, from the 840 counts of 2018 to
   2024. The planner reads the likelihood when a setup appears, by which time it can be higher, so it promises nothing.
   The table is fixed in the web app; a new scoring or temperature has to replace it.

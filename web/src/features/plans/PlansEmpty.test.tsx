@@ -117,6 +117,19 @@ describe('the empty Open view', () => {
     expect(screen.queryByText(/Plans appear|A plan appears/)).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['settings', 'GET /settings', settingsKeys.mine],
+    ['shared settings', 'GET /analysis-settings', settingsKeys.analysis],
+    ['followed list', 'GET /watchlist', queryKeys.watchlist],
+  ])('shows only the title while the %s alone is read', async (_, request, queryKey) => {
+    const calls = fakeApi({ [request]: forever })
+    showAsking([[...queryKey]], {})
+    await settle()
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([request])
+    expect(screen.getByRole('heading', { name: 'No trade plans yet' })).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+
   it('says to follow only when it cannot tell whether a market is followed', async () => {
     fakeApi({ 'GET /watchlist': [500] })
     showAsking([[...queryKeys.watchlist]], {})
