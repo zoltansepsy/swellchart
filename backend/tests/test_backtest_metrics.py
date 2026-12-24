@@ -220,6 +220,12 @@ def test_the_report_groups_in_enum_order_and_leaves_empty_groups_out() -> None:
     assert [c["year"] for c in report["chunks"]] == [2024, 2025]
 
 
+def test_the_default_buckets_split_likelihoods_the_engine_gives() -> None:
+    bounds = AnalysisSettings().backtest.confidence_buckets
+    assert bucket_label(0.055, bounds) == "0.05-0.06"
+    assert bucket_label(0.12, bounds) == "0.1-0.15"
+
+
 def test_the_setups_are_added_up_over_the_years() -> None:
     def report(*summaries: dict[str, object]) -> Any:
         chunks = [

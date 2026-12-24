@@ -23,7 +23,7 @@ from swellchart.calibration.model import Bin, Observation, Reliability
 from swellchart.data.timeframes import ORDER
 from swellchart.domain import CountResolution, TradeOutcome
 
-BINS = 20  # 0.05 wide
+BINS = 50  # 0.02 wide
 
 
 def plan_observations(
@@ -89,7 +89,8 @@ def count_observations(
 
 
 def bins(observations: Sequence[Observation]) -> list[Bin]:
-    """0.05 wide; a value on an edge belongs to the bin above it. Empty bins are left out."""
+    """0.02 wide: likelihoods sit mostly between 0.04 and 0.1. A value on an edge belongs to the
+    bin above it. Empty bins are left out."""
     found: dict[int, list[Observation]] = {}
     for o in observations:
         found.setdefault(min(BINS - 1, int(o.confidence * BINS + 1e-9)), []).append(o)

@@ -138,12 +138,12 @@ def test_reliability_agrees_with_the_report() -> None:
 
 
 def test_bin_edges() -> None:
-    data = [observation(c, c > 0.5) for c in (0.0, 0.05, 0.0999, 1.0)]
+    data = [observation(c, c > 0.5) for c in (0.0, 0.04, 0.0599, 1.0)]
     found = reliability(*(data, count_observations([])[1]))
     assert [(b.low, b.high, b.n, b.hits) for b in found.bins] == [
-        (0.0, 0.05, 1, 0),
-        (0.05, 0.1, 2, 0),
-        (0.95, 1.0, 1, 1),
+        (0.0, 0.02, 1, 0),
+        (0.04, 0.06, 2, 0),
+        (0.98, 1.0, 1, 1),
     ]
     assert list(found.by_timeframe) == [Timeframe.H1]
 
