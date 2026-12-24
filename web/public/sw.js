@@ -5,7 +5,7 @@
 // To retire it, deploy a sw.js that unregisters itself.
 
 const CACHE = 'swellchart-shell-v1'
-const MAX_ASSETS = 60
+const MAX_ASSETS = 150
 
 /** 'shell' | 'asset' | null. Only these two are ever cached. */
 function cacheRule(request, origin) {

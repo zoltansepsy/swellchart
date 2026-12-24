@@ -158,14 +158,14 @@ describe('service worker', () => {
     expect(sw.caches.stores.get('swellchart-shell-v1')?.size ?? 0).toBe(0)
   })
 
-  it('keeps at most 60 assets, dropping the oldest', async () => {
-    for (let i = 0; i < 65; i++) {
+  it('keeps at most 150 assets, dropping the oldest', async () => {
+    for (let i = 0; i < 155; i++) {
       sw.fetchMock.mockResolvedValue(okResponse(String(i)))
       await sw.fetchEvent(req(`/assets/chunk-${i}.js`))
     }
     const kept = [...sw.caches.stores.get('swellchart-shell-v1')!.keys()]
-    expect(kept).toHaveLength(60)
+    expect(kept).toHaveLength(150)
     expect(kept[0]).toBe(`${ORIGIN}/assets/chunk-5.js`)
-    expect(kept.at(-1)).toBe(`${ORIGIN}/assets/chunk-64.js`)
+    expect(kept.at(-1)).toBe(`${ORIGIN}/assets/chunk-154.js`)
   })
 })
