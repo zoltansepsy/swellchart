@@ -1,4 +1,5 @@
 import { useCopilot } from '@/stores/copilot'
+import { useJournalDrafts } from '@/stores/journalDrafts'
 import { useLive } from '@/stores/live'
 import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
@@ -8,6 +9,7 @@ export function resetUserScopedState() {
   useLive.getState().reset()
   useCopilot.getState().reset()
   useMatchReview.getState().close()
+  useJournalDrafts.getState().reset()
   useUi.getState().clearSelection()
   useUi.setState({
     scenarioOrder: [],
