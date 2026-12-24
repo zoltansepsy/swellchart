@@ -5,6 +5,7 @@ import { planListQuery } from '@/features/plans/filters'
 import { PlansScreen } from '@/features/plans/PlansScreen'
 import { ApiError } from '@/lib/api'
 import { resetStores } from '@/test/fixtures'
+import { closedMatch, match, seedMatches } from '@/test/matchFixtures'
 import {
   fixturePlan,
   fixturePortfolio,
@@ -48,6 +49,17 @@ export const Default = meta.story({
 export const GuardWarning = meta.story({
   render: () => (
     <Screen seed={(c) => seedPlanQueries(c, { plans: PLANS(), portfolio: GUARD_PORTFOLIO })} />
+  ),
+})
+
+export const ToConfirm = meta.story({
+  render: () => (
+    <Screen
+      seed={(c) => {
+        seedPlanQueries(c, { plans: PLANS() })
+        seedMatches(c, [match(), closedMatch()])
+      }}
+    />
   ),
 })
 

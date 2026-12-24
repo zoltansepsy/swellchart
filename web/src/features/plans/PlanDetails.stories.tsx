@@ -1,4 +1,5 @@
 import { withFigure } from '@/test/calibrationFixtures'
+import type { Match } from '@/lib/matches'
 import type { Plan } from '@/lib/plans'
 import { PlanCard } from '@/features/plans/PlanCard'
 import { PlanDetails } from '@/features/plans/PlanDetails'
@@ -13,13 +14,19 @@ import {
   fixtureThrustPlan,
   seedPlanQueries,
 } from '@/test/planFixtures'
+import { seedMatches, updateMatch } from '@/test/matchFixtures'
 import { Providers } from '@/test/Providers'
 import preview from '../../../.storybook/preview'
 
 /** The inspector's width. */
-function Frame({ plan, form }: { plan?: Plan; form?: boolean }) {
+function Frame({ plan, form, matches }: { plan?: Plan; form?: boolean; matches?: Match[] }) {
   return (
-    <Providers seed={(c) => seedPlanQueries(c, plan ? { plans: [plan] } : { plans: [] })}>
+    <Providers
+      seed={(c) => {
+        seedPlanQueries(c, plan ? { plans: [plan] } : { plans: [] })
+        if (matches) seedMatches(c, matches)
+      }}
+    >
       <div className="w-80 rounded-lg border bg-card p-2 text-card-foreground">
         {plan && form ? (
           <PlanCard variant="panel" plan={plan} initialAction="take" />
@@ -49,4 +56,18 @@ export const ThrustArmed = meta.story({ render: () => <Frame plan={fixtureArmedT
 export const NotFound = meta.story({ render: () => <Frame /> })
 export const Calibrated = meta.story({
   render: () => <Frame plan={withFigure(fixturePlan())} />,
+})
+
+/** A taken plan with more Bybit fills than its match holds. */
+export const Matched = meta.story({
+  render: () => {
+    const taken = fixtureTakenPlan()
+    const [first, ...rest] = taken.journal
+    return (
+      <Frame
+        plan={{ ...taken, journal: [{ ...first!, from_fills: true }, ...rest] }}
+        matches={[updateMatch()]}
+      />
+    )
+  },
 })

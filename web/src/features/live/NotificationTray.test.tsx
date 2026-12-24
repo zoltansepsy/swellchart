@@ -4,8 +4,10 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { NotificationTray } from '@/features/live/NotificationTray'
 import { events, resetStores } from '@/test/fixtures'
+import { match, seedMatches } from '@/test/matchFixtures'
 import { Providers } from '@/test/Providers'
 import { useLive } from '@/stores/live'
+import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
 
 beforeEach(resetStores)
@@ -69,5 +71,54 @@ describe('NotificationTray', () => {
     tray()
     await userEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
     expect(screen.getByRole('heading', { name: 'Nothing new' })).toBeInTheDocument()
+  })
+})
+
+describe('NotificationTray: trades to confirm', () => {
+  const five = [101, 102, 103, 104, 105].map((id) => match({ plan_id: id }))
+  const withMatches = (matches = [match()]) =>
+    render(
+      <Providers seed={(c) => seedMatches(c, matches)}>
+        <NotificationTray />
+      </Providers>,
+    )
+
+  it.each<[number, number, string]>([
+    [1, 0, 'Notifications, 1 trade to confirm'],
+    [2, 1, 'Notifications, 2 trades to confirm, 1 unread'],
+  ])('counts %s trades and %s events in the label', async (trades, unread, label) => {
+    for (const row of events.slice(0, unread)) useLive.getState().receive(row)
+    withMatches(five.slice(0, trades))
+    const bell = await screen.findByRole('button', { name: label })
+    expect(bell).toHaveTextContent(String(trades + unread))
+  })
+
+  it('shows at most three rows and a link to the rest, and opening it clears nothing', async () => {
+    withMatches([...five, match({ plan_id: 106, state: 'confirmed' })])
+    await userEvent.click(await screen.findByRole('button', { name: /5 trades/ }))
+    const group = screen.getByRole('region', { name: 'Trades to confirm' })
+    expect(within(group).getAllByRole('button')).toHaveLength(3)
+    expect(within(group).getByRole('link', { name: 'All 5 on the Plans screen' })).toHaveAttribute(
+      'href',
+      '/plans',
+    )
+    expect(screen.queryByText('Nothing new')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Notifications, 5 trades to confirm', hidden: true }),
+    ).toBeInTheDocument()
+  })
+
+  it('opens the dialog from a row and closes', async () => {
+    withMatches()
+    await userEvent.click(await screen.findByRole('button', { name: /to confirm/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Is this your plan #101/ }))
+    expect(useMatchReview.getState().match?.plan_id).toBe(101)
+    expect(screen.queryByRole('region', { name: 'Trades to confirm' })).not.toBeInTheDocument()
+  })
+
+  it('says nothing new only when there is neither', async () => {
+    withMatches([])
+    await userEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
+    expect(screen.getByText('Nothing new')).toBeInTheDocument()
   })
 })

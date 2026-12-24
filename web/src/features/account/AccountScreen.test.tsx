@@ -54,6 +54,24 @@ describe('without a connected account', () => {
 })
 
 describe('with a connected account', () => {
+  it('says which plan a fill belongs to, or that it has none', async () => {
+    show({
+      fills: {
+        executions: [
+          fill({ exec_id: 'planned', trade_plan_id: 17 }),
+          fill({ exec_id: 'none', no_plan: true }),
+          fill({ exec_id: 'open' }),
+        ],
+        next: null,
+      },
+    })
+    expect(await screen.findByRole('link', { name: 'Plan #17' })).toHaveAttribute(
+      'href',
+      '/plans?plan=17',
+    )
+    expect(screen.getAllByText('No plan')).toHaveLength(1)
+  })
+
   it('shows every section and the age of the last sync', async () => {
     show()
     expect(await screen.findByText(/Last full sync/)).toHaveTextContent('2 min ago')

@@ -1,3 +1,5 @@
+import { Link } from 'react-router'
+
 import { Button } from '@/components/ui/button'
 import {
   Table,
@@ -36,6 +38,13 @@ function Row({
       <TableCell>
         {f.symbol}
         <span className={small}>{f.side === 'buy' ? 'Buy' : 'Sell'}</span>
+        {f.trade_plan_id !== null ? (
+          <Link to={`/plans?plan=${f.trade_plan_id}`} className={`${small} underline`}>
+            Plan #{f.trade_plan_id}
+          </Link>
+        ) : (
+          f.no_plan && <span className={small}>No plan</span>
+        )}
       </TableCell>
       <TableCell className="text-right">
         <span className="price">{priceText(f.price, f.instrument, instruments)}</span>

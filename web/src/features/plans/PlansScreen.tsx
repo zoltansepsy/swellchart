@@ -20,6 +20,7 @@ import {
 import { PlanCard } from '@/features/plans/PlanCard'
 import { PlansEmpty } from '@/features/plans/PlansEmpty'
 import { PortfolioBanner } from '@/features/plans/PortfolioBanner'
+import { TradesToConfirm } from '@/features/plans/TradesToConfirm'
 import type { Plan } from '@/lib/plans'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
@@ -168,6 +169,7 @@ export function PlansScreen() {
         </p>
 
         {page && <PortfolioBanner portfolio={page.portfolio} hasPlans={page.plans.length > 0} />}
+        <TradesToConfirm />
 
         <QueryStates
           query={query}

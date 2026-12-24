@@ -1,5 +1,8 @@
+import type { ComponentProps } from 'react'
+
 import preview from '../../../.storybook/preview'
 import { events, resetStores } from '@/test/fixtures'
+import { closedMatch, match, seedMatches } from '@/test/matchFixtures'
 import { Providers } from '@/test/Providers'
 import { useLive } from '@/stores/live'
 import { NotificationTray } from './NotificationTray'
@@ -10,8 +13,8 @@ const meta = preview.meta({
   tags: ['autodocs'],
   beforeEach: resetStores,
   decorators: [
-    (Story) => (
-      <Providers>
+    (Story, { parameters }) => (
+      <Providers seed={parameters.seed as ProvidersSeed}>
         <div className="flex min-h-96 justify-end">
           <Story />
         </div>
@@ -19,6 +22,8 @@ const meta = preview.meta({
     ),
   ],
 })
+
+type ProvidersSeed = ComponentProps<typeof Providers>['seed']
 
 const seed = () => {
   resetStores()
@@ -31,5 +36,19 @@ export const Open = meta.story({
   args: { defaultOpen: true },
   beforeEach: () => {
     seed()
+  },
+})
+
+export const ToConfirm = meta.story({
+  args: { defaultOpen: true },
+  beforeEach: seed,
+  parameters: {
+    seed: ((c) =>
+      seedMatches(c, [
+        match(),
+        closedMatch(),
+        match({ plan_id: 104, side: 'short' }),
+        match({ plan_id: 105 }),
+      ])) satisfies ProvidersSeed,
   },
 })
