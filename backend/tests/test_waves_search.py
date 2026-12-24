@@ -4,14 +4,17 @@ import logging
 import math
 import random
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
 
-from swellchart.domain import Direction, Pattern, PivotKind, Sensitivity
+from swellchart.domain import Direction, Guideline, Pattern, PivotKind, Sensitivity
 from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
-from swellchart.waves.scoring import Penalty
+from swellchart.waves.model import Structure
+from swellchart.waves.rules import validate
+from swellchart.waves.scoring import Evaluation, Penalty, combine, oversized
 from swellchart.waves.search import (
     FAMILY,
     Candidate,
@@ -25,9 +28,9 @@ from swellchart.waves.search import (
     select_anchors,
     softmax,
 )
-from swellchart.waves.subwaves import SubwaveChecker
+from swellchart.waves.subwaves import SubwaveCheck, SubwaveChecker, SubwaveStatus
 from tests.scenario_fakes import INSTRUMENT, level, pivots, search_input
-from tests.wave_fakes import ALL_FAMILIES
+from tests.wave_fakes import ALL_FAMILIES, wave_count
 
 S = ALL_FAMILIES
 COARSE, MEDIUM, FINE = Sensitivity.COARSE, Sensitivity.MEDIUM, Sensitivity.FINE
@@ -353,6 +356,64 @@ def test_coarse_wins_a_tie() -> None:
     medium = replace(base, sensitivity=MEDIUM)
     out = merge_duplicates([medium, base], STEP, 0.01)
     assert [c.sensitivity for c in out] == [base.sensitivity]
+
+
+def triangle_twins(weight: float) -> tuple[Candidate, Candidate]:
+    """One finished triangle as the medium level reads it, with legs enough for the full size
+    penalty and a wave E that fits badly, and the coarse level's reading with wave E still open:
+    fewer legs on its coarser pivots, and the better guideline score."""
+    s = ALL_FAMILIES.model_copy(update={"oversized_wave_penalty": weight})
+    base = candidates_for([100, 120, 108, 130])[0]
+    prices = [100.0, 200, 130, 180, 145, 170]
+    out = []
+    for sens, open_e, fit, legs in (
+        (MEDIUM, False, 0.2, (31, 55, 25, 13, 3)),
+        (COARSE, True, 0.9, (7, 13, 7, 3)),
+    ):
+        count = wave_count(Pattern.CONTRACTING_TRIANGLE, prices, in_progress=open_e)
+        waves = [SubwaveCheck(Structure.THREE, n, SubwaveStatus.UNRESOLVED, None) for n in legs]
+        validation = replace(
+            validate(count, s),
+            subwaves=(*waves, *([None] * (5 - len(waves)))),
+            open_legs=3 if open_e and weight else None,
+        )
+        penalties = {Penalty.OVERSIZED_WAVE: weight * oversized(validation)}
+        got = combine(
+            {Guideline.TRIANGLE_LEGS: fit},
+            {k: v for k, v in penalties.items() if v > 0},
+            s,
+        )
+        evaluation = Evaluation(count, validation, got)
+        out.append(
+            replace(base, sensitivity=sens, count=count, evaluation=evaluation, score=got.value)
+        )
+    return out[0], out[1]
+
+
+def test_a_finished_triangle_keeps_its_own_size_penalty_under_its_twins_score() -> None:
+    done, running = triangle_twins(0.3)
+    own, theirs = done.evaluation.score, running.evaluation.score
+    assert own is not None
+    assert theirs is not None
+    assert own.penalties == {Penalty.OVERSIZED_WAVE: pytest.approx(0.3)}
+    assert not theirs.penalties
+    (kept,) = merge_duplicates([done, running], STEP, 0.01)
+    assert kept.count == done.count
+    got = kept.evaluation.score
+    assert got is not None
+    assert got.breakdown == theirs.breakdown
+    assert got.penalties == own.penalties
+    assert kept.score == got.value == pytest.approx(theirs.value - 0.3)
+    # The stored breakdown still adds up to the score.
+    assert combine(got.breakdown, got.penalties, ALL_FAMILIES).value == pytest.approx(kept.score)
+
+
+def test_at_weight_zero_a_finished_triangle_takes_its_twins_score_as_before() -> None:
+    done, running = triangle_twins(0.0)
+    (kept,) = merge_duplicates([done, running], STEP, 0.01)
+    assert kept.count == done.count
+    assert kept.evaluation.score == running.evaluation.score
+    assert kept.score == running.score
 
 
 def test_softmax_sums_to_one_and_follows_the_temperature() -> None:

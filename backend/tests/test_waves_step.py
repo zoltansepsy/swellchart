@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -197,6 +197,14 @@ OLD: dict[str, Any] = {"recent_anchors_per_level": 0, "oversized_wave_penalty": 
 SMALLER: dict[str, Any] = {"recent_anchors_per_level": 3, "oversized_wave_penalty": 0.3}
 
 
+BY_SIZE_SCORED: dict[str, Any] = {**SMALLER, "recent_anchors_per_level": 0}
+
+
+def anchors_of(rig: WaveRig) -> dict[Sensitivity, tuple[datetime, ...]]:
+    levels = rig.scenarios.states[(INSTRUMENT.id, H1)].levels
+    return {sens: level.anchors for sens, level in levels.items()}
+
+
 def test_a_new_medium_pivot_restarts_the_search_with_recent_anchors() -> None:
     """The pivot before the new one becomes a recent turn, so the anchors change."""
     rows = make_rows(seed=3, bars=360)
@@ -234,16 +242,21 @@ def test_extending_the_search_equals_starting_over_at_every_bar() -> None:
     config = wave_settings(**SMALLER)
     rig = WaveRig(rows, config=config)
     rig.run(299)
-    extended = penalised = 0
+    extended = penalised = recent_mattered = 0
     for i in range(300, 330):
         result = rig.run(i)
         if result.ran != "searched":
             continue
         fresh = WaveRig(rows[: i + 1], config=config).run(i)
         assert read_counts(result) == read_counts(fresh), f"bar {i}: {result.reason}"
-        extended += not result.restarted
+        if not result.restarted:
+            extended += 1
+            by_size = WaveRig(rows[: i + 1], config=wave_settings(**BY_SIZE_SCORED))
+            by_size.run(i)
+            recent_mattered += anchors_of(rig) != anchors_of(by_size)
         penalised += any("penalty_oversized_wave" in s.breakdown for s in result.scenarios)
     assert extended  # else nothing was compared but two fresh searches
+    assert recent_mattered  # a search was extended from anchors that size alone would not give
     assert penalised
 
 
