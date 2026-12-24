@@ -259,7 +259,7 @@ def test_per_month_figures_use_the_covered_time_only_and_the_holes_are_reported(
     assert everything["plans_per_month"] == pytest.approx(2 / (62 / 30.436875))
     # The unknown plan is counted and left out of expectancy.
     assert (everything["plans"], everything["unknown"], everything["expectancy_r"]) == (2, 1, -1)
-    assert report["plans"]["by_confidence"]["0.5-0.65"]["plans"] == 2
+    assert report["plans"]["by_confidence"][">=0.15"]["plans"] == 2
     (only,) = report["coverage"]
     assert (only["months_in_range"], only["months_with_data"]) == (12, 2)
     assert only["missing_months"][:2] == ["2024-02", "2024-04"]

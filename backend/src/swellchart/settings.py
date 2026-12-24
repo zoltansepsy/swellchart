@@ -81,8 +81,11 @@ class RiskSettings(_Section):
     stop_buffer_atr_multiple: float = Field(default=0.25, ge=0)
     stop_buffer_min_pct: float = Field(default=0.001, ge=0)
     min_reward_to_risk: float = Field(default=2.0, gt=0)
-    min_relative_confidence: float = Field(default=0.35, ge=0, le=1)  # calibrate
-    max_opposing_confidence: float = Field(default=0.5, ge=0, le=1)
+    # A share of the timeframe's stored counts: 20 counts share 1.0, so an average one has 0.05 and
+    # the best is never below that. `tests/test_plan_limits.py` fails if the default can't be met.
+    min_relative_confidence: float = Field(default=0.05, ge=0, le=1)  # calibrate
+    # The share of the parent timeframe's likelihood whose next move opposes the plan.
+    max_opposing_confidence: float = Field(default=0.5, ge=0, le=1)  # calibrate
     fee_per_side: float = Field(default=0.0005, ge=0)
     slippage: float = Field(default=0.0002, ge=0)
     margin_mode: Literal["isolated"] = "isolated"
@@ -91,8 +94,8 @@ class RiskSettings(_Section):
     # A plan that is proposed or armed expires after this many bars of its timeframe (spec:
     # Management hints, "after a set number of bars").
     plan_expiry_bars: int = Field(default=20, ge=1, le=1000)
-    # A plan opposing a parent-timeframe count above max_opposing_confidence is dropped unless this
-    # is on; then it is proposed and labelled counter-trend (spec: Filters).
+    # A plan with more than max_opposing_confidence of the parent timeframe's likelihood against it
+    # is dropped unless this is on; then it is proposed and labelled counter-trend (spec: Filters).
     propose_counter_trend: bool = False
 
     @model_validator(mode="after")
@@ -360,7 +363,7 @@ class BacktestSettings(_Section):
     # Boundaries of the relative-confidence buckets in the report, strictly ascending, each in
     # (0, 1). A value equal to a boundary (within 1e-9) belongs to the bucket above it.
     confidence_buckets: list[float] = Field(
-        default_factory=lambda: [0.2, 0.35, 0.5, 0.65, 0.8], min_length=1, max_length=12
+        default_factory=lambda: [0.05, 0.06, 0.07, 0.08, 0.1, 0.15], min_length=1, max_length=12
     )
 
     @field_validator("confidence_buckets")

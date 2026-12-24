@@ -137,8 +137,9 @@ def test_without_atr_the_percent_minimum_applies() -> None:
 
 
 def test_the_confidence_floor_is_inclusive() -> None:
-    assert plan(long_setup(confidence=0.34)) == Skip(long_setup(confidence=0.34), "confidence")
-    assert isinstance(plan(long_setup(confidence=0.35)), PlanDraft)
+    assert plan(long_setup(confidence=0.049)) == Skip(long_setup(confidence=0.049), "confidence")
+    assert isinstance(plan(long_setup(confidence=0.05)), PlanDraft)
+    assert isinstance(plan(long_setup(confidence=0.05 - 1e-12)), PlanDraft)  # float noise
 
 
 def test_reward_to_risk_below_the_minimum_is_skipped() -> None:
@@ -174,7 +175,9 @@ def parent(
 def test_an_opposing_parent_count_is_dropped_unless_counter_trend_is_on() -> None:
     # an up impulse in wave 2 has its next move down: opposes a long
     opp = parent(0.6, Direction.UP)
-    assert opposing([opp], Side.LONG, 0.5) is opp
+    found = opposing([opp], Side.LONG, 0.5)
+    assert found is not None
+    assert (found.share, found.leading) == (1.0, opp)
     result = plan(parent=(opp,))
     assert isinstance(result, Skip)
     assert result.reason == "opposing"
@@ -187,14 +190,43 @@ def test_an_opposing_parent_count_is_dropped_unless_counter_trend_is_on() -> Non
     assert isinstance(allowed, PlanDraft)
     assert allowed.counter_trend
     assert [w.code for w in allowed.warnings].count("counter_trend") == 1
-    assert "p1" in allowed.warnings[0].message
+    assert allowed.warnings[0].message == (
+        "Against the 4h counts: 100% of their likelihood points down, led by p1 (impulse, 60%)"
+    )
 
 
-def test_opposing_needs_more_than_the_limit_and_the_opposite_move() -> None:
-    assert opposing([parent(0.5, Direction.UP)], Side.LONG, 0.5) is None
+def test_a_single_parent_count_holds_all_of_the_likelihood() -> None:
+    found = opposing([parent(0.05, Direction.UP)], Side.LONG, 0.5)
+    assert found is not None
+    assert found.share == 1.0
     assert opposing([parent(0.9, Direction.DOWN)], Side.LONG, 0.5) is None  # moves up in wave 2...
-    assert isinstance(plan(parent=(parent(0.5, Direction.UP),)), PlanDraft)
     assert isinstance(plan(parent=()), PlanDraft)  # no parent timeframe (1w): nothing opposes
+
+
+def test_the_opposing_counts_add_up_and_the_best_ranked_leads() -> None:
+    against = [parent(0.2, Direction.UP, rank=r) for r in (3, 2, 4)]
+    other = parent(0.4, Direction.DOWN, rank=1)
+    found = opposing([other, *against], Side.LONG, 0.5)
+    assert found is not None
+    assert found.share == pytest.approx(0.6)
+    assert found.leading.rank == 2
+
+
+def test_exactly_at_the_limit_is_not_opposed() -> None:
+    half = [parent(0.1, Direction.UP, rank=r) for r in (1, 2, 3)]
+    rest = [parent(0.1, Direction.DOWN, rank=r) for r in (4, 5, 6)]
+    assert opposing([*half, *rest], Side.LONG, 0.5) is None
+    assert isinstance(plan(parent=(*half, *rest)), PlanDraft)
+
+
+def test_a_parent_set_that_does_not_sum_to_one_is_normalised() -> None:
+    found = opposing(
+        [parent(0.03, Direction.UP, rank=1), parent(0.01, Direction.DOWN, rank=2)],
+        Side.LONG,
+        0.5,
+    )
+    assert found is not None
+    assert found.share == pytest.approx(0.75)
 
 
 def test_targets_behind_the_entry_are_dropped() -> None:

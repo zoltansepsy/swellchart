@@ -29,7 +29,7 @@ def test_personal_defaults_match_the_spec() -> None:
     assert s.risk.liquidation_safety_multiple == 2.0
     assert s.risk.margin_budget_per_trade == 0.20
     assert s.risk.min_reward_to_risk == 2.0
-    assert s.risk.min_relative_confidence == 0.35
+    assert s.risk.min_relative_confidence == 0.05
     assert (s.risk.fee_per_side, s.risk.slippage) == (0.0005, 0.0002)
     assert s.risk.plan_expiry_bars == 20
     assert s.risk.propose_counter_trend is False
@@ -239,7 +239,7 @@ def test_size_buckets_can_be_changed() -> None:
 def test_backtest_defaults() -> None:
     b = AnalysisSettings().backtest
     assert (b.warmup_days, b.runout_days, b.max_holding_days) == (365, 30, 365)
-    assert b.confidence_buckets == [0.2, 0.35, 0.5, 0.65, 0.8]
+    assert b.confidence_buckets == [0.05, 0.06, 0.07, 0.08, 0.1, 0.15]
 
 
 @pytest.mark.parametrize(
@@ -260,3 +260,8 @@ def test_cme_products_and_delay() -> None:
     for hours in (-1, 49):
         with pytest.raises(ValidationError):
             DataSettings(cme_max_delay_hours=hours)
+
+
+def test_a_stored_minimum_likelihood_survives_the_new_default() -> None:
+    stored = UserSettings.from_overrides({"risk": {"min_relative_confidence": 0.35}})
+    assert stored.risk.min_relative_confidence == 0.35
