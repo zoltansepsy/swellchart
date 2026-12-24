@@ -24,7 +24,8 @@ import { useMatches } from '@/features/matches/queries'
 import { errorMessage } from '@/features/settings/messages'
 import { ApiError } from '@/lib/api'
 import { formatClock, formatPrice } from '@/lib/format'
-import type { Plan } from '@/lib/plans'
+import type { JournalIn, Plan } from '@/lib/plans'
+import { useJournalDrafts, type JournalDraft } from '@/stores/journalDrafts'
 import { useMatchReview } from '@/stores/matchReview'
 
 // While a request runs, buttons are `aria-disabled`, not `disabled`: a disabled button loses the
@@ -144,7 +145,6 @@ export function PlanActions({
   decimals,
   onStatusChange,
   onFormChange,
-  initialAction,
   children,
 }: {
   plan: Plan
@@ -152,27 +152,34 @@ export function PlanActions({
   onStatusChange?: (plan: Plan, message: string) => void
   /** A form or the confirmation opened or closed: the list keeps the card meanwhile. */
   onFormChange?: (plan: Plan, open: boolean) => void
-  /** Opens a form or the confirmation on mount, for stories and tests. */
-  initialAction?: PlanAction
   children?: ReactNode
 }) {
-  const [chosen, setChosen] = useState<PlanAction | null>(initialAction ?? null)
+  // What this card opened. A journal form's values are in `useJournalDrafts`, so it comes back open
+  // after the card was unmounted (a turned phone, a resized window); the confirmation does not.
+  const [chosen, setChosen] = useState<PlanAction | null>(null)
   const [done, setDone] = useState<string | null>(null)
   const dismiss = useDismissPlan()
   const journal = useJournalPlan()
+  const draft = useJournalDrafts((s) => s.drafts[plan.id])
   const actions = actionsFor(plan.status)
   // A status that changes under the open form (a live event) leaves it open, so nothing typed is
   // lost; a line says what happened.
-  const open = chosen
+  const open: PlanAction | null = chosen === 'dismiss' ? 'dismiss' : (draft?.mode ?? null)
+  // Another card of this plan can end or replace the form this one opened. Forget it, or a later
+  // entry would take the focus here too.
+  if (chosen !== null && chosen !== 'dismiss' && draft?.mode !== chosen) setChosen(null)
   const [openedStatus, setOpenedStatus] = useState(plan.status)
-  const pending = dismiss.isPending || journal.isPending
-  // `isPending` arrives a render late, so a double click would send twice: this is set at once.
+  const since = open === 'dismiss' ? openedStatus : draft?.status
+  const pending = dismiss.isPending || draft?.sending === true
+  // `isPending` arrives a render late, so a double click would send twice: these are read at once.
   const inFlight = useRef(false)
+  const busy = () =>
+    inFlight.current || useJournalDrafts.getState().drafts[plan.id]?.sending === true
   const release = () => {
     inFlight.current = false
   }
   const once = (send: () => void) => {
-    if (inFlight.current) return
+    if (busy()) return
     inFlight.current = true
     send()
   }
@@ -180,6 +187,16 @@ export function PlanActions({
   const buttons = useRef(new Map<PlanAction, HTMLButtonElement>())
   const status = useRef<HTMLParagraphElement>(null)
   const returnTo = useRef<PlanAction | null>(null)
+  // From here, not from the buttons: a form also opens with the card (a kept draft) and closes when
+  // another card, or a request from before the card came back, ends it. Before the effect below, so
+  // that the list has moved the focus when a card is about to leave.
+  const reported = useRef(false)
+  useEffect(() => {
+    const now = open !== null
+    if (now === reported.current) return
+    reported.current = now
+    onFormChange?.(plan, now)
+  })
   useEffect(() => {
     const from = returnTo.current
     if (from === null || open !== null) return
@@ -191,31 +208,47 @@ export function PlanActions({
   }, [open, done])
 
   const toggle = (action: PlanAction) => {
-    if (inFlight.current) return
+    if (busy()) return
+    const next = open === action ? null : action
     dismiss.reset()
-    journal.reset()
     setDone(null)
     setOpenedStatus(plan.status)
-    setChosen(open === action ? null : action)
-    onFormChange?.(plan, open !== action)
+    setChosen(next)
+    const { start, drop } = useJournalDrafts.getState()
+    if (next !== null && next !== 'dismiss') start(plan.id, next, plan.status)
+    // Closing the confirmation must not take away a form opened on another card of this plan.
+    else if (open !== 'dismiss') drop(plan.id)
   }
   const close = () => {
-    if (inFlight.current) return
+    if (busy()) return
     returnTo.current = open
     dismiss.reset()
-    journal.reset()
     setChosen(null)
-    onFormChange?.(plan, false)
+    if (open !== 'dismiss') useJournalDrafts.getState().drop(plan.id)
   }
-  const succeeded = (mode: PlanAction) => (next: Plan) => {
+  const succeeded = (mode: PlanAction, next: Plan) => {
     const message = doneMessage(mode, next.status)
     returnTo.current = mode
     setChosen(null)
     setDone(message)
     onStatusChange?.(next, message)
-    onFormChange?.(next, false)
   }
-  const error = dismiss.error ?? journal.error
+  const send = (mode: JournalMode, body: JournalIn, sent: { content: string; key: string }) => {
+    if (busy()) return
+    const { edit, settle } = useJournalDrafts.getState()
+    edit(plan.id, { sent, sending: true, error: null })
+    // Not `mutate` with callbacks: those are skipped once the card is unmounted, and the draft has
+    // to hear the answer all the same.
+    void journal.mutateAsync({ id: plan.id, body, key: sent.key }).then(
+      (next) => {
+        // Both in one go: the card renders once, with the form gone and "Saved" to focus.
+        settle(plan.id, sent.key)
+        succeeded(mode, next)
+      },
+      (error: Error) => settle(plan.id, sent.key, error),
+    )
+  }
+  const error = open === 'dismiss' ? dismiss.error : (draft?.error ?? null)
 
   return (
     <div className="flex flex-col gap-2" data-busy={pending || undefined}>
@@ -239,7 +272,7 @@ export function PlanActions({
           </Button>
         ))}
       </div>
-      {open !== null && plan.status !== openedStatus && (
+      {open !== null && plan.status !== since && (
         <p role="status" className="text-sm text-warning">
           {changedText(plan.status)}
         </p>
@@ -249,33 +282,29 @@ export function PlanActions({
           pending={dismiss.isPending}
           onConfirm={() =>
             once(() =>
-              dismiss.mutate(plan.id, { onSuccess: succeeded('dismiss'), onSettled: release }),
+              dismiss.mutate(plan.id, {
+                onSuccess: (next) => succeeded('dismiss', next),
+                onSettled: release,
+              }),
             )
           }
           onCancel={close}
         />
       )}
-      {open !== null && open !== 'dismiss' && (
+      {open !== 'dismiss' && draft && (
         <JournalForm
-          key={open}
+          key={draft.mode}
           plan={plan}
-          mode={open}
+          draft={draft}
           decimals={decimals}
-          pending={journal.isPending}
-          onSave={(body, key) =>
-            once(() =>
-              journal.mutate(
-                { id: plan.id, body, key },
-                { onSuccess: succeeded(open), onSettled: release },
-              ),
-            )
-          }
+          takeFocus={chosen === draft.mode}
+          onSend={(body, sent) => send(draft.mode, body, sent)}
           onCancel={close}
         />
       )}
       {error && (
         <p role="alert" className="text-sm text-destructive">
-          {failureText(error, dismiss.error !== null)}
+          {failureText(error, open === 'dismiss')}
         </p>
       )}
       {done !== null && (
@@ -346,34 +375,33 @@ function DismissConfirm({
 
 function JournalForm({
   plan,
-  mode,
+  draft,
   decimals,
-  pending,
-  onSave,
+  takeFocus,
+  onSend,
   onCancel,
 }: {
   plan: Plan
-  mode: JournalMode
+  draft: JournalDraft
   decimals: number
-  pending: boolean
-  onSave: (body: Extract<ReturnType<typeof journalBody>, { ok: true }>['body'], key: string) => void
+  /** Opened by this card's button, not brought back with a kept draft. */
+  takeFocus: boolean
+  onSend: (body: JournalIn, sent: { content: string; key: string }) => void
   onCancel: () => void
 }) {
   const id = useId()
-  const [price, setPrice] = useState('')
-  const [notes, setNotes] = useState('')
+  const { mode, price, notes, asked, sending: pending } = draft
+  const edit = (change: Partial<JournalDraft>) => useJournalDrafts.getState().edit(plan.id, change)
   const [problem, setProblem] = useState<{ field: 'price' | 'notes'; message: string } | null>(null)
   const form = useRef<HTMLFormElement>(null)
-  // The key of the entry last sent, with what it said.
-  const sent = useRef<{ content: string; key: string } | null>(null)
-  // The text whose far-from-the-entry price was asked about; editing it asks again.
-  const [asked, setAsked] = useState<string | null>(null)
   const parsed = mode === 'note' ? null : parsePrice(price)
   const typed = parsed !== null && priceProblem(parsed) === null ? parsed : null
   const entry = plan.entry.price.perp
   const away = typed === null ? 0 : Math.abs(typed - entry) / entry
   const confirming = asked === price && away > FAR_FROM_ENTRY
-  useEffect(() => form.current?.querySelector<HTMLElement>('input, textarea')?.focus(), [])
+  useEffect(() => {
+    if (takeFocus) form.current?.querySelector<HTMLElement>('input, textarea')?.focus()
+  }, [takeFocus])
 
   const exit = mode === 'exit'
   const firstTarget = plan.targets[0]
@@ -390,15 +418,16 @@ function JournalForm({
     setProblem(null)
     if (away > FAR_FROM_ENTRY && !confirmed) {
       // Only the confirmation's own button saves it: a repeated Enter or click does not.
-      setAsked(price)
+      edit({ asked: price })
       return
     }
     // The same entry goes again under its key; an edited one is a new entry. `taken` is left out:
     // a note's follows the plan's status, which can change while the answer is missing.
     const { body } = result
     const content = JSON.stringify([body.fill_price, body.exit_price, body.notes])
-    if (sent.current?.content !== content) sent.current = { content, key: crypto.randomUUID() }
-    onSave(body, sent.current.key)
+    const sent =
+      draft.sent?.content === content ? draft.sent : { content, key: crypto.randomUUID() }
+    onSend(body, sent)
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -449,7 +478,7 @@ function JournalForm({
             placeholder={suggested === undefined ? undefined : formatPrice(suggested, decimals)}
             value={price}
             readOnly={pending}
-            onChange={(e) => setPrice(e.target.value)}
+            onChange={(e) => edit({ price: e.target.value })}
             {...invalid('price')}
           />
           {mode === 'take' && (
@@ -467,7 +496,7 @@ function JournalForm({
           maxLength={NOTES_MAX}
           value={notes}
           readOnly={pending}
-          onChange={(e) => setNotes(e.target.value)}
+          onChange={(e) => edit({ notes: e.target.value })}
           {...invalid('notes')}
         />
         <p id={`${id}-notes-hint`} className="text-xs text-muted-foreground">
