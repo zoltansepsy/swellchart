@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -49,7 +50,7 @@ from swellchart.domain import (
 from swellchart.pipeline import BarClose, Step
 from swellchart.planner.line import BreakLine, MovingEntry
 from swellchart.planner.plans import Skip, net_reward_to_risk
-from swellchart.planner.setups import setup_key
+from swellchart.planner.setups import Setup, setup_key
 from swellchart.planner.step import PlanResult, PlanStepError, PlanTrades
 from swellchart.settings import AnalysisSettings, UserSettings
 from swellchart.swings.step import DetectSwings, SwingResult
@@ -292,7 +293,7 @@ def test_the_replay_counts_what_became_of_each_setup(real: Run) -> None:
 
 
 def test_a_setup_counts_once_by_how_it_ended() -> None:
-    setups = SetupTracker()
+    setups = SetupTracker(T0, T0 + H)
     one, two, three = (long_setup(entry=e) for e in (103.0, 104.0, 105.0))
     two = dataclasses.replace(two, setup_type=SetupType.WAVE_5)
     three = dataclasses.replace(three, entry_kind=EntryKind.STOP)
@@ -311,6 +312,45 @@ def test_a_setup_counts_once_by_how_it_ended() -> None:
         "reward_to_risk": 1,
         "same_trade": 1,
     }
+
+
+def test_a_setup_belongs_to_the_range_it_was_first_detected_in() -> None:
+    early, inside, after = (long_setup(entry=e) for e in (103.0, 104.0, 105.0))
+    inside = dataclasses.replace(inside, setup_type=SetupType.WAVE_5)
+    after = dataclasses.replace(after, entry_kind=EntryKind.STOP)
+    setups = SetupTracker(T0, T0 + H)
+
+    def bar(at: datetime, *refused: Skip, found: tuple[Setup, ...]) -> PlanResult:
+        return PlanResult(
+            BINANCE.key, Timeframe.H1, at, "planned", "planned", found, 1, 0, 0, 0, refused
+        )
+
+    setups.observe(bar(T0 - H, found=(early,)))  # the warm-up's: the chunk before counts it
+    setups.observe(bar(T0, Skip(inside, "confidence"), found=(early, inside)))
+    # Past the range it is still followed, and a new one is the next chunk's.
+    setups.observe(bar(T0 + H, Skip(inside, "opposing"), found=(inside, after)))
+    assert setups.counts(set()) == {"opposing": 1}
+
+
+def test_a_split_range_counts_the_same_setups_as_the_whole() -> None:
+    def counted(start: datetime, end: datetime, runout_days: int) -> dict[str, int]:
+        # Every replay starts at the same warm-up, so both halves see what the whole run sees.
+        chunk = job(
+            record_start=start,
+            record_end=end,
+            warmup_days=(start - (START - timedelta(days=1))).days,
+            runout_days=runout_days,
+            analysis={"data": {"analysis_lookback_bars": 500}, "waves": {"beam_width": 20}},
+            min_reward_to_risk=0.5,
+        )
+        return replay_chunk(chunk, sources(synthetic_store())).stats.setups
+
+    first, mid = START + timedelta(days=1), START + timedelta(days=2)
+    whole = counted(first, END, 2)
+    halves = Counter(counted(first, mid, (END - mid).days + 2))
+    halves.update(counted(mid, END, 2))
+    assert sum(whole.values()) > 1
+    assert dict(halves) == whole
 
 
 def comparable(out: ReplayOutput) -> tuple[Any, ...]:
