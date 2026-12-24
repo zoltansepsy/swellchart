@@ -14,10 +14,11 @@ from swellchart.account.freshness import is_old
 from swellchart.account.live import LiveAccount
 from swellchart.account.matching import window
 from swellchart.account.model import StoredPosition
-from swellchart.account.risk import loss_at_stops
+from swellchart.account.risk import loss, loss_at_stops
 from swellchart.domain import MarginMode, PlanStatus, Side
 from swellchart.planner.lifecycle import StoredPlan, draft_now
-from swellchart.planner.plans import PlanWarning, PlanWarningCode
+from swellchart.planner.plans import PlanDraft, PlanWarning, PlanWarningCode
+from swellchart.settings import RiskSettings
 
 STOP_TOLERANCE = 0.0005  # a stop this far from the plan's, as a share of it, counts as the same
 RISK_TOLERANCE = 1.05  # a position may risk this much of its plans' risk before it is "more"
@@ -61,7 +62,9 @@ def _may_hold(plan: StoredPlan, p: StoredPosition, filled: frozenset[int]) -> bo
 
 
 def sharing(plan: StoredPlan, live: LiveAccount, taken: TakenPlans) -> list[StoredPlan]:
-    """The taken plans on the plan's position, this one included."""
+    """The taken plans on the plan's position, this one included, unless the position is another
+    plan's: this one is of an earlier trade (`_may_hold`) and another can be of the open one. With
+    no other it stays, as `openTime` is not certain enough to hide a missing stop."""
     d = plan.draft
     position = plan_position(plan, live)
     others = [
@@ -72,6 +75,8 @@ def sharing(plan: StoredPlan, live: LiveAccount, taken: TakenPlans) -> list[Stor
         and p.draft.side is d.side
         and (position is None or _may_hold(p, position, taken.filled))
     ]
+    if position is not None and others and not _may_hold(plan, position, taken.filled):
+        return others
     return [plan, *others]
 
 
@@ -102,6 +107,27 @@ def _price(value: float) -> str:
     return f"{value:,.8f}".rstrip("0").rstrip(".")
 
 
+def _without_stops(
+    p: StoredPosition, own_stop: float, drafts: Sequence[PlanDraft], risk: RiskSettings
+) -> tuple[float, str]:
+    """What a position without a stop would lose with the plans' stops placed, and the words for
+    them: each plan's quantity at its own stop, what goes beyond their sum at `own_stop`."""
+    entry = float(p.entry_price)
+    rest, usd, used = float(p.qty), 0.0, set()
+    # A position smaller than the plans together: those with the stops losing least are counted
+    # first, so that the figure is the lowest it can be and raises no false warning.
+    for d in sorted(drafts, key=lambda d: loss(p.side, 1.0, entry, d.stop.perp, risk)):
+        covered = min(rest, d.sizing.qty)
+        if covered > 0:
+            usd += loss(p.side, covered, entry, d.stop.perp, risk)
+            rest -= covered
+            used.add(d.stop.perp)
+    if rest > 0:
+        usd += loss(p.side, rest, entry, own_stop, risk)
+        used.add(own_stop)
+    return usd, "the plan's stop" if used == {own_stop} else "the plans' stops"
+
+
 def plan_warnings(
     plan: StoredPlan, live: LiveAccount, shared: Sequence[StoredPlan]
 ) -> list[PlanWarning]:
@@ -123,7 +149,7 @@ def plan_warnings(
             "on this trade could take more than its margin.",
         )
     p = plan_position(plan, live)
-    if p is None:
+    if p is None or plan not in shared:
         return out
     name = f"your {p.symbol} position"
     if not covers_all(p):
@@ -146,13 +172,17 @@ def plan_warnings(
             f"{'closer' if how == 'closer' else 'further away'} than the plan's, "
             f"{_price(plan.draft.stop.perp)}.",
         )
-    risks = loss_at_stops(p, plan.draft.stop.perp, live.figures.risk)
     # What each card shows: a moving entry's figures are those of the bar in question.
-    planned = sum(draft_now(s, live.now).sizing.risk_usd for s in shared)
+    drafts = [draft_now(s, live.now) for s in shared]
+    stops = sum(e.kind == "stop" for e in p.exits)
+    if stops:
+        risks = loss_at_stops(p, plan.draft.stop.perp, live.figures.risk)
+        where = "its stop" if stops == 1 else "its stops"
+    else:
+        risks, where = _without_stops(p, plan.draft.stop.perp, drafts, live.figures.risk)
+    planned = sum(d.sizing.risk_usd for d in drafts)
     if risks > RISK_TOLERANCE * planned:
         whose = "the plan's" if len(shared) == 1 else f"the {len(shared)} plans' together"
-        stops = sum(e.kind == "stop" for e in p.exits)
-        where = "the plan's stop" if not stops else "its stop" if stops == 1 else "its stops"
         add(
             PlanWarningCode.POSITION_SIZE_RISKS_MORE,
             f"At its size {name} risks ${risks:,.0f} to {where}, more than {whose} "

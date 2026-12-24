@@ -198,7 +198,7 @@ def _position_out(
     plan: StoredPlan, live: LiveAccount, shared: Sequence[StoredPlan]
 ) -> PlanPositionOut | None:
     p = plan_position(plan, live)
-    if p is None:
+    if p is None or plan not in shared:
         return None
     risk = risk_of(p, live)
     differs = stop_differs(plan, p, shared)
@@ -502,7 +502,7 @@ def portfolio_out(plans: PlanStore, user_id: UUID, live: LiveAccount) -> Portfol
         warning = None if found is None else found.message
     old = positions_read_at(live)
     if warning is not None and risks and old is not None:
-        warning = f"{warning}. Positions as read on {old}."
+        warning = f"{warning}. Positions as read on {old}"
     connection = live.connection
     read_at = None if connection is None else connection.state_read_at
     return PortfolioOut(

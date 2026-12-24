@@ -203,12 +203,12 @@ def test_one_plan_with_its_stop_split_is_no_larger() -> None:
 
 def test_what_the_stops_leave_open_counts_to_the_last_of_them() -> None:
     position = replace(
-        held("0.1", at=NOW, **stops(("91000", "0.05"))),
+        held("0.1", at=NOW, **stops(("93000", "0.03"), ("91000", "0.03"))),
         stop=Decimal(91_000),
-        stop_qty=Decimal("0.05"),
+        stop_qty=Decimal("0.06"),
     )
-    # All 0.1 to 91,000 is about 424; the rest at the plan's stop would make it about 318.
-    assert "position_size_risks_more" in codes(plan(risk=350.0), live(position))
+    # The rest at the last stop makes about 354; at the first it would be about 273.
+    assert "position_size_risks_more" in codes(plan(risk=300.0), live(position))
 
 
 def test_a_moving_entry_is_compared_with_the_risk_its_card_shows() -> None:
@@ -285,3 +285,36 @@ def test_a_plan_that_can_be_of_the_open_position_counts(
     found = live(held("0.2", at=NOW, stop="93000", opened_at=opened))
     taken = TakenPlans([other], frozenset({other.id}) if filled else frozenset())
     assert sharing(plan(), found, taken) == [plan(), other]
+
+
+def sized(plan_id: int, qty: float, risk: float, stop: float) -> StoredPlan:
+    made = plan(plan_id, risk=risk)
+    d = made.draft
+    d = replace(d, stop=replace(d.stop, perp=stop), sizing=replace(d.sizing, qty=qty))
+    return replace(made, draft=d)
+
+
+@pytest.mark.parametrize("qty", ["0.133", "0.1"])
+def test_without_a_stop_each_plans_size_counts_at_its_own_stop(qty: str) -> None:
+    one = sized(17, 0.094, FIRST, 93_000.0)
+    two = sized(18, 0.039, SECOND, 90_000.0)
+    found = live(held(qty, at=NOW))
+    assert "position_size_risks_more" not in codes(one, found, two)
+    assert "position_size_risks_more" not in codes(two, found, one)
+
+
+def test_without_a_stop_a_larger_position_is_still_named() -> None:
+    one = sized(17, 0.094, FIRST, 93_000.0)
+    two = sized(18, 0.039, SECOND, 90_000.0)
+    found = live(held("0.2", at=NOW))
+    assert "to the plans' stops" in texts(one, found, two)
+    assert "to the plans' stops" in texts(two, found, one)
+    assert "to the plan's stop," in texts(one, found)
+
+
+def test_a_smaller_position_counts_the_stops_losing_least_first() -> None:
+    one = sized(17, 0.094, FIRST, 93_000.0)
+    two = sized(18, 0.039, SECOND, 90_000.0)
+    # Entered above the plans: the further stop first would make it about 431, over 1.05 x 399.
+    found = live(held("0.1", at=NOW, entry="96000"))
+    assert "position_size_risks_more" not in codes(one, found, two)

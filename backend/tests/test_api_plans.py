@@ -535,6 +535,7 @@ def test_a_position_without_a_limit_warns_also_without_equity(
         "The loss on ETHUSDT has no fixed limit: no stop closes the whole position. "
         "Positions as read on "
     )
+    assert found["warning"].endswith(" UTC")  # the web adds the full stop
     assert found["positions_old"] is True
 
 
@@ -650,3 +651,38 @@ def test_a_plan_of_an_earlier_position_is_not_shared_unless_its_fills_are_linked
     assert plan["position"]["shared_with"] == ([other] if filled else [])
     codes = [w["code"] for w in plan["warnings"]]
     assert ("position_size_risks_more" in codes) is not filled
+
+
+@pytest.mark.parametrize("another", [True, False])
+def test_the_card_of_an_earlier_trades_plan_leaves_the_position_to_another(
+    client: TestClient,
+    store: MemoryPlanStore,
+    user_store: MemoryUserSettingsStore,
+    account_store: MemoryAccountStore,
+    trader: Headers,
+    another: bool,
+) -> None:
+    _, new = _portfolio_world(client, store, user_store, account_store)
+    old = seed(store, TRADER_ID, status=PlanStatus.TAKEN, risk=200.0)
+    d = store.plans[new].draft
+    stop = replace(d.stop, perp=97_000.0)
+    store.plans[old] = replace(
+        store.plans[old],
+        draft=replace(d, stop=stop, expires_at=MADE - 2 * HOUR),
+        status_changed_at=MADE - 2 * HOUR,
+    )
+    if not another:
+        del store.plans[new]
+    store.matched = set()
+    account_store.open_positions[TRADER_ID] = [
+        held("0.1", at=MADE, stop="93000", opened_at=MADE - HOUR)
+    ]
+    card = client.get(f"/plans/{old}", headers=trader).json()
+    codes = [w["code"] for w in card["warnings"] if w["code"].startswith("position_")]
+    if another:
+        assert (card["position"], codes) == (None, [])
+        kept = client.get(f"/plans/{new}", headers=trader).json()
+        assert kept["position"]["shared_with"] == []
+    else:
+        assert card["position"]["shared_with"] == []
+        assert "position_stop_differs" in codes
