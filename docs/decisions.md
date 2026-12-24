@@ -3,6 +3,31 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-24 · Taps on the chart and forms that survive a resize (#97, #99)
+
+- **A finger and a mouse are told apart by the press that led to the click** (`features/chart/clickTarget.ts`). A mouse goes
+  by the library's hover information, as before. A finger ignores it, since a tap moves no crosshair and a long press leaves
+  the old object behind, and asks each overlay's own hit test with a 16 px reach.
+- **One shape reacts to a tap:** a label or pill (top layer) right under the finger, else a line (hit priority 1), then a
+  label or pill within reach, then a band (priority 0); then the nearest, then position, plan, wave count, CME gap, FVG.
+  Lines alone first would give about one tap in ten on a wave pill to another count's line.
+- **The tap that removes a crosshair opens nothing.** The library reports the removal before the click. A tap that leaves
+  a crosshair up counts: one in another pane or on another chart of the grid, or beside a resting mouse's crosshair.
+- **"Card" means what is drawn by the finger.** A tap that reaches anything else, or nothing, closes the position card. The
+  inspector, side panel and phone sheet keep their selection: closing them on an empty tap would take the selected plan off
+  the chart.
+- **A pinch is no tap**, though the library reports one when the first finger stays put.
+- **Label widths are measured again when the web font arrives**, and a gap label's when it is placed, not when it is drawn.
+  Measured with the fallback font, pills and plates could stay too wide or narrow, and screenshots came out two ways.
+- **Settings are one tree for every width:** only the list and the header around the section differ, so crossing 768 px
+  keeps unsaved values, errors, the analysis tab and the Bybit key fields. On a phone `/settings` is still the list.
+- **A phone turned on the settings stays there**, with its bars. This is a deliberate exception to the spec's "turning to
+  landscape opens a full-screen chart": switching would unmount the forms, the Bybit key fields among them. Another screen
+  opened from the turned settings is replaced by the chart, as if the phone had been turned there.
+- **Left as they are:** the details of a selection sit in the inspector, side panel or phone sheet, three containers, so a
+  plan card's half-written journal entry is still lost when the width crosses 768 or 1280 px, or a phone is turned (#101).
+  The gap ledger's "show more" count is lost as well; the copilot's draft is kept.
+
 ## 2026-12-24 · Plan limits on the engine's own scale (#93)
 
 - **No plan could ever be made.** The likelihood is a share among about 20 close counts, so an average one has 5% and the
@@ -51,8 +76,8 @@ In the web app:
 - **The empty Open list says why**, from what is already served: no market with plans followed, a minimum above every current
   count, or else waiting, with the member's own filters. A minimum up to one count in `waves.stored_per_timeframe` (the
   default) is met by the best count, so the counts are not asked for. Only the title shows while the settings and the
-  followed list are read, so that no text or button changes under the pointer. A member who follows is not told to
-  follow when something else could not be read. No new route.
+  followed list are read, so that no text or button changes under the pointer. No state tells a member who follows to
+  follow, unless the shared settings or the followed list could not be read. No new route.
 - **The hint under the minimum says how many of 100 counts had it when first shown**, from the 840 counts of 2018 to
   2024. The planner reads the likelihood when a setup appears, by which time it can be higher, so it promises nothing.
   The table is fixed in the web app; a new scoring or temperature has to replace it.

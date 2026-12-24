@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { CLICK_ORDER, useClickTarget, type TouchHit } from '@/features/chart/clickTarget'
 import {
   useChart,
   usePriceTags,
@@ -102,20 +103,16 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
   }, [chart, candles, store, controller, timeframe, selection, selectedId, bands])
 
   // Click selects.
-  useEffect(() => {
-    const prefix = owner === 'gaps' ? 'gap:' : 'fvg:'
-    const onClick = (param: Parameters<Parameters<typeof chart.subscribeClick>[0]>[0]) => {
-      // A touch tap may arrive without hover info: fall back to what the pointer was last over.
-      const id =
-        param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? store.getState().hovered?.id
-      if (typeof id !== 'string' || !id.startsWith(prefix)) return
+  useClickTarget({
+    order: CLICK_ORDER[owner],
+    touchHit: (x, y, reach) => primitive.hitTest(x, y, reach) as TouchHit | null,
+    onClick: (id) => {
+      if (!id?.startsWith(owner === 'gaps' ? 'gap:' : 'fvg:')) return
       const band = bands.find((b) => b.id === id)
       const gap = band ? gaps.get(band.gapId) : undefined
       if (gap) selectGap(client, gap)
-    }
-    chart.subscribeClick(onClick)
-    return () => chart.unsubscribeClick(onClick)
-  }, [chart, client, store, owner, bands, gaps])
+    },
+  })
 
   // The nearest open gap's price tag changes only when that gap changes, not on every tick.
   const [tags, setTags] = useState<PriceTag[]>(NO_TAGS)

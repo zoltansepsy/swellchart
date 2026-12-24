@@ -8,6 +8,7 @@ import type {
   Time,
 } from 'lightweight-charts'
 
+import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import type { PlanDrawing } from '@/features/plans/chart/drawing'
 
@@ -265,7 +266,9 @@ export class PlanPrimitive implements ISeriesPrimitive {
     return range ? { priceRange: { minValue: range.min, maxValue: range.max } } : null
   }
 
-  hitTest(x: number, y: number) {
+  /** The library passes no reach; a finger does, and gets the nearest shape and its distance. */
+  hitTest(x: number, y: number, finger?: number) {
+    if (finger !== undefined) return this.touchHit(x, y, finger)
     const drawing = this.drawing
     if (!drawing || x < this.x1 || x > this.x2) return null
     for (let i = 0; i < drawing.lines.length; i++) {
@@ -293,5 +296,35 @@ export class PlanPrimitive implements ISeriesPrimitive {
       }
     }
     return null
+  }
+
+  private touchHit(x: number, y: number, reach: number): TouchHit | null {
+    const drawing = this.drawing
+    if (!drawing || this.offScreen) return null
+    const within = (id: string, line: boolean, distance: number): TouchHit | null =>
+      distance <= reach
+        ? {
+            externalId: id,
+            zOrder: line ? 'normal' : 'bottom',
+            cursorStyle: 'pointer',
+            hitTestPriority: line ? 1 : 0,
+            distance,
+          }
+        : null
+    // A sloped line's height where the finger is, or at its end.
+    const at = Math.min(Math.max(x, this.x1), this.x2)
+    return nearest([
+      ...drawing.lines.map((line, i) => {
+        const h = this.heightAt(i, at)
+        return within(line.id, true, rectDistance(x, y, this.x1, h, this.x2, h))
+      }),
+      ...drawing.bands.map((band, i) =>
+        within(
+          band.id,
+          false,
+          rectDistance(x, y, this.x1, this.bandTop[i]!, this.x2, this.bandBottom[i]!),
+        ),
+      ),
+    ])
   }
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { PositionDrawing, PositionLine } from './drawing'
-import { PILL_HEIGHT, PILL_STEP, PositionPrimitive, TOUCH_HIT } from './PositionPrimitive'
+import { TOUCH_HIT } from '@/features/chart/clickTarget'
+import { PILL_HEIGHT, PILL_STEP, PositionPrimitive } from './PositionPrimitive'
 
 const line = (id: string, price: number): PositionLine => ({
   id,

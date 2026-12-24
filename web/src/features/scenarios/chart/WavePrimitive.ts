@@ -7,7 +7,9 @@ import type {
   Time,
 } from 'lightweight-charts'
 
+import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
+import { onFontsLoaded } from '@/features/chart/fonts'
 import type { CountDraw, LiveEnd, ScenarioDrawing } from '@/features/scenarios/chart/drawing'
 import { pctFrom } from '@/features/scenarios/format'
 import { formatPct } from '@/lib/format'
@@ -77,6 +79,7 @@ export class WavePrimitive implements ISeriesPrimitive {
   private paneWidth = 0
   private readonly widths = new Map<string, number>()
   private measurer: CanvasRenderingContext2D | null | undefined
+  private stopFonts: (() => void) | undefined
 
   private readonly opts: WavePrimitiveOptions
 
@@ -132,9 +135,14 @@ export class WavePrimitive implements ISeriesPrimitive {
 
   attached(param: SeriesAttachedParameter<Time, SeriesType>) {
     this.param = param
+    this.stopFonts = onFontsLoaded(() => {
+      this.widths.clear()
+      this.param?.requestUpdate()
+    })
   }
 
   detached() {
+    this.stopFonts?.()
     this.param = null
     for (const g of this.geometry) g.pills = []
   }
@@ -387,7 +395,9 @@ export class WavePrimitive implements ISeriesPrimitive {
 
   // ---- hit testing -----------------------------------------------------------------------------
 
-  hitTest(x: number, y: number) {
+  /** The library passes no reach; a finger does, and gets the nearest shape and its distance. */
+  hitTest(x: number, y: number, finger?: number) {
+    if (finger !== undefined) return this.touchHit(x, y, finger)
     for (let g = this.geometry.length - 1; g >= 0; g--) {
       for (const pill of this.geometry[g]!.pills) {
         if (x >= pill.x && x <= pill.x + pill.w && y >= pill.y && y <= pill.y + PILL_HEIGHT) {
@@ -426,6 +436,37 @@ export class WavePrimitive implements ISeriesPrimitive {
       }
     }
     return null
+  }
+
+  private touchHit(x: number, y: number, reach: number): TouchHit | null {
+    const hits: TouchHit[] = []
+    const add = (id: string, pill: boolean, distance: number) => {
+      if (distance > reach) return
+      hits.push({
+        externalId: id,
+        zOrder: pill ? 'top' : 'normal',
+        cursorStyle: 'pointer',
+        hitTestPriority: pill ? 2 : 1,
+        distance,
+      })
+    }
+    // Back to front, so that of equals the one drawn last wins, as under a mouse.
+    for (let g = this.geometry.length - 1; g >= 0; g--) {
+      const { count, pills, xs, ys } = this.geometry[g]!
+      for (const p of pills) {
+        add(p.id, true, rectDistance(x, y, p.x, p.y, p.x + p.w, p.y + PILL_HEIGHT))
+      }
+      for (let i = 1; i < xs.length; i++) {
+        const off = distanceToSegment(x, y, xs[i - 1]!, ys[i - 1]!, xs[i]!, ys[i]!)
+        add(`scn|${count.id}|line`, false, off)
+      }
+    }
+    const inv = this.drawing.invalidation
+    if (inv && !Number.isNaN(this.invY)) {
+      const left = Number.isNaN(this.invX) ? 0 : this.invX
+      add(inv.id, false, rectDistance(x, y, left, this.invY, this.paneWidth, this.invY))
+    }
+    return nearest(hits)
   }
 }
 

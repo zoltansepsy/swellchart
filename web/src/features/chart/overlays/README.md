@@ -46,8 +46,10 @@ with `useMemo`), which also detaches it on unmount and passes colour changes to 
   `requestUpdate()` only when it changed. Do coordinate maths in `updateAllViews()`, which the chart
   calls on every pan and zoom, and keep `draw()` cheap: no allocation in the loop.
 - **z-order:** zones at `'bottom'`, lines at `'normal'`, labels and titles at `'top'`.
-- **Hover:** return `{ externalId, zOrder, cursorStyle }` from `hitTest(x, y)`; hover arrives in
-  `param.hoveredInfo.objectId` on the crosshair callbacks.
+- **Hover:** return `{ externalId, zOrder, cursorStyle, hitTestPriority }` from `hitTest(x, y)`; hover arrives in
+  `param.hoveredInfo.objectId` on the crosshair callbacks. Priority 1 is a line or a label, 0 a band.
+- **Taps:** the library passes `hitTest` two arguments. With a third one, the reach in px, return the nearest shape within
+  it and its `distance` (0 when the point is on the shape); labels and pills must be `zOrder: 'top'`.
 - **Return the same array** from `paneViews()` and `priceAxisViews()` until something changes;
   Lightweight Charts caches by reference.
 - **Types:** the app cannot import `fancy-canvas` (pnpm's strict layout). Type a renderer's target
@@ -79,9 +81,12 @@ its own counts with a `ScenarioLayer` from the shared analysis summary.
   to `ChartState.hovered` (`{ id, x, y }`, null when nothing is hovered or the pointer leaves).
   DOM hover cards read it with `useStore(store, s => s.hovered)`. It only changes when the id or the
   point does.
-- **Clicks.** `chart.subscribeClick(handler)` (clean up with `unsubscribeClick`). Read
-  `param.hoveredInfo?.objectId ?? param.hoveredObjectId`, and fall back to `store.getState().hovered`:
-  a touch tap may arrive without hover info.
+- **Clicks and taps.** Use `useClickTarget({ order, touchHit, onClick })` (`features/chart/clickTarget.ts`), never
+  `chart.subscribeClick`: a tap moves no crosshair, so hover information does not say what a finger touched. Add the
+  overlay to `CLICK_ORDER`, which decides between equally near shapes. `touchHit` is the primitive's
+  `hitTest(x, y, reach)`. `onClick(id, point)` gets what was clicked, for a mouse possibly another overlay's id (check the
+  prefix), and null when nothing is left for this one. A finger reaches one overlay only: a label or pill under it, else a
+  line, then a label or pill nearby, then a band.
 - **`timeToLogical(t)` versus `timeToX(t)`.** `timeToX` snaps to the nearest bar and clamps before
   the first, which draws old points at the first bar. `timeToLogical` is exact for a loaded bar,
   interpolates between bars and extrapolates by the timeframe step outside the data; pass it to
@@ -97,7 +102,7 @@ its own counts with a `ScenarioLayer` from the shared analysis summary.
 
 - The bands draw at `'bottom'` (fills and edges); labels (on a plate of the chart background) and the selected outline at `'top'`.
 - `updateAllViews` is called about 18 times a frame: `ViewKey` keeps the computed views while the range, size, scale and bands are the same.
-- Taps: the click handler reads `hoveredInfo`/`hoveredObjectId` and falls back to `ChartState.hovered` (a touch tap may arrive without hover info); the hover card reads `hovered` too.
+- Clicks and taps go through `useClickTarget` (above); the hover card reads `ChartState.hovered`.
 - Only the selected gap feeds `autoscaleInfo`, so one far gap moves the price scale and the rest never do. Selecting re-applies autoscale (`reveal.ts`).
 - Hit ids are `gap:<id>` and `fvg:<id>`; each layer ignores the others' ids.
 - `barOpen` anchors minute timestamps (`formed_at`, `filled_at`) to the bar that contains them.

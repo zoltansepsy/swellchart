@@ -228,37 +228,36 @@ export function SettingsScreen() {
   // the role decides what exists.
   if (id !== undefined && me.data && section === null) return <Navigate to="/settings" replace />
 
-  if (mode === 'phone') {
-    if (!section)
-      return (
-        <PhoneList
-          sections={sections}
-          who={
-            me.data
-              ? `${me.data.display_name ?? me.data.email} · ${role === 'admin' ? 'Admin' : 'Trader'}`
-              : null
-          }
-        />
-      )
+  const phone = mode === 'phone'
+  if (phone && !section)
     return (
-      <div className="flex flex-col gap-4 p-4">
+      <PhoneList
+        sections={sections}
+        who={
+          me.data
+            ? `${me.data.display_name ?? me.data.email} · ${role === 'admin' ? 'Admin' : 'Trader'}`
+            : null
+        }
+      />
+    )
+
+  const shown = section ?? sections[0]!
+  // One tree for every width: only the way around the section differs, so a window that crosses
+  // 768 px keeps the section mounted, with what was typed in it.
+  return (
+    <div className={phone ? 'flex flex-col gap-4 p-4' : 'mx-auto flex max-w-5xl gap-8 p-6'}>
+      {phone ? (
         <Link
           to="/settings"
           className="flex min-h-10 items-center gap-1 self-start text-sm text-muted-foreground"
         >
           <ChevronLeft className="size-4" aria-hidden /> Settings
         </Link>
-        <SectionPane section={section} level="h1" />
-      </div>
-    )
-  }
-
-  const shown = section ?? sections[0]!
-  return (
-    <div className="mx-auto flex max-w-5xl gap-8 p-6">
-      <SectionNav sections={sections} current={shown.id} wide={mode === 'desktop'} />
-      <div className="max-w-2xl min-w-0 flex-1">
-        <SectionPane section={shown} level="h2" />
+      ) : (
+        <SectionNav sections={sections} current={shown.id} wide={mode === 'desktop'} />
+      )}
+      <div className={phone ? 'min-w-0' : 'max-w-2xl min-w-0 flex-1'}>
+        <SectionPane section={shown} level={phone ? 'h1' : 'h2'} />
       </div>
     </div>
   )

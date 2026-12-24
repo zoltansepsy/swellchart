@@ -1,7 +1,11 @@
 import type { Logical, SeriesAttachedParameter, SeriesType, Time } from 'lightweight-charts'
 import { describe, expect, it, vi } from 'vitest'
 
-import { buildDrawing, type ScenarioDrawing } from '@/features/scenarios/chart/drawing'
+import {
+  buildDrawing,
+  type PointDraw,
+  type ScenarioDrawing,
+} from '@/features/scenarios/chart/drawing'
 import { WavePrimitive, distanceToSegment } from '@/features/scenarios/chart/WavePrimitive'
 import { fixtureBars } from '@/test/candles'
 import { fixtureScenarios } from '@/test/scenarioFixtures'
@@ -160,5 +164,67 @@ describe('distanceToSegment', () => {
   })
   it('is infinite for a point off the scales', () => {
     expect(distanceToSegment(0, 0, NaN, 0, 1, 1)).toBe(Infinity)
+  })
+})
+
+describe('WavePrimitive under a finger', () => {
+  // One wave end at (100, 500) with its pill below, and another count's line under that pill.
+  const day = (x: number) => (T0 + (x / PX_PER_BAR) * DAY) as PointDraw['time']
+  const count = (id: string, highlighted: boolean, from: number, to: number, price: number) => ({
+    id,
+    rank: highlighted ? 1 : 2,
+    tone: 'invalidation' as const,
+    highlighted,
+    start: { time: day(from), price },
+    points: [
+      {
+        id: `scn|${id}|w0`,
+        time: day(to),
+        price,
+        label: '1',
+        plain: '1',
+        side: 'below' as const,
+        hollow: false,
+      },
+    ],
+    live: null,
+  })
+  const two: ScenarioDrawing = {
+    counts: [count('b', false, 40, 160, 51_600), count('a', true, 40, 100, 50_000)],
+    invalidation: { id: 'scn|a|inv', from: day(200), price: 90_000, label: 'x' },
+    zones: [],
+    tags: [],
+  }
+  // The pill: 1 × 7.5 px of text and 12 of padding, 6 px below the end, 18 high.
+  const PILL = { left: 90.25, right: 109.75, top: 506, bottom: 524 }
+
+  it('takes the pill under it, not the line of another count within reach', () => {
+    const prim = make(two)
+    expect(prim.hitTest(100, 516, 16)).toMatchObject({ externalId: 'scn|a|w0', distance: 0 })
+  })
+
+  it('reaches a pill 16 px off and no further', () => {
+    const prim = make({ ...two, counts: [two.counts[1]!] })
+    expect(prim.hitTest(100, PILL.bottom + 16, 16)?.externalId).toBe('scn|a|w0')
+    expect(prim.hitTest(100, PILL.bottom + 17, 16)).toBeNull()
+  })
+
+  it('reaches a wave line and the invalidation line 16 px off and no further', () => {
+    const prim = make(two)
+    // Count b's line at y 516, clear of the pill from x 126 on.
+    for (const [off, id] of [
+      [0, 'scn|b|line'],
+      [16, 'scn|b|line'],
+      [17, undefined],
+    ] as const) {
+      expect(prim.hitTest(140, 516 + off, 16)?.externalId).toBe(id)
+    }
+    for (const [off, id] of [
+      [0, 'scn|a|inv'],
+      [-16, 'scn|a|inv'],
+      [-17, undefined],
+    ] as const) {
+      expect(prim.hitTest(300, 900 + off, 16)?.externalId).toBe(id)
+    }
   })
 })

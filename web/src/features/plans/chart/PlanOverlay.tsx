@@ -2,6 +2,7 @@ import type { UTCTimestamp } from 'lightweight-charts'
 import { useEffect, useMemo, useRef } from 'react'
 
 import { MAX_LOADED_BARS, TF_SECONDS } from '@/features/chart/candles'
+import { CLICK_ORDER, useClickTarget, type TouchHit } from '@/features/chart/clickTarget'
 import {
   useChart,
   usePriceTags,
@@ -108,20 +109,16 @@ export function PlanOverlay({
   }, [chart, candles, store, controller, timeframe, revealKey, from, dataKey])
 
   // A click on a level opens the details again.
-  const planId = plan.id
-  useEffect(() => {
-    const onClick = (param: Parameters<Parameters<typeof chart.subscribeClick>[0]>[0]) => {
-      // A touch tap may arrive without hover info: fall back to what the pointer was last over.
-      const id =
-        param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? store.getState().hovered?.id
-      if (parsePlanHit(id)?.planId !== planId) return
+  useClickTarget({
+    order: CLICK_ORDER.plans,
+    touchHit: (x, y, reach) => primitive.hitTest(x, y, reach) as TouchHit | null,
+    onClick: (id) => {
+      if (parsePlanHit(id)?.planId !== plan.id) return
       const { selection, select } = useUi.getState()
       // The same object, so the chart does not scroll again.
       if (selection) select(selection)
-    }
-    chart.subscribeClick(onClick)
-    return () => chart.unsubscribeClick(onClick)
-  }, [chart, store, planId])
+    },
+  })
 
   return <PlanHoverCard plan={plan} series={series} />
 }

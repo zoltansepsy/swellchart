@@ -520,7 +520,7 @@ describe('click and the status line', () => {
     m.unmount()
   })
 
-  it('selects the band the pointer was last over when a tap arrives without hover info', () => {
+  it('selects the band under the mouse when the click carries no hover info', () => {
     const { cme } = chartGapFixtures({ bars, tf: '1d', count: 3 })
     const target = { ...cme[0]!, id: 556 }
     const handlers: ((p: unknown) => void)[] = []
@@ -544,7 +544,7 @@ describe('click and the status line', () => {
         })
       },
     })
-    // No hoveredInfo and no hoveredObjectId: only ChartState.hovered knows what was touched.
+    // No hoveredInfo and no hoveredObjectId: only ChartState.hovered knows what is under it.
     act(() => m.store.setState({ hovered: { id: 'gap:556', x: 10, y: 10 } }))
     act(() => handlers.forEach((h) => h({})))
     expect(useUi.getState().selection).toEqual({ kind: 'gap', id: '556' })

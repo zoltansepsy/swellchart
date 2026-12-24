@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 
+import { CLICK_ORDER, useClickTarget, type TouchHit } from '@/features/chart/clickTarget'
 import {
   useChart,
   usePriceTags,
@@ -11,7 +12,7 @@ import type { MarginMode } from '@/lib/account'
 import type { Instrument } from '@/lib/market'
 import { parsePositionHit, positionDrawing, positionSummary } from './drawing'
 import { PositionHoverCard, type PinnedHit } from './PositionHoverCard'
-import { PositionPrimitive, TOUCH_HIT } from './PositionPrimitive'
+import { PositionPrimitive } from './PositionPrimitive'
 import { useDrawnPositions } from './useDrawn'
 
 /** How far a pointer goes, in px, before it counts as panning. */
@@ -41,7 +42,7 @@ function PositionOverlay({
   asOf: string | null
   marginMode: MarginMode | null
 }) {
-  const { chart, store, decimals } = useChart()
+  const { chart, decimals } = useChart()
   const options = useMemo(() => ({ asOf, marginMode, decimals }), [asOf, marginMode, decimals])
   const drawing = useMemo(() => positionDrawing(positions, options), [positions, options])
   const primitive = useSeriesPrimitive(useMemo(() => new PositionPrimitive(), []))
@@ -51,16 +52,17 @@ function PositionOverlay({
 
   // A tap or click pins the card until the next one elsewhere: touch has no hover.
   const [pinned, setPinned] = useState<PinnedHit | null>(null)
+  useClickTarget({
+    order: CLICK_ORDER.positions,
+    touchHit: (x, y, reach) => primitive.hitTest(x, y, reach) as TouchHit | null,
+    onClick: (id, point) =>
+      setPinned(id && point && parsePositionHit(id) ? { id, x: point.x, y: point.y } : null),
+  })
   useEffect(() => {
     const element = chart.chartElement()
-    // The library's click says no pointer type: the press that led to it does.
-    let down: { x: number; y: number; touch: boolean } | null = null
+    let down: { x: number; y: number } | null = null
     const onDown = (e: PointerEvent) => {
-      down = {
-        x: e.clientX,
-        y: e.clientY,
-        touch: e.pointerType === 'touch' || e.pointerType === 'pen',
-      }
+      down = { x: e.clientX, y: e.clientY }
     }
     // A drag or the wheel moves the chart from under a pinned card.
     const onMove = (e: PointerEvent) => {
@@ -71,30 +73,12 @@ function PositionOverlay({
     element.addEventListener('pointerdown', onDown, true)
     element.addEventListener('pointermove', onMove, true)
     element.addEventListener('wheel', onWheel, { capture: true, passive: true })
-    const onClick = (param: Parameters<Parameters<typeof chart.subscribeClick>[0]>[0]) => {
-      const point = param.point
-      // A finger moves no crosshair, so what the library says is hovered is nothing, or what a long
-      // press left behind: a tap asks the lines themselves. Only the first pane has them. A mouse
-      // always has fresh hover, which may name another overlay's line.
-      const id: unknown = !down?.touch
-        ? (param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? store.getState().hovered?.id)
-        : point && (param.paneIndex ?? 0) === 0
-          ? primitive.hitTest(point.x, point.y, TOUCH_HIT)?.externalId
-          : undefined
-      setPinned(
-        typeof id === 'string' && point && parsePositionHit(id)
-          ? { id, x: point.x, y: point.y }
-          : null,
-      )
-    }
-    chart.subscribeClick(onClick)
     return () => {
-      chart.unsubscribeClick(onClick)
       element.removeEventListener('pointerdown', onDown, true)
       element.removeEventListener('pointermove', onMove, true)
       element.removeEventListener('wheel', onWheel, true)
     }
-  }, [chart, store, primitive])
+  }, [chart])
 
   return <PositionHoverCard positions={positions} options={options} pinned={pinned} />
 }

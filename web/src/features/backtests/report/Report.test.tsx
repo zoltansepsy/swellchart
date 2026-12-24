@@ -101,6 +101,9 @@ describe('the report', { timeout: 30_000 }, () => {
       no_equity: 8,
     }
     await show(report)
+    expect(screen.getByText(/A setup is a trade that a wave count offered/)).toHaveTextContent(
+      'Each is counted once, by how it ended, in the period in which it was first seen. At the start and end of a run, “Became a plan” can therefore differ from the number of plans.',
+    )
     const table = screen.getByRole('table', { name: 'Setups by what became of them' })
     expect(
       within(table)

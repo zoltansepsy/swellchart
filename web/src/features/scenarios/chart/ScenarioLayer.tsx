@@ -1,6 +1,8 @@
 import { useEffect, useMemo } from 'react'
 
+import { CLICK_ORDER, nearest, useClickTarget, type TouchHit } from '@/features/chart/clickTarget'
 import { ZoneOverlay } from '@/features/chart/overlays/ZoneOverlay'
+import { ZonePrimitive } from '@/features/chart/overlays/ZonePrimitive'
 import {
   usePriceTags,
   useReadoutSlot,
@@ -35,7 +37,7 @@ interface ScenarioLayerProps {
  * child of the chart (ChartView's `overlays`).
  */
 export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps) {
-  const { controller, chart, store, decimals } = useChart()
+  const { controller, store, decimals } = useChart()
   const drawing = useMemo(() => buildDrawing(shown, highlighted), [shown, highlighted])
   const primitive = useSeriesPrimitive(
     useMemo(
@@ -64,16 +66,19 @@ export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps)
   }, [primitive, drawing, controller, store])
 
   // A click on a count, a pill, the invalidation line or a target band selects that count.
-  useEffect(() => {
-    const onClick = (param: Parameters<Parameters<typeof chart.subscribeClick>[0]>[0]) => {
-      const hit = parseObjectId(
-        param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? store.getState().hovered?.id,
-      )
+  const zones = useMemo(() => new ZonePrimitive(), [])
+  useClickTarget({
+    order: CLICK_ORDER.scenarios,
+    touchHit: (x, y, reach) =>
+      nearest([
+        primitive.hitTest(x, y, reach) as TouchHit | null,
+        zones.hitTest(x, y, reach) as TouchHit | null,
+      ]),
+    onClick: (id) => {
+      const hit = parseObjectId(id)
       if (hit) useUi.getState().select({ kind: 'scenario', id: hit.scenarioId })
-    }
-    chart.subscribeClick(onClick)
-    return () => chart.unsubscribeClick(onClick)
-  }, [chart, store])
+    },
+  })
 
   usePriceTags('scenarios', drawing.tags)
   useReadoutSlot('invalidation', () =>
@@ -86,7 +91,7 @@ export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps)
 
   return (
     <>
-      <ZoneOverlay zones={drawing.zones} />
+      <ZoneOverlay zones={drawing.zones} primitive={zones} />
       <ScenarioHoverCard shown={shown} />
     </>
   )

@@ -36,7 +36,8 @@ export function ShellLayout({ layout }: { layout: Layout }) {
       data-layout={mode}
       className={cn(
         'flex h-dvh flex-col bg-background text-foreground',
-        fullscreen && 'pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
+        // A phone's cutout is at a side in landscape; in portrait these insets are 0.
+        mode === 'phone' && 'pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]',
       )}
     >
       <a

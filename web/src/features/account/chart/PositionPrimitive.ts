@@ -12,8 +12,6 @@ import { parsePositionHit, type PositionDrawing, type PositionLine } from './dra
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 
 export const HIT = 4
-/** A finger is less exact than a pointer. */
-export const TOUCH_HIT = 16
 const FONT_SIZE = 11
 export const PILL_HEIGHT = 14
 /** Pills that would overlap are moved down in steps of this. */
@@ -240,12 +238,12 @@ export class PositionPrimitive implements ISeriesPrimitive {
     return null
   }
 
-  /** The nearest line within `reach` of `y`. */
-  hitTest(_x: number, y: number, reach = HIT) {
+  /** The nearest line within reach of `y`; a finger passes its own, and is told how far. */
+  hitTest(_x: number, y: number, finger?: number) {
     const drawing = this.drawing
     if (!drawing) return null
     let found: string | null = null
-    let best = reach
+    let best = finger ?? HIT
     for (let i = 0; i < drawing.lines.length; i++) {
       const off = Math.abs(y - this.lineY[i]!)
       if (off <= best && (found === null || off < best)) {
@@ -260,6 +258,7 @@ export class PositionPrimitive implements ISeriesPrimitive {
           zOrder: 'normal' as const,
           cursorStyle: 'pointer',
           hitTestPriority: 1,
+          ...(finger === undefined ? {} : { distance: best }),
         }
   }
 }

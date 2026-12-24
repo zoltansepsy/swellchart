@@ -36,6 +36,24 @@ const expectState = (title: string, text: string, link: string, href: string) =>
 }
 
 describe('the empty Open view', () => {
+  it('names both steps without equity: the figure, and a market to follow', () => {
+    render(
+      <Providers>
+        <PlansEmpty
+          filter="open"
+          portfolio={{ ...fixturePortfolio(), equity_usd: null }}
+          onShowOpen={() => {}}
+        />
+      </Providers>,
+    )
+    expectState(
+      'Add your account equity to get trade plans',
+      'Plans are sized from your equity, and are made only for members who follow BTCUSDT on Binance spot or the Bybit perpetual.',
+      'Settings › Risk',
+      '/settings/risk',
+    )
+  })
+
   it('says when no market with plans is followed', () => {
     show({ followed: [] })
     expectState(
@@ -115,6 +133,19 @@ describe('the empty Open view', () => {
     expect(screen.getByRole('heading', { name: 'No trade plans yet' })).toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
     expect(screen.queryByText(/Plans appear|A plan appears/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['settings', 'GET /settings', settingsKeys.mine],
+    ['shared settings', 'GET /analysis-settings', settingsKeys.analysis],
+    ['followed list', 'GET /watchlist', queryKeys.watchlist],
+  ])('shows only the title while the %s alone is read', async (_, request, queryKey) => {
+    const calls = fakeApi({ [request]: forever })
+    showAsking([[...queryKey]], {})
+    await settle()
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([request])
+    expect(screen.getByRole('heading', { name: 'No trade plans yet' })).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
   it('says to follow only when it cannot tell whether a market is followed', async () => {

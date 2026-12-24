@@ -256,3 +256,38 @@ describe('GapBandPrimitive', () => {
     expect(placed.map((l) => l.band.id)).toEqual(['gap:1'])
   })
 })
+
+describe('GapBandPrimitive under a finger', () => {
+  it('reaches a band and its label 16 px off and no further', () => {
+    const { p } = attach()
+    p.setBands([band()])
+    p.updateAllViews()
+    const rect = inside(p).rects[0]!
+    const at = (x: number, y: number) => p.hitTest(x, y, 16)
+    const x = rect.x2 - 1
+    expect(at(x, rect.top)).toMatchObject({ externalId: 'gap:1', distance: 0 })
+    expect(at(x, rect.top - 16)?.externalId).toBe('gap:1')
+    expect(at(x, rect.top - 17)).toBeNull()
+    const label = (p as unknown as { labels: { x: number; y: number; h: number }[] }).labels[0]!
+    const under = at(label.x + 1, label.y)
+    expect(under).toMatchObject({ zOrder: 'top', distance: 0 })
+    // Left of the label and of the band, which both begin further right.
+    const left = Math.min(label.x, rect.x1)
+    expect(at(left - 16, label.y)?.externalId).toBe('gap:1')
+    expect(at(left - 17, label.y)).toBeNull()
+    expect(at(label.x - 6, label.y - label.h)).not.toBeNull()
+  })
+
+  it('reaches a label that stands outside its band', () => {
+    const { p } = attach()
+    // Too low for its label: it sits under the band.
+    p.setBands([band({ low: 100, high: 110 })])
+    p.updateAllViews()
+    const rect = inside(p).rects[0]!
+    const label = (p as unknown as { labels: { x: number; y: number; h: number }[] }).labels[0]!
+    const bottom = label.y + label.h / 2
+    expect(bottom).toBeGreaterThan(rect.bottom)
+    expect(p.hitTest(label.x + 1, bottom + 16, 16)?.externalId).toBe('gap:1')
+    expect(p.hitTest(label.x + 1, bottom + 17, 16)).toBeNull()
+  })
+})

@@ -10,7 +10,9 @@ import type {
 } from 'lightweight-charts'
 
 import { currentBarSpacing } from '@/features/chart/barSpacing'
+import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
+import { onFontsLoaded } from '@/features/chart/fonts'
 import type { Band } from '@/features/gaps/chart/model'
 import { ViewKey } from '@/features/gaps/chart/viewKey'
 
@@ -126,6 +128,8 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
   private labels: Label[] = []
   private labelCount = 0
   private readonly widths = new Map<string, number>()
+  private measurer: CanvasRenderingContext2D | null | undefined
+  private stopFonts: (() => void) | undefined
   private readonly fades = new Map<string, number>()
   private readonly colorCache = new Map<string, string>()
   private palettes: Palette[] = []
@@ -194,9 +198,15 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
   attached(param: SeriesAttachedParameter<Time, SeriesType>): void {
     this.param = param
     this.viewKey.reset()
+    this.stopFonts = onFontsLoaded(() => {
+      this.widths.clear()
+      this.viewKey.reset()
+      this.param?.requestUpdate()
+    })
   }
 
   detached(): void {
+    this.stopFonts?.()
     this.param = null
     this.viewKey.reset()
     this.rects = []
@@ -210,6 +220,23 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
   private findSelected(): Band | null {
     if (this.selected === null) return null
     return this.bands.find((b) => b.id === this.selected) ?? null
+  }
+
+  /** Measured when placed, not when drawn: the plate and the hit box are right from the start. */
+  private textWidth(text: string): number {
+    const known = this.widths.get(text)
+    if (known !== undefined) return known
+    if (this.measurer === undefined) {
+      this.measurer =
+        typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+    }
+    let w = text.length * ESTIMATED_CHAR
+    if (this.measurer) {
+      this.measurer.font = `${this.look.labelSize}px ${CHART_FONT}`
+      w = this.measurer.measureText(text).width
+    }
+    this.widths.set(text, w)
+    return w
   }
 
   private color(alpha: number): string {
@@ -325,8 +352,8 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
         const r = this.rects[i]!
         const b = r.band
         const left = Math.max(r.x1, 0)
-        const full = this.widths.get(b.label) ?? b.label.length * ESTIMATED_CHAR
-        const short = this.widths.get(b.shortLabel) ?? b.shortLabel.length * ESTIMATED_CHAR
+        const full = this.textWidth(b.label)
+        const short = this.textWidth(b.shortLabel)
         // The full label from the band's start; else the short one there; else the short one
         // against the pane's right edge (on its plate, over whatever lies there).
         const room = width - 6
@@ -518,7 +545,6 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
         context.fillStyle = this.labelColor
         for (let i = 0; i < this.labelCount; i++) {
           const l = this.labels[i]!
-          if (!this.widths.has(l.text)) this.widths.set(l.text, context.measureText(l.text).width)
           context.fillText(l.text, l.x, l.y)
         }
       })
@@ -542,7 +568,9 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
     return this.views
   }
 
-  hitTest(x: number, y: number) {
+  /** The library passes no reach; a finger does, and gets the nearest shape and its distance. */
+  hitTest(x: number, y: number, finger?: number) {
+    if (finger !== undefined) return this.touchHit(x, y, finger)
     for (let i = 0; i < this.labelCount; i++) {
       const l = this.labels[i]!
       if (x >= l.x && x <= l.x + l.w && y >= l.y - l.h / 2 && y <= l.y + l.h / 2) {
@@ -566,6 +594,29 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
       }
     }
     return null
+  }
+
+  private touchHit(x: number, y: number, reach: number): TouchHit | null {
+    const hits: TouchHit[] = []
+    const add = (id: string, label: boolean, distance: number) => {
+      if (distance > reach) return
+      hits.push({
+        externalId: id,
+        zOrder: label ? 'top' : 'bottom',
+        cursorStyle: 'pointer',
+        hitTestPriority: label ? 1 : 0,
+        distance,
+      })
+    }
+    for (let i = 0; i < this.labelCount; i++) {
+      const l = this.labels[i]!
+      add(l.band.id, true, rectDistance(x, y, l.x, l.y - l.h / 2, l.x + l.w, l.y + l.h / 2))
+    }
+    for (let i = 0; i < this.rectCount; i++) {
+      const r = this.rects[i]!
+      add(r.band.id, false, rectDistance(x, y, r.x1, r.top, r.x2, r.bottom))
+    }
+    return nearest(hits)
   }
 
   /** Only the selected gap moves the price scale. */
