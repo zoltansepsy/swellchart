@@ -46,7 +46,8 @@ export function SetupOutcomes({ setups }: { setups?: Record<string, number> | nu
         What became of the setups
       </h2>
       <p className="text-sm text-muted-foreground">
-        A setup is a trade that a wave count offered. Each is counted once, by how it ended.
+        A setup is a trade that a wave count offered. Each is counted once, by how it ended, where
+        it was first seen: “Became a plan” can be smaller than the number of plans.
       </p>
       <div className="max-w-[480px]">
         <Table>
