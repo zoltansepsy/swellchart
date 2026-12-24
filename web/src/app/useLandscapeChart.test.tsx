@@ -32,6 +32,16 @@ describe('useLandscapeChart', () => {
     expect(router.state.location.pathname).toBe('/plans')
   })
 
+  it('returns with the query of the screen it left', async () => {
+    act(() => setViewport(PORTRAIT))
+    const router = setup('/plans?status=taken')
+    await act(async () => setViewport(LANDSCAPE))
+    expect(router.state.location.pathname).toBe('/chart')
+    await act(async () => setViewport(PORTRAIT))
+    const { pathname, search } = router.state.location
+    expect(pathname + search).toBe('/plans?status=taken')
+  })
+
   it.each(['/settings', '/settings/bybit'])('leaves %s where it is', async (path) => {
     act(() => setViewport(PORTRAIT))
     const router = setup(path)
