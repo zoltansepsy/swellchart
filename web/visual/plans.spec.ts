@@ -17,7 +17,7 @@ interface Shot {
   palette?: Palette
   /** What to wait for before the shot: the chart drawing, or a landmark in the page. */
   ready: 'chart' | ((page: Page) => Promise<void>)
-  /** A card with a position is taller than the window: its warnings are at the end. */
+  /** The whole page: for a card taller than the window, or one that scrolls itself. */
   fullPage?: boolean
 }
 
@@ -67,7 +67,14 @@ const SHOTS: Shot[] = [
   { story: 'plans-details--default', viewports: ['phone'], themes: ['dark'], ready: details },
   { story: 'plans-details--short', viewports: DESKTOP, themes: ['light'], ready: details },
   { story: 'plans-details--taken', viewports: DESKTOP, themes: ['dark'], ready: details },
-  { story: 'plans-details--journal-form', viewports: DESKTOP, themes: ['dark'], ready: form },
+  {
+    story: 'plans-details--journal-form',
+    viewports: DESKTOP,
+    themes: ['dark'],
+    ready: form,
+    // Whatever the focus scrolled to, the whole card is in the shot.
+    fullPage: true,
+  },
   { story: 'plans-risk-ruler--gallery', viewports: DESKTOP, themes: THEMES, ready: ruler },
   {
     story: 'plans-risk-ruler--gallery',
