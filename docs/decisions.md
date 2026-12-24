@@ -3,6 +3,67 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-24 · Load time and chart panning (v1 hardening, #34)
+
+- **Measured first**, on the shared development server: Lighthouse 13.9.1, mobile, performance only,
+  median (lowest–highest), the builds' runs taking turns under the shared lock. The server speaks
+  HTTP/2, as Vercel does. Over HTTP/1.1 the lazy shell's 58 files queued for six connections and the
+  signed-in chart looked 3.5 s slower with applied throttling.
+
+  | | Before | After |
+  |---|---|---|
+  | Entry scripts, gzip | 293.5 kB | 185.0 kB |
+  | Sign-in, simulated (5 runs): score; LCP | 98 (96–99); 902 ms | 99 (97–100); 902 ms |
+  | Sign-in, applied (5): score; LCP | 78 (77–79); 4126 ms (4088–4281) | 85 (84–87); 3433 ms (3247–3501) |
+  | Chart, simulated (5): score; LCP | 56 (53–60); 4787 ms (4646–5045) | 56 (55–57); 4985 ms (4864–5148) |
+  | Chart, simulated, again (7) | 65 (55–66); 4494 ms (4450–4928) | 61 (56–64); 4811 ms (4678–5061) |
+  | Chart, applied (5) | 37 (35–40); 7443 ms (7084–7661) | 37 (36–40); 7525 ms (7119–7717) |
+
+- **Kept: the signed-in shell loads on demand** (`RequireAuth` and `AppShell` as lazy routes, Motion's
+  and the tooltips' providers with them). **This rests on applied throttling, not on the simulated
+  runs the plan named.** Simulated throttling gave sign-in the same 902 ms with 108 kB less script,
+  which its own 1.6 Mbit/s cannot do, so it cannot judge this change there; applied throttling shows
+  0.7 s and 7 points. The price: on the signed-in chart the simulated LCP was 0.2 and 0.3 s later (the
+  ranges overlap, or nearly), 0.08 s with applied throttling. By the simulated runs alone this change
+  would be dropped. What would change it: a measurement on a real phone that shows the chart slower.
+- **The other rule:** keep a change only for 2 points, or 150 ms of FCP or LCP, on a page, with no
+  page that much worse. Dropped, each on top of the lazy shell:
+  - The command palette (cmdk) on first use: sign-in unchanged; chart LCP +55 ms simulated, −40 ms
+    applied.
+  - `LazyMotion` with `domMax` loaded later (`domAnimation` has no drag, which the bottom sheet
+    needs): chart LCP −163 ms simulated (7 runs, ranges overlapping), +61 ms applied.
+  - A preload of the Latin Inter file: sign-in LCP +279 ms applied, unchanged simulated.
+  - One chunk for the shell's modules (to spare the chart the 58 files): the build still made 55.
+- **Not tried: Realtime and Auth as separate Supabase packages.** The unused parts (PostgREST,
+  storage, functions) are about a quarter of the client's 63 kB gzip, under 20 kB: about 0.1 s at
+  1.6 Mbit/s, under the rule's 150 ms.
+- **90 is not reached on the signed-in chart** (about 56 to 65 simulated). Its largest costs are about
+  400 kB of script (the shell, and the chart with Lightweight Charts) and requests that wait for each
+  other: code, then `/me`, then the instruments, then the candles.
+- **A size budget runs in CI** (`pnpm bundle:check`: 195 kB of scripts, 21 kB of styles, the measured
+  size plus 5%). Lighthouse does not, as its runs differ by more than the gains that count.
+- **Hashed files are cached for a year** by the browser (`vercel.json`). Not measurable here. Not
+  checked on Vercel: whether the header also goes on a 404 for a file a new deploy removed.
+- **Panning with every overlay: nothing changed.** CPU profile of a frame, 50,000 bars, all panes,
+  software rendering in Docker, median of 3 rounds, ms a frame:
+
+  | | Total | Browser and drawing | Chart library | Our code | React |
+  |---|---|---|---|---|---|
+  | Scripted pan, no overlays | 27.1 | 19.8 | 5.4 | 0.5 | 0.4 |
+  | Scripted pan, all | 31.5 | 21.7 | 6.5 | 2.0 | 0.3 |
+  | Drag, no overlays | 16.2 | 13.7 | 1.4 | 0.2 | 0.3 |
+  | Drag, all | 25.9 | 22.1 | 2.0 | 1.2 | 0.5 |
+
+  Most of a frame is the browser and software drawing, so by the plan's rule nothing was changed: not
+  the crosshair's snapshots, the primitives' `updateAllViews` or hit testing. Our largest function is
+  `controller.timeToLogical`, 0.7 ms of a scripted frame. Alone, the gap bands cost the most of the
+  overlays.
+- **`perf:chart` stays out of CI** and is run by hand before a chart change is merged. Its gates are
+  unchanged.
+- **The end-to-end run's browser no longer reaches the exchanges.** The chart opened their public price
+  streams from it.
+- **Not measured:** a real phone, and 4G. The steps are in `docs/definition-of-done.md`.
+
 ## 2026-12-24 · Bybit in the web app, part 2: confirming matches (#37)
 
 - **Split in two.** Matches need only #36 part 1. Position lines, plan-card warnings and the equity source follow.
