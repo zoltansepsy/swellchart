@@ -13,7 +13,9 @@ The numbers marked TBD(#96) wait for the replays; until then both settings are 0
   price has not gone beyond, its last confirmed pivot aside (no wave has closed from there). They are taken in rounds, coarse
   first, and a pivot on both levels takes one place. The places left of the 8 go by size, as before.
 - **Size.** A count loses up to `waves.oversized_wave_penalty` when its largest wave, the one in progress included, holds
-  more than 25 legs of the next finer level: nothing at 25, all of it from 55, on a log scale between.
+  more than 25 legs of the next finer level: nothing at 25, all of it from 55, on a log scale between. A finished triangle
+  that takes the higher score of its twin with wave E still open (often the other level's, which counts coarser legs)
+  keeps its own size penalty.
 - **Neither works alone.** With recent start points only, the shown counts stay the same: old, large counts score as well
   and win ties. With the penalty only, 15m hardly changes.
 - **Why 25 and 55.** The largest wave of a correct count has 19 to 23 legs on the acceptance rigs, and the subwave fits stop
@@ -47,16 +49,21 @@ The numbers marked TBD(#96) wait for the replays; until then both settings are 0
   | Median age of shown counts, 1h / 4h (bars) | TBD(#96) | TBD(#96) | TBD(#96) |
   | Events per day | TBD(#96) | TBD(#96) | TBD(#96) |
 
-- **The rule, fixed before the results.** Standard errors are clustered by the month a plan was made.
+- **The rule, fixed before any result was read**, tightened after an independent review while no run had finished.
+  Standard errors are clustered by the month a plan was made. Fills from 2025-01-01 on count as not filled and exits from
+  then on as open, before any other figure is computed.
   - Size goal for B and C: on 1h and 4h the median age of shown counts is at most half of A's, and the median stop of 1h
     plans is at least 20% below A's.
-  - Worse: at least 30 closed trades, and mean R two standard errors below zero or below A's (errors of both combined).
-    Better: at least 30 closed trades, mean R two standard errors above zero, above zero in both 2018–2021 and 2022–2024, and
-    total R at least A's. Otherwise undecided.
+  - Worse: at least 30 closed trades and mean R two standard errors below zero or below A's (errors of both combined); or,
+    whatever the number of trades, total R below A's by more than 2 standard errors of the monthly difference.
+  - Better: not worse, at least 30 closed trades, mean R two standard errors above zero, above zero in both 2018–2021 and
+    2022–2024, and total R at least A's. Otherwise undecided.
   - Among the variants that meet the size goal and are not worse: the only one, or the better one. With the same verdict, the
     higher total R if the monthly differences exceed two standard errors, else C, which is what was asked for.
-  - Both worse: nothing ships. Size goal missed by both: back to planning, not other numbers on the same data.
-- **Verdict: TBD(#96).** The test years 2025 and 2026 were not used.
+  - An undecided variant with a negative total R does not ship by default: the owner gets the table and decides.
+  - No variant left: nothing ships. If at least one was worse, the table goes to the owner; otherwise back to planning, not
+    to other numbers tried on the same data.
+- **Verdict: TBD(#96).** No result from the test years 2025 and 2026 was used.
 - **Known limits.** 15m was not replayed. The size thresholds rest on synthetic waves. Many shown counts are early: a quarter
   to nearly half are in wave 2 or B on random-walk candles, with one finished wave as evidence. The same points read three
   ways (impulse, zigzag, flat) can fill several of the five places; their plans merge only when side, entry kind, entry and
