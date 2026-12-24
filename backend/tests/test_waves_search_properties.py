@@ -129,7 +129,7 @@ def test_every_candidate_passes_the_rules_again(
     as_of = coarse[-1].ts + 4 * STEP
     levels = {COARSE: level(COARSE, coarse, prov), MEDIUM: level(MEDIUM, fine)}
     inp = search_input(levels, as_of, _bars_through(coarse, prov))
-    anchors = select_anchors(levels, S.max_anchors_per_timeframe)
+    anchors = select_anchors(levels, S.max_anchors_per_timeframe, S.recent_anchors_per_level)
     out = run_search(inp, S, None, anchors, clock=lambda: 0.0, deadline=1e18)
 
     assert len(out.candidates) <= S.stored_per_timeframe

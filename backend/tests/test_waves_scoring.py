@@ -198,3 +198,38 @@ def test_a_wave_too_large_for_its_degree_costs_on_a_log_ramp(legs: int, excess: 
     assert oversized(validation) == pytest.approx(excess)
     penalty = score(count, validation, s).penalties.get(Penalty.OVERSIZED_WAVE, 0.0)
     assert penalty == pytest.approx(0.3 * excess)
+
+
+def wave_of(legs: int) -> SubwaveCheck:
+    return SubwaveCheck(Structure.FIVE, legs, SubwaveStatus.UNRESOLVED, None)
+
+
+def test_the_largest_wave_decides_the_one_in_progress_included() -> None:
+    s = WaveSettings(oversized_wave_penalty=0.3)
+    v = validate(wave_count(ZIG, ZZ), s)
+    assert oversized(replace(v, subwaves=(wave_of(1), wave_of(55), wave_of(1)))) == 1
+    assert oversized(replace(v, open_legs=55)) == 1
+    assert oversized(replace(v, subwaves=(None, None, None), open_legs=None)) == 0
+
+
+def test_no_size_penalty_is_listed_at_weight_zero_or_without_finer_pivots() -> None:
+    count = wave_count(ZIG, ZZ, in_progress=True)
+    on = WaveSettings(oversized_wave_penalty=0.3)
+    bare = validate(count, on)
+    assert bare.open_legs == 1
+    assert Penalty.OVERSIZED_WAVE not in score(count, bare, on).penalties
+    off = WaveSettings()
+    big = replace(validate(count, off), open_legs=101)
+    assert Penalty.OVERSIZED_WAVE not in score(count, big, off).penalties
+
+
+def test_size_costs_the_same_count_exactly_its_penalty_and_extras_keep_it() -> None:
+    s = WaveSettings(oversized_wave_penalty=0.3)
+    count = wave_count(ZIG, ZZ)
+    small = validate(count, s)
+    big = replace(small, subwaves=(wave_of(55), *small.subwaves[1:]))
+    before, after = score(count, small, s), score(count, big, s)
+    assert after.breakdown == before.breakdown
+    assert after.value == pytest.approx(before.value - 0.3)
+    more = with_extra(after, {G.GAP_CONFLUENCE: 1.0}, s)
+    assert more.penalties == after.penalties

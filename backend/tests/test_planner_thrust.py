@@ -251,7 +251,9 @@ def test_a_synthetic_triangle_is_counted_and_gives_a_thrust_when_e_is_confirmed(
     thresholds = {Sensitivity.COARSE: "3%", Sensitivity.MEDIUM: "1%", Sensitivity.FINE: "0.4%"}
     for n in range(1, 7):
         inp = synthetic_levels(turned, thresholds, end.ts + n * step)
-        anchors = select_anchors(dict(inp.levels), settings.max_anchors_per_timeframe)
+        anchors = select_anchors(
+            dict(inp.levels), settings.max_anchors_per_timeframe, settings.recent_anchors_per_level
+        )
         out = run_search(inp, settings, None, anchors, clock=lambda: 0.0, deadline=1e9)
         stored = reconcile(
             [],

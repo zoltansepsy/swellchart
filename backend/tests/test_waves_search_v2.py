@@ -77,7 +77,9 @@ def _run(
     )
     inp = synthetic_levels(wave, THRESHOLDS, wave.points[cut].ts + after * STEP)
     s = settings or ALL_FAMILIES
-    anchors = select_anchors(dict(inp.levels), s.max_anchors_per_timeframe)
+    anchors = select_anchors(
+        dict(inp.levels), s.max_anchors_per_timeframe, s.recent_anchors_per_level
+    )
     out = run_search(inp, s, None, anchors, clock=lambda: 0.0, deadline=1e9)
     return out, wave
 
@@ -257,7 +259,9 @@ def _moved_on(
     levels = fine if isinstance(shape, TriangleShape) else THRESHOLDS
     inp = synthetic_levels(wave, levels, moved["ts_open"][-1])
     s = ALL_FAMILIES
-    anchors = select_anchors(dict(inp.levels), s.max_anchors_per_timeframe)
+    anchors = select_anchors(
+        dict(inp.levels), s.max_anchors_per_timeframe, s.recent_anchors_per_level
+    )
     return run_search(inp, s, None, anchors, clock=lambda: 0.0, deadline=1e9), wave
 
 

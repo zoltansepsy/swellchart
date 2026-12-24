@@ -15,6 +15,7 @@ from swellchart.waves.scoring import Penalty
 from swellchart.waves.search import (
     FAMILY,
     Candidate,
+    LevelInput,
     LevelState,
     SearchInput,
     SearchOutput,
@@ -115,18 +116,97 @@ def test_anchors_use_confirmed_pivots_only() -> None:
     assert all(p.confirmed_at is not None for p in anchors)
 
 
+def random_pivots(r: random.Random) -> tuple[Pivot, ...]:
+    price, prices = 100.0, []
+    for i in range(r.randint(2, 40)):
+        price *= 1 + (-1) ** (i + 1) * r.uniform(0.01, 0.3)
+        prices.append(price)
+    return pivots(prices)
+
+
+def by_size_alone(pivs: tuple[Pivot, ...], n: int) -> set[float]:
+    """The rule before recent places, written out again: the prices of the n suffix extremes
+    farthest (as a log ratio) from a later price."""
+    ranked: list[tuple[float, datetime, float]] = []
+    for i, p in enumerate(pivs):
+        later = [q.price for q in pivs[i + 1 :]]
+        low = p.kind is PivotKind.LOW
+        if any(q < p.price if low else q > p.price for q in later):
+            continue
+        far = (max(later) if low else min(later)) if later else p.price
+        ranked.append((-abs(math.log(far / p.price)), p.ts, p.price))
+    return {price for _, _, price in sorted(ranked)[:n]}
+
+
+def chosen(levels: dict[Sensitivity, LevelInput], n: int, recent: int) -> set[float]:
+    return {p.price for lv in select_anchors(levels, n, recent).values() for p in lv}
+
+
 def test_no_recent_places_leaves_the_anchors_to_size() -> None:
     r = random.Random(96)  # noqa: S311
     for _ in range(50):
-        price, prices = 100.0, []
-        for i in range(r.randint(2, 40)):
-            price *= 1 + (-1) ** (i + 1) * r.uniform(0.01, 0.3)
-            prices.append(price)
-        pivs = pivots(prices)
+        pivs = random_pivots(r)
         levels = {COARSE: level(COARSE, pivs), MEDIUM: level(MEDIUM, pivs)}
-        by_size = select_anchors(levels, 8)
-        assert select_anchors(levels, 8, 0) == by_size
-        assert select_anchors(levels, 8, recent_per_level=0) == by_size
+        assert chosen(levels, 8, 0) == by_size_alone(pivs, 8)
+
+
+def test_recent_places_never_exceed_the_limit() -> None:
+    r = random.Random(97)  # noqa: S311
+    for _ in range(200):
+        levels = {COARSE: level(COARSE, random_pivots(r)), MEDIUM: level(MEDIUM, random_pivots(r))}
+        n, recent = r.randint(1, 10), r.randint(0, 6)
+        keys = {(p.ts, p.kind) for lv in select_anchors(levels, n, recent).values() for p in lv}
+        everything = select_anchors(levels, 1000)
+        available = {(p.ts, p.kind) for lv in everything.values() for p in lv}
+        assert len(keys) == min(n, len(available))
+
+
+# Narrowing swings, then a small impulse: every pivot but 450 and 520 is a suffix extreme, and
+# the old ones are by far the largest.
+NARROWING = [100.0, 1000, 150, 900, 200, 800, 250, 700, 300, 600]
+SMALL_IMPULSE = [350.0, 450, 400, 520, 480, 560]
+
+
+def test_the_last_pivot_is_never_taken_as_recent() -> None:
+    pivs = pivots(NARROWING + SMALL_IMPULSE)
+    levels = {COARSE: level(COARSE, pivs)}
+    assert chosen(levels, 1, 1) == {480}  # 560 is newer, but no wave has closed from it
+
+
+def test_recent_places_are_taken_in_rounds_coarse_first() -> None:
+    coarse = pivots([100, 200, 110, 190, 120, 180])
+    medium = pivots([100, 200, 111, 189, 121, 179], start=coarse[0].ts + timedelta(hours=1))
+    levels = {COARSE: level(COARSE, coarse), MEDIUM: level(MEDIUM, medium)}
+    assert chosen(levels, 1, 2) == {120}
+    assert chosen(levels, 2, 2) == {120, 121}
+    assert chosen(levels, 3, 2) == {120, 121, 190}
+    assert chosen(levels, 4, 2) == {120, 121, 190, 189}
+
+
+def test_a_pivot_on_both_levels_takes_one_place() -> None:
+    pivs = pivots(NARROWING + SMALL_IMPULSE)
+    levels = {COARSE: level(COARSE, pivs), MEDIUM: level(MEDIUM, pivs)}
+    assert chosen(levels, 2, 2) == {480, 400}
+    assert chosen(levels, 8, 2) == {480, 400, 100, 1000, 150, 900, 200, 800}  # the rest by size
+
+
+def test_fewer_recent_turns_than_places_is_fine() -> None:
+    assert chosen({COARSE: level(COARSE, pivots([100, 110]))}, 8, 5) == {100, 110}
+    assert chosen({COARSE: level(COARSE, pivots([100]))}, 8, 5) == {100}
+
+
+def test_a_small_recent_count_needs_the_third_recent_place() -> None:
+    """By size all 8 places are old, so the search cannot even start the small impulse."""
+    pivs = pivots(NARROWING + SMALL_IMPULSE)
+    lv = level(COARSE, pivs)
+    inp = search_input({COARSE: lv}, as_of_after(pivs))
+    for recent, there in ((0, False), (2, False), (3, True)):
+        anchors = select_anchors({COARSE: lv}, 8, recent)
+        assert (350 in {p.price for p in anchors[COARSE]}) is there
+        out = run_search(inp, S, None, anchors, clock=lambda: 0.0, deadline=NEVER)
+        assert any(points_of(c)[0] == 350 for c in out.candidates) is there
+        if there:
+            assert found(out, Pattern.IMPULSE, [350.0, 450, 400, 560]) is not None
 
 
 # ---- the walk ----

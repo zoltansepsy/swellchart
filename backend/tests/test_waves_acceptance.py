@@ -252,7 +252,9 @@ def _measure(run: Run) -> tuple[bool, int | None, float]:
     wave, inp = _input(run)
     truth = tuple(wave.points[: cut_wave + 1])
     settings = ALL_FAMILIES
-    anchors = select_anchors(dict(inp.levels), settings.max_anchors_per_timeframe)
+    anchors = select_anchors(
+        dict(inp.levels), settings.max_anchors_per_timeframe, settings.recent_anchors_per_level
+    )
     started = time.perf_counter()
     out = run_search(inp, settings, None, anchors, clock=lambda: 0.0, deadline=1e9)
     seconds = time.perf_counter() - started
@@ -339,7 +341,9 @@ def test_the_new_patterns_rank_in_the_top_three(measured_v2: Measured) -> None:
 def _work(run: Run, settings: WaveSettings) -> int:
     """How many counts the walk validated (`_Walk.partial` calls) for one run."""
     _, inp = _input(run)
-    anchors = select_anchors(dict(inp.levels), settings.max_anchors_per_timeframe)
+    anchors = select_anchors(
+        dict(inp.levels), settings.max_anchors_per_timeframe, settings.recent_anchors_per_level
+    )
     with _counting() as calls:
         run_search(inp, settings, None, anchors, clock=lambda: 0.0, deadline=1e9)
     return calls[0]
@@ -419,7 +423,9 @@ def test_the_new_patterns_keep_places_in_an_overloaded_search() -> None:
     inp = _random_walk(2)
     assert len(inp.levels[Sensitivity.MEDIUM].pivots) >= 300
     settings = ALL_FAMILIES
-    anchors = select_anchors(dict(inp.levels), settings.max_anchors_per_timeframe)
+    anchors = select_anchors(
+        dict(inp.levels), settings.max_anchors_per_timeframe, settings.recent_anchors_per_level
+    )
     with _counting() as calls:
         run_search(inp, settings, None, anchors, clock=lambda: 0.0, deadline=1e18)
     total = calls[0]
@@ -466,7 +472,9 @@ def test_every_stored_score_equals_its_stored_breakdown() -> None:
     inputs += [_random_walk(seed, n=500) for seed in range(700, 706)]
     wrong = []
     for inp in inputs:
-        anchors = select_anchors(dict(inp.levels), settings.max_anchors_per_timeframe)
+        anchors = select_anchors(
+            dict(inp.levels), settings.max_anchors_per_timeframe, settings.recent_anchors_per_level
+        )
         out = run_search(inp, settings, None, anchors, clock=lambda: 0.0, deadline=1e9)
         wrong += _unexplained(out, settings)
     assert not wrong, f"{len(wrong)} unexplained scores, e.g. {wrong[:3]}"
