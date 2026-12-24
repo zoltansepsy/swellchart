@@ -28,11 +28,6 @@ import {
 
 const none = new Set<string>()
 const ids = (fills: readonly MatchFill[]) => fills.map((f) => f.exec_id)
-const strip = (m: Match): Match => ({
-  ...m,
-  fills: m.fills.map((f) => ({ ...f, linked: undefined })),
-})
-
 describe('orders and prices', () => {
   it('groups by order, oldest first, with their averages', () => {
     const orders = ordersOf(twoOrders({ fills: [secondOrder(), ...firstOrder()] }))
@@ -117,21 +112,11 @@ describe('draftFor', () => {
     expect([...tickedOrders(two, null, new Set(['o-1', 'o-2']))]).toEqual([])
   })
 
-  it.each([
-    ['proposed', false],
-    ['update', false],
-    ['confirmed', true],
-  ] as const)('without `linked`, a fill of a %s match counts as linked: %s', (state, linked) => {
-    const m = strip(twoOrders({ state }))
-    expect(ordersOf(m).every((o) => o.linked === linked)).toBe(true)
-  })
-
-  it('knows when "none" removes a stored match, also without `linked`', () => {
+  it('knows when "none" removes a stored match', () => {
     const removes = (m: Match, left = none) => removesMatch(m, draftFor(m, null, left, []))
     expect(removes(match())).toBe(false)
     expect(removes(updateMatch())).toBe(true)
     expect(removes(updateMatch(), new Set(['o-1']))).toBe(false)
-    expect(removes(strip(updateMatch()))).toBe(true)
   })
 })
 

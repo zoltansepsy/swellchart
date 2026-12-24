@@ -12,8 +12,7 @@ export const symbolOfMatch = (m: Match) => m.instrument.split('@')[0]!
 /** Whether the only news of an update is that the position is closed. */
 export function isClosing(m: Match): boolean {
   if (m.state !== 'update' || m.exit_price === null) return false
-  // An older API does not say which fills are new: then the exit is what is named.
-  return !m.fills.some((f) => f.linked === false)
+  return m.fills.every((f) => f.linked)
 }
 
 export function matchTitle(m: Match): string {

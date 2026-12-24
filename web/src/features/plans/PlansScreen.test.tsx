@@ -333,7 +333,9 @@ describe('PlansScreen: trades to confirm', () => {
   })
 
   it('says that the trades could not be checked, with a retry', async () => {
-    fakeApi({ 'GET /matches': [200, { matches: [match()], complete_to: null, stale: false }] })
+    fakeApi({
+      'GET /matches': [200, { matches: [match()], none: [], complete_to: null, stale: false }],
+    })
     show('/plans', (c) => {
       seedPlanQueries(c)
       seedAccount(c)

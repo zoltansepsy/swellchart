@@ -114,11 +114,11 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="flex max-h-[min(var(--radix-popover-content-available-height),32rem)] w-[min(22rem,calc(100vw-1rem))] flex-col gap-0 p-0"
+        className="flex max-h-[min(var(--radix-popover-content-available-height),32rem)] w-[min(22rem,calc(100vw-1rem))] flex-col p-0"
       >
         <h2 className="border-b px-3 py-2 text-sm font-medium">Notifications</h2>
         {/* One scroll for the trades and the events: on a short screen both must be reachable. */}
-        <div className="min-h-0 overflow-y-auto">
+        <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto">
           {waiting.length > 0 && (
             <TrayMatches
               matches={waiting}

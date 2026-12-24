@@ -52,3 +52,15 @@ export const ToConfirm = meta.story({
       ])) satisfies ProvidersSeed,
   },
 })
+
+/** More than a phone's screen holds: the trades and the events scroll together. */
+export const ToConfirmLong = meta.story({
+  args: { defaultOpen: true },
+  beforeEach: () => {
+    seed()
+    for (let i = 0; i < 17; i++) {
+      useLive.getState().receive({ ...events[i % events.length]!, id: 100 + i })
+    }
+  },
+  parameters: ToConfirm.input.parameters,
+})

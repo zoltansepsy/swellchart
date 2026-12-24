@@ -14,7 +14,7 @@ const answer = { plan: null, left: null }
 describe('matches api', () => {
   it('reads the matches', async () => {
     const calls = fakeApi({
-      'GET /matches': [200, { matches: [], complete_to: null, stale: false }],
+      'GET /matches': [200, { matches: [], none: [], complete_to: null, stale: false }],
     })
     await expect(fetchMatches()).resolves.toMatchObject({ matches: [] })
     expect(calls).toHaveLength(1)

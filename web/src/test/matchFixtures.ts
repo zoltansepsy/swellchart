@@ -107,6 +107,7 @@ export const confirmedMatch = (changes: Partial<Match> = {}): Match =>
 
 export const matchList = (matches: Match[], changes: Partial<Matches> = {}): Matches => ({
   matches,
+  none: [],
   complete_to: ago(2 * 60_000),
   stale: false,
   ...changes,

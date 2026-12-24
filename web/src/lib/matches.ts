@@ -11,7 +11,7 @@ import type { Side } from '@/lib/sizing'
 /**
  * `proposed`: nothing is stored yet. `update`: confirmed before, and the fills now say more (more
  * entry fills, or the position is closed). `confirmed`: as stored. `none`: the member said these
- * belong to none of their plans (the API does not list such trades yet).
+ * belong to none of their plans.
  */
 export type MatchState = 'proposed' | 'update' | 'confirmed' | 'none'
 
@@ -22,8 +22,8 @@ export interface MatchFill {
   qty: number
   price: number
   ts: string
-  /** Already part of the stored match. Absent from an older API. */
-  linked?: boolean
+  /** Already part of the stored match. */
+  linked: boolean
 }
 
 export interface Match {
@@ -49,6 +49,8 @@ export interface Match {
 export interface Matches {
   /** Newest first. */
   matches: Match[]
+  /** Trades without a plan that a plan in their `other_plans` can still take. */
+  none: Match[]
   complete_to: string | null
   stale: boolean
 }

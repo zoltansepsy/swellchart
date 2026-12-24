@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BottomSheet } from '@/components/BottomSheet'
@@ -434,11 +435,17 @@ describe('MatchDialog', () => {
   })
 
   describe('over the bottom sheet, without a click first', () => {
-    const sheet = (opener: boolean) => (
-      <BottomSheet open onOpenChange={() => {}} title="Plan">
-        {opener ? <button>Review</button> : <p>plan</p>}
-      </BottomSheet>
-    )
+    let confirmed = () => {}
+    /** A plan in the sheet, whose "Review" goes away once the trade is confirmed. */
+    function Sheet() {
+      const [opener, setOpener] = useState(true)
+      useEffect(() => void (confirmed = () => setOpener(false)), [])
+      return (
+        <BottomSheet open onOpenChange={() => {}} title="Plan">
+          {opener ? <button>Review</button> : <p>plan</p>}
+        </BottomSheet>
+      )
+    }
 
     it('takes the focus, and leaves it on the sheet when the opener is gone', async () => {
       const calls = fakeApi({
@@ -446,18 +453,17 @@ describe('MatchDialog', () => {
         'POST /matches': [200, changed(101)],
         'GET /plans/101': [200, fixturePlan()],
       })
-      const tree = (opener: boolean) => (
+      render(
         <Providers
           seed={(c) => {
             seedPlanQueries(c, { plans: plans() })
             seedMatches(c, [match()])
           }}
         >
-          {sheet(opener)}
+          <Sheet />
           <MatchDialogHost />
-        </Providers>
+        </Providers>,
       )
-      const view = render(tree(true))
       button('Review').focus()
       act(() => useMatchReview.getState().open(match()))
       const title = await screen.findByRole('heading', { name: /one of your plans/ })
@@ -466,7 +472,7 @@ describe('MatchDialog', () => {
       expect(screen.getByRole('dialog', { name: /trade/ })).toContainElement(
         document.activeElement as HTMLElement,
       )
-      view.rerender(tree(false))
+      act(() => confirmed())
       await user().click(button('Confirm'))
       await screen.findByRole('heading', { name: 'Saved' })
       expect(calls.some((c) => c.method === 'POST')).toBe(true)
@@ -638,7 +644,7 @@ describe('MatchDialog', () => {
     let list: Match[] = [open]
     await show(open, list, {
       post: async () => {
-        list = [{ ...open, plan_id: 104, other_plans: [103] }]
+        list = [{ ...open, plan_id: 104, other_plans: [103], fill_price: 101_279.167 }]
         return [503, { detail: 'down' }]
       },
       list: () => list,

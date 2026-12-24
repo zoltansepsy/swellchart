@@ -124,3 +124,15 @@ for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {
     }
   }
 }
+
+test('the tray with trades fits a short screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 })
+  await openStory(page, 'live-notificationtray--to-confirm-long')
+  await tray(page)
+  const popover = page.getByRole('dialog')
+  const last = popover.getByRole('listitem').last()
+  await last.scrollIntoViewIfNeeded()
+  await expect(last).toBeInViewport({ ratio: 1 })
+  const box = (await popover.boundingBox())!
+  expect(box.y + box.height).toBeLessThanOrEqual(664)
+})

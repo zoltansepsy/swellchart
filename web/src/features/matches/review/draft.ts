@@ -23,9 +23,6 @@ export interface Order {
 export const isStored = (match: Match): boolean =>
   match.state === 'update' || match.state === 'confirmed'
 
-export const isLinked = (fill: MatchFill, match: Match): boolean =>
-  fill.linked ?? match.state === 'confirmed'
-
 const byTime = (a: MatchFill, b: MatchFill) =>
   Date.parse(a.ts) - Date.parse(b.ts) || a.exec_id.localeCompare(b.exec_id)
 
@@ -50,7 +47,7 @@ export function ordersOf(match: Match, fills: readonly MatchFill[] = match.fills
     qty: totalQty(of),
     price: average(of),
     at: of[0]!.ts,
-    linked: of.some((f) => isLinked(f, match)),
+    linked: of.some((f) => f.linked),
   }))
 }
 
@@ -87,7 +84,7 @@ export function heldBy(match: Match, choice: Choice, all: readonly Match[]): Mat
       m.side === match.side,
   )
   if (!held) return null
-  const linked = (fills: readonly MatchFill[]) => fills.filter((f) => isLinked(f, held))
+  const linked = (fills: readonly MatchFill[]) => fills.filter((f) => f.linked)
   return { ...held, fills: linked(held.fills), exit_fills: linked(held.exit_fills) }
 }
 
@@ -171,8 +168,7 @@ export function matchBody(draft: Draft, choice: Choice, form: Form): MatchIn {
 
 /** Whether confirming with "none of my plans" takes a stored match (and its journal entry) away. */
 export const removesMatch = (match: Match, draft: Draft): boolean =>
-  // An older API does not say which fills are linked: a stored match then has all of them.
-  isStored(match) && !draft.entry.every((f) => f.linked === false)
+  isStored(match) && draft.entry.some((f) => f.linked)
 
 export interface Changes {
   /** Entry fills that are not in the match the member opened. */
@@ -200,10 +196,11 @@ export function changesSince(match: Match, all: readonly Match[]): Changes {
     (isStored(now) && !isStored(match)) ||
     now.fills.some((f) => {
       const before = shown.get(f.exec_id)
-      return isLinked(f, now) && !(before && isLinked(before, match))
+      return f.linked && !before?.linked
     })
   // With other fills the averages move by themselves; with the same ones only a member moves them.
   const repriced =
+    isStored(now) &&
     fills.length === 0 &&
     now.fills.length === match.fills.length &&
     (now.fill_price !== match.fill_price ||
@@ -230,7 +227,7 @@ export function wasSaved(before: Match, sent: Match, all: readonly Match[]): boo
     (m) =>
       m.plan_id === sent.plan_id &&
       isStored(m) &&
-      sent.fills.every((f) => m.fills.some((g) => g.exec_id === f.exec_id && isLinked(g, m))) &&
+      sent.fills.every((f) => m.fills.some((g) => g.exec_id === f.exec_id && g.linked)) &&
       m.notes === sent.notes &&
       m.fill_price === sent.fill_price &&
       m.exit_price === sent.exit_price,
@@ -329,10 +326,8 @@ export function withSaved(all: readonly Match[], saved: Match, leftPlan: number 
   return [...others, saved].sort((a, b) => Date.parse(b.opened_at) - Date.parse(a.opened_at))
 }
 
-/** Whether the orders can be ticked: not when an older API leaves the new ones unnamed. */
-export const canLeaveOut = (match: Match): boolean =>
-  ordersOf(match).length > 1 &&
-  !(match.state === 'update' && match.fills.every((f) => f.linked === undefined))
+/** Whether the orders can be ticked: not when there is only one. */
+export const canLeaveOut = (match: Match): boolean => ordersOf(match).length > 1
 
 export const KEEP_ONE = 'Choose at least one order.'
 export const KEEP_LINKED =
