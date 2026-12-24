@@ -19,7 +19,7 @@ import {
   planTitle,
   priceRange,
   spotLabel,
-  warningTitle,
+  warningInfo,
 } from '@/features/plans/format'
 import { instruments } from '@/test/fixtures'
 import {
@@ -71,8 +71,8 @@ describe('plan formatting', () => {
   })
 
   it('names warnings and funding', () => {
-    expect(warningTitle('gap_beyond_invalidation')).toBe('Open gap beyond the stop')
-    expect(warningTitle('something_new')).toBe('Warning')
+    expect(warningInfo('gap_beyond_invalidation').title).toBe('Open gap beyond the stop')
+    expect(warningInfo('something_new').title).toBe('Warning')
     const sizing = fixturePlan().sizing
     expect(fundingText(sizing)).toBe('≈ $4.10 paid over 3 days at 0.0100% per 8 h')
     expect(

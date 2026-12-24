@@ -7,7 +7,8 @@ import type { Match, MatchChanged, MatchFill } from '@/lib/matches'
 import { PLAN_STATUS_LABELS, type PlanStatus } from '@/lib/plans'
 import { average, isStored, removesMatch, totalQty, type Choice, type Draft } from './draft'
 
-export const NONE_LATER = 'Later you can still record the trade in a plan’s journal by hand.'
+export const NONE_LATER =
+  'You can change this later on the Plans screen, under Trades without a plan.'
 
 export function formTitle(match: Match): string {
   switch (match.state) {
