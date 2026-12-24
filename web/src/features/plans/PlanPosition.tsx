@@ -2,8 +2,13 @@ import { useId, type ReactNode } from 'react'
 import { Link } from 'react-router'
 
 import { Age } from '@/features/account/Age'
-import { useAccount, useChartPositions } from '@/features/account/queries'
-import { isOld, readLongAgo } from '@/features/account/statusText'
+import {
+  unreachable,
+  useAccount,
+  useChartPositions,
+  useChartPositionsReadAt,
+} from '@/features/account/queries'
+import { isOld, positionOld } from '@/features/account/freshness'
 import { useServerNow } from '@/features/account/useServerNow'
 import { needsAnswer, useMatches } from '@/features/matches/queries'
 import { formatQty, formatUsd } from '@/features/plans/format'
@@ -60,7 +65,7 @@ export function PlanPosition({ plan, decimals }: { plan: Plan; decimals: number 
   const price = (n: number) => formatPrice(n, decimals)
   const shared = p.shared_with ?? []
   const own = shared.length === 0
-  const old = p.old || readLongAgo(p.read_at, at)
+  const old = positionOld(p.read_at, at, p.old)
   const liq =
     p.liq_price === null
       ? 'Not given by Bybit'
@@ -112,10 +117,14 @@ export function PlanPosition({ plan, decimals }: { plan: Plan; decimals: number 
 function NoPosition({ plan }: { plan: Plan }) {
   const at = useServerNow()
   const connection = useAccount().data?.connection
-  const positions = useChartPositions().data
+  const list = useChartPositions()
+  const readAt = useChartPositionsReadAt()
+  const positions = list.data
   const matches = useMatches().data
   if (!plan.instrument.endsWith('@bybit-perp') || !connection || !positions || !matches) return null
   if (connection.last_sync_at === null || isOld(connection, at)) return null
+  // Nor from an old list: an empty one carries no time, so its request must be answering.
+  if (unreachable(list) || (readAt !== null && positionOld(readAt, at))) return null
   if (matches.matches.some((m) => m.plan_id === plan.id && needsAnswer(m))) return null
   if (positions.some((x) => x.instrument === plan.instrument && x.side === plan.side)) return null
   const symbol = plan.instrument.split('@')[0]

@@ -1,9 +1,11 @@
-import { render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import type { QueryClient } from '@tanstack/react-query'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Account, Position } from '@/lib/account'
 import type { Match } from '@/lib/matches'
 import type { Plan, PlanPosition as Held } from '@/lib/plans'
+import { accountKeys } from '@/features/account/queries'
 import { matchKeys } from '@/features/matches/queries'
 import { ago, connected, position, seedAccount } from '@/test/accountFixtures'
 import { resetStores } from '@/test/fixtures'
@@ -121,9 +123,35 @@ describe('PlanPosition', () => {
     // The API gives no position to a plan of an earlier trade.
     ['a position is open after all', none(), { positions: [position()] }],
     ['matches not known', none(), { matches: null }],
+    // An old list may miss a position opened since it was read.
+    [
+      'an old list',
+      none(),
+      { positions: [position({ instrument: 'ETHUSDT@bybit-perp', read_at: ago(3600_000) })] },
+    ],
   ])('does not say that for %s', async (_, plan, seed) => {
     show(plan, seed)
     await screen.findByText('after')
     expect(screen.queryByText(line)).toBeNull()
+  })
+
+  it('does not say that when the positions request fails', async () => {
+    vi.stubGlobal('fetch', async () => new Response('{}', { status: 500 }))
+    let client!: QueryClient
+    render(
+      <Providers
+        seed={(c) => {
+          client = c
+          seedAccount(c, { account: connected(), positions: [] })
+          c.setQueryData(matchKeys.list, matchList([]))
+        }}
+      >
+        <PlanPosition plan={none()} decimals={1} />
+      </Providers>,
+    )
+    expect(await screen.findByText(line)).toBeInTheDocument()
+    await act(() => client.refetchQueries({ queryKey: accountKeys.positions }))
+    await waitFor(() => expect(screen.queryByText(line)).toBeNull())
+    vi.unstubAllGlobals()
   })
 })

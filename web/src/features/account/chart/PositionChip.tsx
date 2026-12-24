@@ -6,6 +6,7 @@ import { baseSymbol } from '@/features/gaps/chart/markets'
 import { useInstruments } from '@/features/instruments/instruments'
 import { formatPrice } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
+import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 import { useDrawnPositions } from './useDrawn'
 
@@ -29,12 +30,26 @@ export function PositionChip({ instrument }: { instrument: Instrument }) {
       ? `${found.length} positions`
       : `${first.side} ${sizeText(first.qty, first.symbol)} @ ${formatPrice(first.entry_price, decimalsFor(first.instrument, instruments ?? []))}`
   const text = `Bybit perpetual: ${what}${age}`
+  const shape =
+    'price inline-flex min-h-6 max-w-full items-center gap-1 self-start rounded-md border px-2 text-left text-xs'
+  // A market that is not watched has no chart to go to: the app would switch straight back.
+  if (!instruments?.some((i) => i.key === first.instrument)) {
+    return (
+      <p className={shape}>
+        <Wallet aria-hidden className="size-3 shrink-0" />
+        {text}
+      </p>
+    )
+  }
   return (
     <button
       type="button"
       aria-label={`${text}. Show it on its chart`}
       onClick={() => useUi.getState().setInstrument(first.instrument)}
-      className="price inline-flex min-h-6 max-w-full items-center gap-1 self-start rounded-md border px-2 text-left text-xs hover:bg-accent/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+      className={cn(
+        shape,
+        'hover:bg-accent/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+      )}
     >
       <Wallet aria-hidden className="size-3 shrink-0" />
       {text}

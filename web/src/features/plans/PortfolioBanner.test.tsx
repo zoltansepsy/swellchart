@@ -90,6 +90,22 @@ describe('PortfolioBanner', () => {
     )
   })
 
+  // A position counted at its margin is a lower bound, so every sum with it is one.
+  const atMargin = (over: Partial<Portfolio> = {}) =>
+    withPositions({ positions: [{ ...held, basis: 'margin' }], ...over })
+
+  it('says "at least" below the limit when a position counts at its margin', async () => {
+    expect(await show(atMargin())).toBe(
+      'Open positions and plans risk at least $1,271.83 (at least 6.36% of equity; limit 5%).',
+    )
+  })
+
+  it('says "at least" above the limit too', async () => {
+    const text = await show(atMargin({ warning: 'At risk: at least 6.4% of equity' }))
+    expect(text).toContain('At least $1,271.83 at risk of $20,000.00 equity.')
+    expect(text).toContain('open positions at least $1,071.83')
+  })
+
   it('has today’s line without positions', async () => {
     expect(await show(fixturePortfolio())).toBe(
       'Armed and taken plans risk $200.00 (2.00% of equity; limit 5%).',

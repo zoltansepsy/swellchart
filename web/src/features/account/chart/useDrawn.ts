@@ -2,19 +2,19 @@
 import { useMemo } from 'react'
 
 import {
-  unreachable,
   useAccount,
   useChartPositions,
+  useChartPositionsReadAt,
   type ChartPosition,
 } from '@/features/account/queries'
-import { isOld, readLongAgo, serverNow } from '@/features/account/statusText'
+import { positionOld, serverNow } from '@/features/account/freshness'
 import { useNow } from '@/hooks/useNow'
 import type { MarginMode } from '@/lib/account'
 import { useUi } from '@/stores/ui'
 
 export interface Drawn {
   positions: ChartPosition[]
-  /** When the account was last read, if that is old: nothing else changes with the clock. */
+  /** When the positions were read, if that is old: nothing else changes with the clock. */
   asOf: string | null
   marginMode: MarginMode | null
 }
@@ -25,19 +25,17 @@ export interface Drawn {
  */
 export function useDrawnPositions(): Drawn | null {
   const show = useUi((s) => s.showPositions)
-  const { data: positions, isRefetchError, fetchStatus } = useChartPositions()
+  const { data: positions } = useChartPositions()
+  const readAt = useChartPositionsReadAt()
   const account = useAccount()
   const now = useNow(30_000)
   const connection = account.data?.connection
-  const lastSync = connection?.last_sync_at ?? null
   const at = serverNow(account.data, account.dataUpdatedAt, now)
-  const old =
-    !!connection &&
-    (isOld(connection, at) ||
-      (unreachable({ isRefetchError, fetchStatus }) && readLongAgo(lastSync, at)))
-  const asOf = old ? lastSync : null
+  // By the positions' own read, as the plan card: a request that keeps failing leaves it behind,
+  // and a sync that fails elsewhere does not make fresh positions old.
+  const asOf = readAt !== null && positionOld(readAt, at) ? readAt : null
   const marginMode = connection?.margin_mode ?? null
-  const drawn = !!(show && positions && lastSync)
+  const drawn = !!(show && positions && connection?.last_sync_at)
   return useMemo(
     () => (drawn ? { positions: positions!, asOf, marginMode } : null),
     [drawn, positions, asOf, marginMode],

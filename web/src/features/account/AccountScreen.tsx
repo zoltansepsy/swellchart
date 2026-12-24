@@ -17,7 +17,8 @@ import { FillsSection } from './FillsTable'
 import { ageText, dateTimeText } from './format'
 import { PositionCard } from './PositionCard'
 import { unreachable, useAccount, usePositions } from './queries'
-import { isOld, shownStatus } from './statusText'
+import { isOld } from './freshness'
+import { shownStatus } from './statusText'
 import { StatusNote } from './StatusNote'
 
 const MARGIN_WARNING: Record<Exclude<MarginMode, 'isolated'>, string> = {

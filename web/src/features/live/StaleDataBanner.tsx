@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 
 import { useAccount } from '@/features/account/queries'
-import { syncOutage } from '@/features/account/statusText'
+import { syncOutage } from '@/features/account/freshness'
 import { stampText } from '@/features/account/text'
 import {
   delayText,
@@ -74,15 +74,10 @@ export function StaleDataBanner({
           <p>
             Bybit account last read {stampText(account.readAt)}. Position alerts pause until it is
             read again.
-            {account.sizing && (
-              <>
-                {' '}
-                New plans use the equity from then.{' '}
-                <Link to="/account" className="underline underline-offset-4">
-                  Bybit account
-                </Link>
-              </>
-            )}
+            {account.sizing && ' New plans use the equity from then.'}{' '}
+            <Link to="/account" className="underline underline-offset-4">
+              Bybit account
+            </Link>
           </p>
         )}
       </div>

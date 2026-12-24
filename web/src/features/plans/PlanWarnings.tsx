@@ -1,6 +1,6 @@
 import { TriangleAlert } from 'lucide-react'
 
-import { readLongAgo } from '@/features/account/statusText'
+import { positionOld } from '@/features/account/freshness'
 import { stampText } from '@/features/account/text'
 import { useServerNow } from '@/features/account/useServerNow'
 import { sortWarnings, warningInfo } from '@/features/plans/format'
@@ -16,7 +16,7 @@ export function PlanWarnings({ plan }: { plan: Plan }) {
   const at = useServerNow()
   if (plan.warnings.length === 0) return null
   const position = plan.position
-  const old = !!position && (position.old || readLongAgo(position.read_at, at))
+  const old = !!position && positionOld(position.read_at, at, position.old)
   return (
     <ul aria-label="Warnings" className="flex flex-col gap-1.5">
       {sortWarnings(plan.warnings).map((w, i) => {

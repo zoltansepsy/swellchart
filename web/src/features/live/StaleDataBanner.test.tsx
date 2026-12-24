@@ -133,6 +133,8 @@ describe('the Bybit account line', () => {
   it('says nothing of new plans with the own figure', async () => {
     show({ ...failing(), figures: figures() })
     expect(await screen.findByRole('status')).not.toHaveTextContent('New plans')
+    // The member has to act there either way.
+    expect(screen.getByRole('link', { name: 'Bybit account' })).toHaveAttribute('href', '/account')
   })
 
   it.each<[string, Account, string?]>([

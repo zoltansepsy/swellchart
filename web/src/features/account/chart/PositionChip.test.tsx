@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { useUi } from '@/stores/ui'
-import { connected, position, seedAccount } from '@/test/accountFixtures'
+import { ago, position, seedAccount } from '@/test/accountFixtures'
 import { instruments, resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { PositionChip } from './PositionChip'
@@ -34,12 +34,22 @@ describe('PositionChip', () => {
 
   it('counts two, and says when old positions were read', async () => {
     mount('BTC@cme-continuous', {
-      account: connected({ stale: true }),
-      positions: [position({ position_idx: 1 }), position({ position_idx: 2, side: 'short' })],
+      positions: [
+        position({ position_idx: 1, read_at: ago(3600_000) }),
+        position({ position_idx: 2, side: 'short', read_at: ago(3600_000) }),
+      ],
     })
     expect(await screen.findByRole('button')).toHaveTextContent(
       /^Bybit perpetual: 2 positions · as of \d+ \w+ \d\d:\d\d$/,
     )
+  })
+
+  it('does not offer to switch to a market that is not watched', async () => {
+    mount('BTCUSDT@binance-spot', {
+      positions: [position({ instrument: 'BTCUSDC@bybit-perp', symbol: 'BTCUSDC' })],
+    })
+    expect(await screen.findByText(/^Bybit perpetual: long/)).toBeInTheDocument()
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it.each(['BTCUSDT@bybit-perp', 'ES@cme-continuous'])('shows nothing on %s', (key) => {

@@ -50,7 +50,7 @@ describe('positionDrawing', () => {
     ])
   })
 
-  it('names partial sizes, merges exits at one shown price and tags the nearest', () => {
+  it('names partial sizes, merges exits at one shown price', () => {
     const p = chart({
       exits: [
         { kind: 'stop', price: 99_000, qty: 0.05, source: 'order' },
@@ -69,6 +69,27 @@ describe('positionDrawing', () => {
       'Bybit liq',
     ])
     expect(positionDrawing([p], options).tags.map((t) => t.price)).toContain(99_000)
+  })
+
+  it('tags the stop reached first, not the one nearest the entry', () => {
+    // A long with its stops in profit: the price comes down to 110,000 first.
+    const p = chart({
+      entry_price: 100_000,
+      exits: [
+        { kind: 'stop', price: 110_000, qty: 0.05, source: 'order' },
+        { kind: 'stop', price: 105_000, qty: null, source: 'position' },
+      ],
+    })
+    const tag = positionDrawing([p], options).tags.find((t) => t.label === 'Bybit stop')
+    expect(tag?.price).toBe(110_000)
+  })
+
+  it('says on the entry that the stops close only part', () => {
+    const p = chart({
+      stop_covers_all: false,
+      exits: [{ kind: 'stop', price: 98_000, qty: 0.05, source: 'order' }],
+    })
+    expect(labels(p)[0]).toBe('Bybit long 0.12 BTC · stop for part')
   })
 
   it('lets "whole position" win, also when sizes add up to it', () => {
@@ -97,6 +118,13 @@ describe('positionDrawing', () => {
       'Bybit short 0.12 BTC',
       'Bybit short stop',
       'Bybit short TP 0.05 BTC',
+      'Bybit short liq',
+    ])
+    const two = chart({ position_idx: 2, side: 'short', liq_price: 110_000 })
+    expect(positionDrawing([two], options).tags.map((t) => t.label)).toEqual([
+      'Bybit short',
+      'Bybit short stop',
+      'Bybit short TP',
       'Bybit short liq',
     ])
     expect(positionDrawing([chart({ side: 'short' })], options).lines[0]!.tone).toBe('bear')
@@ -143,6 +171,46 @@ describe('describePositionHit', () => {
     ])
     expect(card(chart(), 'tp')[1]).toBe('110,000.0 · closes 0.05 BTC')
     expect(card(chart(), 'tp')[2]).toBe('About +437.50 USDT if it is hit, before fees')
+  })
+
+  it('closes only the rest behind a partial stop', () => {
+    const p = chart({
+      entry_price: 99_553.6,
+      exits: [
+        { kind: 'stop', price: 98_953.9, qty: 0.05, source: 'order' },
+        { kind: 'stop', price: 98_454.1, qty: null, source: 'position' },
+      ],
+    })
+    const at = (n: number) =>
+      describePositionHit(p, 'stop', n, { ...options, lastClose: null }).slice(1)
+    expect(at(0)).toEqual([
+      '98,953.9 · closes 0.05 BTC',
+      'About −29.99 USDT if it is hit, before fees',
+    ])
+    expect(at(1)).toEqual([
+      '98,454.1 · closes the rest, 0.07 BTC',
+      'About −76.97 USDT if it is hit, before fees',
+    ])
+    // Together what both stops lose.
+    const both = 0.05 * (99_553.6 - 98_953.9) + 0.07 * (99_553.6 - 98_454.1)
+    expect(both).toBeCloseTo(29.99 + 76.97, 1)
+    expect(positionSummary([p], options)).toContain(
+      'stop 98,953.9 for 0.05 BTC, stop 98,454.1 for the rest, 0.07 BTC',
+    )
+  })
+
+  it('cuts a partial stop to what is left, and says when nothing is', () => {
+    const p = chart({
+      exits: [
+        { kind: 'stop', price: 99_000, qty: 0.08, source: 'order' },
+        { kind: 'stop', price: 98_500, qty: 0.08, source: 'order' },
+        { kind: 'stop', price: 98_000, qty: null, source: 'position' },
+      ],
+    })
+    const at = (n: number) =>
+      describePositionHit(p, 'stop', n, { ...options, lastClose: null }).slice(1)
+    expect(at(1)[0]).toBe('98,500.0 · closes the rest, 0.04 BTC')
+    expect(at(2)).toEqual(['98,000.0 · the position is closed before it'])
   })
 
   it('turns the result around for a short, and names none for a coin that is not dollars', () => {

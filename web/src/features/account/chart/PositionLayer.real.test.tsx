@@ -6,7 +6,7 @@ import { accountKeys } from '@/features/account/queries'
 import { ChartContext } from '@/features/chart/overlays/context'
 import type { Instrument } from '@/lib/market'
 import { useUi } from '@/stores/ui'
-import { connected, notConnected, position, seedAccount } from '@/test/accountFixtures'
+import { ago, connected, notConnected, position, seedAccount } from '@/test/accountFixtures'
 import { fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
@@ -118,14 +118,35 @@ describe('PositionLayer', () => {
     expect(m.drawn.mock.calls.length).toBe(count + 1)
   })
 
-  it('turns grey when the account grows old', async () => {
-    const m = mount(PERP, held())
+  // Old by the positions' own read, not by the account's last full sync.
+  it('turns grey when the positions were read long ago', async () => {
+    const m = mount(PERP, held({ read_at: ago(3600_000) }))
     await act(async () => {})
-    await act(async () => {
-      m.client.setQueryData(accountKeys.status, connected({ stale: true }))
-    })
-    await vi.waitFor(() => expect(m.tones()).toEqual(new Set(['muted'])))
+    expect(m.tones()).toEqual(new Set(['muted']))
     expect(m.labels()[0]).toContain('· as of ')
+  })
+
+  it('keeps fresh positions in colour while the rest of the sync fails', async () => {
+    const account = connected({ status: 'failing', stale: true, last_sync_at: ago(3 * 3600_000) })
+    const m = mount(PERP, { ...held({ read_at: ago(20_000) }), account })
+    await act(async () => {})
+    expect(m.tones()).not.toContain('muted')
+    expect(m.labels()[0]).not.toContain('as of')
+  })
+
+  it('turns grey when the request keeps failing and the answer held grows old', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.stubGlobal('fetch', async () => new Response('{}', { status: 500 }))
+    const m = mount(PERP, held({ read_at: ago(60_000) }))
+    await act(async () => {})
+    expect(m.tones()).not.toContain('muted')
+    await act(async () => {
+      await m.client.refetchQueries({ queryKey: accountKeys.positions })
+      vi.advanceTimersByTime(3600_000)
+    })
+    expect(m.tones()).toEqual(new Set(['muted']))
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
   })
 
   it('hides everything with the switch', async () => {
@@ -141,6 +162,26 @@ describe('PositionLayer', () => {
     m.click('pos:BTCUSDT:0:stop0')
     expect(screen.getByTestId('position-card')).toHaveTextContent('Bybit position · Stop')
     m.click(undefined)
+    expect(screen.queryByTestId('position-card')).toBeNull()
+  })
+
+  it('closes a pinned card when the chart is dragged or wheeled', async () => {
+    const m = mount(PERP, held())
+    await act(async () => {})
+    const element = m.chart.context.controller.chart.chartElement()
+    const pointer = (type: string, x: number) =>
+      act(() => {
+        const e = new MouseEvent(type, { clientX: x, clientY: 10, buttons: 1, bubbles: true })
+        element.dispatchEvent(e)
+      })
+    m.click('pos:BTCUSDT:0:stop0')
+    pointer('pointerdown', 100)
+    pointer('pointermove', 103)
+    expect(screen.getByTestId('position-card')).toBeInTheDocument()
+    pointer('pointermove', 140)
+    expect(screen.queryByTestId('position-card')).toBeNull()
+    m.click('pos:BTCUSDT:0:stop0')
+    act(() => void element.dispatchEvent(new WheelEvent('wheel', { bubbles: true })))
     expect(screen.queryByTestId('position-card')).toBeNull()
   })
 })

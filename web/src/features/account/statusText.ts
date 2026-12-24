@@ -1,5 +1,6 @@
 /** Every status and reason of a Bybit connection, in words. */
-import type { Account, AccountReason, AccountStatus, Connection } from '@/lib/account'
+import type { AccountReason, AccountStatus, Connection } from '@/lib/account'
+import { isOld } from './freshness'
 import { SLOW_CHECK_AFTER } from './queries'
 
 export interface StatusText {
@@ -105,29 +106,6 @@ const BY_STATUS: Record<AccountStatus, StatusText> = {
 /** The check of a new key takes longer than it normally does. */
 export const checkingSlowly = (c: Connection, now: number): boolean =>
   c.status === 'checking' && now - Date.parse(c.key_saved_at) >= SLOW_CHECK_AFTER
-
-/** As the server's own rule for `stale`, for when its last answer is no longer new. */
-const OLD_AFTER = 15 * 60_000
-
-/** Whether something read at `iso` (null: never) was read more than 15 minutes before `now`. */
-export const readLongAgo = (iso: string | null, now: number): boolean =>
-  iso === null || now - Date.parse(iso) > OLD_AFTER
-
-/** Whether the figures may be out of date. */
-export const isOld = (c: Connection, now: number): boolean =>
-  c.stale || readLongAgo(c.last_sync_at, now)
-
-/** The account was read before and is not being read now. `at`: when the server said so. */
-export const syncOutage = (c: Connection, at: number): boolean =>
-  c.last_sync_at !== null &&
-  (readLongAgo(c.last_sync_at, at) || (c.stale && c.status !== 'checking'))
-
-/**
- * The server's time now: the `as_of` of its last answer and the time passed since it came. The
- * device's clock is only used for that difference, so a wrong one does no harm.
- */
-export const serverNow = (account: Account | undefined, updatedAt: number, now: number): number =>
-  account?.as_of ? Date.parse(account.as_of) + Math.max(0, now - updatedAt) : now
 
 /** The status this app shows: one it does not know reads as failing. */
 export const shownStatus = (status: AccountStatus): AccountStatus =>

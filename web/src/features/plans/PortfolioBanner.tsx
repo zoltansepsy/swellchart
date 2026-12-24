@@ -2,7 +2,7 @@ import { TriangleAlert } from 'lucide-react'
 import { Link } from 'react-router'
 
 import { useAccount } from '@/features/account/queries'
-import { readLongAgo } from '@/features/account/statusText'
+import { readLongAgo } from '@/features/account/freshness'
 import { stampText } from '@/features/account/text'
 import { useServerNow } from '@/features/account/useServerNow'
 import { equityNote } from '@/features/plans/equity'
@@ -55,6 +55,8 @@ export function PortfolioBanner({
   const { equity_usd: equity, risk_usd: risk, risk_pct: share, limit, warning } = portfolio
   const positions = portfolio.positions?.length ?? 0
   const notes = asRead(portfolio, at)
+  // A position counted at its margin can lose more: every sum with it is a lower bound.
+  const atLeast = portfolio.positions?.some((p) => p.basis === 'margin') ? 'at least ' : ''
 
   if (warning) {
     if (compact) {
@@ -84,13 +86,15 @@ export function PortfolioBanner({
           ) : (
             <>
               <p>
+                {atLeast ? 'At least ' : ''}
                 {formatUsd(total)} at risk
                 {equity === null ? '' : ` of ${formatUsd(equity)} equity`}.
               </p>
               {positions > 0 && typeof portfolio.positions_risk_usd === 'number' && (
                 <p className="text-xs text-muted-foreground">
-                  Plans {formatUsd(risk)} · open positions {formatUsd(portfolio.positions_risk_usd)}
-                  . A taken plan with confirmed fills counts through its position.
+                  Plans {formatUsd(risk)} · open positions {atLeast}
+                  {formatUsd(portfolio.positions_risk_usd)}. A taken plan with confirmed fills
+                  counts through its position.
                 </p>
               )}
             </>
@@ -124,7 +128,9 @@ export function PortfolioBanner({
     <p className="text-xs text-muted-foreground">
       {withPositions ? 'Open positions and plans risk' : 'Armed and taken plans risk'}{' '}
       <span className="price">
-        {formatUsd(total)} ({formatShare(totalShare)} of equity; limit {percent(limit)})
+        {atLeast}
+        {formatUsd(total)} ({atLeast}
+        {formatShare(totalShare)} of equity; limit {percent(limit)})
       </span>
       .{notes && ` ${notes}`}
     </p>

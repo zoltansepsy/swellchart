@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Age } from '@/features/account/Age'
 import { useAccount } from '@/features/account/queries'
-import { readLongAgo } from '@/features/account/statusText'
+import { readLongAgo } from '@/features/account/freshness'
 import { ageText } from '@/features/account/text'
 import { useServerNow } from '@/features/account/useServerNow'
 import { formatUsd } from '@/features/plans/format'
@@ -96,7 +96,9 @@ export function EquityPanel({ riskPerTrade }: { riskPerTrade: number }) {
               ) : (
                 <>
                   {risks(f.bybit_equity_usd)}
-                  {old && <span>New plans still use this figure and say how old it is.</span>}
+                  {old && f.equity_source === 'bybit' && (
+                    <span>New plans still use this figure and say how old it is.</span>
+                  )}
                 </>
               )}
             </>

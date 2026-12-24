@@ -25,6 +25,8 @@ const FORBIDDEN_DIRS = [
   'features/matches/review',
   'features/account/chart',
 ].map((d) => join(ROOT, d) + '/')
+/** Single files the shell does without: it needs how old figures are, not every status text. */
+const FORBIDDEN_FILES = ['features/account/statusText.ts'].map((f) => join(ROOT, f))
 
 const STATIC_IMPORT =
   /^(?:import|export)\s+(?!type\b)(?:[\w*${},\s]|\n)*?\bfrom\s*['"]([^'"]+)['"]|^import\s*['"]([^'"]+)['"]/gm
@@ -74,7 +76,7 @@ export function findLeak(
       }
       const target = resolve(file, spec, has)
       if (!target) continue
-      if (FORBIDDEN_DIRS.some((d) => target.startsWith(d))) {
+      if (FORBIDDEN_DIRS.some((d) => target.startsWith(d)) || FORBIDDEN_FILES.includes(target)) {
         return [...chain, relative(ROOT, target)]
       }
       const leak = walk(target, [...chain, relative(ROOT, target)])
@@ -86,7 +88,7 @@ export function findLeak(
 }
 
 describe('bundle boundaries', () => {
-  it('keeps the chart and the copilot panel out of the main bundle', () => {
+  it('keeps the chart, the copilot panel and the status texts out of the main bundle', () => {
     expect(findLeak(ENTRY)).toBeNull()
   })
 

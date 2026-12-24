@@ -66,9 +66,19 @@ const noStop = (p: ChartPosition) => !p.exits.some((e) => e.kind === 'stop')
 
 const oldSuffix = (o: DrawOptions) => (o.asOf === null ? '' : ' · old')
 
-/** The exit nearest the entry, the one that would be reached first. */
-function nearest(exits: readonly Exit[], entry: number): Exit | undefined {
-  return [...exits].sort((a, b) => Math.abs(a.price - entry) - Math.abs(b.price - entry))[0]
+/**
+ * What each exit of one kind closes when the price reaches it: the ones before it (the API sends
+ * them in the order they are reached) have closed their part by then. `rest`: less than it says.
+ */
+export function closedBy(exits: readonly Exit[], qty: number): { closes: number; rest: boolean }[] {
+  let left = qty
+  return exits.map((e) => {
+    const closes = Math.max(0, Math.min(e.qty ?? left, left))
+    const rest = left < qty - 1e-9 && (e.qty === null || e.qty > left + 1e-9)
+    // Without the tail of adding decimals up.
+    left = Number((left - closes).toFixed(8))
+    return { closes, rest }
+  })
 }
 
 export function positionDrawing(
@@ -101,7 +111,13 @@ export function positionDrawing(
         priority: 15,
       })
 
-    const stopNote = noStop(p) ? (p.trailing ? ' · no fixed stop' : ' · no stop') : ''
+    const stopNote = noStop(p)
+      ? p.trailing
+        ? ' · no fixed stop'
+        : ' · no stop'
+      : p.stop_covers_all
+        ? ''
+        : ' · stop for part'
     const age = o.asOf === null ? '' : ` · as of ${stampText(o.asOf)}`
     add(
       'entry',
@@ -112,7 +128,7 @@ export function positionDrawing(
       2,
       `Bybit ${p.side} ${sizeText(p.qty, p.symbol)}${stopNote}${age}`,
     )
-    tag('entry', p.entry_price, side, 'Bybit')
+    tag('entry', p.entry_price, side, word)
 
     const exits = (
       kind: 'stop' | 'take_profit',
@@ -125,8 +141,8 @@ export function positionDrawing(
         const size = e.qty === null ? '' : ` ${sizeText(e.qty, p.symbol)}`
         add(part, n, e.price, color, [10, 4], 2, `${word} ${name}${size}${oldSuffix(o)}`)
       })
-      const first = nearest(found, p.entry_price)
-      if (first) tag(part, first.price, color, `Bybit ${name}`)
+      // The first the price gets to, which for a stop in profit is not the one nearest the entry.
+      if (found[0]) tag(part, found[0].price, color, `${word} ${name}`)
     }
     exits('stop', 'stop', 'invalidation', 'stop')
     exits('take_profit', 'tp', 'target', 'TP')
@@ -134,7 +150,7 @@ export function positionDrawing(
     if (p.liq_price !== null) {
       const about = estimated(o.marginMode) ? ' ≈' : ''
       add('liq', 0, p.liq_price, 'invalidation', [2, 3], 1, `${word} liq${about}${oldSuffix(o)}`)
-      tag('liq', p.liq_price, 'invalidation', 'Bybit liq')
+      tag('liq', p.liq_price, 'invalidation', `${word} liq`)
     }
   }
   return { lines, tags }
@@ -148,14 +164,29 @@ export function positionSummary(
   if (positions.length === 0) return null
   const price = (n: number) => formatPrice(n, o.decimals)
   const sentences = positions.map((p) => {
-    const covers = (e: Exit) =>
-      e.qty === null ? 'for the whole position' : `for ${sizeText(e.qty, p.symbol)}`
     const parts = [`${p.side} ${sizeText(p.qty, p.symbol)} from ${price(p.entry_price)}`]
-    const stops = groupExits(p, 'stop', o.decimals)
-    for (const e of stops) parts.push(`stop ${price(e.price)} ${covers(e)}`)
-    if (stops.length === 0) parts.push(p.trailing ? 'no fixed stop, a trailing stop' : 'no stop')
-    for (const e of groupExits(p, 'take_profit', o.decimals))
-      parts.push(`take-profit ${price(e.price)} ${covers(e)}`)
+    const exits = (kind: 'stop' | 'take_profit', name: string) => {
+      const found = groupExits(p, kind, o.decimals)
+      const closed = closedBy(found, p.qty)
+      found.forEach((e, n) => {
+        const { closes, rest } = closed[n]!
+        const size = sizeText(closes, p.symbol)
+        const what =
+          closes === 0
+            ? 'for a position already closed by then'
+            : rest
+              ? `for the rest, ${size}`
+              : e.qty === null
+                ? 'for the whole position'
+                : `for ${size}`
+        parts.push(`${name} ${price(e.price)} ${what}`)
+      })
+      return found.length
+    }
+    if (exits('stop', 'stop') === 0) {
+      parts.push(p.trailing ? 'no fixed stop, a trailing stop' : 'no stop')
+    }
+    exits('take_profit', 'take-profit')
     if (p.liq_price !== null) {
       const about = estimated(o.marginMode) ? 'about ' : ''
       parts.push(`liquidation ${about}${price(p.liq_price)}`)
@@ -218,13 +249,22 @@ export function describePositionHit(
       estimated(o.marginMode) ? `Bybit's estimate: ${o.marginMode} margin` : 'Reported by Bybit',
     ]
   } else {
-    const exit = groupExits(p, part === 'stop' ? 'stop' : 'take_profit', o.decimals)[n]
+    const found = groupExits(p, part === 'stop' ? 'stop' : 'take_profit', o.decimals)
+    const exit = found[n]
     if (!exit) return []
+    const { closes, rest } = closedBy(found, p.qty)[n]!
     level = exit.price
+    const size = sizeText(closes, p.symbol)
     facts = [
-      exit.qty === null ? 'closes the whole position' : `closes ${sizeText(exit.qty, p.symbol)}`,
+      closes === 0
+        ? 'the position is closed before it'
+        : rest
+          ? `closes the rest, ${size}`
+          : exit.qty === null
+            ? 'closes the whole position'
+            : `closes ${size}`,
     ]
-    const made = result(p, exit.qty ?? p.qty, exit.price)
+    const made = closes === 0 ? null : result(p, closes, exit.price)
     if (made) facts.push(`About ${made} if it is hit, before fees`)
   }
   const lines = [`Bybit position · ${PART_NAMES[part]}`, price(level)]

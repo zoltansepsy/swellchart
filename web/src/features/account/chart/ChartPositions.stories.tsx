@@ -135,6 +135,7 @@ export const Hedge = meta.story({
       positions={[
         around({ position_idx: 1 }),
         around({
+          stop_covers_all: false,
           position_idx: 2,
           side: 'short',
           qty: 0.04,
@@ -151,6 +152,7 @@ export const Old = meta.story({
   beforeEach: start(),
   render: () => (
     <Story
+      positions={[around({ read_at: new Date(Date.now() - 3 * 3600_000).toISOString() })]}
       account={connected({
         status: 'failing',
         stale: true,

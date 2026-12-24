@@ -67,6 +67,15 @@ describe('EquityPanel', () => {
     expect(rows(panel)[1]).toContain(text)
   })
 
+  it.each([
+    ['bybit', true],
+    ['manual', false],
+  ] as const)('with the %s source, says new plans use an old figure: %s', async (source, says) => {
+    const changes = { equity_source: source, bybit_equity_old: true }
+    const panel = await show({ ...connected(), figures: figures(changes) })
+    expect(rows(panel)[1]!.includes('New plans still use this figure')).toBe(says)
+  })
+
   it('says nothing of an own figure that is not set', async () => {
     const panel = await show({ ...connected(), figures: figures({ manual_equity_usd: null }) })
     expect(rows(panel)[0]).toBe('My own figureIn useNot set')

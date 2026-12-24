@@ -123,6 +123,23 @@ export function toChartPositions({ positions }: { positions: Position[] }): Char
   )
 }
 
+/** When the oldest of the drawn positions was read; null without any. */
+export const oldestRead = ({ positions }: { positions: Position[] }): string | null =>
+  positions.reduce<string | null>(
+    (oldest, p) =>
+      p.instrument !== null && (oldest === null || Date.parse(p.read_at) < Date.parse(oldest))
+        ? p.read_at
+        : oldest,
+    null,
+  )
+
+/** Apart from the positions, so that a new read alone redraws nothing while it is fresh. */
+export function useChartPositionsReadAt(): string | null {
+  const connected = useAccountConnected()
+  const { data } = useQuery({ ...positionsQuery, select: oldestRead, enabled: connected })
+  return connected ? (data ?? null) : null
+}
+
 export function useChartPositions() {
   const connected = useAccountConnected()
   const query = useQuery({ ...positionsQuery, select: toChartPositions, enabled: connected })

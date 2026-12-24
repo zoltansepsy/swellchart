@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import type { AccountReason, AccountStatus } from '@/lib/account'
 import { connected, connection } from '@/test/accountFixtures'
-import { isOld, readLongAgo, serverNow, statusText, syncOutage } from './statusText'
+import { isOld, positionOld, readLongAgo, serverNow, syncOutage } from './freshness'
+import { statusText } from './statusText'
 
 const REASONS: AccountReason[] = [
   'not_read_only',
@@ -106,5 +107,15 @@ describe('readLongAgo and syncOutage', () => {
     expect(serverNow(account, updated, updated + 60_000)).toBe(at + 60_000)
     expect(serverNow(account, updated, updated - 5_000)).toBe(at)
     expect(serverNow(connected(), updated, updated + 60_000)).toBe(updated + 60_000)
+  })
+})
+
+describe('positionOld', () => {
+  const now = Date.parse('2026-12-23T10:00:00Z')
+
+  it('is old after 15 minutes, or when the server says so', () => {
+    expect(positionOld('2026-12-23T09:46:00Z', now)).toBe(false)
+    expect(positionOld('2026-12-23T09:44:00Z', now)).toBe(true)
+    expect(positionOld('2026-12-23T09:59:00Z', now, true)).toBe(true)
   })
 })

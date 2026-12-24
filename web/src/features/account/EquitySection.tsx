@@ -4,7 +4,7 @@ import { formatRate, formatUsd } from '@/features/plans/format'
 import type { Connection, Figures } from '@/lib/account'
 import { Age } from './Age'
 import { amountText, MARGIN_MODE } from './format'
-import { isOld } from './statusText'
+import { isOld } from './freshness'
 
 /** Which fee plans are sized with. */
 function FeeInUse({ figures }: { figures: Figures | undefined }) {
