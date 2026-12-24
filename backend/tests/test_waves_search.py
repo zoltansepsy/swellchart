@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
+import random
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
@@ -10,10 +11,12 @@ import pytest
 from swellchart.domain import Direction, Pattern, PivotKind, Sensitivity
 from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
+from swellchart.waves.scoring import Penalty
 from swellchart.waves.search import (
     FAMILY,
     Candidate,
     LevelState,
+    SearchInput,
     SearchOutput,
     history_hash,
     merge_duplicates,
@@ -21,6 +24,7 @@ from swellchart.waves.search import (
     select_anchors,
     softmax,
 )
+from swellchart.waves.subwaves import SubwaveChecker
 from tests.scenario_fakes import INSTRUMENT, level, pivots, search_input
 from tests.wave_fakes import ALL_FAMILIES
 
@@ -109,6 +113,20 @@ def test_anchors_use_confirmed_pivots_only() -> None:
     lv = level(COARSE, pivs, Pivot(pivs[-1].ts + STEP, 50.0, PivotKind.HIGH, None))
     anchors = select_anchors({COARSE: lv}, 8)[COARSE]
     assert all(p.confirmed_at is not None for p in anchors)
+
+
+def test_no_recent_places_leaves_the_anchors_to_size() -> None:
+    r = random.Random(96)  # noqa: S311
+    for _ in range(50):
+        price, prices = 100.0, []
+        for i in range(r.randint(2, 40)):
+            price *= 1 + (-1) ** (i + 1) * r.uniform(0.01, 0.3)
+            prices.append(price)
+        pivs = pivots(prices)
+        levels = {COARSE: level(COARSE, pivs), MEDIUM: level(MEDIUM, pivs)}
+        by_size = select_anchors(levels, 8)
+        assert select_anchors(levels, 8, 0) == by_size
+        assert select_anchors(levels, 8, recent_per_level=0) == by_size
 
 
 # ---- the walk ----
@@ -309,6 +327,65 @@ def test_feeding_one_pivot_at_a_time_equals_one_restart() -> None:
     ]
     assert state[COARSE].frontier == whole.levels[COARSE].frontier
     assert state[COARSE].history_hash == whole.levels[COARSE].history_hash
+
+
+def staircase(prices: list[float], legs: dict[int, int]) -> tuple[Pivot, ...]:
+    """Finer pivots of `prices`: the wave ending at index i in `legs` climbs to it in that many
+    small legs, the others in one."""
+    coarse = pivots(prices)
+    out = [coarse[0]]
+    for i in range(1, len(coarse)):
+        a, b = coarse[i - 1], coarse[i]
+        n = legs.get(i, 1)
+        for j in range(1, n):
+            share = (j + 1 if j % 2 else j - 1) / (n + 1)
+            ts = a.ts + (b.ts - a.ts) * j / n
+            kind = b.kind if j % 2 else a.kind
+            out.append(Pivot(ts, a.price + share * (b.price - a.price), kind, ts))
+        out.append(b)
+    return tuple(out)
+
+
+def test_extending_equals_restarting_when_size_is_scored() -> None:
+    prices = [100.0, 110, 104, 130, 120, 140, 126, 150, 138, 160]
+    pivs = pivots(prices)
+    fine = staircase(prices, {3: 37, 7: 31, 9: 45})
+    anchors = {COARSE: (pivs[0],)}
+    s = ALL_FAMILIES.model_copy(
+        update={
+            "beam_width": 10_000,
+            "recent_anchors_per_level": 3,
+            "oversized_wave_penalty": 0.3,
+        }
+    )
+
+    def at(n: int) -> SearchInput:
+        part = pivs[:n]
+        known = tuple(p for p in fine if p.ts <= part[-1].ts)
+        levels = {COARSE: level(COARSE, part), MEDIUM: level(MEDIUM, known)}
+        return search_input(levels, as_of_after(part))
+
+    state: dict[Sensitivity, LevelState] | None = None
+    for n in range(2, len(pivs) + 1):
+        out = run_search(at(n), s, state, anchors, clock=lambda: 0.0, deadline=NEVER)
+        state = out.levels
+    whole = run_search(at(len(pivs)), s, None, anchors, clock=lambda: 0.0, deadline=NEVER)
+
+    def read(o: SearchOutput) -> list[object]:
+        return [
+            (c.count.pattern, points_of(c), c.score, c.evaluation.validation.open_legs)
+            for c in o.candidates
+        ]
+
+    assert read(out) == read(whole)
+    assert state is not None
+    assert state[COARSE].beam == whole.levels[COARSE].beam
+    assert state[COARSE].history_hash == whole.levels[COARSE].history_hash
+    # The penalty is at work, for a finished wave and for the one in progress.
+    assert any((c.evaluation.validation.open_legs or 0) > 25 for c in out.candidates)
+    assert SubwaveChecker(fine, s).legs(pivs[2], pivs[3]) == 37
+    scores = [c.evaluation.score for c in whole.candidates]
+    assert any(x is not None and Penalty.OVERSIZED_WAVE in x.penalties for x in scores)
 
 
 def test_the_history_hash_changes_when_a_pivot_is_revised() -> None:
