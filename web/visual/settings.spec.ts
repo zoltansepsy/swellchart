@@ -8,6 +8,12 @@ interface Shot {
   themes: Theme[]
   /** Waits for something that appears just after the story mounts. */
   ready?: (page: Page) => Promise<void>
+  /**
+   * The page's height, for a story with state that a remount loses. A full-page capture can size
+   * the window to almost nothing for a moment, which a slow machine renders: the screen switches to
+   * the phone layout and back, and the story is on its first tab again.
+   */
+  height?: number
 }
 
 const BOTH: ViewportName[] = ['phone', 'desktop']
@@ -79,6 +85,7 @@ const SHOTS: Shot[] = [
     story: 'settings-screen--analysis-waves',
     viewports: DESKTOP,
     themes: DARK,
+    height: 2567,
     ready: async (page) => {
       await page.getByText('Nesting and confluence').first().waitFor()
     },
@@ -178,14 +185,15 @@ const SHOTS: Shot[] = [
   },
 ]
 
-for (const { story, viewports, themes, ready } of SHOTS) {
+for (const { story, viewports, themes, ready, height } of SHOTS) {
   for (const viewport of viewports) {
     for (const theme of themes) {
       test(`${story} at ${viewport}, ${theme}`, async ({ page }) => {
-        await page.setViewportSize(VIEWPORTS[viewport])
+        const size = VIEWPORTS[viewport]
+        await page.setViewportSize(height ? { ...size, height } : size)
         await openStory(page, story, { theme })
         await ready?.(page)
-        await expect(page).toHaveScreenshot(shotName(story, viewport, theme), { fullPage: true })
+        await expect(page).toHaveScreenshot(shotName(story, viewport, theme), { fullPage: !height })
       })
     }
   }
