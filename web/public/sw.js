@@ -34,10 +34,15 @@ async function networkFirstShell(request) {
 }
 
 // Hashed files never change, so a cached copy is always right.
-async function cacheFirstAsset(request) {
+async function cacheFirstAsset(event) {
+  const { request } = event
   const cache = await caches.open(CACHE)
   const hit = await cache.match(request)
-  if (hit) return hit
+  if (hit) {
+    // Stored again, it moves to the end of the list: the file unused for longest is dropped first.
+    event.waitUntil(cache.put(request, hit.clone()))
+    return hit
+  }
   const response = await fetch(request)
   if (response.ok) {
     await cache.put(request, response.clone())
@@ -66,6 +71,6 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const rule = cacheRule(event.request, self.location.origin)
   if (rule === 'shell') event.respondWith(networkFirstShell(event.request))
-  else if (rule === 'asset') event.respondWith(cacheFirstAsset(event.request))
+  else if (rule === 'asset') event.respondWith(cacheFirstAsset(event))
   // Anything else: no respondWith, so the browser handles it as if there were no worker.
 })

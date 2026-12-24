@@ -86,6 +86,15 @@ describe('ChartScreen modes', () => {
     },
   )
 
+  it('mounts the chart at once on a return to it', async () => {
+    const first = view()
+    await screen.findByRole('group', { name: 'single chart' })
+    first.unmount()
+
+    view()
+    expect(screen.getByRole('group', { name: 'single chart' })).toBeInTheDocument()
+  })
+
   it('draws the selected plan on the live chart', async () => {
     view()
     const chart = await screen.findByRole('group', { name: 'single chart' })

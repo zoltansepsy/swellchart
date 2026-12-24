@@ -1,5 +1,5 @@
 import { Eye } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
@@ -29,20 +29,22 @@ const ChartModes = lazy(() => import('@/features/mtf/ChartModes'))
 /**
  * False until the screen has painted once. Mounting the chart holds a slow phone for some hundred
  * milliseconds; with the instruments already answered it would do so before anything was shown.
+ * A return to the chart has the app on screen already, so it mounts the chart at once.
  */
 function usePainted(): boolean {
-  const [painted, setPainted] = useState(false)
+  const painted = useUi((s) => s.chartPainted)
   useEffect(() => {
+    if (painted) return
     // A frame's callback runs before its paint; a task queued from it runs after.
     let timer: number | undefined
     const frame = requestAnimationFrame(() => {
-      timer = window.setTimeout(() => setPainted(true))
+      timer = window.setTimeout(() => useUi.setState({ chartPainted: true }))
     })
     return () => {
       cancelAnimationFrame(frame)
       window.clearTimeout(timer)
     }
-  }, [])
+  }, [painted])
   return painted
 }
 

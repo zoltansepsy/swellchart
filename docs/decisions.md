@@ -23,7 +23,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   of the chart is the instrument's name in the header, not the candles.
 
   Lighthouse 13.9.1, mobile, performance only, simulated throttling: the signed-in chart went from 55
-  (54–62) to 74 (64–74), with LCP 4938 → 922 ms (two of the 5 runs: about 3.5 s); sign-in is 96
+  (54–62) to 74 (64–74), with LCP 4938 → 922 ms (two of the 5 runs: about 3.5 s; 922 ms is too low to
+  be real for this much script); sign-in is 96
   (91–98) on both. With applied throttling sign-in scores 78 (77–79) on main and 77 (76–78) here, FCP
   4187 → 4262 ms.
 - **Kept: the member and the instruments are asked for before the app renders** (`app/earlyData.ts`),
@@ -55,7 +56,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   293.5 kB, and 21 kB of styles). Charts, the copilot's panel and Markdown stay out of the entry by
   `bundle.test.ts`. Lighthouse is not in CI, as its runs differ by more than the gains that count.
 - **The service worker keeps 150 hashed files** (it kept 60, and a build has 87), so a member who opens
-  every screen keeps a whole build. `bundle:check` fails when a build outgrows it.
+  every screen keeps a whole build. The file unused for longest is dropped first. `bundle:check` fails when a build outgrows it.
 - **The hashed files get no cache header of their own.** A year and `immutable` in `vercel.json` was
   tried: the host sends a rule's headers on a 404 too, so a browser that asked for a file of another
   build would keep "not found" for a year, past a rollback to that build. The service worker already

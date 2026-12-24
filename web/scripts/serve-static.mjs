@@ -1,8 +1,8 @@
 // A minimal static file server: node scripts/serve-static.mjs <dir> <port> [--app] [--h2]
 // For the Storybook build, and with `--app` for the web app's, as the host serves it: an unknown
-// path is the app's page, text files are gzipped, and the hashed files never change. `--h2` speaks
-// HTTP/2 over TLS, as the host does, with a certificate made for this run (needs `openssl`); over
-// HTTP/1.1 many small files wait for one of six connections, which no visitor's browser does.
+// path is the app's page and text files are gzipped. `--h2` speaks HTTP/2 over TLS, as the host does,
+// with a certificate made for this run (needs `openssl`); over HTTP/1.1 many small files wait for one
+// of six connections, which no visitor's browser does.
 import { execFileSync } from 'node:child_process'
 import { createReadStream, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'

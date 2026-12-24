@@ -29,8 +29,10 @@ production (Lighthouse 13.9.1, mobile, simulated throttling unless said; [decisi
 
 - [x] Lighthouse mobile 90 or more, sign-in: 96 (91 to 98), simulated. With applied throttling: 77
   (76 to 78).
-- [ ] Lighthouse mobile 90 or more, signed-in chart: 74 (64 to 74). Largest remaining cost: about
-  390 kB of script, then the candles.
+- [ ] Lighthouse mobile 90 or more, signed-in chart: 74 (64 to 74), simulated; its largest paint of
+  0.9 s is too low to be real, as the 390 kB of script alone takes about 2 s at its 1.6 Mbit/s. With
+  applied throttling: 45 (45 to 51), against 37 (37 to 38) on `main` (the PR review's 3 runs each).
+  Largest remaining cost: the script, then the candles.
 - [ ] First chart render under 2 s on 4G: not measured on a real 4G network. With 4G emulated (9
   Mbit/s, 170 ms, CPU 4x) the first candles show at 3.3 s; the largest paint, the instrument's name,
   at 2.1 s. On Lighthouse's slow 4G: 6.2 s and 5.0 s.

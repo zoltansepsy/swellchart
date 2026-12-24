@@ -38,7 +38,9 @@ function fakeCaches() {
     const store = stores.get(name)!
     return {
       match: async (key: string | FakeRequest) => store.get(href(key))?.clone(),
+      // As the real one: what is put again moves to the end.
       put: async (key: string | FakeRequest, response: Response) => {
+        store.delete(href(key))
         store.set(href(key), response)
       },
       keys: async () => [...store.keys()].map((url) => ({ url })),
@@ -70,6 +72,7 @@ function load(fetchImpl: (request: FakeRequest) => Promise<Response>) {
     let responded: Promise<Response> | undefined
     const event = {
       request,
+      waitUntil: () => {},
       respondWith: (p: Promise<Response>) => {
         responded = Promise.resolve(p)
       },
@@ -156,6 +159,21 @@ describe('service worker', () => {
     sw.fetchMock.mockResolvedValue(new Response('no', { status: 404 }))
     await sw.fetchEvent(req('/assets/missing.js'))
     expect(sw.caches.stores.get('swellchart-shell-v1')?.size ?? 0).toBe(0)
+  })
+
+  it('drops the file unused for longest, not the one stored first', async () => {
+    const fetchAsset = (name: string) => sw.fetchEvent(req(`/assets/${name}.js`))
+    await fetchAsset('style')
+    for (let i = 0; i < 149; i++) {
+      sw.fetchMock.mockResolvedValue(okResponse(String(i)))
+      await fetchAsset(`chunk-${i}`)
+    }
+    await fetchAsset('style')
+    sw.fetchMock.mockResolvedValue(okResponse('new'))
+    await fetchAsset('next')
+    const kept = [...sw.caches.stores.get('swellchart-shell-v1')!.keys()]
+    expect(kept).toContain(`${ORIGIN}/assets/style.js`)
+    expect(kept).not.toContain(`${ORIGIN}/assets/chunk-0.js`)
   })
 
   it('keeps at most 150 assets, dropping the oldest', async () => {
