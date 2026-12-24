@@ -92,8 +92,11 @@ describe('the report', { timeout: 30_000 }, () => {
       stop_side: 2,
       planned: 3,
       stop_invalid: 4,
-      below_min_qty: 1,
-      margin_budget: 1,
+      below_min_order: 1,
+      liquidation_infeasible: 1,
+      invalid_input: 1,
+      stop_wrong_side: 1,
+      a_reason_from_later: 7,
       confidence: 5,
     }
     await show(report)
@@ -106,14 +109,16 @@ describe('the report', { timeout: 30_000 }, () => {
     ).toEqual([
       'Became a plan3',
       'First target too close for the risk40',
+      'Another reason7',
       'No valid stop6',
       'Likelihood below the minimum5',
-      'Could not be sized2',
+      'Could not be sized4',
     ])
   })
 
-  it('has no setups section for an older report', async () => {
-    await show(versionOneReport())
+  // The API sends null for a report from before they were counted.
+  it.each([null, undefined])('has no setups section when they are %s', async (setups) => {
+    await show({ ...versionOneReport(), setups })
     expect(
       screen.queryByRole('heading', { name: 'What became of the setups' }),
     ).not.toBeInTheDocument()

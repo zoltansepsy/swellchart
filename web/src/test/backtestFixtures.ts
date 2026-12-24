@@ -208,10 +208,10 @@ function fixtureReportFor({
     costs: { fee_per_side: 0.0005, slippage: 0.0002 },
     confidence_buckets: [0.05, 0.06, 0.07, 0.08, 0.1, 0.15],
     setups: {
-      ...(curve.r.length ? { planned: all.plans } : {}),
+      // Without a plan none can block another.
+      ...(curve.r.length ? { planned: all.plans, same_trade: Math.round(counts * 0.05) } : {}),
       reward_to_risk: Math.round(counts * 0.3),
       opposing: Math.round(counts * 0.07),
-      same_trade: Math.round(counts * 0.05),
       confidence: Math.round(counts * 0.02),
       stop_invalid: 3,
       stop_side: 1,

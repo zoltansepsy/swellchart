@@ -310,7 +310,7 @@ export function shareText(share: number | null | undefined): string {
   return `${Math.round(share * 100)}%`
 }
 
-const percent = (s: string) => Math.round(Number(s) * 100)
+const percent = (s: string) => Math.round(Number(s) * 1000) / 10
 
 /** A likelihood bucket's label: "<0.2" → "below 20%", "0.2-0.35" → "20–35%", ">=0.8" → "80% and over". */
 export function bucketText(label: string): string {

@@ -1,20 +1,29 @@
 import { useAnalysisSummary, usableAt } from '@/features/mtf/summary'
-import { followsPlanMarket, whyNoPlans, type WhyNoPlans } from '@/features/plans/why'
+import { countsMatter, followsPlanMarket, whyNoPlans, type WhyNoPlans } from '@/features/plans/why'
 import { useAnalysisSettings, useUserSettings, useWatchlist } from '@/features/settings/queries'
 
 export function useWhyNoPlans(): WhyNoPlans {
-  const risk = useUserSettings().data?.risk
-  const analysis = useAnalysisSettings().data
-  const followed = useWatchlist().data?.instruments
-  const enabled = !!analysis && !!followed && followsPlanMarket(analysis, followed)
-  const query = useAnalysisSummary(analysis?.data.wave_series_btc ?? null, {
+  const settings = useUserSettings()
+  const analysisQuery = useAnalysisSettings()
+  const watchlist = useWatchlist()
+  const risk = settings.data?.risk
+  const analysis = analysisQuery.data
+  const followed = watchlist.data?.instruments
+  const enabled =
+    !!risk &&
+    !!analysis &&
+    !!followed &&
+    followsPlanMarket(analysis, followed) &&
+    countsMatter(risk, analysis)
+  const counts = useAnalysisSummary(analysis?.data.wave_series_btc ?? null, {
     asOf: null,
     focus: null,
     focusTf: null,
     enabled,
   })
-  const summary = usableAt(query.data, null)
-  // Without the counts nothing can be said about the likelihood.
-  if (enabled && !summary) return { kind: 'unknown' }
-  return whyNoPlans({ risk, analysis, followed, summary })
+  // A text or a button that changes under the pointer is worse than one that comes a moment later.
+  if (settings.isPending || analysisQuery.isPending || watchlist.isPending) {
+    return { kind: 'loading' }
+  }
+  return whyNoPlans({ risk, analysis, followed, summary: usableAt(counts.data, null) })
 }

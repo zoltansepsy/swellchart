@@ -13,12 +13,16 @@ const REACHED = [
   [0.165, 0],
 ] as const
 
-/** What a minimum likelihood lets through, in words. Null: there is nothing to say yet. */
+/**
+ * How many counts had a minimum likelihood when first shown. The planner reads it later, when a
+ * setup appears, and by then it can be higher: the text promises nothing. Null: nothing to say.
+ */
 export function likelihoodHint(value: unknown): string | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
   const reached = REACHED.findLast(([limit]) => limit <= value + 1e-9)
   if (!reached) return 'Nearly every count passes.'
   const n = reached[1]
-  if (n === 0) return 'No count reached this from 2018 to 2024: with this value you get no plans.'
-  return `At most ${n} of 100 counts reached this from 2018 to 2024.`
+  if (n === 0)
+    return 'No count had this when first shown from 2018 to 2024: expect few plans or none.'
+  return `When first shown, at most ${n} of 100 counts had this (2018 to 2024).`
 }

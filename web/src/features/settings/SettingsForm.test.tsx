@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -68,6 +68,45 @@ describe('saving', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(screen.getByRole('textbox', { name: /^Max leverage/ })).toHaveValue('5')
     expect(screen.queryByText(/unsaved change/)).not.toBeInTheDocument()
+  })
+})
+
+describe('the plan filters', () => {
+  const minimum = () => field(/^Minimum relative likelihood/)
+
+  it('shows both limits as percentages', async () => {
+    renderAt('/settings/filters')
+    expect(await minimum()).toHaveValue('5')
+    expect(await field(/^Opposing likelihood limit/)).toHaveValue('50')
+  })
+
+  it('ties the hint to the minimum, and drops it beside an entry it is not about', async () => {
+    renderAt('/settings/filters')
+    const input = await minimum()
+    const hint = 'When first shown, at most 95 of 100 counts had this (2018 to 2024).'
+    expect(input).toHaveAccessibleDescription(expect.stringContaining(hint))
+    for (const typed of ['120', '']) {
+      await userEvent.clear(input)
+      if (typed) await userEvent.type(input, typed)
+      expect(screen.queryByText(hint)).not.toBeInTheDocument()
+      expect(input).toHaveAccessibleDescription(expect.not.stringContaining('counts had this'))
+    }
+    await userEvent.type(input, '35')
+    expect(input).toHaveAccessibleDescription(expect.stringContaining('No count had this'))
+  })
+
+  it('says when the two likelihood limits are looked at again', async () => {
+    renderAt('/settings/filters')
+    await minimum()
+    const badges = screen.getAllByText('calibrate')
+    expect(badges).toHaveLength(2)
+    for (const badge of badges) {
+      act(() => badge.focus())
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(
+        'Revisit once 30 plans have closed on both sides',
+      )
+      act(() => badge.blur())
+    }
   })
 })
 

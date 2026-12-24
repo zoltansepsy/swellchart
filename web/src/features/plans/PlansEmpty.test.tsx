@@ -1,13 +1,18 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { summaryKeys } from '@/features/mtf/summary'
 import { PlansEmpty } from '@/features/plans/PlansEmpty'
 import type { PlanFilter } from '@/features/plans/filters'
-import { fakeApi } from '@/test/fakeApi'
+import { settingsKeys } from '@/features/settings/queries'
+import { analysisSummaryPath } from '@/lib/analysis'
+import { queryKeys } from '@/lib/queryKeys'
+import { fakeApi, type FakeCall, type FakeResponse } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
-import { seedWhyNoPlans } from '@/test/planEmptyFixtures'
+import { seedWhyNoPlans, summaryWithBest } from '@/test/planEmptyFixtures'
 import { fixturePortfolio } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
+import { analysisDefaults } from '@/test/settingsFixtures'
 
 vi.mock('@/lib/supabase', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
@@ -68,25 +73,107 @@ describe('the empty Open view', () => {
     )
   })
 
-  it('keeps the general text when a request fails', async () => {
-    const calls = fakeApi({
-      'GET /settings': [500],
-      'GET /analysis-settings': [500],
-      'GET /watchlist': [500],
-    })
-    show()
-    await vi.waitFor(() => expect(calls).toHaveLength(3))
+  const HIGH = { min_relative_confidence: 0.35 }
+  const SUMMARY = `GET ${analysisSummaryPath(analysisDefaults.data.wave_series_btc, { asOf: null, focus: null, focusTf: null })}`
+  const summaryCalls = (calls: FakeCall[]) =>
+    calls.filter((c) => c.path.startsWith('/analysis/summary'))
+  const forever = () => new Promise<never>(() => {})
+  /** The API client awaits the session first: a request is not made at once. */
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 50)))
+
+  /** As `seedWhyNoPlans`, with the given query left to the fake API. */
+  function showAsking(without: readonly unknown[][], seed: Parameters<typeof seedWhyNoPlans>[1]) {
+    render(
+      <Providers
+        seed={(c) => {
+          seedWhyNoPlans(c, seed)
+          for (const queryKey of without) c.removeQueries({ queryKey })
+        }}
+      >
+        <PlansEmpty filter="open" portfolio={fixturePortfolio()} onShowOpen={() => {}} />
+      </Providers>,
+    )
+  }
+  const summaryKey = summaryKeys.live(analysisDefaults.data.wave_series_btc, null, null)
+
+  const expectGeneral = () =>
     expectState(
       'No trade plans yet',
-      'Plans appear when a wave count on the BTC spot series sets up a trade that passes your filters. Follow BTCUSDT on Binance spot or the Bybit perpetual to get them.',
-      'Followed instruments',
-      '/settings/instruments',
+      'Plans appear when a wave count on the BTC spot series sets up a trade that passes your filters.',
+      'Settings › Plan filters',
+      '/settings/filters',
     )
+
+  it('shows only the title while the settings are read', async () => {
+    fakeApi({
+      'GET /settings': forever,
+      'GET /analysis-settings': forever,
+      'GET /watchlist': forever,
+    })
+    show()
+    await settle()
+    expect(screen.getByRole('heading', { name: 'No trade plans yet' })).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Plans appear|A plan appears/)).not.toBeInTheDocument()
   })
 
-  it('asks for nothing on another filter', () => {
+  it('says to follow only when it cannot tell whether a market is followed', async () => {
+    fakeApi({ 'GET /watchlist': [500] })
+    showAsking([[...queryKeys.watchlist]], {})
+    expect(await screen.findByText(/Follow BTCUSDT on Binance spot/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Followed instruments' })).toBeInTheDocument()
+  })
+
+  it('tells a member who follows nothing about following when the settings fail', async () => {
+    const calls = fakeApi({ 'GET /settings': [500] })
+    showAsking([[...settingsKeys.mine]], { risk: HIGH })
+    expect(await screen.findByRole('link', { name: 'Settings › Plan filters' })).toBeInTheDocument()
+    expectGeneral()
+    await settle()
+    expect(summaryCalls(calls)).toEqual([])
+  })
+
+  it('does not ask for the counts when the best one always passes', async () => {
+    const calls = fakeApi({})
+    showAsking([[...summaryKey]], {})
+    await settle()
+    expect(screen.getByText(/A plan appears when/)).toBeInTheDocument()
+    expect(summaryCalls(calls)).toEqual([])
+  })
+
+  it('does not ask for the counts for a member who follows no such market', async () => {
+    const calls = fakeApi({})
+    showAsking([[...summaryKey]], { risk: HIGH, followed: [] })
+    await settle()
+    expect(summaryCalls(calls)).toEqual([])
+  })
+
+  it('keeps the general text until the counts are here', async () => {
+    let answer!: (r: FakeResponse) => void
+    fakeApi({ [SUMMARY]: () => new Promise<FakeResponse>((r) => (answer = r)) })
+    showAsking([[...summaryKey]], { risk: HIGH })
+    await settle()
+    expectGeneral()
+    await act(async () => answer([200, summaryWithBest(0.084)]))
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Your minimum likelihood is above every current count',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the general text when the counts fail', async () => {
+    const calls = fakeApi({ [SUMMARY]: [500] })
+    showAsking([[...summaryKey]], { risk: HIGH })
+    await settle()
+    expect(summaryCalls(calls)).toHaveLength(1)
+    expectGeneral()
+  })
+
+  it('asks for nothing on another filter', async () => {
     const calls = fakeApi({})
     show(undefined, 'closed')
+    await settle()
     expect(screen.getByRole('heading', { name: 'No closed plans' })).toBeInTheDocument()
     expect(calls).toEqual([])
   })

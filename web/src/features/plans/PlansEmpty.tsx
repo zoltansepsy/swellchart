@@ -60,7 +60,11 @@ export function PlansEmpty({
 
 /** A component of its own, so that only the Open view asks why. */
 function NoOpenPlans({ compact }: { compact?: boolean }) {
-  const { title, text, to, link } = emptyText(useWhyNoPlans())
+  const why = useWhyNoPlans()
+  if (why.kind === 'loading') {
+    return <EmptyState compact={compact} icon={ListChecks} title="No trade plans yet" />
+  }
+  const { title, text, to, link } = emptyText(why)
   return (
     <EmptyState
       compact={compact}
@@ -81,7 +85,7 @@ const percent = (share: number) => `${clean(share * 100)}%`
 const FILTERS = { to: '/settings/filters', link: 'Settings › Plan filters' }
 const INSTRUMENTS = { to: '/settings/instruments', link: 'Followed instruments' }
 
-function emptyText(why: WhyNoPlans) {
+function emptyText(why: Exclude<WhyNoPlans, { kind: 'loading' }>) {
   switch (why.kind) {
     case 'unknown':
       return {
@@ -95,12 +99,18 @@ function emptyText(why: WhyNoPlans) {
         text: 'Plans are made for the Bybit BTCUSDT perpetual, from the wave counts on Binance spot. Follow either one to get them.',
         ...INSTRUMENTS,
       }
+    case 'general':
+      return {
+        title: 'No trade plans yet',
+        text: 'Plans appear when a wave count on the BTC spot series sets up a trade that passes your filters.',
+        ...FILTERS,
+      }
     case 'likelihood': {
       // Rounded down, so it never reads as equal to the minimum.
       const best = Math.floor(why.best * 1000 + 1e-9) / 10
       return {
         title: 'Your minimum likelihood is above every current count',
-        text: `You ask for at least ${percent(why.minimum)}. The highest current count has ${best}%. Up to 20 counts on a timeframe share 100%, so few have more than 15%.`,
+        text: `You ask for at least ${percent(why.minimum)}. The highest current count has ${best}%. Up to ${why.stored} counts on a timeframe share 100%, so few have more than 15%.`,
         ...FILTERS,
       }
     }

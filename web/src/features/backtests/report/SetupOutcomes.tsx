@@ -7,7 +7,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 
-/** The planner's reasons, in words; several reasons may share a text. The rest is sizing's. */
+/** The planner's reasons, in words; several reasons may share a text. */
 const TEXT: Record<string, string> = {
   planned: 'Became a plan',
   confidence: 'Likelihood below the minimum',
@@ -18,8 +18,14 @@ const TEXT: Record<string, string> = {
   stop_invalid: 'No valid stop',
   stop_side: 'No valid stop',
   no_basis: 'No price for the perpetual at that moment',
+  // Sizing's codes (planner/sizing.py, `SizingErrorCode`).
+  invalid_input: 'Could not be sized',
+  stop_wrong_side: 'Could not be sized',
+  liquidation_infeasible: 'Could not be sized',
+  below_min_order: 'Could not be sized',
+  // NEW PLANNER REASONS (#95: setups the one-plan rule drops, members without equity) go here.
 }
-const OTHER = 'Could not be sized'
+const OTHER = 'Another reason'
 
 /** Added up by text, the most frequent first, the plans always on top. */
 function rows(setups: Record<string, number>): [text: string, count: number][] {

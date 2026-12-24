@@ -6,6 +6,9 @@ import type { FormPage } from './form/fields'
 import { clean } from './form/units'
 import { likelihoodHint } from './likelihoodHint'
 
+/** When the likelihood limits are looked at again (docs/decisions.md). */
+const REVISIT_LIMIT = 'Revisit once 30 plans have closed on both sides'
+
 export const RISK_PAGE: FormPage = {
   id: 'risk',
   label: 'Risk and sizing',
@@ -158,11 +161,11 @@ export const FILTERS_PAGE: FormPage = {
         {
           path: 'risk.min_relative_confidence',
           label: 'Minimum relative likelihood',
-          help: 'Up to 20 wave counts on a timeframe share 100%, so an average count has 5%. A higher minimum means fewer plans, not better ones: from 2018 to 2024, counts with a higher value did not reach their target more often.',
+          help: 'Up to 20 wave counts on a timeframe share 100%, so an average count has 5%. A higher minimum means fewer plans, and nothing shows that they are better: from 2018 to 2024, counts with a higher value did not reach their target more often.',
           kind: 'percent',
           ge: 0,
           le: 1,
-          calibrate: true,
+          calibrate: REVISIT_LIMIT,
           hint: (get) => likelihoodHint(get('risk.min_relative_confidence')),
         },
         {
@@ -172,7 +175,7 @@ export const FILTERS_PAGE: FormPage = {
           kind: 'percent',
           ge: 0,
           le: 1,
-          calibrate: true,
+          calibrate: REVISIT_LIMIT,
         },
         {
           path: 'risk.propose_counter_trend',

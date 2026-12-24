@@ -177,8 +177,8 @@ export function PlanCard({
         </span>
         <span className="text-xs text-muted-foreground">
           {scenario.rank !== null && `rank ${scenario.rank} · `}
-          {likelihoodText(scenario.relative_confidence)} relative likelihood when made, shared among
-          up to 20 counts
+          {likelihoodText(scenario.relative_confidence)} relative likelihood when made (up to 20
+          counts share 100%)
         </span>
         <Button
           variant="ghost"

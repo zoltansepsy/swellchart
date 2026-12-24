@@ -66,6 +66,9 @@ describe('figures', () => {
     expect(bucketText('<0.2')).toBe('below 20%')
     expect(bucketText('0.2-0.35')).toBe('20–35%')
     expect(bucketText('0.05-0.06')).toBe('5–6%')
+    expect(bucketText('0.055-0.06')).toBe('5.5–6%')
+    expect(bucketText('<0.055')).toBe('below 5.5%')
+    expect(bucketText('>=0.165')).toBe('16.5% and over')
     expect(bucketText('>=0.8')).toBe('80% and over')
   })
   it('counts', () => {

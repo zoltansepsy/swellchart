@@ -82,8 +82,11 @@ export interface FieldSpec {
   instrumentKeys?: boolean
   minItems?: number
   record?: RecordSpec
-  /** The spec marks the default *calibrate*: it is tuned after the first backtest. */
-  calibrate?: boolean
+  /**
+   * The spec marks the default *calibrate*: it is tuned after the first backtest. A string says
+   * when instead.
+   */
+  calibrate?: boolean | string
   enabledWhen?: (get: (path: string) => unknown) => boolean
   /** A line under the control computed from the form's values, e.g. what 1% of equity is. */
   hint?: (get: (path: string) => unknown) => string | null
