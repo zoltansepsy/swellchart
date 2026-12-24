@@ -197,7 +197,7 @@ def select_anchors(
                 pool[key] = (sig, p)
         newest.append([(p.ts, p.kind) for _, p in extremes[1 : 1 + recent_per_level]])
     chosen: set[tuple[datetime, PivotKind]] = set()
-    for nth in range(recent_per_level):
+    for nth in range(min(recent_per_level, max_anchors)):
         for keys in newest:
             if nth < len(keys) and len(chosen) < max_anchors:
                 chosen.add(keys[nth])
@@ -761,7 +761,7 @@ def _finish_triangles(cands: Sequence[Candidate], bar: timedelta, tick: float) -
     out, and that complete reading in its place. Where the unfinished one scores higher (a wave
     E that fits badly is not scored while it is in progress), the complete one takes that score
     together with its breakdown and penalties, so a score is always explained by its breakdown;
-    its own size penalty stays (`_own_size`).
+    of the two size penalties the larger applies (`_own_size`).
     Everything else stays the complete count's own, its soft penalty included."""
 
     def triangle(c: Candidate) -> bool:

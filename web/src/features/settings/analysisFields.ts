@@ -115,7 +115,7 @@ export const ANALYSIS_PAGES: FormPage[] = [
           {
             path: 'waves.recent_anchors_per_level',
             label: 'Recent anchors per level',
-            help: 'Starting pivots kept for the newest turns, on each of two swing levels. The rest go by size.',
+            help: 'Starting pivots kept for the newest turns, on each of two swing levels. The rest go by size. 0 turns it off; 4 or more can leave no place for the largest turns.',
             kind: 'integer',
             ge: 0,
             calibrate: true,

@@ -14,7 +14,7 @@ from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.waves.model import Structure
 from swellchart.waves.rules import validate
-from swellchart.waves.scoring import Evaluation, Penalty, combine, oversized
+from swellchart.waves.scoring import Evaluation, Penalty, Score, combine, oversized
 from swellchart.waves.search import (
     FAMILY,
     Candidate,
@@ -29,7 +29,7 @@ from swellchart.waves.search import (
     softmax,
 )
 from swellchart.waves.subwaves import SubwaveCheck, SubwaveChecker, SubwaveStatus
-from tests.scenario_fakes import INSTRUMENT, level, pivots, search_input
+from tests.scenario_fakes import INSTRUMENT, T0, level, pivots, search_input
 from tests.wave_fakes import ALL_FAMILIES, wave_count
 
 S = ALL_FAMILIES
@@ -119,25 +119,26 @@ def test_anchors_use_confirmed_pivots_only() -> None:
     assert all(p.confirmed_at is not None for p in anchors)
 
 
-def random_pivots(r: random.Random) -> tuple[Pivot, ...]:
+def random_pivots(r: random.Random, start: datetime = T0) -> tuple[Pivot, ...]:
     price, prices = 100.0, []
     for i in range(r.randint(2, 40)):
         price *= 1 + (-1) ** (i + 1) * r.uniform(0.01, 0.3)
         prices.append(price)
-    return pivots(prices)
+    return pivots(prices, start=start)
 
 
-def by_size_alone(pivs: tuple[Pivot, ...], n: int) -> set[float]:
-    """The rule before recent places, written out again: the prices of the n suffix extremes
-    farthest (as a log ratio) from a later price."""
+def by_size_alone(levels: dict[Sensitivity, LevelInput], n: int) -> set[float]:
+    """The rule before recent places, written out again: of both levels' suffix extremes, the
+    prices of the n farthest (as a log ratio) from a later price of their level."""
     ranked: list[tuple[float, datetime, float]] = []
-    for i, p in enumerate(pivs):
-        later = [q.price for q in pivs[i + 1 :]]
-        low = p.kind is PivotKind.LOW
-        if any(q < p.price if low else q > p.price for q in later):
-            continue
-        far = (max(later) if low else min(later)) if later else p.price
-        ranked.append((-abs(math.log(far / p.price)), p.ts, p.price))
+    for lv in levels.values():
+        for i, p in enumerate(lv.pivots):
+            later = [q.price for q in lv.pivots[i + 1 :]]
+            low = p.kind is PivotKind.LOW
+            if any(q < p.price if low else q > p.price for q in later):
+                continue
+            far = (max(later) if low else min(later)) if later else p.price
+            ranked.append((-abs(math.log(far / p.price)), p.ts, p.price))
     return {price for _, _, price in sorted(ranked)[:n]}
 
 
@@ -148,9 +149,12 @@ def chosen(levels: dict[Sensitivity, LevelInput], n: int, recent: int) -> set[fl
 def test_no_recent_places_leaves_the_anchors_to_size() -> None:
     r = random.Random(96)  # noqa: S311
     for _ in range(50):
-        pivs = random_pivots(r)
-        levels = {COARSE: level(COARSE, pivs), MEDIUM: level(MEDIUM, pivs)}
-        assert chosen(levels, 8, 0) == by_size_alone(pivs, 8)
+        # The medium pivots are an hour off the coarse ones: no pivot is on both levels.
+        levels = {
+            COARSE: level(COARSE, random_pivots(r)),
+            MEDIUM: level(MEDIUM, random_pivots(r, T0 + timedelta(hours=1))),
+        }
+        assert chosen(levels, 8, 0) == by_size_alone(levels, 8)
 
 
 def test_recent_places_never_exceed_the_limit() -> None:
@@ -196,6 +200,12 @@ def test_a_pivot_on_both_levels_takes_one_place() -> None:
 def test_fewer_recent_turns_than_places_is_fine() -> None:
     assert chosen({COARSE: level(COARSE, pivots([100, 110]))}, 8, 5) == {100, 110}
     assert chosen({COARSE: level(COARSE, pivots([100]))}, 8, 5) == {100}
+
+
+def test_a_huge_number_of_recent_places_is_as_good_as_enough() -> None:
+    pivs = pivots(NARROWING + SMALL_IMPULSE)
+    levels = {COARSE: level(COARSE, pivs), MEDIUM: level(MEDIUM, pivs)}
+    assert select_anchors(levels, 8, 10**12) == select_anchors(levels, 8, 8)
 
 
 def test_a_small_recent_count_needs_the_third_recent_place() -> None:
@@ -406,6 +416,47 @@ def test_a_finished_triangle_keeps_its_own_size_penalty_under_its_twins_score() 
     assert kept.score == got.value == pytest.approx(theirs.value - 0.3)
     # The stored breakdown still adds up to the score.
     assert combine(got.breakdown, got.penalties, ALL_FAMILIES).value == pytest.approx(kept.score)
+
+
+# No prior, so a score's mean is its one guideline score.
+BARE = ALL_FAMILIES.model_copy(update={"score_prior_weight": 0.0})
+
+
+def rescored(c: Candidate, fit: float, penalties: dict[Penalty, float]) -> Candidate:
+    got = combine({Guideline.TRIANGLE_LEGS: fit}, penalties, BARE)
+    return replace(c, evaluation=replace(c.evaluation, score=got), score=got.value)
+
+
+def finished(done: Candidate, *running: Candidate) -> Score:
+    (kept,) = merge_duplicates([done, *running], STEP, 0.01)
+    assert kept.count == done.count
+    got = kept.evaluation.score
+    assert got is not None
+    assert kept.score == got.value
+    return got
+
+
+def test_a_twin_that_is_only_higher_without_the_size_penalty_is_not_taken() -> None:
+    done, running = triangle_twins(0.3)
+    done = rescored(done, 0.8, {Penalty.OVERSIZED_WAVE: 0.3})
+    got = finished(done, rescored(running, 0.7, {}))  # 0.7 - 0.3 is below the own 0.5
+    assert got == done.evaluation.score
+
+
+def test_a_twins_other_penalties_come_with_its_score() -> None:
+    done, running = triangle_twins(0.3)
+    done = rescored(done, 0.2, {Penalty.OVERSIZED_WAVE: 0.3})
+    got = finished(done, rescored(running, 0.9, {Penalty.UNRESOLVED_SUBWAVES: 0.05}))
+    assert got.penalties == {Penalty.UNRESOLVED_SUBWAVES: 0.05, Penalty.OVERSIZED_WAVE: 0.3}
+    assert got.value == pytest.approx(0.9 - 0.05 - 0.3)
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["best first", "best last"])
+def test_of_two_twins_the_better_score_is_taken(order: int) -> None:
+    done, running = triangle_twins(0.3)
+    done = rescored(done, 0.2, {Penalty.OVERSIZED_WAVE: 0.3})
+    twins = [rescored(running, 0.9, {}), rescored(running, 0.6, {})][::order]
+    assert finished(done, *twins).value == pytest.approx(0.9 - 0.3)
 
 
 def test_at_weight_zero_a_finished_triangle_takes_its_twins_score_as_before() -> None:
