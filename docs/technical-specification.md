@@ -280,7 +280,7 @@ Each guideline returns 0 to 1. Fibonacci closeness uses s = exp(−(Δ/σ)²), w
 
 Score = weighted mean of the guideline scores minus penalties. Relative confidence among competing counts on the same timeframe = softmax(score / T) over the stored top 20 counts on that timeframe, with T = 0.1 by default, labelled in the UI as “relative likelihood among current counts” until calibrated.
 
-Every check that uses confidence reads one scenario’s confidence on its own timeframe, never a tree’s combined score. Plan filters use the scenario the plan trades; the opposing-scenario check uses the scenarios on the parent timeframe.
+Every check that uses confidence reads the confidence of scenarios on their own timeframe, never a tree’s combined score. Plan filters use the scenario the plan trades; the opposing check adds up the scenarios on the parent timeframe.
 
 ### Search
 
@@ -387,12 +387,12 @@ A trade plan is a scenario turned into numbers: entry, a stop just beyond the sc
 | Wave 3 after wave 2 | Wave 2 inside its 0.5–0.786 zone and a lower-degree five-wave move started | Limit in the zone, or stop order above the lower-degree wave (i) high | Start of wave 1 | Wave 3 zones |
 | Wave 5 after wave 4 | Wave 4 at 0.236–0.382 with no overlap of wave 1 | Limit in the zone, or stop order on lower-degree breakout | End of wave 1 | Wave 5 zones |
 | Wave C | Wave B ended in its retracement zone | Break of the lower-degree structure in the C direction | End of wave B | C zones |
-| End of correction | Wave C or Y completed in a target cluster, ideally with gap confluence, and a lower-degree impulse has begun | After lower-degree waves 1 and 2 | Extreme of the correction | Next trend’s wave 1 and 3 projections |
+| End of correction | Wave C or Y completed in a target cluster, ideally with gap confluence, and a lower-degree impulse has begun | Limit in lower-degree wave 2, or stop order after lower-degree waves 1 and 2 | Extreme of the correction | Next trend’s wave 1 and 3 projections |
 | Triangle thrust | Wave E completed | Break of the B–D line | Extreme of wave E | Widest part of the triangle, projected from the break |
 
 ### Filters
 
-Propose a plan only if all hold: relative confidence at least 0.35; reward-to-risk to the first target at least 2.0, net of fees and slippage; no opposing higher-degree scenario above 0.5 confidence, unless the plan is labelled counter-trend. All thresholds are settings.
+Propose a plan only if all hold: relative confidence at least 0.05 (an average count’s share of the 20 stored); reward-to-risk to the first target at least 2.0, net of fees and slippage; no more than half of the parent timeframe’s confidence on scenarios that oppose it, unless the plan is labelled counter-trend. All thresholds are settings. One plan per trade: counts that propose nearly the same entry and stop give one plan.
 
 ### Stop
 
@@ -770,7 +770,8 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | Margin budget per trade | Personal | 20% of equity |  |
 | Stop buffer | Personal | max(0.25 × ATR(14), 0.1%) |  |
 | Min reward-to-risk to first target | Personal | 2.0 |  |
-| Min relative confidence for a plan | Personal | 0.35 | *calibrate* |
+| Min relative confidence for a plan | Personal | 0.05 | *calibrate* |
+| Max opposing confidence on the parent timeframe | Personal | 0.5 of its total | *calibrate* |
 | Fees per side / slippage | Personal | 0.05% / 0.02% | Set to the user’s exchange tier |
 | ZigZag ATR multiples | Shared | 1.5, 2.5, 4, 6 |  |
 | ZigZag percent levels (1d, 1w) | Shared | 5, 10, 20, 35% |  |
