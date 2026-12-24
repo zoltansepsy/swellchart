@@ -11,10 +11,12 @@ import {
   removesMatch,
   savedMatch,
   shownPrice,
+  storedOf,
   tickedOrders,
   withSaved,
 } from '@/features/matches/review/draft'
 import { effectText } from './messages'
+import { fixturePlan } from '@/test/planFixtures'
 import type { Match, MatchFill } from '@/lib/matches'
 import {
   closedMatch,
@@ -181,9 +183,26 @@ describe('changesSince: what a member stored', () => {
   })
 })
 
+describe('storedOf', () => {
+  it('takes a confirmed match’s prices from the list, not from an older copy of the plan', () => {
+    const row = { id: 1, taken: true, notes: null, created_at: '2026-12-21T14:00:00Z' }
+    const older = fixturePlan({
+      id: 103,
+      journal: [{ ...row, fill_price: 90_000, exit_price: 91_000, from_fills: true }],
+    })
+    const listed = confirmedMatch({ fill_price: 101_000, exit_price: 103_000 })
+    expect(storedOf(103, [listed], older)).toMatchObject({ fill: 101_000, exit: 103_000 })
+  })
+})
+
 describe('notesFor', () => {
+  it('keeps the own notes typed on before the match lost its plan', () => {
+    const typed = { text: 'Mine\n\nnext', plan: 103, from: 103, theirs: 'Mine' }
+    expect(notesFor(match({ plan_id: null }), 103, '', typed)).toBe('Mine\n\nnext')
+  })
+
   it('does not say a text twice', () => {
-    const typed = { text: 'Typed', from: 104, theirs: '' }
+    const typed = { text: 'Typed', plan: 101, from: 104, theirs: '' }
     expect(notesFor(match(), 101, 'Theirs\n\nTyped', typed)).toBe('Theirs\n\nTyped')
   })
 })

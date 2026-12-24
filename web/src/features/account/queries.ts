@@ -15,7 +15,6 @@ import {
   type FillPage,
 } from '@/lib/account'
 import type { Me } from '@/features/auth/me'
-import type { Matches } from '@/lib/matches'
 import { queryKeys } from '@/lib/queryKeys'
 
 export const accountKeys = {
@@ -44,12 +43,12 @@ function forgetUnsynced(client: QueryClient, answer: Account): Account {
   if (!answer.connection?.last_sync_at) {
     client.removeQueries({ queryKey: accountKeys.positions })
     client.removeQueries({ queryKey: accountKeys.fills })
-    // Reset, so that a mounted bell hears of it; only when something is held, or every poll would
-    // read the matches again.
-    const held = client
-      .getQueriesData<Matches>({ queryKey: queryKeys.matches })
-      .some(([, list]) => !!list && (list.matches.length > 0 || list.none.length > 0))
-    if (held) void client.resetQueries({ queryKey: queryKeys.matches })
+    // Matches can be there before the first sync ends, so they go only with a new key. Reset, so
+    // that a mounted bell hears of it.
+    const before = client.getQueryData<Account>(accountKeys.status)
+    if (before && before.connection?.key_saved_at !== answer.connection?.key_saved_at) {
+      void client.resetQueries({ queryKey: queryKeys.matches })
+    }
   }
   return answer
 }

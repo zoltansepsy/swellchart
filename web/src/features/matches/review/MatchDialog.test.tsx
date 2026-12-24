@@ -572,7 +572,7 @@ describe('MatchDialog', () => {
     await user().click(await screen.findByRole('radio', { name: /#104/ }))
     await waitFor(() => expect(entry().value).toBe('101000'))
     expect(dialog).toHaveTextContent(
-      'deletes from plan #103’s journal:entry price 101,111.0exit price 103,500.0',
+      'deletes from plan #103’s journal:Removes entry price 101,111.0Removes exit price 103,500.0',
     )
   })
 
@@ -775,6 +775,94 @@ describe('MatchDialog', () => {
     })
   })
 
+  it('says what a price is replaced with, and Enter shows that before it sends', async () => {
+    const open = confirmedMatch()
+    const { dialog, posts } = await show(open)
+    await user().clear(entry())
+    await user().type(entry(), '101,000{Enter}')
+    expect(dialog).toHaveTextContent('Replaces entry price 101,279.167 with 101,000.0')
+    const list = screen.getByText(/Confirming changes/).closest('[tabindex]') as HTMLElement
+    expect(list).toHaveFocus()
+    expect(button('Save the change')).toHaveAccessibleDescription(/Replaces entry price/)
+    await settle()
+    expect(posts()).toEqual([])
+    await user().keyboard('{Enter}')
+    await waitFor(() => expect(posts()).toHaveLength(1))
+  })
+
+  it('does not move a match whose plan could not be read', async () => {
+    const open = updateMatch({ other_plans: [104] })
+    const calls = fakeApi({
+      'GET /matches': [200, matchList([open])],
+      'GET /plans/103': [503, { detail: 'down' }],
+      'GET /plans/104': [200, fixturePlan({ id: 104 })],
+    })
+    render(
+      <Providers seed={(c) => seedMatches(c, [open])}>
+        <MatchDialogHost />
+      </Providers>,
+    )
+    act(() => useMatchReview.getState().open(open))
+    await user().click(await screen.findByRole('radio', { name: /#104/ }))
+    await user().click(button('Confirm'))
+    expect(screen.getByRole('alert')).toHaveTextContent('Plan #103 is not loaded yet.')
+    await settle()
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('claims no loss for a match that only offers one of the fills', async () => {
+    const open = updateMatch()
+    const offers = updateMatch({
+      plan_id: 104,
+      fills: [matchFill({ linked: true }), secondOrder()],
+    })
+    offers.fills[0] = matchFill({ exec_id: 'd', order_id: 'o-3', linked: true })
+    const { dialog } = await show(open, [open, offers])
+    await user().click(box(/0\.08 BTC/).closest('label')!)
+    await user().click(radio('None of my plans'))
+    expect(dialog).not.toHaveTextContent('plan #104’s journal')
+  })
+
+  it('can be closed while the list is read again, and then ignores the answer', async () => {
+    let read: () => void = () => {}
+    let slow = false
+    await show(match(), [match()], {
+      post: [409, { detail: 'No.' }],
+      list: () =>
+        slow ? new Promise<Match[]>((done) => (read = () => done([match()]))) : [match()],
+    })
+    await user().click(button('Confirm'))
+    const again = await screen.findByRole('button', { name: 'Show what is known now' })
+    slow = true
+    await user().click(again)
+    expect(again).toHaveAttribute('aria-busy', 'true')
+    await user().click(button('Later'))
+    expect(useMatchReview.getState().match).toBeNull()
+    act(() => read())
+  })
+
+  it('says nothing of elsewhere while its own save runs', async () => {
+    let answer: (r: FakeResponse) => void = () => {}
+    await show(match(), [match()], {
+      post: () => new Promise<FakeResponse>((resolve) => (answer = resolve)),
+    })
+    await user().click(button('Confirm'))
+    arrive([match({ state: 'confirmed', fills: firstOrder(true) })])
+    await settle()
+    expect(screen.queryByText(/changed elsewhere|was saved/)).not.toBeInTheDocument()
+    expect(button('Confirm')).toBeInTheDocument()
+    act(() => answer([200, changed(101)]))
+    await screen.findByRole('heading', { name: 'Saved' })
+  })
+
+  it('reads again when a stored match is taken back and no longer proposed for its plan', async () => {
+    const open = confirmedMatch()
+    await show(open)
+    arrive([match({ plan_id: 104, fills: open.fills.map((f) => ({ ...f, linked: false })) })])
+    expect(await screen.findByText(/changed elsewhere meanwhile/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save the change' })).not.toBeInTheDocument()
+  })
+
   it('keeps the notes of a match that joins a plan with none', async () => {
     const open = confirmedMatch({ other_plans: [104], notes: 'Mine' })
     const { posts } = await show(open, [open], { post: [200, changed(104)] })
@@ -813,7 +901,7 @@ describe('MatchDialog', () => {
     const { dialog } = await show(open, [open, theirs])
     await user().click(await screen.findByRole('radio', { name: /#104/ }))
     expect(screen.getByLabelText('Notes')).toHaveValue(mine)
-    expect(dialog).toHaveTextContent('Confirming replaces in plan #104’s journal:')
+    expect(dialog).toHaveTextContent('Confirming changes plan #104’s journal:')
     expect(dialog).toHaveTextContent(long)
   })
 
@@ -885,7 +973,7 @@ describe('MatchDialog', () => {
     it('starts from the stored prices, and says what they are', async () => {
       const { dialog, posts } = await open()
       expect(screen.getByLabelText('Exit price')).toHaveValue('103500')
-      expect(dialog).not.toHaveTextContent('Confirming replaces')
+      expect(dialog).not.toHaveTextContent('Confirming changes')
       expect(dialog).toHaveTextContent('will be marked closed')
       await user().click(button('Confirm'))
       await screen.findByRole('heading', { name: 'Saved' })
@@ -899,7 +987,7 @@ describe('MatchDialog', () => {
     it('says so before the stored exit price goes', async () => {
       const { dialog, posts } = await open()
       await user().clear(screen.getByLabelText('Exit price'))
-      expect(dialog).toHaveTextContent('replaces in plan #101’s journal:exit price 103,500.0')
+      expect(dialog).toHaveTextContent('changes plan #101’s journal:Removes exit price 103,500.0')
       await user().click(button('Confirm'))
       await screen.findByRole('heading', { name: 'Saved' })
       expect(posts()[0]).toMatchObject({ exit_price: null })

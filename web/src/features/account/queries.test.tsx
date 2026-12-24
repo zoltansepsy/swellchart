@@ -38,6 +38,8 @@ function held(path: string) {
   return { calls, answer: (r: FakeResponse) => answer(r) }
 }
 
+const HOUR = 3_600_000
+
 describe('an answer that arrives after the user has changed', () => {
   it('to a save is dropped', async () => {
     const server = held('PUT /account/key')
@@ -146,6 +148,10 @@ describe('a status without a full sync', () => {
     client.setQueryData(accountKeys.positions, { positions: [] })
     client.setQueryData(accountKeys.fills, page([1], null))
     client.setQueryData(queryKeys.matches, { matches: [{}], none: [] })
+    // The same key: a match can be there before its first sync ends.
+    await act(() => result.current.refetch())
+    expect(client.getQueryData(queryKeys.matches)).toBeDefined()
+    client.setQueryData(accountKeys.status, connected({ key_saved_at: ago(HOUR) }))
     await act(() => result.current.refetch())
     expect(client.getQueryData(accountKeys.positions)).toBeUndefined()
     expect(client.getQueryData(accountKeys.fills)).toBeUndefined()

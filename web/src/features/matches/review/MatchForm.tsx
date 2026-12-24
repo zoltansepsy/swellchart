@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent,
   type RefObject,
 } from 'react'
 
@@ -36,6 +37,7 @@ import {
   check,
   draftFor,
   fieldText,
+  isStored,
   latestOf,
   matchBody,
   notesFor,
@@ -140,6 +142,13 @@ export function MatchForm({
   } | null>(null)
   // `isPending` arrives a render late, so a double click would send twice: this is set at once.
   const inFlight = useRef(false)
+  const formRef = useRef<HTMLFormElement>(null)
+  const lossesRef = useRef<HTMLDivElement>(null)
+  const shown = useRef(true)
+  useEffect(() => {
+    shown.current = true
+    return () => void (shown.current = false)
+  }, [])
   // While the list is read again, what is typed would be lost.
   const [reading, setReading] = useState(false)
 
@@ -148,7 +157,8 @@ export function MatchForm({
   const ticked = tickedOrders(match, choice, leftOut)
   const lookup = usePlan(choice === null ? null : String(choice))
   const picked = lookup.plan
-  const own = usePlan(match.plan_id === null ? null : String(match.plan_id)).plan
+  const ownLookup = usePlan(match.plan_id === null ? null : String(match.plan_id))
+  const own = ownLookup.plan
   const plan = (id: number) => (id === choice ? picked : id === match.plan_id ? own : undefined)
   const decimals = decimalsOf(match.instrument, instruments)
   const symbol = symbolOfMatch(match)
@@ -165,7 +175,12 @@ export function MatchForm({
   const sending = { ...draft, fillPrice: start.fill, exitPrice: exitDropped ? null : start.exit }
   const theirs = (choice === match.plan_id ? match.notes : stored?.notes) ?? ''
   const notes = notesFor(match, choice, theirs, typed.notes)
-  const { block, losses } = check({
+  const form = {
+    fillPrice: parsePrice(fillText) ?? NaN,
+    exitPrice: showExit && !exitDropped ? parsePrice(exitText) : null,
+    notes: notes.trim(),
+  }
+  const checked = check({
     match,
     choice: chosen,
     draft,
@@ -173,14 +188,13 @@ export function MatchForm({
     none,
     plan,
     heldAt: heldCopy,
-    sentBefore: set.isPending ? null : sentCopy,
-    form: {
-      fillPrice: parsePrice(fillText) ?? NaN,
-      exitPrice: showExit && !exitDropped ? parsePrice(exitText) : null,
-      notes: notes.trim(),
-    },
+    sentBefore: sentCopy,
+    form,
     decimals,
   })
+  const { losses } = checked
+  // While the member's own save runs, the list may already show it.
+  const block = set.isPending ? null : checked.block
   const closedByHand = block === 'closedByHand'
   // Sending would overwrite what is stored: it is read first.
   const unread = block === 'saved' || block === 'changed'
@@ -190,8 +204,9 @@ export function MatchForm({
   const dirty =
     chosen !== (match.plan_id ?? undefined) || leftOut.size > 0 || Object.keys(typed).length > 0
   useLayoutEffect(() => {
-    guardRef.current = { busy, dirty }
-  }, [guardRef, busy, dirty])
+    // Only a save keeps the dialog open: reading the list again may be given up.
+    guardRef.current = { busy: pending, dirty }
+  }, [guardRef, pending, dirty])
   // Not a layout effect: the opener has to be remembered before the focus moves in.
   useEffect(() => titleRef.current?.focus(), [titleRef])
 
@@ -224,6 +239,7 @@ export function MatchForm({
     await client.refetchQueries({ queryKey: matchKeys.list })
     inFlight.current = false
     setReading(false)
+    if (!shown.current) return
     const list = client.getQueryData<Matches>(matchKeys.list)
     const next =
       latestOf(match, list?.matches ?? [], list?.none) ?? (match.state === 'none' ? match : null)
@@ -252,6 +268,13 @@ export function MatchForm({
       setProblem({ field: 'orders', message: orders })
       return
     }
+    // A plan that loses its match is read too: its journal may hold prices the list does not.
+    const leaves = chosen !== match.plan_id && isStored(match) && draft.entry.some((f) => f.linked)
+    if (leaves && !own) {
+      ownLookup.retry()
+      setProblem({ field: 'plan', message: `Plan #${match.plan_id} is not loaded yet. Try again.` })
+      return
+    }
     let fillPrice = draft.fillPrice
     let exitPrice = draft.exitPrice
     if (chosen !== null) {
@@ -272,9 +295,9 @@ export function MatchForm({
       }
     }
     setProblem(null)
-    const form = { fillPrice, exitPrice, notes }
-    const sent = matchBody(draft, chosen, form)
-    const saved = savedMatch(match, draft, chosen, form)
+    const values = { fillPrice, exitPrice, notes }
+    const sent = matchBody(draft, chosen, values)
+    const saved = savedMatch(match, draft, chosen, values)
     inFlight.current = true
     setSentCopy(saved)
     const kept = new Set(sent.fills)
@@ -333,6 +356,20 @@ export function MatchForm({
     )
   }
 
+  // Enter in a field does not send past the list of what is lost: it goes to the list first.
+  const listed = !unread && !closedByHand && losses.length > 0
+  const onEnter = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== 'Enter' || !listed) return
+    if (e.target === lossesRef.current) {
+      e.preventDefault()
+      if (!e.repeat) formRef.current?.requestSubmit()
+    } else if (e.target instanceof HTMLInputElement) {
+      e.preventDefault()
+      lossesRef.current?.focus()
+    }
+  }
+  const spinner = <Loader2 aria-hidden className="animate-spin" />
+
   const held = heldFills(match, draft)
   const exitOrders = ordersOf(match, draft.exit)
   const removes = chosen === null && removesMatch(match, draft)
@@ -350,8 +387,10 @@ export function MatchForm({
 
   return (
     <form
+      ref={formRef}
       noValidate
-      data-busy={busy || undefined}
+      data-busy={pending || undefined}
+      onKeyDown={onEnter}
       className="flex flex-col gap-3"
       onSubmit={submit}
     >
@@ -380,6 +419,9 @@ export function MatchForm({
               type="button"
               size="sm"
               variant="outline"
+              className={BUSY}
+              aria-disabled={reading || undefined}
+              aria-busy={reading || undefined}
               onClick={() => {
                 if (stale) return void showKnown(typed)
                 // The button goes away with what it said.
@@ -387,6 +429,7 @@ export function MatchForm({
                 onUpdate(latest)
               }}
             >
+              {reading && spinner}
               {stale
                 ? 'Show what is known now'
                 : changes!.fills.length > 0
@@ -476,6 +519,7 @@ export function MatchForm({
             <Label htmlFor={`${id}-notes`}>Notes</Label>
             <Textarea
               id={`${id}-notes`}
+              className="wrap-anywhere"
               maxLength={NOTES_MAX}
               value={notes}
               readOnly={busy}
@@ -483,7 +527,7 @@ export function MatchForm({
                 edit(() =>
                   setTyped((t) => ({
                     ...t,
-                    notes: { text: e.target.value, from: choice, theirs },
+                    notes: { text: e.target.value, plan: match.plan_id, from: choice, theirs },
                   })),
                 )
               }
@@ -501,30 +545,45 @@ export function MatchForm({
         </>
       )}
 
-      {!unread && !closedByHand && losses.length > 0 && (
-        <div className="flex flex-col gap-1 text-sm text-warning">
-          {losses.map((l) => (
-            <div key={l.plan}>
-              <p>
-                Confirming {l.deleted ? 'deletes from' : 'replaces in'} plan #{l.plan}’s journal:
-              </p>
-              <ul className="list-disc pl-5">
-                {l.fill !== null && (
-                  <li>
-                    entry price <span className="price">{price(l.fill)}</span>
-                  </li>
+      {listed && (
+        <div
+          ref={lossesRef}
+          id={`${id}-losses`}
+          tabIndex={-1}
+          className="flex flex-col gap-1 rounded-md text-sm text-warning outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          {losses.map((l) => {
+            // What this request writes in its place, where it writes there at all.
+            const next = l.deleted ? null : form
+            const change = (label: string, old: number, value: number | null | undefined) => (
+              <li>
+                {value != null && !Number.isNaN(value) ? 'Replaces' : 'Removes'} {label}{' '}
+                <span className="price">{price(old)}</span>
+                {value != null && !Number.isNaN(value) && (
+                  <>
+                    {' '}
+                    with <span className="price">{price(value)}</span>
+                  </>
                 )}
-                {l.exit !== null && (
-                  <li>
-                    exit price <span className="price">{price(l.exit)}</span>
-                  </li>
-                )}
-                {l.notes !== null && (
-                  <li className="break-words whitespace-pre-wrap">notes: “{l.notes}”</li>
-                )}
-              </ul>
-            </div>
-          ))}
+              </li>
+            )
+            return (
+              <div key={l.plan}>
+                <p>
+                  Confirming {l.deleted ? 'deletes from' : 'changes'} plan #{l.plan}’s journal:
+                </p>
+                <ul className="list-disc pl-5">
+                  {l.fill !== null && change('entry price', l.fill, next?.fillPrice)}
+                  {l.exit !== null && change('exit price', l.exit, next?.exitPrice)}
+                  {l.notes !== null && (
+                    <li className="wrap-anywhere whitespace-pre-wrap">
+                      {next?.notes ? 'Replaces' : 'Removes'} notes “{l.notes}”
+                    </li>
+                  )}
+                </ul>
+              </div>
+            )
+          })}
         </div>
       )}
 
@@ -546,18 +605,20 @@ export function MatchForm({
               type="button"
               variant="ghost"
               className={`h-10 md:h-8 ${BUSY}`}
-              aria-disabled={busy || undefined}
-              onClick={() => !inFlight.current && onClose()}
+              aria-disabled={pending || undefined}
+              onClick={() => (reading || !inFlight.current) && onClose()}
             >
               {secondary}
             </Button>
             {closedByHand || unread ? null : failure?.next === 'refresh' ? (
               <Button
                 type="button"
-                className="h-10 md:h-8"
+                className={`h-10 md:h-8 ${BUSY}`}
                 aria-disabled={reading || undefined}
+                aria-busy={reading || undefined}
                 onClick={() => void showKnown(typed)}
               >
+                {reading && spinner}
                 Show what is known now
               </Button>
             ) : (
@@ -566,6 +627,7 @@ export function MatchForm({
                 variant={removes ? 'destructive' : 'default'}
                 className={`h-10 md:h-8 ${BUSY}`}
                 aria-disabled={busy || undefined}
+                aria-describedby={listed ? `${id}-losses` : undefined}
               >
                 {pending && <Loader2 aria-hidden className="animate-spin" />}
                 {chosen === undefined ? 'Confirm' : primary}

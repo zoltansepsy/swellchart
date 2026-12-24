@@ -21,6 +21,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   fit. Stored prices move with a match whose fills all go to another plan, unless that plan has its own. A plan whose
   journal entry outlived its fills (a reconnect) starts from the stored prices. What was typed survives reading the list
   again, and "none of my plans" followed by "Change this".
+- **The list of what is lost is seen before it is sent:** Enter in a field goes to the list, and a second Enter or the
+  button sends. Only a save keeps the dialog open; reading the list again may be given up.
 - **An answer given elsewhere blocks sending** until it is read: the trade stored for any plan, or taken back, since the
   dialog opened, or the stored prices or notes of this or the chosen plan's match changed. A save whose answer got lost is
   recognised in the list and said to have been saved.

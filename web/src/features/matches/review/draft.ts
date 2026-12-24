@@ -340,8 +340,10 @@ export function check({
   if (choice !== undefined) {
     // The chosen plan's entry is written over; a plan whose fills are named loses its own.
     const named = new Set(ids(draft.entry))
-    const owners = all.filter((m) => isStored(m) && shares(m, named)).map((m) => m.plan_id)
-    if (isStored(match) && draft.entry.some((f) => f.linked)) owners.push(match.plan_id)
+    // Only a link loses anything: a match that merely offers a fill keeps what it has.
+    const owners = all
+      .filter((m) => isStored(m) && m.fills.some((f) => f.linked && named.has(f.exec_id)))
+      .map((m) => m.plan_id)
     for (const id of new Set([choice, ...owners])) {
       if (id === null) continue
       const stored = storedOf(id, all, plan(id))
@@ -392,7 +394,8 @@ export function wasSaved(
 
 export interface TypedNotes {
   text: string
-  /** The choice and that plan's stored notes when this was typed. */
+  /** The match's plan, the choice and that plan's stored notes when this was typed. */
+  plan: number | null
   from: Choice | undefined
   theirs: string
 }
@@ -411,7 +414,7 @@ export function notesFor(
   if (choice === match.plan_id && !typed) return theirs
   let mine = typed ? typed.text : (match.notes ?? '')
   // Another plan's notes, put before the member's own, do not travel on.
-  if (typed && typed.from !== match.plan_id && typed.theirs) {
+  if (typed && typed.from !== typed.plan && typed.theirs) {
     const prefix = `${typed.theirs}\n\n`
     if (mine.startsWith(prefix)) mine = mine.slice(prefix.length)
   }
