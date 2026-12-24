@@ -24,6 +24,11 @@ const lazySection = (name: string, content: (page: Page) => Locator) => async (p
   await page.getByRole('status', { name: 'Loading settings' }).waitFor({ state: 'detached' })
   await content(page).first().waitFor()
 }
+/** The equity figures sit above the form and arrive with the account. */
+const equity = async (page: Page) => {
+  await loaded('Risk and sizing')(page)
+  await page.getByRole('heading', { name: 'Equity for new plans' }).waitFor()
+}
 const dialog = async (page: Page) => {
   await page.getByRole('dialog').waitFor()
 }
@@ -46,6 +51,16 @@ const SHOTS: Shot[] = [
     viewports: BOTH,
     themes: THEMES,
     ready: loaded('Risk and sizing'),
+  },
+  { story: 'settings-screen--equity-manual', viewports: DESKTOP, themes: DARK, ready: equity },
+  { story: 'settings-screen--equity-bybit', viewports: DESKTOP, themes: THEMES, ready: equity },
+  { story: 'settings-screen--equity-bybit', viewports: ['phone'], themes: DARK, ready: equity },
+  { story: 'settings-screen--equity-old', viewports: DESKTOP, themes: DARK, ready: equity },
+  {
+    story: 'settings-screen--equity-not-connected',
+    viewports: DESKTOP,
+    themes: DARK,
+    ready: equity,
   },
   { story: 'settings-screen--alerts', viewports: BOTH, themes: THEMES, ready: loaded('Alerts') },
   {

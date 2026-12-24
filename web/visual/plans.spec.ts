@@ -104,6 +104,29 @@ const SHOTS: Shot[] = [
   { story: 'chart-plans--thrust-spot', viewports: DESKTOP, themes: ['dark'], ready: 'chart' },
   { story: 'chart-plans--thrust-short', viewports: DESKTOP, themes: ['light'], ready: 'chart' },
   { story: 'chart-plans--thrust-armed', viewports: DESKTOP, themes: ['dark'], ready: 'chart' },
+  // A connected Bybit account: the position box, its warnings and the portfolio banner.
+  {
+    story: 'plans-details--taken-with-position',
+    viewports: DESKTOP,
+    themes: THEMES,
+    ready: details,
+  },
+  {
+    story: 'plans-details--taken-with-position',
+    viewports: ['phone'],
+    themes: ['dark'],
+    ready: details,
+  },
+  { story: 'plans-details--position-warnings', viewports: DESKTOP, themes: THEMES, ready: details },
+  {
+    story: 'plans-details--position-warnings',
+    viewports: ['phone'],
+    themes: ['dark'],
+    ready: details,
+  },
+  { story: 'plans-details--old-position', viewports: DESKTOP, themes: ['dark'], ready: details },
+  { story: 'plans-screen--unlimited', viewports: DESKTOP, themes: ['dark'], ready: screen },
+  { story: 'plans-screen--no-bybit-equity', viewports: DESKTOP, themes: ['dark'], ready: screen },
 ]
 
 for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {
