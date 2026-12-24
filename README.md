@@ -120,7 +120,10 @@ Besides impulses, zigzags and flats the search finds leading and ending diagonal
 triangles and combinations (double and triple threes). `waves.triangles` is on by default;
 `waves.diagonals` and `waves.combinations` are off until calibrated (Settings › Waves › Search).
 `waves.pattern_beam_width` is the number of partial counts each family keeps while the search is
-within budget. A triangle's thrust data (the
+within budget. `waves.recent_anchors_per_level` gives each of the two proposing swing levels that
+many starting pivots at its newest turns, the rest going by size; 0 turns it off.
+`waves.oversized_wave_penalty` is what a count loses when its largest wave is far too big for its
+degree; 0 turns it off. A triangle's thrust data (the
 widest part, the B-D line and the extreme of its last wave) is built by `waves.thrust` for the
 trade planner; the target zones after a triangle project the widest part from the B-D line.
 

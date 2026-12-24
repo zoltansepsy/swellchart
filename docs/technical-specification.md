@@ -278,19 +278,19 @@ Each guideline returns 0 to 1. Fibonacci closeness uses s = exp(−(Δ/σ)²), w
 | All | Fit with parent | The count fits as a subwave of an active higher-degree scenario |
 | All | Gap confluence | An open gap or FVG sits in a target zone |
 
-Score = weighted mean of the guideline scores minus penalties. Relative confidence among competing counts on the same timeframe = softmax(score / T) over the stored top 20 counts on that timeframe, with T = 0.1 by default, labelled in the UI as “relative likelihood among current counts” until calibrated.
+Score = weighted mean of the guideline scores minus penalties. A count whose largest wave, the one in progress included, holds more than 25 legs of the next finer level loses up to the oversized wave penalty (TBD(#96)), in full from 55 legs. Relative confidence among competing counts on the same timeframe = softmax(score / T) over the stored top 20 counts on that timeframe, with T = 0.1 by default, labelled in the UI as “relative likelihood among current counts” until calibrated.
 
 Every check that uses confidence reads the confidence of scenarios on their own timeframe, never a tree’s combined score. Plan filters use the scenario the plan trades; the opposing check adds up the scenarios on the parent timeframe.
 
 ### Search
 
-1. Choose anchors: the most significant extremes in the lookback (largest swings, all-time high and low, major cycle lows), at most 8 per timeframe.
+1. Choose anchors, at most 8 per timeframe. Up to TBD(#96) for each of the two proposing levels are its most recent turns that price has not gone beyond (its last confirmed pivot aside); the others are the most significant extremes in the lookback (largest swings, all-time high and low, major cycle lows).
 2. From each anchor, walk forward through the coarsest pivot sequence and assign labels by a pattern grammar, checking hard rules after every label so dead branches are pruned early.
 3. A wave may span several pivots; the pivots inside it become candidate subwaves, checked against finer sensitivity levels.
 4. The last wave may be unfinished. That is the main output: where price is now in the count (“wave 3 of (3) in progress”).
 5. Keep a beam of the best 200 partial counts. Store the top 20 scenarios per timeframe, complete or in progress; show the top 5.
 6. Merge duplicates: same labelled pivots, or pivots within one bar and one tick of each other.
-7. Time budget: 5 seconds per instrument and timeframe on a refresh. Return the best found when the budget runs out and log it. Searches are incremental: when a new pivot is confirmed, extend the existing beam with it, and restart from the anchors only when the anchor set changes, or once a day.
+7. Time budget: 5 seconds per instrument and timeframe on a refresh. Return the best found when the budget runs out and log it. Searches are incremental: when a new pivot is confirmed, extend the existing beam with it, and restart from the anchors only when the anchor set changes, or once a day. With recent anchors the set changes at nearly every new coarse or medium pivot.
 
 ### Degrees and timeframes
 
@@ -776,6 +776,8 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | ZigZag ATR multiples | Shared | 1.5, 2.5, 4, 6 |  |
 | ZigZag percent levels (1d, 1w) | Shared | 5, 10, 20, 35% |  |
 | Beam width / stored / shown | Shared | 200 / 20 / 5 per timeframe |  |
+| Anchors per timeframe | Shared | 8, up to TBD(#96) per level for recent turns | *calibrate* |
+| Oversized wave penalty | Shared | TBD(#96) | *calibrate* |
 | Fibonacci σ | Shared | 0.05 | *calibrate* |
 | Target cluster width | Shared | max(0.5%, 0.5 × ATR) |  |
 | Min CME weekend or holiday gap | Shared | 0.2% of price | *calibrate* against the seed list |

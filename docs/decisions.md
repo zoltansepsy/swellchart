@@ -3,6 +3,67 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-24 · Smaller, more recent counts (#96)
+
+The numbers marked TBD(#96) wait for the replays; until then both settings are 0 and counts are as before.
+
+- **Why.** The 8 start points of a timeframe were its largest extremes, 1,000 to 4,900 bars old. Counts followed the largest
+  moves of the window: from 2018 to 2024 the replays made 86 plans, with a median stop of 9.2% on 1h and 20.7% on 4h.
+- **Start points.** Each of the two proposing levels gets up to `waves.recent_anchors_per_level` of its newest turns that
+  price has not gone beyond, its last confirmed pivot aside (no wave has closed from there). They are taken in rounds, coarse
+  first, and a pivot on both levels takes one place. The places left of the 8 go by size, as before.
+- **Size.** A count loses up to `waves.oversized_wave_penalty` when its largest wave, the one in progress included, holds
+  more than 25 legs of the next finer level: nothing at 25, all of it from 55, on a log scale between.
+- **Neither works alone.** With recent start points only, the shown counts stay the same: old, large counts score as well
+  and win ties. With the penalty only, 15m hardly changes.
+- **Why 25 and 55.** The largest wave of a correct count has 19 to 23 legs on the acceptance rigs, and the subwave fits stop
+  at 25. A ramp from 9 to 21 was wrong: correct triangles in the top 3 fell from 78 to 4 of 80. The upper end hardly
+  matters: 21–55, 25–55 and 21–89 gave the same results. Both are constants, not settings.
+- **A penalty, not a guideline.** A guideline scoring 1.0 would lift counts with little evidence, join the weight tuning and
+  change the calibration's columns. The penalty also steers the beam, because partial counts have the same score.
+- **Acceptance** (true count in the top 3, of 720 synthetic waves): 375 before, 405 with 2 recent and 0.15, 405 with 3 and
+  0.30, no floor missed. The gains are the leading diagonal (22 to 39 of 40), the 3-3-3-3-3 diagonal (25 to 28) and the
+  double three with X 85% (21 to 25). No rig lost.
+- **No rule for counts whose target is hit.** `target_hit` means the first zone was reached; a wave 2 or 4 inside its zone
+  has that status, and those are what the planner trades (55 of the 86 plans). Penalising counts past all their zones broke
+  correct ones (impulses in the top 3 fell from 29 to 16 of 40). Scoring size already makes such shown counts fewer: 25–40%
+  to 8–15% on random-walk candles. Reserving places does not work either: a reserved count would sit below 5% likelihood
+  and #93 would refuse its plans.
+- **Beam and places unchanged.** A beam of 200 found, of the top 5 of a beam of 1,000, all on 1h and 4h and 95% on 15m
+  (80% with 2 recent and 0.15). The softmax stays over the stored 20; the gap from 1st to 20th grows from about 0.05 to
+  0.22, so the leaders get a larger share.
+- **Search budget: TBD(#96).** A restart costs about 15% more on 15m (6.5 s to 7.5 s on the worker, where the beam starts to
+  narrow at today's 15 s), and restarts are more frequent: nearly every new coarse or medium pivot changes the anchors.
+- **Replays 2018–2024: TBD(#96).** Variants A (0, 0), B (2, 0.15) and C (3, 0.30).
+
+  | | A | B | C |
+  |---|---|---|---|
+  | Plans | TBD(#96) | TBD(#96) | TBD(#96) |
+  | Share filled | TBD(#96) | TBD(#96) | TBD(#96) |
+  | Closed trades / share won | TBD(#96) | TBD(#96) | TBD(#96) |
+  | Mean R (standard error) | TBD(#96) | TBD(#96) | TBD(#96) |
+  | Total R | TBD(#96) | TBD(#96) | TBD(#96) |
+  | Median stop, 1h plans | TBD(#96) | TBD(#96) | TBD(#96) |
+  | Median age of shown counts, 1h / 4h (bars) | TBD(#96) | TBD(#96) | TBD(#96) |
+  | Events per day | TBD(#96) | TBD(#96) | TBD(#96) |
+
+- **The rule, fixed before the results.** Standard errors are clustered by the month a plan was made.
+  - Size goal for B and C: on 1h and 4h the median age of shown counts is at most half of A's, and the median stop of 1h
+    plans is at least 20% below A's.
+  - Worse: at least 30 closed trades, and mean R two standard errors below zero or below A's (errors of both combined).
+    Better: at least 30 closed trades, mean R two standard errors above zero, above zero in both 2018–2021 and 2022–2024, and
+    total R at least A's. Otherwise undecided.
+  - Among the variants that meet the size goal and are not worse: the only one, or the better one. With the same verdict, the
+    higher total R if the monthly differences exceed two standard errors, else C, which is what was asked for.
+  - Both worse: nothing ships. Size goal missed by both: back to planning, not other numbers on the same data.
+- **Verdict: TBD(#96).** The test years 2025 and 2026 were not used.
+- **Known limits.** 15m was not replayed. The size thresholds rest on synthetic waves. Many shown counts are early: a quarter
+  to nearly half are in wave 2 or B on random-walk candles, with one finished wave as evidence. The same points read three
+  ways (impulse, zigzag, flat) can fill several of the five places; their plans merge only when side, entry kind, entry and
+  stop are close (#93).
+- **What would change this:** at least 30 closed trades per side and a difference above two standard errors.
+- **Undo:** set both settings to 0 in Settings › Analysis › Waves.
+
 ## 2026-12-24 · A half-written journal entry survives a turned phone (#101)
 
 - **The entry is kept in memory, one per plan** (`stores/journalDrafts.ts`): action, price, notes, the far price asked about,
