@@ -35,6 +35,8 @@ declare global {
   interface Window {
     /** Page coordinates of a price at a time (seconds), on the chart as it is now. */
     __pointAt?: (time: number, price: number) => { x: number; y: number } | null
+    /** The middle of a pane, in page coordinates. */
+    __paneCentre?: (pane: number) => { x: number; y: number }
     __tapData?: Record<string, { time: number; price: number; above?: boolean; opens?: string }>
   }
 }
@@ -50,7 +52,12 @@ function Probe({ data }: { data: NonNullable<Window['__tapData']> }) {
       const box = chart.chartElement().getBoundingClientRect()
       return { x: box.left + x, y: box.top + y }
     }
+    window.__paneCentre = (pane) => {
+      const box = chart.panes()[pane]!.getHTMLElement()!.getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    }
     return () => {
+      delete window.__paneCentre
       delete window.__tapData
       delete window.__pointAt
     }

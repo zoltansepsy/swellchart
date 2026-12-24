@@ -9,7 +9,6 @@
 import type { IChartApi, MouseEventParams, PrimitiveHoveredItem } from 'lightweight-charts'
 import { useEffect, useRef } from 'react'
 
-import type { ChartState } from '@/features/chart/chartStore'
 import { useChart } from '@/features/chart/overlays/hooks'
 
 /** How far from a shape a finger still reaches it, in px. */
@@ -76,20 +75,22 @@ interface ChartClicks {
 
 const charts = new WeakMap<IChartApi, ChartClicks>()
 
-function listen(chart: IChartApi, state: () => ChartState): ChartClicks {
+function listen(chart: IChartApi, hovered: () => string | undefined): ChartClicks {
   const targets = new Set<ClickTarget>()
   const element = chart.chartElement()
   // The library's click says no pointer type: the press that led to it does.
   let touch = false
   // A click that is no tap on a shape: the library calls a pinch whose first finger stayed put a
-  // tap, and the tap that removes a long press's crosshair clicks too. A hovering pen shows a
-  // crosshair while it taps, so only a finger's is ignored.
+  // tap, and the tap that removes a crosshair clicks too.
   let ignored = false
   const onDown = (e: PointerEvent) => {
-    const { crosshair, cursorByCode } = state()
-    const removesCrosshair = e.pointerType === 'touch' && crosshair !== null && !cursorByCode
-    ignored = e.isPrimary === false || removesCrosshair
+    ignored = e.isPrimary === false
     touch = e.pointerType === 'touch' || e.pointerType === 'pen'
+  }
+  // The library reports the removal before the click. A press that leaves the crosshair up (in
+  // another pane, on another chart) reports none.
+  const onCrosshair = (param: MouseEventParams) => {
+    if (param.point === undefined) ignored = true
   }
   const onClick = (param: MouseEventParams) => {
     if (touch && ignored) return
@@ -97,8 +98,7 @@ function listen(chart: IChartApi, state: () => ChartState): ChartClicks {
     // Before any of them reacts: a reaction may add or remove targets.
     const all = [...targets].sort((a, b) => a.order - b.order)
     if (!touch) {
-      const id: unknown =
-        param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? state().hovered?.id
+      const id: unknown = param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? hovered()
       for (const t of all) t.onClick(typeof id === 'string' ? id : null, point)
       return
     }
@@ -113,10 +113,12 @@ function listen(chart: IChartApi, state: () => ChartState): ChartClicks {
   }
   element.addEventListener('pointerdown', onDown, true)
   chart.subscribeClick(onClick)
+  chart.subscribeCrosshairMove(onCrosshair)
   return {
     targets,
     dispose: () => {
       chart.unsubscribeClick(onClick)
+      chart.unsubscribeCrosshairMove(onCrosshair)
       element.removeEventListener('pointerdown', onDown, true)
     },
   }
@@ -132,7 +134,7 @@ export function useClickTarget({ order, touchHit, onClick }: ClickTarget) {
   useEffect(() => {
     let clicks = charts.get(chart)
     if (!clicks) {
-      clicks = listen(chart, () => store.getState())
+      clicks = listen(chart, () => store.getState().hovered?.id)
       charts.set(chart, clicks)
     }
     const target: ClickTarget = {

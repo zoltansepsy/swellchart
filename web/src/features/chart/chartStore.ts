@@ -20,8 +20,6 @@ export interface ChartState {
   crosshair: Snapshot | null
   /** The price under the crosshair when it is in the price pane. */
   crosshairPrice: number | null
-  /** The crosshair was put there by the keyboard or another chart, not by this chart's pointer. */
-  cursorByCode: boolean
   stats: SummaryStats | null
   /** The first data, the colours and the font are in. */
   ready: boolean
@@ -36,7 +34,6 @@ export function createChartStore(): StoreApi<ChartState> {
     latest: null,
     crosshair: null,
     crosshairPrice: null,
-    cursorByCode: false,
     stats: null,
     ready: false,
     hovered: null,

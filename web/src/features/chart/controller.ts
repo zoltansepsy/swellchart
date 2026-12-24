@@ -750,7 +750,6 @@ export class ChartController {
       latest: this.snapshotAt(data.length - 1),
       crosshair: crosshairIndex >= 0 ? this.snapshotAt(crosshairIndex) : null,
       crosshairPrice: crosshairIndex >= 0 ? this.crosshairPrice : null,
-      cursorByCode: this.keyboardCursor,
       stats: this.stats(),
     })
   }

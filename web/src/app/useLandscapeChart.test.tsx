@@ -58,6 +58,9 @@ describe('useLandscapeChart', () => {
     await act(() => router.navigate('/settings/risk'))
     await act(async () => setViewport(PORTRAIT))
     expect(router.state.location.pathname).toBe('/settings/risk')
+    // Plans, where the phone was first turned, is forgotten.
+    await act(() => router.navigate('/gaps'))
+    expect(router.state.location.pathname).toBe('/gaps')
   })
 
   it('does not navigate when already on the chart', async () => {

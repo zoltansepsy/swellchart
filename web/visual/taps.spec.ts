@@ -12,6 +12,7 @@ test.use({ viewport: VIEWPORTS.phone, hasTouch: true, isMobile: true })
 declare global {
   interface Window {
     __pointAt?: (time: number, price: number) => { x: number; y: number } | null
+    __paneCentre?: (pane: number) => { x: number; y: number }
     __tapData?: Record<string, { time: number; price: number; above?: boolean; opens?: string }>
   }
 }
@@ -130,6 +131,31 @@ test('the tap that removes a long press’s crosshair opens nothing', async ({ p
   await expect(opened).toHaveText('closed')
   await tap(page, gap)
   await expect(opened).toHaveText('gap:7')
+})
+
+test('after a long press on the volume pane, the first tap on a line opens it', async ({
+  page,
+}) => {
+  await open(page, 'plan-and-gap')
+  const opened = page.getByTestId('opened')
+  const entry = await at(page, 'entry')
+  const touch = await fingers(page)
+  await touch('touchStart', await page.evaluate(() => window.__paneCentre!(1)))
+  await page.waitForTimeout(900)
+  await touch('touchEnd')
+  // The crosshair stays up: the library removes it only for a tap in the pane of the long press.
+  await tap(page, entry)
+  await expect(opened).toHaveText('plan:101')
+})
+
+test('a finger reaches a shape while a resting mouse shows a crosshair', async ({ page }) => {
+  await open(page, 'plan-and-gap')
+  const opened = page.getByTestId('opened')
+  const empty = await at(page, 'empty')
+  const entry = await at(page, 'entry')
+  await page.mouse.move(empty.x, empty.y)
+  await tap(page, entry)
+  await expect(opened).toHaveText('plan:101')
 })
 
 test('a drag or a pinch opens nothing', async ({ page }) => {

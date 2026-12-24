@@ -2,7 +2,7 @@ import { render } from '@testing-library/react'
 import type { IChartApi, MouseEventParams } from 'lightweight-charts'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 
-import { createChartStore, type ChartState } from '@/features/chart/chartStore'
+import { createChartStore } from '@/features/chart/chartStore'
 import {
   CLICK_ORDER,
   nearest,
@@ -60,7 +60,10 @@ describe('which hit a finger means', () => {
 function fakeChart() {
   const element = document.createElement('div')
   const clicks = new Set<(p: MouseEventParams) => void>()
+  const moves = new Set<(p: MouseEventParams) => void>()
   const chart = {
+    subscribeCrosshairMove: (f: (p: MouseEventParams) => void) => moves.add(f),
+    unsubscribeCrosshairMove: (f: (p: MouseEventParams) => void) => moves.delete(f),
     chartElement: () => element,
     subscribeClick: (f: (p: MouseEventParams) => void) => clicks.add(f),
     unsubscribeClick: (f: (p: MouseEventParams) => void) => clicks.delete(f),
@@ -71,7 +74,10 @@ function fakeChart() {
     for (const f of clicks)
       f({ point: { x: 1, y: 2 }, paneIndex: 0, ...params } as MouseEventParams)
   }
-  return { chart, clicks, press, click }
+  const move = (point?: { x: number; y: number }) => {
+    for (const f of moves) f({ point } as MouseEventParams)
+  }
+  return { chart, clicks, moves, press, click, move }
 }
 
 function setup(hits: Record<string, TouchHit | null>) {
@@ -161,27 +167,23 @@ describe('a pinch', () => {
 })
 
 describe('a tap with the crosshair up', () => {
-  const crosshair = { index: 1 } as ChartState['crosshair']
-
-  it('only removes it, and the next one reaches the shape', () => {
+  it('that removes it opens nothing, and the next one reaches the shape', () => {
     const t = setup({ plans: hit('plan:1:stop', 'line') })
-    t.store.setState({ crosshair })
     t.press('touch')
+    t.move()
     t.click()
     expect(t.got.plans).not.toHaveBeenCalled()
-    t.store.setState({ crosshair: null })
     t.press('touch')
     t.click()
     expect(t.ids().plans).toBe('plan:1:stop')
   })
 
-  it.each([
-    ['a hovering pen', 'pen', false],
-    ['the keyboard or another chart', 'touch', true],
-  ])('reaches the shape where the crosshair is from %s', (_, pointerType, cursorByCode) => {
+  it('that leaves it up reaches the shape', () => {
     const t = setup({ plans: hit('plan:1:stop', 'line') })
-    t.store.setState({ crosshair, cursorByCode })
-    t.press(pointerType)
+    // Removed before the press, and moved during it: neither is this press's removal.
+    t.move()
+    t.press('touch')
+    t.move({ x: 1, y: 2 })
     t.click()
     expect(t.ids().plans).toBe('plan:1:stop')
   })
@@ -209,4 +211,5 @@ it('listens once per chart, and stops with the last overlay', () => {
   expect(t.clicks.size).toBe(1)
   t.view.unmount()
   expect(t.clicks.size).toBe(0)
+  expect(t.moves.size).toBe(0)
 })
