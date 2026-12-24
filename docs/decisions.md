@@ -44,6 +44,16 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **What would change this:** at least 30 closed plans on both sides of a limit, a difference in mean R above two
   standard errors, and the same sign in 2018–2021 and 2022–2024. The test years 2025 and 2026 were not used.
 
+In the web app:
+
+- **The empty Open list says why**, from what is already served: no market with plans followed, a minimum above every current
+  count, or else waiting, with the member's own filters. It says nothing more specific until it has read the settings, the
+  followed list and the counts, or when one of them fails. No new route.
+- **The minimum's help says what it lets through**, from the 840 counts first shown from 2018 to 2024. The table is fixed in
+  the web app; a new scoring or temperature has to replace it.
+- **The likelihood axis ends at 20, 50 or 100%**, whichever first holds the groups and the curve.
+- **The report lists what became of the setups** by plan filter. Stop reasons are one line, and so are sizing's refusals.
+
 ## 2026-12-24 · Bybit in the web app, part 3: positions, warnings and equity source (#37)
 
 - **Position lines only on the position's own market.** Spot and CME charts of the same coin show a chip instead: a wick there
