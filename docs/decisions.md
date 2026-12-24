@@ -14,12 +14,17 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Choosing a plan that already holds fills of the trade keeps them:** its linked fills, as they were when it was chosen,
   are shown and sent, with averages over all. A plan offered for the trade that has a match has it in this trade, so the
   two can be joined. Fills only offered to that plan are not taken along.
-- **Nothing written is replaced unseen.** Where both plans have notes, the field holds both, the chosen plan's first; when
-  they do not fit, it holds the member's and quotes the ones confirming would replace. A plan whose journal entry outlived
-  its fills (a reconnect) starts from the stored prices. "Your journal says" stands beside any price that differs, and
-  emptying a stored exit price says that it will be removed. What was typed survives reading the list again.
-- **An answer given elsewhere blocks sending** until it is read: the trade confirmed, or its stored prices or notes
-  changed, since the dialog opened. A save whose answer got lost is recognised in the list and said to have been saved.
+- **One check decides what is sent** (`check` in `review/draft.ts`): why nothing may be sent, and every stored note, entry
+  price and exit price that this request would replace or delete, on which plan. The dialog lists the one and obeys the
+  other. A table test runs it over each state, choice and change made elsewhere.
+- **Nothing written is replaced unseen.** Where both plans have notes, the field holds both, the chosen plan's first, if they
+  fit. Stored prices move with a match whose fills all go to another plan, unless that plan has its own. A plan whose
+  journal entry outlived its fills (a reconnect) starts from the stored prices. What was typed survives reading the list
+  again, and "none of my plans" followed by "Change this".
+- **An answer given elsewhere blocks sending** until it is read: the trade stored for any plan, or taken back, since the
+  dialog opened, or the stored prices or notes of this or the chosen plan's match changed. A save whose answer got lost is
+  recognised in the list and said to have been saved.
+- **Account events read the plans again too:** saving a match elsewhere can change a journal and send nothing else.
 - **A plan closed by hand takes no fills** (the API's rule): the dialog says so and leaves only the other choices.
 - **Prices are rounded to the market's decimals plus two** before they are shown, so the field shows what is saved. A changed
   plan or order works them out again unless the member typed one. Stored prices are kept while the match's own fills stay
