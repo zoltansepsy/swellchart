@@ -15,14 +15,14 @@ from swellchart.alerts.sources import plan_brief
 from swellchart.api.gaps import get_now
 from swellchart.data.store import get_market_reader
 from swellchart.db import get_user_settings_store
-from swellchart.domain import PlanStatus, SetupType
+from swellchart.domain import PlanStatus
 from swellchart.planner.lifecycle import Advance
 from swellchart.planner.store import MemoryPlanStore, get_plan_store
 from tests.account_fakes import MemoryAccountStore
 from tests.account_figure_fakes import connect, held, synced, worked_positions
 from tests.conftest import ADMIN_ID, TRADER_ID, Headers, MemoryUserSettingsStore
 from tests.data_fakes import BINANCE, BYBIT, MemoryCandleStore
-from tests.plan_fakes import HOUR, T0, THRUST_AS_OF, draft, thrust_draft
+from tests.plan_fakes import HOUR, T0, THRUST_AS_OF, draft, shifted_plan, thrust_draft
 
 MADE = T0 + 40 * HOUR
 
@@ -46,12 +46,12 @@ def seed(
 ) -> int:
     d = draft()
     d = replace(d, scenario=replace(d.scenario, id=f"s{len(plans.plans) + 1}"))
+    d = shifted_plan(d, 10.0 * len(plans.plans))  # each seeded plan is its own trade
     if risk is not None:
         d = replace(d, sizing=replace(d.sizing, risk_usd=risk))
-    # Saved as another setup: a member's second plan with the same prices would be the same trade.
-    applied = plans.apply(user, [], [replace(d, setup_type=SetupType.WAVE_C)], MADE, None)
+    applied = plans.apply(user, [], [d], MADE, None)
     plan_id = applied.inserted[0]
-    plans.plans[plan_id] = replace(plans.plans[plan_id], draft=d, status=status)
+    plans.plans[plan_id] = replace(plans.plans[plan_id], status=status)
     plans.events.clear()
     plans.user_ids.clear()
     return plan_id

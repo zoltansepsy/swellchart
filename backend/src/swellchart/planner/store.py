@@ -54,6 +54,7 @@ from swellchart.planner.lifecycle import (
     event_payload,
     frozen_bar,
     journal_status,
+    recorded_exit,
     same_trade,
 )
 from swellchart.planner.line import BreakLine, MovingEntry
@@ -85,6 +86,8 @@ class Applied:
     portfolio_risk_usd: float  # armed + taken, after the changes
     armed: int = 0  # plans armed by this call (inserted armed, or advanced)
     expired: int = 0
+    # Indexes of the drafts no plan was made for: the member already has one for that trade.
+    blocked: tuple[int, ...] = ()
 
 
 class PlanStore(Protocol):
@@ -449,6 +452,8 @@ _INSERT_COLUMNS = (
     "created_at",
 )
 _JSON_COLUMNS = frozenset({"entry", "targets", "warnings", "detail"})
+# The not-exists rules read what is committed: two connections that insert different counts of one
+# trade at the same moment both succeed. One worker with one lane per instrument does not do that.
 _INSERT_PLAN = (
     f"insert into trade_plan ({', '.join(_INSERT_COLUMNS)}) "
     f"select {', '.join(f'%({c})s' for c in _INSERT_COLUMNS)} "
@@ -462,14 +467,21 @@ _INSERT_PLAN = (
     "and entry->'moving'->>'b_ts' = %(line_b)s "
     "and entry->'moving'->>'d_ts' = %(line_d)s)) "
     # One plan per trade: neighbouring counts often propose the same one (`lifecycle.same_trade`).
-    "and (%(line_b)s::text is not null or not exists (select 1 from trade_plan "
-    "where user_id = %(user_id)s and analysis_instrument_id = %(analysis_instrument_id)s "
-    "and tf = %(tf)s and setup_type = %(setup_type)s and side = %(side)s "
-    "and entry_kind = %(entry_kind)s "
-    "and (status <> 'expired' or status_reason = any(%(spent)s)) "
-    "and expires_at + (expires_at - as_of) > %(as_of)s "
-    "and greatest(abs(entry_price - %(entry_price)s), abs(stop - %(stop)s)) "
-    "<= %(same_trade)s * least(abs(entry_price - stop), abs(%(entry_price)s - %(stop)s)))) "
+    # Whatever the setups are called. A closed plan's exit is `lifecycle.recorded_exit`.
+    "and (%(line_b)s::text is not null or not exists (select 1 from trade_plan t "
+    "where t.user_id = %(user_id)s and t.analysis_instrument_id = %(analysis_instrument_id)s "
+    "and t.tf = %(tf)s and t.side = %(side)s and t.entry_kind = %(entry_kind)s "
+    "and t.entry->>'moving' is null "
+    "and (t.status = 'taken' or ("
+    "(t.status <> 'expired' or t.status_reason = any(%(spent)s)) "
+    "and t.expires_at + (t.expires_at - t.as_of) > %(as_of)s "
+    "and not (t.status = 'closed' and coalesce(("
+    "select case t.side when 'long' then j.exit_price <= t.stop else j.exit_price >= t.stop end "
+    "from journal j where j.trade_plan_id = t.id and j.user_id = t.user_id "
+    "and j.exit_price is not null "
+    "order by j.from_fills desc, j.created_at desc, j.id desc limit 1), false)))) "
+    "and greatest(abs(t.entry_price - %(entry_price)s), abs(t.stop - %(stop)s)) "
+    "<= %(same_trade)s * least(abs(t.entry_price - t.stop), abs(%(entry_price)s - %(stop)s)))) "
     "on conflict (user_id, scenario_id, setup_type, entry_kind) do nothing returning id"
 )
 # Armed and taken plans' risk, and the part of it of taken plans with confirmed fills.
@@ -570,6 +582,7 @@ class PostgresPlanStore:
         events: list[tuple[PlanEventKind, int, PlanDraft, PlanStatus, str | None]] = []
         inserted: list[int] = []
         changed: list[int] = []
+        blocked: list[int] = []
         with exact_connection(self._pool()) as conn, conn.transaction():
             for a in advances:
                 row = conn.execute(
@@ -597,9 +610,10 @@ class PostgresPlanStore:
                     events.append(
                         ("expired", a.plan.id, a.plan.draft, PlanStatus.EXPIRED, a.reason)
                     )
-            for d in drafts:
+            for i, d in enumerate(drafts):
                 row = conn.execute(_INSERT_PLAN, _insert_params(user_id, d, at)).fetchone()
                 if row is None:
+                    blocked.append(i)
                     continue
                 inserted.append(row[0])
                 events.append(("proposed", row[0], d, PlanStatus.PROPOSED, None))
@@ -616,6 +630,7 @@ class PostgresPlanStore:
             risk,
             sum(1 for e in events if e[0] == "armed"),
             sum(1 for e in events if e[0] == "expired"),
+            tuple(blocked),
         )
 
     def list_plans(
@@ -905,7 +920,11 @@ class MemoryPlanStore:
         triangle's B-D line that is live, dismissed or taken, or expired for the trade's own reasons
         (`SPENT`); otherwise one by `lifecycle.same_trade`."""
         if d.entry.moving is None:
-            return any(p.user_id == user_id and same_trade(p, d) for p in self.plans.values())
+            return any(
+                p.user_id == user_id
+                and same_trade(p, d, recorded_exit(self.journals.get(p.id, [])))
+                for p in self.plans.values()
+            )
         ends = (d.entry.moving.line.b_ts, d.entry.moving.line.d_ts)
         return any(
             p.user_id == user_id
@@ -948,7 +967,8 @@ class MemoryPlanStore:
                 pending.append(("armed", current.id, None))
             if a.to_status is PlanStatus.EXPIRED:
                 pending.append(("expired", current.id, a.reason))
-        for d in drafts:
+        blocked: list[int] = []
+        for i, d in enumerate(drafts):
             ref = d.scenario
             if any(
                 p.user_id == user_id
@@ -957,6 +977,7 @@ class MemoryPlanStore:
                 and (p.status is not PlanStatus.EXPIRED or p.draft.entry.kind is d.entry.kind)
                 for p in self.plans.values()
             ) or self._has_twin(user_id, d):
+                blocked.append(i)
                 continue
             plan_id = self._next_plan
             self._next_plan += 1
@@ -993,6 +1014,7 @@ class MemoryPlanStore:
             risk,
             sum(1 for e in pending if e[0] == "armed"),
             sum(1 for e in pending if e[0] == "expired"),
+            tuple(blocked),
         )
 
     # The signed-in user -----------------------------------------------------------------------

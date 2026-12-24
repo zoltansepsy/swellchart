@@ -36,7 +36,7 @@ from swellchart.api.auth import require_admin, require_signed_in, require_user
 from swellchart.domain import Direction, EventType, Pattern, SetupType
 from swellchart.planner.store import PostgresPlanStore
 from swellchart.waves.snapshot import Snapshot
-from tests.plan_fakes import HOUR, T0, draft, snapshot
+from tests.plan_fakes import HOUR, T0, draft, shifted_plan, snapshot
 
 Route = tuple[str, str]  # ("GET", "/plans/{plan_id}")
 
@@ -659,7 +659,11 @@ def seed_member(
         armed_on_creation=False,  # so that only the taken plan counts in the portfolio risk
     )
     assert made.setup_type is not SetupType.WAVE_5  # one plan per scenario, setup and entry kind
-    second = replace(made, setup_type=SetupType.WAVE_5, sizing=replace(made.sizing, risk_usd=risk))
+    # Other prices: the same ones would be one trade, whatever the setup.
+    second = shifted_plan(made, 10.0)
+    second = replace(
+        second, setup_type=SetupType.WAVE_5, sizing=replace(made.sizing, risk_usd=risk)
+    )
     plan_id, taken_plan_id = plans.apply(user_id, [], [made, second], T0 + 40 * HOUR, None).inserted
     plans.add_journal(
         user_id,

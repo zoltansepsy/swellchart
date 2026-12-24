@@ -18,30 +18,15 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.domain import EntryKind, PlanStatus, SetupType, Side, Timeframe
 from swellchart.planner.lifecycle import Advance, PlanConflict, StoredPlan
-from swellchart.planner.plans import PlanDraft, Price2
+from swellchart.planner.plans import PlanDraft
 from swellchart.planner.store import Guard, PostgresPlanStore
-from tests.plan_fakes import HOUR, T0, THRUST_AS_OF, draft, thrust_draft
+from tests.plan_fakes import HOUR, T0, THRUST_AS_OF, draft, shifted_plan, thrust_draft
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
 
 MADE = T0 + 40 * HOUR
 SCENARIO_AS_OF = T0 + 3 * HOUR
-
-
-def shifted(d: PlanDraft, entry: float, stop: float) -> PlanDraft:
-    """`d` with its entry (and zone) and its stop moved by these amounts."""
-
-    def move(p: Price2, by: float) -> Price2:
-        return Price2(p.perp + by, p.spot + by)
-
-    zone = d.entry.zone
-    moved = None if zone is None else (move(zone[0], entry), move(zone[1], entry))
-    return replace(
-        d,
-        entry=replace(d.entry, price=move(d.entry.price, entry), zone=moved),
-        stop=move(d.stop, stop),
-    )
 
 
 @dataclass
@@ -66,8 +51,9 @@ class Rig:
     ) -> PlanDraft:
         d = draft()
         sizing = replace(d.sizing, risk_usd=risk) if risk is not None else d.sizing
-        # Each scenario is its own trade: equal prices would give one plan.
-        d = shifted(d, 10.0 * scenario, 10.0 * scenario)
+        # Each scenario and setup is its own trade: equal prices would give one plan.
+        away = 10.0 * scenario + (20.0 if setup is SetupType.WAVE_5 else 0.0)
+        d = shifted_plan(d, away)
         return replace(
             d,
             instrument_id=self.perp,
@@ -646,7 +632,7 @@ def repeat(rig: Rig, entry: float = 0.0, stop: float = 0.0, **changes: object) -
     """Another count's draft of the trade `rig.make()` offers."""
     d = rig.make()
     d = replace(d, scenario=replace(d.scenario, id=rig.scenarios[1]))
-    return replace(shifted(d, entry, stop), **changes)  # type: ignore[arg-type]
+    return replace(shifted_plan(d, entry, stop), **changes)  # type: ignore[arg-type]
 
 
 def test_two_counts_with_one_trade_give_one_plan(rig: Rig) -> None:
@@ -668,14 +654,13 @@ def test_another_trade_gets_its_own_plan(rig: Rig) -> None:
 @pytest.mark.parametrize(
     "changes",
     [
-        {"setup_type": SetupType.WAVE_5},
         {"timeframe": Timeframe.H4},
         {"side": Side.SHORT},
         {"kind": EntryKind.STOP},
     ],
-    ids=["setup", "timeframe", "side", "entry-kind"],
+    ids=["timeframe", "side", "entry-kind"],
 )
-def test_another_setup_timeframe_side_or_entry_kind_is_another_trade(
+def test_another_timeframe_side_or_entry_kind_is_another_trade(
     rig: Rig, changes: dict[str, Any]
 ) -> None:
     apply(rig, rig.alice, rig.make())
@@ -684,7 +669,7 @@ def test_another_setup_timeframe_side_or_entry_kind_is_another_trade(
     if kind := changes.pop("kind", None):
         d = replace(d, entry=replace(d.entry, kind=kind))
     if changes.get("side") is Side.SHORT:  # its stop is above its entry
-        d = replace(d, stop=shifted(d, 0, 2 * (d.entry.price.perp - d.stop.perp)).stop)
+        d = replace(d, stop=shifted_plan(d, 0, 2 * (d.entry.price.perp - d.stop.perp)).stop)
     assert len(apply(rig, rig.alice, replace(d, **changes))) == 1
 
 
@@ -716,3 +701,97 @@ def test_a_trade_is_planned_again_after_twice_the_waiting_time(rig: Rig) -> None
     assert apply(rig, rig.alice, repeat(rig, as_of=free - HOUR, expires_at=free + HOUR)) == []
     later = repeat(rig, as_of=free, expires_at=free + HOUR)
     assert len(apply(rig, rig.alice, later)) == 1
+
+
+def test_another_setup_name_is_the_same_trade(rig: Rig) -> None:
+    (plan_id,) = apply(rig, rig.alice, rig.make())
+    again = rig.store.apply(
+        rig.alice, [], [repeat(rig, setup_type=SetupType.END_OF_CORRECTION)], MADE, None
+    )
+    assert (again.inserted, again.blocked) == ((), (0,))
+    assert rig.store.get(rig.alice, plan_id) is not None
+
+
+def test_a_moving_plan_is_not_the_trade_of_a_fixed_entry(rig: Rig) -> None:
+    moving = thrust(rig)
+    fixed = replace(
+        moving,
+        scenario=replace(moving.scenario, id=rig.scenarios[1]),
+        setup_type=SetupType.WAVE_C,
+        entry=replace(moving.entry, moving=None),
+    )
+    assert len(apply(rig, rig.alice, moving, fixed)) == 2
+    assert len(apply(rig, rig.bob, replace(fixed, scenario=moving.scenario))) == 1
+    assert len(apply(rig, rig.bob, replace(moving, scenario=fixed.scenario))) == 1
+
+
+@pytest.mark.parametrize("side", list(Side))
+@pytest.mark.parametrize(
+    ("end", "again"),
+    [
+        ("taken", False),
+        ("stop", True),
+        ("beyond the stop", True),
+        ("target", False),
+        ("by hand in profit", False),
+        ("by hand in loss", False),
+        ("without a price", False),
+    ],
+)
+def test_a_taken_or_closed_plan_blocks_by_how_it_ended(
+    rig: Rig, side: Side, end: str, again: bool
+) -> None:
+    def sided(d: PlanDraft) -> PlanDraft:
+        if side is Side.LONG:
+            return d
+        return replace(
+            d, side=side, stop=shifted_plan(d, 0, 2 * (d.entry.price.perp - d.stop.perp)).stop
+        )
+
+    first = sided(rig.make())
+    (plan_id,) = apply(rig, rig.alice, first)
+    entry, stop = first.entry.price.perp, first.stop.perp
+    to_target = 1 if side is Side.LONG else -1
+    exit_price = {
+        "taken": None,
+        "without a price": None,
+        "stop": stop,
+        "beyond the stop": stop - to_target,
+        "target": first.targets[0].low.perp if side is Side.LONG else entry - 10,
+        "by hand in profit": entry + to_target,
+        "by hand in loss": entry - to_target,
+    }[end]
+    rig.store.add_journal(
+        rig.alice,
+        plan_id,
+        taken=True,
+        fill_price=entry,
+        exit_price=exit_price,
+        notes=None,
+        guard=None,
+    )
+    if end == "without a price":  # no API gives this; the rule keeps its time limit
+        with rig.pool.connection() as conn:
+            conn.execute("update trade_plan set status = 'closed' where id = %s", [plan_id])
+    second = sided(repeat(rig))
+    assert bool(apply(rig, rig.alice, second)) is again
+    free = first.expires_at + (first.expires_at - first.as_of)
+    later = replace(second, as_of=free, expires_at=free + HOUR)
+    if not again:  # by age: only a taken plan still blocks
+        assert bool(apply(rig, rig.alice, later)) is (end != "taken")
+
+
+def test_the_exit_of_the_accounts_fills_comes_before_a_typed_one(rig: Rig) -> None:
+    first = rig.make()
+    (plan_id,) = apply(rig, rig.alice, first)
+    rig.store.add_journal(
+        rig.alice, plan_id, taken=True, fill_price=104.0, exit_price=110.0, notes=None, guard=None
+    )
+    with rig.pool.connection() as conn:
+        conn.execute(
+            "insert into journal (user_id, trade_plan_id, taken, fill_price, exit_price, "
+            "from_fills, before_status, created_at) "
+            "values (%s, %s, true, 104, %s, true, 'armed', '2000-01-01')",
+            [rig.alice, plan_id, first.stop.perp],
+        )
+    assert len(apply(rig, rig.alice, repeat(rig))) == 1

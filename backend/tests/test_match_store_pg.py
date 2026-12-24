@@ -22,12 +22,12 @@ from swellchart.account.matching import MatchState, UnknownPlan, matches, matche
 from swellchart.account.model import AccountRef, Fill, SealedKey, StoredFill
 from swellchart.account.store import PostgresAccountStore
 from swellchart.account.sync_store import PostgresAccountSyncStore
-from swellchart.domain import FillKind, FillSide, PlanStatus, SetupType, Side
+from swellchart.domain import FillKind, FillSide, PlanStatus, Side
 from swellchart.planner.lifecycle import LINE_REACHED_STOP, PlanConflict
 from swellchart.planner.plans import PlanDraft, Price2, order_end
 from swellchart.planner.store import Guard, PostgresPlanStore
 from tests.match_fakes import clock, stored_fill, worked_example
-from tests.plan_fakes import HOUR, THRUST_AS_OF, draft, thrust_draft
+from tests.plan_fakes import HOUR, THRUST_AS_OF, draft, shifted_plan, thrust_draft
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
@@ -81,8 +81,8 @@ class Rig:
             scenario=replace(d.scenario, id=self.scenarios[scenario], as_of=SCENARIO_AS_OF),
             armed_on_creation=False,
         )
-        if scenario:  # another setup: the same prices from a second count would be one trade
-            d = replace(d, setup_type=SetupType.WAVE_5)
+        if scenario:  # the same prices from a second count would be one trade
+            d = shifted_plan(d, -2_000.0 * scenario)
         return self.plans.apply(member.id, [], [d], made, None).inserted[0]
 
     def fills(self, member: Member, fills: list[StoredFill], through: datetime = NOW) -> None:

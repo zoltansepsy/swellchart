@@ -255,8 +255,9 @@ class PlanTrades:
 
         store = self._user_settings or get_user_settings_store()
         proposed = armed = expired = failed = 0
-        # Without a basis there is nothing to judge a setup on, for any user.
-        refused = [Skip(s, "no_basis") for s in setups] if ctx is None else []
+        # Reasons that are not one member's: nothing to judge a setup on, or nobody to plan for.
+        why = "no_basis" if ctx is None else None if followers else "no_follower"
+        refused = [Skip(s, why) for s in setups] if why else []
         for user in users:
             try:
                 outcome = self._plan_user(
@@ -377,12 +378,15 @@ class PlanTrades:
             log.warning("plans: user %s has invalid stored settings: no new plans", user)
         wanted = settings is not None and follower and ctx is not None and bool(setups)
         if not advances and not wanted:
+            if settings is None and follower and ctx is not None:
+                return _Outcome(refused=tuple(Skip(st, "invalid_settings") for st in setups))
             return _Outcome()
         live = None
         if settings is not None:
             account = self._account or get_account_store()
             live = read_live(account, user, settings.risk, overrides, self._clock())
         drafts: list[PlanDraft] = []
+        drafted: list[Setup] = []  # the setup of each draft
         skips: list[Skip] = []
         usable = None if live is None else live.figures.equity.usd
         if wanted and live is not None and ctx is not None and usable is not None:
@@ -393,6 +397,10 @@ class PlanTrades:
                     skips.append(made)
                 else:
                     drafts.append(replace(made, warnings=(*made.warnings, *warnings)))
+                    drafted.append(st)
+        elif follower and ctx is not None:
+            why = "invalid_settings" if settings is None else "no_equity"
+            skips = [Skip(st, why) for st in setups]
         if not advances and not drafts:
             return _Outcome(refused=tuple(skips))
         guard = None
@@ -403,6 +411,7 @@ class PlanTrades:
                 positions_usd(live),
             )
         applied = plans.apply(user, advances, drafts, bar.as_of, guard)
+        skips += [Skip(drafted[i], "same_trade") for i in applied.blocked]
         return _Outcome(len(applied.inserted), applied.armed, applied.expired, tuple(skips))
 
 

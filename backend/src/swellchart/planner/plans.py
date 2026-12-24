@@ -270,7 +270,8 @@ class PlanContext:
 class Skip:
     setup: Setup
     # confidence | opposing | stop_invalid | stop_side | no_targets | reward_to_risk, or a
-    # SizingErrorCode value; no_basis (from the plans step) when the bar had no perpetual basis
+    # SizingErrorCode value. From the plans step: no_basis (no perpetual basis at this bar),
+    # no_follower, invalid_settings, no_equity, same_trade (the member already has a plan for it)
     reason: str
 
 

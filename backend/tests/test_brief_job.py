@@ -16,7 +16,7 @@ from swellchart.alerts.sender import AlertSender
 from swellchart.copilot.brief.facts import CountFacts, Lead, LeadWriter
 from swellchart.copilot.brief.job import WAIT, BriefJob
 from swellchart.copilot.brief.lead import ModelLeadWriter
-from swellchart.domain import AlertType, BriefLeadStatus, FeedState, PlanStatus, SetupType
+from swellchart.domain import AlertType, BriefLeadStatus, FeedState, PlanStatus
 from swellchart.planner.plans import Price2
 from swellchart.planner.store import MemoryPlanStore
 from swellchart.settings import AnalysisSettings, CopilotSettings
@@ -171,11 +171,9 @@ def armed(
         instrument_id=BYBIT.id,
         scenario=replace(d.scenario, id=name),
         entry=replace(d.entry, price=Price2(entry, entry)),
+        stop=Price2(entry - 4, entry - 4),  # its own trade: close to its entry
     )
-    # Saved as another setup: a member's second plan with the same prices would be the same trade.
-    saved = replace(d, setup_type=SetupType.WAVE_C)
-    plan_id = plans.apply(who, [], [saved], BAR, None).inserted[0]
-    plans.plans[plan_id] = replace(plans.plans[plan_id], draft=d)
+    plan_id = plans.apply(who, [], [d], BAR, None).inserted[0]
     plans.plans[plan_id] = replace(plans.plans[plan_id], status=status, armed_at=BAR)
 
 

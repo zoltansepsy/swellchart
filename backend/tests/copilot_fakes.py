@@ -20,7 +20,6 @@ from swellchart.domain import (
     GapKind,
     GapStatus,
     PlanStatus,
-    SetupType,
     Timeframe,
 )
 from swellchart.gaps.stats import StatsRow
@@ -43,7 +42,7 @@ from tests.conftest import (
 from tests.data_fakes import BINANCE, CME_BTC, MemoryCandleStore, minute_bars
 from tests.gap_read_fakes import MemoryGapReader, gap_row
 from tests.nest_fakes import seed_set, snap
-from tests.plan_fakes import btc_draft
+from tests.plan_fakes import btc_draft, shifted_plan
 from tests.wave_fakes import T0
 
 NOW = T0 + timedelta(days=200)
@@ -178,13 +177,14 @@ def _gaps() -> MemoryGapReader:
     return MemoryGapReader(rows, observations)
 
 
-def _plan(plans: MemoryPlanStore, user: Any, name: str, status: PlanStatus) -> int:
-    d = btc_draft(NOW - timedelta(hours=1))
+def _plan(
+    plans: MemoryPlanStore, user: Any, name: str, status: PlanStatus, lower: float = 0.0
+) -> int:
+    d = shifted_plan(btc_draft(NOW - timedelta(hours=1)), -lower)
     d = replace(d, scenario=replace(d.scenario, id=name))
-    # Saved as another setup: a member's second plan with the same prices would be the same trade.
-    applied = plans.apply(user, [], [replace(d, setup_type=SetupType.WAVE_C)], NOW, None)
+    applied = plans.apply(user, [], [d], NOW, None)
     plan_id = applied.inserted[0]
-    plans.plans[plan_id] = replace(plans.plans[plan_id], draft=d, status=status, armed_at=NOW)
+    plans.plans[plan_id] = replace(plans.plans[plan_id], status=status, armed_at=NOW)
     return plan_id
 
 
@@ -194,7 +194,7 @@ def copilot_world() -> World:
     ids = {
         "scenario": "btc-1d-000001",
         "trader_armed": _plan(plans, TRADER_ID, "s1", PlanStatus.ARMED),
-        "trader_proposed": _plan(plans, TRADER_ID, "s2", PlanStatus.PROPOSED),
+        "trader_proposed": _plan(plans, TRADER_ID, "s2", PlanStatus.PROPOSED, 2_000),
         "admin": _plan(plans, ADMIN_ID, "s3", PlanStatus.ARMED),
     }
     plans.events.clear()

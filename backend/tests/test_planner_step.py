@@ -730,3 +730,60 @@ def test_a_bar_without_a_basis_refuses_every_setup_once() -> None:
     result = rig.run(wave2())
     assert refusals(result) == ["no_basis"]
     assert len(result.setups) == 1
+
+
+@pytest.mark.parametrize("side", ["long", "short"])
+def test_a_plan_closed_at_its_stop_frees_its_trade_in_the_step(side: str) -> None:
+    def seen(n: int) -> Snapshot:
+        if side == "long":
+            return count(n) if n == 1 else nearly(n)
+        down = (110, 100, 106) if n == 1 else (110, 99.8, 106)
+        sid = f"BTCUSDT@binance-spot:1h:{n}"
+        return snapshot(Pattern.IMPULSE, Direction.DOWN, down, scenario_id=sid, rank=n)
+
+    rows = [(105, 105.5, 104.5, 105)] * 3
+    for stopped, plans in ((True, 2), (False, 1)):
+        rig = Rig()
+        rig.follow(ALICE)
+        rig.run(seen(1), rows=rows)
+        (first,) = rig.stored(ALICE)
+        exit_price = first.draft.stop.perp if stopped else first.draft.targets[0].low.perp
+        rig.plans.add_journal(
+            ALICE,
+            first.id,
+            taken=True,
+            fill_price=first.draft.entry.price.perp,
+            exit_price=exit_price,
+            notes=None,
+            guard=None,
+        )
+        later(rig, 1, seen(2))
+        assert len(rig.stored(ALICE)) == plans
+
+
+def test_two_setups_of_one_bar_with_one_trade_go_to_the_better_ranked_count() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    result = rig.run(count(1), nearly())
+    assert len(result.setups) == 2
+    assert planned(rig) == [("1", PlanStatus.PROPOSED)]
+    assert [(s.setup.scenario.rank, s.reason) for s in result.refused] == [(2, "same_trade")]
+
+
+def test_every_setup_that_becomes_no_plan_has_a_reason(caplog: pytest.LogCaptureFixture) -> None:
+    rig = Rig()
+    rig.follow(ALICE, None)  # no equity
+    rig.follow(BOB, 10_000, risk_per_trade=0.5)  # no longer validates
+    with caplog.at_level(logging.INFO, logger="swellchart.planner.step"):
+        result = rig.run(wave2())
+    assert sorted(refusals(result)) == ["invalid_settings", "no_equity"]
+    assert "refused: invalid_settings 1, no_equity 1" in caplog.text
+
+
+def test_a_setup_nobody_follows_has_a_reason() -> None:
+    rig = Rig()
+    rig.follow(ALICE)
+    armed_plan(rig)  # an open plan keeps the step running
+    rig.plans.follows.clear()
+    rig.minutes(AS_OF + 2 * HOUR, perp=110.0, spot=100.0)
+    assert refusals(rig.run(wave2(), as_of=AS_OF + 2 * HOUR)) == ["no_follower"]
