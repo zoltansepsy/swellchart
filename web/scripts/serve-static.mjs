@@ -68,9 +68,6 @@ function handle(request, response) {
   }
   const type = types[extname(file)] ?? 'application/octet-stream'
   const headers = { 'Content-Type': type }
-  if (app && pathname.startsWith('/assets/')) {
-    headers['Cache-Control'] = 'public, max-age=31536000, immutable'
-  }
   const gzip = app && compressible.test(type) && /\bgzip\b/.test(request.headers['accept-encoding'])
   if (gzip) headers['Content-Encoding'] = 'gzip'
   response.writeHead(200, headers)
