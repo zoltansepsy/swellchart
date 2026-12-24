@@ -37,7 +37,7 @@ from swellchart.waves.position import (
 )
 from swellchart.waves.refs import GapRef
 from swellchart.waves.rules import validate
-from swellchart.waves.scoring import Evaluation, Score, evaluate, score
+from swellchart.waves.scoring import Evaluation, Penalty, Score, evaluate, score
 from swellchart.waves.subwaves import SubwaveChecker
 from swellchart.waves.thrust import TriangleThrust, thrust_of, triangle_thrust
 
@@ -760,7 +760,8 @@ def _finish_triangles(cands: Sequence[Candidate], bar: timedelta, tick: float) -
     """The candidates with every triangle in progress whose complete reading is among them taken
     out, and that complete reading in its place. Where the unfinished one scores higher (a wave
     E that fits badly is not scored while it is in progress), the complete one takes that score
-    together with its breakdown and penalties, so a score is always explained by its breakdown.
+    together with its breakdown and penalties, so a score is always explained by its breakdown;
+    its own size penalty stays (`_own_size`).
     Everything else stays the complete count's own, its soft penalty included."""
 
     def triangle(c: Candidate) -> bool:
@@ -782,10 +783,23 @@ def _finish_triangles(cands: Sequence[Candidate], bar: timedelta, tick: float) -
             if not twins(c, u):
                 continue
             gone.add(id(u))
-            mine, theirs = best.get(id(c), c.evaluation.score), u.evaluation.score
-            if mine is not None and theirs is not None and theirs.value > mine.value:
+            own, theirs = c.evaluation.score, u.evaluation.score
+            if own is None or theirs is None:
+                continue
+            theirs = _own_size(theirs, own)
+            if theirs.value > best.get(id(c), own).value:
                 best[id(c)] = theirs
     return [_scored(c, best.get(id(c))) for c in cands if id(c) not in gone]
+
+
+def _own_size(theirs: Score, own: Score) -> Score:
+    """`theirs` with at least the size penalty of `own`: the twin can come from the other level,
+    which counts legs on coarser pivots, and must not lift the penalty off an oversized wave."""
+    size = own.penalties.get(Penalty.OVERSIZED_WAVE, 0.0)
+    if size <= theirs.penalties.get(Penalty.OVERSIZED_WAVE, 0.0):
+        return theirs
+    penalties = {**theirs.penalties, Penalty.OVERSIZED_WAVE: size}
+    return replace(theirs, value=theirs.mean - sum(penalties.values()), penalties=penalties)
 
 
 def _scored(c: Candidate, score: Score | None) -> Candidate:
