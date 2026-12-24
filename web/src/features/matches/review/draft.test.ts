@@ -11,6 +11,7 @@ import {
   savedMatch,
   shownPrice,
   tickedOrders,
+  withSaved,
 } from '@/features/matches/review/draft'
 import type { Match, MatchFill } from '@/lib/matches'
 import {
@@ -222,5 +223,25 @@ describe('savedMatch', () => {
       exit_price: 104_000,
       notes: 'Filled in one go; stop is in.',
     })
+  })
+})
+
+describe('withSaved', () => {
+  it('replaces what shares a fill, the chosen plan’s match and the left one', () => {
+    const open = match({ fills: [secondOrder()] })
+    const theirs = confirmedMatch({ plan_id: 104, fills: firstOrder(true) })
+    const other = match({ plan_id: 105, fills: [matchFill({ exec_id: 'z' })] })
+    const saved = confirmedMatch({ plan_id: 104 })
+    expect(
+      withSaved([open, theirs, other], saved, null)
+        .map((m) => m.plan_id)
+        .sort(),
+    ).toEqual([104, 105])
+    const gone = savedMatch(open, draftFor(open, null, none, []), null, {
+      fillPrice: 1,
+      exitPrice: null,
+      notes: '',
+    })
+    expect(withSaved([open, other], gone, 105)).toEqual([])
   })
 })

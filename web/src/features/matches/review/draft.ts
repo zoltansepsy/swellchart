@@ -227,3 +227,65 @@ export function savedMatch(match: Match, draft: Draft, choice: Choice, form: For
       match.plan_id !== null && match.plan_id !== choice ? [match.plan_id, ...others] : others,
   }
 }
+
+const shares = (a: Match, fills: ReadonlySet<string>) => a.fills.some((f) => fills.has(f.exec_id))
+
+/** What the newest list knows of the trade the member opened: its plan's match, else any. */
+export function latestOf(match: Match, all: readonly Match[]): Match | null {
+  const shown = new Set(ids(match.fills))
+  return (
+    all.find((m) => m.plan_id === match.plan_id && shares(m, shown)) ??
+    all.find((m) => shares(m, shown)) ??
+    null
+  )
+}
+
+/** The list after a save, so that the answered match is not offered again before the refetch. */
+export function withSaved(all: readonly Match[], saved: Match, leftPlan: number | null): Match[] {
+  const fills = new Set(ids(saved.fills))
+  const others = all.filter(
+    (m) => !shares(m, fills) && m.plan_id !== saved.plan_id && m.plan_id !== leftPlan,
+  )
+  if (saved.plan_id === null) return others
+  return [...others, saved].sort((a, b) => Date.parse(b.opened_at) - Date.parse(a.opened_at))
+}
+
+/** Whether the orders can be ticked: not when an older API leaves the new ones unnamed. */
+export const canLeaveOut = (match: Match): boolean =>
+  ordersOf(match).length > 1 &&
+  !(match.state === 'update' && match.fills.every((f) => f.linked === undefined))
+
+export const KEEP_ONE = 'Choose at least one order.'
+export const KEEP_LINKED =
+  'Keep an order that is already in this match, or choose “None of my plans” for it.'
+
+/** Why the ticked orders cannot be sent for the choice, or null. */
+export function orderProblem(match: Match, choice: Choice, ticked: ReadonlySet<string>) {
+  if (ticked.size === 0) return KEEP_ONE
+  const linked = isStored(match) ? ordersOf(match).filter((o) => o.linked) : []
+  const kept = linked.some((o) => ticked.has(o.id))
+  return choice === match.plan_id && linked.length > 0 && !kept ? KEEP_LINKED : null
+}
+
+/** Ticks or unticks an order: the new set left out, or why it stays as it is. */
+export function toggleOrder(
+  match: Match,
+  choice: Choice,
+  leftOut: ReadonlySet<string>,
+  id: string,
+): { leftOut: Set<string> } | { problem: string } {
+  const orders = ordersOf(match)
+  const ticked = tickedOrders(match, choice, leftOut)
+  const group =
+    choice !== match.plan_id && orders.find((o) => o.id === id)?.linked
+      ? orders.filter((o) => o.linked).map((o) => o.id)
+      : [id]
+  const tick = !ticked.has(id)
+  for (const one of group) {
+    if (tick) ticked.add(one)
+    else ticked.delete(one)
+  }
+  const problem = orderProblem(match, choice, ticked)
+  if (problem && !tick) return { problem }
+  return { leftOut: new Set(orders.map((o) => o.id).filter((o) => !ticked.has(o))) }
+}

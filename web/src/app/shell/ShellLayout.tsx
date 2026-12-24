@@ -11,6 +11,7 @@ import { SidePanel } from '@/app/shell/SidePanel'
 import { CommandPalette } from '@/components/CommandPalette'
 import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
 import { ConnectedStaleBanner } from '@/features/live/StaleDataBanner'
+import { MatchDialogHost } from '@/features/matches/MatchDialogHost'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
@@ -85,6 +86,7 @@ export function ShellLayout({ layout }: { layout: Layout }) {
       {mode === 'phone' && <DetailSheet />}
       {mode === 'phone' && <MarketSheet />}
       <CommandPalette />
+      <MatchDialogHost />
     </div>
   )
 }
