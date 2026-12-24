@@ -1,10 +1,10 @@
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router'
 
-import { AppShell } from '@/app/AppShell'
+import { BusyScreen } from '@/components/BusyScreen'
 import { RouteError } from '@/components/RouteError'
-import { RequireAuth } from '@/features/auth/RequireAuth'
 
-// Screens load on demand, so the sign-in page and app shell stay small (spec: UX quality bar).
+// Screens load on demand, and so does the shell around them, so the sign-in page stays small (spec:
+// UX quality bar).
 export const appScreens: RouteObject[] = [
   { index: true, element: <Navigate to="/chart" replace /> },
   {
@@ -62,16 +62,19 @@ export const appScreens: RouteObject[] = [
 export const routes: RouteObject[] = [
   {
     path: '/sign-in',
+    HydrateFallback: BusyScreen,
     lazy: async () => ({
       Component: (await import('@/features/auth/SignInScreen')).SignInScreen,
     }),
   },
   {
-    element: <RequireAuth />,
+    lazy: async () => ({ Component: (await import('@/features/auth/RequireAuth')).RequireAuth }),
+    HydrateFallback: BusyScreen,
+    errorElement: <RouteError />,
     children: [
       {
         path: '/',
-        element: <AppShell />,
+        lazy: async () => ({ Component: (await import('@/app/AppShell')).AppShell }),
         errorElement: <RouteError />,
         // A screen that throws shows the error inside the shell, not instead of the whole app.
         children: [{ errorElement: <RouteError />, children: appScreens }],

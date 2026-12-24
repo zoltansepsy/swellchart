@@ -5,10 +5,11 @@ import { dirname, join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * The chart, Lightweight Charts and the live price streams (about 70 kB gzipped) are reached only
- * through the chart route's lazy import. This follows the static imports from main.tsx (stopping
- * at dynamic import(), and ignoring `import type`) and fails if it reaches any of them: a static
- * import from anywhere in the shell (auth, copilot, hooks, pwa…) would put them in the main bundle.
+ * What the sign-in page must not download: the shell (with Motion and cmdk), and, through the chart
+ * route's lazy import only, the chart, Lightweight Charts and the live price streams. This follows
+ * the static imports from main.tsx (stopping at dynamic import(), and ignoring `import type`) and
+ * fails if it reaches any of them: a static import from anywhere in what every visit loads (the
+ * router, the stores, hooks, pwa…) would put them in the main bundle.
  */
 const ROOT = join(import.meta.dirname, '..')
 const ENTRY = join(ROOT, 'main.tsx')
@@ -24,6 +25,15 @@ const FORBIDDEN_DIRS = [
   'features/backtests',
   'features/matches/review',
 ].map((d) => join(ROOT, d) + '/')
+const FORBIDDEN_FILES = [join(ROOT, 'app/AppShell.tsx')]
+const FORBIDDEN_PACKAGES = [
+  'lightweight-charts',
+  '@visx/',
+  'react-markdown',
+  'remark-gfm',
+  'motion',
+  'cmdk',
+]
 
 const STATIC_IMPORT =
   /^(?:import|export)\s+(?!type\b)(?:[\w*${},\s]|\n)*?\bfrom\s*['"]([^'"]+)['"]|^import\s*['"]([^'"]+)['"]/gm
@@ -63,17 +73,15 @@ export function findLeak(
     seen.add(file)
     for (const spec of staticImports(read(file))) {
       if (
-        spec === 'lightweight-charts' ||
-        spec.startsWith('lightweight-charts/') ||
-        spec.startsWith('@visx/') ||
-        spec === 'react-markdown' ||
-        spec === 'remark-gfm'
+        FORBIDDEN_PACKAGES.some((p) =>
+          p.endsWith('/') ? spec.startsWith(p) : spec === p || spec.startsWith(`${p}/`),
+        )
       ) {
         return [...chain, spec]
       }
       const target = resolve(file, spec, has)
       if (!target) continue
-      if (FORBIDDEN_DIRS.some((d) => target.startsWith(d))) {
+      if (FORBIDDEN_FILES.includes(target) || FORBIDDEN_DIRS.some((d) => target.startsWith(d))) {
         return [...chain, relative(ROOT, target)]
       }
       const leak = walk(target, [...chain, relative(ROOT, target)])
@@ -85,7 +93,7 @@ export function findLeak(
 }
 
 describe('bundle boundaries', () => {
-  it('keeps the chart and the copilot panel out of the main bundle', () => {
+  it('keeps the shell, the chart and the copilot panel out of the main bundle', () => {
     expect(findLeak(ENTRY)).toBeNull()
   })
 
@@ -110,6 +118,23 @@ describe('bundle boundaries', () => {
     ])
   })
 
+  it.each([
+    [`import { AppShell } from '@/app/AppShell'`, 'app/AppShell.tsx'],
+    [`import { motion } from 'motion/react'`, 'motion/react'],
+    [`import { Command } from 'cmdk'`, 'cmdk'],
+  ])('catches %s', (line, reached) => {
+    const files: Record<string, string> = {
+      [ENTRY]: line,
+      [join(ROOT, 'app/AppShell.tsx')]: '',
+    }
+    const leak = findLeak(
+      ENTRY,
+      (f) => files[f] ?? '',
+      (f) => f in files,
+    )
+    expect(leak).toEqual(['main.tsx', reached])
+  })
+
   it('ignores type-only imports and dynamic imports', () => {
     expect(
       staticImports(
@@ -124,5 +149,6 @@ describe('bundle boundaries', () => {
   it('finds the router import it allows', () => {
     const router = readFileSync(join(ROOT, 'app/router.tsx'), 'utf8')
     expect(router).toMatch(/import\(['"]@\/features\/chart\/ChartScreen['"]\)/)
+    expect(router).toMatch(/import\(['"]@\/app\/AppShell['"]\)/)
   })
 })

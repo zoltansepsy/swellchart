@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useLocation } from 'react-router'
 
+import { BusyScreen } from '@/components/BusyScreen'
 import { Button } from '@/components/ui/button'
 import { AuthCard } from '@/features/auth/AuthCard'
 import { useMe } from '@/features/auth/me'
@@ -7,8 +8,6 @@ import { useAuth } from '@/features/auth/session'
 import { SetPasswordScreen } from '@/features/auth/SetPasswordScreen'
 import { ApiError } from '@/lib/api'
 import { supabase } from '@/lib/supabase'
-
-const busy = <div className="h-dvh bg-background" aria-busy="true" />
 
 /**
  * Lets through a TOTP-verified session of a member who has set their own password. Anyone else
@@ -18,7 +17,7 @@ export function RequireAuth() {
   const { loading, session, verified } = useAuth()
   const location = useLocation()
 
-  if (loading) return busy
+  if (loading) return <BusyScreen />
   if (!session || !verified) {
     // The query is kept: an alert link is /plans?plan=<id>.
     const from = location.pathname + location.search
@@ -30,7 +29,7 @@ export function RequireAuth() {
 export function MemberGate() {
   const me = useMe()
 
-  if (me.isPending) return busy
+  if (me.isPending) return <BusyScreen />
   if (me.error instanceof ApiError && me.error.status === 401) {
     // The session ended on the server, for example after a reset by an admin.
     return (

@@ -1,11 +1,9 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { MotionConfig } from 'motion/react'
 import { useEffect, useLayoutEffect } from 'react'
 import { RouterProvider } from 'react-router'
 
 import { router } from '@/app/router'
 import { resetUserScopedState } from '@/app/userState'
-import { TooltipProvider } from '@/components/ui/tooltip'
 import { clearCacheOnUserChange, queryClient } from '@/lib/query'
 import { setThemeColor } from '@/pwa/themeColor'
 import { applyAppearance, useUi } from '@/stores/ui'
@@ -24,11 +22,7 @@ export function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <MotionConfig reducedMotion="user">
-        <TooltipProvider>
-          <RouterProvider router={router} />
-        </TooltipProvider>
-      </MotionConfig>
+      <RouterProvider router={router} />
     </QueryClientProvider>
   )
 }
