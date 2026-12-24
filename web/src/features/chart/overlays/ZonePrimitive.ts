@@ -9,6 +9,7 @@ import type {
   UTCTimestamp,
 } from 'lightweight-charts'
 
+import { nearest, rectDistance } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import { currentBarSpacing } from '@/features/chart/barSpacing'
 import type { Tone } from '@/features/chart/overlays/types'
@@ -142,7 +143,23 @@ export class ZonePrimitive implements ISeriesPrimitive {
     return this.views
   }
 
-  hitTest(x: number, y: number) {
+  /** The library passes no reach; a finger does, and gets the nearest band and its distance. */
+  hitTest(x: number, y: number, finger?: number) {
+    if (finger !== undefined) {
+      return nearest(
+        this.rects.map((r) => {
+          const distance = rectDistance(x, y, r.x1, r.y1, r.x2, r.y2)
+          if (distance > finger) return null
+          return {
+            externalId: r.zone.id,
+            zOrder: 'bottom' as const,
+            cursorStyle: 'pointer',
+            hitTestPriority: 0,
+            distance,
+          }
+        }),
+      )
+    }
     for (const r of this.rects) {
       if (x >= r.x1 && x <= r.x2 && y >= Math.min(r.y1, r.y2) && y <= Math.max(r.y1, r.y2)) {
         return {

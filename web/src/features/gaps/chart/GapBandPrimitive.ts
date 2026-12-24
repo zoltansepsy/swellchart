@@ -10,6 +10,7 @@ import type {
 } from 'lightweight-charts'
 
 import { currentBarSpacing } from '@/features/chart/barSpacing'
+import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import type { Band } from '@/features/gaps/chart/model'
 import { ViewKey } from '@/features/gaps/chart/viewKey'
@@ -542,7 +543,9 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
     return this.views
   }
 
-  hitTest(x: number, y: number) {
+  /** The library passes no reach; a finger does, and gets the nearest shape and its distance. */
+  hitTest(x: number, y: number, finger?: number) {
+    if (finger !== undefined) return this.touchHit(x, y, finger)
     for (let i = 0; i < this.labelCount; i++) {
       const l = this.labels[i]!
       if (x >= l.x && x <= l.x + l.w && y >= l.y - l.h / 2 && y <= l.y + l.h / 2) {
@@ -566,6 +569,29 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
       }
     }
     return null
+  }
+
+  private touchHit(x: number, y: number, reach: number): TouchHit | null {
+    const hits: TouchHit[] = []
+    const add = (id: string, label: boolean, distance: number) => {
+      if (distance > reach) return
+      hits.push({
+        externalId: id,
+        zOrder: label ? 'top' : 'bottom',
+        cursorStyle: 'pointer',
+        hitTestPriority: label ? 1 : 0,
+        distance,
+      })
+    }
+    for (let i = 0; i < this.labelCount; i++) {
+      const l = this.labels[i]!
+      add(l.band.id, true, rectDistance(x, y, l.x, l.y - l.h / 2, l.x + l.w, l.y + l.h / 2))
+    }
+    for (let i = 0; i < this.rectCount; i++) {
+      const r = this.rects[i]!
+      add(r.band.id, false, rectDistance(x, y, r.x1, r.top, r.x2, r.bottom))
+    }
+    return nearest(hits)
   }
 
   /** Only the selected gap moves the price scale. */
