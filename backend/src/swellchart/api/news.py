@@ -29,10 +29,10 @@ class HeadlineOut(BaseModel):
     id: int
     source: NewsSource
     name: str
-    title: str  # this and the next five: the latest version
+    title: str  # this, summary, link, about and topic: the latest version
     summary: str | None
     link: str
-    published_at: datetime | None
+    published_at: datetime | None  # the first version's, like the three times below it
     about: list[NewsAbout]
     topic: NewsTopic
     received_at: datetime  # when the first version arrived
@@ -67,7 +67,7 @@ def _headline(h: Headline) -> HeadlineOut:
         title=latest.title,
         summary=latest.summary,
         link=latest.link,
-        published_at=latest.published_at,
+        published_at=first.published_at,
         about=list(latest.about),
         topic=latest.topic,
         received_at=first.received_at,

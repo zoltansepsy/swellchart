@@ -10,7 +10,10 @@ export type NewsAbout = 'bitcoin' | 'ether' | 'crypto' | 'us_macro'
 export type NewsTrouble = 'never_read' | 'not_reading' | 'silent'
 export type NewsSourceError = 'refused' | 'unreachable' | 'changed'
 
-/** One item of one source. Title, summary, link and labels are its latest version's. */
+/**
+ * One item of one source. Title, summary, link and labels are its latest version's; the published,
+ * received and listed times and `live` are its first version's.
+ */
 export interface Headline {
   id: number
   source: NewsSource
