@@ -1,0 +1,189 @@
+"""`swellchart-data news`: look at the feeds, how reading them goes, and export the headlines.
+
+    uv run swellchart-data news check --titles         # ask each source once, no database
+    uv run swellchart-data news status
+    uv run swellchart-data news export --out news.parquet --start 2026-12-01
+
+`export` is read-only and holds every version, relevant or not, with both times. The range is on
+`received_at`, start included, end not. Exit codes: 0 done, 1 a run failed, 2 usage.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+import httpx
+import polars as pl
+
+from swellchart.domain import NewsSource
+from swellchart.news.fetch import SourceProblem, new_client, read_feed
+from swellchart.news.job import usable_items
+from swellchart.news.model import Row
+from swellchart.news.sources import SOURCES, SourceSpec, spec_of, trouble
+from swellchart.news.store import NewsStore, PostgresNewsStore
+from swellchart.news.topics import label
+
+_TIME = pl.Datetime("us", "UTC")
+_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
+    "id": pl.Int64,
+    "source": pl.String,
+    "item_key": pl.String,
+    "version": pl.Int16,
+    "title": pl.String,
+    "summary": pl.String,
+    "link": pl.String,
+    "published_at": _TIME,
+    "received_at": _TIME,
+    "seen_after": _TIME,
+    "live": pl.Boolean,
+    "listed_at": _TIME,
+    "about": pl.String,
+    "topic": pl.String,
+    "story_id": pl.Int64,
+}
+
+
+@dataclass
+class NewsCliDeps:
+    store: Callable[[], NewsStore]
+    client: Callable[[], httpx.Client]
+    clock: Callable[[], datetime]
+
+
+def default_news_deps() -> NewsCliDeps:
+    from swellchart.data.backfill import utcnow
+
+    return NewsCliDeps(PostgresNewsStore, new_client, utcnow)
+
+
+def add_news_parser(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+    when: Callable[[str], datetime],
+) -> None:
+    news = commands.add_parser(
+        "news",
+        help="news headlines: check the feeds, status, export",
+        description="News headlines. Exit codes: 0 done, 1 a run failed, 2 usage.",
+    )
+    sub = news.add_subparsers(dest="news_command", required=True)
+    check = sub.add_parser("check", help="ask each source once (no database)")
+    check.add_argument("keys", nargs="*", metavar="KEY")
+    check.add_argument("--titles", action="store_true", help="print each title with its labels")
+    sub.add_parser("status", help="last read, newest headline and trouble per source")
+    export = sub.add_parser("export", help="write the stored headlines to a file (read-only)")
+    export.add_argument("--out", required=True, type=Path, help=".parquet or .csv")
+    export.add_argument("--start", type=when, help="received at or after")
+    export.add_argument("--end", type=when, help="received before")
+
+
+def _usage(message: str) -> int:
+    print(f"swellchart-data: {message}", file=sys.stderr)
+    return 2
+
+
+def run_news(args: argparse.Namespace, deps: NewsCliDeps) -> int:
+    if args.news_command == "check":
+        return _check(deps, args)
+    if args.news_command == "status":
+        return _status(deps)
+    return _export(deps, args)
+
+
+def _check(deps: NewsCliDeps, args: argparse.Namespace) -> int:
+    specs: list[SourceSpec] = []
+    for key in args.keys:
+        spec = next((s for s in SOURCES if s.key.value == key), None)
+        if spec is None:
+            return _usage(f"no news source {key}")
+        specs.append(spec)
+    failed = False
+    with deps.client() as client:
+        for spec in specs or SOURCES:
+            try:
+                fetched = read_feed(client, spec)
+                assert fetched is not None  # noqa: S101 - no condition was sent
+                items = usable_items(fetched.body, spec)
+            except SourceProblem as problem:
+                failed = True
+                print(f"{spec.key.value}: FAILED: {problem.error.value}: {problem.note}")
+                continue
+            times = [i.published_at for i in items if i.published_at is not None]
+            newest = f"{max(times):%Y-%m-%d %H:%M}Z" if times else "no time given"
+            print(f"{spec.key.value}: {len(items)} items, newest {newest}")
+            if args.titles:
+                for item in items:
+                    labels = label(spec.key, item.title)
+                    about = ",".join(a.value for a in labels.about) or "-"
+                    print(f"  [{about} | {labels.topic.value}] {item.title}")
+    return 1 if failed else 0
+
+
+def _at(ts: datetime | None) -> str:
+    return "never" if ts is None else f"{ts:%Y-%m-%d %H:%M}Z"
+
+
+def _status(deps: NewsCliDeps) -> int:
+    store, now = deps.store(), deps.clock()
+    states, newest = store.states(), store.newest()
+    for key in NewsSource:
+        state, spec = states.get(key), spec_of(key)
+        parts = [
+            f"{key.value}: last read {_at(state.read_at if state else None)}",
+            f"newest headline {_at(newest.get(key))}",
+        ]
+        if spec is None:
+            parts.append("not read any more")
+        else:
+            found = trouble(spec, state, newest.get(key), now)
+            parts.append("ok" if found is None else found.value)
+        if state is not None and state.error is not None:
+            parts.append(f"{state.error.value}: {state.error_note} ({state.failures} in a row)")
+        if state is not None and spec is not None:
+            parts.append(f"next try {_at(state.next_try_at)}")
+        print("; ".join(parts))
+    return 0
+
+
+def _record(row: Row) -> dict[str, object]:
+    return {
+        "id": row.id,
+        "source": row.source.value,
+        "item_key": row.key,
+        "version": row.version,
+        "title": row.title,
+        "summary": row.summary,
+        "link": row.link,
+        "published_at": row.published_at,
+        "received_at": row.received_at,
+        "seen_after": row.seen_after,
+        "live": row.live,
+        "listed_at": row.listed_at,
+        "about": "|".join(a.value for a in row.about),
+        "topic": row.topic.value,
+        "story_id": row.story_id or row.id,
+    }
+
+
+def _export(deps: NewsCliDeps, args: argparse.Namespace) -> int:
+    out: Path = args.out.expanduser()
+    if out.suffix not in (".parquet", ".csv"):
+        return _usage("--out must end in .parquet or .csv")
+    if out.exists():
+        return _usage(f"{out} exists already")
+    rows = deps.store().rows(args.start, args.end)
+    frame = pl.DataFrame([_record(r) for r in rows], schema=_SCHEMA)
+    try:
+        if out.suffix == ".parquet":
+            frame.write_parquet(out)
+        else:
+            frame.write_csv(out)
+    except OSError as exc:
+        print(f"swellchart-data: {out}: {exc.strerror or exc}", file=sys.stderr)
+        return 1
+    print(f"{len(rows)} headline versions written to {out}")
+    return 0
