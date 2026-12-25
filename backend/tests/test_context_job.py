@@ -96,11 +96,16 @@ def test_a_series_long_quiet_is_not_asked_for_more_than_is_served() -> None:
     assert starts(sites, "fapi.binance.com")[0] == millis(NOW - timedelta(days=29, hours=23))
 
 
-def test_old_points_are_pruned_in_the_same_run() -> None:
+def test_what_is_stored_is_kept_however_old() -> None:
     store, sites = MemoryMarketStore(), Sites()
-    store.save(BYBIT, [Point(NOW - timedelta(days=121), 1.0)], NOW)
+    old = Point(NOW - timedelta(days=400), 1.0)
+    for key in (BINANCE, BYBIT, VOLATILITY):
+        store.save(key, [old], NOW)
     job(store, sites).run()
-    assert store.latest(BYBIT, NOW) is None
+    for key in (BINANCE, BYBIT, VOLATILITY):
+        assert old in store.points(key, old.ts)
+    # And the next read still goes only as far back as a first one.
+    assert starts(sites, "www.deribit.com") == [millis(NOW - timedelta(days=120))]
 
 
 def test_a_refused_exchange_is_never_replaced_by_the_other(
