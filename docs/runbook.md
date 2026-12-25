@@ -44,7 +44,7 @@ backtest variables are Railway's, the web app's are Vercel's.
 | `WEB_APP_URL` | worker | no | the web app's address | alerts without links |
 | `HEALTHCHECK_PING_URL` | worker | yes | Healthchecks.io | nobody is told that the worker stopped (**unset today**) |
 | `DATABENTO_API_KEY` | worker | yes | Databento | no CME data |
-| `CALENDAR_CONTACT_EMAIL` | worker | no | an address you choose; sent to www.bls.gov only | BLS refuses the worker: CPI and jobs dates are loaded by hand |
+| `CALENDAR_CONTACT_EMAIL` | worker | no | an address you choose; sent to www.bls.gov only | BLS gets no contact address; if it refuses, CPI and jobs dates are loaded by hand |
 | `BYBIT_KEY_SEAL_PUBLIC_KEY` | API | no | `swellchart-admin bybit keygen` | no Bybit key can be saved. Set the worker's private key first ([README](../README.md#bybit-account)) |
 | `BYBIT_KEY_SEAL_PRIVATE_KEY` | worker, **never the API** | yes | the same pair; keep a copy with the backup passphrase | account sync is off; a lost or mismatched one makes every member paste their key again |
 | `BYBIT_RELAY_ADDRESS`, `_PORT`, `_USER`, `_HOST_KEY` | worker | no | the relay's setup ([README](../README.md#a-relay-with-a-fixed-address)); port and user have defaults | all empty: Bybit is called directly; only some set: account sync is off |
@@ -376,9 +376,9 @@ The archive has no second copy unless you make one.
 
 ## CPI and jobs dates
 
-When the app says the calendar may be out of date, or once BLS has published the next year's schedule, load them:
-`swellchart-data releases load cpi <saved page>` and `load jobs_report <saved page>`
-([README](../README.md#market-context)). The Fed's dates are read by the worker.
+The worker reads them weekly. Only when a site refuses it, or the app says the calendar may be out of date and
+`releases read` does not help, load them by hand: `swellchart-data releases load cpi <saved page>` and
+`load jobs_report <saved page>` ([README](../README.md#market-context)).
 
 ## When something is wrong
 
@@ -390,7 +390,7 @@ The `swellchart-*` commands here work on production as [above](#commands-against
 | **Sealing key lost**, or a wrong one was on the worker | Bybit accounts show `stopped`, reason `sealing_key_changed`, or nothing opens them | `swellchart-admin bybit keygen`, then the new private key on the worker **first**, then the public key on the API, then every member connects their key again ([README](../README.md#bybit-account)). The stored keys cannot be recovered. |
 | **Relay down**, or its server lost | `bybit status` says `relay_down`; the worker's log says why | [README](../README.md#a-relay-with-a-fixed-address), "When it stops working". Server lost: set up a new one there, new variables on the worker, the new address in `WORKER_OUTBOUND_IPS`, and every member binds their key to it at Bybit. |
 | **Bybit `retCode 10006`** ("Too many visits") | worker log | The outgoing address is shared and someone else used up the limit. The poll is tried again within its minute and no bar is lost. Act only if it lasts for hours: redeploy the worker, which may get another address. |
-| **Release calendar may be out of date** (a note on the Context card) | `swellchart-data releases status`; worker log: `release calendar` | `swellchart-data releases read`. A page that answers `refused` (BLS does): save it in a browser and `swellchart-data releases load cpi <file>` or `load jobs_report <file>` ([README](../README.md#market-context)). `changed`: the page's layout moved; paste its table as text, or fix the reader. |
+| **Release calendar may be out of date** (a note on the Context card) | `swellchart-data releases status`; worker log: `release calendar` | `swellchart-data releases read`. A page that answers `refused`: save it in a browser and `swellchart-data releases load cpi <file>` or `load jobs_report <file>` ([README](../README.md#market-context)). `changed`: the page's layout moved; paste its table as text, or fix the reader. |
 | **The long/short ratio is refused or stands still** (the Context card says so) | worker log: `long/short ratio`; `select * from market_metric_source` | `refused` (probably the server's region): Settings › Analysis › Market context, choose the other source; the history starts anew. `unreachable`: it is asked again each hour. `changed`: the answer has another shape; fix the reader in `market_context/sources.py`. The same for `implied volatility` (Deribit), which has no other source. |
 | **Worker silent** | Healthchecks alert; no new log lines | Railway › the worker's deployments and logs; redeploy. Keep **one** replica. Holes of the last 72 h are filled on restart. |
 | **Alerts do not arrive** | Settings › Telegram: the recent alerts and what happened to each | `dropped` or `suppressed` says why (quiet hours, a repeat, an outdated feed message). Not linked: link again. Nothing at all: `TELEGRAM_BOT_TOKEN` on the worker, its log, and no second worker on the same bot. |

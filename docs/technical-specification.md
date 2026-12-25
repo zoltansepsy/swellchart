@@ -93,7 +93,7 @@ Store 1-minute candles as the base and derive every higher timeframe from them, 
 | Long/short account ratio of the BTCUSDT perpetual (after v1) | Binance futures or Bybit, public endpoints | Hourly; the source is one shared setting, never mixed (see Market context). |
 | BTC implied volatility index (after v1) | Deribit, public endpoint | Hourly (see Market context). |
 | News headlines (after v1) | Free RSS and Atom feeds: CoinDesk, The Defiant, Federal Reserve, BEA, SEC, CFTC, Coinbase status | Headline, link, times and the feed's own short summary. Context only (see News). |
-| US release dates: Fed statements, CPI, jobs report | The Federal Reserve's meeting calendar and the BLS schedule pages | Read weekly; BLS refuses automated clients, so its pages can be loaded by hand (see Market context). |
+| US release dates: Fed statements, CPI, jobs report | The Federal Reserve's meeting calendar and the BLS schedule pages | Read weekly; a page can be loaded by hand when a site refuses (see Market context). |
 
 ### Storage
 
@@ -786,6 +786,9 @@ One size limit for the long side of Bitcoin, from 0 to 100% of the account witho
 - **Completed candles only:** the candle that opens on day D counts from D + 1 day, 00:00 UTC. The first result needs 161 candles.
 - **Job:** the worker reads the missing Bitstamp daily candles from 00:01:30 UTC, tries again every 5 minutes, and computes the whole history again when a candle or a setting changed. The first history comes from `swellchart-data backfill`.
 - **Shown** by the chart header of Bitcoin charts and on the Plans screen; out of date when the newest close is more than a day and two hours old.
+- **Strip:** under the daily and weekly Bitcoin chart, three heights (flat, half, full score), switched off in the chart overlays. A daily bar shows what was known when it opened, a weekly bar what was in force at its last day.
+- **On long plans:** one line on a proposed, armed or taken plan when the filter is flat for the day it was made, and on proposed and armed plans today's size limit next to the plan's share of the equity (not when out of date). The plan, its size and its likelihood are unchanged.
+- **Past values** are as computed now, not as shown then: a changed setting or a corrected candle rewrites them.
 - **Alerts:** one Telegram alert, at most one a day, when the published limit changes, to the followers of the BTC wave series or the plan instrument. One switch, held in quiet hours.
 
 ## News (after v1)
@@ -818,8 +821,8 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 
 **US release calendar:** Federal Reserve statements, CPI and the jobs report.
 
-- **Source.** The official schedule pages only, in New York time, stored as UTC. The worker reads each weekly; a refused page is asked again after a week, another failure after a day, and a failure changes nothing stored. BLS refuses automated clients, so its pages can be saved in a browser and loaded with `swellchart-data releases load`.
-- **Changes.** A page read replaces the future dates of the years it lists; past releases stay. A page that is not fully understood, or would remove at least two more coming dates than it adds, stores nothing (a saved page: unless loaded with `--allow-removals`).
+- **Source.** The official schedule pages only, in New York time, stored as UTC. The worker reads each weekly; a refused page is asked again after a week, another failure after a day, and a failure changes nothing stored. When a site refuses, its page can be saved in a browser and loaded with `swellchart-data releases load`.
+- **Changes.** A page read replaces the future dates of the years it lists; past releases stay. A page that is not fully understood, or would remove at least two more coming dates than it adds, in total or in any one year, stores nothing (a saved page: unless loaded with `--allow-removals`).
 - **May be out of date** when an event was never read, has no future date, or was last read longer ago than the shared setting allows; dates from a saved page, when they reach less than 45 days ahead or were loaded over 200 days ago. The card says so, and so does the chart's chip.
 - **Warning window**, shared, 2 hours before to 1 hour after: "moves are larger than usual around releases". It is shown on open plans and added to alerts about the market or an open position.
 - **Shown** in a Context card in the market panel, a chip in the chart's legend when a release is within a day, and marks on the chart (15m to 1d; switched per browser; left out when zoomed so far out that they would crowd).
