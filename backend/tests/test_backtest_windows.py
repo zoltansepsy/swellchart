@@ -9,7 +9,14 @@ from typing import Any
 
 import pytest
 
-from swellchart.backtest.windows import build_report, calls_of, figures, main, report_text
+from swellchart.backtest.windows import (
+    build_report,
+    calls_of,
+    figures,
+    main,
+    report_text,
+    waves_of,
+)
 
 T0 = datetime(2020, 1, 1, tzinfo=UTC)
 DAY = timedelta(days=1)
@@ -66,9 +73,9 @@ def test_a_wave_is_one_call_and_ends_where_a_later_count_names_the_next() -> Non
     assert fourth.ended is None  # wave 4 of the later count: nobody named its end
     out = figures([call, fourth])
     assert (out["windows"], out["ended"]) == (2, 1)
-    assert out["inside"] == 1.0
+    assert out["groups"]["all"]["inside"] == 1.0
     # A window as wide from the call's bar (day 18 to 28) holds day 25 too.
-    assert out["inside_from_call"] == 1.0
+    assert out["groups"]["all"]["inside_from_call"] == 1.0
     assert out["median_width_weeks"] == pytest.approx(10 / 7)
     assert out["median_width_of_related"] == pytest.approx(1.0)
     assert out["ended_before_call"] == 0.0
@@ -79,8 +86,8 @@ def test_an_end_outside_the_window_and_a_window_already_over() -> None:
     late = count([0, 10, 14, 45, 50], [100, 120, 110, 150, 140])
     (call, _) = calls_of([close(40, WAVE3), close(51, late)])
     out = figures([call])
-    assert out["inside"] == 0.0
-    assert out["inside_from_call"] == 1.0  # day 40 to 50
+    assert out["groups"]["all"]["inside"] == 0.0
+    assert out["groups"]["all"]["inside_from_call"] == 1.0  # day 40 to 50
     assert out["window_over_at_call"] == 1.0
 
 
@@ -175,3 +182,87 @@ def test_the_command_writes_the_report(tmp_path: Path) -> None:
     out = tmp_path / "report.json"
     assert main([str(folder), "--json", str(out)]) == 0
     assert json.loads(out.read_text())["total"]["ended"] == 1
+
+
+def test_a_wave_votes_once_however_many_counts_call_it() -> None:
+    # Two counts that differ only in where wave 1 began, both in wave 3 from day 14.
+    worse = count([2, 10, 14, 18], [101, 120, 110, 130], rank=2)
+    calls = calls_of([close(18, worse, WAVE3), close(31, NAMED)])
+    assert len(calls) == 3  # and wave 4 of the later count
+    (vote,) = waves_of([c for c in calls if c.start == T0 + 14 * DAY])
+    assert vote.rank == 1
+    out = figures([c for c in calls if c.start == T0 + 14 * DAY])
+    assert (out["windows"], out["ended"]) == (1, 1)
+    assert (out["count_windows"], out["count_ended"]) == (2, 1)
+    # The first call beats a better rank that came later.
+    (first, *_) = waves_of(calls_of([close(17, worse), close(18, WAVE3)]))
+    assert first.rank == 2
+
+
+def test_a_wave_still_in_progress_after_its_window_is_a_certain_miss() -> None:
+    later = count([0, 10, 14, 40], [100, 120, 110, 160])
+    calls = calls_of([close(18, WAVE3), close(35, later), close(41, later)])
+    out = figures(calls)
+    assert (out["ended"], out["certain_misses"], out["misses_far_past"]) == (0, 1, 1)
+    assert out["inside_with_misses"] == 0.0
+    # Shown in progress only until inside the window: nothing is known.
+    assert figures(calls_of([close(18, WAVE3), close(25, WAVE3)]))["certain_misses"] == 0
+
+
+def test_the_groups_leave_out_calls_that_were_no_forecast() -> None:
+    def shares(day: int, later: dict[str, Any]) -> list[int]:
+        out = figures(calls_of([close(day, WAVE3), close(51, later)])[:1])
+        return [out["groups"][k]["n"] for k in ("all", "fair", "before_open")]
+
+    assert shares(18, NAMED) == [1, 1, 1]  # the window opens on day 20
+    assert shares(22, NAMED) == [1, 1, 0]  # open already
+    assert shares(26, NAMED) == [1, 0, 0]  # the wave had ended on day 25
+    over = count([0, 10, 14, 45, 50], [100, 120, 110, 150, 140])
+    assert shares(40, over) == [1, 0, 0]  # the window was over on day 30
+
+
+def test_an_end_named_differently_later_is_counted() -> None:
+    again = count([0, 10, 14, 40, 45], [100, 120, 110, 170, 140])
+    out = figures(calls_of([close(18, WAVE3), close(31, NAMED), close(46, again)])[:1])
+    assert out["revised_ends"] == 1
+    assert out["groups"]["all"]["inside"] == 1.0  # by the first name
+    assert out["inside_by_last_end"] == 0.0
+
+
+def test_a_weekly_correction_is_read_on_the_log_scale() -> None:
+    # A rise from 10 to 1000. The fall to 500 is 15% of it on the log scale and 51% in plain
+    # prices: only in plain prices a correction had started before the first recovery.
+    pattern = count(
+        [0, 10, 14, 25, 30, 40],
+        [10, 100, 50, 500, 300, 1000],
+        in_progress=False,
+        correction={"extreme": [at(44), 500.0, "low", None], "a": None, "b": None},
+    )
+
+    def ended(tf: str) -> datetime | None:
+        rows = [close(40, high=1000, low=990), close(41, pattern, high=990, low=950)]
+        rows += [close(42, high=900, low=500), close(43, high=950, low=800)]
+        rows += [close(44, high=850, low=200), close(45, high=950, low=800)]
+        (call,) = calls_of([{**r, "tf": tf} for r in rows])
+        return call.ended
+
+    assert ended("1d") == T0 + 42 * DAY
+    assert ended("1w") == T0 + 44 * DAY
+
+
+def test_a_missing_year_is_refused(tmp_path: Path) -> None:
+    folder = write(tmp_path / "gap", [close(18, WAVE3)], start="2020-01-01")
+    raw = json.loads((folder / "a.json").read_text())
+    (folder / "b.json").write_text(json.dumps({**raw, "start": "2022-01-01", "end": "2023-01-01"}))
+    with pytest.raises(ValueError, match="2021"):
+        build_report(folder)
+
+
+def test_a_wave_has_ended_once_any_of_its_counts_is_told_so() -> None:
+    # The first call's count is gone before anyone names the next wave; its sibling is not.
+    other = count([2, 10, 14, 18], [101, 120, 110, 130])
+    named = count([2, 10, 14, 25, 30], [101, 120, 110, 150, 140])
+    calls = calls_of([close(18, WAVE3), close(19, other), close(31, named)])
+    out = figures([c for c in calls if c.start == T0 + 14 * DAY])
+    assert (out["windows"], out["ended"]) == (1, 1)
+    assert (out["count_windows"], out["count_ended"]) == (2, 1)
