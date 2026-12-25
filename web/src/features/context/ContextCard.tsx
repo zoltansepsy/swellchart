@@ -66,7 +66,11 @@ function Body() {
 /** What surrounds the market, beside the analysis and never part of it. */
 export function ContextCard() {
   return (
-    <section aria-label="Context" className="flex flex-col gap-1 border-b p-2 last:border-b-0">
+    <section
+      aria-label="Context"
+      data-context-card
+      className="flex flex-col gap-1 border-b p-2 last:border-b-0"
+    >
       <h2 className="px-1 text-xs text-muted-foreground">Context</h2>
       <div className="flex flex-col gap-1 px-1">
         <p className="text-xs text-muted-foreground">Context, not a signal.</p>
