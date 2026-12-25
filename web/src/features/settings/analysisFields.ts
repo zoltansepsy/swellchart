@@ -683,6 +683,46 @@ export const ANALYSIS_PAGES: FormPage[] = [
           },
         ],
       },
+      {
+        title: 'Market readings',
+        description: 'The last 30 days are what a reading is compared with.',
+        fields: [
+          {
+            path: 'context.ratio_source',
+            label: 'Long/short accounts from',
+            help: 'BTCUSDT perpetual. The two exchanges are never mixed: each has its own history.',
+            kind: 'select',
+            options: [
+              { value: 'binance', label: 'Binance' },
+              { value: 'bybit', label: 'Bybit' },
+            ],
+          },
+          {
+            path: 'context.crowded_spread',
+            label: 'Crowded from',
+            help: 'Standard deviations from the 30-day mean.',
+            kind: 'number',
+            gt: 0,
+            le: 5,
+          },
+          {
+            path: 'context.calm_below',
+            label: 'Calm at or below',
+            help: 'Implied volatility as a share of its 30-day mean.',
+            kind: 'percent',
+            gt: 0,
+            lt: 1,
+          },
+          {
+            path: 'context.tense_above',
+            label: 'Tense at or above',
+            help: 'Implied volatility as a share of its 30-day mean.',
+            kind: 'percent',
+            gt: 1,
+            le: 5,
+          },
+        ],
+      },
     ],
   },
   {

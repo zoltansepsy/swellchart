@@ -216,8 +216,18 @@ site; an official publisher also to `OFFICIAL` there). **Removing one:** delete 
 
 ## Market context
 
-Context beside the analysis, never a signal: no count, plan or back-test reads it. So far that is the
-US release calendar: Federal Reserve statements, CPI and the jobs report, read from the official
+Context beside the analysis, never a signal: no count, plan or back-test reads it. It has crowd
+positioning, implied volatility and the US release calendar.
+
+Every hour (minute 4), and at start, the worker reads two public endpoints without a key: the account
+long/short ratio of the BTCUSDT perpetual, from Binance or Bybit (Settings › Analysis › Market
+context), and Deribit's BTC volatility index. Each is compared with its last 30 days ("crowded
+long", "tense"), shown in the Context card (and, on Bitcoin charts, in the legend's chip) and served
+at `GET /market-context`; 120 days are kept. If
+the chosen exchange refuses the server, the card and the worker's log say so, and an admin chooses
+the other one; the app never switches or mixes them by itself.
+
+The release calendar holds Federal Reserve statements, CPI and the jobs report, read from the official
 schedule pages and shown in a Context card beside the chart, as marks on the chart, on open plans and
 in alerts while a release is close (`context.warn_before_minutes`, `warn_after_minutes` in Settings ›
 Analysis), and served at `GET /releases`.
@@ -241,9 +251,10 @@ sends that address to BLS, which asks automated clients for a contact. After loa
 again when the app says the calendar may be out of date (under 45 days of dates are left, or the load
 is over 200 days old).
 
-In production, apply `20261225000400_release_calendar.sql` before deploying. Until then the calendar
-endpoint and the worker's release jobs fail. `test_release_store_pg.py` needs
-`SWELLCHART_TEST_DATABASE_URL`. No test calls the sites.
+In production, apply `20261225000400_release_calendar.sql` and `20261225000401_market_context.sql`
+before deploying. Until then the context endpoints and the worker's context jobs fail.
+`test_release_store_pg.py` and `test_context_store_pg.py` need `SWELLCHART_TEST_DATABASE_URL`. No test
+calls the sites.
 
 
 ## Telegram alerts
@@ -1089,7 +1100,7 @@ and states, the gap ledger, statistics, inspector and gap overlays,
 the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip, the copilot panel,
 the backtests, their reports, calibration, the calibrated figures, the Bybit account screen and the confirming of its trades,
 its positions on the chart, the position box and warnings of a plan, the equity source, the road maps screen,
-their details and form, the road map on the chart, the engine's view of a road map stage, the context card and the releases on the chart, the news screen and drawer tab, the news marks and their card), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+their details and form, the road map on the chart, the engine's view of a road map stage, the context card, the releases and the readings on the chart, the news screen and drawer tab, the news marks and their card), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:
