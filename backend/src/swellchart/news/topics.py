@@ -1,5 +1,6 @@
 """Which headlines are relevant, and their coarse topic: word lists, on the title alone. Starting
-values, so that they can be read and checked. A change applies to new headlines only."""
+values, so that they can be read and checked. A change applies to new headlines, and to stored ones
+after `swellchart-data news relabel`."""
 
 from __future__ import annotations
 
@@ -69,24 +70,28 @@ BEA = _rule(
 # Words that make a hack a crypto one, on a crypto site.
 CHAIN = _rule(
     "chain",
-    r"(?i)\b(?:bridges?|chain|on-?chain|tokens?|wallets?|protocol|dao|dex|mainnet|validators?"
+    r"(?i)\b(?:bridges?|blockchains?|on-?chain|tokens?|wallets?|protocol|dao|dex|mainnet|validators?"
     r"|layer[ -]?2|smart contracts?|withdrawals?|tron|solana|cardano)\b",
     "the machinery of crypto",
 )
 POWELL = _rule(
     "fed_chair",
-    r"\bFed Chair\b|\bChair Powell\b"
-    r"|\bPowell(?:'s)? (?:says|said|signals|warns|speaks|testifies|remarks|speech)\b",
+    r"\bFed Chair\b|\bChair Powell\b",
     "the chair of the Federal Reserve",
 )
-PRICES = _rule("us_prices", r"\b(?:CPI|PPI|[Cc]ore PCE|[Nn]on-?farm [Pp]ayrolls)\b", "US releases")
+PRICES = _rule(
+    "us_prices",
+    r"\b(?:(?:CPI|PPI)(?! (?:Aerostructures|Card|Corp|Group|Holdings|Inc)\b)"
+    r"|[Cc]ore PCE|[Nn]on-?farm [Pp]ayrolls)\b",
+    "US releases",
+)
 ABROAD = _rule(
     "abroad",
     r"\b(?:Japan(?:ese)?|Tokyo|China|Chinese|UK|U\.K\.|Britain|British|Euro(?:pe|pean|zone)?"
     r"|[Ee]uro[ -](?:area|zone)|German[y]?|French|France|Italy|Italian|Spain|Spanish"
     r"|Canada|Canadian|India(?:n)?|Australia(?:n)?|New Zealand|Swiss|Switzerland|Korea(?:n)?"
     r"|Brazil(?:ian)?|Mexic\w+|Turk\w+|Argentin\w+|Russia(?:n)?|Sweden|Swedish"
-    r"|Norway|Norwegian)\b",
+    r"|Norway|Norwegian|Nigeria(?:n)?|Hong Kong|Singapore|Türkiye|South Africa(?:n)?)\b",
     "another country",
 )
 NOT_POLICY = _rule(
