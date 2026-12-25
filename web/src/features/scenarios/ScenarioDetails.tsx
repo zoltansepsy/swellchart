@@ -184,7 +184,7 @@ export function ScenarioDetails({ id }: { id: string }) {
               </p>
               {s.time_windows && (
                 <p className="text-xs text-muted-foreground">
-                  {t.window ? windowText(t.window, s.degree) : NO_WINDOW}
+                  {t.window ? windowText(t.window, s.degree, s.timeframe) : NO_WINDOW}
                 </p>
               )}
             </div>
