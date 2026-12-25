@@ -21,6 +21,9 @@ export type AlertType =
   | 'account_margin_mode'
   | 'position_no_stop'
   | 'position_near_liquidation'
+  | 'road_map_zone'
+  | 'road_map_stage_done'
+  | 'road_map_cancelled'
 
 export type AlertStatus = 'pending' | 'sending' | 'sent' | 'suppressed' | 'failed' | 'expired'
 
