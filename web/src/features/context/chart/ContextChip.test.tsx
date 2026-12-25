@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -39,13 +39,19 @@ describe('ContextChip', () => {
     expect(screen.queryByText('Calendar may be out of date')).toBeNull()
   })
 
-  it('scrolls the card into view', async () => {
+  it.each([
+    ['watchlist', 1],
+    ['closed', 0],
+    ['details', 0],
+  ] as const)('scrolls the card only in a panel open on its tab: %s', async (sidePanel, times) => {
     const card = document.body.appendChild(document.createElement('section'))
     card.dataset.contextCard = ''
     card.scrollIntoView = vi.fn()
     show(dueSoonReleases, 'tablet')
+    useUi.setState({ sidePanel })
     await userEvent.click(screen.getByRole('button'))
-    await waitFor(() => expect(card.scrollIntoView).toHaveBeenCalled())
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(card.scrollIntoView).toHaveBeenCalledTimes(times)
     card.remove()
   })
 

@@ -5,8 +5,8 @@
     uv run swellchart-data releases load EVENT FILE            # a page saved in a browser, or its
                                                                # table as text; "-" reads stdin
 
-`load` refuses a page that would remove at least two more coming dates than it adds, unless
-`--allow-removals` is given.
+`load` refuses a page that would remove at least two more coming dates than it adds, in total or in
+any one year, unless `--allow-removals` is given.
 
 EVENT is fomc_statement, cpi or jobs_report. Exit codes: 0 done, 1 a page or file could not be
 read, 2 usage.
@@ -30,6 +30,9 @@ from swellchart.releases.pages import NEW_YORK
 from swellchart.releases.store import ReadResult, ReleaseStore, get_release_store
 
 NEXT_SHOWN = 4
+PASTE = (
+    "Paste the page's heading and its table as text, correct the row if one is named, and load that"
+)
 
 
 @dataclass
@@ -148,7 +151,12 @@ def _read(deps: ReleasesCliDeps, only: ReleaseEvent | None) -> int:
     return 1 if failed or len(results) < wanted else 0
 
 
+def _advise(event: ReleaseEvent, url: str, what: str) -> None:
+    print(f"{what}. The {NAMES[event]} page: {url}", file=sys.stderr)
+
+
 def _load(deps: ReleasesCliDeps, event: ReleaseEvent, path: str, allow_removals: bool) -> int:
+    source = next(s for s in SOURCES if s.event is event)
     try:
         if path == "-":
             body = sys.stdin.buffer.read(MAX_BYTES + 1)
@@ -160,22 +168,40 @@ def _load(deps: ReleasesCliDeps, event: ReleaseEvent, path: str, allow_removals:
         return 1
     if len(body) > MAX_BYTES:
         print(f"swellchart-data: {path} is over {MAX_BYTES:,} bytes", file=sys.stderr)
+        _advise(event, source.url, "Save only the page's heading and table, and load that")
         return 1
     now = deps.clock()
-    source = next(s for s in SOURCES if s.event is event)
+    text = body.decode("utf-8", errors="replace")
     try:
-        releases = source.parse(body.decode("utf-8", errors="replace"), now)
+        releases = source.parse(text, now)
     except CalendarError as exc:
         print(
             f"swellchart-data: {path} is not the {event.value} calendar: {exc.detail}",
             file=sys.stderr,
         )
+        _advise(
+            event,
+            source.url,
+            PASTE
+            if event is not ReleaseEvent.FOMC_STATEMENT
+            else "Save the whole page again and load that",
+        )
+        return 1
+    if unread := source.unread(text):
+        print(
+            f"swellchart-data: not loaded: {path} has {len(unread)} dates with a time that were "
+            "not understood, the first in:",
+            file=sys.stderr,
+        )
+        print(f"  {unread[0]!r}", file=sys.stderr)
+        _advise(event, source.url, PASTE)
         return 1
     if not any(r.ts > now for r in releases):
         print(
             f"swellchart-data: not loaded: {path} lists no date after today (an old page?)",
             file=sys.stderr,
         )
+        _advise(event, source.url, "Save the page as it is now and load that")
         return 1
     try:
         result = deps.store.save_read(
@@ -189,8 +215,10 @@ def _load(deps: ReleasesCliDeps, event: ReleaseEvent, path: str, allow_removals:
         )
         for r in exc.removed:
             print(f"  {_when(r)}", file=sys.stderr)
-        print("If that is right, run it again with --allow-removals.", file=sys.stderr)
+        _advise(event, source.url, "If that is right, run it again with --allow-removals")
         return 1
+    for near in source.undated(text):
+        print(f"warning: a date without a time was not stored: {near!r}", file=sys.stderr)
     _report(event, result)
     print("loaded")
     return 0

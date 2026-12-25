@@ -21,6 +21,7 @@ import {
   priceRange,
   spotLabel,
 } from '@/features/plans/format'
+import { notEnded } from '@/features/plans/filters'
 import { lineView } from '@/features/plans/line'
 import {
   CounterTrendBadge,
@@ -39,6 +40,8 @@ import { CalibratedText } from '@/features/scenarios/Calibrated'
 import { likelihoodText, patternName } from '@/features/scenarios/format'
 import { formatBasis } from '@/features/scenarios/notation'
 import { WaveText } from '@/features/scenarios/WaveText'
+import { PlanSizeHint } from '@/features/trend/PlanSizeHint'
+import { PlanTrendNote } from '@/features/trend/PlanTrendNote'
 import { formatClock, formatPrice } from '@/lib/format'
 import { SETUP_NAMES, type Plan } from '@/lib/plans'
 import { cn } from '@/lib/utils'
@@ -180,7 +183,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
         </Button>
       </div>
 
-      {scenario.calibrated && ['proposed', 'armed', 'taken'].includes(plan.status) && (
+      {scenario.calibrated && notEnded(plan.status) && (
         <p className="text-xs text-muted-foreground">
           <CalibratedText figure={scenario.calibrated} />
         </p>
@@ -259,6 +262,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
             <span className="price">
               {formatQty(sizing.qty, plan.instrument)} · {formatUsd(sizing.notional_usd)} notional
             </span>
+            <PlanSizeHint plan={plan} />
           </Row>
           <Row label="Leverage">
             <span className="price">
@@ -304,8 +308,10 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
         </dl>
       </div>
 
-      {['proposed', 'armed', 'taken'].includes(plan.status) && <ReleaseWarning />}
+      {notEnded(plan.status) && <ReleaseWarning />}
       <PlanWarnings plan={plan} />
+
+      <PlanTrendNote plan={plan} />
 
       <PlanMatch planId={plan.id} />
 
