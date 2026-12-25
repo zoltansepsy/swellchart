@@ -88,6 +88,22 @@ describe('what the engine says next to the active stage', () => {
     ).toBeInTheDocument()
   })
 
+  it.each([roadMaps.done, roadMaps.cancelled])(
+    'has nothing to compare on a $status road map',
+    async (map) => {
+      const calls = fakeApi({ 'GET /road-maps': [200, roadMapList([map])] })
+      render(
+        <Providers>
+          <RoadMapDetails id="1" />
+        </Providers>,
+      )
+
+      expect(await screen.findByRole('list', { name: 'Stages' })).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'Engine' })).not.toBeInTheDocument()
+      expect(calls.some((c) => c.path.includes('agreement'))).toBe(false)
+    },
+  )
+
   it('shows an error with a way to try again', async () => {
     serve([500, { detail: 'Down' }])
     const engine = await details()

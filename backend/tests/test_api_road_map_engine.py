@@ -23,13 +23,14 @@ from swellchart.domain import (
     Timeframe,
 )
 from swellchart.gaps.read_store import get_gap_reader
+from swellchart.roadmap.model import MinuteBar
 from swellchart.roadmap.store import MemoryRoadMapStore, get_road_map_store
 from swellchart.swings.model import Pivot
 from swellchart.swings.store import MemoryPivotStore, get_pivot_store
 from swellchart.waves.nest_store import MemoryNestReader, get_nest_reader
 from swellchart.waves.position import Zone
 from swellchart.waves.store import MemoryScenarioStore, get_scenario_store
-from tests.conftest import Headers
+from tests.conftest import ADMIN_ID, Headers
 from tests.data_fakes import BINANCE, BYBIT, CME_BTC, CME_ES, MemoryCandleStore, minute_bars
 from tests.gap_read_fakes import MemoryGapReader, gap_row
 from tests.nest_fakes import seed_set, snap
@@ -214,9 +215,24 @@ def test_an_instrument_that_is_not_analysed(
     assert got["stage"] is not None
 
 
-def test_a_finished_or_cancelled_map_compares_nothing(
-    client: TestClient, admin: Headers, world: None
+def test_a_cancelled_map_compares_nothing(
+    client: TestClient, admin: Headers, maps: MemoryRoadMapStore, world: None
 ) -> None:
+    body = {
+        "name": "Crash",
+        "instrument": KEY,
+        "stages": [{"direction": "down", "low": 31_000, "high": 33_000, "cancel_above": 45_000}],
+    }
+    made = client.post(f"/road-maps?key={uuid4()}", json=body, headers=admin).json()
+    minute = NOW + timedelta(minutes=1)
+    maps.advance(ADMIN_ID, made["id"], [MinuteBar(minute, 46_000, 46_000, 46_000)], minute)
+
+    got = agreement(client, admin, made["id"])
+
+    assert (got["status"], got["stage"], got["timeframes"]) == ("cancelled", None, [])
+
+
+def test_a_finished_map_compares_nothing(client: TestClient, admin: Headers, world: None) -> None:
     done = make(client, admin)
     client.put(f"/road-maps/{done}/stage", json={"stage": 2}, headers=admin)
     got = agreement(client, admin, done)
