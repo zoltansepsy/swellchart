@@ -867,7 +867,7 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | Invalidation trigger | Shared | Trade through | Option: close beyond |
 | Price scale | Shared | Log for Primary degree and above on 1d/1w; linear below |  |
 | Timeframes | Shared | 1w, 1d, 4h, 1h, 15m |  |
-| Wave-analysis series for BTC | Shared | Binance BTCUSDT spot, Bitstamp daily before Aug 2017 |  |
+| Wave-analysis series for BTC | Shared | Binance BTCUSDT spot; on 1d and 1w, Bitstamp before Binance's first bar and in place of that partial one (Aug 2017) |  |
 | Plan instrument | Shared | Bybit BTCUSDT perpetual |  |
 | Equity source | Personal | Manual | Option from M9: Bybit account equity |
 | Gap markets | Shared | CME BTC, ES, NQ, GC, CL | ETH and SOL later |

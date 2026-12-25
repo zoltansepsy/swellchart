@@ -162,3 +162,36 @@ def test_history_before_the_first_bar_ignores_bitstamp_bars_after_as_of() -> Non
         bar_close(BINANCE.key, Timeframe.D1, datetime(2026, 12, 2, tzinfo=UTC))
     )
     assert [t.day for t in data.bars["ts_open"].to_list()] == [28, 29, 30, 1]
+
+
+@pytest.mark.parametrize(
+    ("after", "expected"),
+    [
+        # Before the series' first bar (Dec 3): history, then the series, as in a full read.
+        (30, [(1, 50.0), (2, 50.0), (3, 50.0), (4, 100.0), (5, 100.0), (6, 100.0)]),
+        # Exactly the bar before the first one.
+        (2, [(3, 50.0), (4, 100.0), (5, 100.0), (6, 100.0)]),
+        # The first bar itself and later ones: the series' own bars only.
+        (3, [(4, 100.0), (5, 100.0), (6, 100.0)]),
+        (4, [(5, 100.0), (6, 100.0)]),
+        (6, []),
+    ],
+)
+def test_after_takes_history_only_before_the_series_first_stored_bar(
+    after: int, expected: list[tuple[int, float]]
+) -> None:
+    store = btc_store()
+    with store.session() as s:  # Bitstamp goes on past the series' newest bar
+        s.upsert(BITSTAMP.id, Timeframe.D1, daily(datetime(2026, 12, 6, tzinfo=UTC), 2, 50.0))
+    month = 11 if after > 20 else 12
+    bars = load_closed_bars(
+        store,
+        BINANCE.key,
+        Timeframe.D1,
+        datetime(2026, 12, 9, tzinfo=UTC),
+        AnalysisSettings().data,
+        lookback=None,
+        after=datetime(2026, month, after, tzinfo=UTC),
+    ).bars
+    got = [(t.day, o) for t, o in bars.select("ts_open", "o").iter_rows()]
+    assert got == expected
