@@ -99,6 +99,7 @@ def test_the_worker_registers_the_brief_with_alerts(monkeypatch: pytest.MonkeyPa
         "load_analysis_settings",
         "quiet_lane_skips",
         "register_alert_jobs",
+        "add_road_map_job",
         "start_bot_thread",
         "heartbeat",
     ):
