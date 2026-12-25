@@ -8,6 +8,7 @@ import { queryKeys } from '@/lib/queryKeys'
 import type { Releases } from '@/lib/releases'
 import { useUi } from '@/stores/ui'
 import { resetStores } from '@/test/fixtures'
+import { markedMarketContext } from '@/test/marketContextFixtures'
 import { Providers } from '@/test/Providers'
 import { dueSoonReleases, outOfDateReleases, quietReleases } from '@/test/releaseFixtures'
 
@@ -37,6 +38,31 @@ describe('ContextChip', () => {
     show({ ...dueSoonReleases, sources: outOfDateReleases.sources }, 'desktop')
     expect(screen.getByText('CPI in 40 minutes')).toBeInTheDocument()
     expect(screen.queryByText('Calendar may be out of date')).toBeNull()
+  })
+
+  it('puts the readings that are not normal before the release', () => {
+    useUi.setState({ layoutMode: 'phone' })
+    render(
+      <Providers
+        seed={(c) => {
+          c.setQueryData(queryKeys.releases, dueSoonReleases)
+          c.setQueryData(queryKeys.marketContext, markedMarketContext)
+        }}
+      >
+        <ContextChip />
+      </Providers>,
+    )
+    expect(screen.getByRole('button')).toHaveTextContent('Crowded long · Tense · CPI in 40 minutes')
+  })
+
+  it('shows the readings alone when no release is near', () => {
+    useUi.setState({ layoutMode: 'phone' })
+    render(
+      <Providers seed={(c) => c.setQueryData(queryKeys.marketContext, markedMarketContext)}>
+        <ContextChip />
+      </Providers>,
+    )
+    expect(screen.getByRole('button')).toHaveTextContent(/^Crowded long · Tense$/)
   })
 
   it('scrolls the card into view', async () => {

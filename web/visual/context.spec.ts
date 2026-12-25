@@ -19,15 +19,19 @@ const text = (pattern: RegExp) => async (page: Page) => {
 
 const SHOTS: Shot[] = [
   { story: 'context-card--default', viewport: 'phone', ready: card },
+  { story: 'context-card--crowded-and-tense', viewport: 'phone', ready: card },
+  { story: 'context-card--no-history', viewport: 'phone', ready: card },
+  { story: 'context-card--refused', viewport: 'phone', ready: card },
   { story: 'context-card--due-soon', viewport: 'phone', ready: card },
   { story: 'context-card--out-of-date', viewport: 'phone', ready: card },
   { story: 'context-card--never-read', viewport: 'phone', ready: card },
   { story: 'context-card--loading', viewport: 'phone', ready: card },
-  { story: 'context-card--failed', viewport: 'phone', ready: text(/not available/) },
+  { story: 'context-card--failed', viewport: 'phone', ready: text(/calendar is not available/) },
   { story: 'context-card--warning', viewport: 'phone', ready: text(/moves are larger/) },
   { story: 'chart-releases--hourly', viewport: 'desktop', ready: 'chart' },
   { story: 'chart-releases--daily', viewport: 'desktop', ready: 'chart' },
   { story: 'chart-releases--phone', viewport: 'phone', ready: 'chart' },
+  { story: 'chart-releases--phone-with-readings', viewport: 'phone', ready: 'chart' },
 ]
 
 for (const { story, viewport, ready } of SHOTS) {

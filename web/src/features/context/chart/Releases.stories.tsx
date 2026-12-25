@@ -6,6 +6,7 @@ import { useUi } from '@/stores/ui'
 import { candlesState, fixtureBars } from '@/test/candles'
 import { ChartStory } from '@/test/ChartHarness'
 import { resetStores } from '@/test/fixtures'
+import { markedMarketContext } from '@/test/marketContextFixtures'
 import { Providers } from '@/test/Providers'
 import { dueSoonReleases } from '@/test/releaseFixtures'
 import preview from '../../../../.storybook/preview'
@@ -16,9 +17,14 @@ const BARS = {
   '1d': fixtureBars({ count: 400, tf: '1d' }),
 }
 
-function Story({ timeframe }: { timeframe: keyof typeof BARS }) {
+function Story({ timeframe, marked }: { timeframe: keyof typeof BARS; marked?: boolean }) {
   return (
-    <Providers seed={(c) => c.setQueryData(queryKeys.releases, dueSoonReleases)}>
+    <Providers
+      seed={(c) => {
+        c.setQueryData(queryKeys.releases, dueSoonReleases)
+        if (marked) c.setQueryData(queryKeys.marketContext, markedMarketContext)
+      }}
+    >
       <ChartStory
         timeframe={timeframe}
         candles={candlesState(BARS[timeframe])}
@@ -55,4 +61,10 @@ export const Daily = meta.story({
 export const Phone = meta.story({
   beforeEach: setup('1h', 'phone'),
   render: () => <Story timeframe="1h" />,
+})
+
+/** The readings that are not normal, before the release, in the legend. */
+export const PhoneWithReadings = meta.story({
+  beforeEach: setup('1h', 'phone'),
+  render: () => <Story timeframe="1h" marked />,
 })
