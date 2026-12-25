@@ -482,6 +482,8 @@ SHARED_TABLES: frozenset[str] = frozenset(
         "instrument",
         "perp_quote",
         "pivot",
+        "release_event",
+        "release_source",
         "risk_tier",
         "scenario",
         "scenario_event",
