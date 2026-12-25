@@ -265,3 +265,11 @@ def test_cme_products_and_delay() -> None:
 def test_a_stored_minimum_likelihood_survives_the_new_default() -> None:
     stored = UserSettings.from_overrides({"risk": {"min_relative_confidence": 0.35}})
     assert stored.risk.min_relative_confidence == 0.35
+
+
+def test_move_on_retrace_is_off_by_default() -> None:
+    assert WaveSettings().move_on_retrace == 0.0
+    assert WaveSettings(move_on_retrace=0.9).move_on_retrace == 0.9
+    for bad in (-0.01, 0.91):
+        with pytest.raises(ValidationError):
+            WaveSettings(move_on_retrace=bad)

@@ -186,6 +186,9 @@ class WaveSettings(_Section):
     combinations: bool = False
     # Beam width of each of those families, next to beam_width for impulses, zigzags and flats.
     pattern_beam_width: int = Field(default=50, ge=1)  # calibrate
+    # A wave in progress counts as ended once price took back this share of it and its finished
+    # reading is valid (#104). 0: off, waves stay in progress as before.
+    move_on_retrace: float = Field(default=0.0, ge=0, le=0.9)
 
 
 class GapSettings(_Section):

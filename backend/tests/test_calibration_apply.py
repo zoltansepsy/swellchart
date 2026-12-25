@@ -232,3 +232,18 @@ def test_weights_edited_by_hand_need_keep_weights(run: SyntheticRun, fit: FitRow
     assert row.curves is None
     assert row.weights_after == {Guideline.VOLUME: 0.5}
     assert settings_of(store).waves.guideline_weights == {Guideline.VOLUME: 0.5}
+
+
+def test_a_fit_from_before_a_setting_stays_in_force_while_it_is_off(
+    run: SyntheticRun, fit: FitRow
+) -> None:
+    store = store_for(run, fit)
+    row = apply(store, weights=False)
+    assert row.fitted_on is not None
+    assert "move_on_retrace" not in row.fitted_on.context["waves"]
+    change(store, "waves", "move_on_retrace", 0.0)
+    assert stale_reasons(row, settings_of(store), ENGINE_VERSION) == []
+    change(store, "waves", "move_on_retrace", 0.382)
+    assert stale_reasons(row, settings_of(store), ENGINE_VERSION) == [
+        "waves.move_on_retrace: None → 0.382"
+    ]

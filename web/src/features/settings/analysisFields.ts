@@ -119,6 +119,15 @@ export const ANALYSIS_PAGES: FormPage[] = [
             unit: 's',
             gt: 0,
           },
+          {
+            path: 'waves.move_on_retrace',
+            label: 'Move on after a retrace of',
+            help: 'A wave taken back by this share counts as ended when its finished reading is valid. 0 is off.',
+            kind: 'number',
+            ge: 0,
+            le: 0.9,
+            calibrate: true,
+          },
         ],
       },
       {

@@ -16,7 +16,7 @@ from swellchart.calibration.tune import canonical
 from swellchart.data.timeframes import ORDER
 from swellchart.domain import CalibrationKind, FitStatus, Guideline, Timeframe
 from swellchart.settings import AnalysisSettings
-from swellchart.waves.step import settings_hash
+from swellchart.waves.step import settings_hash, wave_content
 
 
 class CalibrationConflict(Exception):  # noqa: N818
@@ -28,7 +28,7 @@ def analysis_context(settings: AnalysisSettings) -> dict[str, Any]:
     data = settings.model_dump(mode="json")
     gaps = data["gaps"]
     return {
-        "waves": data["waves"],
+        "waves": wave_content(settings.waves),
         "swings": data["swings"],
         "lookback": data["data"]["analysis_lookback_bars"],
         "timeframes": data["data"]["timeframes"],
