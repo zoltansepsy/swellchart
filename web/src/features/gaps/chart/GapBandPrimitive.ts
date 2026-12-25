@@ -13,6 +13,7 @@ import { currentBarSpacing } from '@/features/chart/barSpacing'
 import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import { onFontsLoaded } from '@/features/chart/fonts'
+import { logicalToX } from '@/features/chart/logicalToX'
 import type { Band } from '@/features/gaps/chart/model'
 import { ViewKey } from '@/features/gaps/chart/viewKey'
 
@@ -301,9 +302,7 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
     const toX = (t: UTCTimestamp): number | null => {
       // timeToIndex clamps a time before the first bar: the shared mapping extrapolates instead.
       const index = this.timeToLogical ? this.timeToLogical(t) : time.timeToIndex(t, true)
-      return index === null
-        ? null
-        : (time.logicalToCoordinate(index as unknown as Logical) as number | null)
+      return index === null ? null : logicalToX(time, index)
     }
     for (const band of this.bands) {
       if (onlySelected && band.id !== this.selected) continue
