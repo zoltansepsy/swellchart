@@ -435,7 +435,18 @@ class NewsTopic(StrEnum):  # news_headline.topic
     OTHER = "other"
 
 
-class ContextSourceError(StrEnum):  # why reading a public source failed
+class ContextMetric(StrEnum):  # market_metric.metric
+    LONG_SHORT = "long_short"  # accounts long for each account short, BTCUSDT perpetual
+    IMPLIED_VOLATILITY = "implied_volatility"  # Deribit's BTC volatility index
+
+
+class ContextSource(StrEnum):  # market_metric.source
+    BINANCE = "binance"
+    BYBIT = "bybit"
+    DERIBIT = "deribit"
+
+
+class ContextSourceError(StrEnum):  # release_source.error, market_metric_source.error
     REFUSED = "refused"  # the site does not let this client in
     UNREACHABLE = "unreachable"  # network, timeout, too many requests, server error
     CHANGED = "changed"  # the page moved or cannot be read any more
