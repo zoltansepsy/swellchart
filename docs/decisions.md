@@ -3,6 +3,27 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · Road maps, part 1: stages, state and chart (#105)
+
+- **Three parts:** this one stores, follows and draws road maps; Telegram alerts and the comparison with the engine come next.
+- **State from closed 1m bars, spikes left out.** A stage is reached when price touches the near edge of its zone, so a gap through the zone counts. It is
+  done when a minute closes 10% back from the extreme and outside the zone; for an open-ended zone 10% is enough. 10% is the default of each road map
+  (`ROAD_MAP_REVERSAL`), can be changed per map, and is a starting value, not a measured one.
+- **Cancel levels:** a stage up is cancelled below the previous stage's low, a stage down above its high, taking the price really reached when that is further.
+  A typed level wins on its side. Overshooting a zone cancels nothing unless a level is typed there. The first stage has no default. In one bar, cancel wins.
+- **Dates never change the state.** They place the boxes and give "later than planned".
+- **Stages alternate up and down** and each zone lies beyond the previous one, else "reverses towards the next stage" means nothing.
+- **Exactly once:** the state, the last bar looked at and the event are written in one transaction on a locked row. A bar filled in later, behind that point, is not looked at again.
+- **Its own worker job, not a pipeline step:** the backtester runs the pipeline, and a road map is personal. It runs without a Telegram token too.
+  A map that fails is left for the next run, so none of its bars are skipped; the log names the map's id and the error's type only.
+- **Marking done, stepping back and following again are one call** that names the stage to be active, so sending it twice changes nothing more. An edit restarts
+  the active stage only when its direction, zone or cancel levels changed. Only an edit raises the revision; a stage change does not.
+- **Limits:** 12 stages a map, 20 maps a member.
+- **Drawn on its own market only,** on 4h, 1d and 1w; other charts of the coin show a chip. Not in the grid or in replay, as plans are not.
+  A done or cancelled map is drawn only when selected, and nothing on it is highlighted.
+- **The chart does not zoom out by itself.** Far zones would flatten the candles, so an edge mark points to the active zone and "Whole map" shows everything, on the weekly chart when the others cannot hold it.
+- **Log price scale:** a switch for every chart, off by default and kept per browser. On a linear scale 2,700–3,300 next to 126,000 is a thin line; it is drawn at least 4 px high.
+
 ## 2026-12-24 · A half-written journal entry survives a turned phone (#101)
 
 - **The entry is kept in memory, one per plan** (`stores/journalDrafts.ts`): action, price, notes, the far price asked about,

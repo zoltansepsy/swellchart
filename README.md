@@ -145,6 +145,17 @@ bar of the plan's timeframe: `GET /plans` gives the level of the current bar and
 `entry.line.levels` one per bar. An order placed on the exchange has to be moved at each bar close.
 Once the plan is armed, taken, expired or dismissed, its figures stay at the level of that bar.
 
+## Road maps
+
+A road map is your own scenario written as stages (a direction, a price zone, optional dates and
+cancel levels), kept at `/road-maps` and drawn on the chart of its market. The worker's `road_maps`
+job follows every active map each minute from closed 1m bars and writes a `road_map` event when a
+stage is reached or done, or the map is cancelled; no alert is sent for these yet. Until the
+migration `20261225000100_road_maps.sql` is applied, the job logs an error each minute and the
+endpoints fail; nothing else is affected. Endpoints: `GET` and `POST /road-maps`, `PUT` and
+`DELETE /road-maps/{id}`, `PUT /road-maps/{id}/stage`. `test_road_map_store_pg.py` needs
+`SWELLCHART_TEST_DATABASE_URL`. The rules are in the technical specification.
+
 ## Telegram alerts
 
 The worker turns new events into each user's alerts and sends them to the chat that user linked.
@@ -983,7 +994,8 @@ the loading, empty and error states, the notification tray, a bottom sheet, the 
 and states, the gap ledger, statistics, inspector and gap overlays,
 the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip, the copilot panel,
 the backtests, their reports, calibration, the calibrated figures, the Bybit account screen and the confirming of its trades,
-its positions on the chart, the position box and warnings of a plan, and the equity source), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+its positions on the chart, the position box and warnings of a plan, the equity source, the road maps screen,
+their details and form, and the road map on the chart), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:
