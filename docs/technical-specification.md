@@ -90,6 +90,8 @@ Store 1-minute candles as the base and derive every higher timeframe from them, 
 | Long BTC history for high-degree counts | Bitstamp daily through `ccxt` | Back to 2011, needed for cycle-degree counts. |
 | Live crypto prices | Exchange WebSocket through `ccxt` | Drives plan triggers and alerts. |
 | Live CME prices | Databento live if subscribed; otherwise poll the historical API every 15 minutes | Gap fills do not need sub-minute latency. |
+| Long/short account ratio of the BTCUSDT perpetual (after v1) | Binance futures or Bybit, public endpoints | Hourly; the source is one shared setting, never mixed (see Market context). |
+| BTC implied volatility index (after v1) | Deribit, public endpoint | Hourly (see Market context). |
 | News headlines (after v1) | Free RSS and Atom feeds: CoinDesk, The Defiant, Federal Reserve, BEA, SEC, CFTC, Coinbase status | Headline, link, times and the feed's own short summary. Context only (see News). |
 | US release dates: Fed statements, CPI, jobs report | The Federal Reserve's meeting calendar and the BLS schedule pages | Read weekly; BLS refuses automated clients, so its pages can be loaded by hand (see Market context). |
 
@@ -137,6 +139,8 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `trend_filter_day` | instrument\_id, day, close, votes\_up, score, volatility, wanted, size\_limit (see Trend filter) |
 | `release_event` | event (fomc\_statement, cpi, jobs\_report), ts: when it is due |
 | `release_source` | event, tried\_at, read\_at, error: how each schedule page was last read |
+| `market_metric` | metric (long\_short, implied\_volatility), source (binance, bybit, deribit), ts, value, fetched\_at: hourly, 120 days kept |
+| `market_metric_source` | metric, source, tried\_at, read\_at, error: how each series was last read |
 | event | id, ts, type (scenario, gap, plan, alert, health, road\_map, trend\_filter), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
 
 Tables with a `user_id` hold one user's data (see Users and access); every other table is shared. Scenario rows are append-only snapshots keyed by `as_of`. Never update a snapshot in place; write a new one. Each snapshot records the engine version and a hash of the settings it ran with, which keeps history reproducible for the UI and the backtester.
@@ -479,7 +483,7 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 - **Multi-timeframe.** Desktop: a 2 × 2 grid of timeframes with a synced crosshair and the selected scenario tree highlighted in all four. Phone: swipe between timeframes.
 - **Analytics charts.** Survival curves, calibration plots and backtest R-curves use visx or ECharts, styled with the same tokens.
 - **Performance.** Pan and zoom at 60 fps with 50,000 bars loaded; history loads lazily; overlays redraw only when their data changes.
-- **Releases.** A vertical mark at each release on 15m to 1d (see Market context).
+- **Releases.** A vertical mark at each release on 15m to 1d (see Market context). The legend's chip also names the market readings that are not normal.
 
 ### Layout
 
@@ -570,6 +574,7 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET | `/trend-filter/history` | Its history as runs of equal score and size limit |
 | GET | `/news` | Stored headlines, one entry per feed item, by topic and source, with each source's state |
 | GET | `/releases` | US releases around now, the warning window and whether each event's dates may be out of date |
+| GET | `/market-context` | The long/short ratio and the volatility index: newest value, its word, and 30 days of history |
 | GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
 | PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |
 | GET | `/me` | The signed-in member: role, and whether the one-time password is still to be replaced |
@@ -603,7 +608,7 @@ Roles are stored in `private.app_user`, which is also the list of members: a Sup
 
 | Shared: one copy for everyone | Personal: one user's, nobody else sees it |
 | --- | --- |
-| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, news headlines, the US release calendar, the analysis settings (admin, including the copilot's daily message cap), backtest calibration, trend filter history | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; road maps; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
+| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, news headlines, the US release calendar, the market readings, the analysis settings (admin, including the copilot's daily message cap), backtest calibration, trend filter history | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; road maps; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
 
 Personal settings and shared settings are separate models (`UserSettings` and `AnalysisSettings`) with no key in common, so a user's change can never alter the analysis another user sees.
 
@@ -802,6 +807,15 @@ A news panel, marks on the chart, the daily brief and alerts are not built yet (
 
 What surrounds the market, shown beside the analysis and never part of it: context, not a signal. No count, plan, likelihood, size or back-test reads it.
 
+**Crowd positioning and implied volatility.** Hourly, by a worker job, from public endpoints without a key.
+
+- **Long/short ratio:** accounts long for each account short on the BTCUSDT perpetual, from Binance (default) or Bybit, one shared setting. It counts accounts, not money. The two are never mixed in one series, and the app never changes the source by itself.
+- **Volatility:** Deribit's BTC volatility index, the close of each finished hour.
+- **Readings** against the 30 days up to the newest value: the ratio is "crowded long" or "crowded short" from 1.5 standard deviations off their mean, else "normal"; the index is "calm" at or below 0.85 and "tense" at or above 1.15 of their mean, else "normal". Shared settings. No word with fewer than 480 of the 720 hours, or a newest value over 3 hours old.
+- **Failures** keep what is stored and are shown on the card: refused, unreachable or changed.
+- **Shown** on the Context card with a 30-day line, and on the chart's chip when not "Normal". No alert, and no bull or bear colour.
+- **Kept** 120 days.
+
 **US release calendar:** Federal Reserve statements, CPI and the jobs report.
 
 - **Source.** The official schedule pages only, in New York time, stored as UTC. The worker reads each weekly; a refused page is asked again after a week, another failure after a day, and a failure changes nothing stored. BLS refuses automated clients, so its pages can be saved in a browser and loaded with `swellchart-data releases load`.
@@ -811,8 +825,6 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 - **Shown** in a Context card in the market panel, a chip in the chart's legend when a release is within a day, and marks on the chart (15m to 1d; switched per browser; left out when zoomed so far out that they would crowd).
 - **Heads-up alert:** per user, off by default, 60 minutes before, once per release, not sent during quiet hours.
 - **Daily brief:** the releases due in the next 24 hours.
-
-Crowd positioning and implied volatility (#113, part 2) are not built yet.
 
 ## Milestones
 
@@ -872,6 +884,9 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | Release warning window | Shared | 2 h before, 1 h after | Starting values, not measured |
 | Release calendar may be out of date | Shared | Last read over 45 days ago | A saved page: under 45 days ahead, or loaded over 200 days ago |
 | Release heads-up alert | Personal | Off; 60 minutes before | 5 minutes to 24 hours |
+| Long/short ratio source | Shared | Binance | Or Bybit; never mixed |
+| Crowded from | Shared | 1.5 standard deviations of the 30-day mean | Starting value, not measured |
+| Volatility calm / tense | Shared | ≤ 0.85 / ≥ 1.15 of the 30-day mean | Starting values, not measured |
 | Copilot messages per user per day | Shared | 100 |  |
 | Alert time zone / quiet hours | Personal | UTC / off |  |
 | Trend filter base look-back | Shared | 20 days | Doubled three times: 20, 40, 80, 160 |
