@@ -396,7 +396,8 @@ def test_an_alert_the_database_will_not_store_holds_up_no_other(
     worker = engine(store)
     for second in (0, 5, 10):
         worker.run(NOW + timedelta(seconds=second))
-    assert len([r for r in caplog.records if r.exc_info]) == 2  # the batch and the event, once
+    errors_logged = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors_logged) == 2  # the batch and the event, once
     assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["2"]
     assert (1 in store.done) is handled
 

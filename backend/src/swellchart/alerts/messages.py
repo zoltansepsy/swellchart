@@ -402,18 +402,18 @@ def road_map(kind: str, p: Mapping[str, Any], market: Instrument) -> Text:
             f"{where}: {zone(p)}.",
             f"Price reached {price(p['price'])}.",
         )
-    turned = f"Price turned back from {price(p['extreme'])} and closed at {price(p['price'])}."
-    if kind == "stage_done":
+    if kind in ("stage_done", "completed"):
+        turned = f"Price turned back from {price(p['extreme'])} and closed at {price(p['price'])}."
+        if kind == "completed":
+            return _text(
+                f"Road map: all stages done · {at}",
+                f"{where} is done, and so is the road map. {turned}",
+            )
         following = p["next"]
         return _text(
             f"Road map: stage done · {at}",
             f"{where} is done. {turned}",
             f"Now stage {stage + 1}: {zone(following)}." if following else "",
-        )
-    if kind == "completed":
-        return _text(
-            f"Road map: all stages done · {at}",
-            f"{where} is done, and so is the road map. {turned}",
         )
     way = "above" if float(p["price"]) > float(p["level"]) else "below"
     whose = "your level" if p["own"] else "from the stage before"

@@ -540,7 +540,7 @@ def road_map_event(
                 "Road map: zone reached · BTCUSDT · Binance spot",
                 "“Crash and recovery”, stage 1 of 4: down to 31,000–33,000.",
                 "Price reached 32,990.",
-                "Reached 13:00 UTC.",
+                "Reached 13:05 UTC.",
             ],
         ),
         (
@@ -550,7 +550,7 @@ def road_map_event(
             [
                 "stage 1 of 4 is done. Price turned back from 31,420 and closed at 34,600.",
                 "Now stage 2: up to 90,000–100,000.",
-                "Done 13:00 UTC.",
+                "Done 13:05 UTC.",
             ],
         ),
         (
