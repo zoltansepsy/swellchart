@@ -63,6 +63,14 @@ def audience(instrument_key: str, ctx: RouteContext) -> frozenset[UUID]:
     return frozenset(users)
 
 
+def followed_key(e: FeedEvent, analysis: AnalysisSettings) -> str:
+    """The instrument whose followers a shared event is for. The trend filter reads Bitstamp,
+    which is not watched, and speaks to the followers of the BTC wave series."""
+    if e.type is EventType.TREND_FILTER:
+        return analysis.data.wave_series_btc
+    return str(e.payload.get("instrument"))
+
+
 def wants(
     s: AlertSettings,
     t: AlertType,
@@ -497,6 +505,25 @@ def _road_map_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
     ]
 
 
+def _trend_filter_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
+    known_at = datetime.fromisoformat(str(e.payload["known_at"]))
+    users = audience(followed_key(e, ctx.analysis), ctx)
+    text = messages.trend_filter(e.payload)
+    return [
+        _Alert(
+            AlertType.TREND_FILTER,
+            f"trend_filter:{known_at.date()}",
+            _happened(ctx, users, text, "Daily close", known_at, e.ts),
+            messages.screen_link(
+                ctx.web_url, "/chart", instrument=ctx.analysis.data.wave_series_btc
+            ),
+            e.ref_id,
+            (),  # a daily close: a stale minute feed does not pause it
+            users,
+        )
+    ]
+
+
 _ROUTES = {
     EventType.PLAN: _plan_alerts,
     EventType.SCENARIO: _scenario_alerts,
@@ -504,6 +531,7 @@ _ROUTES = {
     EventType.HEALTH: _health_alerts,
     EventType.ACCOUNT: _account_alerts,
     EventType.ROAD_MAP: _road_map_alerts,
+    EventType.TREND_FILTER: _trend_filter_alerts,
 }
 
 # Sent in quiet hours too, and without settings that validate.
