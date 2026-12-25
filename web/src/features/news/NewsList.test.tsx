@@ -1,5 +1,5 @@
 import { focusManager } from '@tanstack/react-query'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest'
 
@@ -222,5 +222,51 @@ describe('News screen', () => {
     expect(screen.getByText(/^Published \d\d:00$/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Details' }))
     expect(screen.getByText(/^21 Dec 2026 \d\d:30$/)).toBeInTheDocument()
+  })
+
+  const NEXT = '2026-12-18T16:20:00Z~2'
+  const OLDER = `${FIRST}&${new URLSearchParams({ before: NEXT })}`
+
+  it('keeps the focus while older entries load, then gives it to the first of them', async () => {
+    let answer = (_: [number, unknown]) => {}
+    const calls = fakeApi({
+      [FIRST]: [200, newsPage({ next: NEXT })],
+      [OLDER]: () => new Promise<[number, unknown]>((resolve) => (answer = resolve)),
+    })
+    show()
+    const button = await screen.findByRole('button', { name: 'Load older' })
+    button.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(calls).toHaveLength(2)
+    await act(async () => answer([200, newsPage({ headlines: [headline(1)] })]))
+    await waitFor(() => expect(screen.getByText('Invented headline 1').closest('li')).toHaveFocus())
+    expect(screen.getByText('1 older headline loaded.')).toHaveAttribute('role', 'status')
+  })
+
+  it('says when older entries cannot be loaded, and leaves the button', async () => {
+    fakeApi({ [FIRST]: [200, newsPage({ next: NEXT })], [OLDER]: [500, { detail: 'no' }] })
+    show()
+    const button = await screen.findByRole('button', { name: 'Load older' })
+    await userEvent.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load older headlines.')
+    expect(button).toHaveFocus()
+    expect(screen.getAllByRole('listitem')).toHaveLength(5)
+    expect(screen.queryByText(/Could not refresh/)).toBeNull()
+  })
+
+  it('says when a refresh fails, and keeps what it has', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let answers = 0
+    fakeApi({
+      [FIRST]: () => (answers++ === 0 ? [200, newsPage()] : [500, { detail: 'no' }]),
+    })
+    show()
+    await screen.findByText(newsHeadlines.older.title, { exact: false })
+    await act(() => vi.advanceTimersByTimeAsync(61_000))
+    expect(await screen.findByText(/^Could not refresh\. Shown as read at /)).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(5)
   })
 })

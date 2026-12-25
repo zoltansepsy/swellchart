@@ -48,7 +48,12 @@ export function HeadlineItem({
   const detailsId = useId()
   const href = externalHref(h.link)
   return (
-    <li className="flex flex-col gap-1 py-2">
+    // Focusable from code: where "Load older" leaves a keyboard when it is gone.
+    <li
+      data-headline={h.id}
+      tabIndex={-1}
+      className="flex flex-col gap-1 rounded-sm py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
       <p id={titleId} className="font-medium wrap-anywhere">
         {href ? (
           <a
