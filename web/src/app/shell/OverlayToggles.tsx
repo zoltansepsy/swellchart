@@ -3,8 +3,8 @@ import { useAccountConnected } from '@/features/account/queries'
 import { useUi } from '@/stores/ui'
 
 /**
- * Show or hide the gaps, the FVGs (shortcuts G and F), the wave counts and, with a connected Bybit
- * account, the positions (no shortcut).
+ * Show or hide the gaps, the FVGs (shortcuts G and F), the wave counts, with a connected Bybit
+ * account the positions, and the road map; and switch the price scale to logarithmic.
  */
 export function OverlayToggles() {
   const showGaps = useUi((s) => s.showGaps)
@@ -15,6 +15,10 @@ export function OverlayToggles() {
   const toggleScenarios = useUi((s) => s.toggleScenarios)
   const showPositions = useUi((s) => s.showPositions)
   const togglePositions = useUi((s) => s.togglePositions)
+  const showRoadMap = useUi((s) => s.showRoadMap)
+  const toggleRoadMap = useUi((s) => s.toggleRoadMap)
+  const logScale = useUi((s) => s.logScale)
+  const toggleLogScale = useUi((s) => s.toggleLogScale)
   const connected = useAccountConnected()
   return (
     <div role="group" aria-label="Chart overlays" className="flex flex-col gap-1">
@@ -24,6 +28,8 @@ export function OverlayToggles() {
           ['FVGs', 'f', showFvgs, toggleFvgs],
           ['Scenarios', null, showScenarios, toggleScenarios],
           ...(connected ? [['Positions', null, showPositions, togglePositions] as const] : []),
+          ['Road map', null, showRoadMap, toggleRoadMap],
+          ['Log scale', null, logScale, toggleLogScale],
         ] as const
       ).map(([label, key, pressed, toggle]) => (
         <Button

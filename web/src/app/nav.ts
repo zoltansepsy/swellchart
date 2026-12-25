@@ -4,6 +4,7 @@ import {
   FlaskConical,
   Layers,
   ListChecks,
+  Milestone,
   Settings,
   Wallet,
   Waves,
@@ -28,6 +29,7 @@ export const SCREENS: readonly Screen[] = [
   { path: '/plans', label: 'Plans', icon: ListChecks, inTabBar: true },
   { path: '/gaps', label: 'Gaps', icon: Layers, inTabBar: true },
   { path: '/backtests', label: 'Backtests', icon: FlaskConical, inTabBar: false, inHeader: true },
+  { path: '/road-maps', label: 'Road maps', icon: Milestone, inTabBar: false, inHeader: true },
   {
     path: '/account',
     label: 'Bybit',

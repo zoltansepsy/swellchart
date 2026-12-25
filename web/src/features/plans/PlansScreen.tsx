@@ -1,4 +1,4 @@
-import { FlaskConical } from 'lucide-react'
+import { FlaskConical, Milestone } from 'lucide-react'
 import {
   useEffect,
   useLayoutEffect,
@@ -162,12 +162,20 @@ export function PlansScreen() {
             </h1>
             {/* The phone's tab bar is full. */}
             {phone && (
-              <Button asChild variant="outline" size="sm">
-                <Link to="/backtests">
-                  <FlaskConical aria-hidden />
-                  Backtests
-                </Link>
-              </Button>
+              <div className="flex gap-2">
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/road-maps">
+                    <Milestone aria-hidden />
+                    Road maps
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/backtests">
+                    <FlaskConical aria-hidden />
+                    Backtests
+                  </Link>
+                </Button>
+              </div>
             )}
           </div>
           <p className="text-sm text-muted-foreground">
