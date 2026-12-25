@@ -3,6 +3,51 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · News headlines, part 1: collecting (#114)
+
+- **Context, never a signal.** Headlines change no count, plan, likelihood or backtest, and carry no good or bad label.
+- **Stored:** headline, source, link, times and at most 300 characters of the summary the feed itself gives. Never article text.
+  Every headline is kept, also those the rules call not relevant, so that better rules can be tried on them later.
+- **Sources,** each free, offered as a feed, and there for a reason: CoinDesk (main crypto news; it offers its feed for
+  headlines with links), The Defiant (hacks, Ether, ETFs; its terms allow headlines and links with attribution), the Federal
+  Reserve (statements and minutes), the BEA (PCE inflation, GDP), the SEC and the CFTC (official rules), Coinbase's status
+  page (outages of the largest US exchange). The SEC asks automated tools to keep requests few and does not let unclassified
+  bots crawl its site; reading the one feed it publishes, every ten minutes, is not crawling, and a refusal is respected.
+- **Rule for a source:** its terms must allow this use, or it stays out. A site that refuses automated clients is left alone:
+  no other User-Agent, no mirror, no scraping.
+- **Looked at and left out.** Terms do not allow it: Cointelegraph, The Block, Decrypt, Bitcoin Magazine, BeInCrypto,
+  CryptoPotato, Protos, CNBC. Terms unclear, so out until the provider agrees: investingLive (US data within seconds, the
+  most useful of these), Tree News (no terms found; mostly posts from X and other sites' headlines, and social media is not
+  wanted here), FXStreet. Refuses automated clients: CryptoSlate, the BLS. Not useful: Blockworks (its feed stopped in
+  January 2026), DL News (gaps of up to two weeks), Crypto Briefing (feed being retired), Bybit's announcements (nearly all
+  promotions), Binance and the US Treasury (no working feed found).
+- **Known gap:** no source gives CPI and jobs figures within seconds.
+- **Three times.** `published_at` is what the feed says, in UTC, never corrected; empty when missing or unreadable.
+  `received_at` is when the worker had read the answer, set once; the database refuses every update of a headline.
+  `seen_after` is the read before: the headline appeared in our copy of the feed between the two. A site's cache can add
+  minutes to that.
+- **The first read of a source is not live,** nor is anything published over 24 hours before it was received. Such headlines
+  are listed at their published time and get no mark, alert or brief line. A study should use `live` only.
+- **An edited headline is a new version beside the first** (at most 20). Only a changed title counts.
+- **Same story:** at least 3 shared words and 40% of the shorter title's words, within 24 hours, another source. Starting
+  values. Two titles without shared words stay apart; a wrong join hides nothing.
+- **Relevance and topic** come from the word lists in `news/topics.py`, on the title alone. Starting values, checked on
+  about 80 headlines. A change applies to new headlines only.
+- **No new dependency:** the standard library's XML parser, with every document type and entity declaration refused.
+- **Links** must be plain http(s) on the source's own site, with a host name in ASCII (a browser may read other characters
+  as another host).
+- **Reading:** every 5 to 30 minutes, conditional requests, 20 seconds and 2 MB at most, redirects not followed, a
+  User-Agent that says nothing about who runs it. After a failure the wait doubles, up to an hour, or a day when refused.
+- **A silent source is shown in the app** (part 1b; `GET /news` and `news status` say it now) when nothing new came for
+  2 days (crypto sites), 10 (Coinbase status), 14 (SEC), 21 (Fed, CFTC) or 35 (BEA), or when it could not be read for an
+  hour (longer for a source read rarely: three of its intervals). The numbers come from the gaps seen in each feed.
+- **Size:** about 65 headlines a day, 26,000 rows and under 30 MB a year with indexes (an estimate). Kept without an end date.
+- **Sources and rules are code, not settings:** a shared setting is stored with each backtest and needs a new backtest
+  service.
+- **Test feeds are written by hand** in the shape of the real ones, with invented headlines.
+- **Deploy order:** the migration before or right after the worker. Until then the job logs an error each minute, asks no
+  site and stores nothing.
+
 ## 2026-12-25 · Road maps, part 2: Telegram alerts (#105)
 
 - **Three alert types, one switch** (`alerts.road_map`, on by default): zone reached, stage done (the last stage says
