@@ -28,6 +28,7 @@ from swellchart.db import exact_connection, get_pool
 from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
 from swellchart.news.intake import first_of_each, new_rows
 from swellchart.news.model import (
+    IMPORTANT,
     FeedItem,
     Headline,
     Labels,
@@ -96,6 +97,18 @@ class NewsStore(Protocol):
         of the page before. Relevance and topic are those of the latest version."""
         ...
 
+    def marks(
+        self, *, limit: int, since: datetime | None = None, sources: Sequence[NewsSource] = ()
+    ) -> list[Headline]:
+        """The headlines that get a chart mark: received live, and relevant and on an important
+        topic as the latest version says. Newest first; `since` is by the time the first version
+        was received, which for a live one is its `listed_at`."""
+        ...
+
+    def collecting_since(self) -> datetime | None:
+        """When the first stored headline was received; None: nothing is stored."""
+        ...
+
     def rows(self, start: datetime | None, end: datetime | None) -> list[Row]:
         """Every stored version received from `start` up to `end`, oldest first."""
         ...
@@ -137,6 +150,30 @@ def _row(row: Mapping[str, Any]) -> Row:
         tuple(NewsAbout(a) for a in row["about"]),
         NewsTopic(row["topic"]),
     )
+
+
+# The first version of each item (its place in lists) beside its latest (what it says now).
+_ITEMS = (
+    "select f.source, f.item_key from news_headline f "
+    "cross join lateral (select about, topic from news_headline l "
+    "where l.source = f.source and l.item_key = f.item_key "
+    "order by l.version desc limit 1) latest "
+    "where f.version = 1 and cardinality(latest.about) > 0 "
+)
+_NEWEST_FIRST = "order by f.listed_at desc, f.id desc limit %(limit)s"
+
+
+def _entries(conn: Connection[Any], query: str, params: Mapping[str, Any]) -> list[Headline]:
+    """The items `query` finds, with all their versions."""
+    found = conn.execute(query, params).fetchall()
+    if not found:
+        return []
+    rows = _select(
+        conn,
+        "(source, item_key) in (select * from unnest(%s::text[], %s::text[]))",
+        [[s for s, _ in found], [k for _, k in found]],
+    )
+    return build_headlines(rows)
 
 
 def _select(conn: Connection[Any], where: str, params: Any, order: str = "id") -> list[Row]:
@@ -281,27 +318,41 @@ class PostgresNewsStore:
             "limit": limit,
         }
         with exact_connection(self._pool()) as conn:
-            found = conn.execute(
-                "select f.source, f.item_key from news_headline f "
-                "cross join lateral (select about, topic from news_headline l "
-                "where l.source = f.source and l.item_key = f.item_key "
-                "order by l.version desc limit 1) latest "
-                "where f.version = 1 and (%(at)s::timestamptz is null "
-                "or (f.listed_at, f.id) < (%(at)s, %(id)s::bigint)) "
-                "and cardinality(latest.about) > 0 "
-                "and (%(topics)s::text[] is null or latest.topic = any(%(topics)s)) "
-                "and (%(sources)s::text[] is null or f.source = any(%(sources)s)) "
-                "order by f.listed_at desc, f.id desc limit %(limit)s",
-                params,
-            ).fetchall()
-            if not found:
-                return []
-            rows = _select(
+            return _entries(
                 conn,
-                "(source, item_key) in (select * from unnest(%s::text[], %s::text[]))",
-                [[s for s, _ in found], [k for _, k in found]],
+                _ITEMS + "and (%(at)s::timestamptz is null "
+                "or (f.listed_at, f.id) < (%(at)s, %(id)s::bigint)) "
+                "and (%(topics)s::text[] is null or latest.topic = any(%(topics)s)) "
+                "and (%(sources)s::text[] is null or f.source = any(%(sources)s)) " + _NEWEST_FIRST,
+                params,
             )
-        return build_headlines(rows)
+
+    def marks(
+        self, *, limit: int, since: datetime | None = None, sources: Sequence[NewsSource] = ()
+    ) -> list[Headline]:
+        params = {
+            "since": since,
+            "topics": [t.value for t in IMPORTANT],
+            "sources": [s.value for s in sources] or None,
+            "limit": limit,
+        }
+        with exact_connection(self._pool()) as conn:
+            return _entries(
+                conn,
+                _ITEMS + "and f.live "
+                "and (%(since)s::timestamptz is null or f.listed_at >= %(since)s) "
+                "and latest.topic = any(%(topics)s) "
+                "and (%(sources)s::text[] is null or f.source = any(%(sources)s)) " + _NEWEST_FIRST,
+                params,
+            )
+
+    def collecting_since(self) -> datetime | None:
+        with exact_connection(self._pool()) as conn:
+            # Ids follow arrival, so this needs no index on `received_at`.
+            row = conn.execute(
+                "select received_at from news_headline order by id limit 1"
+            ).fetchone()
+        return row[0] if row else None
 
     def rows(self, start: datetime | None, end: datetime | None) -> list[Row]:
         with exact_connection(self._pool()) as conn:
@@ -496,6 +547,23 @@ class MemoryNewsStore:
             and (before is None or (h.first.listed_at, h.first.id) < before)
         ]
         return found[:limit]
+
+    def marks(
+        self, *, limit: int, since: datetime | None = None, sources: Sequence[NewsSource] = ()
+    ) -> list[Headline]:
+        found = [
+            h
+            for h in build_headlines(self.stored)
+            if h.first.live
+            and h.latest.about
+            and h.latest.topic in IMPORTANT
+            and (since is None or h.first.received_at >= since)
+            and (not sources or h.first.source in sources)
+        ]
+        return found[:limit]
+
+    def collecting_since(self) -> datetime | None:
+        return min(self.stored, key=lambda r: r.id).received_at if self.stored else None
 
     def rows(self, start: datetime | None, end: datetime | None) -> list[Row]:
         return sorted(

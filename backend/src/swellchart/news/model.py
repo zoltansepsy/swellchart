@@ -8,6 +8,9 @@ from datetime import datetime
 
 from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
 
+# The topics that can put a mark on the chart.
+IMPORTANT = (NewsTopic.HACK_OUTAGE, NewsTopic.ETF, NewsTopic.REGULATION, NewsTopic.MACRO)
+
 
 @dataclass(frozen=True, slots=True)
 class FeedItem:

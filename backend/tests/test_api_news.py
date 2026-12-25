@@ -16,7 +16,7 @@ from swellchart.news.feeds import parse_feed
 from swellchart.news.store import MemoryNewsStore, get_news_store
 from tests.conftest import Headers
 from tests.news_fakes import NOW, feed_bytes, item, spec
-from tests.test_news_store import CD, DF, save
+from tests.test_news_store import CD, DF, SEC, save
 
 MINUTE, HOUR = timedelta(minutes=1), timedelta(hours=1)
 
@@ -158,3 +158,84 @@ def test_the_hostile_feed_comes_out_clean(
         assert headline["link"].startswith(("https://coindesk.com/", "https://www.coindesk.com/"))
         assert "<" not in headline["title"]
         assert len(headline["title"]) <= 300
+
+
+def test_marks_need_a_sign_in_and_a_timeframe(
+    client: TestClient, store: MemoryNewsStore, trader: Headers
+) -> None:
+    assert client.get("/news/marks?tf=1h").status_code == 401
+    for query in ("", "?tf=1w", "?tf=1m"):
+        assert client.get(f"/news/marks{query}", headers=trader).status_code == 422
+
+
+def test_marks_of_nothing(client: TestClient, store: MemoryNewsStore, trader: Headers) -> None:
+    found = client.get("/news/marks?tf=1h", headers=trader).json()
+    assert found == {
+        "as_of": "2026-12-25T14:00:00Z",
+        "since": None,
+        "official_only": False,
+        "marks": [],
+    }
+
+
+def test_marks_by_timeframe(client: TestClient, store: MemoryNewsStore, trader: Headers) -> None:
+    save(store, CD, item("z", "Nothing to see here"))
+    save(store, SEC, item("y", "Nothing to see here"))
+    later = NOW + 5 * MINUTE
+    save(store, CD, item("a", "Ether ETF inflows rise", published=later), after=5 * MINUTE)
+    save(store, SEC, item("b", "SEC Sues Example Crypto Firm", published=later), after=10 * MINUTE)
+
+    def marks(tf: str) -> dict[str, Any]:
+        response = client.get(f"/news/marks?tf={tf}", headers=trader)
+        assert response.status_code == 200, response.text
+        return cast("dict[str, Any]", response.json())
+
+    for tf in ("15m", "1h"):
+        found = marks(tf)
+        assert [m["source"] for m in found["marks"]] == ["sec", "coindesk"]
+        assert (found["official_only"], found["since"]) == (False, "2026-12-25T12:00:00Z")
+    for tf in ("4h", "1d"):
+        found = marks(tf)
+        assert [m["source"] for m in found["marks"]] == ["sec"]
+        assert found["official_only"] is True
+    assert marks("1h")["marks"][1] == {
+        "id": 3,
+        "source": "coindesk",
+        "name": "CoinDesk",
+        "topic": "etf",
+        "title": "Ether ETF inflows rise",
+        "link": "https://coindesk.com/a",
+        "at": "2026-12-25T12:05:00Z",
+        "edited_at": None,
+    }
+
+
+def test_15m_marks_go_back_14_days(
+    client: TestClient, store: MemoryNewsStore, trader: Headers
+) -> None:
+    save(store, CD, item("z", "Nothing to see here"))
+    later = NOW + 5 * MINUTE
+    save(store, CD, item("a", "Ether ETF inflows rise", published=later), after=5 * MINUTE)
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_now] = lambda: later + timedelta(days=14, seconds=1)
+    short = client.get("/news/marks?tf=15m", headers=trader).json()
+    assert (short["marks"], short["since"]) == ([], "2026-12-11T12:05:01Z")
+    long = client.get("/news/marks?tf=1h", headers=trader).json()
+    assert len(long["marks"]) == 1
+
+
+def test_no_more_than_the_newest_marks(
+    client: TestClient,
+    store: MemoryNewsStore,
+    trader: Headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("swellchart.api.news.MAX_MARKS", 2)
+    save(store, CD, item("z", "Nothing to see here"))
+    for n in range(1, 4):
+        at = n * 5 * MINUTE
+        save(store, CD, item(str(n), "Ether ETF inflows rise", published=NOW + at), after=at)
+    found = client.get("/news/marks?tf=1h", headers=trader).json()
+    assert [m["at"] for m in found["marks"]] == ["2026-12-25T12:15:00Z", "2026-12-25T12:10:00Z"]
+    # Complete only from the oldest one that is given.
+    assert found["since"] == "2026-12-25T12:10:00Z"

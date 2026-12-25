@@ -233,7 +233,56 @@ def check_relabel_changes_labels_only(store: NewsStore) -> None:
     assert store.relabel(labeller, dry_run=False) == []
 
 
+def check_marks(store: NewsStore) -> None:
+    assert store.collecting_since() is None
+    assert store.marks(limit=10) == []
+    # First reads: nothing in them is live, however important.
+    save(store, CD, item("old", "Bitcoin ETF inflows rise"))
+    save(store, SEC, item("z", "Nothing to see here"))
+    assert store.collecting_since() == NOW
+
+    at = 5 * MINUTE
+    later = NOW + at
+    save(
+        store,
+        CD,
+        item("etf", "Ether ETF inflows rise", published=later),
+        item("other", "Bitcoin does something", published=later),  # topic not important
+        item("irrelevant", "Senate passes a farm bill", published=later),
+        item("edited", "Bitcoin does something else", published=later),
+        item("gone", "Exchange hack drains bitcoin", published=later),
+        after=at,
+    )
+    save(store, SEC, item("sec", "SEC Sues Example Crypto Firm", published=later), after=2 * at)
+    # The latest version decides the topic; the time stays the first one's.
+    save(
+        store,
+        CD,
+        item("edited", "Bitcoin exchange hack reported"),
+        item("gone", "Bitcoin does nothing"),
+        after=3 * at,
+    )
+
+    def marked(**kwargs: Any) -> list[str]:
+        return [h.first.key for h in store.marks(limit=10, **kwargs)]
+
+    # Newest first by arrival; of two that arrived together, the higher id.
+    found = marked()
+    assert found[0] == "sec"
+    assert sorted(found) == ["edited", "etf", "sec"]
+    [edited] = [h for h in store.marks(limit=10) if h.first.key == "edited"]
+    assert (edited.latest.title, edited.first.received_at) == (
+        "Bitcoin exchange hack reported",
+        later,
+    )
+    assert marked(sources=[SEC]) == ["sec"]
+    assert marked(since=NOW + 2 * at) == ["sec"]
+    assert marked(since=NOW + 2 * at + timedelta(seconds=1)) == []
+    assert [h.first.key for h in store.marks(limit=1)] == ["sec"]
+
+
 CHECKS = (
+    check_marks,
     check_a_title_changed_back_is_a_third_version,
     check_after_an_outage_nothing_is_live,
     check_relabel_changes_labels_only,

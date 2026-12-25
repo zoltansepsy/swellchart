@@ -1,10 +1,11 @@
-"""/news (#114): the stored headlines, one entry per feed item, and how reading each source goes.
+"""/news (#114): the stored headlines, one entry per feed item, how reading each source goes, and
+the marks for a chart.
 Shared data, read only. Titles, summaries and names are plain text, links http(s) only."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from typing import Annotated
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -13,7 +14,7 @@ from swellchart.api.auth import UserDep
 from swellchart.api.gaps import NowDep
 from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
 from swellchart.news.model import Headline
-from swellchart.news.sources import NAMES, SOURCES, Trouble, trouble
+from swellchart.news.sources import NAMES, OFFICIAL, SOURCES, Trouble, trouble
 from swellchart.news.store import NewsStore, get_news_store
 
 router = APIRouter(tags=["news"])
@@ -21,6 +22,8 @@ router = APIRouter(tags=["news"])
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
 _MAX_ID = 2**63 - 1
+MAX_MARKS = 500
+MARKS_15M = timedelta(days=14)  # how far back a 15m chart has marks
 
 NewsStoreDep = Annotated[NewsStore, Depends(get_news_store)]
 
@@ -56,6 +59,24 @@ class NewsOut(BaseModel):
     headlines: list[HeadlineOut]
     sources: list[SourceOut]
     next: str | None
+
+
+class MarkOut(BaseModel):
+    id: int
+    source: NewsSource
+    name: str
+    topic: NewsTopic  # this, title and link: the latest version's
+    title: str
+    link: str
+    at: datetime  # when the first version arrived: never before the app could know of it
+    edited_at: datetime | None  # when the latest version arrived; null: never edited
+
+
+class MarksOut(BaseModel):
+    as_of: datetime
+    since: datetime | None  # the marks are complete from here on; null: nothing is stored yet
+    official_only: bool
+    marks: list[MarkOut]
 
 
 def _headline(h: Headline) -> HeadlineOut:
@@ -134,4 +155,46 @@ def news(
             for spec in SOURCES
         ],
         next=_cursor(shown[-1]) if len(found) > limit else None,
+    )
+
+
+@router.get("/news/marks")
+def marks(
+    _: UserDep,
+    store: NewsStoreDep,
+    now: NowDep,
+    tf: Annotated[Literal["15m", "1h", "4h", "1d"], Query()],
+) -> MarksOut:
+    """The headlines that get a mark on a chart of timeframe `tf`. Media write about these topics
+    every day, which would fill every bar of 4h and 1d: those show official sources only."""
+    official_only = tf in ("4h", "1d")
+    start = now - MARKS_15M if tf == "15m" else None
+    found = store.marks(
+        since=start,
+        sources=[s for s in NewsSource if s in OFFICIAL] if official_only else (),
+        limit=MAX_MARKS + 1,
+    )
+    since = store.collecting_since()
+    if len(found) > MAX_MARKS:
+        found = found[:MAX_MARKS]
+        since = found[-1].first.received_at
+    elif since is not None and start is not None:
+        since = max(since, start)
+    return MarksOut(
+        as_of=now,
+        since=since,
+        official_only=official_only,
+        marks=[
+            MarkOut(
+                id=h.first.id,
+                source=h.first.source,
+                name=NAMES[h.first.source],
+                topic=h.latest.topic,
+                title=h.latest.title,
+                link=h.latest.link,
+                at=h.first.received_at,
+                edited_at=h.latest.received_at if h.latest.version > 1 else None,
+            )
+            for h in found
+        ],
     )
