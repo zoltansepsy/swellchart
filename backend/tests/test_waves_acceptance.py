@@ -81,7 +81,7 @@ SEEDS = 40  # per rig
 REQUIRED = 28
 V1_FLOORS = {"impulse@5": REQUIRED, "impulse@3": 0, "zigzag": 39, "flat": 38}
 V2_FLOORS = {
-    "leading diagonal": 20,
+    "leading diagonal": 36,
     "leading diagonal 3-3-3-3-3": 23,
     "ending diagonal": 20,
     "triangle at D": REQUIRED,

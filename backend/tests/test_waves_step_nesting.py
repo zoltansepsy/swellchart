@@ -13,7 +13,7 @@ from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.step import SearchWaves, WaveResult
 from swellchart.waves.synthetic import ImpulseShape, SyntheticSpec, generate
 from tests.nest_fakes import parents_for, raw_gap, seed_set
-from tests.scenario_fakes import H1, INSTRUMENT, WaveRig, impulse_rows
+from tests.scenario_fakes import H1, INSTRUMENT, WaveRig, impulse_rows, wave_settings
 from tests.swing_fakes import close
 
 H4 = Timeframe.H4
@@ -95,7 +95,11 @@ def test_a_repeated_as_of_is_tracked_and_keeps_the_fingerprint(
 
 
 def test_a_changed_parent_set_reruns_at_the_next_close(rows: list[tuple[float, ...]]) -> None:
-    rig = rig_with(rows)
+    # Counts by size (#96), all of them aligned with the parents: with recent start points some
+    # children are not, and fit at 0.5 before anything is demoted.
+    rig = WaveRig(
+        rows, config=wave_settings(recent_anchors_per_level=0, oversized_wave_penalty=0.0)
+    )
     rig.run(N - 1)
     parents = parents_from(rig)
     seed_set(rig.scenarios, H4, parents, close(N - 2))

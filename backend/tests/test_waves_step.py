@@ -27,6 +27,9 @@ from tests.scenario_fakes import (
 from tests.swing_fakes import close
 
 LOOKBACK = 400
+# The smaller-counts settings (#96), whatever the defaults are.
+OLD: dict[str, Any] = {"recent_anchors_per_level": 0, "oversized_wave_penalty": 0.0}
+SMALLER: dict[str, Any] = {"recent_anchors_per_level": 3, "oversized_wave_penalty": 0.3}
 
 
 def make_rows(seed: int = 0, bars: int = 380) -> list[tuple[float, ...]]:
@@ -131,7 +134,9 @@ def test_bars_go_by_tracked_or_extend_the_search(rows: list[tuple[float, ...]]) 
 def test_a_crossing_without_a_new_pivot_searches_and_logs_the_change() -> None:
     rows = make_rows(seed=1, bars=300)
     cut = 240
-    rig = WaveRig(rows[:cut])
+    # Counts by size: with recent start points the zigzag picked below also has its complete
+    # reading stored, and is completed by this bar instead of invalidated.
+    rig = WaveRig(rows[:cut], config=wave_settings(**OLD))
     first = rig.run(cut - 1)
     live = [s for s in first.scenarios if s.in_progress and s.pattern is Pattern.ZIGZAG]
     assert live
@@ -190,11 +195,6 @@ def test_the_first_run_of_a_utc_day_restarts() -> None:
     assert result is not None
     assert result.restarted
     assert result.reason == "daily restart"
-
-
-# The smaller-counts settings (#96), whatever the defaults are.
-OLD: dict[str, Any] = {"recent_anchors_per_level": 0, "oversized_wave_penalty": 0.0}
-SMALLER: dict[str, Any] = {"recent_anchors_per_level": 3, "oversized_wave_penalty": 0.3}
 
 
 BY_SIZE_SCORED: dict[str, Any] = {**SMALLER, "recent_anchors_per_level": 0}

@@ -66,10 +66,11 @@ def test_base_cases_are_accepted_and_mirror_the_same(pattern: Pattern, prices: l
 
 def test_the_legs_of_the_wave_in_progress_are_counted_only_while_size_is_scored() -> None:
     scored = S.model_copy(update={"oversized_wave_penalty": 0.3})
+    unscored = S.model_copy(update={"oversized_wave_penalty": 0.0})
     inner: dict[int, list[float]] = {3: [115, 108, 120, 116]}
     prices = [100, 110, 104, 125]
     on = run(IMP, prices, prog=True, settings=scored, inner=inner)
-    off = run(IMP, prices, prog=True, inner=inner)
+    off = run(IMP, prices, prog=True, settings=unscored, inner=inner)
     assert (on.open_legs, off.open_legs) == (5, None)
     assert on.results == off.results
     assert on.subwaves == off.subwaves

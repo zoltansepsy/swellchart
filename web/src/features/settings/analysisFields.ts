@@ -605,7 +605,7 @@ export const ANALYSIS_PAGES: FormPage[] = [
           {
             path: 'backtest.confidence_buckets',
             label: 'Likelihood groups',
-            help: 'Boundaries of the relative-likelihood groups in the report, ascending, for example 0.05, 0.06, 0.08. Few counts exceed 0.15.',
+            help: 'Boundaries of the relative-likelihood groups in the report, ascending, for example 0.05, 0.06, 0.08. About 15 of 100 counts exceed 0.15.',
             kind: 'numberList',
             gt: 0,
             lt: 1,

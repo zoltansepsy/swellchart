@@ -218,7 +218,7 @@ def test_no_size_penalty_is_listed_at_weight_zero_or_without_finer_pivots() -> N
     bare = validate(count, on)
     assert bare.open_legs == 1
     assert Penalty.OVERSIZED_WAVE not in score(count, bare, on).penalties
-    off = WaveSettings()
+    off = WaveSettings(oversized_wave_penalty=0)
     big = replace(validate(count, off), open_legs=101)
     assert Penalty.OVERSIZED_WAVE not in score(count, big, off).penalties
 
