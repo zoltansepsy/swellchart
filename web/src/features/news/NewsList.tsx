@@ -2,6 +2,7 @@ import { Loader2, Newspaper } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { EmptyState } from '@/components/EmptyState'
+import { ErrorState } from '@/components/ErrorState'
 import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
@@ -9,6 +10,7 @@ import type { useNews } from '@/features/news/api'
 import { HeadlineItem } from '@/features/news/HeadlineItem'
 import { SourceNotes } from '@/features/news/SourceNotes'
 import { dayHeading } from '@/features/news/text'
+import { ApiError } from '@/lib/api'
 import { formatClock } from '@/lib/format'
 import type { Headline, NewsFilter } from '@/lib/news'
 
@@ -50,6 +52,18 @@ export function NewsList({ query, filter, onShowAll, older, openId, compact }: N
     if (document.activeElement === document.body) entry.focus()
     setFocusId(null)
   }, [focusId, query.data])
+
+  // An API without the endpoint yet (or rolled back).
+  if (!query.data && query.error instanceof ApiError && query.error.status === 404) {
+    return (
+      <ErrorState
+        title="News is not available yet"
+        compact={compact}
+        retrying={query.isFetching}
+        onRetry={() => void query.refetch()}
+      />
+    )
+  }
 
   async function loadOlder() {
     // Not `disabled`, which would drop the focus: a press while loading does nothing.

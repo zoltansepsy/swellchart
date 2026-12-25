@@ -113,7 +113,8 @@ describe('News screen', () => {
     // An API without this endpoint.
     fakeApi({ [FIRST]: [404, { detail: 'Not Found' }] })
     show()
-    expect(await screen.findByRole('alert')).toHaveTextContent('Not Found')
+    expect(await screen.findByRole('alert')).toHaveTextContent('News is not available yet')
+    expect(screen.queryByText('Not Found')).toBeNull()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
   })
 
