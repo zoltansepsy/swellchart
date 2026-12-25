@@ -6,12 +6,15 @@ Newest first. Each entry says what was decided, why, and what would change it.
 ## 2026-12-25 · News headlines, part 1b: showing them (#114)
 
 - **A drawer tab and `/news`, no header item:** the header is full at 1280 px. The drawer (now "Gaps, plans and news") leads
-  to the screen on desktop, the icon rail on a tablet, the market sheet on a phone, and the search palette everywhere.
-- **Asked again every minute,** with no live event: headlines do not go to the notification tray.
+  to the screen on desktop, the icon rail on a tablet, the top of the market sheet on a phone (below the watchlist nobody would find it), and the
+  search palette everywhere.
+- **Asked again every minute,** and on return to the tab, with no live event: headlines do not go to the notification
+  tray. With more pages loaded it asks further apart, so that it stays about a request a minute.
 - **Context, not a signal,** says the screen and the tab. Topics are words in a neutral badge, with no colour.
 - **A time says what it is.** An entry that was live shows when it was received. One that was not shows the published time
   ("Published"), or, without an earlier one, "First read", with "Not received live" in both cases. An edited entry keeps its
-  place and shows when its latest wording arrived; earlier wordings are not shown.
+  place and says when the edit was seen ("Edit seen"), which may be long after it was made; earlier wordings are not
+  shown. Its published time is the first version's, like its other times.
 - **Silent and refused sources are named** above the list, in the drawer too, also when the list is empty.
 - **Times are compared with the server's clock** (`as_of`), so a member's wrong clock changes no note or day.
 - **A source read at a future time is "not reading":** the worker's clock was ahead, and the source is not asked again
