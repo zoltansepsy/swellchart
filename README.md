@@ -165,6 +165,21 @@ retries it for an hour and then drops it, so apply it before deploying. Endpoint
 `DELETE /road-maps/{id}`, `PUT /road-maps/{id}/stage`. `test_road_map_store_pg.py` needs
 `SWELLCHART_TEST_DATABASE_URL`. The rules are in the technical specification.
 
+## Trend filter
+
+A size limit for the long side of Bitcoin, worked out once a day from Bitstamp BTC/USD daily closes
+(a trend score over four look-backs, lowered when price swings a lot). It is risk control: it changes
+no plan or size. It is shown by the chart header and on the Plans screen, and a changed limit sends a
+Telegram alert (Settings → Alerts → Trend filter). The worker's `trend_filter` job reads the missing
+daily candles from 00:01:30 UTC, retries every 5 minutes and recomputes when needed. The history must
+be there first: `uv run swellchart-data backfill BTCUSD@bitstamp-spot`, once.
+
+When deploying, apply the migration `20261225000300_trend_filter.sql` first: without it the job logs
+an error every 5 minutes, the endpoints fail and the badge shows nothing. Redeploy the backtest
+service before the next run, as after every new setting. Endpoints: `GET /trend-filter` and
+`GET /trend-filter/history`. `test_trend_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`. The rules
+are in the technical specification.
+
 ## Telegram alerts
 
 The worker turns new events into each user's alerts and sends them to the chat that user linked.
