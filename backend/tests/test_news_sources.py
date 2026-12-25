@@ -38,6 +38,10 @@ def test_trouble() -> None:
     assert trouble(FED, state(), None, NOW) is Trouble.SILENT
     assert trouble(FED, state(), NOW - 90 * DAY, NOW) is Trouble.SILENT  # a frozen feed
     assert trouble(FED, state(), NOW - 20 * DAY, NOW) is None  # a slow source, not early
+    # A read dated in the future: the clock was ahead, and the next try is as far ahead.
+    assert trouble(FED, state(-timedelta(minutes=5)), NOW, NOW) is None
+    assert trouble(FED, state(-timedelta(minutes=6)), NOW, NOW) is Trouble.NOT_READING
+    assert trouble(FED, state(-3 * DAY), NOW, NOW) is Trouble.NOT_READING
     cftc = spec(NewsSource.CFTC)  # every 30 minutes: an hour and a half before it counts
     assert trouble(cftc, state(HOUR), NOW, NOW) is None
 

@@ -25,4 +25,5 @@ export const queryKeys = {
   trendFilter: ['trend-filter'],
   releases: ['releases'],
   marketContext: ['market-context'],
+  news: ['news'],
 } as const

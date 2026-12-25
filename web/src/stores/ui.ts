@@ -14,7 +14,7 @@ export interface Selection {
   id: string
 }
 export type ChartPane = 'volume' | 'rsi' | 'macd'
-export type DrawerTab = 'gaps' | 'plans'
+export type DrawerTab = 'gaps' | 'plans' | 'news'
 export type SidePanel = 'closed' | 'watchlist' | 'details'
 export type PivotChoice = 'off' | Sensitivity
 /** One chart, or the 2 × 2 timeframe grid (desktop only; narrower layouts keep one chart). */
