@@ -16,7 +16,7 @@ import type { MarksTimeframe } from '@/lib/news'
 
 const CARD_WIDTH = 288
 /** Keys that move the chart, and so the mark from under its card. */
-const MOVES = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End', '+', '-', '='])
+const MOVES = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End', '+', '-', '=', '_'])
 
 interface Open {
   /** The marks it shows. */

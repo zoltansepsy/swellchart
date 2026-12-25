@@ -130,6 +130,7 @@ describe('NewsLayer', () => {
 
   it.each<[string, (chart: HTMLElement, frame: HTMLElement) => unknown]>([
     ['an arrow key on the chart', (_, frame) => fireEvent.keyDown(frame, { key: 'ArrowLeft' })],
+    ['the _ key on the chart', (_, frame) => fireEvent.keyDown(frame, { key: '_' })],
     ['a press outside the chart', () => fireEvent.pointerDown(document.body)],
     ['the wheel', (chart) => fireEvent.wheel(chart)],
     ['the close button', () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))],
