@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hand-written in the shape of the real feed. -->
+<rss version="2.0">
+  <channel>
+    <title>CFTC General Press Releases</title>
+    <item>
+      <title>CFTC Staff Issues Advisory Concerning the Use of Crypto Assets</title>
+      <link>https://www.cftc.gov/PressRoom/PressReleases/9901-26</link>
+      <guid isPermaLink="false">9901-26</guid>
+      <pubDate>Fri, 18 Dec 2026 10:00:00 -0500</pubDate>
+      <description></description>
+    </item>
+  </channel>
+</rss>

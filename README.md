@@ -180,6 +180,28 @@ service before the next run, as after every new setting. Endpoints: `GET /trend-
 `GET /trend-filter/history`. `test_trend_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL`. The rules
 are in the technical specification.
 
+## News
+
+Headlines from free public feeds (CoinDesk, The Defiant, Federal Reserve, BEA, SEC, CFTC, Coinbase's status page), stored
+with the time the app received them: headline, link, times and the feed's own short summary, never article text. They are
+context, not a signal. The worker's `news` job reads the feeds that are due; `GET /news` serves the headlines, newest first,
+one entry per item of a source (the same news from two sources is two entries, on purpose), with each source's state. The
+screens come later (#114). Until the migration `20261225000500_news.sql` is applied, the job logs an error each minute and
+the endpoint fails; nothing else is affected. `test_news_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL` and empties the
+news tables.
+
+```sh
+cd backend
+uv run swellchart-data news check --titles    # ask each source once and show the labels (no database)
+uv run swellchart-data news status            # last read, newest headline, trouble and next try per source
+uv run swellchart-data news export --out news.parquet --start 2026-12-01    # or .csv; read-only
+uv run swellchart-data news relabel --dry-run    # after the rules changed: labels only, then without --dry-run
+```
+
+**Adding a source:** first check that its terms allow this use. Then add it to `NewsSource` (`domain.py`), in a new
+migration to the two source checks, and to `NAMES` and `SOURCES` (`news/sources.py`; `crypto_site=True` for a crypto news
+site; an official publisher also to `OFFICIAL` there). **Removing one:** delete its line in `SOURCES`; what it sent stays stored and shown.
+
 ## Telegram alerts
 
 The worker turns new events into each user's alerts and sends them to the chat that user linked.
