@@ -22,7 +22,7 @@ MINUTE = timedelta(minutes=1)
 
 
 def make(site: Site, store: MemoryNewsStore, clock: Clock) -> NewsJob:
-    return NewsJob(store, client=site.client(), clock=clock)
+    return NewsJob(store, transport=site.transport(), clock=clock)
 
 
 def test_a_first_round() -> None:
@@ -69,7 +69,7 @@ def test_a_broken_feed_keeps_the_old_headlines_and_its_etag_is_not_stored() -> N
         answer(200, b"<rss", ETag='"broken"'),
         answer(304),
     )
-    job = NewsJob(store, client=site.client(), clock=clock, sources=SOURCES[:1])
+    job = NewsJob(store, transport=site.transport(), clock=clock, sources=SOURCES[:1])
     job.run()
     clock.forward(minutes=5)
     assert job.run().failed == 1
@@ -95,7 +95,7 @@ def test_not_due_is_not_asked_also_after_a_restart() -> None:
 def test_failures_wait_longer_and_longer() -> None:
     site, store, clock = Site(), MemoryNewsStore(), Clock()
     site.give(CD, answer(500))
-    job = NewsJob(store, client=site.client(), clock=clock, sources=SOURCES[:1])
+    job = NewsJob(store, transport=site.transport(), clock=clock, sources=SOURCES[:1])
     waits = []
     for _ in range(6):
         job.run()
@@ -119,7 +119,7 @@ def test_one_warning_per_kind_and_no_headline_in_the_log(
         answer(500),
         answer(200, rss(("a", secret))),
     )
-    job = NewsJob(store, client=site.client(), clock=clock, sources=SOURCES[:1])
+    job = NewsJob(store, transport=site.transport(), clock=clock, sources=SOURCES[:1])
     for _ in range(4):
         job.run()
         clock.forward(days=2)
@@ -164,3 +164,34 @@ def test_a_database_error_does_not_stop_the_next_source(
     assert (report.asked, report.failed, report.new) == (7, 1, 12)
     assert "news: coindesk: OperationalError" in caplog.text
     assert "the row with its text" not in caplog.text
+
+
+def test_a_database_error_waits_longer_each_time() -> None:
+    class Failing(MemoryNewsStore):
+        def save_read(self, source: NewsSource, *args: Any, **kwargs: Any) -> int:
+            raise errors.CheckViolation("no")
+
+    site, store, clock = all_fixtures(), Failing(), Clock()
+    job = NewsJob(store, transport=site.transport(), clock=clock, sources=SOURCES[:1])
+    for _ in range(60):  # an hour of minute ticks, a 5-minute source
+        job.run()
+        clock.forward(minutes=1)
+    assert site.asked(CD) == 4  # at 0, 5, 15 and 35 minutes
+
+
+@pytest.mark.parametrize(("foreign", "level"), [(1, logging.INFO), (14, logging.WARNING)])
+def test_items_left_out_are_counted(
+    foreign: int, level: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="swellchart.worker")
+    items = [(f"a{n}", f"Bitcoin {n}") for n in range(15)]
+    body = rss(*items)
+    for guid, _ in items[:foreign]:
+        body = body.replace(f"https://coindesk.com/{guid}<".encode(), b"https://other.example/x<")
+    site, store = Site(), MemoryNewsStore()
+    site.give(CD, answer(200, body))
+    report = NewsJob(store, transport=site.transport(), clock=Clock(), sources=SOURCES[:1]).run()
+    assert (report.new, report.left_out, report.failed) == (15 - foreign, foreign, 0)
+    [record] = [r for r in caplog.records if "left out" in r.getMessage()]
+    assert record.levelno == level
+    assert f"{foreign} of 15 items left out" in record.getMessage()

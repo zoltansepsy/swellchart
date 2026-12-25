@@ -2,10 +2,13 @@
 
     uv run swellchart-data news check --titles         # ask each source once, no database
     uv run swellchart-data news status
+    uv run swellchart-data news relabel --dry-run     # after the rules changed
     uv run swellchart-data news export --out news.parquet --start 2026-12-01
 
-`export` is read-only and holds every version, relevant or not, with both times. The range is on
-`received_at`, start included, end not. Exit codes: 0 done, 1 a run failed, 2 usage.
+`relabel` recomputes what each stored headline is about and its topic, and nothing else. `export`
+is read-only and holds every version, relevant or not, with both times. The range is on
+`received_at`, start included, end not. A CSV puts an apostrophe before a text that a spreadsheet
+would run as a formula; Parquet keeps the exact text. Exit codes: 0 done, 1 a run failed, 2 usage.
 """
 
 from __future__ import annotations
@@ -21,9 +24,9 @@ import httpx
 import polars as pl
 
 from swellchart.domain import NewsSource
-from swellchart.news.fetch import SourceProblem, new_client, read_feed
+from swellchart.news.fetch import SourceProblem, read_feed
 from swellchart.news.job import usable_items
-from swellchart.news.model import Row
+from swellchart.news.model import Labels, Row
 from swellchart.news.sources import SOURCES, SourceSpec, spec_of, trouble
 from swellchart.news.store import NewsStore, PostgresNewsStore
 from swellchart.news.topics import label
@@ -51,14 +54,14 @@ _SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
 @dataclass
 class NewsCliDeps:
     store: Callable[[], NewsStore]
-    client: Callable[[], httpx.Client]
+    transport: Callable[[], httpx.AsyncBaseTransport | None]
     clock: Callable[[], datetime]
 
 
 def default_news_deps() -> NewsCliDeps:
     from swellchart.data.backfill import utcnow
 
-    return NewsCliDeps(PostgresNewsStore, new_client, utcnow)
+    return NewsCliDeps(PostgresNewsStore, lambda: None, utcnow)
 
 
 def add_news_parser(
@@ -75,7 +78,14 @@ def add_news_parser(
     check.add_argument("keys", nargs="*", metavar="KEY")
     check.add_argument("--titles", action="store_true", help="print each title with its labels")
     sub.add_parser("status", help="last read, newest headline and trouble per source")
-    export = sub.add_parser("export", help="write the stored headlines to a file (read-only)")
+    relabel = sub.add_parser("relabel", help="apply today's rules to the stored labels")
+    relabel.add_argument("--dry-run", action="store_true", help="count only, write nothing")
+    export = sub.add_parser(
+        "export",
+        help="write the stored headlines to a file (read-only)",
+        description="Parquet keeps the exact text. A CSV puts an apostrophe before a text that "
+        "starts with =, +, -, @, a tab or a carriage return, so no spreadsheet runs it.",
+    )
     export.add_argument("--out", required=True, type=Path, help=".parquet or .csv")
     export.add_argument("--start", type=when, help="received at or after")
     export.add_argument("--end", type=when, help="received before")
@@ -91,6 +101,8 @@ def run_news(args: argparse.Namespace, deps: NewsCliDeps) -> int:
         return _check(deps, args)
     if args.news_command == "status":
         return _status(deps)
+    if args.news_command == "relabel":
+        return _relabel(deps, args.dry_run)
     return _export(deps, args)
 
 
@@ -102,24 +114,24 @@ def _check(deps: NewsCliDeps, args: argparse.Namespace) -> int:
             return _usage(f"no news source {key}")
         specs.append(spec)
     failed = False
-    with deps.client() as client:
-        for spec in specs or SOURCES:
-            try:
-                fetched = read_feed(client, spec)
-                assert fetched is not None  # noqa: S101 - no condition was sent
-                items = usable_items(fetched.body, spec)
-            except SourceProblem as problem:
-                failed = True
-                print(f"{spec.key.value}: FAILED: {problem.error.value}: {problem.note}")
-                continue
-            times = [i.published_at for i in items if i.published_at is not None]
-            newest = f"{max(times):%Y-%m-%d %H:%M}Z" if times else "no time given"
-            print(f"{spec.key.value}: {len(items)} items, newest {newest}")
-            if args.titles:
-                for item in items:
-                    labels = label(spec.key, item.title)
-                    about = ",".join(a.value for a in labels.about) or "-"
-                    print(f"  [{about} | {labels.topic.value}] {item.title}")
+    for spec in specs or SOURCES:
+        try:
+            fetched = read_feed(spec, transport=deps.transport())
+            assert fetched is not None  # noqa: S101 - no condition was sent
+            usable = usable_items(fetched.body, spec)
+        except SourceProblem as problem:
+            failed = True
+            print(f"{spec.key.value}: FAILED: {problem.error.value}: {problem.note}")
+            continue
+        times = [i.published_at for i in usable.items if i.published_at is not None]
+        newest = f"{max(times):%Y-%m-%d %H:%M}Z" if times else "no time given"
+        left = f", {usable.left_out} left out" if usable.left_out else ""
+        print(f"{spec.key.value}: {len(usable.items)} items{left}, newest {newest}")
+        if args.titles:
+            for item in usable.items:
+                labels = label(spec.key, item.title)
+                about = ",".join(a.value for a in labels.about) or "-"
+                print(f"  [{about} | {labels.topic.value}] {item.title}")
     return 1 if failed else 0
 
 
@@ -147,6 +159,21 @@ def _status(deps: NewsCliDeps) -> int:
             parts.append(f"next try {_at(state.next_try_at)}")
         print("; ".join(parts))
     return 0
+
+
+def _labels_now(source: NewsSource, title: str) -> Labels | None:
+    # A source that was taken out keeps its labels: its own rules went with it.
+    return None if spec_of(source) is None else label(source, title)
+
+
+def _relabel(deps: NewsCliDeps, dry_run: bool) -> int:
+    changed = deps.store().relabel(_labels_now, dry_run=dry_run)
+    print(f"{'dry run: ' if dry_run else ''}{changed} headline versions with new labels")
+    return 0
+
+
+# What a spreadsheet would read as the start of a formula.
+_FORMULA = r"^([=+\-@\t\r])"
 
 
 def _record(row: Row) -> dict[str, object]:
@@ -181,7 +208,7 @@ def _export(deps: NewsCliDeps, args: argparse.Namespace) -> int:
         if out.suffix == ".parquet":
             frame.write_parquet(out)
         else:
-            frame.write_csv(out)
+            frame.with_columns(pl.col(pl.String).str.replace(_FORMULA, "'${1}")).write_csv(out)
     except OSError as exc:
         print(f"swellchart-data: {out}: {exc.strerror or exc}", file=sys.stderr)
         return 1

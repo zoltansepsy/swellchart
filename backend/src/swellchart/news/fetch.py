@@ -1,11 +1,14 @@
 """One polite request for one feed: conditional, bounded in size and time, no cookies, no
 redirects, and a User-Agent that says nothing about who runs this. A refusal is final for that
-try: no second User-Agent, no mirror, no scraping."""
+try: no second User-Agent, no mirror, no scraping.
+
+The time limit is on the whole request. A read timeout alone restarts with every byte, so a site
+that trickles its headers would hold the job for good; the request therefore runs on its own event
+loop, which can cancel it wherever it waits."""
 
 from __future__ import annotations
 
-import time
-from collections.abc import Callable
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -18,7 +21,7 @@ from swellchart.news.sources import SourceSpec
 USER_AGENT = "feed-reader/1.0"
 ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.1"
 MAX_BYTES = 2_000_000
-DEADLINE = 20.0  # seconds for one answer
+DEADLINE = 20.0  # seconds for one answer, from the first byte sent to the last received
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 MAX_ETAG, MAX_LAST_MODIFIED = 300, 100
 MAX_RETRY_AFTER = 7 * 24 * 3600
@@ -43,8 +46,10 @@ class Fetched:
     last_modified: str | None
 
 
-def new_client() -> httpx.Client:
-    return httpx.Client(
+def new_client(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
+    """A client for one request: it holds no cookie from before, so a site cannot know us again."""
+    return httpx.AsyncClient(
+        transport=transport,
         timeout=TIMEOUT,
         follow_redirects=False,
         headers={"User-Agent": USER_AGENT, "Accept": ACCEPT, "Accept-Encoding": "identity"},
@@ -81,13 +86,50 @@ def _refusal(response: httpx.Response) -> SourceProblem:
     return SourceProblem(error, f"HTTP {status}", _retry_after(response.headers.get("Retry-After")))
 
 
+async def _answer(response: httpx.Response, *, conditional: bool) -> Fetched | None:
+    if response.status_code == 304:
+        if conditional:
+            return None
+        raise SourceProblem(ContextSourceError.CHANGED, "HTTP 304 without a condition")
+    if response.status_code != 200:
+        raise _refusal(response)
+    encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
+    if encoding not in ("", "identity"):  # so there is no decompression bomb
+        raise SourceProblem(ContextSourceError.CHANGED, "compressed although not asked")
+    chunks, size = [], 0
+    # The raw bytes: `aiter_bytes` would unpack a compressed answer.
+    async for chunk in response.aiter_raw():
+        size += len(chunk)
+        if size > MAX_BYTES:
+            raise SourceProblem(ContextSourceError.CHANGED, "over 2 MB")
+        chunks.append(chunk)
+    return Fetched(
+        b"".join(chunks),
+        _kept(response.headers.get("ETag"), MAX_ETAG),
+        _kept(response.headers.get("Last-Modified"), MAX_LAST_MODIFIED),
+    )
+
+
+async def _request(
+    url: str,
+    headers: dict[str, str],
+    deadline: float,
+    transport: httpx.AsyncBaseTransport | None,
+) -> Fetched | None:
+    async with new_client(transport) as client:
+        # Leaving the blocks on a timeout closes the connection.
+        async with asyncio.timeout(deadline):
+            async with client.stream("GET", url, headers=headers) as response:
+                return await _answer(response, conditional=bool(headers))
+
+
 def read_feed(
-    client: httpx.Client,
     spec: SourceSpec,
     *,
     etag: str | None = None,
     last_modified: str | None = None,
-    monotonic: Callable[[], float] = time.monotonic,
+    deadline: float = DEADLINE,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> Fetched | None:
     """The feed, or None when it has not changed. Raises `SourceProblem`."""
     headers = {}
@@ -95,32 +137,9 @@ def read_feed(
         headers["If-None-Match"] = etag
     if last_modified:
         headers["If-Modified-Since"] = last_modified
-    client.cookies.clear()  # a site must not know us again by a cookie
-    started = monotonic()
     try:
-        with client.stream("GET", spec.url, headers=headers) as response:
-            if response.status_code == 304 and headers:
-                return None
-            if response.status_code != 200:
-                if response.status_code == 304:
-                    raise SourceProblem(ContextSourceError.CHANGED, "HTTP 304 without a condition")
-                raise _refusal(response)
-            encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
-            if encoding not in ("", "identity"):  # so there is no decompression bomb
-                raise SourceProblem(ContextSourceError.CHANGED, "compressed although not asked")
-            chunks, size = [], 0
-            # The raw bytes: `iter_bytes` would unpack a compressed answer.
-            for chunk in response.iter_raw():
-                size += len(chunk)
-                if size > MAX_BYTES:
-                    raise SourceProblem(ContextSourceError.CHANGED, "over 2 MB")
-                if monotonic() - started > DEADLINE:
-                    raise SourceProblem(ContextSourceError.UNREACHABLE, "answer too slow")
-                chunks.append(chunk)
-            return Fetched(
-                b"".join(chunks),
-                _kept(response.headers.get("ETag"), MAX_ETAG),
-                _kept(response.headers.get("Last-Modified"), MAX_LAST_MODIFIED),
-            )
+        return asyncio.run(_request(spec.url, headers, deadline, transport))
+    except TimeoutError as exc:
+        raise SourceProblem(ContextSourceError.UNREACHABLE, "answer too slow") from exc
     except httpx.HTTPError as exc:
         raise SourceProblem(ContextSourceError.UNREACHABLE, type(exc).__name__) from exc

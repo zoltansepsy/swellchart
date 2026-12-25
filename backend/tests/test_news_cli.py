@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -9,10 +10,10 @@ import polars as pl
 import pytest
 
 from swellchart.data_cli import main
-from swellchart.domain import ContextSourceError, NewsSource
-from swellchart.news.cli import NewsCliDeps
+from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
+from swellchart.news.cli import _FORMULA, NewsCliDeps
 from swellchart.news.store import MemoryNewsStore, NewsStore
-from tests.news_fakes import NOW, Clock, Site, all_fixtures, answer, item
+from tests.news_fakes import NOW, Clock, Site, all_fixtures, answer, feed_bytes, item
 from tests.test_news_store import CD, save
 
 HOUR = timedelta(hours=1)
@@ -23,7 +24,7 @@ def run(argv: list[str], store: NewsStore | None = None, site: Site | None = Non
         assert store is not None, "this command must not need a database"
         return store
 
-    deps = NewsCliDeps(the_store, (site or all_fixtures()).client, Clock())
+    deps = NewsCliDeps(the_store, (site or all_fixtures()).transport, Clock())
     return main(["news", *argv], news_deps=lambda: deps)
 
 
@@ -99,3 +100,44 @@ def test_export_refuses(tmp_path: Path) -> None:
     assert run(["export", "--out", str(taken)], MemoryNewsStore()) == 2
     assert taken.read_text() == "mine"
     assert run(["export", "--out", str(tmp_path / "news.json")], MemoryNewsStore()) == 2
+
+
+def test_a_csv_runs_no_formula(tmp_path: Path) -> None:
+    store = MemoryNewsStore()
+    texts = ["=HYPERLINK(1)", "+1 for Bitcoin", "-Bitcoin", "@bitcoin", "Bitcoin = gold"]
+    save(store, CD, *[item(str(n), t, summary=t) for n, t in enumerate(texts)])
+    expected = ["'=HYPERLINK(1)", "'+1 for Bitcoin", "'-Bitcoin", "'@bitcoin", "Bitcoin = gold"]
+    csv, parquet = tmp_path / "n.csv", tmp_path / "n.parquet"
+    assert run(["export", "--out", str(csv)], store) == 0
+    assert run(["export", "--out", str(parquet)], store) == 0
+    frame = pl.read_csv(csv).sort("item_key")
+    assert frame["title"].to_list() == frame["summary"].to_list() == expected
+    assert pl.read_parquet(parquet).sort("item_key")["title"].to_list() == texts
+    # A tab or a return never gets this far from a feed, but a row written otherwise would.
+    assert pl.Series(["\tx", "\rx"]).str.replace(_FORMULA, "'${1}").to_list() == ["'\tx", "'\rx"]
+
+
+def test_relabel(capsys: pytest.CaptureFixture[str]) -> None:
+    store = MemoryNewsStore()
+    save(store, CD, item("a", "Bitcoin moves"), item("b", "Nothing to see here"))
+    at = next(n for n, r in enumerate(store.headlines) if r.title == "Bitcoin moves")
+    stale = replace(store.headlines[at], about=(), topic=NewsTopic.ETF)
+    store.headlines[at] = stale
+    assert run(["relabel", "--dry-run"], store) == 0
+    assert capsys.readouterr().out == "dry run: 1 headline versions with new labels\n"
+    assert store.headlines[at] == stale
+    assert run(["relabel"], store) == 0
+    assert capsys.readouterr().out == "1 headline versions with new labels\n"
+    fixed = store.headlines[at]
+    assert (fixed.about, fixed.topic) == ((NewsAbout.BITCOIN,), NewsTopic.OTHER)
+    assert replace(fixed, about=(), topic=NewsTopic.ETF) == stale
+    assert run(["relabel"], store) == 0
+    assert capsys.readouterr().out.startswith("0 ")
+
+
+def test_check_says_what_was_left_out(capsys: pytest.CaptureFixture[str]) -> None:
+    site = Site()
+    body = feed_bytes("hostile")
+    site.give(NewsSource.COINDESK, answer(200, body))
+    assert run(["check", "coindesk"], site=site) == 0
+    assert "coindesk: 3 items, 5 left out" in capsys.readouterr().out

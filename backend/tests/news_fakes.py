@@ -3,7 +3,7 @@ reaches the network."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -51,18 +51,15 @@ def rss(*items: tuple[str, str], host: str = "coindesk.com") -> bytes:
     return f'<rss version="2.0"><channel>{body}</channel></rss>'.encode()
 
 
-class Chunks(httpx.SyncByteStream):
-    """A body that is read as it is asked for, so that `iter_raw` works as it does on the wire."""
+class Chunks(httpx.AsyncByteStream):
+    """A body that is read as it is asked for, so that `aiter_raw` works as on the wire."""
 
-    def __init__(self, chunks: list[bytes], each: Callable[[], None] | None = None) -> None:
+    def __init__(self, chunks: list[bytes]) -> None:
         self.chunks = chunks
-        self.each = each
         self.read = 0
 
-    def __iter__(self) -> Iterator[bytes]:
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         for chunk in self.chunks:
-            if self.each:
-                self.each()
             self.read += 1
             yield chunk
 
@@ -91,8 +88,8 @@ class Site:
         assert isinstance(made, httpx.Response)
         return made
 
-    def client(self) -> httpx.Client:
-        return httpx.Client(transport=httpx.MockTransport(self.handle), follow_redirects=False)
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self.handle)
 
     def asked(self, source: NewsSource) -> int:
         url = spec(source).url

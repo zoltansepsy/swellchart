@@ -13,7 +13,6 @@ from psycopg import Error as DatabaseError
 
 from swellchart import db
 from swellchart.data.backfill import utcnow
-from swellchart.news.fetch import new_client
 from swellchart.news.job import NewsJob
 from swellchart.news.store import NewsStore, PostgresNewsStore
 
@@ -28,9 +27,9 @@ def build_news_job(
     *,
     clock: Callable[[], datetime] = utcnow,
     store: NewsStore | None = None,
-    client: httpx.Client | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> NewsJob:
-    return NewsJob(store or PostgresNewsStore(), client=client or new_client(), clock=clock)
+    return NewsJob(store or PostgresNewsStore(), transport=transport, clock=clock)
 
 
 def add_news_job(
@@ -38,9 +37,9 @@ def add_news_job(
     *,
     clock: Callable[[], datetime] = utcnow,
     store: NewsStore | None = None,
-    client: httpx.Client | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> None:
-    job = build_news_job(clock=clock, store=store, client=client)
+    job = build_news_job(clock=clock, store=store, transport=transport)
 
     def run() -> None:
         try:
