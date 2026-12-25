@@ -290,6 +290,17 @@ export const ALERTS_PAGE: FormPage = {
       ],
     },
     {
+      title: 'Trend filter',
+      fields: [
+        {
+          path: 'alerts.trend_filter',
+          label: 'Size limit changes',
+          help: 'When the trend filter turns flat, turns up or changes its size limit. At most once a day.',
+          kind: 'toggle',
+        },
+      ],
+    },
+    {
       title: 'Bybit account',
       description:
         'For your connected Bybit account. You are always told when Bybit refuses your key and before it expires.',
