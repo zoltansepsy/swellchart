@@ -71,6 +71,19 @@ export function listedAs(h: Headline): 'Received' | 'Published' | 'First read' {
   return Date.parse(h.listed_at) < Date.parse(h.received_at) ? 'Published' : 'First read'
 }
 
+/** The clock time, with the date when it is not the day of `day`, and its year when that differs. */
+export function timeNear(iso: string, day: string): string {
+  const date = new Date(iso)
+  const near = new Date(day)
+  if (date.getFullYear() === near.getFullYear()) return formatClock(iso, near)
+  const dated = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(date)
+  return `${dated} ${formatClock(iso, date)}`
+}
+
 /** "Today", else "Fri 18 Dec" (the year too, when it is another). */
 export function dayHeading(iso: string, now: Date): string {
   const date = new Date(iso)

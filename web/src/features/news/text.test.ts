@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { dayHeading, externalHref, listedAs, sourceNote } from '@/features/news/text'
 import { AS_OF, newsHeadlines, source } from '@/test/newsFixtures'
@@ -74,5 +74,26 @@ describe('dayHeading', () => {
     expect(dayHeading(AS_OF, now)).toBe('Today')
     expect(dayHeading('2026-12-18T12:00:00Z', now)).toBe('Fri 18 Dec')
     expect(dayHeading('2025-12-18T12:00:00Z', now)).toBe('Thu 18 Dec 2025')
+  })
+})
+
+describe('dayHeading near midnight, away from UTC', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('takes the day of the local zone, ahead of UTC', () => {
+    vi.stubEnv('TZ', 'Pacific/Auckland') // UTC+13: 22 Dec, half past midnight
+    const local = new Date('2026-12-21T11:30:00Z')
+    expect(dayHeading('2026-12-21T11:00:00Z', local)).toBe('Today')
+    expect(dayHeading('2026-12-21T10:59:00Z', local)).toBe('Mon 21 Dec')
+  })
+
+  it('and behind it', () => {
+    vi.stubEnv('TZ', 'America/New_York') // UTC−5: 20 Dec, half past eleven at night
+    const local = new Date('2026-12-21T04:30:00Z')
+    expect(dayHeading('2026-12-20T05:00:00Z', local)).toBe('Today')
+    expect(dayHeading('2026-12-20T04:59:00Z', local)).toBe('Sat 19 Dec')
+    expect(dayHeading('2026-12-21T05:00:00Z', local)).toBe('Mon 21 Dec')
   })
 })

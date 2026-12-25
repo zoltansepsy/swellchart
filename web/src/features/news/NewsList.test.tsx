@@ -209,4 +209,18 @@ describe('News screen', () => {
     expect(within(item).getByText('Not received live')).toBeInTheDocument()
     expect(within(item).getByText(/^Edit seen \d\d:40$/)).toBeInTheDocument()
   })
+
+  it('gives the year of a time in another year than the day it is listed under', async () => {
+    const old = headline(1, {
+      live: false,
+      published_at: '2025-11-18T10:00:00Z',
+      listed_at: '2025-11-18T10:00:00Z',
+      received_at: '2026-12-21T09:30:00Z',
+    })
+    show((c) => seedNews(c, newsPage({ headlines: [old] })))
+    expect(screen.getByRole('heading', { level: 2, name: 'Tue 18 Nov 2025' })).toBeInTheDocument()
+    expect(screen.getByText(/^Published \d\d:00$/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(screen.getByText(/^21 Dec 2026 \d\d:30$/)).toBeInTheDocument()
+  })
 })

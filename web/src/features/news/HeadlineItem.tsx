@@ -2,13 +2,9 @@ import { ChevronDown, ExternalLink, Pencil } from 'lucide-react'
 import { useId, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { externalHref, listedAs, TOPIC_LABELS } from '@/features/news/text'
-import { formatClock } from '@/lib/format'
+import { externalHref, listedAs, timeNear, TOPIC_LABELS } from '@/features/news/text'
 import type { Headline } from '@/lib/news'
 import { cn } from '@/lib/utils'
-
-/** The clock time, with the date when it is not the day of `day`. */
-const at = (iso: string, day: string) => formatClock(iso, new Date(day))
 
 function Details({ headline: h, id }: { headline: Headline; id: string }) {
   return (
@@ -16,20 +12,20 @@ function Details({ headline: h, id }: { headline: Headline; id: string }) {
       {h.summary && <p className="wrap-anywhere">{h.summary}</p>}
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-muted-foreground">
         <dt>Published</dt>
-        <dd>{h.published_at ? at(h.published_at, h.listed_at) : 'No time given'}</dd>
+        <dd>{h.published_at ? timeNear(h.published_at, h.listed_at) : 'No time given'}</dd>
         <dt>{h.live ? 'Received' : 'First read'}</dt>
-        <dd>{at(h.received_at, h.listed_at)}</dd>
+        <dd>{timeNear(h.received_at, h.listed_at)}</dd>
         {h.edited_at && (
           <>
             <dt>Edit seen</dt>
-            <dd>{at(h.edited_at, h.listed_at)}</dd>
+            <dd>{timeNear(h.edited_at, h.listed_at)}</dd>
           </>
         )}
       </dl>
       {h.edited_at && (
         <p className="text-muted-foreground">
-          The headline shown is the wording seen at {at(h.edited_at, h.listed_at)}, not the one that
-          arrived first ({h.versions} versions).
+          The headline shown is the wording seen at {timeNear(h.edited_at, h.listed_at)}, not the
+          one that arrived first ({h.versions} versions).
         </p>
       )}
       {!h.live && (
@@ -71,7 +67,7 @@ export function HeadlineItem({
       </p>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <span className="price">
-          {listedAs(h)} {at(h.listed_at, h.listed_at)}
+          {listedAs(h)} {timeNear(h.listed_at, h.listed_at)}
         </span>
         <span>{h.name}</span>
         <span className="rounded-md border px-1.5">{TOPIC_LABELS[h.topic] ?? 'Other'}</span>
@@ -79,7 +75,7 @@ export function HeadlineItem({
         {h.edited_at && (
           <span className="flex items-center gap-1 font-medium text-foreground">
             <Pencil aria-hidden className="size-3" />
-            Edit seen {at(h.edited_at, h.listed_at)}
+            Edit seen {timeNear(h.edited_at, h.listed_at)}
           </span>
         )}
         <Button
