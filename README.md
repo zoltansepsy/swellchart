@@ -169,7 +169,11 @@ retries it for an hour and then drops it, so apply it before deploying. Endpoint
 
 A size limit for the long side of Bitcoin, worked out once a day from Bitstamp BTC/USD daily closes
 (a trend score over four look-backs, lowered when price swings a lot). It is risk control: it changes
-no plan or size. It is shown by the chart header and on the Plans screen, and a changed limit sends a
+no plan or size. It is shown by the chart header and on the Plans screen, as a strip under the daily
+and weekly chart (switch "Trend filter" in the chart overlays; a thin line is flat, a low bar half, a
+high bar full), and on long plans: one line when the filter is flat for the day the plan was made, and
+today's size limit by the suggested size. The past values are as computed now, so a changed setting or
+a corrected candle changes them. A changed limit sends a
 Telegram alert (Settings → Alerts → Trend filter). The worker's `trend_filter` job reads the missing
 daily candles from 00:01:30 UTC, retries every 5 minutes and recomputes when needed. The history must
 be there first: `uv run swellchart-data backfill BTCUSD@bitstamp-spot`, once.
