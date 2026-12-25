@@ -44,6 +44,7 @@ describe('ui store', () => {
         'showRoadMap',
         'showTrendFilter',
         'showReleases',
+        'showNews',
         'logScale',
         'panes',
         'drawerOpen',
@@ -63,6 +64,9 @@ describe('ui store', () => {
   it('shows the release marks until they are switched off', () => {
     expect(get().showReleases).toBe(true)
     get().toggleReleases()
+    expect(get().showNews).toBe(true)
+    get().toggleNews()
+    expect(JSON.parse(localStorage.getItem('swellchart-ui')!).state.showNews).toBe(false)
     expect(JSON.parse(localStorage.getItem('swellchart-ui')!).state.showReleases).toBe(false)
   })
 

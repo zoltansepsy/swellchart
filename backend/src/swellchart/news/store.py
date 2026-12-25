@@ -28,13 +28,16 @@ from swellchart.db import exact_connection, get_pool
 from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
 from swellchart.news.intake import first_of_each, new_rows
 from swellchart.news.model import (
+    IMPORTANT,
     FeedItem,
     Headline,
     Labels,
+    Marked,
     NewRow,
     Row,
     SourceState,
     build_headlines,
+    marking_version,
 )
 
 log = logging.getLogger("swellchart.worker")
@@ -96,6 +99,18 @@ class NewsStore(Protocol):
         of the page before. Relevance and topic are those of the latest version."""
         ...
 
+    def marks(
+        self, *, limit: int, since: datetime | None = None, sources: Sequence[NewsSource] = ()
+    ) -> list[Marked]:
+        """The headlines that get a chart mark (`marking_version`), the newest mark first; `since`
+        is by the time the marking version was received."""
+        ...
+
+    def collecting_since(self, sources: Sequence[NewsSource] = ()) -> datetime | None:
+        """When the first stored headline of these sources (none named: of any) was received;
+        None: nothing is stored."""
+        ...
+
     def rows(self, start: datetime | None, end: datetime | None) -> list[Row]:
         """Every stored version received from `start` up to `end`, oldest first."""
         ...
@@ -137,6 +152,46 @@ def _row(row: Mapping[str, Any]) -> Row:
         tuple(NewsAbout(a) for a in row["about"]),
         NewsTopic(row["topic"]),
     )
+
+
+# The first version of each item (its place in lists) beside its latest (what it says now).
+_ITEMS = (
+    "select f.source, f.item_key from news_headline f "
+    "cross join lateral (select about, topic from news_headline l "
+    "where l.source = f.source and l.item_key = f.item_key "
+    "order by l.version desc limit 1) latest "
+    "where f.version = 1 and cardinality(latest.about) > 0 "
+)
+_NEWEST_FIRST = "order by f.listed_at desc, f.id desc limit %(limit)s"
+
+
+# The marking version of each item: relevant and important, with no such version before it.
+_MARKS = (
+    "select m.source, m.item_key, m.version from news_headline m "
+    "where m.live and cardinality(m.about) > 0 and m.topic = any(%(topics)s) "
+    "and (%(since)s::timestamptz is null or m.received_at >= %(since)s) "
+    "and (%(sources)s::text[] is null or m.source = any(%(sources)s)) "
+    "and not exists (select 1 from news_headline e where e.source = m.source "
+    "and e.item_key = m.item_key and e.version < m.version "
+    "and cardinality(e.about) > 0 and e.topic = any(%(topics)s)) "
+    "order by m.received_at desc, m.id desc limit %(limit)s"
+)
+
+
+def _versions(conn: Connection[Any], items: Sequence[tuple[str, str]]) -> list[Headline]:
+    """These items, by source and key, with all their versions."""
+    rows = _select(
+        conn,
+        "(source, item_key) in (select * from unnest(%s::text[], %s::text[]))",
+        [[s for s, _ in items], [k for _, k in items]],
+    )
+    return build_headlines(rows)
+
+
+def _entries(conn: Connection[Any], query: str, params: Mapping[str, Any]) -> list[Headline]:
+    """The items `query` finds, with all their versions."""
+    found = conn.execute(query, params).fetchall()
+    return _versions(conn, found) if found else []
 
 
 def _select(conn: Connection[Any], where: str, params: Any, order: str = "id") -> list[Row]:
@@ -281,27 +336,47 @@ class PostgresNewsStore:
             "limit": limit,
         }
         with exact_connection(self._pool()) as conn:
-            found = conn.execute(
-                "select f.source, f.item_key from news_headline f "
-                "cross join lateral (select about, topic from news_headline l "
-                "where l.source = f.source and l.item_key = f.item_key "
-                "order by l.version desc limit 1) latest "
-                "where f.version = 1 and (%(at)s::timestamptz is null "
+            return _entries(
+                conn,
+                _ITEMS + "and (%(at)s::timestamptz is null "
                 "or (f.listed_at, f.id) < (%(at)s, %(id)s::bigint)) "
-                "and cardinality(latest.about) > 0 "
                 "and (%(topics)s::text[] is null or latest.topic = any(%(topics)s)) "
-                "and (%(sources)s::text[] is null or f.source = any(%(sources)s)) "
-                "order by f.listed_at desc, f.id desc limit %(limit)s",
+                "and (%(sources)s::text[] is null or f.source = any(%(sources)s)) " + _NEWEST_FIRST,
                 params,
-            ).fetchall()
+            )
+
+    def marks(
+        self, *, limit: int, since: datetime | None = None, sources: Sequence[NewsSource] = ()
+    ) -> list[Marked]:
+        params = {
+            "since": since,
+            "topics": [t.value for t in IMPORTANT],
+            "sources": [s.value for s in sources] or None,
+            "limit": limit,
+        }
+        with exact_connection(self._pool()) as conn:
+            found = conn.execute(_MARKS, params).fetchall()
             if not found:
                 return []
-            rows = _select(
-                conn,
-                "(source, item_key) in (select * from unnest(%s::text[], %s::text[]))",
-                [[s for s, _ in found], [k for _, k in found]],
-            )
-        return build_headlines(rows)
+            headlines = _versions(conn, [(source, key) for source, key, _ in found])
+        of = {(h.first.source.value, h.first.key): h for h in headlines}
+        marked = []
+        for source, key, version in found:  # in the query's order: by the marking version
+            if headline := of.get((source, key)):  # not one whose first version is gone
+                row = next(r for r in headline.versions if r.version == version)
+                marked.append(Marked(headline, row))
+        return marked
+
+    def collecting_since(self, sources: Sequence[NewsSource] = ()) -> datetime | None:
+        with exact_connection(self._pool()) as conn:
+            # Ids follow arrival, so this needs no index on `received_at`.
+            row = conn.execute(
+                "select received_at from news_headline "
+                "where (%(sources)s::text[] is null or source = any(%(sources)s)) "
+                "order by id limit 1",
+                {"sources": [s.value for s in sources] or None},
+            ).fetchone()
+        return row[0] if row else None
 
     def rows(self, start: datetime | None, end: datetime | None) -> list[Row]:
         with exact_connection(self._pool()) as conn:
@@ -496,6 +571,23 @@ class MemoryNewsStore:
             and (before is None or (h.first.listed_at, h.first.id) < before)
         ]
         return found[:limit]
+
+    def marks(
+        self, *, limit: int, since: datetime | None = None, sources: Sequence[NewsSource] = ()
+    ) -> list[Marked]:
+        found = [
+            Marked(h, row)
+            for h in build_headlines(self.stored)
+            if (row := marking_version(h))
+            and (since is None or row.received_at >= since)
+            and (not sources or row.source in sources)
+        ]
+        found.sort(key=lambda m: (m.version.received_at, m.version.id), reverse=True)
+        return found[:limit]
+
+    def collecting_since(self, sources: Sequence[NewsSource] = ()) -> datetime | None:
+        held = [r for r in self.stored if not sources or r.source in sources]
+        return min(held, key=lambda r: r.id).received_at if held else None
 
     def rows(self, start: datetime | None, end: datetime | None) -> list[Row]:
         return sorted(
