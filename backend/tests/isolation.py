@@ -68,6 +68,8 @@ SHARED_ROUTES: frozenset[Route] = frozenset(
         "/scenarios",
         "/scenarios/{scenario_id}",
         "/settings/defaults",
+        "/trend-filter",
+        "/trend-filter/history",
     )
 ) | {("POST", "/backtests/estimate")}  # stores nothing, and reads no member's rows
 
@@ -120,6 +122,8 @@ SHARED_CALLS: dict[str, str] = {
     "/scenarios": "/scenarios?instrument=%(instrument)s&tf=1h",
     "/scenarios/{scenario_id}": "/scenarios/%(scenario)s",
     "/settings/defaults": "/settings/defaults",
+    "/trend-filter": "/trend-filter",
+    "/trend-filter/history": "/trend-filter/history",
 }
 # The same for the shared routes that take a body.
 SHARED_POSTS: dict[str, dict[str, str]] = {"/backtests/estimate": {"start": "2025-01-01"}}
