@@ -427,3 +427,12 @@ def test_a_fill_eight_hours_old_is_news_and_one_over_a_day_old_is_not(
     report = engine(store).run(NOW)
     assert report.skipped_old == 1
     assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["1"]
+
+
+def test_a_road_map_event_is_marked_and_makes_no_alert(store: MemoryAlertStore) -> None:
+    payload = {"kind": "entered", "road_map_id": 1}
+    store.events.append(event(1, EventType.ROAD_MAP, payload, user_id=TRADER_ID))
+    report = engine(store).run(NOW)
+    assert (report.events, report.alerts) == (1, 0)
+    assert store.rows == []
+    assert engine(store).run(NOW).events == 0

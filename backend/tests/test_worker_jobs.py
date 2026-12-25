@@ -12,9 +12,12 @@ from swellchart.data.exchanges import ExchangeClient
 from swellchart.data.frame import Instrument
 from swellchart.data.hours import ALWAYS_OPEN, TradingHours, trading_hours_for
 from swellchart.domain import FeedState, Timeframe
+from swellchart.roadmap.model import Following
+from swellchart.roadmap.store import MemoryRoadMapStore
 from swellchart.settings import AnalysisSettings
 from swellchart.worker.__main__ import build_scheduler
 from swellchart.worker.jobs import MarketWorker, build_market_worker, register_market_jobs
+from swellchart.worker.roadmap_jobs import add_road_map_job
 from tests.crypto_fakes import FakeExchange, MemoryPerpStore
 from tests.data_fakes import (
     BINANCE,
@@ -130,3 +133,23 @@ def test_build_scheduler_without_a_market() -> None:
     assert [j.id for j in build_scheduler().get_jobs()] == ["heartbeat"]
     market, _, _ = make()
     assert "feed_health" in {j.id for j in build_scheduler(market).get_jobs()}
+
+
+def test_the_road_map_job_runs_at_second_15_and_needs_no_telegram(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    store = MemoryRoadMapStore()
+    scheduler = BlockingScheduler(timezone="UTC")
+    add_road_map_job(scheduler, store=store, candles=MemoryCandleStore())
+    job = scheduler.get_job("road_maps")
+    assert {f.name: str(f) for f in job.trigger.fields}["second"] == "15"
+    assert (job.max_instances, job.coalesce, job.misfire_grace_time) == (1, True, 30)
+    job.func()
+
+    def missing() -> list[Following]:
+        raise RuntimeError('relation "road_map" does not exist')  # before the migration
+
+    monkeypatch.setattr(store, "following", missing)
+    job.func()
+    assert "road map job failed" in caplog.text
