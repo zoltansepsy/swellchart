@@ -407,7 +407,9 @@ _EVERYTHING = datetime.min.replace(tzinfo=UTC)
 def _first_change(
     reader: MarketReader, tf: Timeframe, level: StoredLevel, v: _Versions
 ) -> datetime | None:
-    """The oldest bar changed since the level's stored versions; None when nothing changed."""
+    """The oldest bar changed since the level's stored versions; None when nothing the composed
+    series uses changed. The history series is used only up to the instrument's first stored bar
+    (`compose_history`), so its later changes do not count."""
     firsts: list[datetime] = []
     for series, stored_version, now in (
         (v.main_id, level.data_version, v.main),
@@ -417,7 +419,13 @@ def _first_change(
             continue
         changes = reader.changes_since(series, tf, stored_version)
         if not changes:
+            # What changed is unknown, in either series: it may be a bar that is used.
             return _EVERYTHING
+        if series == v.history_id:
+            # Each entry is a bump's oldest bar: one past the bound changed nothing used.
+            used_to = reader.first_ts(v.main_id, tf)
+            if used_to is not None:
+                changes = [ts for ts in changes if ts <= used_to]
         firsts.extend(changes)
     return min(firsts) if firsts else None
 

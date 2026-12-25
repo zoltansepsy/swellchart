@@ -567,6 +567,8 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET, POST | `/road-maps` | The signed-in user's road maps with their state; write down a new one |
 | GET, PUT, DELETE | `/road-maps/{id}` | Read one; edit it (with the revision it was read at) or remove it |
 | PUT | `/road-maps/{id}/stage` | Mark a stage done, step back or follow again: names the stage to be active |
+| GET | `/road-maps/{id}/agreement` | The engine's shown counts against the active stage |
+| GET | `/zone-measure` | The stored levels inside a price zone, the same for every member |
 | GET | `/trend-filter` | The trend filter's current state and settings, the same for every member |
 | GET | `/trend-filter/history` | Its history as runs of equal score and size limit |
 | GET | `/news` | Stored headlines, one entry per feed item, by topic and source, with each source's state |
@@ -770,8 +772,8 @@ A road map is a user's own big-picture scenario on one instrument: up to 12 stag
 - **On the chart** the map is drawn on its own market on 4h, 1d and 1w (not in the grid or replay); other charts of the coin link to it. A "Whole map" view fits every zone, and the price scale can be switched to logarithmic.
 - **Alerts:** the user is told on Telegram when a stage's zone is reached, when a stage is done (the last one: the whole map) and when the map is cancelled. One switch for the three, held in quiet hours, one alert per transition (a unique index). Changes made by hand are not sent.
 - **Limits:** 20 road maps a user.
-
-A comparison with the engine's counts is not built yet.
+- **Against the engine:** next to the active stage, per timeframe, the shown counts whose next move is the stage's direction with a nearest target in its zone (not reached yet, or reached with price still in it), with their relative likelihood (and calibrated figure), and the leading count when it does not agree. A sum of relative likelihoods is never a probability of the road map. The plan instrument is read through the BTC wave series.
+- **Measuring a zone:** the stored levels inside a typed price zone, each with its source: target zones of the shown counts (not reached, or holding the price), open primary CME gaps (spot equivalent off the CME instrument) and retracements of the last four confirmed legs of the 1w and 1d swings. With none, it says so and names the nearest on each side. Both only read; they create no plan.
 
 ## Trend filter (after v1)
 
@@ -868,7 +870,7 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | Invalidation trigger | Shared | Trade through | Option: close beyond |
 | Price scale | Shared | Log for Primary degree and above on 1d/1w; linear below |  |
 | Timeframes | Shared | 1w, 1d, 4h, 1h, 15m |  |
-| Wave-analysis series for BTC | Shared | Binance BTCUSDT spot, Bitstamp daily before Aug 2017 |  |
+| Wave-analysis series for BTC | Shared | Binance BTCUSDT spot; on 1d and 1w, Bitstamp before Binance's first bar and in place of that partial one (Aug 2017) |  |
 | Plan instrument | Shared | Bybit BTCUSDT perpetual |  |
 | Equity source | Personal | Manual | Option from M9: Bybit account equity |
 | Gap markets | Shared | CME BTC, ES, NQ, GC, CL | ETH and SOL later |

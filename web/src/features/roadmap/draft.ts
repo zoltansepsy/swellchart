@@ -100,6 +100,15 @@ export function stagesOf(draft: FormDraft): StageIn[] {
   }))
 }
 
+/** The zone typed for a stage, or null while there is none that can be measured. */
+export function typedZone(stage: StageDraft): { low: number | null; high: number | null } | null {
+  const low = parsePrice(stage.low)
+  const high = parsePrice(stage.high)
+  if (low === null && high === null) return null
+  if ([low, high].some((price) => price !== null && priceProblem(price))) return null
+  return low !== null && high !== null && low >= high ? null : { low, high }
+}
+
 export function reversalOf({ reversal, storedReversal }: FormDraft): number {
   // The field shows one decimal: what it does not show must not be lost.
   if (storedReversal !== undefined && reversal === String(percent(storedReversal))) {

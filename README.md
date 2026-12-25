@@ -162,7 +162,9 @@ stage is reached or done, or the map is cancelled, and the member gets a Telegra
 the job logs an error each minute and the endpoints fail; nothing else is affected. Until
 `20261225000101_road_map_alerts.sql` is applied, a road map alert cannot be stored: the worker
 retries it for an hour and then drops it, so apply it before deploying. Endpoints: `GET` and `POST /road-maps`, `GET`, `PUT` and
-`DELETE /road-maps/{id}`, `PUT /road-maps/{id}/stage`. `test_road_map_store_pg.py` needs
+`DELETE /road-maps/{id}`, `PUT /road-maps/{id}/stage`. The active stage also shows what the engine's
+counts say (`GET /road-maps/{id}/agreement`), and "What is in this zone?" lists the stored levels in a
+price zone (`GET /zone-measure`); both only read. `test_road_map_store_pg.py` needs
 `SWELLCHART_TEST_DATABASE_URL`. The rules are in the technical specification.
 
 ## Trend filter
@@ -1087,7 +1089,7 @@ and states, the gap ledger, statistics, inspector and gap overlays,
 the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip, the copilot panel,
 the backtests, their reports, calibration, the calibrated figures, the Bybit account screen and the confirming of its trades,
 its positions on the chart, the position box and warnings of a plan, the equity source, the road maps screen,
-their details and form, the road map on the chart, the context card and the releases on the chart, the news screen and drawer tab, the news marks and their card), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+their details and form, the road map on the chart, the engine's view of a road map stage, the context card and the releases on the chart, the news screen and drawer tab, the news marks and their card), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:

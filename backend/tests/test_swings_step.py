@@ -7,7 +7,9 @@ from typing import Any
 import polars as pl
 import pytest
 
+from swellchart.data.frame import Instrument
 from swellchart.data.step import LoadBars
+from swellchart.data.timeframes import DURATION
 from swellchart.domain import Sensitivity, Timeframe
 from swellchart.pipeline import STEPS, BarClose, Step, run_bar_close
 from swellchart.settings import AnalysisSettings
@@ -625,3 +627,128 @@ def test_removing_the_newest_bars_back_to_a_checkpoint_rebuilds(
     reference = cold(rig.rows, first_of_day, rig.config)
     for sens in Sensitivity:
         assert rig.rows_of(sens) == reference.rows_of(sens)
+
+
+class WaveRig:
+    """The BTC wave series on 1d or 1w: Binance from bar `LISTED`, Bitstamp over every bar, with
+    other prices, so a Bitstamp bar fed in Binance's place shows."""
+
+    N = 140
+    LISTED = 60
+
+    def __init__(self, tf: Timeframe) -> None:
+        self.tf = tf
+        self.start = datetime(2026, 1, 5, tzinfo=UTC)  # a Monday
+        self.binance = walk_rows(self.N, 11)
+        self.bitstamp = walk_rows(self.N, 12)
+        self.candles = MemoryCandleStore()
+        self.pivots = MemoryPivotStore()
+        self.steps: list[Step] = [
+            LoadBars(self.candles),
+            DetectSwings(self.pivots, self.candles, order_factory=lambda *_: OhlcOrder()),
+        ]
+
+    def when(self, i: int) -> datetime:
+        return self.start + i * DURATION[self.tf]
+
+    def put(self, inst: Instrument, first: int, stop: int) -> None:
+        rows = self.binance if inst is BINANCE else self.bitstamp
+        if first < stop:
+            with self.candles.session() as s:
+                s.upsert(
+                    inst.id, self.tf, minute_bars(self.when(first), rows[first:stop], tf=self.tf)
+                )
+
+    def revise(self, inst: Instrument, i: int) -> None:
+        rows = self.binance if inst is BINANCE else self.bitstamp
+        o, h, low, c = rows[i]
+        rows[i] = (o, h + 200, low, c)
+        self.put(inst, i, i + 1)
+
+    def run(self, last: int) -> SwingResult:
+        bar = BarClose(BINANCE.key, self.tf, self.when(last + 1), settings())
+        result = run_bar_close(bar, self.steps).results["swings"]
+        assert isinstance(result, SwingResult)
+        return result
+
+    def stored(self) -> dict[Sensitivity, Any]:
+        out = {}
+        for sens in Sensitivity:
+            key = (BINANCE.id, self.tf, sens)
+            level = self.pivots.states[key]
+            out[sens] = (dict(self.pivots.pivots[key]), level.first_bar, level.state)
+        return out
+
+    def cold(self) -> WaveRig:
+        """One cold run over all bars, as they are stored now."""
+        rig = WaveRig(self.tf)
+        rig.binance, rig.bitstamp = self.binance, self.bitstamp
+        rig.put(BITSTAMP, 0, self.N)
+        rig.put(BINANCE, self.LISTED, self.N)
+        rig.run(self.N - 1)
+        return rig
+
+
+def wave_rig(tf: Timeframe, split: int) -> WaveRig:
+    """A cold run as of bar `split`, with Bitstamp stored at least to Binance's first bar."""
+    rig = WaveRig(tf)
+    rig.put(BITSTAMP, 0, max(split, rig.LISTED) + 1)
+    rig.put(BINANCE, rig.LISTED, split + 1)
+    rig.run(split)
+    return rig
+
+
+@pytest.mark.parametrize("bitstamp_first", [True, False], ids=["before-the-run", "after-the-run"])
+@pytest.mark.parametrize("split", [20, 58, 59, 60, 61, 100])
+@pytest.mark.parametrize("tf", [Timeframe.D1, Timeframe.W1])
+def test_the_composed_series_bar_by_bar_equals_a_cold_start(
+    tf: Timeframe, split: int, bitstamp_first: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = wave_rig(tf, split)
+    caplog.set_level(logging.INFO)
+    for i in range(split + 1, rig.N):
+        if i > rig.LISTED and bitstamp_first:
+            rig.put(BITSTAMP, i, i + 1)
+        rig.put(BINANCE, max(i, rig.LISTED), i + 1)  # nothing before it is listed
+        if i % 9 == 0 and i - 2 >= rig.LISTED:  # a late revision: the levels resume
+            rig.revise(BINANCE, i - 2)
+        rig.run(i)
+        if i > rig.LISTED and not bitstamp_first:
+            rig.put(BITSTAMP, i, i + 1)
+    if split < 100:
+        assert "swings resume" in caplog.text
+    assert rig.stored() == rig.cold().stored()
+
+
+@pytest.mark.parametrize("tf", [Timeframe.D1, Timeframe.W1])
+def test_a_new_bitstamp_bar_after_a_close_leaves_the_levels_incremental(
+    tf: Timeframe, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = wave_rig(tf, 100)
+    rig.put(BITSTAMP, 101, 102)
+    caplog.set_level(logging.INFO)
+    for i in (101, 102):
+        rig.put(BINANCE, i, i + 1)
+        result = rig.run(i)
+        assert not any(lv.rebuilt for lv in result.levels.values())
+        rig.put(BITSTAMP, i + 1, i + 2)
+    assert "swings resume" not in caplog.text
+    assert rig.stored() == wave_rig(tf, 102).stored()
+
+
+@pytest.mark.parametrize("tf", [Timeframe.D1, Timeframe.W1])
+def test_only_history_changes_that_the_composed_series_uses_count(
+    tf: Timeframe, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = wave_rig(tf, 100)
+    caplog.set_level(logging.INFO)
+    rig.revise(BITSTAMP, rig.LISTED + 1)  # Binance covers it
+    rig.put(BINANCE, 101, 102)
+    result = rig.run(101)
+    assert not any(lv.rebuilt for lv in result.levels.values())
+    assert "swings re" not in caplog.text
+    # Binance's first bar is Bitstamp's, and everything before it.
+    for n, changed in enumerate((rig.LISTED, rig.LISTED - 1), start=102):
+        rig.revise(BITSTAMP, changed)
+        rig.put(BINANCE, n, n + 1)
+        assert all(lv.rebuilt for lv in rig.run(n).levels.values())
