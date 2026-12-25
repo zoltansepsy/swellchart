@@ -666,6 +666,7 @@ _MARKET_ALERTS = {
 }
 
 
+# Every alert type there is: one not listed above, such as a daily close, gets no line.
 @pytest.mark.parametrize("alert_type", AlertType)
 def test_which_alerts_say_that_a_release_is_close(alert_type: AlertType) -> None:
     text = messages.Text("title", "<b>title</b>")
