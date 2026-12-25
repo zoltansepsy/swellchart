@@ -45,6 +45,9 @@ export class NewsPrimitive implements ISeriesPrimitive {
   private param: SeriesAttachedParameter<Time, SeriesType> | null = null
   private colors: ChartColors | null = null
   private readonly viewKey = new ViewKey()
+  /** The bar index of each time, which scrolling does not change: the bars that change it. */
+  private readonly bars = new Map<number, number>()
+  private barsOf = ''
 
   private readonly controller: Pick<ChartController, 'timeToLogical' | 'logicalToX'>
   private readonly step: number
@@ -61,6 +64,7 @@ export class NewsPrimitive implements ISeriesPrimitive {
   setMarks(marks: readonly NewsMark[], since: number | null): void {
     this.marks = marks
     this.since = since
+    this.bars.clear()
     this.viewKey.reset()
     this.param?.requestUpdate()
   }
@@ -78,6 +82,7 @@ export class NewsPrimitive implements ISeriesPrimitive {
   detached(): void {
     this.param = null
     this.viewKey.reset()
+    this.bars.clear()
     this.glyphs = []
   }
 
@@ -97,11 +102,15 @@ export class NewsPrimitive implements ISeriesPrimitive {
    * the one before it ended before the news.
    */
   private barX(seconds: number): number | null {
-    const logical = this.controller.timeToLogical(seconds)
-    if (logical === null) return null
-    let index = Math.floor(logical + 1e-6)
-    const bar = this.param?.series.dataByIndex(index)
-    if (bar && seconds >= Number(bar.time) + this.step) index += 1
+    let index = this.bars.get(seconds)
+    if (index === undefined) {
+      const logical = this.controller.timeToLogical(seconds)
+      if (logical === null) return null
+      index = Math.floor(logical + 1e-6)
+      const bar = this.param?.series.dataByIndex(index)
+      if (bar && seconds >= Number(bar.time) + this.step) index += 1
+      this.bars.set(seconds, index)
+    }
     return this.controller.logicalToX(index as Logical)
   }
 
@@ -113,7 +122,6 @@ export class NewsPrimitive implements ISeriesPrimitive {
     const first = param.series.dataByIndex(0)
     // MismatchDirection.NearestLeft (-1): the newest bar.
     const last = param.series.dataByIndex(Number.MAX_SAFE_INTEGER, -1)
-    const barSpacing = time.options().barSpacing
     this.paneHeight = param.chart.paneSize(0).height
     this.paneWidth = time.width()
     const key = this.viewKey.next
@@ -122,7 +130,6 @@ export class NewsPrimitive implements ISeriesPrimitive {
       range ? range.from : NaN,
       range ? range.to : NaN,
       this.paneWidth,
-      barSpacing,
       first ? Number(first.time) : NaN,
       last ? Number(last.time) : NaN,
     )
@@ -130,10 +137,15 @@ export class NewsPrimitive implements ISeriesPrimitive {
     this.glyphs = []
     this.sinceX = null
     if (!range || !last) return
-    const cell = barsPerCell(barSpacing) * this.step
+    const barsOf = `${key[3]} ${key[4]}`
+    if (barsOf !== this.barsOf) {
+      this.bars.clear()
+      this.barsOf = barsOf
+    }
+    // Only now: the options are a copy, and this runs many times a frame.
+    const cell = barsPerCell(time.options().barSpacing) * this.step
     this.glyphs = groupMarks(this.marks, cell, (s) => this.barX(s)).map((group) => {
-      const count = group.marks.length
-      const label = String(count)
+      const label = String(group.marks.length)
       return { ...group, label, width: Math.max(NEWS_SIZE, label.length * CHAR + 6) }
     })
     if (this.since !== null) this.sinceX = this.barX(this.since)
@@ -177,12 +189,13 @@ export class NewsPrimitive implements ISeriesPrimitive {
       this.drawSince(context, colors, top, middle)
       context.textAlign = 'center'
       context.lineWidth = 1
+      const edge = colors.tone('muted')
       for (const { x, width, label } of this.glyphs) {
         if (x + width / 2 < 0 || x - width / 2 > this.paneWidth) continue
         const left = Math.round(x - width / 2)
         context.fillStyle = colors.background
         context.fillRect(left, top, Math.round(width), NEWS_SIZE)
-        context.strokeStyle = colors.tone('muted')
+        context.strokeStyle = edge
         context.strokeRect(left + 0.5, top + 0.5, Math.round(width) - 1, NEWS_SIZE - 1)
         context.fillStyle = colors.text
         context.fillText(label, x, middle)
