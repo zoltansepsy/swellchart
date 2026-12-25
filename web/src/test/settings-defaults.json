@@ -43,7 +43,9 @@
       "position_no_stop_other_symbols": false,
       "position_near_liquidation": true,
       "road_map": true,
-      "trend_filter": true
+      "trend_filter": true,
+      "release_heads_up": false,
+      "release_heads_up_minutes": 60
     },
     "display": {
       "show_minor_gaps": false
@@ -168,6 +170,11 @@
       "volatility_days": 30,
       "target_volatility": 0.3,
       "change_band": 0.05
+    },
+    "context": {
+      "warn_before_minutes": 120,
+      "warn_after_minutes": 60,
+      "calendar_max_age_days": 45
     }
   }
 }

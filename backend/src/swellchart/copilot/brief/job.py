@@ -34,6 +34,7 @@ from swellchart.db import why
 from swellchart.domain import AlertType, InstrumentKind, PlanStatus, Timeframe
 from swellchart.gaps.read_store import GapReader
 from swellchart.planner.store import PlanStore
+from swellchart.releases.model import BriefReleases
 from swellchart.settings import AnalysisSettings
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,7 @@ class _Run:
     instruments: list[Instrument]
     gaps: dict[int, GapFills] = field(default_factory=dict)
     late: dict[int, str] = field(default_factory=dict)  # instrument id -> "about 8 h"
+    releases: BriefReleases = field(default_factory=BriefReleases)
 
 
 class BriefJob:
@@ -74,6 +76,7 @@ class BriefJob:
         *,
         web_url: str | None,
         clock: Callable[[], datetime],
+        releases: Callable[[datetime], BriefReleases] | None = None,
     ) -> None:
         self._store = store
         self._sections = sections
@@ -85,6 +88,7 @@ class BriefJob:
         self._section_store = section_store
         self._web_url = web_url
         self._clock = clock
+        self._releases = releases
         self._seen: dict[_Key, datetime] = {}  # when a run first found it due
         self._failed: set[_Key] = set()  # logged once, and given no new opening
         self._missed: set[_Key] = set()  # dropped briefs already logged
@@ -119,6 +123,7 @@ class BriefJob:
                 for i, feed in self._market.feed_states().items()
                 if (late := delay_text(feed.source_delay))
             },
+            releases=self._read_releases(now),
         )
         queued = 0
         for member, at in due:
@@ -133,6 +138,18 @@ class BriefJob:
                 else:
                     log.log(level, "daily brief: user %s failed", member.user_id, exc_info=True)
         return queued
+
+    def _read_releases(self, now: datetime) -> BriefReleases:
+        """A brief goes out without its releases rather than not at all."""
+        if self._releases is None:
+            return BriefReleases()
+        try:
+            return self._releases(now)
+        except DatabaseError as exc:
+            log.error("daily brief: the release calendar was not read: %s", why(exc))
+        except Exception:
+            log.exception("daily brief: the release calendar was not read")
+        return BriefReleases()
 
     def _report(self, now: datetime, members: list[BriefMember]) -> None:
         """One warning for each brief that will not be sent, also one that fell due while the
@@ -213,6 +230,7 @@ class BriefJob:
                 unavailable=tuple(unavailable),
                 gaps=tuple(gaps),
                 plans=plans,
+                releases=run.releases,
             )
         )
         committed = self._clock()  # a slow model call must not date the message

@@ -1,0 +1,81 @@
+import { Skeleton } from '@/components/ui/skeleton'
+import { useReleaseNow } from '@/features/context/api'
+import {
+  calendarNotes,
+  dueReleases,
+  nextPerEvent,
+  RELEASE_NAMES,
+  releaseTime,
+  whenText,
+} from '@/features/context/releases'
+import type { Releases } from '@/lib/releases'
+import { cn } from '@/lib/utils'
+
+function NextRelease({ data, now }: { data: Releases; now: number }) {
+  const [due] = dueReleases(data, now)
+  const next = nextPerEvent(data, now)
+  const main = due ?? next[0]
+  if (!main) return null
+  const others = next.filter((r) => r.event !== main.event)
+  return (
+    <div className="flex flex-col gap-0.5">
+      <p className="text-xs text-muted-foreground">Next release</p>
+      <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
+        <span className="font-medium">{RELEASE_NAMES[main.event]}</span>
+        <span className={cn(due && 'text-warning')}>{whenText(main, now)}</span>
+        <span className="price text-xs text-muted-foreground">{releaseTime(main, now)}</span>
+      </p>
+      {others.length > 0 && (
+        <ul className="text-xs text-muted-foreground">
+          {others.map((r) => (
+            <li key={r.event}>
+              {RELEASE_NAMES[r.event]} <span className="price">{releaseTime(r, now)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function Body() {
+  const { data, isError, now } = useReleaseNow()
+  if (!data) {
+    return isError ? (
+      <p className="text-sm text-muted-foreground">Context is not available right now.</p>
+    ) : (
+      <div role="status" aria-label="Loading context" className="flex flex-col gap-1">
+        <Skeleton className="h-4 w-20" />
+        <Skeleton className="h-5 w-40" />
+        <Skeleton className="h-8 w-32" />
+      </div>
+    )
+  }
+  return (
+    <>
+      <NextRelease data={data} now={now} />
+      {calendarNotes(data).map((note) => (
+        <p key={note} className="text-xs text-muted-foreground">
+          {note}
+        </p>
+      ))}
+    </>
+  )
+}
+
+/** What surrounds the market, beside the analysis and never part of it. */
+export function ContextCard() {
+  return (
+    <section
+      aria-label="Context"
+      data-context-card
+      className="flex flex-col gap-1 border-b p-2 last:border-b-0"
+    >
+      <h2 className="px-1 text-xs text-muted-foreground">Context</h2>
+      <div className="flex flex-col gap-1 px-1">
+        <p className="text-xs text-muted-foreground">Context, not a signal.</p>
+        <Body />
+      </div>
+    </section>
+  )
+}

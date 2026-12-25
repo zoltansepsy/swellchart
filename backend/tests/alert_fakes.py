@@ -678,6 +678,16 @@ class MemoryAlertStore:
         self._insert([draft], now)
         return True
 
+    def commit_release_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
+        self._boom("commit_release_alerts")
+        stored = {
+            (r.draft.user_id, r.draft.dedupe_key)
+            for r in self.rows
+            if r.draft.type is AlertType.RELEASE_HEADS_UP
+        }
+        new = [d for d in drafts if (d.user_id, d.dedupe_key) not in stored]
+        return self._insert(new, now).alerts
+
     # TelegramStore ---------------------------------------------------------------------------
 
     def set_bot_username(self, username: str | None) -> None:

@@ -292,6 +292,13 @@ class AlertType(StrEnum):  # alert.type
     ROAD_MAP_STAGE_DONE = "road_map_stage_done"  # the last one says the whole map is done
     ROAD_MAP_CANCELLED = "road_map_cancelled"
     TREND_FILTER = "trend_filter"  # the trend filter's size limit changed (#112)
+    RELEASE_HEADS_UP = "release_heads_up"  # a scheduled US release is near (#113)
+
+
+class ReleaseEvent(StrEnum):  # release_event.event
+    FOMC_STATEMENT = "fomc_statement"
+    CPI = "cpi"
+    JOBS_REPORT = "jobs_report"
 
 
 # One per transition and member: the unique index alert_road_map_once_idx.

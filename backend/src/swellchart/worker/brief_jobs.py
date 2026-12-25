@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 
 from apscheduler.schedulers.base import BaseScheduler
 
@@ -24,6 +25,8 @@ from swellchart.db import PostgresWatchlistStore
 from swellchart.env import Env
 from swellchart.gaps.read_store import PostgresGapReader
 from swellchart.planner.store import get_plan_store
+from swellchart.releases.job import brief_releases
+from swellchart.releases.store import get_release_store
 from swellchart.waves.as_of import PostgresAsOfReader
 from swellchart.waves.nest_store import PostgresNestReader
 from swellchart.waves.store import PostgresScenarioStore
@@ -72,6 +75,7 @@ def build_brief_job(env: Env, *, clock: Callable[[], datetime] = utcnow) -> Brie
         section_store,
         web_url=env.web_app_url or None,
         clock=clock,
+        releases=partial(brief_releases, get_release_store()),
     )
 
 

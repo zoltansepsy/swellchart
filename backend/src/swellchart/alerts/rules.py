@@ -28,6 +28,8 @@ from swellchart.domain import (
     ScenarioEventType,
     Side,
 )
+from swellchart.releases.model import Release
+from swellchart.releases.text import warning_line
 from swellchart.settings import AlertSettings, AnalysisSettings
 from swellchart.waves.lifecycle import EventRow
 
@@ -47,6 +49,7 @@ class RouteContext:
     scenarios: Mapping[str, ScenarioBrief]
     scenario_events: Mapping[str, Sequence[EventRow]]
     web_url: str | None
+    releases: Sequence[Release] = ()  # the US releases whose warning window holds `now` (#113)
 
 
 def audience(instrument_key: str, ctx: RouteContext) -> frozenset[UUID]:
@@ -112,6 +115,8 @@ def wants(
             return s.road_map
         case AlertType.TREND_FILTER:
             return s.trend_filter
+        case AlertType.RELEASE_HEADS_UP:
+            return s.release_heads_up
 
 
 def make_draft(
@@ -542,6 +547,37 @@ _URGENT = (
     AlertType.POSITION_NEAR_LIQUIDATION,
 )
 
+# Alerts about the market say when a US release is close (#113). A new market alert is added here.
+_NEAR_RELEASE = (
+    AlertType.NEW_PLAN,
+    AlertType.PLAN_ENTRY_ZONE,
+    AlertType.SCENARIO_INVALIDATED,
+    AlertType.TARGET_REACHED,
+    AlertType.GAP_FILLED,
+    AlertType.NEW_GAP,
+    AlertType.GAP_PROXIMITY,
+    AlertType.ROAD_MAP_ZONE,
+    AlertType.ROAD_MAP_STAGE_DONE,
+    AlertType.ROAD_MAP_CANCELLED,
+    AlertType.POSITION_NO_STOP,
+    AlertType.POSITION_NEAR_LIQUIDATION,
+)
+
+
+def with_releases(
+    text: messages.Text,
+    alert_type: AlertType,
+    releases: Sequence[Release],
+    now: datetime,
+    tz: ZoneInfo,
+) -> messages.Text:
+    """A market alert's text, with a line for each release that is close."""
+    if alert_type in _NEAR_RELEASE:
+        for r in releases:
+            text = messages.with_line(text, warning_line(r, now, tz))
+    return text
+
+
 # Account alerts about the account itself link there; the others to the connection's settings.
 _ON_ACCOUNT_SCREEN = (
     AlertType.ACCOUNT_MARGIN_MODE,
@@ -582,7 +618,9 @@ def drafts_for_events(events: Sequence[FeedEvent], ctx: RouteContext) -> list[Al
                     if (user_id, alert.key) in targets:
                         continue
                     targets.add((user_id, alert.key))
-                text = alert.text[user_id]
+                text = with_releases(
+                    alert.text[user_id], alert.type, ctx.releases, ctx.now, _tz(recipient)
+                )
                 draft = make_draft(
                     recipient,
                     ctx.now,

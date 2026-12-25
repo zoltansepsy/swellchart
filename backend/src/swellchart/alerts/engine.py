@@ -30,6 +30,7 @@ from swellchart.alerts.store import AlertStore
 from swellchart.data.frame import Instrument
 from swellchart.db import why
 from swellchart.domain import EventType
+from swellchart.releases.model import Release
 from swellchart.settings import AnalysisSettings
 from swellchart.waves.lifecycle import EventRow
 
@@ -64,6 +65,8 @@ class AlertEngine:
         settings: Callable[[], AnalysisSettings],
         web_url: str | None,
         batch: int = 200,
+        # Never raises (`releases.job.releases_now`).
+        releases: Callable[[datetime], Sequence[Release]] = lambda now: (),
     ) -> None:
         self._store = store
         self._plans = plans
@@ -72,6 +75,7 @@ class AlertEngine:
         self._settings = settings
         self._web_url = web_url
         self._batch = batch
+        self._releases = releases
         self._settled_at: datetime | None = None
         self._failing: set[int] = set()  # events being retried, logged once
 
@@ -215,6 +219,7 @@ class AlertEngine:
             scenarios=scenarios,
             scenario_events=scenario_events,
             web_url=self._web_url,
+            releases=self._releases(now),
         )
         candidates: set[UUID] = {user for user, _ in plans}
         for e in events:

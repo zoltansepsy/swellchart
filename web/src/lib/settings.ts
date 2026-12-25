@@ -53,6 +53,8 @@ export interface AlertSettings {
   position_near_liquidation: boolean
   road_map: boolean
   trend_filter: boolean
+  release_heads_up: boolean
+  release_heads_up_minutes: number
 }
 
 export interface DisplaySettings {
@@ -133,6 +135,12 @@ export interface TrendFilterSettings {
   change_band: number
 }
 
+export interface ContextSettings {
+  warn_before_minutes: number
+  warn_after_minutes: number
+  calendar_max_age_days: number
+}
+
 export interface AnalysisSettings {
   swings: SwingSettings
   waves: WaveSettings
@@ -140,6 +148,8 @@ export interface AnalysisSettings {
   data: DataSettings
   copilot: CopilotSettings
   trend_filter: TrendFilterSettings
+  /** Absent from older servers. */
+  context?: ContextSettings
 }
 
 /** A partial change, e.g. { risk: { max_leverage: 5 } }. */

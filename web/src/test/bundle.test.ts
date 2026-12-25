@@ -26,6 +26,7 @@ const FORBIDDEN_DIRS = [
   'features/news',
   'features/matches/review',
   'features/account/chart',
+  'features/context',
 ].map((d) => join(ROOT, d) + '/')
 /** Single files the shell does without: it needs how old figures are, not every status text. */
 const FORBIDDEN_FILES = ['features/account/statusText.ts'].map((f) => join(ROOT, f))
