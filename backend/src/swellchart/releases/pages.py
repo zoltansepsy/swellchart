@@ -23,7 +23,7 @@ _YEAR = re.compile(r"^(\d{4}) FOMC Meetings$", re.IGNORECASE)
 # A year's heading in a form we do not know would give its meetings to the panel above.
 _LIKE_YEAR = re.compile(r"FOMC|\b20\d\d\b", re.IGNORECASE)
 # The notes that mean no statement is due. Any other note in brackets keeps the meeting.
-_NO_MEETING = re.compile(r"\((?:notation vote|cancell?ed|unscheduled)\b", re.IGNORECASE)
+_NO_MEETING = re.compile(r"\([^()]*\b(?:notation votes?|cancell?ed|unscheduled)\b", re.IGNORECASE)
 _NOTE = re.compile(r"\([^()]*\)")
 _DAYS = re.compile(r"^(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s*\*?$")
 _MIN_MEETINGS = 4  # the Fed meets eight times a year
@@ -38,6 +38,7 @@ _BLS_ROW = re.compile(
     re.IGNORECASE,
 )
 _MIN_ROWS = 3
+_QUOTE_MAX = 120
 _BLS_TIME = re.compile(r"\b\d{1,2}:\d{2}\s*[AP]\.?M", re.IGNORECASE)
 _BLS_DATE = r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}\b"
 # A date with a time close behind it, whether or not it is a row we understand.
@@ -200,7 +201,7 @@ def _plain(text: str) -> str:
 
 
 def _around(text: str, start: int, end: int) -> str:
-    return text[max(0, start - 40) : end + 20].strip()
+    return text[max(0, start - 40) : end + 20].strip()[:_QUOTE_MAX]
 
 
 def rows_unread(text: str) -> list[str]:

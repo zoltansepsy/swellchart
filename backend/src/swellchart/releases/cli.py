@@ -5,8 +5,8 @@
     uv run swellchart-data releases load EVENT FILE            # a page saved in a browser, or its
                                                                # table as text; "-" reads stdin
 
-`load` refuses a page that would remove at least two more coming dates than it adds, unless
-`--allow-removals` is given.
+`load` refuses a page that would remove at least two more coming dates than it adds, in total or in
+any one year, unless `--allow-removals` is given.
 
 EVENT is fomc_statement, cpi or jobs_report. Exit codes: 0 done, 1 a page or file could not be
 read, 2 usage.

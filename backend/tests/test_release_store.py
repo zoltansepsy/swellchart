@@ -105,6 +105,16 @@ def a_new_year_does_not_hide_what_another_lost(store: ReleaseStore) -> None:
     assert result == ReadResult(tuple(next_year), ())
 
 
+def one_date_lost_in_each_of_two_years_is_too_much(store: ReleaseStore) -> None:
+    stored = [cpi(year, month, 13) for year in (2132, 2133) for month in range(1, 13)]
+    store.save_read(CPI, stored, NOW)
+    lost = (cpi(2132, 12, 13), cpi(2133, 6, 13))
+    with pytest.raises(RemovalsRefusedError) as caught:
+        store.save_read(CPI, [r for r in stored if r not in lost], NOW)
+    assert caught.value.removed == lost
+    assert store.releases(EVER) == stored
+
+
 def a_saved_page_is_remembered_until_the_site_is_read(store: ReleaseStore) -> None:
     store.save_read(CPI, [JANUARY], NOW, by_hand=True)
     store.save_failure(CPI, ContextSourceError.REFUSED, NOW)
@@ -117,6 +127,7 @@ CHECKS: tuple[Callable[[ReleaseStore], None], ...] = (
     a_read_that_removes_too_much_is_not_stored,
     a_saved_page_is_remembered_until_the_site_is_read,
     a_new_year_does_not_hide_what_another_lost,
+    one_date_lost_in_each_of_two_years_is_too_much,
     read_and_listed,
     a_moved_date_replaces_the_old_one_and_a_cancelled_one_goes,
     past_dates_and_unlisted_years_stay,

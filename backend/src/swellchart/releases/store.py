@@ -54,10 +54,11 @@ class ReleaseStore(Protocol):
 
 
 def _check_removals(added: Sequence[Release], removed: Sequence[Release], at: datetime) -> None:
-    """Year by year (New York's): a page that adds a year must not hide what another one lost."""
+    """In total or in any one year (New York's): a page that adds a year must not hide what another
+    one lost."""
     ahead = tuple(sorted(r for r in added if r.ts > at))
     gained, lost = (Counter(r.ts.astimezone(NEW_YORK).year for r in rs) for rs in (ahead, removed))
-    if any(lost[year] - gained[year] >= 2 for year in lost):
+    if len(removed) - len(ahead) >= 2 or any(lost[year] - gained[year] >= 2 for year in lost):
         raise RemovalsRefusedError(ahead, tuple(sorted(removed)))
 
 

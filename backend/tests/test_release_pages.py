@@ -282,7 +282,18 @@ def test_a_meeting_with_another_note_is_kept(note: str) -> None:
     assert Release(eastern(date(2026, 4, 29), STATEMENT_TIME), ReleaseEvent.FOMC_STATEMENT) in found
 
 
-@pytest.mark.parametrize("note", ["(notation vote)", "(canceled)", "(Unscheduled)"])
+@pytest.mark.parametrize(
+    "note",
+    [
+        "(notation vote)",
+        "(canceled)",
+        "(Unscheduled)",
+        "(meeting cancelled)",
+        "(conference call, unscheduled)",
+        "(notation votes)",
+        "( notation vote )",
+    ],
+)
 def test_no_statement_is_due_for_these(note: str) -> None:
     assert len(parse_fed(fed(*FOUR, meeting("April", f"28 {note}")), NOW)) == 4
 
@@ -290,3 +301,9 @@ def test_no_statement_is_due_for_these(note: str) -> None:
 @pytest.mark.parametrize("days", ["(virtual)", "28-29 (virtual", "to be announced (virtual)"])
 def test_a_note_around_days_that_cannot_be_read(days: str) -> None:
     changed(lambda: parse_fed(fed(*FOUR, meeting("April", days)), NOW))
+
+
+def test_a_quote_has_an_upper_limit() -> None:
+    text = table(*ROWS, f"mar{'x' * 3000} 13, 2027 TBD")
+    [near] = dates_without_time(text)
+    assert len(near) == 120

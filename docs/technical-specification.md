@@ -805,7 +805,7 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 **US release calendar:** Federal Reserve statements, CPI and the jobs report.
 
 - **Source.** The official schedule pages only, in New York time, stored as UTC. The worker reads each weekly; a refused page is asked again after a week, another failure after a day, and a failure changes nothing stored. When a site refuses, its page can be saved in a browser and loaded with `swellchart-data releases load`.
-- **Changes.** A page read replaces the future dates of the years it lists; past releases stay. A page that is not fully understood, or would remove at least two more coming dates than it adds, stores nothing (a saved page: unless loaded with `--allow-removals`).
+- **Changes.** A page read replaces the future dates of the years it lists; past releases stay. A page that is not fully understood, or would remove at least two more coming dates than it adds, in total or in any one year, stores nothing (a saved page: unless loaded with `--allow-removals`).
 - **May be out of date** when an event was never read, has no future date, or was last read longer ago than the shared setting allows; dates from a saved page, when they reach less than 45 days ahead or were loaded over 200 days ago. The card says so, and so does the chart's chip.
 - **Warning window**, shared, 2 hours before to 1 hour after: "moves are larger than usual around releases". It is shown on open plans and added to alerts about the market or an open position.
 - **Shown** in a Context card in the market panel, a chip in the chart's legend when a release is within a day, and marks on the chart (15m to 1d; switched per browser; left out when zoomed so far out that they would crowd).

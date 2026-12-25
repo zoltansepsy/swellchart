@@ -22,7 +22,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   meetings in a year or meeting days that cannot be read, a time among the BLS rows that is not a row we understand, a
   BLS page whose heading names another release. A dated time before or after the rows that is not a row is refused by
   `load` and only warned about by the worker: a sentence on the live page must not stop the weekly update. A BLS date
-  without a time is warned about by both. Only a notation vote, a cancelled or an unscheduled meeting is left out. A read that would remove, in any one
+  without a time is warned about by both. Only a notation vote, a cancelled or an unscheduled meeting is left out. A read that would remove, in total or in any one
   year, at least two more coming dates than it adds is not stored either; `load --allow-removals` stores it. A saved
   page without a coming date is refused.
 - **May be out of date** when an event was never read, has no future date, or was last read over 45 days ago

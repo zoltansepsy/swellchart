@@ -222,7 +222,7 @@ uv run swellchart-data releases load cpi saved-page.html  # or jobs_report; "-" 
 
 `load` prints what it added, changed and removed: check it. Pasted text must begin with the page's
 heading, which says whose dates they are. A page that would remove at least two more coming dates than
-it adds is not stored; if the removals are right, add `--allow-removals`. The pages are
+it adds, in total or in any one year, is not stored; if the removals are right, add `--allow-removals`. The pages are
 <https://www.bls.gov/schedule/news_release/cpi.htm> and
 <https://www.bls.gov/schedule/news_release/empsit.htm>. With `CALENDAR_CONTACT_EMAIL` set, the worker
 sends that address to BLS, which asks automated clients for a contact. After loading by hand, load
