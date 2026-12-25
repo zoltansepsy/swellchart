@@ -9,6 +9,7 @@ import type { Instrument } from '@/lib/market'
 import { queryKeys } from '@/lib/queryKeys'
 import { notSetUp } from '@/test/accountFixtures'
 import { instruments as fixtureInstruments, member } from '@/test/fixtures'
+import { quietMarketContext } from '@/test/marketContextFixtures'
 import { quietReleases } from '@/test/releaseFixtures'
 
 interface ProvidersProps {
@@ -35,6 +36,7 @@ function createClient(
   client.setQueryData(accountKeys.status, notSetUp)
   // No release is near, so no story or test asks for the calendar unless it seeds its own.
   client.setQueryData(queryKeys.releases, quietReleases)
+  client.setQueryData(queryKeys.marketContext, quietMarketContext)
   if (instruments === 'loading') {
     // A fetch that never ends: the hook's own fetch joins it and stays pending.
     void client.prefetchQuery({

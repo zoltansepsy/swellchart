@@ -68,6 +68,8 @@ export function useSaveAnalysisSettings() {
       client.setQueryData(settingsKeys.analysis, data)
       // `required_by` follows data.wave_series_btc and data.plan_instrument.
       void client.invalidateQueries({ queryKey: settingsKeys.allInstruments })
+      // The source of the long/short ratio and where the words begin.
+      void client.invalidateQueries({ queryKey: queryKeys.marketContext })
     },
   })
 }

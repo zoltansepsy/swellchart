@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { useNow } from '@/hooks/useNow'
+import { fetchMarketContext } from '@/lib/marketContext'
 import { queryKeys } from '@/lib/queryKeys'
 import { fetchReleases } from '@/lib/releases'
 
@@ -25,4 +26,14 @@ export function useReleaseNow() {
   const { data, dataUpdatedAt } = query
   const now = data ? Date.parse(data.as_of) + Math.max(0, clock - dataUpdatedAt) : clock
   return { ...query, now }
+}
+
+/** The hourly market readings: the worker reads them once an hour. */
+export function useMarketContext() {
+  return useQuery({
+    queryKey: queryKeys.marketContext,
+    queryFn: ({ signal }) => fetchMarketContext(signal),
+    staleTime: 5 * MINUTE,
+    refetchInterval: 10 * MINUTE,
+  })
 }
