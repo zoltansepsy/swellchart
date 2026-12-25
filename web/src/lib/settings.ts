@@ -55,6 +55,12 @@ export interface AlertSettings {
   trend_filter: boolean
   release_heads_up: boolean
   release_heads_up_minutes: number
+  news_hack_outage: boolean
+  news_etf: boolean
+  news_regulation: boolean
+  news_macro: boolean
+  news_exchange: boolean
+  news_per_hour: number
 }
 
 export interface DisplaySettings {

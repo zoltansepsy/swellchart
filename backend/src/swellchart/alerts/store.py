@@ -126,6 +126,17 @@ class AlertStore(Protocol):
         each as a repeat."""
         ...
 
+    def news_alerts(
+        self, user_id: UUID, keys: Collection[str], since: datetime
+    ) -> tuple[set[str], int]:
+        """Which of `keys` the member was ever told of as news, and how many news alerts they got
+        after `since`."""
+        ...
+
+    def commit_news_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
+        """Queues the news alerts, in one transaction; one stored before is not stored again."""
+        ...
+
     # The signed-in user (API) -----------------------------------------------------------------
     def recent(self, user_id: UUID, limit: int) -> list[StoredAlert]:
         """Newest first."""
@@ -662,6 +673,27 @@ class PostgresAlertStore:
             stored = {(user_id, key) for user_id, key in rows}
             new = [d for d in drafts if (d.user_id, d.dedupe_key) not in stored]
             return _insert_drafts(conn, new, now).alerts
+
+    def news_alerts(
+        self, user_id: UUID, keys: Collection[str], since: datetime
+    ) -> tuple[set[str], int]:
+        with exact_connection(self._pool()) as conn:
+            # The type is written out so that the partial index alert_news_once_idx serves it.
+            stored = conn.execute(
+                "select dedupe_key from alert where type = 'news' and user_id = %s "
+                "and dedupe_key = any(%s)",
+                [user_id, list(keys)],
+            ).fetchall()
+            row = conn.execute(
+                "select count(*) from alert where user_id = %s and type = 'news' "
+                "and created_at > %s",
+                [user_id, since],
+            ).fetchone()
+        return {key for (key,) in stored}, int(row[0]) if row else 0
+
+    def commit_news_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            return _insert_drafts(conn, drafts, now).alerts
 
     def recent(self, user_id: UUID, limit: int) -> list[StoredAlert]:
         rows = self._rows(

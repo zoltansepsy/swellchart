@@ -321,6 +321,52 @@ export const ALERTS_PAGE: FormPage = {
       ],
     },
     {
+      title: 'News',
+      description: 'Headlines as they arrive. None in quiet hours. Context, not a signal.',
+      fields: [
+        {
+          path: 'alerts.news_hack_outage',
+          label: 'Hacks and outages',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.news_etf',
+          label: 'ETFs',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.news_regulation',
+          label: 'Regulation',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.news_macro',
+          label: 'US macro',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.news_exchange',
+          label: 'Exchanges',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.news_per_hour',
+          label: 'At most per hour',
+          kind: 'integer',
+          ge: 1,
+          le: 20,
+          enabledWhen: (get) =>
+            [
+              'alerts.news_hack_outage',
+              'alerts.news_etf',
+              'alerts.news_regulation',
+              'alerts.news_macro',
+              'alerts.news_exchange',
+            ].some((path) => get(path) === true),
+        },
+      ],
+    },
+    {
       title: 'Bybit account',
       description:
         'For your connected Bybit account. You are always told when Bybit refuses your key and before it expires.',

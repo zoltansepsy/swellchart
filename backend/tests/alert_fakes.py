@@ -688,6 +688,26 @@ class MemoryAlertStore:
         new = [d for d in drafts if (d.user_id, d.dedupe_key) not in stored]
         return self._insert(new, now).alerts
 
+    def news_alerts(
+        self, user_id: UUID, keys: Collection[str], since: datetime
+    ) -> tuple[set[str], int]:
+        self._boom("news_alerts")
+        mine = [
+            r for r in self.rows if r.draft.user_id == user_id and r.draft.type is AlertType.NEWS
+        ]
+        stored = {r.draft.dedupe_key for r in mine} & set(keys)
+        return stored, sum(r.created_at > since for r in mine)
+
+    def commit_news_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
+        self._boom("commit_news_alerts")
+        stored = {
+            (r.draft.user_id, r.draft.dedupe_key)
+            for r in self.rows
+            if r.draft.type is AlertType.NEWS
+        }
+        new = [d for d in drafts if (d.user_id, d.dedupe_key) not in stored]
+        return self._insert(new, now).alerts
+
     # TelegramStore ---------------------------------------------------------------------------
 
     def set_bot_username(self, username: str | None) -> None:

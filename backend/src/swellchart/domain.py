@@ -293,6 +293,7 @@ class AlertType(StrEnum):  # alert.type
     ROAD_MAP_CANCELLED = "road_map_cancelled"
     TREND_FILTER = "trend_filter"  # the trend filter's size limit changed (#112)
     RELEASE_HEADS_UP = "release_heads_up"  # a scheduled US release is near (#113)
+    NEWS = "news"  # a headline on a topic the member asked for (#114)
 
 
 class ReleaseEvent(StrEnum):  # release_event.event

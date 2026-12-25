@@ -117,6 +117,14 @@ def wants(
             return s.trend_filter
         case AlertType.RELEASE_HEADS_UP:
             return s.release_heads_up
+        case AlertType.NEWS:
+            return (
+                s.news_hack_outage
+                or s.news_etf
+                or s.news_regulation
+                or s.news_macro
+                or s.news_exchange
+            )
 
 
 def make_draft(

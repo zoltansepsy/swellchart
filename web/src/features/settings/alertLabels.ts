@@ -24,6 +24,7 @@ const TYPES: Record<AlertType, string> = {
   road_map_cancelled: 'Road map cancelled',
   trend_filter: 'Trend filter',
   release_heads_up: 'Release soon',
+  news: 'News',
 }
 
 /** Dropped as outdated, these stopped being true; for the others, the feed changed again. */

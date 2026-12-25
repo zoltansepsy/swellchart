@@ -45,7 +45,13 @@
       "road_map": true,
       "trend_filter": true,
       "release_heads_up": false,
-      "release_heads_up_minutes": 60
+      "release_heads_up_minutes": 60,
+      "news_hack_outage": false,
+      "news_etf": false,
+      "news_regulation": false,
+      "news_macro": false,
+      "news_exchange": false,
+      "news_per_hour": 4
     },
     "display": {
       "show_minor_gaps": false

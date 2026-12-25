@@ -653,3 +653,19 @@ def test_a_release_heads_up_is_stored_once(world: World, caplog: pytest.LogCaptu
     assert caplog.records == []  # a repeat is not a warning every minute
     definition = one(world.pool, "select pg_get_indexdef('alert_release_once_idx'::regclass)")
     assert "'release_heads_up'" in definition
+
+
+def test_news_alerts_are_counted_and_stored_once(world: World) -> None:
+    world.link(world.trader, 4105)
+
+    def news(key: str) -> AlertDraft:
+        return draft(world.trader, key=key, window=0, type=AlertType.NEWS)
+
+    store, since = world.store, NOW - timedelta(hours=1)
+    assert store.news_alerts(world.trader, ["news:1"], since) == (set(), 0)
+    assert store.commit_news_alerts([news("news:1"), news("news:2")], NOW) == 2
+    assert store.commit_news_alerts([news("news:1")], NOW + timedelta(days=2)) == 0
+    assert store.news_alerts(world.trader, ["news:1", "news:3"], since) == ({"news:1"}, 2)
+    assert store.news_alerts(world.trader, ["news:1"], NOW) == ({"news:1"}, 0)
+    definition = one(world.pool, "select pg_get_indexdef('alert_news_once_idx'::regclass)")
+    assert "'news'" in definition
