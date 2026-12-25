@@ -1,3 +1,4 @@
+import type { ISeriesPrimitive } from 'lightweight-charts'
 import { vi } from 'vitest'
 
 import type { Bar } from '@/features/chart/candles'
@@ -78,4 +79,34 @@ export function realChart(tf: Timeframe, bars: readonly Bar[]) {
       container.remove()
     },
   }
+}
+
+/**
+ * The canvas calls a primitive makes when it lays out and draws itself now, at a pixel ratio of 1:
+ * each as [method, ...arguments].
+ */
+export function drawnBy(primitive: ISeriesPrimitive): [string, ...number[]][] {
+  const calls: [string, ...number[]][] = []
+  const context = new Proxy({} as Record<string | symbol, unknown>, {
+    get: (target, key) =>
+      key in target
+        ? target[key]
+        : (...args: number[]) => {
+            calls.push([String(key), ...args])
+            return { width: 10 }
+          },
+  })
+  const size = { width: 800, height: 600 }
+  const scope = {
+    context,
+    horizontalPixelRatio: 1,
+    verticalPixelRatio: 1,
+    bitmapSize: size,
+    mediaSize: size,
+  }
+  const run = (draw: (s: typeof scope) => void) => draw(scope)
+  const target = { useBitmapCoordinateSpace: run, useMediaCoordinateSpace: run }
+  primitive.updateAllViews?.()
+  for (const view of primitive.paneViews?.() ?? []) view.renderer()?.draw(target as never)
+  return calls
 }

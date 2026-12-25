@@ -3,6 +3,13 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · A time between two bars is drawn between them (#108)
+
+- **One conversion** (`features/chart/logicalToX.ts`) for the plan, wave, gap and road map layers: the library's
+  `logicalToCoordinate` answers 0 for a fraction, so the x is interpolated between the two whole indexes around it.
+- **Between, not snapped:** a 1h time on a 4h chart sits partway into its bar, as on a road map. A time on a bar is drawn
+  where it was.
+
 ## 2026-12-25 · Road maps, part 1: stages, state and chart (#105)
 
 - **Three parts:** this one stores, follows and draws road maps; Telegram alerts and the comparison with the engine come next.

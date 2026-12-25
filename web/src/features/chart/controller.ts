@@ -24,6 +24,7 @@ import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import { createCandleFeed, type FeedChange } from '@/features/chart/feed'
 import { MacdState, RsiState } from '@/features/chart/indicators'
 import type { ChartAction } from '@/features/chart/keyboard'
+import { logicalToX } from '@/features/chart/logicalToX'
 import { PaneTitlePrimitive } from '@/features/chart/overlays/PaneTitlePrimitive'
 import { PriceTagLayer } from '@/features/chart/overlays/priceTags'
 import { createRegistry, type Registry } from '@/features/chart/overlays/registry'
@@ -997,14 +998,9 @@ export class ChartController {
     return (i + (time - here) / (after.time - here)) as Logical
   }
 
-  /** The x of a logical index, also between two bars: the library's own function answers 0 for a
-   * fraction. */
+  /** The x of a logical index, also between two bars. */
   logicalToX(logical: number): number | null {
-    const time = this.chart.timeScale()
-    const at = Math.floor(logical)
-    const x = time.logicalToCoordinate(at as Logical)
-    const next = time.logicalToCoordinate((at + 1) as Logical)
-    return x === null || next === null ? null : x + (logical - at) * (next - x)
+    return logicalToX(this.chart.timeScale(), logical)
   }
 
   /**
