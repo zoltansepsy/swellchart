@@ -23,6 +23,7 @@ import { RoadMapLayer } from '@/features/roadmap/chart/RoadMapLayer'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { ScenarioPicker } from '@/features/scenarios/chart/ScenarioPicker'
 import { useChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
+import { TrendStripLayer } from '@/features/trend/chart/TrendStripLayer'
 import { ChartTrendBadge } from '@/features/trend/TrendBadge'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { decimalsForTick } from '@/lib/format'
@@ -61,6 +62,7 @@ export function ChartScreen() {
   const showScenarios = useUi((s) => s.showScenarios)
   const logScale = useUi((s) => s.logScale)
   const showRoadMap = useUi((s) => s.showRoadMap)
+  const showTrendFilter = useUi((s) => s.showTrendFilter)
   const layoutMode = useUi((s) => s.layoutMode)
   const chartLayout = useUi((s) => s.chartLayout)
   const landscape = useMediaQuery(PHONE_LANDSCAPE_QUERY)
@@ -155,6 +157,7 @@ export function ChartScreen() {
       overlays={
         <>
           {showRoadMap && <RoadMapLayer instrument={instrument} />}
+          {showTrendFilter && <TrendStripLayer instrument={instrument} timeframe={timeframe} />}
           {showScenarios && scenarios.status === 'success' && (
             <ScenarioLayer
               shown={scenarios.shown}

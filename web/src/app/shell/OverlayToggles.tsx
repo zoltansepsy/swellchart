@@ -4,7 +4,7 @@ import { useUi } from '@/stores/ui'
 
 /**
  * Show or hide the gaps, the FVGs (shortcuts G and F), the wave counts, with a connected Bybit
- * account the positions, and the road map; and switch the price scale to logarithmic.
+ * account the positions, the road map and the trend filter's strip; and switch the price scale to logarithmic.
  */
 export function OverlayToggles() {
   const showGaps = useUi((s) => s.showGaps)
@@ -17,6 +17,8 @@ export function OverlayToggles() {
   const togglePositions = useUi((s) => s.togglePositions)
   const showRoadMap = useUi((s) => s.showRoadMap)
   const toggleRoadMap = useUi((s) => s.toggleRoadMap)
+  const showTrendFilter = useUi((s) => s.showTrendFilter)
+  const toggleTrendFilter = useUi((s) => s.toggleTrendFilter)
   const logScale = useUi((s) => s.logScale)
   const toggleLogScale = useUi((s) => s.toggleLogScale)
   const connected = useAccountConnected()
@@ -29,6 +31,7 @@ export function OverlayToggles() {
           ['Scenarios', null, showScenarios, toggleScenarios],
           ...(connected ? [['Positions', null, showPositions, togglePositions] as const] : []),
           ['Road map', null, showRoadMap, toggleRoadMap],
+          ['Trend filter', null, showTrendFilter, toggleTrendFilter],
           ['Log scale', null, logScale, toggleLogScale],
         ] as const
       ).map(([label, key, pressed, toggle]) => (

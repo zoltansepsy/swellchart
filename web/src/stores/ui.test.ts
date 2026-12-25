@@ -15,6 +15,7 @@ describe('ui store', () => {
       instrument: null,
       showGaps: true,
       showFvgs: true,
+      showTrendFilter: true,
       selection: null,
       inspectorOpen: false,
       drawerOpen: false,
@@ -41,6 +42,7 @@ describe('ui store', () => {
         'showScenarios',
         'showPositions',
         'showRoadMap',
+        'showTrendFilter',
         'logScale',
         'panes',
         'drawerOpen',
@@ -49,6 +51,12 @@ describe('ui store', () => {
         'chartLayout',
       ].sort(),
     )
+  })
+
+  it('turns the trend strip off and keeps that', () => {
+    get().toggleTrendFilter()
+    expect(get().showTrendFilter).toBe(false)
+    expect(JSON.parse(localStorage.getItem('swellchart-ui')!).state.showTrendFilter).toBe(false)
   })
 
   it('saves the chart layout and starts with one chart', () => {

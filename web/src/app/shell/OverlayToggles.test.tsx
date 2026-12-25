@@ -40,5 +40,7 @@ describe('OverlayToggles', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Road map' }))
     await userEvent.click(screen.getByRole('button', { name: 'Log scale' }))
     expect(useUi.getState()).toMatchObject({ showRoadMap: false, logScale: true })
+    await userEvent.click(screen.getByRole('button', { name: 'Trend filter' }))
+    expect(useUi.getState().showTrendFilter).toBe(false)
   })
 })
