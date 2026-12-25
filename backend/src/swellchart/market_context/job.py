@@ -26,7 +26,8 @@ from swellchart.settings import AnalysisSettings
 
 log = logging.getLogger(__name__)
 
-KEEP = timedelta(days=120)
+# How far back the first read of the volatility index goes. What was stored is never deleted.
+VOLATILITY_FIRST = timedelta(days=120)
 # Binance serves the latest 30 days and refuses an older start.
 RATIO_FIRST = timedelta(days=29, hours=23)
 # Asked again with each run, so late hours are filled in.
@@ -61,12 +62,11 @@ class MarketContextJob:
         """For each series asked for, the number of points read or why none were."""
         ratio = ratio_series(self._settings().context.ratio_source)
         out: dict[SeriesKey, int | SourceError] = {}
-        for key, depth in ((ratio, RATIO_FIRST), (VOLATILITY, KEEP)):
+        for key, depth in ((ratio, RATIO_FIRST), (VOLATILITY, VOLATILITY_FIRST)):
             try:
                 out[key] = self._read(key, depth)
             except DatabaseError as exc:
                 log.error("%s: not stored: %s", _NAMES[key.metric], why(exc))
-        self._store.prune(self._clock() - KEEP)
         return out
 
     def _read(self, key: SeriesKey, depth: timedelta) -> int | SourceError:

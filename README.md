@@ -236,9 +236,9 @@ Every hour (minute 4), and at start, the worker reads two public endpoints witho
 long/short ratio of the BTCUSDT perpetual, from Binance or Bybit (Settings › Analysis › Market
 context), and Deribit's BTC volatility index. Each is compared with its last 30 days ("crowded
 long", "tense"), shown in the Context card (and, on Bitcoin charts, in the legend's chip) and served
-at `GET /market-context`; 120 days are kept. If
-the chosen exchange refuses the server, the card and the worker's log say so, and an admin chooses
-the other one; the app never switches or mixes them by itself.
+at `GET /market-context`; every hour stored is kept. If the chosen exchange refuses the server, the
+card and the worker's log say so, and an admin chooses the other one; the app never switches or mixes
+them by itself.
 
 The release calendar holds Federal Reserve statements, CPI and the jobs report, read from the official
 schedule pages and shown in a Context card beside the chart, as marks on the chart, on open plans and

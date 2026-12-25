@@ -27,6 +27,15 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **No new replay:** the files of `backtest.turns replay` hold each shown count's points, and the windows are worked out
   from them by the code the live step uses.
 
+## 2026-12-25 · The market readings are kept for good (#113)
+
+- **Why:** they are the record of what the sources said at the time, which later studies need. Binance gives 30 days
+  back, so what is deleted here cannot be had again. It costs about 17,500 small rows a year.
+- **Replaces "Kept 120 days"** below. 120 days is now only how far back the first read of the volatility index goes.
+- **`fetched_at` is when the stored value was first stored:** reading the same value again leaves the row as it is, a
+  changed value takes the new time.
+- **No read grows with the table:** the route and the job ask for one newest row, or for the 30 days up to it.
+
 ## 2026-12-25 · News headlines, part 3: the daily brief and alerts (#114)
 
 - **One rule for what counts,** the marks' (`marking_version`, `NewsStore.marks`): the first version of an item that is
@@ -67,8 +76,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   at or below 0.85 and tense at or above 1.15 of the 30-day mean volatility.
 - **A word needs 480 of the 720 hours,** else there is none; a value over 3 hours old gets none either. The 30 days end
   at the newest value.
-- **Kept 120 days.** Binance gives 30 days back, so 90 days of the ratio exist only after 90 days of running. The same
-  holds after switching to Bybit: its series starts with the last 30 days.
+- **Kept 120 days** (since replaced: see "The market readings are kept for good"). Binance gives 30 days back, so 90
+  days of the ratio exist only after 90 days of running. The same holds after switching to Bybit: its series starts with
+  the last 30 days.
 - **The chart's chip names every word that is not "Normal",** "Calm" too, though only "Crowded" and "Tense" are in the
   warning colour. On Bitcoin charts only, since the readings are Bitcoin's; the release part is on every chart.
 - **Nothing from after now is read.** An answer's hours outside the asked range are dropped, a stored row ahead of the

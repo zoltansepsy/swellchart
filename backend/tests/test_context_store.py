@@ -62,19 +62,24 @@ def a_failure_keeps_the_values_and_a_read_clears_it(store: MarketStore) -> None:
     assert store.state(BINANCE) == SeriesState(NOW + 3 * HOUR, NOW + 3 * HOUR, None)
 
 
-def old_points_are_pruned_from_every_series(store: MarketStore) -> None:
-    for key in (BINANCE, BYBIT, VOLATILITY):
-        store.save(key, [Point(NOW - HOUR, 1.0), Point(NOW, 2.0)], NOW)
-    store.prune(NOW)
-    for key in (BINANCE, BYBIT, VOLATILITY):
-        assert store.points(key, EVER) == [Point(NOW, 2.0)]
+def a_value_read_again_keeps_when_it_was_first_stored(store: MarketStore) -> None:
+    store.save(BINANCE, [Point(NOW - HOUR, 1.0000000000000002), Point(NOW, 1.5)], NOW)
+    again = [Point(NOW - HOUR, 1.0000000000000002), Point(NOW, 1.6), Point(NOW + HOUR, 1.7)]
+    store.save(BINANCE, again, NOW + HOUR)
+    assert store.fetched_at(BINANCE, NOW - HOUR) == NOW
+    assert store.fetched_at(BINANCE, NOW) == NOW + HOUR  # a changed value
+    assert store.fetched_at(BINANCE, NOW + HOUR) == NOW + HOUR
+    assert store.fetched_at(BINANCE, NOW + 2 * HOUR) is None
+    assert store.fetched_at(BYBIT, NOW) is None
+    assert store.points(BINANCE, EVER) == again
+    assert store.state(BINANCE) == SeriesState(NOW + HOUR, NOW + HOUR, None)
 
 
 CHECKS = [
     points_are_kept_and_replaced,
     two_sources_stay_apart,
     a_failure_keeps_the_values_and_a_read_clears_it,
-    old_points_are_pruned_from_every_series,
+    a_value_read_again_keeps_when_it_was_first_stored,
 ]
 
 

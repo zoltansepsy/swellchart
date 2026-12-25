@@ -139,7 +139,7 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `trend_filter_day` | instrument\_id, day, close, votes\_up, score, volatility, wanted, size\_limit (see Trend filter) |
 | `release_event` | event (fomc\_statement, cpi, jobs\_report), ts: when it is due |
 | `release_source` | event, tried\_at, read\_at, error: how each schedule page was last read |
-| `market_metric` | metric (long\_short, implied\_volatility), source (binance, bybit, deribit), ts, value, fetched\_at: hourly, 120 days kept |
+| `market_metric` | metric (long\_short, implied\_volatility), source (binance, bybit, deribit), ts, value, fetched\_at (when that value was first stored): hourly, never deleted |
 | `market_metric_source` | metric, source, tried\_at, read\_at, error: how each series was last read |
 | event | id, ts, type (scenario, gap, plan, alert, health, road\_map, trend\_filter), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
 
@@ -829,7 +829,7 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 - **Readings** against the 30 days up to the newest value: the ratio is "crowded long" or "crowded short" from 1.5 standard deviations off their mean, else "normal"; the index is "calm" at or below 0.85 and "tense" at or above 1.15 of their mean, else "normal". Shared settings. No word with fewer than 480 of the 720 hours, or a newest value over 3 hours old, which the app works out again while it is open. No value from after now is read.
 - **Failures** keep what is stored and are shown on the card: refused, unreachable or changed. An answer without an hour of the asked range counts as changed; a request has 30 seconds in all.
 - **Shown** on the Context card with a 30-day line, what they count behind an info button, and on the chip of Bitcoin charts when not "Normal". No alert, and no bull or bear colour.
-- **Kept** 120 days.
+- **Kept** without an end date, about 17,500 rows a year. A value read again keeps the time it was first stored.
 
 **US release calendar:** Federal Reserve statements, CPI and the jobs report.
 
