@@ -1,0 +1,165 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest'
+
+import { NewsScreen, SCREEN_LIMIT } from '@/features/news/NewsScreen'
+import { fakeApi } from '@/test/fakeApi'
+import { resetStores } from '@/test/fixtures'
+import { headline, newsHeadlines, newsPage, seedNews } from '@/test/newsFixtures'
+import { Providers } from '@/test/Providers'
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: { auth: { getSession: () => Promise.resolve({ data: { session: null } }) } },
+}))
+
+beforeEach(resetStores)
+afterEach(() => vi.unstubAllGlobals())
+
+function show(seed?: Parameters<typeof Providers>[0]['seed']) {
+  return render(
+    <Providers path="/news" seed={seed}>
+      <NewsScreen />
+    </Providers>,
+  )
+}
+
+const FIRST = `GET /news?limit=${SCREEN_LIMIT}`
+const titles = () => screen.getAllByRole('listitem').map((li) => li.querySelector('p')!.textContent)
+
+describe('News screen', () => {
+  it('lists the entries newest first, under their days, with source and topic', () => {
+    show((c) => seedNews(c))
+    expect(screen.getByText('Context, not a signal.')).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Today',
+      'Fri 18 Dec',
+    ])
+    const found = titles()
+    expect(found).toHaveLength(5)
+    expect(found[0]).toContain(newsHeadlines.live.title)
+    expect(found[4]).toContain(newsHeadlines.older.title)
+    const [first] = screen.getAllByRole('listitem')
+    expect(within(first!).getByText('CoinDesk')).toBeInTheDocument()
+    expect(within(first!).getByText('ETFs')).toBeInTheDocument()
+    expect(within(first!).getByText(/^Received \d\d:05$/)).toBeInTheDocument()
+  })
+
+  it('opens an article in a new tab', () => {
+    show((c) => seedNews(c, newsPage({ headlines: [newsHeadlines.live] })))
+    const link = screen.getByRole('link', { name: /Example Chain fund/ })
+    expect(link).toHaveAttribute('href', newsHeadlines.live.link)
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
+  it('shows markup in a feed as text, and no link for an address that is not one', async () => {
+    const title = '<b>Invented</b><img src=x onerror=alert(1)>'
+    const summary = '<script>alert(1)</script>'
+    const { container } = show((c) =>
+      seedNews(
+        c,
+        newsPage({ headlines: [headline(1, { title, summary, link: 'javascript:alert(1)' })] }),
+      ),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(screen.getByText(title)).toBeInTheDocument()
+    expect(screen.getByText(summary)).toBeInTheDocument()
+    expect(container.querySelector('b, img, script')).toBeNull()
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('says when an entry was edited', async () => {
+    show((c) => seedNews(c, newsPage({ headlines: [newsHeadlines.edited] })))
+    const item = screen.getByRole('listitem')
+    expect(within(item).getByText(/^Edited \d\d:40$/)).toBeInTheDocument()
+    const details = within(item).getByRole('button', { name: 'Details' })
+    expect(details).toHaveAttribute('aria-expanded', 'false')
+    expect(details).toHaveAccessibleDescription(new RegExp(newsHeadlines.edited.title))
+    details.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(details).toHaveAttribute('aria-expanded', 'true')
+    expect(within(item).getByText(/wording of \d\d:40.*3 versions/)).toBeInTheDocument()
+    expect(within(item).getByText(newsHeadlines.edited.summary!)).toBeInTheDocument()
+  })
+
+  it('does not present an entry that was not live as just received', async () => {
+    show((c) => seedNews(c, newsPage({ headlines: [newsHeadlines.notLive, newsHeadlines.noTime] })))
+    const [published, untimed] = screen.getAllByRole('listitem')
+    expect(within(published!).getByText(/^Published \d\d:00$/)).toBeInTheDocument()
+    expect(within(untimed!).getByText(/^First read \d\d:15$/)).toBeInTheDocument()
+    expect(screen.getAllByText('Not received live')).toHaveLength(2)
+    expect(screen.queryByText(/^Received/)).toBeNull()
+    await userEvent.click(within(untimed!).getByRole('button', { name: 'Details' }))
+    expect(within(untimed!).getByText('No time given')).toBeInTheDocument()
+  })
+
+  it('has its own loading, empty and error states', async () => {
+    fakeApi({ [FIRST]: () => new Promise<never>(() => {}) })
+    const loading = show()
+    expect(screen.getByRole('status', { name: /news/i })).toBeInTheDocument()
+    loading.unmount()
+
+    fakeApi({ [FIRST]: [200, newsPage({ headlines: [] })] })
+    const empty = show()
+    expect(await screen.findByRole('heading', { name: 'No headlines yet' })).toBeInTheDocument()
+    empty.unmount()
+
+    // An API without this endpoint.
+    fakeApi({ [FIRST]: [404, { detail: 'Not Found' }] })
+    show()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not Found')
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+
+  it('filters by topic and source, and offers all again when nothing matches', async () => {
+    const calls = fakeApi({
+      [FIRST]: [200, newsPage()],
+      [`GET /news?topic=etf&limit=${SCREEN_LIMIT}`]: [200, newsPage({ headlines: [] })],
+      [`GET /news?topic=etf&source=sec&limit=${SCREEN_LIMIT}`]: [200, newsPage({ headlines: [] })],
+    })
+    show()
+    await screen.findByText(newsHeadlines.older.title, { exact: false })
+    await userEvent.click(screen.getByRole('combobox', { name: 'Topic' }))
+    await userEvent.click(screen.getByRole('option', { name: 'ETFs' }))
+    await screen.findByRole('heading', { name: 'No headlines match these filters' })
+    await userEvent.click(screen.getByRole('combobox', { name: 'Source' }))
+    await userEvent.click(screen.getByRole('option', { name: 'SEC' }))
+    await screen.findByRole('heading', { name: 'No headlines match these filters' })
+    expect(calls.at(-1)!.path).toBe(`/news?topic=etf&source=sec&limit=${SCREEN_LIMIT}`)
+    await userEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(await screen.findByText(newsHeadlines.older.title, { exact: false })).toBeInTheDocument()
+  })
+
+  it('loads older entries', async () => {
+    const next = '2026-12-18T16:20:00Z~2'
+    fakeApi({
+      [FIRST]: [200, newsPage({ next })],
+      [`GET /news?limit=${SCREEN_LIMIT}&${new URLSearchParams({ before: next })}`]: [
+        200,
+        newsPage({ headlines: [headline(1, { received_at: '2026-12-17T10:00:00Z' })] }),
+      ],
+    })
+    show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Load older' }))
+    expect(await screen.findByText('Invented headline 1')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem')).toHaveLength(6)
+    expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull()
+  })
+
+  it('names the sources in trouble, also with no headline', () => {
+    show((c) =>
+      seedNews(
+        c,
+        newsPage({
+          headlines: [],
+          sources: [
+            { ...newsPage().sources[0]!, trouble: 'never_read', error: 'refused', read_at: null },
+          ],
+        }),
+      ),
+    )
+    expect(screen.getByRole('list', { name: 'Sources in trouble' })).toHaveTextContent(
+      'CoinDesk: could not be read yet (it refuses this server).',
+    )
+  })
+})
