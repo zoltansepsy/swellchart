@@ -21,14 +21,14 @@ function Details({ headline: h, id }: { headline: Headline; id: string }) {
         <dd>{at(h.received_at, h.listed_at)}</dd>
         {h.edited_at && (
           <>
-            <dt>Edited</dt>
+            <dt>Edit seen</dt>
             <dd>{at(h.edited_at, h.listed_at)}</dd>
           </>
         )}
       </dl>
       {h.edited_at && (
         <p className="text-muted-foreground">
-          The headline shown is the wording of {at(h.edited_at, h.listed_at)}, not the one that
+          The headline shown is the wording seen at {at(h.edited_at, h.listed_at)}, not the one that
           arrived first ({h.versions} versions).
         </p>
       )}
@@ -79,7 +79,7 @@ export function HeadlineItem({
         {h.edited_at && (
           <span className="flex items-center gap-1 font-medium text-foreground">
             <Pencil aria-hidden className="size-3" />
-            Edited {at(h.edited_at, h.listed_at)}
+            Edit seen {at(h.edited_at, h.listed_at)}
           </span>
         )}
         <Button

@@ -77,14 +77,14 @@ describe('News screen', () => {
   it('says when an entry was edited', async () => {
     show((c) => seedNews(c, newsPage({ headlines: [newsHeadlines.edited] })))
     const item = screen.getByRole('listitem')
-    expect(within(item).getByText(/^Edited \d\d:40$/)).toBeInTheDocument()
+    expect(within(item).getByText(/^Edit seen \d\d:40$/)).toBeInTheDocument()
     const details = within(item).getByRole('button', { name: 'Details' })
     expect(details).toHaveAttribute('aria-expanded', 'false')
     expect(details).toHaveAccessibleDescription(new RegExp(newsHeadlines.edited.title))
     details.focus()
     await userEvent.keyboard('{Enter}')
     expect(details).toHaveAttribute('aria-expanded', 'true')
-    expect(within(item).getByText(/wording of \d\d:40.*3 versions/)).toBeInTheDocument()
+    expect(within(item).getByText(/wording seen at \d\d:40.*3 versions/)).toBeInTheDocument()
     expect(within(item).getByText(newsHeadlines.edited.summary!)).toBeInTheDocument()
   })
 
@@ -200,5 +200,13 @@ describe('News screen', () => {
     expect(calls).toHaveLength(4)
     await pass(35_000)
     expect(calls).toHaveLength(6)
+  })
+
+  it('marks an edit found late on an entry that was not live as seen, not made, then', () => {
+    const late = headline(1, { live: false, edited_at: '2026-12-21T14:40:00Z', versions: 2 })
+    show((c) => seedNews(c, newsPage({ headlines: [late] })))
+    const item = screen.getByRole('listitem')
+    expect(within(item).getByText('Not received live')).toBeInTheDocument()
+    expect(within(item).getByText(/^Edit seen \d\d:40$/)).toBeInTheDocument()
   })
 })
