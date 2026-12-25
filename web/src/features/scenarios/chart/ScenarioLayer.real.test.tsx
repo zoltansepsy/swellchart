@@ -140,16 +140,12 @@ describe('ScenarioLayer on the real library', () => {
     const time = Date.parse(highlighted.waves[0]!.end.ts!) / 1000
     const gone = bars.findIndex((b) => b.time === time)
     expect(gone).toBeGreaterThan(0)
-    let attach: ReturnType<typeof vi.spyOn> | undefined
+    const attached = vi.spyOn(WavePrimitive.prototype, 'attached')
     mount(
-      (c) => {
-        attach = vi.spyOn(c.candles, 'attachPrimitive')
-      },
+      undefined,
       bars.filter((_, i) => i !== gone),
     )
-    const primitive = attach!.mock.calls
-      .map(([p]) => p as unknown)
-      .find((p) => p instanceof WavePrimitive) as WavePrimitive
+    const primitive = attached.mock.contexts[0] as WavePrimitive
     const scale = controller.chart.timeScale()
     const at = (i: number) => scale.logicalToCoordinate(i as Logical)!
     const x = (at(gone - 1) + at(gone)) / 2
