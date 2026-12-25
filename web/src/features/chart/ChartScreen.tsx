@@ -56,6 +56,7 @@ export function ChartScreen() {
   const timeframe = useUi((s) => s.timeframe)
   const panes = useUi((s) => s.panes)
   const showScenarios = useUi((s) => s.showScenarios)
+  const logScale = useUi((s) => s.logScale)
   const layoutMode = useUi((s) => s.layoutMode)
   const chartLayout = useUi((s) => s.chartLayout)
   const landscape = useMediaQuery(PHONE_LANDSCAPE_QUERY)
@@ -124,6 +125,7 @@ export function ChartScreen() {
       candles={candles}
       live={live}
       panes={panes}
+      logScale={logScale}
       feedStale={instrument.feed_status === 'stale'}
       legendExtra={[
         {

@@ -1,4 +1,4 @@
-import type { UTCTimestamp } from 'lightweight-charts'
+import { PriceScaleMode, type Logical, type UTCTimestamp } from 'lightweight-charts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Bar } from '@/features/chart/candles'
@@ -6,6 +6,7 @@ import { createChartStore } from '@/features/chart/chartStore'
 import type { ChartColors } from '@/features/chart/colors'
 import { ChartController } from '@/features/chart/controller'
 import { fixtureBars } from '@/test/candles'
+import { realChart } from '@/test/realChart'
 
 // The real Lightweight Charts (no mock) in jsdom with a stub 2D context: the library itself
 // rejects a historical update of a time it does not have, which the fake in controller.test.ts
@@ -111,5 +112,59 @@ describe('time mapping on the real library', () => {
     expect(controller.lastClose).toBe(bars.at(-1)!.close)
     controller.destroy()
     container.remove()
+  })
+})
+
+describe('ChartController on the real library: the price scale and times between bars', () => {
+  // These need the library's layout, which runs in a frame.
+  beforeEach(() => vi.unstubAllGlobals())
+  const frame = () => new Promise((done) => requestAnimationFrame(() => done(null)))
+  async function make(tf: '1h' | '1w', scale = 1) {
+    const bars = fixtureBars({ count: 300, tf }).map((b) => ({
+      ...b,
+      open: b.open * scale,
+      high: b.high * scale,
+      low: b.low * scale,
+      close: b.close * scale,
+    }))
+    const made = realChart(tf, bars)
+    await frame()
+    await frame()
+    return made
+  }
+
+  it('gives the x of a fraction of a bar, also far right of the last one', async () => {
+    const { controller, destroy } = await make('1h')
+    const scale = controller.chart.timeScale()
+    scale.setVisibleLogicalRange({ from: 0, to: 600 })
+    await frame()
+    await frame()
+    const at = (i: number) => scale.logicalToCoordinate(i as Logical)!
+    expect(at(11)).toBeGreaterThan(at(10))
+    expect(controller.logicalToX(10)).toBeCloseTo(at(10))
+    expect(controller.logicalToX(10.25)).toBeCloseTo(at(10) + 0.25 * (at(11) - at(10)))
+    expect(controller.logicalToX(500.5)!).toBeGreaterThan(controller.logicalToX(299)!)
+    destroy()
+  })
+
+  it('keeps the prices in order on a logarithmic scale, and holds far prices', async () => {
+    const { controller, destroy } = await make('1w', 500)
+    controller.setLogScale(true)
+    expect(controller.candles.priceScale().options().mode).toBe(PriceScaleMode.Logarithmic)
+    // As "Whole map" does: the autoscale takes a primitive's range.
+    controller.candles.attachPrimitive({
+      autoscaleInfo: () => ({ priceRange: { minValue: 2700, maxValue: 126_199 } }),
+    })
+    await frame()
+    await frame()
+    const low = controller.candles.priceToCoordinate(2700)!
+    const high = controller.candles.priceToCoordinate(126_199)!
+    const height = controller.chart.paneSize(0).height
+    expect(low).toBeGreaterThan(high)
+    expect(high).toBeGreaterThanOrEqual(0)
+    expect(low).toBeLessThanOrEqual(height)
+    controller.setLogScale(false)
+    expect(controller.candles.priceScale().options().mode).toBe(PriceScaleMode.Normal)
+    destroy()
   })
 })

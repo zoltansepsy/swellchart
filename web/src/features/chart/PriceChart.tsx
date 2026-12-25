@@ -34,6 +34,8 @@ export interface PriceChartProps {
   panes: Record<ChartPane, boolean>
   /** "Prices update live." / "Prices update every minute." */
   liveLabel: string
+  /** A logarithmic price scale. */
+  logScale?: boolean
   /** Overlays and the legend: rendered once the chart exists. */
   children?: ReactNode
 }
@@ -52,6 +54,7 @@ export function PriceChart({
   live,
   panes,
   liveLabel,
+  logScale = false,
   children,
 }: PriceChartProps) {
   const host = useRef<HTMLDivElement>(null)
@@ -118,6 +121,7 @@ export function PriceChart({
   }, [controller, decimals, tickSize, timeframe])
   useEffect(() => controller?.setHasOlder(candles.hasOlder), [controller, candles.hasOlder])
   useEffect(() => controller?.setPanes(panes), [controller, panes])
+  useEffect(() => controller?.setLogScale(logScale), [controller, logScale])
 
   useEffect(() => {
     if (!controller) return
