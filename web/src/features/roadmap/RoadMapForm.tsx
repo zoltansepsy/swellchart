@@ -34,14 +34,13 @@ import type { RoadMap } from '@/lib/roadMaps'
 import { useRoadMapDraft, type OpenForm } from '@/stores/roadMapDraft'
 import type { Direction } from '@/lib/contract'
 
-/** Another device saved the map since this form was opened. */
-const isOld = (error: unknown) =>
+const isConflict = (error: unknown, code: 'revision' | 'key') =>
   error instanceof ApiError &&
   error.status === 409 &&
   typeof error.detail === 'object' &&
   error.detail !== null &&
   'code' in error.detail &&
-  error.detail.code === 'revision'
+  error.detail.code === code
 
 function Field({
   label,
@@ -110,7 +109,7 @@ export function RoadMapForm({
     if (save.isPending) return
     const found = draftProblems(draft)
     focusProblem.current = Object.keys(found).length > 0
-    change({ problems: found })
+    change({ problems: found, ...(form.notice === 'unread' && { notice: undefined }) })
     if (Object.keys(found).length > 0) return
     const body = { name: draft.name.trim(), reversal: reversalOf(draft), stages: stagesOf(draft) }
     const sent = { key: form.key, draft }
@@ -123,6 +122,8 @@ export function RoadMapForm({
 
   const startAgain = async () => {
     const found = (await reload())?.find((m) => m.id === form.id)
+    // Another form can have been opened meanwhile: it is not this answer's to fill or close.
+    if (useRoadMapDraft.getState().form?.key !== form.key) return
     save.reset()
     const stored = found && draftOf(found)
     if (stored) change({ draft: stored, base: stored, revision: found.revision, problems: {} })
@@ -130,7 +131,10 @@ export function RoadMapForm({
   }
 
   const current = maps.find((m) => m.id === form.id)
-  const fixed = instruments.find((i) => i.key === draft.instrument)
+  const nameOf = (key: string) => {
+    const found = instruments.find((i) => i.key === key)
+    return found ? instrumentName(found) : key
+  }
   return (
     <form
       ref={element}
@@ -173,7 +177,7 @@ export function RoadMapForm({
         ) : (
           <div className="flex flex-col gap-1 text-sm">
             <span className="font-medium">Instrument</span>
-            <span>{fixed ? instrumentName(fixed) : draft.instrument}</span>
+            <span>{nameOf(draft.instrument)}</span>
           </div>
         )}
         <Field label="Stage is done after price turns back (%)" problem={problems.reversal}>
@@ -295,10 +299,18 @@ export function RoadMapForm({
         Add stage
       </Button>
 
-      {save.isError && (
+      {form.notice && (
+        <p role="alert" className="text-sm text-destructive">
+          {form.notice === 'unread'
+            ? 'This road map was already saved, but it could not be loaded. Check the connection and save again.'
+            : `Already saved for ${nameOf(form.notice.instrument)}. The instrument cannot be changed: delete this road map and write a new one.`}
+        </p>
+      )}
+      {/* The notice says more than the server's "already saved". */}
+      {save.isError && !(form.notice && isConflict(save.error, 'key')) && (
         <div role="alert" className="flex flex-col items-start gap-2 text-sm text-destructive">
           <p>{errorMessage(save.error)}</p>
-          {isOld(save.error) && (
+          {isConflict(save.error, 'revision') && (
             <Button type="button" variant="outline" size="sm" onClick={() => void startAgain()}>
               Reload it
             </Button>

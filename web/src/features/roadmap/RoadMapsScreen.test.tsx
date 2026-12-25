@@ -151,6 +151,10 @@ describe('RoadMapsScreen', () => {
     return { handler: () => response, answer: (r: FakeResponse) => answer(r) }
   }
 
+  const other: RoadMap = { ...roadMaps.waiting, id: 2, name: 'Other' }
+  const editOf = (name: string) =>
+    within(screen.getByRole('article', { name })).getByRole('button', { name: 'Edit' })
+
   const reused = { detail: { code: 'key', message: 'Already saved', id: 1 } }
 
   it('turns a correction of a road map already stored into an edit of it', async () => {
@@ -172,6 +176,95 @@ describe('RoadMapsScreen', () => {
       revision: 1,
       stages: [{ was: 1 }],
     })
+  })
+
+  const ON_BTC = /Already saved for BTCUSDT · Binance spot\. The instrument cannot be changed/
+
+  /** The instrument is changed to the Bybit perpetual. */
+  async function choosePerp() {
+    await userEvent.click(screen.getByRole('combobox', { name: 'Instrument' }))
+    await userEvent.click(screen.getByRole('option', { name: 'BTCUSDT · Bybit perp' }))
+  }
+
+  it('says that a corrected instrument cannot be taken into the stored road map', async () => {
+    show([], {
+      'POST /road-maps': [409, reused],
+      'GET /road-maps': [200, roadMapList([roadMaps.waiting])],
+    })
+    await fillNew()
+    await choosePerp()
+    await userEvent.click(button('Save road map'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(ON_BTC)
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+  })
+
+  it('says so too for an instrument changed while the save was running', async () => {
+    const post = held()
+    show([], {
+      'POST /road-maps': post.handler,
+      'GET /road-maps': [200, roadMapList([roadMaps.waiting])],
+    })
+    await fillNew()
+    await userEvent.click(button('Save road map'))
+    await choosePerp()
+    post.answer([201, roadMaps.waiting])
+    expect(await screen.findByRole('alert')).toHaveTextContent(ON_BTC)
+  })
+
+  it('reports an edit made elsewhere since the create, rather than write over it', async () => {
+    const theirs = { ...roadMaps.waiting, name: 'Theirs', revision: 4 }
+    const { sent } = show([], {
+      'POST /road-maps': [409, reused],
+      'GET /road-maps': [200, roadMapList([theirs])],
+      'PUT /road-maps/1': [409, { detail: { code: 'revision', message: 'Saved elsewhere' } }],
+    })
+    await fillNew()
+    await userEvent.click(button('Save road map'))
+    await screen.findByRole('heading', { name: 'Edit road map' })
+    await userEvent.click(button('Save road map'))
+    expect(await screen.findByRole('button', { name: 'Reload it' })).toBeInTheDocument()
+    expect(sent('PUT')[0]!.body).toMatchObject({ revision: 1 })
+  })
+
+  it('stays usable when the stored road map cannot be read', async () => {
+    let reads = 0
+    show([], {
+      'POST /road-maps': [409, reused],
+      'GET /road-maps': () =>
+        reads++ ? [200, roadMapList([roadMaps.waiting])] : [500, { detail: 'Down' }],
+    })
+    await fillNew()
+    await userEvent.click(button('Save road map'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded')
+    expect(screen.getByLabelText('Name')).toHaveValue('Crash')
+    await userEvent.click(button('Save road map'))
+    expect(await screen.findByRole('heading', { name: 'Edit road map' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Already saved')
+    expect(screen.queryByText(/could not be loaded/)).toBeNull()
+  })
+
+  it.each([
+    ['another road map', 'Edit'],
+    ['a new road map', 'New road map'],
+  ])('lets a slow reload leave %s alone', async (_, then) => {
+    const read = held()
+    show([other, roadMaps.waiting], {
+      'PUT /road-maps/1': [409, { detail: { code: 'revision', message: 'Saved elsewhere' } }],
+      'GET /road-maps': read.handler,
+    })
+    await userEvent.click(editOf('Crash and recovery'))
+    await userEvent.click(button('Save road map'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Reload it' }))
+    if (then === 'Edit') await userEvent.click(editOf('Other'))
+    else {
+      await userEvent.click(button('Cancel'))
+      await userEvent.click(button('New road map'))
+      await userEvent.type(screen.getByLabelText('Name'), 'Typed')
+    }
+    const opened = useRoadMapDraft.getState().form
+    read.answer([200, roadMapList([other, { ...roadMaps.waiting, name: 'Theirs' }])])
+    expect(await screen.findByRole('article', { name: 'Theirs' })).toBeInTheDocument()
+    expect(useRoadMapDraft.getState().form).toBe(opened)
   })
 
   it('closes the form for a save answered after the screen has gone', async () => {
@@ -218,10 +311,6 @@ describe('RoadMapsScreen', () => {
       revision: 2,
     })
   })
-
-  const other: RoadMap = { ...roadMaps.waiting, id: 2, name: 'Other' }
-  const editOf = (name: string) =>
-    within(screen.getByRole('article', { name })).getByRole('button', { name: 'Edit' })
 
   it('asks before another road map replaces a form with changes', async () => {
     show([other, roadMaps.waiting])

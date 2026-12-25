@@ -60,6 +60,10 @@ function storedUnderKey(error: unknown): number | null {
 // The two below run for the mutation itself, so also when the form's screen has gone meanwhile
 // (a turned phone). Both leave another form alone.
 
+/** A stored road map keeps its instrument: another one in the form is dropped, and said so. */
+const instrumentNotice = (draft: FormDraft, map: RoadMap) =>
+  draft.instrument === map.instrument ? undefined : { instrument: map.instrument }
+
 /** Done with the form, unless it was changed while saving: then it now edits what was saved. */
 function afterSave({ sent }: SaveRoadMap, map: RoadMap) {
   const { form, change, close } = useRoadMapDraft.getState()
@@ -70,6 +74,7 @@ function afterSave({ sent }: SaveRoadMap, map: RoadMap) {
     revision: map.revision,
     draft: renumbered({ ...form.draft, instrument: map.instrument }, sent.draft.stages),
     base: sent.draft,
+    notice: instrumentNotice(form.draft, map),
   })
 }
 
@@ -81,8 +86,10 @@ function editStored({ sent }: SaveRoadMap, map: RoadMap) {
   const places = form.draft.stages.slice(0, map.stages.length)
   change({
     id: map.id,
-    revision: map.revision,
+    // What a create stores: an edit made elsewhere since is then reported, not written over.
+    revision: 1,
     draft: renumbered({ ...form.draft, instrument: map.instrument }, places),
+    notice: instrumentNotice(form.draft, map),
   })
 }
 
@@ -102,13 +109,22 @@ export function useSaveRoadMap() {
     onError: async (error, save) => {
       const id = storedUnderKey(error)
       if (id === null) return
-      const list = await client.fetchQuery({
-        queryKey: listKey,
-        queryFn: ({ signal }) => fetchRoadMaps(signal),
-        staleTime: 0,
-      })
-      const map = list.road_maps.find((m) => m.id === id)
-      if (map) editStored(save, map)
+      try {
+        const list = await client.fetchQuery({
+          queryKey: listKey,
+          queryFn: ({ signal }) => fetchRoadMaps(signal),
+          staleTime: 0,
+          // Fail rather than wait: the form is locked until this ends.
+          networkMode: 'always',
+          retry: false,
+        })
+        const map = list.road_maps.find((m) => m.id === id)
+        if (map) editStored(save, map)
+      } catch {
+        const { form, change } = useRoadMapDraft.getState()
+        // Saving again is answered the same way, and reads the list again.
+        if (form?.key === save.sent.key) change({ notice: 'unread' })
+      }
     },
   })
 }

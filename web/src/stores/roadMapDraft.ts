@@ -15,6 +15,11 @@ export interface OpenForm {
   base: FormDraft
   /** Shown once a save was refused. */
   problems: Problems
+  /**
+   * Said once a new road map turned out to be stored already: the instrument it is stored for,
+   * where the form had another, or that it could not be read.
+   */
+  notice?: { instrument: string } | 'unread'
 }
 
 interface RoadMapDraftState {
