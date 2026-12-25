@@ -80,7 +80,14 @@ export function CommandPaletteHost() {
     <CommandDialog open={open} onOpenChange={setOpen} onCloseAutoFocus={onCloseAutoFocus}>
       {/* A failed load of the palette's code stays failed until the page is loaded again. */}
       <RenderBoundary
-        fallback={(error) => <ErrorState compact error={error} onRetry={reloadPage} />}
+        fallback={(error) => (
+          <ErrorState
+            compact
+            title="The command palette did not load"
+            error={error}
+            onRetry={reloadPage}
+          />
+        )}
       >
         <Suspense fallback={<Loading search={search} onSearch={setSearch} />}>
           <CommandPalette

@@ -3,6 +3,17 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · The command palette's list loads when it is first opened
+
+- **Why:** the entry script was at 297 kB of its 300 kB budget. It is 289 kB now.
+- **The dialog, the Ctrl/⌘ K listener and the search text stay in the entry** (`CommandPaletteHost`), so the palette
+  opens at once, holds the focus and keeps what is typed while cmdk and the list load. `CommandDialog` moved to
+  `ui/command-dialog.tsx`, apart from cmdk.
+- **A failed load shows the reload offer in the dialog,** as the copilot panel does.
+- **No prefetch:** the app has no idle-time loading, and one was not added for this.
+- **Changes the loading work of UI·10,** where the palette on first use did not meet the speed rule; this is for the
+  size budget, which is unchanged.
+
 ## 2026-12-25 · Market context, part 1: the release calendar (#113)
 
 - **Context, never a signal.** No count, plan, likelihood, size or back-test reads it.
