@@ -17,17 +17,25 @@ Newest first. Each entry says what was decided, why, and what would change it.
   saved page with `swellchart-data releases load`; `CALENDAR_CONTACT_EMAIL` can be set to give BLS the contact it asks
   for. No date list from another site is built in.
 - **A page replaces the future dates of the years it lists,** so moved and cancelled releases go. Past ones stay.
+- **A page that is not understood stores nothing** (`changed`): a Fed year heading in another form or more than 12
+  meetings in a year, a BLS time without a date that was read, a BLS page whose heading names another release. A read
+  that would remove at least two more coming dates than it adds is not stored either; `load --allow-removals`
+  stores it. A saved page without a coming date is refused.
 - **May be out of date** when an event was never read, has no future date, or was last read over 45 days ago
-  (`context.calendar_max_age_days`).
+  (`context.calendar_max_age_days`). Dates from a saved page are not read again by themselves, so theirs is: fewer
+  than 45 days of coming dates, or loaded over 200 days ago.
+- **Where the note is seen:** the Context card is first in the market panel, and the chart's chip says the calendar
+  may be out of date when no release is within a day.
 - **Warning window** 2 hours before to 1 hour after (`context.warn_*`, shared). Starting values, not measured.
 - **"Was due", not "came out":** the app knows the schedule only.
 - **The plan line is worked out in the app,** from the server's time; stored plans are unchanged. Alerts get the line
   when they are made, with the time of day, so a held alert stays true.
 - **Which alerts carry it:** those about the market or an open position; not feed, key, sync, test and brief messages.
+  Trend filter alerts (#112) do not either: they come from a daily close, long before a release of that day.
 - **Heads-up off by default, 60 minutes, per user,** once per release (unique index), none in quiet hours; one held
   back by quiet hours is sent after they end if the release is still ahead.
 - **Daily brief:** the next 24 hours, not the calendar day. The model does not see it.
-- **Marks** on 15m to 1d, not 1w, hidden when closer than 32 px on average; per browser, on by default.
+- **Marks** on 15m to 1d, not 1w; three or more are hidden when closer than 32 px on average; per browser, on by default.
 - **The alert type is added to the list in the database,** not written out, because two changes add one at the same
   time.
 - **Where the code sits:** what the brief says about releases (`BriefReleases`) is in `releases/model.py`, so the

@@ -183,11 +183,14 @@ uv run swellchart-data releases read [EVENT]              # ask the sites now
 uv run swellchart-data releases load cpi saved-page.html  # or jobs_report; "-" reads stdin
 ```
 
-`load` prints what it added and removed: check it. The pages are
+`load` prints what it added, changed and removed: check it. Pasted text must begin with the page's
+heading, which says whose dates they are. A page that would remove at least two more coming dates than
+it adds is not stored; if the removals are right, add `--allow-removals`. The pages are
 <https://www.bls.gov/schedule/news_release/cpi.htm> and
 <https://www.bls.gov/schedule/news_release/empsit.htm>. With `CALENDAR_CONTACT_EMAIL` set, the worker
-sends that address to BLS, which may then let it in. Do this at least once a year, when the next
-year's dates are out; the card says when the calendar may be out of date.
+sends that address to BLS, which may then let it in. Load them when the app says the calendar may be
+out of date (under 45 days of dates are left, or the load is over 200 days old), or once the new
+year's schedule is published.
 
 In production, apply `20261225000400_release_calendar.sql` before deploying. Until then the calendar
 endpoint and the worker's release jobs fail. `test_release_store_pg.py` needs

@@ -97,6 +97,25 @@ def test_stored_dates_survive_a_failure_and_a_restart_asks_nothing_again() -> No
     assert set(refresh_job(store, sites, clock).run(force=True, only=FED)) == {FED}
 
 
+def test_a_cut_page_deletes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    store, sites, clock = MemoryReleaseStore(), Sites(), Clock()
+    refresh_job(store, sites, clock).run()
+    stored = store.releases(NOW)
+    url = SOURCES[1].url
+    head, rows = PAGES[url].split("<tbody>")
+    first_three = rows.split("</tr>")[:3]
+    cut = f"{head}<tbody>{'</tr>'.join(first_three)}</tr></tbody></table></body></html>"
+    four = [r for r in stored if r.event is CPI]
+    extra = Release(four[-1].ts + timedelta(days=30), CPI)
+    store.save_read(CPI, [*four, extra], NOW)
+    monkeypatch.setitem(PAGES, url, cut)
+    result = refresh_job(store, sites, clock).run(force=True, only=CPI)[CPI]
+    assert isinstance(result, CalendarError)
+    assert "would remove 2 dates and add 0" in result.detail
+    assert store.releases(NOW) == sorted([*stored, extra])
+    assert store.sources()[CPI].error is ContextSourceError.CHANGED
+
+
 def cpi(ahead: timedelta) -> Release:
     return Release(NOW + ahead, CPI)
 

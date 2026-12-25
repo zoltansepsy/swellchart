@@ -29,6 +29,7 @@ class SourceState:
     tried_at: datetime
     read_at: datetime | None
     error: ContextSourceError | None
+    by_hand: bool = False  # the dates were last read from a saved page
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,3 +45,17 @@ class CalendarError(Exception):
         super().__init__(f"{kind.value}: {detail}")
         self.kind = kind
         self.detail = detail
+
+
+class RemovalsRefusedError(CalendarError):
+    """A read that would remove at least two more future dates than it adds: more likely a changed
+    or cut page than that many cancelled releases. Nothing of it was stored."""
+
+    def __init__(self, added: tuple[Release, ...], removed: tuple[Release, ...]) -> None:
+        dates = ", ".join(r.ts.isoformat() for r in removed)
+        super().__init__(
+            ContextSourceError.CHANGED,
+            f"it would remove {len(removed)} dates and add {len(added)}: {dates}",
+        )
+        self.added = added
+        self.removed = removed

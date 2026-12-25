@@ -193,3 +193,36 @@ def test_a_bls_release_across_the_clock_changes(
 )
 def test_a_statement_across_the_clock_changes(day: tuple[int, int, int], hour: int) -> None:
     assert eastern(date(*day), STATEMENT_TIME) == at(*day, hour)
+
+
+@pytest.mark.parametrize(
+    "heading", ["2025 FOMC meetings (revised)", "FOMC Meetings in 2025", "2025 schedule"]
+)
+def test_a_year_heading_that_is_not_understood(heading: str) -> None:
+    changed(lambda: parse_fed(fed(*FOUR) + f"<h4>{heading}</h4>" + "".join(FOUR), NOW))
+
+
+def test_headings_in_any_case() -> None:
+    page = fed(*FOUR) + "<h4>2027 fomc MEETINGS</h4>" + "".join(FOUR)
+    assert {r.ts.year for r in parse_fed(page, NOW)} == {2026, 2027}
+
+
+def test_more_meetings_than_a_year_has() -> None:
+    changed(lambda: parse_fed(fed(*FOUR, *FOUR, *FOUR, meeting("May", "1")), NOW))
+
+
+@pytest.mark.parametrize(
+    "row",
+    ["Mar. 10, 2027* 08:30 AM", "Mar. 10 2027 08:30 AM", "Mar. 10 08:30 AM"],
+    ids=["footnote", "no comma", "no year"],
+)
+def test_a_bls_row_that_is_not_understood(row: str) -> None:
+    text = table(*ROWS, f"x {row}", "x Apr. 13, 2027 08:30 AM")
+    changed(lambda: parse_bls(text, ReleaseEvent.CPI, NOW))
+
+
+def test_the_name_nearest_the_table_says_whose_page_it_is() -> None:
+    menu = "Menu: Consumer Price Index, Employment Situation\n"
+    jobs = menu + table(*ROWS, head="Employment Situation")
+    assert len(parse_bls(jobs, ReleaseEvent.JOBS_REPORT, NOW)) == 3
+    changed(lambda: parse_bls(jobs, ReleaseEvent.CPI, NOW))

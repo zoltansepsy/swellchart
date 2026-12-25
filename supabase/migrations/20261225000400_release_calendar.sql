@@ -17,6 +17,7 @@ create table release_source (
   read_at timestamptz,                            -- the last time the page could be read
   error text                                      -- why the last try failed; null: it worked
     constraint release_source_error_known check (error in ('refused', 'unreachable', 'changed')),
+  by_hand boolean not null default false,         -- the dates were last read from a saved page
   constraint release_source_state_check check (read_at is not null or error is not null)
 );
 

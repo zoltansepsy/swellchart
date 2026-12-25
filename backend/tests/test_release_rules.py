@@ -72,6 +72,19 @@ def test_why_the_calendar_may_be_out_of_date() -> None:
     assert rules.out_of_date(CPI, ahead, state(NOW - age), NOW, age) is None
 
 
+def test_dates_from_a_saved_page_have_their_own_limits() -> None:
+    age, day = timedelta(days=45), timedelta(days=1)
+
+    def reason(read_ago: timedelta, ahead: timedelta) -> str | None:
+        read = NOW - read_ago
+        by_hand = SourceState(CPI, NOW, read, ContextSourceError.REFUSED, True)
+        return rules.out_of_date(CPI, [release(HOUR), release(ahead)], by_hand, NOW, age)
+
+    assert reason(200 * day, 45 * day) is None
+    assert reason(200 * day + TICK, 45 * day) == "old"
+    assert reason(day, 45 * day - TICK) == "running_out"
+
+
 def test_a_page_never_tried_is_read() -> None:
     assert rules.should_read(None, NOW)
 

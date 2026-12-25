@@ -7,6 +7,7 @@ calendar would delete the dates it missed.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import UTC, date, datetime, time
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
@@ -18,9 +19,12 @@ NEW_YORK = ZoneInfo("America/New_York")
 STATEMENT_TIME = time(14, 0)
 
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-_YEAR = re.compile(r"^(\d{4}) FOMC Meetings$")
+_YEAR = re.compile(r"^(\d{4}) FOMC Meetings$", re.IGNORECASE)
+# A year's heading in a form we do not know would give its meetings to the panel above.
+_LIKE_YEAR = re.compile(r"FOMC|\b20\d\d\b", re.IGNORECASE)
 _DAYS = re.compile(r"^(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s*\*?$")
 _MIN_MEETINGS = 4  # the Fed meets eight times a year
+_MAX_MEETINGS = 12
 _BLS_NAMES = {
     ReleaseEvent.CPI: "consumer price index",
     ReleaseEvent.JOBS_REPORT: "employment situation",
@@ -31,6 +35,7 @@ _BLS_ROW = re.compile(
     re.IGNORECASE,
 )
 _MIN_ROWS = 3
+_BLS_TIME = re.compile(r"\b\d{1,2}:\d{2}\s*[AP]\.?M", re.IGNORECASE)
 
 
 def eastern(day: date, at: time) -> datetime:
@@ -127,6 +132,8 @@ def parse_fed(html: str, now: datetime) -> list[Release]:
                 if month is not None:
                     raise _changed("a month without a date")
                 year = int(found[1])
+            elif _LIKE_YEAR.search(text):
+                raise _changed(f"unknown heading {text[:40]!r}")
         elif kind == "month":
             if month is not None:
                 raise _changed("a month without a date")
@@ -140,7 +147,7 @@ def parse_fed(html: str, now: datetime) -> list[Release]:
         raise _changed("a month without a date")
 
     releases: set[Release] = set()
-    this_year = 0
+    listed: Counter[int] = Counter()
     for year, month, days in meetings:
         if year < now.year - 1 or "(" in days:  # "(notation vote)", cancelled, unscheduled
             continue
@@ -150,9 +157,12 @@ def parse_fed(html: str, now: datetime) -> list[Release]:
                 ReleaseEvent.FOMC_STATEMENT,
             )
         )
-        this_year += year == now.year
-    if this_year < _MIN_MEETINGS:
-        raise _changed(f"only {this_year} meetings in {now.year}")
+        listed[year] += 1
+    if listed[now.year] < _MIN_MEETINGS:
+        raise _changed(f"only {listed[now.year]} meetings in {now.year}")
+    for year, count in listed.items():
+        if count > _MAX_MEETINGS:
+            raise _changed(f"{count} meetings in {year}")
     return sorted(releases)
 
 
@@ -181,13 +191,19 @@ def parse_bls(text: str, event: ReleaseEvent, now: datetime) -> list[Release]:
     page.feed(text)
     page.close()
     plain = " ".join(" ".join(page.parts).split())
-    if _BLS_NAMES[event] not in plain.lower():
+    found = list(_BLS_ROW.finditer(plain))
+    if len(found) < _MIN_ROWS:
+        raise _changed(f"only {len(found)} dates with a time")
+    # A menu names every release: the page's own heading is the name nearest before its table.
+    before = plain[: found[0].start()].lower()
+    named = {e: before.rfind(name) for e, name in _BLS_NAMES.items()}
+    if named[event] < 0 or named[event] < max(named.values()):
         raise _changed(f"not the schedule of the {NAMES[event]}")
-    rows = _BLS_ROW.findall(plain)
-    if len(rows) < _MIN_ROWS:
-        raise _changed(f"only {len(rows)} dates with a time")
+    times = len(_BLS_TIME.findall(plain, found[0].start(), found[-1].end()))
+    if times != len(found):
+        raise _changed(f"{times} times but {len(found)} dates with one: a row was not understood")
     releases: set[Release] = set()
-    for month, day, year, hour, minute, half in rows:
+    for month, day, year, hour, minute, half in (row.groups() for row in found):
         try:
             on = date(int(year), _month(month), int(day))
             if not 1 <= int(hour) <= 12:

@@ -374,9 +374,9 @@ Near the size limit:
 
 The archive has no second copy unless you make one.
 
-## Once a year
+## CPI and jobs dates
 
-When BLS has published the next year's schedule, load the CPI and jobs dates:
+When the app says the calendar may be out of date, or once BLS has published the next year's schedule, load them:
 `swellchart-data releases load cpi <saved page>` and `load jobs_report <saved page>`
 ([README](../README.md#market-context)). The Fed's dates are read by the worker.
 

@@ -15,7 +15,7 @@ export interface Release {
 export interface ReleaseSource {
   event: ReleaseEvent
   read_at: string | null
-  out_of_date: 'never_read' | 'no_future' | 'old' | null
+  out_of_date: 'never_read' | 'no_future' | 'running_out' | 'old' | null
 }
 
 export interface Releases {

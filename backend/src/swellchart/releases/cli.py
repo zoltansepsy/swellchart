@@ -5,6 +5,9 @@
     uv run swellchart-data releases load EVENT FILE            # a page saved in a browser, or its
                                                                # table as text; "-" reads stdin
 
+`load` refuses a page that would remove at least two more coming dates than it adds, unless
+`--allow-removals` is given.
+
 EVENT is fomc_statement, cpi or jobs_report. Exit codes: 0 done, 1 a page or file could not be
 read, 2 usage.
 """
@@ -22,7 +25,7 @@ import httpx
 from swellchart.domain import ReleaseEvent
 from swellchart.releases.fetch import MAX_BYTES, SOURCES, make_client
 from swellchart.releases.job import CalendarRefreshJob
-from swellchart.releases.model import NAMES, CalendarError, Release
+from swellchart.releases.model import NAMES, CalendarError, Release, RemovalsRefusedError
 from swellchart.releases.pages import NEW_YORK
 from swellchart.releases.store import ReadResult, ReleaseStore, get_release_store
 
@@ -55,7 +58,14 @@ def add_releases_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
     read.add_argument("event", nargs="?", choices=events)
     load = actions.add_parser("load", help="load a saved page")
     load.add_argument("event", choices=events)
-    load.add_argument("file", help='a saved page or its table as text; "-" reads stdin')
+    load.add_argument(
+        "file", help='a saved page, or its heading and table as text; "-" reads stdin'
+    )
+    load.add_argument(
+        "--allow-removals",
+        action="store_true",
+        help="store it even if it removes more coming dates than it adds",
+    )
 
 
 def run_releases(args: argparse.Namespace, deps: ReleasesCliDeps) -> int:
@@ -63,7 +73,7 @@ def run_releases(args: argparse.Namespace, deps: ReleasesCliDeps) -> int:
         return _status(deps)
     if args.releases_command == "read":
         return _read(deps, None if args.event is None else ReleaseEvent(args.event))
-    return _load(deps, ReleaseEvent(args.event), args.file)
+    return _load(deps, ReleaseEvent(args.event), args.file, args.allow_removals)
 
 
 def _when(r: Release) -> str:
@@ -81,7 +91,8 @@ def _status(deps: ReleasesCliDeps) -> int:
             print("  never tried")
         else:
             read = "never" if state.read_at is None else f"{state.read_at:%Y-%m-%d %H:%M} UTC"
-            print(f"  last read: {read}")
+            by_hand = " (from a saved page)" if state.by_hand else ""
+            print(f"  last read: {read}{by_hand}")
             if state.error is not None:
                 print(f"  last try: {state.tried_at:%Y-%m-%d %H:%M} UTC, {state.error.value}")
         mine = [r for r in ahead if r.event is event]
@@ -92,11 +103,32 @@ def _status(deps: ReleasesCliDeps) -> int:
     return 0
 
 
+def _month_of(r: Release) -> tuple[int, int]:
+    local = r.ts.astimezone(NEW_YORK)
+    return local.year, local.month
+
+
 def _report(event: ReleaseEvent, result: ReadResult) -> None:
-    print(f"{event.value}: {len(result.added)} added, {len(result.removed)} removed")
-    for r in result.added:
+    """A date that left and one that came in the same month are one release that moved."""
+    added = list(result.added)
+    moved: list[tuple[Release, Release]] = []
+    removed: list[Release] = []
+    for old in result.removed:
+        new = next((r for r in added if _month_of(r) == _month_of(old)), None)
+        if new is None:
+            removed.append(old)
+        else:
+            added.remove(new)
+            moved.append((old, new))
+    print(
+        f"{event.value} ({NAMES[event]}): {len(added)} added, {len(moved)} changed, "
+        f"{len(removed)} removed"
+    )
+    for r in added:
         print(f"  added {_when(r)}")
-    for r in result.removed:
+    for old, new in moved:
+        print(f"  changed {_when(old)} to {_when(new)}")
+    for r in removed:
         print(f"  removed {_when(r)}")
 
 
@@ -116,7 +148,7 @@ def _read(deps: ReleasesCliDeps, only: ReleaseEvent | None) -> int:
     return 1 if failed or len(results) < wanted else 0
 
 
-def _load(deps: ReleasesCliDeps, event: ReleaseEvent, path: str) -> int:
+def _load(deps: ReleasesCliDeps, event: ReleaseEvent, path: str, allow_removals: bool) -> int:
     try:
         if path == "-":
             body = sys.stdin.buffer.read(MAX_BYTES + 1)
@@ -139,5 +171,26 @@ def _load(deps: ReleasesCliDeps, event: ReleaseEvent, path: str) -> int:
             file=sys.stderr,
         )
         return 1
-    _report(event, deps.store.save_read(event, releases, now))
+    if not any(r.ts > now for r in releases):
+        print(
+            f"swellchart-data: not loaded: {path} lists no date after today (an old page?)",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        result = deps.store.save_read(
+            event, releases, now, by_hand=True, allow_removals=allow_removals
+        )
+    except RemovalsRefusedError as exc:
+        print(
+            f"swellchart-data: not loaded: {path} would remove {len(exc.removed)} coming "
+            f"{NAMES[event]} dates and add {len(exc.added)}. It would remove:",
+            file=sys.stderr,
+        )
+        for r in exc.removed:
+            print(f"  {_when(r)}", file=sys.stderr)
+        print("If that is right, run it again with --allow-removals.", file=sys.stderr)
+        return 1
+    _report(event, result)
+    print("loaded")
     return 0

@@ -394,7 +394,8 @@ class ContextSettings(_Section):
 
     warn_before_minutes: int = Field(default=120, ge=0, le=1440)
     warn_after_minutes: int = Field(default=60, ge=0, le=1440)
-    # An event's dates last read longer ago than this may be out of date.
+    # Dates the worker reads that were last read longer ago than this may be out of date.
+    # Dates loaded by hand have their own limits (`releases.rules`).
     calendar_max_age_days: int = Field(default=45, ge=8, le=400)
 
 

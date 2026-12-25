@@ -18,7 +18,7 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.db import exact_connection, get_pool
 from swellchart.domain import ContextSourceError, ReleaseEvent
-from swellchart.releases.model import Release, SourceState
+from swellchart.releases.model import Release, RemovalsRefusedError, SourceState
 from swellchart.releases.pages import NEW_YORK
 
 
@@ -36,12 +36,26 @@ class ReleaseStore(Protocol):
     def sources(self) -> dict[ReleaseEvent, SourceState]: ...
 
     def save_read(
-        self, event: ReleaseEvent, releases: Sequence[Release], at: datetime
-    ) -> ReadResult: ...
+        self,
+        event: ReleaseEvent,
+        releases: Sequence[Release],
+        at: datetime,
+        *,
+        by_hand: bool = False,
+        allow_removals: bool = False,
+    ) -> ReadResult:
+        """Raises `RemovalsRefusedError`, with nothing stored, unless `allow_removals`."""
+        ...
 
     def save_failure(
         self, event: ReleaseEvent, error: ContextSourceError, at: datetime
     ) -> None: ...
+
+
+def _check_removals(added: Sequence[Release], removed: Sequence[Release], at: datetime) -> None:
+    ahead = tuple(sorted(r for r in added if r.ts > at))
+    if len(removed) - len(ahead) >= 2:
+        raise RemovalsRefusedError(ahead, tuple(sorted(removed)))
 
 
 def _years(releases: Sequence[Release]) -> set[int]:
@@ -68,7 +82,7 @@ class PostgresReleaseStore:
     def sources(self) -> dict[ReleaseEvent, SourceState]:
         with exact_connection(self._pool()) as conn:
             rows = conn.execute(
-                "select event, tried_at, read_at, error from release_source"
+                "select event, tried_at, read_at, error, by_hand from release_source"
             ).fetchall()
         return {
             ReleaseEvent(event): SourceState(
@@ -76,21 +90,29 @@ class PostgresReleaseStore:
                 tried_at,
                 read_at,
                 None if error is None else ContextSourceError(error),
+                by_hand,
             )
-            for event, tried_at, read_at, error in rows
+            for event, tried_at, read_at, error, by_hand in rows
         }
 
     def save_read(
-        self, event: ReleaseEvent, releases: Sequence[Release], at: datetime
+        self,
+        event: ReleaseEvent,
+        releases: Sequence[Release],
+        at: datetime,
+        *,
+        by_hand: bool = False,
+        allow_removals: bool = False,
     ) -> ReadResult:
         times = sorted({r.ts for r in releases})
         with exact_connection(self._pool()) as conn, conn.transaction():
             # Also the lock: the worker and a hand load of the same page take turns.
             conn.execute(
-                "insert into release_source (event, tried_at, read_at) values (%s, %s, %s) "
-                "on conflict (event) do update "
-                "set tried_at = excluded.tried_at, read_at = excluded.read_at, error = null",
-                [event.value, at, at],
+                "insert into release_source (event, tried_at, read_at, by_hand) "
+                "values (%s, %s, %s, %s) on conflict (event) do update "
+                "set tried_at = excluded.tried_at, read_at = excluded.read_at, error = null, "
+                "by_hand = excluded.by_hand",
+                [event.value, at, at, by_hand],
             )
             added = conn.execute(
                 "insert into release_event (event, ts) "
@@ -104,10 +126,13 @@ class PostgresReleaseStore:
                 "and not ts = any(%s::timestamptz[]) returning ts",
                 [event.value, at, sorted(_years(releases)), times],
             ).fetchall()
-        return ReadResult(
-            tuple(sorted(Release(r[0], event) for r in added)),
-            tuple(sorted(Release(r[0], event) for r in removed)),
-        )
+            result = ReadResult(
+                tuple(sorted(Release(r[0], event) for r in added)),
+                tuple(sorted(Release(r[0], event) for r in removed)),
+            )
+            if not allow_removals:  # raising rolls the transaction back
+                _check_removals(result.added, result.removed, at)
+        return result
 
     def save_failure(self, event: ReleaseEvent, error: ContextSourceError, at: datetime) -> None:
         with exact_connection(self._pool()) as conn:
@@ -136,7 +161,13 @@ class MemoryReleaseStore:
             return dict(self._sources)
 
     def save_read(
-        self, event: ReleaseEvent, releases: Sequence[Release], at: datetime
+        self,
+        event: ReleaseEvent,
+        releases: Sequence[Release],
+        at: datetime,
+        *,
+        by_hand: bool = False,
+        allow_removals: bool = False,
     ) -> ReadResult:
         page = {Release(r.ts, event) for r in releases}
         years = _years(releases)
@@ -147,15 +178,18 @@ class MemoryReleaseStore:
                 for r in self._releases - page
                 if r.event is event and r.ts > at and r.ts.astimezone(NEW_YORK).year in years
             }
+            if not allow_removals:
+                _check_removals(tuple(added), tuple(removed), at)
             self._releases = (self._releases | added) - removed
-            self._sources[event] = SourceState(event, at, at, None)
+            self._sources[event] = SourceState(event, at, at, None, by_hand)
         return ReadResult(tuple(sorted(added)), tuple(sorted(removed)))
 
     def save_failure(self, event: ReleaseEvent, error: ContextSourceError, at: datetime) -> None:
         with self._lock:
             before = self._sources.get(event)
             read_at = None if before is None else before.read_at
-            self._sources[event] = SourceState(event, at, read_at, error)
+            by_hand = before is not None and before.by_hand
+            self._sources[event] = SourceState(event, at, read_at, error, by_hand)
 
 
 def get_release_store() -> ReleaseStore:

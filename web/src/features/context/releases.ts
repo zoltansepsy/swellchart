@@ -83,6 +83,10 @@ export function calendarNotes(data: Releases): string[] {
     if (out_of_date === 'never_read') return [`${name} dates have not been read yet.`]
     if (out_of_date === 'no_future')
       return [`No coming ${name} date is stored: the calendar may be out of date.`]
+    if (out_of_date === 'running_out')
+      return [
+        `${name} dates are stored for less than 45 days ahead: the calendar may be out of date.`,
+      ]
     if (out_of_date === 'old' && read_at) {
       const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(
         new Date(read_at),

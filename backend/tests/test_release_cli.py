@@ -34,7 +34,8 @@ def test_load_a_saved_page(capsys: pytest.CaptureFixture[str]) -> None:
     cli = Cli()
     assert cli("load", "cpi", str(FIXTURES / "cpi.html")) == 0
     out = capsys.readouterr().out
-    assert "cpi: 4 added, 0 removed" in out
+    assert "cpi (CPI): 4 added, 0 changed, 0 removed" in out
+    assert out.endswith("loaded\n")
     assert "added 2027-01-13 08:30 New York (2027-01-13 13:30 UTC)" in out
     assert len(cli.store.releases(NOW)) == 4
     assert cli.store.sources()[CPI].read_at == NOW
@@ -64,6 +65,40 @@ def test_a_file_that_cannot_be_loaded(
         path.write_bytes(content)
     assert cli("load", "cpi", str(path)) == 1
     assert capsys.readouterr().err.count("\n") == 1
+    assert cli.store.sources() == {}
+
+
+def page(*days: str) -> str:
+    return "Consumer Price Index\n" + "".join(f"{day} 08:30 AM\n" for day in days)
+
+
+def test_a_cut_page_needs_the_flag(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cli = Cli()
+    full, cut = tmp_path / "full.txt", tmp_path / "cut.txt"
+    full.write_text(
+        page("Feb. 10, 2027", "Mar. 10, 2027", "Jun. 10, 2027", "Jul. 9, 2027", "Aug. 10, 2027")
+    )
+    cut.write_text(page("Feb. 11, 2027", "Mar. 10, 2027", "Jun. 10, 2027"))
+    assert cli("load", "cpi", str(full)) == 0
+    capsys.readouterr()
+    assert cli("load", "cpi", str(cut)) == 1
+    err = capsys.readouterr().err
+    assert "would remove 3 coming CPI dates and add 1" in err
+    assert "2027-07-09 08:30 New York" in err
+    assert len(cli.store.releases(NOW)) == 5
+    assert cli("load", "cpi", str(cut), "--allow-removals") == 0
+    out = capsys.readouterr().out
+    assert "cpi (CPI): 0 added, 1 changed, 2 removed" in out
+    assert "changed 2027-02-10 08:30" in out
+    assert len(cli.store.releases(NOW)) == 3
+
+
+def test_an_old_page_is_not_loaded(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cli = Cli()
+    old = tmp_path / "old.txt"
+    old.write_text(page("Jan. 13, 2025", "Feb. 12, 2025", "Mar. 12, 2025"))
+    assert cli("load", "cpi", str(old)) == 1
+    assert "no date after today" in capsys.readouterr().err
     assert cli.store.sources() == {}
 
 

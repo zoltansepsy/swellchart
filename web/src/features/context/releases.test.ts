@@ -83,3 +83,15 @@ it('says which dates may be out of date', () => {
   ])
   expect(calendarNotes(neverReadReleases)).toHaveLength(3)
 })
+
+it('says when dates from a saved page run out', () => {
+  const data = {
+    ...quietReleases,
+    sources: [
+      { event: 'cpi' as const, read_at: RELEASES_AS_OF, out_of_date: 'running_out' as const },
+    ],
+  }
+  expect(calendarNotes(data)).toEqual([
+    'CPI dates are stored for less than 45 days ahead: the calendar may be out of date.',
+  ])
+})

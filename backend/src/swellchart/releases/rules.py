@@ -15,7 +15,12 @@ READ_AGAIN = timedelta(days=6, hours=20)
 # A page that could not be reached or read is tried again the next day.
 TRY_AGAIN = timedelta(hours=20)
 
-OutOfDate = Literal["never_read", "no_future", "old"]
+# Dates loaded by hand (BLS) are not read again by themselves, so their age says little until the
+# next year's schedule is due: what counts is how far ahead they reach.
+HAND_MIN_AHEAD = timedelta(days=45)
+HAND_MAX_AGE = timedelta(days=200)
+
+OutOfDate = Literal["never_read", "no_future", "running_out", "old"]
 
 
 def should_read(state: SourceState | None, now: datetime) -> bool:
@@ -55,8 +60,13 @@ def out_of_date(
 ) -> OutOfDate | None:
     if state is None or state.read_at is None:
         return "never_read"
-    if not any(r.event is event and r.ts > now for r in releases):
+    ahead = [r.ts for r in releases if r.event is event and r.ts > now]
+    if not ahead:
         return "no_future"
+    if state.by_hand:
+        if max(ahead) - now < HAND_MIN_AHEAD:
+            return "running_out"
+        max_age = HAND_MAX_AGE
     return "old" if now - state.read_at > max_age else None
 
 

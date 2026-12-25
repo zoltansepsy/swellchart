@@ -19,7 +19,7 @@ from swellchart.alerts.store import AlertStore
 from swellchart.db import why
 from swellchart.domain import AlertType, ContextSourceError, ReleaseEvent
 from swellchart.releases.fetch import SOURCES, Source, read_page
-from swellchart.releases.model import BriefReleases, CalendarError, Release
+from swellchart.releases.model import BriefReleases, CalendarError, Release, RemovalsRefusedError
 from swellchart.releases.rules import heads_up_due, in_window, should_read
 from swellchart.releases.store import ReadResult, ReleaseStore
 from swellchart.releases.text import heads_up
@@ -80,7 +80,10 @@ class CalendarRefreshJob:
             return self._failed(
                 event, CalendarError(ContextSourceError.CHANGED, type(exc).__name__)
             )
-        result = self._store.save_read(event, releases, self._clock())
+        try:
+            result = self._store.save_read(event, releases, self._clock())
+        except RemovalsRefusedError as exc:
+            return self._failed(event, exc)
         log.info(
             "release calendar: %s read, %d new, %d removed",
             event.value,

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from swellchart.domain import ContextSourceError, ReleaseEvent
-from swellchart.releases.model import Release, SourceState
+from swellchart.releases.model import Release, RemovalsRefusedError, SourceState
 from swellchart.releases.store import MemoryReleaseStore, ReadResult, ReleaseStore
 
 # Far from any real date, so that a Postgres database with a calendar in it is not in the way.
@@ -77,7 +77,33 @@ def a_failure_keeps_the_dates_and_the_last_read(store: ReleaseStore) -> None:
     assert store.sources()[CPI] == SourceState(CPI, later, later, None)
 
 
+def a_read_that_removes_too_much_is_not_stored(store: ReleaseStore) -> None:
+    store.save_read(CPI, [JANUARY, FEBRUARY, MARCH], NOW)
+    later = NOW + timedelta(days=7)
+    with pytest.raises(RemovalsRefusedError) as caught:
+        store.save_read(CPI, [JANUARY], later)
+    assert caught.value.removed == (FEBRUARY, MARCH)
+    assert store.releases(EVER) == [JANUARY, FEBRUARY, MARCH]
+    assert store.sources()[CPI].read_at == NOW
+    # One date fewer is a cancelled release.
+    assert store.save_read(CPI, [JANUARY, FEBRUARY], later).removed == (MARCH,)
+    assert store.save_read(CPI, [PAST], later, allow_removals=True).removed == ()
+    store.save_read(CPI, [JANUARY, FEBRUARY], later)
+    moved = cpi(2132, 4, 13)
+    assert store.save_read(CPI, [moved], later, allow_removals=True).removed == (JANUARY, FEBRUARY)
+
+
+def a_saved_page_is_remembered_until_the_site_is_read(store: ReleaseStore) -> None:
+    store.save_read(CPI, [JANUARY], NOW, by_hand=True)
+    store.save_failure(CPI, ContextSourceError.REFUSED, NOW)
+    assert store.sources()[CPI] == SourceState(CPI, NOW, NOW, ContextSourceError.REFUSED, True)
+    store.save_read(CPI, [JANUARY], NOW)
+    assert not store.sources()[CPI].by_hand
+
+
 CHECKS: tuple[Callable[[ReleaseStore], None], ...] = (
+    a_read_that_removes_too_much_is_not_stored,
+    a_saved_page_is_remembered_until_the_site_is_read,
     read_and_listed,
     a_moved_date_replaces_the_old_one_and_a_cancelled_one_goes,
     past_dates_and_unlisted_years_stay,

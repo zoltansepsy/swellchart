@@ -636,7 +636,7 @@ export const ANALYSIS_PAGES: FormPage[] = [
           {
             path: 'context.calendar_max_age_days',
             label: 'Calendar may be old after',
-            help: 'When a schedule page was last read longer ago than this, the app says so.',
+            help: 'When the worker last read a schedule page longer ago than this, the app says so.',
             kind: 'integer',
             unit: 'days',
             ge: 8,
