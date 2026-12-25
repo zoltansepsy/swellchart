@@ -12,7 +12,8 @@ import pytest
 from swellchart.copilot.brief.facts import GapFills, Lead, Section
 from swellchart.copilot.brief.text import MAX_BRIEF_CHARS, BriefView, render_brief
 from swellchart.copilot.numbers import NumberPool, check
-from swellchart.domain import BriefLeadStatus, GapStatus, Timeframe
+from swellchart.domain import BriefLeadStatus, GapStatus, ReleaseEvent, Timeframe
+from swellchart.releases.model import BriefReleases, Release
 from swellchart.settings import AnalysisSettings
 from tests.alert_fakes import plan_brief_of
 from tests.brief_fakes import BAR, DAY, H4, brief_world, day_up, four_down
@@ -153,6 +154,25 @@ def test_empty_states_and_notes() -> None:
     assert "CME" not in bare
     assert "No armed plans." in bare
     assert "Relative likelihood" not in bare
+
+
+def test_the_releases_of_the_next_24_hours() -> None:
+    releases = BriefReleases(
+        (
+            Release(datetime(2026, 12, 22, 19, 0, tzinfo=UTC), ReleaseEvent.FOMC_STATEMENT),
+            Release(datetime(2026, 12, 23, 13, 30, tzinfo=UTC), ReleaseEvent.CPI),
+        ),
+        (ReleaseEvent.JOBS_REPORT,),
+    )
+    body = render_brief(view(releases=releases)).body
+    assert (
+        "\n\n<b>US releases in the next 24 hours</b>\n"
+        "20:00 CET · Fed statement\n"
+        "23 Dec 14:30 CET · CPI\n"
+        "No coming US jobs report date is stored: the calendar may be out of date.\n\n"
+        "<b>CME gaps filled</b>"
+    ) in body
+    assert "releases" not in render_brief(view(releases=BriefReleases())).body
 
 
 @pytest.mark.parametrize("n", [5, 30])

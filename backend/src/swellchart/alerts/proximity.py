@@ -4,14 +4,14 @@ re-arm beyond the re-arm distance. State is per user and gap."""
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from swellchart.alerts import messages
 from swellchart.alerts.model import Fire, Rearm
-from swellchart.alerts.rules import make_draft, wants
+from swellchart.alerts.rules import make_draft, wants, with_releases
 from swellchart.alerts.store import AlertStore
 from swellchart.data.frame import Instrument
 from swellchart.data.health import FeedRow, delay_text
@@ -26,6 +26,7 @@ from swellchart.domain import (
 )
 from swellchart.gaps.ledger import PriceNow
 from swellchart.gaps.read_store import GapFilter, GapReader, GapRow
+from swellchart.releases.model import Release
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +68,8 @@ class GapProximityJob:
         price: Callable[[int], PriceNow | None],
         *,
         web_url: str | None,
+        # Never raises (`releases.job.releases_now`).
+        releases: Callable[[datetime], Sequence[Release]] = lambda now: (),
     ) -> None:
         self._store = store
         self._gaps = gaps
@@ -74,6 +77,7 @@ class GapProximityJob:
         self._feeds = feeds
         self._price = price
         self._web_url = web_url
+        self._releases = releases
 
     def run(self, now: datetime) -> ProximityReport:
         btc = [
@@ -120,6 +124,7 @@ class GapProximityJob:
         gaps = self._open_gaps(instrument)
         followers = self._store.followers([instrument.id]).get(instrument.id, frozenset())
         recipients = self._store.recipients(followers) if followers and gaps else {}
+        releases = self._releases(now) if recipients else ()
         fired = self._store.proximity_fired([g.id for g in gaps])
         changes: list[Fire | Rearm] = []
         drafts = []
@@ -163,6 +168,9 @@ class GapProximityJob:
                     contract_symbol=gap.contract_symbol,
                     at=messages.stamp(price.at, ZoneInfo(s.timezone), now),
                     delay=delay,
+                )
+                text = with_releases(
+                    text, AlertType.GAP_PROXIMITY, releases, now, ZoneInfo(s.timezone)
                 )
                 link = messages.screen_link(self._web_url, "/gaps", gap=str(gap.id))
                 drafts.append(

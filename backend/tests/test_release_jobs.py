@@ -16,12 +16,11 @@ from swellchart.domain import ContextSourceError, ReleaseEvent
 from swellchart.env import Env
 from swellchart.releases.fetch import SOURCES
 from swellchart.releases.job import (
-    BriefReleases,
     CalendarRefreshJob,
     brief_releases,
     releases_now,
 )
-from swellchart.releases.model import CalendarError, Release, SourceState
+from swellchart.releases.model import BriefReleases, CalendarError, Release, SourceState
 from swellchart.releases.store import MemoryReleaseStore, ReadResult
 from swellchart.settings import AnalysisSettings
 from swellchart.worker import release_jobs

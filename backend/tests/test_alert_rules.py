@@ -7,14 +7,16 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from swellchart.alerts import messages
 from swellchart.alerts.model import FEED_STALE_GRACE, UNHELD_ALERTS, FeedEvent, Recipient
-from swellchart.alerts.rules import RouteContext, drafts_for_events
+from swellchart.alerts.rules import RouteContext, drafts_for_events, with_releases
 from swellchart.data.frame import Instrument
-from swellchart.domain import AccountReason, AlertType, EventType, PlanStatus
+from swellchart.domain import AccountReason, AlertType, EventType, PlanStatus, ReleaseEvent
+from swellchart.releases.model import Release
 from swellchart.roadmap import text as road_map_text
 from swellchart.roadmap.model import Crossed, Transition, TransitionKind
 from tests.alert_fakes import (
@@ -642,3 +644,43 @@ def test_what_makes_no_road_map_alert() -> None:
         replace(real, user_id=OTHER),  # no chat: and the trader is not told instead
     ):
         assert drafts_for_events([e], ctx) == []
+
+
+# The line about a US release (#113) ---------------------------------------------------------------
+
+_RELEASE = Release(NOW + timedelta(minutes=40), ReleaseEvent.CPI)
+_LINE = "CPI in 40 minutes (14:45 CET): moves are larger than usual around releases."
+_MARKET_ALERTS = {
+    AlertType.NEW_PLAN,
+    AlertType.PLAN_ENTRY_ZONE,
+    AlertType.SCENARIO_INVALIDATED,
+    AlertType.TARGET_REACHED,
+    AlertType.GAP_FILLED,
+    AlertType.NEW_GAP,
+    AlertType.GAP_PROXIMITY,
+    AlertType.ROAD_MAP_ZONE,
+    AlertType.ROAD_MAP_STAGE_DONE,
+    AlertType.ROAD_MAP_CANCELLED,
+    AlertType.POSITION_NO_STOP,
+    AlertType.POSITION_NEAR_LIQUIDATION,
+}
+
+
+@pytest.mark.parametrize("alert_type", AlertType)
+def test_which_alerts_say_that_a_release_is_close(alert_type: AlertType) -> None:
+    text = messages.Text("title", "<b>title</b>")
+    tz = ZoneInfo("Europe/Budapest")
+    found = with_releases(text, alert_type, [_RELEASE], NOW, tz)
+    expected = f"<b>title</b>\n{_LINE}" if alert_type in _MARKET_ALERTS else text.body
+    assert (found.summary, found.body) == ("title", expected)
+
+
+def test_the_release_line_is_in_the_members_zone() -> None:
+    ctx = context(
+        [recipient(timezone="Europe/Budapest")],
+        plans={(TRADER_ID, 7): plan_brief_of(status=PlanStatus.PROPOSED, armed_at=None)},
+    )
+    [plain] = drafts_for_events([plan_event(1, "proposed")], ctx)
+    assert "releases" not in plain.message
+    [warned] = drafts_for_events([plan_event(1, "proposed")], replace(ctx, releases=(_RELEASE,)))
+    assert f"\n{_LINE}\n<a href=" in warned.message

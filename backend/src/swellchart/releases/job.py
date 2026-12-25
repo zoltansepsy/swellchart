@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import httpx
@@ -14,7 +13,7 @@ from psycopg import Error as DatabaseError
 from swellchart.db import why
 from swellchart.domain import ContextSourceError, ReleaseEvent
 from swellchart.releases.fetch import SOURCES, Source, read_page
-from swellchart.releases.model import CalendarError, Release
+from swellchart.releases.model import BriefReleases, CalendarError, Release
 from swellchart.releases.rules import in_window, should_read
 from swellchart.releases.store import ReadResult, ReleaseStore
 from swellchart.settings import AnalysisSettings
@@ -120,12 +119,6 @@ def releases_now(
         return ()
 
     return near
-
-
-@dataclass(frozen=True, slots=True)
-class BriefReleases:
-    coming: tuple[Release, ...] = ()
-    missing: tuple[ReleaseEvent, ...] = ()  # no future release is stored
 
 
 def brief_releases(store: ReleaseStore, now: datetime) -> BriefReleases:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -20,13 +19,13 @@ CPI, FED = ReleaseEvent.CPI, ReleaseEvent.FOMC_STATEMENT
 
 
 @pytest.fixture
-def releases(client: TestClient) -> Iterator[MemoryReleaseStore]:
+def releases(client: TestClient) -> MemoryReleaseStore:
     store = MemoryReleaseStore()
     app = client.app
     assert isinstance(app, FastAPI)
     app.dependency_overrides[get_release_store] = lambda: store
     app.dependency_overrides[get_now] = lambda: NOW
-    yield store
+    return store
 
 
 def test_it_needs_sign_in(client: TestClient, releases: MemoryReleaseStore) -> None:

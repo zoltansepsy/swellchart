@@ -23,6 +23,7 @@ from swellchart.copilot.brief.facts import (
 )
 from swellchart.data.frame import Instrument
 from swellchart.domain import GapKind, Side
+from swellchart.releases.model import NAMES, BriefReleases
 
 MAX_BRIEF_CHARS = 3_800  # Telegram allows 4,096; other alerts may join the message
 PLANS_SHOWN = GAPS_SHOWN = 5
@@ -39,6 +40,7 @@ class BriefView:
     plans: tuple[tuple[Instrument, PlanBrief], ...]
     # Instrument id -> how late its data is ("about 8 h"), for the markets that are.
     late: Mapping[int, str] = field(default_factory=dict)
+    releases: BriefReleases = field(default_factory=BriefReleases)  # the next 24 hours (#113)
 
 
 def _day(at: datetime, tz: ZoneInfo) -> str:
@@ -160,13 +162,24 @@ def _plans(v: BriefView) -> list[str]:
     return ["<b>Your armed plans</b>", *(escape(line) for line in lines)]
 
 
+def _releases(v: BriefView) -> list[str]:
+    lines = [f"{stamp(r.ts, v.tz, v.now)} · {NAMES[r.event]}" for r in v.releases.coming]
+    lines += [
+        f"No coming {NAMES[e]} date is stored: the calendar may be out of date."
+        for e in v.releases.missing
+    ]
+    if not lines:
+        return []
+    return ["<b>US releases in the next 24 hours</b>", *(escape(line) for line in lines)]
+
+
 def _body(v: BriefView, title: str, *, opening: bool, changes: bool, shown: int) -> str:
     blocks = [[f"<b>{escape(title)}</b>"]]
     blocks += [_section(s, v, opening=opening, changes=changes) for s in v.sections[:shown]]
     notes = [escape(f"{name}: not available right now") for name in v.unavailable]
     if dropped := v.sections[shown:]:
         notes.append(escape("More in the app: " + ", ".join(s.facts.name for s in dropped)))
-    blocks += [notes, _gaps(v), _plans(v)]
+    blocks += [notes, _releases(v), _gaps(v), _plans(v)]
     footer = []
     if any(s.facts.counts for s in v.sections[:shown]):
         footer.append("Relative likelihood only ranks the counts against each other.")

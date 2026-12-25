@@ -31,6 +31,14 @@ class SourceState:
     error: ContextSourceError | None
 
 
+@dataclass(frozen=True, slots=True)
+class BriefReleases:
+    """What the daily brief says about releases."""
+
+    coming: tuple[Release, ...] = ()
+    missing: tuple[ReleaseEvent, ...] = ()  # no future release is stored
+
+
 class CalendarError(Exception):
     def __init__(self, kind: ContextSourceError, detail: str) -> None:
         super().__init__(f"{kind.value}: {detail}")

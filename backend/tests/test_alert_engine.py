@@ -17,6 +17,9 @@ from swellchart.alerts.model import FEED_STALE_GRACE, AlertDraft, CommitResult, 
 from swellchart.alerts.sources import PlanBrief
 from swellchart.db import why
 from swellchart.domain import AlertReason, AlertStatus, EventType, PlanStatus
+from swellchart.releases.job import releases_now
+from swellchart.releases.model import Release
+from swellchart.releases.store import MemoryReleaseStore
 from swellchart.roadmap import text as road_map_text
 from swellchart.roadmap.model import Transition
 from swellchart.settings import AnalysisSettings
@@ -175,6 +178,27 @@ def test_a_plan_event_reaches_its_user(store: MemoryAlertStore) -> None:
     engine(store, plan).run(NOW)
     assert [r.draft.user_id for r in store.rows] == [TRADER_ID]
     assert store.rows[0].draft.feeds[0] == BYBIT.id
+
+
+def test_an_alert_is_sent_when_the_release_calendar_cannot_be_read(
+    store: MemoryAlertStore,
+) -> None:
+    class Broken(MemoryReleaseStore):
+        def releases(self, start: datetime, end: datetime | None = None) -> list[Release]:
+            raise RuntimeError("the calendar is away")
+
+    store.events = [plan_event(1, "proposed")]
+    AlertEngine(
+        store,
+        plans=lambda user, plan_id: plan_brief_of(status=PlanStatus.ARMED, armed_on_creation=True),
+        scenarios=NoScenarios(),
+        instruments=lambda: list(INSTRUMENTS),
+        settings=AnalysisSettings,
+        web_url=WEB,
+        releases=releases_now(Broken(), AnalysisSettings),
+    ).run(NOW)
+    [row] = store.rows
+    assert "releases" not in row.draft.message
 
 
 def test_an_unreadable_event_does_not_stop_the_others(store: MemoryAlertStore) -> None:
