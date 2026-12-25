@@ -62,6 +62,7 @@ class Store:
 @dataclass(frozen=True)
 class Follower:
     direction: Direction
+    move_on: bool = False
 
     @property
     def count(self) -> Snapshot:
@@ -89,7 +90,7 @@ class Follower:
     ) -> ScenarioOutcome:
         """The count is created at close 0; `bars[i]` and `present[i]` are close i + 1."""
         count = self.count
-        tracker = ScenarioTracker(T0, T0 + 1000 * HOUR, shown=5)
+        tracker = ScenarioTracker(T0, T0 + 1000 * HOUR, shown=5, move_on=self.move_on)
         rows: list[dict[str, object]] = []
         for n, ((up_high, up_low), there) in enumerate(
             zip([QUIET, *bars], [True, *present], strict=True)
@@ -249,3 +250,22 @@ def test_a_correction_zone_does_not_decide_the_target_the_count_was_shown_with(
     assert decided(out) == (CountResolution.UNRESOLVED, None, None)
     assert out.target_hit_at is None
     assert follow([QUIET] * 3, [True] * 3, hit).target_hit_at == close(3)
+
+
+@pytest.mark.parametrize(
+    ("bar", "expected"), [(BROKE, CountResolution.BROKEN), (HIT, CountResolution.TARGET)]
+)
+@pytest.mark.parametrize("stays", [True, False], ids=["stored", "leaves"])
+def test_a_count_that_moved_on_is_still_judged_as_it_was_shown(
+    follow: Follower, bar: tuple[float, float], expected: CountResolution, stays: bool
+) -> None:
+    moving = replace(follow, move_on=True)
+    finished = replace(moving.count, in_progress=False)
+    # The finished count's own events speak of other levels, and decide nothing.
+    out = moving(
+        [QUIET, bar, QUIET],
+        [True, stays, stays],
+        {2: ScenarioEventType.SUPERSEDED},
+        later=finished,
+    )
+    assert decided(out) == (expected, close(2), not stays)

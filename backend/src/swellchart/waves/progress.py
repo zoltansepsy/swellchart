@@ -33,7 +33,7 @@ class Reaction:
     legs: tuple[Pivot, ...]  # leg ends after the wave's end; the first runs against the wave
     extreme: Pivot  # the farthest of them against the wave (earliest on a tie)
     after: int  # legs after `extreme`
-    returned: float  # the most of end -> extreme price has taken back since
+    returned: float  # the share of end -> extreme recovered at the latest leg's end
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,17 +69,18 @@ def reaction(
     if not (extreme.price < end.price if up else extreme.price > end.price):
         return None
     top, bottom = to_scale(end.price, scale), to_scale(extreme.price, scale)
-    since = [(to_scale(p.price, scale) - bottom) / (top - bottom) for p in legs[i + 1 :]]
-    return Reaction(tuple(legs), extreme, len(legs) - 1 - i, max([0.0, *since]))
+    latest = (to_scale(legs[-1].price, scale) - bottom) / (top - bottom)
+    return Reaction(tuple(legs), extreme, len(legs) - 1 - i, max(0.0, latest))
 
 
 def can_end(count: WaveCount) -> bool:
-    """False for an impulse's wave 3 or 5, or a zigzag's wave C, that has not passed the end of
-    wave 1, 3 or A: such a wave is still young, whatever price took back of it."""
+    """False for an impulse's or a leading diagonal's wave 3 or 5, or a zigzag's or a flat's
+    wave C, that has not passed the end of wave 1, 3 or A: such a wave is still young, whatever
+    price took back of it."""
     k = count.waves
     if not (
-        (count.pattern is Pattern.IMPULSE and k in (3, 5))
-        or (count.pattern is Pattern.ZIGZAG and k == 3)
+        (count.pattern in (Pattern.IMPULSE, Pattern.LEADING_DIAGONAL) and k in (3, 5))
+        or (count.pattern in (Pattern.ZIGZAG, Pattern.FLAT) and k == 3)
     ):
         return True
     extreme, mark = count.points[-1], count.points[k - 2]

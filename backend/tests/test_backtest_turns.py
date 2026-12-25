@@ -16,6 +16,7 @@ from swellchart import ENGINE_VERSION
 from swellchart.backtest.sources import ReplaySources
 from swellchart.backtest.turns import (
     CALL_WINDOW,
+    LATER_WEEKS,
     TurnsDeps,
     build_report,
     calls_of,
@@ -326,6 +327,14 @@ BASE = summary([20, 20, 20])
 )
 def test_the_decision_rule(variant: dict[str, Any], failed: list[str]) -> None:
     assert [k for k, ok in judge(BASE, variant).items() if not ok] == failed
+
+
+def test_the_decision_rule_holds_at_its_limits() -> None:
+    base = summary([20.0, 20.0, 20.0], false=0.3, reached=0.4)
+    # 0.4 - 0.3 and 0.4 - 0.3 again are both a hair above a tenth in floating point.
+    at = summary([10.0, 10.0, 20.0 + LATER_WEEKS], false=0.4, reached=0.3)
+    assert all(judge(base, at).values())
+    assert choose([("B", 0.32), ("C", 0.30)]) == "B"
 
 
 def test_the_chosen_variant_has_the_fewest_false_calls_or_is_the_first_within_two_points() -> None:

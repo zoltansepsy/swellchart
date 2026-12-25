@@ -67,6 +67,7 @@ NAMED_FACTOR = 0.5  # the median of the cells, against the baseline's
 LATER_WEEKS = 4.0  # no cell later than the baseline's by more
 SHARE_MARGIN = 0.10  # false calls no more, first targets reached no less, than this apart
 TIE = 0.02  # two passing variants this close in false calls: the first named wins
+EPS = 1e-9  # float rounding must not decide a limit: 0.4 - 0.3 is above 0.1
 
 _WEEK = timedelta(weeks=1)
 _NOBODY = UUID(int=0)
@@ -438,13 +439,14 @@ def judge(baseline: Mapping[str, Any], variant: Mapping[str, Any]) -> dict[str, 
     reached, base_reached = variant["targets_reached"], baseline["targets_reached"]
     return {
         "median_weeks_halved": comparable
-        and variant["median_weeks"] <= NAMED_FACTOR * baseline["median_weeks"],
-        "no_cell_much_later": comparable and all(mine[k] - base[k] <= LATER_WEEKS for k in base),
+        and variant["median_weeks"] <= NAMED_FACTOR * baseline["median_weeks"] + EPS,
+        "no_cell_much_later": comparable
+        and all(mine[k] - base[k] <= LATER_WEEKS + EPS for k in base),
         "false_calls_close": false is None
         or base_false is None
-        or false - base_false <= SHARE_MARGIN,
+        or false - base_false <= SHARE_MARGIN + EPS,
         "targets_reached_close": base_reached is None
-        or (reached is not None and base_reached - reached <= SHARE_MARGIN),
+        or (reached is not None and base_reached - reached <= SHARE_MARGIN + EPS),
     }
 
 
@@ -454,7 +456,7 @@ def choose(passing: Sequence[tuple[str, float | None]]) -> str | None:
     if not passing:
         return None
     least = min(f if f is not None else 0.0 for _, f in passing)
-    return next(n for n, f in passing if (f if f is not None else 0.0) - least <= TIE)
+    return next(n for n, f in passing if (f if f is not None else 0.0) - least <= TIE + EPS)
 
 
 def load(folder: Path) -> tuple[set[tuple[str, str]], list[dict[str, Any]]]:

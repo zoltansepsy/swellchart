@@ -177,6 +177,9 @@ class _Tracked:
     resolution: CountResolution | None = None  # set from `shown_at` on, with an open target
     resolved_at: datetime | None = None
     resolved_away: bool | None = None
+    # Stored as finished while its open target was undecided (#104): `last` stays the latest
+    # snapshot in progress, and price is judged against it.
+    moved_on: bool = False
 
     def resolve(self, how: CountResolution, at: datetime, *, away: bool) -> None:
         """The first decision stands."""
@@ -214,7 +217,10 @@ class ScenarioTracker:
     """Follows the counts created in the record range through the waves step's results, and past
     them: a count that left the stored set is checked against price until something decides it."""
 
-    def __init__(self, record_start: datetime, record_end: datetime, shown: int) -> None:
+    def __init__(
+        self, record_start: datetime, record_end: datetime, shown: int, *, move_on: bool = False
+    ) -> None:
+        self._move_on = move_on  # counts move on when their wave has ended (#104)
         self._start = record_start
         self._end = record_end
         self._shown = shown
@@ -237,9 +243,20 @@ class ScenarioTracker:
         since = self._seen.get(tf)
         self._seen[tf] = waves.as_of
         present = {s.id: s for s in waves.scenarios}
+        if self._move_on:
+            for sid, r in self.records.items():
+                found = present.get(sid)
+                if (
+                    found is not None
+                    and not found.in_progress
+                    and r.resolution is CountResolution.UNRESOLVED
+                ):
+                    r.moved_on = True
         # A count already away is judged by the bars before by anything the engine says of it now:
         # it says it at a search, which may be later than the bar that decided it.
-        self._follow_departed(waves, bars, trigger, since, lambda sid, r: r.left_at is not None)
+        self._follow_departed(
+            waves, bars, trigger, since, lambda sid, r: r.left_at is not None or r.moved_on
+        )
         # Breaks before targets: a count with both on one bar is broken.
         for e in sorted(waves.events, key=lambda e: e.type is ScenarioEventType.TARGET_HIT):
             record = self.records.get(e.scenario_id)
@@ -254,19 +271,23 @@ class ScenarioTracker:
                     "correction"
                 ):
                     record.target_hit_at = record.target_hit_at or e.ts
-                    record.resolve(CountResolution.TARGET, e.ts, away=record.left_at is not None)
+                    self._decide(record, CountResolution.TARGET, e.ts)
                 case ScenarioEventType.INVALIDATED if record is not None:
                     record.ended, record.ended_at = ScenarioEnd.INVALIDATED, e.ts
                     record.invalidated_at = e.ts
-                    record.resolve(CountResolution.BROKEN, e.ts, away=record.left_at is not None)
+                    self._decide(record, CountResolution.BROKEN, e.ts)
                 case ScenarioEventType.SUPERSEDED if record is not None:
                     record.ended, record.ended_at = ScenarioEnd.SUPERSEDED, e.ts
-                    record.resolve(CountResolution.BROKEN, e.ts, away=record.left_at is not None)
+                    self._decide(record, CountResolution.BROKEN, e.ts)
                 case ScenarioEventType.COMPLETED if record is not None:
                     record.completed_at = record.completed_at or e.ts
         # The counts that left just now, after the events: one that ended while stored is resolved.
         self._follow_departed(
-            waves, bars, trigger, since, lambda sid, r: r.left_at is None and sid not in present
+            waves,
+            bars,
+            trigger,
+            since,
+            lambda sid, r: r.left_at is None and not r.moved_on and sid not in present,
         )
         for sid, record in self.records.items():
             if record.snapshot.timeframe is not waves.timeframe:
@@ -276,7 +297,8 @@ class ScenarioTracker:
                 record.left_at = record.left_at or waves.as_of
                 continue
             record.left_at = None
-            record.last = found
+            if not record.moved_on:
+                record.last = found
             if found.rank is not None:
                 record.best_rank = min(record.best_rank, found.rank)
                 if found.rank <= self._shown and record.shown_at is None:
@@ -290,6 +312,13 @@ class ScenarioTracker:
                         first_shown.append(sid)
         return first_shown
 
+    @staticmethod
+    def _decide(record: _Tracked, how: CountResolution, at: datetime) -> None:
+        """What an event says of the count. Once it has moved on, the event speaks of the finished
+        count's levels, so only price against the last ones in progress decides."""
+        if not record.moved_on:
+            record.resolve(how, at, away=record.left_at is not None)
+
     def _follow_departed(
         self,
         waves: WaveResult,
@@ -298,10 +327,10 @@ class ScenarioTracker:
         since: datetime | None,
         departed: Callable[[str, _Tracked], bool],
     ) -> None:
-        """Checks each undecided count that is away from the stored set against the bars that
-        closed since the last look, one at a time: it resolves at the close of the bar that decided
-        it. A count coming back now was away until now, so its newest bar is looked at too: its
-        answer must not depend on whether it came back."""
+        """Checks each undecided count that is away from the stored set, or has moved on, against
+        the bars that closed since the last look, one at a time: it resolves at the close of the
+        bar that decided it. A count coming back now was away until now, so its newest bar is
+        looked at too: its answer must not depend on whether it came back."""
         tf = waves.timeframe
         away = [
             r
@@ -312,6 +341,7 @@ class ScenarioTracker:
         ]
         if not away or since is None:
             return
+        present = {s.id for s in waves.scenarios}
         new = bars.filter(pl.col("ts_open") + DURATION[tf] > since)
         for i, (ts, high, low) in enumerate(new.select("ts_open", "h", "l").iter_rows()):
             for record in away:
@@ -321,7 +351,8 @@ class ScenarioTracker:
                 if _within_reach(last, high, low):
                     how = _follow(last, new.slice(i, 1), trigger, waves.as_of)
                     if how is not None:
-                        record.resolve(how, ts + DURATION[tf], away=True)
+                        gone = record.left_at is not None or last.id not in present
+                        record.resolve(how, ts + DURATION[tf], away=gone)
 
     def outcomes(self, final_current_ids: set[str]) -> tuple[ScenarioOutcome, ...]:
         """The counts that were ever in the shown set, by (created_at, id)."""
@@ -496,7 +527,10 @@ def replay_chunk(
     settings, chunk = ctx.settings, job.chunk
     steps = steps_factory(ctx)
     tracker = ScenarioTracker(
-        chunk.record_start, chunk.record_end, settings.waves.shown_per_timeframe
+        chunk.record_start,
+        chunk.record_end,
+        settings.waves.shown_per_timeframe,
+        move_on=settings.waves.move_on_retrace > 0,
     )
     closes = bar_closes(
         ctx.market, ctx.wave.id, settings.data.timeframes, chunk.warmup_start, replay_end

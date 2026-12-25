@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -10,11 +11,15 @@ import pytest
 from swellchart.domain import Direction, Pattern, PivotKind, Sensitivity
 from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
+from swellchart.waves.model import PATTERN_STRUCTURE, Structure
 from swellchart.waves.search import (
     FAMILY,
     Candidate,
     LevelState,
+    Partial,
     SearchOutput,
+    _Budget,
+    _trim,
     history_hash,
     merge_duplicates,
     run_search,
@@ -438,9 +443,44 @@ def test_the_finished_counts_have_a_beam_family_of_their_own() -> None:
     narrow = MOVING.model_copy(update={"pattern_beam_width": 1})
     prices = [100.0, 110, 104, 130, 120, 140, 126, 135]
     wide = search(prices, settings=MOVING).levels[COARSE].beam
-    assert sum(e.complete for e in wide) > 1
+    assert sum(e.complete for e in wide) > 2
     beam = search(prices, settings=narrow).levels[COARSE].beam
-    assert sum(e.complete for e in beam) == 1
+    kept = [PATTERN_STRUCTURE[e.pattern] for e in beam if e.complete]
+    assert sorted(kept, key=str) == sorted([Structure.FIVE, Structure.THREE], key=str)
+
+
+def test_many_finished_corrective_counts_do_not_crowd_out_a_finished_impulse() -> None:
+    pivs = pivots([100.0 + i for i in range(70)])
+    zigzags = [
+        Partial(Pattern.ZIGZAG, Direction.UP, tuple(pivs[i : i + 4]), None, True, None, 0.9)
+        for i in range(60)
+    ]
+    impulse = Partial(Pattern.IMPULSE, Direction.UP, tuple(pivs[:6]), None, True, None, 0.1)
+    budget = _Budget.start(MOVING, lambda: 0.0, NEVER)
+    kept = _trim([*zigzags, impulse], budget, MOVING)
+    assert impulse in kept
+    assert len(kept) == MOVING.pattern_beam_width + 1
+
+
+def test_a_finished_reading_the_beam_cut_is_put_back() -> None:
+    prices = [*PEAK, 160.0]
+    state = dict(search(prices, provisional=170, settings=MOVING).levels)
+    cut = tuple(e for e in state[COARSE].beam if not e.complete)
+    state[COARSE] = replace(state[COARSE], beam=cut)
+    out = search(prices, provisional=170, settings=MOVING, previous=state)
+    (done,) = readings(out, Pattern.IMPULSE, PEAK)
+    assert (done.count.last_in_progress, done.overrun) == (False, False)
+    assert done.correction is not None
+
+
+def test_an_ended_wave_never_beats_a_finished_reading_from_another_level() -> None:
+    (done,) = readings(search(PEAK, provisional=160, settings=MOVING), Pattern.IMPULSE, PEAK)
+    (running,) = readings(search(PEAK, provisional=180, settings=MOVING), Pattern.IMPULSE, PEAK)
+    stale = replace(running, sensitivity=Sensitivity.MEDIUM, score=done.score + 0.1)
+    bar, tick = timedelta(hours=4), 0.1
+    assert merge_duplicates([done, replace(stale, overrun=True)], bar, tick) == [done]
+    # A count that has not ended on its own scale competes by score.
+    assert merge_duplicates([done, stale], bar, tick) == [stale]
 
 
 def test_one_pivot_at_a_time_equals_one_restart_while_counts_move_on() -> None:

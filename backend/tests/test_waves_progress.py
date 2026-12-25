@@ -53,7 +53,7 @@ def test_reaction_reads_the_legs_after_the_end(direction: Direction) -> None:
     assert [p.price for p in r.legs] == [p.price for p in legs([200, 160, 190, 170], direction)[1:]]
     assert r.extreme == r.legs[0]
     assert r.after == 2
-    assert r.returned == pytest.approx(30 / 40)
+    assert r.returned == pytest.approx(10 / 40)  # where the latest leg ends, not the best bounce
 
 
 def test_reaction_takes_the_earliest_extreme_and_reads_the_provisional() -> None:
@@ -61,7 +61,7 @@ def test_reaction_takes_the_earliest_extreme_and_reads_the_provisional() -> None
     assert r.extreme == r.legs[0]
     assert (r.after, len(r.legs)) == (3, 4)
     assert r.legs[-1].confirmed_at is None
-    assert r.returned == pytest.approx(0.5)
+    assert r.returned == pytest.approx(0.25)
 
 
 def test_reaction_is_none_with_nothing_against_the_wave() -> None:
@@ -98,8 +98,16 @@ def test_a_wave_that_has_not_passed_the_one_before_never_ends() -> None:
     assert not wave_ended(young, after([108, 105, 107, 104.5]), 0.236)
     zigzag = wave_count(Pattern.ZIGZAG, [100, 110, 104, 109], in_progress=True)
     assert not can_end(zigzag)
-    flat = wave_count(Pattern.FLAT, [100, 110, 100, 109], in_progress=True)
-    assert can_end(flat)
+    for pattern, prices in [
+        (Pattern.FLAT, [100, 110, 100, 104]),
+        (Pattern.LEADING_DIAGONAL, [100, 110, 104, 108]),
+        (Pattern.LEADING_DIAGONAL, [100, 120, 108, 128, 115, 124]),
+    ]:
+        young = wave_count(pattern, prices, in_progress=True)
+        assert not can_end(young)
+        assert not wave_ended(young, after([prices[-1], prices[-2]]), 0.236)
+    passed = wave_count(Pattern.FLAT, [100, 110, 100, 111], in_progress=True)
+    assert can_end(passed)
 
 
 def test_a_corrective_wave_needs_786_percent_back() -> None:

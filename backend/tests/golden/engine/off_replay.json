@@ -1,0 +1,21 @@
+{
+  "snapshots": {
+    "1d": 547,
+    "1w": 160,
+    "4h": 2619
+  },
+  "scales": [
+    "linear",
+    "log"
+  ],
+  "degrees": [
+    "Cycle",
+    "Intermediate",
+    "Minor",
+    "Primary"
+  ],
+  "confluence": 6295,
+  "with_parent": 1403,
+  "events": 963,
+  "sha256": "0477c9378d3dc57bacbd2f93639de0b714de1e38ccb9311c483a4d04006aa497"
+}

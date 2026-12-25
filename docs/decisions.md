@@ -7,24 +7,35 @@ Newest first. Each entry says what was decided, why, and what would change it.
 
 - **Stale counts led because the finished ones were thrown away.** A complete count was dropped one pivot after the one that
   closed it, so after the first bounce only readings with a giant last wave were left. Complete counts now stay in the
-  beam, in a family of their own, while price is between their start and their end.
+  beam while price is between their start and their end, motive ones (impulses, diagonals) and corrective ones each with
+  `pattern_beam_width` places of their own, so neither crowds the other out.
 - **When a wave has ended:** price took back `waves.move_on_retrace` of a motive wave or 78.6% of a corrective one, or made
-  three legs of the count's own swing level without a new extreme. Once 78.6% of the move against it is recovered, it has not.
+  three legs of the count's own swing level without a new extreme. Once 78.6% of the move against it is recovered, it has
+  not. "Recovered" is read where the latest leg ends, not at the best bounce since: a bounce that failed does not count
+  (#106 review). The same reading ends a finished count's correction.
+- **Young waves never end:** an impulse's or a leading diagonal's wave 3 or 5, and a zigzag's or a flat's wave C, before
+  they pass the end of wave 1, 3 or A. This includes a running flat's C, which by definition may never pass it.
 - **Only a valid finished reading replaces a count.** It keeps its own score. Without one the count stays, with the soft
-  invalidation penalty (once).
+  invalidation penalty (once). The finished reading is checked against the rules itself, and put back when the beam had
+  cut it. An ended count without one at its own swing level also gives way to a finished reading of the same points from
+  the other level (within a bar and a tick); a count that has not ended on its own scale competes by score.
 - **A finished impulse or diagonal reads "complete, correction in progress"** and gets targets: retracements of the whole
   pattern, wave 4's span, and C against A once a bounce of 38.2–78.6% is confirmed. Its status stays `completed`.
 - **A wave 2 or 4 in progress** gets C against its own A, measured from where that wave starts, and wave 4 the span of
-  subwave 4 of wave 3.
+  subwave 4 of wave 3. Inside waves 2 and 4 the floor is exclusive: price touching it has already ended the count by
+  the hard rules.
 - **Zones already passed when a count moves on raise no alert.** Otherwise a dozen counts moving on together would send one
   each. A correction's zone that is reached later alerts like any other.
 - **A correction's zone decides nothing in the backtest's tally of counts.** Its event is marked, so the target a count was
-  shown with is not counted as reached by a zone on the other side.
+  shown with is not counted as reached by a zone on the other side. A count stored as finished while that target is
+  still open is judged on by price against the level and targets it last had in progress; the finished count's own events
+  decide nothing about it.
 - **Off by default, and off means unchanged:** same rows, same settings hash, so no restart and no stale calibration.
 - **No extra search is triggered.** A count moves on at the next search, at the latest at the daily restart.
 - **How it is judged** was fixed before any result: turns of 2017-12 to 2022-11, data to 2024-12-01, values 0.236 and 0.382
   only. A value passes when it at least halves the median weeks until the leading 1d and 1w counts name the turn, delays no
-  turn by more than 4 weeks, and keeps both the share of false calls and of first targets reached within 10 points.
+  turn by more than 4 weeks, and keeps both the share of false calls and of first targets reached within 10 points. A
+  value exactly at a limit passes (float rounding does not decide it).
 - **Known limit:** complete zigzags and flats live longer too, so the planner can see more end-of-correction setups. The
   planner is unchanged; the full replay measures the effect.
 

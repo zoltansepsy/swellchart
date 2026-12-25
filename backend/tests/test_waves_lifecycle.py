@@ -16,6 +16,7 @@ from swellchart.domain import (
     Sensitivity,
     Timeframe,
 )
+from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.waves.lifecycle import (
     RECENT_BARS,
@@ -727,6 +728,31 @@ def test_a_count_that_moves_on_keeps_its_id_and_alerts_only_for_new_zones() -> N
     (hit,) = [e for e in h.events(done.id) if e.type is ScenarioEventType.TARGET_HIT]
     assert hit.payload["zone"] == done.targets_hit
     assert hit.payload["correction"] is True
+
+
+def test_a_bounce_that_failed_leaves_the_wave_ended() -> None:
+    d = WaveSettings()  # the reviewer's sequence, with the default families
+    h = Harness(
+        move_on_retrace=0.382,
+        diagonals=d.diagonals,
+        triangles=d.triangles,
+        combinations=d.combinations,
+    )
+
+    def reading() -> tuple[bool, str]:
+        s = h.find(PEAK)
+        assert s is not None
+        assert s.rank is not None
+        assert s.rank <= 2  # a zigzag over the same bounce leads at the end
+        return s.in_progress, s.position
+
+    ended = (False, "impulse complete, correction in progress")
+    h.run(PEAK, provisional=160)
+    assert reading() == ended
+    h.run([*PEAK, 160], provisional=195)  # 87.5% of the fall recovered: wave 5 again
+    assert reading()[0]
+    h.run([*PEAK, 160, 195], provisional=165)  # down again: 12.5% recovered
+    assert reading() == ended
 
 
 def test_a_new_high_supersedes_a_correction_and_links_the_successor() -> None:
