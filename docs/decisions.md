@@ -56,6 +56,9 @@ The replays do not show that they earn more.
   | Events per day, without rescored | 6.4 | 13.1 | 17.5 |
   | Longest search (1d) | 11.8 s | 12.1 s | 11.9 s |
 
+  1 of A's plans, 14 of B's and 11 of C's ended as `unknown`: the data does not say (still waiting when the data ends,
+  or a long gap in the 1m bars before the result was known). "Share filled" counts them as not filled.
+
   Total R by month against A: B −29.1 (standard error 17.6), C −14.2 (18.6); C against B +14.9 (13.1).
 - **The rule, fixed before any result was read**, tightened after an independent review while no run had finished.
   Standard errors are clustered by the month a plan was made. Fills from 2025-01-01 on count as not filled and exits from
@@ -76,14 +79,17 @@ The replays do not show that they earn more.
   years. With the planned targets a plan has to win about 29% of the time to break even, and C won 28%: the plans show no
   edge, neither for nor against. C ships because its counts have the timeframe's size, not because it earns more. No result
   from the test years 2025 and 2026 was used.
-- **Known limits.** 15m was not replayed. A search on 1d took up to 12 s on a busy shared machine, in all three variants,
-  which is past the soft half of the budget: watch the worker's log. More counts and more target hits per day may mean
-  more alerts. The size thresholds rest on synthetic waves. Many shown counts are early: a quarter to nearly half are in
-  wave 2 or B on random-walk candles, with one finished wave as evidence. The same points read three ways (impulse, zigzag,
-  flat) can fill several of the five places; their plans merge only when side, entry kind, entry and stop are close (#93).
+- **Known limits.** 15m was not replayed. A search on 1d took up to 12 s on a busy shared machine, in all three
+  variants, which is past the soft half of the budget: watch the worker's log. There are more alerts. Over all stored
+  counts, without 15m, `target_hit` events go from 2.2 to 6.7 per day and `invalidated` from 0.3 to 1.7 (A to C); only
+  the top counts of a timeframe send a message, and members switch these off in Settings › Alerts ("Target zone
+  reached"; "Scenario invalidated", 0 turns it off). The size thresholds rest on synthetic waves. Many shown counts are
+  early: a quarter to nearly half are in wave 2 or B on random-walk candles, with one finished wave as evidence. The
+  same points read three ways (impulse, zigzag, flat) can fill several of the five places; their plans merge only when
+  side, entry kind, entry and stop are close (#93).
 - **The likelihood hint under the minimum (#98) is counted again:** the 3,902 counts of C first shown with an open target,
   the same choice as the old 840. 97 of 100 had at least 5% and 15 had at least 15%; the highest was 44.5%. The default
-  minimum of 5% still passes the best count. The report's groups stay; with C they hold 3, 9, 14, 14, 21, 24 and 15 of 100
+  minimum of 5% still passes the best count. The report's groups stay; with C they hold 4, 9, 14, 14, 21, 23 and 15 of 100
   counts.
 - **The help text under that minimum no longer says** that counts with a higher likelihood did not reach their target more
   often, which was measured on counts scored the old way. It gives the figures below instead.
@@ -100,8 +106,11 @@ The replays do not show that they earn more.
   nothing about whether the plans are better, since the first target is often near and the invalidation far. A calibration
   fitted on a new backtest is worth trying again.
 - **Engine 0.6.0:** every timeframe searches from scratch once, most large counts leave the list, and an open plan whose
-  count leaves it expires. Finished backtests can be read but no longer fitted, and an applied calibration shows as out of
-  date. The backtest service has to be deployed by hand before a new run.
+  count leaves it expires. That sends no message (as before), so members check their resting orders for open plans at
+  the deploy. The timeframes do not switch together: each restarts at its own next close, 1w not before Monday 00:00
+  UTC, and until then 1d counts are nested in, and 1d plans filtered against, the old weekly counts. Finished backtests
+  can be read but no longer fitted, and an applied calibration shows as out of date. The backtest service has to be
+  deployed by hand before a new run.
 - **What would change this:** at least 30 closed trades per side and a difference above two standard errors.
 - **Undo:** set both settings to 0 in Settings › Analysis › Waves.
 
@@ -163,8 +172,9 @@ The replays do not show that they earn more.
 
 - **No plan could ever be made.** The likelihood is a share among about 20 close counts, so an average one has 5% and the
   highest at first showing from 2018 to 2024 was 16.4%. The filter asked for 35%, and for one opposing count above 50%.
-- **The limits changed, not the temperature.** The likelihood does not predict results (63% reach the target whatever its
-  value). A sharper scale would only look more certain, and would change every stored likelihood and the calibration.
+- **The limits changed, not the temperature.** The likelihood does not predict results (63% reach the target whatever
+  its value; measured on the old scoring, see #96). A sharper scale would only look more certain, and would change every
+  stored likelihood and the calibration.
 - **Minimum relative likelihood 5%.** The best count always has at least that, so the limit can always be met. It drops only
   shown counts well behind the leader. Stored values stay. `test_plan_limits.py` fails when a default can't be met.
 - **Opposing is a share.** The likelihood of the parent timeframe's counts whose next move is against the plan is added up; above
@@ -843,14 +853,13 @@ In the web app:
   worker got through 167, and took 2.7 s to the worker's 4.8 s. So the worker is about 1.75 times
   slower and needs about 6.5 s for a full 15m search: 15 s is a little over twice that, and the
   soft point leaves about 15%. An ordinary bar takes about 1 s; only a restart comes near.
-- **What waits meanwhile.** A search runs in its instrument's dispatch lane, so that instrument's
-  other due timeframes and their plans and alerts follow it, lower timeframes first. At 00:00 UTC
-  four timeframes restart (five on Mondays): about 16 s on the worker by the measurement, 75 s if
-  every one used its whole budget. A close is only dropped for a newer one of its timeframe when
-  the lane is busy longer than a bar (15 minutes for 15m), so none is skipped. Feed polls and
-  health checks are separate scheduler jobs, so no feed turns stale; they share the interpreter,
-  which makes them slower during a search, not blocked. The search holds its own (instrument,
-  timeframe) advisory lock and an idle transaction on one of the pool's 5 connections.
+- **What waits meanwhile.** A search runs in its instrument's dispatch lane, so that instrument's other due timeframes
+  and their plans and alerts follow it, lower timeframes first. At 00:00 UTC four timeframes restart (five on Mondays):
+  about 16 s on the worker by the measurement, 75 s if every one used its whole budget (100 s for five timeframes with
+  the 20 s budget of #96). A close is only dropped for a newer one of its timeframe when the lane is busy longer than a
+  bar (15 minutes for 15m), so none is skipped. Feed polls and health checks are separate scheduler jobs, so no feed
+  turns stale; they share the interpreter, which makes them slower during a search, not blocked. The search holds its
+  own (instrument, timeframe) advisory lock and an idle transaction on one of the pool's 5 connections.
 - **Changes it.** The worker narrowing again (it logs "wave search over budget") as history grows
   or the engine does more work: a faster worker, a cheaper search, or a larger budget. A changed
   default restarts every search once, as any settings change does. A budget saved in the settings
@@ -2499,11 +2508,11 @@ does not. **This is not met.**
 - **Incremental search.** New confirmed pivots extend the stored beam. The search restarts from the
   anchors when the anchor set changes, the pivots it was built from changed (a revision; detected by
   a hash), the settings hash or engine version changed, or at the first run of a UTC day.
-- **Budget.** 15 s (5 s until #73) per instrument and timeframe for the whole search, as a hard limit. Past half of
-  it the beam narrows to 20 for the rest of the walk; past the whole budget it narrows to the shown
-  5 and finalization reads only the first entries (best first, at least 5 per level), so the walk
-  still reaches `as_of` and the search ends close to the budget. Merging and ranking count against
-  it; an overrun is logged as a warning and `wave_state.timed_out` is set.
+- **Budget.** 15 s (5 s until #73, 20 s since #96) per instrument and timeframe for the whole search, as a hard limit.
+  Past half of it the beam narrows to 20 for the rest of the walk; past the whole budget it narrows to the shown 5 and
+  finalization reads only the first entries (best first, at least 5 per level), so the walk still reaches `as_of` and
+  the search ends close to the budget. Merging and ranking count against it; an overrun is logged as a warning and
+  `wave_state.timed_out` is set.
 - **Duplicates** are counts with the same pattern, direction and number of points whose points lie
   within one bar and one tick; the higher score stays (then in progress over complete, then coarse).
 - **Statuses.** active = rank 1–5 of the stored 20 (shown), candidate = ranks 6–20, target_hit = the

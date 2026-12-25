@@ -68,7 +68,7 @@ describe('the empty Open view', () => {
     show({ risk: { min_relative_confidence: 0.085 }, best: 0.08499 })
     expectState(
       'Your minimum likelihood is above every current count',
-      'You ask for at least 8.5%. The highest current count has 8.4%. Up to 20 counts on a timeframe share 100%, so few have more than 15%.',
+      'You ask for at least 8.5%. The highest current count has 8.4%. Up to 20 counts on a timeframe share 100%, so few have more than 25%.',
       'Settings › Plan filters',
       '/settings/filters',
     )

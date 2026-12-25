@@ -111,7 +111,7 @@ function emptyText(why: Exclude<WhyNoPlans, { kind: 'loading' }>) {
       const best = Math.floor(why.best * 1000 + 1e-9) / 10
       return {
         title: 'Your minimum likelihood is above every current count',
-        text: `You ask for at least ${percent(why.minimum)}. The highest current count has ${best}%. Up to ${why.stored} counts on a timeframe share 100%, so few have more than 15%.`,
+        text: `You ask for at least ${percent(why.minimum)}. The highest current count has ${best}%. Up to ${why.stored} counts on a timeframe share 100%, so few have more than 25%.`,
         ...FILTERS,
       }
     }
