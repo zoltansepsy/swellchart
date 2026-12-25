@@ -21,6 +21,7 @@ from swellchart.api.market import router as market_router
 from swellchart.api.matches import router as matches_router
 from swellchart.api.pivots import router as pivots_router
 from swellchart.api.plans import router as plans_router
+from swellchart.api.road_maps import router as road_maps_router
 from swellchart.api.routes import router
 from swellchart.api.scenarios import router as scenarios_router
 from swellchart.api.sizing import router as sizing_router
@@ -91,6 +92,7 @@ def create_app() -> FastAPI:
     app.include_router(calibration_router)
     app.include_router(account_router)
     app.include_router(matches_router)
+    app.include_router(road_maps_router)
     return app
 
 
