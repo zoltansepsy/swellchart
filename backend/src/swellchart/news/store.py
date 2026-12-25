@@ -12,6 +12,7 @@ transaction under one advisory lock, so two writers cannot store a headline twic
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
@@ -35,6 +36,8 @@ from swellchart.news.model import (
     SourceState,
     build_headlines,
 )
+
+log = logging.getLogger("swellchart.worker")
 
 # Any number not used elsewhere: the advisory lock under which a read is saved.
 _LOCK = 114
@@ -200,6 +203,7 @@ class PostgresNewsStore:
             seen_after = row[0] if row else None
             # An older answer that is saved late, by a second worker, would read as an edit.
             if seen_after is not None and received_at < seen_after:
+                _dropped(source)
                 return 0
             known: dict[str, list[Row]] = {}
             for stored in _select(
@@ -220,7 +224,9 @@ class PostgresNewsStore:
             conn.execute(
                 "insert into news_source (source, tried_at, read_at, next_try_at, etag, "
                 "last_modified) values (%s, %s, %s, %s, %s, %s) on conflict (source) do update set "
-                "tried_at = excluded.tried_at, read_at = excluded.read_at, "
+                "tried_at = excluded.tried_at, "
+                # A "not modified" answer takes no lock and may have been saved since.
+                "read_at = greatest(news_source.read_at, excluded.read_at), "
                 "next_try_at = excluded.next_try_at, etag = excluded.etag, "
                 "last_modified = excluded.last_modified, error = null, error_note = null, "
                 "failures = 0",
@@ -326,6 +332,10 @@ class PostgresNewsStore:
         return changes
 
 
+def _dropped(source: NewsSource) -> None:
+    log.info("news: %s: an answer older than the last saved read was not stored", source.value)
+
+
 def _values(new: NewRow) -> list[Any]:
     item = new.item
     return [
@@ -390,6 +400,7 @@ class MemoryNewsStore:
             state = self.sources.get(source)
             seen_after = None if state is None else state.read_at
             if seen_after is not None and received_at < seen_after:
+                _dropped(source)
                 return 0
             known: dict[str, list[Row]] = {}
             for row in self.stored:
@@ -422,10 +433,13 @@ class MemoryNewsStore:
                         new.labels.topic,
                     )
                 )
+            # As in Postgres: a "not modified" answer takes no lock and may have been saved since.
+            current = self.sources.get(source)
+            latest = None if current is None else current.read_at
             self.sources[source] = SourceState(
                 source,
                 received_at,
-                received_at,
+                max(received_at, latest or received_at),
                 next_try_at,
                 etag=etag,
                 last_modified=last_modified,
