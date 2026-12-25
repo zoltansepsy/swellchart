@@ -25,6 +25,7 @@ from swellchart.alerts.model import (
     HELD_GRACE,
     MAX_ALERT_AGE,
     MAX_ATTEMPTS,
+    NEWS_MAX_AGE,
     PAUSE_MAX_AGE,
     RETRY_DELAYS,
     TEST_ALERT_INTERVAL,
@@ -506,7 +507,8 @@ class MemoryAlertStore:
             keep = r.created_at + MAX_ALERT_AGE
             if r.held_until:
                 keep = max(keep, r.held_until + HELD_GRACE)
-            if keep < now:
+            stale = r.draft.type is AlertType.NEWS and r.created_at < now - NEWS_MAX_AGE
+            if keep < now or stale:
                 r.status, r.reason = AlertStatus.EXPIRED, AlertReason.TOO_OLD
                 continue
             if r.deliver_after > now:
@@ -684,6 +686,26 @@ class MemoryAlertStore:
             (r.draft.user_id, r.draft.dedupe_key)
             for r in self.rows
             if r.draft.type is AlertType.RELEASE_HEADS_UP
+        }
+        new = [d for d in drafts if (d.user_id, d.dedupe_key) not in stored]
+        return self._insert(new, now).alerts
+
+    def news_alerts(
+        self, user_id: UUID, keys: Collection[str], since: datetime
+    ) -> tuple[set[str], int]:
+        self._boom("news_alerts")
+        mine = [
+            r for r in self.rows if r.draft.user_id == user_id and r.draft.type is AlertType.NEWS
+        ]
+        stored = {r.draft.dedupe_key for r in mine} & set(keys)
+        return stored, sum(r.created_at > since for r in mine)
+
+    def commit_news_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
+        self._boom("commit_news_alerts")
+        stored = {
+            (r.draft.user_id, r.draft.dedupe_key)
+            for r in self.rows
+            if r.draft.type is AlertType.NEWS
         }
         new = [d for d in drafts if (d.user_id, d.dedupe_key) not in stored]
         return self._insert(new, now).alerts

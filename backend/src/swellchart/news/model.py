@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -103,10 +103,12 @@ class Marked:
     version: Row
 
 
-def marking_version(headline: Headline) -> Row | None:
-    """None: no version puts a mark on the chart, or the first that would was not received live."""
+def marking_version(headline: Headline, topics: Sequence[NewsTopic] = IMPORTANT) -> Row | None:
+    """The version that makes an item count, for marks, alerts and the daily brief: the first that
+    is relevant and on one of `topics`. None: no version is, or that first one was not received
+    live."""
     for row in headline.versions:
-        if row.about and row.topic in IMPORTANT:
+        if row.about and row.topic in topics:
             return row if row.live else None
     return None
 

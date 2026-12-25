@@ -283,6 +283,9 @@ def check_marks(store: NewsStore) -> None:
     assert marked(since=NOW + 3 * at) == ["edited"]
     assert marked(since=NOW + 3 * at + timedelta(seconds=1)) == []
     assert [m.headline.first.key for m in store.marks(limit=1)] == ["edited"]
+    # Other topics, the same rule: the first version on them, which must have been live.
+    assert marked(topics=[NewsTopic.EXCHANGE]) == []
+    assert marked(topics=[NewsTopic.ETF]) == ["etf"]
 
 
 CHECKS = (

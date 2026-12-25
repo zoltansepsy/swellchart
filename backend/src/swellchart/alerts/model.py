@@ -19,6 +19,8 @@ MAX_GAP_AGE = timedelta(hours=24)
 # own settings ask for gets HELD_GRACE past its end, so quiet hours never expire one.
 MAX_ALERT_AGE = timedelta(hours=24)
 HELD_GRACE = timedelta(hours=1)
+# A headline that could not be sent this soon is dropped: it is no longer news.
+NEWS_MAX_AGE = timedelta(minutes=10)
 DONE_GRACE = timedelta(minutes=30)  # how long a handled event's marker is kept
 PAUSE_MAX_AGE = timedelta(hours=6)  # an alert paused by a stale feed longer than this is dropped
 CLAIM_TIMEOUT = timedelta(minutes=2)  # a claim older than this was left by a crash

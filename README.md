@@ -198,7 +198,14 @@ topic and source, and names a source that is silent or cannot be read. The live 
 replay; switch "News" in the chart overlays) marks the headlines seen as they came out on hacks and outages, ETFs,
 regulation and US macro, at the time the version that first said so was received: every source on 15m (the last 14 days) and 1h, official sources
 only on 4h and 1d. A click or tap on a mark shows its headlines; with the keyboard, the "News headlines in view" button
-after the chart does. Left of the first stored read the chart says that news marks start there. Until the migration `20261225000500_news.sql` is applied, the job logs an error each minute and
+after the chart does. Left of the first stored read the chart says that news marks start there.
+
+A member can switch on Telegram messages per topic in Settings › Alerts › News (all off; at most 4 an hour, 1 to 20; none
+in quiet hours; with `TELEGRAM_BOT_TOKEN` the worker's `news_alerts` job sends them). The daily brief has its own "In the
+news" block. Neither reaches the model. In production, apply `20261225000501_news_alerts.sql` with
+`supabase db push --include-all` before or right after the worker.
+
+Until the migration `20261225000500_news.sql` is applied, the job logs an error each minute and
 the endpoint fails; nothing else is affected. `test_news_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL` and empties the
 news tables.
 
@@ -306,8 +313,8 @@ Telegram endpoints fail until it is in.
 
 A member who switches on "Daily brief" in Settings › Alerts and picks a time gets one Telegram
 message a day at that time in their own zone: the top count per timeframe with its invalidation
-level, what changed in the last 24 hours, CME gaps filled, their armed plans, and the US releases due
-in the next 24 hours. A time inside
+level, what changed in the last 24 hours, CME gaps filled, their armed plans, the US releases due
+in the next 24 hours, and at most 5 headlines since the last brief (see News). A time inside
 quiet hours moves to when they end. A brief the worker could not send at its time still goes out up
 to 3 hours late, then is skipped until the next day (so switching it on shortly after the chosen time
 sends one at once). It needs no endpoint and no setting beyond the two above, and it uses the alert

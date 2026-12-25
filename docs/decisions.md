@@ -12,6 +12,33 @@ Newest first. Each entry says what was decided, why, and what would change it.
   changed value takes the new time.
 - **No read grows with the table:** the route and the job ask for one newest row, or for the 30 days up to it.
 
+## 2026-12-25 · News headlines, part 3: the daily brief and alerts (#114)
+
+- **One rule for what counts,** the marks' (`marking_version`, `NewsStore.marks`): the first version of an item that is
+  relevant and on an important topic, live, at the time it was received. So in the marks and the brief an edit that first
+  makes an item important counts at the edit, however old the article is.
+- **Alerts leave out old articles:** an edit is sent only when it was received less than an hour after the item's first
+  version was published (its arrival when the feed gave no time). A first version has no extra limit beyond `live`: a
+  one-hour rule would drop real SEC and CFTC news.
+- **Alerts apply the rule one topic at a time,** so that a member with one topic on hears of an item that was first on
+  another. Exchange news gets no mark and is not in the brief; it is alerted the same way.
+- **All topics off, at most 4 alerts an hour** (1 to 20, over the last 60 minutes), official sources first, then the
+  oldest. The one that reaches the limit says that more are in the app. What the limit leaves out is sent later only if
+  its ten minutes are not over. Two workers overlapping during a deploy can exceed the limit by one; not worth a lock.
+- **Alerts are queued within 10 minutes of receipt or not at all, and a queued one not sent within 10 minutes is dropped**
+  (quiet hours that began meanwhile, or an outage of the worker or Telegram). None in quiet hours, and what arrived in
+  them is not sent after them: the brief has it, except exchange news.
+- **Once per item** (`news:{item_id}`, a unique index): a later edit or another topic sends nothing new. Two sources with
+  the same news are two items, so a member can get both; the hourly limit is the guard. No matching of titles.
+- **The brief** shows at most 5 headlines on important topics received from the last brief's due time to this one's (at
+  most 7 days, a day without a last one), so a late brief repeats nothing, official sources first, then by topic, then the newest, titles cut to 120 characters. It does not follow
+  the alert switches. A message that is too long loses the openings, then the changes, then the news, then markets.
+- **Never given to the model:** headlines are added to the message after the sections are written.
+- **A headline is text from other people:** cut first, then escaped. A word joiner after their dots keeps web addresses
+  written in a title from becoming links; the message's own link goes to the News screen.
+- **Deploy order:** the migration `20261225000501_news_alerts.sql` before or right after the worker. Until then a news
+  alert cannot be stored: the job logs an error for each member who is due one.
+
 ## 2026-12-25 · Market context, part 2: positioning and volatility (#113)
 
 - **Context, never a signal.** No count, plan, likelihood, size or back-test reads it. No green or red, and no words on
@@ -25,8 +52,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   at or below 0.85 and tense at or above 1.15 of the 30-day mean volatility.
 - **A word needs 480 of the 720 hours,** else there is none; a value over 3 hours old gets none either. The 30 days end
   at the newest value.
-- **Kept 120 days** (since replaced: see "The market readings are kept for good"). Binance gives 30 days back, so 90 days of the ratio exist only after 90 days of running. The same
-  holds after switching to Bybit: its series starts with the last 30 days.
+- **Kept 120 days** (since replaced: see "The market readings are kept for good"). Binance gives 30 days back, so 90
+  days of the ratio exist only after 90 days of running. The same holds after switching to Bybit: its series starts with
+  the last 30 days.
 - **The chart's chip names every word that is not "Normal",** "Calm" too, though only "Crowded" and "Tense" are in the
   warning colour. On Bitcoin charts only, since the readings are Bitcoin's; the release part is on every chart.
 - **Nothing from after now is read.** An answer's hours outside the asked range are dropped, a stored row ahead of the

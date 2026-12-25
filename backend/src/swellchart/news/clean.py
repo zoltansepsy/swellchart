@@ -54,8 +54,13 @@ def _printable(text: str, limit: int) -> str:
             out.append(" ")
         elif category not in ("Cf", "Cs", "Co"):
             out.append(char)
-    joined = " ".join("".join(out).split())
-    return joined if len(joined) <= limit else joined[: limit - 1].rstrip() + "…"
+    return cut(" ".join("".join(out).split()), limit)
+
+
+def cut(text: str, limit: int) -> str:
+    """At most `limit` characters, the last one "…" when some were left out. Cut before escaping,
+    never after: an entity must stay whole."""
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def plain_text(raw: str, limit: int) -> str:
@@ -181,8 +186,8 @@ def clean_item(raw: RawItem, spec: SourceSpec) -> FeedItem | None:
     # A description that reaches the cut of the raw text is longer than what can be seen of it.
     if not spec.official and (len(raw.summary) >= MAX_FIELD or len(summary) > MAX_DESCRIPTION):
         summary = ""
-    elif len(summary) > MAX_SUMMARY:
-        summary = summary[: MAX_SUMMARY - 1].rstrip() + "…"
+    else:
+        summary = cut(summary, MAX_SUMMARY)
     # An id is not markup: it is kept as written, so it does not change under us.
     key = _printable(raw.key, MAX_FIELD) or link
     if len(key) > MAX_KEY:
