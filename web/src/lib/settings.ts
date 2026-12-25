@@ -51,6 +51,7 @@ export interface AlertSettings {
   position_no_stop: boolean
   position_no_stop_other_symbols: boolean
   position_near_liquidation: boolean
+  road_map: boolean
 }
 
 export interface DisplaySettings {

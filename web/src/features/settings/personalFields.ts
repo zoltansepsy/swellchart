@@ -279,6 +279,17 @@ export const ALERTS_PAGE: FormPage = {
       ],
     },
     {
+      title: 'Road maps',
+      fields: [
+        {
+          path: 'alerts.road_map',
+          label: 'Road map events',
+          help: 'When price reaches a stage’s zone, a stage is done or a road map is cancelled. Changes you make by hand are not sent.',
+          kind: 'toggle',
+        },
+      ],
+    },
+    {
       title: 'Bybit account',
       description:
         'For your connected Bybit account. You are always told when Bybit refuses your key and before it expires.',

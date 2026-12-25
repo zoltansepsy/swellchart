@@ -136,6 +136,7 @@ it('shows the alerts page when the server does not send the account switches yet
     'position_no_stop',
     'position_no_stop_other_symbols',
     'position_near_liquidation',
+    'road_map',
   ]
   const alerts = Object.fromEntries(
     Object.entries(userSettings.alerts).filter(([key]) => !missing.includes(key)),
@@ -146,9 +147,25 @@ it('shows the alerts page when the server does not send the account switches yet
       seed={(c) => c.setQueryData(settingsKeys.mine, { ...userSettings, alerts })}
     />,
   )
-  for (const name of ['Position near liquidation', 'Position without a stop', 'Sync failing'])
+  for (const name of [
+    'Road map events',
+    'Position near liquidation',
+    'Position without a stop',
+    'Sync failing',
+  ])
     expect(await screen.findByRole('switch', { name })).not.toBeChecked()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('switches the road map alerts off', async () => {
+  const calls = fakeApi({})
+  render(<SettingsHarness path="/settings/alerts" />)
+  const toggle = await screen.findByRole('switch', { name: 'Road map events' })
+  expect(toggle).toBeChecked()
+  await userEvent.click(toggle)
+  await userEvent.click(screen.getByRole('button', { name: /^Save/ }))
+  await waitFor(() => expect(calls.some((c) => c.method !== 'GET')).toBe(true))
+  expect(JSON.stringify(calls.find((c) => c.method !== 'GET')?.body)).toContain('"road_map":false')
 })
 
 describe('the equity notice and source', () => {

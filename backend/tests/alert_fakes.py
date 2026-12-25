@@ -58,6 +58,7 @@ from swellchart.alerts.store import (
 )
 from swellchart.alerts.telegram import TelegramError, Update
 from swellchart.domain import (
+    ROAD_MAP_ALERTS,
     AlertReason,
     AlertStatus,
     AlertType,
@@ -385,9 +386,12 @@ class MemoryAlertStore:
                 latest[key] = max(latest.get(key, r.created_at), r.created_at)
         written = suppressed = held = 0
         for d, duplicate in dedupe(drafts, latest, now):
-            if d.event_id is not None and any(
-                (r.draft.event_id, r.draft.user_id, r.draft.dedupe_key)
-                == (d.event_id, d.user_id, d.dedupe_key)
+            if any(
+                (r.draft.user_id, r.draft.dedupe_key) == (d.user_id, d.dedupe_key)
+                and (
+                    (d.event_id is not None and r.draft.event_id == d.event_id)
+                    or (d.type in ROAD_MAP_ALERTS and r.draft.type in ROAD_MAP_ALERTS)
+                )
                 for r in self.rows
             ):
                 continue

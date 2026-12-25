@@ -260,6 +260,8 @@ class AlertSettings(_Section):
     position_no_stop: bool = True  # on the plan instrument
     position_no_stop_other_symbols: bool = False
     position_near_liquidation: bool = True
+    # The member's own road maps (#105): zone reached, stage done, cancelled.
+    road_map: bool = True
 
     @field_validator("timezone")
     @classmethod

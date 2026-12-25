@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg import errors
 
 from swellchart.alerts.ratelimit import RateLimiter
 from swellchart.alerts.sender import AlertSender
@@ -290,6 +291,22 @@ def test_one_members_failure_does_not_stop_the_others(
     assert job.run() == 0
     assert [r.draft.user_id for r in w.store.rows] == [BEN]
     assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+
+
+def test_a_refused_brief_is_logged_without_its_text(caplog: pytest.LogCaptureFixture) -> None:
+    w = World()
+    w.member(ANNA)
+
+    def refused(*args: object, **kw: object) -> object:
+        raise errors.CheckViolation("Failing row contains (secret brief text)")
+
+    w.store.commit_brief = refused  # type: ignore[method-assign,assignment]
+    w.clock.now = BAR.replace(hour=7)
+    caplog.set_level(logging.DEBUG)
+    job = w.job()
+    _minutes(w, job, 3)
+    assert "failed: CheckViolation" in caplog.text
+    assert "secret brief text" not in caplog.text
 
 
 def test_only_members_who_can_receive_get_a_brief() -> None:

@@ -157,9 +157,11 @@ Once the plan is armed, taken, expired or dismissed, its figures stay at the lev
 A road map is your own scenario written as stages (a direction, a price zone, optional dates and
 cancel levels), kept at `/road-maps` and drawn on the chart of its market. The worker's `road_maps`
 job follows every active map each minute from closed 1m bars and writes a `road_map` event when a
-stage is reached or done, or the map is cancelled; no alert is sent for these yet. Until the
-migration `20261225000100_road_maps.sql` is applied, the job logs an error each minute and the
-endpoints fail; nothing else is affected. Endpoints: `GET` and `POST /road-maps`, `GET`, `PUT` and
+stage is reached or done, or the map is cancelled, and the member gets a Telegram alert for it
+(Settings → Alerts → Road maps). Until the migration `20261225000100_road_maps.sql` is applied,
+the job logs an error each minute and the endpoints fail; nothing else is affected. Until
+`20261225000101_road_map_alerts.sql` is applied, a road map alert cannot be stored: the worker
+retries it for an hour and then drops it, so apply it before deploying. Endpoints: `GET` and `POST /road-maps`, `GET`, `PUT` and
 `DELETE /road-maps/{id}`, `PUT /road-maps/{id}/stage`. `test_road_map_store_pg.py` needs
 `SWELLCHART_TEST_DATABASE_URL`. The rules are in the technical specification.
 

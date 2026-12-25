@@ -28,7 +28,7 @@ from swellchart.alerts.model import (
     Rearm,
 )
 from swellchart.alerts.store import PostgresAlertStore
-from swellchart.domain import AlertReason, AlertStatus, AlertType
+from swellchart.domain import ROAD_MAP_ALERTS, AlertReason, AlertStatus, AlertType
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
@@ -375,6 +375,32 @@ def test_the_checks_mirror_the_enums(
         pool, "select pg_get_constraintdef(oid) from pg_constraint where conname = %s", [constraint]
     )
     assert set(re.findall(r"'([a-z_]+)'", definition)) == {m.value for m in enum}
+
+
+def test_a_road_map_transition_is_stored_once(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.link(world.trader, 4101)
+    world.link(world.admin, 4102)
+
+    def told(user: UUID, at: datetime) -> int:
+        e = world.event("road_map", world.trader)
+        d = draft(user, key="road_map:5:1:entered:1", event_id=e, type=AlertType.ROAD_MAP_ZONE)
+        return world.store.commit_events([e], [d], at).alerts
+
+    assert told(world.trader, NOW) == 1
+    # Under a new event, after the repeat window: the database still refuses it.
+    caplog.clear()
+    assert told(world.trader, NOW + timedelta(days=2)) == 0
+    [line] = [r.getMessage() for r in caplog.records]
+    assert f"(event {world.events[-1]}, type road_map_zone)" in line
+    assert "summary" not in line
+    assert told(world.admin, NOW) == 1  # the key is per member
+
+
+def test_the_once_index_covers_the_road_map_types(pool: ConnectionPool) -> None:
+    definition = one(pool, "select pg_get_indexdef('alert_road_map_once_idx'::regclass)")
+    assert set(re.findall(r"'([a-z_]+)'", definition)) == {t.value for t in ROAD_MAP_ALERTS}
 
 
 def queue(world: World, user: UUID, **changes: Any) -> None:

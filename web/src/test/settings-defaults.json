@@ -41,7 +41,8 @@
       "account_margin_mode": true,
       "position_no_stop": true,
       "position_no_stop_other_symbols": false,
-      "position_near_liquidation": true
+      "position_near_liquidation": true,
+      "road_map": true
     },
     "display": {
       "show_minor_gaps": false

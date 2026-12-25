@@ -19,6 +19,9 @@ const TYPES: Record<AlertType, string> = {
   account_margin_mode: 'Margin mode',
   position_no_stop: 'Position without a stop',
   position_near_liquidation: 'Near liquidation',
+  road_map_zone: 'Road map zone reached',
+  road_map_stage_done: 'Road map stage done',
+  road_map_cancelled: 'Road map cancelled',
 }
 
 /** Dropped as outdated, these stopped being true; for the others, the feed changed again. */

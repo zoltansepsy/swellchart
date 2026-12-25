@@ -8,12 +8,17 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 import pytest
+from psycopg import Error as DatabaseError
 from psycopg import OperationalError, errors
+from psycopg.pq import DiagnosticField as F
 
 from swellchart.alerts.engine import AlertEngine
 from swellchart.alerts.model import FEED_STALE_GRACE, AlertDraft, CommitResult, Delivery
 from swellchart.alerts.sources import PlanBrief
+from swellchart.db import why
 from swellchart.domain import AlertReason, AlertStatus, EventType, PlanStatus
+from swellchart.roadmap import text as road_map_text
+from swellchart.roadmap.model import Transition
 from swellchart.settings import AnalysisSettings
 from swellchart.waves.lifecycle import EventRow
 from swellchart.waves.snapshot import Snapshot
@@ -29,6 +34,7 @@ from tests.alert_fakes import (
 )
 from tests.conftest import ADMIN_ID, TRADER_ID
 from tests.data_fakes import BYBIT, CME_BTC, INSTRUMENTS
+from tests.road_map_fakes import OWNER_STAGES
 
 
 class NoScenarios:
@@ -393,7 +399,8 @@ def test_an_alert_the_database_will_not_store_holds_up_no_other(
     worker = engine(store)
     for second in (0, 5, 10):
         worker.run(NOW + timedelta(seconds=second))
-    assert len([r for r in caplog.records if r.exc_info]) == 2  # the batch and the event, once
+    errors_logged = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors_logged) == 2  # the batch and the event, once
     assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["2"]
     assert (1 in store.done) is handled
 
@@ -429,10 +436,66 @@ def test_a_fill_eight_hours_old_is_news_and_one_over_a_day_old_is_not(
     assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["1"]
 
 
-def test_a_road_map_event_is_marked_and_makes_no_alert(store: MemoryAlertStore) -> None:
-    payload = {"kind": "entered", "road_map_id": 1}
-    store.events.append(event(1, EventType.ROAD_MAP, payload, user_id=TRADER_ID))
-    report = engine(store).run(NOW)
-    assert (report.events, report.alerts) == (1, 0)
-    assert store.rows == []
-    assert engine(store).run(NOW).events == 0
+def road_map_events(store: MemoryAlertStore, *ids: int, now: datetime = NOW) -> None:
+    t = Transition("entered", 0, now, 32_990.0, 1, 33_000.0, 32_990.0)
+    payload = road_map_text.payload(5, "Crash", OWNER_STAGES, BYBIT.key, 0.1, t)
+    for event_id in ids:
+        store.events.append(event(event_id, EventType.ROAD_MAP, payload, user_id=TRADER_ID, ts=now))
+
+
+def test_a_road_map_transition_is_told_once(store: MemoryAlertStore) -> None:
+    road_map_events(store, 1)
+    store.events.append(event(2, EventType.ROAD_MAP, {"kind": "changed"}, user_id=TRADER_ID))
+    assert engine(store).run(NOW).alerts == 1
+    assert engine(store).run(NOW).events == 0  # a restart reads nothing again
+    assert statuses(store, TRADER_ID) == [PENDING]
+    assert statuses(store, ADMIN_ID) == []
+    # The same transition under a new event, long after the repeat window: still not told again.
+    later = NOW + timedelta(days=2)
+    road_map_events(store, 3, now=later)
+    assert engine(store).run(later).alerts == 0
+    assert statuses(store, TRADER_ID) == [PENDING]
+
+
+@pytest.mark.parametrize("error", [errors.CheckViolation, errors.DataError])
+def test_a_refused_alert_is_logged_without_its_text(
+    store: MemoryAlertStore, caplog: pytest.LogCaptureFixture, error: type[Exception]
+) -> None:
+    def refuse(
+        event_ids: Sequence[int], drafts: Sequence[AlertDraft], now: datetime
+    ) -> CommitResult:
+        if drafts:
+            raise error(f"Failing row contains ({drafts[0].message})")
+        return CommitResult()
+
+    road_map_events(store, 1)
+    store.commit_events = refuse  # type: ignore[method-assign]
+    engine(store).run(NOW)
+    assert error.__name__ in caplog.text
+    assert "Crash" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("error", "info", "said"),
+    [
+        (
+            errors.UndefinedColumn,
+            {F.MESSAGE_PRIMARY: b'column "x" of relation "alert" does not exist'},
+            'UndefinedColumn: column "x" of relation "alert" does not exist',
+        ),
+        (
+            errors.NotNullViolation,
+            {F.MESSAGE_PRIMARY: b"secret", F.COLUMN_NAME: b"summary"},
+            "NotNullViolation (summary)",
+        ),
+        (
+            errors.CheckViolation,
+            {F.MESSAGE_PRIMARY: b"secret", F.CONSTRAINT_NAME: b"alert_type_known"},
+            "CheckViolation (alert_type_known)",
+        ),
+    ],
+)
+def test_what_a_database_error_puts_in_the_log(
+    error: type[DatabaseError], info: dict[int, bytes | None], said: str
+) -> None:
+    assert why(error("Failing row contains (secret)", info=info)) == said

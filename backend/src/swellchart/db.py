@@ -13,6 +13,7 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from psycopg import Connection
+from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
@@ -38,6 +39,16 @@ def exact_connection(pool: ConnectionPool) -> Iterator[Connection[Any]]:
     with pool.connection() as conn:
         conn.execute("set local extra_float_digits = 3")
         yield conn
+
+
+def why(exc: DatabaseError) -> str:
+    """A database error for the log: its kind, and the constraint and column it names. Never its
+    message or detail, which can quote the row (with an alert's text in it). The exception is a
+    schema error (class 42), whose message names objects, never values."""
+    named = ", ".join(n for n in (exc.diag.constraint_name, exc.diag.column_name) if n)
+    said = f"{type(exc).__name__} ({named})" if named else type(exc).__name__
+    message = exc.diag.message_primary if (exc.sqlstate or "").startswith("42") else None
+    return f"{said}: {message}" if message else said
 
 
 # Settings -----------------------------------------------------------------------------------------

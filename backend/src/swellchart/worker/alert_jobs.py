@@ -14,6 +14,7 @@ from datetime import datetime
 from functools import partial
 
 from apscheduler.schedulers.base import BaseScheduler
+from psycopg import Error as DatabaseError
 
 from swellchart.alerts.bot import TelegramBot
 from swellchart.alerts.engine import AlertEngine
@@ -26,6 +27,7 @@ from swellchart.alerts.store import PostgresAlertStore
 from swellchart.alerts.telegram import HttpTelegramClient, protect_token_in_logs
 from swellchart.data.backfill import utcnow
 from swellchart.data.store import PostgresCandleStore
+from swellchart.db import why
 from swellchart.domain import Timeframe
 from swellchart.env import Env
 from swellchart.gaps.ledger import PriceNow, latest_price
@@ -106,12 +108,16 @@ def register_alert_jobs(
         for step in (alerts.engine.run, alerts.sender.run):
             try:
                 step(clock())
+            except DatabaseError as exc:
+                log.error("alerts job failed: %s", why(exc))
             except Exception:
                 log.exception("alerts job failed")
 
     def proximity() -> None:
         try:
             alerts.proximity.run(clock())
+        except DatabaseError as exc:
+            log.error("gap proximity job failed: %s", why(exc))
         except Exception:
             log.exception("gap proximity job failed")
 
