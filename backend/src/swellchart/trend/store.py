@@ -42,7 +42,8 @@ class TrendStore(Protocol):
     def history(self, instrument_id: int) -> TrendHistory: ...
 
     def save(self, instrument_id: int, days: Sequence[TrendDay], band: float) -> Saved:
-        """Makes `days` (oldest first) the instrument's whole history."""
+        """Makes `days` (oldest first) the instrument's whole history. Does nothing when they end
+        before the newest stored day: that save was computed from older candles."""
         ...
 
 
@@ -111,6 +112,8 @@ class PostgresTrendStore:
                 [TREND_LOCK_NAMESPACE, instrument_id],
             )
             before = _latest(conn, instrument_id)
+            if before and days and days[-1].day < before.day:
+                return Saved(0, 0, False)
             written = conn.execute(
                 _UPSERT,
                 [
@@ -166,6 +169,8 @@ class MemoryTrendStore:
     def save(self, instrument_id: int, days: Sequence[TrendDay], band: float) -> Saved:
         with self._lock:
             before = self.latest(instrument_id)
+            if before and days and days[-1].day < before.day:
+                return Saved(0, 0, False)
             old = {d.day: d for d in self.days.get(instrument_id, [])}
             written = sum(old.get(d.day) != d for d in days)
             removed = len(old.keys() - {d.day for d in days})

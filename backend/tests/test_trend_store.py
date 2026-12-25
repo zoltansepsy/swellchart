@@ -75,6 +75,16 @@ def check_rows_no_longer_in_the_history_are_removed(rig: Rig) -> None:
     ]
 
 
+def check_a_late_save_of_an_older_history_is_ignored(rig: Rig) -> None:
+    rig.store.save(rig.instrument, FIRST, BAND)
+    more = [*FIRST, day(5, 0.0)]
+    rig.store.save(rig.instrument, more, BAND)
+    assert rig.store.save(rig.instrument, FIRST, BAND) == Saved(0, 0, False)
+    assert rig.store.latest(rig.instrument) == more[-1]
+    assert rig.store.save(rig.instrument, more, BAND) == Saved(0, 0, False)
+    assert len(rig.events()) == 1
+
+
 def check_floats_come_back_exactly(rig: Rig) -> None:
     exact = day(1, 0.1 + 0.2, close=100.00000000000001, volatility=1 / 3)
     rig.store.save(rig.instrument, [exact], BAND)
@@ -101,6 +111,7 @@ CHECKS = [
     check_a_new_day_without_a_change_announces_nothing,
     check_computing_the_same_days_differently_announces_nothing,
     check_rows_no_longer_in_the_history_are_removed,
+    check_a_late_save_of_an_older_history_is_ignored,
     check_floats_come_back_exactly,
     check_history_merges_equal_days,
 ]
