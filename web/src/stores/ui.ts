@@ -8,7 +8,7 @@ import { useCopilot, type CopilotTopic } from '@/stores/copilot'
 
 export type Theme = 'dark' | 'light'
 export type Palette = 'standard' | 'colorblind'
-export type SelectionKind = 'scenario' | 'plan' | 'gap'
+export type SelectionKind = 'scenario' | 'plan' | 'gap' | 'roadmap'
 export interface Selection {
   kind: SelectionKind
   id: string
@@ -19,6 +19,14 @@ export type SidePanel = 'closed' | 'watchlist' | 'details'
 export type PivotChoice = 'off' | Sensitivity
 /** One chart, or the 2 × 2 timeframe grid (desktop only; narrower layouts keep one chart). */
 export type ChartLayout = 'single' | 'grid'
+
+/** "Whole map": the view fitted to a road map. A null timeframe is still to be chosen. */
+export interface RoadMapFit {
+  id: number
+  timeframe: Timeframe | null
+  /** Grows with every request, so that the chart acts once on each. */
+  seq: number
+}
 
 /** Keys 1 to 5 in this order (spec: Interaction). */
 export const TIMEFRAMES: readonly Timeframe[] = ['15m', '1h', '4h', '1d', '1w']
@@ -35,6 +43,12 @@ interface UiState {
   showScenarios: boolean
   /** The open Bybit positions on the chart. */
   showPositions: boolean
+  /** The road map on the chart. */
+  showRoadMap: boolean
+  /** A logarithmic price scale, on every chart. */
+  logScale: boolean
+  /** Not persisted. */
+  roadMapFit: RoadMapFit | null
   /** Indicator panes under the price chart. */
   panes: Record<ChartPane, boolean>
   selection: Selection | null
@@ -72,6 +86,12 @@ interface UiState {
   toggleFvgs: () => void
   toggleScenarios: () => void
   togglePositions: () => void
+  toggleRoadMap: () => void
+  toggleLogScale: () => void
+  /** Shows the whole of a road map, on the timeframe that can hold it. */
+  fitRoadMap: (id: number) => void
+  resolveRoadMapFit: (seq: number, timeframe: Timeframe) => void
+  endRoadMapFit: () => void
   togglePane: (pane: ChartPane) => void
   /** Selects one item and opens whichever detail surface the current layout shows. */
   select: (selection: Selection) => void
@@ -93,6 +113,9 @@ interface UiState {
   setPivotSensitivity: (choice: PivotChoice) => void
   setChartLayout: (layout: ChartLayout) => void
 }
+
+/** Numbers the fits, also after one has ended. */
+let fits = 0
 
 /** Closes every details surface (inspector, side panel's details, phone sheet). */
 function closeDetails(state: Pick<UiState, 'sidePanel' | 'underCopilot'>) {
@@ -132,6 +155,9 @@ export const useUi = create<UiState>()(
       showFvgs: true,
       showScenarios: true,
       showPositions: true,
+      showRoadMap: true,
+      logScale: false,
+      roadMapFit: null,
       panes: { volume: true, rsi: false, macd: false },
       selection: null,
       scenarioOrder: [],
@@ -161,6 +187,7 @@ export const useUi = create<UiState>()(
           scenarioOrder: [],
           scenarioImplicit: null,
           detailSheetOpen: false,
+          roadMapFit: null,
         })
       },
       setTimeframe: (timeframe) => {
@@ -174,6 +201,7 @@ export const useUi = create<UiState>()(
           timeframe,
           scenarioOrder: [],
           scenarioImplicit: null,
+          roadMapFit: null,
           ...(dropSelection ? { selection: null, detailSheetOpen: false } : {}),
         })
       },
@@ -181,6 +209,18 @@ export const useUi = create<UiState>()(
       toggleFvgs: () => set((s) => ({ showFvgs: !s.showFvgs })),
       toggleScenarios: () => set((s) => ({ showScenarios: !s.showScenarios })),
       togglePositions: () => set((s) => ({ showPositions: !s.showPositions })),
+      toggleRoadMap: () => set((s) => ({ showRoadMap: !s.showRoadMap })),
+      toggleLogScale: () => set((s) => ({ logScale: !s.logScale })),
+      fitRoadMap: (id) =>
+        set({ roadMapFit: { id, timeframe: null, seq: ++fits }, showRoadMap: true }),
+      resolveRoadMapFit: (seq, timeframe) => {
+        const fit = get().roadMapFit
+        if (fit?.seq !== seq) return
+        get().setTimeframe(timeframe)
+        // Set again: a change of timeframe ends a fit.
+        set({ roadMapFit: { ...fit, timeframe } })
+      },
+      endRoadMapFit: () => set({ roadMapFit: null }),
       togglePane: (pane) => set((s) => ({ panes: { ...s.panes, [pane]: !s.panes[pane] } })),
       select: (selection) => {
         const mode = get().layoutMode
@@ -261,6 +301,8 @@ export const useUi = create<UiState>()(
         showFvgs,
         showScenarios,
         showPositions,
+        showRoadMap,
+        logScale,
         panes,
         drawerOpen,
         drawerTab,
@@ -275,6 +317,8 @@ export const useUi = create<UiState>()(
         showFvgs,
         showScenarios,
         showPositions,
+        showRoadMap,
+        logScale,
         panes,
         drawerOpen,
         drawerTab,
