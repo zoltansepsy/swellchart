@@ -28,10 +28,12 @@ def zones(*bounds: tuple[float, float]) -> tuple[Zone, ...]:
     return tuple(Zone(low, high, ("C = 1 × A",)) for low, high in bounds)
 
 
-def falling(*bounds: tuple[float, float], hit: int = 0) -> Snapshot:
-    """A zigzag down in wave C, with these targets."""
-    s = snapshot(Pattern.ZIGZAG, DOWN, [70_000, 45_000, 58_000, 40_000], targets=zones(*bounds))
-    return replace(s, targets_hit=hit)
+def falling(*bounds: tuple[float, float], to: float = 40_000) -> Snapshot:
+    """A zigzag down in wave C that has reached `to`, with these targets, nearest first; which of
+    them are hit is the engine's own answer."""
+    made = zones(*bounds)
+    s = snapshot(Pattern.ZIGZAG, DOWN, [70_000, 45_000, 58_000, to], targets=made)
+    return replace(s, targets_hit=zones_reached(made, to, up=False))
 
 
 @pytest.mark.parametrize(
@@ -96,20 +98,43 @@ def test_each_wave_of_an_impulse_moves_its_own_way(
 
 
 def test_the_targets_reached_are_left_out() -> None:
-    s = falling((38_000, 39_000), (32_000, 33_000), hit=1)
+    s = falling((38_000, 39_000), (32_000, 33_000), to=37_000)
+    assert s.targets_hit == 1
 
-    got = view(s, FALL, 36_000)
+    got = view(s, FALL, 40_000)
 
     assert got.verdict == "agrees"
     assert got.target is not None
     assert got.target.high == 33_000
 
 
-def test_all_targets_reached_is_no_target() -> None:
-    assert view(falling((38_000, 39_000), hit=1), FALL, 36_000).verdict == "no_target"
+def test_all_targets_reached_and_left_is_no_target() -> None:
+    assert view(falling((38_000, 39_000), to=37_000), FALL, 40_000).verdict == "no_target"
 
 
-def test_a_target_price_has_passed_is_not_ahead() -> None:
+@pytest.mark.parametrize("second", [(), ((28_000, 28_500),)])
+def test_a_reached_target_price_stands_in_still_agrees(
+    second: tuple[tuple[float, float], ...],
+) -> None:
+    s = falling((32_000, 32_500), *second, to=32_400)
+    assert s.targets_hit == 1  # hit at the next bar close, with price still in it
+
+    got = view(s, FALL, 32_400)
+
+    assert got.verdict == "agrees"
+    assert got.target is not None
+    assert got.target.high == 32_500
+
+
+def test_the_state_the_screen_story_shows_can_occur() -> None:
+    """Stage 1 reached at a low of 31,800, price back at 32,400, a target of 31,200-32,400."""
+    s = falling((31_200, 32_400), to=31_800)
+    assert s.targets_hit == 1
+
+    assert view(s, FALL, 32_400).verdict == "agrees"
+
+
+def test_a_target_price_has_passed_since_the_last_run_is_not_ahead() -> None:
     s = falling((38_000, 39_000), (30_000, 31_500))
 
     target = nearest_target(s, 36_000)
@@ -118,15 +143,8 @@ def test_a_target_price_has_passed_is_not_ahead() -> None:
     assert target.low == 30_000
 
 
-def test_a_target_holding_the_price_counts() -> None:
-    target = nearest_target(falling((32_000, 33_000), (20_000, 21_000)), 32_500)
-
-    assert target is not None
-    assert target.high == 33_000
-
-
 def test_without_a_price_the_first_unreached_target_is_read() -> None:
-    target = nearest_target(falling((40_000, 41_000), (30_000, 31_000), hit=1), None)
+    target = nearest_target(falling((40_000, 41_000), (30_000, 31_000), to=39_000), None)
 
     assert target is not None
     assert target.low == 30_000

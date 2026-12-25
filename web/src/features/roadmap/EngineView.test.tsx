@@ -104,6 +104,26 @@ describe('what the engine says next to the active stage', () => {
     },
   )
 
+  it('waits while the answer is for another stage than the one shown', async () => {
+    const calls = serve(agreements.secondStage)
+    const engine = await details()
+    await vi.waitFor(() => expect(calls.some((c) => c.path.includes('agreement'))).toBe(true))
+
+    expect(await within(engine).findByRole('status', { name: 'Loading counts' })).toBeVisible()
+    expect(within(engine).queryByText(/counts agree/)).not.toBeInTheDocument()
+  })
+
+  it('says when the levels are those of another market', async () => {
+    const other = { ...measures.levels, series: 'BTCUSDT@bybit-perp' }
+    serve(agreements.noCounts, asked(other))
+    const engine = await details()
+    await userEvent.click(within(engine).getByRole('button', { name: 'What is in this zone?' }))
+
+    expect(
+      await within(engine).findByText(/Wave targets and swing retracements are those of BTCUSDT/),
+    ).toBeInTheDocument()
+  })
+
   it('shows an error with a way to try again', async () => {
     serve([500, { detail: 'Down' }])
     const engine = await details()

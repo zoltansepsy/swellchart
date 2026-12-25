@@ -152,7 +152,10 @@ export function roadMapList(maps: RoadMap[] = [waiting]): RoadMapList {
 export function seedRoadMaps(client: QueryClient, maps: RoadMap[] = [waiting]) {
   client.setQueryData([...queryKeys.roadMaps, 'list'], roadMapList(maps))
   for (const map of maps) {
-    if (map.active) seedAgreement(client, map, agreements.agreeing)
+    if (map.active) {
+      const first = map.active.number === 1
+      seedAgreement(client, map, first ? agreements.agreeing : agreements.secondStage)
+    }
   }
 }
 
@@ -203,6 +206,13 @@ const leader = count(1, {
   verdict: 'disagrees',
   target: { low: 126_000, high: 131_000, basis: ['(3) = 1.618 × (1)'], log_scale: true },
 })
+
+const SECOND_TARGET = {
+  low: 92_000,
+  high: 96_000,
+  basis: ['(3) = 1.618 × (1)'],
+  log_scale: true,
+}
 
 function agreementOf(timeframes: TimeframeView[], over: Partial<Agreement> = {}): Agreement {
   return {
@@ -260,6 +270,17 @@ export const agreements = {
     view('1w', { counts: 0, as_of: null }),
     view('1d', { counts: 0, as_of: null }),
   ]),
+  secondStage: agreementOf(
+    [
+      view('1w', {
+        agreeing: [{ ...leader, verdict: 'agrees', target: SECOND_TARGET }],
+        agreeing_likelihood: 0.41,
+        same_direction_likelihood: 0.41,
+      }),
+      view('1d', { leading: count(1, { verdict: 'disagrees' }) }),
+    ],
+    { stage: { number: 2, direction: 'up', low: 90_000, high: 100_000 } },
+  ),
   notAnalysed: agreementOf([], { instrument: 'ETHUSDT@binance-spot', counts_instrument: null }),
 }
 

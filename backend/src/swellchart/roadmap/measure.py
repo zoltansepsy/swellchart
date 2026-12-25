@@ -13,7 +13,9 @@ from datetime import datetime
 from itertools import pairwise
 from typing import Literal
 
+from swellchart.data.timeframes import ORDER
 from swellchart.domain import PivotKind, Timeframe
+from swellchart.roadmap.agreement import open_targets
 from swellchart.settings import PriceScale
 from swellchart.swings.model import Pivot
 from swellchart.waves import notation
@@ -47,19 +49,20 @@ class Swings:
 
 @dataclass(frozen=True, slots=True)
 class Measurement:
-    inside: tuple[Found, ...]  # nearest to the zone's middle first
+    inside: tuple[Found, ...]  # nearest to the zone's middle first, in log price
     left_out: int  # inside too, beyond MAX_INSIDE
     below: Found | None  # the nearest level under the zone
     above: Found | None  # and over it
 
 
-def target_levels(snapshots: Sequence[Snapshot]) -> list[Found]:
-    """The unreached target zones of counts (already those the app shows)."""
+def target_levels(snapshots: Sequence[Snapshot], price: float | None) -> list[Found]:
+    """The open target zones of counts (already those the app shows): not reached, or holding
+    `price`."""
     out: list[Found] = []
     for s in snapshots:
         name = f"{s.pattern.value.replace('_', ' ')} {s.direction.value}"
         where = f"{s.timeframe.value} count {s.rank}, {name}"
-        for z in s.targets[s.targets_hit :]:
+        for z in open_targets(s, price):
             basis = "; ".join(notation.basis(b, s.degree) for b in z.basis)
             scale = " on a log scale" if s.scale == "log" else ""
             out.append(Found(z.low, z.high, "target", f"{basis}{scale} ({where})"))
@@ -82,10 +85,11 @@ def _end(pivot: Pivot) -> str:
 
 
 def leg_levels(swings: Sequence[Swings]) -> list[Found]:
-    """Retracements of each level's last legs. The same price from the same leg on several levels
-    is one level, naming the timeframes."""
-    found: dict[tuple[float, str], list[str]] = {}
-    for level in swings:
+    """Retracements of each level's last legs. A leg between the same prices on the same scale is
+    one level on several swing levels: it names their timeframes and takes its dates from the
+    finest (a weekly pivot carries its week's Monday, which can be in the month before)."""
+    found: dict[tuple[float, float, float, PriceScale], tuple[str, list[str]]] = {}
+    for level in sorted(swings, key=lambda s: ORDER.index(s.timeframe)):  # finest first
         pivots = level.pivots[-(LEGS + 1) :]
         for a, b in pairwise(pivots):
             if a.price <= 0 or b.price <= 0 or a.kind is b.kind:
@@ -97,27 +101,27 @@ def leg_levels(swings: Sequence[Swings]) -> list[Found]:
             )
             log = " on a log scale" if level.scale == "log" else ""
             for ratio in RATIOS:
-                price = retracement(a.price, b.price, ratio, level.scale)
-                key = (round(price, 6), f"{ratio:g} of {leg}{log}")
-                names = found.setdefault(key, [])
+                key = (round(a.price, 6), round(b.price, 6), ratio, level.scale)
+                _, names = found.setdefault(key, (f"{ratio:g} of {leg}{log}", []))
                 if level.timeframe.value not in names:
-                    names.append(level.timeframe.value)
-    return [
-        Found(price, price, "retracement", f"{text} ({' and '.join(names)} swings)")
-        for (price, text), names in found.items()
-    ]
+                    names.insert(0, level.timeframe.value)  # coarsest first in the text
+    out: list[Found] = []
+    for (start, end, ratio, scale), (text, names) in found.items():
+        price = retracement(start, end, ratio, scale)
+        out.append(Found(price, price, "retracement", f"{text} ({' and '.join(names)} swings)"))
+    return out
 
 
 def measure(low: float | None, high: float | None, levels: Sequence[Found]) -> Measurement:
     """The levels in the zone low..high (one end may be open), and the nearest outside it."""
     bottom = -math.inf if low is None else low
     top = math.inf if high is None else high
-    ends = [v for v in (low, high) if v is not None]
-    middle = sum(ends) / len(ends)
+    ends = [math.log(v) for v in (low, high) if v is not None]
+    middle = sum(ends) / len(ends)  # in log price, as the far zones of a road map are wide
     unique = list({(f.low, f.high, f.text): f for f in levels}.values())
     inside = sorted(
         (f for f in unique if f.high >= bottom and f.low <= top),
-        key=lambda f: (abs((f.low + f.high) / 2 - middle), f.low, f.text),
+        key=lambda f: (abs((math.log(f.low) + math.log(f.high)) / 2 - middle), f.low, f.text),
     )
     under = [f for f in unique if f.high < bottom]
     over = [f for f in unique if f.low > top]

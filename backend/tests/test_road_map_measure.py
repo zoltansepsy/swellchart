@@ -19,7 +19,7 @@ from swellchart.roadmap.measure import (
     target_levels,
 )
 from swellchart.swings.model import Pivot
-from swellchart.waves.position import Zone
+from swellchart.waves.position import Zone, zones_reached
 from tests.plan_fakes import snapshot
 
 LOW = datetime(2022, 11, 21, tzinfo=UTC)
@@ -73,25 +73,46 @@ def test_only_the_last_four_legs_are_read() -> None:
     assert not any("of Jan 2020" in t for t in texts)
 
 
-def test_target_zones_say_which_count_and_leave_out_the_reached_ones() -> None:
+def test_target_zones_say_which_count_and_keep_a_reached_one_price_stands_in() -> None:
+    made = (Zone(180.0, 181.0, ("5 = 0.618 × 1",)), Zone(190.0, 195.0, ("5 = 1 × 1",)))
     s = snapshot(
         Pattern.IMPULSE,
         Direction.UP,
-        [100, 130, 115, 170, 150, 160],
+        [100, 130, 115, 170, 150, 182],
         tf=Timeframe.D1,
         degree=Degree.INTERMEDIATE,
         scale="log",
-        targets=[
-            Zone(180.0, 181.0, ("5 = 0.618 × 1",)),
-            Zone(190.0, 195.0, ("5 = 1 × 1",)),
-        ],
+        targets=made,
         rank=2,
     )
+    s = replace(s, targets_hit=zones_reached(made, 182, up=True))
+    assert s.targets_hit == 1
 
-    [found] = target_levels([replace(s, targets_hit=1)])
+    [found] = target_levels([s], 186.0)
+    held = target_levels([s], 180.5)
 
     assert (found.low, found.high, found.source) == (190.0, 195.0, "target")
     assert found.text == "(5) = 1 × (1) on a log scale (1d count 2, impulse up)"
+    assert [f.low for f in held] == [180.0, 190.0]
+
+
+def test_a_week_that_started_the_month_before_takes_the_days_month() -> None:
+    low = pivot(LOW, 15_000.0, PivotKind.LOW)
+    daily = pivot(datetime(2025, 10, 3, tzinfo=UTC), 126_000.0, PivotKind.HIGH)
+    weekly = pivot(datetime(2025, 9, 29, tzinfo=UTC), 126_000.0, PivotKind.HIGH)
+
+    levels = leg_levels(
+        [Swings(Timeframe.W1, "log", (low, weekly)), Swings(Timeframe.D1, "log", (low, daily))]
+    )
+
+    assert len(levels) == 5
+    assert all("Oct 2025 on a log scale (1w and 1d swings)" in f.text for f in levels)
+
+
+def test_wide_zones_are_ordered_by_distance_in_log_price() -> None:
+    got = measure(2_700, 20_000, [level(11_350), level(7_348), level(3_000)])
+
+    assert [f.low for f in got.inside] == [7_348, 11_350, 3_000]
 
 
 def level(low: float, high: float | None = None, text: str = "") -> Found:

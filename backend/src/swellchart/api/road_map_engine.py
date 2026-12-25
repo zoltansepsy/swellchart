@@ -65,6 +65,7 @@ SWING_LEVELS: tuple[tuple[Timeframe, Sensitivity], ...] = (
     (Timeframe.D1, Sensitivity.COARSE),
 )
 _MIN = timedelta(minutes=1)
+UNTRACKED = "An open CME gap in this zone is left out: its fill state is not tracked yet"
 
 
 class TargetOut(BaseModel):
@@ -180,9 +181,17 @@ def _timeframes(settings: AnalysisSettings) -> list[Timeframe]:
     )
 
 
-def _stale(as_of: datetime, tf: Timeframe, now: datetime) -> bool:
+def _clock(instrument: Instrument, price: PriceNow | None, now: datetime) -> datetime:
+    """The time analysis is measured against. A market with sessions (CME) is closed at times, so
+    its last closed minute; one that always trades, the present, so a stopped feed shows too."""
+    if instrument.kind is InstrumentKind.CONTINUOUS and price is not None:
+        return price.at
+    return now
+
+
+def _stale(as_of: datetime, tf: Timeframe, clock: datetime) -> bool:
     """More than one closed bar behind: a run that is just due does not count."""
-    return as_of < bucket_start(now, tf) - DURATION[tf]
+    return as_of < bucket_start(clock, tf) - DURATION[tf]
 
 
 @router.get("/road-maps/{road_map_id}/agreement")
@@ -225,6 +234,7 @@ def road_map_agreement(
     if stage is None or not series.analysed:
         return out
     tfs = _timeframes(settings)
+    clock = _clock(series.instrument, found, now)
     states = nest.states(series.instrument.id)
     current = scenarios.list_current(series.instrument.id, series.instrument.key, tfs)
 
@@ -264,7 +274,7 @@ def road_map_agreement(
             TimeframeViewOut(
                 timeframe=tf,
                 as_of=None if at is None else at.as_of,
-                stale=at is not None and _stale(at.as_of, tf, now),
+                stale=at is not None and _stale(at.as_of, tf, clock),
                 counts=view.counts,
                 agreeing=[count(v) for v in view.agreeing],
                 agreeing_likelihood=view.agreeing_likelihood,
@@ -281,9 +291,12 @@ def _gap_levels(
     settings: AnalysisSettings,
     market: MarketReader,
     gaps: GapReader,
+    low: float | None,
+    high: float | None,
 ) -> tuple[list[measure.Found], list[str]]:
     """The open primary CME gaps' fill targets: in CME prices on the CME instrument itself, else
-    as the spot equivalent at the current basis (approximate)."""
+    as the spot equivalent at the current basis (approximate). A gap whose fill state is not
+    tracked may be filled already: it is left out, and said so when it lies in low..high."""
     own = instrument.kind is InstrumentKind.CONTINUOUS
     cme = (
         [instrument]
@@ -309,7 +322,7 @@ def _gap_levels(
             limit=2000,
             offset=0,
         )
-        rows = [r for r in page.rows if r.tracked and r.filled_at is None]
+        rows = [r for r in page.rows if r.filled_at is None]
         if not rows:
             continue
         basis = 0.0
@@ -324,6 +337,11 @@ def _gap_levels(
         for r in rows:
             level = r.fill_target - basis
             if level <= 0:
+                continue
+            if not r.tracked:
+                inside = (low is None or level >= low) and (high is None or level <= high)
+                if inside and UNTRACKED not in notes:
+                    notes.append(UNTRACKED)
                 continue
             said = f"open CME gap of {r.formed_at:%d %b %Y}"
             if not own:
@@ -416,6 +434,7 @@ def zone_measure(
     notes: list[str] = []
     stale: list[StaleOut] = []
     shown: list[Snapshot] = []
+    at = _price(market, series.instrument.id)
     if series.analysed:
         tfs = _timeframes(settings)
         current = scenarios.list_current(series.instrument.id, series.instrument.key, tfs)
@@ -424,21 +443,26 @@ def zone_measure(
                 [s for s in current if s.timeframe is tf], settings.waves.shown_per_timeframe
             )
         states = nest.states(series.instrument.id)
+        clock = _clock(series.instrument, at, now)
         stale = [
             StaleOut(timeframe=tf, as_of=states[tf].as_of)
             for tf in tfs
-            if tf in states and _stale(states[tf].as_of, tf, now)
+            if tf in states and _stale(states[tf].as_of, tf, clock)
         ]
     else:
         notes.append("No wave targets: this instrument is not analysed")
     swings = _swings(series.instrument, settings, pivots, now)
     if not any(len(s.pivots) > 1 for s in swings):
         notes.append("No weekly or daily swings are stored for this instrument")
-    gap_levels, gap_notes = _gap_levels(found, instruments, settings, market, gaps)
+    gap_levels, gap_notes = _gap_levels(found, instruments, settings, market, gaps, low, high)
     result = measure.measure(
         low,
         high,
-        [*measure.target_levels(shown), *gap_levels, *measure.leg_levels(swings)],
+        [
+            *measure.target_levels(shown, None if at is None else at.price),
+            *gap_levels,
+            *measure.leg_levels(swings),
+        ],
     )
     below, above = result.below, result.above
     return ZoneMeasureOut(

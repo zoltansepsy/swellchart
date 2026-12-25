@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
@@ -28,9 +29,9 @@ from swellchart.roadmap.store import MemoryRoadMapStore, get_road_map_store
 from swellchart.swings.model import Pivot
 from swellchart.swings.store import MemoryPivotStore, get_pivot_store
 from swellchart.waves.nest_store import MemoryNestReader, get_nest_reader
-from swellchart.waves.position import Zone
+from swellchart.waves.position import Zone, zones_reached
 from swellchart.waves.store import MemoryScenarioStore, get_scenario_store
-from tests.conftest import ADMIN_ID, Headers
+from tests.conftest import ADMIN_ID, Headers, MemoryAnalysisSettingsStore
 from tests.data_fakes import BINANCE, BYBIT, CME_BTC, CME_ES, MemoryCandleStore, minute_bars
 from tests.gap_read_fakes import MemoryGapReader, gap_row
 from tests.nest_fakes import seed_set, snap
@@ -128,11 +129,16 @@ def world(
     )
 
 
-def make(client: TestClient, headers: Headers, instrument: str = KEY) -> int:
+def make(
+    client: TestClient,
+    headers: Headers,
+    instrument: str = KEY,
+    zone: tuple[float, float] = (31_000, 33_000),
+) -> int:
     body = {
         "name": "Crash",
         "instrument": instrument,
-        "stages": [{"direction": "down", "low": 31_000, "high": 33_000}],
+        "stages": [{"direction": "down", "low": zone[0], "high": zone[1]}],
     }
     response = client.post(f"/road-maps?key={uuid4()}", json=body, headers=headers)
     assert response.status_code == 201, response.text
@@ -286,6 +292,7 @@ def test_targets_gaps_and_retracements_inside_the_zone(
 
     by_source = {f["source"]: f for f in got["inside"]}
     assert set(by_source) == {"target", "gap"}
+    assert [f["source"] for f in got["inside"]].count("gap") == 1  # not the untracked one
     assert by_source["target"]["text"] == "(C) = 1 × (A) (1d count 2, zigzag down)"
     # 40,400 on CME against 40,000 spot: a basis of 400.
     assert by_source["gap"]["low"] == 32_400.0
@@ -294,7 +301,9 @@ def test_targets_gaps_and_retracements_inside_the_zone(
     )
     assert got["above"]["source"] == "retracement"
     assert got["above"]["distance_pct"] == pytest.approx(got["above"]["low"] / 33_000 - 1)
-    assert got["notes"] == []
+    assert got["notes"] == [
+        "An open CME gap in this zone is left out: its fill state is not tracked yet"
+    ]
 
 
 def test_the_cme_instrument_keeps_its_own_gap_prices(
@@ -356,3 +365,70 @@ def test_zone_measure_refuses_what_it_cannot_read(
 
 def test_zone_measure_needs_sign_in(client: TestClient, world: None) -> None:
     assert client.get("/zone-measure", params={"instrument": KEY, "low": 1}).status_code == 401
+
+
+def test_an_untracked_gap_outside_the_zone_needs_no_note(
+    client: TestClient, admin: Headers, world: None, gaps: MemoryGapReader
+) -> None:
+    gaps.rows = [gap_row(1, fill_target=50_000.0, tracked=False)]
+
+    got = measure(client, admin, instrument=CME_BTC.key, low=31_000, high=33_000)
+
+    assert got["notes"] == [
+        "No wave targets: this instrument is not analysed",
+        "No weekly or daily swings are stored for this instrument",
+    ]
+
+
+def test_a_reached_target_holding_the_price_is_measured_and_agrees(
+    client: TestClient,
+    admin: Headers,
+    market: MemoryCandleStore,
+    maps: MemoryRoadMapStore,
+    scenarios: MemoryScenarioStore,
+    pivot_store: MemoryPivotStore,
+    gaps: MemoryGapReader,
+) -> None:
+    targets = zone(39_900, 40_100)  # the price is 40,000
+    count = snap(
+        "c1",
+        Timeframe.D1,
+        Degree.MINOR,
+        FALL,
+        pattern=Pattern.ZIGZAG,
+        direction=Direction.DOWN,
+        targets=targets,
+    )
+    hit = zones_reached(targets, 40_000, up=False)
+    assert hit == 1
+    seed_set(scenarios, Timeframe.D1, [replace(count, targets_hit=hit)], AS_OF)
+
+    measured = measure(client, admin, instrument=KEY, low=39_000, high=41_000)
+    road_map_id = make(client, admin, zone=(39_000, 41_000))
+
+    assert [f["source"] for f in measured["inside"]] == ["target"]
+    assert timeframe(agreement(client, admin, road_map_id), "1d")["agreeing"][0]["target"]
+
+
+@pytest.mark.parametrize(("key", "stale"), [(CME_BTC.key, False), (KEY, True)])
+def test_a_closed_market_does_not_age_its_counts(
+    client: TestClient,
+    admin: Headers,
+    market: MemoryCandleStore,
+    maps: MemoryRoadMapStore,
+    scenarios: MemoryScenarioStore,
+    analysis_store: MemoryAnalysisSettingsStore,
+    key: str,
+    stale: bool,
+) -> None:
+    instrument = next(i for i in (BINANCE, CME_BTC) if i.key == key)
+    analysis_store.save_overrides({"waves": {"instruments": [key]}})
+    road_map_id = make(client, admin, key)
+    closed = NOW + timedelta(days=2)  # no bar since the last one
+    cast(FastAPI, client.app).dependency_overrides[get_now] = lambda: closed
+    count = snap("c1", Timeframe.H1, Degree.MINOR, FALL, instrument=instrument)
+    seed_set(scenarios, Timeframe.H1, [count], AS_OF, instrument_id=instrument.id)
+
+    h1 = timeframe(agreement(client, admin, road_map_id), "1h")
+
+    assert h1["stale"] is stale

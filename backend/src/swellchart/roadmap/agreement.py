@@ -57,14 +57,23 @@ def compared(snapshots: Sequence[Snapshot], shown: int) -> list[Snapshot]:
     )
 
 
+def open_targets(s: Snapshot, price: float | None) -> list[Zone]:
+    """The targets not reached yet, and a reached one `price` still stands in: the engine counts
+    a zone as hit as soon as price touches its near edge."""
+    held = (
+        [] if price is None else [z for z in s.targets[: s.targets_hit] if z.low <= price <= z.high]
+    )
+    return [*held, *s.targets[s.targets_hit :]]
+
+
 def nearest_target(s: Snapshot, price: float | None) -> Zone | None:
-    """Of the targets not reached yet, the one closest to `price` that holds it or lies ahead in
-    the direction of the count's move; without a price, the first not reached."""
-    unhit = s.targets[s.targets_hit :]
+    """Of the open targets, the one closest to `price` that holds it or lies ahead in the
+    direction of the count's move; without a price, the first not reached."""
+    open_ = open_targets(s, price)
     if price is None:
-        return unhit[0] if unhit else None
+        return open_[0] if open_ else None
     up = next_move(s) is Direction.UP
-    ahead = [z for z in unhit if (z.high >= price if up else z.low <= price)]
+    ahead = [z for z in open_ if (z.high >= price if up else z.low <= price)]
     return min(ahead, key=lambda z: max(z.low - price, price - z.high, 0.0), default=None)
 
 

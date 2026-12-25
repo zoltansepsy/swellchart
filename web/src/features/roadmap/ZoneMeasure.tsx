@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { ErrorState } from '@/components/ErrorState'
 import { ListSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
+import { instrumentName, useInstruments } from '@/features/instruments/instruments'
 import { useZoneMeasure } from '@/features/roadmap/engineApi'
 import { askedZoneText, levelRange } from '@/features/roadmap/engineText'
 import { formatClock } from '@/lib/format'
@@ -31,7 +32,9 @@ function Level({ level, where }: { level: LevelFound; where?: string }) {
 const percent = (fraction: number) => `${(Math.abs(fraction) * 100).toFixed(1)}%`
 
 function Result({ result }: { result: Measured }) {
-  const { inside, below, above } = result
+  const { inside, below, above, series } = result
+  const instruments = useInstruments().data ?? []
+  const found = instruments.find((i) => i.key === series)
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm font-medium">
@@ -50,6 +53,12 @@ function Result({ result }: { result: Measured }) {
           <Level level={above} where={`Nearest above, ${percent(above.distance_pct)} over`} />
         )}
       </ul>
+      {series !== result.instrument && (
+        <p className="text-sm text-muted-foreground">
+          Wave targets and swing retracements are those of {found ? instrumentName(found) : series};
+          prices can differ a little.
+        </p>
+      )}
       {result.left_out > 0 && (
         <p className="text-sm text-muted-foreground">
           {result.left_out} more, further from the middle of the zone.

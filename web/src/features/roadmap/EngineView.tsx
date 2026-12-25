@@ -89,12 +89,15 @@ function Counts({ found }: { found: Agreement }) {
 export function EngineView({ map, active }: { map: RoadMap; active: ActiveStage }) {
   const query = useAgreement(map, active)
   const stage = map.stages[active.number - 1]!
+  // The worker can move the map on between the two requests: the list catches up.
+  const found = query.data
+  const behind = found !== undefined && found.stage?.number !== active.number
   return (
     <section aria-label="Engine" className="flex flex-col gap-2 border-t pt-3">
       <h3 className="text-sm font-semibold">What the engine’s counts say</h3>
-      {query.data ? (
-        <Counts found={query.data} />
-      ) : query.isError ? (
+      {found && !behind ? (
+        <Counts found={found} />
+      ) : query.isError && !behind ? (
         <ErrorState compact error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <ListSkeleton rows={3} label="counts" />
