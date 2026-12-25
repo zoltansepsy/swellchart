@@ -113,6 +113,12 @@ class Trouble(StrEnum):
 MIN_UNREAD = timedelta(hours=1)
 
 
+def not_reading_after(every: timedelta) -> timedelta:
+    """How long without a good read means a source is not being read. What is found after such a
+    pause did not necessarily just come out."""
+    return max(MIN_UNREAD, 3 * every)
+
+
 def trouble(
     spec: SourceSpec, state: SourceState | None, newest: datetime | None, now: datetime
 ) -> Trouble | None:
@@ -120,7 +126,7 @@ def trouble(
     Not read for long also shows a worker that stopped."""
     if state is None or state.read_at is None:
         return Trouble.NEVER_READ
-    if now - state.read_at > max(MIN_UNREAD, 3 * spec.every):
+    if now - state.read_at > not_reading_after(spec.every):
         return Trouble.NOT_READING
     if newest is None or now - newest > spec.quiet_after:
         return Trouble.SILENT

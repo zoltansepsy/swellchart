@@ -5,13 +5,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import timedelta
 
+import pytest
+
 from swellchart.domain import NewsSource
 from swellchart.news.intake import MAX_VERSIONS, new_rows
 from swellchart.news.model import FeedItem, NewRow, Row
 from tests.news_fakes import NOW, item
 
 SOURCE = NewsSource.COINDESK
-HOUR = timedelta(hours=1)
+HOUR, DAY = timedelta(hours=1), timedelta(days=1)
 
 
 def stored(new: NewRow, id_: int) -> Row:
@@ -35,7 +37,11 @@ def stored(new: NewRow, id_: int) -> Row:
 
 
 def read(
-    items: Sequence[FeedItem], *known: Row, first: bool = False, at: timedelta = timedelta()
+    items: Sequence[FeedItem],
+    *known: Row,
+    first: bool = False,
+    at: timedelta = timedelta(),
+    since: timedelta = timedelta(minutes=5),
 ) -> list[NewRow]:
     by_key: dict[str, list[Row]] = {}
     for row in known:
@@ -45,7 +51,7 @@ def read(
         items,
         known=by_key,
         members=[],
-        seen_after=None if first else NOW + at - HOUR,
+        seen_after=None if first else NOW + at - since,
         received_at=NOW + at,
     )
 
@@ -60,7 +66,12 @@ def test_the_first_read_is_not_live() -> None:
 
 def test_a_later_read_is_live() -> None:
     [row] = read([item("a", published=NOW - HOUR)])
-    assert (row.live, row.seen_after, row.listed_at, row.version) == (True, NOW - HOUR, NOW, 1)
+    assert (row.live, row.seen_after, row.listed_at, row.version) == (
+        True,
+        NOW - timedelta(minutes=5),
+        NOW,
+        1,
+    )
 
 
 def test_missing_and_future_times() -> None:
@@ -87,23 +98,52 @@ def test_an_edited_title_is_a_new_version() -> None:
         NOW + HOUR,
     )
     two = stored(second, 8)
-    assert read([item("a", "First words")], one, two, at=2 * HOUR) == []  # changed back
     assert read([item("a", "Second words", summary="New", link="https://x")], one, two) == []
+    [third] = read([item("a", "First words")], one, two, at=2 * HOUR)  # changed back
+    assert (third.version, third.story_id, third.live) == (3, 7, True)
 
 
-def test_an_edit_of_a_first_read_item_is_not_live() -> None:
-    [first] = read([item("a", "First words")], first=True)
-    [second] = read([item("a", "Second words")], stored(first, 7), at=HOUR)
-    assert (second.live, second.listed_at) == (False, NOW)
+def test_an_edit_seen_between_two_reads_is_live_however_old_the_article() -> None:
+    [first] = read([item("a", "First words", published=NOW - 100 * HOUR)], first=True)
+    assert not first.live
+    [second] = read(
+        [item("a", "Second words", published=NOW - 100 * HOUR)], stored(first, 7), at=HOUR
+    )
+    assert (second.live, second.listed_at) == (True, NOW + HOUR)
 
 
-def test_versions_stop_at_the_limit() -> None:
+@pytest.mark.parametrize("pause", [2 * HOUR, 23 * HOUR, 5 * DAY])
+@pytest.mark.parametrize("published", [-HOUR, None, 100 * HOUR], ids=["recent", "none", "future"])
+def test_nothing_found_after_an_outage_is_live(
+    pause: timedelta, published: timedelta | None
+) -> None:
+    [first] = read([item("old", "Old words")], first=True)
+    at = None if published is None else NOW + published
+    rows = read(
+        [item("a", published=at), item("old", "Edited words", published=at)],
+        stored(first, 7),
+        at=pause,
+        since=pause,
+    )
+    assert [(r.live, r.listed_at <= r.received_at) for r in rows] == [(False, True)] * 2
+
+
+def test_a_read_shortly_before_is_the_limit_of_not_reading() -> None:
+    [just] = read([item("a")], since=HOUR)  # CoinDesk: an hour, more than three intervals
+    assert just.live
+    [late] = read([item("a")], since=HOUR + timedelta(seconds=1))
+    assert not late.live
+
+
+def test_versions_stop_at_the_limit(caplog: pytest.LogCaptureFixture) -> None:
     [first] = read([item("a", "Title 1")])
     versions = [stored(first, 1)]
     for n in range(2, MAX_VERSIONS + 1):
         [new] = read([item("a", f"Title {n}")], *versions)
         versions.append(stored(new, n))
     assert read([item("a", "One more")], *versions) == []
+    assert caplog.text.count("an item has 20 versions") == 1
+    assert "Title 20" not in caplog.text
 
 
 def test_the_same_key_twice_counts_once() -> None:
