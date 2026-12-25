@@ -100,6 +100,8 @@ def wants(
             return s.position_no_stop and (not other or s.position_no_stop_other_symbols)
         case AlertType.POSITION_NEAR_LIQUIDATION:
             return s.position_near_liquidation
+        case AlertType.ROAD_MAP_ZONE | AlertType.ROAD_MAP_STAGE_DONE | AlertType.ROAD_MAP_CANCELLED:
+            return s.road_map
 
 
 def make_draft(
@@ -458,12 +460,48 @@ def _account_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
     ]
 
 
+# The payload's kind, the alert's type, and what it says happened.
+_ROAD_MAP_KINDS = {
+    "entered": (AlertType.ROAD_MAP_ZONE, "Reached"),
+    "stage_done": (AlertType.ROAD_MAP_STAGE_DONE, "Done"),
+    "completed": (AlertType.ROAD_MAP_STAGE_DONE, "Done"),
+    "cancelled": (AlertType.ROAD_MAP_CANCELLED, "Cancelled"),
+}
+
+
+def _road_map_alerts(e: FeedEvent, ctx: RouteContext) -> list[_Alert]:
+    """A member's own road map: only ever that member. "changed" rows say nothing."""
+    p = e.payload
+    kind = str(p.get("kind"))
+    market = ctx.by_key.get(str(p.get("instrument")))
+    if e.user_id is None or market is None or kind not in _ROAD_MAP_KINDS:
+        return []
+    alert_type, verb = _ROAD_MAP_KINDS[kind]
+    map_id = int(p["road_map_id"])
+    users = frozenset({e.user_id})
+    text = messages.road_map(kind, p, market)
+    at = datetime.fromisoformat(str(p["at"]))
+    return [
+        _Alert(
+            alert_type,
+            # The transition: alert_road_map_once_idx allows each once.
+            f"road_map:{map_id}:{int(p['stage'])}:{kind}:{int(p['visit'])}",
+            _happened(ctx, users, text, verb, at, e.ts),
+            messages.screen_link(ctx.web_url, "/road-maps", road_map=str(map_id)),
+            str(map_id),
+            (market.id,),
+            users,
+        )
+    ]
+
+
 _ROUTES = {
     EventType.PLAN: _plan_alerts,
     EventType.SCENARIO: _scenario_alerts,
     EventType.GAP: _gap_alerts,
     EventType.HEALTH: _health_alerts,
     EventType.ACCOUNT: _account_alerts,
+    EventType.ROAD_MAP: _road_map_alerts,
 }
 
 # Sent in quiet hours too, and without settings that validate.

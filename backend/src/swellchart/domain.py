@@ -287,6 +287,17 @@ class AlertType(StrEnum):  # alert.type
     ACCOUNT_MARGIN_MODE = "account_margin_mode"
     POSITION_NO_STOP = "position_no_stop"
     POSITION_NEAR_LIQUIDATION = "position_near_liquidation"
+    ROAD_MAP_ZONE = "road_map_zone"  # a stage's zone was reached (#105)
+    ROAD_MAP_STAGE_DONE = "road_map_stage_done"  # the last one says the whole map is done
+    ROAD_MAP_CANCELLED = "road_map_cancelled"
+
+
+# One per transition and member: the unique index alert_road_map_once_idx.
+ROAD_MAP_ALERTS = (
+    AlertType.ROAD_MAP_ZONE,
+    AlertType.ROAD_MAP_STAGE_DONE,
+    AlertType.ROAD_MAP_CANCELLED,
+)
 
 
 class AlertStatus(StrEnum):  # alert.status

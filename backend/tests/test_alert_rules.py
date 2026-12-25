@@ -15,6 +15,8 @@ from swellchart.alerts.model import FEED_STALE_GRACE, UNHELD_ALERTS, FeedEvent, 
 from swellchart.alerts.rules import RouteContext, drafts_for_events
 from swellchart.data.frame import Instrument
 from swellchart.domain import AccountReason, AlertType, EventType, PlanStatus
+from swellchart.roadmap import text as road_map_text
+from swellchart.roadmap.model import Crossed, Transition, TransitionKind
 from tests.alert_fakes import (
     NOW,
     context,
@@ -31,6 +33,7 @@ from tests.alert_fakes import (
 )
 from tests.conftest import ADMIN_ID, TRADER_ID
 from tests.data_fakes import BINANCE, BYBIT, CME_BTC
+from tests.road_map_fakes import OWNER_STAGES
 
 OTHER = uuid4()
 LATE = timedelta(hours=8)
@@ -504,3 +507,126 @@ def test_near_liquidation_ignores_quiet_hours_but_obeys_its_switch() -> None:
     assert not d.held
     off = account_context(**ALWAYS_ON, position_near_liquidation=False)
     assert drafts_for_events([e], off) == []
+
+
+# Road maps ---------------------------------------------------------------------------------------
+
+
+def road_map_event(
+    kind: TransitionKind,
+    *,
+    stage: int = 0,
+    price: float = 32_990.0,
+    level: float = 33_000.0,
+    extreme: float | None = None,
+    crossed: Crossed | None = None,
+    visit: int = 1,
+    at: datetime = NOW,
+    name: str = "Crash and recovery",
+) -> FeedEvent:
+    t = Transition(kind, stage, at, price, visit, level, extreme, crossed)
+    payload = road_map_text.payload(5, name, OWNER_STAGES, BINANCE.key, 0.01, t)
+    return event(1, EventType.ROAD_MAP, payload, user_id=TRADER_ID)
+
+
+@pytest.mark.parametrize(
+    ("e", "alert_type", "key", "said"),
+    [
+        (
+            road_map_event("entered", extreme=32_990.0),
+            AlertType.ROAD_MAP_ZONE,
+            "road_map:5:1:entered:1",
+            [
+                "Road map: zone reached · BTCUSDT · Binance spot",
+                "“Crash and recovery”, stage 1 of 4: down to 31,000–33,000.",
+                "Price reached 32,990.",
+                "Reached 13:00 UTC.",
+            ],
+        ),
+        (
+            road_map_event("stage_done", price=34_600.0, extreme=31_420.0, level=34_562.0),
+            AlertType.ROAD_MAP_STAGE_DONE,
+            "road_map:5:1:stage_done:1",
+            [
+                "stage 1 of 4 is done. Price turned back from 31,420 and closed at 34,600.",
+                "Now stage 2: up to 90,000–100,000.",
+                "Done 13:00 UTC.",
+            ],
+        ),
+        (
+            road_map_event("completed", stage=3, price=180_000.0, extreme=201_000.0, visit=4),
+            AlertType.ROAD_MAP_STAGE_DONE,
+            "road_map:5:4:completed:4",
+            ["stage 4 of 4 is done, and so is the road map."],
+        ),
+        (
+            road_map_event(
+                "cancelled",
+                price=64_700.0,
+                level=64_603.12,
+                crossed=Crossed("above", 64_603.12, own=True),
+            ),
+            AlertType.ROAD_MAP_CANCELLED,
+            "road_map:5:1:cancelled:1",
+            ["price went above 64,603.12 (your level), to 64,700.", "Follow again"],
+        ),
+        (
+            road_map_event(
+                "cancelled",
+                stage=1,
+                price=30_900.0,
+                level=31_000.0,
+                visit=2,
+                crossed=Crossed("below", 31_000.0, own=False),
+            ),
+            AlertType.ROAD_MAP_CANCELLED,
+            "road_map:5:2:cancelled:2",
+            ["price went below 31,000 (from the stage before), to 30,900."],
+        ),
+    ],
+)
+def test_each_road_map_transition_alerts_its_member_only(
+    e: FeedEvent, alert_type: AlertType, key: str, said: list[str]
+) -> None:
+    ctx = context(
+        [recipient(), recipient(ADMIN_ID, admin=True)],
+        followers=followers((BINANCE.id, ADMIN_ID), (BINANCE.id, TRADER_ID)),
+    )
+    [d] = drafts_for_events([e], ctx)
+    assert (d.user_id, d.type, d.dedupe_key) == (TRADER_ID, alert_type, key)
+    assert (d.ref_id, d.feeds) == ("5", (BINANCE.id,))
+    assert d.link == "http://app.test/road-maps?road_map=5"
+    for text in said:
+        assert text in d.message
+
+
+def test_road_map_alerts_have_one_switch_and_are_held_in_quiet_hours() -> None:
+    events = [
+        road_map_event("entered"),
+        road_map_event("stage_done", extreme=31_420.0),
+        road_map_event("cancelled", crossed=Crossed("above", 64_603.12, own=True)),
+    ]
+    assert drafts_for_events(events, context([recipient(road_map=False)])) == []
+    held = drafts_for_events(events, context([recipient(quiet_hours=("12:00", "14:00"))]))
+    assert [d.held for d in held] == [True, True, True]
+
+
+def test_a_road_map_alert_read_late_says_so_and_escapes_the_name() -> None:
+    e = road_map_event("entered", at=NOW - LATE, name="<b>A & B</b>")
+    [d] = drafts_for_events([e], context([recipient()]))
+    assert "found about 8 h later: the data arrived late." in d.message
+    assert "&lt;b&gt;A &amp; B&lt;/b&gt;" in d.message
+
+
+def test_what_makes_no_road_map_alert() -> None:
+    ctx = context([recipient()])
+    real = road_map_event("entered")
+    for e in (
+        event(1, EventType.ROAD_MAP, road_map_text.changed(5), user_id=TRADER_ID),
+        replace(real, payload={**real.payload, "kind": "moved"}),
+        replace(real, payload={**real.payload, "instrument": "GONE@nowhere-spot"}),
+        replace(real, payload={"kind": "entered"}),
+        replace(real, user_id=None),
+        replace(real, user_id=OTHER),  # no chat: and the trader is not told instead
+    ):
+        assert drafts_for_events([e], ctx) == []

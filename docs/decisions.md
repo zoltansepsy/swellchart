@@ -3,6 +3,20 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · Road maps, part 2: Telegram alerts (#105)
+
+- **Three alert types, one switch** (`alerts.road_map`, on by default): zone reached, stage done (the last stage says
+  the whole map is done) and cancelled. Only the map's owner gets them. Changes made by hand are not sent.
+- **Not urgent:** held in quiet hours. A map follows a plan of years, so a night's wait costs nothing.
+- **Through the alert engine,** from the `road_map` event alone: its payload holds all the text needs. Bars read hours
+  late (CME) say so, as other alerts do.
+- **Once per transition, also in the database:** the key names map, stage, kind and visit, and the unique index
+  `alert_road_map_once_idx` allows each once per member, whatever the repeat window says.
+- **A refused write is logged by kind and constraint only** (every alert type, not just these): the database's message
+  can quote the row, with the alert's text.
+- **Deploy order:** the migration before the worker. Without it a road map alert cannot be stored; it is retried until
+  its event is an hour old, then dropped.
+
 ## 2026-12-25 · Counts move on when their wave has ended (#104, part 1)
 
 - **Stale counts led because the finished ones were thrown away.** A complete count was dropped one pivot after the one that

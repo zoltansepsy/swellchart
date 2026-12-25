@@ -5,37 +5,18 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from swellchart.alerts.messages import format_price
+from swellchart.alerts.messages import price_text, stage_heading, zone_text
 from swellchart.roadmap.model import Stage, Transition
-
-
-def price_text(price: float, tick: float) -> str:
-    """As many decimals as the tick has, without trailing zeros: 31,000 and 126,199.63."""
-    text = format_price(price, tick)
-    return text.rstrip("0").rstrip(".") if "." in text else text
-
-
-def zone_text(stage: Stage, tick: float) -> str:
-    if stage.low is not None and stage.high is not None:
-        return f"{price_text(stage.low, tick)}–{price_text(stage.high, tick)}"
-    if stage.low is not None:
-        return f"above {price_text(stage.low, tick)}"
-    assert stage.high is not None  # noqa: S101 - a stage has its near edge
-    return f"below {price_text(stage.high, tick)}"
-
-
-def _heading(stage: Stage, tick: float) -> str:
-    """ "down to 31,000–33,000"; an open-ended zone is "up, above 126,199.63"."""
-    joined = ", " if stage.low is None or stage.high is None else " to "
-    return f"{stage.direction.value}{joined}{zone_text(stage, tick)}"
 
 
 def summary(name: str, stages: Sequence[Stage], tick: float, t: Transition) -> str:
     number, stage = t.stage + 1, stages[t.stage]
     if t.kind == "entered":
-        said = f"stage {number} reached, {zone_text(stage, tick)}"
+        said = f"stage {number} reached, {zone_text(stage.low, stage.high, tick)}"
     elif t.kind == "stage_done":
-        said = f"stage {number} done, now stage {number + 1}, {_heading(stages[number], tick)}"
+        after = stages[number]
+        heading = stage_heading(after.direction.value, after.low, after.high, tick)
+        said = f"stage {number} done, now stage {number + 1}, {heading}"
     elif t.kind == "completed":
         said = "all stages done"
     else:

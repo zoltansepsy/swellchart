@@ -115,24 +115,29 @@ class AlertEngine:
             return len(ids), self._store.commit_events(ids, drafts, now)
         except _AWAY:
             raise
-        except DatabaseError:
+        except DatabaseError as exc:
             if not self._failing.intersection(ids):
-                log.exception("alerts: a batch could not be stored, storing its events one by one")
+                log.error(
+                    "alerts: a batch could not be stored, storing its events one by one: %s",
+                    _why(exc),
+                )
         handled = alerts = suppressed = held = 0
         for event_id in ids:
             mine = [d for d in drafts if d.event_id == event_id]
             try:
                 try:
                     result = self._store.commit_events([event_id], mine, now)
-                except DataError:
-                    log.exception("alerts: event %s makes no storable alert", event_id)
+                except DataError as exc:
+                    log.error("alerts: event %s makes no storable alert: %s", event_id, _why(exc))
                     result = self._store.commit_events([event_id], [], now)
             except _AWAY:
                 raise
-            except DatabaseError:
+            except DatabaseError as exc:
                 if event_id not in self._failing:
                     self._failing.add(event_id)
-                    log.exception("alerts: event %s could not be stored, will retry", event_id)
+                    log.error(
+                        "alerts: event %s could not be stored, will retry: %s", event_id, _why(exc)
+                    )
                 continue
             handled += 1
             alerts += result.alerts
@@ -216,7 +221,7 @@ class AlertEngine:
                 candidates |= audience(str(e.payload.get("instrument")), context)
             elif e.type is EventType.HEALTH:
                 candidates |= admins
-            elif e.type is EventType.ACCOUNT and e.user_id is not None:
+            elif e.type in (EventType.ACCOUNT, EventType.ROAD_MAP) and e.user_id is not None:
                 candidates.add(e.user_id)
         context = replace(context, recipients=self._store.recipients(candidates))
         return readable, context, later
@@ -249,6 +254,13 @@ class AlertEngine:
         subject = e.payload.get("scenario_id")
         if isinstance(subject, str) and subject not in scenario_events:
             scenario_events[subject] = self._scenarios.events(subject, SCENARIO_EVENTS)
+
+
+def _why(exc: DatabaseError) -> str:
+    """The kind of error and the constraint it names. Never its message: that can quote the row,
+    with the alert's text in it."""
+    constraint = exc.diag.constraint_name
+    return f"{type(exc).__name__} ({constraint})" if constraint else type(exc).__name__
 
 
 def _too_old(e: FeedEvent, now: datetime) -> bool:

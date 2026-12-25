@@ -525,7 +525,7 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 | Price within 1% of an open BTC primary gap | On; re-arms only after price moves 2% away |
 | Worker heartbeat missed for 10 minutes, or a feed stale for more than two bars | Always on; ignores quiet hours |
 
-After v1, the Bybit account sync adds position and key alerts (see Bybit account sync). Deduplicate identical alerts within 30 minutes, per user. Each alert links to the relevant screen. Alerts go to each user's own Telegram chat: plan, entry-zone and (after v1) position alerts only to the plan's or account's user; scenario, target and gap alerts to every user who follows the instrument. Alert rules, quiet hours and the time zone are per user. The heartbeat alert goes to admins.
+After v1, the Bybit account sync adds position and key alerts (see Bybit account sync), and road maps add their own (see Road maps). Deduplicate identical alerts within 30 minutes, per user. Each alert links to the relevant screen. Alerts go to each user's own Telegram chat: plan, entry-zone and (after v1) position alerts only to the plan's or account's user; scenario, target and gap alerts to every user who follows the instrument. Alert rules, quiet hours and the time zone are per user. The heartbeat alert goes to admins.
 
 The worker pings an external dead-man’s-switch service (for example Healthchecks.io) every minute. If the pings stop, that service sends the heartbeat alert to Telegram, so a crashed worker cannot silence its own warning.
 
@@ -754,9 +754,10 @@ A road map is a user's own big-picture scenario on one instrument: up to 12 stag
 - **Exactly once:** the state, the last bar looked at and the `road_map` events are written in one transaction.
 - **By hand** the user can mark a stage done, step back and follow a cancelled map again.
 - **On the chart** the map is drawn on its own market on 4h, 1d and 1w (not in the grid or replay); other charts of the coin link to it. A "Whole map" view fits every zone, and the price scale can be switched to logarithmic.
+- **Alerts:** the user is told on Telegram when a stage's zone is reached, when a stage is done (the last one: the whole map) and when the map is cancelled. One switch for the three, held in quiet hours, one alert per transition (a unique index). Changes made by hand are not sent.
 - **Limits:** 20 road maps a user.
 
-Telegram alerts and a comparison with the engine's counts are not built yet.
+A comparison with the engine's counts is not built yet.
 
 ## Milestones
 

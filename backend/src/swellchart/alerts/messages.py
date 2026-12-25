@@ -3,11 +3,12 @@ summaries, links to the screens and the joining of several alerts into one messa
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from html import escape
+from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -60,6 +61,28 @@ def format_price(x: float, tick: float) -> str:
     exponent = Decimal(str(tick)).normalize().as_tuple().exponent
     decimals = max(0, -exponent) if isinstance(exponent, int) else 2
     return f"{x:,.{decimals}f}"
+
+
+def price_text(price: float, tick: float) -> str:
+    """As many decimals as the tick has, without trailing zeros: 31,000 and 126,199.63."""
+    text = format_price(price, tick)
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def zone_text(low: float | None, high: float | None, tick: float) -> str:
+    """A road map's zone; one end may be open."""
+    if low is not None and high is not None:
+        return f"{price_text(low, tick)}–{price_text(high, tick)}"
+    if low is not None:
+        return f"above {price_text(low, tick)}"
+    assert high is not None  # noqa: S101 - a zone has its near edge
+    return f"below {price_text(high, tick)}"
+
+
+def stage_heading(direction: str, low: float | None, high: float | None, tick: float) -> str:
+    """ "down to 31,000–33,000"; an open-ended zone is "up, above 126,199.63"."""
+    joined = ", " if low is None or high is None else " to "
+    return f"{direction}{joined}{zone_text(low, high, tick)}"
 
 
 def local_time(at: datetime, tz: ZoneInfo) -> str:
@@ -354,6 +377,50 @@ def near_liquidation(symbol: str, side: Side, *, mark: str, liq: str, tick: floa
         f"Near liquidation · {symbol}",
         f"Your {_side(side)} {symbol} position: mark price {price(mark)} is {away:.1%} from the "
         f"liquidation price {price(liq)}.",
+    )
+
+
+# Road maps ---------------------------------------------------------------------------------------
+
+
+def road_map(kind: str, p: Mapping[str, Any], market: Instrument) -> Text:
+    """A road map's transition, from its event's payload alone."""
+    tick = market.tick_size
+
+    def price(value: object) -> str:
+        return price_text(float(str(value)), tick)
+
+    def zone(stage: Mapping[str, Any]) -> str:
+        return stage_heading(str(stage["direction"]), stage["low"], stage["high"], tick)
+
+    stage, stages = int(p["stage"]), int(p["stages"])
+    where = f"“{p['name']}”, stage {stage} of {stages}"
+    at = instrument_name(market)
+    if kind == "entered":
+        return _text(
+            f"Road map: zone reached · {at}",
+            f"{where}: {zone(p)}.",
+            f"Price reached {price(p['price'])}.",
+        )
+    turned = f"Price turned back from {price(p['extreme'])} and closed at {price(p['price'])}."
+    if kind == "stage_done":
+        following = p["next"]
+        return _text(
+            f"Road map: stage done · {at}",
+            f"{where} is done. {turned}",
+            f"Now stage {stage + 1}: {zone(following)}." if following else "",
+        )
+    if kind == "completed":
+        return _text(
+            f"Road map: all stages done · {at}",
+            f"{where} is done, and so is the road map. {turned}",
+        )
+    way = "above" if float(p["price"]) > float(p["level"]) else "below"
+    whose = "your level" if p["own"] else "from the stage before"
+    return _text(
+        f"Road map cancelled · {at}",
+        f"{where}: price went {way} {price(p['level'])} ({whose}), to {price(p['price'])}.",
+        "It is not followed until you choose Follow again.",
     )
 
 

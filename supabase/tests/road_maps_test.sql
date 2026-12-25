@@ -1,7 +1,7 @@
 -- Road maps: what the database itself guarantees (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(34);
 
 insert into auth.users (id, instance_id, aud, role, email, encrypted_password) values
   ('a1111111-1111-4111-8111-111111111111', '00000000-0000-0000-0000-000000000000',
@@ -97,6 +97,17 @@ select throws_ok(pg_temp.stage(3, 'direction, zone_low', $$'up', 1$$, 'b2222222-
 select throws_ok(
   $$insert into event (type, ref_id, payload) values ('road_map', '1', '{}')$$,
   '23514', null, 'a road map event needs a member');
+
+-- Alerts --------------------------------------------------------------------------------------
+
+create function pg_temp.told(kind text, key text) returns text language sql as $f$
+  select format('insert into alert (user_id, type, dedupe_key, summary, message) values '
+    '(%L, %L, %L, ''s'', ''m'')', 'a1111111-1111-4111-8111-111111111111', kind, key);
+$f$;
+select lives_ok(pg_temp.told('road_map_zone', 'road_map:1:1:entered:1'), 'a road map alert is stored');
+select throws_ok(pg_temp.told('road_map_zone', 'road_map:1:1:entered:1'), '23505', null,
+  'the same transition is not stored twice');
+select lives_ok(pg_temp.told('road_map_zone', 'road_map:1:1:entered:2'), 'a second visit is another one');
 
 -- Cascades ------------------------------------------------------------------------------------
 

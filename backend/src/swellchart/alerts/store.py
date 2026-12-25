@@ -310,8 +310,9 @@ def _insert_drafts(
             "reason, event_id, summary, message, link, feed_instrument_ids, deliver_after, "
             "held_until) "
             "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::bigint[], %s, %s) "
-            "on conflict (event_id, user_id, dedupe_key) where event_id is not null do nothing "
-            "returning id",
+            # Nothing for an alert stored before: the same event, member and key, or a road map
+            # transition the member was told of (alert_road_map_once_idx).
+            "on conflict do nothing returning id",
             [
                 d.user_id,
                 d.type.value,
