@@ -21,6 +21,7 @@ import {
   priceRange,
   spotLabel,
 } from '@/features/plans/format'
+import { notEnded } from '@/features/plans/filters'
 import { lineView } from '@/features/plans/line'
 import {
   CounterTrendBadge,
@@ -182,7 +183,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
         </Button>
       </div>
 
-      {scenario.calibrated && ['proposed', 'armed', 'taken'].includes(plan.status) && (
+      {scenario.calibrated && notEnded(plan.status) && (
         <p className="text-xs text-muted-foreground">
           <CalibratedText figure={scenario.calibrated} />
         </p>
@@ -307,7 +308,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
         </dl>
       </div>
 
-      {['proposed', 'armed', 'taken'].includes(plan.status) && <ReleaseWarning />}
+      {notEnded(plan.status) && <ReleaseWarning />}
       <PlanWarnings plan={plan} />
 
       <PlanTrendNote plan={plan} />

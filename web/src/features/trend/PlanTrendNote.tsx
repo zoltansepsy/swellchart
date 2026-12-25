@@ -1,5 +1,6 @@
 import { TriangleAlert } from 'lucide-react'
 
+import { notEnded } from '@/features/plans/filters'
 import { useTrendHistory } from '@/features/trend/api'
 import { isBitcoinKey, isFlat, runAt } from '@/features/trend/text'
 import type { Plan } from '@/lib/plans'
@@ -21,10 +22,11 @@ function Note({ asOf }: { asOf: string }) {
 }
 
 /**
- * One line on a long Bitcoin plan made on a day the filter is flat. The history is as computed now,
+ * One line on a long Bitcoin plan that has not ended, made on a day the filter is flat. The history is as computed now,
  * so it does not claim what the filter showed then.
  */
 export function PlanTrendNote({ plan }: { plan: Plan }) {
-  if (plan.side !== 'long' || !isBitcoinKey(plan.analysis_instrument)) return null
+  if (!notEnded(plan.status) || plan.side !== 'long' || !isBitcoinKey(plan.analysis_instrument))
+    return null
   return <Note asOf={plan.as_of} />
 }

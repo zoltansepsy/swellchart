@@ -28,7 +28,7 @@ for (const name of STORIES) {
 }
 
 // The strip under the price.
-for (const name of ['daily', 'weekly'] as const) {
+for (const name of ['daily', 'weekly', 'daily-with-releases'] as const) {
   const story = `chart-trend-filter--${name}`
   for (const viewport of SIZES) {
     for (const theme of THEMES) {

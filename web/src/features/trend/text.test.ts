@@ -45,8 +45,8 @@ describe('runAt', () => {
 
   it('gives nothing before the first run or well past the newest close', () => {
     expect(size('2026-11-30T23:59:59Z')).toBeNull()
-    expect(size('2026-12-26T00:00:00Z')).toBe(0.62)
-    expect(size('2026-12-26T00:00:01Z')).toBeNull()
+    expect(size('2026-12-25T23:59:59Z')).toBe(0.62)
+    expect(size('2026-12-26T00:00:00Z')).toBeNull()
     expect(
       runAt({ ...flatWhenPlanned, through: null, runs: [] }, '2026-12-23T00:00:00Z'),
     ).toBeNull()

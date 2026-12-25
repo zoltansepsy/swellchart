@@ -32,12 +32,12 @@ export const isBitcoinKey = (key: string) => baseSymbol(key.split('@')[0]!) === 
 const DAY_MS = 86_400_000
 
 /**
- * The run in force at a time: null before the first one, or more than a day after the newest daily
- * close the history reaches.
+ * The run in force at a time: null before the first one, and from a day after the newest daily close
+ * the history reaches, when the next day's state is due.
  */
 export function runAt(history: TrendHistory, iso: string): TrendRun | null {
   const at = Date.parse(iso)
-  if (!history.through || at > Date.parse(history.through) + DAY_MS) return null
+  if (!history.through || at >= Date.parse(history.through) + DAY_MS) return null
   return history.runs.findLast((run) => Date.parse(run.known_from) <= at) ?? null
 }
 
@@ -51,7 +51,7 @@ export function explanation(data: TrendFilter): string[] {
   return [
     `Once a day it compares Bitstamp’s latest daily close with the closes ${list(data.look_back_days)} days earlier. The more of them it is above, the higher the score. When price has swung more than usual, the limit is lowered.`,
     'The size limit is the largest long position the filter allows, as a share of your account and without leverage. Flat means: stand aside on the long side. It says nothing about shorts and does not predict price.',
-    'The strip under the daily and weekly chart shows the trend score’s history, as computed now: a thin line is flat, a low bar is half, a high bar is full.',
+    'The strip under the daily and weekly chart shows the trend score’s history, as computed now: a thin line is flat, a low bar is half, a high bar is full. A weekly bar shows the state at its end.',
     'It does not change your wave counts, plans or sizes.',
   ]
 }

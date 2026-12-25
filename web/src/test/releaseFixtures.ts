@@ -56,3 +56,19 @@ export const neverReadReleases: Releases = {
   releases: [],
   sources: EVENTS.map((event) => ({ event, read_at: null, out_of_date: 'never_read' as const })),
 }
+
+/** As close together as the three real calendars are, back over the last months of the chart. */
+export const denseReleases: Releases = {
+  ...quietReleases,
+  releases: [
+    ...['07-03', '08-07', '09-04', '10-02', '11-06', '12-04'].map((d) =>
+      release('jobs_report', `2026-${d}T13:30:00Z`),
+    ),
+    ...['07-14', '08-12', '09-10', '10-14', '11-12', '12-10'].map((d) =>
+      release('cpi', `2026-${d}T13:30:00Z`),
+    ),
+    ...['07-29', '09-16', '10-28', '12-09'].map((d) =>
+      release('fomc_statement', `2026-${d}T19:00:00Z`),
+    ),
+  ].sort((a, b) => a.ts.localeCompare(b.ts)),
+}

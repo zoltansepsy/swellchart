@@ -8,6 +8,7 @@ import type {
 
 import type { ChartColors } from '@/features/chart/colors'
 import type { ChartController } from '@/features/chart/controller'
+import { STRIP_GAP, STRIP_MAX_HEIGHT } from '@/features/chart/overlays/bottomBand'
 import { ViewKey } from '@/features/gaps/chart/viewKey'
 import type { StripLevel, StripSpan } from '@/features/trend/chart/strip'
 
@@ -17,11 +18,8 @@ type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 const LOOK = {
   flat: { height: 2, tone: 'muted', alpha: 0.6 },
   half: { height: 4, tone: 'accent', alpha: 0.55 },
-  full: { height: 7, tone: 'accent', alpha: 0.9 },
+  full: { height: STRIP_MAX_HEIGHT, tone: 'accent', alpha: 0.9 },
 } as const
-
-/** Kept free under the strip. */
-const BOTTOM = 2
 
 interface Block {
   left: number
@@ -114,7 +112,7 @@ export class TrendStripPrimitive implements ISeriesPrimitive<Time> {
         for (const { left, right, level } of this.blocks) {
           const { height, tone, alpha } = LOOK[level]
           context.fillStyle = colors.tone(tone, alpha)
-          context.fillRect(left, mediaSize.height - BOTTOM - height, right - left, height)
+          context.fillRect(left, mediaSize.height - STRIP_GAP - height, right - left, height)
         }
       })
     },

@@ -43,6 +43,16 @@ describe('PlanTrendNote', () => {
     )
   })
 
+  it.each(['proposed', 'armed', 'taken'] as const)('shows on a %s plan', (status) => {
+    show(fixturePlan({ status }))
+    expect(line()).toBeInTheDocument()
+  })
+
+  it.each(['dismissed', 'expired', 'closed'] as const)('says nothing on a %s plan', (status) => {
+    show(fixturePlan({ status }))
+    expect(line()).not.toBeInTheDocument()
+  })
+
   it.each([
     ['the filter was up', fixturePlan({ as_of: '2026-12-23T01:00:00Z' })],
     ['the plan is a short', fixtureShortPlan()],

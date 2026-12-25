@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ReleasePrimitive } from '@/features/context/chart/ReleasePrimitive'
 import type { StripSpan } from '@/features/trend/chart/strip'
 import { TrendStripPrimitive } from '@/features/trend/chart/TrendStripPrimitive'
 import { fixtureBars } from '@/test/candles'
@@ -59,6 +60,22 @@ describe('TrendStripPrimitive', () => {
     )
     expect(rest).toEqual([])
     expect(all![0]! + all![2]!).toBeCloseTo(chart.controller.logicalToX(59.5)!)
+  })
+
+  it('lies under the release names', () => {
+    // As tall as the area `drawnBy` gives the strip.
+    vi.spyOn(chart.controller.chart, 'paneSize').mockReturnValue({ width: 800, height: 600 })
+    const releases = new ReleasePrimitive({
+      timeToLogical: (t) => chart.controller.timeToLogical(t),
+      logicalToX: (i) => chart.controller.logicalToX(i),
+    })
+    releases.applyColors(chart.context.colors)
+    chart.controller.candles.attachPrimitive(releases)
+    releases.setMarks([{ time: time(45), label: 'CPI', state: 'past' }])
+    const [label] = drawnBy(releases).filter(([method]) => method === 'fillRect')
+    const [bar] = rects(strip([{ from: time(30), to: time(59), level: 'full' }]))
+    const labelBottom = label![2]! + label![4]!
+    expect(labelBottom).toBeLessThan(bar![1]!)
   })
 
   it('computes nothing again for the same view', () => {

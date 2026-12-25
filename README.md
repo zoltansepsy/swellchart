@@ -171,7 +171,7 @@ A size limit for the long side of Bitcoin, worked out once a day from Bitstamp B
 (a trend score over four look-backs, lowered when price swings a lot). It is risk control: it changes
 no plan or size. It is shown by the chart header and on the Plans screen, as a strip under the daily
 and weekly chart (switch "Trend filter" in the chart overlays; a thin line is flat, a low bar half, a
-high bar full), and on long plans: one line when the filter is flat for the day the plan was made, and
+high bar full), and on long plans: one line on a plan that has not ended when the filter is flat for the day the plan was made, and
 today's size limit by the suggested size. The past values are as computed now, so a changed setting or
 a corrected candle changes them. A changed limit sends a
 Telegram alert (Settings → Alerts → Trend filter). The worker's `trend_filter` job reads the missing

@@ -782,7 +782,7 @@ One size limit for the long side of Bitcoin, from 0 to 100% of the account witho
 - **Job:** the worker reads the missing Bitstamp daily candles from 00:01:30 UTC, tries again every 5 minutes, and computes the whole history again when a candle or a setting changed. The first history comes from `swellchart-data backfill`.
 - **Shown** by the chart header of Bitcoin charts and on the Plans screen; out of date when the newest close is more than a day and two hours old.
 - **Strip:** under the daily and weekly Bitcoin chart, three heights (flat, half, full score), switched off in the chart overlays. A daily bar shows what was known when it opened, a weekly bar what was in force at its last day.
-- **On long plans:** one line when the filter is flat for the day the plan was made, and on proposed and armed plans today's size limit next to the plan's share of the equity (not when out of date). The plan, its size and its likelihood are unchanged.
+- **On long plans:** one line on a proposed, armed or taken plan when the filter is flat for the day it was made, and on proposed and armed plans today's size limit next to the plan's share of the equity (not when out of date). The plan, its size and its likelihood are unchanged.
 - **Past values** are as computed now, not as shown then: a changed setting or a corrected candle rewrites them.
 - **Alerts:** one Telegram alert, at most one a day, when the published limit changes, to the followers of the BTC wave series or the plan instrument. One switch, held in quiet hours.
 
