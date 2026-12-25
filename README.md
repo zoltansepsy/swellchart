@@ -179,11 +179,12 @@ cd backend
 uv run swellchart-data news check --titles    # ask each source once and show the labels (no database)
 uv run swellchart-data news status            # last read, newest headline, trouble and next try per source
 uv run swellchart-data news export --out news.parquet --start 2026-12-01    # or .csv; read-only
+uv run swellchart-data news relabel --dry-run    # after the rules changed: labels only, then without --dry-run
 ```
 
 **Adding a source:** first check that its terms allow this use. Then add it to `NewsSource` (`domain.py`), in a new
-migration to the two source checks, and to `NAMES` and `SOURCES` (`news/sources.py`; an official publisher also to
-`OFFICIAL` in `news/model.py`). **Removing one:** delete its line in `SOURCES`; what it sent stays stored and shown.
+migration to the two source checks, and to `NAMES` and `SOURCES` (`news/sources.py`; `crypto_site=True` for a crypto news
+site; an official publisher also to `OFFICIAL` in `news/model.py`). **Removing one:** delete its line in `SOURCES`; what it sent stays stored and shown.
 
 ## Telegram alerts
 
