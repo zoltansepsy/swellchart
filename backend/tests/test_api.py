@@ -142,6 +142,7 @@ def test_every_member_reads_the_shared_analysis_settings(
             "copilot",
             "backtest",
             "trend_filter",
+            "context",
         }
 
 

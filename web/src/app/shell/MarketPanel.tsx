@@ -1,3 +1,4 @@
+import { ContextSection } from '@/app/shell/lazyViews'
 import { TimeframePicker } from '@/app/shell/TimeframePicker'
 import { OverlayToggles } from '@/app/shell/OverlayToggles'
 import { PivotPicker } from '@/app/shell/PivotPicker'
@@ -22,6 +23,8 @@ export function MarketPanel({
 }) {
   return (
     <div className="flex flex-col">
+      {/* First: the only place that says the calendar may be out of date. */}
+      <ContextSection />
       <Section title="Watchlist">
         <WatchList onSelect={onSelectInstrument} />
       </Section>

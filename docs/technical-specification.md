@@ -91,6 +91,7 @@ Store 1-minute candles as the base and derive every higher timeframe from them, 
 | Live crypto prices | Exchange WebSocket through `ccxt` | Drives plan triggers and alerts. |
 | Live CME prices | Databento live if subscribed; otherwise poll the historical API every 15 minutes | Gap fills do not need sub-minute latency. |
 | News headlines (after v1) | Free RSS and Atom feeds: CoinDesk, The Defiant, Federal Reserve, BEA, SEC, CFTC, Coinbase status | Headline, link, times and the feed's own short summary. Context only (see News). |
+| US release dates: Fed statements, CPI, jobs report | The Federal Reserve's meeting calendar and the BLS schedule pages | Read weekly; BLS refuses automated clients, so its pages can be loaded by hand (see Market context). |
 
 ### Storage
 
@@ -134,6 +135,8 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `news_source` | source, tried\_at, read\_at, next\_try\_at, error, failures, etag, last\_modified |
 | `road_map_stage` | road\_map\_id, user\_id, number, direction, zone low and high, window dates, note, typed cancel levels, entered\_at, extreme, done\_at, done\_by |
 | `trend_filter_day` | instrument\_id, day, close, votes\_up, score, volatility, wanted, size\_limit (see Trend filter) |
+| `release_event` | event (fomc\_statement, cpi, jobs\_report), ts: when it is due |
+| `release_source` | event, tried\_at, read\_at, error: how each schedule page was last read |
 | event | id, ts, type (scenario, gap, plan, alert, health, road\_map, trend\_filter), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
 
 Tables with a `user_id` hold one user's data (see Users and access); every other table is shared. Scenario rows are append-only snapshots keyed by `as_of`. Never update a snapshot in place; write a new one. Each snapshot records the engine version and a hash of the settings it ran with, which keeps history reproducible for the UI and the backtester.
@@ -476,6 +479,7 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 - **Multi-timeframe.** Desktop: a 2 × 2 grid of timeframes with a synced crosshair and the selected scenario tree highlighted in all four. Phone: swipe between timeframes.
 - **Analytics charts.** Survival curves, calibration plots and backtest R-curves use visx or ECharts, styled with the same tokens.
 - **Performance.** Pan and zoom at 60 fps with 50,000 bars loaded; history loads lazily; overlays redraw only when their data changes.
+- **Releases.** A vertical mark at each release on 15m to 1d (see Market context).
 
 ### Layout
 
@@ -529,7 +533,7 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 | Price within 1% of an open BTC primary gap | On; re-arms only after price moves 2% away |
 | Worker heartbeat missed for 10 minutes, or a feed stale for more than two bars | Always on; ignores quiet hours |
 
-After v1, the Bybit account sync adds position and key alerts (see Bybit account sync), and road maps add their own (see Road maps), as does the trend filter (see Trend filter). Deduplicate identical alerts within 30 minutes, per user. Each alert links to the relevant screen. Alerts go to each user's own Telegram chat: plan, entry-zone and (after v1) position alerts only to the plan's or account's user; scenario, target and gap alerts to every user who follows the instrument. Alert rules, quiet hours and the time zone are per user. The heartbeat alert goes to admins.
+After v1, the Bybit account sync adds position and key alerts (see Bybit account sync), and road maps add their own (see Road maps), as does the trend filter (see Trend filter); the release heads-up is off by default (see Market context). Deduplicate identical alerts within 30 minutes, per user. Each alert links to the relevant screen. Alerts go to each user's own Telegram chat: plan, entry-zone and (after v1) position alerts only to the plan's or account's user; scenario, target and gap alerts to every user who follows the instrument. Alert rules, quiet hours and the time zone are per user. The heartbeat alert goes to admins.
 
 The worker pings an external dead-man’s-switch service (for example Healthchecks.io) every minute. If the pings stop, that service sends the heartbeat alert to Telegram, so a crashed worker cannot silence its own warning.
 
@@ -565,6 +569,7 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET | `/trend-filter` | The trend filter's current state and settings, the same for every member |
 | GET | `/trend-filter/history` | Its history as runs of equal score and size limit |
 | GET | `/news` | Stored headlines, one entry per feed item, by topic and source, with each source's state |
+| GET | `/releases` | US releases around now, the warning window and whether each event's dates may be out of date |
 | GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
 | PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |
 | GET | `/me` | The signed-in member: role, and whether the one-time password is still to be replaced |
@@ -598,7 +603,7 @@ Roles are stored in `private.app_user`, which is also the list of members: a Sup
 
 | Shared: one copy for everyone | Personal: one user's, nobody else sees it |
 | --- | --- |
-| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, news headlines, the analysis settings (admin, including the copilot's daily message cap), backtest calibration, trend filter history | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; road maps; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
+| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, news headlines, the US release calendar, the analysis settings (admin, including the copilot's daily message cap), backtest calibration, trend filter history | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; road maps; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
 
 Personal settings and shared settings are separate models (`UserSettings` and `AnalysisSettings`) with no key in common, so a user's change can never alter the analysis another user sees.
 
@@ -652,7 +657,7 @@ After generation, extract every price, ratio and percentage from the answer (not
 
 ### Optional daily brief
 
-A scheduled job sends each user who switched it on a short Telegram summary at their chosen time: top count per timeframe, changes since yesterday, their plans armed, gaps filled. Cache summaries per bar close to keep model costs low.
+A scheduled job sends each user who switched it on a short Telegram summary at their chosen time: top count per timeframe, changes since yesterday, their plans armed, gaps filled, and the US releases due in the next 24 hours. Cache summaries per bar close to keep model costs low.
 
 ## Backtesting, calibration and testing
 
@@ -796,6 +801,22 @@ Headlines on crypto and US macro, stored with the minute they reached the app. *
 
 A news panel, marks on the chart, the daily brief and alerts are not built yet (#114).
 
+## Market context (after v1)
+
+What surrounds the market, shown beside the analysis and never part of it: context, not a signal. No count, plan, likelihood, size or back-test reads it.
+
+**US release calendar:** Federal Reserve statements, CPI and the jobs report.
+
+- **Source.** The official schedule pages only, in New York time, stored as UTC. The worker reads each weekly; a refused page is asked again after a week, another failure after a day, and a failure changes nothing stored. BLS refuses automated clients, so its pages can be saved in a browser and loaded with `swellchart-data releases load`.
+- **Changes.** A page read replaces the future dates of the years it lists; past releases stay. A page that is not fully understood, or would remove at least two more coming dates than it adds, stores nothing (a saved page: unless loaded with `--allow-removals`).
+- **May be out of date** when an event was never read, has no future date, or was last read longer ago than the shared setting allows; dates from a saved page, when they reach less than 45 days ahead or were loaded over 200 days ago. The card says so, and so does the chart's chip.
+- **Warning window**, shared, 2 hours before to 1 hour after: "moves are larger than usual around releases". It is shown on open plans and added to alerts about the market or an open position.
+- **Shown** in a Context card in the market panel, a chip in the chart's legend when a release is within a day, and marks on the chart (15m to 1d; switched per browser; left out when zoomed so far out that they would crowd).
+- **Heads-up alert:** per user, off by default, 60 minutes before, once per release, not sent during quiet hours.
+- **Daily brief:** the releases due in the next 24 hours.
+
+Crowd positioning and implied volatility (#113, part 2) are not built yet.
+
 ## Milestones
 
 Build in this order. Each milestone ends with a demo to the owner and its tests passing; do not start the wave engine (M4) until data, gaps and swings (M1–M3) are solid.
@@ -851,6 +872,9 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | Margin mode | Personal | Isolated |  |
 | Default holding time for funding | Personal | 3 days | Used when the scenario has no time projection |
 | Gap-proximity alert | Personal | 1%, re-arm at 2% | BTC primary gaps only |
+| Release warning window | Shared | 2 h before, 1 h after | Starting values, not measured |
+| Release calendar may be out of date | Shared | Last read over 45 days ago | A saved page: under 45 days ahead, or loaded over 200 days ago |
+| Release heads-up alert | Personal | Off; 60 minutes before | 5 minutes to 24 hours |
 | Copilot messages per user per day | Shared | 100 |  |
 | Alert time zone / quiet hours | Personal | UTC / off |  |
 | Trend filter base look-back | Shared | 20 days | Doubled three times: 20, 40, 80, 160 |

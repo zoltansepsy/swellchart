@@ -43,6 +43,7 @@ describe('ui store', () => {
         'showPositions',
         'showRoadMap',
         'showTrendFilter',
+        'showReleases',
         'logScale',
         'panes',
         'drawerOpen',
@@ -57,6 +58,12 @@ describe('ui store', () => {
     get().toggleTrendFilter()
     expect(get().showTrendFilter).toBe(false)
     expect(JSON.parse(localStorage.getItem('swellchart-ui')!).state.showTrendFilter).toBe(false)
+  })
+
+  it('shows the release marks until they are switched off', () => {
+    expect(get().showReleases).toBe(true)
+    get().toggleReleases()
+    expect(JSON.parse(localStorage.getItem('swellchart-ui')!).state.showReleases).toBe(false)
   })
 
   it('saves the chart layout and starts with one chart', () => {

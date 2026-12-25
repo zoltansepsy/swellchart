@@ -3,6 +3,7 @@ import { useId, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { TF_SECONDS } from '@/features/chart/candles'
+import { ReleaseWarning } from '@/features/context/ReleaseWarning'
 import { useInstruments } from '@/features/instruments/instruments'
 import {
   decimalsOf,
@@ -306,6 +307,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
         </dl>
       </div>
 
+      {['proposed', 'armed', 'taken'].includes(plan.status) && <ReleaseWarning />}
       <PlanWarnings plan={plan} />
 
       <PlanTrendNote plan={plan} />

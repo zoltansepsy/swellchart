@@ -120,6 +120,12 @@ class AlertStore(Protocol):
         alert. False, with nothing written, when another worker already moved it."""
         ...
 
+    def commit_release_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
+        """Queues the release heads-ups not stored before, in one transaction. The job asks
+        every minute, so the ones already stored are left out first: `_insert_drafts` would log
+        each as a repeat."""
+        ...
+
     # The signed-in user (API) -----------------------------------------------------------------
     def recent(self, user_id: UUID, limit: int) -> list[StoredAlert]:
         """Newest first."""
@@ -639,6 +645,23 @@ class PostgresAlertStore:
                 return False
             _insert_drafts(conn, [draft], now)
         return True
+
+    def commit_release_alerts(self, drafts: Sequence[AlertDraft], now: datetime) -> int:
+        if not drafts:
+            return 0
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            rows = conn.execute(
+                "select user_id, dedupe_key from alert where type = %s "
+                "and user_id = any(%s) and dedupe_key = any(%s)",
+                [
+                    AlertType.RELEASE_HEADS_UP.value,
+                    [d.user_id for d in drafts],
+                    [d.dedupe_key for d in drafts],
+                ],
+            ).fetchall()
+            stored = {(user_id, key) for user_id, key in rows}
+            new = [d for d in drafts if (d.user_id, d.dedupe_key) not in stored]
+            return _insert_drafts(conn, new, now).alerts
 
     def recent(self, user_id: UUID, limit: int) -> list[StoredAlert]:
         rows = self._rows(

@@ -7,6 +7,7 @@ import { BottomSheet } from '@/components/BottomSheet'
 import { planKeys } from '@/features/plans/api'
 import { PlanCard } from '@/features/plans/PlanCard'
 import { withFigure } from '@/test/calibrationFixtures'
+import { queryKeys } from '@/lib/queryKeys'
 import { fakeApi } from '@/test/fakeApi'
 import { closedMatch, confirmedMatch, match, seedMatches, updateMatch } from '@/test/matchFixtures'
 import { resetStores } from '@/test/fixtures'
@@ -21,6 +22,7 @@ import {
   fixtureThrustPlan,
 } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
+import { dueSoonReleases } from '@/test/releaseFixtures'
 import { seedNoTrend } from '@/test/trendFixtures'
 import { useCopilot } from '@/stores/copilot'
 import { useMatchReview } from '@/stores/matchReview'
@@ -56,6 +58,23 @@ describe('PlanCard', () => {
     open.unmount()
     show({ plan: withFigure(fixtureClosedPlan()) })
     expect(screen.getByRole('article').textContent).not.toContain('Of 96 past plans')
+  })
+
+  it('says that a release is close on a plan that is still open, not on an ended one', () => {
+    const soon = (c: QueryClient) => c.setQueryData(queryKeys.releases, dueSoonReleases)
+    const open = render(
+      <Providers seed={soon}>
+        <PlanCard plan={fixturePlan()} variant="list" now={NOW} />
+      </Providers>,
+    )
+    expect(screen.getByText(/CPI in 40 minutes \(.*\): moves are larger/)).toBeInTheDocument()
+    open.unmount()
+    render(
+      <Providers seed={soon}>
+        <PlanCard plan={fixtureClosedPlan()} variant="list" now={NOW} />
+      </Providers>,
+    )
+    expect(screen.queryByText(/moves are larger/)).toBeNull()
   })
 
   it('shows every field of the plan, with the perpetual and spot prices', () => {

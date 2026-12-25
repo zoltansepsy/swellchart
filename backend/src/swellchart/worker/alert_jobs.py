@@ -33,6 +33,8 @@ from swellchart.env import Env
 from swellchart.gaps.ledger import PriceNow, latest_price
 from swellchart.gaps.read_store import PostgresGapReader
 from swellchart.planner.store import get_plan_store
+from swellchart.releases.job import releases_now
+from swellchart.releases.store import get_release_store
 from swellchart.waves.store import PostgresScenarioStore
 from swellchart.worker.jobs import load_analysis_settings
 
@@ -78,6 +80,7 @@ def build_alert_worker(env: Env, *, clock: Callable[[], datetime] = utcnow) -> A
             candles.read_candles(instrument_id, Timeframe.M1, start=None, end=None, limit=10)
         )
 
+    near = releases_now(get_release_store(), load_analysis_settings)
     return AlertWorker(
         engine=AlertEngine(
             store,
@@ -86,6 +89,7 @@ def build_alert_worker(env: Env, *, clock: Callable[[], datetime] = utcnow) -> A
             instruments=candles.instruments,
             settings=load_analysis_settings,
             web_url=web_url,
+            releases=near,
         ),
         proximity=GapProximityJob(
             store,
@@ -94,6 +98,7 @@ def build_alert_worker(env: Env, *, clock: Callable[[], datetime] = utcnow) -> A
             candles.feed_states,
             price,
             web_url=web_url,
+            releases=near,
         ),
         sender=AlertSender(store, sending, limiter, clock=clock),
         bot=TelegramBot(polling, links, limiter, clock=clock, web_url=web_url),

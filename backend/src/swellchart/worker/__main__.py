@@ -13,7 +13,8 @@ Telegram alerts and runs the bot (`swellchart.worker.alert_jobs`), and sends the
 syncs the members' Bybit accounts, one thread each (`swellchart.worker.account_jobs`). Every minute
 it follows the members' road maps (`swellchart.worker.roadmap_jobs`), and every five minutes it
 brings the trend filter up to date (`swellchart.worker.trend_jobs`). Every minute it also reads the
-news feeds that are due (`swellchart.worker.news_jobs`). Run exactly one replica: the
+news feeds that are due (`swellchart.worker.news_jobs`). It keeps the US release calendar
+(`swellchart.worker.release_jobs`). Run exactly one replica: the
 dispatcher's queue lives in memory.
 """
 
@@ -65,6 +66,7 @@ from swellchart.worker.jobs import (
     register_market_jobs,
 )
 from swellchart.worker.news_jobs import add_news_job
+from swellchart.worker.release_jobs import add_release_jobs
 from swellchart.worker.roadmap_jobs import add_road_map_job
 from swellchart.worker.trend_jobs import add_trend_filter_job
 
@@ -211,6 +213,7 @@ def main() -> None:
     add_road_map_job(scheduler)
     add_trend_filter_job(scheduler, client_for)
     add_news_job(scheduler, clock=market.clock)
+    add_release_jobs(scheduler, get_env(), clock=market.clock)
     heartbeat()
     from swellchart.worker.archive_job import add_archive_job
 

@@ -58,6 +58,10 @@ class Env(BaseSettings):
     # for example https://data-api.binance.vision. Unset or empty: ccxt's default.
     binance_api_url: str | None = None
 
+    # Sent to www.bls.gov only, in the User-Agent: they ask automated clients for a contact. Unset:
+    # requests carry none. The worker and the command line only.
+    calendar_contact_email: str | None = None
+
     # The backtest service's size, infrastructure rather than analysis settings: chunks run at
     # once (also capped by the CPUs), and the memory one chunk's process may use before it fails.
     backtest_workers: int = Field(default=4, ge=1, le=32)

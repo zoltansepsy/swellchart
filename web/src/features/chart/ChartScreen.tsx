@@ -10,6 +10,8 @@ import { PositionLayer } from '@/features/account/chart/PositionLayer'
 import { ChartView } from '@/features/chart/ChartView'
 import { ChartMarketOverlays } from '@/features/gaps/chart/ChartMarketOverlays'
 import { useCandles } from '@/features/chart/useCandles'
+import { ContextChip } from '@/features/context/chart/ContextChip'
+import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
 import { useInstruments } from '@/features/instruments/instruments'
 import { liveSourceFor } from '@/features/prices/sources'
 import { ChartModeButtons } from '@/features/mtf/ChartModeButtons'
@@ -63,6 +65,7 @@ export function ChartScreen() {
   const logScale = useUi((s) => s.logScale)
   const showRoadMap = useUi((s) => s.showRoadMap)
   const showTrendFilter = useUi((s) => s.showTrendFilter)
+  const showReleases = useUi((s) => s.showReleases)
   const layoutMode = useUi((s) => s.layoutMode)
   const chartLayout = useUi((s) => s.chartLayout)
   const landscape = useMediaQuery(PHONE_LANDSCAPE_QUERY)
@@ -151,11 +154,13 @@ export function ChartScreen() {
           owner: 'roadmap',
           node: showRoadMap ? <RoadMapChip instrument={instrument} /> : null,
         },
+        { owner: 'context', node: <ContextChip /> },
         { owner: 'trend', node: <ChartTrendBadge instrument={instrument} /> },
         { owner: 'modes', node: <ChartModeButtons instrument={instrument.key} /> },
       ]}
       overlays={
         <>
+          {showReleases && <ReleaseLayer />}
           {showRoadMap && <RoadMapLayer instrument={instrument} />}
           {showTrendFilter && <TrendStripLayer instrument={instrument} timeframe={timeframe} />}
           {showScenarios && scenarios.status === 'success' && (
