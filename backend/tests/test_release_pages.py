@@ -10,7 +10,14 @@ import pytest
 
 from swellchart.domain import ContextSourceError, ReleaseEvent
 from swellchart.releases.model import CalendarError, Release
-from swellchart.releases.pages import STATEMENT_TIME, eastern, parse_bls, parse_fed
+from swellchart.releases.pages import (
+    STATEMENT_TIME,
+    dates_without_time,
+    eastern,
+    parse_bls,
+    parse_fed,
+    rows_unread,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "releases"
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
@@ -226,3 +233,77 @@ def test_the_name_nearest_the_table_says_whose_page_it_is() -> None:
     jobs = menu + table(*ROWS, head="Employment Situation")
     assert len(parse_bls(jobs, ReleaseEvent.JOBS_REPORT, NOW)) == 3
     changed(lambda: parse_bls(jobs, ReleaseEvent.CPI, NOW))
+
+
+@pytest.mark.parametrize(
+    "row",
+    ["Dec. 10, 2027* 08:30 AM", "Dec. 10 2027 08:30 AM", "Dec. 10 08:30 AM"],
+    ids=["footnote", "no comma", "no year"],
+)
+@pytest.mark.parametrize("first", [True, False], ids=["first row", "last row"])
+def test_an_unreadable_row_at_either_end(row: str, first: bool) -> None:
+    rows = [f"x {row}", *ROWS] if first else [*ROWS, f"x {row}"]
+    # Read all the same, so that the weekly update goes on; `load` refuses it, the worker warns.
+    assert len(parse_bls(table(*rows), ReleaseEvent.CPI, NOW)) == 3
+    [near] = rows_unread(table(*rows))
+    assert row in near
+
+
+def test_an_unreadable_row_among_the_others_says_which() -> None:
+    text = table(*ROWS[:2], "x Mar. 2, 2027* 08:30 AM", ROWS[2])
+    with pytest.raises(CalendarError) as caught:
+        parse_bls(text, ReleaseEvent.CPI, NOW)
+    assert "Mar. 2, 2027*" in caught.value.detail
+
+
+def test_a_sentence_about_the_next_release_does_not_stop_the_page() -> None:
+    text = table(*ROWS) + "\nThe next release is March 10, 2027 at 8:30 AM."
+    assert len(parse_bls(text, ReleaseEvent.CPI, NOW)) == 3
+    assert len(rows_unread(text)) == 1
+
+
+def test_opening_hours_are_not_a_row() -> None:
+    text = table(*ROWS, "Our offices are open 8:30 AM to 5:00 PM.")
+    assert len(parse_bls(text, ReleaseEvent.CPI, NOW)) == 3
+    assert dates_without_time(text) == []
+
+
+@pytest.mark.parametrize("time_", ["08:30", "TBD"])
+def test_a_date_without_a_time_is_pointed_out(time_: str) -> None:
+    text = table(*ROWS, f"March 2027 Apr. 13, 2027 {time_}")
+    assert len(parse_bls(text, ReleaseEvent.CPI, NOW)) == 3
+    [near] = dates_without_time(text)
+    assert f"Apr. 13, 2027 {time_}" in near
+
+
+@pytest.mark.parametrize("note", ["(virtual)", "(Virtual Meeting)*"])
+def test_a_meeting_with_another_note_is_kept(note: str) -> None:
+    found = parse_fed(fed(*FOUR, meeting("April", f"28-29 {note}")), NOW)
+    assert Release(eastern(date(2026, 4, 29), STATEMENT_TIME), ReleaseEvent.FOMC_STATEMENT) in found
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "(notation vote)",
+        "(canceled)",
+        "(Unscheduled)",
+        "(meeting cancelled)",
+        "(conference call, unscheduled)",
+        "(notation votes)",
+        "( notation vote )",
+    ],
+)
+def test_no_statement_is_due_for_these(note: str) -> None:
+    assert len(parse_fed(fed(*FOUR, meeting("April", f"28 {note}")), NOW)) == 4
+
+
+@pytest.mark.parametrize("days", ["(virtual)", "28-29 (virtual", "to be announced (virtual)"])
+def test_a_note_around_days_that_cannot_be_read(days: str) -> None:
+    changed(lambda: parse_fed(fed(*FOUR, meeting("April", days)), NOW))
+
+
+def test_a_quote_has_an_upper_limit() -> None:
+    text = table(*ROWS, f"mar{'x' * 3000} 13, 2027 TBD")
+    [near] = dates_without_time(text)
+    assert len(near) == 120

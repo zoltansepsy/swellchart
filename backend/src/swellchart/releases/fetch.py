@@ -12,7 +12,7 @@ import httpx
 
 from swellchart.domain import ContextSourceError, ReleaseEvent
 from swellchart.releases.model import CalendarError, Release
-from swellchart.releases.pages import parse_bls, parse_fed
+from swellchart.releases.pages import dates_without_time, parse_bls, parse_fed, rows_unread
 
 USER_AGENT = "release-calendar/1.0"
 # Sent to this host only: it asks automated clients for a contact.
@@ -29,6 +29,10 @@ class Source:
     event: ReleaseEvent
     url: str
     parse: Callable[[str, datetime], list[Release]]
+    # What a page that could be read holds but was not stored: rows with a time that are not
+    # understood, and dates with no time.
+    unread: Callable[[str], list[str]] = lambda text: []
+    undated: Callable[[str], list[str]] = lambda text: []
 
 
 def _bls(event: ReleaseEvent, page: str) -> Source:
@@ -36,6 +40,8 @@ def _bls(event: ReleaseEvent, page: str) -> Source:
         event,
         f"https://{CONTACT_HOST}/schedule/news_release/{page}",
         partial(_parse_bls, event),
+        rows_unread,
+        dates_without_time,
     )
 
 

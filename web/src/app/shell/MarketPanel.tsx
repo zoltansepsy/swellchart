@@ -23,7 +23,7 @@ export function MarketPanel({
 }) {
   return (
     <div className="flex flex-col">
-      {/* First: the only place that says the calendar may be out of date. */}
+      {/* First, so that it is in view: it says when the calendar may be out of date. */}
       <ContextSection />
       <Section title="Watchlist">
         <WatchList onSelect={onSelectInstrument} />
