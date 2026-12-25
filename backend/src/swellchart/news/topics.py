@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from swellchart.domain import NewsAbout, NewsSource, NewsTopic
 from swellchart.news.model import Labels
+from swellchart.news.sources import spec_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +66,41 @@ BEA = _rule(
     r"(?i)^personal income and outlays\b|^gdp\b.*\bestimate\)",
     "PCE inflation and the national GDP estimates",
 )
+# Words that make a hack a crypto one, on a crypto site.
+CHAIN = _rule(
+    "chain",
+    r"(?i)\b(?:bridges?|chain|on-?chain|tokens?|wallets?|protocol|dao|dex|mainnet|validators?"
+    r"|layer[ -]?2|smart contracts?|withdrawals?|tron|solana|cardano)\b",
+    "the machinery of crypto",
+)
+POWELL = _rule(
+    "fed_chair",
+    r"\bFed Chair\b|\bChair Powell\b"
+    r"|\bPowell(?:'s)? (?:says|said|signals|warns|speaks|testifies|remarks|speech)\b",
+    "the chair of the Federal Reserve",
+)
+PRICES = _rule("us_prices", r"\b(?:CPI|PPI|[Cc]ore PCE|[Nn]on-?farm [Pp]ayrolls)\b", "US releases")
+ABROAD = _rule(
+    "abroad",
+    r"\b(?:Japan(?:ese)?|Tokyo|China|Chinese|UK|U\.K\.|Britain|British|Euro(?:pe|pean|zone)?"
+    r"|[Ee]uro[ -](?:area|zone)|German[y]?|French|France|Italy|Italian|Spain|Spanish"
+    r"|Canada|Canadian|India(?:n)?|Australia(?:n)?|New Zealand|Swiss|Switzerland|Korea(?:n)?"
+    r"|Brazil(?:ian)?|Mexic\w+|Turk\w+|Argentin\w+|Russia(?:n)?|Sweden|Swedish"
+    r"|Norway|Norwegian)\b",
+    "another country",
+)
+NOT_POLICY = _rule(
+    "fed_not_policy",
+    r"(?i)\b(?:contest|competition|challenge|students?|college|school|teachers?|education(?:al)?"
+    r"|appoint(?:s|ed|ment|ments)?|names? (?:a )?new|hires?)\b",
+    "the Federal Reserve's own house: contests, education, staff",
+)
+MAINTENANCE = _rule(
+    "maintenance",
+    r"(?i)\b(?:scheduled|planned)\b.*\bmaintenance\b|\bmaintenance\b.*\b(?:scheduled|planned)\b",
+    "work announced in advance",
+)
+TOKENS = _rule("token_sum", r"\b\d[\d.,]*[KMB] [A-Z]{2,6}\b", "a large sum in some token")
 COINBASE = _rule(
     "coinbase_status",
     r"(?i)\bcoinbase\.com\b|\b(?:trading|exchange|log-?in|sign-?in|fiat|bitcoin|btc|ethereum|eth)\b",
@@ -110,23 +146,35 @@ def _about(source: NewsSource, title: str) -> tuple[NewsAbout, ...]:
         if _has(BEA, title):
             found.add(NewsAbout.US_MACRO)
     elif source is NewsSource.COINBASE_STATUS:
-        if _has(COINBASE, title):
+        # Every incident of the exchange counts; announced work only when it is the exchange's own.
+        if not _has(MAINTENANCE, title) or _has(COINBASE, title):
             found.add(NewsAbout.CRYPTO)
     else:
-        crypto_site = source in (NewsSource.COINDESK, NewsSource.DEFIANT)
-        if _has(CRYPTO, title) or (crypto_site and _has(HACK, title) and _has(AMOUNT, title)):
+        spec = spec_of(source)
+        hack = spec is not None and spec.crypto_site and _has(HACK, title)
+        if _has(CRYPTO, title) or (
+            hack and (_has(AMOUNT, title) or _has(CHAIN, title) or _has(TOKENS, title))
+        ):
             found.add(NewsAbout.CRYPTO)
-        if _has(FED, title) or (_has(US, title) and _has(ECONOMY, title)):
+        macro = (
+            _has(FED, title)
+            or _has(POWELL, title)
+            or (_has(US, title) and _has(ECONOMY, title))
+            or (_has(PRICES, title) and not _has(ABROAD, title))
+        )
+        if macro and not (source is NewsSource.FED and _has(NOT_POLICY, title)):
             found.add(NewsAbout.US_MACRO)
     return tuple(a for a in NewsAbout if a in found)
 
 
 def _topic(source: NewsSource, title: str, about: tuple[NewsAbout, ...]) -> NewsTopic:
     if source is NewsSource.COINBASE_STATUS:
-        return NewsTopic.HACK_OUTAGE
+        return NewsTopic.EXCHANGE if _has(MAINTENANCE, title) else NewsTopic.HACK_OUTAGE
     if source is NewsSource.BEA:
         return NewsTopic.MACRO
     if source is NewsSource.FED:
+        if _has(NOT_POLICY, title):
+            return NewsTopic.OTHER
         return NewsTopic.MACRO if NewsAbout.US_MACRO in about else NewsTopic.REGULATION
     if _has(HACK, title):
         return NewsTopic.HACK_OUTAGE
