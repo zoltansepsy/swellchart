@@ -86,6 +86,27 @@ def utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> date
         ("Fri, 25 Dec 2026 11:40:00 CET", None),
         ("Tue, 1 Jan 1980 00:00:00 GMT", None),
         ("9999-12-31T23:59:59-08:00", None),
+        # An offset with a colon is an offset, not no zone.
+        ("Fri, 25 Dec 2026 10:00:00 -05:00", utc(2026, 12, 25, 15)),
+        ("Fri, 25 Dec 2026 10:00:00 +09:00", utc(2026, 12, 25, 1)),
+        ("Fri, 25 Dec 2026 1:30 PM -0500", utc(2026, 12, 25, 18, 30)),
+        ("Fri, 25 Dec 2026 12:05 AM GMT", utc(2026, 12, 25, 0, 5)),
+        ("Fri, 25 Dec 2026 13:30 PM GMT", None),
+        ("Fri, 25 Dec 2026 1:30 p.m. GMT", None),
+        ("Fri, 25 Dec 2026 10:00:00 GMT+2", None),
+        ("Fri, 25 Dec 2026 10:00:00 GMT +2", None),
+        ("Fri, 25 Dec 2026 10:00:00 +2", None),
+        ("Fri, 25 Dec 2026 10:00:00 +9900", None),
+        ("Fri, 25 Dec 2026 10:00:00 (EST)", None),
+        ("Fri, 25 Dec 2026 10:00:00 Eastern Standard Time", None),
+        ("Fri, 25 Dec 2026 10:00:00", utc(2026, 12, 25, 10)),  # no zone: taken as UTC
+        ("Fri, 25 Dec 2026 10:00:00 UT", utc(2026, 12, 25, 10)),
+        ("2026-12-25 10:00:00+09:00", utc(2026, 12, 25, 1)),
+        ("2026-12-25T10:00:00.123Z", utc(2026, 12, 25, 10)),
+        ("2026-12-25T10:00:00 CET", None),
+        ("2026-12-25", None),  # no clock time
+        ("25 Dec 26 10:00 GMT", None),
+        ("Fri, 30 Feb 2027 10:00:00 GMT", None),
         ("yesterday", None),
         ("", None),
         (None, None),
@@ -139,6 +160,17 @@ def test_the_hostile_feed() -> None:
     markup, long, bidi = items
     assert (markup.title, markup.summary) == ("Bitcoin moves", "click here")
     assert len(long.title) == 300
-    assert len(long.summary or "") == 300
+    assert long.summary is None  # a description this long is not a summary
     assert long.key.startswith("sha256:")
     assert bidi.title == "Bitcoin reversed"
+
+
+@pytest.mark.parametrize(("source", "kept"), [(NewsSource.COINDESK, False), (NewsSource.SEC, True)])
+def test_a_description_that_is_an_article_is_not_stored(source: NewsSource, kept: bool) -> None:
+    link = "https://coindesk.com/a" if source is NewsSource.COINDESK else "https://sec.gov/a"
+    article = clean_item(raw_item(link=link, summary="<p>word </p>" * 200), spec(source))
+    assert article is not None
+    assert (article.summary is not None) is kept
+    short = clean_item(raw_item(link=link, summary="s" * 600), spec(source))
+    assert short is not None
+    assert short.summary == "s" * 299 + "…"

@@ -7,8 +7,7 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
+from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
@@ -17,6 +16,7 @@ from swellchart.news.model import FeedItem
 from swellchart.news.sources import SourceSpec
 
 MAX_TITLE = MAX_SUMMARY = 300
+MAX_DESCRIPTION = 600  # longer than this is not a summary
 MAX_LINK = 2000
 MAX_KEY = 200
 
@@ -87,25 +87,81 @@ def safe_link(raw: str, host: str) -> str | None:
     return parts.geturl()
 
 
-def read_time(raw: str | None) -> datetime | None:
-    """The feed's time in UTC, or None when missing, unreadable or in a zone this cannot know.
-    A time in the future or oddly old is kept as given."""
-    text = (raw or "").strip()[:80]
-    try:
-        at = (
-            datetime.fromisoformat(text)
-            if re.match(r"\d{4}-", text)
-            else parsedate_to_datetime(text)
-        )
-    except (ValueError, TypeError, IndexError, OverflowError):
+# Zones whose meaning is certain, in hours from UTC.
+_ZONES = {
+    "Z": 0,
+    "GMT": 0,
+    "UTC": 0,
+    "UT": 0,
+    "EST": -5,
+    "EDT": -4,
+    "CST": -6,
+    "CDT": -5,
+    "MST": -7,
+    "MDT": -6,
+    "PST": -8,
+    "PDT": -7,
+}
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_OFFSET = re.compile(r"([+-])(\d{2})(?::?(\d{2}))?", re.ASCII)
+_ISO = re.compile(
+    r"(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})[T ](?P<hour>\d{2}):(?P<minute>\d{2})"
+    r"(?::(?P<second>\d{2})(?:\.\d+)?)?(?P<half>)(?: ?(?P<zone>[A-Z]{1,4}|[+-]\d{2}(?::?\d{2})?))?",
+    re.ASCII | re.IGNORECASE,
+)
+_RFC = re.compile(
+    r"(?:[A-Z]{3,9},? )?(?P<day>\d{1,2})[ -](?P<month>" + "|".join(_MONTHS) + r")[A-Z]*\.?[ -]"
+    r"(?P<year>\d{4}) (?P<hour>\d{1,2}):(?P<minute>\d{2})(?::(?P<second>\d{2}))?"
+    r"(?: ?(?P<half>[AP]M))?(?: (?P<zone>[A-Z]{1,4}|[+-]\d{2}:?\d{2}))?",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def _offset(zone: str | None) -> timedelta | None:
+    """How far `zone` is from UTC; None when that is not certain. A time with no zone at all is
+    taken as UTC."""
+    if zone is None:
+        return timedelta()
+    if (hours := _ZONES.get(zone.upper())) is not None:
+        return timedelta(hours=hours)
+    found = _OFFSET.fullmatch(zone)
+    if found is None:
         return None
-    if at.tzinfo is None:
-        if re.search(r"[A-Za-z]$", text):  # "CET": guessing would be hours off
+    sign, hour, minute = found[1], int(found[2]), int(found[3] or 0)
+    if hour > 14 or minute > 59:
+        return None
+    offset = timedelta(hours=hour, minutes=minute)
+    return -offset if sign == "-" else offset
+
+
+def read_time(raw: str | None) -> datetime | None:
+    """The feed's time in UTC, or None when missing or when any part of it is not certain: a
+    wrong time would stay wrong for good. A time in the future or oddly old is kept as given."""
+    text = " ".join((raw or "").split())
+    found = _ISO.fullmatch(text) or _RFC.fullmatch(text)
+    if found is None:
+        return None
+    offset = _offset(found["zone"])
+    if offset is None:
+        return None
+    month = found["month"]
+    hour = int(found["hour"])
+    if half := found["half"]:
+        if not 1 <= hour <= 12:
             return None
-        at = at.replace(tzinfo=UTC)  # no zone, or "-0000"
+        hour = hour % 12 + (12 if half.upper() == "PM" else 0)
     try:
-        at = at.astimezone(UTC)
-    except OverflowError:
+        at = datetime(
+            int(found["year"]),
+            int(month) if month.isdigit() else _MONTHS.index(month.lower()) + 1,
+            int(found["day"]),
+            hour,
+            int(found["minute"]),
+            int(found["second"] or 0),
+            tzinfo=UTC,
+        )
+        at -= offset
+    except (ValueError, OverflowError):
         return None
     return at if 2000 <= at.year < 2100 else None
 
@@ -116,7 +172,12 @@ def clean_item(raw: RawItem, spec: SourceSpec) -> FeedItem | None:
     link = safe_link(raw.link, spec.link_host)
     if not title or link is None:
         return None
-    summary = plain_text(raw.summary, MAX_SUMMARY) if spec.summary else ""
+    summary = plain_text(raw.summary, MAX_FIELD) if spec.summary else ""
+    # A commercial site that puts the article in its description: none of it is stored.
+    if not spec.official and len(summary) > MAX_DESCRIPTION:
+        summary = ""
+    elif len(summary) > MAX_SUMMARY:
+        summary = summary[: MAX_SUMMARY - 1].rstrip() + "…"
     # An id is not markup: it is kept as written, so it does not change under us.
     key = _printable(raw.key, MAX_FIELD) or link
     if len(key) > MAX_KEY:
