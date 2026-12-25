@@ -229,7 +229,7 @@ describe('News screen', () => {
   const OLDER = `${FIRST}&${new URLSearchParams({ before: NEXT })}`
 
   it('keeps the focus while older entries load, then gives it to the first of them', async () => {
-    let answer = (_: [number, unknown]) => {}
+    let answer: (response: [number, unknown]) => void = () => {}
     const calls = fakeApi({
       [FIRST]: [200, newsPage({ next: NEXT })],
       [OLDER]: () => new Promise<[number, unknown]>((resolve) => (answer = resolve)),
