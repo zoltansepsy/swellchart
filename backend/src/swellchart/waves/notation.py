@@ -54,13 +54,17 @@ def label(raw: str, degree: Degree | None) -> str:
 _BASIS = re.compile(r"^(\S+) = (.+?) × (.+)$")
 _SPAN = re.compile(r"^\(0→(\d)\)$")
 _WIDEST = "widest of "
+# A wave's span as a level (#104): "4 at the end of 4 of 3", "Correction at the start of 4".
+_AT = re.compile(r"^(\S+) at the (end|start) of (?:(\S+) of )?(\S+)$")
+# A wave of one lesser degree against another: "C of 4 = 1 × A of 4".
+_INNER = re.compile(r"^(\S+) of (\S+) = (.+?) × (\S+) of (\S+)$")
 
 
 def basis(text: str, degree: Degree) -> str:
     """ "5 = 0.382 × (0→3)" -> "(5) = 0.382 × (1)–(3)" at Intermediate. Other text is unchanged."""
     m = _BASIS.match(text)
     if m is None:
-        return text
+        return _inner_basis(text, degree)
     name, coefficient, reference = m.groups()
     span = _SPAN.match(reference)
     widest = reference.removeprefix(_WIDEST)
@@ -71,6 +75,24 @@ def basis(text: str, degree: Degree) -> str:
     else:
         ref = label(reference, degree)
     return f"{label(name, degree)} = {coefficient} × {ref}"
+
+
+def _inner_basis(text: str, degree: Degree) -> str:
+    """The forms that name a wave inside another: that one is written a degree lower."""
+    lower = lower_degree(degree)
+    m = _AT.match(text)
+    if m is not None:
+        name, edge, inner, outer = m.groups()
+        of = f"{label(inner, lower)} of " if inner is not None else ""
+        return f"{label(name, degree)} at the {edge} of {of}{label(outer, degree)}"
+    m = _INNER.match(text)
+    if m is None:
+        return text
+    name, wave, coefficient, reference, other = m.groups()
+    return (
+        f"{label(name, lower)} of {label(wave, degree)} = {coefficient} × "
+        f"{label(reference, lower)} of {label(other, degree)}"
+    )
 
 
 def position(count: WaveCount, subwave: tuple[int, int] | None, degree: Degree) -> str:

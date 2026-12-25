@@ -31,6 +31,7 @@ from swellchart.waves.position import (
     in_window,
     pattern_window,
 )
+from swellchart.waves.progress import Correction, Inner
 from swellchart.waves.refs import ConfluenceKind, ConfluenceRef, GapLevel, GapRef, RawGap
 from swellchart.waves.thrust import TriangleThrust
 
@@ -60,6 +61,8 @@ RETRACEMENTS: dict[tuple[Pattern, int], tuple[tuple[float, float], ...]] = {
     (Pattern.CONTRACTING_TRIANGLE, 4): _TRIANGLE_LEGS,
 }
 FLAT_B_EXTRA = ((1.0, 1.0), (1.236, 0.5), (1.382, 0.5))
+# Retracements of a whole finished motive pattern, as (ratio, preference weight) (#104).
+CORRECTION_RETRACES = ((0.236, 0.5), (0.382, 1.0), (0.5, 1.0), (0.618, 1.0), (0.786, 0.5))
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +183,78 @@ def own_members(
         ratios = [(low, 1.0), *(r for r in FLAT_B_EXTRA if not math.isclose(r[0], low))]
         retrace(y[1], g.length(1), "B", "A", ratios)
     return finish()
+
+
+def correction_members(count: WaveCount, correction: Correction) -> list[Member]:
+    """Where the correction of a finished motive pattern may end (#104): retracements of the whole
+    pattern, the span of its wave 4 (the previous fourth of one lesser degree) and, once a bounce
+    gave waves A and B, C against A. Nothing beyond the pattern's start."""
+    if count.last_in_progress:
+        return []
+    k = count.waves
+    g = Geometry.of(count)
+    y = g.y
+    found: list[tuple[float, float, str]] = [
+        (y[k] - ratio * (y[k] - y[0]), weight, f"Correction = {ratio:g} × (0→{k})")
+        for ratio, weight in CORRECTION_RETRACES
+    ]
+    if k >= 4:
+        found.append((y[4], 1.0, "Correction at the end of 4"))
+        found.append((y[3], 0.5, "Correction at the start of 4"))
+    if correction.a is not None and correction.b is not None:
+        a, b = _oriented(count, correction.a.price), _oriented(count, correction.b.price)
+        found += [(b - r * (y[k] - a), 1.0, f"C = {r:g} × A") for r in WAVE_C_RATIOS]
+    return [Member(g.price(v), w, text, "own") for v, w, text in found if v >= y[0]]
+
+
+def inner_members(count: WaveCount, inner: Inner) -> list[Member]:
+    """Two more target families for an impulse's wave 2 or 4 in progress (#104): the span of
+    subwave 4 of the finished wave 3, and the wave's own C against its A. Nothing beyond the start
+    of wave 1 (wave 2) or into wave 1 (wave 4)."""
+    k = count.waves
+    if count.pattern is not Pattern.IMPULSE or not count.last_in_progress or k not in (2, 4):
+        return []
+    g = Geometry.of(count)
+    y = g.y
+    found: list[tuple[float, float, str]] = []
+    if k == 4 and inner.fourth is not None:
+        start, end = inner.fourth
+        found.append((_oriented(count, end.price), 1.0, "4 at the end of 4 of 3"))
+        found.append((_oriented(count, start.price), 0.5, "4 at the start of 4 of 3"))
+    if inner.a is not None and inner.b is not None:
+        a, b = _oriented(count, inner.a.price), _oriented(count, inner.b.price)
+        found += [
+            (b - r * (y[k - 1] - a), 1.0, f"C of {k} = {r:g} × A of {k}") for r in WAVE_C_RATIOS
+        ]
+    floor = y[0] if k == 2 else y[1]
+    return [Member(g.price(v), w, text, "own") for v, w, text in found if v > floor]
+
+
+def _oriented(count: WaveCount, price: float) -> float:
+    return orient(to_scale(price, count.scale), count.direction)
+
+
+def correction_zones(
+    count: WaveCount,
+    correction: Correction,
+    items: Sequence[Item],
+    *,
+    atr: float | None,
+    settings: WaveSettings,
+) -> tuple[Zone, ...]:
+    """The zones of a finished pattern's correction. Once a bounce is read, only those beyond A's
+    end. They hang on fixed pivots only, so they stay put while price moves."""
+    start = count.points[-1].price
+    if correction.a is not None and correction.b is not None:
+        start = correction.a.price
+    return cluster_targets(
+        correction_members(count, correction),
+        items,
+        start=start,
+        up=count.direction is Direction.DOWN,
+        atr=atr,
+        settings=settings,
+    )
 
 
 def within_rules(count: WaveCount, members: Sequence[Member]) -> list[Member]:

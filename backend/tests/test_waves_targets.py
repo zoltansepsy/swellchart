@@ -6,22 +6,36 @@ from datetime import UTC, datetime
 
 import pytest
 
-from swellchart.domain import Degree, GapKind, GapTier, Pattern, Timeframe
-from swellchart.settings import WaveSettings
+from swellchart.domain import (
+    Degree,
+    Direction,
+    GapKind,
+    GapTier,
+    Pattern,
+    PivotKind,
+    Timeframe,
+)
+from swellchart.settings import PriceScale, WaveSettings
+from swellchart.swings.model import Pivot
+from swellchart.waves.measure import to_scale
 from swellchart.waves.position import Level, Zone
+from swellchart.waves.progress import Correction, Inner
 from swellchart.waves.refs import GapLevel, RawGap
 from swellchart.waves.targets import (
     Item,
     Member,
     cluster_targets,
     cluster_width,
+    correction_members,
+    correction_zones,
     foreign_members,
     gap_name,
     gaps_beyond,
     higher_name,
+    inner_members,
     own_members,
 )
-from tests.wave_fakes import DOWN, T0, wave_count
+from tests.wave_fakes import DOWN, T0, VARIANTS, oriented, wave_count
 
 S = WaveSettings()
 ATR04 = 0.4
@@ -395,3 +409,102 @@ def test_the_thrust_is_one_more_member() -> None:
     own = triangle_thrust(tri)
     assert own is not None
     assert own_members(tri, S, thrust=own) == own_members(tri, S)
+
+
+# ---- corrections and inner waves (#104) ----
+
+MOTIVE = [100.0, 110, 104, 130, 120, 200]
+
+
+def _correction(a_b: bool, direction: Direction, scale: PriceScale) -> Correction:
+    extreme, a, b = (
+        Pivot(T0, p, PivotKind.LOW, T0) for p in oriented([150, 150, 180], direction, scale)
+    )
+    return Correction(extreme, a, b) if a_b else Correction(extreme)
+
+
+@pytest.mark.parametrize(("direction", "scale"), VARIANTS)
+def test_the_members_of_a_correction(direction: Direction, scale: PriceScale) -> None:
+    prices = oriented(MOTIVE, direction, scale)
+    count = wave_count(Pattern.IMPULSE, prices, direction, scale)
+    got = correction_members(count, _correction(True, direction, scale))
+
+    def y(price: float) -> float:
+        return to_scale(price, scale)
+
+    start, end, third, fourth = (y(prices[i]) for i in (0, 5, 3, 4))
+    a, b = (y(p) for p in oriented([150, 180], direction, scale))
+    want = {
+        "Correction = 0.236 × (0→5)": (end - 0.236 * (end - start), 0.5),
+        "Correction = 0.382 × (0→5)": (end - 0.382 * (end - start), 1.0),
+        "Correction = 0.5 × (0→5)": (end - 0.5 * (end - start), 1.0),
+        "Correction = 0.618 × (0→5)": (end - 0.618 * (end - start), 1.0),
+        "Correction = 0.786 × (0→5)": (end - 0.786 * (end - start), 0.5),
+        "Correction at the end of 4": (fourth, 1.0),
+        "Correction at the start of 4": (third, 0.5),
+        "C = 0.618 × A": (b - 0.618 * (end - a), 1.0),
+        "C = 1 × A": (b - 1.0 * (end - a), 1.0),
+        "C = 1.618 × A": (b - 1.618 * (end - a), 1.0),
+    }
+    sign = 1 if direction is Direction.UP else -1
+    # Nothing beyond the start of the pattern.
+    inside = {k: v for k, v in want.items() if sign * (v[0] - start) >= 0}
+    if scale == "linear":
+        assert len(inside) < len(want)  # C = 1.618 × A passes the start
+    assert {m.basis for m in got} == set(inside)
+    for m_ in got:
+        value, weight = inside[m_.basis]
+        assert to_scale(m_.price, scale) == pytest.approx(value)
+        assert m_.weight == weight
+
+
+@pytest.mark.parametrize(("direction", "scale"), VARIANTS)
+def test_correction_zones_start_beyond_a_once_it_is_known(
+    direction: Direction, scale: PriceScale
+) -> None:
+    prices = oriented(MOTIVE, direction, scale)
+    count = wave_count(Pattern.IMPULSE, prices, direction, scale)
+    up = direction is Direction.DOWN
+    for a_b in (False, True):
+        correction = _correction(a_b, direction, scale)
+        zones = correction_zones(count, correction, [], atr=None, settings=S)
+        start = correction.a.price if correction.a is not None else prices[-1]
+        assert zones
+        assert all((z.low > start) if up else (z.high < start) for z in zones)
+
+
+def test_a_wave_in_progress_has_no_correction() -> None:
+    count = wave_count(Pattern.IMPULSE, MOTIVE, in_progress=True)
+    assert correction_members(count, _correction(True, Direction.UP, "linear")) == []
+
+
+def _inner(fourth: tuple[float, float] | None, a_b: tuple[float, float] | None) -> Inner:
+    def pivot(price: float) -> Pivot:
+        return Pivot(T0, price, PivotKind.LOW, T0)
+
+    pair = (pivot(fourth[0]), pivot(fourth[1])) if fourth is not None else None
+    if a_b is None:
+        return Inner(pair)
+    return Inner(pair, pivot(a_b[0]), pivot(a_b[1]))
+
+
+def test_the_members_inside_a_wave_four() -> None:
+    count = wave_count(Pattern.IMPULSE, [100, 150, 125, 225, 180], in_progress=True)
+    got = inner_members(count, _inner((190, 170), (180, 205)))
+    assert {(x.basis, round(x.price, 6), x.weight) for x in got} == {
+        ("4 at the end of 4 of 3", 170, 1.0),
+        ("4 at the start of 4 of 3", 190, 0.5),
+        ("C of 4 = 0.618 × A of 4", 205 - 0.618 * 45, 1.0),
+        ("C of 4 = 1 × A of 4", 160, 1.0),
+    }  # 1.618 × A would reach into wave 1 (below 150)
+    assert all(x.price > 150 for x in got)
+
+
+def test_the_members_inside_a_wave_two() -> None:
+    count = wave_count(Pattern.IMPULSE, [100, 150, 125], in_progress=True)
+    got = inner_members(count, _inner(None, (130, 140)))
+    assert [(x.basis, round(x.price, 6)) for x in got] == [
+        ("C of 2 = 0.618 × A of 2", round(140 - 0.618 * 20, 6)),
+        ("C of 2 = 1 × A of 2", 120),
+        ("C of 2 = 1.618 × A of 2", round(140 - 1.618 * 20, 6)),
+    ]
