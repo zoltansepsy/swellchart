@@ -464,7 +464,7 @@ BROWSER_FUNCTIONS: dict[str, str] = {
 }
 
 PERSONAL_EVENTS: frozenset[EventType] = frozenset(
-    {EventType.PLAN, EventType.ALERT, EventType.BACKTEST, EventType.ACCOUNT}
+    {EventType.PLAN, EventType.ALERT, EventType.BACKTEST, EventType.ACCOUNT, EventType.ROAD_MAP}
 )
 SHARED_EVENTS: frozenset[EventType] = frozenset(
     {EventType.SCENARIO, EventType.GAP, EventType.HEALTH}
