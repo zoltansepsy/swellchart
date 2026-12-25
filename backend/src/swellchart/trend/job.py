@@ -29,13 +29,15 @@ log = logging.getLogger(__name__)
 # Every request starts this far before the newest stored day, so that a day the exchange left out
 # and a late correction are read with the next one.
 _OVERLAP = timedelta(days=7)
+# How long after a day's close it may be missing before that is logged: the API's margin.
+_LATE_AFTER = timedelta(hours=2)
 # More days than the series has had.
 _HISTORY_LIMIT = 20_000
 
 
 @dataclass(frozen=True, slots=True)
 class TrendReport:
-    fetched: int = 0  # daily bars stored
+    fetched: int = 0  # daily bars stored after the newest known one
     saved: Saved | None = None  # None: nothing to compute
     waiting: bool = False  # the newest completed day is not stored yet
 
@@ -73,6 +75,15 @@ class TrendFilterJob:
         fetched, last = self._fetch(instrument, last, settings, now)
         newest = bucket_start(now, Timeframe.D1) - timedelta(days=1)
         waiting = last.ts_open < newest
+        # The day after `last` closes two days after `last` opened.
+        if now >= last.ts_open + timedelta(days=2) + _LATE_AFTER:
+            self._warn(
+                "waiting",
+                "trend filter: the daily candle of %s has not arrived",
+                (last.ts_open + timedelta(days=1)).date(),
+            )
+        else:
+            self._warned.discard("waiting")
         fingerprint = (
             last.ts_open,
             last.c,
@@ -93,7 +104,8 @@ class TrendFilterJob:
     def _fetch(
         self, instrument: Instrument, last: Candle, settings: AnalysisSettings, now: datetime
     ) -> tuple[int, Candle]:
-        """Stores the completed days after `last`; returns how many and the newest stored one."""
+        """Stores the completed days up to now; returns how many are after `last`, and the newest
+        stored one."""
         if last.ts_open >= bucket_start(now, Timeframe.D1) - timedelta(days=1):
             return 0, last
         try:
@@ -107,7 +119,9 @@ class TrendFilterJob:
             instrument, bars, tf=Timeframe.D1, now=now
         )
         newest = self._candles.latest_bar(instrument.id, Timeframe.D1)
-        return result.stored, newest or last
+        rejected = {r.ts_open for r in result.rejected}
+        added = sum(ts > last.ts_open and ts not in rejected for ts in bars["ts_open"])
+        return added, newest or last
 
     def _warn(self, problem: str, message: str, *args: object) -> None:
         if problem not in self._warned:

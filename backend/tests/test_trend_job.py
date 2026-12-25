@@ -63,7 +63,7 @@ def _expected(frame: pl.DataFrame) -> list[TrendDay]:
 def test_missing_days_are_read_in_one_run_and_the_forming_day_is_left_out() -> None:
     rig = Rig(30)
     report = rig.job.run(NOW)
-    assert report.fetched == 17  # nine new days and the last eight stored ones again
+    assert report.fetched == 9  # the days read again are not counted
     assert not report.waiting
     assert rig.newest_candle() == START + 38 * DAY
     assert rig.days == _expected(FRAME.head(39))
@@ -77,6 +77,26 @@ def test_a_day_the_exchange_left_out_is_read_with_the_next_one() -> None:
     assert rig.candles.bars[BITSTAMP.id, Timeframe.D1].height == 38
     rig.job.run(NOW + DAY)
     assert rig.candles.bars[BITSTAMP.id, Timeframe.D1].height == 40
+
+
+def test_a_day_that_is_late_is_logged_once_until_it_arrives(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = Rig(39)
+    rig.exchange.bars = FRAME.head(39)  # day 39 is not published
+    closed = START + 40 * DAY
+    with caplog.at_level(logging.WARNING):
+        rig.job.run(closed + timedelta(hours=1))
+        assert caplog.text == ""
+        report = rig.job.run(closed + timedelta(hours=2))
+        assert (report.fetched, report.waiting) == (0, True)
+        rig.job.run(closed + timedelta(hours=3))
+        assert caplog.text.count("2024-02-09 has not arrived") == 1
+        rig.exchange.bars = FRAME
+        assert rig.job.run(closed + timedelta(hours=4)).fetched == 1
+        rig.exchange.bars = FRAME.head(40)
+        rig.job.run(closed + DAY + timedelta(hours=2))
+    assert caplog.text.count("2024-02-10 has not arrived") == 1
 
 
 def test_a_second_run_asks_and_writes_nothing() -> None:
