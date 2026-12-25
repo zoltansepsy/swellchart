@@ -1,0 +1,153 @@
+"""The feeds that are read, and how often. Code, not settings: a change is a release. Taking a
+source out is removing its line in `SOURCES`; its stored headlines stay and still show."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import StrEnum
+
+from swellchart.domain import ContextSourceError, NewsSource
+from swellchart.news.model import OFFICIAL, SourceState
+
+
+@dataclass(frozen=True, slots=True)
+class SourceSpec:
+    key: NewsSource
+    name: str
+    url: str
+    every: timedelta
+    quiet_after: timedelta  # nothing new for this long is shown as a silent source
+    link_host: str  # links to any other site are left out
+    summary: bool = True
+    crypto_site: bool = False
+
+    @property
+    def official(self) -> bool:
+        return self.key in OFFICIAL
+
+
+_M5, _M10, _M30 = timedelta(minutes=5), timedelta(minutes=10), timedelta(minutes=30)
+
+
+def _days(n: int) -> timedelta:
+    return timedelta(days=n)
+
+
+NAMES: dict[NewsSource, str] = {
+    NewsSource.COINDESK: "CoinDesk",
+    NewsSource.DEFIANT: "The Defiant",
+    NewsSource.FED: "Federal Reserve",
+    NewsSource.BEA: "BEA",
+    NewsSource.SEC: "SEC",
+    NewsSource.CFTC: "CFTC",
+    NewsSource.COINBASE_STATUS: "Coinbase status",
+}
+
+
+def _spec(
+    key: NewsSource,
+    url: str,
+    every: timedelta,
+    quiet_after: timedelta,
+    link_host: str,
+    *,
+    summary: bool = True,
+    crypto_site: bool = False,
+) -> SourceSpec:
+    return SourceSpec(
+        key, NAMES[key], url, every, quiet_after, link_host, summary=summary,
+        crypto_site=crypto_site,
+    )  # fmt: skip
+
+
+SOURCES: tuple[SourceSpec, ...] = (
+    _spec(
+        NewsSource.COINDESK,
+        "https://www.coindesk.com/arc/outboundfeeds/rss/",
+        _M5,
+        _days(2),
+        "coindesk.com",
+        crypto_site=True,
+    ),
+    _spec(
+        NewsSource.DEFIANT,
+        "https://thedefiant.io/api/feed",
+        _M5,
+        _days(2),
+        "thedefiant.io",
+        crypto_site=True,
+    ),
+    _spec(
+        NewsSource.FED,
+        "https://www.federalreserve.gov/feeds/press_all.xml",
+        _M5,
+        _days(21),
+        "federalreserve.gov",
+    ),
+    _spec(NewsSource.BEA, "https://apps.bea.gov/rss/rss.xml", _M5, _days(35), "bea.gov"),
+    _spec(NewsSource.SEC, "https://www.sec.gov/news/pressreleases.rss", _M10, _days(14), "sec.gov"),
+    _spec(NewsSource.CFTC, "https://www.cftc.gov/RSS/RSSGP/rssgp.xml", _M30, _days(21), "cftc.gov"),
+    _spec(
+        NewsSource.COINBASE_STATUS,
+        "https://status.coinbase.com/history.atom",
+        _M5,
+        _days(10),
+        "coinbase.com",
+        summary=False,
+    ),
+)
+
+
+def spec_of(source: NewsSource) -> SourceSpec | None:
+    """None for a source that was taken out."""
+    return next((s for s in SOURCES if s.key is source), None)
+
+
+class Trouble(StrEnum):
+    NEVER_READ = "never_read"
+    NOT_READING = "not_reading"
+    SILENT = "silent"
+
+
+MIN_UNREAD = timedelta(hours=1)
+
+
+def trouble(
+    spec: SourceSpec, state: SourceState | None, newest: datetime | None, now: datetime
+) -> Trouble | None:
+    """What is wrong with a source, if anything. `newest` is its newest headline's `listed_at`.
+    Not read for long also shows a worker that stopped."""
+    if state is None or state.read_at is None:
+        return Trouble.NEVER_READ
+    if now - state.read_at > max(MIN_UNREAD, 3 * spec.every):
+        return Trouble.NOT_READING
+    if newest is None or now - newest > spec.quiet_after:
+        return Trouble.SILENT
+    return None
+
+
+MAX_WAIT = timedelta(hours=1)
+REFUSED_WAIT = timedelta(hours=1)
+MAX_REFUSED_WAIT = timedelta(hours=24)
+
+
+def next_try(
+    spec: SourceSpec,
+    now: datetime,
+    *,
+    error: ContextSourceError | None = None,
+    failures: int = 0,
+    retry_after: timedelta | None = None,
+) -> datetime:
+    """When to ask again. `failures` counts this one."""
+    if error is None:
+        return now + spec.every
+    doubled = 2 ** min(max(failures - 1, 0), 16)
+    if error is ContextSourceError.REFUSED:
+        wait = min(REFUSED_WAIT * doubled, MAX_REFUSED_WAIT)
+    else:
+        wait = min(spec.every * doubled, MAX_WAIT)
+    if retry_after is not None:
+        wait = max(wait, min(retry_after, MAX_REFUSED_WAIT))
+    return now + wait
