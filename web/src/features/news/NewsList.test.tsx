@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react'
+import { focusManager } from '@tanstack/react-query'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest'
 
@@ -13,7 +14,12 @@ vi.mock('@/lib/supabase', () => ({
 }))
 
 beforeEach(resetStores)
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  vi.useRealTimers()
+  focusManager.setFocused(undefined)
+})
 
 function show(seed?: Parameters<typeof Providers>[0]['seed']) {
   return render(
@@ -161,5 +167,38 @@ describe('News screen', () => {
     expect(screen.getByRole('list', { name: 'Sources in trouble' })).toHaveTextContent(
       'CoinDesk: could not be read yet (it refuses this server).',
     )
+  })
+
+  it('asks again each minute, not while hidden, at once on return, rarer with more pages', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const next = '2026-12-18T16:20:00Z~2'
+    const calls = fakeApi({
+      [FIRST]: [200, newsPage({ next })],
+      [`${FIRST}&${new URLSearchParams({ before: next })}`]: [
+        200,
+        newsPage({ headlines: [headline(1)] }),
+      ],
+    })
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    show()
+    await screen.findByRole('button', { name: 'Load older' })
+    await pass(60_000)
+    expect(calls).toHaveLength(2)
+
+    act(() => focusManager.setFocused(false))
+    await pass(300_000)
+    expect(calls).toHaveLength(2)
+    act(() => focusManager.setFocused(true))
+    await pass(1_000)
+    expect(calls).toHaveLength(3)
+
+    await user.click(screen.getByRole('button', { name: 'Load older' }))
+    await screen.findByText('Invented headline 1')
+    expect(calls).toHaveLength(4)
+    await pass(90_000)
+    expect(calls).toHaveLength(4)
+    await pass(35_000)
+    expect(calls).toHaveLength(6)
   })
 })

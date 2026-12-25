@@ -14,6 +14,9 @@ export function useNews(filter: NewsFilter, limit: number) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next ?? undefined,
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    // Every loaded page is asked again: further apart, so that it stays about a request a minute.
+    refetchInterval: (query) => 60_000 * Math.max(1, query.state.data?.pages.length ?? 1),
+    // A tab or phone app that comes back must not show yesterday's list under "Today".
+    refetchOnWindowFocus: true,
   })
 }
