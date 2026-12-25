@@ -18,6 +18,7 @@ import {
   seedPlanQueries,
 } from '@/test/planFixtures'
 import { seedMatches, updateMatch } from '@/test/matchFixtures'
+import { flatWhenPlanned, seedTrend, seedTrendHistory } from '@/test/trendFixtures'
 import { Providers } from '@/test/Providers'
 import preview from '../../../.storybook/preview'
 
@@ -27,11 +28,14 @@ function Frame({
   form,
   matches,
   account,
+  trend,
 }: {
   plan?: Plan
   form?: boolean
   matches?: Match[]
   account?: Account
+  /** The trend filter's answers: up today, flat on the day the plan was made. */
+  trend?: boolean
 }) {
   return (
     <Providers
@@ -39,6 +43,10 @@ function Frame({
         seedPlanQueries(c, plan ? { plans: [plan] } : { plans: [] })
         if (account) seedAccount(c, { account, positions: [] })
         if (matches) seedMatches(c, matches)
+        if (trend) {
+          seedTrend(c)
+          seedTrendHistory(c, flatWhenPlanned)
+        }
       }}
     >
       <div className="w-80 rounded-lg border bg-card p-2 text-card-foreground">
@@ -75,6 +83,11 @@ export const ThrustArmed = meta.story({ render: () => <Frame plan={fixtureArmedT
 export const NotFound = meta.story({ render: () => <Frame /> })
 export const Calibrated = meta.story({
   render: () => <Frame plan={withFigure(fixturePlan())} />,
+})
+
+/** A long plan against the trend filter, with today's size limit by its size. */
+export const AgainstTrendFilter = meta.story({
+  render: () => <Frame plan={fixturePlan()} trend />,
 })
 
 /** A taken plan with more Bybit fills than its match holds. */

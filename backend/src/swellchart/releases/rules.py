@@ -15,7 +15,7 @@ READ_AGAIN = timedelta(days=6, hours=20)
 # A page that could not be reached or read is tried again the next day.
 TRY_AGAIN = timedelta(hours=20)
 
-# Dates loaded by hand (BLS) are not read again by themselves, so their age says little until the
+# Dates loaded by hand are not read again by themselves, so their age says little until the
 # next year's schedule is due: what counts is how far ahead they reach.
 HAND_MIN_AHEAD = timedelta(days=45)
 HAND_MAX_AGE = timedelta(days=200)

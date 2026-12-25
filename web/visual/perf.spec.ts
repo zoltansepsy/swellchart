@@ -34,7 +34,7 @@ type BenchWindow = { __chartBench?: Bench & { profile: ProfileBench } }
  */
 test.skip(!process.env.CHART_PERF, 'Run with pnpm perf:chart')
 
-// The same chart with and without every overlay (wave counts, gaps, FVGs, pivots, a plan, a position), in one run: the difference is the layer's
+// The same chart with and without every overlay (wave counts, gaps, FVGs, pivots, a plan, a position, the trend strip), in one run: the difference is the layer's
 // cost, free of the day-to-day noise of a shared machine. `marks` are the layer's own User Timing
 // measures (updateAllViews and draw) during the pan run.
 const STORIES = [
@@ -117,9 +117,9 @@ test('profile of a panning frame', async ({ page }) => {
   test.setTimeout(900_000)
   await page.setViewportSize(VIEWPORTS.desktop)
   const cdp = await page.context().newCDPSession(page)
-  const layers = (process.env.CHART_LAYERS ?? 'none,counts,gaps,pivots,plan,positions,all').split(
-    ',',
-  )
+  const layers = (
+    process.env.CHART_LAYERS ?? 'none,counts,gaps,pivots,plan,positions,trend,all'
+  ).split(',')
   const rounds = Number(process.env.CHART_ROUNDS ?? 3)
   const seconds = 4
 

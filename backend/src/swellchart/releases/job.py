@@ -84,6 +84,10 @@ class CalendarRefreshJob:
             result = self._store.save_read(event, releases, self._clock())
         except RemovalsRefusedError as exc:
             return self._failed(event, exc)
+        for near in source.unread(page):
+            log.warning("release calendar: %s has a row not understood: %r", event.value, near)
+        for near in source.undated(page):
+            log.warning("release calendar: %s has a date without a time: %r", event.value, near)
         log.info(
             "release calendar: %s read, %d new, %d removed",
             event.value,
@@ -91,7 +95,7 @@ class CalendarRefreshJob:
             len(result.removed),
         )
         if result.removed:
-            log.info(
+            log.warning(
                 "release calendar: %s no longer lists %s",
                 event.value,
                 ", ".join(r.ts.isoformat() for r in result.removed),

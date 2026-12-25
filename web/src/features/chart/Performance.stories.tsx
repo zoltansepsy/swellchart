@@ -13,6 +13,8 @@ import { cmeBands, fvgBands } from '@/features/gaps/chart/model'
 import { pivotMarks } from '@/features/pivots/chart/model'
 import { PlanOverlay } from '@/features/plans/chart/PlanOverlay'
 import { PivotLayer } from '@/features/pivots/chart/PivotLayer'
+import { stripSpans } from '@/features/trend/chart/strip'
+import { TrendStripOverlay } from '@/features/trend/chart/TrendStripOverlay'
 import { createLiveTailStore } from '@/features/prices/liveTail'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { position, seedAccount } from '@/test/accountFixtures'
@@ -452,7 +454,8 @@ function PerfMarketOverlays({
 }
 
 /** `?layer=` in the frame's address draws one overlay alone, so that its cost can be seen. */
-type Layer = 'none' | 'counts' | 'gaps' | 'pivots' | 'plan' | 'positions' | 'releases' | 'all'
+type Layer =
+  'none' | 'counts' | 'gaps' | 'pivots' | 'plan' | 'positions' | 'trend' | 'releases' | 'all'
 
 const layerOf = () => (new URLSearchParams(window.location.search).get('layer') ?? 'all') as Layer
 
@@ -465,6 +468,25 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
     return { older: bars.slice(0, OLDER), history: bars.slice(OLDER) }
   }, [])
   const [store] = useState(createLiveTailStore)
+  // The trend strip is drawn on daily and weekly charts only; here the daily spans are laid over
+  // the 15m bars, a change of level every ten days, so that its drawing is measured too.
+  const strip = useMemo(() => {
+    const first = data.history[0]!.time
+    const days = Math.ceil((data.history.at(-1)!.time - first) / 86_400)
+    const levels = [0, 0.5, 1]
+    return stripSpans(
+      {
+        instrument: 'BTCUSD@bitstamp-spot',
+        through: new Date(data.history.at(-1)!.time * 1000).toISOString(),
+        runs: Array.from({ length: Math.ceil(days / 10) }, (_, i) => ({
+          known_from: new Date((first + i * 10 * 86_400) * 1000).toISOString(),
+          score: levels[i % 3]!,
+          size_limit: levels[i % 3]! / 2,
+        })),
+      },
+      '1d',
+    )
+  }, [data])
   // Five counts with rank 1 highlighted: the overlays are on while the chart is measured, and
   // `withCounts` off is the same chart without them, for a same-run comparison.
   const scenarios = useMemo(
@@ -504,6 +526,7 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
               <ScenarioLayer shown={scenarios} highlighted={scenarios[0] ?? null} />
             )}
             <PerfMarketOverlays bars={data.history} gaps={has('gaps')} pivots={has('pivots')} />
+            {has('trend') && <TrendStripOverlay spans={strip} />}
             {has('plan') && <PlanOverlay plan={plan} series="spot" revealKey={null} />}
             {has('releases') && <ReleaseLayer />}
           </>

@@ -116,6 +116,34 @@ def test_a_cut_page_deletes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     assert store.sources()[CPI].error is ContextSourceError.CHANGED
 
 
+def test_the_worker_warns_of_a_removal_and_of_a_date_without_a_time(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    store, sites, clock = MemoryReleaseStore(), Sites(), Clock()
+    url = SOURCES[1].url
+    refresh_job(store, sites, clock).run(only=CPI)
+    last = store.releases(NOW)[-1]
+    page = PAGES[url].replace("<td>08:30 AM</td></tr>\n  </tbody>", "<td>TBD</td></tr>\n  </tbody>")
+    monkeypatch.setitem(PAGES, url, page)
+    result = refresh_job(store, sites, clock).run(force=True, only=CPI)[CPI]
+    assert result == ReadResult((), (last,))
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("has a date without a time" in m for m in warned)
+    assert any("no longer lists" in m for m in warned)
+
+
+def test_the_worker_stores_a_page_with_an_unreadable_last_row(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    store, sites, clock = MemoryReleaseStore(), Sites(), Clock()
+    url = SOURCES[1].url
+    monkeypatch.setitem(PAGES, url, PAGES[url].replace("Apr. 13, 2027", "Apr. 13 2027"))
+    result = refresh_job(store, sites, clock).run(only=CPI)[CPI]
+    assert isinstance(result, ReadResult)
+    assert len(result.added) == 3
+    assert "has a row not understood" in caplog.text
+
+
 def cpi(ahead: timedelta) -> Release:
     return Release(NOW + ahead, CPI)
 
