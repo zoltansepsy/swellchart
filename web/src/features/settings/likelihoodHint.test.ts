@@ -8,10 +8,12 @@ const atMost = (n: number) =>
 describe('likelihoodHint', () => {
   it.each([
     [0.049, 'Nearly every count passes.'],
-    [0.05, atMost(95)],
-    [0.058, atMost(83)],
-    [0.165, 'No count had this when first shown from 2018 to 2024: expect few plans or none.'],
-    [0.35, 'No count had this when first shown from 2018 to 2024: expect few plans or none.'],
+    [0.05, atMost(97)],
+    [0.058, atMost(93)],
+    [0.165, atMost(15)],
+    [0.35, atMost(1)],
+    [0.45, 'No count had this when first shown from 2018 to 2024: expect few plans or none.'],
+    [0.6, 'No count had this when first shown from 2018 to 2024: expect few plans or none.'],
   ])('says what %s lets through', (value, text) => {
     expect(likelihoodHint(value)).toBe(text)
   })

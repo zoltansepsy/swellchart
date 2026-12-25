@@ -83,7 +83,7 @@ describe('the plan filters', () => {
   it('ties the hint to the minimum, and drops it beside an entry it is not about', async () => {
     renderAt('/settings/filters')
     const input = await minimum()
-    const hint = 'When first shown, at most 95 of 100 counts had this (2018 to 2024).'
+    const hint = 'When first shown, at most 97 of 100 counts had this (2018 to 2024).'
     expect(input).toHaveAccessibleDescription(expect.stringContaining(hint))
     for (const typed of ['120', '']) {
       await userEvent.clear(input)
@@ -91,7 +91,7 @@ describe('the plan filters', () => {
       expect(screen.queryByText(hint)).not.toBeInTheDocument()
       expect(input).toHaveAccessibleDescription(expect.not.stringContaining('counts had this'))
     }
-    await userEvent.type(input, '35')
+    await userEvent.type(input, '45')
     expect(input).toHaveAccessibleDescription(expect.stringContaining('No count had this'))
   })
 
