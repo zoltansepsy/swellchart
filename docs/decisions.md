@@ -13,14 +13,18 @@ Newest first. Each entry says what was decided, why, and what would change it.
   time they print), New York time through the system's zone data, stored as UTC.
 - **Read weekly.** A refused page is asked again after a week, another failure after a day. A failure changes nothing
   stored.
-- **BLS refuses automated clients** (HTTP 403 on 2026-12-25). We do not pose as a browser. The dates are loaded from a
-  saved page with `swellchart-data releases load`; `CALENDAR_CONTACT_EMAIL` can be set to give BLS the contact it asks
-  for. No date list from another site is built in.
+- **We do not pose as a browser.** BLS answered HTTP 403 to the machine used for planning, but the production worker
+  read all three pages on 2026-12-25 without a contact address. When a site refuses, its saved page is loaded with
+  `swellchart-data releases load`; `CALENDAR_CONTACT_EMAIL` can be set to give BLS the contact it asks for. No date
+  list from another site is built in.
 - **A page replaces the future dates of the years it lists,** so moved and cancelled releases go. Past ones stay.
 - **A page that is not understood stores nothing** (`changed`): a Fed year heading in another form or more than 12
-  meetings in a year, a BLS time without a date that was read, a BLS page whose heading names another release. A read
-  that would remove at least two more coming dates than it adds is not stored either; `load --allow-removals`
-  stores it. A saved page without a coming date is refused.
+  meetings in a year or meeting days that cannot be read, a time among the BLS rows that is not a row we understand, a
+  BLS page whose heading names another release. A dated time before or after the rows that is not a row is refused by
+  `load` and only warned about by the worker: a sentence on the live page must not stop the weekly update. A BLS date
+  without a time is warned about by both. Only a notation vote, a cancelled or an unscheduled meeting is left out. A read that would remove, in total or in any one
+  year, at least two more coming dates than it adds is not stored either; `load --allow-removals` stores it. A saved
+  page without a coming date is refused.
 - **May be out of date** when an event was never read, has no future date, or was last read over 45 days ago
   (`context.calendar_max_age_days`). Dates from a saved page are not read again by themselves, so theirs is: fewer
   than 45 days of coming dates, or loaded over 200 days ago.
