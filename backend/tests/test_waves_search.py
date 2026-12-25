@@ -373,3 +373,90 @@ def test_the_budget_is_a_hard_limit(caplog: pytest.LogCaptureFixture) -> None:
 def test_within_budget_does_not_narrow() -> None:
     out = search([100, 110, 104, 130, 120, 140])
     assert not out.timed_out
+
+
+# ---- counts move on (#104) ----
+
+MOVING = S.model_copy(update={"move_on_retrace": 0.382})
+PEAK = [100.0, 110, 104, 130, 120, 200]  # an impulse whose wave 5 runs from 120 to 200
+
+
+def readings(out: SearchOutput, pattern: Pattern, prices: list[float]) -> list[Candidate]:
+    return [c for c in out.candidates if c.count.pattern is pattern and points_of(c) == prices]
+
+
+def test_a_finished_count_stays_while_its_correction_runs() -> None:
+    prices = [*IMPULSE, 118.0, 131.0]
+    assert not readings(search(prices, provisional=112), Pattern.IMPULSE, IMPULSE)
+    out = search(prices, provisional=112, settings=MOVING)
+    (done,) = readings(out, Pattern.IMPULSE, IMPULSE)
+    assert not done.count.last_in_progress
+    c = done.correction
+    assert c is not None
+    assert c.a is not None
+    assert c.b is not None
+    assert (c.a.price, c.b.price, c.extreme.price) == (118, 131, 112)
+
+
+def test_a_wave_that_ended_gives_way_to_its_finished_reading() -> None:
+    off = readings(search(PEAK, provisional=160), Pattern.IMPULSE, PEAK)
+    assert [c.count.last_in_progress for c in off] == [True]
+    on = readings(search(PEAK, provisional=160, settings=MOVING), Pattern.IMPULSE, PEAK)
+    assert [(c.count.last_in_progress, c.overrun) for c in on] == [(False, False)]
+
+
+def test_a_wave_that_has_not_ended_stays() -> None:
+    on = readings(search(PEAK, provisional=180, settings=MOVING), Pattern.IMPULSE, PEAK)
+    assert [(c.count.last_in_progress, c.overrun) for c in on] == [(True, False)]
+
+
+def test_without_a_finished_reading_the_count_stays_with_one_penalty() -> None:
+    # Wave 3 up to 130, then below the end of wave 1: no wave 4 fits, and three waves finish
+    # nothing.
+    prices = [100.0, 110, 104, 130]
+    (before,) = readings(search(prices, provisional=108), Pattern.IMPULSE, prices)
+    out = search(prices, provisional=108, settings=MOVING)
+    (after,) = readings(out, Pattern.IMPULSE, prices)
+    assert after.count.last_in_progress
+    assert (after.overrun, after.penalised, after.soft_crossed) == (True, True, False)
+    assert after.score == pytest.approx(before.score - S.soft_invalidation_penalty)
+
+
+def test_a_finished_count_goes_after_three_legs_and_the_stale_one_stays_away() -> None:
+    out = search([*PEAK, 160, 180, 165], provisional=175, settings=MOVING)
+    assert readings(out, Pattern.IMPULSE, PEAK) == []
+
+
+def test_a_finished_count_goes_once_most_of_the_move_is_recovered() -> None:
+    # 87.5% of the fall is back: the finished reading goes, and the wave was not over.
+    out = search([*PEAK, 160], provisional=195, settings=MOVING)
+    left = readings(out, Pattern.IMPULSE, PEAK)
+    assert [(c.count.last_in_progress, c.overrun) for c in left] == [(True, False)]
+
+
+def test_the_finished_counts_have_a_beam_family_of_their_own() -> None:
+    narrow = MOVING.model_copy(update={"pattern_beam_width": 1})
+    prices = [100.0, 110, 104, 130, 120, 140, 126, 135]
+    wide = search(prices, settings=MOVING).levels[COARSE].beam
+    assert sum(e.complete for e in wide) > 1
+    beam = search(prices, settings=narrow).levels[COARSE].beam
+    assert sum(e.complete for e in beam) == 1
+
+
+def test_one_pivot_at_a_time_equals_one_restart_while_counts_move_on() -> None:
+    prices = [100.0, 110, 104, 130, 120, 140, 118, 131, 112, 125]
+    pivs = pivots(prices)
+    anchors = {COARSE: (pivs[0],)}
+    big = MOVING.model_copy(update={"beam_width": 10_000, "pattern_beam_width": 10_000})
+    state: dict[Sensitivity, LevelState] | None = None
+    for n in range(2, len(pivs) + 1):
+        part = pivs[:n]
+        inp = search_input({COARSE: level(COARSE, part)}, as_of_after(part))
+        out = run_search(inp, big, state, anchors, clock=lambda: 0.0, deadline=NEVER)
+        state = out.levels
+    once = search_input({COARSE: level(COARSE, pivs)}, as_of_after(pivs))
+    whole = run_search(once, big, None, anchors, clock=lambda: 0.0, deadline=NEVER)
+    assert [(c.count.pattern, points_of(c), c.score, c.correction) for c in out.candidates] == [
+        (c.count.pattern, points_of(c), c.score, c.correction) for c in whole.candidates
+    ]
+    assert any(c.correction is not None for c in whole.candidates)

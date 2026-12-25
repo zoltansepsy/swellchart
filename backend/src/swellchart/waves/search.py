@@ -25,7 +25,13 @@ from swellchart.settings import PriceScale, WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.swings.step import SwingResult
 from swellchart.waves.guidelines import BarContext
-from swellchart.waves.model import COMPLETE_AT, PATTERN_WAVES, WaveCount, wave_contents
+from swellchart.waves.model import (
+    COMPLETE_AT,
+    PATTERN_WAVES,
+    PivotLike,
+    WaveCount,
+    wave_contents,
+)
 from swellchart.waves.position import (
     Level,
     Zone,
@@ -34,6 +40,16 @@ from swellchart.waves.position import (
     soft_crossed,
     soft_level,
     subwave_position,
+)
+from swellchart.waves.progress import (
+    Correction,
+    Inner,
+    Reaction,
+    reaction,
+    reaction_over,
+    read_correction,
+    read_inner,
+    wave_ended,
 )
 from swellchart.waves.refs import GapRef
 from swellchart.waves.rules import validate
@@ -72,6 +88,8 @@ FAMILY: dict[Pattern, int] = {
     Pattern.CONTRACTING_TRIANGLE: 2,
     Pattern.COMBINATION: 3,
 }
+# Finished counts, while they are kept until their correction is over (#104).
+COMPLETE_FAMILY = -1
 SENSITIVITY_ORDER: dict[Sensitivity, int] = {s: i for i, s in enumerate(Sensitivity)}
 
 
@@ -144,6 +162,17 @@ class Candidate:
     # The triangle thrust data (#23): of a complete or running triangle, or of the triangle the
     # wave in progress follows. Not stored; #25 builds the setup on it.
     thrust: TriangleThrust | None = None
+    # Set with `move_on_retrace` on (#104): what follows a finished motive pattern, what an
+    # impulse's wave 2 or 4 in progress holds, and a wave taken back too far that no finished
+    # reading replaces.
+    correction: Correction | None = None
+    inner: Inner | None = None
+    overrun: bool = False
+
+    @property
+    def penalised(self) -> bool:
+        """The soft invalidation penalty applies (once, whatever the reason)."""
+        return self.soft_crossed or self.overrun
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,9 +364,18 @@ class _Walk:
 
     def step(self, entries: Iterable[Partial], p: Pivot) -> list[Partial]:
         out: list[Partial] = []
+        keep_finished = self.settings.move_on_retrace > 0
         for e in entries:
             if e.complete:
-                continue  # a complete count lives until the next pivot after the one that closed it
+                # A complete count lives until the next pivot after the one that closed it; with
+                # counts moving on, while price stays between its start and its end.
+                if (
+                    keep_finished
+                    and not _beyond(p, e.points[-1], e.direction)
+                    and not _beyond(p, e.points[0], _flip(e.direction))
+                ):
+                    out.append(e)
+                continue
             k = len(e.points)
             count_dir = e.direction if k % 2 == 1 else _flip(e.direction)
             in_direction = (p.kind is PivotKind.HIGH) == (count_dir is Direction.UP)
@@ -376,15 +414,22 @@ def _beam_key(e: Partial) -> tuple[object, ...]:
     )
 
 
+def _family(e: Partial, settings: WaveSettings) -> int:
+    if e.complete and settings.move_on_retrace > 0:
+        return COMPLETE_FAMILY
+    return FAMILY[e.pattern]
+
+
 def _trim(entries: list[Partial], budget: _Budget, settings: WaveSettings) -> list[Partial]:
     """The beam after a step. Until the budget's soft point every family keeps its own best
-    (`beam_width` for impulses, zigzags and flats, `pattern_beam_width` for each other family).
+    (`beam_width` for impulses, zigzags and flats, `pattern_beam_width` for each other family,
+    the complete counts being one when counts move on).
     Past it they share the one narrowed beam, in which each new family keeps a tenth of the
     places (two of 20; none of the 5 at the hard limit) and impulses, zigzags and flats the
     rest, so the new patterns do not vanish from an overloaded search."""
     by_family: dict[int, list[Partial]] = {}
     for e in entries:
-        by_family.setdefault(FAMILY[e.pattern], []).append(e)
+        by_family.setdefault(_family(e, settings), []).append(e)
     if budget.timed_out:
         reserve = budget.width // RESERVED_SHARE
         kept: list[Partial] = []
@@ -607,18 +652,29 @@ def _finalize(
 ) -> list[Candidate]:
     """The beam read at as_of: the provisional extreme is applied once more (never saved)."""
     walk = _Walk(settings, level.scale, checker)
+    moving = settings.move_on_retrace > 0
     entries: list[Partial] = list(beam)
     if level.provisional is not None and beam:
         stepped = walk.step(beam, level.provisional)
         # A complete count describes "now" during the first leg after it: keep it, then read the
-        # provisional as one more pivot.
-        entries = [e for e in beam if e.complete] + stepped
+        # provisional as one more pivot. With counts moving on, the step itself keeps it.
+        entries = stepped if moving else [e for e in beam if e.complete] + stepped
     entries.sort(key=_beam_key)  # best first, so an early stop keeps the best
     out: list[Candidate] = []
     # Many counts share a soft level: look at the bars once per level.
     crossed_cache: dict[tuple[float, str, datetime, float | None], bool] = {}
     level_crossed: dict[tuple[float, str, datetime, float | None], bool] = {}
     trigger = settings.invalidation_trigger
+    # Many counts share an end too.
+    reactions: dict[tuple[datetime, float], Reaction | None] = {}
+    after: list[Reaction | None] = []  # per candidate of `out`, when counts move on
+
+    def followed(end: PivotLike) -> Reaction | None:
+        key = (end.ts, end.price)
+        if key not in reactions:
+            reactions[key] = reaction(end, level.pivots, level.provisional, level.scale)
+        return reactions[key]
+
     for n, e in enumerate(entries):
         # Out of time: the entries are best first, so the first few (a shown set) are the best
         # found and are always read; the rest only while there is time.
@@ -654,19 +710,63 @@ def _finalize(
         sub = None
         if count.last_in_progress and checker_level is not None:
             sub = subwave_position(count, checker_level.pivots, checker_level.provisional)
-        out.append(
-            Candidate(
-                level.sensitivity,
-                level.degree,
-                count,
-                ev,
-                value,
-                soft,
-                hit,
-                sub,
-                thrust=count_thrust(count, settings, checker),
-            )
+        candidate = Candidate(
+            level.sensitivity,
+            level.degree,
+            count,
+            ev,
+            value,
+            soft,
+            hit,
+            sub,
+            thrust=count_thrust(count, settings, checker),
         )
+        if moving:
+            r = followed(count.points[-1])
+            inner = None
+            if (
+                count.pattern is Pattern.IMPULSE
+                and count.last_in_progress
+                and count.waves in (2, 4)
+            ):
+                inner = read_inner(count, ev.validation, followed(count.points[-2]))
+            candidate = replace(candidate, correction=read_correction(count, r), inner=inner)
+            after.append(r)
+        out.append(candidate)
+    return _move_on(out, after, settings) if moving else out
+
+
+def _closed(count: WaveCount) -> tuple[PivotLike, ...]:
+    return count.points[:-1] if count.last_in_progress else count.points
+
+
+def _move_on(
+    found: Sequence[Candidate], after: Sequence[Reaction | None], settings: WaveSettings
+) -> list[Candidate]:
+    """The candidates of one level with counts moved on (#104). `after`: what followed each one's
+    last point.
+
+    A complete count goes once what ran against it is over. A count whose wave in progress has
+    ended gives way to its finished reading, which keeps its own score; without a valid one it
+    stays, with the soft invalidation penalty."""
+    # Every run of points some reading takes as closed waves, the ones just dropped included: a
+    # stale reading does not come back when the correction is over.
+    finished = {
+        (c.count.pattern, c.count.direction, tuple(p.ts for p in _closed(c.count)[:n]))
+        for c in found
+        for n in range(3, len(_closed(c.count)) + 1)
+    }
+    out: list[Candidate] = []
+    for c, r in zip(found, after, strict=True):
+        count = c.count
+        if not count.last_in_progress:
+            if r is None or not reaction_over(r):
+                out.append(c)
+        elif not wave_ended(count, r, settings.move_on_retrace):
+            out.append(c)
+        elif (count.pattern, count.direction, tuple(p.ts for p in count.points)) not in finished:
+            penalty = 0.0 if c.soft_crossed else settings.soft_invalidation_penalty
+            out.append(replace(c, score=c.score - penalty, overrun=True))
     return out
 
 
