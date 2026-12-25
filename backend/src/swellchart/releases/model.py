@@ -48,8 +48,8 @@ class CalendarError(Exception):
 
 
 class RemovalsRefusedError(CalendarError):
-    """A read that would remove at least two more future dates than it adds: more likely a changed
-    or cut page than that many cancelled releases. Nothing of it was stored."""
+    """A read that would remove, in some year, at least two more future dates than it adds: more
+    likely a changed or cut page than that many cancelled releases. Nothing of it was stored."""
 
     def __init__(self, added: tuple[Release, ...], removed: tuple[Release, ...]) -> None:
         dates = ", ".join(r.ts.isoformat() for r in removed)

@@ -93,6 +93,18 @@ def a_read_that_removes_too_much_is_not_stored(store: ReleaseStore) -> None:
     assert store.save_read(CPI, [moved], later, allow_removals=True).removed == (JANUARY, FEBRUARY)
 
 
+def a_new_year_does_not_hide_what_another_lost(store: ReleaseStore) -> None:
+    store.save_read(CPI, [JANUARY, FEBRUARY, MARCH], NOW)
+    next_year = [cpi(2133, month, 13) for month in range(1, 13)]
+    with pytest.raises(RemovalsRefusedError) as caught:
+        store.save_read(CPI, [JANUARY, *next_year], NOW)
+    assert caught.value.removed == (FEBRUARY, MARCH)
+    assert store.releases(EVER) == [JANUARY, FEBRUARY, MARCH]
+    # A normal yearly update.
+    result = store.save_read(CPI, [JANUARY, FEBRUARY, MARCH, *next_year], NOW)
+    assert result == ReadResult(tuple(next_year), ())
+
+
 def a_saved_page_is_remembered_until_the_site_is_read(store: ReleaseStore) -> None:
     store.save_read(CPI, [JANUARY], NOW, by_hand=True)
     store.save_failure(CPI, ContextSourceError.REFUSED, NOW)
@@ -104,6 +116,7 @@ def a_saved_page_is_remembered_until_the_site_is_read(store: ReleaseStore) -> No
 CHECKS: tuple[Callable[[ReleaseStore], None], ...] = (
     a_read_that_removes_too_much_is_not_stored,
     a_saved_page_is_remembered_until_the_site_is_read,
+    a_new_year_does_not_hide_what_another_lost,
     read_and_listed,
     a_moved_date_replaces_the_old_one_and_a_cancelled_one_goes,
     past_dates_and_unlisted_years_stay,

@@ -9,6 +9,7 @@ nothing but the source's state. `MemoryReleaseStore` mirrors `PostgresReleaseSto
 from __future__ import annotations
 
 import threading
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -53,8 +54,10 @@ class ReleaseStore(Protocol):
 
 
 def _check_removals(added: Sequence[Release], removed: Sequence[Release], at: datetime) -> None:
+    """Year by year (New York's): a page that adds a year must not hide what another one lost."""
     ahead = tuple(sorted(r for r in added if r.ts > at))
-    if len(removed) - len(ahead) >= 2:
+    gained, lost = (Counter(r.ts.astimezone(NEW_YORK).year for r in rs) for rs in (ahead, removed))
+    if any(lost[year] - gained[year] >= 2 for year in lost):
         raise RemovalsRefusedError(ahead, tuple(sorted(removed)))
 
 

@@ -210,8 +210,8 @@ schedule pages and shown in a Context card beside the chart, as marks on the cha
 in alerts while a release is close (`context.warn_before_minutes`, `warn_after_minutes` in Settings ›
 Analysis), and served at `GET /releases`.
 
-The worker reads each page once a week. www.bls.gov refuses automated clients, so CPI and jobs dates
-normally have to be loaded by hand: save the schedule page in a browser, then
+The worker reads each page once a week, so nothing has to be done by hand. When a site refuses it
+(`releases status` says `refused`), save the schedule page in a browser, then
 
 ```sh
 cd backend
@@ -225,9 +225,9 @@ heading, which says whose dates they are. A page that would remove at least two 
 it adds is not stored; if the removals are right, add `--allow-removals`. The pages are
 <https://www.bls.gov/schedule/news_release/cpi.htm> and
 <https://www.bls.gov/schedule/news_release/empsit.htm>. With `CALENDAR_CONTACT_EMAIL` set, the worker
-sends that address to BLS, which may then let it in. Load them when the app says the calendar may be
-out of date (under 45 days of dates are left, or the load is over 200 days old), or once the new
-year's schedule is published.
+sends that address to BLS, which asks automated clients for a contact. After loading by hand, load
+again when the app says the calendar may be out of date (under 45 days of dates are left, or the load
+is over 200 days old).
 
 In production, apply `20261225000400_release_calendar.sql` before deploying. Until then the calendar
 endpoint and the worker's release jobs fail. `test_release_store_pg.py` needs

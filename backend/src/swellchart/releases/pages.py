@@ -22,6 +22,9 @@ _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
 _YEAR = re.compile(r"^(\d{4}) FOMC Meetings$", re.IGNORECASE)
 # A year's heading in a form we do not know would give its meetings to the panel above.
 _LIKE_YEAR = re.compile(r"FOMC|\b20\d\d\b", re.IGNORECASE)
+# The notes that mean no statement is due. Any other note in brackets keeps the meeting.
+_NO_MEETING = re.compile(r"\((?:notation vote|cancell?ed|unscheduled)\b", re.IGNORECASE)
+_NOTE = re.compile(r"\([^()]*\)")
 _DAYS = re.compile(r"^(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s*\*?$")
 _MIN_MEETINGS = 4  # the Fed meets eight times a year
 _MAX_MEETINGS = 12
@@ -36,6 +39,10 @@ _BLS_ROW = re.compile(
 )
 _MIN_ROWS = 3
 _BLS_TIME = re.compile(r"\b\d{1,2}:\d{2}\s*[AP]\.?M", re.IGNORECASE)
+_BLS_DATE = r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}\b"
+# A date with a time close behind it, whether or not it is a row we understand.
+_BLS_TIMED = re.compile(_BLS_DATE + r".{0,12}?" + _BLS_TIME.pattern, re.IGNORECASE)
+_BLS_DATED = re.compile(_BLS_DATE + r"(?:,?\s+\d{4})?", re.IGNORECASE)
 
 
 def eastern(day: date, at: time) -> datetime:
@@ -149,8 +156,9 @@ def parse_fed(html: str, now: datetime) -> list[Release]:
     releases: set[Release] = set()
     listed: Counter[int] = Counter()
     for year, month, days in meetings:
-        if year < now.year - 1 or "(" in days:  # "(notation vote)", cancelled, unscheduled
+        if year < now.year - 1 or _NO_MEETING.search(days):
             continue
+        days = _NOTE.sub("", days).strip()
         releases.add(
             Release(
                 eastern(_statement_day(year, month, days), STATEMENT_TIME),
@@ -184,13 +192,42 @@ class _PlainText(HTMLParser):
             self.parts.append(data)
 
 
-def parse_bls(text: str, event: ReleaseEvent, now: datetime) -> list[Release]:
-    """The releases on a BLS schedule page, saved as HTML or with its table pasted as text:
-    every date directly followed by a time, which is New York time."""
+def _plain(text: str) -> str:
     page = _PlainText()
     page.feed(text)
     page.close()
-    plain = " ".join(" ".join(page.parts).split())
+    return " ".join(" ".join(page.parts).split())
+
+
+def _around(text: str, start: int, end: int) -> str:
+    return text[max(0, start - 40) : end + 20].strip()
+
+
+def rows_unread(text: str) -> list[str]:
+    """What surrounds each date of a BLS page that has a time near it and is not a row we
+    understand, wherever it stands. `load` refuses such a page. The worker only warns: a sentence
+    such as "the next release, March 10, at 8:30 AM" must not stop the weekly update."""
+    plain = _plain(text)
+    ends = {row.end() for row in _BLS_ROW.finditer(plain)}
+    return [_around(plain, *m.span()) for m in _BLS_TIMED.finditer(plain) if m.end() not in ends]
+
+
+def dates_without_time(text: str) -> list[str]:
+    """What surrounds each date of a BLS page that has no AM/PM time near it: perhaps a row with
+    the time written another way, perhaps only a footer. Such a date is not stored."""
+    plain = _plain(text)
+    timed = [m.span() for m in _BLS_TIMED.finditer(plain)]
+    return [
+        _around(plain, *m.span())
+        for m in _BLS_DATED.finditer(plain)
+        if not any(start <= m.start() < end for start, end in timed)
+    ]
+
+
+def parse_bls(text: str, event: ReleaseEvent, now: datetime) -> list[Release]:
+    """The releases on a BLS schedule page, saved as HTML or with its table pasted as text:
+    every date directly followed by a time, which is New York time."""
+    plain = _plain(text)
     found = list(_BLS_ROW.finditer(plain))
     if len(found) < _MIN_ROWS:
         raise _changed(f"only {len(found)} dates with a time")
@@ -199,9 +236,18 @@ def parse_bls(text: str, event: ReleaseEvent, now: datetime) -> list[Release]:
     named = {e: before.rfind(name) for e, name in _BLS_NAMES.items()}
     if named[event] < 0 or named[event] < max(named.values()):
         raise _changed(f"not the schedule of the {NAMES[event]}")
-    times = len(_BLS_TIME.findall(plain, found[0].start(), found[-1].end()))
-    if times != len(found):
-        raise _changed(f"{times} times but {len(found)} dates with one: a row was not understood")
+    # Every time among the rows must be a row's. Those before and after are `rows_unread`.
+    ends = {row.end() for row in found}
+    unread = [
+        m
+        for m in _BLS_TIME.finditer(plain, found[0].start(), found[-1].end())
+        if m.end() not in ends
+    ]
+    if unread:
+        near = _around(plain, *unread[0].span())
+        raise _changed(
+            f"{len(unread)} times without a date that was understood, the first in: {near!r}"
+        )
     releases: set[Release] = set()
     for month, day, year, hour, minute, half in (row.groups() for row in found):
         try:

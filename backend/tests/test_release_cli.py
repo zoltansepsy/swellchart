@@ -64,7 +64,12 @@ def test_a_file_that_cannot_be_loaded(
     if content is not None:
         path.write_bytes(content)
     assert cli("load", "cpi", str(path)) == 1
-    assert capsys.readouterr().err.count("\n") == 1
+    err = capsys.readouterr().err
+    if content is None:
+        assert err.count("\n") == 1
+    else:
+        assert err.count("\n") == 2
+        assert SOURCES[1].url in err
     assert cli.store.sources() == {}
 
 
@@ -85,6 +90,7 @@ def test_a_cut_page_needs_the_flag(tmp_path: Path, capsys: pytest.CaptureFixture
     err = capsys.readouterr().err
     assert "would remove 3 coming CPI dates and add 1" in err
     assert "2027-07-09 08:30 New York" in err
+    assert "--allow-removals. The CPI page: https://www.bls.gov/" in err
     assert len(cli.store.releases(NOW)) == 5
     assert cli("load", "cpi", str(cut), "--allow-removals") == 0
     out = capsys.readouterr().out
@@ -98,8 +104,27 @@ def test_an_old_page_is_not_loaded(tmp_path: Path, capsys: pytest.CaptureFixture
     old = tmp_path / "old.txt"
     old.write_text(page("Jan. 13, 2025", "Feb. 12, 2025", "Mar. 12, 2025"))
     assert cli("load", "cpi", str(old)) == 1
-    assert "no date after today" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "no date after today" in err
+    assert SOURCES[1].url in err
     assert cli.store.sources() == {}
+
+
+def test_load_says_which_row_and_warns_of_a_date_without_a_time(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli = Cli()
+    path = tmp_path / "page.txt"
+    good = ("Jan. 13, 2027", "Feb. 10, 2027", "Mar. 10, 2027")
+    path.write_text(page(*good) + "Apr. 13 2027 08:30 AM\n")
+    assert cli("load", "cpi", str(path)) == 1
+    err = capsys.readouterr().err
+    assert "Apr. 13 2027 08:30 AM" in err
+    assert cli.store.sources() == {}
+    assert "Paste the page's heading and its table as text" in err
+    path.write_text(page(*good) + "Apr. 13, 2027 TBD\n")
+    assert cli("load", "cpi", str(path)) == 0
+    assert "a date without a time was not stored" in capsys.readouterr().err
 
 
 def test_read_and_status(capsys: pytest.CaptureFixture[str]) -> None:
