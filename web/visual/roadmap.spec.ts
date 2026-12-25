@@ -36,7 +36,26 @@ const form = async (page: Page) => {
   await page.locator('#storybook-root form input:focus').waitFor()
 }
 
+/** The engine block and a zone's levels have no landmark of their own. */
+const engine = async (page: Page) => {
+  await page
+    .locator('#storybook-root')
+    .locator('p, [role="status"], [role="alert"]')
+    .first()
+    .waitFor()
+}
+
 const SHOTS: Shot[] = [
+  { story: 'road-maps-engine--agreeing', viewports: BOTH, themes: THEMES, ready: engine },
+  { story: 'road-maps-engine--disagreeing', viewports: BOTH, themes: THEMES, ready: engine },
+  { story: 'road-maps-engine--no-counts', viewports: BOTH, themes: ['dark'], ready: engine },
+  { story: 'road-maps-engine--not-analysed', viewports: BOTH, themes: ['dark'], ready: engine },
+  { story: 'road-maps-engine--loading', viewports: DESKTOP, themes: ['dark'], ready: engine },
+  { story: 'road-maps-engine--failed', viewports: DESKTOP, themes: ['dark'], ready: engine },
+  { story: 'road-maps-engine--zone-levels', viewports: BOTH, themes: THEMES, ready: engine },
+  { story: 'road-maps-engine--nothing-in-zone', viewports: BOTH, themes: THEMES, ready: engine },
+  { story: 'road-maps-engine--zone-loading', viewports: DESKTOP, themes: ['dark'], ready: engine },
+  { story: 'road-maps-engine--zone-error', viewports: DESKTOP, themes: ['dark'], ready: engine },
   { story: 'road-maps-screen--default', viewports: BOTH, themes: THEMES, ready: screen },
   { story: 'road-maps-screen--loading', viewports: DESKTOP, themes: ['dark'], ready: screen },
   { story: 'road-maps-screen--empty', viewports: BOTH, themes: ['dark'], ready: screen },

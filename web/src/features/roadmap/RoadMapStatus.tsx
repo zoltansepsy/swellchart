@@ -14,6 +14,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { useDeleteRoadMap, useSetRoadMapStage } from '@/features/roadmap/api'
 import { draftOf, isChanged } from '@/features/roadmap/draft'
+import { EngineView } from '@/features/roadmap/EngineView'
 import { useShowRoadMapOnChart } from '@/features/roadmap/showOnChart'
 import {
   activeStage,
@@ -265,6 +266,7 @@ export function RoadMapStatus({ map }: { map: RoadMap }) {
           Delete
         </Button>
       </div>
+      {map.active && <EngineView map={map} active={map.active} />}
       <DeleteDialog map={map} open={deleting} onOpenChange={setDeleting} />
       <AlertDialog open={discarding} onOpenChange={setDiscarding}>
         <AlertDialogContent>

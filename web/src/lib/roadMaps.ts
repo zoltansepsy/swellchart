@@ -3,10 +3,12 @@
  * Mirrors backend/src/swellchart/api/road_maps.py; change both together. Times are ISO strings,
  * dates `YYYY-MM-DD`, `reversal` a fraction. A road map is not a trade signal.
  *
+ * GET /road-maps/{id}/agreement and GET /zone-measure mirror api/road_map_engine.py.
+ *
  * The notification tray reads this file, so it imports nothing from features/.
  */
 import { api } from '@/lib/api'
-import type { Direction } from '@/lib/contract'
+import type { CalibratedLikelihood, Direction, Pattern, Timeframe } from '@/lib/contract'
 
 export type RoadMapStatus = 'active' | 'done' | 'cancelled'
 
@@ -112,3 +114,87 @@ export const setRoadMapStage = (id: number, stage: number) =>
   api<RoadMap>(`/road-maps/${id}/stage`, { method: 'PUT', body: JSON.stringify({ stage }) })
 
 export const deleteRoadMap = (id: number) => api<void>(`/road-maps/${id}`, { method: 'DELETE' })
+
+export type Verdict = 'agrees' | 'short' | 'beyond' | 'no_target' | 'disagrees'
+
+export interface EngineCount {
+  scenario_id: string
+  rank: number
+  pattern: Pattern
+  direction: Direction
+  /** In the degree's notation. */
+  position: string
+  next_move: Direction
+  /** Ranks counts on one timeframe; not a probability. */
+  relative_confidence: number
+  calibrated: CalibratedLikelihood | null
+  verdict: Verdict
+  /** The nearest target still ahead. */
+  target: { low: number; high: number; basis: string[]; log_scale: boolean } | null
+}
+
+export interface TimeframeView {
+  timeframe: Timeframe
+  /** Null: never analysed. */
+  as_of: string | null
+  stale: boolean
+  /** How many counts were compared. */
+  counts: number
+  agreeing: EngineCount[]
+  /** A sum of relative likelihoods: not the probability of the road map. */
+  agreeing_likelihood: number
+  same_direction_likelihood: number
+  /** The leading count, when it does not agree. */
+  leading: EngineCount | null
+}
+
+export interface Agreement {
+  road_map_id: number
+  status: RoadMapStatus
+  /** Null: done or cancelled, so nothing is compared. */
+  stage: { number: number; direction: Direction; low: number | null; high: number | null } | null
+  instrument: string
+  /** Whose counts were read; null: the instrument is not analysed. */
+  counts_instrument: string | null
+  price: { price: number; at: string } | null
+  timeframes: TimeframeView[]
+}
+
+export interface LevelFound {
+  low: number
+  /** Equal to `low` for a single price. */
+  high: number
+  source: 'target' | 'gap' | 'retracement'
+  text: string
+}
+
+export interface ZoneMeasure {
+  instrument: string
+  series: string
+  low: number | null
+  high: number | null
+  inside: LevelFound[]
+  left_out: number
+  /** `distance_pct`: beyond the zone's edge, a fraction of the edge. */
+  below: (LevelFound & { distance_pct: number }) | null
+  above: (LevelFound & { distance_pct: number }) | null
+  notes: string[]
+  /** Counts read that are behind. */
+  stale: { timeframe: Timeframe; as_of: string }[]
+}
+
+export interface Zone {
+  instrument: string
+  low: number | null
+  high: number | null
+}
+
+export const fetchAgreement = (id: number, signal?: AbortSignal) =>
+  api<Agreement>(`/road-maps/${id}/agreement`, { signal })
+
+export function fetchZoneMeasure({ instrument, low, high }: Zone, signal?: AbortSignal) {
+  const query = new URLSearchParams({ instrument })
+  if (low !== null) query.set('low', String(low))
+  if (high !== null) query.set('high', String(high))
+  return api<ZoneMeasure>(`/zone-measure?${query}`, { signal })
+}

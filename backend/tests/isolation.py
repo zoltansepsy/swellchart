@@ -72,6 +72,7 @@ SHARED_ROUTES: frozenset[Route] = frozenset(
         "/settings/defaults",
         "/trend-filter",
         "/trend-filter/history",
+        "/zone-measure",
     )
 ) | {("POST", "/backtests/estimate")}  # stores nothing, and reads no member's rows
 
@@ -128,6 +129,7 @@ SHARED_CALLS: dict[str, str] = {
     "/settings/defaults": "/settings/defaults",
     "/trend-filter": "/trend-filter",
     "/trend-filter/history": "/trend-filter/history",
+    "/zone-measure": "/zone-measure?instrument=%(instrument)s&low=1&high=1000000",
 }
 # The same for the shared routes that take a body.
 SHARED_POSTS: dict[str, dict[str, str]] = {"/backtests/estimate": {"start": "2025-01-01"}}
@@ -393,6 +395,11 @@ CASES: tuple[Case, ...] = (
         own=_own_road_maps,
     ),
     Case(("GET", "/road-maps/{road_map_id}"), _at("/road-maps/{road_map_id}"), shows=_marker),
+    Case(
+        ("GET", "/road-maps/{road_map_id}/agreement"),
+        _at("/road-maps/{road_map_id}/agreement"),
+        why="numbers, counts and keys only: the owner's same call succeeds",
+    ),
     Case(
         ("POST", "/road-maps"),
         _at("/road-maps?key={question_key}"),
