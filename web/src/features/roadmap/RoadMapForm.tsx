@@ -25,9 +25,11 @@ import {
   NOTE_MAX,
   reversalOf,
   stagesOf,
+  typedZone,
   type FormDraft,
   type StageDraft,
 } from '@/features/roadmap/draft'
+import { ZoneMeasure } from '@/features/roadmap/ZoneMeasure'
 import { errorMessage } from '@/features/settings/messages'
 import { ApiError } from '@/lib/api'
 import type { RoadMap } from '@/lib/roadMaps'
@@ -227,6 +229,7 @@ export function RoadMapForm({
           </Field>
         )
         const fallback = defaultCancel(draft, i) ?? undefined
+        const zone = typedZone(stage)
         return (
           <fieldset key={stage.key} className="flex min-w-0 flex-col gap-3 rounded-md border p-3">
             <legend className="px-1 text-sm font-medium">
@@ -253,6 +256,7 @@ export function RoadMapForm({
               {text('cancelBelow', 'Cancel below', direction === 'up' ? fallback : undefined)}
               {text('cancelAbove', 'Cancel above', direction === 'down' ? fallback : undefined)}
             </div>
+            <ZoneMeasure zone={zone && { instrument: draft.instrument, ...zone }} />
             {i === 0 && !stage.cancelBelow && !stage.cancelAbove && (
               <p className="text-sm text-muted-foreground">
                 Without a level here, no price cancels the road map during stage 1.

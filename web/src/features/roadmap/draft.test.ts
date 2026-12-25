@@ -9,6 +9,7 @@ import {
   emptyStage,
   reversalOf,
   stagesOf,
+  typedZone,
   type FormDraft,
   type StageDraft,
 } from '@/features/roadmap/draft'
@@ -74,5 +75,25 @@ describe('the road map form', () => {
     expect(defaultCancel(stored(), 0)).toBeNull()
     expect(defaultCancel(stored(), 1)).toBe("31,000 (stage 1's low)")
     expect(defaultCancel(stored(), 2)).toBe("100,000 (stage 2's high)")
+  })
+})
+
+describe('typedZone', () => {
+  const zone = (low: string, high: string) => typedZone({ ...emptyStage(), low, high })
+
+  it('reads a zone, with an end left open', () => {
+    expect(zone('31,000', '33000')).toEqual({ low: 31_000, high: 33_000 })
+    expect(zone('126199.63', '')).toEqual({ low: 126_199.63, high: null })
+  })
+
+  it('has none for nothing typed, a bad price or a zone upside down', () => {
+    for (const [low, high] of [
+      ['', ''],
+      ['abc', '5'],
+      ['0', ''],
+      ['5', '5'],
+    ] as const) {
+      expect(zone(low, high)).toBeNull()
+    }
   })
 })
