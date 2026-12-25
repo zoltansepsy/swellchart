@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written in the shape of the real feed; every headline is invented. -->
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/"
+     xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Example crypto news</title>
+    <link>https://www.coindesk.com/</link>
+    <item>
+      <title><![CDATA[Live updates: Bitcoin slips back to $47,000]]></title>
+      <link><![CDATA[https://www.coindesk.com/markets/2026/12/25/live-updates]]></link>
+      <guid isPermaLink="false">3f0c1a52-0000-4000-8000-000000000001</guid>
+      <pubDate>Fri, 25 Dec 2026 11:40:00 +0000</pubDate>
+      <description><![CDATA[Traders watched a quiet holiday session.]]></description>
+      <dc:description></dc:description>
+      <media:content url="https://www.coindesk.com/a.jpg"><media:title>MEDIA TITLE</media:title></media:content>
+      <content:encoded></content:encoded>
+    </item>
+    <item>
+      <title><![CDATA[Example Exchange Reopens Withdrawals After $9.4 Million Hack]]></title>
+      <link><![CDATA[https://www.coindesk.com/business/2026/12/25/example-exchange-hack]]></link>
+      <guid isPermaLink="false">3f0c1a52-0000-4000-8000-000000000002</guid>
+      <pubDate>Fri, 25 Dec 2026 09:05:00 +0000</pubDate>
+      <description><![CDATA[<p>The venue says <b>all</b> funds are whole.</p>]]></description>
+    </item>
+  </channel>
+</rss>
