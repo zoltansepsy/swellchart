@@ -1,3 +1,4 @@
+import { ContextSection } from '@/app/shell/lazyViews'
 import { TimeframePicker } from '@/app/shell/TimeframePicker'
 import { OverlayToggles } from '@/app/shell/OverlayToggles'
 import { PivotPicker } from '@/app/shell/PivotPicker'
@@ -34,6 +35,7 @@ export function MarketPanel({
         <OverlayToggles />
         <PivotPicker />
       </Section>
+      <ContextSection />
     </div>
   )
 }
