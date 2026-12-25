@@ -82,7 +82,8 @@ def load_closed_bars(
 ) -> BarData:
     """What LoadBars returns. With lookback=None it returns every closed bar up to as_of: swings
     need it for full recomputation. With `after`, only the bars whose ts_open is later than it
-    (and the lookback, if any, counts from the end): a resume from a checkpoint reads no more."""
+    (and the lookback, if any, counts from the end): a resume from a checkpoint reads no more.
+    Those bars are the same as in a read without `after`."""
     start = None if after is None else after + timedelta(microseconds=1)
     by_key = {i.key: i for i in reader.instruments()}
     instrument = by_key.get(instrument_key)
@@ -93,6 +94,14 @@ def load_closed_bars(
     # History only fills in before the series' first stored bar: a window that is already
     # full (reaches `lookback`) must not have its oldest bar replaced.
     history_key = history_series(instrument_key, tf, data)
+    if history_key is not None and after is not None:
+        # A window after `after` does not show the series' first bar: one stored at or before
+        # `after` means the window lies wholly past it.
+        stored = reader.read_candles(
+            instrument.id, tf, start=None, end=min(start or as_of, as_of), limit=1
+        )
+        if not stored.is_empty():
+            history_key = None
     if history_key is not None and (lookback is None or bars.height < lookback):
         past = by_key.get(history_key)
         if past is None:

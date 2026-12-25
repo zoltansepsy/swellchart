@@ -3,6 +3,15 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · Bitstamp fills in only before Binance's first stored bar, also after a resume
+
+- **Fault:** a read of the bars after a time took the window's first bar for the series' first one, so each incremental
+  run and each resume of the 1d and 1w swings could feed Bitstamp's bar in place of Binance's (on 1w, every week's).
+- **Now** such a read takes history only when the wave series has no bar stored up to that time.
+- **A change of the Bitstamp series counts only up to the wave series' first stored bar.** A change log that no longer
+  reaches the stored version still counts as "everything changed", for either series: what it changed is unknown.
+- **Stored levels** that were fed a Bitstamp bar keep it until they rebuild; a new `ZIGZAG_VERSION` rebuilds each once.
+
 ## 2026-12-25 · The command palette's list loads when it is first opened
 
 - **Why:** the entry script was at 297 kB of its 300 kB budget. It is 289 kB now.
