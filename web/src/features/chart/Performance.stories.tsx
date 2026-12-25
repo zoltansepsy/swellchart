@@ -6,6 +6,7 @@ import { ChartView } from '@/features/chart/ChartView'
 import type { Bar } from '@/features/chart/candles'
 import { macd, rsi } from '@/features/chart/indicators'
 import { useChart } from '@/features/chart/overlays/hooks'
+import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
 import { CME_LOOK, FVG_LOOK } from '@/features/gaps/chart/GapBandPrimitive'
 import { GapBandsLayer } from '@/features/gaps/chart/GapBandsLayer'
 import { cmeBands, fvgBands } from '@/features/gaps/chart/model'
@@ -16,6 +17,8 @@ import { createLiveTailStore } from '@/features/prices/liveTail'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { position, seedAccount } from '@/test/accountFixtures'
 import { fixtureBars } from '@/test/candles'
+import { queryKeys } from '@/lib/queryKeys'
+import { quietReleases, RELEASES_AS_OF } from '@/test/releaseFixtures'
 import { chartGapFixtures, fixturePivots } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
 import { instruments, resetStores } from '@/test/fixtures'
@@ -449,7 +452,7 @@ function PerfMarketOverlays({
 }
 
 /** `?layer=` in the frame's address draws one overlay alone, so that its cost can be seen. */
-type Layer = 'none' | 'counts' | 'gaps' | 'pivots' | 'plan' | 'positions' | 'all'
+type Layer = 'none' | 'counts' | 'gaps' | 'pivots' | 'plan' | 'positions' | 'releases' | 'all'
 
 const layerOf = () => (new URLSearchParams(window.location.search).get('layer') ?? 'all') as Layer
 
@@ -502,6 +505,7 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
             )}
             <PerfMarketOverlays bars={data.history} gaps={has('gaps')} pivots={has('pivots')} />
             {has('plan') && <PlanOverlay plan={plan} series="spot" revealKey={null} />}
+            {has('releases') && <ReleaseLayer />}
           </>
         }
       />
@@ -527,6 +531,18 @@ function seedPosition(client: QueryClient) {
   })
 }
 
+/** 70 releases, 8 days apart, back from the last bar. */
+function seedReleases(client: QueryClient) {
+  const end = Date.parse(RELEASES_AS_OF)
+  client.setQueryData(queryKeys.releases, {
+    ...quietReleases,
+    releases: Array.from({ length: 70 }, (_, i) => ({
+      event: 'cpi' as const,
+      ts: new Date(end - (69 - i) * 8 * 24 * 60 * 60_000).toISOString(),
+    })),
+  })
+}
+
 const meta = preview.meta({
   title: 'Chart/Performance',
   component: ChartView,
@@ -549,7 +565,12 @@ export const FiftyThousandBars = meta.story({
     ;(globalThis as { __posPerf?: boolean }).__posPerf = true
   },
   render: () => (
-    <Providers seed={seedPosition}>
+    <Providers
+      seed={(c) => {
+        seedPosition(c)
+        seedReleases(c)
+      }}
+    >
       <FiftyThousand />
     </Providers>
   ),
