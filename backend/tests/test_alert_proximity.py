@@ -16,9 +16,11 @@ from swellchart.domain import (
     GapKind,
     GapStatus,
     GapTier,
+    ReleaseEvent,
 )
 from swellchart.gaps.ledger import PriceNow
 from swellchart.gaps.read_store import GapRow
+from swellchart.releases.model import Release
 from tests.alert_fakes import NOW, WEB, MemoryAlertStore
 from tests.conftest import ADMIN_ID, TRADER_ID
 from tests.data_fakes import CME_BTC, CME_ES, INSTRUMENTS
@@ -69,6 +71,7 @@ class World:
         self.price = 100_000.0
         self.feed: FeedState | None = FeedState.LIVE
         self.delay: timedelta | None = None
+        self.releases: list[Release] = []
         for user in (TRADER_ID, ADMIN_ID):
             self.store.link(user)
         self.store.follows[CME_BTC.id] = {TRADER_ID}
@@ -90,6 +93,7 @@ class World:
             self.feeds,
             lambda instrument_id: PriceNow(self.price, at),
             web_url=WEB,
+            releases=lambda now: self.releases,
         )
         return job.run(at).fired
 
@@ -111,6 +115,13 @@ def test_users_with_their_own_distances_fire_at_different_prices() -> None:
     assert "0.9% from the open session gap of 2026-12-14" in message
     assert "(fill target 95,665, BTCZ6)." in message
     assert w.store.rows[0].draft.link == "http://app.test/gaps?gap=1"
+
+
+def test_the_alert_says_that_a_release_is_close() -> None:
+    w = World()
+    w.releases = [Release(NOW + timedelta(minutes=40), ReleaseEvent.CPI)]
+    assert w.run(at_distance(0.009)) == 1
+    assert "CPI in 40 minutes (13:45 UTC): moves are larger" in w.store.rows[0].draft.message
 
 
 def test_rearm_then_fire_again_and_dedupe() -> None:

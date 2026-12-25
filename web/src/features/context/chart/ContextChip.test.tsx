@@ -1,0 +1,66 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { LayoutMode } from '@/app/layout'
+import { ContextChip } from '@/features/context/chart/ContextChip'
+import { queryKeys } from '@/lib/queryKeys'
+import type { Releases } from '@/lib/releases'
+import { useUi } from '@/stores/ui'
+import { resetStores } from '@/test/fixtures'
+import { Providers } from '@/test/Providers'
+import { dueSoonReleases, outOfDateReleases, quietReleases } from '@/test/releaseFixtures'
+
+beforeEach(resetStores)
+
+function show(data: Releases, layoutMode: LayoutMode) {
+  useUi.setState({ layoutMode })
+  return render(
+    <Providers seed={(c) => c.setQueryData(queryKeys.releases, data)}>
+      <ContextChip />
+    </Providers>,
+  )
+}
+
+describe('ContextChip', () => {
+  it('is not there while no release is within a day', () => {
+    show(quietReleases, 'phone')
+    expect(screen.queryByText(/CPI|Jobs|Fed/)).toBeNull()
+  })
+
+  it('says that the calendar may be out of date when no release is within a day', () => {
+    show(outOfDateReleases, 'desktop')
+    expect(screen.getByText('Calendar may be out of date')).toBeInTheDocument()
+  })
+
+  it('names the close release rather than the old calendar', () => {
+    show({ ...dueSoonReleases, sources: outOfDateReleases.sources }, 'desktop')
+    expect(screen.getByText('CPI in 40 minutes')).toBeInTheDocument()
+    expect(screen.queryByText('Calendar may be out of date')).toBeNull()
+  })
+
+  it('scrolls the card into view', async () => {
+    const card = document.body.appendChild(document.createElement('section'))
+    card.dataset.contextCard = ''
+    card.scrollIntoView = vi.fn()
+    show(dueSoonReleases, 'tablet')
+    await userEvent.click(screen.getByRole('button'))
+    await waitFor(() => expect(card.scrollIntoView).toHaveBeenCalled())
+    card.remove()
+  })
+
+  it('is plain text on a desktop, where the card is in view', () => {
+    show(dueSoonReleases, 'desktop')
+    expect(screen.getByText('CPI in 40 minutes')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it.each([
+    ['phone', { marketSheetOpen: true }],
+    ['tablet', { sidePanel: 'watchlist' }],
+  ] as const)('opens the panel with the card on a %s', async (layout, opened) => {
+    show(dueSoonReleases, layout)
+    await userEvent.click(screen.getByRole('button', { name: /^CPI in 40 minutes/ }))
+    expect(useUi.getState()).toMatchObject(opened)
+  })
+})

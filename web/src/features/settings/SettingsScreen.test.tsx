@@ -138,6 +138,8 @@ it('shows the alerts page when the server does not send the account switches yet
     'position_near_liquidation',
     'road_map',
     'trend_filter',
+    'release_heads_up',
+    'release_heads_up_minutes',
   ]
   const alerts = Object.fromEntries(
     Object.entries(userSettings.alerts).filter(([key]) => !missing.includes(key)),
@@ -149,6 +151,7 @@ it('shows the alerts page when the server does not send the account switches yet
     />,
   )
   for (const name of [
+    'Before a release',
     'Road map events',
     'Size limit changes',
     'Position near liquidation',

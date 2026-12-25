@@ -17,9 +17,16 @@ from swellchart.alerts.sender import AlertSender
 from swellchart.copilot.brief.facts import CountFacts, Lead, LeadWriter
 from swellchart.copilot.brief.job import WAIT, BriefJob
 from swellchart.copilot.brief.lead import ModelLeadWriter
-from swellchart.domain import AlertType, BriefLeadStatus, FeedState, PlanStatus
+from swellchart.domain import (
+    AlertType,
+    BriefLeadStatus,
+    FeedState,
+    PlanStatus,
+    ReleaseEvent,
+)
 from swellchart.planner.plans import Price2
 from swellchart.planner.store import MemoryPlanStore
+from swellchart.releases.model import BriefReleases, Release
 from swellchart.settings import AnalysisSettings, CopilotSettings
 from tests.alert_fakes import FakeTelegram, MemoryAlertStore
 from tests.brief_fakes import (
@@ -95,7 +102,11 @@ class World:
         self.settings_reads += 1
         return AnalysisSettings()
 
-    def job(self, followed: Callable[[UUID], list[int]] | None = None) -> BriefJob:
+    def job(
+        self,
+        followed: Callable[[UUID], list[int]] | None = None,
+        releases: Callable[[datetime], BriefReleases] | None = None,
+    ) -> BriefJob:
         return BriefJob(
             self.store,
             self.brief.builder(self.writer),
@@ -107,6 +118,7 @@ class World:
             self.brief.store,
             web_url="http://app.test",
             clock=self.clock,
+            releases=releases,
         )
 
     def sender(self) -> AlertSender:
@@ -291,6 +303,28 @@ def test_one_members_failure_does_not_stop_the_others(
     assert job.run() == 0
     assert [r.draft.user_id for r in w.store.rows] == [BEN]
     assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_brief_names_the_releases_and_goes_out_without_them(
+    broken: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    w = World()
+    w.member(ANNA)
+    w.clock.now = BAR.replace(hour=7)
+    read: list[datetime] = []
+
+    def releases(now: datetime) -> BriefReleases:
+        read.append(now)
+        if broken:
+            raise errors.UndefinedTable("release_event")
+        return BriefReleases((Release(now + timedelta(hours=1), ReleaseEvent.CPI),))
+
+    caplog.set_level(logging.ERROR)
+    assert w.job(releases=releases).run() == 1
+    assert read == [w.clock.now]
+    assert ("US releases in the next 24 hours" in w.store.rows[0].draft.message) is not broken
+    assert ("the release calendar was not read" in caplog.text) is broken
 
 
 def test_a_refused_brief_is_logged_without_its_text(caplog: pytest.LogCaptureFixture) -> None:

@@ -636,3 +636,20 @@ def test_quiet_hours_are_stored_and_an_unchanged_end_is_not_rewritten(world: Wor
     before = one(world.pool, versions, [world.trader])
     world.store.claim_due(NOW + timedelta(seconds=5), 10)
     assert one(world.pool, versions, [world.trader]) == before
+
+
+def test_a_release_heads_up_is_stored_once(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    world.link(world.trader, 4103)
+    world.link(world.admin, 4104)
+
+    def heads_up(user: UUID) -> AlertDraft:
+        return draft(user, key="release:cpi:x", window=0, type=AlertType.RELEASE_HEADS_UP)
+
+    assert world.store.commit_release_alerts([heads_up(world.trader)], NOW) == 1
+    caplog.clear()
+    both = [heads_up(world.trader), heads_up(world.admin)]
+    assert world.store.commit_release_alerts(both, NOW + timedelta(days=2)) == 1
+    assert world.store.commit_release_alerts(both, NOW + timedelta(days=2)) == 0
+    assert caplog.records == []  # a repeat is not a warning every minute
+    definition = one(world.pool, "select pg_get_indexdef('alert_release_once_idx'::regclass)")
+    assert "'release_heads_up'" in definition
