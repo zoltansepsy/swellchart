@@ -16,7 +16,12 @@ import { ChartStory } from '@/test/ChartHarness'
 import { candlesState, fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
-import { fixtureScenarios, seedLastClose, seedScenarioQueries } from '@/test/scenarioFixtures'
+import {
+  fixtureScenarios,
+  fixtureTimeWindow,
+  seedLastClose,
+  seedScenarioQueries,
+} from '@/test/scenarioFixtures'
 import { useUi } from '@/stores/ui'
 import preview from '../../../../.storybook/preview'
 
@@ -209,4 +214,41 @@ export const Calibrated = meta.story({
       <ChartWithScenarios />
     </Providers>
   ),
+})
+
+/**
+ * With time windows on: the target bands are stronger between the window's two dates. The bands
+ * are widened here so the difference shows.
+ */
+export const TimeWindows = meta.story({
+  render: () => {
+    const window = {
+      start: '2026-12-01T00:00:00Z',
+      likely: '2026-12-12T00:00:00Z',
+      end: '2027-01-20T00:00:00Z',
+      basis: '1',
+    }
+    const widened = scenarios.map((s) =>
+      fixtureTimeWindow(
+        {
+          ...s,
+          targets: s.targets.map((t) => ({
+            ...t,
+            zone: [t.zone[0] * 0.99, t.zone[1] * 1.01] as [number, number],
+          })),
+        },
+        window,
+      ),
+    )
+    return (
+      <Providers
+        seed={(client) => {
+          seed(client)
+          seedScenarioQueries(client, { instrument: BTC.key, tf: '1d', scenarios: widened })
+        }}
+      >
+        <ChartWithScenarios />
+      </Providers>
+    )
+  },
 })

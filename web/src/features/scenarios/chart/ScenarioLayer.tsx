@@ -66,7 +66,7 @@ export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps)
   }, [primitive, drawing, controller, store])
 
   // A click on a count, a pill, the invalidation line or a target band selects that count.
-  const zones = useMemo(() => new ZonePrimitive(), [])
+  const zones = useMemo(() => new ZonePrimitive((t) => controller.timeToLogical(t)), [controller])
   useClickTarget({
     order: CLICK_ORDER.scenarios,
     touchHit: (x, y, reach) =>

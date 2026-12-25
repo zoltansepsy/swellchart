@@ -12,7 +12,7 @@ import {
 } from '@/features/scenarios/chart/drawing'
 import type { Scenario } from '@/lib/contract'
 import { fixtureBars } from '@/test/candles'
-import { fixtureScenarios } from '@/test/scenarioFixtures'
+import { fixtureScenarios, fixtureTimeWindow } from '@/test/scenarioFixtures'
 
 const scenarios = fixtureScenarios({ bars: fixtureBars({ count: 300, tf: '1d' }), tf: '1d' })
 const top5 = scenarios.slice(0, 5)
@@ -55,6 +55,23 @@ describe('buildDrawing', () => {
     expect(d.tags.map((t) => t.priority)).toEqual([40, 20, 19])
     expect(d.zones[0]).toMatchObject({ tone: 'target', fillAlpha: 0.1, to: null })
     expect(d.zones[0]!.label).toMatch(/^T1 · \(3\) = 1.618 × \(1\)$/)
+  })
+
+  it('gives the target bands their time window', () => {
+    const windowed = fixtureTimeWindow(first, {
+      start: '2027-01-12T00:00:00Z',
+      likely: '2027-03-08T00:00:00Z',
+      end: '2027-06-04T00:00:00Z',
+      basis: '1',
+    })
+    const d = buildDrawing(top5, windowed)
+    expect(d.zones.map((z) => z.window)).toEqual(
+      windowed.targets.map(() => ({
+        from: toTime('2027-01-12T00:00:00Z'),
+        to: toTime('2027-06-04T00:00:00Z'),
+      })),
+    )
+    expect(buildDrawing(top5, first).zones.every((z) => z.window === undefined)).toBe(true)
   })
 
   it('has no levels without a highlighted count', () => {

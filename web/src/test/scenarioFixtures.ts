@@ -18,6 +18,7 @@ import type {
   TargetZone,
   Timeframe,
   Wave,
+  TimeWindow,
 } from '@/lib/contract'
 
 const DEGREE: Record<Timeframe, Degree> = {
@@ -524,4 +525,9 @@ export function seedLastClose(
     hasMore: false,
     oldestTs: null,
   })
+}
+
+/** `s` with time windows on: the same window on each of its targets, or none on them. */
+export function fixtureTimeWindow(s: Scenario, window: TimeWindow | null): Scenario {
+  return { ...s, time_windows: true, targets: s.targets.map((t) => ({ ...t, window })) }
 }

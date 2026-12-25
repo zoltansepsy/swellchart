@@ -59,6 +59,17 @@ export interface TargetZone {
   basis: string[]
   strength: number
   confluence: string[]
+  /** One per count, so the same on each of its targets. */
+  window?: TimeWindow | null
+}
+
+/** When the targets might be reached: an estimate from the time the count's own waves took. */
+export interface TimeWindow {
+  start: string
+  likely: string
+  end: string
+  /** The bare label of the related wave: "1", "A". */
+  basis: string
 }
 
 /**
@@ -92,6 +103,8 @@ export interface Scenario {
   waves: Wave[]
   invalidation: Invalidation
   targets: TargetZone[]
+  /** Time windows are on: a target without one has no finished wave to compare with. */
+  time_windows?: boolean
   score: number
   /** A ranking among current counts on one timeframe, not a probability, until calibrated. */
   relative_confidence: number

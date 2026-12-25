@@ -25,6 +25,7 @@ import { ScenarioHistory } from '@/features/scenarios/ScenarioHistory'
 import { ScenarioTreeSection } from '@/features/scenarios/ScenarioTree'
 import { ScoreBreakdown } from '@/features/scenarios/ScoreBreakdown'
 import { StatusBadge } from '@/features/scenarios/StatusBadge'
+import { NO_WINDOW, WINDOW_NOTE, windowText } from '@/features/scenarios/timeWindow'
 import { WaveText } from '@/features/scenarios/WaveText'
 import { ApiError } from '@/lib/api'
 import { decimalsForTick, formatClock, formatPct, formatPrice } from '@/lib/format'
@@ -181,9 +182,17 @@ export function ScenarioDetails({ id }: { id: string }) {
                 {t.basis.length > 0 && ' · '}
                 strength {t.strength.toFixed(2)}
               </p>
+              {s.time_windows && (
+                <p className="text-xs text-muted-foreground">
+                  {t.window ? windowText(t.window, s.degree) : NO_WINDOW}
+                </p>
+              )}
             </div>
           )
         })}
+        {s.targets.some((t) => t.window) && (
+          <p className="text-xs text-muted-foreground">{WINDOW_NOTE}</p>
+        )}
       </section>
 
       <ScoreBreakdown breakdown={s.score_breakdown} />

@@ -52,6 +52,7 @@ const SHOTS: Shot[] = [
     themes: ['dark'],
     ready: 'chart',
   },
+  { story: 'chart-scenarios--time-windows', viewports: DESKTOP, themes: THEMES, ready: 'chart' },
   {
     story: 'chart-scenarios--picker-states',
     viewports: DESKTOP,
@@ -79,6 +80,13 @@ const SHOTS: Shot[] = [
   {
     story: 'scenarios-details--correction-in-progress',
     viewports: DESKTOP,
+    themes: THEMES,
+    ready: details,
+  },
+  { story: 'scenarios-details--time-windows', viewports: DESKTOP, themes: THEMES, ready: details },
+  {
+    story: 'scenarios-details--time-windows',
+    viewports: ['phone'],
     themes: THEMES,
     ready: details,
   },

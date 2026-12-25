@@ -12,7 +12,11 @@ import type {
 import { nearest, rectDistance } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import { currentBarSpacing } from '@/features/chart/barSpacing'
+import { logicalToX } from '@/features/chart/logicalToX'
 import type { Tone } from '@/features/chart/overlays/types'
+
+// Over the band's own fill.
+const WINDOW_ALPHA = 0.18
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 
@@ -24,6 +28,8 @@ export interface Zone {
   low: number
   high: number
   tone: Tone
+  /** A stronger fill between these times, within the band; they may lie after the last bar. */
+  window?: { from: UTCTimestamp; to: UTCTimestamp }
   /** Default 0.12. */
   fillAlpha?: number
   /** Default 1; filled gaps fade. */
@@ -39,6 +45,8 @@ interface Rect {
   x2: number
   y1: number
   y2: number
+  /** The x of the window's edges, when the zone has one and they are known. */
+  window?: [number, number]
 }
 
 /**
@@ -51,6 +59,12 @@ export class ZonePrimitive implements ISeriesPrimitive {
   private rects: Rect[] = []
   private param: SeriesAttachedParameter<Time, SeriesType> | null = null
   private colors: ChartColors | null = null
+  private readonly timeToLogical: ((time: number) => Logical | null) | null
+
+  /** `timeToLogical` places the times of a zone's `window`, also after the last bar. */
+  constructor(timeToLogical: ((time: number) => Logical | null) | null = null) {
+    this.timeToLogical = timeToLogical
+  }
 
   private readonly renderer: IPrimitivePaneRenderer = {
     draw: (target: DrawTarget) => {
@@ -59,7 +73,7 @@ export class ZonePrimitive implements ISeriesPrimitive {
       const rects = this.rects
       target.useBitmapCoordinateSpace(
         ({ context, horizontalPixelRatio: h, verticalPixelRatio: v }) => {
-          for (const { zone, x1, x2, y1, y2 } of rects) {
+          for (const { zone, x1, x2, y1, y2, window } of rects) {
             const top = Math.round(Math.min(y1, y2) * v)
             const bottom = Math.round(Math.max(y1, y2) * v)
             const left = Math.round(x1 * h)
@@ -67,6 +81,14 @@ export class ZonePrimitive implements ISeriesPrimitive {
             const fade = zone.opacity ?? 1
             context.fillStyle = colors.tone(zone.tone, (zone.fillAlpha ?? 0.12) * fade)
             context.fillRect(left, top, width, Math.max(1, bottom - top))
+            if (window) {
+              const from = Math.round(Math.max(window[0], x1) * h)
+              const to = Math.round(Math.min(window[1], x2) * h)
+              if (to > from) {
+                context.fillStyle = colors.tone(zone.tone, WINDOW_ALPHA * fade)
+                context.fillRect(from, top, to - from, Math.max(1, bottom - top))
+              }
+            }
             context.fillStyle = colors.tone(zone.tone, 0.6 * fade)
             context.fillRect(left, top, width, Math.max(1, Math.round(v)))
             context.fillRect(
@@ -125,6 +147,11 @@ export class ZonePrimitive implements ISeriesPrimitive {
       const index = time.timeToIndex(t, true)
       return index === null ? null : time.logicalToCoordinate(index as unknown as Logical)
     }
+    // Not `toX`: that snaps a time after the last bar to the last bar.
+    const windowX = (t: UTCTimestamp) => {
+      const logical = this.timeToLogical?.(t) ?? null
+      return logical === null ? null : logicalToX(time, logical)
+    }
     const rects: Rect[] = []
     for (const zone of this.zones) {
       if (zone.minBarSpacing !== undefined && spacing < zone.minBarSpacing) continue
@@ -134,7 +161,11 @@ export class ZonePrimitive implements ISeriesPrimitive {
       const x1 = toX(zone.from) ?? 0
       const x2 = zone.to === null ? width : (toX(zone.to) ?? width)
       if (x2 < 0 || x1 > width) continue
-      rects.push({ zone, x1, x2, y1, y2 })
+      const from = zone.window ? windowX(zone.window.from) : null
+      const to = zone.window ? windowX(zone.window.to) : null
+      const window: [number, number] | undefined =
+        from === null || to === null ? undefined : [from, to]
+      rects.push({ zone, x1, x2, y1, y2, window })
     }
     this.rects = rects
   }
@@ -183,6 +214,8 @@ function sameZones(a: readonly Zone[], b: readonly Zone[]): boolean {
       z.id === o.id &&
       z.from === o.from &&
       z.to === o.to &&
+      z.window?.from === o.window?.from &&
+      z.window?.to === o.window?.to &&
       z.low === o.low &&
       z.high === o.high &&
       z.tone === o.tone &&

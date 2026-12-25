@@ -158,6 +158,9 @@ export function buildDrawing(
         high,
         tone: 'target',
         fillAlpha: 0.1,
+        ...(t.window && {
+          window: { from: toTime(t.window.start), to: toTime(t.window.end) },
+        }),
         label: targetLabel(i, t.basis, highlighted.degree),
       })
       // The edge nearer the wave's start: the snapshot fixes it, so the tag never moves on a tick.

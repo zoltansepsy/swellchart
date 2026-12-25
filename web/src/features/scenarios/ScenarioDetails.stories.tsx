@@ -12,6 +12,7 @@ import {
   fixtureDetail,
   fixtureScenarios,
   fixtureTerminal,
+  fixtureTimeWindow,
   seedLastClose,
   seedScenarioQueries,
 } from '@/test/scenarioFixtures'
@@ -83,6 +84,27 @@ export const Invalidated = meta.story({
 export const CorrectionInProgress = meta.story({
   render: () => (
     <Details seed={(c) => c.setQueryData(scenarioKeys.detail(id), fixtureCorrection(count))} />
+  ),
+})
+
+/** With time windows on: under each target, when it might be reached. */
+export const TimeWindows = meta.story({
+  render: () => (
+    <Details
+      seed={(c) =>
+        c.setQueryData(
+          scenarioKeys.detail(id),
+          fixtureDetail(
+            fixtureTimeWindow(count, {
+              start: '2027-01-12T00:00:00Z',
+              likely: '2027-03-08T00:00:00Z',
+              end: '2027-06-04T00:00:00Z',
+              basis: '1',
+            }),
+          ),
+        )
+      }
+    />
   ),
 })
 

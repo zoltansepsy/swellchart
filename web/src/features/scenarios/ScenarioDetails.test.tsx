@@ -11,6 +11,7 @@ import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import {
   fixtureCorrection,
+  fixtureTimeWindow,
   fixtureDetail,
   fixtureScenarios,
   fixtureTerminal,
@@ -75,6 +76,34 @@ describe('ScenarioDetails', () => {
       screen.getAllByText(/Correction = 0\.382 × \(1\)–\(5\), Correction at the end of \(4\)/)
         .length,
     ).toBeGreaterThan(0)
+  })
+
+  it('gives each target its time window, or says why there is none', async () => {
+    const windowed = fixtureTimeWindow(s, {
+      start: '2099-03-12T00:00:00Z',
+      likely: '2099-05-08T00:00:00Z',
+      end: '2099-08-04T00:00:00Z',
+      basis: '1',
+    })
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureDetail(windowed)))
+    expect(
+      (await screen.findAllByText(/most likely around .* \(0\.618–1\.618 × wave \(1\)\)/)).length,
+    ).toBe(windowed.targets.length)
+    expect(screen.getByText(/not a promise/)).toBeInTheDocument()
+  })
+
+  it('says why a target has no time window when windows are on', async () => {
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureDetail(fixtureTimeWindow(s, null))))
+    expect(
+      (await screen.findAllByText('No time window: no finished wave to compare with.')).length,
+    ).toBe(s.targets.length)
+    expect(screen.queryByText(/not a promise/)).not.toBeInTheDocument()
+  })
+
+  it('says nothing about time windows when they are off', async () => {
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureDetail(s)))
+    await screen.findByRole('heading', { name: 'Targets' })
+    expect(screen.queryByText(/time window/i)).not.toBeInTheDocument()
   })
 
   it('says there is no level when the invalidation is at or below zero', async () => {
