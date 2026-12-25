@@ -1,6 +1,6 @@
 /**
  * The shared analysis settings form (admin). Mirrors SwingSettings, WaveSettings, GapSettings,
- * DataSettings, CopilotSettings and BacktestSettings in backend/src/swellchart/settings.py,
+ * DataSettings, CopilotSettings, BacktestSettings and ContextSettings in backend/src/swellchart/settings.py,
  * bounds included.
  */
 import type { FormPage } from './form/fields'
@@ -602,6 +602,45 @@ export const ANALYSIS_PAGES: FormPage[] = [
             gt: 0,
             lt: 1,
             minItems: 1,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'context',
+    label: 'Market context',
+    groups: [
+      {
+        title: 'US releases',
+        description: 'Context shown beside the analysis. No count or plan reads it.',
+        fields: [
+          {
+            path: 'context.warn_before_minutes',
+            label: 'Warn before a release',
+            help: 'Trade plans and alerts say that a release is close from this long before it.',
+            kind: 'integer',
+            unit: 'min',
+            ge: 0,
+            le: 1440,
+          },
+          {
+            path: 'context.warn_after_minutes',
+            label: 'Warn after a release',
+            help: 'And until this long after it.',
+            kind: 'integer',
+            unit: 'min',
+            ge: 0,
+            le: 1440,
+          },
+          {
+            path: 'context.calendar_max_age_days',
+            label: 'Calendar may be old after',
+            help: 'When a schedule page was last read longer ago than this, the app says so.',
+            kind: 'integer',
+            unit: 'days',
+            ge: 8,
+            le: 400,
           },
         ],
       },

@@ -42,7 +42,9 @@
       "position_no_stop": true,
       "position_no_stop_other_symbols": false,
       "position_near_liquidation": true,
-      "road_map": true
+      "road_map": true,
+      "release_heads_up": false,
+      "release_heads_up_minutes": 60
     },
     "display": {
       "show_minor_gaps": false
@@ -161,6 +163,11 @@
       "runout_days": 30,
       "max_holding_days": 365,
       "confidence_buckets": [0.05, 0.06, 0.07, 0.08, 0.1, 0.15]
+    },
+    "context": {
+      "warn_before_minutes": 120,
+      "warn_after_minutes": 60,
+      "calendar_max_age_days": 45
     }
   }
 }

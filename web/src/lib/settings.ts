@@ -52,6 +52,8 @@ export interface AlertSettings {
   position_no_stop_other_symbols: boolean
   position_near_liquidation: boolean
   road_map: boolean
+  release_heads_up: boolean
+  release_heads_up_minutes: number
 }
 
 export interface DisplaySettings {
@@ -125,12 +127,20 @@ export interface CopilotSettings {
   max_messages_per_user_per_day: number
 }
 
+export interface ContextSettings {
+  warn_before_minutes: number
+  warn_after_minutes: number
+  calendar_max_age_days: number
+}
+
 export interface AnalysisSettings {
   swings: SwingSettings
   waves: WaveSettings
   gaps: GapSettings
   data: DataSettings
   copilot: CopilotSettings
+  /** Absent from older servers. */
+  context?: ContextSettings
 }
 
 /** A partial change, e.g. { risk: { max_leverage: 5 } }. */

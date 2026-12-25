@@ -290,6 +290,26 @@ export const ALERTS_PAGE: FormPage = {
       ],
     },
     {
+      title: 'US releases',
+      fields: [
+        {
+          path: 'alerts.release_heads_up',
+          label: 'Before a release',
+          help: 'A message before each Fed statement, CPI and US jobs report. None in quiet hours. Context, not a signal.',
+          kind: 'toggle',
+        },
+        {
+          path: 'alerts.release_heads_up_minutes',
+          label: 'Minutes before',
+          kind: 'integer',
+          unit: 'min',
+          ge: 5,
+          le: 1440,
+          enabledWhen: (get) => get('alerts.release_heads_up') === true,
+        },
+      ],
+    },
+    {
       title: 'Bybit account',
       description:
         'For your connected Bybit account. You are always told when Bybit refuses your key and before it expires.',

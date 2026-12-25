@@ -24,6 +24,7 @@ export type AlertType =
   | 'road_map_zone'
   | 'road_map_stage_done'
   | 'road_map_cancelled'
+  | 'release_heads_up'
 
 export type AlertStatus = 'pending' | 'sending' | 'sent' | 'suppressed' | 'failed' | 'expired'
 

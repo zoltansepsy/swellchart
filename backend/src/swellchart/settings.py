@@ -262,6 +262,9 @@ class AlertSettings(_Section):
     position_near_liquidation: bool = True
     # The member's own road maps (#105): zone reached, stage done, cancelled.
     road_map: bool = True
+    # A message before each scheduled US release (#113). Off unless the member asks for it.
+    release_heads_up: bool = False
+    release_heads_up_minutes: int = Field(default=60, ge=5, le=1440)
 
     @field_validator("timezone")
     @classmethod
@@ -385,6 +388,16 @@ class BacktestSettings(_Section):
         return value
 
 
+class ContextSettings(_Section):
+    """Market context (#113): shown beside the analysis, read by nothing in it. Starting values,
+    not measured ones."""
+
+    warn_before_minutes: int = Field(default=120, ge=0, le=1440)
+    warn_after_minutes: int = Field(default=60, ge=0, le=1440)
+    # An event's dates last read longer ago than this may be out of date.
+    calendar_max_age_days: int = Field(default=45, ge=8, le=400)
+
+
 class _Root(_Section):
     @classmethod
     def from_overrides(cls, overrides: dict[str, Any] | None) -> Self:
@@ -401,6 +414,7 @@ class AnalysisSettings(_Root):
     data: DataSettings = Field(default_factory=DataSettings)
     copilot: CopilotSettings = Field(default_factory=CopilotSettings)
     backtest: BacktestSettings = Field(default_factory=BacktestSettings)
+    context: ContextSettings = Field(default_factory=ContextSettings)
 
 
 class UserSettings(_Root):

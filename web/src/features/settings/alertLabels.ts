@@ -22,6 +22,7 @@ const TYPES: Record<AlertType, string> = {
   road_map_zone: 'Road map zone reached',
   road_map_stage_done: 'Road map stage done',
   road_map_cancelled: 'Road map cancelled',
+  release_heads_up: 'Release soon',
 }
 
 /** Dropped as outdated, these stopped being true; for the others, the feed changed again. */
