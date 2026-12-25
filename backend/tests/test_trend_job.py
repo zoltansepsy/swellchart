@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 import polars as pl
 import pytest
 
+from swellchart.data.service import CandleService
 from swellchart.domain import Timeframe
 from swellchart.settings import AnalysisSettings
 from swellchart.trend.job import TrendFilterJob
@@ -135,6 +136,39 @@ def test_without_a_backfill_it_warns_once_and_downloads_nothing(
     assert caplog.text.count("swellchart-data backfill BTCUSD@bitstamp-spot") == 1
     assert rig.exchange.requests == []
     assert rig.days == []
+
+
+def _rewrite(rig: Rig, day_no: int) -> pl.DataFrame:
+    """Stores another close for a day, as a data repair would; returns the candles as they are."""
+    bar = FRAME.slice(day_no, 1).with_columns(o=pl.lit(150.0), h=pl.lit(150.0))
+    bar = bar.with_columns(l=pl.lit(150.0), c=pl.lit(150.0))
+    CandleService(rig.candles, AnalysisSettings().data).ingest(
+        BITSTAMP, bar, tf=Timeframe.D1, now=NOW
+    )
+    return rig.candles.bars[BITSTAMP.id, Timeframe.D1]
+
+
+@pytest.mark.parametrize("day_no", [38, 20], ids=["newest", "older"])
+def test_a_rewritten_candle_computes_the_history_again(day_no: int) -> None:
+    rig = Rig(39)
+    rig.job.run(NOW)
+    frame = _rewrite(rig, day_no)
+    rig.job.run(NOW)
+    assert rig.days == _expected(frame)
+    assert rig.days != _expected(FRAME.head(39))
+
+
+def test_a_stored_candle_that_is_still_forming_is_not_used() -> None:
+    rig = Rig(40)
+    rig.job.run(NOW)
+    assert rig.days == _expected(FRAME.head(39))
+
+
+def test_a_close_corrected_overnight_is_read_with_the_next_day() -> None:
+    rig = Rig(30)
+    _rewrite(rig, 29)  # the exchange has the right one
+    rig.job.run(NOW)
+    assert rig.days == _expected(FRAME.head(39))
 
 
 def test_changed_settings_compute_the_history_again() -> None:
