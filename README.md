@@ -194,7 +194,7 @@ one entry per item of a source (the same news from two sources is two entries, o
 app shows them in the drawer's News tab (desktop) and on `/news` (the market sheet leads there on a phone), with filters by
 topic and source, and names a source that is silent or cannot be read. The live chart (15m to 1d, not the grid or
 replay; switch "News" in the chart overlays) marks the headlines seen as they came out on hacks and outages, ETFs,
-regulation and US macro, at the time they were received: every source on 15m (the last 14 days) and 1h, official sources
+regulation and US macro, at the time the version that first said so was received: every source on 15m (the last 14 days) and 1h, official sources
 only on 4h and 1d. A click or tap on a mark shows its headlines; with the keyboard, the "News headlines in view" button
 after the chart does. Left of the first stored read the chart says that news marks start there. Until the migration `20261225000500_news.sql` is applied, the job logs an error each minute and
 the endpoint fails; nothing else is affected. `test_news_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL` and empties the

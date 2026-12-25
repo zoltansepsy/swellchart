@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from swellchart.api.auth import UserDep
 from swellchart.api.gaps import NowDep
 from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
-from swellchart.news.model import Headline
+from swellchart.news.model import Headline, Marked
 from swellchart.news.sources import NAMES, OFFICIAL, SOURCES, Trouble, trouble
 from swellchart.news.store import NewsStore, get_news_store
 
@@ -65,11 +65,11 @@ class MarkOut(BaseModel):
     id: int
     source: NewsSource
     name: str
-    topic: NewsTopic  # this, title and link: the latest version's
-    title: str
+    topic: NewsTopic  # the marking version's: the first that is relevant and important
+    title: str  # this and link: the latest version's
     link: str
-    at: datetime  # when the first version arrived: never before the app could know of it
-    edited_at: datetime | None  # when the latest version arrived; null: never edited
+    at: datetime  # when the marking version arrived: never before the app could know of it
+    edited_at: datetime | None  # when the latest version arrived, if it is newer than that one
 
 
 class MarksOut(BaseModel):
@@ -96,6 +96,20 @@ def _headline(h: Headline) -> HeadlineOut:
         live=first.live,
         edited_at=latest.received_at if latest.version > 1 else None,
         versions=len(h.versions),
+    )
+
+
+def _mark(marked: Marked) -> MarkOut:
+    marking, latest = marked.version, marked.headline.latest
+    return MarkOut(
+        id=marked.headline.first.id,
+        source=marking.source,
+        name=NAMES[marking.source],
+        topic=marking.topic,
+        title=latest.title,
+        link=latest.link,
+        at=marking.received_at,
+        edited_at=latest.received_at if latest.version > marking.version else None,
     )
 
 
@@ -168,33 +182,20 @@ def marks(
     """The headlines that get a mark on a chart of timeframe `tf`. Media write about these topics
     every day, which would fill every bar of 4h and 1d: those show official sources only."""
     official_only = tf in ("4h", "1d")
+    sources = [s for s in NewsSource if s in OFFICIAL] if official_only else []
     start = now - MARKS_15M if tf == "15m" else None
-    found = store.marks(
-        since=start,
-        sources=[s for s in NewsSource if s in OFFICIAL] if official_only else (),
-        limit=MAX_MARKS + 1,
-    )
-    since = store.collecting_since()
+    found = store.marks(since=start, sources=sources, limit=MAX_MARKS + 1)
+    since = store.collecting_since(sources)
     if len(found) > MAX_MARKS:
-        found = found[:MAX_MARKS]
-        since = found[-1].first.received_at
+        # Those that arrived together with the first one cut go too: `since` is then complete.
+        cut = found[MAX_MARKS].version.received_at
+        found = [m for m in found[:MAX_MARKS] if m.version.received_at > cut]
+        since = found[-1].version.received_at if found else cut + timedelta(microseconds=1)
     elif since is not None and start is not None:
         since = max(since, start)
     return MarksOut(
         as_of=now,
         since=since,
         official_only=official_only,
-        marks=[
-            MarkOut(
-                id=h.first.id,
-                source=h.first.source,
-                name=NAMES[h.first.source],
-                topic=h.latest.topic,
-                title=h.latest.title,
-                link=h.latest.link,
-                at=h.first.received_at,
-                edited_at=h.latest.received_at if h.latest.version > 1 else None,
-            )
-            for h in found
-        ],
+        marks=[_mark(m) for m in found],
     )

@@ -94,6 +94,23 @@ class Headline:
         return self.versions[-1]
 
 
+@dataclass(frozen=True, slots=True)
+class Marked:
+    """A headline that gets a chart mark, and its marking version: the first that is relevant and
+    on an important topic. The mark's time and topic are that version's."""
+
+    headline: Headline
+    version: Row
+
+
+def marking_version(headline: Headline) -> Row | None:
+    """None: no version puts a mark on the chart, or the first that would was not received live."""
+    for row in headline.versions:
+        if row.about and row.topic in IMPORTANT:
+            return row if row.live else None
+    return None
+
+
 def build_headlines(rows: Iterable[Row]) -> list[Headline]:
     """The rows by item, newest listed first, then highest id. An item whose first version is
     gone is left out."""

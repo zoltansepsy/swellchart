@@ -239,3 +239,61 @@ def test_no_more_than_the_newest_marks(
     assert [m["at"] for m in found["marks"]] == ["2026-12-25T12:15:00Z", "2026-12-25T12:10:00Z"]
     # Complete only from the oldest one that is given.
     assert found["since"] == "2026-12-25T12:10:00Z"
+
+
+def test_marks_cut_in_the_middle_of_a_read_are_left_out(
+    client: TestClient,
+    store: MemoryNewsStore,
+    trader: Headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("swellchart.api.news.MAX_MARKS", 2)
+    save(store, CD, item("z", "Nothing to see here"))
+    one, two = NOW + 5 * MINUTE, NOW + 10 * MINUTE
+    save(
+        store,
+        CD,
+        *[item(k, "Ether ETF inflows rise", published=one) for k in "ab"],
+        after=5 * MINUTE,
+    )
+    save(store, CD, item("c", "Ether ETF inflows rise", published=two), after=10 * MINUTE)
+    found = client.get("/news/marks?tf=1h", headers=trader).json()
+    assert [m["at"] for m in found["marks"]] == ["2026-12-25T12:10:00Z"]
+    assert found["since"] == "2026-12-25T12:10:00Z"
+
+
+def test_an_item_edited_into_a_hack_is_marked_at_the_edit(
+    client: TestClient, store: MemoryNewsStore, trader: Headers
+) -> None:
+    save(store, CD, item("z", "Nothing to see here"))
+    save(
+        store, CD, item("a", "Bitcoin does something", published=NOW + 4 * MINUTE), after=5 * MINUTE
+    )
+    month = timedelta(days=20)
+    save(store, CD, item("z", "Nothing to see here"), after=month)  # read again: no longer a gap
+    save(store, CD, item("a", "Bitcoin exchange hack reported"), after=month + 5 * MINUTE)
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_now] = lambda: NOW + month + HOUR
+    for tf in ("15m", "1h"):
+        [mark] = client.get(f"/news/marks?tf={tf}", headers=trader).json()["marks"]
+        assert (mark["at"], mark["topic"]) == ("2027-01-14T12:05:00Z", "hack_outage")
+        assert mark["edited_at"] is None
+    save(store, CD, item("a", "Bitcoin does nothing after all"), after=month + 10 * MINUTE)
+    [mark] = client.get("/news/marks?tf=1h", headers=trader).json()["marks"]
+    assert (mark["at"], mark["topic"]) == ("2027-01-14T12:05:00Z", "hack_outage")
+    assert (mark["title"], mark["edited_at"]) == (
+        "Bitcoin does nothing after all",
+        "2027-01-14T12:10:00Z",
+    )
+
+
+def test_official_marks_are_complete_from_the_first_official_read(
+    client: TestClient, store: MemoryNewsStore, trader: Headers
+) -> None:
+    save(store, CD, item("z", "Nothing to see here"))
+    save(store, SEC, item("y", "Nothing to see here"), after=HOUR)
+    since = {
+        tf: client.get(f"/news/marks?tf={tf}", headers=trader).json()["since"]
+        for tf in ("1h", "1d")
+    }
+    assert since == {"1h": "2026-12-25T12:00:00Z", "1d": "2026-12-25T13:00:00Z"}

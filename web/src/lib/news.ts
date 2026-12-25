@@ -78,13 +78,14 @@ export interface NewsMark {
   id: number
   source: NewsSource
   name: string
-  /** This, `title` and `link`: the latest version's. */
+  /** The marking version's: the first that is relevant and on an important topic. */
   topic: NewsTopic
+  /** This and `link`: the latest version's. */
   title: string
   link: string
-  /** When the first version arrived. */
+  /** When the marking version arrived. */
   at: string
-  /** When the latest version arrived; null: never edited. */
+  /** When the latest version arrived, if it is newer than the marking one; else null. */
   edited_at: string | null
 }
 
