@@ -52,6 +52,7 @@ export interface AlertSettings {
   position_no_stop_other_symbols: boolean
   position_near_liquidation: boolean
   road_map: boolean
+  trend_filter: boolean
   release_heads_up: boolean
   release_heads_up_minutes: number
 }
@@ -127,6 +128,13 @@ export interface CopilotSettings {
   max_messages_per_user_per_day: number
 }
 
+export interface TrendFilterSettings {
+  base_lookback_days: number
+  volatility_days: number
+  target_volatility: number
+  change_band: number
+}
+
 export interface ContextSettings {
   warn_before_minutes: number
   warn_after_minutes: number
@@ -139,6 +147,7 @@ export interface AnalysisSettings {
   gaps: GapSettings
   data: DataSettings
   copilot: CopilotSettings
+  trend_filter: TrendFilterSettings
   /** Absent from older servers. */
   context?: ContextSettings
 }

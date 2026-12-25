@@ -1,6 +1,7 @@
 """`swellchart-data`: crypto market data from a terminal (spec: Data layer).
 
-Needs DATABASE_URL (except `check`). Typical first run, once per environment (an hour or two):
+Needs DATABASE_URL (except `check` and `news check`). Typical first run, once per environment (an
+hour or two):
 
     uv run swellchart-data check
     uv run swellchart-data backfill            # Bitstamp, Binance, Bybit; resumes where it stopped
@@ -10,6 +11,7 @@ Needs DATABASE_URL (except `check`). Typical first run, once per environment (an
     uv run swellchart-data status
     uv run swellchart-data cme --help          # CME futures from Databento (costs money)
     uv run swellchart-data gaps --help         # CME session gaps: history, sessions, status
+    uv run swellchart-data news --help         # news headlines: check feeds, status, export
     uv run swellchart-data releases --help     # the US release calendar: status, read, load
 """
 
@@ -51,6 +53,7 @@ from swellchart.data.timeframes import DURATION, bucket_start
 from swellchart.domain import Timeframe
 from swellchart.env import get_env
 from swellchart.gaps.cli import GapsCliDeps, add_gaps_parser, default_gaps_deps, run_gaps
+from swellchart.news.cli import NewsCliDeps, add_news_parser, default_news_deps, run_news
 from swellchart.releases.cli import (
     ReleasesCliDeps,
     add_releases_parser,
@@ -288,6 +291,7 @@ def main(
     deps: Callable[[], CliDeps] | None = None,
     cme_deps: Callable[[], CmeCliDeps] | None = None,
     gaps_deps: Callable[[], GapsCliDeps] | None = None,
+    news_deps: Callable[[], NewsCliDeps] | None = None,
     releases_deps: Callable[[], ReleasesCliDeps] | None = None,
 ) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -315,6 +319,7 @@ def main(
 
     add_cme_parser(commands, parse_when)
     add_gaps_parser(commands, parse_when)
+    add_news_parser(commands, parse_when)
     add_releases_parser(commands)
 
     args = parser.parse_args(argv)
@@ -322,6 +327,10 @@ def main(
         return run_cme(args, (cme_deps or default_cme_deps)())
     if args.command == "gaps":
         return run_gaps(args, (gaps_deps or default_gaps_deps)())
+    if args.command == "news":
+        # httpx logs every request; the command prints what matters.
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+        return run_news(args, (news_deps or default_news_deps)())
     if args.command == "releases":
         return run_releases(args, (releases_deps or default_releases_deps)())
     keys = args.keys if hasattr(args, "keys") else [args.key]

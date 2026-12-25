@@ -1,7 +1,7 @@
 /**
  * The shared analysis settings form (admin). Mirrors SwingSettings, WaveSettings, GapSettings,
- * DataSettings, CopilotSettings, BacktestSettings and ContextSettings in backend/src/swellchart/settings.py,
- * bounds included.
+ * DataSettings, CopilotSettings, BacktestSettings, TrendFilterSettings and ContextSettings in
+ * backend/src/swellchart/settings.py, bounds included.
  */
 import type { FormPage } from './form/fields'
 
@@ -602,6 +602,45 @@ export const ANALYSIS_PAGES: FormPage[] = [
             gt: 0,
             lt: 1,
             minItems: 1,
+          },
+        ],
+      },
+      {
+        title: 'Trend filter',
+        description: 'Risk control: a size limit for the long side, worked out once a day.',
+        fields: [
+          {
+            path: 'trend_filter.base_lookback_days',
+            label: 'Base look-back',
+            help: 'Doubled three times: 20 means 20, 40, 80 and 160 daily candles.',
+            kind: 'integer',
+            unit: 'days',
+            ge: 1,
+            le: 200,
+          },
+          {
+            path: 'trend_filter.volatility_days',
+            label: 'Volatility window',
+            kind: 'integer',
+            unit: 'days',
+            ge: 2,
+            le: 365,
+          },
+          {
+            path: 'trend_filter.target_volatility',
+            label: 'Target volatility',
+            help: 'A year. The limit is lowered when price has swung more than this.',
+            kind: 'percent',
+            gt: 0,
+            le: 5,
+          },
+          {
+            path: 'trend_filter.change_band',
+            label: 'Change band',
+            help: 'The published limit moves only when it differs by more than this, or to or from 0.',
+            kind: 'percent',
+            ge: 0,
+            lt: 1,
           },
         ],
       },

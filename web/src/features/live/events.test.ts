@@ -56,6 +56,25 @@ describe('road map events', () => {
   })
 })
 
+describe('trend filter events', () => {
+  const event = row({
+    type: 'trend_filter',
+    ref_id: 'BTCUSD@bitstamp-spot',
+    user_id: null,
+    payload: { summary: 'Up (4 of 4) · size limit 62%, was 0%' },
+  })
+
+  it('are read, refresh the trend filter and show their summary in the tray', () => {
+    expect(isEventRow(event)).toBe(true)
+    expect(EVENT_INVALIDATES.trend_filter).toEqual([['trend-filter']])
+    expect(inTray(event)).toBe(true)
+    expect(describeEvent(event)).toEqual({
+      title: 'Trend filter',
+      detail: 'Up (4 of 4) · size limit 62%, was 0%',
+    })
+  })
+})
+
 describe('EVENT_INVALIDATES', () => {
   it('maps each type to its query roots', () => {
     expect(EVENT_INVALIDATES.scenario).toEqual([['scenarios'], ['analysis']])

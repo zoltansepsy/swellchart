@@ -28,6 +28,7 @@ import { PlanCard } from '@/features/plans/PlanCard'
 import { PlansEmpty } from '@/features/plans/PlansEmpty'
 import { PortfolioBanner } from '@/features/plans/PortfolioBanner'
 import { TradesToConfirm } from '@/features/plans/TradesToConfirm'
+import { TrendBadge } from '@/features/trend/TrendBadge'
 import type { Plan } from '@/lib/plans'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
@@ -179,6 +180,7 @@ export function PlansScreen() {
           <p className="text-sm text-muted-foreground">
             Plans for the perpetual, from the wave counts of its spot series. Analysis, not advice.
           </p>
+          <TrendBadge />
           <ToggleGroup
             type="single"
             variant="outline"

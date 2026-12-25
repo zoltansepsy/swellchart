@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written in the shape of the real feed; every headline is invented. -->
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Example defi news</title>
+    <item>
+      <title>Ether ETF inflows reach a new high</title>
+      <link>https://thedefiant.io/news/ether-etf-inflows</link>
+      <guid>https://thedefiant.io/news/ether-etf-inflows</guid>
+      <pubDate>Fri, 25 Dec 2026 10:15:00 GMT</pubDate>
+      <description>A record week for listed funds.</description>
+      <content:encoded><![CDATA[<p>THE WHOLE ARTICLE</p>]]></content:encoded>
+    </item>
+    <item>
+      <title>Example Protocol Ships Its Second Version</title>
+      <link>https://thedefiant.io/news/protocol-v2</link>
+      <guid>https://thedefiant.io/news/protocol-v2</guid>
+      <pubDate>Thu, 24 Dec 2026 16:00:00 GMT</pubDate>
+      <description></description>
+    </item>
+  </channel>
+</rss>

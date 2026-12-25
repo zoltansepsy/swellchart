@@ -172,6 +172,7 @@ class EventType(StrEnum):
     BACKTEST = "backtest"
     ACCOUNT = "account"  # the member's Bybit account (M9)
     ROAD_MAP = "road_map"  # a member's road map changed or reached something (#105)
+    TREND_FILTER = "trend_filter"  # the published size limit changed (#112); shared
 
 
 class RoadMapStatus(StrEnum):  # road_map.status
@@ -290,6 +291,7 @@ class AlertType(StrEnum):  # alert.type
     ROAD_MAP_ZONE = "road_map_zone"  # a stage's zone was reached (#105)
     ROAD_MAP_STAGE_DONE = "road_map_stage_done"  # the last one says the whole map is done
     ROAD_MAP_CANCELLED = "road_map_cancelled"
+    TREND_FILTER = "trend_filter"  # the trend filter's size limit changed (#112)
     RELEASE_HEADS_UP = "release_heads_up"  # a scheduled US release is near (#113)
 
 
@@ -297,12 +299,6 @@ class ReleaseEvent(StrEnum):  # release_event.event
     FOMC_STATEMENT = "fomc_statement"
     CPI = "cpi"
     JOBS_REPORT = "jobs_report"
-
-
-class ContextSourceError(StrEnum):  # release_source.error
-    REFUSED = "refused"  # the site does not let this client in
-    UNREACHABLE = "unreachable"  # network, timeout, too many requests, server error
-    CHANGED = "changed"  # the page moved or cannot be read any more
 
 
 # One per transition and member: the unique index alert_road_map_once_idx.
@@ -411,3 +407,35 @@ class FillKind(StrEnum):  # execution.kind
     SETTLEMENT = "settlement"
     BLOCK = "block"
     OTHER = "other"
+
+
+class NewsSource(StrEnum):  # news_source.source, news_headline.source
+    COINDESK = "coindesk"
+    DEFIANT = "defiant"
+    FED = "fed"
+    BEA = "bea"
+    SEC = "sec"
+    CFTC = "cftc"
+    COINBASE_STATUS = "coinbase_status"
+
+
+class NewsAbout(StrEnum):  # news_headline.about; none: not relevant here
+    BITCOIN = "bitcoin"
+    ETHER = "ether"
+    CRYPTO = "crypto"
+    US_MACRO = "us_macro"
+
+
+class NewsTopic(StrEnum):  # news_headline.topic
+    HACK_OUTAGE = "hack_outage"
+    ETF = "etf"
+    REGULATION = "regulation"
+    MACRO = "macro"
+    EXCHANGE = "exchange"
+    OTHER = "other"
+
+
+class ContextSourceError(StrEnum):  # why reading a public source failed
+    REFUSED = "refused"  # the site does not let this client in
+    UNREACHABLE = "unreachable"  # network, timeout, too many requests, server error
+    CHANGED = "changed"  # the page moved or cannot be read any more

@@ -23,6 +23,7 @@ from swellchart.releases.store import MemoryReleaseStore
 from swellchart.roadmap import text as road_map_text
 from swellchart.roadmap.model import Transition
 from swellchart.settings import AnalysisSettings
+from swellchart.trend import text as trend_text
 from swellchart.waves.lifecycle import EventRow
 from swellchart.waves.snapshot import Snapshot
 from tests.alert_fakes import (
@@ -36,8 +37,9 @@ from tests.alert_fakes import (
     plan_event,
 )
 from tests.conftest import ADMIN_ID, TRADER_ID
-from tests.data_fakes import BYBIT, CME_BTC, INSTRUMENTS
+from tests.data_fakes import BINANCE, BYBIT, CME_BTC, INSTRUMENTS
 from tests.road_map_fakes import OWNER_STAGES
+from tests.trend_fakes import day as trend_day
 
 
 class NoScenarios:
@@ -458,6 +460,49 @@ def test_a_fill_eight_hours_old_is_news_and_one_over_a_day_old_is_not(
     report = engine(store).run(NOW)
     assert report.skipped_old == 1
     assert [r.draft.ref_id for r in store.rows if r.draft.user_id == TRADER_ID] == ["1"]
+
+
+def trend_events(store: MemoryAlertStore, *ids: int, at: datetime = NOW) -> None:
+    payload = trend_text.change(trend_day(1, 0.62), trend_day(2, 0.0), 0.05)
+    assert payload is not None
+    for event_id in ids:
+        store.events.append(event(event_id, EventType.TREND_FILTER, payload, ts=at))
+
+
+def test_a_trend_filter_change_is_told_once_to_the_followers_of_the_wave_series(
+    store: MemoryAlertStore,
+) -> None:
+    store.follows[BYBIT.id] = {TRADER_ID}
+    trend_events(store, 1, 2)
+    report = engine(store).run(NOW)
+    assert (report.alerts, report.suppressed) == (2, 1)  # one per alert key, the repeat dropped
+    assert statuses(store, TRADER_ID) == [PENDING, SUPPRESSED]
+    assert statuses(store, ADMIN_ID) == []
+    assert engine(store).run(NOW).events == 0
+
+
+def test_an_old_trend_filter_event_sends_nothing(store: MemoryAlertStore) -> None:
+    store.follows[BINANCE.id] = {TRADER_ID}
+    trend_events(store, 1, at=NOW - timedelta(hours=2))
+    assert engine(store).run(NOW).alerts == 0
+
+
+def test_a_refused_trend_alert_is_logged_without_its_text(
+    store: MemoryAlertStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(
+        event_ids: Sequence[int], drafts: Sequence[AlertDraft], now: datetime
+    ) -> CommitResult:
+        if drafts:
+            raise errors.CheckViolation(f"Failing row contains ({drafts[0].message})")
+        return CommitResult()
+
+    store.follows[BINANCE.id] = {TRADER_ID}
+    trend_events(store, 1)
+    store.commit_events = refuse  # type: ignore[method-assign]
+    engine(store).run(NOW)
+    assert "CheckViolation" in caplog.text
+    assert "Stand aside" not in caplog.text
 
 
 def road_map_events(store: MemoryAlertStore, *ids: int, now: datetime = NOW) -> None:

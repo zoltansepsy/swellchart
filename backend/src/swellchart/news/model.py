@@ -1,0 +1,101 @@
+"""What the news code passes around: feed items, stored rows, and a headline with its versions."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
+
+from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
+
+
+@dataclass(frozen=True, slots=True)
+class FeedItem:
+    """One cleaned item of one feed."""
+
+    key: str
+    title: str
+    link: str
+    published_at: datetime | None
+    summary: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Labels:
+    about: tuple[NewsAbout, ...]  # empty: not relevant here
+    topic: NewsTopic
+
+
+@dataclass(frozen=True, slots=True)
+class NewRow:
+    """A version of a headline that is about to be stored."""
+
+    source: NewsSource
+    item: FeedItem
+    version: int
+    received_at: datetime
+    seen_after: datetime | None
+    live: bool
+    listed_at: datetime
+    labels: Labels
+
+
+@dataclass(frozen=True, slots=True)
+class Row:
+    """A stored version of a headline (`news_headline`)."""
+
+    id: int
+    source: NewsSource
+    key: str
+    version: int
+    title: str
+    summary: str | None
+    link: str
+    published_at: datetime | None
+    received_at: datetime
+    seen_after: datetime | None
+    live: bool
+    listed_at: datetime
+    about: tuple[NewsAbout, ...]
+    topic: NewsTopic
+
+
+@dataclass(frozen=True, slots=True)
+class SourceState:
+    """How reading a source goes (`news_source`)."""
+
+    source: NewsSource
+    tried_at: datetime
+    read_at: datetime | None
+    next_try_at: datetime
+    error: ContextSourceError | None = None
+    error_note: str | None = None
+    failures: int = 0
+    etag: str | None = None
+    last_modified: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Headline:
+    """One item of one source, all its versions, oldest first. Its place in lists, when it arrived
+    and whether it arrived live are the first version's; what it says now is the latest one's."""
+
+    versions: tuple[Row, ...]
+
+    @property
+    def first(self) -> Row:
+        return self.versions[0]
+
+    @property
+    def latest(self) -> Row:
+        return self.versions[-1]
+
+
+def build_headlines(rows: Iterable[Row]) -> list[Headline]:
+    """The rows by item, newest listed first, then highest id. An item whose first version is
+    gone is left out."""
+    items: dict[tuple[NewsSource, str], list[Row]] = {}
+    for row in sorted(rows, key=lambda r: r.version):
+        items.setdefault((row.source, row.key), []).append(row)
+    found = [Headline(tuple(v)) for v in items.values() if v[0].version == 1]
+    return sorted(found, key=lambda h: (h.first.listed_at, h.first.id), reverse=True)

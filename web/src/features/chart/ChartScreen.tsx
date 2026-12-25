@@ -25,6 +25,7 @@ import { RoadMapLayer } from '@/features/roadmap/chart/RoadMapLayer'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { ScenarioPicker } from '@/features/scenarios/chart/ScenarioPicker'
 import { useChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
+import { ChartTrendBadge } from '@/features/trend/TrendBadge'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { decimalsForTick } from '@/lib/format'
 import { useUi } from '@/stores/ui'
@@ -152,6 +153,7 @@ export function ChartScreen() {
           node: showRoadMap ? <RoadMapChip instrument={instrument} /> : null,
         },
         { owner: 'context', node: <ContextChip /> },
+        { owner: 'trend', node: <ChartTrendBadge instrument={instrument} /> },
         { owner: 'modes', node: <ChartModeButtons instrument={instrument.key} /> },
       ]}
       overlays={

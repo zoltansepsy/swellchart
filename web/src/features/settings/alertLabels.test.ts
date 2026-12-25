@@ -36,6 +36,7 @@ describe('alert labels', () => {
       'road_map_zone',
       'road_map_stage_done',
       'road_map_cancelled',
+      'trend_filter',
       'release_heads_up',
     ]
     for (const type of types) expect(alertTypeLabel(type)).toBeTruthy()

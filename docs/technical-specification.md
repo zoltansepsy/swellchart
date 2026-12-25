@@ -90,6 +90,7 @@ Store 1-minute candles as the base and derive every higher timeframe from them, 
 | Long BTC history for high-degree counts | Bitstamp daily through `ccxt` | Back to 2011, needed for cycle-degree counts. |
 | Live crypto prices | Exchange WebSocket through `ccxt` | Drives plan triggers and alerts. |
 | Live CME prices | Databento live if subscribed; otherwise poll the historical API every 15 minutes | Gap fills do not need sub-minute latency. |
+| News headlines (after v1) | Free RSS and Atom feeds: CoinDesk, The Defiant, Federal Reserve, BEA, SEC, CFTC, Coinbase status | Headline, link, times and the feed's own short summary. Context only (see News). |
 | US release dates: Fed statements, CPI, jobs report | The Federal Reserve's meeting calendar and the BLS schedule pages | Read weekly; BLS refuses automated clients, so its pages can be loaded by hand (see Market context). |
 
 ### Storage
@@ -130,10 +131,13 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `user_watchlist` | user\_id, instrument\_id: which analysed instruments a user follows |
 | `private.app_user` | user\_id (a Supabase Auth user), role (admin, trader), display\_name, must\_change\_password, one\_time\_password\_digest |
 | `road_map` | id, user\_id, instrument\_id, name, reversal, revision, status (active, done, cancelled), active stage and its progress, evaluated\_through (see Road maps) |
+| `news_headline` | source, item\_key, version, title, summary, link, published\_at, received\_at, seen\_after, live, listed\_at (all frozen); about, topic (derived) |
+| `news_source` | source, tried\_at, read\_at, next\_try\_at, error, failures, etag, last\_modified |
 | `road_map_stage` | road\_map\_id, user\_id, number, direction, zone low and high, window dates, note, typed cancel levels, entered\_at, extreme, done\_at, done\_by |
+| `trend_filter_day` | instrument\_id, day, close, votes\_up, score, volatility, wanted, size\_limit (see Trend filter) |
 | `release_event` | event (fomc\_statement, cpi, jobs\_report), ts: when it is due |
 | `release_source` | event, tried\_at, read\_at, error: how each schedule page was last read |
-| event | id, ts, type (scenario, gap, plan, alert, health, road\_map), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
+| event | id, ts, type (scenario, gap, plan, alert, health, road\_map, trend\_filter), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
 
 Tables with a `user_id` hold one user's data (see Users and access); every other table is shared. Scenario rows are append-only snapshots keyed by `as_of`. Never update a snapshot in place; write a new one. Each snapshot records the engine version and a hash of the settings it ran with, which keeps history reproducible for the UI and the backtester.
 
@@ -529,7 +533,7 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 | Price within 1% of an open BTC primary gap | On; re-arms only after price moves 2% away |
 | Worker heartbeat missed for 10 minutes, or a feed stale for more than two bars | Always on; ignores quiet hours |
 
-After v1, the Bybit account sync adds position and key alerts (see Bybit account sync), and road maps add their own (see Road maps), and the release heads-up is off by default (see Market context). Deduplicate identical alerts within 30 minutes, per user. Each alert links to the relevant screen. Alerts go to each user's own Telegram chat: plan, entry-zone and (after v1) position alerts only to the plan's or account's user; scenario, target and gap alerts to every user who follows the instrument. Alert rules, quiet hours and the time zone are per user. The heartbeat alert goes to admins.
+After v1, the Bybit account sync adds position and key alerts (see Bybit account sync), and road maps add their own (see Road maps), as does the trend filter (see Trend filter); the release heads-up is off by default (see Market context). Deduplicate identical alerts within 30 minutes, per user. Each alert links to the relevant screen. Alerts go to each user's own Telegram chat: plan, entry-zone and (after v1) position alerts only to the plan's or account's user; scenario, target and gap alerts to every user who follows the instrument. Alert rules, quiet hours and the time zone are per user. The heartbeat alert goes to admins.
 
 The worker pings an external dead-man’s-switch service (for example Healthchecks.io) every minute. If the pings stop, that service sends the heartbeat alert to Telegram, so a crashed worker cannot silence its own warning.
 
@@ -562,6 +566,9 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET, POST | `/road-maps` | The signed-in user's road maps with their state; write down a new one |
 | GET, PUT, DELETE | `/road-maps/{id}` | Read one; edit it (with the revision it was read at) or remove it |
 | PUT | `/road-maps/{id}/stage` | Mark a stage done, step back or follow again: names the stage to be active |
+| GET | `/trend-filter` | The trend filter's current state and settings, the same for every member |
+| GET | `/trend-filter/history` | Its history as runs of equal score and size limit |
+| GET | `/news` | Stored headlines, one entry per feed item, by topic and source, with each source's state |
 | GET | `/releases` | US releases around now, the warning window and whether each event's dates may be out of date |
 | GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
 | PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |
@@ -570,7 +577,7 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET, POST | `/admin/users` | List members; invite one with a one-time password (admin) |
 | POST | `/admin/users/{id}/reset` | New one-time password, every session signed out and TOTP removed, for a locked-out trader (admin) |
 | DELETE | `/admin/users/{id}` | Remove a trader and all of their personal data (admin) |
-| Realtime | `event table` | Shared scenario, gap and health events, and the user's own plan, alert and road map events, pushed to the web app |
+| Realtime | `event table` | Shared scenario, gap, health and trend filter events, and the user's own plan, alert and road map events, pushed to the web app |
 
 ## Users and access
 
@@ -596,7 +603,7 @@ Roles are stored in `private.app_user`, which is also the list of members: a Sup
 
 | Shared: one copy for everyone | Personal: one user's, nobody else sees it |
 | --- | --- |
-| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, the US release calendar, the analysis settings (admin, including the copilot's daily message cap), backtest calibration | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; road maps; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
+| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, news headlines, the US release calendar, the analysis settings (admin, including the copilot's daily message cap), backtest calibration, trend filter history | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; road maps; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
 
 Personal settings and shared settings are separate models (`UserSettings` and `AnalysisSettings`) with no key in common, so a user's change can never alter the analysis another user sees.
 
@@ -764,6 +771,33 @@ A road map is a user's own big-picture scenario on one instrument: up to 12 stag
 
 A comparison with the engine's counts is not built yet.
 
+## Trend filter (after v1)
+
+One size limit for the long side of Bitcoin, from 0 to 100% of the account without leverage, worked out once a day from Bitstamp BTC/USD daily closes. It is risk control: it changes no count, plan, size, likelihood or backtest, and says nothing about shorts.
+
+- **Trend score:** the latest close against the closes 20, 40, 80 and 160 daily candles earlier. +1 for each it is above, -1 for each it is below, none for an equal one; the sum divided by 4, or 0 if it is not positive.
+- **Volatility scale:** the sample standard deviation of the last 30 daily log returns times √365. The scale is 0.30 divided by that, at most 1; 0 when price has not moved at all.
+- **Size limit:** score times scale. The published value changes only to or from 0, or when the two differ by more than 0.05.
+- **Completed candles only:** the candle that opens on day D counts from D + 1 day, 00:00 UTC. The first result needs 161 candles.
+- **Job:** the worker reads the missing Bitstamp daily candles from 00:01:30 UTC, tries again every 5 minutes, and computes the whole history again when a candle or a setting changed. The first history comes from `swellchart-data backfill`.
+- **Shown** by the chart header of Bitcoin charts and on the Plans screen; out of date when the newest close is more than a day and two hours old.
+- **Alerts:** one Telegram alert, at most one a day, when the published limit changes, to the followers of the BTC wave series or the plan instrument. One switch, held in quiet hours.
+
+## News (after v1)
+
+Headlines on crypto and US macro, stored with the minute they reached the app. **Context, never a signal:** they change no count, plan, likelihood or backtest, and get no good or bad label.
+
+- **Sources:** free feeds only, offered for this kind of reading (see Sources). Sources and rules are code. Never article text, scraping, paid sources or social media. A site that refuses is left alone.
+- **Reading:** a worker job every minute asks the feeds that are due (5 to 30 minutes), with conditional requests, a size and time limit and no redirects. One source that fails or changes its format does not stop the others.
+- **Input is untrusted:** XML with a document type or entity is refused; titles and summaries become plain text of at most 300 characters; a commercial site's description over 600 is dropped; links must be http(s) on the source's own site.
+- **Times:** `published_at` as the feed gives it, empty unless certain and with its zone; `received_at` set once and never changed; `seen_after`, the read before. A row is `live` only when the source was read within the last three intervals (not a first read, not after an outage) and, for a first version with a time, when that time is less than an hour before that read.
+- **Versions:** an edited title is a new row beside the first, at most 20. One item of one source is one entry. The same news from several sources is not grouped, on purpose: there is little to group and a wrong join does harm. It can be added later, computed from what is stored.
+- **Labels:** what it is about (Bitcoin, Ether, crypto, US macro; none: stored, not shown) and a topic (hack or outage, ETF, regulation, macro, exchange, other), from word lists on the title.
+- **Health:** a source that was not read for an hour (or three intervals), or has had nothing new for longer than its usual pause, is reported as such.
+- **Export:** `swellchart-data news export` writes every stored version with all its times; `news relabel` recomputes labels only.
+
+A news panel, marks on the chart, the daily brief and alerts are not built yet (#114).
+
 ## Market context (after v1)
 
 What surrounds the market, shown beside the analysis and never part of it: context, not a signal. No count, plan, likelihood, size or back-test reads it.
@@ -840,7 +874,13 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | Release heads-up alert | Personal | Off; 60 minutes before | 5 minutes to 24 hours |
 | Copilot messages per user per day | Shared | 100 |  |
 | Alert time zone / quiet hours | Personal | UTC / off |  |
+| Trend filter base look-back | Shared | 20 days | Doubled three times: 20, 40, 80, 160 |
+| Trend filter volatility window | Shared | 30 days |  |
+| Trend filter target volatility | Shared | 30% a year |  |
+| Trend filter change band | Shared | 5 points |  |
+| Trend filter alert | Personal | On |  |
 | 1m bars kept in Postgres | Shared | 90 days | Older 1m history lives in Parquet |
+| News sources and their rules | Shared | Seven feeds, read every 5 to 30 minutes | Code, not settings |
 
 ### Open questions for the owner
 

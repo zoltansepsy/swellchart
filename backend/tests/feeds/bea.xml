@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="us-ascii"?>
+<!-- Hand-written in the shape of the real feed. -->
+<rss version="2.0">
+  <channel>
+    <title>BEA News Releases</title>
+    <item name="pi">
+      <title>Personal Income and Outlays, November 2026</title>
+      <link>https://www.bea.gov/news/2026/personal-income-and-outlays-november-2026</link>
+      <guid>https://www.bea.gov/news/2026/personal-income-and-outlays-november-2026</guid>
+      <pubDate>Wed, 23 Dec 2026 08:30:00 EST</pubDate>
+      <description>&lt;p&gt;Personal income &lt;strong&gt;increased&lt;/strong&gt; in November.&lt;/p&gt;</description>
+    </item>
+    <item name="gdp">
+      <title>GDP by County and Personal Income by County, 2025</title>
+      <link>https://www.bea.gov/news/2026/gdp-county-2025</link>
+      <pubDate>Thu, 8 Oct 2026 08:30:00 EDT</pubDate>
+    </item>
+    <item name="old">
+      <title>Example Release, 2012</title>
+      <link>https://www.bea.gov/news/2013/example-release-2012</link>
+      <pubDate>Tue, 5 Mar 2013 08:30:00 EST</pubDate>
+    </item>
+  </channel>
+</rss>
