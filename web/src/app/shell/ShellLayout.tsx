@@ -8,7 +8,7 @@ import { DetailSheet, MarketSheet } from '@/app/shell/PhoneSheets'
 import { NavRail, TabBar } from '@/app/shell/ScreenNav'
 import { ShellHeader } from '@/app/shell/ShellHeader'
 import { SidePanel } from '@/app/shell/SidePanel'
-import { CommandPalette } from '@/components/CommandPalette'
+import { CommandPaletteHost } from '@/components/CommandPaletteHost'
 import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
 import { ConnectedStaleBanner } from '@/features/live/StaleDataBanner'
 import { MatchDialogHost } from '@/features/matches/MatchDialogHost'
@@ -86,7 +86,7 @@ export function ShellLayout({ layout }: { layout: Layout }) {
       {mode === 'phone' && !fullscreen && <TabBar />}
       {mode === 'phone' && <DetailSheet />}
       {mode === 'phone' && <MarketSheet />}
-      <CommandPalette />
+      <CommandPaletteHost />
       <MatchDialogHost />
     </div>
   )

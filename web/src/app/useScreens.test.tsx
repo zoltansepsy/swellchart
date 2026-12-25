@@ -1,10 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { HeaderNav, NavRail, TabBar } from '@/app/shell/ScreenNav'
-import { CommandPalette } from '@/components/CommandPalette'
+import { CommandPaletteHost } from '@/components/CommandPaletteHost'
 import { accountKeys } from '@/features/account/queries'
 import { ApiError } from '@/lib/api'
 import { connected, notConnected, seedAccount } from '@/test/accountFixtures'
@@ -12,6 +12,9 @@ import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { seedError, seedPending } from '@/test/seed'
 import { useUi } from '@/stores/ui'
+
+// Loaded here first: on a busy machine the first load takes more than a query's one second.
+beforeAll(() => import('@/components/CommandPalette'))
 
 beforeEach(() => {
   resetStores()
@@ -60,7 +63,7 @@ describe('the Bybit screen in the navigation', () => {
     ['connected', connected(), 1],
     ['not connected', notConnected, 0],
   ] as const)('is in the command palette when %s', async (_, account, count) => {
-    show((c) => seedAccount(c, { account }), <CommandPalette />)
+    show((c) => seedAccount(c, { account }), <CommandPaletteHost />)
     await screen.findByRole('option', { name: 'Plans' })
     expect(screen.queryAllByRole('option', { name: 'Bybit' })).toHaveLength(count)
   })
