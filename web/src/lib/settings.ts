@@ -139,6 +139,10 @@ export interface ContextSettings {
   warn_before_minutes: number
   warn_after_minutes: number
   calendar_max_age_days: number
+  ratio_source: 'binance' | 'bybit'
+  crowded_spread: number
+  calm_below: number
+  tense_above: number
 }
 
 export interface AnalysisSettings {
