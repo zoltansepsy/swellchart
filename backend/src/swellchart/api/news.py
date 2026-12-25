@@ -1,4 +1,4 @@
-"""/news (#114): the stored headlines grouped into stories, and how reading each source goes.
+"""/news (#114): the stored headlines, one entry per feed item, and how reading each source goes.
 Shared data, read only. Titles, summaries and names are plain text, links http(s) only."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from swellchart.api.auth import UserDep
 from swellchart.api.gaps import NowDep
 from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
-from swellchart.news.model import Headline, Story
+from swellchart.news.model import Headline
 from swellchart.news.sources import NAMES, SOURCES, Trouble, trouble
 from swellchart.news.store import NewsStore, get_news_store
 
@@ -25,30 +25,21 @@ _MAX_ID = 2**63 - 1
 NewsStoreDep = Annotated[NewsStore, Depends(get_news_store)]
 
 
-class EarlierOut(BaseModel):
-    title: str
-    received_at: datetime
-
-
 class HeadlineOut(BaseModel):
+    id: int
     source: NewsSource
     name: str
-    title: str
+    title: str  # this and the next five: the latest version
     summary: str | None
     link: str
     published_at: datetime | None
-    received_at: datetime  # when the first version arrived
-    edited_at: datetime | None  # when the latest version arrived; null: never edited
-    earlier: list[EarlierOut]  # the titles before the latest one, oldest first
-
-
-class StoryOut(BaseModel):
-    id: int
-    listed_at: datetime
-    live: bool
-    topics: list[NewsTopic]
     about: list[NewsAbout]
-    headlines: list[HeadlineOut]
+    topic: NewsTopic
+    received_at: datetime  # when the first version arrived
+    listed_at: datetime
+    live: bool  # whether the first version arrived as it came out
+    edited_at: datetime | None  # when the latest version arrived; null: never edited
+    versions: int
 
 
 class SourceOut(BaseModel):
@@ -62,44 +53,39 @@ class SourceOut(BaseModel):
 
 class NewsOut(BaseModel):
     as_of: datetime
-    stories: list[StoryOut]
+    headlines: list[HeadlineOut]
     sources: list[SourceOut]
     next: str | None
 
 
 def _headline(h: Headline) -> HeadlineOut:
-    latest = h.latest
+    first, latest = h.first, h.latest
     return HeadlineOut(
-        source=latest.source,
-        name=NAMES[latest.source],
+        id=first.id,
+        source=first.source,
+        name=NAMES[first.source],
         title=latest.title,
         summary=latest.summary,
         link=latest.link,
         published_at=latest.published_at,
-        received_at=h.first.received_at,
-        edited_at=latest.received_at if h.edited else None,
-        earlier=[EarlierOut(title=r.title, received_at=r.received_at) for r in h.versions[:-1]],
+        about=list(latest.about),
+        topic=latest.topic,
+        received_at=first.received_at,
+        listed_at=first.listed_at,
+        live=first.live,
+        edited_at=latest.received_at if latest.version > 1 else None,
+        versions=len(h.versions),
     )
 
 
-def _story(s: Story) -> StoryOut:
-    return StoryOut(
-        id=s.id,
-        listed_at=s.listed_at,
-        live=s.known_at is not None,
-        topics=list(s.topics),
-        about=list(s.about),
-        headlines=[_headline(h) for h in s.headlines],
-    )
-
-
-def _cursor(s: Story) -> str:
+def _cursor(h: Headline) -> str:
     # "Z", not "+00:00": a "+" in a query string reads as a space.
-    return f"{s.listed_at.astimezone(UTC).isoformat().replace('+00:00', 'Z')}~{s.id}"
+    listed = h.first.listed_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return f"{listed}~{h.first.id}"
 
 
 def _before(cursor: str) -> tuple[datetime, int]:
-    time, separator, story = cursor.partition("~")
+    time, separator, number = cursor.partition("~")
     try:
         when = datetime.fromisoformat(time)
     except ValueError:
@@ -108,11 +94,11 @@ def _before(cursor: str) -> tuple[datetime, int]:
         not separator
         or when is None
         or when.tzinfo is None
-        or not (story.isascii() and story.isdigit() and len(story) <= 19)
-        or int(story) > _MAX_ID
+        or not (number.isascii() and number.isdigit() and len(number) <= 19)
+        or int(number) > _MAX_ID
     ):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Not a cursor of this list")
-    return when, int(story)
+    return when, int(number)
 
 
 @router.get("/news")
@@ -125,7 +111,7 @@ def news(
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
     before: Annotated[str | None, Query(max_length=100)] = None,
 ) -> NewsOut:
-    found = store.stories(
+    found = store.headlines(
         limit=limit + 1,
         topics=topic or (),
         sources=source or (),
@@ -135,7 +121,7 @@ def news(
     states, newest = store.states(), store.newest()
     return NewsOut(
         as_of=now,
-        stories=[_story(s) for s in shown],
+        headlines=[_headline(h) for h in shown],
         sources=[
             SourceOut(
                 source=spec.key,

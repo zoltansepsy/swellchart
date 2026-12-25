@@ -7,8 +7,8 @@ from datetime import timedelta
 from urllib.parse import urlsplit
 
 from swellchart.domain import ContextSourceError, NewsSource
-from swellchart.news.model import OFFICIAL, SourceState
-from swellchart.news.sources import NAMES, SOURCES, Trouble, next_try, spec_of, trouble
+from swellchart.news.model import SourceState
+from swellchart.news.sources import NAMES, OFFICIAL, SOURCES, Trouble, next_try, spec_of, trouble
 from tests.news_fakes import NOW, spec
 
 FED = spec(NewsSource.FED)

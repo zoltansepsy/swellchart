@@ -77,8 +77,6 @@ def test_export(tmp_path: Path, ending: str) -> None:
     assert by_title["Nothing to see here"]["about"] in ("", None)
     edited = by_title["Bitcoin and Ether move again"]
     assert (edited["about"], edited["version"]) == ("bitcoin|ether", 2)
-    assert edited["story_id"] == by_title["Bitcoin and Ether move"]["story_id"]
-    assert all(r["story_id"] for r in by_title.values())
 
 
 def test_export_range_and_an_empty_one(tmp_path: Path) -> None:
@@ -120,19 +118,32 @@ def test_a_csv_runs_no_formula(tmp_path: Path) -> None:
 def test_relabel(capsys: pytest.CaptureFixture[str]) -> None:
     store = MemoryNewsStore()
     save(store, CD, item("a", "Bitcoin moves"), item("b", "Nothing to see here"))
-    at = next(n for n, r in enumerate(store.headlines) if r.title == "Bitcoin moves")
-    stale = replace(store.headlines[at], about=(), topic=NewsTopic.ETF)
-    store.headlines[at] = stale
+    at = next(n for n, r in enumerate(store.stored) if r.title == "Bitcoin moves")
+    stale = replace(store.stored[at], about=(), topic=NewsTopic.ETF)
+    store.stored[at] = stale
     assert run(["relabel", "--dry-run"], store) == 0
-    assert capsys.readouterr().out == "dry run: 1 headline versions with new labels\n"
-    assert store.headlines[at] == stale
+    assert capsys.readouterr().out == (
+        "  [- | etf] -> [bitcoin | other] Bitcoin moves\n"
+        "dry run: 1 headline versions with new labels\n"
+    )
+    assert store.stored[at] == stale
     assert run(["relabel"], store) == 0
     assert capsys.readouterr().out == "1 headline versions with new labels\n"
-    fixed = store.headlines[at]
+    fixed = store.stored[at]
     assert (fixed.about, fixed.topic) == ((NewsAbout.BITCOIN,), NewsTopic.OTHER)
     assert replace(fixed, about=(), topic=NewsTopic.ETF) == stale
     assert run(["relabel"], store) == 0
     assert capsys.readouterr().out.startswith("0 ")
+
+
+def test_relabel_dry_run_shows_50(capsys: pytest.CaptureFixture[str]) -> None:
+    store = MemoryNewsStore()
+    save(store, CD, *[item(str(n), f"Bitcoin {n}") for n in range(53)])
+    store.stored = [replace(r, about=()) for r in store.stored]
+    assert run(["relabel", "--dry-run"], store) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 52
+    assert lines[-2:] == ["  and 3 more", "dry run: 53 headline versions with new labels"]
 
 
 def test_check_says_what_was_left_out(capsys: pytest.CaptureFixture[str]) -> None:

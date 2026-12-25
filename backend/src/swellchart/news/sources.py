@@ -8,7 +8,18 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 
 from swellchart.domain import ContextSourceError, NewsSource
-from swellchart.news.model import OFFICIAL, SourceState
+from swellchart.news.model import SourceState
+
+# Publishers that speak for themselves: their descriptions are summaries, not articles.
+OFFICIAL = frozenset(
+    {
+        NewsSource.FED,
+        NewsSource.BEA,
+        NewsSource.SEC,
+        NewsSource.CFTC,
+        NewsSource.COINBASE_STATUS,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,8 +125,7 @@ MIN_UNREAD = timedelta(hours=1)
 
 
 def not_reading_after(every: timedelta) -> timedelta:
-    """How long without a good read means a source is not being read. What is found after such a
-    pause did not necessarily just come out."""
+    """How long without a good read means a source is shown as not being read."""
     return max(MIN_UNREAD, 3 * every)
 
 

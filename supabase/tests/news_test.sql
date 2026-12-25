@@ -1,7 +1,7 @@
 -- News headlines: what the database itself guarantees (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(33);
+select plan(31);
 
 select ok(
   (select bool_and(relrowsecurity) from pg_class
@@ -24,10 +24,10 @@ create function pg_temp.headline(change jsonb default '{}') returns text languag
   )
   select format(
     'insert into news_headline (source, item_key, version, title, summary, link, received_at, seen_after, '
-    'live, listed_at, about, topic, story_id) values (%L, %L, %L, %L, %L, %L, %L, %L, %L, %L, %L, %L, %L)',
+    'live, listed_at, about, topic) values (%L, %L, %L, %L, %L, %L, %L, %L, %L, %L, %L, %L)',
     j->>'source', j->>'item_key', j->>'version', j->>'title', j->>'summary', j->>'link', j->>'received_at',
     j->>'seen_after', j->>'live', j->>'listed_at',
-    (select array_agg(a) from jsonb_array_elements_text(j->'about') a), j->>'topic', j->>'story_id')
+    (select array_agg(a) from jsonb_array_elements_text(j->'about') a), j->>'topic')
   from v
 $f$;
 
@@ -49,8 +49,6 @@ select throws_ok(pg_temp.headline('{"item_key": "k2", "seen_after": null}'), '23
   'live without a read before it');
 select throws_ok(pg_temp.headline('{"item_key": "k2", "listed_at": "2026-12-25T11:00:00Z"}'), '23514', null,
   'live but not listed at receipt');
-select throws_ok(pg_temp.headline('{"version": 2, "title": "Another"}'), '23514', null,
-  'a second version without a story');
 select throws_ok($$
   insert into news_source (source, tried_at, next_try_at, error, failures)
   values ('fed', now(), now(), 'refused', 0)
@@ -78,7 +76,6 @@ select throws_ok($$update news_headline set live = false$$, '23001', null, 'live
 select throws_ok($$update news_headline set listed_at = '2026-12-25T11:00:00Z'$$, '23001', null, 'listed_at is never changed');
 select lives_ok($$update news_headline set about = array['bitcoin']$$, 'about may be recomputed');
 select lives_ok($$update news_headline set topic = 'etf'$$, 'topic may be recomputed');
-select lives_ok($$update news_headline set story_id = id$$, 'the story may be recomputed');
 select lives_ok($$update news_headline set live = live$$, 'writing the same value changes nothing');
 select lives_ok($$delete from news_headline$$, 'a headline can be deleted');
 

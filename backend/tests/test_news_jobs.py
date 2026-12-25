@@ -20,7 +20,7 @@ def test_the_job_is_registered_and_runs_without_a_token() -> None:
     assert job.misfire_grace_time == 30
     assert "second='45'" in str(job.trigger)
     job.func()
-    assert {r.source for r in store.headlines} == set(NewsSource)
+    assert {r.source for r in store.stored} == set(NewsSource)
 
 
 def test_before_the_migration_it_logs_and_asks_nothing(caplog: pytest.LogCaptureFixture) -> None:

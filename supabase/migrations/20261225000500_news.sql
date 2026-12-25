@@ -33,11 +33,12 @@ create table news_headline (
   published_at timestamptz,          -- as the feed gave it, in UTC; null: missing or unreadable
   received_at timestamptz not null,  -- when the worker had read the answer that held it
   seen_after timestamptz,            -- the good answer before that one; null: the first one, so not received live
-  live boolean not null,             -- received as it came out: not from a first read, not old
+  -- Seen as it came out: the source had been read within three of its intervals, and a first
+  -- version with a time was published less than an hour before that read.
+  live boolean not null,
   listed_at timestamptz not null,    -- its place in lists: received_at when live, else when it was published
   about text[] not null default '{}',
   topic text not null,
-  story_id bigint references news_headline (id),  -- the story's first headline; null: this one
   constraint news_headline_version_key unique (source, item_key, version),
   -- Mirrored in swellchart/domain.py (NewsSource, NewsTopic, NewsAbout).
   constraint news_headline_source_known check
@@ -47,17 +48,14 @@ create table news_headline (
   constraint news_headline_about_known check (about <@ array['bitcoin', 'ether', 'crypto', 'us_macro']),
   constraint news_headline_seen_before check (seen_after <= received_at),
   constraint news_headline_live_was_awaited check (not live or seen_after is not null),
-  constraint news_headline_listed check (listed_at <= received_at and (not live or listed_at = received_at)),
-  constraint news_headline_edit_has_a_story check (version = 1 or story_id is not null)
+  constraint news_headline_listed check (listed_at <= received_at and (not live or listed_at = received_at))
 );
-create index news_headline_list_idx on news_headline (listed_at desc, id desc) where story_id is null;
-create index news_headline_story_idx on news_headline ((coalesce(story_id, id)));
--- For the foreign key: without it each deleted headline would scan the whole table.
-create index news_headline_story_fk_idx on news_headline (story_id) where story_id is not null;
+-- A list holds one entry per item, at its first version's place.
+create index news_headline_list_idx on news_headline (listed_at desc, id desc) where version = 1;
 create index news_headline_source_idx on news_headline (source, listed_at desc);
 
--- What was received, and when, is what a later study rests on: no code path can change it. The labels (about, topic) and
--- the story are derived from it and may be recomputed. Deleting stays possible: a site may ask for it.
+-- What was received, and when, is what a later study rests on: no code path can change it. The labels (about, topic) are
+-- derived from it and may be recomputed. Deleting stays possible: a site may ask for it.
 create function private.keep_news_headline() returns trigger
 language plpgsql set search_path = '' as $$
 begin

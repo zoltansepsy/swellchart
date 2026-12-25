@@ -5,7 +5,8 @@
     uv run swellchart-data news relabel --dry-run     # after the rules changed
     uv run swellchart-data news export --out news.parquet --start 2026-12-01
 
-`relabel` recomputes what each stored headline is about and its topic, and nothing else. `export`
+`relabel` recomputes what each stored headline is about and its topic, and nothing else; with
+`--dry-run` it shows the first 50 changes and writes nothing. `export`
 is read-only and holds every version, relevant or not, with both times. The range is on
 `received_at`, start included, end not. A CSV puts an apostrophe before a text that a spreadsheet
 would run as a formula; Parquet keeps the exact text. Exit codes: 0 done, 1 a run failed, 2 usage.
@@ -47,8 +48,8 @@ _SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     "listed_at": _TIME,
     "about": pl.String,
     "topic": pl.String,
-    "story_id": pl.Int64,
 }
+_SHOWN = 50  # changed rows a dry run of `relabel` prints
 
 
 @dataclass
@@ -79,7 +80,7 @@ def add_news_parser(
     check.add_argument("--titles", action="store_true", help="print each title with its labels")
     sub.add_parser("status", help="last read, newest headline and trouble per source")
     relabel = sub.add_parser("relabel", help="apply today's rules to the stored labels")
-    relabel.add_argument("--dry-run", action="store_true", help="count only, write nothing")
+    relabel.add_argument("--dry-run", action="store_true", help="show the changes, write nothing")
     export = sub.add_parser(
         "export",
         help="write the stored headlines to a file (read-only)",
@@ -130,8 +131,7 @@ def _check(deps: NewsCliDeps, args: argparse.Namespace) -> int:
         if args.titles:
             for item in usable.items:
                 labels = label(spec.key, item.title)
-                about = ",".join(a.value for a in labels.about) or "-"
-                print(f"  [{about} | {labels.topic.value}] {item.title}")
+                print(f"  {_named(labels)} {item.title}")
     return 1 if failed else 0
 
 
@@ -166,9 +166,18 @@ def _labels_now(source: NewsSource, title: str) -> Labels | None:
     return None if spec_of(source) is None else label(source, title)
 
 
+def _named(row: Row | Labels) -> str:
+    return f"[{','.join(a.value for a in row.about) or '-'} | {row.topic.value}]"
+
+
 def _relabel(deps: NewsCliDeps, dry_run: bool) -> int:
-    changed = deps.store().relabel(_labels_now, dry_run=dry_run)
-    print(f"{'dry run: ' if dry_run else ''}{changed} headline versions with new labels")
+    changes = deps.store().relabel(_labels_now, dry_run=dry_run)
+    if dry_run:
+        for old, new in changes[:_SHOWN]:
+            print(f"  {_named(old)} -> {_named(new)} {old.title}")
+        if len(changes) > _SHOWN:
+            print(f"  and {len(changes) - _SHOWN} more")
+    print(f"{'dry run: ' if dry_run else ''}{len(changes)} headline versions with new labels")
     return 0
 
 
@@ -192,7 +201,6 @@ def _record(row: Row) -> dict[str, object]:
         "listed_at": row.listed_at,
         "about": "|".join(a.value for a in row.about),
         "topic": row.topic.value,
-        "story_id": row.story_id or row.id,
     }
 
 

@@ -13,6 +13,7 @@ from swellchart.news.model import FeedItem, NewRow, Row
 from tests.news_fakes import NOW, item
 
 SOURCE = NewsSource.COINDESK
+SECOND, MINUTE = timedelta(seconds=1), timedelta(minutes=1)
 HOUR, DAY = timedelta(hours=1), timedelta(days=1)
 
 
@@ -32,7 +33,6 @@ def stored(new: NewRow, id_: int) -> Row:
         new.listed_at,
         new.labels.about,
         new.labels.topic,
-        new.story_id,
     )
 
 
@@ -50,7 +50,6 @@ def read(
         SOURCE,
         items,
         known=by_key,
-        members=[],
         seen_after=None if first else NOW + at - since,
         received_at=NOW + at,
     )
@@ -91,16 +90,11 @@ def test_an_edited_title_is_a_new_version() -> None:
     [first] = read([item("a", "First words")])
     one = stored(first, 7)
     [second] = read([item("a", "Second words")], one, at=HOUR)
-    assert (second.version, second.story_id, second.live, second.listed_at) == (
-        2,
-        7,
-        True,
-        NOW + HOUR,
-    )
+    assert (second.version, second.live, second.listed_at) == (2, True, NOW + HOUR)
     two = stored(second, 8)
     assert read([item("a", "Second words", summary="New", link="https://x")], one, two) == []
     [third] = read([item("a", "First words")], one, two, at=2 * HOUR)  # changed back
-    assert (third.version, third.story_id, third.live) == (3, 7, True)
+    assert (third.version, third.live) == (3, True)
 
 
 def test_an_edit_seen_between_two_reads_is_live_however_old_the_article() -> None:
@@ -128,11 +122,30 @@ def test_nothing_found_after_an_outage_is_live(
     assert [(r.live, r.listed_at <= r.received_at) for r in rows] == [(False, True)] * 2
 
 
-def test_a_read_shortly_before_is_the_limit_of_not_reading() -> None:
-    [just] = read([item("a")], since=HOUR)  # CoinDesk: an hour, more than three intervals
+def test_live_needs_a_read_within_three_intervals() -> None:
+    [just] = read([item("a")], since=15 * MINUTE)  # CoinDesk: every 5 minutes
     assert just.live
-    [late] = read([item("a")], since=HOUR + timedelta(seconds=1))
+    [late] = read([item("a")], since=15 * MINUTE + SECOND)
     assert not late.live
+
+
+def test_live_needs_a_time_within_an_hour_before_the_read_before() -> None:
+    before = NOW - 5 * MINUTE - HOUR
+    [old] = read([item("a", published=before)])
+    assert (old.live, old.listed_at) == (False, before)
+    [young] = read([item("a", published=before + SECOND)])
+    assert young.live
+
+
+def test_an_edit_is_listed_when_it_was_received() -> None:
+    [first] = read([item("a", "Title A", published=NOW - MINUTE)])
+    [edit] = read(
+        [item("a", "Title B", published=NOW - MINUTE)],
+        stored(first, 7),
+        at=8 * HOUR,
+        since=8 * HOUR,
+    )
+    assert (edit.live, edit.listed_at) == (False, NOW + 8 * HOUR)
 
 
 def test_versions_stop_at_the_limit(caplog: pytest.LogCaptureFixture) -> None:
@@ -142,6 +155,8 @@ def test_versions_stop_at_the_limit(caplog: pytest.LogCaptureFixture) -> None:
         [new] = read([item("a", f"Title {n}")], *versions)
         versions.append(stored(new, n))
     assert read([item("a", "One more")], *versions) == []
+    # With a version deleted by hand, the next number would still be one too many.
+    assert read([item("a", "One more")], *versions[:6], *versions[7:]) == []
     assert caplog.text.count("an item has 20 versions") == 1
     assert "Title 20" not in caplog.text
 

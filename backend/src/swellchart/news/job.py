@@ -67,6 +67,8 @@ class NewsJob:
         self._sources = sources
         # After a database error, which no stored state can record: (tries in a row, next one).
         self._held: dict[NewsSource, tuple[int, datetime]] = {}
+        # Items left out at the last read, of how many: the warning is for a change.
+        self._left: dict[NewsSource, tuple[int, int]] = {}
 
     def run(self) -> NewsReport:
         report = NewsReport()
@@ -134,12 +136,15 @@ class NewsJob:
         log.debug("news: %s: %d new", spec.key.value, new)
 
     def _note_left_out(self, spec: SourceSpec, usable: Usable, report: NewsReport) -> None:
+        total = usable.left_out + len(usable.items)
+        share = (usable.left_out, total)
+        changed = self._left.get(spec.key) != share
+        self._left[spec.key] = share
         if not usable.left_out:
             return
         report.left_out += usable.left_out
-        total = usable.left_out + len(usable.items)
         log.log(
-            logging.WARNING if 3 * usable.left_out > total else logging.INFO,
+            logging.WARNING if changed and 3 * usable.left_out > total else logging.INFO,
             "news: %s: %d of %d items left out (no title, or no link of its own site)",
             spec.key.value,
             usable.left_out,

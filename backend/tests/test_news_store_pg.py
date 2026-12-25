@@ -15,6 +15,7 @@ from psycopg import errors
 from psycopg_pool import ConnectionPool
 
 from swellchart.domain import ContextSourceError, NewsSource, NewsTopic
+from swellchart.news.model import Labels
 from swellchart.news.store import NewsStore, PostgresNewsStore
 from tests.news_fakes import item
 from tests.test_news_store import CD, CHECKS, everything, save
@@ -92,3 +93,16 @@ def test_the_database_checks_name_the_same_values(
     assert row is not None
     assert all(f"'{value.value}'" in row[0] for value in enum)
     assert row[0].count("'::text") == len(enum)
+
+
+def test_relabel_writes_more_than_one_batch(
+    store: NewsStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("swellchart.news.store._BATCH", 2)
+    save(store, CD, *[item(str(n), f"Bitcoin story {n}") for n in range(5)])
+
+    def labeller(source: NewsSource, title: str) -> Labels:
+        return Labels((), NewsTopic.ETF)
+
+    assert len(store.relabel(labeller, dry_run=False)) == 5
+    assert {(r.about, r.topic) for r in everything(store)} == {((), NewsTopic.ETF)}
