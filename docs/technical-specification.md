@@ -570,6 +570,7 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET | `/trend-filter` | The trend filter's current state and settings, the same for every member |
 | GET | `/trend-filter/history` | Its history as runs of equal score and size limit |
 | GET | `/news` | Stored headlines, one entry per feed item, by topic and source, with each source's state |
+| GET | `/news/marks` | Headlines that get a chart mark on `tf` (15m, 1h, 4h, 1d), with the time they are complete from |
 | GET | `/releases` | US releases around now, the warning window and whether each event's dates may be out of date |
 | GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
 | PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |
@@ -802,7 +803,9 @@ Headlines on crypto and US macro, stored with the minute they reached the app. *
 
 - **In the app:** `/news` and a tab of the desktop drawer, asked again every minute: time, source and topic of each entry, filters by topic and source, a link that opens the article in a new tab, and the sources that are silent or cannot be read. An entry that was not received live is not shown as received at that time; an edited one says when its latest wording arrived. Feed text is shown as text only.
 
-Marks on the chart, the daily brief and alerts are not built yet (#114).
+- **Marks on the chart:** on the single live chart, 15m to 1d (none on 1w), switched with "News" in the chart overlays. A mark is one item of one source that was received live, about something relevant and on an important topic (hack or outage, ETF, regulation, US macro; both as its latest version says), placed at the time its first version was received (a closed market: the next bar), so never before the app could know of it; its title is the latest one, and the card says when an edit was seen. 15m shows every source for 14 days, 1h every source, 4h and 1d official sources only (media write about these topics every day and every bar would be full); at most the newest 500. Marks closer than 28 px share one glyph with their count, at the newest one's bar. They sit at the bottom of the price pane, one row above the release names, in neutral colours. The chart says where the marks begin, so that an earlier stretch does not read as quiet. A click or tap opens the headlines (8, then the News screen); a button does the same for the marks in view with the keyboard; a screen reader gets a summary line.
+
+The daily brief and alerts are not built yet (#114).
 
 ## Market context (after v1)
 

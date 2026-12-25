@@ -3,6 +3,24 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · News headlines, part 2: marks on the chart (#114)
+
+- **One mark is one item of one source,** as in the list. Its time is when its first version was received, its title and
+  topic are its latest version's. So an item edited into an important topic later is marked at the earlier time; the card
+  says when the edit was seen. Only items received live: a first read or an outage leaves none.
+- **Which get a mark:** relevant and on an important topic (hack or outage, ETF, regulation, US macro). On 4h and 1d only
+  official sources (Fed, BEA, SEC, CFTC, Coinbase status): media write about these topics every day, so every bar would
+  be full. 15m goes back 14 days; all timeframes hold at most the newest 500; 1w has none.
+- **The chart says from when.** Collection began on 2026-12-25. `GET /news/marks` answers `since` (the first stored read,
+  the 15m window, or the oldest of 500), and the chart writes "News marks start here" there, or "No news marks this far
+  back" when the view ends before it. It claims nothing about news before, or about a later pause of the worker.
+- **At most one glyph per 28 px:** bars are grouped into cells of a power of two, aligned to the epoch; a glyph sits on
+  the bar of its newest mark, so never before any of its marks, and takes in a neighbour that would come too close.
+  News from a closed market goes on the next bar.
+- **A third row at the bottom of the price pane,** above the release names, also when those or the trend strip are off.
+- **For the keyboard a button,** seen when it has the focus, lists the marks in view: a mark is drawn on a canvas.
+- **Single live chart only,** on by default; not the grid or replay. Neutral colours, no word on price.
+
 ## 2026-12-25 · News headlines, part 1b: showing them (#114)
 
 - **A drawer tab and `/news`, no header item:** the header is full at 1280 px. The drawer (now "Gaps, plans and news") leads
