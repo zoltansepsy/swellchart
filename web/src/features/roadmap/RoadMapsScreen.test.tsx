@@ -186,7 +186,10 @@ describe('RoadMapsScreen', () => {
 
   it('leaves another form alone when an earlier save is answered', async () => {
     const post = held()
-    show([], { 'POST /road-maps': post.handler })
+    show([], {
+      'POST /road-maps': post.handler,
+      'GET /road-maps': [200, roadMapList([roadMaps.waiting])],
+    })
     await fillNew()
     await userEvent.click(button('Save road map'))
     await userEvent.click(button('Cancel'))
