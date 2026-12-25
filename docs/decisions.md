@@ -3,6 +3,16 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · CI reserves the local database's ports and retries its start (#111)
+
+- **Why:** the `e2e` job failed before any test with "address already in use" on 54322. The ports of
+  `supabase/config.jsonc` lie in Linux's ephemeral range, so an outgoing connection of the runner can take one. This is
+  the likely cause; the log does not name the holder.
+- **What:** every job that starts the local database uses `.github/scripts/start-local-database.sh`, which reserves
+  54320-54329 on the runner and tries three times, printing the sockets on those ports after each failure.
+- **Not chosen:** other port numbers, which would change every developer's setup. A port added outside the range must be
+  added to the script.
+
 ## 2026-12-25 · Market context, part 1: the release calendar (#113)
 
 - **Context, never a signal.** No count, plan, likelihood, size or back-test reads it.

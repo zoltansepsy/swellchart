@@ -1032,7 +1032,9 @@ Cited counts, gaps and plans are buttons that select the item on the chart. The 
 
 ## Checks
 
-The same checks run in CI (`.github/workflows/ci.yml`):
+The same checks run in CI (`.github/workflows/ci.yml`; there the database is started by
+`.github/scripts/start-local-database.sh`, which reserves its ports and retries, for GitHub runners
+only):
 
 ```sh
 (cd backend && uv run ruff format --check . && uv run ruff check . && uv run mypy src tests && uv run pytest)
