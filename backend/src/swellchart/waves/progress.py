@@ -24,6 +24,7 @@ from swellchart.waves.subwaves import SubwaveStatus
 # move against a wave may be recovered before that move counts as over.
 CORRECTIVE_ALLOWANCE = SOFT_ZIGZAG_B
 ENDING_LEGS = 3  # this many legs without a new extreme end a wave, whatever its size
+_FIVES = (Pattern.IMPULSE, Pattern.LEADING_DIAGONAL, Pattern.ENDING_DIAGONAL)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,12 +75,12 @@ def reaction(
 
 
 def can_end(count: WaveCount) -> bool:
-    """False for an impulse's or a leading diagonal's wave 3 or 5, or a zigzag's or a flat's
+    """False for an impulse's or a diagonal's wave 3 or 5, or a zigzag's or a flat's
     wave C, that has not passed the end of wave 1, 3 or A: such a wave is still young, whatever
     price took back of it."""
     k = count.waves
     if not (
-        (count.pattern in (Pattern.IMPULSE, Pattern.LEADING_DIAGONAL) and k in (3, 5))
+        (count.pattern in _FIVES and k in (3, 5))
         or (count.pattern in (Pattern.ZIGZAG, Pattern.FLAT) and k == 3)
     ):
         return True

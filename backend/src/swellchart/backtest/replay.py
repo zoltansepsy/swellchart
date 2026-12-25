@@ -177,8 +177,8 @@ class _Tracked:
     resolution: CountResolution | None = None  # set from `shown_at` on, with an open target
     resolved_at: datetime | None = None
     resolved_away: bool | None = None
-    # Stored as finished while its open target was undecided (#104): `last` stays the latest
-    # snapshot in progress, and price is judged against it.
+    # Stored as finished, or in a later wave, while its open target was undecided (#104): `last`
+    # stays the latest snapshot of the wave it was shown in, and price is judged against it.
     moved_on: bool = False
 
     def resolve(self, how: CountResolution, at: datetime, *, away: bool) -> None:
@@ -246,10 +246,11 @@ class ScenarioTracker:
         if self._move_on:
             for sid, r in self.records.items():
                 found = present.get(sid)
-                if (
-                    found is not None
-                    and not found.in_progress
-                    and r.resolution is CountResolution.UNRESOLVED
+                if found is None or r.resolution is not CountResolution.UNRESOLVED:
+                    continue
+                # Finished, or on to a later wave: either way no longer the wave it was shown in.
+                if not found.in_progress or (
+                    r.last is not None and len(found.points) > len(r.last.points)
                 ):
                     r.moved_on = True
         # A count already away is judged by the bars before by anything the engine says of it now:
@@ -314,8 +315,8 @@ class ScenarioTracker:
 
     @staticmethod
     def _decide(record: _Tracked, how: CountResolution, at: datetime) -> None:
-        """What an event says of the count. Once it has moved on, the event speaks of the finished
-        count's levels, so only price against the last ones in progress decides."""
+        """What an event says of the count. Once it has moved on, the event speaks of later
+        levels, so only price against those of the wave it was shown in decides."""
         if not record.moved_on:
             record.resolve(how, at, away=record.left_at is not None)
 

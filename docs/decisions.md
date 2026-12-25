@@ -13,7 +13,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
   three legs of the count's own swing level without a new extreme. Once 78.6% of the move against it is recovered, it has
   not. "Recovered" is read where the latest leg ends, not at the best bounce since: a bounce that failed does not count
   (#106 review). The same reading ends a finished count's correction.
-- **Young waves never end:** an impulse's or a leading diagonal's wave 3 or 5, and a zigzag's or a flat's wave C, before
+- **Young waves never end:** an impulse's or a diagonal's (leading or ending) wave 3 or 5, and a zigzag's or a flat's wave C, before
   they pass the end of wave 1, 3 or A. This includes a running flat's C, which by definition may never pass it.
 - **Only a valid finished reading replaces a count.** It keeps its own score. Without one the count stays, with the soft
   invalidation penalty (once). The finished reading is checked against the rules itself, and put back when the beam had
@@ -29,7 +29,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A correction's zone decides nothing in the backtest's tally of counts.** Its event is marked, so the target a count was
   shown with is not counted as reached by a zone on the other side. A count stored as finished while that target is
   still open is judged on by price against the level and targets it last had in progress; the finished count's own events
-  decide nothing about it.
+  decide nothing about it. The same holds for a count that goes on to a later wave under its id (wave 3 ends, wave 4 is in
+  progress): it stays judged by the level and targets of the wave it was shown in, so a later wave's zone is not counted
+  as the shown target, nor its level as a break. With the setting off the tally is as before (#106 re-check).
 - **Off by default, and off means unchanged:** same rows, same settings hash, so no restart and no stale calibration.
 - **No extra search is triggered.** A count moves on at the next search, at the latest at the daily restart.
 - **How it is judged** was fixed before any result: turns of 2017-12 to 2022-11, data to 2024-12-01, values 0.236 and 0.382

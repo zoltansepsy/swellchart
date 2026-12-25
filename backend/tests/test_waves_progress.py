@@ -102,6 +102,8 @@ def test_a_wave_that_has_not_passed_the_one_before_never_ends() -> None:
         (Pattern.FLAT, [100, 110, 100, 104]),
         (Pattern.LEADING_DIAGONAL, [100, 110, 104, 108]),
         (Pattern.LEADING_DIAGONAL, [100, 120, 108, 128, 115, 124]),
+        (Pattern.ENDING_DIAGONAL, [100, 120, 108, 116]),
+        (Pattern.ENDING_DIAGONAL, [100, 120, 108, 128, 115, 124]),
     ]:
         young = wave_count(pattern, prices, in_progress=True)
         assert not can_end(young)

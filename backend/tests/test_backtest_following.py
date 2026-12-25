@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from types import SimpleNamespace
 from typing import cast
 
 import polars as pl
@@ -19,16 +20,20 @@ from swellchart.domain import (
     Direction,
     InvalidationTrigger,
     Pattern,
+    PivotKind,
     ScenarioEnd,
     ScenarioEventType,
     Timeframe,
 )
+from swellchart.settings import WaveSettings
 from swellchart.waves.lifecycle import EventRow
 from swellchart.waves.position import Zone
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.step import WaveResult
 from swellchart.waves.store import ScenarioStore
 from tests.plan_fakes import HOUR, T0, snapshot
+from tests.scenario_fakes import T0 as LIFECYCLE_T0
+from tests.test_waves_lifecycle import STEP, Harness, bar_rows, bars_of
 
 FIRST = T0 + 10 * HOUR  # the close the count is created and first shown at
 MIRROR = 300.0  # a falling count is the rising one seen from here
@@ -269,3 +274,78 @@ def test_a_count_that_moved_on_is_still_judged_as_it_was_shown(
         later=finished,
     )
     assert decided(out) == (expected, close(2), not stays)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [[270, 245, 290], [270, 245, 195, 290]],
+    ids=["straight", "below wave 4's level first"],
+)
+def test_a_count_that_went_on_to_wave_four_is_judged_by_its_wave_three(path: list[float]) -> None:
+    """Through the search and `reconcile`: wave 3 is shown with its first target open at 285 and
+    its level at 185, ends, and the count carries on as wave 4 under the same id."""
+    default = WaveSettings()
+    h = Harness(
+        move_on_retrace=0.236,
+        diagonals=default.diagonals,
+        triangles=default.triangles,
+        combinations=default.combinations,
+    )
+    tracker = ScenarioTracker(LIFECYCLE_T0, LIFECYCLE_T0 + 100 * STEP, shown=5, move_on=True)
+    prices: list[float] = [100, 200, 185]
+    shown = None
+    for n, extreme in enumerate(path):
+        if n:
+            prices.append(path[n - 1])
+        written = h.run(prices, provisional=extreme, as_of_offset=0).write
+        current = h.current()
+        if shown is None:
+            shown = h.find([100, 200, 185, 270])
+            assert shown is not None
+            assert (shown.rank, shown.invalidation.price, shown.targets[0].low) == (1, 185, 285)
+        elif n == 1:
+            moved = next(s for s in current if s.id == shown.id)
+            assert (moved.position, moved.invalidation.price) == ("wave 4 in progress", 200)
+        rows = bar_rows(prices)
+        kind = PivotKind.LOW if len(prices) % 2 == 0 else PivotKind.HIGH
+        rows += bar_rows([extreme], kind)
+        result = WaveResult(
+            "i",
+            Timeframe.H4,
+            LIFECYCLE_T0 + len(rows) * STEP,
+            "searched",
+            "",
+            False,
+            False,
+            tuple(current),
+            tuple(written.events),
+        )
+        by_id = {s.id: s for s in current}
+        tracker.observe(
+            result,
+            cast(ScenarioStore, SimpleNamespace(get=by_id.get)),
+            bars_of(rows),
+            InvalidationTrigger.TRADE_THROUGH,
+        )
+    assert shown is not None
+    assert tracker.records[shown.id].resolution is CountResolution.TARGET
+
+
+def test_a_later_waves_zone_is_not_the_target_the_count_was_shown_with(follow: Follower) -> None:
+    moving = replace(follow, move_on=True)
+    prices = [100, 110, 104, 125, 120]
+    low, high = sorted((follow.price(114), follow.price(116)))
+    wave_four = snapshot(
+        Pattern.IMPULSE,
+        follow.direction,
+        prices if follow.direction is Direction.UP else [MIRROR - p for p in prices],
+        targets=(Zone(low, high, ("x",), 1.0, ()),),
+        scenario_id="c",
+    )
+    out = moving(
+        [(124.0, 120.0), (124.0, 114.0)],
+        [True, True],
+        {2: ScenarioEventType.TARGET_HIT},
+        later=wave_four,
+    )
+    assert decided(out) == (CountResolution.UNRESOLVED, None, None)
