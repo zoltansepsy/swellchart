@@ -1,9 +1,9 @@
 import { QueryClient } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { CommandPalette } from '@/components/CommandPalette'
+import { CommandPaletteHost } from '@/components/CommandPaletteHost'
 import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
 import { seedAccount } from '@/test/accountFixtures'
 import { seedCopilot } from '@/test/copilotFixtures'
@@ -13,6 +13,9 @@ import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { fixtureScenarios, seedScenarioQueries } from '@/test/scenarioFixtures'
 import { useUi } from '@/stores/ui'
+
+// Loaded here first: on a busy machine the first load takes more than a query's one second.
+beforeAll(() => import('@/components/CommandPalette'))
 
 const INSTRUMENT = 'BTCUSDT@binance-spot'
 const scenarios = fixtureScenarios({ bars: fixtureBars({ count: 300, tf: '1d' }), tf: '1d' })
@@ -29,7 +32,7 @@ function renderPalette(list = scenarios) {
         seedScenarioQueries(client, { instrument: INSTRUMENT, tf: '1d', scenarios: list })
       }}
     >
-      <CommandPalette />
+      <CommandPaletteHost />
     </Providers>,
   )
 }
@@ -66,7 +69,7 @@ describe('command palette wave counts', () => {
     unmount()
     render(
       <Providers seed={(client) => seedAccount(client)}>
-        <CommandPalette />
+        <CommandPaletteHost />
       </Providers>,
     )
     await userEvent.click(await screen.findByRole('option', { name: 'Positions off' }))
@@ -112,7 +115,7 @@ describe('asking the copilot from the palette', () => {
         }}
       >
         <button onClick={() => useUi.getState().setPaletteOpen(true)}>Search</button>
-        <CommandPalette />
+        <CommandPaletteHost />
         <CopilotDrawer mode="desktop" />
       </Providers>,
     )

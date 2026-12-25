@@ -17,6 +17,9 @@ import { standInScreens } from '@/test/StandIns'
 import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
+// Loaded here first: on a busy machine the first load takes more than a query's one second.
+beforeAll(() => import('@/components/CommandPalette'))
+
 // The Realtime channel is covered by features/live/realtime.test.ts.
 vi.mock('@/features/live/useRealtimeEvents', () => ({ useRealtimeEvents: () => {} }))
 
@@ -92,7 +95,7 @@ describe('AppShell on desktop', () => {
     await screen.findByRole('heading', { name: 'No gaps yet' })
     await userEvent.keyboard('{Control>}k{/Control}')
     const dialog = await screen.findByRole('dialog')
-    await userEvent.click(within(dialog).getByText('GC'))
+    await userEvent.click(await within(dialog).findByText('GC'))
     expect(useUi.getState().instrument).toBe('GC@cme-continuous')
     expect(useUi.getState().paletteOpen).toBe(false)
   })
