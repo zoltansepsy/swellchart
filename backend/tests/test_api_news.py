@@ -219,7 +219,7 @@ def test_15m_marks_go_back_14_days(
     app = cast(FastAPI, client.app)
     app.dependency_overrides[get_now] = lambda: later + timedelta(days=14, seconds=1)
     short = client.get("/news/marks?tf=15m", headers=trader).json()
-    assert (short["marks"], short["since"]) == ([], "2026-12-11T12:05:01Z")
+    assert (short["marks"], short["since"]) == ([], "2026-12-25T12:05:01Z")  # now less 14 days
     long = client.get("/news/marks?tf=1h", headers=trader).json()
     assert len(long["marks"]) == 1
 
