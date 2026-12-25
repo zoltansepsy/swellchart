@@ -28,6 +28,7 @@ import { matchKeys } from '@/features/matches/queries'
 import { connected, ago, seedAccount } from '@/test/accountFixtures'
 import { Providers } from '@/test/Providers'
 import { useMatchReview } from '@/stores/matchReview'
+import { seedTrend } from '@/test/trendFixtures'
 import { useUi } from '@/stores/ui'
 
 vi.mock('@/lib/supabase', () => ({
@@ -89,6 +90,16 @@ describe('PlansScreen', () => {
     show('/plans?status=closed')
     expect(radio('Closed')).toHaveAttribute('aria-checked', 'true')
     expect(cards()).toHaveLength(1)
+  })
+
+  it('shows the trend filter in the header', () => {
+    show('/plans', (c) => {
+      seedPlanQueries(c)
+      seedTrend(c)
+    })
+    expect(
+      screen.getByRole('button', { name: 'Trend filter: up (4 of 4) · size limit 62%' }),
+    ).toBeInTheDocument()
   })
 
   it('warns when the portfolio risk is over the limit', () => {
