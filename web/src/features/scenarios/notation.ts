@@ -7,6 +7,14 @@ import type { Degree } from '@/lib/contract'
  */
 const BARE = /^(?:[1-5]|[A-EW-Z])$/
 
+const DEGREES: readonly Degree[] = [
+  'Cycle',
+  'Primary',
+  'Intermediate',
+  'Minor',
+  'Minute',
+  'Minuette',
+]
 const ROMAN = ['I', 'II', 'III', 'IV', 'V']
 const CIRCLED_NUMBER = ['①', '②', '③', '④', '⑤']
 const CIRCLED_UPPER: Record<string, string> = {
@@ -23,6 +31,11 @@ const CIRCLED_UPPER: Record<string, string> = {
 
 function index(label: string): number {
   return Number(label) - 1
+}
+
+/** The next degree down; below Minuette labels are written plain, like Minute. */
+function lowerDegree(degree: Degree): Degree {
+  return DEGREES[DEGREES.indexOf(degree) + 1] ?? 'Minute'
 }
 
 export function degreeLabel(label: string, degree: Degree): string {
@@ -55,7 +68,7 @@ export function formatWaveRefs(text: string, degree: Degree): string {
 /** "3 = 1.618 × 1" → "(3) = 1.618 × (1)"; "5 = 0.382 × (0→3)" → "(5) = 0.382 × (1)–(3)". */
 export function formatBasis(basis: string, degree: Degree): string {
   const m = /^(\S+) = (.+?) × (.+)$/.exec(basis)
-  if (!m) return basis
+  if (!m) return formatInnerBasis(basis, degree)
   const [, label, coefficient, reference] = m as unknown as [string, string, string, string]
   const span = /^\(0→(\d)\)$/.exec(reference)
   // The triangle thrust: the widest part of that wave's triangle.
@@ -66,6 +79,27 @@ export function formatBasis(basis: string, degree: Degree): string {
       ? `widest of ${degreeLabel(widest[1]!, degree)}`
       : degreeLabel(reference, degree)
   return `${degreeLabel(label, degree)} = ${coefficient} × ${ref}`
+}
+
+/**
+ * The forms that name a wave inside another, which is written a degree lower: "4 at the end of 4
+ * of 3" → "(4) at the end of 4 of (3)"; "C of 4 = 1 × A of 4" → "C of (4) = 1 × A of (4)".
+ */
+function formatInnerBasis(basis: string, degree: Degree): string {
+  const lower = lowerDegree(degree)
+  const at = /^(\S+) at the (end|start) of (?:(\S+) of )?(\S+)$/.exec(basis)
+  if (at) {
+    const [, label, edge, inner, outer] = at
+    const of = inner ? `${degreeLabel(inner, lower)} of ` : ''
+    return `${degreeLabel(label!, degree)} at the ${edge} of ${of}${degreeLabel(outer!, degree)}`
+  }
+  const m = /^(\S+) of (\S+) = (.+?) × (\S+) of (\S+)$/.exec(basis)
+  if (!m) return basis
+  const [, label, wave, coefficient, reference, other] = m as unknown as string[]
+  return (
+    `${degreeLabel(label!, lower)} of ${degreeLabel(wave!, degree)} = ${coefficient} × ` +
+    `${degreeLabel(reference!, lower)} of ${degreeLabel(other!, degree)}`
+  )
 }
 
 /** "T1 · (3) = 1.618 × (1)", with " +2" when more bases agree; "T1" with none. */

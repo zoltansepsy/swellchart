@@ -21,7 +21,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import polars as pl
 
@@ -29,7 +29,7 @@ import swellchart
 from swellchart.data.step import BarData
 from swellchart.data.timeframes import DURATION
 from swellchart.domain import Sensitivity, Timeframe
-from swellchart.settings import AnalysisSettings
+from swellchart.settings import AnalysisSettings, WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.swings.step import SwingResult
 from swellchart.waves.context import build_context
@@ -64,10 +64,21 @@ class WaveResult:
     events: tuple[EventRow, ...]  # lifecycle changes written this run
 
 
+# Settings added after hashes were stored: left out while off, so nothing restarts or goes stale.
+# The off value stays, whatever the default becomes.
+_OFF: dict[str, object] = {"move_on_retrace": 0.0}
+
+
+def wave_content(waves: WaveSettings) -> dict[str, Any]:
+    """The wave settings as they are hashed and compared."""
+    data = waves.model_dump(mode="json")
+    return {k: v for k, v in data.items() if k not in _OFF or v != _OFF[k]}
+
+
 def settings_hash(settings: AnalysisSettings) -> str:
     """What a search depends on: the wave and swing settings and the window length."""
     content = {
-        "waves": settings.waves.model_dump(mode="json"),
+        "waves": wave_content(settings.waves),
         "swings": settings.swings.model_dump(mode="json"),
         "lookback": settings.data.analysis_lookback_bars,
     }
@@ -275,4 +286,4 @@ def _restart_reason(
     return None
 
 
-__all__ = ["SearchWaves", "WaveResult", "settings_hash"]
+__all__ = ["SearchWaves", "WaveResult", "settings_hash", "wave_content"]

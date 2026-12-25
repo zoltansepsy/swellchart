@@ -34,9 +34,11 @@ from swellchart.waves.position import (
     position_text,
     target_zones,
     targets_reached,
+    zones_reached,
 )
 from swellchart.waves.search import Candidate, SearchOutput
 from swellchart.waves.snapshot import Snapshot
+from swellchart.waves.targets import correction_zones
 
 # A scenario that left the stored set is still recognised (and keeps its id) this many bars on.
 RECENT_BARS = 100
@@ -128,13 +130,19 @@ def _soft_state(s: Snapshot, bars_new: pl.DataFrame) -> bool | None:
 
 
 def target_reached(s: Snapshot, bars: pl.DataFrame) -> bool:
-    """Whether `bars` reach the next target zone of the count's wave in progress."""
-    if not (s.in_progress and s.targets):
+    """Whether `bars` reach the next target zone of the count's wave in progress, or of the
+    correction that follows its finished pattern."""
+    if not s.targets:
         return False
-    count = s.count()
-    up = count.wave_direction(count.waves) is Direction.UP
+    if s.in_progress:
+        count = s.count()
+        up = count.wave_direction(count.waves) is Direction.UP
+    elif s.correction is not None:
+        up = s.direction is Direction.DOWN
+    else:
+        return False
     ext = _extreme(bars, up)
-    return ext is not None and targets_reached(s.targets, count, ext) > s.targets_hit
+    return ext is not None and zones_reached(s.targets, ext, up) > s.targets_hit
 
 
 def rerun_reasons(
@@ -227,7 +235,7 @@ def _breakdown(c: Candidate, penalty: float) -> dict[str, float]:
     out = {g.value: v for g, v in score.breakdown.items()}
     for p, v in score.penalties.items():
         out[f"penalty_{p.value}"] = -v
-    if c.soft_crossed:
+    if c.penalised:
         out["soft_invalidation"] = -penalty
     return out
 
@@ -281,8 +289,17 @@ def reconcile(
         prev = matched.get(i)
         sid = prev.id if prev is not None else next_id()
         count = c.count
-        zones = c.targets if c.targets is not None else target_zones(count, waves, thrust=c.thrust)
-        hit = targets_reached(zones, count, count.points[-1].price) if count.last_in_progress else 0
+        if c.targets is not None:
+            zones = c.targets
+        elif c.correction is not None:
+            zones = correction_zones(count, c.correction, (), atr=None, settings=waves)
+        else:
+            zones = target_zones(count, waves, thrust=c.thrust)
+        if c.correction is not None:
+            up = count.direction is Direction.DOWN
+            hit = zones_reached(zones, c.correction.extreme.price, up)
+        else:
+            hit = targets_reached(zones, count, count.points[-1].price)
         built.append(
             Snapshot(
                 id=sid,
@@ -298,7 +315,7 @@ def reconcile(
                 points=tuple(count.points),  # type: ignore[arg-type]
                 in_progress=count.last_in_progress,
                 subwave=c.subwave,
-                position=position_text(count, c.subwave),
+                position=position_text(count, c.subwave, correcting=c.correction is not None),
                 status=_status(c, rank, hit, waves.shown_per_timeframe),
                 rank=rank,
                 score=c.score,
@@ -315,6 +332,7 @@ def reconcile(
                 settings_hash=settings_hash,
                 parent_id=c.parent_id,
                 gaps_beyond=c.gaps_beyond,
+                correction=c.correction,
             )
         )
     top_id = built[0].id if built else None
@@ -372,10 +390,19 @@ def reconcile(
             ev.append(EventRow(s.id, as_of, ScenarioEventType.COMPLETED, _payload(s)))
             marks.append(("completed", s))
             special = True
-        same_wave = prev.in_progress and s.in_progress and len(prev.points) == len(s.points)
-        for z in range(prev.targets_hit if same_wave else 0, s.targets_hit):
+        same_wave = len(prev.points) == len(s.points) and (
+            (prev.in_progress and s.in_progress)
+            or (prev.correction is not None and s.correction is not None)
+        )
+        # On a change of wave with counts moving on (#104), zones already passed are recorded
+        # but raise no event: a dozen counts moving together would send one each.
+        unseen = s.targets_hit if waves.move_on_retrace > 0 else 0
+        first = prev.targets_hit if same_wave else unseen
+        for z in range(first, s.targets_hit):
             zone = s.targets[z]
             payload = {"zone": z, "low": zone.low, "high": zone.high, "basis": list(zone.basis)}
+            if s.correction is not None:
+                payload["correction"] = True
             ev.append(EventRow(s.id, as_of, ScenarioEventType.TARGET_HIT, payload))
             marks.append(("target_hit", s))
             special = True

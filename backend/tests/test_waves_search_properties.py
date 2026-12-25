@@ -5,13 +5,21 @@ from __future__ import annotations
 from datetime import timedelta
 
 import polars as pl
+import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from swellchart.domain import Direction, PivotKind, Sensitivity
 from swellchart.swings.model import Pivot
+from swellchart.waves.progress import reaction, wave_ended
 from swellchart.waves.rules import validate
-from swellchart.waves.search import run_search, select_anchors
+from swellchart.waves.search import (
+    Candidate,
+    LevelInput,
+    SearchOutput,
+    run_search,
+    select_anchors,
+)
 from swellchart.waves.subwaves import SubwaveChecker
 from tests.scenario_fakes import T0, level, pivots, search_input
 from tests.wave_fakes import ALL_FAMILIES
@@ -84,6 +92,7 @@ def _bars_through(coarse: tuple[Pivot, ...], prov: Pivot | None) -> pl.DataFrame
     ).with_columns(pl.col("ts_open").dt.cast_time_unit("us").dt.replace_time_zone("UTC"))
 
 
+@pytest.mark.parametrize("share", [0.0, 0.236, 0.382])
 @settings(
     max_examples=50,
     deadline=None,
@@ -92,8 +101,10 @@ def _bars_through(coarse: tuple[Pivot, ...], prov: Pivot | None) -> pl.DataFrame
 )
 @given(sequences())
 def test_every_candidate_passes_the_rules_again(
+    share: float,
     seq: tuple[list[float], list[Fractions], bool, float | None],
 ) -> None:
+    waves = S.model_copy(update={"move_on_retrace": share})
     prices, inner, start_high, provisional = seq
     first = PivotKind.HIGH if start_high else PivotKind.LOW
     prices = alternate(prices)
@@ -129,8 +140,8 @@ def test_every_candidate_passes_the_rules_again(
     as_of = coarse[-1].ts + 4 * STEP
     levels = {COARSE: level(COARSE, coarse, prov), MEDIUM: level(MEDIUM, fine)}
     inp = search_input(levels, as_of, _bars_through(coarse, prov))
-    anchors = select_anchors(levels, S.max_anchors_per_timeframe)
-    out = run_search(inp, S, None, anchors, clock=lambda: 0.0, deadline=1e18)
+    anchors = select_anchors(levels, waves.max_anchors_per_timeframe)
+    out = run_search(inp, waves, None, anchors, clock=lambda: 0.0, deadline=1e18)
 
     assert len(out.candidates) <= S.stored_per_timeframe
     assert len(out.confidences) == len(out.candidates)
@@ -164,3 +175,24 @@ def test_every_candidate_passes_the_rules_again(
         end_up = c.count.wave_direction(c.count.waves) is Direction.UP
         after = [q.price for q in (*coarse, prov) if q is not None and q.ts > end.ts]
         assert all((x <= end.price) if end_up else (x >= end.price) for x in after)
+
+    if share > 0:
+        _no_ended_wave_next_to_its_finished_reading(out, levels, share)
+
+
+def _no_ended_wave_next_to_its_finished_reading(
+    out: SearchOutput, levels: dict[Sensitivity, LevelInput], share: float
+) -> None:
+    def key(c: Candidate) -> tuple[object, ...]:
+        points = tuple(p.ts for p in c.count.points)
+        return (c.sensitivity, c.count.pattern, c.count.direction, points)
+
+    finished = {key(c) for c in out.candidates if not c.count.last_in_progress}
+    for c in out.candidates:
+        if not c.count.last_in_progress:
+            continue
+        own = levels[c.sensitivity]
+        r = reaction(c.count.points[-1], own.pivots, own.provisional, c.count.scale)
+        assert c.overrun is wave_ended(c.count, r, share)
+        if c.overrun:
+            assert key(c) not in finished

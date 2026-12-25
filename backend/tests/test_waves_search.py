@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -10,11 +11,15 @@ import pytest
 from swellchart.domain import Direction, Pattern, PivotKind, Sensitivity
 from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
+from swellchart.waves.model import PATTERN_STRUCTURE, Structure
 from swellchart.waves.search import (
     FAMILY,
     Candidate,
     LevelState,
+    Partial,
     SearchOutput,
+    _Budget,
+    _trim,
     history_hash,
     merge_duplicates,
     run_search,
@@ -373,3 +378,125 @@ def test_the_budget_is_a_hard_limit(caplog: pytest.LogCaptureFixture) -> None:
 def test_within_budget_does_not_narrow() -> None:
     out = search([100, 110, 104, 130, 120, 140])
     assert not out.timed_out
+
+
+# ---- counts move on (#104) ----
+
+MOVING = S.model_copy(update={"move_on_retrace": 0.382})
+PEAK = [100.0, 110, 104, 130, 120, 200]  # an impulse whose wave 5 runs from 120 to 200
+
+
+def readings(out: SearchOutput, pattern: Pattern, prices: list[float]) -> list[Candidate]:
+    return [c for c in out.candidates if c.count.pattern is pattern and points_of(c) == prices]
+
+
+def test_a_finished_count_stays_while_its_correction_runs() -> None:
+    prices = [*IMPULSE, 118.0, 131.0]
+    assert not readings(search(prices, provisional=112), Pattern.IMPULSE, IMPULSE)
+    out = search(prices, provisional=112, settings=MOVING)
+    (done,) = readings(out, Pattern.IMPULSE, IMPULSE)
+    assert not done.count.last_in_progress
+    c = done.correction
+    assert c is not None
+    assert c.a is not None
+    assert c.b is not None
+    assert (c.a.price, c.b.price, c.extreme.price) == (118, 131, 112)
+
+
+def test_a_wave_that_ended_gives_way_to_its_finished_reading() -> None:
+    off = readings(search(PEAK, provisional=160), Pattern.IMPULSE, PEAK)
+    assert [c.count.last_in_progress for c in off] == [True]
+    on = readings(search(PEAK, provisional=160, settings=MOVING), Pattern.IMPULSE, PEAK)
+    assert [(c.count.last_in_progress, c.overrun) for c in on] == [(False, False)]
+
+
+def test_a_wave_that_has_not_ended_stays() -> None:
+    on = readings(search(PEAK, provisional=180, settings=MOVING), Pattern.IMPULSE, PEAK)
+    assert [(c.count.last_in_progress, c.overrun) for c in on] == [(True, False)]
+
+
+def test_without_a_finished_reading_the_count_stays_with_one_penalty() -> None:
+    # Wave 3 up to 130, then below the end of wave 1: no wave 4 fits, and three waves finish
+    # nothing.
+    prices = [100.0, 110, 104, 130]
+    (before,) = readings(search(prices, provisional=108), Pattern.IMPULSE, prices)
+    out = search(prices, provisional=108, settings=MOVING)
+    (after,) = readings(out, Pattern.IMPULSE, prices)
+    assert after.count.last_in_progress
+    assert (after.overrun, after.penalised, after.soft_crossed) == (True, True, False)
+    assert after.score == pytest.approx(before.score - S.soft_invalidation_penalty)
+
+
+def test_a_finished_count_goes_after_three_legs_and_the_stale_one_stays_away() -> None:
+    out = search([*PEAK, 160, 180, 165], provisional=175, settings=MOVING)
+    assert readings(out, Pattern.IMPULSE, PEAK) == []
+
+
+def test_a_finished_count_goes_once_most_of_the_move_is_recovered() -> None:
+    # 87.5% of the fall is back: the finished reading goes, and the wave was not over.
+    out = search([*PEAK, 160], provisional=195, settings=MOVING)
+    left = readings(out, Pattern.IMPULSE, PEAK)
+    assert [(c.count.last_in_progress, c.overrun) for c in left] == [(True, False)]
+
+
+def test_the_finished_counts_have_a_beam_family_of_their_own() -> None:
+    narrow = MOVING.model_copy(update={"pattern_beam_width": 1})
+    prices = [100.0, 110, 104, 130, 120, 140, 126, 135]
+    wide = search(prices, settings=MOVING).levels[COARSE].beam
+    assert sum(e.complete for e in wide) > 2
+    beam = search(prices, settings=narrow).levels[COARSE].beam
+    kept = [PATTERN_STRUCTURE[e.pattern] for e in beam if e.complete]
+    assert sorted(kept, key=str) == sorted([Structure.FIVE, Structure.THREE], key=str)
+
+
+def test_many_finished_corrective_counts_do_not_crowd_out_a_finished_impulse() -> None:
+    pivs = pivots([100.0 + i for i in range(70)])
+    zigzags = [
+        Partial(Pattern.ZIGZAG, Direction.UP, tuple(pivs[i : i + 4]), None, True, None, 0.9)
+        for i in range(60)
+    ]
+    impulse = Partial(Pattern.IMPULSE, Direction.UP, tuple(pivs[:6]), None, True, None, 0.1)
+    budget = _Budget.start(MOVING, lambda: 0.0, NEVER)
+    kept = _trim([*zigzags, impulse], budget, MOVING)
+    assert impulse in kept
+    assert len(kept) == MOVING.pattern_beam_width + 1
+
+
+def test_a_finished_reading_the_beam_cut_is_put_back() -> None:
+    prices = [*PEAK, 160.0]
+    state = dict(search(prices, provisional=170, settings=MOVING).levels)
+    cut = tuple(e for e in state[COARSE].beam if not e.complete)
+    state[COARSE] = replace(state[COARSE], beam=cut)
+    out = search(prices, provisional=170, settings=MOVING, previous=state)
+    (done,) = readings(out, Pattern.IMPULSE, PEAK)
+    assert (done.count.last_in_progress, done.overrun) == (False, False)
+    assert done.correction is not None
+
+
+def test_an_ended_wave_never_beats_a_finished_reading_from_another_level() -> None:
+    (done,) = readings(search(PEAK, provisional=160, settings=MOVING), Pattern.IMPULSE, PEAK)
+    (running,) = readings(search(PEAK, provisional=180, settings=MOVING), Pattern.IMPULSE, PEAK)
+    stale = replace(running, sensitivity=Sensitivity.MEDIUM, score=done.score + 0.1)
+    bar, tick = timedelta(hours=4), 0.1
+    assert merge_duplicates([done, replace(stale, overrun=True)], bar, tick) == [done]
+    # A count that has not ended on its own scale competes by score.
+    assert merge_duplicates([done, stale], bar, tick) == [stale]
+
+
+def test_one_pivot_at_a_time_equals_one_restart_while_counts_move_on() -> None:
+    prices = [100.0, 110, 104, 130, 120, 140, 118, 131, 112, 125]
+    pivs = pivots(prices)
+    anchors = {COARSE: (pivs[0],)}
+    big = MOVING.model_copy(update={"beam_width": 10_000, "pattern_beam_width": 10_000})
+    state: dict[Sensitivity, LevelState] | None = None
+    for n in range(2, len(pivs) + 1):
+        part = pivs[:n]
+        inp = search_input({COARSE: level(COARSE, part)}, as_of_after(part))
+        out = run_search(inp, big, state, anchors, clock=lambda: 0.0, deadline=NEVER)
+        state = out.levels
+    once = search_input({COARSE: level(COARSE, pivs)}, as_of_after(pivs))
+    whole = run_search(once, big, None, anchors, clock=lambda: 0.0, deadline=NEVER)
+    assert [(c.count.pattern, points_of(c), c.score, c.correction) for c in out.candidates] == [
+        (c.count.pattern, points_of(c), c.score, c.correction) for c in whole.candidates
+    ]
+    assert any(c.correction is not None for c in whole.candidates)

@@ -9,7 +9,12 @@ import { fakeApi } from '@/test/fakeApi'
 import { fixtureBars } from '@/test/candles'
 import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
-import { fixtureDetail, fixtureScenarios, fixtureTerminal } from '@/test/scenarioFixtures'
+import {
+  fixtureCorrection,
+  fixtureDetail,
+  fixtureScenarios,
+  fixtureTerminal,
+} from '@/test/scenarioFixtures'
 import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
@@ -59,6 +64,17 @@ describe('ScenarioDetails', () => {
     const history = screen.getByRole('list')
     expect(within(history).getAllByRole('listitem').length).toBeGreaterThan(2)
     expect(within(history).getByText(/Target reached/)).toBeInTheDocument()
+  })
+
+  it('says a finished pattern is being corrected, and measures its targets', async () => {
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureCorrection(s)))
+    expect(
+      (await screen.findAllByText(/impulse complete, correction in progress/i)).length,
+    ).toBeGreaterThan(0)
+    expect(
+      screen.getAllByText(/Correction = 0\.382 × \(1\)–\(5\), Correction at the end of \(4\)/)
+        .length,
+    ).toBeGreaterThan(0)
   })
 
   it('says there is no level when the invalidation is at or below zero', async () => {

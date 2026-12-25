@@ -41,10 +41,13 @@ from swellchart.waves.targets import (
     Item,
     Member,
     cluster_targets,
+    correction_members,
+    correction_zones,
     foreign_members,
     gap_name,
     gaps_beyond,
     higher_name,
+    inner_members,
     own_members,
     wave_goes_up,
     within_rules,
@@ -138,7 +141,12 @@ class NestContext:
         for node in self.higher:
             if node.id is None or node.id == skip:
                 continue
-            for m in own_members(node.count, w):
+            members = (
+                correction_members(node.count, node.correction)
+                if node.correction is not None
+                else own_members(node.count, w)
+            )
+            for m in members:
                 name = higher_name(node.timeframe, node.degree, m.basis, node.id)
                 weight = w.confluence_weight_higher_tf * m.weight
                 items.append(Item("higher_tf", node.id, name, weight, m.price, None, None, None))
@@ -152,6 +160,8 @@ class NestContext:
         count = c.count
         if count.last_in_progress:
             members: list[Member] = own_members(count, w, thrust=c.thrust)
+            if c.inner is not None:
+                members += inner_members(count, c.inner)
             used_parent: str | None = None
             if (
                 parent is not None
@@ -182,6 +192,10 @@ class NestContext:
                 atr=self.atr,
                 settings=w,
             )
+        elif c.correction is not None:
+            zones = correction_zones(
+                count, c.correction, self._items(None), atr=self.atr, settings=w
+            )
         extra: dict[Guideline, float] = {}
         if fit_value is not None:
             extra[Guideline.FIT_WITH_PARENT] = fit_value
@@ -191,7 +205,7 @@ class NestContext:
         if base is None:
             raise ValueError("a candidate has a score")
         new = with_extra(base, extra, w)
-        value = new.value - (w.soft_invalidation_penalty if c.soft_crossed else 0.0)
+        value = new.value - (w.soft_invalidation_penalty if c.penalised else 0.0)
         return replace(
             c,
             evaluation=replace(c.evaluation, score=new),
@@ -270,7 +284,7 @@ def _eligible(
 def _node_key(n: Node) -> list[Any]:
     count = n.count
     complete = count.points[:-1] if count.last_in_progress else count.points
-    return [
+    key = [
         n.timeframe.value,
         n.id,
         n.rank,
@@ -280,6 +294,11 @@ def _node_key(n: Node) -> list[Any]:
         count.last_in_progress,
         [[p.ts.isoformat(), p.price] for p in complete],
     ]
+    if n.correction is not None:
+        # A and B, not the extreme: that moves every bar.
+        ab = (n.correction.a, n.correction.b)
+        key.append([[p.ts.isoformat(), p.price] for p in ab if p is not None])
+    return key
 
 
 def _gap_key(g: GapLevel) -> list[Any]:
@@ -323,7 +342,11 @@ def build_context(
     for t in sorted(inputs.sets, key=ORDER.index):
         if tf not in analysed or t not in analysed or ORDER.index(t) <= ORDER.index(tf):
             continue
-        top = [n for n in _alive(inputs.sets[t]) if n.rank == 1 and n.count.last_in_progress]
+        top = [
+            n
+            for n in _alive(inputs.sets[t])
+            if n.rank == 1 and (n.count.last_in_progress or n.correction is not None)
+        ]
         higher.extend(top[:1])
     gaps = _eligible(inputs, instrument, tf, as_of, settings)
     unique = {(n.timeframe, n.id): n for n in (*parents, *children, *higher)}

@@ -114,3 +114,23 @@ def test_basis_converts_labels_and_spans() -> None:
     assert notation.basis("C = 1 × A", Degree.PRIMARY) == "Ⓒ = 1 × Ⓐ"
     assert notation.basis("1d: (5) = 1.618 × (1)", Degree.MINOR) == "1d: (5) = 1.618 × (1)"
     assert notation.basis("something else", Degree.MINOR) == "something else"
+
+
+INNER_BASES = [
+    ("Correction = 0.382 × (0→5)", "Correction = 0.382 × (1)–(5)"),
+    ("Correction at the end of 4", "Correction at the end of (4)"),
+    ("Correction at the start of 4", "Correction at the start of (4)"),
+    ("4 at the end of 4 of 3", "(4) at the end of 4 of (3)"),
+    ("4 at the start of 4 of 3", "(4) at the start of 4 of (3)"),
+    ("C of 4 = 1 × A of 4", "C of (4) = 1 × A of (4)"),
+    ("C of 2 = 0.618 × A of 2", "C of (2) = 0.618 × A of (2)"),
+]
+
+
+@pytest.mark.parametrize(("raw", "written"), INNER_BASES)
+def test_the_basis_texts_of_a_correction_and_of_inner_waves(raw: str, written: str) -> None:
+    assert notation.basis(raw, Degree.INTERMEDIATE) == written
+
+
+def test_inner_basis_below_minuette_is_plain() -> None:
+    assert notation.basis("C of 4 = 1 × A of 4", Degree.MINUETTE) == "c of (iv) = 1 × a of (iv)"

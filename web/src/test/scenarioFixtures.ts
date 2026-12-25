@@ -439,6 +439,51 @@ export function fixtureTerminal(
   return { scenario: final, history, history_has_more: false, events }
 }
 
+/**
+ * A finished impulse whose correction is running (#104): completed, every wave closed, and zones
+ * measured back from its end.
+ */
+export function fixtureCorrection(s: Scenario): ScenarioDetail {
+  const start = s.waves[0]!.start.price!
+  const end = s.waves.at(-1)!.end.price!
+  // The correction runs against the finished wave; its far side is the wave's own end.
+  const sign = s.direction === 'up' ? 1 : -1
+  const length = Math.abs(end - start)
+  const zone = (ratio: number): [number, number] => {
+    const level = end - sign * ratio * length
+    const half = length * 0.02
+    return [round2(level - half), round2(level + half)]
+  }
+  const position = 'impulse complete, correction in progress'
+  return fixtureTerminal(
+    {
+      ...s,
+      position,
+      position_notation: position,
+      waves: s.waves.map((w) => ({
+        ...w,
+        end: { ...w.end, provisional: false },
+        confirmed: true,
+      })),
+      invalidation: {
+        ...s.invalidation,
+        price: end,
+        rule: `wave ${s.waves.at(-1)!.label} extends beyond its end`,
+      },
+      targets: [
+        {
+          zone: zone(0.382),
+          basis: ['Correction = 0.382 × (0→5)', 'Correction at the end of 4'],
+          strength: 2,
+          confluence: [],
+        },
+        { zone: zone(0.618), basis: ['C = 1 × A'], strength: 1, confluence: [] },
+      ],
+    },
+    'completed',
+  )
+}
+
 /** Puts a current list (and optionally details) in the query cache, as the screens read them. */
 export function seedScenarioQueries(
   client: QueryClient,

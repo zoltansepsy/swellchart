@@ -558,7 +558,11 @@ def targets_reached(zones: Sequence[Zone], count: WaveCount, extreme: float) -> 
     """How many zones, nearest first, the wave in progress has reached with `extreme`."""
     if not count.last_in_progress:
         return 0
-    up = count.wave_direction(count.waves) is Direction.UP
+    return zones_reached(zones, extreme, count.wave_direction(count.waves) is Direction.UP)
+
+
+def zones_reached(zones: Sequence[Zone], extreme: float, up: bool) -> int:
+    """How many zones, nearest first, a move running up (or down) has reached with `extreme`."""
     n = 0
     for z in zones:
         reached = extreme >= z.low if up else extreme <= z.high
@@ -633,11 +637,22 @@ def subwave_position(
     if not count.last_in_progress:
         return None
     k = count.waves
-    start = count.points[k - 1]
-    inner = [p for p in finer if p.ts > start.ts and p.confirmed_at is not None]
+    n = len(legs_from(count.points[k - 1], finer, finer_provisional)) - 1
+    size = int(count.structure(k).value)
+    if 1 <= n <= size:
+        return n, size
+    return None
+
+
+def legs_from(
+    start: PivotLike, pivots: Sequence[PivotLike], provisional: PivotLike | None
+) -> list[PivotLike]:
+    """`start` and the ends of the alternating legs after it, from the confirmed pivots and the
+    provisional extreme: same-kind neighbours collapse to the more extreme one."""
+    inner = [p for p in pivots if p.ts > start.ts and p.confirmed_at is not None]
     last_ts = inner[-1].ts if inner else start.ts
-    if finer_provisional is not None and finer_provisional.ts > last_ts:
-        inner.append(finer_provisional)
+    if provisional is not None and provisional.ts > last_ts:
+        inner.append(provisional)
     legs: list[PivotLike] = [start]
     for p in inner:
         if p.kind is legs[-1].kind:
@@ -645,20 +660,20 @@ def subwave_position(
                 legs[-1] = p
         else:
             legs.append(p)
-    n = len(legs) - 1
-    size = int(count.structure(k).value)
-    if 1 <= n <= size:
-        return n, size
-    return None
+    return legs
 
 
 def _more_extreme(p: PivotLike, than: PivotLike) -> bool:
     return p.price > than.price if p.kind is PivotKind.HIGH else p.price < than.price
 
 
-def position_text(count: WaveCount, sub: tuple[int, int] | None) -> str:
+def position_text(
+    count: WaveCount, sub: tuple[int, int] | None, *, correcting: bool = False
+) -> str:
+    """`correcting`: a finished motive pattern whose correction is running (#104)."""
     if not count.last_in_progress:
-        return f"{count.pattern.value.replace('_', ' ')} complete"
+        text = f"{count.pattern.value.replace('_', ' ')} complete"
+        return f"{text}, correction in progress" if correcting else text
     text = f"wave {count.labels[-1]} in progress"
     if sub is not None:
         text += f", subwave {sub[0]} of {sub[1]}"
@@ -677,6 +692,7 @@ __all__ = [
     "crossed",
     "hard_level",
     "in_window",
+    "legs_from",
     "pattern_window",
     "position_text",
     "projections",
@@ -685,4 +701,5 @@ __all__ = [
     "subwave_position",
     "target_zones",
     "targets_reached",
+    "zones_reached",
 ]

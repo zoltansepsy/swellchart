@@ -14,6 +14,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import polars as pl
 
@@ -25,7 +26,15 @@ from swellchart.settings import PriceScale, WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.swings.step import SwingResult
 from swellchart.waves.guidelines import BarContext
-from swellchart.waves.model import COMPLETE_AT, PATTERN_WAVES, WaveCount, wave_contents
+from swellchart.waves.model import (
+    COMPLETE_AT,
+    PATTERN_STRUCTURE,
+    PATTERN_WAVES,
+    PivotLike,
+    Structure,
+    WaveCount,
+    wave_contents,
+)
 from swellchart.waves.position import (
     Level,
     Zone,
@@ -34,6 +43,16 @@ from swellchart.waves.position import (
     soft_crossed,
     soft_level,
     subwave_position,
+)
+from swellchart.waves.progress import (
+    Correction,
+    Inner,
+    Reaction,
+    reaction,
+    reaction_over,
+    read_correction,
+    read_inner,
+    wave_ended,
 )
 from swellchart.waves.refs import GapRef
 from swellchart.waves.rules import validate
@@ -72,6 +91,10 @@ FAMILY: dict[Pattern, int] = {
     Pattern.CONTRACTING_TRIANGLE: 2,
     Pattern.COMBINATION: 3,
 }
+# Finished counts, while they are kept until their correction is over (#104): motive and
+# corrective ones each have their own places, so neither crowds the other out.
+COMPLETE_MOTIVE = -1
+COMPLETE_CORRECTIVE = -2
 SENSITIVITY_ORDER: dict[Sensitivity, int] = {s: i for i, s in enumerate(Sensitivity)}
 
 
@@ -144,6 +167,17 @@ class Candidate:
     # The triangle thrust data (#23): of a complete or running triangle, or of the triangle the
     # wave in progress follows. Not stored; #25 builds the setup on it.
     thrust: TriangleThrust | None = None
+    # Set with `move_on_retrace` on (#104): what follows a finished motive pattern, what an
+    # impulse's wave 2 or 4 in progress holds, and a wave taken back too far that no finished
+    # reading replaces.
+    correction: Correction | None = None
+    inner: Inner | None = None
+    overrun: bool = False
+
+    @property
+    def penalised(self) -> bool:
+        """The soft invalidation penalty applies (once, whatever the reason)."""
+        return self.soft_crossed or self.overrun
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,9 +369,18 @@ class _Walk:
 
     def step(self, entries: Iterable[Partial], p: Pivot) -> list[Partial]:
         out: list[Partial] = []
+        keep_finished = self.settings.move_on_retrace > 0
         for e in entries:
             if e.complete:
-                continue  # a complete count lives until the next pivot after the one that closed it
+                # A complete count lives until the next pivot after the one that closed it; with
+                # counts moving on, while price stays between its start and its end.
+                if (
+                    keep_finished
+                    and not _beyond(p, e.points[-1], e.direction)
+                    and not _beyond(p, e.points[0], _flip(e.direction))
+                ):
+                    out.append(e)
+                continue
             k = len(e.points)
             count_dir = e.direction if k % 2 == 1 else _flip(e.direction)
             in_direction = (p.kind is PivotKind.HIGH) == (count_dir is Direction.UP)
@@ -376,15 +419,23 @@ def _beam_key(e: Partial) -> tuple[object, ...]:
     )
 
 
+def _family(e: Partial, settings: WaveSettings) -> int:
+    if e.complete and settings.move_on_retrace > 0:
+        motive = PATTERN_STRUCTURE[e.pattern] is Structure.FIVE
+        return COMPLETE_MOTIVE if motive else COMPLETE_CORRECTIVE
+    return FAMILY[e.pattern]
+
+
 def _trim(entries: list[Partial], budget: _Budget, settings: WaveSettings) -> list[Partial]:
     """The beam after a step. Until the budget's soft point every family keeps its own best
-    (`beam_width` for impulses, zigzags and flats, `pattern_beam_width` for each other family).
+    (`beam_width` for impulses, zigzags and flats, `pattern_beam_width` for each other family,
+    and, when counts move on, the complete motive and the complete corrective ones).
     Past it they share the one narrowed beam, in which each new family keeps a tenth of the
     places (two of 20; none of the 5 at the hard limit) and impulses, zigzags and flats the
     rest, so the new patterns do not vanish from an overloaded search."""
     by_family: dict[int, list[Partial]] = {}
     for e in entries:
-        by_family.setdefault(FAMILY[e.pattern], []).append(e)
+        by_family.setdefault(_family(e, settings), []).append(e)
     if budget.timed_out:
         reserve = budget.width // RESERVED_SHARE
         kept: list[Partial] = []
@@ -607,34 +658,36 @@ def _finalize(
 ) -> list[Candidate]:
     """The beam read at as_of: the provisional extreme is applied once more (never saved)."""
     walk = _Walk(settings, level.scale, checker)
+    moving = settings.move_on_retrace > 0
     entries: list[Partial] = list(beam)
     if level.provisional is not None and beam:
         stepped = walk.step(beam, level.provisional)
         # A complete count describes "now" during the first leg after it: keep it, then read the
-        # provisional as one more pivot.
-        entries = [e for e in beam if e.complete] + stepped
+        # provisional as one more pivot. With counts moving on, the step itself keeps it.
+        entries = stepped if moving else [e for e in beam if e.complete] + stepped
     entries.sort(key=_beam_key)  # best first, so an early stop keeps the best
     out: list[Candidate] = []
     # Many counts share a soft level: look at the bars once per level.
     crossed_cache: dict[tuple[float, str, datetime, float | None], bool] = {}
     level_crossed: dict[tuple[float, str, datetime, float | None], bool] = {}
     trigger = settings.invalidation_trigger
-    for n, e in enumerate(entries):
-        # Out of time: the entries are best first, so the first few (a shown set) are the best
-        # found and are always read; the rest only while there is time.
-        if n >= settings.shown_per_timeframe and budget.expired():
-            break
-        if not e.complete and len(e.points) < 2:
-            continue  # wave 1 / A in progress from an anchor carries no evidence
-        count = _make_count(e.pattern, e.direction, e.count_points(), level.scale, not e.complete)
-        if count is None:
-            continue
+    # Many counts share an end too.
+    reactions: dict[tuple[datetime, float], Reaction | None] = {}
+
+    def followed(end: PivotLike) -> Reaction | None:
+        key = (end.ts, end.price)
+        if key not in reactions:
+            reactions[key] = reaction(end, level.pivots, level.provisional, level.scale)
+        return reactions[key]
+
+    def read(count: WaveCount) -> Candidate | None:
+        """The candidate of one count, or None when the rules or price rule it out."""
         try:
             ev = evaluate(count, settings, subwaves=checker, bars=bars, as_of=inp.as_of)
         except ValueError:
-            continue
+            return None
         if not ev.validation.accepted or ev.score is None:
-            continue
+            return None
         # Also for a wave in progress: one that starts at a triangle's or combination's end is
         # crossed by a fall too small to make a pivot, so the walk alone does not see it.
         hard = hard_level(count)
@@ -642,7 +695,7 @@ def _finalize(
         if level_key not in level_crossed:
             level_crossed[level_key] = crossed(hard, inp.bars, trigger) is not None
         if level_crossed[level_key]:
-            continue  # price has gone past the count's hard level: it is over
+            return None  # price has gone past the count's hard level: it is over
         soft = soft_level(count, settings)
         hit = False
         if soft is not None:
@@ -654,20 +707,102 @@ def _finalize(
         sub = None
         if count.last_in_progress and checker_level is not None:
             sub = subwave_position(count, checker_level.pivots, checker_level.provisional)
-        out.append(
-            Candidate(
-                level.sensitivity,
-                level.degree,
-                count,
-                ev,
-                value,
-                soft,
-                hit,
-                sub,
-                thrust=count_thrust(count, settings, checker),
-            )
+        candidate = Candidate(
+            level.sensitivity,
+            level.degree,
+            count,
+            ev,
+            value,
+            soft,
+            hit,
+            sub,
+            thrust=count_thrust(count, settings, checker),
         )
+        if not moving:
+            return candidate
+        inner = None
+        if count.pattern is Pattern.IMPULSE and count.last_in_progress and count.waves in (2, 4):
+            inner = read_inner(count, ev.validation, followed(count.points[-2]))
+        correction = read_correction(count, followed(count.points[-1]))
+        return replace(candidate, correction=correction, inner=inner)
+
+    for n, e in enumerate(entries):
+        # Out of time: the entries are best first, so the first few (a shown set) are the best
+        # found and are always read; the rest only while there is time.
+        if n >= settings.shown_per_timeframe and budget.expired():
+            break
+        if not e.complete and len(e.points) < 2:
+            continue  # wave 1 / A in progress from an anchor carries no evidence
+        count = _make_count(e.pattern, e.direction, e.count_points(), level.scale, not e.complete)
+        if count is None:
+            continue
+        candidate = read(count)
+        if candidate is not None:
+            out.append(candidate)
+    return _move_on(out, settings, followed, read) if moving else out
+
+
+def _closed(count: WaveCount) -> tuple[PivotLike, ...]:
+    return count.points[:-1] if count.last_in_progress else count.points
+
+
+def _move_on(
+    found: Sequence[Candidate],
+    settings: WaveSettings,
+    followed: Callable[[PivotLike], Reaction | None],
+    read: Callable[[WaveCount], Candidate | None],
+) -> list[Candidate]:
+    """The candidates of one level with counts moved on (#104). `followed`: what price did after
+    a point; `read`: the candidate of a count, None when it is not valid.
+
+    A complete count goes once what ran against it is over. A count whose wave in progress has
+    ended gives way to its finished reading, which keeps its own score; without a valid one it
+    stays, with the soft invalidation penalty. A valid finished reading the beam had cut is put
+    back."""
+    # Every run of points some reading takes as closed waves, the ones just dropped included: a
+    # stale reading does not come back when the correction is over.
+    finished = {
+        (c.count.pattern, c.count.direction, tuple(p.ts for p in _closed(c.count)[:n]))
+        for c in found
+        for n in range(3, len(_closed(c.count)) + 1)
+    }
+    out: list[Candidate] = []
+    queue = list(found)  # grows by the finished readings put back
+    for c in queue:
+        count = c.count
+        r = followed(count.points[-1])
+        if not count.last_in_progress:
+            if r is None or not reaction_over(r):
+                out.append(c)
+            continue
+        if r is None or not wave_ended(count, r, settings.move_on_retrace):
+            out.append(c)
+            continue
+        key = (count.pattern, count.direction, tuple(p.ts for p in count.points))
+        if key in finished:
+            continue
+        readings = [x for n in _finished_counts(count, r) if (x := read(n)) is not None]
+        if readings:
+            finished.add(key)
+            queue.extend(readings)
+        else:
+            penalty = 0.0 if c.soft_crossed else settings.soft_invalidation_penalty
+            out.append(replace(c, score=c.score - penalty, overrun=True))
     return out
+
+
+def _finished_counts(count: WaveCount, r: Reaction) -> list[WaveCount]:
+    """The readings that take a count's wave in progress as ended at its extreme: the complete
+    pattern, or the next wave in progress."""
+    points = cast(tuple[Pivot, ...], count.points)
+    k = count.waves
+    made = []
+    if k in COMPLETE_AT[count.pattern]:
+        made.append(_make_count(count.pattern, count.direction, points, count.scale, False))
+    if k < len(PATTERN_WAVES[count.pattern]):
+        longer = (*points, r.extreme)
+        made.append(_make_count(count.pattern, count.direction, longer, count.scale, True))
+    return [c for c in made if c is not None]
 
 
 def count_thrust(
@@ -729,7 +864,11 @@ def merge_duplicates(cands: Sequence[Candidate], bar: timedelta, tick: float) ->
 
     A leading and an ending diagonal are the exception: the pivots cannot tell them apart and
     they say opposite things (more to come, or exhaustion), so both stay for the parent count to
-    decide (#22 rescores before this)."""
+    decide (#22 rescores before this).
+
+    A count kept although its wave has ended (`overrun`, #104) gives way to a finished reading of
+    the same points found at any level."""
+    cands = _drop_overrun(cands, bar, tick)
     kept: dict[tuple[Direction, int], list[Candidate]] = {}
     for c in sorted(_finish_triangles(cands, bar, tick), key=_order):
         group = kept.setdefault((c.count.direction, len(c.count.points)), [])
@@ -741,6 +880,26 @@ def merge_duplicates(cands: Sequence[Candidate], bar: timedelta, tick: float) ->
         ):
             group.append(c)
     return [c for group in kept.values() for c in group]
+
+
+def _drop_overrun(cands: Sequence[Candidate], bar: timedelta, tick: float) -> list[Candidate]:
+    """The candidates without every `overrun` one whose points another reading of its pattern and
+    direction takes as closed waves (within a bar and a tick)."""
+
+    def finishes(c: Candidate, u: WaveCount) -> bool:
+        x, closed = c.count, _closed(c.count)
+        return (
+            not c.overrun
+            and x.pattern is u.pattern
+            and x.direction is u.direction
+            and len(closed) >= len(u.points)
+            and all(
+                abs(p.ts - q.ts) <= bar and abs(p.price - q.price) <= tick
+                for p, q in zip(closed, u.points, strict=False)
+            )
+        )
+
+    return [c for c in cands if not (c.overrun and any(finishes(d, c.count) for d in cands))]
 
 
 def _finish_triangles(cands: Sequence[Candidate], bar: timedelta, tick: float) -> list[Candidate]:

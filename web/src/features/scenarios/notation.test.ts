@@ -93,3 +93,22 @@ describe('targetLabel', () => {
   })
   it('capitalizes', () => expect(capitalize('wave (3)')).toBe('Wave (3)'))
 })
+
+// The same texts as the backend's test_waves_notation.py.
+describe('formatBasis of a correction and of inner waves', () => {
+  it.each([
+    ['Correction = 0.382 × (0→5)', 'Correction = 0.382 × (1)–(5)'],
+    ['Correction at the end of 4', 'Correction at the end of (4)'],
+    ['Correction at the start of 4', 'Correction at the start of (4)'],
+    ['4 at the end of 4 of 3', '(4) at the end of 4 of (3)'],
+    ['4 at the start of 4 of 3', '(4) at the start of 4 of (3)'],
+    ['C of 4 = 1 × A of 4', 'C of (4) = 1 × A of (4)'],
+    ['C of 2 = 0.618 × A of 2', 'C of (2) = 0.618 × A of (2)'],
+  ])('%s', (raw, written) => {
+    expect(formatBasis(raw, 'Intermediate')).toBe(written)
+  })
+
+  it('writes the lesser waves plain below Minuette', () => {
+    expect(formatBasis('C of 4 = 1 × A of 4', 'Minuette')).toBe('c of (iv) = 1 × a of (iv)')
+  })
+})

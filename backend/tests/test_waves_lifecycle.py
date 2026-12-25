@@ -16,6 +16,7 @@ from swellchart.domain import (
     Sensitivity,
     Timeframe,
 )
+from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
 from swellchart.waves.lifecycle import (
     RECENT_BARS,
@@ -691,3 +692,79 @@ def test_the_fallback_zones_include_the_triangle_thrust() -> None:
         )
     (snap,) = result.current
     assert any("C = 1 × widest of B" in z.basis for z in snap.targets)
+
+
+# ---- counts move on (#104) ----
+
+PEAK = [100.0, 110.0, 104.0, 130.0, 120.0, 200.0]
+
+
+def test_a_count_that_moves_on_keeps_its_id_and_alerts_only_for_new_zones() -> None:
+    h = Harness(move_on_retrace=0.382)
+    h.run(PEAK, provisional=180)  # a quarter of wave 5 back: still in progress
+    stale = h.find(PEAK)
+    assert stale is not None
+    assert stale.in_progress
+
+    h.run(PEAK, provisional=150)
+    done = h.find(PEAK)
+    assert done is not None
+    assert done.id == stale.id
+    assert done.status is ScenarioStatus.COMPLETED
+    assert done.position == "impulse complete, correction in progress"
+    assert done.targets_hit > 0  # zones price had already passed
+    assert ScenarioEventType.COMPLETED in types(h.events(done.id))
+    assert ScenarioEventType.TARGET_HIT not in types(h.events(done.id))
+
+    nearest = done.targets[done.targets_hit]
+    short = window([(150.0, 151.0, nearest.high + 0.5, 150.0)])
+    reach = window([(150.0, 151.0, nearest.high - 0.5, 150.0)])
+    assert rerun_reasons([done], short, InvalidationTrigger.TRADE_THROUGH) == []
+    assert rerun_reasons([done], reach, InvalidationTrigger.TRADE_THROUGH) == [
+        f"{done.id}: target zone reached"
+    ]
+
+    h.run(PEAK, provisional=nearest.high - 0.5)
+    (hit,) = [e for e in h.events(done.id) if e.type is ScenarioEventType.TARGET_HIT]
+    assert hit.payload["zone"] == done.targets_hit
+    assert hit.payload["correction"] is True
+
+
+def test_a_bounce_that_failed_leaves_the_wave_ended() -> None:
+    d = WaveSettings()  # the reviewer's sequence, with the default families
+    h = Harness(
+        move_on_retrace=0.382,
+        diagonals=d.diagonals,
+        triangles=d.triangles,
+        combinations=d.combinations,
+    )
+
+    def reading() -> tuple[bool, str]:
+        s = h.find(PEAK)
+        assert s is not None
+        assert s.rank is not None
+        assert s.rank <= 2  # a zigzag over the same bounce leads at the end
+        return s.in_progress, s.position
+
+    ended = (False, "impulse complete, correction in progress")
+    h.run(PEAK, provisional=160)
+    assert reading() == ended
+    h.run([*PEAK, 160], provisional=195)  # 87.5% of the fall recovered: wave 5 again
+    assert reading()[0]
+    h.run([*PEAK, 160, 195], provisional=165)  # down again: 12.5% recovered
+    assert reading() == ended
+
+
+def test_a_new_high_supersedes_a_correction_and_links_the_successor() -> None:
+    h = Harness(move_on_retrace=0.382)
+    h.run(PEAK, provisional=150)
+    done = h.find(PEAK)
+    assert done is not None
+    assert not done.in_progress
+    h.run([*PEAK, 150], provisional=220)
+    ev = h.events(done.id)[-1]
+    assert ev.type is ScenarioEventType.SUPERSEDED
+    assert ev.payload["reason"] == "wave_extended"
+    successor = h.store.get(ev.payload["by"])
+    assert successor is not None
+    assert [p.price for p in successor.points] == [*PEAK[:5], 220]

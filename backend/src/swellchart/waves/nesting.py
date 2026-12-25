@@ -17,6 +17,7 @@ from swellchart.waves.model import (
     WaveCount,
     wave_contents,
 )
+from swellchart.waves.progress import Correction
 from swellchart.waves.snapshot import Snapshot
 
 PARENT_TIMEFRAME: dict[Timeframe, Timeframe] = {
@@ -39,10 +40,11 @@ class Node:
     degree: Degree
     count: WaveCount
     rank: int | None
+    correction: Correction | None = None  # a finished pattern whose correction runs (#104)
 
     @classmethod
     def of_snapshot(cls, s: Snapshot) -> Node:
-        return cls(s.id, s.timeframe, s.degree, s.count(), s.rank)
+        return cls(s.id, s.timeframe, s.degree, s.count(), s.rank, s.correction)
 
 
 @dataclass(frozen=True, slots=True)

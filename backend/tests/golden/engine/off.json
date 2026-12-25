@@ -1,0 +1,14 @@
+{
+  "0": {
+    "snapshots": 236,
+    "events": 234,
+    "feed": 48,
+    "sha256": "bf9b33c52a45ce073ad2fcf2ec152acd44f38e5ce592cd1ad2d46094bae0b8ad"
+  },
+  "1": {
+    "snapshots": 246,
+    "events": 246,
+    "feed": 37,
+    "sha256": "1ef95c9e555d192a78d2998c9bcda04fc0a8475cadf00875afc950860e75516c"
+  }
+}

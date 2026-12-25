@@ -14,15 +14,18 @@ from swellchart.domain import (
     GapKind,
     Guideline,
     Pattern,
+    PivotKind,
     ScenarioStatus,
     Sensitivity,
     Timeframe,
 )
 from swellchart.settings import AnalysisSettings
+from swellchart.swings.model import Pivot
 from swellchart.waves.context import NestContext, build_context, empty_context
 from swellchart.waves.model import WaveCount
 from swellchart.waves.nest_store import NestInputs
 from swellchart.waves.position import soft_level
+from swellchart.waves.progress import Correction
 from swellchart.waves.refs import RawGap
 from swellchart.waves.scoring import evaluate
 from swellchart.waves.search import Candidate, run_search
@@ -492,3 +495,59 @@ def test_no_zone_of_a_nested_count_lies_beyond_its_own_rules(
         assert max(z.high for z in zones) <= limit
     else:
         assert min(z.low for z in zones) >= limit
+
+
+# ---- finished counts whose correction runs (#104) ----
+
+# A complete impulse from 110 to 200, in 4h and 1d steps.
+DONE_LEGS = [(480, 110), (504, 130), (516, 120), (560, 160), (570, 145), (590, 200)]
+
+
+def correction(a: float | None = 160.0, b: float = 180.0, extreme: float = 165.0) -> Correction:
+    def pivot(hours: float, price: float, kind: PivotKind) -> Pivot:
+        ts = T0 + timedelta(hours=hours)
+        return Pivot(ts, price, kind, ts + timedelta(hours=1))
+
+    last = pivot(640, extreme, PivotKind.LOW)
+    if a is None:
+        return Correction(last)
+    return Correction(last, pivot(600, a, PivotKind.LOW), pivot(620, b, PivotKind.HIGH))
+
+
+def done_snap(tf: Timeframe = D1, c: Correction | None = None) -> Snapshot:
+    s = snap(
+        "btc-1d-000009",
+        tf,
+        Degree.PRIMARY,
+        DONE_LEGS,
+        in_progress=False,
+        status=ScenarioStatus.COMPLETED,
+    )
+    return replace(s, correction=c)
+
+
+def test_a_finished_count_with_a_correction_gets_its_zones() -> None:
+    done = replace(cand(DONE_LEGS, in_progress=False), correction=correction())
+    (out,) = ctx().rescore([done])
+    assert out.targets
+    assert all(z.high < 160 for z in out.targets)  # beyond A's end
+    assert all(b.startswith(("Correction", "C = ")) for z in out.targets for b in z.basis)
+    (plain,) = ctx().rescore([cand(DONE_LEGS, in_progress=False)])
+    assert plain.targets == ()
+
+
+def test_a_rank_one_correction_feeds_higher_timeframe_confluence() -> None:
+    assert ctx(higher={D1: [done_snap()]}).higher == ()
+    built = ctx(higher={D1: [done_snap(c=correction())]})
+    assert [n.id for n in built.higher] == ["btc-1d-000009"]
+    names = [i.name for i in built._items(None) if i.kind == "higher_tf"]
+    assert "1d target Correction at the end of ④ (btc-1d-000009)" in names
+
+
+def test_the_fingerprint_follows_a_and_b_but_not_the_extreme() -> None:
+    def mark(c: Correction) -> str:
+        return ctx([done_snap(c=c)]).fingerprint
+
+    assert mark(correction()) == mark(correction(extreme=150))
+    assert mark(correction()) != mark(correction(b=185))
+    assert mark(correction()) != mark(correction(a=None))

@@ -76,6 +76,12 @@ const SHOTS: Shot[] = [
   { story: 'scenarios-details--default', viewports: ['phone'], themes: ['dark'], ready: details },
   { story: 'scenarios-details--invalidated', viewports: DESKTOP, themes: ['dark'], ready: details },
   { story: 'scenarios-details--not-found', viewports: DESKTOP, themes: ['dark'], ready: details },
+  {
+    story: 'scenarios-details--correction-in-progress',
+    viewports: DESKTOP,
+    themes: THEMES,
+    ready: details,
+  },
 ]
 
 for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {

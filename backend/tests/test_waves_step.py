@@ -14,7 +14,7 @@ from swellchart.domain import (
     Timeframe,
 )
 from swellchart.pipeline import STEPS, BarClose, run_bar_close
-from swellchart.waves.step import SearchWaves, settings_hash
+from swellchart.waves.step import SearchWaves, settings_hash, wave_content
 from swellchart.waves.synthetic import ImpulseShape, SyntheticSpec, generate
 from tests.scenario_fakes import (
     H1,
@@ -227,3 +227,14 @@ def test_a_revision_restarts_at_the_newest_as_of_and_replaces_its_snapshots() ->
     assert again.reason == "pivots revised"
     assert len(rig.scenarios.snapshots) >= snapshots_before
     # (The one-row-per-(id, as_of) rule is checked against Postgres in test_scenario_store_pg.)
+
+
+def test_a_setting_that_is_off_leaves_the_settings_hash_as_it_was() -> None:
+    off = wave_settings()
+    dumped = off.waves.model_dump(mode="json")
+    del dumped["move_on_retrace"]  # as a hash stored before the setting existed saw them
+    assert wave_content(off.waves) == dumped
+    assert settings_hash(wave_settings(move_on_retrace=0.0)) == settings_hash(off)
+    on = wave_settings(move_on_retrace=0.382)
+    assert wave_content(on.waves)["move_on_retrace"] == 0.382
+    assert settings_hash(on) != settings_hash(off)

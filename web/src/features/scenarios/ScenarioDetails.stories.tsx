@@ -8,6 +8,7 @@ import { fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import {
+  fixtureCorrection,
   fixtureDetail,
   fixtureScenarios,
   fixtureTerminal,
@@ -75,6 +76,13 @@ export const Invalidated = meta.story({
     <Details
       seed={(c) => c.setQueryData(scenarioKeys.detail(id), fixtureTerminal(count, 'invalidated'))}
     />
+  ),
+})
+
+/** A finished impulse: the correction after it, with its targets (#104). */
+export const CorrectionInProgress = meta.story({
+  render: () => (
+    <Details seed={(c) => c.setQueryData(scenarioKeys.detail(id), fixtureCorrection(count))} />
   ),
 })
 
