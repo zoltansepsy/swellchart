@@ -124,6 +124,13 @@ within budget. A triangle's thrust data (the
 widest part, the B-D line and the extreme of its last wave) is built by `waves.thrust` for the
 trade planner; the target zones after a triangle project the widest part from the B-D line.
 
+`waves.move_on_retrace` (Settings › Waves › Search, off by default) lets counts move on once their
+wave has ended (#104): a wave taken back by that share gives way to its finished reading, a finished
+impulse or diagonal reads "complete, correction in progress", and it gets targets for the
+correction. `python -m swellchart.backtest.turns replay|report` measures, on 2018 to 2024 only, how
+many weeks the leading 1d and 1w counts took to name each new wave after a major turn, with and
+without a setting; it reads the database and writes nothing to it (`--help` lists the options).
+
 ## Trade plans
 
 After the waves step, the `plans` step turns the BTC wave series' counts into trade plans for the

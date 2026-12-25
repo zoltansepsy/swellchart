@@ -287,7 +287,7 @@ Every check that uses confidence reads the confidence of scenarios on their own 
 1. Choose anchors: the most significant extremes in the lookback (largest swings, all-time high and low, major cycle lows), at most 8 per timeframe.
 2. From each anchor, walk forward through the coarsest pivot sequence and assign labels by a pattern grammar, checking hard rules after every label so dead branches are pruned early.
 3. A wave may span several pivots; the pivots inside it become candidate subwaves, checked against finer sensitivity levels.
-4. The last wave may be unfinished. That is the main output: where price is now in the count (“wave 3 of (3) in progress”).
+4. The last wave may be unfinished. That is the main output: where price is now in the count (“wave 3 of (3) in progress”). With `waves.move_on_retrace` above 0 (off by default), a wave in progress has ended once price took back that share of a motive wave (78.6% of a corrective one), or made three swing legs without a new extreme, and less than 78.6% of that move is recovered; the count then gives way to its finished reading when that is valid, else it takes the soft invalidation penalty. A finished count stays while its correction runs.
 5. Keep a beam of the best 200 partial counts. Store the top 20 scenarios per timeframe, complete or in progress; show the top 5.
 6. Merge duplicates: same labelled pivots, or pivots within one bar and one tick of each other.
 7. Time budget: 5 seconds per instrument and timeframe on a refresh. Return the best found when the budget runs out and log it. Searches are incremental: when a new pivot is confirmed, extend the existing beam with it, and restart from the anchors only when the anchor set changes, or once a day.
@@ -368,7 +368,7 @@ Also compute a **soft invalidation**: a level where the count survives the rules
 
 ### Target zones
 
-1. List every projection that applies to the wave in progress. Wave 3: 1.0, 1.618, 2.618 × wave 1 from the end of wave 2. Wave 5: 0.618, 1.0, 1.618 × wave 1 from the end of wave 4, and 0.382, 0.618 × (start of 1 to end of 3) from the end of wave 4. Wave C: 0.618, 1.0, 1.618 × A from the end of B. Corrections: 0.236 to 0.786 retracements of the prior wave.
+1. List every projection that applies to the wave in progress. Wave 3: 1.0, 1.618, 2.618 × wave 1 from the end of wave 2. Wave 5: 0.618, 1.0, 1.618 × wave 1 from the end of wave 4, and 0.382, 0.618 × (start of 1 to end of 3) from the end of wave 4. Wave C: 0.618, 1.0, 1.618 × A from the end of B. Corrections: 0.236 to 0.786 retracements of the prior wave. With `waves.move_on_retrace` above 0, a finished impulse or diagonal whose correction runs has targets too: retracements of the whole pattern, the span of its wave 4 and, once a bounce of 38.2–78.6% is confirmed, C against A; a wave 2 or 4 in progress adds C against its own A, and wave 4 the span of subwave 4 of wave 3.
 2. Add the same projections from the parent and child scenarios where they apply.
 3. Cluster levels lying within 0.5% or 0.5 × ATR of each other, whichever is larger. Cluster strength = sum of the weights of its members.
 4. Add confluence: open CME gap fill targets, open FVG zones and higher-timeframe targets inside a cluster raise its strength and are listed by name.
@@ -776,6 +776,7 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | ZigZag ATR multiples | Shared | 1.5, 2.5, 4, 6 |  |
 | ZigZag percent levels (1d, 1w) | Shared | 5, 10, 20, 35% |  |
 | Beam width / stored / shown | Shared | 200 / 20 / 5 per timeframe |  |
+| Move on after a retrace of | Shared | 0 (off) | #104; candidates 0.236 and 0.382, chosen by replay |
 | Fibonacci σ | Shared | 0.05 | *calibrate* |
 | Target cluster width | Shared | max(0.5%, 0.5 × ATR) |  |
 | Min CME weekend or holiday gap | Shared | 0.2% of price | *calibrate* against the seed list |

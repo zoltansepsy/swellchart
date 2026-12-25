@@ -3,6 +3,31 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · Counts move on when their wave has ended (#104, part 1)
+
+- **Stale counts led because the finished ones were thrown away.** A complete count was dropped one pivot after the one that
+  closed it, so after the first bounce only readings with a giant last wave were left. Complete counts now stay in the
+  beam, in a family of their own, while price is between their start and their end.
+- **When a wave has ended:** price took back `waves.move_on_retrace` of a motive wave or 78.6% of a corrective one, or made
+  three legs of the count's own swing level without a new extreme. Once 78.6% of the move against it is recovered, it has not.
+- **Only a valid finished reading replaces a count.** It keeps its own score. Without one the count stays, with the soft
+  invalidation penalty (once).
+- **A finished impulse or diagonal reads "complete, correction in progress"** and gets targets: retracements of the whole
+  pattern, wave 4's span, and C against A once a bounce of 38.2–78.6% is confirmed. Its status stays `completed`.
+- **A wave 2 or 4 in progress** gets C against its own A, measured from where that wave starts, and wave 4 the span of
+  subwave 4 of wave 3.
+- **Zones already passed when a count moves on raise no alert.** Otherwise a dozen counts moving on together would send one
+  each. A correction's zone that is reached later alerts like any other.
+- **A correction's zone decides nothing in the backtest's tally of counts.** Its event is marked, so the target a count was
+  shown with is not counted as reached by a zone on the other side.
+- **Off by default, and off means unchanged:** same rows, same settings hash, so no restart and no stale calibration.
+- **No extra search is triggered.** A count moves on at the next search, at the latest at the daily restart.
+- **How it is judged** was fixed before any result: turns of 2017-12 to 2022-11, data to 2024-12-01, values 0.236 and 0.382
+  only. A value passes when it at least halves the median weeks until the leading 1d and 1w counts name the turn, delays no
+  turn by more than 4 weeks, and keeps both the share of false calls and of first targets reached within 10 points.
+- **Known limit:** complete zigzags and flats live longer too, so the planner can see more end-of-correction setups. The
+  planner is unchanged; the full replay measures the effect.
+
 ## 2026-12-24 · A half-written journal entry survives a turned phone (#101)
 
 - **The entry is kept in memory, one per plan** (`stores/journalDrafts.ts`): action, price, notes, the far price asked about,
