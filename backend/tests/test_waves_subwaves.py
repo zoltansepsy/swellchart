@@ -191,6 +191,23 @@ def test_check_unresolved_and_match_and_mismatch() -> None:
     assert [p.price for p in t.points or ()] == [100, 110, 105, 125]
 
 
+def test_legs_of_a_wave_in_progress_count_like_a_checked_one() -> None:
+    s, e = _wave_pair((100, 125))
+    for inner in ([], [110, 105], [110, 105, 120, 114], [110, 105, 109, 107]):
+        checker = _checker(s, e, inner)
+        assert checker.legs(s, e) == checker.check(s, e, Structure.FIVE, "linear").legs
+        assert checker.legs(s, e) == len(inner) + 1
+    assert SubwaveChecker.empty(S).legs(s, e) == 1
+
+
+def test_legs_ignore_pivots_confirmed_after_as_of() -> None:
+    s, e = _wave_pair((100, 125))
+    # `_checker` confirms each inner pivot a day after its own time.
+    all_known = _checker(s, e, [110, 105, 120, 114], as_of=e.ts + timedelta(days=2))
+    none_known = _checker(s, e, [110, 105, 120, 114], as_of=s.ts)
+    assert (all_known.legs(s, e), none_known.legs(s, e)) == (5, 1)
+
+
 def test_check_mirror_gives_the_same_status() -> None:
     s, e = _wave_pair((200, 175), DOWN)
     inner = [190, 195, 180, 186]  # the mirror of the exact five around 150

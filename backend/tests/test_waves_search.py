@@ -2,18 +2,25 @@ from __future__ import annotations
 
 import logging
 import math
+import random
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
 
-from swellchart.domain import Direction, Pattern, PivotKind, Sensitivity
+from swellchart.domain import Direction, Guideline, Pattern, PivotKind, Sensitivity
 from swellchart.settings import WaveSettings
 from swellchart.swings.model import Pivot
+from swellchart.waves.model import Structure
+from swellchart.waves.rules import validate
+from swellchart.waves.scoring import Evaluation, Penalty, Score, combine, oversized
 from swellchart.waves.search import (
     FAMILY,
     Candidate,
+    LevelInput,
     LevelState,
+    SearchInput,
     SearchOutput,
     history_hash,
     merge_duplicates,
@@ -21,8 +28,9 @@ from swellchart.waves.search import (
     select_anchors,
     softmax,
 )
-from tests.scenario_fakes import INSTRUMENT, level, pivots, search_input
-from tests.wave_fakes import ALL_FAMILIES
+from swellchart.waves.subwaves import SubwaveCheck, SubwaveChecker, SubwaveStatus
+from tests.scenario_fakes import INSTRUMENT, T0, level, pivots, search_input
+from tests.wave_fakes import ALL_FAMILIES, wave_count
 
 S = ALL_FAMILIES
 COARSE, MEDIUM, FINE = Sensitivity.COARSE, Sensitivity.MEDIUM, Sensitivity.FINE
@@ -109,6 +117,109 @@ def test_anchors_use_confirmed_pivots_only() -> None:
     lv = level(COARSE, pivs, Pivot(pivs[-1].ts + STEP, 50.0, PivotKind.HIGH, None))
     anchors = select_anchors({COARSE: lv}, 8)[COARSE]
     assert all(p.confirmed_at is not None for p in anchors)
+
+
+def random_pivots(r: random.Random, start: datetime = T0) -> tuple[Pivot, ...]:
+    price, prices = 100.0, []
+    for i in range(r.randint(2, 40)):
+        price *= 1 + (-1) ** (i + 1) * r.uniform(0.01, 0.3)
+        prices.append(price)
+    return pivots(prices, start=start)
+
+
+def by_size_alone(levels: dict[Sensitivity, LevelInput], n: int) -> set[float]:
+    """The rule before recent places, written out again: of both levels' suffix extremes, the
+    prices of the n farthest (as a log ratio) from a later price of their level."""
+    ranked: list[tuple[float, datetime, float]] = []
+    for lv in levels.values():
+        for i, p in enumerate(lv.pivots):
+            later = [q.price for q in lv.pivots[i + 1 :]]
+            low = p.kind is PivotKind.LOW
+            if any(q < p.price if low else q > p.price for q in later):
+                continue
+            far = (max(later) if low else min(later)) if later else p.price
+            ranked.append((-abs(math.log(far / p.price)), p.ts, p.price))
+    return {price for _, _, price in sorted(ranked)[:n]}
+
+
+def chosen(levels: dict[Sensitivity, LevelInput], n: int, recent: int) -> set[float]:
+    return {p.price for lv in select_anchors(levels, n, recent).values() for p in lv}
+
+
+def test_no_recent_places_leaves_the_anchors_to_size() -> None:
+    r = random.Random(96)  # noqa: S311
+    for _ in range(50):
+        # The medium pivots are an hour off the coarse ones: no pivot is on both levels.
+        levels = {
+            COARSE: level(COARSE, random_pivots(r)),
+            MEDIUM: level(MEDIUM, random_pivots(r, T0 + timedelta(hours=1))),
+        }
+        assert chosen(levels, 8, 0) == by_size_alone(levels, 8)
+
+
+def test_recent_places_never_exceed_the_limit() -> None:
+    r = random.Random(97)  # noqa: S311
+    for _ in range(200):
+        levels = {COARSE: level(COARSE, random_pivots(r)), MEDIUM: level(MEDIUM, random_pivots(r))}
+        n, recent = r.randint(1, 10), r.randint(0, 6)
+        keys = {(p.ts, p.kind) for lv in select_anchors(levels, n, recent).values() for p in lv}
+        everything = select_anchors(levels, 1000)
+        available = {(p.ts, p.kind) for lv in everything.values() for p in lv}
+        assert len(keys) == min(n, len(available))
+
+
+# Narrowing swings, then a small impulse: every pivot but 450 and 520 is a suffix extreme, and
+# the old ones are by far the largest.
+NARROWING = [100.0, 1000, 150, 900, 200, 800, 250, 700, 300, 600]
+SMALL_IMPULSE = [350.0, 450, 400, 520, 480, 560]
+
+
+def test_the_last_pivot_is_never_taken_as_recent() -> None:
+    pivs = pivots(NARROWING + SMALL_IMPULSE)
+    levels = {COARSE: level(COARSE, pivs)}
+    assert chosen(levels, 1, 1) == {480}  # 560 is newer, but no wave has closed from it
+
+
+def test_recent_places_are_taken_in_rounds_coarse_first() -> None:
+    coarse = pivots([100, 200, 110, 190, 120, 180])
+    medium = pivots([100, 200, 111, 189, 121, 179], start=coarse[0].ts + timedelta(hours=1))
+    levels = {COARSE: level(COARSE, coarse), MEDIUM: level(MEDIUM, medium)}
+    assert chosen(levels, 1, 2) == {120}
+    assert chosen(levels, 2, 2) == {120, 121}
+    assert chosen(levels, 3, 2) == {120, 121, 190}
+    assert chosen(levels, 4, 2) == {120, 121, 190, 189}
+
+
+def test_a_pivot_on_both_levels_takes_one_place() -> None:
+    pivs = pivots(NARROWING + SMALL_IMPULSE)
+    levels = {COARSE: level(COARSE, pivs), MEDIUM: level(MEDIUM, pivs)}
+    assert chosen(levels, 2, 2) == {480, 400}
+    assert chosen(levels, 8, 2) == {480, 400, 100, 1000, 150, 900, 200, 800}  # the rest by size
+
+
+def test_fewer_recent_turns_than_places_is_fine() -> None:
+    assert chosen({COARSE: level(COARSE, pivots([100, 110]))}, 8, 5) == {100, 110}
+    assert chosen({COARSE: level(COARSE, pivots([100]))}, 8, 5) == {100}
+
+
+def test_a_huge_number_of_recent_places_is_as_good_as_enough() -> None:
+    pivs = pivots(NARROWING + SMALL_IMPULSE)
+    levels = {COARSE: level(COARSE, pivs), MEDIUM: level(MEDIUM, pivs)}
+    assert select_anchors(levels, 8, 10**12) == select_anchors(levels, 8, 8)
+
+
+def test_a_small_recent_count_needs_the_third_recent_place() -> None:
+    """By size all 8 places are old, so the search cannot even start the small impulse."""
+    pivs = pivots(NARROWING + SMALL_IMPULSE)
+    lv = level(COARSE, pivs)
+    inp = search_input({COARSE: lv}, as_of_after(pivs))
+    for recent, there in ((0, False), (2, False), (3, True)):
+        anchors = select_anchors({COARSE: lv}, 8, recent)
+        assert (350 in {p.price for p in anchors[COARSE]}) is there
+        out = run_search(inp, S, None, anchors, clock=lambda: 0.0, deadline=NEVER)
+        assert any(points_of(c)[0] == 350 for c in out.candidates) is there
+        if there:
+            assert found(out, Pattern.IMPULSE, [350.0, 450, 400, 560]) is not None
 
 
 # ---- the walk ----
@@ -257,6 +368,105 @@ def test_coarse_wins_a_tie() -> None:
     assert [c.sensitivity for c in out] == [base.sensitivity]
 
 
+def triangle_twins(weight: float) -> tuple[Candidate, Candidate]:
+    """One finished triangle as the medium level reads it, with legs enough for the full size
+    penalty and a wave E that fits badly, and the coarse level's reading with wave E still open:
+    fewer legs on its coarser pivots, and the better guideline score."""
+    s = ALL_FAMILIES.model_copy(update={"oversized_wave_penalty": weight})
+    base = candidates_for([100, 120, 108, 130])[0]
+    prices = [100.0, 200, 130, 180, 145, 170]
+    out = []
+    for sens, open_e, fit, legs in (
+        (MEDIUM, False, 0.2, (31, 55, 25, 13, 3)),
+        (COARSE, True, 0.9, (7, 13, 7, 3)),
+    ):
+        count = wave_count(Pattern.CONTRACTING_TRIANGLE, prices, in_progress=open_e)
+        waves = [SubwaveCheck(Structure.THREE, n, SubwaveStatus.UNRESOLVED, None) for n in legs]
+        validation = replace(
+            validate(count, s),
+            subwaves=(*waves, *([None] * (5 - len(waves)))),
+            open_legs=3 if open_e and weight else None,
+        )
+        penalties = {Penalty.OVERSIZED_WAVE: weight * oversized(validation)}
+        got = combine(
+            {Guideline.TRIANGLE_LEGS: fit},
+            {k: v for k, v in penalties.items() if v > 0},
+            s,
+        )
+        evaluation = Evaluation(count, validation, got)
+        out.append(
+            replace(base, sensitivity=sens, count=count, evaluation=evaluation, score=got.value)
+        )
+    return out[0], out[1]
+
+
+def test_a_finished_triangle_keeps_its_own_size_penalty_under_its_twins_score() -> None:
+    done, running = triangle_twins(0.3)
+    own, theirs = done.evaluation.score, running.evaluation.score
+    assert own is not None
+    assert theirs is not None
+    assert own.penalties == {Penalty.OVERSIZED_WAVE: pytest.approx(0.3)}
+    assert not theirs.penalties
+    (kept,) = merge_duplicates([done, running], STEP, 0.01)
+    assert kept.count == done.count
+    got = kept.evaluation.score
+    assert got is not None
+    assert got.breakdown == theirs.breakdown
+    assert got.penalties == own.penalties
+    assert kept.score == got.value == pytest.approx(theirs.value - 0.3)
+    # The stored breakdown still adds up to the score.
+    assert combine(got.breakdown, got.penalties, ALL_FAMILIES).value == pytest.approx(kept.score)
+
+
+# No prior, so a score's mean is its one guideline score.
+BARE = ALL_FAMILIES.model_copy(update={"score_prior_weight": 0.0})
+
+
+def rescored(c: Candidate, fit: float, penalties: dict[Penalty, float]) -> Candidate:
+    got = combine({Guideline.TRIANGLE_LEGS: fit}, penalties, BARE)
+    return replace(c, evaluation=replace(c.evaluation, score=got), score=got.value)
+
+
+def finished(done: Candidate, *running: Candidate) -> Score:
+    (kept,) = merge_duplicates([done, *running], STEP, 0.01)
+    assert kept.count == done.count
+    got = kept.evaluation.score
+    assert got is not None
+    assert kept.score == got.value
+    return got
+
+
+def test_a_twin_that_is_only_higher_without_the_size_penalty_is_not_taken() -> None:
+    done, running = triangle_twins(0.3)
+    done = rescored(done, 0.8, {Penalty.OVERSIZED_WAVE: 0.3})
+    got = finished(done, rescored(running, 0.7, {}))  # 0.7 - 0.3 is below the own 0.5
+    assert got == done.evaluation.score
+
+
+def test_a_twins_other_penalties_come_with_its_score() -> None:
+    done, running = triangle_twins(0.3)
+    done = rescored(done, 0.2, {Penalty.OVERSIZED_WAVE: 0.3})
+    got = finished(done, rescored(running, 0.9, {Penalty.UNRESOLVED_SUBWAVES: 0.05}))
+    assert got.penalties == {Penalty.UNRESOLVED_SUBWAVES: 0.05, Penalty.OVERSIZED_WAVE: 0.3}
+    assert got.value == pytest.approx(0.9 - 0.05 - 0.3)
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["best first", "best last"])
+def test_of_two_twins_the_better_score_is_taken(order: int) -> None:
+    done, running = triangle_twins(0.3)
+    done = rescored(done, 0.2, {Penalty.OVERSIZED_WAVE: 0.3})
+    twins = [rescored(running, 0.9, {}), rescored(running, 0.6, {})][::order]
+    assert finished(done, *twins).value == pytest.approx(0.9 - 0.3)
+
+
+def test_at_weight_zero_a_finished_triangle_takes_its_twins_score_as_before() -> None:
+    done, running = triangle_twins(0.0)
+    (kept,) = merge_duplicates([done, running], STEP, 0.01)
+    assert kept.count == done.count
+    assert kept.evaluation.score == running.evaluation.score
+    assert kept.score == running.score
+
+
 def test_softmax_sums_to_one_and_follows_the_temperature() -> None:
     cool = softmax([0.9, 0.8, 0.5], 0.1)
     warm = softmax([0.9, 0.8, 0.5], 1.0)
@@ -309,6 +519,65 @@ def test_feeding_one_pivot_at_a_time_equals_one_restart() -> None:
     ]
     assert state[COARSE].frontier == whole.levels[COARSE].frontier
     assert state[COARSE].history_hash == whole.levels[COARSE].history_hash
+
+
+def staircase(prices: list[float], legs: dict[int, int]) -> tuple[Pivot, ...]:
+    """Finer pivots of `prices`: the wave ending at index i in `legs` climbs to it in that many
+    small legs, the others in one."""
+    coarse = pivots(prices)
+    out = [coarse[0]]
+    for i in range(1, len(coarse)):
+        a, b = coarse[i - 1], coarse[i]
+        n = legs.get(i, 1)
+        for j in range(1, n):
+            share = (j + 1 if j % 2 else j - 1) / (n + 1)
+            ts = a.ts + (b.ts - a.ts) * j / n
+            kind = b.kind if j % 2 else a.kind
+            out.append(Pivot(ts, a.price + share * (b.price - a.price), kind, ts))
+        out.append(b)
+    return tuple(out)
+
+
+def test_extending_equals_restarting_when_size_is_scored() -> None:
+    prices = [100.0, 110, 104, 130, 120, 140, 126, 150, 138, 160]
+    pivs = pivots(prices)
+    fine = staircase(prices, {3: 37, 7: 31, 9: 45})
+    anchors = {COARSE: (pivs[0],)}
+    s = ALL_FAMILIES.model_copy(
+        update={
+            "beam_width": 10_000,
+            "recent_anchors_per_level": 3,
+            "oversized_wave_penalty": 0.3,
+        }
+    )
+
+    def at(n: int) -> SearchInput:
+        part = pivs[:n]
+        known = tuple(p for p in fine if p.ts <= part[-1].ts)
+        levels = {COARSE: level(COARSE, part), MEDIUM: level(MEDIUM, known)}
+        return search_input(levels, as_of_after(part))
+
+    state: dict[Sensitivity, LevelState] | None = None
+    for n in range(2, len(pivs) + 1):
+        out = run_search(at(n), s, state, anchors, clock=lambda: 0.0, deadline=NEVER)
+        state = out.levels
+    whole = run_search(at(len(pivs)), s, None, anchors, clock=lambda: 0.0, deadline=NEVER)
+
+    def read(o: SearchOutput) -> list[object]:
+        return [
+            (c.count.pattern, points_of(c), c.score, c.evaluation.validation.open_legs)
+            for c in o.candidates
+        ]
+
+    assert read(out) == read(whole)
+    assert state is not None
+    assert state[COARSE].beam == whole.levels[COARSE].beam
+    assert state[COARSE].history_hash == whole.levels[COARSE].history_hash
+    # The penalty is at work, for a finished wave and for the one in progress.
+    assert any((c.evaluation.validation.open_legs or 0) > 25 for c in out.candidates)
+    assert SubwaveChecker(fine, s).legs(pivs[2], pivs[3]) == 37
+    scores = [c.evaluation.score for c in whole.candidates]
+    assert any(x is not None and Penalty.OVERSIZED_WAVE in x.penalties for x in scores)
 
 
 def test_the_history_hash_changes_when_a_pivot_is_revised() -> None:

@@ -336,6 +336,7 @@ class SubwaveChecker:
         self._five = five_fits
         self._three = three_fits
         self._cache: dict[_Key, SubwaveCheck] = {}
+        self._leg_counts: dict[tuple[datetime, float, datetime, float], int] = {}
         self._corrective: dict[_CorrKey, SubwaveCheck | None] = {}
         self._ends: dict[
             tuple[datetime, float, datetime, datetime, PriceScale, bool, bool],
@@ -383,6 +384,17 @@ class SubwaveChecker:
         result = self._check(start, end, structure, scale, diagonal_ok, triangle_ok, combination_ok)
         self._cache[key] = result
         return result
+
+    def legs(self, start: PivotLike, end: PivotLike) -> int:
+        """Finer legs from `start` to `end` (odd, >= 1): the size of a wave in progress, which
+        `check` is not asked about."""
+        key = (start.ts, start.price, end.ts, end.price)
+        n = self._leg_counts.get(key)
+        if n is None:
+            lo = bisect_right(self._ts, start.ts)
+            hi = bisect_left(self._ts, end.ts)
+            n = self._leg_counts[key] = len(leg_points(start, end, self._pivots[lo:hi])) - 1
+        return n
 
     def _legs(
         self, start: PivotLike, end: PivotLike, scale: PriceScale

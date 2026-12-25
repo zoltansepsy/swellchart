@@ -78,6 +78,7 @@ export interface WaveSettings {
   stored_per_timeframe: number
   shown_per_timeframe: number
   max_anchors_per_timeframe: number
+  recent_anchors_per_level: number
   search_budget_seconds: number
   fib_sigma: number
   confidence_temperature: number
@@ -87,6 +88,7 @@ export interface WaveSettings {
   target_cluster_atr_multiple: number
   price_scale: Partial<Record<Degree, 'log' | 'linear'>>
   guideline_weights: Record<string, number>
+  oversized_wave_penalty: number
 }
 
 export interface GapSettings {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import timedelta
 
 import polars as pl
@@ -11,9 +12,18 @@ from swellchart.data.frame import conform
 from swellchart.domain import Guideline, Pattern, Timeframe
 from swellchart.settings import WaveSettings
 from swellchart.waves.guidelines import BarContext
+from swellchart.waves.model import Structure
 from swellchart.waves.rules import validate
-from swellchart.waves.scoring import Penalty, Score, combine, evaluate, score, with_extra
-from swellchart.waves.subwaves import SubwaveChecker
+from swellchart.waves.scoring import (
+    Penalty,
+    Score,
+    combine,
+    evaluate,
+    oversized,
+    score,
+    with_extra,
+)
+from swellchart.waves.subwaves import SubwaveCheck, SubwaveChecker, SubwaveStatus
 from tests.wave_fakes import T0, finer, wave_count
 
 G = Guideline
@@ -174,3 +184,52 @@ def test_a_count_with_one_complete_wave_is_not_at_the_extremes() -> None:
     bare = score(early, validate(early, s), s)
     assert bare.value > 0  # was -0.10: an empty breakdown scored 0
     assert bare.value == pytest.approx(0.5 - s.unresolved_subwave_penalty)
+
+
+@pytest.mark.parametrize(
+    ("legs", "excess"), [(25, 0.0), (37, math.log(37 / 25) / math.log(55 / 25)), (55, 1), (101, 1)]
+)
+def test_a_wave_too_large_for_its_degree_costs_on_a_log_ramp(legs: int, excess: float) -> None:
+    s = WaveSettings(oversized_wave_penalty=0.3)
+    count = wave_count(ZIG, ZZ)
+    big = SubwaveCheck(Structure.FIVE, legs, SubwaveStatus.UNRESOLVED, None)
+    validation = validate(count, s)
+    validation = replace(validation, subwaves=(big, *validation.subwaves[1:]))
+    assert oversized(validation) == pytest.approx(excess)
+    penalty = score(count, validation, s).penalties.get(Penalty.OVERSIZED_WAVE, 0.0)
+    assert penalty == pytest.approx(0.3 * excess)
+
+
+def wave_of(legs: int) -> SubwaveCheck:
+    return SubwaveCheck(Structure.FIVE, legs, SubwaveStatus.UNRESOLVED, None)
+
+
+def test_the_largest_wave_decides_the_one_in_progress_included() -> None:
+    s = WaveSettings(oversized_wave_penalty=0.3)
+    v = validate(wave_count(ZIG, ZZ), s)
+    assert oversized(replace(v, subwaves=(wave_of(1), wave_of(55), wave_of(1)))) == 1
+    assert oversized(replace(v, open_legs=55)) == 1
+    assert oversized(replace(v, subwaves=(None, None, None), open_legs=None)) == 0
+
+
+def test_no_size_penalty_is_listed_at_weight_zero_or_without_finer_pivots() -> None:
+    count = wave_count(ZIG, ZZ, in_progress=True)
+    on = WaveSettings(oversized_wave_penalty=0.3)
+    bare = validate(count, on)
+    assert bare.open_legs == 1
+    assert Penalty.OVERSIZED_WAVE not in score(count, bare, on).penalties
+    off = WaveSettings(oversized_wave_penalty=0)
+    big = replace(validate(count, off), open_legs=101)
+    assert Penalty.OVERSIZED_WAVE not in score(count, big, off).penalties
+
+
+def test_size_costs_the_same_count_exactly_its_penalty_and_extras_keep_it() -> None:
+    s = WaveSettings(oversized_wave_penalty=0.3)
+    count = wave_count(ZIG, ZZ)
+    small = validate(count, s)
+    big = replace(small, subwaves=(wave_of(55), *small.subwaves[1:]))
+    before, after = score(count, small, s), score(count, big, s)
+    assert after.breakdown == before.breakdown
+    assert after.value == pytest.approx(before.value - 0.3)
+    more = with_extra(after, {G.GAP_CONFLUENCE: 1.0}, s)
+    assert more.penalties == after.penalties

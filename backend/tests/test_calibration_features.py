@@ -77,6 +77,13 @@ def test_a_marked_set_is_written_once_with_the_marks_of_later_bars() -> None:
     assert (recorder.sets, recorder.rows) == (1, 2)
 
 
+def test_the_size_penalty_adds_to_the_penalty_column() -> None:
+    a = count("a", 0.7, channel=0.5, penalty_oversized_wave=-0.2, penalty_running_flat=-0.25)
+    recorder = FeatureRecorder()
+    recorder.observe(waves("searched", 0, a), ["a"], [])
+    assert recorder.finish()["penalty"].to_list() == pytest.approx([0.45])
+
+
 def test_nothing_marked_is_an_empty_file() -> None:
     recorder = FeatureRecorder()
     recorder.observe(waves("searched", 0, count("a", 1.0)), [], [])

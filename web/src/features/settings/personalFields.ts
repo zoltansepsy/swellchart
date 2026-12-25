@@ -161,7 +161,7 @@ export const FILTERS_PAGE: FormPage = {
         {
           path: 'risk.min_relative_confidence',
           label: 'Minimum relative likelihood',
-          help: 'Up to 20 wave counts on a timeframe share 100%, so an average count has 5%. A higher minimum means fewer plans, and nothing shows that they are better: from 2018 to 2024, counts with a higher value did not reach their target more often.',
+          help: 'Up to 20 wave counts on a timeframe share 100%, so an average count has 5%. A higher minimum means fewer plans. From 2018 to 2024, counts first shown at 15% or more reached their first target somewhat more often than those under 6% (85 against 74 of 100 decided); that their plans are better is not shown.',
           kind: 'percent',
           ge: 0,
           le: 1,

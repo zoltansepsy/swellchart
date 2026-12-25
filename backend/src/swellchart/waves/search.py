@@ -37,7 +37,7 @@ from swellchart.waves.position import (
 )
 from swellchart.waves.refs import GapRef
 from swellchart.waves.rules import validate
-from swellchart.waves.scoring import Evaluation, Score, evaluate, score
+from swellchart.waves.scoring import Evaluation, Penalty, Score, evaluate, score
 from swellchart.waves.subwaves import SubwaveChecker
 from swellchart.waves.thrust import TriangleThrust, thrust_of, triangle_thrust
 
@@ -178,21 +178,34 @@ def _suffix_extremes(pivots: Sequence[Pivot]) -> list[tuple[float, Pivot]]:
 
 
 def select_anchors(
-    levels: Mapping[Sensitivity, LevelInput], max_anchors: int
+    levels: Mapping[Sensitivity, LevelInput], max_anchors: int, recent_per_level: int = 0
 ) -> dict[Sensitivity, tuple[Pivot, ...]]:
-    """At most `max_anchors` start pivots across both proposal levels: suffix extremes ranked by
-    significance (spec: Search step 1). Each level gets those that are among its own pivots."""
+    """At most `max_anchors` start pivots across both proposal levels (spec: Search step 1), all of
+    them suffix extremes. First each level's `recent_per_level` newest ones, its last pivot aside,
+    taken in rounds (newest coarse, newest medium, second coarse, ...); the places left go by
+    significance. Each level gets the chosen pivots that are among its own."""
     pool: dict[tuple[datetime, PivotKind], tuple[float, Pivot]] = {}
+    newest: list[list[tuple[datetime, PivotKind]]] = []
     for sens, _ in PROPOSERS:
         level = levels.get(sens)
         if level is None:
             continue
-        for sig, p in _suffix_extremes(level.pivots):
+        extremes = _suffix_extremes(level.pivots)  # newest first; the last pivot always leads
+        for sig, p in extremes:
             key = (p.ts, p.kind)
             if key not in pool or pool[key][0] < sig:
                 pool[key] = (sig, p)
+        newest.append([(p.ts, p.kind) for _, p in extremes[1 : 1 + recent_per_level]])
+    chosen: set[tuple[datetime, PivotKind]] = set()
+    for nth in range(min(recent_per_level, max_anchors)):
+        for keys in newest:
+            if nth < len(keys) and len(chosen) < max_anchors:
+                chosen.add(keys[nth])
     ranked = sorted(pool.items(), key=lambda kv: (-kv[1][0], kv[0][0], kv[0][1].value))
-    chosen = {key for key, _ in ranked[:max_anchors]}
+    for key, _ in ranked:
+        if len(chosen) >= max_anchors:
+            break
+        chosen.add(key)
     out: dict[Sensitivity, tuple[Pivot, ...]] = {}
     for sens, _ in PROPOSERS:
         level = levels.get(sens)
@@ -747,7 +760,8 @@ def _finish_triangles(cands: Sequence[Candidate], bar: timedelta, tick: float) -
     """The candidates with every triangle in progress whose complete reading is among them taken
     out, and that complete reading in its place. Where the unfinished one scores higher (a wave
     E that fits badly is not scored while it is in progress), the complete one takes that score
-    together with its breakdown and penalties, so a score is always explained by its breakdown.
+    together with its breakdown and penalties, so a score is always explained by its breakdown;
+    of the two size penalties the larger applies (`_own_size`).
     Everything else stays the complete count's own, its soft penalty included."""
 
     def triangle(c: Candidate) -> bool:
@@ -769,10 +783,23 @@ def _finish_triangles(cands: Sequence[Candidate], bar: timedelta, tick: float) -
             if not twins(c, u):
                 continue
             gone.add(id(u))
-            mine, theirs = best.get(id(c), c.evaluation.score), u.evaluation.score
-            if mine is not None and theirs is not None and theirs.value > mine.value:
+            own, theirs = c.evaluation.score, u.evaluation.score
+            if own is None or theirs is None:
+                continue
+            theirs = _own_size(theirs, own)
+            if theirs.value > best.get(id(c), own).value:
                 best[id(c)] = theirs
     return [_scored(c, best.get(id(c))) for c in cands if id(c) not in gone]
+
+
+def _own_size(theirs: Score, own: Score) -> Score:
+    """`theirs` with at least the size penalty of `own`: the twin can come from the other level,
+    which counts legs on coarser pivots, and must not lift the penalty off an oversized wave."""
+    size = own.penalties.get(Penalty.OVERSIZED_WAVE, 0.0)
+    if size <= theirs.penalties.get(Penalty.OVERSIZED_WAVE, 0.0):
+        return theirs
+    penalties = {**theirs.penalties, Penalty.OVERSIZED_WAVE: size}
+    return replace(theirs, value=theirs.mean - sum(penalties.values()), penalties=penalties)
 
 
 def _scored(c: Candidate, score: Score | None) -> Candidate:

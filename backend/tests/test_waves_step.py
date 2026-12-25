@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -14,7 +15,7 @@ from swellchart.domain import (
     Timeframe,
 )
 from swellchart.pipeline import STEPS, BarClose, run_bar_close
-from swellchart.waves.step import SearchWaves, settings_hash
+from swellchart.waves.step import SearchWaves, WaveResult, settings_hash
 from swellchart.waves.synthetic import ImpulseShape, SyntheticSpec, generate
 from tests.scenario_fakes import (
     H1,
@@ -26,6 +27,9 @@ from tests.scenario_fakes import (
 from tests.swing_fakes import close
 
 LOOKBACK = 400
+# The smaller-counts settings (#96), whatever the defaults are.
+OLD: dict[str, Any] = {"recent_anchors_per_level": 0, "oversized_wave_penalty": 0.0}
+SMALLER: dict[str, Any] = {"recent_anchors_per_level": 3, "oversized_wave_penalty": 0.3}
 
 
 def make_rows(seed: int = 0, bars: int = 380) -> list[tuple[float, ...]]:
@@ -130,7 +134,9 @@ def test_bars_go_by_tracked_or_extend_the_search(rows: list[tuple[float, ...]]) 
 def test_a_crossing_without_a_new_pivot_searches_and_logs_the_change() -> None:
     rows = make_rows(seed=1, bars=300)
     cut = 240
-    rig = WaveRig(rows[:cut])
+    # Counts by size: with recent start points the zigzag picked below also has its complete
+    # reading stored, and is completed by this bar instead of invalidated.
+    rig = WaveRig(rows[:cut], config=wave_settings(**OLD))
     first = rig.run(cut - 1)
     live = [s for s in first.scenarios if s.in_progress and s.pattern is Pattern.ZIGZAG]
     assert live
@@ -191,11 +197,75 @@ def test_the_first_run_of_a_utc_day_restarts() -> None:
     assert result.reason == "daily restart"
 
 
-def test_no_look_ahead() -> None:
+BY_SIZE_SCORED: dict[str, Any] = {**SMALLER, "recent_anchors_per_level": 0}
+
+
+def anchors_of(rig: WaveRig) -> dict[Sensitivity, tuple[datetime, ...]]:
+    levels = rig.scenarios.states[(INSTRUMENT.id, H1)].levels
+    return {sens: level.anchors for sens, level in levels.items()}
+
+
+def test_a_new_medium_pivot_restarts_the_search_with_recent_anchors() -> None:
+    """The pivot before the new one becomes a recent turn, so the anchors change."""
+    rows = make_rows(seed=3, bars=360)
+    rig = WaveRig(rows, config=wave_settings(**SMALLER))
+    rig.run(299)
+    seen = 0
+    for i in range(300, 330):
+        before = rig.scenarios.states[(INSTRUMENT.id, H1)]
+        result = rig.run(i)
+        after = rig.scenarios.states[(INSTRUMENT.id, H1)]
+        if after.last_pivot[Sensitivity.MEDIUM] != before.last_pivot[Sensitivity.MEDIUM]:
+            assert result.restarted
+            assert result.reason in ("anchors changed", "daily restart")
+            seen += result.reason == "anchors changed"
+    assert seen
+
+
+def read_counts(result: WaveResult) -> list[object]:
+    return [
+        (
+            s.rank,
+            s.pattern,
+            s.direction,
+            s.degree,
+            [(p.ts, p.price) for p in s.points],
+            s.breakdown,
+            s.relative_confidence,
+        )
+        for s in result.scenarios
+    ]
+
+
+def test_extending_the_search_equals_starting_over_at_every_bar() -> None:
+    rows = make_rows(seed=3, bars=360)
+    config = wave_settings(**SMALLER)
+    rig = WaveRig(rows, config=config)
+    rig.run(299)
+    extended = penalised = recent_mattered = 0
+    for i in range(300, 330):
+        result = rig.run(i)
+        if result.ran != "searched":
+            continue
+        fresh = WaveRig(rows[: i + 1], config=config).run(i)
+        assert read_counts(result) == read_counts(fresh), f"bar {i}: {result.reason}"
+        if not result.restarted:
+            extended += 1
+            by_size = WaveRig(rows[: i + 1], config=wave_settings(**BY_SIZE_SCORED))
+            by_size.run(i)
+            recent_mattered += anchors_of(rig) != anchors_of(by_size)
+        penalised += any("penalty_oversized_wave" in s.breakdown for s in result.scenarios)
+    assert extended  # else nothing was compared but two fresh searches
+    assert recent_mattered  # a search was extended from anchors that size alone would not give
+    assert penalised
+
+
+@pytest.mark.parametrize("waves", [OLD, SMALLER], ids=["by size", "smaller counts"])
+def test_no_look_ahead(waves: dict[str, Any]) -> None:
     rows = make_rows(seed=3, bars=360)
     n = 330
-    short = WaveRig(rows[:n])
-    long = WaveRig(rows)
+    short = WaveRig(rows[:n], config=wave_settings(**waves))
+    long = WaveRig(rows, config=wave_settings(**waves))
     for i in range(n - 25, n):
         short.run(i)
         long.run(i)

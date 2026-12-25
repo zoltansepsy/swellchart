@@ -30,6 +30,7 @@ const GUIDELINES: [string, string][] = [
 const PENALTIES: Record<string, string> = {
   penalty_running_flat: 'Running flat',
   penalty_unresolved_subwaves: 'Unresolved subwaves',
+  penalty_oversized_wave: 'Wave too large for its degree',
   soft_invalidation: 'Soft invalidation',
 }
 const ORDER = new Map(GUIDELINES.map(([key], i) => [key, i]))

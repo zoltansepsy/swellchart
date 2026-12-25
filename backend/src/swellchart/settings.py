@@ -138,9 +138,12 @@ class WaveSettings(_Section):
     stored_per_timeframe: int = Field(default=20, ge=1)
     shown_per_timeframe: int = Field(default=5, ge=1)
     max_anchors_per_timeframe: int = Field(default=8, ge=1)
-    # The hard limit; the beam narrows at half of it, about 15% above what a restart is estimated
-    # to need on the production worker. The backtester searches without a limit (#73).
-    search_budget_seconds: float = Field(default=15.0, gt=0)
+    # How many anchors each of the two proposing levels gets for its newest turns (its last
+    # confirmed pivot aside: no wave has closed from there). The other places go by size. 0: all do.
+    recent_anchors_per_level: int = Field(default=3, ge=0)  # calibrate
+    # The hard limit; the beam narrows at half of it, about 30% above what a 15m restart is
+    # estimated to need on the production worker (#96). The backtester searches without a limit.
+    search_budget_seconds: float = Field(default=20.0, gt=0)
     fib_sigma: float = Field(default=0.05, gt=0)  # calibrate
     confidence_temperature: float = Field(default=0.1, gt=0)  # calibrate
     flat_min_b_retracement: float = Field(default=0.90, ge=0.5, le=1.0)
@@ -157,6 +160,9 @@ class WaveSettings(_Section):
     running_flat_penalty: float = Field(default=0.25, ge=0, le=1)  # calibrate
     # Scaled by the share of completed waves whose subwaves finer pivots could not check.
     unresolved_subwave_penalty: float = Field(default=0.10, ge=0, le=1)  # calibrate
+    # Subtracted when a count's largest wave is too big for its degree: nothing up to 25 finer legs,
+    # all of it from 55 (`scoring.oversized`).
+    oversized_wave_penalty: float = Field(default=0.30, ge=0, le=1)  # calibrate
     # Weight of a neutral 0.5 score added to the weighted mean, so a count with few complete waves
     # (one guideline, or none) is pulled toward the middle instead of the extremes.
     score_prior_weight: float = Field(default=2.0, ge=0, allow_inf_nan=False)  # calibrate

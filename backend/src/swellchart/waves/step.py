@@ -127,7 +127,9 @@ class SearchWaves:
                 )
                 return _skipped(bar, "older as_of")
             inp = SearchInput.of(swings, data, as_of)
-            anchors = select_anchors(inp.levels, waves.max_anchors_per_timeframe)
+            anchors = select_anchors(
+                inp.levels, waves.max_anchors_per_timeframe, waves.recent_anchors_per_level
+            )
             shash = settings_hash(settings)
             current, heads = s.current(instrument.id, tf, instrument.key)
             restart = _restart_reason(state, inp, anchors, shash, as_of)

@@ -106,7 +106,7 @@ For each timeframe of the instruments in `waves.instruments` (default: `BTCUSDT@
 `waves` pipeline step searches Elliott wave counts over the swing pivots after every closed bar and
 stores the best 20 as append-only snapshots (`scenario`, `scenario_head`, `scenario_event`). Read
 them with `GET /scenarios?instrument=...&tf=...` and `GET /scenarios/{id}`. A full search is capped
-at 15 s per instrument and timeframe. The Postgres tests (`tests/test_*_pg.py`, among them
+at 20 s per instrument and timeframe. The Postgres tests (`tests/test_*_pg.py`, among them
 `test_scenario_store_pg.py`) skip unless `SWELLCHART_TEST_DATABASE_URL` is set.
 
 Each timeframe's counts are nested in the next higher timeframe's (`parent_id`; `children` are the
@@ -120,7 +120,10 @@ Besides impulses, zigzags and flats the search finds leading and ending diagonal
 triangles and combinations (double and triple threes). `waves.triangles` is on by default;
 `waves.diagonals` and `waves.combinations` are off until calibrated (Settings › Waves › Search).
 `waves.pattern_beam_width` is the number of partial counts each family keeps while the search is
-within budget. A triangle's thrust data (the
+within budget. `waves.recent_anchors_per_level` gives each of the two proposing swing levels that
+many starting pivots at its newest turns (default 3), the rest going by size; 0 turns it off.
+`waves.oversized_wave_penalty` is what a count loses when its largest wave is far too big for its
+degree (default 0.30); 0 turns it off. A triangle's thrust data (the
 widest part, the B-D line and the extreme of its last wave) is built by `waves.thrust` for the
 trade planner; the target zones after a triangle project the widest part from the B-D line.
 
