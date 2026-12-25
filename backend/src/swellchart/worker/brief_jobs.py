@@ -24,6 +24,8 @@ from swellchart.data.store import PostgresCandleStore
 from swellchart.db import PostgresWatchlistStore
 from swellchart.env import Env
 from swellchart.gaps.read_store import PostgresGapReader
+from swellchart.news.alerts import brief_news
+from swellchart.news.store import get_news_store
 from swellchart.planner.store import get_plan_store
 from swellchart.releases.job import brief_releases
 from swellchart.releases.store import get_release_store
@@ -76,6 +78,7 @@ def build_brief_job(env: Env, *, clock: Callable[[], datetime] = utcnow) -> Brie
         web_url=env.web_app_url or None,
         clock=clock,
         releases=partial(brief_releases, get_release_store()),
+        news=partial(brief_news, get_news_store()),
     )
 
 

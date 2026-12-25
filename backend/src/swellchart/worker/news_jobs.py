@@ -1,5 +1,5 @@
-"""The worker's news job (#114): every minute, the feeds that are due are read and their new
-headlines stored. It needs no key and no Telegram token."""
+"""The worker's news jobs (#114): every minute, the feeds that are due are read and their new
+headlines stored, which needs no key; with a Telegram token the news alerts follow."""
 
 from __future__ import annotations
 
@@ -12,7 +12,10 @@ from apscheduler.schedulers.base import BaseScheduler
 from psycopg import Error as DatabaseError
 
 from swellchart import db
+from swellchart.alerts.store import AlertStore, PostgresAlertStore
 from swellchart.data.backfill import utcnow
+from swellchart.env import Env
+from swellchart.news.alerts import NewsAlertJob
 from swellchart.news.job import NewsJob
 from swellchart.news.store import NewsStore, PostgresNewsStore
 
@@ -20,6 +23,7 @@ log = logging.getLogger("swellchart.worker")
 
 # :05 poll, :15 road maps, :30 brief, :50 gap proximity.
 NEWS_SECOND = 45
+ALERTS_SECOND = 55  # after the read of the same minute
 MISFIRE_GRACE = 30
 
 
@@ -38,8 +42,22 @@ def add_news_job(
     clock: Callable[[], datetime] = utcnow,
     store: NewsStore | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    env: Env | None = None,
+    alerts: AlertStore | None = None,
 ) -> None:
+    store = store or PostgresNewsStore()
     job = build_news_job(clock=clock, store=store, transport=transport)
+    token = env.telegram_bot_token if env else None
+    if env is not None and token is not None and token.get_secret_value():
+        _add_alert_job(
+            scheduler,
+            NewsAlertJob(
+                alerts or PostgresAlertStore(),
+                store,
+                web_url=env.web_app_url or None,
+                clock=clock,
+            ),
+        )
 
     def run() -> None:
         try:
@@ -64,6 +82,27 @@ def add_news_job(
         second=NEWS_SECOND,
         id="news",
         name="news",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=MISFIRE_GRACE,
+    )
+
+
+def _add_alert_job(scheduler: BaseScheduler, job: NewsAlertJob) -> None:
+    def run() -> None:
+        try:
+            job.run()
+        except DatabaseError as exc:  # before the migration
+            log.error("news alerts job failed: %s", db.why(exc))
+        except Exception:
+            log.exception("news alerts job failed")
+
+    scheduler.add_job(
+        run,
+        "cron",
+        second=ALERTS_SECOND,
+        id="news_alerts",
+        name="news_alerts",
         max_instances=1,
         coalesce=True,
         misfire_grace_time=MISFIRE_GRACE,

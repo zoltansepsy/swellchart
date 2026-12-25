@@ -266,6 +266,13 @@ class AlertSettings(_Section):
     # A message before each scheduled US release (#113). Off unless the member asks for it.
     release_heads_up: bool = False
     release_heads_up_minutes: int = Field(default=60, ge=5, le=1440)
+    # News alerts per topic (#114). Off unless the member asks for them. Context, not a signal.
+    news_hack_outage: bool = False
+    news_etf: bool = False
+    news_regulation: bool = False
+    news_macro: bool = False
+    news_exchange: bool = False
+    news_per_hour: int = Field(default=4, ge=1, le=20)
 
     @field_validator("timezone")
     @classmethod

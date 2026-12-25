@@ -538,7 +538,7 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 | Price within 1% of an open BTC primary gap | On; re-arms only after price moves 2% away |
 | Worker heartbeat missed for 10 minutes, or a feed stale for more than two bars | Always on; ignores quiet hours |
 
-After v1, the Bybit account sync adds position and key alerts (see Bybit account sync), and road maps add their own (see Road maps), as does the trend filter (see Trend filter); the release heads-up is off by default (see Market context). Deduplicate identical alerts within 30 minutes, per user. Each alert links to the relevant screen. Alerts go to each user's own Telegram chat: plan, entry-zone and (after v1) position alerts only to the plan's or account's user; scenario, target and gap alerts to every user who follows the instrument. Alert rules, quiet hours and the time zone are per user. The heartbeat alert goes to admins.
+After v1, the Bybit account sync adds position and key alerts (see Bybit account sync), and road maps add their own (see Road maps), as does the trend filter (see Trend filter); the release heads-up is off by default (see Market context), as are the news alerts per topic (see News). Deduplicate identical alerts within 30 minutes, per user. Each alert links to the relevant screen. Alerts go to each user's own Telegram chat: plan, entry-zone and (after v1) position alerts only to the plan's or account's user; scenario, target and gap alerts to every user who follows the instrument. Alert rules, quiet hours and the time zone are per user. The heartbeat alert goes to admins.
 
 The worker pings an external dead-man’s-switch service (for example Healthchecks.io) every minute. If the pings stop, that service sends the heartbeat alert to Telegram, so a crashed worker cannot silence its own warning.
 
@@ -666,7 +666,7 @@ After generation, extract every price, ratio and percentage from the answer (not
 
 ### Optional daily brief
 
-A scheduled job sends each user who switched it on a short Telegram summary at their chosen time: top count per timeframe, changes since yesterday, their plans armed, gaps filled, and the US releases due in the next 24 hours. Cache summaries per bar close to keep model costs low.
+A scheduled job sends each user who switched it on a short Telegram summary at their chosen time: top count per timeframe, changes since yesterday, their plans armed, gaps filled, the US releases due in the next 24 hours, and the headlines since the last brief (see News). Cache summaries per bar close to keep model costs low.
 
 ## Backtesting, calibration and testing
 
@@ -812,7 +812,8 @@ Headlines on crypto and US macro, stored with the minute they reached the app. *
 
 - **Marks on the chart:** on the single live chart, 15m to 1d (none on 1w), switched with "News" in the chart overlays. A mark is one item of one source, placed at the time its marking version was received (a closed market: the next bar): the first version that is relevant and on an important topic (hack or outage, ETF, regulation, US macro), which must have been received live. So it is never before the app could know of it, and a later edit does not move or remove it; the title is the latest one, the topic the marking version's, and the card says when a newer edit was seen. 15m shows every source for 14 days, 1h every source, 4h and 1d official sources only (media write about these topics every day and every bar would be full); at most the newest 500. Marks closer than 28 px share one glyph with their count, at the newest one's bar. They sit at the bottom of the price pane, one row above the release names, in neutral colours. The chart says where the marks begin, so that an earlier stretch does not read as quiet. A click or tap opens the headlines (8, then the News screen); a button does the same for the marks in view with the keyboard; a screen reader gets a summary line.
 
-The daily brief and alerts are not built yet (#114).
+- **Alerts:** a Telegram message per headline on the topics a member switched on (hacks and outages, ETFs, regulation, US macro, exchanges; all off by default), at most `news_per_hour` (4) in an hour, official sources first. What counts, and from when, is the marks' rule; exchange news follows the same rule on its own topic. An edit is sent only when received less than an hour after the article was published. Queued within 10 minutes of receipt or not at all, and dropped when not sent within 10 minutes; none in quiet hours, once per item. An address written in a headline does not become a link. It links to `/news`.
+- **In the daily brief:** at most 5 headlines on important topics from the last brief's due time to this one's (at most 7 days, 24 hours without a last one), official sources first, then by topic and the newest. Left out first when the message is too long (after the openings and changes). Never part of what the model reads.
 
 ## Market context (after v1)
 
@@ -907,6 +908,7 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | Trend filter alert | Personal | On |  |
 | 1m bars kept in Postgres | Shared | 90 days | Older 1m history lives in Parquet |
 | News sources and their rules | Shared | Seven feeds, read every 5 to 30 minutes | Code, not settings |
+| News alerts per topic | Personal | Off; at most 4 an hour | 1 to 20 an hour |
 
 ### Open questions for the owner
 

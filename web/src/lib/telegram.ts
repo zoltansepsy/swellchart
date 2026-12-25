@@ -26,6 +26,7 @@ export type AlertType =
   | 'road_map_cancelled'
   | 'trend_filter'
   | 'release_heads_up'
+  | 'news'
 
 export type AlertStatus = 'pending' | 'sending' | 'sent' | 'suppressed' | 'failed' | 'expired'
 

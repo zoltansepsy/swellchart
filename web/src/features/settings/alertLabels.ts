@@ -24,6 +24,7 @@ const TYPES: Record<AlertType, string> = {
   road_map_cancelled: 'Road map cancelled',
   trend_filter: 'Trend filter',
   release_heads_up: 'Release soon',
+  news: 'News',
 }
 
 /** Dropped as outdated, these stopped being true; for the others, the feed changed again. */
@@ -66,7 +67,8 @@ export function alertStatusText(item: AlertItem, now: Date): string {
         return ACCOUNT_TYPES.has(item.type)
           ? 'Dropped: no longer true'
           : 'Dropped: the feed changed again'
-      if (item.reason === 'too_old') return 'Dropped: not sent within 24 hours'
+      if (item.reason === 'too_old')
+        return `Dropped: not sent within ${item.type === 'news' ? '10 minutes' : '24 hours'}`
       return 'Dropped: the data feed stayed stale'
   }
 }

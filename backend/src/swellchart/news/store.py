@@ -100,10 +100,15 @@ class NewsStore(Protocol):
         ...
 
     def marks(
-        self, *, limit: int, since: datetime | None = None, sources: Sequence[NewsSource] = ()
+        self,
+        *,
+        limit: int,
+        since: datetime | None = None,
+        sources: Sequence[NewsSource] = (),
+        topics: Sequence[NewsTopic] = IMPORTANT,
     ) -> list[Marked]:
-        """The headlines that get a chart mark (`marking_version`), the newest mark first; `since`
-        is by the time the marking version was received."""
+        """The headlines that count on `topics` (`marking_version`; by default those that get a
+        chart mark), the newest first; `since` is by the time the marking version was received."""
         ...
 
     def collecting_since(self, sources: Sequence[NewsSource] = ()) -> datetime | None:
@@ -346,11 +351,16 @@ class PostgresNewsStore:
             )
 
     def marks(
-        self, *, limit: int, since: datetime | None = None, sources: Sequence[NewsSource] = ()
+        self,
+        *,
+        limit: int,
+        since: datetime | None = None,
+        sources: Sequence[NewsSource] = (),
+        topics: Sequence[NewsTopic] = IMPORTANT,
     ) -> list[Marked]:
         params = {
             "since": since,
-            "topics": [t.value for t in IMPORTANT],
+            "topics": [t.value for t in topics],
             "sources": [s.value for s in sources] or None,
             "limit": limit,
         }
@@ -573,12 +583,17 @@ class MemoryNewsStore:
         return found[:limit]
 
     def marks(
-        self, *, limit: int, since: datetime | None = None, sources: Sequence[NewsSource] = ()
+        self,
+        *,
+        limit: int,
+        since: datetime | None = None,
+        sources: Sequence[NewsSource] = (),
+        topics: Sequence[NewsTopic] = IMPORTANT,
     ) -> list[Marked]:
         found = [
             Marked(h, row)
             for h in build_headlines(self.stored)
-            if (row := marking_version(h))
+            if (row := marking_version(h, topics))
             and (since is None or row.received_at >= since)
             and (not sources or row.source in sources)
         ]
