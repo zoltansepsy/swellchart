@@ -354,9 +354,11 @@ def test_a_brief_has_the_news_since_the_last_one(
 ) -> None:
     w = World()
     w.member(ANNA)
-    w.clock.now = now = BAR.replace(hour=7)
+    # The brief goes out 40 minutes late: its news still ends at its due time.
+    due = BAR.replace(hour=7)
+    w.clock.now = now = due + timedelta(minutes=40)
     if last_due is not None:
-        w.store.brief_due[ANNA] = now - last_due
+        w.store.brief_due[ANNA] = due - last_due
     asked: list[tuple[datetime, datetime]] = []
 
     def news(start: datetime, end: datetime) -> list[Marked]:
@@ -364,7 +366,7 @@ def test_a_brief_has_the_news_since_the_last_one(
         return [marked("SEC sues <Example>", now - timedelta(hours=1))]
 
     assert w.job(news=news).run() == 1
-    assert asked == [(now - back, now)]
+    assert asked == [(due - back, due)]
     message = w.store.rows[0].draft.message
     assert "<b>In the news</b>" in message
     assert "SEC sues &lt;Example&gt; · SEC" in message

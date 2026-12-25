@@ -157,14 +157,15 @@ class BriefJob:
             log.exception("daily brief: the release calendar was not read")
         return BriefReleases()
 
-    def _read_news(self, now: datetime, last_due_at: datetime | None) -> tuple[Marked, ...]:
-        """For the message only: never for the sections or the model. A brief goes out without
-        its headlines rather than not at all."""
+    def _read_news(self, due: datetime, last_due_at: datetime | None) -> tuple[Marked, ...]:
+        """From one brief's due time to the next's, so that a late brief repeats nothing. For the
+        message only: never for the sections or the model. A brief goes out without its headlines
+        rather than not at all."""
         if self._news is None:
             return ()
-        start = now - NEWS_FIRST if last_due_at is None else max(last_due_at, now - NEWS_BACK)
+        start = due - NEWS_FIRST if last_due_at is None else max(last_due_at, due - NEWS_BACK)
         try:
-            return tuple(self._news(start, now))
+            return tuple(self._news(start, due))
         except DatabaseError as exc:
             log.error("daily brief: the news was not read: %s", why(exc))
         except Exception:
@@ -251,7 +252,7 @@ class BriefJob:
                 gaps=tuple(gaps),
                 plans=plans,
                 releases=run.releases,
-                news=self._read_news(run.now, member.last_due_at),
+                news=self._read_news(at, member.last_due_at),
             )
         )
         committed = self._clock()  # a slow model call must not date the message

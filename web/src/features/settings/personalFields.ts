@@ -434,7 +434,7 @@ export const ALERTS_PAGE: FormPage = {
         {
           path: 'alerts.daily_brief',
           label: 'Daily brief',
-          help: 'Once a day by Telegram: top counts, what changed, CME gaps filled and your armed plans. Needs a linked chat.',
+          help: 'Once a day by Telegram: top counts, what changed, CME gaps filled, your armed plans, US releases and headlines. Needs a linked chat.',
           kind: 'toggle',
         },
         {
