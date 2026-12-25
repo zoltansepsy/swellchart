@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from swellchart.db import exact_connection, get_pool
-from swellchart.trend.model import TrendDay, TrendHistory, TrendRun
+from swellchart.trend.model import TrendDay, TrendHistory, TrendRun, closed_at
 from swellchart.trend.text import change
 
 # pg_advisory_xact_lock(TREND_LOCK_NAMESPACE, instrument): two workers during a deploy must not
@@ -100,12 +100,8 @@ class PostgresTrendStore:
             rows = conn.execute(_RUNS, [instrument_id]).fetchall()
         if not rows:
             return TrendHistory(None, ())
-        runs = tuple(
-            TrendRun(TrendDay(day, 0, 0, score, 0, 0, limit).known_at, score, limit)
-            for day, score, limit, _ in rows
-        )
-        newest = TrendDay(rows[0][3], 0, 0, 0, 0, 0, 0)
-        return TrendHistory(newest.known_at, runs)
+        runs = tuple(TrendRun(closed_at(day), score, limit) for day, score, limit, _ in rows)
+        return TrendHistory(closed_at(rows[0][3]), runs)
 
     def save(self, instrument_id: int, days: Sequence[TrendDay], band: float) -> Saved:
         dates = [d.day for d in days]

@@ -10,6 +10,11 @@ SERIES_KEY = "BTCUSD@bitstamp-spot"
 VOTES = 4  # one per look-back
 
 
+def closed_at(day: date) -> datetime:
+    """When the candle of a UTC day had closed: 00:00 UTC of the next day."""
+    return datetime.combine(day, time(), UTC) + timedelta(days=1)
+
+
 @dataclass(frozen=True, slots=True)
 class DailyClose:
     ts_open: datetime  # aware UTC
@@ -28,8 +33,7 @@ class TrendDay:
 
     @property
     def known_at(self) -> datetime:
-        """When the day's candle had closed: 00:00 UTC of the next day."""
-        return datetime.combine(self.day, time(), UTC) + timedelta(days=1)
+        return closed_at(self.day)
 
 
 @dataclass(frozen=True, slots=True)
