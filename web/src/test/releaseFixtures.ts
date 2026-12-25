@@ -40,7 +40,7 @@ export const dueSoonReleases: Releases = {
 
 export const outOfDateReleases: Releases = {
   ...quietReleases,
-  releases: listed.filter((r) => r.event !== 'cpi'),
+  releases: listed.filter((r) => r.event === 'fomc_statement'),
   sources: [
     { event: 'fomc_statement', read_at: '2026-11-03T06:20:00Z', out_of_date: 'old' },
     { event: 'cpi', read_at: '2026-12-20T06:20:00Z', out_of_date: 'no_future' },
