@@ -19,13 +19,16 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The whole history is computed again when a candle, its history or a setting changed,** and only rows that differ are
   written. The no-flicker rule depends on the days before, so a part would not be enough. The job notices a new or
   rewritten newest candle, the series' data version and the settings; it also computes once at every worker start.
+- **The history is as computed now, not as shown then.** A new setting or a corrected candle rewrites past days' values,
+  so part 2 must word its plan line as "is flat as computed now for that day", not "was shown as flat then".
 - **Before 161 daily candles exist** there are no rows; the badge says "not ready".
 - **Where the badge is:** by the chart header on every Bitcoin chart, and at the top of Plans, where sizes are read. The
   app has no dashboard. Without an answer from the API it shows nothing.
 - **Out of date** when the newest daily close is over a day and two hours old: the last value stays, with its date.
 - **An alert for every change of the published limit,** at most one a day, to the followers of the BTC wave series or the
   plan instrument. One switch (`alerts.trend_filter`), on by default, held in quiet hours. No alert for the first fill,
-  or when the newest stored day is computed again (a changed setting, a corrected candle).
+  or when the newest stored day is computed again (a changed setting, a corrected candle). A setting changed after the
+  last run before midnight is announced with the new day, as if the market had moved.
 - **After days without data** one alert compares the newest value with the last one stored.
 - **The four numbers are shared settings; the switch is personal.** The backtest service must be redeployed before a new
   run, as after every new setting. Settings hash and calibration are not affected.
