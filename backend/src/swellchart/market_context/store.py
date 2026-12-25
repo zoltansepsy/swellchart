@@ -22,7 +22,9 @@ class MarketStore(Protocol):
         """ts >= start, oldest first."""
         ...
 
-    def latest(self, key: SeriesKey) -> Point | None: ...
+    def latest(self, key: SeriesKey, until: datetime) -> Point | None:
+        """The newest point with ts <= until."""
+        ...
 
     def save(self, key: SeriesKey, points: Sequence[Point], at: datetime) -> None:
         """A successful read: its points, a later value replacing an earlier one."""
@@ -53,12 +55,12 @@ class PostgresMarketStore:
             ).fetchall()
         return [Point(ts, value) for ts, value in rows]
 
-    def latest(self, key: SeriesKey) -> Point | None:
+    def latest(self, key: SeriesKey, until: datetime) -> Point | None:
         with exact_connection(self._pool()) as conn:
             row = conn.execute(
                 "select ts, value from market_metric "
-                "where metric = %s and source = %s order by ts desc limit 1",
-                [key.metric.value, key.source.value],
+                "where metric = %s and source = %s and ts <= %s order by ts desc limit 1",
+                [key.metric.value, key.source.value, until],
             ).fetchone()
         return None if row is None else Point(row[0], row[1])
 
@@ -116,12 +118,12 @@ class MemoryMarketStore:
             held = self._points.get(key, {})
             return [Point(ts, held[ts]) for ts in sorted(held) if ts >= start]
 
-    def latest(self, key: SeriesKey) -> Point | None:
+    def latest(self, key: SeriesKey, until: datetime) -> Point | None:
         with self._lock:
-            held = self._points.get(key)
-            if not held:
+            held = self._points.get(key, {})
+            ts = max((t for t in held if t <= until), default=None)
+            if ts is None:
                 return None
-            ts = max(held)
             return Point(ts, held[ts])
 
     def save(self, key: SeriesKey, points: Sequence[Point], at: datetime) -> None:

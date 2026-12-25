@@ -116,8 +116,17 @@ def test_values_outside_the_30_days_are_ignored() -> None:
 
 
 def test_the_history_keeps_the_last_value_of_each_four_hours() -> None:
-    points = history(series([float(i) for i in range(720)]))
+    points = history(series([float(i) for i in range(720)]), NOW)
     assert len(points) <= 181
     assert points[-1] == Point(NOW, 719.0)
     assert [p.ts.hour % 4 for p in points[:-1]] == [3] * (len(points) - 1)
-    assert history([]) == []
+    assert history([], NOW) == []
+
+
+def test_a_value_from_after_now_is_ignored() -> None:
+    ahead = Point(NOW + timedelta(days=3), 9.0)
+    points = [*series([1.4] * 500), ahead]
+    reading = crowd_reading(points, NOW, SETTINGS)
+    assert (reading.value, reading.at, reading.word) == (1.4, NOW, CrowdWord.NORMAL)
+    assert ahead not in history(points, NOW)
+    assert crowd_reading([ahead], NOW, SETTINGS).missing is Missing.NEVER_READ

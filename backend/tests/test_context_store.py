@@ -24,7 +24,7 @@ BINANCE, BYBIT = ratio_series("binance"), ratio_series("bybit")
 
 
 def points_are_kept_and_replaced(store: MarketStore) -> None:
-    assert store.latest(BINANCE) is None
+    assert store.latest(BINANCE, NOW) is None
     assert store.state(BINANCE) is None
     store.save(BINANCE, [Point(NOW, 1.5), Point(NOW - HOUR, 1.0000000000000002)], NOW)
     store.save(BINANCE, [Point(NOW, 1.6), Point(NOW + HOUR, 1.7), Point(NOW + HOUR, 1.8)], NOW)
@@ -34,7 +34,9 @@ def points_are_kept_and_replaced(store: MarketStore) -> None:
         Point(NOW + HOUR, 1.8),
     ]
     assert store.points(BINANCE, NOW) == [Point(NOW, 1.6), Point(NOW + HOUR, 1.8)]
-    assert store.latest(BINANCE) == Point(NOW + HOUR, 1.8)
+    assert store.latest(BINANCE, NOW + HOUR) == Point(NOW + HOUR, 1.8)
+    assert store.latest(BINANCE, NOW) == Point(NOW, 1.6)
+    assert store.latest(BINANCE, EVER) is None
     assert store.state(BINANCE) == SeriesState(NOW, NOW, None)
 
 

@@ -95,3 +95,12 @@ def test_a_value_long_old_is_shown_with_its_history(
         None,
     )
     assert len(volatility["history"]) >= 1
+
+
+def test_a_row_stamped_ahead_is_not_read(
+    client: TestClient, market: MemoryMarketStore, trader: Headers
+) -> None:
+    market.save(BINANCE, [*hourly(1.0, 1.0), Point(NOW + timedelta(days=3), 9.0)], NOW)
+    crowd = client.get("/market-context", headers=trader).json()["crowd"]
+    assert (crowd["value"], crowd["at"]) == (1.0, "2026-12-21T15:00:00Z")
+    assert max(p["value"] for p in crowd["history"]) == 1.0

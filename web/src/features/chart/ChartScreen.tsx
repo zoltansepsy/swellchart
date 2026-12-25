@@ -154,7 +154,7 @@ export function ChartScreen() {
           owner: 'roadmap',
           node: showRoadMap ? <RoadMapChip instrument={instrument} /> : null,
         },
-        { owner: 'context', node: <ContextChip /> },
+        { owner: 'context', node: <ContextChip instrument={instrument} /> },
         { owner: 'trend', node: <ChartTrendBadge instrument={instrument} /> },
         { owner: 'modes', node: <ChartModeButtons instrument={instrument.key} /> },
       ]}

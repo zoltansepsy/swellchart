@@ -1,10 +1,15 @@
 """The public endpoints the market readings come from (#113). No key, one plain request a page, no
 retry: the next run asks again. Each function returns the hourly points from `start` to `end`,
-oldest first, one a time.
+oldest first, one a time, and none from outside that range, whatever the answer holds.
+
+The time limit is on the whole request, as in `news.fetch`: a read timeout alone restarts with
+every byte, so a source that trickles its answer would hold the job. Each request therefore runs on
+its own event loop, which can cancel it wherever it waits.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 from collections.abc import Callable, Iterable
@@ -22,7 +27,8 @@ BYBIT_URL = "https://api.bybit.com/v5/market/account-ratio"
 DERIBIT_URL = "https://www.deribit.com/api/v2/public/get_volatility_index_data"
 
 USER_AGENT = "market-context/1.0"
-TIMEOUT_SECONDS = 30.0
+DEADLINE = 30.0  # seconds for one answer, from the first byte sent to the last received
+TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 MAX_BYTES = 2_000_000
 PAGE_LIMIT = 500
 MAX_PAGES = 10
@@ -34,15 +40,13 @@ _MILLI = timedelta(milliseconds=1)
 _REFUSED = frozenset({401, 403, 451})
 _BUSY = frozenset({418, 429})
 
-Fetch = Callable[[httpx.Client, datetime, datetime, datetime], list[Point]]
-
-
-def make_client() -> httpx.Client:
-    return httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=False)
+# None: the network. Tests pass their own.
+Transport = httpx.AsyncBaseTransport | None
+Fetch = Callable[[Transport, datetime, datetime, datetime], list[Point]]
 
 
 def fetch_binance_ratio(
-    client: httpx.Client, start: datetime, end: datetime, now: datetime
+    transport: Transport, start: datetime, end: datetime, now: datetime
 ) -> list[Point]:
     """All accounts of the BTCUSDT perpetual. Binance keeps 30 days: an older `start` is refused.
     Asked a window of one page at a time."""
@@ -51,7 +55,7 @@ def fetch_binance_ratio(
     for _ in range(MAX_PAGES):
         until = min(end, since + HOUR * (PAGE_LIMIT - 1))
         body = _get(
-            client,
+            transport,
             BINANCE_URL,
             {
                 "symbol": "BTCUSDT",
@@ -65,11 +69,11 @@ def fetch_binance_ratio(
         if until >= end:
             break
         since = until + _MILLI
-    return _tidy(points)
+    return _tidy(points, start, end)
 
 
 def fetch_bybit_ratio(
-    client: httpx.Client, start: datetime, end: datetime, now: datetime
+    transport: Transport, start: datetime, end: datetime, now: datetime
 ) -> list[Point]:
     """Bybit's account ratio of the BTCUSDT perpetual: newest first, older pages by a cursor."""
     points: list[Point] = []
@@ -82,17 +86,17 @@ def fetch_bybit_ratio(
         "endTime": _millis(end),
     }
     for _ in range(MAX_PAGES):
-        body = _get(client, BYBIT_URL, params)
+        body = _get(transport, BYBIT_URL, params)
         page, cursor = _read(partial(_bybit, body))
         points += page
         if not page or not cursor or cursor == params.get("cursor"):
             break
         params = {**params, "cursor": cursor}
-    return _tidy(points)
+    return _tidy(points, start, end)
 
 
 def fetch_volatility(
-    client: httpx.Client, start: datetime, end: datetime, now: datetime
+    transport: Transport, start: datetime, end: datetime, now: datetime
 ) -> list[Point]:
     """Deribit's BTC volatility index: the close of each finished hour, at the hour's end."""
     points: list[Point] = []
@@ -100,7 +104,7 @@ def fetch_volatility(
     since = _millis(start)
     for _ in range(MAX_PAGES):
         body = _get(
-            client,
+            transport,
             DERIBIT_URL,
             {
                 "currency": "BTC",
@@ -114,26 +118,38 @@ def fetch_volatility(
         if older is None or older >= until or older < since:
             break
         until = older
-    return _tidy(points)
+    return _tidy(points, start, end)
 
 
-def _get(client: httpx.Client, url: str, params: dict[str, str | int]) -> Any:
+def _get(transport: Transport, url: str, params: dict[str, str | int]) -> Any:
     try:
-        with client.stream(
-            "GET", url, params=params, headers={"User-Agent": USER_AGENT}, follow_redirects=False
-        ) as response:
-            _check(response.status_code)
-            body = bytearray()
-            for chunk in response.iter_bytes():
-                body += chunk
-                if len(body) > MAX_BYTES:
-                    raise SourceError(ContextSourceError.CHANGED, "the answer is too large")
+        body = asyncio.run(_request(transport, url, params))
+    except TimeoutError as exc:
+        raise SourceError(ContextSourceError.UNREACHABLE, "answer too slow") from exc
     except httpx.HTTPError as exc:
         raise SourceError(ContextSourceError.UNREACHABLE, type(exc).__name__) from exc
     try:
-        return json.loads(bytes(body))
+        return json.loads(body)
     except ValueError as exc:
         raise SourceError(ContextSourceError.CHANGED, "the answer is not JSON") from exc
+
+
+async def _request(transport: Transport, url: str, params: dict[str, str | int]) -> bytes:
+    client = httpx.AsyncClient(
+        transport=transport,
+        timeout=TIMEOUT,
+        follow_redirects=False,
+        headers={"User-Agent": USER_AGENT},
+    )
+    # Leaving the blocks on a timeout closes the connection.
+    async with client, asyncio.timeout(DEADLINE), client.stream("GET", url, params=params) as got:
+        _check(got.status_code)
+        body = bytearray()
+        async for chunk in got.aiter_bytes():
+            body += chunk
+            if len(body) > MAX_BYTES:
+                raise SourceError(ContextSourceError.CHANGED, "the answer is too large")
+        return bytes(body)
 
 
 def _check(status: int) -> None:
@@ -221,6 +237,6 @@ def _millis(at: datetime) -> int:
     return int(at.timestamp() * 1000)
 
 
-def _tidy(points: Iterable[Point]) -> list[Point]:
-    by_time = {p.ts: p for p in points}
+def _tidy(points: Iterable[Point], start: datetime, end: datetime) -> list[Point]:
+    by_time = {p.ts: p for p in points if start <= p.ts <= end}
     return [by_time[ts] for ts in sorted(by_time)]

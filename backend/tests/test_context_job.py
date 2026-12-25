@@ -33,7 +33,8 @@ class Sites:
     def __init__(self) -> None:
         self.asked: list[httpx.Request] = []
         self.status: dict[str, int] = {}
-        self.client = httpx.Client(transport=httpx.MockTransport(self.handle))
+        self.transport = httpx.MockTransport(self.handle)
+        self.bodies: dict[str, bytes] = {}
 
     def hosts(self) -> list[str]:
         return [r.url.host for r in self.asked]
@@ -43,6 +44,8 @@ class Sites:
         host = request.url.host
         if host in self.status:
             return httpx.Response(self.status[host], text="no")
+        if host in self.bodies:
+            return httpx.Response(200, content=self.bodies[host])
         body: Any
         if host == "fapi.binance.com":
             body = [{"longAccount": "0.6", "shortAccount": "0.4", "timestamp": millis(AT)}]
@@ -58,7 +61,7 @@ class Sites:
 def job(store: MemoryMarketStore, sites: Sites, source: str = "binance") -> MarketContextJob:
     settings = AnalysisSettings.from_overrides({"context": {"ratio_source": source}})
     return MarketContextJob(
-        store, client=sites.client, settings=lambda: settings, clock=lambda: NOW
+        store, transport=sites.transport, settings=lambda: settings, clock=lambda: NOW
     )
 
 
@@ -76,8 +79,8 @@ def starts(sites: Sites, host: str) -> list[int]:
 def test_the_first_run_fills_both_series_and_later_ones_overlap_a_day() -> None:
     store, sites = MemoryMarketStore(), Sites()
     job(store, sites).run()
-    assert_one(store.latest(BINANCE), 1.5)
-    assert store.latest(VOLATILITY) == Point(AT, 46.0)
+    assert_one(store.latest(BINANCE, NOW), 1.5)
+    assert store.latest(VOLATILITY, NOW) == Point(AT, 46.0)
     assert starts(sites, "fapi.binance.com")[0] == millis(NOW - timedelta(days=29, hours=23))
     assert starts(sites, "www.deribit.com") == [millis(NOW - timedelta(days=120))]
     sites.asked.clear()
@@ -97,7 +100,7 @@ def test_old_points_are_pruned_in_the_same_run() -> None:
     store, sites = MemoryMarketStore(), Sites()
     store.save(BYBIT, [Point(NOW - timedelta(days=121), 1.0)], NOW)
     job(store, sites).run()
-    assert store.latest(BYBIT) is None
+    assert store.latest(BYBIT, NOW) is None
 
 
 def test_a_refused_exchange_is_never_replaced_by_the_other(
@@ -109,8 +112,8 @@ def test_a_refused_exchange_is_never_replaced_by_the_other(
     out = job(store, sites).run()
     job(store, sites).run()
     assert "api.bybit.com" not in sites.hosts()
-    assert store.latest(BINANCE) is None
-    assert store.latest(BYBIT) is None
+    assert store.latest(BINANCE, NOW) is None
+    assert store.latest(BYBIT, NOW) is None
     failed = out[BINANCE]
     assert isinstance(failed, SourceError)
     assert failed.kind is ContextSourceError.REFUSED
@@ -118,7 +121,7 @@ def test_a_refused_exchange_is_never_replaced_by_the_other(
     assert state is not None
     assert state.error is ContextSourceError.REFUSED
     # The other series is read all the same.
-    assert store.latest(VOLATILITY) is not None
+    assert store.latest(VOLATILITY, NOW) is not None
     # Said once, with what an admin can do.
     loud = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert [r.getMessage() for r in loud] == [
@@ -137,17 +140,17 @@ def test_a_new_kind_of_failure_is_said_again(caplog: pytest.LogCaptureFixture) -
     job(store, sites).run()
     assert len(caplog.records) == 2
     assert "Two sources" not in caplog.records[1].getMessage()
-    assert store.latest(BINANCE) is not None
+    assert store.latest(BINANCE, NOW) is not None
 
 
-def test_an_answer_that_trips_the_reader_leaves_the_other_series() -> None:
+def test_a_missing_page_is_changed_and_leaves_the_other_series() -> None:
     store, sites = MemoryMarketStore(), Sites()
     sites.status["fapi.binance.com"] = 404
     job(store, sites).run()
     state = store.state(BINANCE)
     assert state is not None
     assert state.error is ContextSourceError.CHANGED
-    assert store.latest(VOLATILITY) is not None
+    assert store.latest(VOLATILITY, NOW) is not None
 
 
 def test_switching_the_source_reads_the_other_series_only() -> None:
@@ -157,8 +160,8 @@ def test_switching_the_source_reads_the_other_series_only() -> None:
     job(store, sites, "bybit").run()
     assert "fapi.binance.com" not in sites.hosts()
     assert starts(sites, "api.bybit.com") == [millis(NOW - timedelta(days=29, hours=23))]
-    assert_one(store.latest(BYBIT), 0.64 / 0.36)
-    assert_one(store.latest(BINANCE), 1.5)
+    assert_one(store.latest(BYBIT, NOW), 0.64 / 0.36)
+    assert_one(store.latest(BINANCE, NOW), 1.5)
 
 
 def test_the_worker_reads_hourly_and_at_start() -> None:
@@ -168,11 +171,53 @@ def test_the_worker_reads_hourly_and_at_start() -> None:
         scheduler,
         clock=lambda: NOW,
         store=store,
-        client=sites.client,
+        transport=sites.transport,
         settings=AnalysisSettings,
     )
     jobs = {j.id: j for j in scheduler.get_jobs()}
     assert sorted(jobs) == ["market_context", "market_context_start"]
     assert "minute='4', second='35'" in str(jobs["market_context"].trigger)
     jobs["market_context_start"].func()
-    assert store.latest(BINANCE) is not None
+    assert store.latest(BINANCE, NOW) is not None
+
+
+def test_an_answer_that_trips_the_reader_is_traced_once(caplog: pytest.LogCaptureFixture) -> None:
+    store, sites = MemoryMarketStore(), Sites()
+    caplog.set_level(logging.WARNING, logger="swellchart.market_context.job")
+    # Too deeply nested for the JSON reader: a RecursionError, which no source error covers.
+    sites.bodies["fapi.binance.com"] = b"[" * 200_000
+    job(store, sites).run()
+    job(store, sites).run()
+    state = store.state(BINANCE)
+    assert state is not None
+    assert state.error is ContextSourceError.CHANGED
+    assert [r.exc_info is not None for r in caplog.records] == [True, False]
+    assert store.latest(VOLATILITY, NOW) is not None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"[]",
+        # Seconds in place of milliseconds: 1970.
+        b'[{"longAccount": "0.6", "shortAccount": "0.4", "timestamp": 1798221600}]',
+    ],
+)
+def test_an_answer_without_an_hour_is_changed_not_a_success(body: bytes) -> None:
+    store, sites = MemoryMarketStore(), Sites()
+    store.save_failure(BINANCE, ContextSourceError.REFUSED, NOW - HOUR)
+    sites.bodies["fapi.binance.com"] = body
+    job(store, sites).run()
+    state = store.state(BINANCE)
+    assert state is not None
+    assert state.error is ContextSourceError.CHANGED
+    assert state.read_at is None
+
+
+def test_a_row_stamped_ahead_never_turns_the_range_around() -> None:
+    store, sites = MemoryMarketStore(), Sites()
+    store.save(BINANCE, [Point(NOW + timedelta(days=3), 9.0)], NOW - HOUR)
+    job(store, sites).run()
+    [request] = [r for r in sites.asked if r.url.host == "fapi.binance.com"][:1]
+    assert int(request.url.params["startTime"]) < int(request.url.params["endTime"])
+    assert_one(store.latest(BINANCE, NOW), 1.5)

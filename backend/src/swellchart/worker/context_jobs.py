@@ -7,14 +7,13 @@ import logging
 from collections.abc import Callable
 from datetime import datetime
 
-import httpx
 from apscheduler.schedulers.base import BaseScheduler
 from psycopg import Error as DatabaseError
 
 from swellchart.data.backfill import utcnow
 from swellchart.db import why
 from swellchart.market_context.job import MarketContextJob
-from swellchart.market_context.sources import make_client
+from swellchart.market_context.sources import Transport
 from swellchart.market_context.store import MarketStore, get_market_store
 from swellchart.settings import AnalysisSettings
 from swellchart.worker.jobs import load_analysis_settings
@@ -31,12 +30,12 @@ def add_context_job(
     *,
     clock: Callable[[], datetime] = utcnow,
     store: MarketStore | None = None,
-    client: httpx.Client | None = None,
+    transport: Transport = None,
     settings: Callable[[], AnalysisSettings] = load_analysis_settings,
 ) -> None:
     job = MarketContextJob(
         store or get_market_store(),
-        client=client or make_client(),
+        transport=transport,
         settings=settings,
         clock=clock,
     )

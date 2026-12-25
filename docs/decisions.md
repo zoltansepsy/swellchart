@@ -19,7 +19,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Kept 120 days.** Binance gives 30 days back, so 90 days of the ratio exist only after 90 days of running. The same
   holds after switching to Bybit: its series starts with the last 30 days.
 - **The chart's chip names every word that is not "Normal",** "Calm" too, though only "Crowded" and "Tense" are in the
-  warning colour.
+  warning colour. On Bitcoin charts only, since the readings are Bitcoin's; the release part is on every chart.
+- **Nothing from after now is read.** An answer's hours outside the asked range are dropped, a stored row ahead of the
+  clock is passed over, and an answer with no hour at all is `changed`, not a success (every request covers a day).
+- **30 seconds for one whole request,** headers included, as the news feeds have it.
+- **The app ages the words itself:** over 3 hours old by the server's clock the word goes, also when a refresh fails.
+- **The card keeps to values:** what the two readings count is behind one info button; the row labels name the market
+  and the source.
 - **Not an alert.** Nothing is sent about a reading.
 
 ## 2026-12-25 · The command palette's list loads when it is first opened

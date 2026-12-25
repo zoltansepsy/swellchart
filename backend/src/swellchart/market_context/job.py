@@ -9,7 +9,6 @@ import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-import httpx
 from psycopg import Error as DatabaseError
 
 from swellchart.db import why
@@ -17,6 +16,7 @@ from swellchart.domain import ContextMetric, ContextSource, ContextSourceError
 from swellchart.market_context.model import VOLATILITY, SeriesKey, SourceError, ratio_series
 from swellchart.market_context.sources import (
     Fetch,
+    Transport,
     fetch_binance_ratio,
     fetch_bybit_ratio,
     fetch_volatility,
@@ -48,12 +48,12 @@ class MarketContextJob:
         self,
         store: MarketStore,
         *,
-        client: httpx.Client,
         settings: Callable[[], AnalysisSettings],
         clock: Callable[[], datetime],
+        transport: Transport = None,
     ) -> None:
         self._store = store
-        self._client = client
+        self._transport = transport
         self._settings = settings
         self._clock = clock
 
@@ -71,23 +71,33 @@ class MarketContextJob:
 
     def _read(self, key: SeriesKey, depth: timedelta) -> int | SourceError:
         now = self._clock()
-        latest = self._store.latest(key)
+        # A row stamped ahead of the clock is passed over, so the start is never after the end.
+        latest = self._store.latest(key, now)
         start = now - depth if latest is None else max(now - depth, latest.ts - OVERLAP)
         try:
-            points = FETCHERS[key.source](self._client, start, now, now)
+            points = FETCHERS[key.source](self._transport, start, now, now)
         except SourceError as exc:
             return self._failed(key, exc)
         except Exception as exc:  # an answer that trips the reader
-            log.exception("%s: %s could not be read", _NAMES[key.metric], key.source.value)
-            return self._failed(key, SourceError(ContextSourceError.CHANGED, type(exc).__name__))
+            error = SourceError(ContextSourceError.CHANGED, type(exc).__name__)
+            if self._is_new(key, error):
+                log.exception("%s: %s could not be read", _NAMES[key.metric], key.source.value)
+            return self._failed(key, error)
+        # Every request covers a day at least: an answer without an hour of it is no success.
+        if not points:
+            return self._failed(
+                key, SourceError(ContextSourceError.CHANGED, "no hours in the answer")
+            )
         self._store.save(key, points, self._clock())
         return len(points)
 
-    def _failed(self, key: SeriesKey, error: SourceError) -> SourceError:
+    def _is_new(self, key: SeriesKey, error: SourceError) -> bool:
         before = self._store.state(key)
+        return before is None or before.error is not error.kind
+
+    def _failed(self, key: SeriesKey, error: SourceError) -> SourceError:
         # Once for each new kind of failure, not every hour.
-        new = before is None or before.error is not error.kind
-        level = logging.WARNING if new else logging.DEBUG
+        level = logging.WARNING if self._is_new(key, error) else logging.DEBUG
         name, source = _NAMES[key.metric], key.source.value
         if error.kind is ContextSourceError.REFUSED:
             advice = (

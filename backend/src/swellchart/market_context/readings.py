@@ -50,24 +50,24 @@ class Reading[Word]:
     spread: float | None = None  # the population standard deviation
 
 
-def window(points: Sequence[Point]) -> list[Point]:
-    """The 30 days up to the newest value, oldest first."""
-    if not points:
+def window(points: Sequence[Point], now: datetime) -> list[Point]:
+    """The 30 days up to the newest value that is not after `now`, oldest first."""
+    ordered = sorted(p for p in points if p.ts <= now)
+    if not ordered:
         return []
-    ordered = sorted(points)
     since = ordered[-1].ts - WINDOW
     return [p for p in ordered if p.ts > since]
 
 
-def history(points: Sequence[Point]) -> list[Point]:
+def history(points: Sequence[Point], now: datetime) -> list[Point]:
     """The last value of each 4-hour block of the window."""
-    last = {int(p.ts.timestamp()) // _BLOCK_SECONDS: p for p in window(points)}
+    last = {int(p.ts.timestamp()) // _BLOCK_SECONDS: p for p in window(points, now)}
     return [last[block] for block in sorted(last)]
 
 
 def _measure(points: Sequence[Point], now: datetime) -> Reading[None]:
     """Everything but the word."""
-    held = window(points)
+    held = window(points, now)
     if not held:
         return Reading(missing=Missing.NEVER_READ)
     newest = held[-1]

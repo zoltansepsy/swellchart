@@ -1,8 +1,10 @@
 import { CalendarClock, Gauge } from 'lucide-react'
 
-import { useMarketContext, useReleaseNow } from '@/features/context/api'
+import { useMarketNow, useReleaseNow } from '@/features/context/api'
 import { chipWords } from '@/features/context/readings'
 import { dueReleases, nextPerEvent, RELEASE_SHORT, whenText } from '@/features/context/releases'
+import { baseSymbol } from '@/features/gaps/chart/markets'
+import type { Instrument } from '@/lib/market'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
@@ -27,14 +29,15 @@ function showCard(layout: 'phone' | 'tablet') {
 }
 
 /**
- * In the chart's legend: the market readings that are not normal; then the release that is close or
+ * In the chart's legend: on a Bitcoin chart the market readings that are not normal; then the release that is close or
  * comes within a day, or else that the calendar may be out of date. Nothing when there is neither.
  */
-export function ContextChip() {
+export function ContextChip({ instrument }: { instrument: Instrument }) {
   const { data, now } = useReleaseNow()
-  const { data: market } = useMarketContext()
+  const { data: market } = useMarketNow()
   const layout = useUi((s) => s.layoutMode)
-  const words = market ? chipWords(market) : []
+  // The readings are Bitcoin's: beside another market's price they would read as that market's.
+  const words = market && baseSymbol(instrument.symbol) === 'BTC' ? chipWords(market) : []
   const [due] = data ? dueReleases(data, now) : []
   const next = data ? nextPerEvent(data, now)[0] : undefined
   const release = due ?? (next && Date.parse(next.ts) - now <= DAY ? next : undefined)

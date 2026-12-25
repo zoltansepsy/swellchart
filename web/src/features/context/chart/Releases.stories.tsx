@@ -5,7 +5,7 @@ import { queryKeys } from '@/lib/queryKeys'
 import { useUi } from '@/stores/ui'
 import { candlesState, fixtureBars } from '@/test/candles'
 import { ChartStory } from '@/test/ChartHarness'
-import { resetStores } from '@/test/fixtures'
+import { instruments, resetStores } from '@/test/fixtures'
 import { markedMarketContext } from '@/test/marketContextFixtures'
 import { Providers } from '@/test/Providers'
 import { dueSoonReleases } from '@/test/releaseFixtures'
@@ -29,7 +29,7 @@ function Story({ timeframe, marked }: { timeframe: keyof typeof BARS; marked?: b
         timeframe={timeframe}
         candles={candlesState(BARS[timeframe])}
         overlays={<ReleaseLayer />}
-        legendExtra={[{ owner: 'context', node: <ContextChip /> }]}
+        legendExtra={[{ owner: 'context', node: <ContextChip instrument={instruments[0]!} /> }]}
       />
     </Providers>
   )

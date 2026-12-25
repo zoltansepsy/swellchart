@@ -26,6 +26,21 @@ export const VOLATILITY_WORDS: Record<VolatilityWord, string> = {
   tense: 'Tense',
 }
 
+/** As the server has it (`OLD_AFTER` in market_context/readings.py): change both together. */
+const OLD_AFTER = 3 * 60 * 60_000
+
+function aged<R extends MarketReading<CrowdWord | VolatilityWord>>(reading: R, now: number): R {
+  if (!reading.at || now - Date.parse(reading.at) <= OLD_AFTER) return reading
+  return { ...reading, reading: null, missing: 'old' }
+}
+
+/** The server's answer as of `now`: it gives no word to a value over 3 hours old. */
+export const agedContext = (data: MarketContext, now: number): MarketContext => ({
+  ...data,
+  crowd: aged(data.crowd, now),
+  volatility: aged(data.volatility, now),
+})
+
 /** The words that stand out. Never a bull or bear colour: that would read as a signal. */
 export const isMarked = (word: CrowdWord | VolatilityWord): boolean =>
   word !== 'normal' && word !== 'calm'

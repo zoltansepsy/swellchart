@@ -483,7 +483,7 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 - **Multi-timeframe.** Desktop: a 2 × 2 grid of timeframes with a synced crosshair and the selected scenario tree highlighted in all four. Phone: swipe between timeframes.
 - **Analytics charts.** Survival curves, calibration plots and backtest R-curves use visx or ECharts, styled with the same tokens.
 - **Performance.** Pan and zoom at 60 fps with 50,000 bars loaded; history loads lazily; overlays redraw only when their data changes.
-- **Releases.** A vertical mark at each release on 15m to 1d (see Market context). The legend's chip also names the market readings that are not normal.
+- **Releases.** A vertical mark at each release on 15m to 1d (see Market context). On Bitcoin charts the legend's chip also names the market readings that are not normal.
 
 ### Layout
 
@@ -817,9 +817,9 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 
 - **Long/short ratio:** accounts long for each account short on the BTCUSDT perpetual, from Binance (default) or Bybit, one shared setting. It counts accounts, not money. The two are never mixed in one series, and the app never changes the source by itself.
 - **Volatility:** Deribit's BTC volatility index, the close of each finished hour.
-- **Readings** against the 30 days up to the newest value: the ratio is "crowded long" or "crowded short" from 1.5 standard deviations off their mean, else "normal"; the index is "calm" at or below 0.85 and "tense" at or above 1.15 of their mean, else "normal". Shared settings. No word with fewer than 480 of the 720 hours, or a newest value over 3 hours old.
-- **Failures** keep what is stored and are shown on the card: refused, unreachable or changed.
-- **Shown** on the Context card with a 30-day line, and on the chart's chip when not "Normal". No alert, and no bull or bear colour.
+- **Readings** against the 30 days up to the newest value: the ratio is "crowded long" or "crowded short" from 1.5 standard deviations off their mean, else "normal"; the index is "calm" at or below 0.85 and "tense" at or above 1.15 of their mean, else "normal". Shared settings. No word with fewer than 480 of the 720 hours, or a newest value over 3 hours old, which the app works out again while it is open. No value from after now is read.
+- **Failures** keep what is stored and are shown on the card: refused, unreachable or changed. An answer without an hour of the asked range counts as changed; a request has 30 seconds in all.
+- **Shown** on the Context card with a 30-day line, what they count behind an info button, and on the chip of Bitcoin charts when not "Normal". No alert, and no bull or bear colour.
 - **Kept** 120 days.
 
 **US release calendar:** Federal Reserve statements, CPI and the jobs report.

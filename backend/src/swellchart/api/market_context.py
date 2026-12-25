@@ -63,8 +63,8 @@ class MarketContextOut(BaseModel):
     volatility: VolatilityOut
 
 
-def _points(store: MarketStore, key: SeriesKey) -> list[Point]:
-    latest = store.latest(key)
+def _points(store: MarketStore, key: SeriesKey, now: datetime) -> list[Point]:
+    latest = store.latest(key, now)
     return [] if latest is None else store.points(key, latest.ts - WINDOW)
 
 
@@ -73,8 +73,8 @@ def _error(store: MarketStore, key: SeriesKey) -> ContextSourceError | None:
     return None if state is None else state.error
 
 
-def _history(points: list[Point]) -> list[PointOut]:
-    return [PointOut(ts=p.ts, value=p.value) for p in history(points)]
+def _history(points: list[Point], now: datetime) -> list[PointOut]:
+    return [PointOut(ts=p.ts, value=p.value) for p in history(points, now)]
 
 
 @router.get("/market-context")
@@ -83,7 +83,7 @@ def market_context(
 ) -> MarketContextOut:
     context = AnalysisSettings.from_overrides(settings.load_overrides()).context
     ratio = ratio_series(context.ratio_source)
-    ratios, levels = _points(store, ratio), _points(store, VOLATILITY)
+    ratios, levels = _points(store, ratio, now), _points(store, VOLATILITY, now)
     crowd = crowd_reading(ratios, now, context)
     volatility = volatility_reading(levels, now, context)
     return MarketContextOut(
@@ -97,7 +97,7 @@ def market_context(
             missing=crowd.missing,
             error=_error(store, ratio),
             mean=crowd.mean,
-            history=_history(ratios),
+            history=_history(ratios, now),
         ),
         volatility=VolatilityOut(
             value=volatility.value,
@@ -106,6 +106,6 @@ def market_context(
             missing=volatility.missing,
             error=_error(store, VOLATILITY),
             mean=volatility.mean,
-            history=_history(levels),
+            history=_history(levels, now),
         ),
     )

@@ -1,5 +1,6 @@
-import { render, screen, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ContextCard } from '@/features/context/ContextCard'
 import { HistoryLine } from '@/features/context/HistoryLine'
@@ -28,26 +29,53 @@ const row = (name: string) => screen.getByRole('group', { name })
 describe('market rows', () => {
   it('show value, word, history and what is counted', () => {
     show(quietMarketContext)
-    const crowd = row('Long/short accounts')
+    const crowd = row('BTC long/short accounts · Binance')
     expect(crowd).toHaveTextContent('1.24')
     expect(crowd).toHaveTextContent('Normal')
-    expect(crowd).toHaveTextContent('on Binance. It counts accounts, not money.')
     expect(crowd).toHaveTextContent(/30 days: from .* average 1\.24/)
-    expect(row('Implied volatility')).toHaveTextContent('51.3')
+    expect(row('BTC implied volatility · Deribit')).toHaveTextContent('51.3')
+  })
+
+  it('keep what is counted behind one button', async () => {
+    show(quietMarketContext)
+    expect(screen.queryByText(/counts accounts/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'About the market readings' }))
+    expect(screen.getByText(/on Binance. It counts accounts, not money./)).toBeInTheDocument()
+    expect(screen.getByText(/volatility index/)).toBeInTheDocument()
+  })
+
+  it('drop the word once the value is over 3 hours old, even if no new answer came', () => {
+    vi.useFakeTimers()
+    try {
+      show(markedMarketContext)
+      expect(screen.getByText('Crowded long')).toBeInTheDocument()
+      act(() => void vi.advanceTimersByTime(3 * 60 * 60_000))
+      expect(screen.getByText('Crowded long')).toBeInTheDocument()
+      act(() => void vi.advanceTimersByTime(60_000))
+      expect(screen.queryByText('Crowded long')).toBeNull()
+      expect(screen.queryByText('Tense')).toBeNull()
+      expect(screen.getAllByText(/: not up to date\.$/)).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('mark words with the warning colour only', () => {
     show(markedMarketContext)
-    expect(within(row('Long/short accounts')).getByText('Crowded long')).toHaveClass('text-warning')
-    expect(within(row('Implied volatility')).getByText('Tense')).toHaveClass('text-warning')
+    expect(within(row('BTC long/short accounts · Binance')).getByText('Crowded long')).toHaveClass(
+      'text-warning',
+    )
+    expect(within(row('BTC implied volatility · Deribit')).getByText('Tense')).toHaveClass(
+      'text-warning',
+    )
   })
 
   it('say that an exchange refuses, and what an admin can do', () => {
     show(refusedMarketContext)
-    expect(row('Long/short accounts')).toHaveTextContent(
+    expect(row('BTC long/short accounts · Binance')).toHaveTextContent(
       'Binance refuses this server. An admin can choose the other source in Settings.',
     )
-    expect(row('Implied volatility')).toHaveTextContent('not up to date')
+    expect(row('BTC implied volatility · Deribit')).toHaveTextContent('not up to date')
   })
 
   it('show their place while loading', () => {
