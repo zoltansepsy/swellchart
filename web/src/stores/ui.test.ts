@@ -315,6 +315,8 @@ describe('ui store', () => {
   it('setDrawerTab also opens the drawer', () => {
     get().setDrawerTab('plans')
     expect(get()).toMatchObject({ drawerTab: 'plans', drawerOpen: true })
+    get().setDrawerTab('news')
+    expect(get().drawerTab).toBe('news')
   })
 
   it('toggles the overlays', () => {

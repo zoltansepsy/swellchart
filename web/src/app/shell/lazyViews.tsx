@@ -1,8 +1,8 @@
 import { lazy, Suspense } from 'react'
 
-import { CardSkeleton, TableSkeleton } from '@/components/Skeletons'
+import { CardSkeleton, ListSkeleton, TableSkeleton } from '@/components/Skeletons'
 
-// The gap ledger, the gap inspector and the plan list load with their first use, so they stay out
+// The gap ledger, the gap inspector, the plan list and the news load with their first use, so they stay out
 // of the main bundle. Each brings its own Suspense, so the shell's surfaces need no change.
 
 const LazyLedger = lazy(() =>
@@ -37,6 +37,18 @@ export function PlanListTab() {
   return (
     <Suspense fallback={<TableSkeleton label="trade plans" />}>
       <LazyPlanList />
+    </Suspense>
+  )
+}
+
+const LazyNews = lazy(() =>
+  import('@/features/news/NewsPanel').then((m) => ({ default: m.NewsPanel })),
+)
+
+export function NewsTab() {
+  return (
+    <Suspense fallback={<ListSkeleton label="news" />}>
+      <LazyNews />
     </Suspense>
   )
 }

@@ -115,7 +115,7 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
             <Button
               variant={drawerOpen ? 'secondary' : 'ghost'}
               size="icon-sm"
-              aria-label="Gaps and plans"
+              aria-label="Gaps, plans and news"
               data-panel-toggle="drawer"
               aria-pressed={drawerOpen}
               onClick={() => setDrawerOpen(!drawerOpen)}

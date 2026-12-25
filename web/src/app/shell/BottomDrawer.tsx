@@ -10,8 +10,8 @@ import { cn } from '@/lib/utils'
 import { useUi, type DrawerTab } from '@/stores/ui'
 
 /**
- * Desktop: the gap ledger and the trade plans, sliding up over the chart's bottom edge. Closed by
- * default; the header's "Gaps and plans" button opens it.
+ * Desktop: the gap ledger, the trade plans and the news, sliding up over the chart's bottom edge. Closed by
+ * default; the header's "Gaps, plans and news" button opens it.
  */
 export function BottomDrawer() {
   const open = useUi((s) => s.drawerOpen)
@@ -26,7 +26,7 @@ export function BottomDrawer() {
       {open && (
         <motion.section
           ref={ref}
-          aria-label="Gaps and plans"
+          aria-label="Gaps, plans and news"
           // Beside the copilot, so neither covers the other.
           className={cn(
             'absolute bottom-0 left-0 z-30 flex flex-col border-t bg-card',

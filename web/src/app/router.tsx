@@ -32,6 +32,10 @@ export const appScreens: RouteObject[] = [
     }),
   },
   {
+    path: 'news',
+    lazy: async () => ({ Component: (await import('@/features/news/NewsScreen')).NewsScreen }),
+  },
+  {
     path: 'backtests',
     lazy: async () => ({
       Component: (await import('@/features/backtests/BacktestsScreen')).BacktestsScreen,
