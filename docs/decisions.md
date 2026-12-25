@@ -21,6 +21,29 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **For the keyboard a button,** seen when it has the focus, lists the marks in view: a mark is drawn on a canvas.
 - **Single live chart only,** on by default; not the grid or replay. Neutral colours, no word on price.
 
+## 2026-12-25 · The command palette's list loads when it is first opened
+
+- **Why:** the entry script was at 297 kB of its 300 kB budget. It is 289 kB now.
+- **The dialog, the Ctrl/⌘ K listener and the search text stay in the entry** (`CommandPaletteHost`), so the palette
+  opens at once, holds the focus and keeps what is typed while cmdk and the list load. `CommandDialog` moved to
+  `ui/command-dialog.tsx`, apart from cmdk.
+- **A failed load shows the reload offer in the dialog,** as the copilot panel does.
+- **When the list arrives** the caret moves to the end of the text and an unfinished input-method composition is kept as
+  typed; accepted, because it is one short load per page visit.
+- **No prefetch:** the app has no idle-time loading, and one was not added for this.
+- **Changes the loading work of UI·10,** where the palette on first use did not meet the speed rule; this is for the
+  size budget, which is unchanged.
+
+## 2026-12-25 · CI reserves the local database's ports and retries its start (#111)
+
+- **Why:** the `e2e` job failed before any test with "address already in use" on 54322. The ports of
+  `supabase/config.jsonc` lie in Linux's ephemeral range, so an outgoing connection of the runner can take one. This is
+  the likely cause; the log does not name the holder.
+- **What:** every job that starts the local database uses `.github/scripts/start-local-database.sh`, which reserves
+  54320-54329 on the runner and tries three times, printing the sockets on those ports after each failure.
+- **Not chosen:** other port numbers, which would change every developer's setup. A port added outside the range must be
+  added to the script.
+
 ## 2026-12-25 · News headlines, part 1b: showing them (#114)
 
 - **A drawer tab and `/news`, no header item:** the header is full at 1280 px. The drawer (now "Gaps, plans and news") leads
