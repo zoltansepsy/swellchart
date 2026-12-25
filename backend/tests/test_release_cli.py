@@ -1,0 +1,83 @@
+"""`swellchart-data releases`."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import httpx
+import pytest
+
+from swellchart.data_cli import main
+from swellchart.domain import ReleaseEvent
+from swellchart.releases.cli import ReleasesCliDeps
+from swellchart.releases.fetch import SOURCES
+from swellchart.releases.store import MemoryReleaseStore
+from tests.test_release_jobs import CPI, FIXTURES, NOW, Clock, Sites
+
+
+class Cli:
+    def __init__(self) -> None:
+        self.store = MemoryReleaseStore()
+        self.sites = Sites()
+
+        def client() -> httpx.Client:  # each command closes its own
+            return httpx.Client(transport=httpx.MockTransport(self.sites.handle))
+
+        self.deps = ReleasesCliDeps(self.store, client, None, Clock())
+
+    def __call__(self, *argv: str) -> int:
+        return main(["releases", *argv], releases_deps=lambda: self.deps)
+
+
+def test_load_a_saved_page(capsys: pytest.CaptureFixture[str]) -> None:
+    cli = Cli()
+    assert cli("load", "cpi", str(FIXTURES / "cpi.html")) == 0
+    out = capsys.readouterr().out
+    assert "cpi: 4 added, 0 removed" in out
+    assert "added 2027-01-13 08:30 New York (2027-01-13 13:30 UTC)" in out
+    assert len(cli.store.releases(NOW)) == 4
+    assert cli.store.sources()[CPI].read_at == NOW
+
+
+def test_load_pasted_text_from_stdin(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = (
+        b"Consumer Price Index\nJan. 13, 2027 08:30 AM\nFeb. 10, 2027 08:30 AM\n"
+        b"Mar. 10, 2027 08:30 AM\n"
+    )
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(text)))
+    assert Cli()("load", "cpi", "-") == 0
+    assert "3 added" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "content", [b"Access Denied", b"x" * 2_000_001, None], ids=["wrong", "large", "missing"]
+)
+def test_a_file_that_cannot_be_loaded(
+    content: bytes | None, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli = Cli()
+    path = tmp_path / "page.html"
+    if content is not None:
+        path.write_bytes(content)
+    assert cli("load", "cpi", str(path)) == 1
+    assert capsys.readouterr().err.count("\n") == 1
+    assert cli.store.sources() == {}
+
+
+def test_read_and_status(capsys: pytest.CaptureFixture[str]) -> None:
+    cli = Cli()
+    assert cli("status") == 0
+    assert "never tried" in capsys.readouterr().out
+    cli.sites.refusing = {SOURCES[1].url}
+    assert cli("read") == 1
+    assert "cpi could not be read (refused: HTTP 403)" in capsys.readouterr().err
+    assert cli("read", ReleaseEvent.FOMC_STATEMENT.value) == 0
+    capsys.readouterr()
+    assert cli("status") == 0
+    out = capsys.readouterr().out
+    assert "last try: 2026-12-25 12:00 UTC, refused" in out
+    assert "next: 2027-01-27 14:00 New York (2027-01-27 19:00 UTC)" in out
+    assert "no coming date is stored" in out
