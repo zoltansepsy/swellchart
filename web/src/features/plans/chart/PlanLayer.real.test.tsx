@@ -1,4 +1,5 @@
 import { act, render } from '@testing-library/react'
+import type { Logical } from 'lightweight-charts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createChartStore } from '@/features/chart/chartStore'
@@ -8,12 +9,15 @@ import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/
 import { PriceTagLayer } from '@/features/chart/overlays/priceTags'
 import { PlanLayer } from '@/features/plans/chart/PlanLayer'
 import { PlanPrimitive } from '@/features/plans/chart/PlanPrimitive'
+import type { Timeframe } from '@/lib/contract'
 import type { Instrument } from '@/lib/market'
+import type { Plan } from '@/lib/plans'
 import { useUi } from '@/stores/ui'
 import { fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
 import { planFromBars, seedPlanQueries } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
+import { drawnBy } from '@/test/realChart'
 
 // The layer on the real Lightweight Charts in jsdom (a stub 2D context), as controller.real.test.ts.
 function stubCanvas() {
@@ -56,21 +60,29 @@ let cleanup = () => {}
 type ClickHandler = Parameters<ChartController['chart']['subscribeClick']>[0]
 type ClickParam = Parameters<ClickHandler>[0]
 
-function mount(instrument: Instrument = PERP) {
+function mount(
+  instrument: Instrument = PERP,
+  {
+    shown = plan,
+    tf = '1h',
+    data = bars,
+  }: { shown?: Plan; tf?: Timeframe; data?: typeof bars } = {},
+) {
   const store = createChartStore()
   const container = document.createElement('div')
   Object.defineProperty(container, 'clientWidth', { value: 800 })
   Object.defineProperty(container, 'clientHeight', { value: 600 })
+  container.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600)
   document.body.append(container)
   const controller = new ChartController({
     container,
     colors,
-    config: { decimals: 1, tickSize: 0.1, timeframe: '1h' },
+    config: { decimals: 1, tickSize: 0.1, timeframe: tf },
     store,
     onNearStart: vi.fn(),
     onAnnounce: vi.fn(),
   })
-  controller.setData(`${instrument.key}|1h`, bars, [])
+  controller.setData(`${instrument.key}|${tf}`, data, [])
   store.setState({ ready: true })
   // jsdom has no layout, so the chart reports no visible range: one far from the plan's bar.
   vi.spyOn(controller.chart.timeScale(), 'getVisibleLogicalRange').mockReturnValue({
@@ -89,7 +101,7 @@ function mount(instrument: Instrument = PERP) {
     candles: controller.candles,
     colors,
     decimals: 1,
-    timeframe: '1h',
+    timeframe: tf,
     store,
     readoutSlots: controller.readoutSlots,
     summaryLines: controller.summaryLines,
@@ -97,7 +109,7 @@ function mount(instrument: Instrument = PERP) {
     timeToX: (t) => controller.timeToX(t),
   }
   const view = render(
-    <Providers seed={(c) => seedPlanQueries(c, { plans: [plan] })}>
+    <Providers seed={(c) => seedPlanQueries(c, { plans: [shown] })}>
       <ChartContext.Provider value={value}>
         <PlanLayer instrument={instrument} />
       </ChartContext.Provider>
@@ -235,6 +247,39 @@ describe('PlanLayer on the real library', () => {
     act(() => m.controller.setData('BTCUSDT@bybit-perp|1h', bars.slice(), []))
     flush()
     expect(m.scroll).toHaveBeenCalledTimes(scrolls)
+  })
+
+  it.each([
+    ['an open plan', 'proposed' as const],
+    ['a dismissed plan', 'dismissed' as const],
+  ])('draws %s made between two bars of a higher timeframe between them', (_, status) => {
+    const fourHourly = fixtureBars({ count: 300, tf: '4h' })
+    // An hour into the 250th 4h bar, ending two hours into the 270th.
+    const from = fourHourly[250]!.time + 3600
+    const to = fourHourly[270]!.time + 7200
+    const iso = (t: number) => new Date(t * 1000).toISOString()
+    const shown = planFromBars(fourHourly, '1h', {
+      status,
+      as_of: iso(from),
+      expires_at: iso(to),
+      status_changed_at: status === 'dismissed' ? iso(to) : null,
+    })
+    const m = mount(PERP, { shown, tf: '4h', data: fourHourly })
+    select()
+    const scale = m.controller.chart.timeScale()
+    const at = (i: number) => scale.logicalToCoordinate(i as Logical)!
+    const x1 = Math.round(at(250) + 0.25 * (at(251) - at(250)))
+    const x2 = at(270) + 0.5 * (at(271) - at(270))
+    const primitive = m.attach.mock.calls.find(([p]) => p instanceof PlanPrimitive)![0]
+    const calls = drawnBy(primitive)
+    // The entry, stop and liquidation lines run from the one time to the other.
+    const ends = (name: string) => calls.filter((c) => c[0] === name).map((c) => c[1])
+    expect(ends('moveTo')).toEqual([x1, x1, x1])
+    expect(ends('lineTo')).toEqual([Math.round(x2), Math.round(x2), Math.round(x2)])
+    // And so do the target bands: fill, then the two edges.
+    const bands = calls.filter((c) => c[0] === 'fillRect' && c[1] === x1)
+    expect(bands.length).toBeGreaterThanOrEqual(3)
+    for (const band of bands) expect(Math.abs(band[3]! - (x2 - x1))).toBeLessThanOrEqual(1)
   })
 
   it('draws nothing on another market', () => {

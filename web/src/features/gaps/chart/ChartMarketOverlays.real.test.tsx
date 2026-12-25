@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { act, render } from '@testing-library/react'
-import type { UTCTimestamp } from 'lightweight-charts'
+import type { Logical, UTCTimestamp } from 'lightweight-charts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createChartStore } from '@/features/chart/chartStore'
@@ -23,6 +23,7 @@ import { fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
 import { chartGapFixtures, fixtureGap, gapPage, seedGapQueries } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
+import { drawnBy } from '@/test/realChart'
 
 // The market overlays on the real Lightweight Charts in jsdom (a stub 2D context), the way
 // controller.real.test.ts runs the controller.
@@ -93,6 +94,7 @@ function mount(
   const container = document.createElement('div')
   Object.defineProperty(container, 'clientWidth', { value: 800 })
   Object.defineProperty(container, 'clientHeight', { value: 600 })
+  container.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600)
   document.body.append(container)
   const controller = new ChartController({
     container,
@@ -234,6 +236,35 @@ describe('the selected gap', () => {
     })
     expect(bandsOf(spy).map((b) => b.id)).toContain('gap:555')
     expect(sel).toHaveBeenLastCalledWith('gap:555')
+    m.unmount()
+  })
+
+  it('starts between the neighbouring bars when its own bar is missing', () => {
+    const gone = bars.length - 20
+    const gap = fixtureGap({
+      id: 557,
+      tier: 'minor',
+      kind: 'maintenance',
+      formed_at: new Date(bars[gone]!.time * 1000).toISOString(),
+    })
+    const spy = vi.spyOn(GapBandPrimitive.prototype, 'setBands')
+    const m = mount({
+      data: bars.filter((_, i) => i !== gone),
+      seed: (c) => {
+        seedList(c, [])
+        selectGap(c, gap)
+      },
+    })
+    const call = spy.mock.calls.findIndex(([b]) => b.some((band) => band.id === 'gap:557'))
+    const primitive = spy.mock.contexts[call] as GapBandPrimitive
+    const scale = m.controller.chart.timeScale()
+    const at = (i: number) => scale.logicalToCoordinate(i as Logical)!
+    const x = Math.round((at(gone - 1) + at(gone)) / 2)
+    const lefts = drawnBy(primitive)
+      .filter((c) => c[0] === 'rect' || c[0] === 'fillRect')
+      .map((c) => c[1])
+    expect(lefts).toContain(x)
+    expect(lefts).not.toContain(0)
     m.unmount()
   })
 

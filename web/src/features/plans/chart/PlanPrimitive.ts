@@ -10,6 +10,7 @@ import type {
 
 import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
+import { logicalToX } from '@/features/chart/logicalToX'
 import type { PlanDrawing } from '@/features/plans/chart/drawing'
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
@@ -115,7 +116,7 @@ export class PlanPrimitive implements ISeriesPrimitive {
     this.paneWidth = time.width()
     const toX = (t: number) => {
       const logical = this.timeToLogical(t)
-      return logical === null ? null : time.logicalToCoordinate(logical)
+      return logical === null ? null : logicalToX(time, logical)
     }
     this.x1 = toX(drawing.from) ?? 0
     this.x2 = drawing.to === null ? this.paneWidth : (toX(drawing.to) ?? this.paneWidth)

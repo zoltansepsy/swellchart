@@ -10,6 +10,7 @@ import type {
 import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import { onFontsLoaded } from '@/features/chart/fonts'
+import { logicalToX } from '@/features/chart/logicalToX'
 import type { CountDraw, LiveEnd, ScenarioDrawing } from '@/features/scenarios/chart/drawing'
 import { pctFrom } from '@/features/scenarios/format'
 import { formatPct } from '@/lib/format'
@@ -178,7 +179,7 @@ export class WavePrimitive implements ISeriesPrimitive {
     const toX = (t: number) => {
       const logical = this.opts.timeToLogical(t)
       if (logical === null) return NaN
-      return time.logicalToCoordinate(logical) ?? NaN
+      return logicalToX(time, logical) ?? NaN
     }
     const toY = (p: number) => series.priceToCoordinate(p) ?? NaN
 

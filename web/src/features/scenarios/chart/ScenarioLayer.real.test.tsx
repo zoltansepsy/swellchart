@@ -1,5 +1,5 @@
 import { act, render } from '@testing-library/react'
-import type { UTCTimestamp } from 'lightweight-charts'
+import type { Logical, UTCTimestamp } from 'lightweight-charts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Bar } from '@/features/chart/candles'
@@ -10,6 +10,7 @@ import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { WavePrimitive } from '@/features/scenarios/chart/WavePrimitive'
 import { Providers } from '@/test/Providers'
+import { drawnBy } from '@/test/realChart'
 import { fixtureBars } from '@/test/candles'
 import { resetStores } from '@/test/fixtures'
 import { fixtureScenarios } from '@/test/scenarioFixtures'
@@ -55,11 +56,12 @@ let controller: ChartController
 let container: HTMLElement
 
 /** Builds the chart, lets `before` hook into it, then renders the layer inside its context. */
-function mount(before?: (c: ChartController) => void) {
+function mount(before?: (c: ChartController) => void, data = bars) {
   const store = createChartStore()
   container = document.createElement('div')
   Object.defineProperty(container, 'clientWidth', { value: 800 })
   Object.defineProperty(container, 'clientHeight', { value: 600 })
+  container.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600)
   document.body.append(container)
   controller = new ChartController({
     container,
@@ -69,7 +71,7 @@ function mount(before?: (c: ChartController) => void) {
     onNearStart: vi.fn(),
     onAnnounce: vi.fn(),
   })
-  controller.setData('k', bars, [])
+  controller.setData('k', data, [])
   before?.(controller)
   const value: ChartContextValue = {
     controller,
@@ -132,6 +134,26 @@ describe('ScenarioLayer on the real library', () => {
       kind: 'scenario',
       id: scenarios[1]!.scenario_id,
     })
+  })
+
+  it('draws a point whose bar is missing between its neighbours', () => {
+    const time = Date.parse(highlighted.waves[0]!.end.ts!) / 1000
+    const gone = bars.findIndex((b) => b.time === time)
+    expect(gone).toBeGreaterThan(0)
+    const attached = vi.spyOn(WavePrimitive.prototype, 'attached')
+    mount(
+      undefined,
+      bars.filter((_, i) => i !== gone),
+    )
+    const primitive = attached.mock.contexts[0] as WavePrimitive
+    const scale = controller.chart.timeScale()
+    const at = (i: number) => scale.logicalToCoordinate(i as Logical)!
+    const x = (at(gone - 1) + at(gone)) / 2
+    const xs = drawnBy(primitive)
+      .filter((c) => c[0] === 'moveTo' || c[0] === 'lineTo')
+      .map((c) => c[1]!)
+    expect(xs.some((drawn) => Math.abs(drawn - x) < 0.001)).toBe(true)
+    expect(xs).not.toContain(0)
   })
 
   it('moves the live end when a tick makes a new extreme', () => {
