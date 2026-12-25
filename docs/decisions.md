@@ -3,6 +3,80 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · News headlines, part 1: collecting (#114)
+
+- **Context, never a signal.** Headlines change no count, plan, likelihood or backtest, and carry no good or bad label.
+- **Stored:** headline, source, link, times and at most 300 characters of the summary the feed itself gives. Never article text.
+  Every headline is kept, also those the rules call not relevant, so that better rules can be tried on them later.
+- **Sources,** each free, offered as a feed, and there for a reason: CoinDesk (main crypto news; it offers its feed for
+  headlines with links), The Defiant (hacks, Ether, ETFs; its terms allow headlines and links with attribution), the Federal
+  Reserve (statements and minutes), the BEA (PCE inflation, GDP), the SEC and the CFTC (official rules), Coinbase's status
+  page (outages of the largest US exchange). The SEC asks automated tools to keep requests few and does not let unclassified
+  bots crawl its site; reading the one feed it publishes, every ten minutes, is not crawling, and a refusal is respected.
+- **Rule for a source:** its terms must allow this use, or it stays out. A site that refuses automated clients is left alone:
+  no other User-Agent, no mirror, no scraping.
+- **Looked at and left out.** Terms do not allow it: Cointelegraph, The Block, Decrypt, Bitcoin Magazine, BeInCrypto,
+  CryptoPotato, Protos, CNBC. Terms unclear, so out until the provider agrees: investingLive (US data within seconds, the
+  most useful of these), Tree News (no terms found; mostly posts from X and other sites' headlines, and social media is not
+  wanted here), FXStreet. Refuses automated clients: CryptoSlate, the BLS. Not useful: Blockworks (its feed stopped in
+  January 2026), DL News (gaps of up to two weeks), Crypto Briefing (feed being retired), Bybit's announcements (nearly all
+  promotions), Binance and the US Treasury (no working feed found).
+- **Known gap:** no source gives CPI and jobs figures within seconds.
+- **Three times.** `published_at` is what the feed says, in UTC, never corrected. `received_at` is when the worker had read
+  the answer, set once. `seen_after` is the read before: the headline appeared in our copy of the feed between the two. A
+  site's cache can add minutes to that. When in doubt, a time is stored as unknown and a row as not live.
+- **A time is read only when it is certain,** and only with its zone written out: an offset (`±hhmm`, `±hh:mm`, also
+  `-0000`), `Z`, `GMT`, `UTC`, `UT` and the US zone names. Anything else (no zone, `CET`, `GMT+2`, a zone in brackets, a
+  date without a clock time, a two-digit year, a weekday that is not the date's) is stored as no time. A zone is taken as
+  written, so `EST` in July is five hours behind UTC.
+- **`live` means seen as it came out.** It is true only when the good read before was at most three polling intervals
+  earlier (15 minutes for most sources, 30 for the SEC, 90 for the CFTC), and, for a first version with a time, when that
+  time is less than an hour before the read before. **Guaranteed:** a first read of a source is never live; nor is what is
+  found after a longer pause; a live first version with a time was published less than an hour plus three intervals before
+  it was received. **Not guaranteed:** an item without a time is live when it was only missing from our previous copy,
+  however old it is; an edit has no time of its own, so a change made during an outage is live if the first answer after
+  it still shows the old title; a stale or different copy (a cache, a second worker) can make something that recent, or
+  such an edit, look new. An item that a publisher adds late or back-dates is not live. A version 1 that is not live is
+  listed at its published time (never later than `received_at`); a later version is listed when it was received. Only live
+  rows get a mark, alert or brief line, and a study should use them only.
+- **An answer received before the last saved read is not stored,** so that a second worker during a deploy cannot save an
+  older copy as an edit. `read_at` never goes back. A clock that is set back stores nothing until it has caught up.
+- **An edited headline is a new version beside the first,** compared with the latest one, so A, B, A is three versions. At
+  most 20 per item (a site serving two cached copies in turn stops there, logged once). Only a changed title counts. An edit
+  seen between two normal reads is live however old the article is, with its own `received_at`; `version` tells edits apart.
+- **What is received is frozen, what is derived is not.** The database refuses a change to source, key, version, title,
+  summary, link, the three times, `live` and `listed_at`. `about` and `topic` may be recomputed:
+  `swellchart-data news relabel` applies today's rules to the stored labels, in batches, and `--dry-run` shows them first.
+- **No grouping across sources, on purpose.** Each item of each source, with its versions, is one entry. With two
+  commercial sources there is little to group, and a wrong join does harm: it puts later, even opposite, news under an
+  earlier headline, and rules on shared title words kept joining different stories. Grouping can be added later as a
+  layer computed from what is stored; nothing has to be collected differently for it.
+- **Relevance and topic** come from the word lists in `news/topics.py`, on the title alone. Every Coinbase status incident
+  is a hack or outage about crypto; announced maintenance is listed under exchanges, and counts only when it names the
+  exchange itself or its trading. US releases (CPI, PPI, core PCE, payrolls) count without "US" unless another country is
+  named, as does what names the Fed chair. CPI and PPI also do not count before a few words that make them a company's
+  name. The Fed's contests, education and staff news do not count. Starting values.
+- **No new dependency:** the standard library's XML parser, with every document type and entity declaration refused.
+- **A description over 600 characters from a commercial site is not stored,** not even cut: it may be the article. The
+  same when it reaches the 20,000 raw characters that are read of a field.
+- **Items left out** (no title, or no link of the source's own) are counted in the log, as a warning when the share changes and is over a
+  third of the feed.
+- **CSV export** puts an apostrophe before a text a spreadsheet would run as a formula; Parquet keeps the exact text.
+- **Links** must be plain http(s) on the source's own site, with a host name in ASCII (a browser may read other characters
+  as another host).
+- **Reading:** every 5 to 30 minutes, conditional requests, 20 seconds and 2 MB at most, redirects not followed, a
+  User-Agent that says nothing about who runs it. The 20 seconds cover the whole request, headers included, except the name lookup,
+  which only the system resolver limits. After a failure the wait doubles, up to an hour, or a day when refused; after a database error the job keeps that wait in memory.
+- **A silent source is shown in the app** (part 1b; `GET /news` and `news status` say it now) when nothing new came for
+  2 days (crypto sites), 10 (Coinbase status), 14 (SEC), 21 (Fed, CFTC) or 35 (BEA), or when it could not be read for an
+  hour (longer for a source read rarely: three of its intervals). The numbers come from the gaps seen in each feed.
+- **Size:** about 65 headlines a day, 26,000 rows and under 30 MB a year with indexes (an estimate). Kept without an end date.
+- **Sources and rules are code, not settings:** a shared setting is stored with each backtest and needs a new backtest
+  service.
+- **Test feeds are written by hand** in the shape of the real ones, with invented headlines.
+- **Deploy order:** the migration before or right after the worker. Until then the job logs an error each minute, asks no
+  site and stores nothing.
+
 ## 2026-12-25 · Road maps, part 2: Telegram alerts (#105)
 
 - **Three alert types, one switch** (`alerts.road_map`, on by default): zone reached, stage done (the last stage says

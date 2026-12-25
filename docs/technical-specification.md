@@ -90,6 +90,7 @@ Store 1-minute candles as the base and derive every higher timeframe from them, 
 | Long BTC history for high-degree counts | Bitstamp daily through `ccxt` | Back to 2011, needed for cycle-degree counts. |
 | Live crypto prices | Exchange WebSocket through `ccxt` | Drives plan triggers and alerts. |
 | Live CME prices | Databento live if subscribed; otherwise poll the historical API every 15 minutes | Gap fills do not need sub-minute latency. |
+| News headlines (after v1) | Free RSS and Atom feeds: CoinDesk, The Defiant, Federal Reserve, BEA, SEC, CFTC, Coinbase status | Headline, link, times and the feed's own short summary. Context only (see News). |
 
 ### Storage
 
@@ -129,6 +130,8 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `user_watchlist` | user\_id, instrument\_id: which analysed instruments a user follows |
 | `private.app_user` | user\_id (a Supabase Auth user), role (admin, trader), display\_name, must\_change\_password, one\_time\_password\_digest |
 | `road_map` | id, user\_id, instrument\_id, name, reversal, revision, status (active, done, cancelled), active stage and its progress, evaluated\_through (see Road maps) |
+| `news_headline` | source, item\_key, version, title, summary, link, published\_at, received\_at, seen\_after, live, listed\_at (all frozen); about, topic (derived) |
+| `news_source` | source, tried\_at, read\_at, next\_try\_at, error, failures, etag, last\_modified |
 | `road_map_stage` | road\_map\_id, user\_id, number, direction, zone low and high, window dates, note, typed cancel levels, entered\_at, extreme, done\_at, done\_by |
 | event | id, ts, type (scenario, gap, plan, alert, health, road\_map), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
 
@@ -558,6 +561,7 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET, POST | `/road-maps` | The signed-in user's road maps with their state; write down a new one |
 | GET, PUT, DELETE | `/road-maps/{id}` | Read one; edit it (with the revision it was read at) or remove it |
 | PUT | `/road-maps/{id}/stage` | Mark a stage done, step back or follow again: names the stage to be active |
+| GET | `/news` | Stored headlines, one entry per feed item, by topic and source, with each source's state |
 | GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
 | PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |
 | GET | `/me` | The signed-in member: role, and whether the one-time password is still to be replaced |
@@ -591,7 +595,7 @@ Roles are stored in `private.app_user`, which is also the list of members: a Sup
 
 | Shared: one copy for everyone | Personal: one user's, nobody else sees it |
 | --- | --- |
-| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, the analysis settings (admin, including the copilot's daily message cap), backtest calibration | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; road maps; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
+| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, news headlines, the analysis settings (admin, including the copilot's daily message cap), backtest calibration | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; road maps; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
 
 Personal settings and shared settings are separate models (`UserSettings` and `AnalysisSettings`) with no key in common, so a user's change can never alter the analysis another user sees.
 
@@ -759,6 +763,21 @@ A road map is a user's own big-picture scenario on one instrument: up to 12 stag
 
 A comparison with the engine's counts is not built yet.
 
+## News (after v1)
+
+Headlines on crypto and US macro, stored with the minute they reached the app. **Context, never a signal:** they change no count, plan, likelihood or backtest, and get no good or bad label.
+
+- **Sources:** free feeds only, offered for this kind of reading (see Sources). Sources and rules are code. Never article text, scraping, paid sources or social media. A site that refuses is left alone.
+- **Reading:** a worker job every minute asks the feeds that are due (5 to 30 minutes), with conditional requests, a size and time limit and no redirects. One source that fails or changes its format does not stop the others.
+- **Input is untrusted:** XML with a document type or entity is refused; titles and summaries become plain text of at most 300 characters; a commercial site's description over 600 is dropped; links must be http(s) on the source's own site.
+- **Times:** `published_at` as the feed gives it, empty unless certain and with its zone; `received_at` set once and never changed; `seen_after`, the read before. A row is `live` only when the source was read within the last three intervals (not a first read, not after an outage) and, for a first version with a time, when that time is less than an hour before that read.
+- **Versions:** an edited title is a new row beside the first, at most 20. One item of one source is one entry. The same news from several sources is not grouped, on purpose: there is little to group and a wrong join does harm. It can be added later, computed from what is stored.
+- **Labels:** what it is about (Bitcoin, Ether, crypto, US macro; none: stored, not shown) and a topic (hack or outage, ETF, regulation, macro, exchange, other), from word lists on the title.
+- **Health:** a source that was not read for an hour (or three intervals), or has had nothing new for longer than its usual pause, is reported as such.
+- **Export:** `swellchart-data news export` writes every stored version with all its times; `news relabel` recomputes labels only.
+
+A news panel, marks on the chart, the daily brief and alerts are not built yet (#114).
+
 ## Milestones
 
 Build in this order. Each milestone ends with a demo to the owner and its tests passing; do not start the wave engine (M4) until data, gaps and swings (M1–M3) are solid.
@@ -817,6 +836,7 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | Copilot messages per user per day | Shared | 100 |  |
 | Alert time zone / quiet hours | Personal | UTC / off |  |
 | 1m bars kept in Postgres | Shared | 90 days | Older 1m history lives in Parquet |
+| News sources and their rules | Shared | Seven feeds, read every 5 to 30 minutes | Code, not settings |
 
 ### Open questions for the owner
 

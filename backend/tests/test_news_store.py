@@ -1,0 +1,233 @@
+"""The news stores, the same cases on the memory one and (test_news_store_pg.py) on Postgres."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+
+from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
+from swellchart.news.intake import MAX_VERSIONS
+from swellchart.news.model import FeedItem, Labels, Row
+from swellchart.news.store import MemoryNewsStore, NewsStore
+from tests.news_fakes import NOW, item
+
+CD, DF, SEC = NewsSource.COINDESK, NewsSource.DEFIANT, NewsSource.SEC
+MINUTE, HOUR = timedelta(minutes=1), timedelta(hours=1)
+
+
+def save(
+    store: NewsStore, source: NewsSource, *items: FeedItem, after: timedelta = timedelta()
+) -> int:
+    at = NOW + after
+    return store.save_read(
+        source,
+        items,
+        received_at=at,
+        etag='"e1"',
+        last_modified="Fri, 25 Dec 2026 12:00:00 GMT",
+        next_try_at=at + 5 * MINUTE,
+    )
+
+
+def everything(store: NewsStore) -> list[Row]:
+    return store.rows(None, None)
+
+
+def check_received_at_never_changes(store: NewsStore) -> None:
+    assert save(store, CD, item("a", "Bitcoin one")) == 1
+    [first] = everything(store)
+    assert (first.received_at, first.seen_after, first.live) == (NOW, None, False)
+    assert save(store, CD, item("a", "Bitcoin one"), after=HOUR) == 0
+    assert save(store, CD, item("a", "Bitcoin two"), after=2 * HOUR) == 1
+    store.save_unchanged(CD, at=NOW + 3 * HOUR, next_try_at=NOW + 4 * HOUR)
+    store.save_failure(
+        CD, ContextSourceError.REFUSED, "HTTP 403", at=NOW + 5 * HOUR, next_try_at=NOW + 6 * HOUR
+    )
+    kept, edited = everything(store)
+    assert kept == first
+    assert (edited.version, edited.received_at, edited.listed_at) == (2, *[NOW + 2 * HOUR] * 2)
+    assert edited.seen_after == NOW + HOUR
+
+
+def check_a_later_read_is_live(store: NewsStore) -> None:
+    save(store, CD, item("a"))
+    at = NOW + 5 * MINUTE
+    save(store, CD, item("a"), item("b", "Bitcoin other", published=at), after=5 * MINUTE)
+    b = everything(store)[1]
+    assert (b.live, b.seen_after, b.listed_at, b.published_at) == (True, NOW, at, at)
+    assert store.newest() == {CD: at}
+
+
+def check_states(store: NewsStore) -> None:
+    assert store.states() == {}
+    store.save_failure(
+        CD, ContextSourceError.UNREACHABLE, "ConnectTimeout", at=NOW, next_try_at=NOW + MINUTE
+    )
+    state = store.states()[CD]
+    assert (state.read_at, state.failures, state.etag) == (None, 1, None)
+    save(store, CD, item("a"), after=HOUR)
+    state = store.states()[CD]
+    assert (state.error, state.error_note, state.failures, state.etag) == (None, None, 0, '"e1"')
+    for n in (1, 2):
+        store.save_failure(
+            CD, ContextSourceError.CHANGED, "HTTP 404", at=NOW + 2 * HOUR, next_try_at=NOW
+        )
+        assert store.states()[CD].failures == n
+    state = store.states()[CD]
+    assert (state.read_at, state.etag, state.last_modified) == (
+        NOW + HOUR,
+        '"e1"',
+        "Fri, 25 Dec 2026 12:00:00 GMT",
+    )
+    assert (state.error, state.error_note, state.tried_at) == (
+        ContextSourceError.CHANGED,
+        "HTTP 404",
+        NOW + 2 * HOUR,
+    )
+    store.save_unchanged(CD, at=NOW + 3 * HOUR, next_try_at=NOW + 4 * HOUR)
+    state = store.states()[CD]
+    assert (state.read_at, state.failures, state.error, state.etag) == (
+        NOW + 3 * HOUR,
+        0,
+        None,
+        '"e1"',
+    )
+
+
+def check_headlines_and_filters(store: NewsStore) -> None:
+    title = "Norvik bank Alphabank rolls out bitcoin trading"
+    save(store, CD, item("a", "Nothing to see here yet"), item("x", "Nothing to see here"))
+    save(store, DF, item("y", "Nothing else"))  # so that its next read is live
+    save(store, CD, item("a", title), after=5 * MINUTE)
+    # The same news from another source is its own entry.
+    later = NOW + 10 * MINUTE
+    save(store, DF, item("b", title, published=later), after=10 * MINUTE)
+    save(store, DF, item("c", "Ether ETF inflows rise", published=later), after=10 * MINUTE)
+    save(store, SEC, item("d", "SEC Charges Example Adviser"), after=2 * HOUR)
+    found = store.headlines(limit=10)
+    # The irrelevant ones are stored but not listed; SEC's title alone is not about crypto.
+    assert len(everything(store)) == 7
+    assert [h.first.key for h in found] == ["c", "b", "a"]
+    edited = found[-1]
+    # Relevant since its latest version; listed where its first one is.
+    assert [r.version for r in edited.versions] == [1, 2]
+    assert (edited.latest.title, edited.first.listed_at) == (title, NOW)
+
+    def listed(**filters: list[NewsTopic] | list[NewsSource]) -> list[str]:
+        return [h.first.key for h in store.headlines(limit=10, **filters)]  # type: ignore[arg-type]
+
+    assert listed(topics=[NewsTopic.ETF]) == ["c"]
+    assert listed(topics=[NewsTopic.ETF, NewsTopic.OTHER]) == ["c", "b", "a"]
+    assert listed(topics=[NewsTopic.EXCHANGE]) == []
+    assert listed(sources=[CD]) == ["a"]
+    assert listed(sources=[DF]) == ["c", "b"]
+    assert listed(sources=[CD], topics=[NewsTopic.ETF]) == []
+    assert listed(sources=[SEC]) == []
+    # An edit that says nothing relevant takes the entry out of the list.
+    save(store, CD, item("a", "Nothing after all"), after=15 * MINUTE)
+    assert listed(sources=[CD]) == []
+
+
+def check_paging_with_equal_times(store: NewsStore) -> None:
+    save(store, CD, *[item(str(n), f"Bitcoin story {n}") for n in range(5)])
+    seen: list[int] = []
+    before = None
+    while page := store.headlines(limit=2, before=before):
+        seen += [h.first.id for h in page]
+        before = (page[-1].first.listed_at, page[-1].first.id)
+    assert seen == sorted(seen, reverse=True)
+    assert len(seen) == len(set(seen)) == 5
+
+
+def check_an_older_answer_saved_later_stores_nothing(store: NewsStore) -> None:
+    save(store, CD, item("a", "Bitcoin A"))
+    assert save(store, CD, item("a", "Bitcoin B"), after=5 * MINUTE) == 1
+    # A second worker that had read the feed two seconds earlier.
+    assert save(store, CD, item("a", "Bitcoin A"), after=5 * MINUTE - timedelta(seconds=2)) == 0
+    store.save_unchanged(CD, at=NOW + MINUTE, next_try_at=NOW + 2 * HOUR)
+    assert [r.title for r in everything(store)] == ["Bitcoin A", "Bitcoin B"]
+    state = store.states()[CD]
+    assert (state.read_at, state.next_try_at) == (NOW + 5 * MINUTE, NOW + 10 * MINUTE)
+
+
+def check_rows_by_received_range(store: NewsStore) -> None:
+    for n in range(3):
+        save(store, CD, item(str(n), f"Bitcoin {n}"), after=n * HOUR)
+
+    def keys(start: timedelta | None, end: timedelta | None) -> list[str]:
+        found = store.rows(
+            None if start is None else NOW + start, None if end is None else NOW + end
+        )
+        return [r.key for r in found]
+
+    assert keys(HOUR, None) == ["1", "2"]
+    assert keys(None, HOUR) == ["0"]
+    assert keys(HOUR, 2 * HOUR) == ["1"]
+
+
+def check_a_title_changed_back_is_a_third_version(store: NewsStore) -> None:
+    for n, title in enumerate(["Bitcoin A", "Bitcoin B", "Bitcoin A"]):
+        assert save(store, CD, item("a", title), after=n * MINUTE) == 1
+    assert [(r.version, r.title) for r in everything(store)] == [
+        (1, "Bitcoin A"),
+        (2, "Bitcoin B"),
+        (3, "Bitcoin A"),
+    ]
+    for n in range(30):  # a site that serves two cached copies in turn
+        save(store, CD, item("a", "Bitcoin AB"[: 9 + n % 2]), after=(3 + n) * MINUTE)
+    assert len(everything(store)) == MAX_VERSIONS
+
+
+def check_after_an_outage_nothing_is_live(store: NewsStore) -> None:
+    save(store, CD, item("a", "Bitcoin one"))
+    save(store, CD, item("b", "Bitcoin two"), after=2 * HOUR)
+    store.save_unchanged(CD, at=NOW + 2 * HOUR + 5 * MINUTE, next_try_at=NOW)
+    three = item("c", "Bitcoin three", published=NOW + 2 * HOUR)
+    save(store, CD, three, after=2 * HOUR + 10 * MINUTE)
+    assert [r.live for r in everything(store)] == [False, False, True]
+
+
+def check_relabel_changes_labels_only(store: NewsStore) -> None:
+    save(store, CD, item("a", "Bitcoin one"), item("b", "Bitcoin two"))
+
+    def by_title() -> list[Row]:
+        return sorted(everything(store), key=lambda r: r.title)
+
+    before = by_title()
+
+    def labeller(source: NewsSource, title: str) -> Labels | None:
+        if title == "Bitcoin two":
+            return None
+        return Labels((NewsAbout.ETHER,), NewsTopic.ETF)
+
+    [(old, new)] = store.relabel(labeller, dry_run=True)
+    assert (old, new.about, new.topic) == (before[0], (NewsAbout.ETHER,), NewsTopic.ETF)
+    assert by_title() == before
+    assert len(store.relabel(labeller, dry_run=False)) == 1
+    one, two = by_title()
+    assert (one.about, one.topic) == ((NewsAbout.ETHER,), NewsTopic.ETF)
+    assert replace(one, about=before[0].about, topic=before[0].topic) == before[0]
+    assert two == before[1]
+    assert store.relabel(labeller, dry_run=False) == []
+
+
+CHECKS = (
+    check_a_title_changed_back_is_a_third_version,
+    check_after_an_outage_nothing_is_live,
+    check_relabel_changes_labels_only,
+    check_received_at_never_changes,
+    check_a_later_read_is_live,
+    check_states,
+    check_headlines_and_filters,
+    check_an_older_answer_saved_later_stores_nothing,
+    check_paging_with_equal_times,
+    check_rows_by_received_range,
+)
+
+
+@pytest.mark.parametrize("check", CHECKS, ids=lambda c: c.__name__)
+def test_memory_store(check: Callable[[NewsStore], None]) -> None:
+    check(MemoryNewsStore())

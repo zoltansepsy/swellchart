@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written in the shape of the real feed; every entry is invented. -->
+<feed xml:lang="en-US" xmlns="http://www.w3.org/2005/Atom">
+  <id>tag:status.coinbase.com,2005:/history</id>
+  <title>Example status - Incident History</title>
+  <updated>2026-12-24T03:10:00-08:00</updated>
+  <entry>
+    <id>tag:status.coinbase.com,2005:Incident/900001</id>
+    <published>2026-12-24T03:10:00-08:00</published>
+    <updated>2026-12-24T03:10:00-08:00</updated>
+    <link rel="replies" href="https://status.coinbase.com/replies"/>
+    <link rel="alternate" type="text/html" href="https://status.coinbase.com/incidents/abc123"/>
+    <title>Degraded Performance - Spot Trading</title>
+    <content type="html">&lt;p&gt;THE UPDATE LOG&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <id>tag:status.coinbase.com,2005:Incident/900000</id>
+    <updated>2026-12-23T12:00:00-08:00</updated>
+    <link href="https://status.coinbase.com/incidents/abc122"/>
+    <title>Delayed Sends and Receives - Solana</title>
+  </entry>
+</feed>
