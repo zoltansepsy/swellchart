@@ -485,7 +485,7 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 
 | Viewport | Layout |
 | --- | --- |
-| Desktop, 1280 px and up | Left rail: watchlist and timeframes. Centre: chart. Right inspector: the selected scenario, plan or gap. Bottom drawer: gap ledger and plans. Copilot in a right-hand drawer. |
+| Desktop, 1280 px and up | Left rail: watchlist and timeframes. Centre: chart. Right inspector: the selected scenario, plan or gap. Bottom drawer: gap ledger, plans and news. Copilot in a right-hand drawer. |
 | Tablet, 768 to 1279 px | Chart plus one collapsible side panel. |
 | Phone, under 768 px | Full-width chart; bottom tab bar (Chart, Scenarios, Plans, Gaps, Copilot); details in draggable bottom sheets; turning to landscape opens a full-screen chart. |
 
@@ -519,6 +519,7 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 5. **Settings.** The user's own settings (risk, plan filters, fees, alerts, display), account equity, followed instruments, alert rules and Telegram link. An admin also sees the shared analysis settings, the watched instruments and Members (invite, reset sign-in, remove). After v1, also the user's Bybit connection: status, key checks, expiry and equity source.
 6. **Bybit account** (after v1). Equity and wallet, margin mode, open positions, fee rates and recent fills, each with its age. Shown in the navigation while an account is connected.
 7. **Copilot.** Chat drawer available on every screen.
+8. **News** (after v1). Headlines, newest first, filtered by topic and source; also a tab of the bottom drawer. Context, not a signal (see News).
 
 ### Alerts (Telegram)
 
@@ -799,7 +800,9 @@ Headlines on crypto and US macro, stored with the minute they reached the app. *
 - **Health:** a source that was not read for an hour (or three intervals), or has had nothing new for longer than its usual pause, is reported as such.
 - **Export:** `swellchart-data news export` writes every stored version with all its times; `news relabel` recomputes labels only.
 
-A news panel, marks on the chart, the daily brief and alerts are not built yet (#114).
+- **In the app:** `/news` and a tab of the desktop drawer, asked again every minute: time, source and topic of each entry, filters by topic and source, a link that opens the article in a new tab, and the sources that are silent or cannot be read. An entry that was not received live is not shown as received at that time; an edited one says when its latest wording arrived. Feed text is shown as text only.
+
+Marks on the chart, the daily brief and alerts are not built yet (#114).
 
 ## Market context (after v1)
 

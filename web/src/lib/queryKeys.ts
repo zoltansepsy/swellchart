@@ -24,4 +24,5 @@ export const queryKeys = {
   roadMaps: ['road-maps'],
   trendFilter: ['trend-filter'],
   releases: ['releases'],
+  news: ['news'],
 } as const

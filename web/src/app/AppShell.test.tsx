@@ -9,6 +9,7 @@ import { ShellLayout } from '@/app/shell/ShellLayout'
 import { resetStores, withStale } from '@/test/fixtures'
 import { setViewport } from '@/test/media'
 import { seedGapQueries } from '@/test/gapFixtures'
+import { seedNews, seedPanelNews } from '@/test/newsFixtures'
 import { seedPlanQueries } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
 import { withSelectedScenario } from '@/test/scenarioFixtures'
@@ -30,6 +31,8 @@ function renderAt(path: string, seed?: ComponentProps<typeof Providers>['seed'])
       seed={(client) => {
         seedGapQueries(client, { gaps: [] })
         seedPlanQueries(client, { plans: [] })
+        seedNews(client)
+        seedPanelNews(client)
         seed?.(client)
       }}
     >
@@ -44,6 +47,8 @@ beforeAll(() =>
   Promise.all([
     import('@/features/chart/ChartScreen'),
     import('@/features/gaps/GapsScreen'),
+    import('@/features/news/NewsPanel'),
+    import('@/features/news/NewsScreen'),
     import('@/features/plans/PlansScreen'),
     import('@/features/scenarios/ScenariosScreen'),
     import('@/features/settings/SettingsScreen'),
@@ -99,7 +104,7 @@ describe('AppShell on desktop', () => {
     renderAt('/gaps')
     await screen.findByRole('heading', { name: 'No gaps yet' })
     expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Gaps and plans' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Gaps, plans and news' })).toBeNull()
   })
 
   it('shows the selection in the inspector', async () => {
@@ -118,8 +123,8 @@ describe('AppShell on desktop', () => {
   it('opens the gap ledger drawer from the header', async () => {
     renderAt('/gaps')
     await screen.findByRole('heading', { name: 'No gaps yet' })
-    await userEvent.click(screen.getByRole('button', { name: 'Gaps and plans' }))
-    const drawer = await screen.findByRole('region', { name: 'Gaps and plans' })
+    await userEvent.click(screen.getByRole('button', { name: 'Gaps, plans and news' }))
+    const drawer = await screen.findByRole('region', { name: 'Gaps, plans and news' })
     expect(
       await within(drawer).findByRole('link', { name: 'Open the Gaps screen' }),
     ).toBeInTheDocument()
@@ -128,6 +133,9 @@ describe('AppShell on desktop', () => {
     expect(
       await within(drawer).findByRole('heading', { name: 'No trade plans yet' }),
     ).toBeInTheDocument()
+    await userEvent.click(within(drawer).getByRole('tab', { name: 'News' }))
+    await userEvent.click(await within(drawer).findByRole('link', { name: 'Open the News screen' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'News' })).toBeInTheDocument()
   })
 })
 
@@ -154,12 +162,12 @@ describe('AppShell with the copilot', () => {
     act(() => useUi.getState().setCopilotOpen(true))
     expect(main()).toHaveClass('pr-112')
     expect(banner()).toHaveClass('right-[28.5rem]')
-    expect(screen.getByRole('region', { name: 'Gaps and plans' })).toHaveClass('right-112')
+    expect(screen.getByRole('region', { name: 'Gaps, plans and news' })).toHaveClass('right-112')
     // The same node: the screen did not remount.
     expect(heading).toBeInTheDocument()
     act(() => useUi.getState().setCopilotOpen(false))
     expect(main()).not.toHaveClass('pr-112')
-    expect(screen.getByRole('region', { name: 'Gaps and plans' })).toHaveClass('right-0')
+    expect(screen.getByRole('region', { name: 'Gaps, plans and news' })).toHaveClass('right-0')
   })
 
   it('overlays the chart', async () => {
@@ -206,6 +214,16 @@ describe('AppShell on a phone', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Market' })
     await userEvent.click(within(dialog).getByRole('button', { name: /^ESCME/ }))
     expect(useUi.getState().instrument).toBe('ES@cme-continuous')
+    expect(useUi.getState().marketSheetOpen).toBe(false)
+  })
+
+  it('leads from the market sheet to the news, closing the sheet', async () => {
+    renderAt('/gaps')
+    await screen.findByRole('heading', { name: 'No gaps yet' })
+    await userEvent.click(screen.getByRole('button', { name: /BTCUSDT · Binance spot · 1d/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Market' })
+    await userEvent.click(within(dialog).getByRole('link', { name: 'News' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'News' })).toBeInTheDocument()
     expect(useUi.getState().marketSheetOpen).toBe(false)
   })
 

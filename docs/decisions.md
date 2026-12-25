@@ -16,6 +16,23 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Changes the loading work of UI·10,** where the palette on first use did not meet the speed rule; this is for the
   size budget, which is unchanged.
 
+## 2026-12-25 · News headlines, part 1b: showing them (#114)
+
+- **A drawer tab and `/news`, no header item:** the header is full at 1280 px. The drawer (now "Gaps, plans and news") leads
+  to the screen on desktop, the icon rail on a tablet, the top of the market sheet on a phone (below the watchlist nobody would find it), and the
+  search palette everywhere.
+- **Asked again every minute,** and on return to the tab, with no live event: headlines do not go to the notification
+  tray. With more pages loaded it asks further apart, so that it stays about a request a minute.
+- **Context, not a signal,** says the screen and the tab. Topics are words in a neutral badge, with no colour.
+- **A time says what it is.** An entry that was live shows when it was received. One that was not shows the published time
+  ("Published"), or, without an earlier one, "First read", with "Not received live" in both cases. An edited entry keeps its
+  place and says when the edit was seen ("Edit seen"), which may be long after it was made; earlier wordings are not
+  shown. Its published time is the first version's, like its other times.
+- **Silent and refused sources are named** above the list, in the drawer too, also when the list is empty.
+- **Times are compared with the server's clock** (`as_of`), so a member's wrong clock changes no note or day.
+- **A source read at a future time is "not reading":** the worker's clock was ahead, and the source is not asked again
+  until its next try, which is as far ahead.
+
 ## 2026-12-25 · Trend filter, part 2: chart strip, plan line and size hint (#112)
 
 - **The strip is on by default,** on 1d and 1w Bitcoin charts, with a switch in the chart overlays. The switch hides the
@@ -148,7 +165,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   listed at its published time (never later than `received_at`); a later version is listed when it was received. Only live
   rows get a mark, alert or brief line, and a study should use them only.
 - **An answer received before the last saved read is not stored,** so that a second worker during a deploy cannot save an
-  older copy as an edit. `read_at` never goes back. A clock that is set back stores nothing until it has caught up.
+  older copy as an edit. `read_at` never goes back. A clock that is set back stores nothing until it has caught up,
+  and `received_at` is only as good as the worker's clock.
 - **An edited headline is a new version beside the first,** compared with the latest one, so A, B, A is three versions. At
   most 20 per item (a site serving two cached copies in turn stops there, logged once). Only a changed title counts. An edit
   seen between two normal reads is live however old the article is, with its own `received_at`; `version` tells edits apart.
@@ -175,7 +193,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Reading:** every 5 to 30 minutes, conditional requests, 20 seconds and 2 MB at most, redirects not followed, a
   User-Agent that says nothing about who runs it. The 20 seconds cover the whole request, headers included, except the name lookup,
   which only the system resolver limits. After a failure the wait doubles, up to an hour, or a day when refused; after a database error the job keeps that wait in memory.
-- **A silent source is shown in the app** (part 1b; `GET /news` and `news status` say it now) when nothing new came for
+- **A silent source is shown in the app** (`GET /news` and `news status` say it too) when nothing new came for
   2 days (crypto sites), 10 (Coinbase status), 14 (SEC), 21 (Fed, CFTC) or 35 (BEA), or when it could not be read for an
   hour (longer for a source read rarely: three of its intervals). The numbers come from the gaps seen in each feed.
 - **Size:** about 65 headlines a day, 26,000 rows and under 30 MB a year with indexes (an estimate). Kept without an end date.

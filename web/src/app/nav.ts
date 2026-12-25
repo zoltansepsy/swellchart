@@ -5,6 +5,7 @@ import {
   Layers,
   ListChecks,
   Milestone,
+  Newspaper,
   Settings,
   Wallet,
   Waves,
@@ -30,6 +31,8 @@ export const SCREENS: readonly Screen[] = [
   { path: '/gaps', label: 'Gaps', icon: Layers, inTabBar: true },
   { path: '/backtests', label: 'Backtests', icon: FlaskConical, inTabBar: false, inHeader: true },
   { path: '/road-maps', label: 'Road maps', icon: Milestone, inTabBar: false, inHeader: true },
+  // Not in the header, which is full at 1280 px: the drawer leads here.
+  { path: '/news', label: 'News', icon: Newspaper, inTabBar: false },
   {
     path: '/account',
     label: 'Bybit',
