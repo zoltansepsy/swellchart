@@ -134,7 +134,7 @@ def test_every_member_reads_the_shared_analysis_settings(
     for headers in (admin, trader):
         body = client.get("/analysis-settings", headers=headers).json()
         assert body["waves"]["beam_width"] == 150
-        assert set(body) == {"swings", "waves", "gaps", "data", "copilot", "backtest"}
+        assert set(body) == {"swings", "waves", "gaps", "data", "copilot", "backtest", "context"}
 
 
 def test_analysis_settings_defaults_are_the_code_defaults(
