@@ -1,0 +1,145 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { RoadMapDetails } from '@/features/roadmap/RoadMapDetails'
+import { RoadMapsScreen } from '@/features/roadmap/RoadMapsScreen'
+import type { Agreement, ZoneMeasure } from '@/lib/roadMaps'
+import { useRoadMapDraft } from '@/stores/roadMapDraft'
+import { useUi } from '@/stores/ui'
+import { fakeApi, type FakeHandler, type FakeResponse } from '@/test/fakeApi'
+import { resetStores } from '@/test/fixtures'
+import { Providers } from '@/test/Providers'
+import { agreements, measures, roadMapList, roadMaps } from '@/test/roadMapFixtures'
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
+}))
+
+beforeEach(() => {
+  resetStores()
+  useRoadMapDraft.getState().close()
+  useUi.setState({ instrument: 'BTCUSDT@binance-spot' })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const AGREEMENT = 'GET /road-maps/1/agreement'
+
+function serve(
+  found: Agreement | FakeResponse,
+  handlers: Record<string, FakeHandler | FakeResponse> = {},
+) {
+  return fakeApi({
+    'GET /road-maps': [200, roadMapList([roadMaps.waiting])],
+    [AGREEMENT]: Array.isArray(found) ? found : [200, found],
+    ...handlers,
+  })
+}
+
+function details() {
+  render(
+    <Providers>
+      <RoadMapDetails id="1" />
+    </Providers>,
+  )
+  return screen.findByRole('region', { name: 'Engine' })
+}
+
+const MEASURE = 'GET /zone-measure?instrument=BTCUSDT%40binance-spot&low=31000&high=33000'
+const asked = (found: ZoneMeasure): Record<string, FakeResponse> => ({ [MEASURE]: [200, found] })
+
+describe('what the engine says next to the active stage', () => {
+  it('lists the agreeing counts with their likelihood and the disagreeing leader', async () => {
+    serve(agreements.agreeing)
+    const engine = await details()
+
+    expect(
+      await within(engine).findByText(/1 of 5 counts agrees · 46% of relative likelihood/),
+    ).toBeInTheDocument()
+    expect(within(engine).getByText(/Calibrated 43% · n 214/)).toBeInTheDocument()
+    expect(within(engine).getByText(/Leading count, #1 Impulse up/)).toBeInTheDocument()
+    expect(within(engine).getByText('Disagrees: next move is up')).toBeInTheDocument()
+    expect(within(engine).getByText(/not the chance that the road map comes true/)).toBeVisible()
+  })
+
+  it('says when nothing agrees, and from when an old analysis is', async () => {
+    serve(agreements.disagreeing)
+    const engine = await details()
+
+    expect(await within(engine).findByText(/1w/)).toBeInTheDocument()
+    expect(within(engine).getAllByText(/None of 5 counts agree/)).toHaveLength(2)
+    expect(within(engine).getByText(/Analysis from .*may be out of date/)).toBeInTheDocument()
+    expect(within(engine).getByText(/stops short of the zone/)).toBeInTheDocument()
+  })
+
+  it('says when a timeframe has no counts', async () => {
+    serve(agreements.noCounts)
+    const engine = await details()
+
+    expect(await within(engine).findAllByText(/No counts stored/)).toHaveLength(2)
+  })
+
+  it('says when the instrument is not analysed', async () => {
+    serve(agreements.notAnalysed)
+    const engine = await details()
+
+    expect(
+      await within(engine).findByText(/is not analysed, so there are no counts/),
+    ).toBeInTheDocument()
+  })
+
+  it('shows an error with a way to try again', async () => {
+    serve([500, { detail: 'Down' }])
+    const engine = await details()
+
+    expect(await within(engine).findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+
+  it('measures the stage’s zone on demand, naming each source', async () => {
+    const calls = serve(agreements.noCounts, asked(measures.levels))
+    const engine = await details()
+    expect(calls.some((c) => c.path.startsWith('/zone-measure'))).toBe(false)
+
+    await userEvent.click(within(engine).getByRole('button', { name: 'What is in this zone?' }))
+
+    expect(await within(engine).findByText('32,101')).toBeInTheDocument()
+    expect(within(engine).getByText(/CME gap: open CME gap of 12 Dec 2022/)).toBeInTheDocument()
+    expect(calls.find((c) => c.path.startsWith('/zone-measure'))!.path).toBe(
+      '/zone-measure?instrument=BTCUSDT%40binance-spot&low=31000&high=33000',
+    )
+  })
+
+  it('says plainly that nothing falls in the zone, with the nearest levels', async () => {
+    serve(agreements.noCounts, asked(measures.nothing))
+    const engine = await details()
+    await userEvent.click(within(engine).getByRole('button', { name: 'What is in this zone?' }))
+
+    expect(
+      await within(engine).findByText('No engine level falls in 31,000–33,000'),
+    ).toBeInTheDocument()
+    expect(within(engine).getByText(/Nearest below, 6.5% under: 29,000/)).toBeInTheDocument()
+    expect(within(engine).getByText(/Nearest above, 16.4% over/)).toBeInTheDocument()
+  })
+
+  it('measures a typed zone in the form, and puts the answer away when it changes', async () => {
+    const calls = serve(agreements.noCounts, asked(measures.levels))
+    render(
+      <Providers path="/road-maps">
+        <RoadMapsScreen />
+      </Providers>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'New road map' }))
+    const form = screen.getByRole('form')
+    const measure = () => within(form).getByRole('button', { name: 'What is in this zone?' })
+    expect(measure()).toBeDisabled()
+
+    await userEvent.type(within(form).getByLabelText('From price'), '31000')
+    await userEvent.type(within(form).getByLabelText('To price'), '33000')
+    await userEvent.click(measure())
+    expect(await within(form).findByText(/Engine levels in/)).toBeInTheDocument()
+
+    await userEvent.type(within(form).getByLabelText('To price'), '0')
+    expect(within(form).queryByText(/Engine levels in/)).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.path.startsWith('/zone-measure'))).toHaveLength(1)
+  })
+})

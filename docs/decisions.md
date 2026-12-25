@@ -3,6 +3,29 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · Road maps, part 3: the engine's view and measuring a zone (#105)
+
+- **Read only.** It reads stored counts, swings and gaps; nothing in `waves/` changed, and no count, plan, likelihood or
+  backtest reads any of it. It is not a trade signal. No migration.
+- **Five verdicts** for each shown count (rank within `shown_per_timeframe`, not invalidated or superseded), from its next
+  move (`next_move`) and its nearest target not reached yet that is still ahead: agrees (the stage's direction, the target
+  overlaps its zone), stops short, lies past, no target, disagrees. For a finished impulse or diagonal the move and targets
+  are its correction's (#106); any other finished count has no target.
+- **Sums are labelled as what they are:** the relative likelihood of the agreeing counts of one timeframe, never the
+  probability of the road map. A calibrated figure shows beside its count, with its sample size.
+- **The plan instrument is read through the BTC wave series,** and the app says so. Another instrument that is not analysed
+  has no counts; a done or cancelled map compares nothing.
+- **Old analysis** (more than one closed bar behind) is shown with the time it is from.
+- **Measuring** lists only stored levels, each with its source: unreached target zones of the shown counts; open primary
+  CME gaps (as spot equivalents at the current basis off the CME instrument, left out without one, and left out while
+  their fill state is not tracked); and 0.236, 0.382, 0.5, 0.618 and 0.786 of the last four confirmed legs of the 1w
+  coarse, 1w medium and 1d coarse swings, on each level's own scale. The provisional extreme is never used. At most 20,
+  nearest to the zone's middle first; with none, the app says so and names the nearest level below and above.
+- **1.236 is not listed for C = A:** the engine has no such ratio (`WAVE_C_RATIOS` is 0.618, 1 and 1.618). Adding one
+  belongs to the engine.
+- **In the app** the block sits in the active stage's card and details, and "What is in this zone?" asks only when pressed,
+  there and under each stage of the form.
+
 ## 2026-12-25 · CI reserves the local database's ports and retries its start (#111)
 
 - **Why:** the `e2e` job failed before any test with "address already in use" on 54322. The ports of

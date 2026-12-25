@@ -2,9 +2,19 @@
 import type { QueryClient } from '@tanstack/react-query'
 
 import type { Bar } from '@/features/chart/candles'
+import { agreementKey, zoneKey } from '@/features/roadmap/engineApi'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Timeframe } from '@/lib/contract'
-import type { RoadMap, RoadMapList, RoadMapStage } from '@/lib/roadMaps'
+import type {
+  Agreement,
+  EngineCount,
+  RoadMap,
+  RoadMapList,
+  RoadMapStage,
+  TimeframeView,
+  Zone,
+  ZoneMeasure,
+} from '@/lib/roadMaps'
 import { fixtureBars } from '@/test/candles'
 
 export const LAST_CLOSE = 49_415
@@ -141,6 +151,171 @@ export function roadMapList(maps: RoadMap[] = [waiting]): RoadMapList {
 
 export function seedRoadMaps(client: QueryClient, maps: RoadMap[] = [waiting]) {
   client.setQueryData([...queryKeys.roadMaps, 'list'], roadMapList(maps))
+  for (const map of maps) {
+    if (map.active) seedAgreement(client, map, agreements.agreeing)
+  }
+}
+
+export function seedAgreement(client: QueryClient, map: RoadMap, found: Agreement) {
+  client.setQueryData(agreementKey(map, map.active!), found)
+}
+
+export function seedZone(client: QueryClient, zone: Zone, found: ZoneMeasure) {
+  client.setQueryData(zoneKey(zone), found)
+}
+
+function count(rank: number, over: Partial<EngineCount>): EngineCount {
+  return {
+    scenario_id: `BTCUSDT@binance-spot:1d:${rank}`,
+    rank,
+    pattern: 'zigzag',
+    direction: 'down',
+    position: 'wave C in progress',
+    next_move: 'down',
+    relative_confidence: 0.3,
+    calibrated: null,
+    verdict: 'agrees',
+    target: { low: 31_200, high: 32_400, basis: ['C = 1 × A'], log_scale: true },
+    ...over,
+  }
+}
+
+function view(timeframe: Timeframe, over: Partial<TimeframeView> = {}): TimeframeView {
+  return {
+    timeframe,
+    as_of: '2026-12-21T14:00:00Z',
+    stale: false,
+    counts: 5,
+    agreeing: [],
+    agreeing_likelihood: 0,
+    same_direction_likelihood: 0,
+    leading: null,
+    ...over,
+  }
+}
+
+const leader = count(1, {
+  pattern: 'impulse',
+  direction: 'up',
+  position: 'wave (3) in progress',
+  next_move: 'up',
+  relative_confidence: 0.41,
+  verdict: 'disagrees',
+  target: { low: 126_000, high: 131_000, basis: ['(3) = 1.618 × (1)'], log_scale: true },
+})
+
+function agreementOf(timeframes: TimeframeView[], over: Partial<Agreement> = {}): Agreement {
+  return {
+    road_map_id: 1,
+    status: 'active',
+    stage: { number: 1, direction: 'down', low: 31_000, high: 33_000 },
+    instrument: 'BTCUSDT@binance-spot',
+    counts_instrument: 'BTCUSDT@binance-spot',
+    price: { price: LAST_CLOSE, at: '2026-12-21T14:59:00Z' },
+    timeframes,
+    ...over,
+  }
+}
+
+export const agreements = {
+  agreeing: agreementOf([
+    view('1w', {
+      agreeing: [
+        count(1, {
+          relative_confidence: 0.46,
+          calibrated: {
+            probability: 0.43,
+            sample_size: 214,
+            low: 0.36,
+            high: 0.5,
+            basis: 'counts',
+            pooled: false,
+            timeframes: ['1w'],
+            method: 'replayed',
+          },
+        }),
+      ],
+      agreeing_likelihood: 0.46,
+      same_direction_likelihood: 0.46,
+    }),
+    view('1d', {
+      agreeing: [count(2, { relative_confidence: 0.27 })],
+      agreeing_likelihood: 0.27,
+      same_direction_likelihood: 0.33,
+      leading: leader,
+    }),
+  ]),
+  disagreeing: agreementOf([
+    view('1w', {
+      stale: true,
+      as_of: '2026-12-07T00:00:00Z',
+      leading: count(1, {
+        verdict: 'short',
+        target: { low: 40_000, high: 42_000, basis: ['C = 0.618 × A'], log_scale: false },
+      }),
+    }),
+    view('1d', { leading: leader }),
+  ]),
+  noCounts: agreementOf([
+    view('1w', { counts: 0, as_of: null }),
+    view('1d', { counts: 0, as_of: null }),
+  ]),
+  notAnalysed: agreementOf([], { instrument: 'ETHUSDT@binance-spot', counts_instrument: null }),
+}
+
+export const stageZone: Zone = { instrument: 'BTCUSDT@binance-spot', low: 31_000, high: 33_000 }
+
+function measured(over: Partial<ZoneMeasure>): ZoneMeasure {
+  return {
+    instrument: stageZone.instrument,
+    series: stageZone.instrument,
+    low: stageZone.low,
+    high: stageZone.high,
+    inside: [],
+    left_out: 0,
+    below: null,
+    above: null,
+    notes: [],
+    stale: [],
+    ...over,
+  }
+}
+
+export const measures = {
+  levels: measured({
+    inside: [
+      {
+        low: 32_101.4,
+        high: 32_101.4,
+        source: 'retracement',
+        text: '0.786 of the rise from the low of Nov 2022 to the high of Oct 2025 on a log scale (1w and 1d swings)',
+      },
+      { low: 31_200, high: 32_400, source: 'target', text: 'C = 1 × A (1w count 1, zigzag down)' },
+      {
+        low: 32_800,
+        high: 32_800,
+        source: 'gap',
+        text: 'open CME gap of 12 Dec 2022, at 33,100 on CME, as a spot price (approximate)',
+      },
+    ],
+  }),
+  nothing: measured({
+    below: {
+      low: 29_000,
+      high: 29_000,
+      source: 'retracement',
+      text: '0.786 of the rise from the low of Nov 2022 to the high of Oct 2025 (1w swings)',
+      distance_pct: -0.065,
+    },
+    above: {
+      low: 38_400,
+      high: 39_100,
+      source: 'target',
+      text: 'C = 0.618 × A (1d count 2, zigzag down)',
+      distance_pct: 0.164,
+    },
+    notes: ['No wave targets: this instrument is not analysed'],
+  }),
 }
 
 /** The fixture bars, scaled so that the newest closes at `LAST_CLOSE`. */
