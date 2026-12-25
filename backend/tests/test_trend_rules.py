@@ -93,6 +93,6 @@ def test_the_order_of_the_input_does_not_matter() -> None:
 def test_other_settings_change_the_look_backs_and_the_warm_up() -> None:
     small = TrendFilterSettings(base_lookback_days=2, volatility_days=30)
     assert look_backs(small) == (2, 4, 8, 16)
-    assert warm_up(small) == 31
+    assert warm_up(small) == 30
     bars = daily_bars(closes(UP * 20))
-    assert len(trend_days(bars, small, as_of=LATER)) == len(bars) - 31
+    assert len(trend_days(bars, small, as_of=LATER)) == len(bars) - 30

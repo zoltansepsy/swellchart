@@ -26,7 +26,7 @@ def look_backs(s: TrendFilterSettings) -> tuple[int, ...]:
 
 def warm_up(s: TrendFilterSettings) -> int:
     """How many candles come before the first one with a result."""
-    return max(look_backs(s)[-1], s.volatility_days + 1)
+    return max(look_backs(s)[-1], s.volatility_days)
 
 
 def trend_score(closes: Sequence[float], i: int, backs: Sequence[int]) -> tuple[int, float]:
