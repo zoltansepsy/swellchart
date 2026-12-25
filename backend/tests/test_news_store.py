@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
 from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
-from swellchart.news.intake import MAX_VERSIONS
-from swellchart.news.model import FeedItem, Labels, Row
+from swellchart.news import store as news_store
+from swellchart.news.intake import MAX_VERSIONS, new_rows
+from swellchart.news.model import FeedItem, Labels, NewRow, Row
 from swellchart.news.store import MemoryNewsStore, NewsStore
 from tests.news_fakes import NOW, item
 
@@ -153,6 +156,22 @@ def check_an_older_answer_saved_later_stores_nothing(store: NewsStore) -> None:
     assert (state.read_at, state.next_try_at) == (NOW + 5 * MINUTE, NOW + 10 * MINUTE)
 
 
+def check_read_at_never_goes_back(store: NewsStore) -> None:
+    """A "not modified" answer, which takes no lock, is saved while a read is being saved."""
+    save(store, CD, item("a", "Bitcoin A"))
+    later = NOW + 5 * MINUTE + timedelta(seconds=2)
+    real = new_rows
+
+    def meanwhile(*args: Any, **kwargs: Any) -> list[NewRow]:
+        store.save_unchanged(CD, at=later, next_try_at=later + 5 * MINUTE)
+        return real(*args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(news_store, "new_rows", meanwhile)
+        save(store, CD, item("a", "Bitcoin B"), after=5 * MINUTE)
+    assert store.states()[CD].read_at == later
+
+
 def check_rows_by_received_range(store: NewsStore) -> None:
     for n in range(3):
         save(store, CD, item(str(n), f"Bitcoin {n}"), after=n * HOUR)
@@ -223,6 +242,7 @@ CHECKS = (
     check_states,
     check_headlines_and_filters,
     check_an_older_answer_saved_later_stores_nothing,
+    check_read_at_never_goes_back,
     check_paging_with_equal_times,
     check_rows_by_received_range,
 )
@@ -231,3 +251,12 @@ CHECKS = (
 @pytest.mark.parametrize("check", CHECKS, ids=lambda c: c.__name__)
 def test_memory_store(check: Callable[[NewsStore], None]) -> None:
     check(MemoryNewsStore())
+
+
+def test_a_dropped_answer_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    store = MemoryNewsStore()
+    save(store, CD, item("a", "Bitcoin A"), after=HOUR)
+    with caplog.at_level(logging.INFO, logger="swellchart.worker"):
+        assert save(store, CD, item("a", "Bitcoin B")) == 0
+    assert "older than the last saved read" in caplog.text
+    assert "Bitcoin" not in caplog.text

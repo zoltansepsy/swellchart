@@ -33,7 +33,8 @@ def _empty(pool: ConnectionPool) -> None:
 @pytest.fixture
 def pool() -> Iterator[ConnectionPool]:
     assert URL is not None
-    with ConnectionPool(URL, min_size=1, max_size=1, timeout=5, open=True) as pool:
+    # Two: one check saves a "not modified" answer while a read is being saved.
+    with ConnectionPool(URL, min_size=1, max_size=2, timeout=5, open=True) as pool:
         _empty(pool)
         yield pool
         _empty(pool)

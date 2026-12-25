@@ -71,6 +71,21 @@ def test_an_edited_headline(client: TestClient, store: MemoryNewsStore, trader: 
     assert get(client, trader)["as_of"] == "2026-12-25T14:00:00Z"
 
 
+def test_an_edit_does_not_move_the_published_time(
+    client: TestClient, store: MemoryNewsStore, trader: Headers
+) -> None:
+    before = NOW - 3 * HOUR
+    save(store, CD, item("a", "Old words about bitcoin", published=before))
+    # A feed that moves its time with an edit (a status page does).
+    moved = item("a", "New words about bitcoin", published=NOW + 4 * MINUTE)
+    save(store, CD, moved, after=5 * MINUTE)
+    [found] = get(client, trader)["headlines"]
+    assert (found["title"], found["versions"]) == ("New words about bitcoin", 2)
+    assert (found["published_at"], found["listed_at"]) == (("2026-12-25T09:00:00Z",) * 2)
+    assert found["received_at"] == "2026-12-25T12:00:00Z"
+    assert found["edited_at"] == "2026-12-25T12:05:00Z"
+
+
 def test_sources_and_their_trouble(
     client: TestClient, store: MemoryNewsStore, trader: Headers
 ) -> None:
