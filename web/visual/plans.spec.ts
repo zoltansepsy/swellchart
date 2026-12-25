@@ -98,6 +98,12 @@ const SHOTS: Shot[] = [
   },
   { story: 'chart-plans--spot', viewports: DESKTOP, themes: ['dark'], ready: 'chart' },
   { story: 'chart-plans--short', viewports: DESKTOP, themes: ['dark'], ready: 'chart' },
+  {
+    story: 'chart-plans--dismissed-on-four-hours',
+    viewports: DESKTOP,
+    themes: ['dark'],
+    ready: 'chart',
+  },
   // A triangle thrust, whose entry moves along a line.
   { story: 'plans-details--thrust', viewports: DESKTOP, themes: THEMES, ready: details },
   { story: 'plans-details--thrust', viewports: ['phone'], themes: ['dark'], ready: details },

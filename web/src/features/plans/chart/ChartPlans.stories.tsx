@@ -5,6 +5,7 @@ import type { Plan } from '@/lib/plans'
 import { ChartStory } from '@/test/ChartHarness'
 import { candlesState, fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
+import { resample } from '@/test/mtfFixtures'
 import { planFromBars, seedPlanQueries, thrustPlanFromBars } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
 import { useUi } from '@/stores/ui'
@@ -43,13 +44,31 @@ function mirrored(plan: Plan): Plan {
   }
 }
 
-function Story({ instrument, plan }: { instrument: Instrument; plan: Plan }) {
+const fourHourly = resample(hourly, '4h')
+const iso = (seconds: number) => new Date(seconds * 1000).toISOString()
+/** A 1h plan made and dismissed partway through 4h bars. */
+const dismissed: Plan = {
+  ...long,
+  status: 'dismissed',
+  as_of: iso(fourHourly.at(-30)!.time + 3600),
+  status_changed_at: iso(fourHourly.at(-12)!.time + 2 * 3600),
+}
+
+function Story({
+  instrument,
+  plan,
+  timeframe = '1h',
+}: {
+  instrument: Instrument
+  plan: Plan
+  timeframe?: '1h' | '4h'
+}) {
   return (
     <Providers seed={(c) => seedPlanQueries(c, { plans: [plan] })}>
       <ChartStory
         instrument={instrument}
-        timeframe="1h"
-        candles={candlesState(hourly)}
+        timeframe={timeframe}
+        candles={candlesState(timeframe === '1h' ? hourly : fourHourly)}
         overlays={<PlanLayer instrument={instrument} />}
       />
     </Providers>
@@ -71,12 +90,12 @@ const thrustArmed: Plan = {
   },
 }
 
-function select(instrument: Instrument, plan: Plan = long) {
+function select(instrument: Instrument, plan: Plan = long, timeframe: '1h' | '4h' = '1h') {
   return () => {
     resetStores()
     useUi.setState({
       instrument: instrument.key,
-      timeframe: '1h',
+      timeframe,
       selection: { kind: 'plan', id: String(plan.id) },
     })
   }
@@ -125,4 +144,10 @@ export const ThrustShort = meta.story({
 export const ThrustArmed = meta.story({
   beforeEach: select(PERP, thrustArmed),
   render: () => <Story instrument={PERP} plan={thrustArmed} />,
+})
+
+/** On a higher timeframe: the plan starts and ends between two bars, not at the left edge. */
+export const DismissedOnFourHours = meta.story({
+  beforeEach: select(PERP, dismissed, '4h'),
+  render: () => <Story instrument={PERP} plan={dismissed} timeframe="4h" />,
 })
