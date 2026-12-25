@@ -94,6 +94,7 @@ export interface WaveSettings {
   flat_min_b_retracement: number
   /** Absent from older servers; 0 is off. */
   move_on_retrace?: number
+  time_windows?: boolean
   invalidation_trigger: 'trade_through' | 'close_beyond'
   target_cluster_min_pct: number
   target_cluster_atr_multiple: number

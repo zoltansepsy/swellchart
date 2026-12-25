@@ -233,8 +233,21 @@ def test_a_setting_that_is_off_leaves_the_settings_hash_as_it_was() -> None:
     off = wave_settings()
     dumped = off.waves.model_dump(mode="json")
     del dumped["move_on_retrace"]  # as a hash stored before the setting existed saw them
+    del dumped["time_windows"]
     assert wave_content(off.waves) == dumped
     assert settings_hash(wave_settings(move_on_retrace=0.0)) == settings_hash(off)
     on = wave_settings(move_on_retrace=0.382)
     assert wave_content(on.waves)["move_on_retrace"] == 0.382
+    assert settings_hash(on) != settings_hash(off)
+
+
+def test_time_windows_leave_the_settings_hash_as_it_was_while_off() -> None:
+    off = wave_settings()
+    dumped = off.waves.model_dump(mode="json")
+    del dumped["time_windows"]
+    del dumped["move_on_retrace"]
+    assert wave_content(off.waves) == dumped
+    assert settings_hash(wave_settings(time_windows=False)) == settings_hash(off)
+    on = wave_settings(time_windows=True)
+    assert wave_content(on.waves)["time_windows"] is True
     assert settings_hash(on) != settings_hash(off)

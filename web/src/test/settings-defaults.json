@@ -114,7 +114,8 @@
       "triangles": true,
       "combinations": false,
       "pattern_beam_width": 50,
-      "move_on_retrace": 0.0
+      "move_on_retrace": 0.0,
+      "time_windows": false
     },
     "gaps": {
       "markets": ["BTC", "ES", "NQ", "GC", "CL"],

@@ -67,11 +67,21 @@ class Invalidation(_Model):
     gaps_beyond: list[InvalidationGap] = Field(default_factory=list)
 
 
+class TimeWindow(_Model):
+    """When the targets might be reached: an estimate from the time the count's own waves took."""
+
+    start: datetime
+    likely: datetime
+    end: datetime
+    basis: str  # the bare label of the related wave: "1", "A"
+
+
 class TargetZone(_Model):
     zone: tuple[float, float]
     basis: list[str]
     strength: float
     confluence: list[str] = Field(default_factory=list)
+    window: TimeWindow | None = None  # one per count, so the same on each of its targets
 
 
 class CalibratedLikelihood(_Model):
@@ -102,6 +112,8 @@ class ScenarioOut(_Model):
     waves: list[Wave]
     invalidation: Invalidation
     targets: list[TargetZone] = Field(max_length=3)
+    # Time windows are on: a target without one has no finished wave to compare with.
+    time_windows: bool = False
     score: float
     # A ranking among current counts on one timeframe, not a probability, until calibrated.
     relative_confidence: float = Field(ge=0, le=1)

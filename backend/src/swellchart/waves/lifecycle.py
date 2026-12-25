@@ -39,6 +39,7 @@ from swellchart.waves.position import (
 from swellchart.waves.search import Candidate, SearchOutput
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.targets import correction_zones
+from swellchart.waves.timing import time_window
 
 # A scenario that left the stored set is still recognised (and keeps its id) this many bars on.
 RECENT_BARS = 100
@@ -333,6 +334,8 @@ def reconcile(
                 parent_id=c.parent_id,
                 gaps_beyond=c.gaps_beyond,
                 correction=c.correction,
+                timed=waves.time_windows,
+                window=time_window(count, c.correction) if waves.time_windows else None,
             )
         )
     top_id = built[0].id if built else None

@@ -295,3 +295,7 @@ def test_move_on_retrace_is_off_by_default() -> None:
     for bad in (-0.01, 0.91):
         with pytest.raises(ValidationError):
             WaveSettings(move_on_retrace=bad)
+
+
+def test_time_windows_are_off_by_default() -> None:
+    assert WaveSettings().time_windows is False

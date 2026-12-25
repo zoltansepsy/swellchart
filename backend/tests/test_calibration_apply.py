@@ -247,3 +247,18 @@ def test_a_fit_from_before_a_setting_stays_in_force_while_it_is_off(
     assert stale_reasons(row, settings_of(store), ENGINE_VERSION) == [
         "waves.move_on_retrace: None → 0.382"
     ]
+
+
+def test_a_fit_from_before_time_windows_stays_in_force_while_they_are_off(
+    run: SyntheticRun, fit: FitRow
+) -> None:
+    store = store_for(run, fit)
+    row = apply(store, weights=False)
+    assert row.fitted_on is not None
+    assert "time_windows" not in row.fitted_on.context["waves"]
+    change(store, "waves", "time_windows", False)
+    assert stale_reasons(row, settings_of(store), ENGINE_VERSION) == []
+    change(store, "waves", "time_windows", True)
+    assert stale_reasons(row, settings_of(store), ENGINE_VERSION) == [
+        "waves.time_windows: None → True"
+    ]

@@ -128,6 +128,12 @@ export const ANALYSIS_PAGES: FormPage[] = [
             le: 0.9,
             calibrate: true,
           },
+          {
+            path: 'waves.time_windows',
+            label: 'Time windows for targets',
+            help: "An estimated date range for a count's targets, from how long its own waves took.",
+            kind: 'toggle',
+          },
         ],
       },
       {

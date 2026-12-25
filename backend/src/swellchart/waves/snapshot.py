@@ -19,6 +19,7 @@ from swellchart.contract import (
     InvalidationGap,
     ScenarioOut,
     TargetZone,
+    TimeWindow,
     Wave,
     WavePoint,
 )
@@ -45,6 +46,7 @@ from swellchart.waves.refs import (
     gapref_from_json,
     gapref_to_json,
 )
+from swellchart.waves.timing import TimeWindow as Window
 
 
 def pivot_to_json(p: Pivot) -> list[Any]:
@@ -115,6 +117,22 @@ def correction_from_json(raw: Mapping[str, Any] | None) -> Correction | None:
     )
 
 
+def window_to_json(w: Window) -> dict[str, str]:
+    return {
+        "start": w.start.isoformat(),
+        "likely": w.likely.isoformat(),
+        "end": w.end.isoformat(),
+        "basis": w.basis,
+    }
+
+
+def window_from_json(raw: Mapping[str, str] | None) -> Window | None:
+    if raw is None:
+        return None
+    start, likely, end = (datetime.fromisoformat(raw[k]) for k in ("start", "likely", "end"))
+    return Window(start, likely, end, raw["basis"])
+
+
 def _rounded(value: float, digits: int) -> float:
     return round(value, digits)
 
@@ -161,6 +179,9 @@ class Snapshot:
     gaps_beyond: tuple[GapRef, ...] = ()
     # What follows a finished motive pattern (#104); None unless counts move on.
     correction: Correction | None = None
+    # Time windows are on (#104), and this count's; None when there is nothing to compare with.
+    timed: bool = False
+    window: Window | None = None
 
     @property
     def complete_points(self) -> tuple[Pivot, ...]:
@@ -211,6 +232,8 @@ class Snapshot:
                 None if p is None else [p.ts.isoformat(), p.price]
                 for p in (self.correction.a, self.correction.b)
             ]
+        if self.timed:
+            content["window"] = None if self.window is None else window_to_json(self.window)
         text = json.dumps(content, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
 
@@ -231,6 +254,10 @@ class Snapshot:
                     confirmed=wave is None or i < wave,
                 )
             )
+        window = None
+        if self.window is not None:
+            w = self.window
+            window = TimeWindow(start=w.start, likely=w.likely, end=w.end, basis=w.basis)
         return ScenarioOut(
             scenario_id=self.id,
             instrument=self.instrument,
@@ -264,9 +291,11 @@ class Snapshot:
                     basis=list(z.basis),
                     strength=z.strength,
                     confluence=[r.name for r in z.confluence],
+                    window=window,
                 )
                 for z in self.targets
             ],
+            time_windows=self.timed,
             score=self.score,
             relative_confidence=self.relative_confidence,
             score_breakdown=dict(self.breakdown),
@@ -297,6 +326,8 @@ class Snapshot:
         }
         if self.correction is not None:
             labels["correction"] = correction_to_json(self.correction)
+        if self.timed:  # only when on: without it the row is as before
+            labels["window"] = None if self.window is None else window_to_json(self.window)
         invalidation = {
             **(level_to_json(self.invalidation) or {}),
             "trigger": self.trigger.value,
@@ -382,6 +413,8 @@ class Snapshot:
             parent_id=row.get("parent_id"),
             gaps_beyond=tuple(gapref_from_json(g) for g in inv.get("gaps_beyond", ())),
             correction=correction_from_json(labels.get("correction")),
+            timed="window" in labels,
+            window=window_from_json(labels.get("window")),
         )
 
 

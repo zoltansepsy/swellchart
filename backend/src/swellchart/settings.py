@@ -193,6 +193,8 @@ class WaveSettings(_Section):
     # A wave in progress counts as ended once price took back this share of it and its finished
     # reading is valid (#104). 0: off, waves stay in progress as before.
     move_on_retrace: float = Field(default=0.0, ge=0, le=0.9)
+    # An estimated date range for a count's targets, from the time its own waves took (#104).
+    time_windows: bool = False
 
 
 class GapSettings(_Section):

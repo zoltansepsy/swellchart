@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Collection
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -40,6 +41,7 @@ from swellchart.waves.refs import RawGap
 from swellchart.waves.snapshot import Snapshot
 from swellchart.waves.step import WaveResult
 from swellchart.waves.store import ScenarioStore
+from swellchart.waves.timing import TimeWindow
 from tests.account_fakes import MemoryAccountStore
 from tests.account_figure_fakes import connect, held, synced
 from tests.conftest import MemoryUserSettingsStore
@@ -787,3 +789,19 @@ def test_a_setup_nobody_follows_has_a_reason() -> None:
     rig.plans.follows.clear()
     rig.minutes(AS_OF + 2 * HOUR, perp=110.0, spot=100.0)
     assert refusals(rig.run(wave2(), as_of=AS_OF + 2 * HOUR)) == ["no_follower"]
+
+
+def test_the_planner_does_not_read_the_time_window() -> None:
+    """A window long past, or far off, changes no plan, expiry or funding estimate (#104)."""
+
+    def planned(window: TimeWindow | None) -> list[Any]:
+        rig = Rig()
+        rig.follow(ALICE)
+        rig.run(replace(wave2(), timed=window is not None, window=window))
+        return [(p.draft, p.status) for p in rig.stored(ALICE)]
+
+    plain = planned(None)
+    assert plain
+    for days in (-400, 400):
+        at = AS_OF + timedelta(days=days)
+        assert planned(TimeWindow(at, at, at, "1")) == plain

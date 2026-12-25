@@ -66,7 +66,7 @@ class WaveResult:
 
 # Settings added after hashes were stored: left out while off, so nothing restarts or goes stale.
 # The off value stays, whatever the default becomes.
-_OFF: dict[str, object] = {"move_on_retrace": 0.0}
+_OFF: dict[str, object] = {"move_on_retrace": 0.0, "time_windows": False}
 
 
 def wave_content(waves: WaveSettings) -> dict[str, Any]:
