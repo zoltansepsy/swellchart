@@ -110,8 +110,8 @@ export function RoadMapsScreen() {
             form ? null : (
               <EmptyState icon={Milestone} title="No road maps yet">
                 Write down a big-picture scenario as stages: each one a direction, a price zone and,
-                if you like, dates. It is drawn on the chart, and the app says which stage is running
-                and what would cancel it.
+                if you like, dates. It is drawn on the chart, and the app says which stage is
+                running and what would cancel it.
               </EmptyState>
             )
           }

@@ -128,6 +128,7 @@ export function ChartCell({ instrument, replayTime, stepTf, ...rest }: ChartCell
       candles={candles}
       live={replayTime === null ? stream : NO_LIVE}
       panes={panes}
+      logScale={logScale}
       feedStale={replayTime === null && instrument.feed_status === 'stale'}
       replay={replayTime === null ? null : { time: replayTime, stepTf }}
     />

@@ -15,7 +15,14 @@ import { useChart } from '@/features/chart/overlays/hooks'
 export const TOUCH_HIT = 16
 
 /** Which overlay wins where two are equally near: the first of these. */
-export const CLICK_ORDER = { positions: 0, plans: 1, scenarios: 2, gaps: 3, fvgs: 4 } as const
+export const CLICK_ORDER = {
+  positions: 0,
+  plans: 1,
+  scenarios: 2,
+  gaps: 3,
+  fvgs: 4,
+  roadmap: 5,
+} as const
 
 export type TouchHit = PrimitiveHoveredItem & { externalId: string; distance: number }
 
