@@ -16,6 +16,16 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Changes the loading work of UI·10,** where the palette on first use did not meet the speed rule; this is for the
   size budget, which is unchanged.
 
+## 2026-12-25 · CI reserves the local database's ports and retries its start (#111)
+
+- **Why:** the `e2e` job failed before any test with "address already in use" on 54322. The ports of
+  `supabase/config.jsonc` lie in Linux's ephemeral range, so an outgoing connection of the runner can take one. This is
+  the likely cause; the log does not name the holder.
+- **What:** every job that starts the local database uses `.github/scripts/start-local-database.sh`, which reserves
+  54320-54329 on the runner and tries three times, printing the sockets on those ports after each failure.
+- **Not chosen:** other port numbers, which would change every developer's setup. A port added outside the range must be
+  added to the script.
+
 ## 2026-12-25 · News headlines, part 1b: showing them (#114)
 
 - **A drawer tab and `/news`, no header item:** the header is full at 1280 px. The drawer (now "Gaps, plans and news") leads
