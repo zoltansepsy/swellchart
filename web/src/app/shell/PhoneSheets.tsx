@@ -27,13 +27,16 @@ export function MarketSheet() {
   const setOpen = useUi((s) => s.setMarketSheetOpen)
   return (
     <BottomSheet open={open} onOpenChange={setOpen} title="Market" snapPoints={[0.7]}>
+      {/* Above the panel: below the watchlist and the toggles nobody would find it. */}
+      <div className="border-b px-2 pb-1">
+        <Button variant="ghost" size="sm" asChild className="w-full justify-start">
+          <Link to="/news" onClick={() => setOpen(false)}>
+            <Newspaper aria-hidden />
+            News
+          </Link>
+        </Button>
+      </div>
       <MarketPanel onSelectInstrument={() => setOpen(false)} />
-      <Button variant="ghost" asChild className="mx-3 mb-3">
-        <Link to="/news" onClick={() => setOpen(false)}>
-          <Newspaper aria-hidden />
-          News
-        </Link>
-      </Button>
     </BottomSheet>
   )
 }
