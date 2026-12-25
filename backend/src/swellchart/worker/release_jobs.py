@@ -9,10 +9,13 @@ from datetime import datetime
 
 import httpx
 from apscheduler.schedulers.base import BaseScheduler
+from psycopg import Error as DatabaseError
 
+from swellchart.alerts.store import AlertStore, PostgresAlertStore
+from swellchart.db import why
 from swellchart.env import Env
 from swellchart.releases.fetch import make_client
-from swellchart.releases.job import CalendarRefreshJob
+from swellchart.releases.job import CalendarRefreshJob, ReleaseHeadsUpJob
 from swellchart.releases.store import ReleaseStore, get_release_store
 
 log = logging.getLogger("swellchart.worker")
@@ -20,6 +23,8 @@ log = logging.getLogger("swellchart.worker")
 CALENDAR_HOUR = 6
 CALENDAR_MINUTE = 20
 DAILY_GRACE = 3600
+HEADS_UP_SECOND = 40
+MISFIRE_GRACE = 30
 
 
 def add_release_jobs(
@@ -29,6 +34,7 @@ def add_release_jobs(
     clock: Callable[[], datetime],
     store: ReleaseStore | None = None,
     client: httpx.Client | None = None,
+    alerts: AlertStore | None = None,
 ) -> None:
     store = store or get_release_store()
     refresh_job = CalendarRefreshJob(
@@ -62,5 +68,30 @@ def add_release_jobs(
         id="release_calendar_start",
         name="release_calendar_start",
         misfire_grace_time=None,
+        **common,
+    )
+
+    token = env.telegram_bot_token
+    if token is None or not token.get_secret_value():
+        return
+    heads_up_job = ReleaseHeadsUpJob(
+        alerts or PostgresAlertStore(), store, web_url=env.web_app_url or None, clock=clock
+    )
+
+    def heads_up() -> None:
+        try:
+            heads_up_job.run()
+        except DatabaseError as exc:
+            log.error("release heads-up job failed: %s", why(exc))
+        except Exception:
+            log.exception("release heads-up job failed")
+
+    scheduler.add_job(
+        heads_up,
+        "cron",
+        second=HEADS_UP_SECOND,
+        id="release_heads_up",
+        name="release_heads_up",
+        misfire_grace_time=MISFIRE_GRACE,
         **common,
     )

@@ -4,19 +4,23 @@ heads-ups."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 from psycopg import errors
 
-from swellchart.domain import ContextSourceError, ReleaseEvent
+from swellchart.alerts.model import AlertDraft
+from swellchart.domain import AlertType, ContextSourceError, ReleaseEvent
 from swellchart.env import Env
 from swellchart.releases.fetch import SOURCES
 from swellchart.releases.job import (
     CalendarRefreshJob,
+    ReleaseHeadsUpJob,
     brief_releases,
     releases_now,
 )
@@ -24,6 +28,8 @@ from swellchart.releases.model import BriefReleases, CalendarError, Release, Sou
 from swellchart.releases.store import MemoryReleaseStore, ReadResult
 from swellchart.settings import AnalysisSettings
 from swellchart.worker import release_jobs
+from tests.alert_fakes import WEB, MemoryAlertStore
+from tests.conftest import ADMIN_ID, TRADER_ID
 
 FIXTURES = Path(__file__).parent / "fixtures" / "releases"
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
@@ -151,3 +157,96 @@ def test_a_failing_calendar_job_is_logged(caplog: pytest.LogCaptureFixture) -> N
     caplog.set_level(logging.ERROR)
     scheduler.get_jobs()[0].func()
     assert "release calendar job failed" in caplog.text
+
+
+# Heads-ups ---------------------------------------------------------------------------------------
+
+DUE = NOW + timedelta(hours=2)
+
+
+class Heads:
+    def __init__(self, **settings: object) -> None:
+        self.alerts = MemoryAlertStore()
+        self.releases = MemoryReleaseStore()
+        self.releases.save_read(CPI, [Release(DUE, CPI)], NOW)
+        self.member(TRADER_ID, **{"release_heads_up": True, **settings})
+
+    def member(self, user: UUID, **settings: object) -> None:
+        self.alerts.link(user)
+        self.alerts.settings[user] = {"alerts": settings}
+
+    def run(self, now: datetime) -> int:
+        job = ReleaseHeadsUpJob(self.alerts, self.releases, web_url=WEB, clock=lambda: now)
+        return job.run()
+
+
+def test_the_heads_up_is_off_by_default() -> None:
+    heads = Heads(release_heads_up=False)
+    assert heads.run(DUE - timedelta(minutes=30)) == 0
+
+
+def test_one_heads_up_per_release_and_again_when_it_moves() -> None:
+    heads = Heads()
+    assert heads.run(DUE - timedelta(minutes=61)) == 0
+    assert heads.run(DUE - timedelta(minutes=60)) == 1
+    assert heads.run(DUE - timedelta(minutes=59)) == 0
+    [row] = heads.alerts.rows
+    draft = row.draft
+    assert (draft.type, draft.summary) == (AlertType.RELEASE_HEADS_UP, "CPI in 60 minutes")
+    assert draft.dedupe_key == f"release:cpi:{DUE.isoformat()}"
+    assert (draft.link, draft.feeds, draft.event_id) == (f"{WEB}/chart", (), None)
+    heads.releases.save_read(CPI, [Release(DUE + timedelta(minutes=30), CPI)], NOW)
+    assert heads.run(DUE - timedelta(minutes=30)) == 1
+
+
+def test_the_members_own_lead_and_not_after_the_release() -> None:
+    heads = Heads(release_heads_up_minutes=1440)
+    assert heads.run(DUE) == 0
+    assert heads.run(DUE - timedelta(hours=2)) == 1
+
+
+def test_none_in_quiet_hours_and_sent_when_they_end() -> None:
+    # 12:00 to 13:45 UTC is quiet; the release is at 14:00.
+    heads = Heads(quiet_hours=["12:00", "13:45"])
+    assert heads.run(DUE - timedelta(minutes=60)) == 0
+    assert heads.run(DUE - timedelta(minutes=15)) == 1
+    assert heads.alerts.rows[0].draft.summary == "CPI in 15 minutes"
+    assert Heads(quiet_hours=["12:00", "15:00"]).run(DUE) == 0
+
+
+def test_one_members_database_error_does_not_stop_the_next(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    heads = Heads()
+    heads.member(ADMIN_ID, release_heads_up=True)
+    commit = heads.alerts.commit_release_alerts
+    failed: list[UUID] = []
+
+    def once(drafts: Sequence[AlertDraft], now: datetime) -> int:
+        if not failed:
+            failed.append(drafts[0].user_id)
+            raise errors.CheckViolation("Failing row contains (CPI in 60 minutes)")
+        return commit(drafts, now)
+
+    heads.alerts.commit_release_alerts = once  # type: ignore[method-assign]
+    caplog.set_level(logging.DEBUG)
+    assert heads.run(DUE - timedelta(minutes=60)) == 1
+    assert "failed: CheckViolation" in caplog.text
+    assert "CPI in 60" not in caplog.text
+
+
+def test_the_heads_up_job_needs_a_token() -> None:
+    store, sites = MemoryReleaseStore(), Sites()
+    env = Env(_env_file=None, telegram_bot_token="123:abc")
+    scheduler = BackgroundScheduler(timezone="UTC")
+    release_jobs.add_release_jobs(
+        scheduler,
+        env,
+        clock=Clock(),
+        store=store,
+        client=sites.client,
+        alerts=MemoryAlertStore(),
+    )
+    job = next(j for j in scheduler.get_jobs() if j.id == "release_heads_up")
+    assert "second='40'" in str(job.trigger)
+    job.func()

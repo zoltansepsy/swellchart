@@ -6,21 +6,30 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
+from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import httpx
 from psycopg import Error as DatabaseError
 
+from swellchart.alerts.messages import screen_link, with_link
+from swellchart.alerts.model import AlertDraft
+from swellchart.alerts.quiet import in_quiet_hours
+from swellchart.alerts.store import AlertStore
 from swellchart.db import why
-from swellchart.domain import ContextSourceError, ReleaseEvent
+from swellchart.domain import AlertType, ContextSourceError, ReleaseEvent
 from swellchart.releases.fetch import SOURCES, Source, read_page
 from swellchart.releases.model import BriefReleases, CalendarError, Release
-from swellchart.releases.rules import in_window, should_read
+from swellchart.releases.rules import heads_up_due, in_window, should_read
 from swellchart.releases.store import ReadResult, ReleaseStore
+from swellchart.releases.text import heads_up
 from swellchart.settings import AnalysisSettings
 
 log = logging.getLogger(__name__)
 
 BRIEF_AHEAD = timedelta(hours=24)
+# The most `alerts.release_heads_up_minutes` can be.
+_LONGEST_LEAD = timedelta(hours=24)
 _MICRO = timedelta(microseconds=1)
 
 
@@ -97,6 +106,65 @@ class CalendarRefreshJob:
         )
         self._store.save_failure(event, error.kind, self._clock())
         return error
+
+
+class ReleaseHeadsUpJob:
+    """The message a member asked for, a set time before each release. None in quiet hours: it
+    goes at the first run after they end, if the release is still ahead."""
+
+    def __init__(
+        self,
+        alerts: AlertStore,
+        releases: ReleaseStore,
+        *,
+        web_url: str | None,
+        clock: Callable[[], datetime],
+    ) -> None:
+        self._alerts = alerts
+        self._releases = releases
+        self._web_url = web_url
+        self._clock = clock
+
+    def run(self) -> int:
+        """The number of alerts queued."""
+        now = self._clock()
+        ahead = self._releases.releases(now, now + _LONGEST_LEAD + _MICRO)
+        if not ahead:
+            return 0
+        queued = 0
+        for member in self._alerts.brief_members():
+            s = member.settings
+            if not member.valid or not s.release_heads_up:
+                continue
+            due = heads_up_due(ahead, now, timedelta(minutes=s.release_heads_up_minutes))
+            tz = ZoneInfo(s.timezone)
+            if not due or in_quiet_hours(now, s.quiet_hours, tz):
+                continue
+            drafts = [self._draft(member.user_id, r, now, tz) for r in due]
+            try:
+                queued += self._alerts.commit_release_alerts(drafts, now)
+            except DatabaseError as exc:  # its message can quote the alert's text
+                log.error("release heads-up: user %s failed: %s", member.user_id, why(exc))
+        return queued
+
+    def _draft(self, user_id: UUID, r: Release, now: datetime, tz: ZoneInfo) -> AlertDraft:
+        text = heads_up(r, now, tz)
+        link = screen_link(self._web_url, "/chart")
+        return AlertDraft(
+            user_id=user_id,
+            type=AlertType.RELEASE_HEADS_UP,
+            # A moved release has a new key and is announced again.
+            dedupe_key=f"release:{r.event.value}:{r.ts.isoformat()}",
+            dedupe_window=timedelta(0),
+            summary=text.summary,
+            message=with_link(text.body, link),
+            link=link,
+            ref_id=None,
+            event_id=None,
+            feeds=(),
+            deliver_after=now,
+            held=False,
+        )
 
 
 def releases_now(
