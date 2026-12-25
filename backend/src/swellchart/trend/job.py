@@ -26,6 +26,9 @@ from swellchart.trend.store import Saved, TrendStore
 
 log = logging.getLogger(__name__)
 
+# Every request starts this far before the newest stored day, so that a day the exchange left out
+# and a late correction are read with the next one.
+_OVERLAP = timedelta(days=7)
 # More days than the series has had.
 _HISTORY_LIMIT = 20_000
 
@@ -94,8 +97,8 @@ class TrendFilterJob:
         if last.ts_open >= bucket_start(now, Timeframe.D1) - timedelta(days=1):
             return 0, last
         try:
-            # From the last stored day, so that a late correction of it is picked up.
-            bars = bars_between(self._client(), source_for(SERIES_KEY), last.ts_open, now, now=now)
+            start = last.ts_open - _OVERLAP
+            bars = bars_between(self._client(), source_for(SERIES_KEY), start, now, now=now)
         except FeedError as exc:
             self._warn("feed", "trend filter: Bitstamp's daily candles not read: %s", exc)
             return 0, last

@@ -63,11 +63,20 @@ def _expected(frame: pl.DataFrame) -> list[TrendDay]:
 def test_missing_days_are_read_in_one_run_and_the_forming_day_is_left_out() -> None:
     rig = Rig(30)
     report = rig.job.run(NOW)
-    assert report.fetched == 10  # nine new days and the last stored one again
+    assert report.fetched == 17  # nine new days and the last eight stored ones again
     assert not report.waiting
     assert rig.newest_candle() == START + 38 * DAY
     assert rig.days == _expected(FRAME.head(39))
     assert rig.days[-1].day == (START + 38 * DAY).date()
+
+
+def test_a_day_the_exchange_left_out_is_read_with_the_next_one() -> None:
+    rig = Rig(30)
+    rig.exchange.hidden_once = {START + 32 * DAY}
+    rig.job.run(NOW)
+    assert rig.candles.bars[BITSTAMP.id, Timeframe.D1].height == 38
+    rig.job.run(NOW + DAY)
+    assert rig.candles.bars[BITSTAMP.id, Timeframe.D1].height == 40
 
 
 def test_a_second_run_asks_and_writes_nothing() -> None:
