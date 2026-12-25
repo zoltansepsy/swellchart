@@ -5,6 +5,7 @@ import {
   FlaskConical,
   Layers,
   ListChecks,
+  Milestone,
   Wallet,
   Waves,
   type LucideIcon,
@@ -25,6 +26,7 @@ export const EVENT_TYPES = [
   'health',
   'backtest',
   'account',
+  'road_map',
 ] as const
 export type EventType = (typeof EVENT_TYPES)[number]
 
@@ -71,6 +73,7 @@ export const EVENT_INVALIDATES: Record<EventType, readonly QueryKey[]> = {
   ],
   // A match saved on another device changes a plan's journal and sends only this.
   account: [queryKeys.account, queryKeys.matches, queryKeys.plans],
+  road_map: [queryKeys.roadMaps],
 }
 
 export const EVENT_META: Record<
@@ -84,15 +87,17 @@ export const EVENT_META: Record<
   health: { label: 'Data feed', icon: Activity, selects: null },
   backtest: { label: 'Backtest', icon: FlaskConical, selects: null },
   account: { label: 'Bybit account', icon: Wallet, selects: null },
+  road_map: { label: 'Road map', icon: Milestone, selects: 'roadmap' },
 }
 
 /**
  * Whether an event is listed in the notification tray. Every type is, but a backtest's steps on
- * the way, and account events: every fill and position change is one, and the ones that matter
- * arrive as alerts too.
+ * the way, account events (every fill and position change is one, and the ones that matter arrive
+ * as alerts too) and a road map edit, which only says to read it again.
  */
 export function inTray(row: EventRow): boolean {
   if (row.type === 'account') return false
+  if (row.type === 'road_map') return row.payload.kind !== 'changed'
   return row.type !== 'backtest' || isTrayBacktestEvent(row.payload)
 }
 

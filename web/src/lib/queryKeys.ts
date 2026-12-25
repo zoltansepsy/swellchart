@@ -21,4 +21,5 @@ export const queryKeys = {
   calibration: ['calibration'],
   account: ['account'],
   matches: ['matches'],
+  roadMaps: ['road-maps'],
 } as const

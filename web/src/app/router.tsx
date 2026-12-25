@@ -26,6 +26,12 @@ export const appScreens: RouteObject[] = [
     lazy: async () => ({ Component: (await import('@/features/gaps/GapsScreen')).GapsScreen }),
   },
   {
+    path: 'road-maps',
+    lazy: async () => ({
+      Component: (await import('@/features/roadmap/RoadMapsScreen')).RoadMapsScreen,
+    }),
+  },
+  {
     path: 'backtests',
     lazy: async () => ({
       Component: (await import('@/features/backtests/BacktestsScreen')).BacktestsScreen,

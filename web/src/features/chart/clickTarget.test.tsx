@@ -112,7 +112,14 @@ function setup(hits: Record<string, TouchHit | null>) {
 
 afterEach(() => vi.restoreAllMocks())
 
-const nothing = { positions: null, plans: null, scenarios: null, gaps: null, fvgs: null }
+const nothing = {
+  positions: null,
+  plans: null,
+  scenarios: null,
+  gaps: null,
+  fvgs: null,
+  roadmap: null,
+}
 
 describe('a tap', () => {
   it.each(['touch', 'pen'])('(%s) asks each overlay and ignores the hover', (pointerType) => {
@@ -194,7 +201,7 @@ describe('a mouse click', () => {
     const t = setup({ plans: hit('plan:1:stop', 'line') })
     t.press('mouse')
     t.click({ hoveredInfo: { objectId: 'gap:7' } })
-    expect(Object.values(t.ids())).toEqual(Array(5).fill('gap:7'))
+    expect(Object.values(t.ids())).toEqual(Array(6).fill('gap:7'))
     t.click({ hoveredObjectId: 'fvg:2' })
     expect(t.ids().fvgs).toBe('fvg:2')
     t.click()

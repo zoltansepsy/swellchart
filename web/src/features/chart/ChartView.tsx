@@ -23,6 +23,7 @@ interface ChartViewProps {
   live: { store: LiveTailStore; status: LiveStatus }
   panes: Record<ChartPane, boolean>
   feedStale: boolean
+  logScale?: boolean
   /** Overlays (gaps, scenarios, plan levels): children of the chart, with `useChart`. */
   overlays?: ReactNode
   /**
@@ -48,6 +49,7 @@ export function ChartView({
   live,
   panes,
   feedStale,
+  logScale,
   overlays,
   legendExtra,
   replay,
@@ -76,6 +78,7 @@ export function ChartView({
         live={live.store}
         panes={panes}
         liveLabel={liveLabel}
+        logScale={logScale}
       >
         <ChartLegend
           name={name}

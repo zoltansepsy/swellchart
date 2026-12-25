@@ -192,6 +192,7 @@ def test_a_members_money_is_found_as_a_number_of_its_own() -> None:
         instrument_id=6,
         instrument_key="X",
         symbol="ALICE0FUSDT",
+        road_map_id=7,
     )
     assert member.traces_in('{"level": 11110.0, "at": "09:00:00.111100Z"}') == []
     assert member.traces_in('{"risk_usd": 1111.25}') == ["1111"]

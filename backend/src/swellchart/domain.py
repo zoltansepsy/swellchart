@@ -171,6 +171,18 @@ class EventType(StrEnum):
     HEALTH = "health"
     BACKTEST = "backtest"
     ACCOUNT = "account"  # the member's Bybit account (M9)
+    ROAD_MAP = "road_map"  # a member's road map changed or reached something (#105)
+
+
+class RoadMapStatus(StrEnum):  # road_map.status
+    ACTIVE = "active"
+    DONE = "done"
+    CANCELLED = "cancelled"
+
+
+class RoadMapDoneBy(StrEnum):  # road_map_stage.done_by
+    PRICE = "price"
+    MANUAL = "manual"
 
 
 class BacktestStatus(StrEnum):

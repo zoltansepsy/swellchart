@@ -64,6 +64,10 @@ _PRICE_SCALE: dict[Degree, PriceScale] = {
 }
 
 
+# The default of a new road map (#105); each road map stores its own.
+ROAD_MAP_REVERSAL = 0.10
+
+
 class _Section(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True, allow_inf_nan=False)
 

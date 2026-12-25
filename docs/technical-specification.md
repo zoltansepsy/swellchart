@@ -128,7 +128,9 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `user_settings` | user\_id, JSON overrides of that user's personal settings |
 | `user_watchlist` | user\_id, instrument\_id: which analysed instruments a user follows |
 | `private.app_user` | user\_id (a Supabase Auth user), role (admin, trader), display\_name, must\_change\_password, one\_time\_password\_digest |
-| event | id, ts, type (scenario, gap, plan, alert, health), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
+| `road_map` | id, user\_id, instrument\_id, name, reversal, revision, status (active, done, cancelled), active stage and its progress, evaluated\_through (see Road maps) |
+| `road_map_stage` | road\_map\_id, user\_id, number, direction, zone low and high, window dates, note, typed cancel levels, entered\_at, extreme, done\_at, done\_by |
+| event | id, ts, type (scenario, gap, plan, alert, health, road\_map), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
 
 Tables with a `user_id` hold one user's data (see Users and access); every other table is shared. Scenario rows are append-only snapshots keyed by `as_of`. Never update a snapshot in place; write a new one. Each snapshot records the engine version and a hash of the settings it ran with, which keeps history reproducible for the UI and the backtester.
 
@@ -553,6 +555,9 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET, PUT | `/analysis-settings` | Read the shared analysis settings; change them (admin) |
 | GET | `/settings/defaults`, `/analysis-settings/defaults` | The code's default settings, for showing and resetting a field |
 | GET, PUT | `/watchlist` | The signed-in user's followed instruments (among the watched ones) |
+| GET, POST | `/road-maps` | The signed-in user's road maps with their state; write down a new one |
+| GET, PUT, DELETE | `/road-maps/{id}` | Read one; edit it (with the revision it was read at) or remove it |
+| PUT | `/road-maps/{id}/stage` | Mark a stage done, step back or follow again: names the stage to be active |
 | GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
 | PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |
 | GET | `/me` | The signed-in member: role, and whether the one-time password is still to be replaced |
@@ -560,7 +565,7 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET, POST | `/admin/users` | List members; invite one with a one-time password (admin) |
 | POST | `/admin/users/{id}/reset` | New one-time password, every session signed out and TOTP removed, for a locked-out trader (admin) |
 | DELETE | `/admin/users/{id}` | Remove a trader and all of their personal data (admin) |
-| Realtime | `event table` | Shared scenario, gap and health events, and the user's own plan and alert events, pushed to the web app |
+| Realtime | `event table` | Shared scenario, gap and health events, and the user's own plan, alert and road map events, pushed to the web app |
 
 ## Users and access
 
@@ -586,7 +591,7 @@ Roles are stored in `private.app_user`, which is also the list of members: a Sup
 
 | Shared: one copy for everyone | Personal: one user's, nobody else sees it |
 | --- | --- |
-| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, the analysis settings (admin, including the copilot's daily message cap), backtest calibration | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
+| Instruments and which are watched (admin), candles, sessions, gaps and their statistics, pivots, scenarios and their history, the analysis settings (admin, including the copilot's daily message cap), backtest calibration | Settings for risk, plan filters, fees, alerts (with the daily brief) and display; account equity; followed instruments; trade plans; journal; road maps; alerts and the Telegram link; copilot conversations and the count against the daily cap; backtest runs; after v1, the Bybit key and everything synced from the account |
 
 Personal settings and shared settings are separate models (`UserSettings` and `AnalysisSettings`) with no key in common, so a user's change can never alter the analysis another user sees.
 
@@ -739,6 +744,19 @@ In isolated margin mode, Bybit's account-wide wallet fields do not apply, except
 | `execution` | account\_id, exec\_id (unique), instrument\_id, ts, side, qty, price, fee, order\_id, trade\_plan\_id |
 
 The other tables reach their user through `account_id`, and every read is limited to the signed-in user's account. `execution.trade_plan_id` is the only link between fills and plans, and may only point at the same user's plan; the journal reads its fills through it. New endpoints: `PUT /account/key` (seal and store a key) and `DELETE /account` (disconnect), and the reads `GET /account` (equity, margin mode, sync status, key checks), `GET /positions`, `GET /executions` and `GET /matches` (proposed and confirmed journal matches); `POST /matches` confirms or changes a journal match for the fills it names. The `event` table gains an `account` type for position, fill and sync changes, so the chart and plan cards update live. The copilot's `get_account_summary()` tool calls `GET /account` and `GET /positions`.
+
+## Road maps (after v1)
+
+A road map is a user's own big-picture scenario on one instrument: up to 12 stages that alternate up and down, each with a price zone (the far end may be open), optional dates, a note and optional levels that cancel the map. It is not a trade signal, and the wave engine does not read it.
+
+- **State** comes from closed 1m bars, spikes left out, in a worker job every minute. A stage is reached when price touches the near edge of its zone. It is done when a minute closes the map's reversal (10% by default) back from the extreme and outside the zone; for an open-ended zone the reversal is enough.
+- **Cancelled** when price passes a cancel level: a typed one, else the previous stage's far edge (or the extreme really reached, when that is further). The first stage has no default. In one bar, cancel wins. Dates never change the state.
+- **Exactly once:** the state, the last bar looked at and the `road_map` events are written in one transaction.
+- **By hand** the user can mark a stage done, step back and follow a cancelled map again.
+- **On the chart** the map is drawn on its own market on 4h, 1d and 1w (not in the grid or replay); other charts of the coin link to it. A "Whole map" view fits every zone, and the price scale can be switched to logarithmic.
+- **Limits:** 20 road maps a user.
+
+Telegram alerts and a comparison with the engine's counts are not built yet.
 
 ## Milestones
 

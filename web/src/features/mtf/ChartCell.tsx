@@ -28,6 +28,7 @@ interface ChartCellViewProps {
   candles: CandlesState
   live: { store: LiveTailStore; status: LiveStatus }
   panes: Record<ChartPane, boolean>
+  logScale?: boolean
   feedStale: boolean
   main: boolean
   /** What this chart draws from the one summary; null: no counts (not analysed, or not loaded). */
@@ -48,6 +49,7 @@ export function ChartCellView({
   candles,
   live,
   panes,
+  logScale,
   feedStale,
   main,
   counts,
@@ -72,6 +74,7 @@ export function ChartCellView({
       candles={candles}
       live={live}
       panes={panes}
+      logScale={logScale}
       feedStale={feedStale}
       replay={replay ? { label: replayLabel(replay.time, replay.stepTf) } : undefined}
       legendExtra={[{ owner: 'cell', node: badges }]}
@@ -109,6 +112,7 @@ interface ChartCellProps {
 /** A grid cell's data: its own candles (cut at the replay time) and stream, then `ChartCellView`. */
 export function ChartCell({ instrument, replayTime, stepTf, ...rest }: ChartCellProps) {
   const panes = useUi((s) => s.panes)
+  const logScale = useUi((s) => s.logScale)
   const hasStream = liveSourceFor(instrument) !== null
   const candles = useReplayCandles(instrument.key, rest.tf, replayTime, {
     live: hasStream && replayTime === null,
@@ -124,6 +128,7 @@ export function ChartCell({ instrument, replayTime, stepTf, ...rest }: ChartCell
       candles={candles}
       live={replayTime === null ? stream : NO_LIVE}
       panes={panes}
+      logScale={logScale}
       feedStale={replayTime === null && instrument.feed_status === 'stale'}
       replay={replayTime === null ? null : { time: replayTime, stepTf }}
     />
