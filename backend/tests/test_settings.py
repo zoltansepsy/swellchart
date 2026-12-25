@@ -38,6 +38,7 @@ def test_personal_defaults_match_the_spec() -> None:
     assert (s.alerts.account_sync_failing, s.alerts.account_margin_mode) == (True, True)
     assert (s.alerts.position_no_stop, s.alerts.position_no_stop_other_symbols) == (True, False)
     assert s.alerts.position_near_liquidation is True
+    assert s.alerts.trend_filter is True
     assert s.display.show_minor_gaps is False
 
 
@@ -68,6 +69,27 @@ def test_shared_analysis_defaults_match_the_spec() -> None:
     ]
     assert s.data.one_minute_days_in_postgres == 90
     assert s.copilot.max_messages_per_user_per_day == 100
+    t = s.trend_filter
+    assert (t.base_lookback_days, t.volatility_days) == (20, 30)
+    assert (t.target_volatility, t.change_band) == (0.30, 0.05)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"base_lookback_days": 0},
+        {"base_lookback_days": 201},
+        {"volatility_days": 1},
+        {"volatility_days": 366},
+        {"target_volatility": 0},
+        {"target_volatility": 5.1},
+        {"change_band": -0.01},
+        {"change_band": 1},
+    ],
+)
+def test_trend_filter_bounds(change: dict[str, float]) -> None:
+    with pytest.raises(ValidationError):
+        AnalysisSettings.from_overrides({"trend_filter": change})
 
 
 def test_personal_and_shared_settings_do_not_overlap() -> None:

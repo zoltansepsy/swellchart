@@ -137,6 +137,7 @@ it('shows the alerts page when the server does not send the account switches yet
     'position_no_stop_other_symbols',
     'position_near_liquidation',
     'road_map',
+    'trend_filter',
   ]
   const alerts = Object.fromEntries(
     Object.entries(userSettings.alerts).filter(([key]) => !missing.includes(key)),
@@ -149,6 +150,7 @@ it('shows the alerts page when the server does not send the account switches yet
   )
   for (const name of [
     'Road map events',
+    'Size limit changes',
     'Position near liquidation',
     'Position without a stop',
     'Sync failing',
@@ -166,6 +168,19 @@ it('switches the road map alerts off', async () => {
   await userEvent.click(screen.getByRole('button', { name: /^Save/ }))
   await waitFor(() => expect(calls.some((c) => c.method !== 'GET')).toBe(true))
   expect(JSON.stringify(calls.find((c) => c.method !== 'GET')?.body)).toContain('"road_map":false')
+})
+
+it('switches the trend filter alert off', async () => {
+  const calls = fakeApi({})
+  render(<SettingsHarness path="/settings/alerts" />)
+  const toggle = await screen.findByRole('switch', { name: 'Size limit changes' })
+  expect(toggle).toBeChecked()
+  await userEvent.click(toggle)
+  await userEvent.click(screen.getByRole('button', { name: /^Save/ }))
+  await waitFor(() => expect(calls.some((c) => c.method !== 'GET')).toBe(true))
+  expect(JSON.stringify(calls.find((c) => c.method !== 'GET')?.body)).toContain(
+    '"trend_filter":false',
+  )
 })
 
 describe('the equity notice and source', () => {

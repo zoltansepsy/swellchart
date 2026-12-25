@@ -18,7 +18,7 @@ from psycopg import DataError, InterfaceError, OperationalError
 from psycopg import Error as DatabaseError
 
 from swellchart.alerts.model import MAX_EVENT_AGE, MAX_GAP_AGE, AlertDraft, CommitResult, FeedEvent
-from swellchart.alerts.rules import RouteContext, audience, drafts_for_events
+from swellchart.alerts.rules import RouteContext, audience, drafts_for_events, followed_key
 from swellchart.alerts.sources import (
     PlanBrief,
     PlanLookup,
@@ -169,8 +169,8 @@ class AlertEngine:
         analysis = self._settings()
         wanted: set[int] = set()
         for e in events:
-            if e.type in (EventType.GAP, EventType.SCENARIO):
-                key = str(e.payload.get("instrument"))
+            if e.type in (EventType.GAP, EventType.SCENARIO, EventType.TREND_FILTER):
+                key = followed_key(e, analysis)
                 keys = [key]
                 if key == analysis.data.wave_series_btc:
                     keys.append(analysis.data.plan_instrument)
@@ -218,8 +218,8 @@ class AlertEngine:
         )
         candidates: set[UUID] = {user for user, _ in plans}
         for e in events:
-            if e.type is EventType.GAP or e.type is EventType.SCENARIO:
-                candidates |= audience(str(e.payload.get("instrument")), context)
+            if e.type in (EventType.GAP, EventType.SCENARIO, EventType.TREND_FILTER):
+                candidates |= audience(followed_key(e, analysis), context)
             elif e.type is EventType.HEALTH:
                 candidates |= admins
             elif e.type in (EventType.ACCOUNT, EventType.ROAD_MAP) and e.user_id is not None:

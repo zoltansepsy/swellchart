@@ -3,6 +3,38 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · Trend filter, part 1: score, size limit, badge and alert (#112)
+
+- **Risk control, not a signal.** One size limit for the long side, from 0 to 100% of the account without leverage. It
+  changes no count, plan, size, likelihood or backtest, and says nothing about shorts.
+- **Bitstamp's daily candle is now fetched every day.** This replaces "Bitstamp is backfill-only" (2026-12-21) for the
+  daily bars only: a worker job reads the missing days from 00:01:30 UTC and tries again every 5 minutes. The first
+  history still comes from `swellchart-data backfill`. New days do not reach the wave series, which reads Bitstamp only
+  before Binance's first bar.
+- **A worker job, not a pipeline step,** because the backtest runs the pipeline's steps.
+- **Look-backs count stored daily candles,** not calendar days. The two differ only if a day is missing.
+- **An equal close gives no vote.** Three up and one equal is a score of 0.75. Without equal closes the score is 0, 0.5
+  or 1.
+- **No price movement at all (volatility 0) gives a limit of 0.**
+- **The whole history is computed again when a candle, its history or a setting changed,** and only rows that differ are
+  written. The no-flicker rule depends on the days before, so a part would not be enough. The job notices a new or
+  rewritten newest candle, the series' data version and the settings; it also computes once at every worker start.
+- **The history is as computed now, not as shown then.** A new setting or a corrected candle rewrites past days' values,
+  so part 2 must word its plan line as "is flat as computed now for that day", not "was shown as flat then".
+- **Before 161 daily candles exist** there are no rows; the badge says "not ready".
+- **Where the badge is:** by the chart header on every Bitcoin chart, and at the top of Plans, where sizes are read. The
+  app has no dashboard. Without an answer from the API it shows nothing.
+- **Out of date** when the newest daily close is over a day and two hours old: the last value stays, with its date.
+- **An alert for every change of the published limit,** at most one a day, to the followers of the BTC wave series or the
+  plan instrument. One switch (`alerts.trend_filter`), on by default, held in quiet hours. No alert for the first fill,
+  or when the newest stored day is computed again (a changed setting, a corrected candle). A setting changed after the
+  last run before midnight is announced with the new day, as if the market had moved.
+- **After days without data** one alert compares the newest value with the last one stored.
+- **The four numbers are shared settings; the switch is personal.** The backtest service must be redeployed before a new
+  run, as after every new setting. Settings hash and calibration are not affected.
+- **The history endpoint answers in runs of equal score and limit.** The daily volatility stays in the table.
+- **Deploy order:** the migration before the worker and the API.
+
 ## 2026-12-25 · News headlines, part 1: collecting (#114)
 
 - **Context, never a signal.** Headlines change no count, plan, likelihood or backtest, and carry no good or bad label.

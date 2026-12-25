@@ -262,6 +262,7 @@ class AlertSettings(_Section):
     position_near_liquidation: bool = True
     # The member's own road maps (#105): zone reached, stage done, cancelled.
     road_map: bool = True
+    trend_filter: bool = True  # the trend filter's size limit changed (#112)
 
     @field_validator("timezone")
     @classmethod
@@ -385,6 +386,15 @@ class BacktestSettings(_Section):
         return value
 
 
+class TrendFilterSettings(_Section):
+    """The daily trend filter (#112): a size limit for the long side. Risk control only."""
+
+    base_lookback_days: int = Field(default=20, ge=1, le=200)  # doubled 3 times: 20, 40, 80, 160
+    volatility_days: int = Field(default=30, ge=2, le=365)
+    target_volatility: float = Field(default=0.30, gt=0, le=5)  # a year
+    change_band: float = Field(default=0.05, ge=0, lt=1)
+
+
 class _Root(_Section):
     @classmethod
     def from_overrides(cls, overrides: dict[str, Any] | None) -> Self:
@@ -401,6 +411,7 @@ class AnalysisSettings(_Root):
     data: DataSettings = Field(default_factory=DataSettings)
     copilot: CopilotSettings = Field(default_factory=CopilotSettings)
     backtest: BacktestSettings = Field(default_factory=BacktestSettings)
+    trend_filter: TrendFilterSettings = Field(default_factory=TrendFilterSettings)
 
 
 class UserSettings(_Root):

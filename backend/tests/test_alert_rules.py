@@ -17,6 +17,7 @@ from swellchart.data.frame import Instrument
 from swellchart.domain import AccountReason, AlertType, EventType, PlanStatus
 from swellchart.roadmap import text as road_map_text
 from swellchart.roadmap.model import Crossed, Transition, TransitionKind
+from swellchart.trend import text as trend_text
 from tests.alert_fakes import (
     NOW,
     context,
@@ -32,8 +33,9 @@ from tests.alert_fakes import (
     target_row,
 )
 from tests.conftest import ADMIN_ID, TRADER_ID
-from tests.data_fakes import BINANCE, BYBIT, CME_BTC
+from tests.data_fakes import BINANCE, BITSTAMP, BYBIT, CME_BTC
 from tests.road_map_fakes import OWNER_STAGES
+from tests.trend_fakes import day as trend_day
 
 OTHER = uuid4()
 LATE = timedelta(hours=8)
@@ -642,3 +644,65 @@ def test_what_makes_no_road_map_alert() -> None:
         replace(real, user_id=OTHER),  # no chat: and the trader is not told instead
     ):
         assert drafts_for_events([e], ctx) == []
+
+
+# Trend filter ------------------------------------------------------------------------------------
+
+
+def trend_event(before: float, after: float, *, known_day: int = 0) -> FeedEvent:
+    """The change of day `known_day` + 1's close, found when NOW is."""
+    payload = trend_text.change(
+        trend_day(known_day, before),
+        trend_day(known_day + 1, after, votes_up=3, score=0.5, volatility=0.52),
+        0.05,
+    )
+    assert payload is not None
+    payload["known_at"] = NOW.replace(hour=0, minute=0).isoformat()
+    return event(1, EventType.TREND_FILTER, payload, ref_id=BITSTAMP.key)
+
+
+def trend_context(*recipients_: Recipient) -> RouteContext:
+    return context(
+        list(recipients_),
+        followers=followers((BINANCE.id, TRADER_ID), (BYBIT.id, ADMIN_ID), (BITSTAMP.id, OTHER)),
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "title", "line"),
+    [
+        (0.62, 0.0, "Trend filter: flat", "Stand aside on the long side. Size limit 0%, was 62%."),
+        (0.0, 0.39, "Trend filter: up (3 of 4)", "Size limit for longs 39%, was 0%."),
+        (
+            0.62,
+            0.45,
+            "Trend filter: size limit 45%",
+            "Was 62%. The trend is up on 3 of 4 look-backs.",
+        ),
+    ],
+)
+def test_a_trend_filter_change_reaches_followers_of_either_series(
+    before: float, after: float, title: str, line: str
+) -> None:
+    ctx = trend_context(recipient(), recipient(ADMIN_ID, admin=True), recipient(OTHER))
+    drafts = drafts_for_events([trend_event(before, after)], ctx)
+    assert users(drafts) == [ADMIN_ID, TRADER_ID]  # not who follows only Bitstamp
+    d = drafts[0]
+    assert (d.type, d.feeds) == (AlertType.TREND_FILTER, ())
+    assert d.dedupe_key == f"trend_filter:{NOW.date()}"
+    assert d.link == f"http://app.test/chart?instrument={quote(BINANCE)}"
+    assert d.summary == title
+    assert line in d.message
+    assert "Volatility 52% a year. Risk control only: your plans and sizes are unchanged." in (
+        d.message
+    )
+    assert "Daily close 00:00 UTC, found" in d.message
+    for word in ("profit", "gain", "return", "buy", "sell"):
+        assert word not in d.message.lower()
+
+
+def test_the_trend_filter_alert_has_a_switch_and_is_held_in_quiet_hours() -> None:
+    e = trend_event(0.62, 0.0)
+    assert drafts_for_events([e], trend_context(recipient(trend_filter=False))) == []
+    [held] = drafts_for_events([e], trend_context(recipient(quiet_hours=("12:00", "14:00"))))
+    assert held.held

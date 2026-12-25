@@ -42,7 +42,8 @@
       "position_no_stop": true,
       "position_no_stop_other_symbols": false,
       "position_near_liquidation": true,
-      "road_map": true
+      "road_map": true,
+      "trend_filter": true
     },
     "display": {
       "show_minor_gaps": false
@@ -161,6 +162,12 @@
       "runout_days": 30,
       "max_holding_days": 365,
       "confidence_buckets": [0.05, 0.06, 0.07, 0.08, 0.1, 0.15]
+    },
+    "trend_filter": {
+      "base_lookback_days": 20,
+      "volatility_days": 30,
+      "target_volatility": 0.3,
+      "change_band": 0.05
     }
   }
 }

@@ -172,6 +172,7 @@ class EventType(StrEnum):
     BACKTEST = "backtest"
     ACCOUNT = "account"  # the member's Bybit account (M9)
     ROAD_MAP = "road_map"  # a member's road map changed or reached something (#105)
+    TREND_FILTER = "trend_filter"  # the published size limit changed (#112); shared
 
 
 class RoadMapStatus(StrEnum):  # road_map.status
@@ -290,6 +291,7 @@ class AlertType(StrEnum):  # alert.type
     ROAD_MAP_ZONE = "road_map_zone"  # a stage's zone was reached (#105)
     ROAD_MAP_STAGE_DONE = "road_map_stage_done"  # the last one says the whole map is done
     ROAD_MAP_CANCELLED = "road_map_cancelled"
+    TREND_FILTER = "trend_filter"  # the trend filter's size limit changed (#112)
 
 
 # One per transition and member: the unique index alert_road_map_once_idx.

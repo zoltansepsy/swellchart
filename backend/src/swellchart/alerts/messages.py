@@ -32,6 +32,8 @@ from swellchart.domain import (
     SetupType,
     Side,
 )
+from swellchart.trend.model import VOTES
+from swellchart.trend.text import percent
 
 _VENUES = {"binance": "Binance", "bybit": "Bybit", "bitstamp": "Bitstamp", "cme": "CME"}
 
@@ -422,6 +424,27 @@ def road_map(kind: str, p: Mapping[str, Any], market: Instrument) -> Text:
         f"{where}: price went {way} {price(p['level'])} ({whose}), to {price(p['price'])}.",
         "It is not followed until you choose Follow again.",
     )
+
+
+# Trend filter ------------------------------------------------------------------------------------
+
+
+def trend_filter(p: Mapping[str, Any]) -> Text:
+    """A changed size limit, from its event's payload alone. Risk control: nothing to trade."""
+    now, was = percent(float(p["size_limit"])), percent(float(p["previous_limit"]))
+    votes = int(p["votes_up"])
+    closing = (
+        f"Volatility {percent(float(p['volatility']))} a year. "
+        "Risk control only: your plans and sizes are unchanged."
+    )
+    if p["kind"] == "flat":
+        title, line = "flat", f"Stand aside on the long side. Size limit 0%, was {was}."
+    elif p["kind"] == "up":
+        title, line = f"up ({votes} of {VOTES})", f"Size limit for longs {now}, was {was}."
+    else:
+        title = f"size limit {now}"
+        line = f"Was {was}. The trend is up on {votes} of {VOTES} look-backs."
+    return _text(f"Trend filter: {title}", line, closing)
 
 
 def test_message() -> Text:

@@ -22,4 +22,5 @@ export const queryKeys = {
   account: ['account'],
   matches: ['matches'],
   roadMaps: ['road-maps'],
+  trendFilter: ['trend-filter'],
 } as const

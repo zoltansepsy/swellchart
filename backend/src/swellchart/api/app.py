@@ -27,6 +27,7 @@ from swellchart.api.routes import router
 from swellchart.api.scenarios import router as scenarios_router
 from swellchart.api.sizing import router as sizing_router
 from swellchart.api.telegram import router as telegram_router
+from swellchart.api.trend import router as trend_router
 from swellchart.api.watchlist import router as watchlist_router
 from swellchart.env import get_env
 
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
     app.include_router(account_router)
     app.include_router(matches_router)
     app.include_router(road_maps_router)
+    app.include_router(trend_router)
     app.include_router(news_router)
     return app
 

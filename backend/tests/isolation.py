@@ -69,6 +69,8 @@ SHARED_ROUTES: frozenset[Route] = frozenset(
         "/scenarios",
         "/scenarios/{scenario_id}",
         "/settings/defaults",
+        "/trend-filter",
+        "/trend-filter/history",
     )
 ) | {("POST", "/backtests/estimate")}  # stores nothing, and reads no member's rows
 
@@ -122,6 +124,8 @@ SHARED_CALLS: dict[str, str] = {
     "/scenarios": "/scenarios?instrument=%(instrument)s&tf=1h",
     "/scenarios/{scenario_id}": "/scenarios/%(scenario)s",
     "/settings/defaults": "/settings/defaults",
+    "/trend-filter": "/trend-filter",
+    "/trend-filter/history": "/trend-filter/history",
 }
 # The same for the shared routes that take a body.
 SHARED_POSTS: dict[str, dict[str, str]] = {"/backtests/estimate": {"start": "2025-01-01"}}
@@ -497,6 +501,7 @@ SHARED_TABLES: frozenset[str] = frozenset(
         "swing_checkpoint",
         "swing_state",
         "telegram_bot_state",
+        "trend_filter_day",
         "wave_state",
     )
 )
@@ -517,7 +522,7 @@ PERSONAL_EVENTS: frozenset[EventType] = frozenset(
     {EventType.PLAN, EventType.ALERT, EventType.BACKTEST, EventType.ACCOUNT, EventType.ROAD_MAP}
 )
 SHARED_EVENTS: frozenset[EventType] = frozenset(
-    {EventType.SCENARIO, EventType.GAP, EventType.HEALTH}
+    {EventType.SCENARIO, EventType.GAP, EventType.HEALTH, EventType.TREND_FILTER}
 )
 
 PERSONAL_TOOLS: frozenset[str] = frozenset(

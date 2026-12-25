@@ -11,7 +11,8 @@ silence its own warning (spec: Alerts). With TELEGRAM_BOT_TOKEN set it also turn
 Telegram alerts and runs the bot (`swellchart.worker.alert_jobs`), and sends the daily brief
 (`swellchart.worker.brief_jobs`). With BYBIT_KEY_SEAL_PRIVATE_KEY set it
 syncs the members' Bybit accounts, one thread each (`swellchart.worker.account_jobs`). Every minute
-it follows the members' road maps (`swellchart.worker.roadmap_jobs`). Every minute it also reads the
+it follows the members' road maps (`swellchart.worker.roadmap_jobs`), and every five minutes it
+brings the trend filter up to date (`swellchart.worker.trend_jobs`). Every minute it also reads the
 news feeds that are due (`swellchart.worker.news_jobs`). Run exactly one replica: the
 dispatcher's queue lives in memory.
 """
@@ -65,6 +66,7 @@ from swellchart.worker.jobs import (
 )
 from swellchart.worker.news_jobs import add_news_job
 from swellchart.worker.roadmap_jobs import add_road_map_job
+from swellchart.worker.trend_jobs import add_trend_filter_job
 
 log = logging.getLogger("swellchart.worker")
 
@@ -207,6 +209,7 @@ def main() -> None:
         start_bot_thread(alerts)
     add_account_jobs(scheduler, market.clock)
     add_road_map_job(scheduler)
+    add_trend_filter_job(scheduler, client_for)
     add_news_job(scheduler, clock=market.clock)
     heartbeat()
     from swellchart.worker.archive_job import add_archive_job
