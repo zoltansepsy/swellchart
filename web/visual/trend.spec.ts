@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-import { openStory, shotName, VIEWPORTS, type Theme, type ViewportName } from './helpers.ts'
+import { openStory, settle, shotName, VIEWPORTS, type Theme, type ViewportName } from './helpers.ts'
 
 const STORIES = ['up', 'half', 'flat', 'stale', 'not-ready', 'open'] as const
 const SIZES: ViewportName[] = ['phone', 'desktop']
@@ -24,5 +24,43 @@ for (const name of STORIES) {
         await expect(page).toHaveScreenshot(shotName(story, viewport, theme))
       })
     }
+  }
+}
+
+// The strip under the price.
+for (const name of ['daily', 'weekly', 'daily-with-releases'] as const) {
+  const story = `chart-trend-filter--${name}`
+  for (const viewport of SIZES) {
+    for (const theme of THEMES) {
+      test(`${story} at ${viewport}, ${theme}`, async ({ page }) => {
+        await page.setViewportSize(VIEWPORTS[viewport])
+        await openStory(page, story, { theme })
+        await settle(page)
+        await expect(page).toHaveScreenshot(shotName(story, viewport, theme))
+      })
+    }
+  }
+}
+
+for (const theme of THEMES) {
+  test(`chart-trend-filter--daily at desktop, ${theme}, colour-blind palette`, async ({ page }) => {
+    const story = 'chart-trend-filter--daily'
+    await page.setViewportSize(VIEWPORTS.desktop)
+    await openStory(page, story, { theme, palette: 'colorblind' })
+    await settle(page)
+    await expect(page).toHaveScreenshot(shotName(story, 'desktop', theme, 'colorblind'))
+  })
+}
+
+// The line on a long plan made while the filter was flat, and the size limit by its size.
+for (const viewport of SIZES) {
+  for (const theme of THEMES) {
+    const story = 'plans-details--against-trend-filter'
+    test(`${story} at ${viewport}, ${theme}`, async ({ page }) => {
+      await page.setViewportSize(VIEWPORTS[viewport])
+      await openStory(page, story, { theme })
+      await page.getByText('Against the trend filter:').waitFor()
+      await expect(page).toHaveScreenshot(shotName(story, viewport, theme), { fullPage: true })
+    })
   }
 }

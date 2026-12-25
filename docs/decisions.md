@@ -3,6 +3,27 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · Trend filter, part 2: chart strip, plan line and size hint (#112)
+
+- **The strip is on by default,** on 1d and 1w Bitcoin charts, with a switch in the chart overlays. The switch hides the
+  strip only; the badge stays. Not in the grid or replay.
+- **Three heights:** flat (size limit 0), full (score 1) and half (anything between). It shows the score, not the size
+  limit, and height as well as colour carries it.
+- **A daily bar shows what was known when it opened;** a weekly bar what was in force at its last day. Nothing is drawn
+  past the newest bar.
+- **Release names are drawn above the strip,** which keeps the bottom edge of the price pane
+  (`features/chart/overlays/bottomBand.ts`); a later layer of marks starts above it too.
+- **In the free space under the candles,** not a pane of its own: the price scale keeps 8% there.
+- **The past is as computed now, not as shown then,** so the plan line says the filter "is flat for the day this plan was
+  made" and claims nothing about what it showed. Only long plans that have not ended get it (proposed, armed, taken,
+  as for the release line); none when the day is before the history, or a day or more past its newest close, when that
+  day's state is not stored yet.
+- **The size hint shows today's limit** next to the plan's share of the equity, on proposed and armed longs. Hidden when
+  the filter is out of date or a refresh failed.
+- **The history is asked again every five minutes,** as the state is: a new day does not send an event unless the limit
+  changed.
+- **Worked out in the web app** from the history endpoint: the plan, its API and its alerts are unchanged.
+
 ## 2026-12-25 · Market context, part 1: the release calendar (#113)
 
 - **Context, never a signal.** No count, plan, likelihood, size or back-test reads it.
