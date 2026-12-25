@@ -3,6 +3,7 @@ import {
   Activity,
   Bell,
   FlaskConical,
+  Gauge,
   Layers,
   ListChecks,
   Milestone,
@@ -27,6 +28,7 @@ export const EVENT_TYPES = [
   'backtest',
   'account',
   'road_map',
+  'trend_filter',
 ] as const
 export type EventType = (typeof EVENT_TYPES)[number]
 
@@ -74,6 +76,7 @@ export const EVENT_INVALIDATES: Record<EventType, readonly QueryKey[]> = {
   // A match saved on another device changes a plan's journal and sends only this.
   account: [queryKeys.account, queryKeys.matches, queryKeys.plans],
   road_map: [queryKeys.roadMaps],
+  trend_filter: [queryKeys.trendFilter],
 }
 
 export const EVENT_META: Record<
@@ -88,6 +91,7 @@ export const EVENT_META: Record<
   backtest: { label: 'Backtest', icon: FlaskConical, selects: null },
   account: { label: 'Bybit account', icon: Wallet, selects: null },
   road_map: { label: 'Road map', icon: Milestone, selects: 'roadmap' },
+  trend_filter: { label: 'Trend filter', icon: Gauge, selects: null },
 }
 
 /**

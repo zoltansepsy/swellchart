@@ -493,6 +493,7 @@ SHARED_TABLES: frozenset[str] = frozenset(
         "swing_checkpoint",
         "swing_state",
         "telegram_bot_state",
+        "trend_filter_day",
         "wave_state",
     )
 )
@@ -513,7 +514,7 @@ PERSONAL_EVENTS: frozenset[EventType] = frozenset(
     {EventType.PLAN, EventType.ALERT, EventType.BACKTEST, EventType.ACCOUNT, EventType.ROAD_MAP}
 )
 SHARED_EVENTS: frozenset[EventType] = frozenset(
-    {EventType.SCENARIO, EventType.GAP, EventType.HEALTH}
+    {EventType.SCENARIO, EventType.GAP, EventType.HEALTH, EventType.TREND_FILTER}
 )
 
 PERSONAL_TOOLS: frozenset[str] = frozenset(

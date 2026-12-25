@@ -102,6 +102,8 @@ def wants(
             return s.position_near_liquidation
         case AlertType.ROAD_MAP_ZONE | AlertType.ROAD_MAP_STAGE_DONE | AlertType.ROAD_MAP_CANCELLED:
             return s.road_map
+        case AlertType.TREND_FILTER:
+            return s.trend_filter
 
 
 def make_draft(
