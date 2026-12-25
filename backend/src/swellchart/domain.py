@@ -398,3 +398,35 @@ class FillKind(StrEnum):  # execution.kind
     SETTLEMENT = "settlement"
     BLOCK = "block"
     OTHER = "other"
+
+
+class NewsSource(StrEnum):  # news_source.source, news_headline.source
+    COINDESK = "coindesk"
+    DEFIANT = "defiant"
+    FED = "fed"
+    BEA = "bea"
+    SEC = "sec"
+    CFTC = "cftc"
+    COINBASE_STATUS = "coinbase_status"
+
+
+class NewsAbout(StrEnum):  # news_headline.about; none: not relevant here
+    BITCOIN = "bitcoin"
+    ETHER = "ether"
+    CRYPTO = "crypto"
+    US_MACRO = "us_macro"
+
+
+class NewsTopic(StrEnum):  # news_headline.topic
+    HACK_OUTAGE = "hack_outage"
+    ETF = "etf"
+    REGULATION = "regulation"
+    MACRO = "macro"
+    EXCHANGE = "exchange"
+    OTHER = "other"
+
+
+class ContextSourceError(StrEnum):  # why reading a public source failed
+    REFUSED = "refused"  # the site does not let this client in
+    UNREACHABLE = "unreachable"  # network, timeout, too many requests, server error
+    CHANGED = "changed"  # the page moved or cannot be read any more
