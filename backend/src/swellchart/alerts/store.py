@@ -332,6 +332,11 @@ def _insert_drafts(
             ],
         ).fetchone()
         if row is None:
+            log.warning(
+                "alerts: an alert was stored before, not again (event %s, type %s)",
+                d.event_id,
+                d.type.value,
+            )
             continue
         written += 1
         suppressed += duplicate

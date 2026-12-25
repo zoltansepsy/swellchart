@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
+from psycopg import errors
 
 from swellchart.env import Env
 from swellchart.worker import __main__ as worker_main
@@ -111,3 +113,21 @@ def test_the_heartbeat_failure_does_not_log_the_url(
     worker_main.heartbeat()
     assert "heartbeat ping failed: ConnectError" in caplog.text
     assert "secret-check-id" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("job", "part"), [("alerts", "engine"), ("alerts", "sender"), ("gap_proximity", "proximity")]
+)
+def test_a_refused_write_is_logged_without_its_text(
+    caplog: pytest.LogCaptureFixture, job: str, part: str
+) -> None:
+    class Refused:
+        def run(self, now: datetime) -> None:
+            raise errors.CheckViolation("Failing row contains (secret alert text)")
+
+    scheduler = BackgroundScheduler(timezone="UTC")
+    worker = replace(fake_worker(), **{"engine": Fake(), part: Refused()})
+    alert_jobs.register_alert_jobs(scheduler, worker, lambda: datetime(2026, 12, 22, tzinfo=UTC))
+    {j.id: j for j in scheduler.get_jobs()}[job].func()
+    assert "job failed: CheckViolation" in caplog.text
+    assert "secret alert text" not in caplog.text

@@ -8,11 +8,14 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 import pytest
+from psycopg import Error as DatabaseError
 from psycopg import OperationalError, errors
+from psycopg.pq import DiagnosticField as F
 
 from swellchart.alerts.engine import AlertEngine
 from swellchart.alerts.model import FEED_STALE_GRACE, AlertDraft, CommitResult, Delivery
 from swellchart.alerts.sources import PlanBrief
+from swellchart.db import why
 from swellchart.domain import AlertReason, AlertStatus, EventType, PlanStatus
 from swellchart.roadmap import text as road_map_text
 from swellchart.roadmap.model import Transition
@@ -470,3 +473,29 @@ def test_a_refused_alert_is_logged_without_its_text(
     engine(store).run(NOW)
     assert error.__name__ in caplog.text
     assert "Crash" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("error", "info", "said"),
+    [
+        (
+            errors.UndefinedColumn,
+            {F.MESSAGE_PRIMARY: b'column "x" of relation "alert" does not exist'},
+            'UndefinedColumn: column "x" of relation "alert" does not exist',
+        ),
+        (
+            errors.NotNullViolation,
+            {F.MESSAGE_PRIMARY: b"secret", F.COLUMN_NAME: b"summary"},
+            "NotNullViolation (summary)",
+        ),
+        (
+            errors.CheckViolation,
+            {F.MESSAGE_PRIMARY: b"secret", F.CONSTRAINT_NAME: b"alert_type_known"},
+            "CheckViolation (alert_type_known)",
+        ),
+    ],
+)
+def test_what_a_database_error_puts_in_the_log(
+    error: type[DatabaseError], info: dict[int, bytes | None], said: str
+) -> None:
+    assert why(error("Failing row contains (secret)", info=info)) == said

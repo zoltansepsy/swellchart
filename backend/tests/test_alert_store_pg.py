@@ -377,7 +377,9 @@ def test_the_checks_mirror_the_enums(
     assert set(re.findall(r"'([a-z_]+)'", definition)) == {m.value for m in enum}
 
 
-def test_a_road_map_transition_is_stored_once(world: World) -> None:
+def test_a_road_map_transition_is_stored_once(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
     world.link(world.trader, 4101)
     world.link(world.admin, 4102)
 
@@ -388,7 +390,11 @@ def test_a_road_map_transition_is_stored_once(world: World) -> None:
 
     assert told(world.trader, NOW) == 1
     # Under a new event, after the repeat window: the database still refuses it.
+    caplog.clear()
     assert told(world.trader, NOW + timedelta(days=2)) == 0
+    [line] = [r.getMessage() for r in caplog.records]
+    assert f"(event {world.events[-1]}, type road_map_zone)" in line
+    assert "summary" not in line
     assert told(world.admin, NOW) == 1  # the key is per member
 
 

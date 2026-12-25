@@ -14,6 +14,8 @@ from datetime import datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from psycopg import Error as DatabaseError
+
 from swellchart.alerts.messages import instrument_name, screen_link, with_link
 from swellchart.alerts.model import AlertDraft, BriefMember
 from swellchart.alerts.quiet import in_quiet_hours
@@ -28,6 +30,7 @@ from swellchart.data.frame import Instrument
 from swellchart.data.health import delay_text
 from swellchart.data.store import MarketReader
 from swellchart.data.timeframes import bucket_start
+from swellchart.db import why
 from swellchart.domain import AlertType, InstrumentKind, PlanStatus, Timeframe
 from swellchart.gaps.read_store import GapReader
 from swellchart.planner.store import PlanStore
@@ -122,10 +125,13 @@ class BriefJob:
             key = (member.user_id, at)
             try:
                 queued += self._brief(run, member, at)
-            except Exception:
+            except Exception as exc:
                 level = logging.DEBUG if key in self._failed else logging.ERROR
                 self._failed.add(key)
-                log.log(level, "daily brief: user %s failed", member.user_id, exc_info=True)
+                if isinstance(exc, DatabaseError):  # its message can quote the brief's text
+                    log.log(level, "daily brief: user %s failed: %s", member.user_id, why(exc))
+                else:
+                    log.log(level, "daily brief: user %s failed", member.user_id, exc_info=True)
         return queued
 
     def _report(self, now: datetime, members: list[BriefMember]) -> None:

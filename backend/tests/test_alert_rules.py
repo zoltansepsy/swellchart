@@ -583,6 +583,18 @@ def road_map_event(
             "road_map:5:2:cancelled:2",
             ["price went below 31,000 (from the stage before), to 30,900."],
         ),
+        (
+            road_map_event("stage_done", stage=2, price=3_700.0, extreme=2_900.0, visit=3),
+            AlertType.ROAD_MAP_STAGE_DONE,
+            "road_map:5:3:stage_done:3",
+            ["Now stage 4: up, above 126,199.63."],
+        ),
+        (
+            road_map_event("entered", stage=3, price=126_200.0, level=126_199.63, visit=4),
+            AlertType.ROAD_MAP_ZONE,
+            "road_map:5:4:entered:4",
+            ["stage 4 of 4: up, above 126,199.63.", "Price reached 126,200."],
+        ),
     ],
 )
 def test_each_road_map_transition_alerts_its_member_only(

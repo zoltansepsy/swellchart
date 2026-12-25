@@ -12,8 +12,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   late (CME) say so, as other alerts do.
 - **Once per transition, also in the database:** the key names map, stage, kind and visit, and the unique index
   `alert_road_map_once_idx` allows each once per member, whatever the repeat window says.
-- **A refused write is logged by kind and constraint only** (every alert type, not just these): the database's message
-  can quote the row, with the alert's text.
+- **A refused alert write is logged by the error's kind and the constraint or column it names** (every alert type:
+  events, gap proximity and the daily brief), never its detail: that can quote the row, with the alert's text. Its
+  first message line is added only for schema errors (SQLSTATE class 42), which name objects and not values.
 - **Deploy order:** the migration before the worker. Without it a road map alert cannot be stored; it is retried until
   its event is an hour old, then dropped.
 

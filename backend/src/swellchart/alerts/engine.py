@@ -28,6 +28,7 @@ from swellchart.alerts.sources import (
 )
 from swellchart.alerts.store import AlertStore
 from swellchart.data.frame import Instrument
+from swellchart.db import why
 from swellchart.domain import EventType
 from swellchart.settings import AnalysisSettings
 from swellchart.waves.lifecycle import EventRow
@@ -119,7 +120,7 @@ class AlertEngine:
             if not self._failing.intersection(ids):
                 log.error(
                     "alerts: a batch could not be stored, storing its events one by one: %s",
-                    _why(exc),
+                    why(exc),
                 )
         handled = alerts = suppressed = held = 0
         for event_id in ids:
@@ -128,7 +129,7 @@ class AlertEngine:
                 try:
                     result = self._store.commit_events([event_id], mine, now)
                 except DataError as exc:
-                    log.error("alerts: event %s makes no storable alert: %s", event_id, _why(exc))
+                    log.error("alerts: event %s makes no storable alert: %s", event_id, why(exc))
                     result = self._store.commit_events([event_id], [], now)
             except _AWAY:
                 raise
@@ -136,7 +137,7 @@ class AlertEngine:
                 if event_id not in self._failing:
                     self._failing.add(event_id)
                     log.error(
-                        "alerts: event %s could not be stored, will retry: %s", event_id, _why(exc)
+                        "alerts: event %s could not be stored, will retry: %s", event_id, why(exc)
                     )
                 continue
             handled += 1
@@ -254,13 +255,6 @@ class AlertEngine:
         subject = e.payload.get("scenario_id")
         if isinstance(subject, str) and subject not in scenario_events:
             scenario_events[subject] = self._scenarios.events(subject, SCENARIO_EVENTS)
-
-
-def _why(exc: DatabaseError) -> str:
-    """The kind of error and the constraint it names. Never its message: that can quote the row,
-    with the alert's text in it."""
-    constraint = exc.diag.constraint_name
-    return f"{type(exc).__name__} ({constraint})" if constraint else type(exc).__name__
 
 
 def _too_old(e: FeedEvent, now: datetime) -> bool:
