@@ -191,9 +191,14 @@ are in the technical specification.
 Headlines from free public feeds (CoinDesk, The Defiant, Federal Reserve, BEA, SEC, CFTC, Coinbase's status page), stored
 with the time the app received them: headline, link, times and the feed's own short summary, never article text. They are
 context, not a signal. The worker's `news` job reads the feeds that are due; `GET /news` serves the headlines, newest first,
-one entry per item of a source (the same news from two sources is two entries, on purpose), with each source's state. The
+one entry per item of a source (the same news from two sources is two entries, on purpose), with each source's state;
+`GET /news/marks?tf=` serves the marks of a chart. The
 app shows them in the drawer's News tab (desktop) and on `/news` (the market sheet leads there on a phone), with filters by
-topic and source, and names a source that is silent or cannot be read. Until the migration `20261225000500_news.sql` is applied, the job logs an error each minute and
+topic and source, and names a source that is silent or cannot be read. The live chart (15m to 1d, not the grid or
+replay; switch "News" in the chart overlays) marks the headlines seen as they came out on hacks and outages, ETFs,
+regulation and US macro, at the time the version that first said so was received: every source on 15m (the last 14 days) and 1h, official sources
+only on 4h and 1d. A click or tap on a mark shows its headlines; with the keyboard, the "News headlines in view" button
+after the chart does. Left of the first stored read the chart says that news marks start there. Until the migration `20261225000500_news.sql` is applied, the job logs an error each minute and
 the endpoint fails; nothing else is affected. `test_news_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL` and empties the
 news tables.
 
@@ -1095,7 +1100,7 @@ and states, the gap ledger, statistics, inspector and gap overlays,
 the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip, the copilot panel,
 the backtests, their reports, calibration, the calibrated figures, the Bybit account screen and the confirming of its trades,
 its positions on the chart, the position box and warnings of a plan, the equity source, the road maps screen,
-their details and form, the road map on the chart, the engine's view of a road map stage, the context card, the releases and the readings on the chart, the news screen and drawer tab), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+their details and form, the road map on the chart, the engine's view of a road map stage, the context card, the releases and the readings on the chart, the news screen and drawer tab, the news marks and their card), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:

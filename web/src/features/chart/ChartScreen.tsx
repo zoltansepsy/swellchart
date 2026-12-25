@@ -13,6 +13,7 @@ import { useCandles } from '@/features/chart/useCandles'
 import { ContextChip } from '@/features/context/chart/ContextChip'
 import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
 import { useInstruments } from '@/features/instruments/instruments'
+import { NewsLayer } from '@/features/news/chart/NewsLayer'
 import { liveSourceFor } from '@/features/prices/sources'
 import { ChartModeButtons } from '@/features/mtf/ChartModeButtons'
 import { ConflictChip } from '@/features/mtf/ConflictChip'
@@ -66,6 +67,7 @@ export function ChartScreen() {
   const showRoadMap = useUi((s) => s.showRoadMap)
   const showTrendFilter = useUi((s) => s.showTrendFilter)
   const showReleases = useUi((s) => s.showReleases)
+  const showNews = useUi((s) => s.showNews)
   const layoutMode = useUi((s) => s.layoutMode)
   const chartLayout = useUi((s) => s.chartLayout)
   const landscape = useMediaQuery(PHONE_LANDSCAPE_QUERY)
@@ -161,6 +163,7 @@ export function ChartScreen() {
       overlays={
         <>
           {showReleases && <ReleaseLayer />}
+          {showNews && <NewsLayer key={instrument.key} />}
           {showRoadMap && <RoadMapLayer instrument={instrument} />}
           {showTrendFilter && <TrendStripLayer instrument={instrument} timeframe={timeframe} />}
           {showScenarios && scenarios.status === 'success' && (

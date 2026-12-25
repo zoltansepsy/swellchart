@@ -69,3 +69,36 @@ export function fetchNews(
   if (before) params.set('before', before)
   return api<NewsPage>(`/news?${params}`, { signal })
 }
+
+/** The timeframes whose chart has news marks. */
+export type MarksTimeframe = '15m' | '1h' | '4h' | '1d'
+
+/** A headline that was seen as it came out, on an important topic (GET /news/marks). */
+export interface NewsMark {
+  id: number
+  source: NewsSource
+  name: string
+  /** The marking version's: the first that is relevant and on an important topic. */
+  topic: NewsTopic
+  /** This and `link`: the latest version's. */
+  title: string
+  link: string
+  /** When the marking version arrived. */
+  at: string
+  /** When the latest version arrived, if it is newer than the marking one; else null. */
+  edited_at: string | null
+}
+
+export interface NewsMarks {
+  as_of: string
+  /** The marks are complete from here on; null: nothing is stored yet. */
+  since: string | null
+  /** Only official sources, as on 4h and 1d. */
+  official_only: boolean
+  /** Newest first. */
+  marks: NewsMark[]
+}
+
+export function fetchNewsMarks(tf: MarksTimeframe, signal?: AbortSignal): Promise<NewsMarks> {
+  return api<NewsMarks>(`/news/marks?tf=${tf}`, { signal })
+}

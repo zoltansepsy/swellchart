@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { CLICK_ORDER, useClickTarget, type TouchHit } from '@/features/chart/clickTarget'
 import {
   useChart,
+  useCloseOnPan,
   usePriceTags,
   useSeriesPrimitive,
   useSummaryLine,
@@ -14,9 +15,6 @@ import { parsePositionHit, positionDrawing, positionSummary } from './drawing'
 import { PositionHoverCard, type PinnedHit } from './PositionHoverCard'
 import { PositionPrimitive } from './PositionPrimitive'
 import { useDrawnPositions } from './useDrawn'
-
-/** How far a pointer goes, in px, before it counts as panning. */
-const DRAG = 8
 
 /**
  * The open Bybit positions on their own market, at exact prices. Another chart of the same coin
@@ -42,7 +40,7 @@ function PositionOverlay({
   asOf: string | null
   marginMode: MarginMode | null
 }) {
-  const { chart, decimals } = useChart()
+  const { decimals } = useChart()
   const options = useMemo(() => ({ asOf, marginMode, decimals }), [asOf, marginMode, decimals])
   const drawing = useMemo(() => positionDrawing(positions, options), [positions, options])
   const primitive = useSeriesPrimitive(useMemo(() => new PositionPrimitive(), []))
@@ -58,27 +56,7 @@ function PositionOverlay({
     onClick: (id, point) =>
       setPinned(id && point && parsePositionHit(id) ? { id, x: point.x, y: point.y } : null),
   })
-  useEffect(() => {
-    const element = chart.chartElement()
-    let down: { x: number; y: number } | null = null
-    const onDown = (e: PointerEvent) => {
-      down = { x: e.clientX, y: e.clientY }
-    }
-    // A drag or the wheel moves the chart from under a pinned card.
-    const onMove = (e: PointerEvent) => {
-      if (!down || (e.pointerType === 'mouse' && e.buttons === 0)) return
-      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > DRAG) setPinned(null)
-    }
-    const onWheel = () => setPinned(null)
-    element.addEventListener('pointerdown', onDown, true)
-    element.addEventListener('pointermove', onMove, true)
-    element.addEventListener('wheel', onWheel, { capture: true, passive: true })
-    return () => {
-      element.removeEventListener('pointerdown', onDown, true)
-      element.removeEventListener('pointermove', onMove, true)
-      element.removeEventListener('wheel', onWheel, true)
-    }
-  }, [chart])
+  useCloseOnPan(useCallback(() => setPinned(null), []))
 
   return <PositionHoverCard positions={positions} options={options} pinned={pinned} />
 }

@@ -86,6 +86,33 @@ export function useSummaryLine(key: string, text: string | null) {
   }, [summaryLines, key, text])
 }
 
+/** How far a pointer goes, in px, before it counts as panning. */
+const DRAG = 8
+
+/** Calls `close` when a drag or the wheel moves the chart from under a card pinned to it. */
+export function useCloseOnPan(close: () => void) {
+  const { chart } = useChart()
+  useEffect(() => {
+    const element = chart.chartElement()
+    let down: { x: number; y: number } | null = null
+    const onDown = (e: PointerEvent) => {
+      down = { x: e.clientX, y: e.clientY }
+    }
+    const onMove = (e: PointerEvent) => {
+      if (!down || (e.pointerType === 'mouse' && e.buttons === 0)) return
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > DRAG) close()
+    }
+    element.addEventListener('pointerdown', onDown, true)
+    element.addEventListener('pointermove', onMove, true)
+    element.addEventListener('wheel', close, { capture: true, passive: true })
+    return () => {
+      element.removeEventListener('pointerdown', onDown, true)
+      element.removeEventListener('pointermove', onMove, true)
+      element.removeEventListener('wheel', close, true)
+    }
+  }, [chart, close])
+}
+
 /** A registry's current entries; re-renders when they change. */
 export function useRegistry<K, V>(registry: Registry<K, V>): ReadonlyMap<K, V> {
   return useSyncExternalStore(registry.subscribe, registry.getSnapshot)

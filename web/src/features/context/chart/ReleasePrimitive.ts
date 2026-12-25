@@ -8,7 +8,7 @@ import type {
 } from 'lightweight-charts'
 
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
-import { ABOVE_STRIP } from '@/features/chart/overlays/bottomBand'
+import { ABOVE_STRIP, RELEASE_LABEL_HEIGHT } from '@/features/chart/overlays/bottomBand'
 import {
   placeMarks,
   type PlacedMark,
@@ -20,7 +20,6 @@ type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 const FONT_SIZE = 10
 /** The chart's font is monospaced: a label's width follows from its length. */
 const CHAR = FONT_SIZE * 0.6
-const LABEL_HEIGHT = 12
 
 /**
  * Release times as thin vertical lines on the price pane, their names near its bottom edge (the
@@ -123,14 +122,14 @@ export class ReleasePrimitive implements ISeriesPrimitive {
       context.font = `${FONT_SIZE}px ${CHART_FONT}`
       context.textBaseline = 'middle'
       context.textAlign = 'center'
-      const top = this.height - ABOVE_STRIP - LABEL_HEIGHT
+      const top = this.height - ABOVE_STRIP - RELEASE_LABEL_HEIGHT
       for (const mark of this.placed) {
         if (mark.label === null) continue
         const width = context.measureText(mark.label).width + 4
         context.fillStyle = colors.background
-        context.fillRect(mark.x - width / 2, top, width, LABEL_HEIGHT)
+        context.fillRect(mark.x - width / 2, top, width, RELEASE_LABEL_HEIGHT)
         context.fillStyle = colors.tone(mark.state === 'due' ? 'warning' : 'muted')
-        context.fillText(mark.label, mark.x, top + LABEL_HEIGHT / 2)
+        context.fillText(mark.label, mark.x, top + RELEASE_LABEL_HEIGHT / 2)
       }
       context.textAlign = 'start'
     })

@@ -28,6 +28,31 @@ Newest first. Each entry says what was decided, why, and what would change it.
   and the source.
 - **Not an alert.** Nothing is sent about a reading.
 
+## 2026-12-25 · News headlines, part 2: marks on the chart (#114)
+
+- **One mark is one item of one source,** as in the list. It sits at the time its **marking version** was received: the
+  first version that is relevant and on an important topic. An item edited into a hack a week after it arrived is marked
+  at the edit, never at a time when the app could not know it mattered. That version must itself have been received live
+  (an edit found after an outage was not seen as it came out); a first read leaves none. A later edit that makes the item
+  unimportant or irrelevant moves and removes nothing. The title and link are the latest version's, the topic the marking
+  version's (it says why the mark is there); "Edit seen" only for a version newer than the marking one.
+- **Which get a mark:** relevant and on an important topic (hack or outage, ETF, regulation, US macro). On 4h and 1d only
+  official sources (Fed, BEA, SEC, CFTC, Coinbase status): media write about these topics every day, so every bar would
+  be full. 15m goes back 14 days; all timeframes hold at most the newest 500, by the mark's time; 1w has none.
+- **The chart says from when.** Collection began on 2026-12-25. `GET /news/marks` answers `since` (the first stored read
+  of the sources in question, the 15m window, or the oldest of 500; those that arrived together with the first one cut go
+  too), and the chart writes "News marks start here" there, or "No news marks this far back" when the view ends before
+  it. A source added or first read later is not shown separately. It claims nothing about news before, or about a later
+  pause of the worker.
+- **At most one glyph per 28 px:** bars are grouped into cells of a power of two, aligned to the epoch; a glyph sits on
+  the bar of its newest mark, so never before any of its marks, and takes in a neighbour that would come too close.
+  Decided in whole bars, so panning never regroups. News from a closed market goes on the next bar.
+- **A third row at the bottom of the price pane,** above the release names, also when those or the trend strip are off.
+  On a price pane lower than 512 px the space under the candles is less than the three rows, so a glyph can cover the
+  lowest candle's wick; accepted, rather than squeezing the candles.
+- **For the keyboard a button,** seen when it has the focus, lists the marks in view: a mark is drawn on a canvas.
+- **Single live chart only,** on by default; not the grid or replay. Neutral colours, no word on price.
+
 ## 2026-12-25 · Bitstamp fills in only before Binance's first stored bar, also after a resume
 
 - **Fault:** a read of the bars after a time took the window's first bar for the series' first one, so each incremental

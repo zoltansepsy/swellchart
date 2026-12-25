@@ -1,10 +1,11 @@
-"""/news (#114): the stored headlines, one entry per feed item, and how reading each source goes.
+"""/news (#114): the stored headlines, one entry per feed item, how reading each source goes, and
+the marks for a chart.
 Shared data, read only. Titles, summaries and names are plain text, links http(s) only."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from typing import Annotated
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -12,8 +13,8 @@ from pydantic import BaseModel
 from swellchart.api.auth import UserDep
 from swellchart.api.gaps import NowDep
 from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
-from swellchart.news.model import Headline
-from swellchart.news.sources import NAMES, SOURCES, Trouble, trouble
+from swellchart.news.model import Headline, Marked
+from swellchart.news.sources import NAMES, OFFICIAL, SOURCES, Trouble, trouble
 from swellchart.news.store import NewsStore, get_news_store
 
 router = APIRouter(tags=["news"])
@@ -21,6 +22,8 @@ router = APIRouter(tags=["news"])
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
 _MAX_ID = 2**63 - 1
+MAX_MARKS = 500
+MARKS_15M = timedelta(days=14)  # how far back a 15m chart has marks
 
 NewsStoreDep = Annotated[NewsStore, Depends(get_news_store)]
 
@@ -58,6 +61,24 @@ class NewsOut(BaseModel):
     next: str | None
 
 
+class MarkOut(BaseModel):
+    id: int
+    source: NewsSource
+    name: str
+    topic: NewsTopic  # the marking version's: the first that is relevant and important
+    title: str  # this and link: the latest version's
+    link: str
+    at: datetime  # when the marking version arrived: never before the app could know of it
+    edited_at: datetime | None  # when the latest version arrived, if it is newer than that one
+
+
+class MarksOut(BaseModel):
+    as_of: datetime
+    since: datetime | None  # the marks are complete from here on; null: nothing is stored yet
+    official_only: bool
+    marks: list[MarkOut]
+
+
 def _headline(h: Headline) -> HeadlineOut:
     first, latest = h.first, h.latest
     return HeadlineOut(
@@ -75,6 +96,20 @@ def _headline(h: Headline) -> HeadlineOut:
         live=first.live,
         edited_at=latest.received_at if latest.version > 1 else None,
         versions=len(h.versions),
+    )
+
+
+def _mark(marked: Marked) -> MarkOut:
+    marking, latest = marked.version, marked.headline.latest
+    return MarkOut(
+        id=marked.headline.first.id,
+        source=marking.source,
+        name=NAMES[marking.source],
+        topic=marking.topic,
+        title=latest.title,
+        link=latest.link,
+        at=marking.received_at,
+        edited_at=latest.received_at if latest.version > marking.version else None,
     )
 
 
@@ -134,4 +169,33 @@ def news(
             for spec in SOURCES
         ],
         next=_cursor(shown[-1]) if len(found) > limit else None,
+    )
+
+
+@router.get("/news/marks")
+def marks(
+    _: UserDep,
+    store: NewsStoreDep,
+    now: NowDep,
+    tf: Annotated[Literal["15m", "1h", "4h", "1d"], Query()],
+) -> MarksOut:
+    """The headlines that get a mark on a chart of timeframe `tf`. Media write about these topics
+    every day, which would fill every bar of 4h and 1d: those show official sources only."""
+    official_only = tf in ("4h", "1d")
+    sources = [s for s in NewsSource if s in OFFICIAL] if official_only else []
+    start = now - MARKS_15M if tf == "15m" else None
+    found = store.marks(since=start, sources=sources, limit=MAX_MARKS + 1)
+    since = store.collecting_since(sources)
+    if len(found) > MAX_MARKS:
+        # Those that arrived together with the first one cut go too: `since` is then complete.
+        cut = found[MAX_MARKS].version.received_at
+        found = [m for m in found[:MAX_MARKS] if m.version.received_at > cut]
+        since = found[-1].version.received_at if found else cut + timedelta(microseconds=1)
+    elif since is not None and start is not None:
+        since = max(since, start)
+    return MarksOut(
+        as_of=now,
+        since=since,
+        official_only=official_only,
+        marks=[_mark(m) for m in found],
     )

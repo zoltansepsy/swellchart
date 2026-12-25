@@ -233,7 +233,60 @@ def check_relabel_changes_labels_only(store: NewsStore) -> None:
     assert store.relabel(labeller, dry_run=False) == []
 
 
+def check_marks(store: NewsStore) -> None:
+    assert store.collecting_since() is None
+    assert store.marks(limit=10) == []
+    # First reads: nothing in them is live, however important.
+    save(store, CD, item("old", "Bitcoin ETF inflows rise"))
+    save(store, SEC, item("z", "Nothing to see here"), after=MINUTE)
+    assert store.collecting_since() == store.collecting_since([CD, SEC]) == NOW
+    assert store.collecting_since([SEC]) == NOW + MINUTE
+    assert store.collecting_since([DF]) is None
+
+    at = 5 * MINUTE
+    later = NOW + at
+    save(
+        store,
+        CD,
+        item("etf", "Ether ETF inflows rise", published=later),
+        item("other", "Bitcoin does something", published=later),  # topic not important
+        item("irrelevant", "Senate passes a farm bill", published=later),
+        item("edited", "Bitcoin does something else", published=later),
+        item("undone", "Exchange hack drains bitcoin", published=later),
+        after=at,
+    )
+    save(store, SEC, item("sec", "SEC Sues Example Crypto Firm", published=later), after=2 * at)
+    # "edited" becomes important; "undone" stops being so; "old" is edited live, but the first
+    # important version of it was not.
+    save(
+        store,
+        CD,
+        item("edited", "Bitcoin exchange hack reported"),
+        item("undone", "Bitcoin does nothing"),
+        item("old", "Bitcoin ETF inflows fall"),
+        after=3 * at,
+    )
+    save(store, CD, item("edited", "Bitcoin exchange hack confirmed"), after=4 * at)
+
+    def marked(**kwargs: Any) -> list[str]:
+        return [m.headline.first.key for m in store.marks(limit=10, **kwargs)]
+
+    # By when the marking version arrived, the newest first.
+    assert marked() == ["edited", "sec", "etf", "undone"]
+    of = {m.headline.first.key: m for m in store.marks(limit=10)}
+    edited, undone = of["edited"], of["undone"]
+    assert (edited.version.version, edited.version.received_at) == (2, NOW + 3 * at)
+    assert edited.headline.latest.title == "Bitcoin exchange hack confirmed"
+    assert (undone.version.version, undone.version.topic) == (1, NewsTopic.HACK_OUTAGE)
+    assert undone.version.received_at == later
+    assert marked(sources=[SEC]) == ["sec"]
+    assert marked(since=NOW + 3 * at) == ["edited"]
+    assert marked(since=NOW + 3 * at + timedelta(seconds=1)) == []
+    assert [m.headline.first.key for m in store.marks(limit=1)] == ["edited"]
+
+
 CHECKS = (
+    check_marks,
     check_a_title_changed_back_is_a_third_version,
     check_after_an_outage_nothing_is_live,
     check_relabel_changes_labels_only,

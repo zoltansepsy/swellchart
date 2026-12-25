@@ -8,6 +8,9 @@ from datetime import datetime
 
 from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
 
+# The topics that can put a mark on the chart.
+IMPORTANT = (NewsTopic.HACK_OUTAGE, NewsTopic.ETF, NewsTopic.REGULATION, NewsTopic.MACRO)
+
 
 @dataclass(frozen=True, slots=True)
 class FeedItem:
@@ -89,6 +92,23 @@ class Headline:
     @property
     def latest(self) -> Row:
         return self.versions[-1]
+
+
+@dataclass(frozen=True, slots=True)
+class Marked:
+    """A headline that gets a chart mark, and its marking version: the first that is relevant and
+    on an important topic. The mark's time and topic are that version's."""
+
+    headline: Headline
+    version: Row
+
+
+def marking_version(headline: Headline) -> Row | None:
+    """None: no version puts a mark on the chart, or the first that would was not received live."""
+    for row in headline.versions:
+        if row.about and row.topic in IMPORTANT:
+            return row if row.live else None
+    return None
 
 
 def build_headlines(rows: Iterable[Row]) -> list[Headline]:
