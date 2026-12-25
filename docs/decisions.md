@@ -30,6 +30,31 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Deploy order:** the migration `20261225000501_news_alerts.sql` before or right after the worker. Until then a news
   alert cannot be stored: the job logs an error for each member who is due one.
 
+## 2026-12-25 · Market context, part 2: positioning and volatility (#113)
+
+- **Context, never a signal.** No count, plan, likelihood, size or back-test reads it. No green or red, and no words on
+  what tends to follow a reading.
+- **Binance's all-accounts long/short ratio is the default,** Bybit's the other choice (`context.ratio_source`). One
+  setting, no fallback, never mixed: the source is part of every stored row's key. At one hour they read 0.58 and 0.65
+  long.
+- **A refusal changes nothing by itself.** Whether Binance's futures address answers the production server is not known.
+  It is logged once for each new kind of failure and shown on the card with what an admin can do.
+- **Thresholds,** starting values, not measured, shared: crowded from 1.5 standard deviations off the 30-day mean; calm
+  at or below 0.85 and tense at or above 1.15 of the 30-day mean volatility.
+- **A word needs 480 of the 720 hours,** else there is none; a value over 3 hours old gets none either. The 30 days end
+  at the newest value.
+- **Kept 120 days.** Binance gives 30 days back, so 90 days of the ratio exist only after 90 days of running. The same
+  holds after switching to Bybit: its series starts with the last 30 days.
+- **The chart's chip names every word that is not "Normal",** "Calm" too, though only "Crowded" and "Tense" are in the
+  warning colour. On Bitcoin charts only, since the readings are Bitcoin's; the release part is on every chart.
+- **Nothing from after now is read.** An answer's hours outside the asked range are dropped, a stored row ahead of the
+  clock is passed over, and an answer with no hour at all is `changed`, not a success (every request covers a day).
+- **30 seconds for one whole request,** headers included, as the news feeds have it.
+- **The app ages the words itself:** over 3 hours old by the server's clock the word goes, also when a refresh fails.
+- **The card keeps to values:** what the two readings count is behind one info button; the row labels name the market
+  and the source.
+- **Not an alert.** Nothing is sent about a reading.
+
 ## 2026-12-25 · News headlines, part 2: marks on the chart (#114)
 
 - **One mark is one item of one source,** as in the list. It sits at the time its **marking version** was received: the

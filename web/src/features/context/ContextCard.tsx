@@ -1,5 +1,6 @@
 import { Skeleton } from '@/components/ui/skeleton'
 import { useReleaseNow } from '@/features/context/api'
+import { AboutReadings, MarketRows } from '@/features/context/MarketRows'
 import {
   calendarNotes,
   dueReleases,
@@ -38,13 +39,15 @@ function NextRelease({ data, now }: { data: Releases; now: number }) {
   )
 }
 
-function Body() {
+function ReleaseRow() {
   const { data, isError, now } = useReleaseNow()
   if (!data) {
     return isError ? (
-      <p className="text-sm text-muted-foreground">Context is not available right now.</p>
+      <p className="text-sm text-muted-foreground">
+        The release calendar is not available right now.
+      </p>
     ) : (
-      <div role="status" aria-label="Loading context" className="flex flex-col gap-1">
+      <div role="status" aria-label="Loading releases" className="flex flex-col gap-1">
         <Skeleton className="h-4 w-20" />
         <Skeleton className="h-5 w-40" />
         <Skeleton className="h-8 w-32" />
@@ -72,9 +75,13 @@ export function ContextCard() {
       className="flex flex-col gap-1 border-b p-2 last:border-b-0"
     >
       <h2 className="px-1 text-xs text-muted-foreground">Context</h2>
-      <div className="flex flex-col gap-1 px-1">
-        <p className="text-xs text-muted-foreground">Context, not a signal.</p>
-        <Body />
+      <div className="flex flex-col gap-1.5 px-1">
+        <div className="flex items-center gap-1">
+          <p className="text-xs text-muted-foreground">Context, not a signal.</p>
+          <AboutReadings />
+        </div>
+        <MarketRows />
+        <ReleaseRow />
       </div>
     </section>
   )

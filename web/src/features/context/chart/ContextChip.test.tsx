@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,9 +7,12 @@ import { ContextChip } from '@/features/context/chart/ContextChip'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Releases } from '@/lib/releases'
 import { useUi } from '@/stores/ui'
-import { resetStores } from '@/test/fixtures'
+import { instruments, resetStores } from '@/test/fixtures'
+import { markedMarketContext } from '@/test/marketContextFixtures'
 import { Providers } from '@/test/Providers'
 import { dueSoonReleases, outOfDateReleases, quietReleases } from '@/test/releaseFixtures'
+
+const bitcoin = instruments[0]!
 
 beforeEach(resetStores)
 
@@ -17,7 +20,7 @@ function show(data: Releases, layoutMode: LayoutMode) {
   useUi.setState({ layoutMode })
   return render(
     <Providers seed={(c) => c.setQueryData(queryKeys.releases, data)}>
-      <ContextChip />
+      <ContextChip instrument={bitcoin} />
     </Providers>,
   )
 }
@@ -37,6 +40,62 @@ describe('ContextChip', () => {
     show({ ...dueSoonReleases, sources: outOfDateReleases.sources }, 'desktop')
     expect(screen.getByText('CPI in 40 minutes')).toBeInTheDocument()
     expect(screen.queryByText('Calendar may be out of date')).toBeNull()
+  })
+
+  it('puts the readings that are not normal before the release', () => {
+    useUi.setState({ layoutMode: 'phone' })
+    render(
+      <Providers
+        seed={(c) => {
+          c.setQueryData(queryKeys.releases, dueSoonReleases)
+          c.setQueryData(queryKeys.marketContext, markedMarketContext)
+        }}
+      >
+        <ContextChip instrument={bitcoin} />
+      </Providers>,
+    )
+    expect(screen.getByRole('button')).toHaveTextContent('Crowded long · Tense · CPI in 40 minutes')
+  })
+
+  it('keeps the Bitcoin readings off other markets, not the release', () => {
+    render(
+      <Providers
+        seed={(c) => {
+          c.setQueryData(queryKeys.releases, dueSoonReleases)
+          c.setQueryData(queryKeys.marketContext, markedMarketContext)
+        }}
+      >
+        <ContextChip instrument={{ ...bitcoin, symbol: 'GC' }} />
+      </Providers>,
+    )
+    expect(screen.getByText('CPI in 40 minutes')).toBeInTheDocument()
+    expect(screen.queryByText(/Crowded|Tense/)).toBeNull()
+  })
+
+  it('drops the words once the values are over 3 hours old', () => {
+    vi.useFakeTimers()
+    try {
+      render(
+        <Providers seed={(c) => c.setQueryData(queryKeys.marketContext, markedMarketContext)}>
+          <ContextChip instrument={bitcoin} />
+        </Providers>,
+      )
+      expect(screen.getByText('Crowded long · Tense')).toBeInTheDocument()
+      act(() => void vi.advanceTimersByTime(3 * 60 * 60_000 + 60_000))
+      expect(screen.queryByText(/Crowded|Tense/)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows the readings alone when no release is near', () => {
+    useUi.setState({ layoutMode: 'phone' })
+    render(
+      <Providers seed={(c) => c.setQueryData(queryKeys.marketContext, markedMarketContext)}>
+        <ContextChip instrument={bitcoin} />
+      </Providers>,
+    )
+    expect(screen.getByRole('button')).toHaveTextContent(/^Crowded long · Tense$/)
   })
 
   it.each([

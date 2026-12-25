@@ -180,7 +180,11 @@
     "context": {
       "warn_before_minutes": 120,
       "warn_after_minutes": 60,
-      "calendar_max_age_days": 45
+      "calendar_max_age_days": 45,
+      "ratio_source": "binance",
+      "crowded_spread": 1.5,
+      "calm_below": 0.85,
+      "tense_above": 1.15
     }
   }
 }

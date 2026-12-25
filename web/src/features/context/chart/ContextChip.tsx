@@ -1,7 +1,10 @@
-import { CalendarClock } from 'lucide-react'
+import { CalendarClock, Gauge } from 'lucide-react'
 
-import { useReleaseNow } from '@/features/context/api'
+import { useMarketNow, useReleaseNow } from '@/features/context/api'
+import { chipWords } from '@/features/context/readings'
 import { dueReleases, nextPerEvent, RELEASE_SHORT, whenText } from '@/features/context/releases'
+import { baseSymbol } from '@/features/gaps/chart/markets'
+import type { Instrument } from '@/lib/market'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
@@ -26,23 +29,30 @@ function showCard(layout: 'phone' | 'tablet') {
 }
 
 /**
- * In the chart's legend: the release that is close or comes within a day; else, that the calendar
- * may be out of date; else nothing.
+ * In the chart's legend: on a Bitcoin chart the market readings that are not normal; then the release that is close or
+ * comes within a day, or else that the calendar may be out of date. Nothing when there is neither.
  */
-export function ContextChip() {
+export function ContextChip({ instrument }: { instrument: Instrument }) {
   const { data, now } = useReleaseNow()
+  const { data: market } = useMarketNow()
   const layout = useUi((s) => s.layoutMode)
-  if (!data) return null
-  const [due] = dueReleases(data, now)
-  const next = nextPerEvent(data, now)[0]
+  // The readings are Bitcoin's: beside another market's price they would read as that market's.
+  const words = market && baseSymbol(instrument.symbol) === 'BTC' ? chipWords(market) : []
+  const [due] = data ? dueReleases(data, now) : []
+  const next = data ? nextPerEvent(data, now)[0] : undefined
   const release = due ?? (next && Date.parse(next.ts) - now <= DAY ? next : undefined)
-  if (!release && !data.sources.some((s) => s.out_of_date)) return null
-  const text = release
+  const calendar = release
     ? `${RELEASE_SHORT[release.event]} ${whenText(release, now)}`
-    : 'Calendar may be out of date'
+    : data?.sources.some((s) => s.out_of_date)
+      ? 'Calendar may be out of date'
+      : null
+  const text = [...words.map((w) => w.text), calendar].filter(Boolean).join(' · ')
+  if (!text) return null
+  const Icon = calendar ? CalendarClock : Gauge
+  const marked = Boolean(due) || words.some((w) => w.marked)
   const content = (
     <>
-      <CalendarClock aria-hidden className={cn('size-3 shrink-0', due && 'text-warning')} />
+      <Icon aria-hidden className={cn('size-3 shrink-0', marked && 'text-warning')} />
       {text}
     </>
   )

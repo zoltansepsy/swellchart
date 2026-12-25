@@ -54,7 +54,7 @@ describe('ContextCard', () => {
         <ReleaseWarning />
       </Providers>,
     )
-    expect(screen.getByRole('status', { name: 'Loading context' })).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Loading releases' })).toBeInTheDocument()
   })
 
   it('says when the calendar cannot be had', async () => {
@@ -68,6 +68,8 @@ describe('ContextCard', () => {
         <ContextCard />
       </Providers>,
     )
-    expect(await screen.findByText('Context is not available right now.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('The release calendar is not available right now.'),
+    ).toBeInTheDocument()
   })
 })

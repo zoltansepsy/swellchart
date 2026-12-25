@@ -414,6 +414,13 @@ class ContextSettings(_Section):
     # Dates the worker reads that were last read longer ago than this may be out of date.
     # Dates loaded by hand have their own limits (`releases.rules`).
     calendar_max_age_days: int = Field(default=45, ge=8, le=400)
+    # The exchange the long/short ratio is read from. Never mixed, and never changed by itself.
+    ratio_source: Literal["binance", "bybit"] = "binance"
+    # Standard deviations from the 30-day mean at which the ratio is called crowded.
+    crowded_spread: float = Field(default=1.5, gt=0, le=5)
+    # The volatility index against its 30-day mean.
+    calm_below: float = Field(default=0.85, gt=0, lt=1)
+    tense_above: float = Field(default=1.15, gt=1, le=5)
 
 
 class _Root(_Section):
