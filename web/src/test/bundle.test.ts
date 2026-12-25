@@ -27,8 +27,15 @@ const FORBIDDEN_DIRS = [
   'features/account/chart',
   'features/context',
 ].map((d) => join(ROOT, d) + '/')
-/** Single files the shell does without: it needs how old figures are, not every status text. */
-const FORBIDDEN_FILES = ['features/account/statusText.ts'].map((f) => join(ROOT, f))
+/**
+ * Single files the shell does without: it needs how old figures are, not every status text, and
+ * the command palette's list only once it is opened.
+ */
+const FORBIDDEN_FILES = [
+  'features/account/statusText.ts',
+  'components/CommandPalette.tsx',
+  'components/ui/command.tsx',
+].map((f) => join(ROOT, f))
 
 const STATIC_IMPORT =
   /^(?:import|export)\s+(?!type\b)(?:[\w*${},\s]|\n)*?\bfrom\s*['"]([^'"]+)['"]|^import\s*['"]([^'"]+)['"]/gm
@@ -68,6 +75,7 @@ export function findLeak(
     seen.add(file)
     for (const spec of staticImports(read(file))) {
       if (
+        spec === 'cmdk' ||
         spec === 'lightweight-charts' ||
         spec.startsWith('lightweight-charts/') ||
         spec.startsWith('@visx/') ||
@@ -90,7 +98,7 @@ export function findLeak(
 }
 
 describe('bundle boundaries', () => {
-  it('keeps the chart, the copilot panel and the status texts out of the main bundle', () => {
+  it('keeps the chart, the copilot panel, the palette and the status texts out of the main bundle', () => {
     expect(findLeak(ENTRY)).toBeNull()
   })
 

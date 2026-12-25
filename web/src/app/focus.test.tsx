@@ -9,7 +9,7 @@ import { ShellHeader } from '@/app/shell/ShellHeader'
 import { SidePanel } from '@/app/shell/SidePanel'
 import { DetailSheet } from '@/app/shell/PhoneSheets'
 import { BottomSheet } from '@/components/BottomSheet'
-import { CommandPalette } from '@/components/CommandPalette'
+import { CommandPaletteHost } from '@/components/CommandPaletteHost'
 import { CopilotDrawer } from '@/features/copilot/CopilotDrawer'
 import { events, resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
@@ -19,6 +19,7 @@ import { useUi } from '@/stores/ui'
 beforeEach(resetStores)
 // Loaded here first: on a busy machine the first load takes more than a query's one second.
 beforeAll(() => import('@/features/copilot/panel/CopilotPanel'))
+beforeAll(() => import('@/components/CommandPalette'))
 
 /** Focus must come back to what opened a surface, not fall to <body> (spec: keyboard navigation). */
 describe('focus returns on close', () => {
@@ -57,7 +58,7 @@ describe('focus returns on close', () => {
     render(
       <Providers>
         <button onClick={() => useUi.getState().setPaletteOpen(true)}>Search</button>
-        <CommandPalette />
+        <CommandPaletteHost />
       </Providers>,
     )
     const opener = await screen.findByRole('button', { name: 'Search' })
