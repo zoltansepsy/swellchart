@@ -1,4 +1,7 @@
-/** Release calendars for tests and stories. `as_of` is the visual tests' fixed clock. */
+/**
+ * Release calendars for tests and stories. Every date is made up. `as_of` is the visual tests' fixed
+ * clock.
+ */
 import type { Release, ReleaseEvent, Releases } from '@/lib/releases'
 
 export const RELEASES_AS_OF = '2026-12-21T15:00:00Z'

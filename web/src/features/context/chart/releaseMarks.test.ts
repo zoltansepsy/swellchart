@@ -41,11 +41,19 @@ describe('release marks', () => {
     ])
     const many = Array.from({ length: 4 }, (_, i) => mark(i * 25))
     expect(placeMarks(many, at, 100, width)).toEqual([])
-    expect(placeMarks(many, at, 128, width)).toHaveLength(4)
+  })
+
+  it('are left out when they crowd a part of a wide chart', () => {
+    const at = (time: number) => time
+    const crowded = Array.from({ length: 35 }, (_, i) => mark(900 + i * 11))
+    expect(placeMarks(crowded, at, 1290, width)).toEqual([])
+    const spread = Array.from({ length: 4 }, (_, i) => mark(900 + i * 32))
+    expect(placeMarks(spread, at, 1290, width)).toHaveLength(4)
+    expect(placeMarks([mark(900), mark(906)], at, 1290, width)).toHaveLength(2)
   })
 
   it('are named only where the name does not touch the one before', () => {
-    const placed = placeMarks([mark(10), mark(20), mark(60)], (t) => t, 200, width)
+    const placed = placeMarks([mark(10), mark(20), mark(100)], (t) => t, 200, width)
     expect(placed.map((p) => p.label)).toEqual(['CPI', null, 'CPI'])
   })
 })

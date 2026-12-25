@@ -16,7 +16,7 @@ export interface PlacedMark {
   state: ReleaseMark['state']
 }
 
-/** Closer than this on average, the marks would hide the candles. */
+/** Closer than this on average, more than two marks would hide the candles. */
 const MIN_SPACING = 32
 
 export function releaseMarks(data: Releases, now: number): ReleaseMark[] {
@@ -36,8 +36,9 @@ export function releaseMarks(data: Releases, now: number): ReleaseMark[] {
 }
 
 /**
- * The marks in view, left to right: none when there is more than one per `MIN_SPACING` pixels, and
- * a label only where it does not touch the one before it.
+ * The marks in view, left to right: none when three or more are less than `MIN_SPACING` pixels
+ * apart on average, over the space they take, and a label only where it does not touch the one
+ * before it. Two close ones (a Fed statement and CPI a day apart) hide nothing and stay.
  */
 export function placeMarks(
   marks: readonly ReleaseMark[],
@@ -49,7 +50,8 @@ export function placeMarks(
     const x = toX(m.time)
     return x === null || x < 0 || x > width ? [] : [{ x, label: m.label, state: m.state }]
   })
-  if (inView.length > width / MIN_SPACING) return []
+  const gaps = inView.length - 1
+  if (gaps > 1 && (inView[gaps]!.x - inView[0]!.x) / gaps < MIN_SPACING) return []
   let taken = -Infinity
   return inView.map(({ x, label, state }) => {
     const half = textWidth(label) / 2
