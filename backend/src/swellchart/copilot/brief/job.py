@@ -8,7 +8,7 @@ message. It is never passed to the section builder, the model or the section sto
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import UUID
@@ -33,6 +33,7 @@ from swellchart.data.timeframes import bucket_start
 from swellchart.db import why
 from swellchart.domain import AlertType, InstrumentKind, PlanStatus, Timeframe
 from swellchart.gaps.read_store import GapReader
+from swellchart.news.model import Marked
 from swellchart.planner.store import PlanStore
 from swellchart.releases.model import BriefReleases
 from swellchart.settings import AnalysisSettings
@@ -45,6 +46,9 @@ _PRUNE_EVERY = timedelta(days=1)
 _PLANS_READ = 50
 # A run comes every minute and a slow one can make the scheduler skip the next.
 _NEXT_RUN = timedelta(minutes=2)
+# The headlines since the member's last brief, at most this far back; without one, a day.
+NEWS_BACK = timedelta(days=7)
+NEWS_FIRST = timedelta(hours=24)
 
 _Key = tuple[UUID, datetime]  # a member and when the brief was due
 
@@ -77,6 +81,7 @@ class BriefJob:
         web_url: str | None,
         clock: Callable[[], datetime],
         releases: Callable[[datetime], BriefReleases] | None = None,
+        news: Callable[[datetime, datetime], Sequence[Marked]] | None = None,
     ) -> None:
         self._store = store
         self._sections = sections
@@ -89,6 +94,7 @@ class BriefJob:
         self._web_url = web_url
         self._clock = clock
         self._releases = releases
+        self._news = news
         self._seen: dict[_Key, datetime] = {}  # when a run first found it due
         self._failed: set[_Key] = set()  # logged once, and given no new opening
         self._missed: set[_Key] = set()  # dropped briefs already logged
@@ -150,6 +156,20 @@ class BriefJob:
         except Exception:
             log.exception("daily brief: the release calendar was not read")
         return BriefReleases()
+
+    def _read_news(self, now: datetime, last_due_at: datetime | None) -> tuple[Marked, ...]:
+        """For the message only: never for the sections or the model. A brief goes out without
+        its headlines rather than not at all."""
+        if self._news is None:
+            return ()
+        start = now - NEWS_FIRST if last_due_at is None else max(last_due_at, now - NEWS_BACK)
+        try:
+            return tuple(self._news(start, now))
+        except DatabaseError as exc:
+            log.error("daily brief: the news was not read: %s", why(exc))
+        except Exception:
+            log.exception("daily brief: the news was not read")
+        return ()
 
     def _report(self, now: datetime, members: list[BriefMember]) -> None:
         """One warning for each brief that will not be sent, also one that fell due while the
@@ -231,6 +251,7 @@ class BriefJob:
                 gaps=tuple(gaps),
                 plans=plans,
                 releases=run.releases,
+                news=self._read_news(run.now, member.last_due_at),
             )
         )
         committed = self._clock()  # a slow model call must not date the message

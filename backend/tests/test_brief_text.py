@@ -12,7 +12,16 @@ import pytest
 from swellchart.copilot.brief.facts import GapFills, Lead, Section
 from swellchart.copilot.brief.text import MAX_BRIEF_CHARS, BriefView, render_brief
 from swellchart.copilot.numbers import NumberPool, check
-from swellchart.domain import BriefLeadStatus, GapStatus, ReleaseEvent, Timeframe
+from swellchart.domain import (
+    BriefLeadStatus,
+    GapStatus,
+    NewsAbout,
+    NewsSource,
+    NewsTopic,
+    ReleaseEvent,
+    Timeframe,
+)
+from swellchart.news.model import Headline, Marked, Row
 from swellchart.releases.model import BriefReleases, Release
 from swellchart.settings import AnalysisSettings
 from tests.alert_fakes import plan_brief_of
@@ -173,6 +182,38 @@ def test_the_releases_of_the_next_24_hours() -> None:
         "<b>CME gaps filled</b>"
     ) in body
     assert "releases" not in render_brief(view(releases=BriefReleases())).body
+
+
+def headline(title: str, source: NewsSource = NewsSource.COINDESK) -> Marked:
+    at = datetime(2026, 12, 22, 5, 30, tzinfo=UTC)
+    row = Row(
+        1, source, "a", 1, title, None, "https://coindesk.com/a", at, at, at, True, at,
+        (NewsAbout.BITCOIN,), NewsTopic.ETF,
+    )  # fmt: skip
+    return Marked(Headline((row,)), row)
+
+
+def test_the_news_block() -> None:
+    releases = BriefReleases((), (ReleaseEvent.CPI,))
+    body = render_brief(view(releases=releases, news=(headline("x&" + "y" * 200),))).body
+    cut = "x&amp;" + "y" * 117 + "…"
+    block = f"\n\n<b>In the news</b>\n06:30 CET · {cut} · CoinDesk\n\n<b>CME gaps filled</b>"
+    assert block in body
+    assert body.index("US releases") < body.index("In the news")
+    assert "In the news" not in render_brief(view()).body
+
+
+def test_the_news_is_dropped_before_any_market() -> None:
+    s = section()
+    many = tuple(
+        replace(s, facts=s.facts.model_copy(update={"name": f"Market{i} " + "m" * 40}))
+        for i in range(30)
+    )
+    news = tuple(headline("t" * 120) for _ in range(5))
+    body = render_brief(view(sections=many, news=news)).body
+    # As many markets as without any news.
+    assert body == render_brief(view(sections=many)).body
+    assert "More in the app: " in body
 
 
 @pytest.mark.parametrize("n", [5, 30])

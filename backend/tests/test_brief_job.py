@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -21,9 +21,13 @@ from swellchart.domain import (
     AlertType,
     BriefLeadStatus,
     FeedState,
+    NewsAbout,
+    NewsSource,
+    NewsTopic,
     PlanStatus,
     ReleaseEvent,
 )
+from swellchart.news.model import Headline, Marked, Row
 from swellchart.planner.plans import Price2
 from swellchart.planner.store import MemoryPlanStore
 from swellchart.releases.model import BriefReleases, Release
@@ -106,6 +110,7 @@ class World:
         self,
         followed: Callable[[UUID], list[int]] | None = None,
         releases: Callable[[datetime], BriefReleases] | None = None,
+        news: Callable[[datetime, datetime], Sequence[Marked]] | None = None,
     ) -> BriefJob:
         return BriefJob(
             self.store,
@@ -119,6 +124,7 @@ class World:
             web_url="http://app.test",
             clock=self.clock,
             releases=releases,
+            news=news,
         )
 
     def sender(self) -> AlertSender:
@@ -325,6 +331,62 @@ def test_a_brief_names_the_releases_and_goes_out_without_them(
     assert read == [w.clock.now]
     assert ("US releases in the next 24 hours" in w.store.rows[0].draft.message) is not broken
     assert ("the release calendar was not read" in caplog.text) is broken
+
+
+def marked(title: str, at: datetime) -> Marked:
+    row = Row(
+        1, NewsSource.SEC, "a", 1, title, None, "https://sec.gov/a", at, at, at, True, at,
+        (NewsAbout.BITCOIN,), NewsTopic.REGULATION,
+    )  # fmt: skip
+    return Marked(Headline((row,)), row)
+
+
+@pytest.mark.parametrize(
+    ("last_due", "back"),
+    [
+        (None, timedelta(hours=24)),
+        (timedelta(days=1), timedelta(days=1)),
+        (timedelta(days=30), timedelta(days=7)),
+    ],
+)
+def test_a_brief_has_the_news_since_the_last_one(
+    last_due: timedelta | None, back: timedelta
+) -> None:
+    w = World()
+    w.member(ANNA)
+    w.clock.now = now = BAR.replace(hour=7)
+    if last_due is not None:
+        w.store.brief_due[ANNA] = now - last_due
+    asked: list[tuple[datetime, datetime]] = []
+
+    def news(start: datetime, end: datetime) -> list[Marked]:
+        asked.append((start, end))
+        return [marked("SEC sues <Example>", now - timedelta(hours=1))]
+
+    assert w.job(news=news).run() == 1
+    assert asked == [(now - back, now)]
+    message = w.store.rows[0].draft.message
+    assert "<b>In the news</b>" in message
+    assert "SEC sues &lt;Example&gt; · SEC" in message
+    # Never to the model that writes the sections.
+    assert w.model.requests
+    assert "sues" not in str(w.model.requests)
+
+
+def test_a_brief_goes_out_without_the_news_it_could_not_read(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    w = World()
+    w.member(ANNA)
+    w.clock.now = BAR.replace(hour=7)
+
+    def news(start: datetime, end: datetime) -> list[Marked]:
+        raise errors.UndefinedTable("news_headline")
+
+    caplog.set_level(logging.ERROR)
+    assert w.job(news=news).run() == 1
+    assert "In the news" not in w.store.rows[0].draft.message
+    assert "the news was not read: UndefinedTable" in caplog.text
 
 
 def test_a_refused_brief_is_logged_without_its_text(caplog: pytest.LogCaptureFixture) -> None:

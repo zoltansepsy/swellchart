@@ -23,6 +23,8 @@ from swellchart.copilot.brief.facts import (
 )
 from swellchart.data.frame import Instrument
 from swellchart.domain import GapKind, Side
+from swellchart.news.model import Marked
+from swellchart.news.text import brief_line
 from swellchart.releases.model import NAMES, BriefReleases
 
 MAX_BRIEF_CHARS = 3_800  # Telegram allows 4,096; other alerts may join the message
@@ -41,6 +43,7 @@ class BriefView:
     # Instrument id -> how late its data is ("about 8 h"), for the markets that are.
     late: Mapping[int, str] = field(default_factory=dict)
     releases: BriefReleases = field(default_factory=BriefReleases)  # the next 24 hours (#113)
+    news: tuple[Marked, ...] = ()  # headlines since the last brief (#114)
 
 
 def _day(at: datetime, tz: ZoneInfo) -> str:
@@ -173,13 +176,21 @@ def _releases(v: BriefView) -> list[str]:
     return ["<b>US releases in the next 24 hours</b>", *(escape(line) for line in lines)]
 
 
-def _body(v: BriefView, title: str, *, opening: bool, changes: bool, shown: int) -> str:
+def _news(v: BriefView) -> list[str]:
+    if not v.news:
+        return []
+    return ["<b>In the news</b>", *(escape(brief_line(m, v.now, v.tz)) for m in v.news)]
+
+
+def _body(
+    v: BriefView, title: str, *, opening: bool, changes: bool, shown: int, news: bool = True
+) -> str:
     blocks = [[f"<b>{escape(title)}</b>"]]
     blocks += [_section(s, v, opening=opening, changes=changes) for s in v.sections[:shown]]
     notes = [escape(f"{name}: not available right now") for name in v.unavailable]
     if dropped := v.sections[shown:]:
         notes.append(escape("More in the app: " + ", ".join(s.facts.name for s in dropped)))
-    blocks += [notes, _releases(v), _gaps(v), _plans(v)]
+    blocks += [notes, _releases(v), _news(v) if news else [], _gaps(v), _plans(v)]
     footer = []
     if any(s.facts.counts for s in v.sections[:shown]):
         footer.append("Relative likelihood only ranks the counts against each other.")
@@ -190,15 +201,17 @@ def _body(v: BriefView, title: str, *, opening: bool, changes: bool, shown: int)
 
 
 def render_brief(v: BriefView) -> Text:
-    """Too long: without openings, then without the changes, then with fewer markets. Plans and
-    gaps are capped, so they always fit, and HTML is never cut."""
+    """Too long: without openings, then without the changes, then without the news, then with fewer
+    markets. Plans and gaps are capped, so they always fit, and HTML is never cut."""
     title = f"Daily brief · {_day(v.due, v.tz)}"
     body = _body(v, title, opening=True, changes=True, shown=len(v.sections))
     if len(body) > MAX_BRIEF_CHARS:
         body = _body(v, title, opening=False, changes=True, shown=len(v.sections))
     shown = len(v.sections)
-    while len(body) > MAX_BRIEF_CHARS:
+    if len(body) > MAX_BRIEF_CHARS:
         body = _body(v, title, opening=False, changes=False, shown=shown)
+    while len(body) > MAX_BRIEF_CHARS:
+        body = _body(v, title, opening=False, changes=False, shown=shown, news=False)
         if shown == 0:
             break
         if len(body) > MAX_BRIEF_CHARS:
