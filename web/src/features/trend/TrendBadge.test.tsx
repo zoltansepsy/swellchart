@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ChartTrendBadge, TrendBadge } from '@/features/trend/TrendBadge'
 import type { Instrument } from '@/lib/market'
+import { queryKeys } from '@/lib/queryKeys'
 import type { TrendFilter } from '@/lib/trendFilter'
 import { fakeApi } from '@/test/fakeApi'
 import { instruments } from '@/test/fixtures'
@@ -47,6 +48,22 @@ describe('TrendBadge', () => {
     expect(badge()).toHaveTextContent('size limit 62% · as of 25 Dec')
     await userEvent.click(badge())
     expect(screen.getByText('The newest daily candle has not arrived yet.')).toBeVisible()
+  })
+
+  it('says from when the state is after a failed refresh', async () => {
+    fakeApi({ 'GET /trend-filter': [500, { detail: 'down' }] })
+    render(
+      <Providers
+        seed={(c) =>
+          c.setQueryData([...queryKeys.trendFilter, 'state'], trendStates.up, { updatedAt: 0 })
+        }
+      >
+        <TrendBadge />
+      </Providers>,
+    )
+    await vi.waitFor(() => expect(badge()).toHaveTextContent('size limit 62% · as of 25 Dec'))
+    await userEvent.click(badge())
+    expect(screen.queryByText(/newest daily candle has not arrived/)).not.toBeInTheDocument()
   })
 
   it('says what it needs before there is enough history', async () => {

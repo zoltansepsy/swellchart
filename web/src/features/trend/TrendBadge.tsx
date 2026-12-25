@@ -33,11 +33,12 @@ function Facts({ data, state }: { data: TrendFilter; state: TrendState }) {
 
 /** The filter's state as a chip; tap or click for what it is. Nothing without an answer. */
 export function TrendBadge() {
-  const { data } = useTrendFilter()
+  const { data, isError } = useTrendFilter()
   if (!data) return null
   const { state } = data
   const text = badgeText(data)
-  const asOf = state && data.stale ? ` · as of ${utcDay(state.known_at)}` : ''
+  // A failed refresh leaves the last answer, which may no longer be the current one.
+  const asOf = state && (data.stale || isError) ? ` · as of ${utcDay(state.known_at)}` : ''
   return (
     <Popover>
       <PopoverTrigger asChild>
