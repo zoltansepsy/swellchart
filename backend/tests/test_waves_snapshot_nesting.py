@@ -8,8 +8,10 @@ from typing import Any
 from swellchart.contract import ScenarioOut
 from swellchart.domain import Degree, GapKind, Pattern, Timeframe
 from swellchart.waves.position import Zone
+from swellchart.waves.progress import Correction
 from swellchart.waves.refs import ConfluenceRef, GapRef, confluence_from_json, confluence_to_json
 from swellchart.waves.snapshot import Snapshot
+from swellchart.waves.trees import describe
 from tests.nest_fakes import snap
 
 REF = ConfluenceRef(
@@ -103,3 +105,21 @@ def test_a_complete_count_reads_complete() -> None:
         in_progress=False,
     )
     assert s.to_contract().position_notation == "zigzag complete"
+
+
+def test_a_correction_round_trips_and_adds_nothing_when_there_is_none() -> None:
+    plain = full()
+    assert "correction" not in plain.to_row()["labels"]
+    extreme = replace(plain.points[-1], price=90.0, confirmed_at=None)
+    done = replace(
+        plain,
+        in_progress=False,
+        points=(*plain.points[:-1], replace(plain.points[-1], confirmed_at=plain.points[-1].ts)),
+        correction=Correction(extreme, plain.points[1], None),
+    )
+    assert Snapshot.from_row(as_row(done), done.instrument) == done
+    assert done.fingerprint() != replace(done, correction=None).fingerprint()
+    moved = replace(done, correction=Correction(replace(extreme, price=80.0), plain.points[1]))
+    assert moved.fingerprint() == done.fingerprint()
+    assert done.to_contract().position_notation == "impulse complete, correction in progress"
+    assert describe(done) == "impulse complete, correction in progress"

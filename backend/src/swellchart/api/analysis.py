@@ -173,7 +173,9 @@ def _tree_out(tree: Tree, forest: Forest, settings: AnalysisSettings) -> TreeOut
                 degree=s.degree,
                 pattern=s.pattern,
                 direction=s.direction,
-                position=notation.position(s.count(), s.subwave, s.degree),
+                position=notation.position(
+                    s.count(), s.subwave, s.degree, correcting=s.correction is not None
+                ),
                 next_move=next_move(s),
                 score=s.score,
                 relative_confidence=s.relative_confidence,

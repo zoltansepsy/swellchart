@@ -37,6 +37,7 @@ from swellchart.swings.model import Pivot
 from swellchart.waves import notation
 from swellchart.waves.model import WaveCount
 from swellchart.waves.position import Level, Zone
+from swellchart.waves.progress import Correction
 from swellchart.waves.refs import (
     GapRef,
     confluence_from_json,
@@ -95,6 +96,25 @@ def level_from_json(raw: Mapping[str, Any] | None) -> Level | None:
     )
 
 
+def correction_to_json(c: Correction) -> dict[str, Any]:
+    return {
+        "extreme": pivot_to_json(c.extreme),
+        "a": pivot_to_json(c.a) if c.a is not None else None,
+        "b": pivot_to_json(c.b) if c.b is not None else None,
+    }
+
+
+def correction_from_json(raw: Mapping[str, Any] | None) -> Correction | None:
+    if raw is None:
+        return None
+    a, b = raw.get("a"), raw.get("b")
+    return Correction(
+        pivot_from_json(raw["extreme"]),
+        pivot_from_json(a) if a is not None else None,
+        pivot_from_json(b) if b is not None else None,
+    )
+
+
 def _rounded(value: float, digits: int) -> float:
     return round(value, digits)
 
@@ -139,6 +159,8 @@ class Snapshot:
     parent_id: str | None = None
     # Open gaps just beyond the hard invalidation level (#22).
     gaps_beyond: tuple[GapRef, ...] = ()
+    # What follows a finished motive pattern (#104); None unless counts move on.
+    correction: Correction | None = None
 
     @property
     def complete_points(self) -> tuple[Pivot, ...]:
@@ -158,7 +180,7 @@ class Snapshot:
         stored end's bar (inclusive), which equals the engine's provisional end on the same series.
         (Not the extreme since the wave began: a wave that groups finer legs can have an earlier
         sub-leg extreme.)"""
-        content = {
+        content: dict[str, Any] = {
             "status": self.status.value,
             "rank": self.rank,
             "score": _rounded(self.score, 6),
@@ -183,6 +205,12 @@ class Snapshot:
             "parent": self.parent_id,
             "gaps_beyond": [g.gap_id for g in self.gaps_beyond],
         }
+        if self.correction is not None:
+            # Not its extreme: that moves every bar.
+            content["correction"] = [
+                None if p is None else [p.ts.isoformat(), p.price]
+                for p in (self.correction.a, self.correction.b)
+            ]
         text = json.dumps(content, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
 
@@ -211,7 +239,9 @@ class Snapshot:
             pattern=self.pattern,
             direction=self.direction,
             position=self.position,
-            position_notation=notation.position(count, self.subwave, self.degree),
+            position_notation=notation.position(
+                count, self.subwave, self.degree, correcting=self.correction is not None
+            ),
             waves=waves,
             invalidation=Invalidation(
                 price=self.invalidation.price,
@@ -265,6 +295,8 @@ class Snapshot:
             "soft_crossed": self.soft_crossed,
             "targets_hit": self.targets_hit,
         }
+        if self.correction is not None:
+            labels["correction"] = correction_to_json(self.correction)
         invalidation = {
             **(level_to_json(self.invalidation) or {}),
             "trigger": self.trigger.value,
@@ -349,6 +381,7 @@ class Snapshot:
             left_as_of=row.get("head_left_as_of"),
             parent_id=row.get("parent_id"),
             gaps_beyond=tuple(gapref_from_json(g) for g in inv.get("gaps_beyond", ())),
+            correction=correction_from_json(labels.get("correction")),
         )
 
 

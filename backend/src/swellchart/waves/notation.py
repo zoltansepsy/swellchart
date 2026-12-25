@@ -95,11 +95,18 @@ def _inner_basis(text: str, degree: Degree) -> str:
     )
 
 
-def position(count: WaveCount, subwave: tuple[int, int] | None, degree: Degree) -> str:
+def position(
+    count: WaveCount,
+    subwave: tuple[int, int] | None,
+    degree: Degree,
+    *,
+    correcting: bool = False,
+) -> str:
     """ "wave 3 of (3) in progress", "wave (3) in progress" or "zigzag complete" ("contracting
-    triangle complete")."""
+    triangle complete"); `correcting`: "impulse complete, correction in progress" (#104)."""
     if not count.last_in_progress:
-        return f"{count.pattern.value.replace('_', ' ')} complete"
+        text = f"{count.pattern.value.replace('_', ' ')} complete"
+        return f"{text}, correction in progress" if correcting else text
     wave = label(count.labels[-1], degree)
     if subwave is None:
         return f"wave {wave} in progress"

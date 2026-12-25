@@ -85,6 +85,7 @@ class Follower:
         events: dict[int, ScenarioEventType] | None = None,
         skipped: frozenset[int] = frozenset(),  # closes the waves step did not run
         later: Snapshot | None = None,  # what the store holds while present, after the creation
+        payload: dict[str, object] | None = None,  # of the events after the creation
     ) -> ScenarioOutcome:
         """The count is created at close 0; `bars[i]` and `present[i]` are close i + 1."""
         count = self.count
@@ -108,7 +109,9 @@ class Follower:
                 False,
                 False,
                 (current,) if there else (),
-                () if kind is None else (EventRow("c", close(n), kind, {}),),
+                ()
+                if kind is None
+                else (EventRow("c", close(n), kind, (payload or {}) if n else {}),),
             )
             tracker.observe(
                 result,
@@ -236,3 +239,13 @@ def test_a_level_that_moved_before_it_left_is_the_one_followed(follow: Follower)
     later = replace(follow.count, invalidation=moved)
     out = follow([QUIET, (115.0, LEVEL + 4), QUIET], [True, False, False], later=later)
     assert decided(out) == (CountResolution.BROKEN, close(2), True)
+
+
+def test_a_correction_zone_does_not_decide_the_target_the_count_was_shown_with(
+    follow: Follower,
+) -> None:
+    hit = {3: ScenarioEventType.TARGET_HIT}
+    out = follow([QUIET] * 3, [True] * 3, hit, payload={"correction": True})
+    assert decided(out) == (CountResolution.UNRESOLVED, None, None)
+    assert out.target_hit_at is None
+    assert follow([QUIET] * 3, [True] * 3, hit).target_hit_at == close(3)

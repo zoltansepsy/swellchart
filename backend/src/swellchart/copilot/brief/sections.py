@@ -214,7 +214,9 @@ def _behind(
 
 
 def _ref(s: Snapshot) -> CountRef:
-    position = notation.position(s.count(), s.subwave, s.degree).replace("_", " ")
+    position = notation.position(
+        s.count(), s.subwave, s.degree, correcting=s.correction is not None
+    ).replace("_", " ")
     return CountRef(scenario_id=s.id, pattern=s.pattern, direction=s.direction, position=position)
 
 

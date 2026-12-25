@@ -206,7 +206,8 @@ def _follow(
     targets it last had, by the engine's own rules. Both at once: broken."""
     if final_state(s, bar, trigger, as_of) is not None:
         return CountResolution.BROKEN
-    return CountResolution.TARGET if target_reached(s, bar) else None
+    # A correction's zones are not the open target the count was shown with (#104).
+    return CountResolution.TARGET if s.in_progress and target_reached(s, bar) else None
 
 
 class ScenarioTracker:
@@ -249,7 +250,9 @@ class ScenarioTracker:
                         self.records[snap.id] = _Tracked(
                             snap, e.ts, snap.relative_confidence, snap.rank or 1 << 30, last=snap
                         )
-                case ScenarioEventType.TARGET_HIT if record is not None:
+                case ScenarioEventType.TARGET_HIT if record is not None and not e.payload.get(
+                    "correction"
+                ):
                     record.target_hit_at = record.target_hit_at or e.ts
                     record.resolve(CountResolution.TARGET, e.ts, away=record.left_at is not None)
                 case ScenarioEventType.INVALIDATED if record is not None:
