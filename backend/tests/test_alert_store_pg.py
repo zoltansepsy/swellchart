@@ -669,3 +669,28 @@ def test_news_alerts_are_counted_and_stored_once(world: World) -> None:
     assert store.news_alerts(world.trader, ["news:1"], NOW) == ({"news:1"}, 0)
     definition = one(world.pool, "select pg_get_indexdef('alert_news_once_idx'::regclass)")
     assert "'news'" in definition
+
+
+def test_only_news_expires_after_ten_minutes(world: World) -> None:
+    world.link(world.trader, 4106)
+    queue(world, world.trader, key="other")
+    world.store.commit_news_alerts(
+        [draft(world.trader, key="news:1", window=0, type=AlertType.NEWS)], NOW
+    )
+    # Held by quiet hours right after it was queued, as at 21:59:55.
+    quiet = [f"{NOW:%H:%M}", f"{NOW + timedelta(hours=8):%H:%M}"]
+    set_settings(world, world.trader, {"timezone": "UTC", "quiet_hours": quiet})
+    assert world.store.claim_due(NOW + timedelta(seconds=5), 10) == []
+    [claimed] = world.store.claim_due(NOW + timedelta(hours=8, minutes=1), 10)
+    assert [a.type for a in claimed.alerts] == [AlertType.GAP_FILLED]
+    assert statuses(world, world.trader) == [("sending", "quiet_hours"), ("expired", "too_old")]
+
+
+@pytest.mark.parametrize(("age", "expired"), [(9, False), (11, True)])
+def test_the_ten_minutes_of_a_news_alert(world: World, age: int, expired: bool) -> None:
+    world.link(world.trader, 4107)
+    world.store.commit_news_alerts(
+        [draft(world.trader, key="news:1", window=0, type=AlertType.NEWS)], NOW
+    )
+    claimed = world.store.claim_due(NOW + timedelta(minutes=age), 10)
+    assert (claimed == []) is expired

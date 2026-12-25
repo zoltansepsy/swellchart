@@ -7,18 +7,19 @@ from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 from psycopg import errors
 
 from swellchart.alerts.model import AlertDraft
-from swellchart.domain import AlertType, NewsSource
+from swellchart.domain import AlertReason, AlertStatus, AlertType, NewsSource
 from swellchart.env import Env
 from swellchart.news.alerts import NewsAlertJob, brief_news
 from swellchart.news.model import FeedItem
 from swellchart.news.store import MemoryNewsStore
-from swellchart.news.text import LIMIT_REACHED, TOPIC_NAMES
+from swellchart.news.text import LIMIT_REACHED, TOPIC_NAMES, brief_line
 from swellchart.worker.news_jobs import add_news_job
 from tests.alert_fakes import WEB, MemoryAlertStore
 from tests.conftest import ADMIN_ID, TRADER_ID
@@ -131,6 +132,85 @@ def test_once_per_item_also_after_an_edit_or_a_second_topic() -> None:
     assert world.run() == 0
     world.arrive(CD, HACK, keys="a", after=2 * HOUR)
     assert world.run() == 0
+
+
+@pytest.mark.parametrize(
+    ("published_ago", "sent"),
+    [(timedelta(minutes=30), 1), (timedelta(minutes=59), 1), (HOUR, 0), (timedelta(days=6), 0)],
+)
+def test_an_edit_is_sent_only_soon_after_its_article_came_out(
+    published_ago: timedelta, sent: int
+) -> None:
+    world = World()
+    edit_at = world.now + 10 * MINUTE
+    world.now += 5 * MINUTE
+    world.read(CD, item("a", "Bitcoin does something", published=edit_at - published_ago))
+    world.arrive(CD, ETF, keys="a")
+    assert world.now == edit_at
+    assert world.run() == sent
+    # The marks and the brief keep it.
+    assert len(brief_news(world.news, NOW, world.now + MINUTE)) == 1
+
+
+@pytest.mark.parametrize(("ago", "sent"), [(30 * MINUTE, 1), (2 * HOUR, 0)])
+def test_an_edit_of_an_article_without_a_time_counts_from_its_arrival(
+    ago: timedelta, sent: int
+) -> None:
+    world = World()
+    untimed = item("a", "Bitcoin does something", published=None)
+    world.now += 5 * MINUTE
+    world.read(CD, untimed)
+    # The source goes on being read, so that the edit is live.
+    for _ in range(int(ago / (5 * MINUTE)) - 1):
+        world.now += 5 * MINUTE
+        world.read(CD, untimed)
+    world.arrive(CD, ETF, keys="a")
+    assert world.run() == sent
+
+
+@pytest.mark.parametrize("settings", [{"news_etf": False}, {}])
+def test_a_later_topic_reaches_the_member_who_has_only_that_one(settings: Any) -> None:
+    world = World(**{**settings, "news_hack_outage": True})
+    world.arrive(CD, "Court rules on bitcoin custody", keys="a")
+    assert world.run() == 0
+    world.arrive(CD, HACK, keys="a")
+    assert world.run() == 1
+    assert "News · Hacks and outages" in world.texts()[0]
+
+
+def test_two_matching_topics_are_one_alert() -> None:
+    world = World(news_regulation=True, news_hack_outage=True)
+    world.arrive(CD, "Court rules on bitcoin custody", keys="a")
+    world.arrive(CD, HACK, keys="a", after=MINUTE)
+    assert world.run() == 1
+    assert "News · Regulation" in world.texts()[0]
+
+
+def test_an_alert_not_sent_within_ten_minutes_is_dropped() -> None:
+    world = World()
+    world.arrive(CD, ETF)
+    assert world.run() == 1
+    queued = world.now
+    assert world.alerts.claim_due(queued + 11 * MINUTE, 10) == []
+    [row] = world.alerts.rows
+    assert (row.status, row.reason) == (AlertStatus.EXPIRED, AlertReason.TOO_OLD)
+
+
+@pytest.mark.parametrize(
+    ("title", "shown"),
+    [
+        ("Bitcoin ETF lure at evil-site.com/claim", "evil-site.\u2060com/claim"),
+        ("Bitcoin ETF at 1.example.io up 3.5%", "1.\u2060example.\u2060io up 3.5%"),
+        ("Bitcoin ETF. Then v.2 of the U.S. one", "ETF. Then v.\u20602 of the U.\u2060S. one"),
+    ],
+)
+def test_no_address_in_a_headline_becomes_a_link(title: str, shown: str) -> None:
+    world = World()
+    world.arrive(CD, title)
+    assert world.run() == 1
+    assert shown in world.texts()[0]
+    [m] = brief_news(world.news, NOW, world.now + MINUTE)
+    assert shown in brief_line(m, world.now, ZoneInfo("UTC"))
 
 
 def test_an_edit_that_makes_an_item_important_is_sent_at_the_edit() -> None:
@@ -247,7 +327,7 @@ def test_the_headlines_of_a_brief() -> None:
     world.arrive(SEC, "SEC sues bitcoin firm", after=MINUTE)
 
     def titles() -> list[str]:
-        return [m.headline.latest.title for m in brief_news(world.news, start, world.now)]
+        return [m.headline.latest.title for m in brief_news(world.news, start, world.now + MINUTE)]
 
     # Official first, then by topic, then the newest; at most five; exchange news is not there.
     assert titles() == [
@@ -258,3 +338,7 @@ def test_the_headlines_of_a_brief() -> None:
         "Bitcoin ETF two",
     ]
     assert brief_news(world.news, world.now + MINUTE, world.now + HOUR) == ()
+    # What arrives at the end is left for the next brief.
+    assert "SEC sues bitcoin firm" not in [
+        m.headline.latest.title for m in brief_news(world.news, start, world.now)
+    ]

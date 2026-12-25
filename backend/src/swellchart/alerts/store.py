@@ -34,6 +34,7 @@ from swellchart.alerts.model import (
     HELD_GRACE,
     MAX_ALERT_AGE,
     MAX_ATTEMPTS,
+    NEWS_MAX_AGE,
     PAUSE_MAX_AGE,
     RETRY_DELAYS,
     TEST_ALERT_INTERVAL,
@@ -527,8 +528,9 @@ class PostgresAlertStore:
             conn.execute(
                 "update alert set status = 'expired', reason = 'too_old' "
                 "where status = 'pending' "
-                "and greatest(created_at + %s, coalesce(held_until + %s, created_at)) < %s",
-                [MAX_ALERT_AGE, HELD_GRACE, now],
+                "and (greatest(created_at + %s, coalesce(held_until + %s, created_at)) < %s "
+                "or (type = 'news' and created_at < %s))",
+                [MAX_ALERT_AGE, HELD_GRACE, now, now - NEWS_MAX_AGE],
             )
             # A feed alert the feed has moved on from must not be the last word.
             conn.execute(

@@ -25,6 +25,7 @@ from swellchart.alerts.model import (
     HELD_GRACE,
     MAX_ALERT_AGE,
     MAX_ATTEMPTS,
+    NEWS_MAX_AGE,
     PAUSE_MAX_AGE,
     RETRY_DELAYS,
     TEST_ALERT_INTERVAL,
@@ -506,7 +507,8 @@ class MemoryAlertStore:
             keep = r.created_at + MAX_ALERT_AGE
             if r.held_until:
                 keep = max(keep, r.held_until + HELD_GRACE)
-            if keep < now:
+            stale = r.draft.type is AlertType.NEWS and r.created_at < now - NEWS_MAX_AGE
+            if keep < now or stale:
                 r.status, r.reason = AlertStatus.EXPIRED, AlertReason.TOO_OLD
                 continue
             if r.deliver_after > now:

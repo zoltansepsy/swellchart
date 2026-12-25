@@ -28,18 +28,29 @@ log = logging.getLogger("swellchart.worker")
 # How long after a headline was received it can still be sent.
 WINDOW = timedelta(minutes=10)
 HOUR = timedelta(hours=1)
+# An edit is sent only this soon after its article came out.
+FRESH_EDIT = timedelta(hours=1)
 BRIEF_SHOWN = 5
 _READ = 500  # far more than either looks back over
 
 
 def brief_news(store: NewsStore, start: datetime, end: datetime) -> tuple[Marked, ...]:
-    """The headlines of the daily brief, received from `start` to `end`: official sources first,
-    then by topic, then the newest."""
+    """The headlines of the daily brief, received from `start` up to before `end`: official
+    sources first, then by topic, then the newest."""
     found = [
-        m for m in store.marks(limit=_READ, since=start) if m.version.received_at <= end
+        m for m in store.marks(limit=_READ, since=start) if m.version.received_at < end
     ]  # newest first, which the stable sort keeps
     found.sort(key=lambda m: (m.version.source not in OFFICIAL, IMPORTANT.index(m.version.topic)))
     return tuple(found[:BRIEF_SHOWN])
+
+
+def _fresh(m: Marked) -> bool:
+    """A first version is limited in age by `live`. An edit is live however old its article is, so
+    it counts here only soon after the article came out."""
+    if m.version.version == 1:
+        return True
+    first = m.headline.first
+    return m.version.received_at - (first.published_at or first.received_at) < FRESH_EDIT
 
 
 def wanted_topics(s: AlertSettings) -> frozenset[NewsTopic]:
@@ -76,12 +87,17 @@ class NewsAlertJob:
         """The number of alerts queued."""
         now = self._clock()
         since = now - WINDOW
-        # Exchange news gets no mark, so it is asked for by itself: the same rule on its own
-        # topic. An item found twice is one alert.
-        found = [
-            *self._news.marks(limit=_READ, since=since),
-            *self._news.marks(limit=_READ, since=since, topics=(NewsTopic.EXCHANGE,)),
-        ]
+        # The same rule as the marks', one topic at a time: a member with one topic on hears of
+        # an item that was first on another one.
+        found = sorted(
+            (
+                m
+                for topic in (*IMPORTANT, NewsTopic.EXCHANGE)
+                for m in self._news.marks(limit=_READ, since=since, topics=(topic,))
+                if _fresh(m)
+            ),
+            key=lambda m: m.version.version,  # of two topics of one item, the earlier version
+        )
         if not found:
             return 0
         queued = 0
@@ -104,7 +120,8 @@ class NewsAlertJob:
             return 0
         mine: dict[str, Marked] = {}
         for m in found:
-            # What arrived in quiet hours is not sent after them either: the brief has it.
+            # What arrived in quiet hours is not sent after them either. The brief has it,
+            # exchange news excepted.
             if m.version.topic in topics and not in_quiet_hours(
                 m.version.received_at, s.quiet_hours, tz
             ):
