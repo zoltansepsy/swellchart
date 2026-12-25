@@ -1,4 +1,3 @@
-import { FlaskConical, Milestone } from 'lucide-react'
 import {
   useEffect,
   useLayoutEffect,
@@ -160,20 +159,14 @@ export function PlansScreen() {
             <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
               Trade plans
             </h1>
-            {/* The phone's tab bar is full. */}
+            {/* The phone's tab bar is full. No icons: two with them would break the title. */}
             {phone && (
               <div className="flex gap-2">
                 <Button asChild variant="outline" size="sm">
-                  <Link to="/road-maps">
-                    <Milestone aria-hidden />
-                    Road maps
-                  </Link>
+                  <Link to="/road-maps">Road maps</Link>
                 </Button>
                 <Button asChild variant="outline" size="sm">
-                  <Link to="/backtests">
-                    <FlaskConical aria-hidden />
-                    Backtests
-                  </Link>
+                  <Link to="/backtests">Backtests</Link>
                 </Button>
               </div>
             )}
