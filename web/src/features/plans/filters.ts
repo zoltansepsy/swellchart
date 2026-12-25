@@ -17,6 +17,10 @@ export const PLAN_FILTERS: readonly {
 
 export const PLAN_LIST_LIMIT = 100
 
+/** A plan that has not ended: warnings about what may still happen to it are shown. */
+export const notEnded = (status: PlanStatus) =>
+  status === 'proposed' || status === 'armed' || status === 'taken'
+
 export function filterDef(filter: PlanFilter) {
   return PLAN_FILTERS.find((f) => f.value === filter)!
 }
