@@ -1,0 +1,146 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { RoadMapsScreen } from '@/features/roadmap/RoadMapsScreen'
+import type { RoadMap } from '@/lib/roadMaps'
+import { useRoadMapDraft } from '@/stores/roadMapDraft'
+import { useUi } from '@/stores/ui'
+import { fakeApi, type FakeHandler, type FakeResponse } from '@/test/fakeApi'
+import { resetStores } from '@/test/fixtures'
+import { Providers } from '@/test/Providers'
+import { roadMapList, roadMaps, seedRoadMaps } from '@/test/roadMapFixtures'
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
+}))
+
+beforeEach(() => {
+  resetStores()
+  useRoadMapDraft.getState().close()
+  useUi.setState({ instrument: 'BTCUSDT@binance-spot' })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+function show(maps: RoadMap[], handlers: Record<string, FakeHandler | FakeResponse> = {}) {
+  const calls = fakeApi({ 'GET /road-maps': [200, roadMapList(maps)], ...handlers })
+  const view = render(
+    <Providers path="/road-maps" seed={(c) => seedRoadMaps(c, maps)}>
+      <RoadMapsScreen />
+    </Providers>,
+  )
+  const sent = (method: string) => calls.filter((c) => c.method === method)
+  return { ...view, sent }
+}
+
+const button = (name: string) => screen.getByRole('button', { name })
+
+async function fillNew() {
+  await userEvent.click(button('New road map'))
+  await userEvent.type(screen.getByLabelText('Name'), 'Crash')
+  await userEvent.type(screen.getByLabelText('To price'), '33000')
+  await userEvent.type(screen.getByLabelText('From price'), '31000')
+}
+
+describe('RoadMapsScreen', () => {
+  it('says there are none', () => {
+    show([])
+    expect(screen.getByText('No road maps yet')).toBeInTheDocument()
+  })
+
+  it('creates a road map with a key, and closes the form', async () => {
+    const { sent } = show([], { 'POST /road-maps': [201, roadMaps.waiting] })
+    await fillNew()
+    await userEvent.click(button('Save road map'))
+    await waitFor(() => expect(useRoadMapDraft.getState().form).toBeNull())
+    const [post] = sent('POST')
+    expect(post!.path).toMatch(/^\/road-maps\?key=.+/)
+    expect(post!.body).toMatchObject({
+      name: 'Crash',
+      instrument: 'BTCUSDT@binance-spot',
+      reversal: 0.1,
+      stages: [{ direction: 'down', low: 31_000, high: 33_000 }],
+    })
+  })
+
+  it('keeps the form and what was typed when the server refuses', async () => {
+    show([], {
+      'POST /road-maps': [422, { detail: { code: 'stage', message: 'Stage 1 is wrong' } }],
+    })
+    await fillNew()
+    await userEvent.click(button('Save road map'))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Crash')
+  })
+
+  it('marks what is wrong and sends nothing', async () => {
+    const { sent } = show([])
+    await userEvent.click(button('New road map'))
+    await userEvent.click(button('Save road map'))
+    expect(screen.getByText('Give the road map a name')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveFocus())
+    expect(sent('POST')).toEqual([])
+  })
+
+  it('keeps the draft when the screen goes away', async () => {
+    const first = show([])
+    await userEvent.click(button('New road map'))
+    await userEvent.type(screen.getByLabelText('Name'), 'Half')
+    first.unmount()
+    show([])
+    expect(screen.getByLabelText('Name')).toHaveValue('Half')
+  })
+
+  it('edits with the revision and the numbers the stages had', async () => {
+    const { sent } = show([roadMaps.waiting], {
+      'PUT /road-maps/1': [200, { ...roadMaps.waiting, revision: 2 }],
+    })
+    await userEvent.click(button('Edit'))
+    await userEvent.click(button('Remove stage 4'))
+    await userEvent.click(button('Save road map'))
+    await waitFor(() => expect(sent('PUT')).toHaveLength(1))
+    const body = sent('PUT')[0]!.body as { revision: number; stages: { was: number }[] }
+    expect(body.revision).toBe(1)
+    expect(body.stages.map((s) => s.was)).toEqual([1, 2, 3])
+  })
+
+  it('offers a reload after another device saved first', async () => {
+    const theirs = { ...roadMaps.waiting, name: 'Theirs', revision: 2 }
+    show([roadMaps.waiting], {
+      'PUT /road-maps/1': [409, { detail: { code: 'revision', message: 'Saved elsewhere' } }],
+      'GET /road-maps': [200, roadMapList([theirs])],
+    })
+    await userEvent.click(button('Edit'))
+    await userEvent.click(button('Save road map'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Reload it' }))
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Theirs'))
+    expect(useRoadMapDraft.getState().form?.revision).toBe(2)
+  })
+
+  it('marks a stage done and steps back', async () => {
+    const { sent } = show([roadMaps.waiting], {
+      'PUT /road-maps/1/stage': ({ body }) => [
+        200,
+        (body as { stage: number }).stage === 2 ? roadMaps.second : roadMaps.waiting,
+      ],
+      'GET /road-maps': [200, roadMapList([roadMaps.second])],
+    })
+    await userEvent.click(button('Mark stage done'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Step back' }))
+    await waitFor(() =>
+      expect(sent('PUT').map((c) => c.body)).toEqual([{ stage: 2 }, { stage: 1 }]),
+    )
+  })
+
+  it('deletes after asking', async () => {
+    const { sent } = show([roadMaps.waiting], {
+      'DELETE /road-maps/1': [204],
+      'GET /road-maps': [200, roadMapList([])],
+    })
+    await userEvent.click(button('Delete'))
+    expect(sent('DELETE')).toEqual([])
+    const dialog = screen.getByRole('alertdialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete road map' }))
+    expect(await screen.findByText('No road maps yet')).toBeInTheDocument()
+  })
+})

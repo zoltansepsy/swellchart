@@ -24,6 +24,7 @@ vi.mock('@/features/chart/controller', () => ({
     configure() {}
     setHasOlder() {}
     setPanes() {}
+    setLogScale() {}
     setData() {}
     applyColors() {}
     reapplyFont() {}

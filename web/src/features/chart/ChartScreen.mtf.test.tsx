@@ -35,6 +35,7 @@ vi.mock('@/features/chart/ChartView', () => ({
   ),
 }))
 vi.mock('@/features/gaps/chart/ChartMarketOverlays', () => ({ ChartMarketOverlays: () => null }))
+vi.mock('@/features/roadmap/chart/RoadMapLayer', () => ({ RoadMapLayer: () => null }))
 vi.mock('@/features/plans/chart/PlanLayer', () => ({
   PlanLayer: () => <div role="group" aria-label="plan layer" />,
 }))

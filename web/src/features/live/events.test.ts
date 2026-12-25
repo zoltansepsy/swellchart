@@ -45,6 +45,17 @@ describe('account events', () => {
   })
 })
 
+describe('road map events', () => {
+  const event = (kind: string) => row({ type: 'road_map', ref_id: '7', payload: { kind } })
+
+  it('are read, refresh the road maps and leave a plain change out of the tray', () => {
+    expect(isEventRow(event('reached'))).toBe(true)
+    expect(EVENT_INVALIDATES.road_map).toEqual([['road-maps']])
+    expect(inTray(event('reached'))).toBe(true)
+    expect(inTray(event('changed'))).toBe(false)
+  })
+})
+
 describe('EVENT_INVALIDATES', () => {
   it('maps each type to its query roots', () => {
     expect(EVENT_INVALIDATES.scenario).toEqual([['scenarios'], ['analysis']])
