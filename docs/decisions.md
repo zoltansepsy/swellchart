@@ -86,7 +86,19 @@ The replays do not show that they earn more.
   minimum of 5% still passes the best count. The report's groups stay; with C they hold 3, 9, 14, 14, 21, 24 and 15 of 100
   counts.
 - **The help text under that minimum no longer says** that counts with a higher likelihood did not reach their target more
-  often. That was measured on counts scored the old way and has not been measured again.
+  often, which was measured on counts scored the old way. It gives the figures below instead.
+- **With the new scoring the likelihood goes with the count reaching its first target.** Counts of C first shown with an
+  open target and decided since (target reached or count broken: 3,301 of the 3,902):
+
+  | Likelihood when first shown | under 6% | 6–8% | 8–10% | 10–15% | 15% and more | all |
+  |---|---|---|---|---|---|---|
+  | Decided counts | 432 | 940 | 700 | 753 | 476 | 3,301 |
+  | Reached the first target first | 74% | 79% | 81% | 82% | 85% | 80% |
+
+  It holds in both periods (2018–2021: 73, 78, 81, 82 and 85%; 2022–2024: 75, 81, 81, 83 and 86%); with the old scoring
+  63% reached it whatever the value. Caveat: counts of one swing overlap, so they are not independent, and this says
+  nothing about whether the plans are better, since the first target is often near and the invalidation far. A calibration
+  fitted on a new backtest is worth trying again.
 - **Engine 0.6.0:** every timeframe searches from scratch once, most large counts leave the list, and an open plan whose
   count leaves it expires. Finished backtests can be read but no longer fitted, and an applied calibration shows as out of
   date. The backtest service has to be deployed by hand before a new run.
