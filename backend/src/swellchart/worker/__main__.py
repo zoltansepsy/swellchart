@@ -10,8 +10,9 @@ restart. The worker also pings the dead-man's-switch every minute, so a crashed 
 silence its own warning (spec: Alerts). With TELEGRAM_BOT_TOKEN set it also turns events into
 Telegram alerts and runs the bot (`swellchart.worker.alert_jobs`), and sends the daily brief
 (`swellchart.worker.brief_jobs`). With BYBIT_KEY_SEAL_PRIVATE_KEY set it
-syncs the members' Bybit accounts, one thread each (`swellchart.worker.account_jobs`). Run exactly
-one replica: the dispatcher's queue lives in memory.
+syncs the members' Bybit accounts, one thread each (`swellchart.worker.account_jobs`). Every minute
+it follows the members' road maps (`swellchart.worker.roadmap_jobs`). Run exactly one replica: the
+dispatcher's queue lives in memory.
 """
 
 from __future__ import annotations
@@ -61,6 +62,7 @@ from swellchart.worker.jobs import (
     quiet_lane_skips,
     register_market_jobs,
 )
+from swellchart.worker.roadmap_jobs import add_road_map_job
 
 log = logging.getLogger("swellchart.worker")
 
@@ -202,6 +204,7 @@ def main() -> None:
             register_brief_job(scheduler, brief)
         start_bot_thread(alerts)
     add_account_jobs(scheduler, market.clock)
+    add_road_map_job(scheduler)
     heartbeat()
     from swellchart.worker.archive_job import add_archive_job
 

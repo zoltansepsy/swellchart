@@ -5,6 +5,7 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  PriceScaleMode,
   createChart,
   type IChartApi,
   type ISeriesApi,
@@ -388,6 +389,13 @@ export class ChartController {
   reapplyFont() {
     if (this.destroyed) return
     this.chart.applyOptions({ layout: { fontFamily: `${CHART_FONT}, monospace` } })
+  }
+
+  /** A logarithmic price scale, or the usual linear one. */
+  setLogScale(on: boolean) {
+    this.candles
+      .priceScale()
+      .applyOptions({ mode: on ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal })
   }
 
   // ---- panes ---------------------------------------------------------------------------------
@@ -987,6 +995,16 @@ export class ChartController {
     const after = data[i + 1]
     if (!after) return (i + (time - here) / step) as Logical
     return (i + (time - here) / (after.time - here)) as Logical
+  }
+
+  /** The x of a logical index, also between two bars: the library's own function answers 0 for a
+   * fraction. */
+  logicalToX(logical: number): number | null {
+    const time = this.chart.timeScale()
+    const at = Math.floor(logical)
+    const x = time.logicalToCoordinate(at as Logical)
+    const next = time.logicalToCoordinate((at + 1) as Logical)
+    return x === null || next === null ? null : x + (logical - at) * (next - x)
   }
 
   /**

@@ -30,4 +30,15 @@ describe('OverlayToggles', () => {
     await userEvent.click(toggle)
     expect(useUi.getState().showPositions).toBe(false)
   })
+
+  it('turns the road map and the log scale on and off', async () => {
+    render(
+      <Providers>
+        <OverlayToggles />
+      </Providers>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Road map' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Log scale' }))
+    expect(useUi.getState()).toMatchObject({ showRoadMap: false, logScale: true })
+  })
 })

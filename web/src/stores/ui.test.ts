@@ -40,6 +40,8 @@ describe('ui store', () => {
         'showFvgs',
         'showScenarios',
         'showPositions',
+        'showRoadMap',
+        'logScale',
         'panes',
         'drawerOpen',
         'drawerTab',
@@ -330,5 +332,44 @@ describe('ui store', () => {
     expect(get()).toMatchObject({ showGaps: false, showPositions: true })
     get().togglePositions()
     expect(JSON.parse(localStorage.getItem('swellchart-ui')!).state.showPositions).toBe(false)
+  })
+})
+
+describe('road map and log scale', () => {
+  const get = () => useUi.getState()
+  beforeEach(resetStores)
+
+  it('keeps the toggles, not the fit', () => {
+    get().toggleLogScale()
+    get().fitRoadMap(7)
+    const saved = JSON.parse(localStorage.getItem('swellchart-ui')!).state
+    expect(saved).toMatchObject({ logScale: true, showRoadMap: true })
+    expect(saved.roadMapFit).toBeUndefined()
+  })
+
+  it('showing the whole map turns it on and takes the timeframe it is given', () => {
+    get().toggleRoadMap()
+    get().fitRoadMap(7)
+    const { seq } = get().roadMapFit!
+    expect(get().showRoadMap).toBe(true)
+    get().resolveRoadMapFit(seq, '1w')
+    expect(get()).toMatchObject({ timeframe: '1w', roadMapFit: { id: 7, timeframe: '1w', seq } })
+  })
+
+  it('ignores the answer to an older request', () => {
+    get().fitRoadMap(7)
+    const { seq } = get().roadMapFit!
+    get().fitRoadMap(7)
+    get().resolveRoadMapFit(seq, '1w')
+    expect(get().roadMapFit?.timeframe).toBeNull()
+  })
+
+  it('ends the fit with another instrument or timeframe', () => {
+    get().fitRoadMap(7)
+    get().setInstrument('BTCUSDT@bybit-perp')
+    expect(get().roadMapFit).toBeNull()
+    get().fitRoadMap(7)
+    get().setTimeframe('4h')
+    expect(get().roadMapFit).toBeNull()
   })
 })

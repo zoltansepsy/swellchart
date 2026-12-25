@@ -20,6 +20,7 @@ const FORBIDDEN_DIRS = [
   'features/pivots/chart',
   'features/mtf',
   'features/plans',
+  'features/roadmap',
   'features/copilot/panel',
   'features/backtests',
   'features/matches/review',

@@ -36,6 +36,7 @@ export function ChartStory({
   legendExtra,
 }: ChartStoryProps) {
   const panes = useUi((s) => s.panes)
+  const logScale = useUi((s) => s.logScale)
   const [store] = useState(() => {
     const s = createLiveTailStore()
     const last = candles.history.at(-1)
@@ -64,6 +65,7 @@ export function ChartStory({
         candles={candles}
         live={{ store, status }}
         panes={panes}
+        logScale={logScale}
         feedStale={feedStale}
         overlays={overlays}
         legendExtra={legendExtra}

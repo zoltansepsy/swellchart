@@ -35,6 +35,8 @@ from swellchart import ENGINE_VERSION
 from swellchart.api.auth import require_admin, require_signed_in, require_user
 from swellchart.domain import Direction, EventType, Pattern, SetupType
 from swellchart.planner.store import PostgresPlanStore
+from swellchart.roadmap.model import RoadMapDraft, Stage
+from swellchart.roadmap.store import PostgresRoadMapStore
 from swellchart.waves.snapshot import Snapshot
 from tests.plan_fakes import HOUR, T0, draft, shifted_plan, snapshot
 
@@ -154,6 +156,7 @@ class Seeded:
     instrument_id: int
     instrument_key: str  # watched by everyone, followed by this member alone
     symbol: str  # of their open Bybit position
+    road_map_id: int
 
     def traces_in(self, text: str) -> list[str]:
         """What in `text`, an answer everyone gets, gives this member away: who they are, the
@@ -213,6 +216,11 @@ def _own_positions(member: Seeded, answer: Any) -> None:
     assert [p["symbol"] for p in answer["positions"]] == [member.symbol], answer
 
 
+def _own_road_maps(member: Seeded, answer: Any) -> None:
+    assert [m["id"] for m in answer["road_maps"]] == [member.road_map_id], answer
+
+
+_STAGES = [{"direction": "down", "low": 90.0, "high": 100.0, "was": 1}]
 _NO_BODY = "no body to show: the rows are compared"
 _OWNER_WORKS = "no member data in the answer: the owner's same call succeeds"
 
@@ -369,6 +377,44 @@ CASES: tuple[Case, ...] = (
         admin=True,
         prepare=_FINISH_THE_RUN,
     ),
+    Case(
+        ("GET", "/road-maps"),
+        _at("/road-maps"),
+        other="own",
+        shows=_marker,
+        own=_own_road_maps,
+    ),
+    Case(("GET", "/road-maps/{road_map_id}"), _at("/road-maps/{road_map_id}"), shows=_marker),
+    Case(
+        ("POST", "/road-maps"),
+        _at("/road-maps?key={question_key}"),
+        body=lambda s: {
+            "name": "new",
+            "instrument": s.instrument_key,
+            "stages": [{"direction": "up", "low": 200.0}],
+        },
+        other="own",
+        owner_status=201,
+        why="the answer holds what was just sent: the rows are compared",
+    ),
+    Case(
+        ("PUT", "/road-maps/{road_map_id}"),
+        _at("/road-maps/{road_map_id}"),
+        body=lambda _: {"name": "renamed", "reversal": 0.1, "stages": _STAGES, "revision": 1},
+        why="the answer holds what was just sent: the rows are compared",
+    ),
+    Case(
+        ("PUT", "/road-maps/{road_map_id}/stage"),
+        _at("/road-maps/{road_map_id}/stage"),
+        body=lambda _: {"stage": 2},
+        shows=_marker,
+    ),
+    Case(
+        ("DELETE", "/road-maps/{road_map_id}"),
+        _at("/road-maps/{road_map_id}"),
+        owner_status=204,
+        why=_OWNER_WORKS,
+    ),
     Case(("GET", "/account"), _at("/account"), other="own", shows=_marker),
     Case(
         ("GET", "/positions"),
@@ -464,7 +510,7 @@ BROWSER_FUNCTIONS: dict[str, str] = {
 }
 
 PERSONAL_EVENTS: frozenset[EventType] = frozenset(
-    {EventType.PLAN, EventType.ALERT, EventType.BACKTEST, EventType.ACCOUNT}
+    {EventType.PLAN, EventType.ALERT, EventType.BACKTEST, EventType.ACCOUNT, EventType.ROAD_MAP}
 )
 SHARED_EVENTS: frozenset[EventType] = frozenset(
     {EventType.SCENARIO, EventType.GAP, EventType.HEALTH}
@@ -826,6 +872,13 @@ def seed_member(
                 T0 + 41 * HOUR,
             ],
         )
+    road_map = PostgresRoadMapStore(pool).create(
+        user_id,
+        instrument_id,
+        RoadMapDraft(marker, 0.1, (Stage(Direction.DOWN, 90.0, 100.0, note=marker),), (None,)),
+        now,
+        uuid4(),
+    )
     return Seeded(
         user_id=user_id,
         session_id=session_id,
@@ -843,4 +896,5 @@ def seed_member(
         instrument_id=instrument_id,
         instrument_key=instrument_key,
         symbol=symbol,
+        road_map_id=road_map.id,
     )

@@ -18,6 +18,8 @@ import { replayActiveFor, useReplay } from '@/features/mtf/replay/replayStore'
 import { TimeframeSwiper } from '@/features/mtf/TimeframeSwiper'
 import { useLiveCandles } from '@/features/prices/useLiveCandles'
 import { PlanLayer } from '@/features/plans/chart/PlanLayer'
+import { RoadMapChip } from '@/features/roadmap/chart/RoadMapChip'
+import { RoadMapLayer } from '@/features/roadmap/chart/RoadMapLayer'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { ScenarioPicker } from '@/features/scenarios/chart/ScenarioPicker'
 import { useChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
@@ -56,6 +58,8 @@ export function ChartScreen() {
   const timeframe = useUi((s) => s.timeframe)
   const panes = useUi((s) => s.panes)
   const showScenarios = useUi((s) => s.showScenarios)
+  const logScale = useUi((s) => s.logScale)
+  const showRoadMap = useUi((s) => s.showRoadMap)
   const layoutMode = useUi((s) => s.layoutMode)
   const chartLayout = useUi((s) => s.chartLayout)
   const landscape = useMediaQuery(PHONE_LANDSCAPE_QUERY)
@@ -124,6 +128,7 @@ export function ChartScreen() {
       candles={candles}
       live={live}
       panes={panes}
+      logScale={logScale}
       feedStale={instrument.feed_status === 'stale'}
       legendExtra={[
         {
@@ -139,10 +144,15 @@ export function ChartScreen() {
           ) : null,
         },
         { owner: 'positions', node: <PositionChip instrument={instrument} /> },
+        {
+          owner: 'roadmap',
+          node: showRoadMap ? <RoadMapChip instrument={instrument} /> : null,
+        },
         { owner: 'modes', node: <ChartModeButtons instrument={instrument.key} /> },
       ]}
       overlays={
         <>
+          {showRoadMap && <RoadMapLayer instrument={instrument} />}
           {showScenarios && scenarios.status === 'success' && (
             <ScenarioLayer
               shown={scenarios.shown}
