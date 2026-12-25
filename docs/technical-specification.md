@@ -344,11 +344,12 @@ The UI, alerts, trade planner and copilot all read this shape. Values below are 
   ],
   "invalidation": {"price": 0, "rule": "wave (2) below wave (1) start", "trigger": "trade_through"},
   "targets": [
-    {"zone": [0, 0], "basis": ["(3) = 1.618 x (1)", "(3) = 2.618 x (1)"], "strength": 0.0, "confluence": ["CME gap fill target, 2025-10-13"]}
+    {"zone": [0, 0], "basis": ["(3) = 1.618 x (1)", "(3) = 2.618 x (1)"], "strength": 0.0, "confluence": ["CME gap fill target, 2025-10-13"], "window": {"start": "<iso>", "likely": "<iso>", "end": "<iso>", "basis": "1"}}
   ],
   "score": 0.0,
   "relative_confidence": 0.0,
   "score_breakdown": {"w2_retrace": 0.0, "w3_extension": 0.0, "momentum": 0.0},
+  "time_windows": true,
   "parent_id": "btc-spot-1w-000045",
   "children": ["btc-spot-4h-000981"],
   "as_of": "<iso>"
@@ -388,6 +389,8 @@ Also compute a **soft invalidation**: a level where the count survives the rules
 5. Return the three strongest clusters as zones, each with the projections that formed it.
 
 Use the price scale of the scenario’s degree (log or linear) for every ratio.
+
+With `waves.time_windows` on (off by default), a count’s targets also carry one time window, an estimate from the count’s own proportions and never a promise: 0.618, 1 and 1.618 × the duration of the related wave, from the start of the wave in progress. Impulse: wave 2, 3 and 5 are measured by wave 1, wave 4 by wave 2. Diagonal: as an impulse, wave 5 by wave 3. Zigzag and flat: B and C by A. Triangle: B and C by A, D by B, E by C. Combination: the first X and Y by W, the second X by the first, Z by Y. After a finished impulse or diagonal whose correction runs (only with `waves.move_on_retrace` above 0): wave C by A from the end of B once both are read, before that the longer of waves 2 and 4 from the pattern’s end. Other finished counts have none. The count’s details and the stronger part of the zone band on the chart show it; the trade planner does not read it.
 
 ## Trade planner
 
@@ -875,6 +878,7 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | ZigZag percent levels (1d, 1w) | Shared | 5, 10, 20, 35% |  |
 | Beam width / stored / shown | Shared | 200 / 20 / 5 per timeframe |  |
 | Move on after a retrace of | Shared | 0 (off) | #104; candidates 0.236 and 0.382, chosen by replay |
+| Time windows for targets | Shared | Off | #104; on only if half of the replayed waves ended inside their window |
 | Fibonacci σ | Shared | 0.05 | *calibrate* |
 | Target cluster width | Shared | max(0.5%, 0.5 × ATR) |  |
 | Min CME weekend or holiday gap | Shared | 0.2% of price | *calibrate* against the seed list |
@@ -891,7 +895,7 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | Confidence temperature T | Shared | 0.1 | *calibrate* |
 | Flat: minimum wave B retracement | Shared | 90% | Option: 61.8% |
 | Margin mode | Personal | Isolated |  |
-| Default holding time for funding | Personal | 3 days | Used when the scenario has no time projection |
+| Default holding time for funding | Personal | 3 days | Used when the scenario has no time projection; the planner does not read the time windows of #104 |
 | Gap-proximity alert | Personal | 1%, re-arm at 2% | BTC primary gaps only |
 | Release warning window | Shared | 2 h before, 1 h after | Starting values, not measured |
 | Release calendar may be out of date | Shared | Last read over 45 days ago | A saved page: under 45 days ahead, or loaded over 200 days ago |

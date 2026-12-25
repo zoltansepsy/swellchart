@@ -131,6 +131,12 @@ correction. `python -m swellchart.backtest.turns replay|report` measures, on 201
 many weeks the leading 1d and 1w counts took to name each new wave after a major turn, with and
 without a setting; it reads the database and writes nothing to it (`--help` lists the options).
 
+`waves.time_windows` (same place, off by default) gives a count's targets an estimated date range
+from the time its own waves took (#104). It is judged from the files of such a replay:
+`python -m swellchart.backtest.windows DIR [--json FILE]` says how many of the waves that ended did
+so inside their window, how wide the windows are, and how many would have fallen inside an equally
+wide window starting when the call was made. It reads only those files.
+
 ## Trade plans
 
 After the waves step, the `plans` step turns the BTC wave series' counts into trade plans for the

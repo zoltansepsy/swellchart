@@ -3,6 +3,30 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · Time windows for a count's targets (#104, part 3)
+
+- **One window per count,** since it belongs to the wave: 0.618, 1 and 1.618 × the duration of the related wave of the
+  same count (the table is in the spec, Target zones). It is an estimate from proportions, and the app says so.
+- **Off by default, and off means unchanged:** `waves.time_windows` is left out of the settings hash and no window is
+  stored, so no restart and no stale calibration. Turning it on changes the hash like any wave setting: a restart, and
+  a calibration in force goes stale although no score changes.
+- **A correction has one only while counts move on** (`waves.move_on_retrace` above 0); without that no finished count
+  has a correction in progress.
+- **A stored count says that windows were on** (`labels.window`, null without one), so the details can say why a target
+  has no date.
+- **The planner and the plans do not read it;** funding keeps its own holding time.
+- **The rule, fixed before any result:** of the waves that ended during the replay (at least 30), at least half ended
+  inside their window; otherwise it stays off. A wave ended when a later shown count of the same pattern and direction,
+  with the same points before it, first names a next wave: that count's point is the end, a confirmed pivot, seen only
+  afterwards. The window is the one first shown.
+- **No stored count names the end of a correction,** so it is read from the recorded bars with the engine's shares: once
+  23.6% of the pattern was taken back, the correction ended at its farthest point when 78.6% of it was recovered.
+- **So that a wide window cannot look good by itself,** the report puts beside it the share of the same waves that ended
+  inside a window of the same width starting at the call, and the width in weeks and as a share of the related wave
+  (always 100% with these ratios).
+- **No new replay:** the files of `backtest.turns replay` hold each shown count's points, and the windows are worked out
+  from them by the code the live step uses.
+
 ## 2026-12-25 · News headlines, part 3: the daily brief and alerts (#114)
 
 - **One rule for what counts,** the marks' (`marking_version`, `NewsStore.marks`): the first version of an item that is
