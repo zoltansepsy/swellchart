@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as day_time
 from pathlib import Path
-from typing import Any
+from typing import Any, assert_never
 from uuid import UUID
 
 from swellchart import ENGINE_VERSION
@@ -37,7 +37,7 @@ from swellchart.backtest.sources import ReplaySources
 from swellchart.data.step import BarData
 from swellchart.data.timeframes import DURATION
 from swellchart.db import get_analysis_settings_store
-from swellchart.domain import Timeframe
+from swellchart.domain import PivotKind, Timeframe
 from swellchart.env import get_env
 from swellchart.pipeline import BarClose, Step
 from swellchart.planner.step import plan_instrument_for
@@ -50,15 +50,19 @@ FIRST_DAY, LAST_DAY = date(2018, 1, 1), date(2024, 12, 1)
 WARMUP_DAYS = 30
 RECORDED_RANKS = 5
 # The major turns, by month: the day and the price are the extreme daily bar of that month.
-TURNS: tuple[tuple[int, int, str], ...] = (
-    (2017, 12, "high"),
-    (2018, 12, "low"),
-    (2019, 6, "high"),
-    (2020, 3, "low"),
-    (2021, 11, "high"),
-    (2022, 11, "low"),
+TURNS: tuple[tuple[int, int, PivotKind], ...] = (
+    (2017, 12, PivotKind.HIGH),
+    (2018, 12, PivotKind.LOW),
+    (2019, 6, PivotKind.HIGH),
+    (2020, 3, PivotKind.LOW),
+    (2021, 11, PivotKind.HIGH),
+    (2022, 11, PivotKind.LOW),
 )
 REPORT_TIMEFRAMES = (Timeframe.D1, Timeframe.W1)
+# Every turn on every timeframe: with fewer there is no verdict.
+ALL_CELLS = len(TURNS) * len(REPORT_TIMEFRAMES)
+# The one setting that may differ between the folders compared.
+UNDER_TEST = ("waves", "move_on_retrace")
 # A call is false when price goes beyond its pivot this soon.
 CALL_WINDOW = timedelta(weeks=13)
 
@@ -248,7 +252,7 @@ def replay(args: argparse.Namespace, deps: TurnsDeps) -> Path:
 @dataclass(frozen=True, slots=True)
 class Turn:
     name: str  # "2017-12 high"
-    kind: str  # "high" or "low"
+    kind: PivotKind
     ts: datetime  # ts_open of the bar of this timeframe that holds it
     price: float
     ends: datetime  # the next turn's bar, or the end of the data judged
@@ -267,6 +271,7 @@ class Cell:
 @dataclass(frozen=True, slots=True)
 class Call:
     tf: str
+    kind: PivotKind
     as_of: datetime
     pivot: datetime
     false: bool
@@ -278,6 +283,18 @@ def _when(text: str) -> datetime:
     return datetime.fromisoformat(text)
 
 
+def _is_high(kind: PivotKind) -> bool:
+    """Exhaustive: mypy rejects a case that is not one of the two, and neither is ever read as
+    the other."""
+    match kind:
+        case PivotKind.HIGH:
+            return True
+        case PivotKind.LOW:
+            return False
+        case _:
+            assert_never(kind)
+
+
 def _closes(records: Sequence[Mapping[str, Any]], tf: Timeframe) -> list[Mapping[str, Any]]:
     mine = {r["as_of"]: r for r in records if r["tf"] == tf.value}
     return sorted(mine.values(), key=lambda r: _when(r["as_of"]))
@@ -286,16 +303,16 @@ def _closes(records: Sequence[Mapping[str, Any]], tf: Timeframe) -> list[Mapping
 def turns_of(records: Sequence[Mapping[str, Any]], tf: Timeframe) -> list[Turn]:
     """The major turns the records hold, on `tf`'s bars."""
     daily = [r["bar"] for r in _closes(records, Timeframe.D1)]
-    found: list[tuple[str, str, datetime, float]] = []
+    found: list[tuple[str, PivotKind, datetime, float]] = []
     for year, month, kind in TURNS:
         bars = [b for b in daily if (_when(b[0]).year, _when(b[0]).month) == (year, month)]
         if not bars:
             continue
-        column, pick = (2, max) if kind == "high" else (3, min)
+        column, pick, word = (2, max, "high") if _is_high(kind) else (3, min, "low")
         best = pick(bars, key=lambda b: b[column])
-        found.append((f"{year}-{month:02d} {kind}", kind, _when(best[0]), float(best[column])))
+        found.append((f"{year}-{month:02d} {word}", kind, _when(best[0]), float(best[column])))
     frame = [_when(r["bar"][0]) for r in _closes(records, tf)]
-    at: list[tuple[str, str, datetime, float]] = []
+    at: list[tuple[str, PivotKind, datetime, float]] = []
     for name, kind, day, price in found:
         holding = [t for t in frame if t <= day < t + DURATION[tf]]
         if holding:
@@ -311,21 +328,32 @@ def _leader(close: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return next((c for c in close["counts"] if c["rank"] == 1), None)
 
 
-def _closed_points(count: Mapping[str, Any]) -> Sequence[Sequence[Any]]:
-    points: Sequence[Sequence[Any]] = count["points"]
+def _closed_points(count: Mapping[str, Any]) -> list[tuple[str, float, PivotKind]]:
+    """The points of the waves that have ended. An unknown kind raises ValueError."""
+    points = [(ts, float(price), PivotKind(kind)) for ts, price, kind in count["points"]]
     return points[:-1] if count["in_progress"] else points
 
 
 def _names(count: Mapping[str, Any] | None, turn: Turn, tf: Timeframe) -> bool:
     return count is not None and any(
-        kind == turn.kind and abs(_when(ts) - turn.ts) <= DURATION[tf]
+        kind is turn.kind and abs(_when(ts) - turn.ts) <= DURATION[tf]
         for ts, _, kind in _closed_points(count)
     )
 
 
 def _zone_miss(count: Mapping[str, Any], price: float) -> float | None:
-    gaps = [max(z["low"] - price, price - z["high"], 0.0) for z in count["targets"]]
-    return 100 * min(gaps) / price if gaps else None
+    """The distance in % to the zone nearest on the log scale: in plain percent a zone near zero
+    is never more than 100% off and would beat a sensible one at over twice the price."""
+
+    def edge(zone: Mapping[str, Any]) -> float:
+        """The price of the zone closest to `price`; `price` itself inside it."""
+        return float(min(max(price, zone["low"]), zone["high"]))
+
+    def apart(value: float) -> float:
+        return abs(math.log(value / price)) if value > 0 else math.inf
+
+    edges = [edge(z) for z in count["targets"]]
+    return 100 * abs(min(edges, key=apart) - price) / price if edges else None
 
 
 def cells_of(records: Sequence[Mapping[str, Any]]) -> list[Cell]:
@@ -360,7 +388,7 @@ def calls_of(records: Sequence[Mapping[str, Any]]) -> list[Call]:
         if not closes:
             continue
         data_end = _when(closes[-1]["as_of"])
-        seen: set[tuple[str, str]] = set()
+        seen: set[tuple[str, PivotKind]] = set()
         for close in closes:
             leader = _leader(close)
             if leader is None:
@@ -375,7 +403,7 @@ def calls_of(records: Sequence[Mapping[str, Any]]) -> list[Call]:
             made, pivot = _when(close["as_of"]), _when(ts)
             if made + CALL_WINDOW > data_end:
                 continue
-            high = kind == "high"
+            high = _is_high(kind)
             zones = leader["targets"]
             open_target = bool(zones) and leader["targets_hit"] == 0
             false = reached = over = False
@@ -390,8 +418,40 @@ def calls_of(records: Sequence[Mapping[str, Any]]) -> list[Call]:
                 over = over or beyond
                 if open_target and as_of > made and not over and not reached:
                     reached = low <= zones[0]["high"] if high else h >= zones[0]["low"]
-            out.append(Call(tf.value, made, pivot, false, open_target, reached))
+            out.append(Call(tf.value, kind, made, pivot, false, open_target, reached))
     return out
+
+
+def repeats_of(calls: Sequence[Call]) -> int:
+    """Calls of a turn already called: the same kind on the same timeframe, within one bar of an
+    earlier call's pivot. They stay counted: a call is one per pivot (#104's definition)."""
+    return sum(
+        any(
+            (o.tf, o.kind) == (c.tf, c.kind) and abs(o.pivot - c.pivot) <= DURATION[Timeframe(c.tf)]
+            for o in calls[:i]
+        )
+        for i, c in enumerate(calls)
+    )
+
+
+def pivots_off_bar(records: Sequence[Mapping[str, Any]]) -> tuple[int, list[list[Any]]]:
+    """Of the pivots whose bar was recorded: how many there are, and those whose price is not that
+    bar's high (H) or low (L), as [tf, ts, kind, price, the bar's]."""
+    bars = {(r["tf"], r["bar"][0]): r["bar"] for r in records}
+    seen: dict[tuple[str, str, PivotKind, float], float] = {}
+    for r in records:
+        for count in r["counts"]:
+            for ts, price, raw in count["points"]:
+                kind = PivotKind(raw)
+                bar = bars.get((r["tf"], ts))
+                if bar is not None:
+                    seen[r["tf"], ts, kind, price] = bar[2] if _is_high(kind) else bar[3]
+    off = [
+        [tf, ts, kind.value, price, extreme]
+        for (tf, ts, kind, price), extreme in sorted(seen.items())
+        if not math.isclose(price, extreme, rel_tol=1e-9)
+    ]
+    return len(seen), off
 
 
 def _share(flags: Sequence[bool]) -> float | None:
@@ -419,10 +479,14 @@ def costs_of(records: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, float]
 
 def summary_of(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     cells, calls = cells_of(records), calls_of(records)
+    checked, off = pivots_off_bar(records)
     return {
         "cells": [asdict(c) for c in cells],
         "median_weeks": statistics.median(c.weeks for c in cells) if cells else None,
         "calls": len(calls),
+        "repeat_calls": repeats_of(calls),
+        "pivots_checked": checked,
+        "pivots_off_bar": off,
         "false_calls": _share([c.false for c in calls]),
         "open_targets": sum(c.open_target for c in calls),
         "targets_reached": _share([c.reached for c in calls if c.open_target]),
@@ -450,6 +514,12 @@ def judge(baseline: Mapping[str, Any], variant: Mapping[str, Any]) -> dict[str, 
     }
 
 
+def unmeasured(baseline: Mapping[str, Any], variant: Mapping[str, Any]) -> list[str]:
+    """The conditions of `judge` that had no figure to compare: their result says nothing."""
+    needs = {"false_calls_close": "false_calls", "targets_reached_close": "targets_reached"}
+    return [k for k, v in needs.items() if baseline[v] is None or variant[v] is None]
+
+
 def choose(passing: Sequence[tuple[str, float | None]]) -> str | None:
     """Of the variants that pass, in the order named: the one with the fewest false calls, the
     first of those within 2 points of it."""
@@ -459,31 +529,62 @@ def choose(passing: Sequence[tuple[str, float | None]]) -> str | None:
     return next(n for n, f in passing if (f if f is not None else 0.0) - least <= TIE + EPS)
 
 
-def load(folder: Path) -> tuple[set[tuple[str, str]], list[dict[str, Any]]]:
-    """The ranges a folder's runs cover, and their closes."""
+@dataclass(frozen=True, slots=True)
+class Run:
+    """One folder: the ranges its files cover, what they were run with, and their closes."""
+
+    ranges: set[tuple[str, str]]
+    engine_version: str
+    settings: dict[str, Any]
+    closes: list[dict[str, Any]]
+
+
+def load(folder: Path) -> Run:
+    """Raises ValueError when the files do not belong to one run."""
     files = sorted(folder.glob("*.json"))
     if not files:
         raise ValueError(f"no replay in {folder}")
     ranges: set[tuple[str, str]] = set()
     closes: list[dict[str, Any]] = []
+    first: dict[str, Any] = {}
     for path in files:
         raw = json.loads(path.read_text())
+        ran_with = {k: raw[k] for k in ("settings", "engine_version", "variant")}
+        first = first or ran_with
+        differs = [k for k, v in ran_with.items() if v != first[k]]
+        if differs:
+            raise ValueError(f"{path} and {files[0].name} differ in {', '.join(differs)}")
         ranges.add((raw["start"], raw["end"]))
         closes += raw["closes"]
-    return ranges, closes
+    return Run(ranges, first["engine_version"], first["settings"], closes)
+
+
+def _but_tested(settings: Mapping[str, Any]) -> dict[str, Any]:
+    group, key = UNDER_TEST
+    rest = {k: v for k, v in settings.get(group, {}).items() if k != key}
+    return {**settings, group: rest}
 
 
 def build_report(folders: Sequence[Path]) -> dict[str, Any]:
-    ranges, baseline_closes = load(folders[0])
-    baseline = summary_of(baseline_closes)
+    first = load(folders[0])
+    baseline = summary_of(first.closes)
     variants = {folders[0].name: baseline}
-    verdicts: dict[str, dict[str, bool]] = {}
     for folder in folders[1:]:
-        theirs, closes = load(folder)
-        if theirs != ranges:
+        run = load(folder)
+        if run.ranges != first.ranges:
             raise ValueError(f"{folder} does not cover the same ranges as {folders[0]}")
-        variants[folder.name] = summary_of(closes)
-        verdicts[folder.name] = judge(baseline, variants[folder.name])
+        if run.engine_version != first.engine_version:
+            raise ValueError(f"{folder} and {folders[0]} differ in engine_version")
+        if _but_tested(run.settings) != _but_tested(first.settings):
+            raise ValueError(
+                f"{folder} and {folders[0]} differ in more than {'.'.join(UNDER_TEST)}"
+            )
+        variants[folder.name] = summary_of(run.closes)
+    short = [
+        f"{n} has {len(s['cells'])}" for n, s in variants.items() if len(s["cells"]) != ALL_CELLS
+    ]
+    judged = [] if short else [folder.name for folder in folders[1:]]
+    verdicts = {name: judge(baseline, variants[name]) for name in judged}
     passing = [
         (name, variants[name]["false_calls"])
         for name, verdict in verdicts.items()
@@ -493,6 +594,8 @@ def build_report(folders: Sequence[Path]) -> dict[str, Any]:
         "baseline": folders[0].name,
         "variants": variants,
         "verdicts": verdicts,
+        "not_measured": {name: unmeasured(baseline, variants[name]) for name in judged},
+        "no_verdict": f"all {ALL_CELLS} cells are needed: {', '.join(short)}" if short else None,
         "chosen": choose(passing),
     }
 
@@ -504,11 +607,12 @@ def _percent(value: float | None) -> str:
 def report_text(report: Mapping[str, Any]) -> str:
     names = list(report["variants"])
     cells = [{(c["turn"], c["tf"]): c for c in report["variants"][n]["cells"]} for n in names]
+    widths = 32
     lines = [
         f"Weeks until the rank-1 count names the turn (* never); baseline: {report['baseline']}.",
         "Twelve cells are few: read every one.",
         "",
-        " ".join(f"{h:<22}" for h in ["turn", *names]),
+        " ".join(f"{h:<{widths}}" for h in ["turn", *names]),
     ]
     for key in cells[0]:
         row = [f"{key[0]} {key[1]}"]
@@ -517,10 +621,12 @@ def report_text(report: Mapping[str, Any]) -> str:
             if c is None:
                 row.append("-")
                 continue
-            miss = c["zone_miss_pct"]
-            off = "" if miss is None else f" (zone {miss:.0f}% off)"
-            row.append(f"{c['weeks']:.0f}{'' if c['named'] else '*'}{off}")
-        lines.append(" ".join(f"{v:<22}" for v in row))
+            miss, kept = c["zone_miss_pct"], c["kept"]
+            notes = [] if kept is None else [f"kept {_percent(kept)}"]
+            notes += [] if miss is None else [f"zone {miss:.0f}% off"]
+            extra = f" ({', '.join(notes)})" if notes else ""
+            row.append(f"{c['weeks']:.0f}{'' if c['named'] else '*'}{extra}")
+        lines.append(" ".join(f"{v:<{widths}}" for v in row))
     lines.append("")
     for name in names:
         s = report["variants"][name]
@@ -529,6 +635,10 @@ def report_text(report: Mapping[str, Any]) -> str:
             f"{_percent(s['false_calls'])} false; {s['open_targets']} with an open first target, "
             f"{_percent(s['targets_reached'])} reached"
         )
+        lines.append(
+            f"  calls repeating an earlier one's turn: {s['repeat_calls']}; pivots not at their "
+            f"bar's high or low: {len(s['pivots_off_bar'])} of {s['pivots_checked']}"
+        )
         for tf, c in s["search_seconds"].items():
             lines.append(
                 f"  {tf} search seconds: p50 {c['p50']:.2f}, p95 {c['p95']:.2f}, "
@@ -536,7 +646,12 @@ def report_text(report: Mapping[str, Any]) -> str:
             )
     for name, verdict in report["verdicts"].items():
         failed = [k for k, ok in verdict.items() if not ok]
-        lines.append(f"{name}: {'passes' if not failed else 'fails ' + ', '.join(failed)}")
+        result = "passes" if not failed else "fails " + ", ".join(failed)
+        missing = report["not_measured"][name]
+        note = f" ({', '.join(f'{k}: not measured' for k in missing)})" if missing else ""
+        lines.append(f"{name}: {result}{note}")
+    if report["no_verdict"]:
+        lines.append(f"No verdict, {report['no_verdict']}")
     lines.append(f"Chosen: {report['chosen'] or 'none'}")
     return "\n".join(lines)
 
