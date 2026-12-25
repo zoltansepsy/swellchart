@@ -6,6 +6,9 @@ import math
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 
+import polars as pl
+
+from swellchart.data.frame import conform
 from swellchart.trend.model import DailyClose, TrendDay
 
 START = datetime(2024, 1, 1, tzinfo=UTC)
@@ -43,4 +46,21 @@ def day(
         volatility,
         size_limit if wanted is None else wanted,
         size_limit,
+    )
+
+
+def candle_frame(values: Sequence[float], start: datetime = START) -> pl.DataFrame:
+    """Daily candles that close at `values`, one a day from `start`."""
+    return conform(
+        pl.DataFrame(
+            {
+                "ts_open": [start + i * DAY for i in range(len(values))],
+                "o": values,
+                "h": values,
+                "l": values,
+                "c": values,
+                "v": [1.0] * len(values),
+            },
+            schema_overrides={"ts_open": pl.Datetime("us", "UTC")},
+        )
     )

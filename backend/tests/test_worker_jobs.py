@@ -15,9 +15,11 @@ from swellchart.domain import FeedState, Timeframe
 from swellchart.roadmap.model import Following
 from swellchart.roadmap.store import MemoryRoadMapStore
 from swellchart.settings import AnalysisSettings
+from swellchart.trend.store import MemoryTrendStore
 from swellchart.worker.__main__ import build_scheduler
 from swellchart.worker.jobs import MarketWorker, build_market_worker, register_market_jobs
 from swellchart.worker.roadmap_jobs import add_road_map_job
+from swellchart.worker.trend_jobs import add_trend_filter_job
 from tests.crypto_fakes import FakeExchange, MemoryPerpStore
 from tests.data_fakes import (
     BINANCE,
@@ -153,3 +155,36 @@ def test_the_road_map_job_runs_at_second_15_and_needs_no_telegram(
     monkeypatch.setattr(store, "following", missing)
     job.func()
     assert "road map job failed" in caplog.text
+
+
+def test_the_trend_filter_job_runs_every_five_minutes_and_survives_an_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    scheduler = BlockingScheduler(timezone="UTC")
+    candles = MemoryCandleStore()
+    asked: list[str] = []
+
+    def client_for(venue: str) -> FakeExchange:
+        asked.append(venue)
+        raise AssertionError("not needed without candles")
+
+    add_trend_filter_job(
+        scheduler,
+        client_for,
+        store=MemoryTrendStore(),
+        candles=candles,
+        settings=AnalysisSettings,
+    )
+    job = scheduler.get_job("trend_filter")
+    fields = {f.name: str(f) for f in job.trigger.fields}
+    assert (fields["minute"], fields["second"]) == ("1-59/5", "30")
+    assert (job.max_instances, job.coalesce, job.misfire_grace_time) == (1, True, 30)
+    job.func()
+    assert asked == []
+
+    def missing() -> list[Instrument]:
+        raise RuntimeError('relation "trend_filter_day" does not exist')  # before the migration
+
+    monkeypatch.setattr(candles, "instruments", missing)
+    job.func()
+    assert "trend filter job failed" in caplog.text
