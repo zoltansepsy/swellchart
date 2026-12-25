@@ -26,6 +26,7 @@ export const SINCE_TEXT = 'News marks start here'
 export const BEFORE_TEXT = 'No news marks this far back'
 
 interface Glyph extends MarkGroup {
+  x: number
   width: number
   label: string
 }
@@ -87,7 +88,7 @@ export class NewsPrimitive implements ISeriesPrimitive {
   }
 
   /** The glyphs in view, left to right. */
-  inView(): MarkGroup[] {
+  inView(): (MarkGroup & { x: number })[] {
     this.updateAllViews()
     return this.glyphs.filter((g) => g.x >= 0 && g.x <= this.paneWidth).reverse()
   }
@@ -98,10 +99,10 @@ export class NewsPrimitive implements ISeriesPrimitive {
   }
 
   /**
-   * The x of the bar that holds a time. A time when the market was closed belongs to the next bar:
-   * the one before it ended before the news.
+   * The index of the bar that holds a time. A time when the market was closed belongs to the next
+   * bar: the one before it ended before the news.
    */
-  private barX(seconds: number): number | null {
+  private barAt(seconds: number): number | null {
     let index = this.bars.get(seconds)
     if (index === undefined) {
       const logical = this.controller.timeToLogical(seconds)
@@ -111,6 +112,10 @@ export class NewsPrimitive implements ISeriesPrimitive {
       if (bar && seconds >= Number(bar.time) + this.step) index += 1
       this.bars.set(seconds, index)
     }
+    return index
+  }
+
+  private barX(index: number): number | null {
     return this.controller.logicalToX(index as Logical)
   }
 
@@ -143,12 +148,16 @@ export class NewsPrimitive implements ISeriesPrimitive {
       this.barsOf = barsOf
     }
     // Only now: the options are a copy, and this runs many times a frame.
-    const cell = barsPerCell(time.options().barSpacing) * this.step
-    this.glyphs = groupMarks(this.marks, cell, (s) => this.barX(s)).map((group) => {
+    const { barSpacing } = time.options()
+    const cell = barsPerCell(barSpacing) * this.step
+    for (const group of groupMarks(this.marks, cell, barSpacing, (t) => this.barAt(t))) {
+      const x = this.barX(group.bar)
+      if (x === null) continue
       const label = String(group.marks.length)
-      return { ...group, label, width: Math.max(NEWS_SIZE, label.length * CHAR + 6) }
-    })
-    if (this.since !== null) this.sinceX = this.barX(this.since)
+      this.glyphs.push({ ...group, x, label, width: Math.max(NEWS_SIZE, label.length * CHAR + 6) })
+    }
+    const since = this.since === null ? null : this.barAt(this.since)
+    if (since !== null) this.sinceX = this.barX(since)
   }
 
   private top(): number {
@@ -221,7 +230,16 @@ export class NewsPrimitive implements ISeriesPrimitive {
     const edge = Math.round(this.sinceX - MARK_ROOM)
     if (edge <= 0) return
     context.fillRect(edge, top, 1, NEWS_SIZE)
-    context.fillText(SINCE_TEXT, edge - 4, middle)
+    const width = SINCE_TEXT.length * CHAR
+    if (edge - 4 - width >= 0) {
+      context.fillText(SINCE_TEXT, edge - 4, middle)
+      return
+    }
+    // No room on the left: to the right, unless a mark is there. The line then stands alone.
+    const end = edge + 4 + width
+    if (this.glyphs.some((g) => g.x + g.width / 2 > edge && g.x - g.width / 2 < end + 4)) return
+    context.textAlign = 'left'
+    context.fillText(SINCE_TEXT, edge + 4, middle)
   }
 
   paneViews() {

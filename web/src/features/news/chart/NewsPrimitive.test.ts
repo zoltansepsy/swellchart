@@ -48,6 +48,15 @@ const texts = (primitive: NewsPrimitive) =>
 
 const centre = (rect: number[]) => rect[0]! + rect[2]! / 2
 
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+
+/** Sets the bar spacing and waits until the chart has it. */
+async function zoom(barSpacing: number) {
+  chart.controller.chart.timeScale().applyOptions({ barSpacing })
+  await frame()
+  expect(chart.controller.chart.timeScale().options().barSpacing).toBe(barSpacing)
+}
+
 describe('NewsPrimitive', () => {
   it('draws a mark over the bar that holds its time, with the count', () => {
     const primitive = news([time(80) + 59 * 60])
@@ -113,5 +122,46 @@ describe('NewsPrimitive', () => {
     const asked = vi.spyOn(chart.controller, 'logicalToX')
     primitive.updateAllViews()
     expect(asked).not.toHaveBeenCalled()
+  })
+
+  it.each([3.5, 7, 14, 28])('at %d px a bar, groups the same wherever it is panned', async (px) => {
+    // Marks exactly one glyph's room apart: the fit that rounding can tip either way.
+    const bars = Math.round(28 / px)
+    const primitive = news(Array.from({ length: 10 }, (_, i) => time(90 - i * bars)))
+    const scale = chart.controller.chart.timeScale()
+    await zoom(px)
+    const seen = new Set<string>()
+    for (let step = 0; step < 120; step++) {
+      scale.scrollToPosition(-step * 0.137, false)
+      await frame() // the library applies a scroll in its next frame
+      seen.add(
+        primitive
+          .inView()
+          .map((g) => `${g.marks[0]!.id}×${g.marks.length}`)
+          .filter((_, i, all) => i > 0 && i < all.length - 1)
+          .join(),
+      )
+    }
+    expect([...seen].every((s) => !s.includes('×2'))).toBe(true)
+  })
+
+  it('writes the start to the right of its line when there is no room on the left', async () => {
+    await zoom(14)
+    const at = (bar: number) => chart.controller.logicalToX(bar)!
+    const first = Math.ceil(chart.controller.chart.timeScale().getVisibleLogicalRange()!.from) + 4
+    expect(at(first)).toBeLessThan(120)
+    const calls = (primitive: NewsPrimitive) => drawnBy(primitive)
+    const free = calls(news([time(95)], time(first)))
+    const tick = free.find(([method, , , width]) => method === 'fillRect' && width === 1)!
+    const text = free.find(
+      ([method, what]) => method === 'fillText' && String(what) === SINCE_TEXT,
+    )!
+    expect(text[2]).toBeGreaterThan(tick[1]!)
+  })
+
+  it('lets the line stand alone when a mark is in the way on the right', async () => {
+    await zoom(14)
+    const first = Math.ceil(chart.controller.chart.timeScale().getVisibleLogicalRange()!.from) + 4
+    expect(texts(news([time(first + 2)], time(first)))).toEqual(['1'])
   })
 })

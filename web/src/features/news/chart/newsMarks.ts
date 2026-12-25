@@ -13,23 +13,24 @@ export function barsPerCell(barSpacing: number): number {
 }
 
 export interface MarkGroup {
-  /** Where its glyph is: the bar of its newest mark, so never earlier than any of them. */
-  x: number
+  /** The bar of its newest mark, where its glyph is: never earlier than any of them. */
+  bar: number
   /** Newest first. */
   marks: NewsMark[]
 }
 
 /**
- * The marks (newest first) as glyphs. Cells of `cellSeconds` are aligned to the epoch, so that
- * scrolling and new marks leave the older ones as they are; a cell whose glyph would still come
- * within `MIN_SPACING` of a newer one (a closed market's bars are not evenly spaced in time) joins
- * it. No mark is left out, except one that has no place on the chart. Pass every mark, not only
- * those in view: then the groups do not change while the chart is scrolled.
+ * The marks (newest first) as glyphs. Cells of `cellSeconds` are aligned to the epoch; a cell
+ * whose glyph would come within `MIN_SPACING` of a newer one (cells are only `barSpacing` apart at
+ * their nearest) joins it. All in whole bars, so that scrolling, which only moves the x of a bar,
+ * never regroups. A new mark can regroup older ones near it: its cell's glyph moves to its bar.
+ * No mark is left out, except one that has no place on the chart.
  */
 export function groupMarks(
   marks: readonly NewsMark[],
   cellSeconds: number,
-  toX: (seconds: number) => number | null,
+  barSpacing: number,
+  toBar: (seconds: number) => number | null,
 ): MarkGroup[] {
   const cells: { seconds: number; marks: NewsMark[] }[] = []
   let cell = NaN
@@ -42,11 +43,11 @@ export function groupMarks(
   }
   const groups: MarkGroup[] = []
   for (const { seconds, marks: own } of cells) {
-    const x = toX(seconds)
-    if (x === null) continue
+    const bar = toBar(seconds)
+    if (bar === null) continue
     const newer = groups.at(-1)
-    if (newer && newer.x - x < MIN_SPACING) newer.marks.push(...own)
-    else groups.push({ x, marks: own })
+    if (newer && (newer.bar - bar) * barSpacing < MIN_SPACING) newer.marks.push(...own)
+    else groups.push({ bar, marks: own })
   }
   return groups
 }
