@@ -21,6 +21,7 @@ import {
   fixtureThrustPlan,
 } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
+import { seedNoTrend } from '@/test/trendFixtures'
 import { useCopilot } from '@/stores/copilot'
 import { useMatchReview } from '@/stores/matchReview'
 import { useUi } from '@/stores/ui'
@@ -36,7 +37,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 function show(props: Partial<Parameters<typeof PlanCard>[0]> = {}) {
   return render(
-    <Providers>
+    <Providers seed={seedNoTrend}>
       <PlanCard plan={fixturePlan()} variant="list" now={NOW} {...props} />
     </Providers>,
   )
@@ -316,7 +317,7 @@ describe('PlanCard after review', () => {
   ])('closes the form, not the phone sheet, on Escape (%s)', async (action, field) => {
     const onOpenChange = vi.fn()
     render(
-      <Providers>
+      <Providers seed={seedNoTrend}>
         <BottomSheet open onOpenChange={onOpenChange} title="Plan">
           <PlanCard plan={fixturePlan()} variant="panel" now={NOW} />
         </BottomSheet>
@@ -413,7 +414,7 @@ describe('PlanCard: one write per press', () => {
     fakeApi({ 'POST /plans/101/journal': hang })
     const onOpenChange = vi.fn()
     render(
-      <Providers>
+      <Providers seed={seedNoTrend}>
         <BottomSheet open onOpenChange={onOpenChange} title="Plan">
           <PlanCard plan={fixturePlan()} variant="panel" now={NOW} />
         </BottomSheet>
@@ -447,7 +448,12 @@ describe('PlanCard: one write per press', () => {
     })
     let client: QueryClient
     render(
-      <Providers seed={(c) => (client = c)}>
+      <Providers
+        seed={(c) => {
+          client = c
+          seedNoTrend(c)
+        }}
+      >
         <PlanCard plan={fixturePlan()} variant="list" now={NOW} />
       </Providers>,
     )
@@ -546,7 +552,12 @@ describe('PlanCard: the Bybit trade', () => {
 
   const card = (matches: Parameters<typeof seedMatches>[1] | null, plan = matched) =>
     render(
-      <Providers seed={(c) => matches && seedMatches(c, matches)}>
+      <Providers
+        seed={(c) => {
+          seedNoTrend(c)
+          if (matches) seedMatches(c, matches)
+        }}
+      >
         <PlanCard plan={plan} variant="panel" now={NOW} />
       </Providers>,
     )

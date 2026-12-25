@@ -38,6 +38,8 @@ import { CalibratedText } from '@/features/scenarios/Calibrated'
 import { likelihoodText, patternName } from '@/features/scenarios/format'
 import { formatBasis } from '@/features/scenarios/notation'
 import { WaveText } from '@/features/scenarios/WaveText'
+import { PlanSizeHint } from '@/features/trend/PlanSizeHint'
+import { PlanTrendNote } from '@/features/trend/PlanTrendNote'
 import { formatClock, formatPrice } from '@/lib/format'
 import { SETUP_NAMES, type Plan } from '@/lib/plans'
 import { cn } from '@/lib/utils'
@@ -258,6 +260,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
             <span className="price">
               {formatQty(sizing.qty, plan.instrument)} · {formatUsd(sizing.notional_usd)} notional
             </span>
+            <PlanSizeHint plan={plan} />
           </Row>
           <Row label="Leverage">
             <span className="price">
@@ -304,6 +307,8 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
       </div>
 
       <PlanWarnings plan={plan} />
+
+      <PlanTrendNote plan={plan} />
 
       <PlanMatch planId={plan.id} />
 
