@@ -9,7 +9,7 @@ import pytest
 
 from swellchart.domain import NewsSource
 from swellchart.news.clean import clean_item, plain_text, read_time, safe_link
-from swellchart.news.feeds import RawItem, parse_feed
+from swellchart.news.feeds import MAX_FIELD, RawItem, parse_feed
 from tests.news_fakes import feed_bytes, spec
 
 TEXTS = [
@@ -80,7 +80,7 @@ def utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> date
         ("Thu, 8 Oct 2026 08:30:00 EDT", utc(2026, 10, 8, 12, 30)),
         ("2026-12-24T03:10:00-08:00", utc(2026, 12, 24, 11, 10)),
         ("2026-12-24T03:10:00Z", utc(2026, 12, 24, 3, 10)),
-        ("2026-12-24T03:10:00", utc(2026, 12, 24, 3, 10)),
+        ("2026-12-24T03:10:00", None),  # no zone
         ("Fri, 25 Dec 2026 11:40:00 -0000", utc(2026, 12, 25, 11, 40)),
         ("2030-01-01T00:00:00Z", utc(2030, 1, 1)),  # in the future: kept as given
         ("Fri, 25 Dec 2026 11:40:00 CET", None),
@@ -99,7 +99,14 @@ def utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> date
         ("Fri, 25 Dec 2026 10:00:00 +9900", None),
         ("Fri, 25 Dec 2026 10:00:00 (EST)", None),
         ("Fri, 25 Dec 2026 10:00:00 Eastern Standard Time", None),
-        ("Fri, 25 Dec 2026 10:00:00", utc(2026, 12, 25, 10)),  # no zone: taken as UTC
+        ("Fri, 25 Dec 2026 10:00:00", None),
+        ("Thu, 25 Dec 2026 10:00:00 GMT", None),  # it was a Friday
+        ("Someday, 25 Dec 2026 10:00:00 GMT", None),
+        ("Friday, 25-Dec-2026 10:00:00 GMT", utc(2026, 12, 25, 10)),
+        ("25 Dec 2026 10:00:00 GMT", utc(2026, 12, 25, 10)),
+        ("Wed, 8 Jul 2026 08:30:00 EST", utc(2026, 7, 8, 13, 30)),  # as written
+        # The weekday is that of the date as written, not of the date in UTC.
+        ("Fri, 25 Dec 2026 23:00:00 -0500", utc(2026, 12, 26, 4)),
         ("Fri, 25 Dec 2026 10:00:00 UT", utc(2026, 12, 25, 10)),
         ("2026-12-25 10:00:00+09:00", utc(2026, 12, 25, 1)),
         ("2026-12-25T10:00:00.123Z", utc(2026, 12, 25, 10)),
@@ -142,6 +149,15 @@ def test_an_item() -> None:
     assert long is not None
     assert long.key == "sha256:" + hashlib.sha256(b"g" * 500).hexdigest()
     assert long.summary == "s" * 299 + "…"
+
+
+@pytest.mark.parametrize(("source", "kept"), [(NewsSource.COINDESK, False), (NewsSource.SEC, True)])
+def test_a_description_that_reaches_the_raw_cut_is_too_long(source: NewsSource, kept: bool) -> None:
+    link = "https://coindesk.com/a" if source is NewsSource.COINDESK else "https://sec.gov/a"
+    markup = ("A short start " + "<br>" * 6000)[:MAX_FIELD]  # as the feed reader cuts it
+    found = clean_item(raw_item(link=link, summary=markup), spec(source))
+    assert found is not None
+    assert (found.summary is not None) is kept
 
 
 def test_a_source_without_summaries() -> None:

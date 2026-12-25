@@ -102,6 +102,7 @@ _ZONES = {
     "PST": -8,
     "PDT": -7,
 }
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _OFFSET = re.compile(r"([+-])(\d{2})(?::?(\d{2}))?", re.ASCII)
 _ISO = re.compile(
@@ -110,18 +111,17 @@ _ISO = re.compile(
     re.ASCII | re.IGNORECASE,
 )
 _RFC = re.compile(
-    r"(?:[A-Z]{3,9},? )?(?P<day>\d{1,2})[ -](?P<month>" + "|".join(_MONTHS) + r")[A-Z]*\.?[ -]"
+    r"(?:(?P<weekday>[A-Z]{3,9}),? )?(?P<day>\d{1,2})[ -](?P<month>"
+    + "|".join(_MONTHS)
+    + r")[A-Z]*\.?[ -]"
     r"(?P<year>\d{4}) (?P<hour>\d{1,2}):(?P<minute>\d{2})(?::(?P<second>\d{2}))?"
     r"(?: ?(?P<half>[AP]M))?(?: (?P<zone>[A-Z]{1,4}|[+-]\d{2}:?\d{2}))?",
     re.ASCII | re.IGNORECASE,
 )
 
 
-def _offset(zone: str | None) -> timedelta | None:
-    """How far `zone` is from UTC; None when that is not certain. A time with no zone at all is
-    taken as UTC."""
-    if zone is None:
-        return timedelta()
+def _offset(zone: str) -> timedelta | None:
+    """How far `zone` is from UTC; None when that is not certain."""
     if (hours := _ZONES.get(zone.upper())) is not None:
         return timedelta(hours=hours)
     found = _OFFSET.fullmatch(zone)
@@ -135,11 +135,12 @@ def _offset(zone: str | None) -> timedelta | None:
 
 
 def read_time(raw: str | None) -> datetime | None:
-    """The feed's time in UTC, or None when missing or when any part of it is not certain: a
-    wrong time would stay wrong for good. A time in the future or oddly old is kept as given."""
+    """The feed's time in UTC, or None when missing or when any part of it is not certain: no
+    zone, or a weekday that is not the date's. A wrong time would stay wrong for good. A time in the
+    future or oddly old is kept as given."""
     text = " ".join((raw or "").split())
     found = _ISO.fullmatch(text) or _RFC.fullmatch(text)
-    if found is None:
+    if found is None or found["zone"] is None:
         return None
     offset = _offset(found["zone"])
     if offset is None:
@@ -160,6 +161,9 @@ def read_time(raw: str | None) -> datetime | None:
             int(found["second"] or 0),
             tzinfo=UTC,
         )
+        weekday = found.groupdict().get("weekday")
+        if weekday and weekday[:3].lower() != _WEEKDAYS[at.weekday()]:
+            return None
         at -= offset
     except (ValueError, OverflowError):
         return None
@@ -174,7 +178,8 @@ def clean_item(raw: RawItem, spec: SourceSpec) -> FeedItem | None:
         return None
     summary = plain_text(raw.summary, MAX_FIELD) if spec.summary else ""
     # A commercial site that puts the article in its description: none of it is stored.
-    if not spec.official and len(summary) > MAX_DESCRIPTION:
+    # A description that reaches the cut of the raw text is longer than what can be seen of it.
+    if not spec.official and (len(raw.summary) >= MAX_FIELD or len(summary) > MAX_DESCRIPTION):
         summary = ""
     elif len(summary) > MAX_SUMMARY:
         summary = summary[: MAX_SUMMARY - 1].rstrip() + "…"
