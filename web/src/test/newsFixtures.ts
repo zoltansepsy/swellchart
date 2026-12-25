@@ -4,12 +4,21 @@
  */
 import type { QueryClient } from '@tanstack/react-query'
 
-import { newsKey } from '@/features/news/api'
+import { newsKey, newsMarksKey } from '@/features/news/api'
 import { PANEL_LIMIT } from '@/features/news/NewsPanel'
 import { SCREEN_LIMIT } from '@/features/news/NewsScreen'
 import { SOURCE_NAMES } from '@/features/news/text'
 import { ApiError } from '@/lib/api'
-import type { Headline, NewsFilter, NewsPage, NewsSource, NewsSourceState } from '@/lib/news'
+import type {
+  Headline,
+  MarksTimeframe,
+  NewsFilter,
+  NewsMark,
+  NewsMarks,
+  NewsPage,
+  NewsSource,
+  NewsSourceState,
+} from '@/lib/news'
 
 export const AS_OF = '2026-12-21T15:00:00Z'
 const ALL: NewsFilter = { topic: null, source: null }
@@ -147,4 +156,49 @@ export function seedNewsError(client: QueryClient, limit = SCREEN_LIMIT) {
       fetchStatus: 'idle',
     })
   client.setQueryDefaults(queryKey, { retryOnMount: false })
+}
+
+export function mark(id: number, at: string, over: Partial<NewsMark> = {}): NewsMark {
+  const source = over.source ?? 'coindesk'
+  return {
+    id,
+    source,
+    name: SOURCE_NAMES[source],
+    topic: 'etf',
+    title: `Invented headline ${id}`,
+    link: `https://example.com/invented/${id}`,
+    at,
+    edited_at: null,
+    ...over,
+  }
+}
+
+/** Marks as hours before `AS_OF`, newest first. Three arrived within half an hour. */
+export function newsMarks(over: Partial<NewsMarks> = {}): NewsMarks {
+  const hoursAgo = (h: number) => new Date(Date.parse(AS_OF) - h * 3_600_000).toISOString()
+  return {
+    as_of: AS_OF,
+    since: hoursAgo(72),
+    official_only: false,
+    marks: [
+      mark(8, hoursAgo(1.5), {
+        title: 'Example Chain fund draws fresh money, issuer says',
+        edited_at: hoursAgo(0.5),
+      }),
+      mark(7, hoursAgo(9), { source: 'fed', topic: 'macro', title: 'Example statement on rates' }),
+      mark(6, hoursAgo(9.2), { source: 'defiant', topic: 'hack_outage' }),
+      mark(5, hoursAgo(9.4), { source: 'sec', topic: 'regulation' }),
+      mark(4, hoursAgo(30), { source: 'coinbase_status', topic: 'hack_outage' }),
+      mark(3, hoursAgo(55)),
+    ],
+    ...over,
+  }
+}
+
+export function seedNewsMarks(
+  client: QueryClient,
+  tf: MarksTimeframe,
+  data: NewsMarks = newsMarks(),
+) {
+  client.setQueryData(newsMarksKey(tf), data)
 }

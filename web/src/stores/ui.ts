@@ -49,6 +49,8 @@ interface UiState {
   showTrendFilter: boolean
   /** The release marks on the chart. */
   showReleases: boolean
+  /** The news marks on the chart. */
+  showNews: boolean
   /** A logarithmic price scale, on every chart. */
   logScale: boolean
   /** Not persisted. */
@@ -93,6 +95,7 @@ interface UiState {
   toggleRoadMap: () => void
   toggleTrendFilter: () => void
   toggleReleases: () => void
+  toggleNews: () => void
   toggleLogScale: () => void
   /** Shows the whole of a road map, on the timeframe that can hold it. */
   fitRoadMap: (id: number) => void
@@ -164,6 +167,7 @@ export const useUi = create<UiState>()(
       showRoadMap: true,
       showTrendFilter: true,
       showReleases: true,
+      showNews: true,
       logScale: false,
       roadMapFit: null,
       panes: { volume: true, rsi: false, macd: false },
@@ -220,6 +224,7 @@ export const useUi = create<UiState>()(
       toggleRoadMap: () => set((s) => ({ showRoadMap: !s.showRoadMap })),
       toggleTrendFilter: () => set((s) => ({ showTrendFilter: !s.showTrendFilter })),
       toggleReleases: () => set((s) => ({ showReleases: !s.showReleases })),
+      toggleNews: () => set((s) => ({ showNews: !s.showNews })),
       toggleLogScale: () => set((s) => ({ logScale: !s.logScale })),
       fitRoadMap: (id) =>
         set({ roadMapFit: { id, timeframe: null, seq: ++fits }, showRoadMap: true }),
@@ -314,6 +319,7 @@ export const useUi = create<UiState>()(
         showRoadMap,
         showTrendFilter,
         showReleases,
+        showNews,
         logScale,
         panes,
         drawerOpen,
@@ -332,6 +338,7 @@ export const useUi = create<UiState>()(
         showRoadMap,
         showTrendFilter,
         showReleases,
+        showNews,
         logScale,
         panes,
         drawerOpen,

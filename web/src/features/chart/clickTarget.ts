@@ -22,6 +22,7 @@ export const CLICK_ORDER = {
   gaps: 3,
   fvgs: 4,
   roadmap: 5,
+  news: 6,
 } as const
 
 export type TouchHit = PrimitiveHoveredItem & { externalId: string; distance: number }

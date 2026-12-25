@@ -7,6 +7,7 @@ import type { Bar } from '@/features/chart/candles'
 import { macd, rsi } from '@/features/chart/indicators'
 import { useChart } from '@/features/chart/overlays/hooks'
 import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
+import { NewsLayer } from '@/features/news/chart/NewsLayer'
 import { CME_LOOK, FVG_LOOK } from '@/features/gaps/chart/GapBandPrimitive'
 import { GapBandsLayer } from '@/features/gaps/chart/GapBandsLayer'
 import { cmeBands, fvgBands } from '@/features/gaps/chart/model'
@@ -18,6 +19,7 @@ import { TrendStripOverlay } from '@/features/trend/chart/TrendStripOverlay'
 import { createLiveTailStore } from '@/features/prices/liveTail'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { position, seedAccount } from '@/test/accountFixtures'
+import { mark, newsMarks, seedNewsMarks } from '@/test/newsFixtures'
 import { fixtureBars } from '@/test/candles'
 import { queryKeys } from '@/lib/queryKeys'
 import { quietReleases, RELEASES_AS_OF } from '@/test/releaseFixtures'
@@ -455,7 +457,16 @@ function PerfMarketOverlays({
 
 /** `?layer=` in the frame's address draws one overlay alone, so that its cost can be seen. */
 type Layer =
-  'none' | 'counts' | 'gaps' | 'pivots' | 'plan' | 'positions' | 'trend' | 'releases' | 'all'
+  | 'none'
+  | 'counts'
+  | 'gaps'
+  | 'pivots'
+  | 'plan'
+  | 'positions'
+  | 'trend'
+  | 'releases'
+  | 'news'
+  | 'all'
 
 const layerOf = () => (new URLSearchParams(window.location.search).get('layer') ?? 'all') as Layer
 
@@ -529,6 +540,7 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
             {has('trend') && <TrendStripOverlay spans={strip} />}
             {has('plan') && <PlanOverlay plan={plan} series="spot" revealKey={null} />}
             {has('releases') && <ReleaseLayer />}
+            {has('news') && <NewsLayer />}
           </>
         }
       />
@@ -566,6 +578,21 @@ function seedReleases(client: QueryClient) {
   })
 }
 
+/** As many marks as the API gives, two hours apart, back from the last bar. */
+function seedNews(client: QueryClient) {
+  const end = all().at(-1)!.time
+  seedNewsMarks(
+    client,
+    '15m',
+    newsMarks({
+      marks: Array.from({ length: 500 }, (_, i) =>
+        mark(500 - i, new Date((end - i * 7200) * 1000).toISOString()),
+      ),
+      since: new Date((end - 500 * 7200) * 1000).toISOString(),
+    }),
+  )
+}
+
 const meta = preview.meta({
   title: 'Chart/Performance',
   component: ChartView,
@@ -592,6 +619,7 @@ export const FiftyThousandBars = meta.story({
       seed={(c) => {
         seedPosition(c)
         seedReleases(c)
+        seedNews(c)
       }}
     >
       <FiftyThousand />
