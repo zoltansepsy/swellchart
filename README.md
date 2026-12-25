@@ -186,7 +186,8 @@ Headlines from free public feeds (CoinDesk, The Defiant, Federal Reserve, BEA, S
 with the time the app received them: headline, link, times and the feed's own short summary, never article text. They are
 context, not a signal. The worker's `news` job reads the feeds that are due; `GET /news` serves the headlines, newest first,
 one entry per item of a source (the same news from two sources is two entries, on purpose), with each source's state. The
-screens come later (#114). Until the migration `20261225000500_news.sql` is applied, the job logs an error each minute and
+app shows them in the drawer's News tab (desktop) and on `/news` (the market sheet leads there on a phone), with filters by
+topic and source, and names a source that is silent or cannot be read. Until the migration `20261225000500_news.sql` is applied, the job logs an error each minute and
 the endpoint fails; nothing else is affected. `test_news_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL` and empties the
 news tables.
 
@@ -195,7 +196,7 @@ cd backend
 uv run swellchart-data news check --titles    # ask each source once and show the labels (no database)
 uv run swellchart-data news status            # last read, newest headline, trouble and next try per source
 uv run swellchart-data news export --out news.parquet --start 2026-12-01    # or .csv; read-only
-uv run swellchart-data news relabel --dry-run    # after the rules changed: labels only, then without --dry-run
+uv run swellchart-data news relabel --dry-run    # after changed rules, once the worker is deployed; then without --dry-run
 ```
 
 **Adding a source:** first check that its terms allow this use. Then add it to `NewsSource` (`domain.py`), in a new
@@ -1041,7 +1042,7 @@ and states, the gap ledger, statistics, inspector and gap overlays,
 the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip, the copilot panel,
 the backtests, their reports, calibration, the calibrated figures, the Bybit account screen and the confirming of its trades,
 its positions on the chart, the position box and warnings of a plan, the equity source, the road maps screen,
-their details and form, and the road map on the chart), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+their details and form, the road map on the chart, the news screen and drawer tab), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:
