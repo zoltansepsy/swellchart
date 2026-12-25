@@ -3,6 +3,36 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-25 · Market context, part 1: the release calendar (#113)
+
+- **Context, never a signal.** No count, plan, likelihood, size or back-test reads it.
+- **Two parts:** the calendar first, then crowd positioning and implied volatility.
+- **No dashboard screen exists,** so the card is in the market panel (rail, side panel, phone sheet) with a chip in the
+  chart's legend.
+- **Official pages only:** the Federal Reserve's meeting calendar (statements at 14:00) and the BLS schedules (at the
+  time they print), New York time through the system's zone data, stored as UTC.
+- **Read weekly.** A refused page is asked again after a week, another failure after a day. A failure changes nothing
+  stored.
+- **BLS refuses automated clients** (HTTP 403 on 2026-12-25). We do not pose as a browser. The dates are loaded from a
+  saved page with `swellchart-data releases load`; `CALENDAR_CONTACT_EMAIL` can be set to give BLS the contact it asks
+  for. No date list from another site is built in.
+- **A page replaces the future dates of the years it lists,** so moved and cancelled releases go. Past ones stay.
+- **May be out of date** when an event was never read, has no future date, or was last read over 45 days ago
+  (`context.calendar_max_age_days`).
+- **Warning window** 2 hours before to 1 hour after (`context.warn_*`, shared). Starting values, not measured.
+- **"Was due", not "came out":** the app knows the schedule only.
+- **The plan line is worked out in the app,** from the server's time; stored plans are unchanged. Alerts get the line
+  when they are made, with the time of day, so a held alert stays true.
+- **Which alerts carry it:** those about the market or an open position; not feed, key, sync, test and brief messages.
+- **Heads-up off by default, 60 minutes, per user,** once per release (unique index), none in quiet hours; one held
+  back by quiet hours is sent after they end if the release is still ahead.
+- **Daily brief:** the next 24 hours, not the calendar day. The model does not see it.
+- **Marks** on 15m to 1d, not 1w, hidden when closer than 32 px on average; per browser, on by default.
+- **The alert type is added to the list in the database,** not written out, because two changes add one at the same
+  time.
+- **Where the code sits:** what the brief says about releases (`BriefReleases`) is in `releases/model.py`, so the
+  brief's text stays free of I/O.
+
 ## 2026-12-25 · Road maps, part 2: Telegram alerts (#105)
 
 - **Three alert types, one switch** (`alerts.road_map`, on by default): zone reached, stage done (the last stage says

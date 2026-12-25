@@ -165,6 +165,34 @@ retries it for an hour and then drops it, so apply it before deploying. Endpoint
 `DELETE /road-maps/{id}`, `PUT /road-maps/{id}/stage`. `test_road_map_store_pg.py` needs
 `SWELLCHART_TEST_DATABASE_URL`. The rules are in the technical specification.
 
+## Market context
+
+Context beside the analysis, never a signal: no count, plan or back-test reads it. So far that is the
+US release calendar: Federal Reserve statements, CPI and the jobs report, read from the official
+schedule pages and shown in a Context card beside the chart, as marks on the chart, on open plans and
+in alerts while a release is close (`context.warn_before_minutes`, `warn_after_minutes` in Settings ›
+Analysis), and served at `GET /releases`.
+
+The worker reads each page once a week. www.bls.gov refuses automated clients, so CPI and jobs dates
+normally have to be loaded by hand: save the schedule page in a browser, then
+
+```sh
+cd backend
+uv run swellchart-data releases status                    # what is stored and how it was read
+uv run swellchart-data releases read [EVENT]              # ask the sites now
+uv run swellchart-data releases load cpi saved-page.html  # or jobs_report; "-" reads stdin
+```
+
+`load` prints what it added and removed: check it. The pages are
+<https://www.bls.gov/schedule/news_release/cpi.htm> and
+<https://www.bls.gov/schedule/news_release/empsit.htm>. With `CALENDAR_CONTACT_EMAIL` set, the worker
+sends that address to BLS, which may then let it in. Do this at least once a year, when the next
+year's dates are out; the card says when the calendar may be out of date.
+
+In production, apply `20261225000400_release_calendar.sql` before deploying. Until then the calendar
+endpoint and the worker's release jobs fail. `test_release_store_pg.py` needs
+`SWELLCHART_TEST_DATABASE_URL`. No test calls the sites.
+
 ## Telegram alerts
 
 The worker turns new events into each user's alerts and sends them to the chat that user linked.
@@ -192,7 +220,8 @@ sent again. A feed that keeps flapping sends at most one "stale" and one "live a
 and the last state always arrives. A "feed stale" alert is sent only when the feed is still stale 2
 minutes after it was marked so, and "live again" only to someone who was told it was stale.
 The worker checks for events every 5 seconds and for price near an open BTC gap every minute.
-Alerts that depend on a stale feed wait until it is live again, or are dropped after 6 hours. Any
+Alerts about the market or an open position say when a US release is close, and a member can switch on
+a heads-up a chosen time before each release (off by default). Alerts that depend on a stale feed wait until it is live again, or are dropped after 6 hours. Any
 alert not sent within 24 hours is dropped (quiet hours never cause this), as is a "stale" or "live
 again" the feed has since moved on from. Settings › Telegram lists the recent alerts and what
 happened to each.
@@ -213,7 +242,8 @@ Telegram endpoints fail until it is in.
 
 A member who switches on "Daily brief" in Settings › Alerts and picks a time gets one Telegram
 message a day at that time in their own zone: the top count per timeframe with its invalidation
-level, what changed in the last 24 hours, CME gaps filled, and their armed plans. A time inside
+level, what changed in the last 24 hours, CME gaps filled, their armed plans, and the US releases due
+in the next 24 hours. A time inside
 quiet hours moves to when they end. A brief the worker could not send at its time still goes out up
 to 3 hours late, then is skipped until the next day (so switching it on shortly after the chosen time
 sends one at once). It needs no endpoint and no setting beyond the two above, and it uses the alert
@@ -1004,7 +1034,7 @@ and states, the gap ledger, statistics, inspector and gap overlays,
 the plans screen, plan details, the risk ruler, the plans drawer and the plan overlay, the 2 × 2 timeframe grid, replay, the phone timeframe strip, the copilot panel,
 the backtests, their reports, calibration, the calibrated figures, the Bybit account screen and the confirming of its trades,
 its positions on the chart, the position box and warnings of a plan, the equity source, the road maps screen,
-their details and form, and the road map on the chart), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
+their details and form, the road map on the chart, the context card and the releases on the chart), in both themes and once in the colour-blind palette. The stories need no API or sign-in. The baselines are in
 `web/visual/__screenshots__`.
 
 - Baselines are made only inside the Playwright image that CI uses, so the pixels match:
