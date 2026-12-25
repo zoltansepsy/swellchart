@@ -14,8 +14,9 @@ syncs the members' Bybit accounts, one thread each (`swellchart.worker.account_j
 it follows the members' road maps (`swellchart.worker.roadmap_jobs`), and every five minutes it
 brings the trend filter up to date (`swellchart.worker.trend_jobs`). Every minute it also reads the
 news feeds that are due (`swellchart.worker.news_jobs`). It keeps the US release calendar
-(`swellchart.worker.release_jobs`). Run exactly one replica: the
-dispatcher's queue lives in memory.
+(`swellchart.worker.release_jobs`), and every hour the long/short ratio and the volatility index
+(`swellchart.worker.context_jobs`). Run exactly one replica: the dispatcher's queue lives in
+memory.
 """
 
 from __future__ import annotations
@@ -57,6 +58,7 @@ from swellchart.worker.cme_jobs import (
     forget_inactive_feeds,
     register_cme_jobs,
 )
+from swellchart.worker.context_jobs import add_context_job
 from swellchart.worker.dispatch import PostgresWatermarkStore
 from swellchart.worker.jobs import (
     MarketWorker,
@@ -214,6 +216,7 @@ def main() -> None:
     add_trend_filter_job(scheduler, client_for)
     add_news_job(scheduler, clock=market.clock)
     add_release_jobs(scheduler, get_env(), clock=market.clock)
+    add_context_job(scheduler, clock=market.clock)
     heartbeat()
     from swellchart.worker.archive_job import add_archive_job
 
