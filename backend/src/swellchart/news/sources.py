@@ -122,6 +122,7 @@ class Trouble(StrEnum):
 
 
 MIN_UNREAD = timedelta(hours=1)
+CLOCK_SLACK = timedelta(minutes=5)  # a read dated further ahead than this: the clock was wrong
 
 
 def not_reading_after(every: timedelta) -> timedelta:
@@ -133,10 +134,12 @@ def trouble(
     spec: SourceSpec, state: SourceState | None, newest: datetime | None, now: datetime
 ) -> Trouble | None:
     """What is wrong with a source, if anything. `newest` is its newest headline's `listed_at`.
-    Not read for long also shows a worker that stopped."""
+    Not read for long also shows a worker that stopped. A read dated in the future shows a clock
+    that was ahead: the source is not asked again until its next try, which is as far ahead."""
     if state is None or state.read_at is None:
         return Trouble.NEVER_READ
-    if now - state.read_at > not_reading_after(spec.every):
+    age = now - state.read_at
+    if age > not_reading_after(spec.every) or age < -CLOCK_SLACK:
         return Trouble.NOT_READING
     if newest is None or now - newest > spec.quiet_after:
         return Trouble.SILENT
