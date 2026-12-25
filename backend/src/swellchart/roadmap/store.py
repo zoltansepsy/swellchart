@@ -49,6 +49,14 @@ class TooManyRoadMapsError(Exception):
     """The member already has `MAX_ROAD_MAPS`."""
 
 
+class KeyReusedError(Exception):
+    """The create key already stored a road map with other content."""
+
+    def __init__(self, road_map_id: int) -> None:
+        super().__init__(road_map_id)
+        self.road_map_id = road_map_id
+
+
 class RevisionConflictError(Exception):
     """The road map was edited since the caller read it."""
 
@@ -73,7 +81,8 @@ class RoadMapStore(Protocol):
     def create(
         self, user_id: UUID, instrument_id: int, draft: RoadMapDraft, now: datetime, key: UUID
     ) -> RoadMap:
-        """A key the user has used returns that map. Raises TooManyRoadMapsError."""
+        """A key the user has used returns that map if the content is the same, else raises
+        KeyReusedError. Raises TooManyRoadMapsError."""
         ...
 
     def update(
@@ -94,7 +103,7 @@ class RoadMapStore(Protocol):
 # Postgres ---------------------------------------------------------------------------------------
 
 _COLUMNS = (
-    "id, user_id, instrument_id, name, reversal, status, status_at, active_stage, visit, "
+    "id, m.user_id, instrument_id, name, reversal, status, status_at, active_stage, visit, "
     "evaluated_through, cancel_level, cancel_side, cancel_own, revision, created_at, updated_at"
 )
 _STAGE_COLUMNS = (
@@ -164,22 +173,27 @@ def _road_map(row: Mapping[str, Any], stages: Sequence[Mapping[str, Any]]) -> Ro
     )
 
 
+def _same_content(road_map: RoadMap, instrument_id: int, draft: RoadMapDraft) -> bool:
+    stored = (road_map.instrument_id, road_map.name, road_map.reversal, road_map.stages)
+    return stored == (instrument_id, draft.name, draft.reversal, draft.stages)
+
+
 def _read(
-    conn: Connection[Any], user_id: UUID, where: str, params: list[Any], tail: str = ""
+    conn: Connection[Any], user_id: UUID, where: str, params: list[Any], tail: str = "m.id"
 ) -> list[RoadMap]:
+    """One statement, so that maps and stages come from one snapshot: read apart, an edit
+    committed in between would leave a map pointing at a stage that is gone."""
     with conn.cursor(row_factory=dict_row) as cur:
         rows = cur.execute(
-            f"select {_COLUMNS} from road_map where user_id = %s and {where} {tail}",
+            f"select {_COLUMNS}, {_STAGE_COLUMNS} from road_map m "
+            "join road_map_stage s on s.road_map_id = m.id and s.user_id = m.user_id "
+            f"where m.user_id = %s and {where} order by {tail}, position",
             [user_id, *params],
         ).fetchall()
-        stages: dict[int, list[dict[str, Any]]] = {r["id"]: [] for r in rows}
-        for s in cur.execute(
-            f"select {_STAGE_COLUMNS} from road_map_stage "
-            "where user_id = %s and road_map_id = any(%s) order by road_map_id, position",
-            [user_id, list(stages)],
-        ).fetchall():
-            stages[s["road_map_id"]].append(s)
-    return [_road_map(r, stages[r["id"]]) for r in rows]
+    maps: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:
+        maps.setdefault(row["id"], []).append(row)
+    return [_road_map(stages[0], stages) for stages in maps.values()]
 
 
 def _locked(
@@ -329,7 +343,7 @@ class PostgresRoadMapStore:
         if instrument_id is not None:
             where, params = "instrument_id = %s", [instrument_id]
         with exact_connection(self._pool()) as conn:
-            return _read(conn, user_id, where, params, "order by id desc")
+            return _read(conn, user_id, where, params, "m.id desc")
 
     def get(self, user_id: UUID, road_map_id: int) -> RoadMap | None:
         with exact_connection(self._pool()) as conn:
@@ -348,6 +362,8 @@ class PostgresRoadMapStore:
             )
             same = _read(conn, user_id, "created_key = %s", [key])
             if same:
+                if not _same_content(same[0], instrument_id, draft):
+                    raise KeyReusedError(same[0].id)
                 return same[0]
             row = conn.execute(
                 "select count(*) from road_map where user_id = %s", [user_id]
@@ -510,6 +526,8 @@ class MemoryRoadMapStore:
         with self._lock:
             same = self.keys.get((user_id, key))
             if same is not None and same in self.maps:
+                if not _same_content(self.maps[same], instrument_id, draft):
+                    raise KeyReusedError(same)
                 return self.maps[same]
             if len(self.list_maps(user_id)) >= MAX_ROAD_MAPS:
                 raise TooManyRoadMapsError

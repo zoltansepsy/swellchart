@@ -10,6 +10,7 @@ import {
 } from '@/features/roadmap/chart/layout'
 import {
   arrow,
+  headingText,
   priceText,
   shortPrice,
   stateText,
@@ -81,6 +82,6 @@ export function parseRoadHit(id: string): { mapId: number; part: number | 'fit' 
 export function roadSummary(map: RoadMap): string {
   const current = currentNumber(map)
   const stage = current === null ? null : map.stages[current - 1]!
-  const where = stage ? `, ${stage.direction} to ${zoneText(stage)}` : ''
+  const where = stage ? `, ${headingText(stage)}` : ''
   return `Road map ${map.name}: ${stateText(map)}${where}.`
 }

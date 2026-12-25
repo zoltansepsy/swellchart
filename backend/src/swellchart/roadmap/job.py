@@ -80,7 +80,13 @@ class RoadMapJob:
         end: datetime = newest.ts_open + _MINUTE
         cursor = min(m.evaluated_through for m in maps)
         transitions = 0
-        for _ in range(MAX_WINDOWS):
+        windows = 0
+        while windows < MAX_WINDOWS:
+            live = [m for m in maps if m.road_map_id not in failed]
+            if not live:
+                break
+            # Past what only a failed map still needs: its backlog must not use up the windows.
+            cursor = max(cursor, min(m.evaluated_through for m in live))
             if cursor >= end:
                 break
             stop = min(cursor + WINDOW, end)
@@ -89,6 +95,7 @@ class RoadMapJob:
                     instrument_id, Timeframe.M1, start=cursor, end=stop, limit=LIMIT
                 )
             )
+            followed = False
             for m in maps:
                 # One that failed earlier is left alone: a later window would skip its bars.
                 if m.road_map_id in failed or m.evaluated_through >= stop:
@@ -100,7 +107,9 @@ class RoadMapJob:
                     log.error("Could not follow road map %s: %s", m.road_map_id, type(exc).__name__)
                     failed.add(m.road_map_id)
                     continue
+                followed = True
                 advanced.add(m.road_map_id)
                 transitions += len(found)
             cursor = stop
+            windows += followed
         return transitions

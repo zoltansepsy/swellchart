@@ -556,7 +556,7 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET | `/settings/defaults`, `/analysis-settings/defaults` | The code's default settings, for showing and resetting a field |
 | GET, PUT | `/watchlist` | The signed-in user's followed instruments (among the watched ones) |
 | GET, POST | `/road-maps` | The signed-in user's road maps with their state; write down a new one |
-| PUT, DELETE | `/road-maps/{id}` | Edit (with the revision it was read at) or remove one |
+| GET, PUT, DELETE | `/road-maps/{id}` | Read one; edit it (with the revision it was read at) or remove it |
 | PUT | `/road-maps/{id}/stage` | Mark a stage done, step back or follow again: names the stage to be active |
 | GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
 | PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |

@@ -105,3 +105,19 @@ def test_one_failing_map_does_not_stop_the_others(caplog: pytest.LogCaptureFixtu
     assert {c[0] for c in store.calls} == {fine}
     assert "Crash and recovery" not in caplog.text
     assert f"road map {broken}" in caplog.text
+
+
+def test_a_map_far_behind_that_keeps_failing_does_not_hold_back_the_others() -> None:
+    store = Store()
+    broken, fine = store.make(), store.make()
+    store.broken.add(broken)
+    day = 24 * 60
+    # The healthy map's price reaches the first zone on day 70: more than one run's 60 days on.
+    market = candles(bar(1, 49_000), bar(70 * day, 32_000))
+    job = RoadMapJob(store, market)
+    job.run()
+    report = job.run()
+    assert (report.failed, report.transitions) == (1, 1)
+    stored = store.get(USER, fine)
+    assert stored is not None
+    assert stored.state.evaluated_through == bar(70 * day, 1).close_at

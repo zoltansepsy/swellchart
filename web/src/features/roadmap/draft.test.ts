@@ -37,6 +37,13 @@ describe('the road map form', () => {
     ])
   })
 
+  it('sends the stored reversal until the field is changed', () => {
+    const draft = draftOf({ ...roadMaps.waiting, reversal: 0.1234 })
+    expect(draft.reversal).toBe('12.3')
+    expect(reversalOf(draft)).toBe(0.1234)
+    expect(reversalOf({ ...draft, reversal: '15' })).toBe(0.15)
+  })
+
   it('alternates directions from the first', () => {
     const draft = { ...emptyDraft('BTCUSDT@binance-spot', 0.1), first: 'up' as const }
     draft.stages = [emptyStage(), emptyStage(), emptyStage()]

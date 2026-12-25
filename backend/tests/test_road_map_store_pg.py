@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from threading import Barrier
 from typing import Any
 from uuid import UUID, uuid4
@@ -17,7 +18,7 @@ from psycopg_pool import ConnectionPool
 from swellchart.domain import RoadMapDoneBy, RoadMapStatus
 from swellchart.roadmap import store as road_map_store
 from swellchart.roadmap.store import PostgresRoadMapStore
-from tests.road_map_fakes import bar
+from tests.road_map_fakes import OWNER_STAGES, T0, bar, draft
 from tests.test_road_map_store import CHECKS, Rig
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
@@ -92,6 +93,33 @@ def test_two_workers_at_once_write_one_event(rig: Rig) -> None:
             found = [f.result() for f in [threads.submit(advance) for _ in range(2)]]
     assert sorted(found) == [0, 1]
     assert rig.kinds(rig.alice) == ["changed", "entered"]
+
+
+def test_reading_while_stages_come_and_go(rig: Rig) -> None:
+    """Maps and stages are read in one statement: two would see two states."""
+    assert URL is not None
+    made = rig.make()
+    short = replace(draft(), stages=OWNER_STAGES[:1], was=(1,))
+    long = replace(draft(), was=(1, None, None, None))
+    rig.store.set_stage(rig.alice, made.id, 0, T0)
+    with ConnectionPool(URL, min_size=2, max_size=2, timeout=5, open=True) as two:
+        store = PostgresRoadMapStore(two)
+
+        def edit() -> None:
+            for i in range(100):
+                stored = store.get(rig.alice, made.id)
+                assert stored is not None
+                changed = short if i % 2 else long
+                store.update(rig.alice, made.id, changed, stored.revision, T0)
+                if not i % 2:
+                    store.set_stage(rig.alice, made.id, 3, T0)
+
+        with ThreadPoolExecutor(1) as threads:
+            editing = threads.submit(edit)
+            while not editing.done():
+                for m in store.list_maps(rig.alice):
+                    assert m.state.active < len(m.stages)
+            editing.result()
 
 
 def test_a_failed_event_leaves_the_state_unchanged(

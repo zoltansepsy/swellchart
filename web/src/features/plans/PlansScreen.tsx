@@ -1,3 +1,4 @@
+import { FlaskConical, Milestone } from 'lucide-react'
 import {
   useEffect,
   useLayoutEffect,
@@ -155,22 +156,26 @@ export function PlansScreen() {
     <div className="h-full overflow-y-auto">
       <div className={cn('mx-auto flex max-w-3xl flex-col gap-4 p-4', inspectorOpen && 'xl:pr-84')}>
         <header className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
-              Trade plans
-            </h1>
-            {/* The phone's tab bar is full. No icons: two with them would break the title. */}
-            {phone && (
-              <div className="flex gap-2">
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/road-maps">Road maps</Link>
-                </Button>
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/backtests">Backtests</Link>
-                </Button>
-              </div>
-            )}
-          </div>
+          <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
+            Trade plans
+          </h1>
+          {/* The phone's tab bar is full. A row of their own: beside the title they would break it. */}
+          {phone && (
+            <div className="flex flex-wrap gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link to="/road-maps">
+                  <Milestone aria-hidden />
+                  Road maps
+                </Link>
+              </Button>
+              <Button asChild variant="outline" size="sm">
+                <Link to="/backtests">
+                  <FlaskConical aria-hidden />
+                  Backtests
+                </Link>
+              </Button>
+            </div>
+          )}
           <p className="text-sm text-muted-foreground">
             Plans for the perpetual, from the wave counts of its spot series. Analysis, not advice.
           </p>

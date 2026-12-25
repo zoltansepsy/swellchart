@@ -95,6 +95,8 @@ export function RoadMapsScreen() {
         </header>
         {form && data ? (
           <RoadMapForm
+            // Another form starts clean: no alert or pending save of the one before.
+            key={form.key}
             form={form}
             maps={data.road_maps}
             maxStages={data.defaults.max_stages}

@@ -143,4 +143,117 @@ describe('RoadMapsScreen', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete road map' }))
     expect(await screen.findByText('No road maps yet')).toBeInTheDocument()
   })
+
+  /** An answer that waits until it is given. */
+  function held() {
+    let answer: (response: FakeResponse) => void = () => {}
+    const response = new Promise<FakeResponse>((resolve) => (answer = resolve))
+    return { handler: () => response, answer: (r: FakeResponse) => answer(r) }
+  }
+
+  const reused = { detail: { code: 'key', message: 'Already saved', id: 1 } }
+
+  it('turns a correction of a road map already stored into an edit of it', async () => {
+    const { sent } = show([], {
+      'POST /road-maps': [409, reused],
+      'GET /road-maps': [200, roadMapList([roadMaps.waiting])],
+      'PUT /road-maps/1': [200, { ...roadMaps.waiting, revision: 2 }],
+    })
+    await fillNew()
+    await userEvent.click(button('Save road map'))
+    expect(await screen.findByRole('heading', { name: 'Edit road map' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Already saved')
+    expect(screen.getByLabelText('Name')).toHaveValue('Crash')
+    await userEvent.click(button('Save road map'))
+    await waitFor(() => expect(useRoadMapDraft.getState().form).toBeNull())
+    expect(sent('POST')).toHaveLength(1)
+    expect(sent('PUT')[0]!.body).toMatchObject({
+      name: 'Crash',
+      revision: 1,
+      stages: [{ was: 1 }],
+    })
+  })
+
+  it('closes the form for a save answered after the screen has gone', async () => {
+    const post = held()
+    const view = show([], { 'POST /road-maps': post.handler })
+    await fillNew()
+    await userEvent.click(button('Save road map'))
+    view.unmount()
+    post.answer([201, roadMaps.waiting])
+    await waitFor(() => expect(useRoadMapDraft.getState().form).toBeNull())
+  })
+
+  it('leaves another form alone when an earlier save is answered', async () => {
+    const post = held()
+    show([], { 'POST /road-maps': post.handler })
+    await fillNew()
+    await userEvent.click(button('Save road map'))
+    await userEvent.click(button('Cancel'))
+    await userEvent.click(button('New road map'))
+    post.answer([201, roadMaps.waiting])
+    expect(await screen.findByRole('article', { name: 'Crash and recovery' })).toBeInTheDocument()
+    expect(useRoadMapDraft.getState().form).toMatchObject({ id: null })
+  })
+
+  it('saves again with the new revision what was typed while saving', async () => {
+    const put = held()
+    let answers = 0
+    const { sent } = show([roadMaps.waiting], {
+      'PUT /road-maps/1': () =>
+        answers++ ? [200, { ...roadMaps.waiting, revision: 3 }] : put.handler(),
+    })
+    await userEvent.click(button('Edit'))
+    await userEvent.click(button('Save road map'))
+    await userEvent.type(screen.getByLabelText('Name'), ' again')
+    put.answer([200, { ...roadMaps.waiting, revision: 2 }])
+    await waitFor(() => expect(useRoadMapDraft.getState().form?.revision).toBe(2))
+    await userEvent.click(button('Save road map'))
+    await waitFor(() => expect(useRoadMapDraft.getState().form).toBeNull())
+    expect(sent('PUT')[1]!.body).toMatchObject({
+      name: 'Crash and recovery again',
+      revision: 2,
+    })
+  })
+
+  const other: RoadMap = { ...roadMaps.waiting, id: 2, name: 'Other' }
+  const editOf = (name: string) =>
+    within(screen.getByRole('article', { name })).getByRole('button', { name: 'Edit' })
+
+  it('asks before another road map replaces a form with changes', async () => {
+    show([other, roadMaps.waiting])
+    await userEvent.click(button('New road map'))
+    await userEvent.type(screen.getByLabelText('Name'), 'Half')
+    await userEvent.click(editOf('Other'))
+    await userEvent.click(button('Keep it'))
+    expect(screen.getByLabelText('Name')).toHaveValue('Half')
+    await userEvent.click(editOf('Other'))
+    await userEvent.click(button('Discard and edit'))
+    expect(screen.getByLabelText('Name')).toHaveValue('Other')
+    // Nothing was changed in this one: no question.
+    await userEvent.click(editOf('Crash and recovery'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByLabelText('Name')).toHaveValue('Crash and recovery')
+  })
+
+  it('does not carry a refused save over to another form', async () => {
+    show([other, roadMaps.waiting], {
+      'PUT /road-maps/1': [409, { detail: { code: 'revision', message: 'Saved elsewhere' } }],
+    })
+    await userEvent.click(editOf('Crash and recovery'))
+    await userEvent.click(button('Save road map'))
+    expect(await screen.findByRole('button', { name: 'Reload it' })).toBeInTheDocument()
+    await userEvent.click(editOf('Other'))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('follows again with every stage done when none is left to follow', async () => {
+    const [first] = roadMaps.second.stages
+    const cancelled: RoadMap = { ...roadMaps.cancelled, stages: [first!] }
+    const { sent } = show([cancelled], {
+      'PUT /road-maps/1/stage': [200, { ...roadMaps.done, stages: [first!] }],
+    })
+    await userEvent.click(button('Follow again'))
+    await waitFor(() => expect(sent('PUT')[0]?.body).toEqual({ stage: 2 }))
+  })
 })

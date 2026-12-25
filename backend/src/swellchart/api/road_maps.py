@@ -31,6 +31,7 @@ from swellchart.roadmap.model import (
     Stage,
 )
 from swellchart.roadmap.store import (
+    KeyReusedError,
     RevisionConflictError,
     RoadMapStore,
     TooManyRoadMapsError,
@@ -323,13 +324,23 @@ def create_road_map(
     body: RoadMapIn,
     key: UUID,
 ) -> RoadMapOut:
-    """`key` is made by the browser, one per new road map: a repeat returns the stored one."""
+    """`key` is made by the browser, one per new road map: a repeat returns the stored one. The
+    same key with other content is 409 with the stored map's `id`: change that one instead."""
     instrument = _instrument(market, body.instrument)
     if instrument is None or not instrument.watched:
         raise _refused("not_watched", f"Not a watched instrument: {body.instrument}")
     draft = _draft(body.name, body.reversal, body.stages, (None,) * len(body.stages))
     try:
         made = store.create(member.user_id, instrument.id, draft, now, key)
+    except KeyReusedError as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {
+                "code": "key",
+                "message": "This road map was already saved. Save again to apply your changes.",
+                "id": exc.road_map_id,
+            },
+        ) from exc
     except TooManyRoadMapsError as exc:
         raise HTTPException(
             status.HTTP_409_CONFLICT,

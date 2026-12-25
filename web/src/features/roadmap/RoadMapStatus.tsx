@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { useDeleteRoadMap, useSetRoadMapStage } from '@/features/roadmap/api'
-import { draftOf } from '@/features/roadmap/draft'
+import { draftOf, isChanged } from '@/features/roadmap/draft'
 import { useShowRoadMapOnChart } from '@/features/roadmap/showOnChart'
 import {
   activeStage,
@@ -187,21 +187,31 @@ export function RoadMapStatus({ map }: { map: RoadMap }) {
   const navigate = useNavigate()
   const [deleting, setDeleting] = useState(false)
   const move = (stage: number) => setStage.mutate({ id: map.id, stage })
+  const [discarding, setDiscarding] = useState(false)
 
-  const edit = () => {
-    useRoadMapDraft.getState().open({
-      id: map.id,
-      revision: map.revision,
-      key: '',
-      draft: draftOf(map),
-      problems: {},
-    })
+  const openForm = () => {
+    // Already being edited: keep what is typed there.
+    if (useRoadMapDraft.getState().form?.id !== map.id) {
+      useRoadMapDraft.getState().open({
+        id: map.id,
+        revision: map.revision,
+        key: crypto.randomUUID(),
+        draft: draftOf(map),
+        problems: {},
+      })
+    }
     // The inspector or sheet would cover the form.
     useUi.getState().clearSelection()
     void navigate('/road-maps')
   }
+  const edit = () => {
+    const { form } = useRoadMapDraft.getState()
+    if (form && form.id !== map.id && isChanged(form)) setDiscarding(true)
+    else openForm()
+  }
 
-  const current = map.stages.find((s) => s.done_at === null)?.number ?? map.stages.length
+  // No stage left to follow: one past the last marks all done, and restarts none.
+  const current = map.stages.find((s) => s.done_at === null)?.number ?? map.stages.length + 1
   const active = map.active?.number
   return (
     <div className="flex flex-col gap-3">
@@ -256,6 +266,22 @@ export function RoadMapStatus({ map }: { map: RoadMap }) {
         </Button>
       </div>
       <DeleteDialog map={map} open={deleting} onOpenChange={setDeleting} />
+      <AlertDialog open={discarding} onOpenChange={setDiscarding}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard the unsaved road map?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The open form has changes that are not saved.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <Button variant="destructive" onClick={openForm}>
+              Discard and edit
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

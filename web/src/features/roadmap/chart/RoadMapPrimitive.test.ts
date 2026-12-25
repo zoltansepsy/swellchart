@@ -1,7 +1,13 @@
 import type { Logical, SeriesAttachedParameter, SeriesType, Time } from 'lightweight-charts'
 import { describe, expect, it } from 'vitest'
 
-import { boxId, parseRoadHit, pillId, roadDrawing } from '@/features/roadmap/chart/drawing'
+import {
+  boxId,
+  parseRoadHit,
+  pillId,
+  roadDrawing,
+  roadSummary,
+} from '@/features/roadmap/chart/drawing'
 import { RoadMapPrimitive } from '@/features/roadmap/chart/RoadMapPrimitive'
 import { seconds } from '@/features/roadmap/chart/layout'
 import type { RoadMap } from '@/lib/roadMaps'
@@ -102,5 +108,14 @@ describe('RoadMapPrimitive', () => {
     expect(parseRoadHit(boxId(3, 2))).toEqual({ mapId: 3, part: 2 })
     expect(parseRoadHit(pillId(3))).toEqual({ mapId: 3, part: 'fit' })
     expect(parseRoadHit('plan:3:entry')).toBeNull()
+  })
+})
+
+describe('roadSummary', () => {
+  it('words an open-ended stage', () => {
+    const last = roadMaps.waiting.stages[3]!
+    expect(roadSummary({ ...roadMaps.waiting, stages: [{ ...last, number: 1 }] })).toContain(
+      'up, above 126,199.63.',
+    )
   })
 })

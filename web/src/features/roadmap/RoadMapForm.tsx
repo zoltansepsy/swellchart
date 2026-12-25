@@ -113,19 +113,19 @@ export function RoadMapForm({
     change({ problems: found })
     if (Object.keys(found).length > 0) return
     const body = { name: draft.name.trim(), reversal: reversalOf(draft), stages: stagesOf(draft) }
+    const sent = { key: form.key, draft }
     save.mutate(
       form.id === null
-        ? { id: null, key: form.key, body: { ...body, instrument: draft.instrument } }
-        : { id: form.id, body: { ...body, revision: form.revision } },
-      // Also when the screen has gone meanwhile (a turned phone): the form is then done with.
-      { onSuccess: () => close() },
+        ? { id: null, sent, body: { ...body, instrument: draft.instrument } }
+        : { id: form.id, sent, body: { ...body, revision: form.revision } },
     )
   }
 
   const startAgain = async () => {
     const found = (await reload())?.find((m) => m.id === form.id)
     save.reset()
-    if (found) change({ draft: draftOf(found), revision: found.revision, problems: {} })
+    const stored = found && draftOf(found)
+    if (stored) change({ draft: stored, base: stored, revision: found.revision, problems: {} })
     else if (form.id !== null) close()
   }
 

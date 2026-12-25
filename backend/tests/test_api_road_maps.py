@@ -124,6 +124,11 @@ def test_the_same_key_stores_one(
     assert (first.status_code, again.status_code) == (201, 201)
     assert first.json()["id"] == again.json()["id"]
     assert len(store.maps) == 1
+    other = client.post(f"/road-maps?key={key}", json=body(name="Corrected"), headers=trader)
+    assert other.status_code == 409
+    detail = other.json()["detail"]
+    assert (detail["code"], detail["id"]) == ("key", first.json()["id"])
+    assert len(store.maps) == 1
 
 
 def test_the_twenty_first_is_refused(

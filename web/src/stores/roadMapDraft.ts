@@ -8,16 +8,18 @@ export interface OpenForm {
   id: number | null
   /** The revision the edit started from. */
   revision: number
-  /** One per new road map: saving twice stores one. */
+  /** One per opened form; for a new road map also its create key, so saving twice stores one. */
   key: string
   draft: FormDraft
+  /** As opened or last saved: a draft that differs has changes to lose. */
+  base: FormDraft
   /** Shown once a save was refused. */
   problems: Problems
 }
 
 interface RoadMapDraftState {
   form: OpenForm | null
-  open: (form: OpenForm) => void
+  open: (form: Omit<OpenForm, 'base'>) => void
   /** Does nothing when no form is open. */
   change: (change: Partial<OpenForm>) => void
   close: () => void
@@ -29,7 +31,7 @@ interface RoadMapDraftState {
  */
 export const useRoadMapDraft = create<RoadMapDraftState>()((set) => ({
   form: null,
-  open: (form) => set({ form }),
+  open: (form) => set({ form: { ...form, base: form.draft } }),
   change: (change) => set((s) => (s.form ? { form: { ...s.form, ...change } } : s)),
   close: () => set({ form: null }),
 }))

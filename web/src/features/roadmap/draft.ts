@@ -29,6 +29,8 @@ export interface FormDraft {
   /** Of stage 1; the others alternate. */
   first: Direction
   stages: StageDraft[]
+  /** The edited map's reversal: sent as it is unless the field is changed. */
+  storedReversal?: number
 }
 
 let keys = 0
@@ -63,6 +65,7 @@ export function draftOf(map: RoadMap): FormDraft {
     name: map.name,
     instrument: map.instrument,
     reversal: String(percent(map.reversal)),
+    storedReversal: map.reversal,
     first: map.stages[0]?.direction ?? 'down',
     stages: map.stages.map((s) => ({
       key: `stored-${s.number}`,
@@ -97,7 +100,22 @@ export function stagesOf(draft: FormDraft): StageIn[] {
   }))
 }
 
-export const reversalOf = (draft: FormDraft) => Number(draft.reversal.replace(',', '.')) / 100
+export function reversalOf({ reversal, storedReversal }: FormDraft): number {
+  // The field shows one decimal: what it does not show must not be lost.
+  if (storedReversal !== undefined && reversal === String(percent(storedReversal))) {
+    return storedReversal
+  }
+  return Number(reversal.replace(',', '.')) / 100
+}
+
+export const isChanged = ({ draft, base }: { draft: FormDraft; base: FormDraft }) =>
+  JSON.stringify(draft) !== JSON.stringify(base)
+
+/** The draft's stages numbered as `saved` stored them, so that their progress follows them. */
+export function renumbered(draft: FormDraft, saved: readonly StageDraft[]): FormDraft {
+  const numbers = new Map(saved.map((s, i) => [s.key, i + 1]))
+  return { ...draft, stages: draft.stages.map((s) => ({ ...s, was: numbers.get(s.key) ?? null })) }
+}
 
 /** The level that cancels stage `i` when none is typed: the previous zone's far edge. */
 export function defaultCancel(draft: FormDraft, i: number): string | null {

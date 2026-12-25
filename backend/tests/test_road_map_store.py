@@ -13,6 +13,7 @@ import pytest
 from swellchart.domain import RoadMapStatus
 from swellchart.roadmap.model import MAX_ROAD_MAPS, RoadMap
 from swellchart.roadmap.store import (
+    KeyReusedError,
     MemoryRoadMapStore,
     RevisionConflictError,
     RoadMapStore,
@@ -70,6 +71,20 @@ def check_the_same_key_stores_once(rig: Rig) -> None:
     assert rig.make(key=key).id == rig.make(key=key).id
     assert len(rig.store.list_maps(rig.alice)) == 1
     assert rig.kinds(rig.alice) == ["changed"]
+
+
+def check_the_same_key_with_other_content_is_refused(rig: Rig) -> None:
+    key = uuid4()
+    made = rig.make(key=key)
+    for other in (
+        replace(draft(), name="Corrected"),
+        replace(draft(), reversal=0.2),
+        replace(draft(), stages=OWNER_STAGES[:2], was=(None, None)),
+    ):
+        with pytest.raises(KeyReusedError) as refused:
+            rig.store.create(rig.alice, rig.instrument, other, T0, key)
+        assert refused.value.road_map_id == made.id
+    assert rig.store.list_maps(rig.alice) == [made]
 
 
 def check_the_limit(rig: Rig) -> None:
@@ -182,6 +197,7 @@ def check_deleting(rig: Rig) -> None:
 CHECKS = (
     check_create_and_read,
     check_the_same_key_stores_once,
+    check_the_same_key_with_other_content_is_refused,
     check_the_limit,
     check_advancing_writes_once,
     check_quiet_minutes_move_only_the_mark,
