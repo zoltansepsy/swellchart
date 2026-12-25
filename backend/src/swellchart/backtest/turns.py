@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as day_time
 from pathlib import Path
-from typing import Any
+from typing import Any, assert_never
 from uuid import UUID
 
 from swellchart import ENGINE_VERSION
@@ -37,7 +37,7 @@ from swellchart.backtest.sources import ReplaySources
 from swellchart.data.step import BarData
 from swellchart.data.timeframes import DURATION
 from swellchart.db import get_analysis_settings_store
-from swellchart.domain import Timeframe
+from swellchart.domain import PivotKind, Timeframe
 from swellchart.env import get_env
 from swellchart.pipeline import BarClose, Step
 from swellchart.planner.step import plan_instrument_for
@@ -50,13 +50,13 @@ FIRST_DAY, LAST_DAY = date(2018, 1, 1), date(2024, 12, 1)
 WARMUP_DAYS = 30
 RECORDED_RANKS = 5
 # The major turns, by month: the day and the price are the extreme daily bar of that month.
-TURNS: tuple[tuple[int, int, str], ...] = (
-    (2017, 12, "high"),
-    (2018, 12, "low"),
-    (2019, 6, "high"),
-    (2020, 3, "low"),
-    (2021, 11, "high"),
-    (2022, 11, "low"),
+TURNS: tuple[tuple[int, int, PivotKind], ...] = (
+    (2017, 12, PivotKind.HIGH),
+    (2018, 12, PivotKind.LOW),
+    (2019, 6, PivotKind.HIGH),
+    (2020, 3, PivotKind.LOW),
+    (2021, 11, PivotKind.HIGH),
+    (2022, 11, PivotKind.LOW),
 )
 REPORT_TIMEFRAMES = (Timeframe.D1, Timeframe.W1)
 # A call is false when price goes beyond its pivot this soon.
@@ -248,7 +248,7 @@ def replay(args: argparse.Namespace, deps: TurnsDeps) -> Path:
 @dataclass(frozen=True, slots=True)
 class Turn:
     name: str  # "2017-12 high"
-    kind: str  # "high" or "low"
+    kind: PivotKind
     ts: datetime  # ts_open of the bar of this timeframe that holds it
     price: float
     ends: datetime  # the next turn's bar, or the end of the data judged
@@ -278,6 +278,18 @@ def _when(text: str) -> datetime:
     return datetime.fromisoformat(text)
 
 
+def _is_high(kind: PivotKind) -> bool:
+    """Exhaustive: mypy rejects a case that is not one of the two, and neither is ever read as
+    the other."""
+    match kind:
+        case PivotKind.HIGH:
+            return True
+        case PivotKind.LOW:
+            return False
+        case _:
+            assert_never(kind)
+
+
 def _closes(records: Sequence[Mapping[str, Any]], tf: Timeframe) -> list[Mapping[str, Any]]:
     mine = {r["as_of"]: r for r in records if r["tf"] == tf.value}
     return sorted(mine.values(), key=lambda r: _when(r["as_of"]))
@@ -286,16 +298,16 @@ def _closes(records: Sequence[Mapping[str, Any]], tf: Timeframe) -> list[Mapping
 def turns_of(records: Sequence[Mapping[str, Any]], tf: Timeframe) -> list[Turn]:
     """The major turns the records hold, on `tf`'s bars."""
     daily = [r["bar"] for r in _closes(records, Timeframe.D1)]
-    found: list[tuple[str, str, datetime, float]] = []
+    found: list[tuple[str, PivotKind, datetime, float]] = []
     for year, month, kind in TURNS:
         bars = [b for b in daily if (_when(b[0]).year, _when(b[0]).month) == (year, month)]
         if not bars:
             continue
-        column, pick = (2, max) if kind == "high" else (3, min)
+        column, pick, word = (2, max, "high") if _is_high(kind) else (3, min, "low")
         best = pick(bars, key=lambda b: b[column])
-        found.append((f"{year}-{month:02d} {kind}", kind, _when(best[0]), float(best[column])))
+        found.append((f"{year}-{month:02d} {word}", kind, _when(best[0]), float(best[column])))
     frame = [_when(r["bar"][0]) for r in _closes(records, tf)]
-    at: list[tuple[str, str, datetime, float]] = []
+    at: list[tuple[str, PivotKind, datetime, float]] = []
     for name, kind, day, price in found:
         holding = [t for t in frame if t <= day < t + DURATION[tf]]
         if holding:
@@ -311,14 +323,15 @@ def _leader(close: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return next((c for c in close["counts"] if c["rank"] == 1), None)
 
 
-def _closed_points(count: Mapping[str, Any]) -> Sequence[Sequence[Any]]:
-    points: Sequence[Sequence[Any]] = count["points"]
+def _closed_points(count: Mapping[str, Any]) -> list[tuple[str, float, PivotKind]]:
+    """The points of the waves that have ended. An unknown kind raises ValueError."""
+    points = [(ts, float(price), PivotKind(kind)) for ts, price, kind in count["points"]]
     return points[:-1] if count["in_progress"] else points
 
 
 def _names(count: Mapping[str, Any] | None, turn: Turn, tf: Timeframe) -> bool:
     return count is not None and any(
-        kind == turn.kind and abs(_when(ts) - turn.ts) <= DURATION[tf]
+        kind is turn.kind and abs(_when(ts) - turn.ts) <= DURATION[tf]
         for ts, _, kind in _closed_points(count)
     )
 
@@ -360,7 +373,7 @@ def calls_of(records: Sequence[Mapping[str, Any]]) -> list[Call]:
         if not closes:
             continue
         data_end = _when(closes[-1]["as_of"])
-        seen: set[tuple[str, str]] = set()
+        seen: set[tuple[str, PivotKind]] = set()
         for close in closes:
             leader = _leader(close)
             if leader is None:
@@ -375,7 +388,7 @@ def calls_of(records: Sequence[Mapping[str, Any]]) -> list[Call]:
             made, pivot = _when(close["as_of"]), _when(ts)
             if made + CALL_WINDOW > data_end:
                 continue
-            high = kind == "high"
+            high = _is_high(kind)
             zones = leader["targets"]
             open_target = bool(zones) and leader["targets_hit"] == 0
             false = reached = over = False

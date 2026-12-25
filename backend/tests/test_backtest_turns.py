@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import polars as pl
 import pytest
 
 from swellchart import ENGINE_VERSION
@@ -18,6 +19,9 @@ from swellchart.backtest.turns import (
     CALL_WINDOW,
     LATER_WEEKS,
     TurnsDeps,
+    _count,
+    _Observe,
+    _Timed,
     build_report,
     calls_of,
     cells_of,
@@ -28,7 +32,23 @@ from swellchart.backtest.turns import (
     report_text,
     turns_of,
 )
-from swellchart.domain import Timeframe
+from swellchart.data.step import BarData
+from swellchart.domain import (
+    Degree,
+    Direction,
+    InvalidationTrigger,
+    Pattern,
+    PivotKind,
+    ScenarioStatus,
+    Sensitivity,
+    Timeframe,
+)
+from swellchart.pipeline import BarClose
+from swellchart.settings import AnalysisSettings
+from swellchart.swings.model import Pivot
+from swellchart.waves.position import Level, Zone
+from swellchart.waves.snapshot import Snapshot
+from swellchart.waves.step import WaveResult
 from swellchart.waves.synthetic import ImpulseShape, SyntheticSpec, generate
 from tests.backtest_fakes import sources
 from tests.data_fakes import BINANCE, MemoryCandleStore, minute_bars
@@ -159,21 +179,60 @@ def day(text: str) -> datetime:
     return datetime.fromisoformat(text).replace(tzinfo=UTC)
 
 
+def snapshot(
+    points: Sequence[tuple[str, float, PivotKind]],
+    *,
+    in_progress: bool,
+    targets: Sequence[tuple[float, float]] = (),
+    targets_hit: int = 0,
+    rank: int = 1,
+) -> Snapshot:
+    pivots = tuple(Pivot(day(ts), price, kind, day(ts)) for ts, price, kind in points)
+    return Snapshot(
+        id="s1",
+        as_of=day(points[-1][0]),
+        instrument_id=BINANCE.id,
+        instrument=BINANCE.key,
+        timeframe=Timeframe.D1,
+        sensitivity=Sensitivity.MEDIUM,
+        degree=Degree.PRIMARY,
+        scale="log",
+        pattern=Pattern.IMPULSE,
+        direction=Direction.UP,
+        points=pivots,
+        in_progress=in_progress,
+        subwave=None,
+        position="wave 3",
+        status=ScenarioStatus.CANDIDATE,
+        rank=rank,
+        score=0.5,
+        relative_confidence=0.5,
+        breakdown={},
+        pending=(),
+        invalidation=Level(1.0, "below", True, "rule", "invalidated", day(points[0][0])),
+        trigger=InvalidationTrigger.TRADE_THROUGH,
+        soft=None,
+        soft_crossed=False,
+        targets=tuple(Zone(lo, hi, ("basis",)) for lo, hi in targets),
+        targets_hit=targets_hit,
+        engine_version=ENGINE_VERSION,
+        settings_hash="h",
+    )
+
+
 def count(
-    points: Sequence[tuple[str, float, str]],
+    points: Sequence[tuple[str, float, PivotKind]],
     *,
     in_progress: bool,
     targets: Sequence[tuple[float, float]] = (),
     targets_hit: int = 0,
     rank: int = 1,
 ) -> dict[str, Any]:
-    return {
-        "rank": rank,
-        "in_progress": in_progress,
-        "points": [[day(ts).isoformat(), price, kind] for ts, price, kind in points],
-        "targets": [{"low": lo, "high": hi} for lo, hi in targets],
-        "targets_hit": targets_hit,
-    }
+    """A count as the replay writes it."""
+    made = snapshot(
+        points, in_progress=in_progress, targets=targets, targets_hit=targets_hit, rank=rank
+    )
+    return _count(made)
 
 
 def close(
@@ -219,27 +278,28 @@ def test_turns_are_the_extreme_bar_of_their_month() -> None:
     records += [close(Timeframe.W1, day("2018-12-10"), 90, 40)]
     first, second = turns_of(records, Timeframe.D1)
     assert (first.name, first.ts, first.price) == ("2017-12 high", day("2017-12-17"), 200)
-    assert (first.ends, second.kind, second.price) == (day("2018-12-15"), "low", 40)
+    assert (first.ends, second.kind, second.price) == (day("2018-12-15"), PivotKind.LOW, 40)
     weekly = turns_of(records, Timeframe.W1)
     assert [t.ts for t in weekly] == [day("2017-12-11"), day("2018-12-10")]
 
 
-HIGH = ("2017-12-17", 200.0, "high")
-LOW = ("2017-09-01", 100.0, "low")
+H, L = PivotKind.HIGH, PivotKind.LOW
+HIGH = ("2017-12-17", 200.0, H)
+LOW = ("2017-09-01", 100.0, L)
 
 
 @pytest.mark.parametrize(
     ("leader", "named"),
     [
         # The turn as the start (P0), as an inner point and as the last closed point.
-        (count([HIGH, ("2018-02-01", 90, "low")], in_progress=False), True),
-        (count([LOW, HIGH, ("2018-02-01", 90, "low")], in_progress=False), True),
+        (count([HIGH, ("2018-02-01", 90, L)], in_progress=False), True),
+        (count([LOW, HIGH, ("2018-02-01", 90, L)], in_progress=False), True),
         (count([LOW, HIGH], in_progress=False), True),
         # The end of a wave in progress is not named yet.
         (count([LOW, HIGH], in_progress=True), False),
         # One bar off still names it; the wrong kind does not.
-        (count([LOW, ("2017-12-18", 199, "high")], in_progress=False), True),
-        (count([HIGH, ("2018-02-01", 90, "low")][1:], in_progress=False), False),
+        (count([LOW, ("2017-12-18", 199, H)], in_progress=False), True),
+        (count([HIGH, ("2018-02-01", 90, L)][1:], in_progress=False), False),
     ],
 )
 def test_a_turn_is_named_by_a_closed_point_of_the_leader(
@@ -266,7 +326,7 @@ def test_the_zone_miss_is_measured_from_the_next_turn() -> None:
 
 def test_a_call_is_false_when_price_passes_its_pivot_within_13_weeks() -> None:
     at_high = count([LOW, HIGH], in_progress=False, targets=[(80, 85)])
-    low = count([LOW, HIGH, ("2018-03-01", 70, "low")], in_progress=False)
+    low = count([LOW, HIGH, ("2018-03-01", 70, L)], in_progress=False)
     records = daily(
         "2017-12-01",
         "2018-08-01",
@@ -297,6 +357,76 @@ def test_a_target_after_the_pivot_broke_does_not_count_and_late_calls_are_left_o
     late = daily("2017-12-01", "2018-01-01", {"2017-12-31": at_high}, PEAK)
     assert day("2017-12-31") + CALL_WINDOW > day("2018-01-02")
     assert calls_of(late) == []
+
+
+class _NoSearch:
+    name = "waves"
+
+    def __call__(self, bar: BarClose) -> None:
+        return None
+
+
+def recorded(bars: Sequence[tuple[str, float, float]], leader: Snapshot) -> list[dict[str, Any]]:
+    """Daily closes written by the replay's own last step, from its bars and its snapshot."""
+    observe = _Observe(_Timed(_NoSearch()), day("2017-01-01"), day("2020-01-01"))
+    for opened, high, low in bars:
+        ts, as_of = day(opened), day(opened) + timedelta(days=1)
+        frame = pl.DataFrame({"ts_open": [ts], "o": [low], "h": [high], "l": [low], "c": [low]})
+        observe(
+            BarClose(
+                BINANCE.key,
+                Timeframe.D1,
+                as_of,
+                AnalysisSettings(),
+                {
+                    "data": BarData(BINANCE, Timeframe.D1, frame),
+                    "waves": WaveResult(
+                        BINANCE.key,
+                        Timeframe.D1,
+                        as_of,
+                        "searched",
+                        "new pivot",
+                        False,
+                        False,
+                        (leader,),
+                        (),
+                    ),
+                },
+            )
+        )
+    # Through JSON, as the report reads them.
+    out: list[dict[str, Any]] = json.loads(json.dumps(observe.closes))
+    return out
+
+
+def test_the_report_reads_what_the_replay_writes() -> None:
+    at_high = snapshot([LOW, HIGH], in_progress=False, targets=[(80, 85)])
+    bars = [("2017-12-17", 200.0, 150.0), ("2017-12-18", 180.0, 140.0)]
+    days = [day("2017-12-19") + timedelta(days=i) for i in range(120)]
+    quiet = [(d.date().isoformat(), 110.0, 90.0) for d in days]
+
+    def judged(later: dict[str, tuple[float, float]]) -> tuple[Any, ...]:
+        rows = [(d, *later.get(d, (h, lo))) for d, h, lo in quiet]
+        records = recorded([*bars, *rows], at_high)
+        (cell,) = cells_of(records)
+        (call,) = calls_of(records)
+        return cell.named, cell.weeks, call.false, call.open_target, call.reached
+
+    one_day = 1 / 7
+    # The turn is named at once; the call at the high holds and its zone is reached.
+    assert judged({"2018-01-10": (100.0, 84.0)}) == (True, one_day, False, True, True)
+    # Price passes the high: the call is false. The zone is never reached.
+    assert judged({"2018-01-10": (201.0, 90.0)}) == (True, one_day, True, True, False)
+
+
+def test_a_kind_that_is_neither_h_nor_l_is_an_error(tmp_path: Path) -> None:
+    bad = count([LOW, HIGH], in_progress=False)
+    bad["points"][1][2] = "high"
+    records = daily("2017-12-01", "2018-03-01", {"2017-12-31": bad}, PEAK)
+    with pytest.raises(ValueError, match="PivotKind"):
+        cells_of(records)
+    with pytest.raises(ValueError, match="PivotKind"):
+        calls_of(records)
 
 
 def summary(
