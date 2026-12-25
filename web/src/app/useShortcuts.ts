@@ -52,6 +52,8 @@ export function shortcutFor(event: KeyboardEvent): Shortcut | null {
 export function useShortcuts() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // Also after its code failed to load, when the focus is on the dialog and not in a field.
+      if (useUi.getState().paletteOpen) return
       const shortcut = shortcutFor(event)
       if (!shortcut) return
       const ui = useUi.getState()

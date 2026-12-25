@@ -10,6 +10,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   opens at once, holds the focus and keeps what is typed while cmdk and the list load. `CommandDialog` moved to
   `ui/command-dialog.tsx`, apart from cmdk.
 - **A failed load shows the reload offer in the dialog,** as the copilot panel does.
+- **When the list arrives** the caret moves to the end of the text and an unfinished input-method composition is kept as
+  typed; accepted, because it is one short load per page visit.
 - **No prefetch:** the app has no idle-time loading, and one was not added for this.
 - **Changes the loading work of UI·10,** where the palette on first use did not meet the speed rule; this is for the
   size budget, which is unchanged.
