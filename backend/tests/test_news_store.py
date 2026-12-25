@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
 
-from swellchart.domain import ContextSourceError, NewsSource, NewsTopic
-from swellchart.news.model import FeedItem, Row
+from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
+from swellchart.news.intake import MAX_VERSIONS
+from swellchart.news.model import FeedItem, Labels, Row
 from swellchart.news.store import MemoryNewsStore, NewsStore
 from tests.news_fakes import NOW, item
 
@@ -155,7 +157,54 @@ def check_rows_by_received_range(store: NewsStore) -> None:
     assert keys(HOUR, 2 * HOUR) == ["1"]
 
 
+def check_a_title_changed_back_is_a_third_version(store: NewsStore) -> None:
+    for n, title in enumerate(["Bitcoin A", "Bitcoin B", "Bitcoin A"]):
+        assert save(store, CD, item("a", title), after=n * MINUTE) == 1
+    assert [(r.version, r.title) for r in everything(store)] == [
+        (1, "Bitcoin A"),
+        (2, "Bitcoin B"),
+        (3, "Bitcoin A"),
+    ]
+    for n in range(30):  # a site that serves two cached copies in turn
+        save(store, CD, item("a", "Bitcoin AB"[: 9 + n % 2]), after=(3 + n) * MINUTE)
+    assert len(everything(store)) == MAX_VERSIONS
+
+
+def check_after_an_outage_nothing_is_live(store: NewsStore) -> None:
+    save(store, CD, item("a", "Bitcoin one"))
+    save(store, CD, item("b", "Bitcoin two"), after=2 * HOUR)
+    store.save_unchanged(CD, at=NOW + 2 * HOUR + 5 * MINUTE, next_try_at=NOW)
+    save(store, CD, item("c", "Bitcoin three"), after=2 * HOUR + 10 * MINUTE)
+    assert [r.live for r in everything(store)] == [False, False, True]
+
+
+def check_relabel_changes_labels_only(store: NewsStore) -> None:
+    save(store, CD, item("a", "Bitcoin one"), item("b", "Bitcoin two"))
+
+    def by_title() -> list[Row]:
+        return sorted(everything(store), key=lambda r: r.title)
+
+    before = by_title()
+
+    def labeller(source: NewsSource, title: str) -> Labels | None:
+        if title == "Bitcoin two":
+            return None
+        return Labels((NewsAbout.ETHER,), NewsTopic.ETF)
+
+    assert store.relabel(labeller, dry_run=True) == 1
+    assert by_title() == before
+    assert store.relabel(labeller, dry_run=False) == 1
+    one, two = by_title()
+    assert (one.about, one.topic) == ((NewsAbout.ETHER,), NewsTopic.ETF)
+    assert replace(one, about=before[0].about, topic=before[0].topic) == before[0]
+    assert two == before[1]
+    assert store.relabel(labeller, dry_run=False) == 0
+
+
 CHECKS = (
+    check_a_title_changed_back_is_a_third_version,
+    check_after_an_outage_nothing_is_live,
+    check_relabel_changes_labels_only,
     check_received_at_never_changes,
     check_a_later_read_is_live,
     check_states,

@@ -12,7 +12,7 @@ headline twice. `MemoryNewsStore` mirrors `PostgresNewsStore` for tests.
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from functools import lru_cache
@@ -26,10 +26,21 @@ from swellchart.db import exact_connection, get_pool
 from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
 from swellchart.news.grouping import WINDOW, Member
 from swellchart.news.intake import first_of_each, listed_when_not_live, new_rows
-from swellchart.news.model import FeedItem, NewRow, Row, SourceState, Story, build_stories
+from swellchart.news.model import (
+    FeedItem,
+    Labels,
+    NewRow,
+    Row,
+    SourceState,
+    Story,
+    build_stories,
+)
 
 # Any number not used elsewhere: the advisory lock under which a read is saved.
 _LOCK = 114
+
+
+Labeller = Callable[[NewsSource, str], Labels | None]
 
 
 class NewsStore(Protocol):
@@ -82,6 +93,11 @@ class NewsStore(Protocol):
 
     def rows(self, start: datetime | None, end: datetime | None) -> list[Row]:
         """Every stored version received from `start` up to `end`, oldest first."""
+        ...
+
+    def relabel(self, labeller: Labeller, *, dry_run: bool) -> int:
+        """Puts `labeller`'s labels on every stored row whose labels differ, and returns how many
+        that is. Nothing else of a row changes; None keeps a row's labels."""
         ...
 
 
@@ -303,6 +319,18 @@ class PostgresNewsStore:
                 "received_at, id",
             )
 
+    def relabel(self, labeller: Labeller, *, dry_run: bool) -> int:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            conn.execute("select pg_advisory_xact_lock(%s, 0)", [_LOCK])
+            changes = _relabelled(_select(conn, "true", []), labeller)
+            if not dry_run:
+                for row in changes:
+                    conn.execute(
+                        "update news_headline set about = %s, topic = %s where id = %s",
+                        [[a.value for a in row.about], row.topic.value, row.id],
+                    )
+        return len(changes)
+
 
 def _values(new: NewRow) -> list[Any]:
     item = new.item
@@ -322,6 +350,16 @@ def _values(new: NewRow) -> list[Any]:
         new.labels.topic.value,
         new.story_id,
     ]
+
+
+def _relabelled(rows: Sequence[Row], labeller: Labeller) -> list[Row]:
+    """The rows whose labels change, with the new ones."""
+    found = []
+    for row in rows:
+        labels = labeller(row.source, row.title)
+        if labels is not None and (labels.about, labels.topic) != (row.about, row.topic):
+            found.append(replace(row, about=labels.about, topic=labels.topic))
+    return found
 
 
 # Memory -----------------------------------------------------------------------------------------
@@ -475,6 +513,13 @@ class MemoryNewsStore:
             ),
             key=lambda r: (r.received_at, r.id),
         )
+
+    def relabel(self, labeller: Labeller, *, dry_run: bool) -> int:
+        with self._lock:
+            changes = {r.id: r for r in _relabelled(self.headlines, labeller)}
+            if not dry_run:
+                self.headlines = [changes.get(r.id, r) for r in self.headlines]
+        return len(changes)
 
 
 @lru_cache

@@ -1,7 +1,7 @@
 -- News headlines: what the database itself guarantees (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(20);
+select plan(33);
 
 select ok(
   (select bool_and(relrowsecurity) from pg_class
@@ -62,14 +62,24 @@ select throws_ok($$
   insert into news_source (source, tried_at, next_try_at, error, failures)
   values ('fed', now(), now(), 'gone', 1)
 $$, '23514', null, 'an unknown error');
-select throws_ok(
-  pg_temp.headline(jsonb_build_object('version', 2,
-    'story_id', (select id from news_headline where item_key = 'k1'))),
-  '23505', null, 'the same title twice');
+select throws_ok(pg_temp.headline('{"title": "Another"}'), '23505', null, 'the same version twice');
 
-select throws_ok($$update news_headline set received_at = now()$$, '23001', null,
-  'a stored headline is never changed');
-select throws_ok($$update news_headline set live = live$$, '23001', null, 'not even to the same value');
+-- What was received and when stays; what is derived from it may be recomputed.
+select throws_ok($$update news_headline set source = 'fed'$$, '23001', null, 'source is never changed');
+select throws_ok($$update news_headline set item_key = 'other'$$, '23001', null, 'item_key is never changed');
+select throws_ok($$update news_headline set version = 2$$, '23001', null, 'version is never changed');
+select throws_ok($$update news_headline set title = 'Other words'$$, '23001', null, 'title is never changed');
+select throws_ok($$update news_headline set summary = 'Another'$$, '23001', null, 'summary is never changed');
+select throws_ok($$update news_headline set link = 'https://sec.gov/b'$$, '23001', null, 'link is never changed');
+select throws_ok($$update news_headline set published_at = '2026-12-25T01:00:00Z'$$, '23001', null, 'published_at is never changed');
+select throws_ok($$update news_headline set received_at = now()$$, '23001', null, 'received_at is never changed');
+select throws_ok($$update news_headline set seen_after = '2026-12-25T11:00:00Z'$$, '23001', null, 'seen_after is never changed');
+select throws_ok($$update news_headline set live = false$$, '23001', null, 'live is never changed');
+select throws_ok($$update news_headline set listed_at = '2026-12-25T11:00:00Z'$$, '23001', null, 'listed_at is never changed');
+select lives_ok($$update news_headline set about = array['bitcoin']$$, 'about may be recomputed');
+select lives_ok($$update news_headline set topic = 'etf'$$, 'topic may be recomputed');
+select lives_ok($$update news_headline set story_id = id$$, 'the story may be recomputed');
+select lives_ok($$update news_headline set live = live$$, 'writing the same value changes nothing');
 select lives_ok($$delete from news_headline$$, 'a headline can be deleted');
 
 select * from finish();

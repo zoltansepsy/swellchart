@@ -132,7 +132,7 @@ class Story:
     @property
     def known_at(self) -> datetime | None:
         """When the first relevant headline of the story arrived live; None: none ever did.
-        Rows are only added, never changed, so it does not change once set."""
+        A stored time never changes; only new labels (`news relabel`) can move this."""
         return min((r.received_at for r in self._relevant() if r.live), default=None)
 
     @property

@@ -61,6 +61,7 @@ def test_a_grouped_and_edited_story(
     first, second = story["headlines"]
     assert (first["source"], first["name"], first["title"]) == ("coindesk", "CoinDesk", TELLING)
     assert first["received_at"] == "2026-12-25T12:00:00Z"
+    assert (first["edited_at"], second["edited_at"]) == ("2026-12-25T13:00:00Z", None)
     assert first["earlier"] == [
         {
             "title": "Old words about bitcoin trading at Alphabank",

@@ -39,7 +39,6 @@ create table news_headline (
   topic text not null,
   story_id bigint references news_headline (id),  -- the story's first headline; null: this one
   constraint news_headline_version_key unique (source, item_key, version),
-  constraint news_headline_title_key unique (source, item_key, title),
   -- Mirrored in swellchart/domain.py (NewsSource, NewsTopic, NewsAbout).
   constraint news_headline_source_known check
     (source in ('coindesk', 'defiant', 'fed', 'bea', 'sec', 'cftc', 'coinbase_status')),
@@ -53,17 +52,26 @@ create table news_headline (
 );
 create index news_headline_list_idx on news_headline (listed_at desc, id desc) where story_id is null;
 create index news_headline_story_idx on news_headline ((coalesce(story_id, id)));
+-- For the foreign key: without it each deleted headline would scan the whole table.
+create index news_headline_story_fk_idx on news_headline (story_id) where story_id is not null;
 create index news_headline_source_idx on news_headline (source, listed_at desc);
 
--- received_at is what a later study rests on, so no code path can change it. Deleting stays possible: a site may ask for it.
+-- What was received, and when, is what a later study rests on: no code path can change it. The labels (about, topic) and
+-- the story are derived from it and may be recomputed. Deleting stays possible: a site may ask for it.
 create function private.keep_news_headline() returns trigger
 language plpgsql set search_path = '' as $$
 begin
-  raise exception 'a stored headline is never changed' using errcode = 'restrict_violation';
+  raise exception 'what a headline said and when is never changed' using errcode = 'restrict_violation';
 end $$;
 revoke all on function private.keep_news_headline() from public;
 create trigger news_headline_keep before update on news_headline
-  for each row execute function private.keep_news_headline();
+  for each row when (
+    (old.id, old.source, old.item_key, old.version, old.title, old.summary, old.link, old.published_at,
+      old.received_at, old.seen_after, old.live, old.listed_at)
+    is distinct from
+    (new.id, new.source, new.item_key, new.version, new.title, new.summary, new.link, new.published_at,
+      new.received_at, new.seen_after, new.live, new.listed_at))
+  execute function private.keep_news_headline();
 
 alter table news_source enable row level security;
 alter table news_headline enable row level security;

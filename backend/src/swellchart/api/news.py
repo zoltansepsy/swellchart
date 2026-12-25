@@ -38,6 +38,7 @@ class HeadlineOut(BaseModel):
     link: str
     published_at: datetime | None
     received_at: datetime  # when the first version arrived
+    edited_at: datetime | None  # when the latest version arrived; null: never edited
     earlier: list[EarlierOut]  # the titles before the latest one, oldest first
 
 
@@ -76,6 +77,7 @@ def _headline(h: Headline) -> HeadlineOut:
         link=latest.link,
         published_at=latest.published_at,
         received_at=h.first.received_at,
+        edited_at=latest.received_at if h.edited else None,
         earlier=[EarlierOut(title=r.title, received_at=r.received_at) for r in h.versions[:-1]],
     )
 
