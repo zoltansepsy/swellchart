@@ -41,4 +41,16 @@ describe('OverlayToggles', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Log scale' }))
     expect(useUi.getState()).toMatchObject({ showRoadMap: false, logScale: true })
   })
+
+  it('switches the release marks off', async () => {
+    render(
+      <Providers>
+        <OverlayToggles />
+      </Providers>,
+    )
+    const toggle = await screen.findByRole('button', { name: 'Releases' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(toggle)
+    expect(useUi.getState().showReleases).toBe(false)
+  })
 })
