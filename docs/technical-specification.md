@@ -130,7 +130,7 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `user_watchlist` | user\_id, instrument\_id: which analysed instruments a user follows |
 | `private.app_user` | user\_id (a Supabase Auth user), role (admin, trader), display\_name, must\_change\_password, one\_time\_password\_digest |
 | `road_map` | id, user\_id, instrument\_id, name, reversal, revision, status (active, done, cancelled), active stage and its progress, evaluated\_through (see Road maps) |
-| `news_headline` | source, item\_key, version, title, summary, link, published\_at, received\_at, seen\_after, live, listed\_at (all frozen); about, topic, story\_id (derived) |
+| `news_headline` | source, item\_key, version, title, summary, link, published\_at, received\_at, seen\_after, live, listed\_at (all frozen); about, topic (derived) |
 | `news_source` | source, tried\_at, read\_at, next\_try\_at, error, failures, etag, last\_modified |
 | `road_map_stage` | road\_map\_id, user\_id, number, direction, zone low and high, window dates, note, typed cancel levels, entered\_at, extreme, done\_at, done\_by |
 | event | id, ts, type (scenario, gap, plan, alert, health, road\_map), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
@@ -561,7 +561,7 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET, POST | `/road-maps` | The signed-in user's road maps with their state; write down a new one |
 | GET, PUT, DELETE | `/road-maps/{id}` | Read one; edit it (with the revision it was read at) or remove it |
 | PUT | `/road-maps/{id}/stage` | Mark a stage done, step back or follow again: names the stage to be active |
-| GET | `/news` | Stored headlines grouped into stories, by topic and source, with each source's state |
+| GET | `/news` | Stored headlines, one entry per feed item, by topic and source, with each source's state |
 | GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
 | PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |
 | GET | `/me` | The signed-in member: role, and whether the one-time password is still to be replaced |
@@ -770,8 +770,8 @@ Headlines on crypto and US macro, stored with the minute they reached the app. *
 - **Sources:** free feeds only, offered for this kind of reading (see Sources). Sources and rules are code. Never article text, scraping, paid sources or social media. A site that refuses is left alone.
 - **Reading:** a worker job every minute asks the feeds that are due (5 to 30 minutes), with conditional requests, a size and time limit and no redirects. One source that fails or changes its format does not stop the others.
 - **Input is untrusted:** XML with a document type or entity is refused; titles and summaries become plain text of at most 300 characters; a commercial site's description over 600 is dropped; links must be http(s) on the source's own site.
-- **Times:** `published_at` as the feed gives it, empty unless certain; `received_at` set once and never changed; `seen_after`, the read before. A row is `live` only when the source was read shortly before (not a first read, not after an outage) and, for a first version, the item is at most 24 hours old.
-- **Versions and stories:** an edited title is a new row beside the first, at most 20. The same story from several sources is grouped by shared title words, never across different assets, firms, amounts or opposite outcomes.
+- **Times:** `published_at` as the feed gives it, empty unless certain and with its zone; `received_at` set once and never changed; `seen_after`, the read before. A row is `live` only when the source was read within the last three intervals (not a first read, not after an outage) and, for a first version with a time, when that time is less than an hour before that read.
+- **Versions:** an edited title is a new row beside the first, at most 20. One item of one source is one entry. The same news from several sources is not grouped, on purpose: there is little to group and a wrong join does harm. It can be added later, computed from what is stored.
 - **Labels:** what it is about (Bitcoin, Ether, crypto, US macro; none: stored, not shown) and a topic (hack or outage, ETF, regulation, macro, exchange, other), from word lists on the title.
 - **Health:** a source that was not read for an hour (or three intervals), or has had nothing new for longer than its usual pause, is reported as such.
 - **Export:** `swellchart-data news export` writes every stored version with all its times; `news relabel` recomputes labels only.
