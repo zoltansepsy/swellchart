@@ -290,6 +290,19 @@ class AlertType(StrEnum):  # alert.type
     ROAD_MAP_ZONE = "road_map_zone"  # a stage's zone was reached (#105)
     ROAD_MAP_STAGE_DONE = "road_map_stage_done"  # the last one says the whole map is done
     ROAD_MAP_CANCELLED = "road_map_cancelled"
+    RELEASE_HEADS_UP = "release_heads_up"  # a scheduled US release is near (#113)
+
+
+class ReleaseEvent(StrEnum):  # release_event.event
+    FOMC_STATEMENT = "fomc_statement"
+    CPI = "cpi"
+    JOBS_REPORT = "jobs_report"
+
+
+class ContextSourceError(StrEnum):  # release_source.error
+    REFUSED = "refused"  # the site does not let this client in
+    UNREACHABLE = "unreachable"  # network, timeout, too many requests, server error
+    CHANGED = "changed"  # the page moved or cannot be read any more
 
 
 # One per transition and member: the unique index alert_road_map_once_idx.
