@@ -13,7 +13,7 @@ describe('Fact', () => {
     )
     const [stop, invalid] = screen.getAllByRole('definition')
     expect(stop).toHaveTextContent('about 94,950.0')
-    expect(screen.getAllByText('2.1% below')[0]).toHaveClass('sr-only')
+    expect(screen.getAllByText('2.1% down')[0]).toHaveClass('sr-only')
     expect(invalid).toBeDefined()
     expect(screen.getByRole('button', { name: 'What is Stop?' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'What is Invalid above?' })).toBeInTheDocument()

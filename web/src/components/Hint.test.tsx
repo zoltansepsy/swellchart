@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,7 +12,7 @@ const HINT = TERM_TEXTS.stop.hint
 
 const show = (onRow?: () => void) =>
   render(
-    <div onClick={onRow}>
+    <div onClick={onRow} onKeyDown={onRow}>
       <Hint term="stop" live="Level 94,950.0 · ↓ 2.1%">
         Stop
       </Hint>
@@ -134,6 +134,38 @@ describe('Hint with the keyboard', () => {
   })
 })
 
+describe('Two hints', () => {
+  it('closes a pinned card when another opens by hover', () => {
+    vi.useFakeTimers()
+    render(
+      <>
+        <Hint term="stop">Stop</Hint>
+        <Hint term="entry">Entry</Hint>
+      </>,
+    )
+    fireEvent.click(what(), { detail: 1 })
+    expect(card()).not.toBeNull()
+    const other = screen.getByRole('button', { name: 'What is Entry?' })
+    fireEvent.pointerEnter(other.parentElement!, mouse)
+    wait(OPEN_DELAY)
+    expect(screen.getByRole('dialog', { name: 'Entry' })).toBeInTheDocument()
+    expect(card()).toBeNull()
+  })
+})
+
+describe('Hint and the row that holds it', () => {
+  it.each(['{Enter}', ' '])('is not pressed by %j on the ?', async (key) => {
+    const user = userEvent.setup()
+    const onRow = vi.fn()
+    show(onRow)
+    await user.tab()
+    onRow.mockClear()
+    await user.keyboard(key)
+    expect(card()).not.toBeNull()
+    expect(onRow).not.toHaveBeenCalled()
+  })
+})
+
 describe('Hint by touch', () => {
   const touch = (element: Element) =>
     userEvent.setup().pointer({ keys: '[TouchA]', target: element })
@@ -143,13 +175,28 @@ describe('Hint by touch', () => {
     show(onRow)
     await touch(what())
     expect(card()).toHaveTextContent(HINT)
-    await touch(card()!)
-    expect(card()).not.toBeNull()
     await touch(what())
     expect(card()).toBeNull()
-    // Only the taps on the ? itself reach what holds the hint.
-    expect(onRow).toHaveBeenCalledTimes(2)
+    expect(onRow).not.toHaveBeenCalled()
   })
+
+  it.each(['the × button', 'the dimmed page'])(
+    'closes a phone sheet with %s, without a press on the row',
+    async (way) => {
+      setViewport({ width: 390 })
+      const onRow = vi.fn()
+      show(onRow)
+      await touch(what())
+      expect(screen.getByRole('dialog', { name: 'Stop' })).toBeInTheDocument()
+      await touch(
+        way === 'the × button'
+          ? screen.getByRole('button', { name: 'Close' })
+          : document.querySelector('[data-state="open"].fixed.inset-0')!,
+      )
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(onRow).not.toHaveBeenCalled()
+    },
+  )
 
   it('opens a sheet on a phone, with the value in words', async () => {
     setViewport({ width: 390 })
@@ -158,7 +205,7 @@ describe('Hint by touch', () => {
     const sheet = screen.getByRole('dialog', { name: 'Stop' })
     expect(sheet).toHaveAttribute('data-bottom-sheet')
     expect(sheet).toHaveTextContent(HINT)
-    expect(sheet).toHaveTextContent('Level 94,950.0 · below 2.1%')
+    expect(sheet).toHaveTextContent('Level 94,950.0 · down 2.1%')
     await userEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).toBeNull()
   })

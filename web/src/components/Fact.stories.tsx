@@ -8,7 +8,8 @@ const meta = preview.meta({ title: 'Words/Fact', component: Fact, tags: ['autodo
 export const Card = meta.story({
   args: { term: 'stop', value: '94,950.0' },
   render: () => (
-    <div className="flex max-w-xl flex-col gap-3 rounded-lg border bg-card p-4">
+    // Room above, where a card opens.
+    <div className="mt-48 flex max-w-xl flex-col gap-3 rounded-lg border bg-card p-4">
       <FactGrid>
         <Fact term="entry" value="96,980.0" note="limit order" />
         <Fact term="stop" value="94,950.0" note="2.1% ↓" tone="invalidation" />

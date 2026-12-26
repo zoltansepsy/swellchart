@@ -17,12 +17,27 @@ interface FoldProps {
   pro?: 'open' | 'closed'
   /** For a title that is a term: adds its hint. */
   term?: TermKey
+  /** Stays in sight under the line whether the fold is open or not. */
+  warning?: ReactNode
   children: ReactNode
   className?: string
 }
 
-/** A line with a title and its main value; one press opens it. */
-export function Fold({ id, title, summary, pro = 'open', term, children, className }: FoldProps) {
+/**
+ * A line with a title and its main value; one press opens it. The children unmount when it is
+ * closed, so what a person typed into a form in there must live in a store. A warning goes into
+ * `warning`, never into the children.
+ */
+export function Fold({
+  id,
+  title,
+  summary,
+  pro = 'open',
+  term,
+  warning,
+  children,
+  className,
+}: FoldProps) {
   const chosen = useFolds((s) => s[id])
   // Every fold starts as in Pro until there is a Simple view.
   const open = chosen ?? pro === 'open'
@@ -52,6 +67,7 @@ export function Fold({ id, title, summary, pro = 'open', term, children, classNa
         </button>
         {term && <Hint term={term} name={title} bare />}
       </div>
+      {warning && <div className="pb-2">{warning}</div>}
       <div id={body} hidden={!open} className="pb-3">
         {open && children}
       </div>

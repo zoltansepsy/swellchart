@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { useLayout } from '@/app/layout'
 import { BottomSheet } from '@/components/BottomSheet'
+import { useOpenHint } from '@/components/openHint'
 import { Said } from '@/components/Said'
 import { Popover, PopoverContent } from '@/components/ui/popover'
 import { useHelp } from '@/features/help/helpStore'
@@ -33,7 +34,9 @@ interface HintProps {
 
 /**
  * A label with a small ? that explains it (spec: Words and hints). A hint is an extra: never the
- * only name of a number, and never the only place of a warning or of a button.
+ * only name of a number, and never the only place of a warning or of a button. Its touch area
+ * reaches 15 px past the icon: a pane that holds hints needs a padding of 16 px or more, or the
+ * area is cut off at its edge.
  */
 export function Hint({ term, live, children, name, bare, className }: HintProps) {
   const title = name ?? (typeof children === 'string' ? children : label(term))
@@ -52,6 +55,15 @@ export function Hint({ term, live, children, name, bare, className }: HintProps)
     stop()
     setMode('closed')
   }
+
+  // One card at a time: another hint that opens, by hover too, closes this one, pinned or not.
+  useEffect(() => {
+    if (!open) return
+    useOpenHint.setState({ id })
+    return useOpenHint.subscribe((s) => {
+      if (s.id !== id) setMode('closed')
+    })
+  }, [open, id])
 
   // Focus alone never opens a card: tabbing along would flash one after the other.
   const enter = (event: React.PointerEvent) => {
@@ -74,6 +86,8 @@ export function Hint({ term, live, children, name, bare, className }: HintProps)
     ;(el?.querySelector<HTMLElement>('button') ?? el)?.focus()
   }
   const click = (event: React.MouseEvent) => {
+    // Asking about a label is not pressing the row that holds it.
+    event.stopPropagation()
     stop()
     // Enter and Space (and a screen reader) give a click without a pointer.
     const byKey = event.detail === 0
@@ -103,11 +117,15 @@ export function Hint({ term, live, children, name, bare, className }: HintProps)
           <button
             ref={button}
             type="button"
+            data-hint
             aria-label={`What is ${spoken(title)}?`}
             aria-haspopup="dialog"
             aria-expanded={open}
             aria-controls={open ? id : undefined}
             onClick={click}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+            }}
             className="relative inline-flex size-3.5 shrink-0 cursor-help items-center justify-center rounded-full text-muted-foreground outline-none before:absolute before:-inset-1.5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:text-foreground pointer-coarse:before:-inset-[15px]"
           >
             <CircleHelp aria-hidden className="size-3.5" />
@@ -119,7 +137,9 @@ export function Hint({ term, live, children, name, bare, className }: HintProps)
             id={id}
             tabIndex={-1}
             aria-label={title}
-            side="bottom"
+            // Above, so that it leaves the value under the label in sight.
+            side="top"
+            hideWhenDetached
             sideOffset={4}
             collisionPadding={8}
             // Fades only, so nothing moves for anyone.
@@ -158,21 +178,19 @@ export function Hint({ term, live, children, name, bare, className }: HintProps)
         )}
       </Popover>
       {phone && (
-        <BottomSheet
-          open={open}
-          onOpenChange={(next) => !next && close()}
-          title={spoken(title)}
-          snapPoints={[0.45]}
-        >
-          {/* A press in the sheet is not one on whatever holds the hint. */}
-          <div
-            id={id}
-            className="flex flex-col gap-2 px-4 pt-2 pb-4"
-            onClick={(event) => event.stopPropagation()}
+        // React hands the sheet's clicks (×, the dimmed page) up to whatever holds the hint.
+        <span className="contents" onClick={(event) => event.stopPropagation()}>
+          <BottomSheet
+            open={open}
+            onOpenChange={(next) => !next && close()}
+            title={spoken(title)}
+            snapPoints={[0.45]}
           >
-            {body}
-          </div>
-        </BottomSheet>
+            <div id={id} className="flex flex-col gap-2 px-4 pt-2 pb-4">
+              {body}
+            </div>
+          </BottomSheet>
+        </span>
       )}
     </span>
   )
@@ -195,7 +213,8 @@ function HintBody({
   return (
     <>
       <p className="text-sm">
-        {text?.hint ?? (failed ? 'The explanation could not be loaded.' : 'Loading…')}
+        {text?.hint ??
+          (failed ? 'The explanation could not be loaded. Close this and try again.' : 'Loading…')}
       </p>
       {live && (
         <p className="text-xs text-muted-foreground">

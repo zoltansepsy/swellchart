@@ -21,3 +21,28 @@ for (const [viewport, theme] of SHOTS) {
     })
   })
 }
+
+test('a card goes out of sight with its ?', async ({ page }) => {
+  await openStory(page, 'words-hint--in-a-scrolling-pane')
+  await page.getByRole('button', { name: 'What is Invalid below?' }).click()
+  const card = page.getByRole('dialog')
+  await expect(card).toBeVisible()
+  await page.getByTestId('pane').evaluate((pane) => pane.scrollTo(0, pane.scrollHeight))
+  await expect(card).toBeHidden()
+})
+
+test.describe('a phone sheet of a hint in a row', () => {
+  test.use({ hasTouch: true, viewport: VIEWPORTS.phone })
+  for (const way of ['the ×', 'the dimmed page']) {
+    test(`closes with ${way} and never presses the row`, async ({ page }) => {
+      await openStory(page, 'words-hint--in-a-pressable-row')
+      await page.getByRole('button', { name: 'What is Invalid below?' }).tap()
+      const sheet = page.getByRole('dialog')
+      await expect(sheet).toBeVisible()
+      if (way === 'the ×') await sheet.getByRole('button', { name: 'Close' }).tap()
+      else await page.touchscreen.tap(195, 100)
+      await expect(sheet).toBeHidden()
+      await expect(page.getByTestId('presses')).toHaveText('Row pressed 0 times')
+    })
+  }
+})

@@ -33,6 +33,17 @@ describe('Fold', () => {
     expect(line()).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('keeps a warning in sight when it is closed', async () => {
+    render(
+      <Fold id="stop" title="Stop" warning={<p role="alert">No stop at Bybit</p>}>
+        The details
+      </Fold>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(screen.queryByText('The details')).toBeNull()
+    expect(screen.getByRole('alert')).toHaveTextContent('No stop at Bybit')
+  })
+
   it('has the hint of its term beside the line, not inside it', () => {
     render(
       <Fold id="ruler" title="Risk ruler" term="ruler">

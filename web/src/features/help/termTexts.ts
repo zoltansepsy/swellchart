@@ -61,7 +61,7 @@ const PRICE_AND_CHART = group('Price and chart', {
   },
   candle: {
     hint: 'One bar for one stretch of time: where price started, how high and low it went, and where it ended.',
-    more: 'Green: it ended higher than it started. Red: lower. With the colour-blind palette these are blue and orange. The thick part is start to end, the thin lines are the highest and lowest price.',
+    more: 'Green: it ended higher than it started. Red: lower. With the colour-blind palette these are blue and orange. A candle in the warning colour holds an unconfirmed spike. The thick part is start to end, the thin lines are the highest and lowest price.',
     used: ['chart'],
     related: ['timeframe', 'open', 'high', 'low', 'close'],
   },
@@ -84,13 +84,12 @@ const PRICE_AND_CHART = group('Price and chart', {
     hint: 'How much was traded in this candle.',
     more: 'A tall bar means many took part. It does not say who was right. On the CME it counts contracts.',
     used: ['chart'],
-    related: ['volume-spike'],
+    related: ['price-spike'],
   },
-  'volume-spike': {
-    hint: 'Much more was traded in this candle than usual.',
-    more: 'Often there is news or a break of a watched level. It says nothing about the direction.',
+  'price-spike': {
+    hint: 'Price jumped far more than usual here, and no other market confirmed it. The app leaves such prices out of its analysis.',
     used: ['chart'],
-    related: ['volume'],
+    related: ['candle'],
   },
   spot: {
     hint: 'The market where Bitcoin itself is bought and sold.',
@@ -242,7 +241,7 @@ const WAVE_COUNTS = group('Wave counts', {
   },
   'wave-number': {
     hint: 'The place in the pattern. Numbers go with the move, letters belong to a correction.',
-    more: 'Brackets and circles show the size: ① is larger than (1), (1) is larger than 1. A hollow label can still move.',
+    more: 'Brackets and circles show the size. From large to small: I, ①, (1), 1, i, (i). A hollow label can still move.',
     used: ['chart', 'counts'],
     related: ['degree'],
   },
@@ -266,7 +265,7 @@ const WAVE_COUNTS = group('Wave counts', {
   },
   invalid: {
     hint: 'If price trades past this level, the count is wrong and the app drops it.',
-    more: 'It is not a stop. Your own stop is a separate line. A count can also lose its rank before it is invalid.',
+    more: 'The app then marks the count Invalidated or Superseded. It is not a stop. Your own stop is a separate line. A count can also lose its rank before it is invalid.',
     used: ['chart', 'counts'],
     related: ['stop', 'count-status'],
   },
@@ -301,7 +300,7 @@ const WAVE_COUNTS = group('Wave counts', {
   },
   'different-ways': {
     hint: 'The main counts of two candle lengths expect different next moves.',
-    more: 'Nothing is broken. A large move up often holds a small move down. It is a reason to wait or to trade smaller.',
+    more: 'A small move against a larger one is normal, and the app does not report it. This message means the two counts do not fit together, so they cannot both be right.',
     used: ['chart', 'counts', 'plans'],
     related: ['next-move', 'timeframe'],
   },
@@ -312,7 +311,7 @@ const WAVE_COUNTS = group('Wave counts', {
   },
   'count-status': {
     hint: 'Active or Candidate: ranked higher or lower. Target hit: a target was reached. Completed: all its waves are done.',
-    more: 'Invalidated: price went past the invalid level. Superseded: a better reading took over.',
+    more: 'Invalidated: price went past the invalid level. Superseded: price went past the level too, but an earlier wave may only have become longer. The app then looks for a new count.',
     used: ['counts'],
     related: ['invalid', 'count-changes'],
   },
@@ -380,7 +379,7 @@ const GAPS = group('Gaps', {
     related: ['cme-gap', 'cases'],
   },
   'furthest-away': {
-    hint: 'How far price moved away before it came back.',
+    hint: 'How far price moved away before it came back, or so far if the gap is still open.',
     more: 'Shows how long and how deep one would have had to wait.',
     used: ['gaps'],
     related: ['filled'],
@@ -407,7 +406,7 @@ const PLANS_AND_MONEY = group('Plans and money', {
   },
   'long-short': {
     hint: 'Long earns when price rises, short earns when price falls.',
-    more: 'A short can lose more than you put in if there is no stop.',
+    more: 'Without a stop, either can lose all the money set aside for the trade. With cross margin, or when margin is added automatically, it can lose more of your account.',
     used: ['plans', 'bybit'],
     related: ['stop'],
   },
@@ -454,8 +453,8 @@ const PLANS_AND_MONEY = group('Plans and money', {
   },
   size: {
     hint: 'How much to buy or sell so that the stop costs the planned risk.',
-    used: ['plans', 'bybit'],
-    related: ['planned-risk', 'position-value'],
+    used: ['plans'],
+    related: ['planned-risk', 'position-value', 'your-size'],
   },
   'position-value': {
     hint: 'Size times price.',
@@ -464,19 +463,19 @@ const PLANS_AND_MONEY = group('Plans and money', {
     related: ['size', 'leverage'],
   },
   'planned-risk': {
-    hint: 'What you lose if the stop is hit, with fees and slippage.',
+    hint: 'What you lose if the stop is hit, with fees and slippage. Funding is not included.',
     more: 'You set the share of your account in Settings › Risk.',
     used: ['plans'],
     related: ['at-risk', 'size', 'fees'],
   },
   'at-risk': {
     hint: 'What your open position loses if its stop is hit.',
-    more: 'Without a stop there is no fixed limit, and the app says so.',
+    more: 'Any part without a stop is counted up to the liquidation. With cross margin or auto-add margin there is no fixed limit, and the app says so.',
     used: ['plans', 'bybit'],
     related: ['planned-risk', 'your-stop'],
   },
   'reward-to-risk': {
-    hint: 'How much target 1 brings for each dollar at risk, after costs.',
+    hint: 'How much target 1 brings for each dollar at risk, after fees and slippage. Funding is not included.',
     more: '"2.0 to 1" means: two dollars to win for one to lose. It does not say how often it works.',
     used: ['plans'],
     related: ['r', 'target'],
@@ -527,6 +526,11 @@ const PLANS_AND_MONEY = group('Plans and money', {
     used: ['plans'],
     related: ['plan-status'],
   },
+  'your-size': {
+    hint: 'How much your open position holds, read from Bybit.',
+    used: ['bybit'],
+    related: ['size', 'your-entry'],
+  },
   'your-entry': {
     hint: 'The average price of your open position, read from Bybit.',
     used: ['chart', 'plans', 'bybit'],
@@ -565,7 +569,7 @@ const CONTEXT = group('Market mood, releases, news and trend', {
     related: ['market-mood', 'reading-curve'],
   },
   'expected-swings': {
-    hint: "How large the option market expects Bitcoin's moves to be over a year.",
+    hint: "How large the option market expects Bitcoin's moves of the next 30 days to be, written as a yearly figure.",
     more: 'Traders call it implied volatility. It says how much, not which way. "Tense" means clearly above its own recent average.',
     used: ['chart'],
     related: ['market-mood', 'reading-curve'],
@@ -592,7 +596,7 @@ const CONTEXT = group('Market mood, releases, news and trend', {
     related: ['release'],
   },
   'news-mark': {
-    hint: 'Headlines that came out at this time. The number says how many.',
+    hint: 'Headlines the app received at this time. The number says how many.',
     more: 'A headline beside a move does not prove that it caused the move. Press to read them.',
     used: ['chart', 'news'],
     related: ['received'],
@@ -604,7 +608,7 @@ const CONTEXT = group('Market mood, releases, news and trend', {
     related: ['news-mark'],
   },
   'trend-filter': {
-    hint: 'Says whether Bitcoin is above its closes of earlier months. It is meant to limit losses, not to find trades.',
+    hint: 'Says whether Bitcoin is above its closes of earlier weeks and months. It is meant to limit losses, not to find trades.',
     more: 'Once a day it compares the last close with four earlier ones. When most are lower, the trend is up. It does not change your counts or plans.',
     used: ['chart', 'plans'],
     related: ['size-limit'],
@@ -620,7 +624,7 @@ const CONTEXT = group('Market mood, releases, news and trend', {
 const APP = group('Road maps, backtests and the app', {
   'road-map': {
     hint: 'Your own idea of the next months, in stages. The app follows it and tells you what happens.',
-    more: "It is your view, not the app's. The app only checks the levels you set.",
+    more: "It is your view, not the app's. The app checks your levels. Where you typed no cancel level, it can take one from the stage before.",
     used: ['chart', 'road-maps'],
     related: ['stage', 'road-map-cancel'],
   },
@@ -631,6 +635,7 @@ const APP = group('Road maps, backtests and the app', {
   },
   'road-map-cancel': {
     hint: 'If price goes past this level, your idea no longer holds.',
+    more: 'A level you typed wins. Without one, the app can take it from the stage before.',
     used: ['chart', 'road-maps'],
     related: ['road-map'],
   },
@@ -647,10 +652,16 @@ const APP = group('Road maps, backtests and the app', {
     related: ['average-result', 'cases'],
   },
   'average-result': {
-    hint: 'What one plan brought on average, in times the risk.',
+    hint: 'What one closed trade brought on average, in times the risk.',
     more: 'Above 0 it earned, below 0 it lost.',
     used: ['backtests'],
     related: ['r', 'won'],
+  },
+  'result-per-plan': {
+    hint: 'What one plan brought on average, in times the risk. Plans that never filled count as 0.',
+    more: 'Plans still open, or with an unknown result, are left out.',
+    used: ['backtests'],
+    related: ['average-result', 'r'],
   },
   'worst-drop': {
     hint: 'The deepest fall of the running total from a high.',
@@ -665,7 +676,7 @@ const APP = group('Road maps, backtests and the app', {
     related: ['calibrated', 'won'],
   },
   fit: {
-    hint: 'Compares what the score promised with what happened.',
+    hint: 'Compares the share of the ranking with how often such counts or plans reached their first target.',
     more: 'On the diagonal line both are equal.',
     used: ['backtests'],
     related: ['calibrated', 'score'],

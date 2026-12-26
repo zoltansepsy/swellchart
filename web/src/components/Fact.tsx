@@ -63,11 +63,11 @@ export function Fact({ term, value, note, tone, label, live }: FactProps) {
           {name}
         </Hint>
       </dt>
-      <dd className={cn('price text-base', tone && TONE[tone])}>
+      <dd className={cn('price text-base break-words', tone && TONE[tone])}>
         <Said>{value}</Said>
       </dd>
       {note && (
-        <dd className="text-xs text-muted-foreground">
+        <dd className="text-xs break-words text-muted-foreground">
           <Said>{note}</Said>
         </dd>
       )}
