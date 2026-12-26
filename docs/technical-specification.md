@@ -909,6 +909,8 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | 1m bars kept in Postgres | Shared | 90 days | Older 1m history lives in Parquet |
 | News sources and their rules | Shared | Seven feeds, read every 5 to 30 minutes | Code, not settings |
 | News alerts per topic | Personal | Off; at most 4 an hour | 1 to 20 an hour |
+| View: Simple or Pro | Personal | Not chosen | #132. Without a choice the web app decides, from how long the member has had an account. In Settings once the two views exist |
+| First-visit hints seen | Personal | None | #132. Written by the app, no field in Settings; known keys only, each once |
 
 ### Open questions for the owner
 
