@@ -61,55 +61,61 @@ const TARGET_KEYS = ['t1', 't2', 't3'] as const
 
 type Mark = Omit<RulerMark, 'lane' | 'at'>
 
-/** Which names matter most, and the row each goes to first. The far targets lose theirs first. */
+/**
+ * Which names are placed first, and the row each goes to first. The liquidation, at the left end,
+ * comes first so that nothing pushes its name away from it; the far targets lose theirs first.
+ */
 const PLACING: readonly (readonly [MarkKey, 0 | 1])[] = [
+  ['liq', 0],
   ['stop', 1],
   ['entry', 0],
-  ['liq', 0],
   ['t1', 1],
   ['t2', 0],
   ['t3', 1],
 ]
 
 /**
- * Two rows of names that never touch: a name goes to its row, else to the other one. Where neither
- * has room, a target loses its name (the folds hold its figures) and a liquidation, stop or entry
- * moves its name beside the mark: those three are always named.
+ * Two rows of names that never touch: a name goes to its row, else to the other one, else a target
+ * goes without (the folds hold its figures). The liquidation, stop and entry are always named: where
+ * the entry has no room of its own, it shares the lower row with the stop, side by side under their
+ * two marks.
  */
 function assignLanes(marks: readonly Mark[]): RulerMark[] {
-  const rows: [number, number][][] = [[], []]
   const gap = MIN_GAP / ASSUMED_WIDTH
-  const placed = new Map<MarkKey, { lane: 0 | 1 | null; at: number }>()
+  const rows: [number, number][][] = [[], []]
+  const placed = new Map<MarkKey, { lane: 0 | 1 | null; start: number; width: number }>()
+  // Names are centred on their mark and kept inside the ruler.
+  const inside = (start: number, width: number) => Math.min(Math.max(start, 0), 1 - width)
+  const free = (lane: 0 | 1, start: number, width: number) =>
+    rows[lane]!.every(([a, b]) => start + width + gap <= a + 1e-9 || start + 1e-9 >= b + gap)
+  const put = (key: MarkKey, lane: 0 | 1 | null, start: number, width: number) => {
+    if (lane !== null) rows[lane]!.push([start, start + width])
+    placed.set(key, { lane, start, width })
+  }
   for (const [key, first] of PLACING) {
     const mark = marks.find((m) => m.key === key)
     if (!mark) continue
     const width = labelWidth(mark.label) / ASSUMED_WIDTH
-    // Names are centred on their mark and kept inside the ruler.
-    const inside = (start: number) => Math.min(Math.max(start, 0), 1 - width)
-    const wanted = inside(mark.x - width / 2)
-    const free = (lane: 0 | 1, start: number) =>
-      rows[lane]!.every(([a, b]) => start + width + gap <= a + 1e-9 || start + 1e-9 >= b + gap)
-    let lane: 0 | 1 | null = free(first, wanted) ? first : null
-    const other = first === 0 ? 1 : 0
-    if (lane === null && free(other, wanted)) lane = other
-    let start = wanted
-    if (lane === null && !key.startsWith('t')) {
-      const beside = ([0, 1] as const)
-        .flatMap((l) =>
-          rows[l]!.flatMap(([a, b]) => [
-            { l, at: inside(a - gap - width) },
-            { l, at: inside(b + gap) },
-          ]),
-        )
-        .filter((c) => free(c.l, c.at))
-        .sort((a, b) => Math.abs(a.at - wanted) - Math.abs(b.at - wanted))[0]
-      lane = beside?.l ?? first
-      start = beside?.at ?? wanted
+    const wanted = inside(mark.x - width / 2, width)
+    const lane = ([first, first === 0 ? 1 : 0] as const).find((l) => free(l, wanted, width))
+    const stop = placed.get('stop')
+    if (lane === undefined && key === 'entry' && stop) {
+      const pair = stop.width + gap + width
+      const middle = (marks.find((m) => m.key === 'stop')!.x + mark.x) / 2
+      const start = inside(middle - pair / 2, pair)
+      rows[1] = []
+      put('stop', 1, start, stop.width)
+      put('entry', 1, start + stop.width + gap, width)
+    } else {
+      put(key, lane ?? null, wanted, width)
     }
-    if (lane !== null) rows[lane]!.push([start, start + width])
-    placed.set(key, { lane, at: start + width / 2 })
   }
-  return marks.map((m) => ({ ...m, ...placed.get(m.key)! })).sort((a, b) => a.x - b.x)
+  return marks
+    .map((m) => {
+      const { lane, start, width } = placed.get(m.key)!
+      return { ...m, lane, at: start + width / 2 }
+    })
+    .sort((a, b) => a.x - b.x)
 }
 
 function description(plan: Plan, decimals: number, liqOffScale: boolean): string {
