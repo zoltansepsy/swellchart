@@ -7,6 +7,7 @@ import { ChartSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
 import { ChartLegend } from '@/features/chart/ChartLegend'
 import { PriceChart } from '@/features/chart/PriceChart'
+import { baseSymbol } from '@/features/gaps/chart/markets'
 import type { CandlesState } from '@/features/chart/useCandles'
 import { delayText, instrumentName } from '@/features/instruments/instruments'
 import type { LiveTailStore } from '@/features/prices/liveTail'
@@ -76,6 +77,7 @@ export function ChartView({
         name={name}
         decimals={decimals}
         tickSize={instrument.tick_size}
+        volumeUnit={instrument.venue === 'cme' ? 'contracts' : baseSymbol(instrument.symbol)}
         timeframe={timeframe}
         candles={candles}
         live={live.store}

@@ -4,7 +4,7 @@ import { CHART_FONT } from '@/features/chart/colors'
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 
-/** Static text at the top-left of a pane ("Volume", "RSI 14"): the example pane primitive. */
+/** A text at the top-left of a pane ("RSI, 0 to 100"): the example pane primitive. */
 export class PaneTitlePrimitive implements IPanePrimitive {
   private readonly view = {
     zOrder: () => 'top' as const,
@@ -22,7 +22,7 @@ export class PaneTitlePrimitive implements IPanePrimitive {
   private views = [this.view]
   private requestUpdate: (() => void) | null = null
 
-  private readonly text: string
+  private text: string
   private color: string
 
   constructor(text: string, color: string) {
@@ -40,6 +40,12 @@ export class PaneTitlePrimitive implements IPanePrimitive {
 
   paneViews() {
     return this.views
+  }
+
+  setText(text: string) {
+    if (text === this.text) return
+    this.text = text
+    this.requestUpdate?.()
   }
 
   applyColors(colors: { text: string }) {

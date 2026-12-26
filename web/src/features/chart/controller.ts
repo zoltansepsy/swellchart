@@ -37,10 +37,14 @@ import type { Timeframe } from '@/lib/contract'
 import { priceFormatter } from '@/lib/format'
 import type { ChartPane } from '@/stores/ui'
 
+const volumeTitle = (unit: string | undefined) => (unit ? `Volume, ${unit}` : 'Volume')
+
 export interface InstrumentConfig {
   decimals: number
   tickSize: number
   timeframe: Timeframe
+  /** What the volume counts, such as "BTC" or "contracts". */
+  volumeUnit?: string
 }
 
 /** A crosshair move made by the user on one chart; `null` when it was cleared. */
@@ -246,9 +250,9 @@ export class ChartController {
     const panes = this.chart.panes()
     panes[PANE.price]?.setStretchFactor(3)
     for (const [index, text] of [
-      [PANE.volume, 'Volume'],
-      [PANE.rsi, 'RSI 14'],
-      [PANE.macd, 'MACD 12 26 9'],
+      [PANE.volume, volumeTitle(this.config.volumeUnit)],
+      [PANE.rsi, 'RSI, 0 to 100'],
+      [PANE.macd, 'MACD: line, signal, difference'],
     ] as const) {
       const pane = panes[index]
       if (!pane) continue
@@ -331,6 +335,7 @@ export class ChartController {
   configure(config: InstrumentConfig) {
     const old = this.config
     this.config = config
+    this.titles[0]?.setText(volumeTitle(config.volumeUnit))
     if (config.decimals !== old.decimals || config.tickSize !== old.tickSize) {
       this.candles.applyOptions({ priceFormat: this.priceFormat() })
       for (const s of [this.macdHist, this.macdLine, this.signalLine]) {

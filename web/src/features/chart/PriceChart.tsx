@@ -30,6 +30,8 @@ export interface PriceChartProps {
   name: string
   decimals: number
   tickSize: number
+  /** What the volume counts, named in its pane's title. */
+  volumeUnit?: string
   timeframe: Timeframe
   candles: Pick<CandlesState, 'key' | 'history' | 'recent' | 'hasOlder' | 'loadOlder' | 'status'>
   live: LiveTailStore
@@ -53,6 +55,7 @@ export function PriceChart({
   name,
   decimals,
   tickSize,
+  volumeUnit,
   timeframe,
   candles,
   live,
@@ -72,7 +75,7 @@ export function PriceChart({
 
   // The latest callbacks and first-render values, read once at mount.
   const loadOlder = useRef(candles.loadOlder)
-  const initial = useRef({ decimals, tickSize, timeframe })
+  const initial = useRef({ decimals, tickSize, volumeUnit, timeframe })
   useEffect(() => {
     loadOlder.current = candles.loadOlder
   })
@@ -122,8 +125,8 @@ export function PriceChart({
   }, [controller, colors])
 
   useEffect(() => {
-    controller?.configure({ decimals, tickSize, timeframe })
-  }, [controller, decimals, tickSize, timeframe])
+    controller?.configure({ decimals, tickSize, volumeUnit, timeframe })
+  }, [controller, decimals, tickSize, volumeUnit, timeframe])
   useEffect(() => controller?.setHasOlder(candles.hasOlder), [controller, candles.hasOlder])
   useEffect(() => controller?.setPanes(panes), [controller, panes])
   useEffect(() => controller?.setLogScale(logScale), [controller, logScale])
