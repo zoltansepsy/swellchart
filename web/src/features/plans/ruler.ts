@@ -1,3 +1,4 @@
+import { label as termLabel, targetLabel } from '@/features/help/terms'
 import { formatPct, formatPrice } from '@/lib/format'
 import { pctFrom } from '@/features/scenarios/format'
 import { liqMultiple, priceRange } from '@/features/plans/format'
@@ -19,8 +20,10 @@ export interface RulerMark {
   x: number
   label: string
   price: number
-  /** 0 above the track, 1 and 2 below it. */
-  lane: 0 | 1 | 2
+  /** 0 above the track, 1 below it; null: no room, so the line stands without its name. */
+  lane: 0 | 1 | null
+  /** Where the name's middle stands: at its mark, or beside it when two would touch. */
+  at: number
 }
 
 export interface RulerSpan {
@@ -51,25 +54,62 @@ const END = 1 - PAD
 export const ASSUMED_WIDTH = 280
 export const MIN_GAP = 4
 
-/** The estimated width of an 11 px label. */
-export const labelWidth = (label: string) => label.length * 7 + 8
+/** The estimated width of a 12 px label. */
+export const labelWidth = (label: string) => label.length * 7.2 + 4
 
 const TARGET_KEYS = ['t1', 't2', 't3'] as const
 
-/** Each label goes into the first lane it does not overlap, else the lane with the most room. */
-function assignLanes(marks: Omit<RulerMark, 'lane'>[]): RulerMark[] {
-  const ends = [-Infinity, -Infinity, -Infinity]
-  return [...marks]
-    .sort((a, b) => a.x - b.x)
-    .map((mark) => {
-      const width = labelWidth(mark.label) / ASSUMED_WIDTH
-      // Labels are centred on their mark and kept inside the ruler.
-      const start = Math.min(Math.max(mark.x - width / 2, 0), 1 - width)
-      let lane = ends.findIndex((end) => end + MIN_GAP / ASSUMED_WIDTH <= start)
-      if (lane === -1) lane = ends.indexOf(Math.min(...ends))
-      ends[lane] = start + width
-      return { ...mark, lane: lane as 0 | 1 | 2 }
-    })
+type Mark = Omit<RulerMark, 'lane' | 'at'>
+
+/** Which names matter most, and the row each goes to first. The far targets lose theirs first. */
+const PLACING: readonly (readonly [MarkKey, 0 | 1])[] = [
+  ['stop', 1],
+  ['entry', 0],
+  ['liq', 0],
+  ['t1', 1],
+  ['t2', 0],
+  ['t3', 1],
+]
+
+/**
+ * Two rows of names that never touch: a name goes to its row, else to the other one. Where neither
+ * has room, a target loses its name (the folds hold its figures) and a liquidation, stop or entry
+ * moves its name beside the mark: those three are always named.
+ */
+function assignLanes(marks: readonly Mark[]): RulerMark[] {
+  const rows: [number, number][][] = [[], []]
+  const gap = MIN_GAP / ASSUMED_WIDTH
+  const placed = new Map<MarkKey, { lane: 0 | 1 | null; at: number }>()
+  for (const [key, first] of PLACING) {
+    const mark = marks.find((m) => m.key === key)
+    if (!mark) continue
+    const width = labelWidth(mark.label) / ASSUMED_WIDTH
+    // Names are centred on their mark and kept inside the ruler.
+    const inside = (start: number) => Math.min(Math.max(start, 0), 1 - width)
+    const wanted = inside(mark.x - width / 2)
+    const free = (lane: 0 | 1, start: number) =>
+      rows[lane]!.every(([a, b]) => start + width + gap <= a + 1e-9 || start + 1e-9 >= b + gap)
+    let lane: 0 | 1 | null = free(first, wanted) ? first : null
+    const other = first === 0 ? 1 : 0
+    if (lane === null && free(other, wanted)) lane = other
+    let start = wanted
+    if (lane === null && !key.startsWith('t')) {
+      const beside = ([0, 1] as const)
+        .flatMap((l) =>
+          rows[l]!.flatMap(([a, b]) => [
+            { l, at: inside(a - gap - width) },
+            { l, at: inside(b + gap) },
+          ]),
+        )
+        .filter((c) => free(c.l, c.at))
+        .sort((a, b) => Math.abs(a.at - wanted) - Math.abs(b.at - wanted))[0]
+      lane = beside?.l ?? first
+      start = beside?.at ?? wanted
+    }
+    if (lane !== null) rows[lane]!.push([start, start + width])
+    placed.set(key, { lane, at: start + width / 2 })
+  }
+  return marks.map((m) => ({ ...m, ...placed.get(m.key)! })).sort((a, b) => a.x - b.x)
 }
 
 function description(plan: Plan, decimals: number, liqOffScale: boolean): string {
@@ -122,14 +162,14 @@ export function rulerModel(plan: Plan, decimals: number): RulerModel {
   })
 
   const liqX = liqOffScale ? PAD : x(u(liq))
-  const marks: Omit<RulerMark, 'lane'>[] = [
-    { key: 'liq', x: liqX, label: liqOffScale ? 'Liq ←' : 'Liq', price: liq },
-    { key: 'stop', x: x(u(stop)), label: 'Stop', price: stop },
-    { key: 'entry', x: x(0), label: 'Entry', price: E },
+  const marks: Mark[] = [
+    { key: 'liq', x: liqX, label: termLabel('liquidation'), price: liq },
+    { key: 'stop', x: x(u(stop)), label: termLabel('stop'), price: stop },
+    { key: 'entry', x: x(0), label: termLabel('entry'), price: E },
     ...targetU.map(([lo, hi], i) => ({
       key: TARGET_KEYS[i]!,
       x: x((lo + hi) / 2),
-      label: `T${i + 1}`,
+      label: targetLabel(i + 1),
       price: (plan.targets[i]!.zone[0] + plan.targets[i]!.zone[1]) / 2,
     })),
   ]

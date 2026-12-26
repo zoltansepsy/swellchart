@@ -1,6 +1,8 @@
-import { useId, type ReactNode } from 'react'
+import { useId } from 'react'
 import { Link } from 'react-router'
 
+import { Fact, FactGrid } from '@/components/Fact'
+import { Hint } from '@/components/Hint'
 import { Age } from '@/features/account/Age'
 import {
   unreachable,
@@ -44,15 +46,6 @@ const list = (ids: readonly number[]) => {
     : `Plans ${names.slice(0, -1).join(', ')} and ${names.at(-1)} are on this position too.`
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="price min-w-0 break-words">{children}</dd>
-    </>
-  )
-}
-
 /** The open position of a taken plan, beside the plan's own figures. */
 export function PlanPosition({ plan, decimals }: { plan: Plan; decimals: number }) {
   const id = useId()
@@ -66,41 +59,57 @@ export function PlanPosition({ plan, decimals }: { plan: Plan; decimals: number 
   const shared = p.shared_with ?? []
   const own = shared.length === 0
   const old = positionOld(p.read_at, at, p.old)
-  const liq =
-    p.liq_price === null
-      ? 'Not given by Bybit'
-      : margin === 'cross' || margin === 'portfolio'
-        ? `≈ ${price(p.liq_price)} estimate`
-        : price(p.liq_price)
-  const stop =
-    p.stop === null
-      ? 'No fixed stop'
-      : `${price(p.stop)} for ${p.stop_covers_all ? 'the whole position' : 'part of it'} (plan ${price(plan.stop.price.perp)})`
+  const cross = margin === 'cross' || margin === 'portfolio'
+  const planned = (text: string) => `planned ${text}`
+  // Old figures are never shown as current: nothing of them is coloured.
+  const tone = old ? undefined : ('invalidation' as const)
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-2 rounded-lg border p-2">
+    <section
+      aria-labelledby={id}
+      className={cn('flex flex-col gap-2 rounded-lg border p-3', old && 'text-muted-foreground')}
+    >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h4 id={id} className="text-sm font-medium">
-          Your Bybit position
+          Your position at Bybit
         </h4>
         <Age iso={p.read_at} now={at} stale={old} />
       </header>
-      <dl
-        className={cn(
-          'grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm',
-          old && 'text-muted-foreground',
-        )}
-      >
-        <Row label="Size">
-          {formatQty(p.qty, plan.instrument)}
-          {own && ` (plan ${formatQty(plan.sizing.qty, plan.instrument)})`}
-        </Row>
-        <Row label="Entry">
-          {price(p.entry_price)} (plan {price(plan.entry.price.perp)})
-        </Row>
-        <Row label="Stop">{stop}</Row>
-        <Row label="Liquidation">{liq}</Row>
-        <Row label="At risk">{atRisk(p, own ? formatUsd(plan.sizing.risk_usd) : null)}</Row>
-      </dl>
+      <FactGrid className="sm:grid-cols-2">
+        <Fact
+          term="your-entry"
+          value={price(p.entry_price)}
+          note={planned(price(plan.entry.price.perp))}
+        />
+        <Fact
+          term="your-size"
+          value={formatQty(p.qty, plan.instrument)}
+          note={own ? planned(formatQty(plan.sizing.qty, plan.instrument)) : undefined}
+        />
+        <Fact
+          term="your-stop"
+          tone={tone}
+          value={p.stop === null ? 'No fixed stop' : price(p.stop)}
+          note={
+            p.stop === null
+              ? planned(price(plan.stop.price.perp))
+              : `for ${p.stop_covers_all ? 'the whole position' : 'part of it'}, ${planned(price(plan.stop.price.perp))}`
+          }
+        />
+        <Fact
+          term="your-liquidation"
+          tone={tone}
+          value={
+            p.liq_price === null
+              ? 'Not given by Bybit'
+              : `${cross ? '≈ ' : ''}${price(p.liq_price)}`
+          }
+          note={p.liq_price !== null && cross ? 'an estimate' : undefined}
+        />
+      </FactGrid>
+      <p className="text-sm">
+        <Hint term="at-risk">At risk</Hint>:{' '}
+        <span className="price">{atRisk(p, own ? formatUsd(plan.sizing.risk_usd) : null)}</span>
+      </p>
       {!own && <p className="text-xs text-muted-foreground">{list(shared)}</p>}
       <Link to="/account" className="self-start text-xs underline underline-offset-3">
         Bybit account

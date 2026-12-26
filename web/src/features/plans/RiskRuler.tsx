@@ -5,7 +5,7 @@ import type { Plan } from '@/lib/plans'
 import type { Side } from '@/lib/sizing'
 import { cn } from '@/lib/utils'
 
-const LANE_TOP = ['top-0', 'top-[36px]', 'top-[52px]'] as const
+const LANE_TOP = ['top-0', 'top-[36px]'] as const
 
 const pct = (x: number) => `${x * 100}%`
 const spanStyle = ({ x1, x2 }: RulerSpan) => ({ left: pct(x1), width: pct(x2 - x1) })
@@ -36,7 +36,7 @@ export function RiskRuler({
 
   return (
     <div className={cn('flex flex-col gap-0.5', className)}>
-      <div role="img" aria-label={model.description} className="relative h-[72px] w-full">
+      <div role="img" aria-label={model.description} className="relative h-[52px] w-full">
         <div aria-hidden>
           <div className="absolute inset-x-0 top-[26px] h-px bg-border" />
           <div
@@ -85,15 +85,6 @@ export function RiskRuler({
             )}
             style={{ left: pct(mark('entry')!.x) }}
           />
-          <span
-            className={cn(
-              'absolute top-[17px] -translate-x-1/2 text-[9px] leading-none',
-              long ? 'text-bull' : 'text-bear',
-            )}
-            style={{ left: pct(mark('entry')!.x) }}
-          >
-            {long ? '▲' : '▼'}
-          </span>
           {model.breakX !== null && (
             <span
               data-break
@@ -104,17 +95,18 @@ export function RiskRuler({
             </span>
           )}
           {model.marks.map((m) => {
+            if (m.lane === null) return null
             const half = labelWidth(m.label) / 2
             return (
               <span
                 key={m.key}
                 data-mark={m.key}
                 className={cn(
-                  'price absolute -translate-x-1/2 text-[11px] leading-4 whitespace-nowrap',
+                  'price absolute -translate-x-1/2 text-xs leading-4 whitespace-nowrap',
                   LANE_TOP[m.lane],
                   tone(m.key, model.side),
                 )}
-                style={{ left: `clamp(${half}px, ${pct(m.x)}, calc(100% - ${half}px))` }}
+                style={{ left: `clamp(${half}px, ${pct(m.at)}, calc(100% - ${half}px))` }}
               >
                 {m.label}
               </span>
@@ -122,7 +114,7 @@ export function RiskRuler({
           })}
         </div>
       </div>
-      <div aria-hidden className="flex justify-between text-[11px] text-muted-foreground">
+      <div aria-hidden className="flex justify-between text-xs text-muted-foreground">
         <span>Loss</span>
         <span>Profit</span>
       </div>

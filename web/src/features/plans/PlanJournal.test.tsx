@@ -39,7 +39,7 @@ function remount(view: ReturnType<typeof show>, plan: Plan = fixturePlan()) {
 
 const click = (name: string | RegExp) => userEvent.click(screen.getByRole('button', { name }))
 const notes = () => screen.getByRole('textbox', { name: 'Notes' })
-const price = () => screen.getByRole('textbox', { name: /price \(perpetual\)/ })
+const price = () => screen.getByRole('textbox', { name: /on the perpetual/ })
 const save = () => screen.getByRole('button', { name: 'Save' })
 
 /** A journal request that answers when the test says so. */
@@ -343,7 +343,7 @@ describe('two cards of one plan', () => {
     show(fixturePlan(), fixturePlan())
     const [first, second] = cards()
     await userEvent.click(button(first!, 'Mark as taken'))
-    await userEvent.type(first!.getByRole('textbox', { name: /price/ }), '9695')
+    await userEvent.type(first!.getByRole('textbox', { name: /on the perpetual/ }), '9695')
     await userEvent.click(button(second!, 'Save'))
 
     expect(screen.getAllByText(/from the plan’s entry/)).toHaveLength(2)

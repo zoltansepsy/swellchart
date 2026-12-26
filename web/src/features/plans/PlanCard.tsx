@@ -1,18 +1,24 @@
 import { Clock, Info } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
+import { Fact, FactGrid } from '@/components/Fact'
+import { Fold } from '@/components/Fold'
+import { Hint } from '@/components/Hint'
+import { Said } from '@/components/Said'
 import { Button } from '@/components/ui/button'
+import { useAccount } from '@/features/account/queries'
 import { TF_SECONDS } from '@/features/chart/candles'
-import { ReleaseWarning } from '@/features/context/ReleaseWarning'
+import { invalidLabel, label, targetLabel } from '@/features/help/terms'
 import { useInstruments } from '@/features/instruments/instruments'
 import {
+  CANDLE_LENGTHS,
+  coinsOf,
   decimalsOf,
-  entryKindLabel,
+  distanceFromEntry,
   expiryText,
   formatQty,
   formatShare,
   formatUsd,
-  fromEntry,
   fundingText,
   LIMIT_TEXT,
   liqMultiple,
@@ -23,12 +29,7 @@ import {
 } from '@/features/plans/format'
 import { notEnded } from '@/features/plans/filters'
 import { lineView } from '@/features/plans/line'
-import {
-  CounterTrendBadge,
-  PlanStatusBadge,
-  PriceWithSpot,
-  SideBadge,
-} from '@/features/plans/parts'
+import { PlanStatusBadge, SideBadge } from '@/features/plans/parts'
 import { PlanActions, PlanJournal } from '@/features/plans/PlanJournal'
 import { PlanMatch } from '@/features/plans/PlanMatch'
 import { PlanPosition } from '@/features/plans/PlanPosition'
@@ -41,9 +42,8 @@ import { likelihoodText, patternName } from '@/features/scenarios/format'
 import { formatBasis } from '@/features/scenarios/notation'
 import { WaveText } from '@/features/scenarios/WaveText'
 import { PlanSizeHint } from '@/features/trend/PlanSizeHint'
-import { PlanTrendNote } from '@/features/trend/PlanTrendNote'
 import { formatClock, formatPrice } from '@/lib/format'
-import { SETUP_NAMES, type Plan } from '@/lib/plans'
+import { SETUP_NAMES, type Plan, type PlanTarget } from '@/lib/plans'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
@@ -55,15 +55,6 @@ interface Props {
   onStatusChange?: (plan: Plan, message: string) => void
   onFormChange?: (plan: Plan, open: boolean, endedHere: boolean) => void
   now?: number
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
-    </>
-  )
 }
 
 const Sub = ({ children }: { children: ReactNode }) => (
@@ -86,10 +77,10 @@ function LineRows({
   if (line.moving) {
     const until = Date.parse(line.at) + TF_SECONDS[plan.timeframe] * 1000
     return (
-      <>
+      <div className="flex flex-col gap-0.5">
         <Sub>
           <span className="price">
-            Follows the B–D line: this price until {clock(until)}
+            The entry follows the B–D line: this price until {clock(until)}
             {line.next && `, then ${format(line.next.price.perp)}`}
           </span>
         </Sub>
@@ -98,48 +89,79 @@ function LineRows({
             First {format(line.first.price.perp)} at {clock(line.first.at)}
           </span>
         </Sub>
-      </>
+      </div>
     )
   }
   return (
     <Sub>
       {plan.armed_at !== null
-        ? `The B–D line at the ${clock(line.at)} bar, which reached it`
-        : `The B–D line at the ${clock(line.at)} bar, where it stopped moving`}
+        ? `The entry is the B–D line at the ${clock(line.at)} bar, which reached it`
+        : `The entry is the B–D line at the ${clock(line.at)} bar, where it stopped moving`}
     </Sub>
   )
 }
 
-/** One trade plan in full (spec: Trade planner › Plan card). Analysis, not advice. */
+/** Why a target is where it is, and what else points there. */
+function TargetWhy({ target, degree }: { target: PlanTarget; degree: Plan['scenario']['degree'] }) {
+  return (
+    <>
+      <Sub>
+        {label('target-basis')}:{' '}
+        <span aria-hidden>{target.basis.map((b) => formatBasis(b, degree)).join(', ')}</span>
+        <span className="sr-only">{target.basis.join(', ')}</span>
+      </Sub>
+      {target.confluence.length > 0 && <Sub>Confluence: {target.confluence.join(', ')}</Sub>}
+    </>
+  )
+}
+
+/** A named line of a fold: the name, then the figures. */
+function Line({ name, children, tone }: { name: ReactNode; children: ReactNode; tone?: string }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <dt className={cn('text-xs text-muted-foreground', tone)}>{name}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </div>
+  )
+}
+
+/**
+ * One trade plan in full (spec: Trade planner › Plan card). Warnings first, then the member's own
+ * position, the ruler, eight figures and the folds. Analysis, not advice.
+ */
 export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange, now }: Props) {
   const clock = useNow()
   const instruments = useInstruments().data
   const instrument = useUi((s) => s.instrument)
+  const margin = useAccount().data?.connection?.margin_mode
   const showOnChart = useShowPlanOnChart()
-  const hintsId = useId()
-  const [hintsOpen, setHintsOpen] = useState(false)
 
   const decimals = decimalsOf(plan.instrument, instruments)
   const spotDecimals = decimalsOf(plan.analysis_instrument, instruments)
   const spot = spotLabel(plan.analysis_instrument, instruments)
   const p = (n: number) => formatPrice(n, decimals)
   const ps = (n: number) => formatPrice(n, spotDecimals)
-  const range = (zone: readonly number[], format: (n: number) => string) =>
-    priceRange(Math.min(...zone), Math.max(...zone), format)
-  const price = (pair: { perp: number; spot: number }) => (
-    <PriceWithSpot
-      perp={pair.perp}
-      spot={pair.spot}
-      decimals={decimals}
-      spotDecimals={spotDecimals}
-      label={spot}
-    />
-  )
+  const range = (zone: readonly number[], format: (n: number) => string, join?: string) =>
+    priceRange(Math.min(...zone), Math.max(...zone), format, join)
 
-  const { scenario, sizing, entry, stop, side } = plan
+  const { scenario, sizing, entry, stop, side, targets } = plan
   const E = entry.price.perp
+  const distance = (n: number) => distanceFromEntry(n, E)
   const Title = variant === 'list' ? 'h2' : 'h3'
-  const grid = 'grid grid-cols-[auto_1fr] content-start gap-x-3 gap-y-1.5 text-sm'
+  const Sub2 = variant === 'list' ? 'h3' : 'h4'
+  const { base, quote } = coinsOf(plan.instrument)
+  // Beside the member's own figures, the plan's say that they are the plan's.
+  const held = plan.status === 'taken' && !!plan.position
+  const planFigure = (name: string) => (held ? `Plan ${name.toLowerCase()}` : name)
+  const first = targets[0]
+  const later = targets.slice(1)
+  const notIsolated =
+    margin === 'cross' ||
+    margin === 'portfolio' ||
+    plan.warnings.some((w) => w.code === 'account_not_isolated')
+  const moving = lineView(plan)?.moving
+  const lower = plan.basis > 0 ? 'lower' : 'higher'
+  const signedBasis = `${plan.basis >= 0 ? '+' : '−'}${Math.abs(plan.basis).toFixed(2)}`
 
   return (
     <article
@@ -147,201 +169,282 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
       aria-current={selected ? 'true' : undefined}
       className={cn(
         'flex flex-col gap-3',
-        variant === 'list' ? 'rounded-lg border bg-card p-3 text-card-foreground' : 'p-1',
+        variant === 'list' ? 'rounded-lg border bg-card p-4 text-card-foreground' : 'p-1',
         selected && 'ring-2 ring-ring/60',
       )}
     >
-      <header className="flex flex-wrap items-center gap-2">
-        <SideBadge side={side} />
-        <Title className="text-base font-medium">
-          {SETUP_NAMES[plan.setup_type]} · {plan.timeframe}
-        </Title>
-        <PlanStatusBadge status={plan.status} />
-        {plan.counter_trend && <CounterTrendBadge />}
-        <span className="price ml-auto text-xs text-muted-foreground">#{plan.id}</span>
+      <header className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <SideBadge side={side} />
+          <Title className="text-base font-medium">
+            {plan.instrument.split('@')[0]}
+            {plan.instrument.endsWith('-perp') && ' perpetual'}
+          </Title>
+          <span className="price ml-auto text-xs text-muted-foreground">Plan {plan.id}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <PlanStatusBadge status={plan.status} />
+            <Hint term="plan-status" name={label('plan-status')} bare />
+          </span>
+          <span>
+            {SETUP_NAMES[plan.setup_type]}, {CANDLE_LENGTHS[plan.timeframe]} candles, made{' '}
+            {formatClock(plan.as_of)}
+          </span>
+        </div>
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Clock aria-hidden className="size-3.5 shrink-0" />
+          {expiryText(plan, now ?? clock)}
+        </p>
       </header>
 
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-        <span>
-          {patternName(scenario.pattern)} {scenario.direction} · {scenario.degree}
-        </span>
-        <span aria-hidden>·</span>
-        <span>
-          <WaveText text={scenario.position} degree={scenario.degree} capital />
-        </span>
-        <span className="text-xs text-muted-foreground">
-          {scenario.rank !== null && `rank ${scenario.rank} · `}
-          {likelihoodText(scenario.relative_confidence)} relative likelihood when made (up to 20
-          counts share 100%)
-        </span>
-        <Button
-          variant="ghost"
-          size="xs"
-          onClick={() => useUi.getState().select({ kind: 'scenario', id: scenario.scenario_id })}
-        >
-          View count
-        </Button>
-      </div>
-
-      {scenario.calibrated && notEnded(plan.status) && (
-        <p className="text-xs text-muted-foreground">
-          <CalibratedText figure={scenario.calibrated} />
-        </p>
-      )}
-
-      <RiskRuler plan={plan} decimals={decimals} />
-
-      <PlanPosition plan={plan} decimals={decimals} />
-
-      <div className={cn('grid gap-x-6 gap-y-3', variant === 'list' && 'sm:grid-cols-2')}>
-        <dl className={grid}>
-          <Row label="Entry">
-            <p>
-              {entryKindLabel(entry.kind)} {price(entry.price)}
-            </p>
-            {entry.zone && (
-              <Sub>
-                <span className="price">
-                  Zone {range([entry.zone[0].perp, entry.zone[1].perp], p)} (≈{' '}
-                  {range([entry.zone[0].spot, entry.zone[1].spot], ps)} {spot})
-                </span>
-              </Sub>
-            )}
-            <Sub>
-              <WaveText text={entry.rule} degree={scenario.degree} capital />
-            </Sub>
-            <LineRows plan={plan} format={p} now={now ?? clock} />
-          </Row>
-          <Row label="Stop">
-            <p>{price(stop.price)}</p>
-            <Sub>
-              <span className="price">{fromEntry(stop.price.perp, E)}</span> from entry
-            </Sub>
-            <Sub>
-              <span className="price">
-                Invalidation {p(stop.invalidation.perp)} (≈ {ps(stop.invalidation.spot)} {spot})
-              </span>{' '}
-              · <WaveText text={stop.rule} degree={scenario.degree} />
-            </Sub>
-          </Row>
-          <Row label="Targets">
-            <ul className="flex flex-col gap-1.5">
-              {plan.targets.map((t, i) => (
-                <li key={i}>
-                  <p>
-                    <span className="font-medium text-target">T{i + 1}</span>{' '}
-                    <span className="price">{range(t.zone, p)}</span>
-                    <span className="price text-xs text-muted-foreground">
-                      {' · '}
-                      {fromEntry(nearEdge(t.zone, side), E)} · {t.reward_to_risk.toFixed(1)}R
-                    </span>
-                  </p>
-                  <Sub>
-                    <span className="price">
-                      ≈ {range(t.zone_spot, ps)} {spot}
-                    </span>
-                  </Sub>
-                  <Sub>
-                    <span aria-hidden>
-                      {t.basis.map((b) => formatBasis(b, scenario.degree)).join(', ')}
-                    </span>
-                    <span className="sr-only">{t.basis.join(', ')}</span>
-                  </Sub>
-                  {t.confluence.length > 0 && <Sub>Confluence: {t.confluence.join(', ')}</Sub>}
-                </li>
-              ))}
-            </ul>
-          </Row>
-          <Row label="Reward to risk">
-            <span className="price">{plan.reward_to_risk.toFixed(2)}R</span> to T1, net of fees and
-            slippage
-          </Row>
-        </dl>
-        <dl className={grid}>
-          <Row label="Size">
-            <span className="price">
-              {formatQty(sizing.qty, plan.instrument)} · {formatUsd(sizing.notional_usd)} notional
-            </span>
-            <PlanSizeHint plan={plan} />
-          </Row>
-          <Row label="Leverage">
-            <span className="price">
-              {Number(sizing.leverage.toFixed(2))}× · margin {formatUsd(sizing.margin_usd)} of{' '}
-              {formatUsd(sizing.margin_budget_usd)} budget
-            </span>
-            , isolated
-          </Row>
-          <Row label="Liquidation">
-            <span className="price text-invalidation">≈ {p(sizing.liquidation_price)}</span>
-            <span className="price text-muted-foreground">
-              {' '}
-              · {fromEntry(sizing.liquidation_price, E)} from entry · {liqMultiple(plan).toFixed(1)}
-              × the stop distance
-            </span>
-            <Sub>Approximate (isolated margin)</Sub>
-          </Row>
-          <Row label="Risk">
-            <span className="price">
-              {formatUsd(sizing.risk_usd)} · {formatShare(sizing.risk_pct)} of equity (
-              {formatUsd(sizing.equity_usd)})
-            </span>
-            {sizing.limits.length > 0 && (
-              <Sub>
-                Requested {formatShare(sizing.requested_risk_pct)}, reduced by{' '}
-                {sizing.limits.map((l) => LIMIT_TEXT[l]).join(' and ')}
-              </Sub>
-            )}
-          </Row>
-          <Row label="Funding">
-            <span className="price">{fundingText(sizing)}</span>
-          </Row>
-          <Row label="Fees and slippage">
-            <span className="price">{formatUsd(sizing.fees_usd)}</span>
-            <Sub>At the stop, included in the risk</Sub>
-          </Row>
-          <Row label="Basis">
-            <span className="price">
-              Perp − spot {plan.basis >= 0 ? '+' : '−'}
-              {Math.abs(plan.basis).toFixed(2)} at {formatClock(plan.basis_at)}
-            </span>
-          </Row>
-        </dl>
-      </div>
-
-      {notEnded(plan.status) && <ReleaseWarning />}
       <PlanWarnings plan={plan} />
-
-      <PlanTrendNote plan={plan} />
 
       <PlanMatch planId={plan.id} />
 
-      <div className="flex flex-col gap-0.5 text-sm">
-        <p className="flex items-center gap-1.5">
-          <Clock aria-hidden className="size-3.5 text-muted-foreground" />
-          {expiryText(plan, now ?? clock)}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          Made at the {formatClock(plan.as_of)} bar close
-        </p>
-      </div>
+      <PlanPosition plan={plan} decimals={decimals} />
 
-      <section className="flex flex-col gap-1">
-        <Button
-          variant="ghost"
-          size="xs"
-          className="-ml-2 h-auto self-start whitespace-normal py-1 text-left"
-          aria-expanded={hintsOpen}
-          aria-controls={hintsId}
-          onClick={() => setHintsOpen((v) => !v)}
-        >
-          Management hints (suggested, not enforced)
-        </Button>
-        <ul id={hintsId} hidden={!hintsOpen} className="list-disc pl-5 text-sm">
-          {plan.hints.map((h) => (
-            <li key={h}>{h}</li>
-          ))}
-        </ul>
+      <section className="flex flex-col gap-3">
+        <div className="flex items-center gap-1.5">
+          <Sub2 className="text-sm font-medium">The plan</Sub2>
+          <Hint term="ruler" name={label('ruler')} bare />
+        </div>
+        <RiskRuler plan={plan} decimals={decimals} />
+        <Sub>
+          Prices in {quote} per {base}, on the perpetual.
+        </Sub>
+        <FactGrid className={variant === 'panel' ? 'sm:grid-cols-2' : undefined}>
+          <Fact
+            term="entry"
+            label={`${planFigure(label('entry'))}, ${entry.kind === 'limit' ? 'limit' : 'stop'} order`}
+            value={p(E)}
+            note={
+              entry.zone
+                ? `zone ${range([entry.zone[0].perp, entry.zone[1].perp], p, ' to ')}`
+                : moving
+                  ? 'moves every bar'
+                  : undefined
+            }
+          />
+          <Fact
+            term="stop"
+            label={planFigure(label('stop'))}
+            tone="invalidation"
+            value={p(stop.price.perp)}
+            note={distance(stop.price.perp)}
+          />
+          <Fact
+            term="target"
+            label={targetLabel(1)}
+            tone="target"
+            value={first ? p(nearEdge(first.zone, side)) : 'None'}
+            note={
+              first &&
+              `${distance(nearEdge(first.zone, side))}${
+                first.zone[0] === first.zone[1] ? '' : `, zone ${range(first.zone, p, ' to ')}`
+              }`
+            }
+          />
+          <Fact
+            term="reward-to-risk"
+            value={`${plan.reward_to_risk.toFixed(2)} to 1`}
+            note="to target 1, after fees and slippage"
+          />
+          <Fact
+            term="planned-risk"
+            value={formatUsd(sizing.risk_usd)}
+            note={
+              <>
+                {formatShare(sizing.risk_pct)} of your {formatUsd(sizing.equity_usd)}
+                {sizing.limits.length > 0 &&
+                  `. Requested ${formatShare(sizing.requested_risk_pct)}, reduced by ${sizing.limits
+                    .map((l) => LIMIT_TEXT[l])
+                    .join(' and ')}`}
+              </>
+            }
+          />
+          <Fact
+            term="size"
+            value={formatQty(sizing.qty, plan.instrument)}
+            note={
+              <>
+                worth {formatUsd(sizing.notional_usd)}
+                <PlanSizeHint plan={plan} />
+              </>
+            }
+          />
+          <Fact
+            term="liquidation"
+            label={planFigure(label('liquidation'))}
+            tone="invalidation"
+            value={`≈ ${p(sizing.liquidation_price)}`}
+            note={`${distance(sizing.liquidation_price)}, ${liqMultiple(plan).toFixed(1)} times as far as the stop. An estimate that ${
+              notIsolated
+                ? 'does not hold for your account: cross margin'
+                : 'assumes isolated margin'
+            }`}
+          />
+          <Fact
+            term="leverage"
+            value={`${Number(sizing.leverage.toFixed(2))}×`}
+            note={`${formatUsd(sizing.margin_usd)} margin of ${formatUsd(sizing.margin_budget_usd)} budget, isolated`}
+          />
+        </FactGrid>
+        <LineRows plan={plan} format={p} now={now ?? clock} />
       </section>
+
+      <div>
+        {later.length > 0 && (
+          <Fold
+            id="plan-targets"
+            title={later.length === 1 ? targetLabel(2) : 'Targets 2 and 3'}
+            summary={
+              <span className="price">
+                {later.map((t) => p(nearEdge(t.zone, side))).join(' and ')}
+              </span>
+            }
+            term="target"
+            pro="open"
+          >
+            <dl className="flex flex-col gap-2 text-sm">
+              {later.map((t, i) => (
+                <Line key={i} name={targetLabel(i + 2)} tone="text-target">
+                  <p className="price">{range(t.zone, p)}</p>
+                  <Sub>
+                    {distance(nearEdge(t.zone, side))}, {t.reward_to_risk.toFixed(1)} times the risk
+                  </Sub>
+                  <TargetWhy target={t} degree={scenario.degree} />
+                </Line>
+              ))}
+            </dl>
+          </Fold>
+        )}
+        <Fold
+          id="plan-spot"
+          title={`The same prices on ${spot}`}
+          summary={
+            plan.basis === 0 ? (
+              'the same'
+            ) : (
+              <span className="price">
+                about {Math.abs(plan.basis).toFixed(2)} {lower}
+              </span>
+            )
+          }
+          term="price-difference"
+          pro="open"
+        >
+          <dl className="flex flex-col gap-2 text-sm">
+            <Line name="≈ Plan entry">
+              <p className="price">
+                <Said>{`≈ ${ps(entry.price.spot)}`}</Said>
+              </p>
+              {entry.zone && (
+                <Sub>
+                  Zone <Said>{`≈ ${range([entry.zone[0].spot, entry.zone[1].spot], ps)}`}</Said>
+                </Sub>
+              )}
+            </Line>
+            <Line name="≈ Plan stop">
+              <p className="price">
+                <Said>{`≈ ${ps(stop.price.spot)}`}</Said>
+              </p>
+            </Line>
+            <Line name={`≈ ${invalidLabel(side === 'long' ? 'below' : 'above')}`}>
+              <p className="price">
+                <Said>{`≈ ${ps(stop.invalidation.spot)}`}</Said>
+              </p>
+            </Line>
+            {targets.map((t, i) => (
+              <Line key={i} name={`≈ Plan target ${i + 1}`}>
+                <p className="price">
+                  <Said>{`≈ ${range(t.zone_spot, ps)}`}</Said>
+                </p>
+              </Line>
+            ))}
+            <Line name="Price difference, perpetual minus spot">
+              <p className="price">
+                {signedBasis} {quote} at {formatClock(plan.basis_at)}
+              </p>
+            </Line>
+          </dl>
+        </Fold>
+        <Fold
+          id="plan-costs"
+          title="Fees and funding"
+          summary={<span className="price">{formatUsd(sizing.fees_usd)} fees</span>}
+          term="fees"
+          pro="open"
+        >
+          <dl className="flex flex-col gap-2 text-sm">
+            <Line name={label('fees')}>
+              <p className="price">{formatUsd(sizing.fees_usd)}</p>
+              <Sub>At the stop, included in the planned risk</Sub>
+            </Line>
+            <Line name={label('funding')}>
+              <p className="price">
+                <Said>{fundingText(sizing)}</Said>
+              </p>
+            </Line>
+          </dl>
+        </Fold>
+        <Fold id="plan-why" title="Why this entry and stop" pro="open">
+          <div className="flex flex-col gap-2 text-sm">
+            <p>
+              {patternName(scenario.pattern)} {scenario.direction}, {scenario.degree}.{' '}
+              <WaveText text={scenario.position} degree={scenario.degree} capital />.
+            </p>
+            <Sub>
+              When the plan was made, its count
+              {scenario.rank !== null && ` was number ${scenario.rank} in the ranking and`} had a{' '}
+              {likelihoodText(scenario.relative_confidence)} share of it. The counts of one candle
+              length share 100% (up to 20 of them): a ranking, not a probability.
+            </Sub>
+            {scenario.calibrated && notEnded(plan.status) && (
+              <Sub>
+                <CalibratedText figure={scenario.calibrated} />
+              </Sub>
+            )}
+            <dl className="flex flex-col gap-2">
+              <Line name={label('entry')}>
+                <WaveText text={entry.rule} degree={scenario.degree} capital />
+              </Line>
+              <Line name={label('stop')}>
+                <p className="price">
+                  {invalidLabel(side === 'long' ? 'below' : 'above')} {p(stop.invalidation.perp)}
+                </p>
+                <Sub>
+                  <WaveText text={stop.rule} degree={scenario.degree} capital />
+                </Sub>
+              </Line>
+              {first && (
+                <Line name={targetLabel(1)}>
+                  <Sub>{first.reward_to_risk.toFixed(1)} times the risk</Sub>
+                  <TargetWhy target={first} degree={scenario.degree} />
+                </Line>
+              )}
+            </dl>
+            <Button
+              variant="outline"
+              size="sm"
+              className="self-start"
+              onClick={() =>
+                useUi.getState().select({ kind: 'scenario', id: scenario.scenario_id })
+              }
+            >
+              View count
+            </Button>
+          </div>
+        </Fold>
+        <Fold id="plan-manage" title="How to manage it" summary="suggestions" pro="closed">
+          <p className="text-xs text-muted-foreground">Suggested, not enforced.</p>
+          <ul className="list-disc pl-5 text-sm">
+            {plan.hints.map((h) => (
+              <li key={h}>{h}</li>
+            ))}
+          </ul>
+        </Fold>
+      </div>
 
       <PlanJournal plan={plan} decimals={decimals} initialOpen={variant === 'panel'} />
 

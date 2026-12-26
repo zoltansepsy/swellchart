@@ -40,28 +40,32 @@ const taken = (changes: Partial<Held> = {}) => fixtureTakenPlan({ position: plan
 
 async function rows(changes: Partial<Held> = {}, seed?: Seed) {
   show(taken(changes), seed)
-  const box = await screen.findByRole('region', { name: 'Your Bybit position' })
-  const terms = [...box.querySelectorAll('dt')].map((dt) => dt.textContent!)
-  const values = [...box.querySelectorAll('dd')].map((dd) => dd.textContent)
-  return { box, row: Object.fromEntries(terms.map((t, i) => [t, values[i]])) }
+  const box = await screen.findByRole('region', { name: 'Your position at Bybit' })
+  const facts = [...box.querySelectorAll('dl > div')].map((fact) => [
+    fact.querySelector('dt span span')!.textContent!,
+    [...fact.querySelectorAll('dd')].map((dd) => dd.textContent).join(' | '),
+  ])
+  const risk = [...box.querySelectorAll('p')].find((p) => p.textContent!.startsWith('At risk'))!
+  facts.push(['At risk', risk.textContent!.replace(/^At risk:\s*/, '')])
+  return { box, row: Object.fromEntries(facts) as Record<string, string> }
 }
 
 describe('PlanPosition', () => {
   it('sets the position beside the plan', async () => {
     const { row } = await rows()
     expect(row).toEqual({
-      Size: '0.12 BTC (plan 0.047 BTC)',
-      Entry: '101,250.0 (plan 96,980.0)',
-      Stop: '98,000.0 for the whole position (plan 94,950.0)',
-      Liquidation: '91,420.0',
+      'Your entry': '101,250.0 | planned 96,980.0',
+      'Your size': '0.12 BTC | planned 0.047 BTC',
+      'Your stop': '98,000.0 | for the whole position, planned 94,950.0',
+      'Your liquidation': '91,420.0',
       'At risk': '$212.20 if the stop is hit (plan $99.82)',
     })
   })
 
   it.each([
-    [{ stop_covers_all: false }, 'Stop', '98,000.0 for part of it (plan 94,950.0)'],
-    [{ stop: null }, 'Stop', 'No fixed stop'],
-    [{ liq_price: null }, 'Liquidation', 'Not given by Bybit'],
+    [{ stop_covers_all: false }, 'Your stop', '98,000.0 | for part of it, planned 94,950.0'],
+    [{ stop: null }, 'Your stop', 'No fixed stop | planned 94,950.0'],
+    [{ liq_price: null }, 'Your liquidation', 'Not given by Bybit'],
     [
       { risk_basis: 'liquidation' as const },
       'At risk',
@@ -80,12 +84,12 @@ describe('PlanPosition', () => {
 
   it('calls a cross margin liquidation price an estimate', async () => {
     const { row } = await rows({}, { account: connected({ margin_mode: 'cross' }) })
-    expect(row.Liquidation).toBe('≈ 91,420.0 estimate')
+    expect(row['Your liquidation']).toMatch(/^≈ 91,420\.0.*an estimate$/)
   })
 
   it('compares no size or risk with one plan when plans share the position', async () => {
     const { box, row } = await rows({ shared_with: [12, 14] })
-    expect(row.Size).toBe('0.12 BTC')
+    expect(row['Your size']).toBe('0.12 BTC')
     expect(row['At risk']).toBe('$212.20 if the stop is hit')
     expect(box).toHaveTextContent('Plans #12 and #14 are on this position too.')
   })
@@ -96,7 +100,7 @@ describe('PlanPosition', () => {
   ])('is old when %s', async (_, changes) => {
     const { box } = await rows(changes)
     expect(box).toHaveTextContent('Old: read 3 h ago')
-    expect(box.querySelector('dl')).toHaveClass('text-muted-foreground')
+    expect(box).toHaveClass('text-muted-foreground')
   })
 
   it('shows nothing for a plan that is not taken, or from an older server', async () => {

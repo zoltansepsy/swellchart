@@ -60,7 +60,7 @@ describe.each([
     const name = role === 'complementary' ? { name: 'Details' } : {}
     const details = within(await screen.findByRole(role, name))
     await userEvent.click(await details.findByRole('button', { name: 'Log the exit' }))
-    await userEvent.type(details.getByLabelText('Exit price (perpetual)'), '101350')
+    await userEvent.type(details.getByLabelText('Price you sold at, on the perpetual'), '101350')
     return details
   }
 
@@ -143,7 +143,7 @@ function showPlans(path: string, size: Parameters<typeof setViewport>[0]) {
 const listCard = (id: number) => {
   const main = within(screen.getByRole('main', { hidden: true }))
   const cards = main.getAllByRole('article', { hidden: true })
-  return within(cards.find((c) => c.textContent.includes(`#${id}`))!)
+  return within(cards.find((c) => c.textContent.includes(`Plan ${id}`))!)
 }
 
 describe.each([
@@ -179,7 +179,7 @@ describe.each([
     const answer = slowApi(id)
     showPlans(filter === 'open' ? '/plans' : `/plans?status=${filter}`, PHONE)
     await userEvent.click(listCard(id).getByRole('button', { name: action }))
-    await userEvent.type(listCard(id).getByLabelText(/price \(perpetual\)/), '97000')
+    await userEvent.type(listCard(id).getByLabelText(/on the perpetual/), '97000')
     await userEvent.click(listCard(id).getByRole('button', { name: 'Save' }))
     await act(async () => setViewport(LANDSCAPE))
     await act(async () => setViewport(PHONE))
@@ -212,7 +212,7 @@ describe.each([
       </Providers>,
     )
     await userEvent.click(screen.getByRole('button', { name: action }))
-    await userEvent.type(screen.getByLabelText(/price \(perpetual\)/), '97000{Enter}')
+    await userEvent.type(screen.getByLabelText(/on the perpetual/), '97000{Enter}')
 
     expect(await screen.findByText(message)).toHaveFocus()
     expect(screen.queryByRole('button', { name: action })).not.toBeInTheDocument()

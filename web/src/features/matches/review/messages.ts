@@ -103,8 +103,8 @@ export function arrivedText(
 ): string {
   const size = sizeText(totalQty(fills), symbol)
   return fills.length === 1
-    ? `1 more fill has arrived: ${size} @ ${price(fills[0]!.price)}. It is not part of what you confirm.`
-    : `${fills.length} more fills have arrived: ${size}, on average @ ${price(average(fills))}. They are not part of what you confirm.`
+    ? `1 more fill has arrived: ${size} at ${price(fills[0]!.price)}. It is not part of what you confirm.`
+    : `${fills.length} more fills have arrived: ${size}, on average at ${price(average(fills))}. They are not part of what you confirm.`
 }
 
 export function leftOutArrivedText(
@@ -113,7 +113,7 @@ export function leftOutArrivedText(
   price: (value: number) => string,
 ): string {
   const size = sizeText(totalQty(fills), symbol)
-  return `You left out ${fillCount(fills.length)}: ${size} @ ${price(average(fills))}. ${fills.length === 1 ? 'It is' : 'They are'} not part of this match.`
+  return `You left out ${fillCount(fills.length)}: ${size} at ${price(average(fills))}. ${fills.length === 1 ? 'It is' : 'They are'} not part of this match.`
 }
 
 export const closedByHandText = (plan: number): string =>

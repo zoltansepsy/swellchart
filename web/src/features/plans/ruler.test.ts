@@ -22,12 +22,12 @@ const x = (m: RulerModel, key: string) => m.marks.find((mark) => mark.key === ke
 /** No two labels of one lane overlap at the assumed width. */
 function expectNoOverlap(plan: Plan) {
   const model = rulerModel(plan, 1)
-  for (const lane of [0, 1, 2]) {
+  for (const lane of [0, 1]) {
     const boxes = model.marks
       .filter((m) => m.lane === lane)
       .map((m) => {
         const w = labelWidth(m.label) / ASSUMED_WIDTH
-        const start = Math.min(Math.max(m.x - w / 2, 0), 1 - w)
+        const start = m.at - w / 2
         return [start, start + w] as const
       })
       .sort((a, b) => a[0] - b[0])

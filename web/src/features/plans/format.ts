@@ -1,6 +1,8 @@
 import { TF_SECONDS } from '@/features/chart/candles'
+import { label } from '@/features/help/terms'
 import { pctFrom } from '@/features/scenarios/format'
 import { parseNumber } from '@/features/settings/form/units'
+import type { Timeframe } from '@/lib/contract'
 import { decimalsForTick, formatClock, formatPct, formatPrice } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
 import { SETUP_NAMES, type Journal, type JournalIn, type Plan, type PlanStatus } from '@/lib/plans'
@@ -31,6 +33,26 @@ export const entryKindLabel = (kind: Plan['entry']['kind']) =>
 /** The signed distance of a level from the plan's entry: "−2.09%". */
 export function fromEntry(level: number, entry: number): string {
   return formatPct(pctFrom(level, entry), 2)
+}
+
+/** The same distance in words: "2.09% below the entry". */
+export function distanceFromEntry(level: number, entry: number): string {
+  return `${fromEntry(level, entry).replace(/^[+−-]/, '')} ${level < entry ? 'below' : 'above'} the entry`
+}
+
+export const CANDLE_LENGTHS: Record<Timeframe, string> = {
+  '15m': '15 min',
+  '1h': '1 hour',
+  '4h': '4 hour',
+  '1d': '1 day',
+  '1w': '1 week',
+}
+
+/** The perpetual's two coins: "USDT" per "BTC". */
+export function coinsOf(symbol: string): { base: string; quote: string } {
+  const name = symbol.split('@')[0]!
+  const base = name.replace(/USDT?$/, '')
+  return { base, quote: name.slice(base.length) }
 }
 
 /** Two prices as a range, or one when they are the same (a thrust's target is a single price). */
@@ -170,7 +192,7 @@ const WARNING_INFO: Record<string, WarningInfo> = {
   account_fee_old: { title: 'Old fee rate', rank: 7 },
   gap_beyond_invalidation: { title: 'Open gap beyond the stop', rank: OWN_RANK },
   conflicting_timeframe: { title: 'Conflicting timeframe', rank: OWN_RANK },
-  counter_trend: { title: 'Counter-trend', rank: OWN_RANK },
+  counter_trend: { title: label('against-trend'), rank: OWN_RANK },
   risk_reduced: { title: 'Risk reduced', rank: OWN_RANK },
   funding_rate_assumed: { title: 'Funding rate assumed', rank: OWN_RANK },
 }
@@ -207,18 +229,30 @@ export interface JournalRow extends Journal {
 }
 
 /** What each entry records, in the order they were made. */
-export function journalLabels(journal: readonly Journal[], decimals: number): JournalRow[] {
+export function journalLabels(
+  journal: readonly Journal[],
+  decimals: number,
+  side: Side,
+): JournalRow[] {
   let taken = false
+  // A long is bought and later sold, a short the other way round.
+  const [into, out] = side === 'long' ? ['bought at', 'sold at'] : ['sold at', 'bought at']
+  const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
   return journal.map((j) => {
     const parts: string[] = []
     if (j.taken && !taken) {
       taken = true
       parts.push('Marked taken')
-      if (j.fill_price !== null) parts.push(`fill ${formatPrice(j.fill_price, decimals)}`)
-    } else if (j.fill_price !== null) parts.push(`Fill ${formatPrice(j.fill_price, decimals)}`)
-    if (j.exit_price !== null) parts.push(`Exit ${formatPrice(j.exit_price, decimals)}`)
+      if (j.fill_price !== null) parts.push(`${into} ${formatPrice(j.fill_price, decimals)}`)
+    } else if (j.fill_price !== null) {
+      parts.push(`${capital(into)} ${formatPrice(j.fill_price, decimals)}`)
+    }
+    if (j.exit_price !== null) {
+      const word = parts.length === 0 ? capital(out) : out
+      parts.push(`${word} ${formatPrice(j.exit_price, decimals)}`)
+    }
     if (parts.length === 0) parts.push(j.taken ? 'Note' : 'Note (not taken)')
-    return { ...j, label: parts.join(' · ') }
+    return { ...j, label: parts.join(', ') }
   })
 }
 

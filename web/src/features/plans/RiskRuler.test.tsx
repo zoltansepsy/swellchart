@@ -9,7 +9,14 @@ describe('RiskRuler', () => {
     const { container } = render(<RiskRuler plan={fixturePlan()} decimals={1} />)
     expect(screen.getByRole('img').getAttribute('aria-label')).toMatch(/^Risk ruler, long/)
     const labels = [...container.querySelectorAll('[data-mark]')].map((n) => n.textContent)
-    expect(labels.sort()).toEqual(['Entry', 'Liq ←', 'Stop', 'T1', 'T2', 'T3'])
+    expect(labels.sort()).toEqual([
+      'Entry',
+      'Liquidation',
+      'Stop',
+      'Target 1',
+      'Target 2',
+      'Target 3',
+    ])
     expect(container.querySelector('[data-break]')).not.toBeNull()
   })
 

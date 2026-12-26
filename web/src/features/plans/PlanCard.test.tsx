@@ -83,26 +83,33 @@ describe('PlanCard', () => {
     const text = card.textContent
     for (const part of [
       'Long',
+      'BTCUSDT perpetual',
       'Proposed',
-      '#101',
-      'Impulse up · Minor',
-      'rank 1 · 41% relative likelihood when made (up to 20 counts share 100%)',
-      'Limit 96,980.0 ≈ 96,912.35 spot',
-      'Zone 95,950.0–97,640.0',
-      '94,950.0 ≈ 94,882.35 spot',
-      '−2.09% from entry',
-      'Invalidation 95,120.0 (≈ 95,052.35 spot)',
-      'T1 101,200.0–101,900.0 · +4.35% · 2.0R',
-      '≈ 101,132.35–101,832.35 spot',
+      'Plan 101',
+      'Wave 3 after wave 2, 1 hour candles',
+      'Impulse up, Minor. Wave 2 in progress.',
+      'was number 1 in the ranking and had a 41% share of it',
+      '100% (up to 20 of them): a ranking, not a probability.',
+      'Prices in USDT per BTC, on the perpetual.',
+      'Entry, limit order96,980.0',
+      'zone 95,950.0 to 97,640.0',
+      'Stop94,950.02.09% below the entry',
+      'Target 1101,200.04.35% above the entry, zone 101,200.0 to 101,900.0',
+      'Reward to risk2.03 to 1to target 1, after fees and slippage',
+      'Planned risk$99.821.00% of your $10,000.00',
+      'Size0.047 BTCworth $4,558.06',
+      '32.83% below the entry, 15.7 times as far as the stop',
+      'assumes isolated margin',
+      'Leverage3×$1,519.35 margin of $2,000.00 budget, isolated',
+      '≈ 96,912.35',
+      '≈ 94,882.35',
+      'Invalid below 95,120.0',
+      '≈ 101,132.35–101,832.35',
+      '7.86% above the entry, 3.7 times the risk',
       'Confluence: 4h target zone',
-      '2.03R to T1',
-      '0.047 BTC · $4,558.06 notional',
-      '3× · margin $1,519.35 of $2,000.00 budget, isolated',
-      '≈ 65,138.6 · −32.83% from entry · 15.7× the stop distance',
-      '$99.82 · 1.00% of equity ($10,000.00)',
-      '≈ $4.10 paid over 3 days at 0.0100% per 8 h',
+      '+67.65 USDT',
+      '$4.10 paid over 3 days at 0.0100% per 8 h',
       '$5.01',
-      'Perp − spot +67.65',
       'Expires in 18 bars',
       'Analysis, not advice',
     ]) {
@@ -128,7 +135,8 @@ describe('PlanCard', () => {
     const warnings = screen.getByRole('list', { name: 'Warnings' })
     expect(warnings).toHaveTextContent('Open gap beyond the stop.')
     expect(warnings).toHaveTextContent('Conflicting timeframe.')
-    expect(screen.getAllByText('Counter-trend').length).toBeGreaterThan(0)
+    expect(warnings).toHaveTextContent('Against the larger trend.')
+    expect(screen.getByText('3 things need your attention')).toBeInTheDocument()
   })
 
   it('explains a reduced size', () => {
@@ -140,8 +148,8 @@ describe('PlanCard', () => {
 
   it('opens the management hints', async () => {
     show()
-    expect(screen.getByText(/Take 30–50%/)).not.toBeVisible()
-    await click(/Management hints/)
+    expect(screen.queryByText(/Take 30–50%/)).toBeNull()
+    await click(/How to manage it/)
     expect(screen.getByText(/Take 30–50%/)).toBeVisible()
   })
 
@@ -165,7 +173,7 @@ describe('PlanCard', () => {
     const changed = vi.fn()
     show({ onStatusChange: changed })
     await click('Mark as taken')
-    const price = screen.getByLabelText('Fill price (perpetual)')
+    const price = screen.getByLabelText('Price you paid, on the perpetual')
     expect(price).toHaveFocus()
     await userEvent.type(price, 'x')
     await click('Save')
@@ -201,7 +209,10 @@ describe('PlanCard', () => {
     const calls = fakeApi({ 'POST /plans/103/journal': [200, fixtureClosedPlan({ id: 103 })] })
     show({ plan: fixtureTakenPlan() })
     await click('Log the exit')
-    await userEvent.type(screen.getByLabelText('Exit price (perpetual)'), '101,350{Enter}')
+    await userEvent.type(
+      screen.getByLabelText('Price you sold at, on the perpetual'),
+      '101,350{Enter}',
+    )
     expect(await screen.findByText('Exit logged: the plan is closed.')).toBeInTheDocument()
     expect(calls[0]?.body).toEqual({ taken: true, exit_price: 101350 })
   })
@@ -224,7 +235,10 @@ describe('PlanCard', () => {
     })
     show({ plan: fixtureTakenPlan() })
     await click('Log the exit')
-    await userEvent.type(screen.getByLabelText('Exit price (perpetual)'), '101350{Enter}')
+    await userEvent.type(
+      screen.getByLabelText('Price you sold at, on the perpetual'),
+      '101350{Enter}',
+    )
     expect(await screen.findByRole('alert')).toHaveTextContent('This plan is already closed')
   })
 
@@ -251,9 +265,9 @@ describe('PlanCard after review', () => {
 
   it('says the fees include slippage and are part of the risk', () => {
     show()
-    expect(screen.getByText('Fees and slippage').nextElementSibling).toHaveTextContent(
-      '$5.01At the stop, included in the risk',
-    )
+    expect(
+      screen.getByText('Fees and slippage', { selector: 'dt' }).nextElementSibling,
+    ).toHaveTextContent('$5.01At the stop, included in the planned risk')
   })
 
   it('counts the expiry down while the data does not change', () => {
@@ -271,7 +285,7 @@ describe('PlanCard after review', () => {
   it('shows the number that will be saved', async () => {
     show({ plan: fixtureTakenPlan() })
     await click('Log the exit')
-    const price = screen.getByLabelText('Exit price (perpetual)')
+    const price = screen.getByLabelText('Price you sold at, on the perpetual')
     expect(price).not.toHaveAttribute('aria-describedby')
     await userEvent.type(price, '101350,5')
     expect(screen.getByText(/^Saves/)).toHaveTextContent('Saves 101,350.5')
@@ -282,7 +296,7 @@ describe('PlanCard after review', () => {
     const calls = fakeApi({ 'POST /plans/103/journal': [200, fixtureClosedPlan({ id: 103 })] })
     show({ plan: fixtureTakenPlan() })
     await click('Log the exit')
-    const price = screen.getByLabelText('Exit price (perpetual)')
+    const price = screen.getByLabelText('Price you sold at, on the perpetual')
     await userEvent.type(price, '1,5{Enter}{Enter}')
     await click('Save')
     expect(screen.getByRole('alert')).toHaveTextContent('1.5 is 100% from the plan’s entry')
@@ -377,7 +391,7 @@ describe('PlanCard: one write per press', () => {
     const calls = fakeApi({ 'POST /plans/103/journal': hang })
     show({ plan: fixtureTakenPlan() })
     await click('Log a fill')
-    await userEvent.type(screen.getByLabelText('Fill price (perpetual)'), price)
+    await userEvent.type(screen.getByLabelText('Price you paid, on the perpetual'), price)
     if (name !== 'Save') await click('Save')
     twice(name)
     await settled()
@@ -519,7 +533,7 @@ describe('PlanCard: one write per press', () => {
   it('says how to write a price it cannot read, and refuses more than 8 decimals', async () => {
     show({ plan: fixtureTakenPlan() })
     await click('Log the exit')
-    const price = screen.getByLabelText('Exit price (perpetual)')
+    const price = screen.getByLabelText('Price you sold at, on the perpetual')
     await userEvent.type(price, '$101,350{Enter}')
     expect(screen.getByText('Could not read the price. Write it like 101350.5')).toBeVisible()
     await userEvent.clear(price)
@@ -535,10 +549,10 @@ describe('PlanCard with an entry that moves', () => {
 
   it('says how long the price holds and what comes next', () => {
     show({ plan: fixtureThrustPlan() })
-    expect(text()).toContain('Stop order 97,400.0')
-    expect(text()).toMatch(/Follows the B–D line: this price until \d\d:00, then 97,360\.0/)
+    expect(text()).toContain('Entry, stop order97,400.0moves every bar')
+    expect(text()).toMatch(/follows the B–D line: this price until \d\d:00, then 97,360\.0/)
     expect(text()).toMatch(/First 97,480\.0 at \d\d:00/)
-    expect(text()).toContain('T1 102,000.0 ·')
+    expect(text()).toContain('Target 1102,000.04.72% above the entry')
   })
 
   it('has no next price in the last bar', () => {
@@ -552,14 +566,14 @@ describe('PlanCard with an entry that moves', () => {
 
   it('names the bar an armed or ended plan’s price is from', () => {
     const view = show({ plan: fixtureArmedThrustPlan() })
-    expect(text()).toMatch(/The B–D line at the \d\d:00 bar, which reached it/)
-    expect(text()).not.toContain('Follows the B–D line')
+    expect(text()).toMatch(/The entry is the B–D line at the \d\d:00 bar, which reached it/)
+    expect(text()).not.toContain('follows the B–D line')
     view.unmount()
     const taken = show({ plan: fixtureThrustPlan({ status: 'taken' }) })
-    expect(text()).toMatch(/The B–D line at the \d\d:00 bar, where it stopped moving/)
+    expect(text()).toMatch(/The entry is the B–D line at the \d\d:00 bar, where it stopped moving/)
     taken.unmount()
     show({ plan: fixtureThrustPlan({ status: 'expired' }) })
-    expect(text()).toMatch(/The B–D line at the \d\d:00 bar, where it stopped moving/)
+    expect(text()).toMatch(/The entry is the B–D line at the \d\d:00 bar, where it stopped moving/)
   })
 })
 
