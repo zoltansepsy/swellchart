@@ -16,7 +16,7 @@ from __future__ import annotations
 import itertools
 import re
 from functools import cache
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -284,8 +284,41 @@ class AlertSettings(_Section):
         return value
 
 
+# What a member has been shown once: the tour, the offer of the Simple view, the first-visit hint of
+# each screen (#132). A key is never removed from this list: stored settings that hold it would stop
+# loading, and with them the member's plans.
+SeenKey = Literal[
+    "tour",
+    "view-offer",
+    "screen-counts",
+    "screen-count",
+    "screen-plans",
+    "screen-gaps",
+    "screen-news",
+    "screen-road-maps",
+    "screen-backtests",
+    "screen-bybit",
+    "screen-copilot",
+    "pro",
+]
+
+
 class DisplaySettings(_Section):
     show_minor_gaps: bool = False
+    # The Simple or the Pro view (#132). None: not chosen, the web app decides.
+    view: Literal["simple", "pro"] | None = None
+    seen: list[SeenKey] = Field(default_factory=list, max_length=len(get_args(SeenKey)))
+
+    @field_validator("seen")
+    @classmethod
+    def _no_doubles(cls, value: list[SeenKey]) -> list[SeenKey]:
+        if len(set(value)) != len(value):
+            raise ValueError("seen holds a key twice")
+        return value
+
+
+# Personal settings that only change what a member sees: no run or calculation keeps them.
+INTERFACE_ONLY: dict[str, set[str]] = {"display": {"view", "seen"}}
 
 
 # The CME products the app knows (`swellchart.data.cme.CME_PRODUCTS`; a test keeps them equal).

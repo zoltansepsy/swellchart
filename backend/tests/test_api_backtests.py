@@ -98,6 +98,8 @@ def test_queueing_snapshots_the_callers_settings(
     assert run.user_id == TRADER_ID
     assert run.user_settings["risk"]["max_leverage"] == 4
     assert run.user_settings["risk"]["account_equity_usd"] == 10_000
+    # What only changes the interface is no part of a run: an older worker could not read it.
+    assert run.user_settings["display"] == {"show_minor_gaps": False}
     assert run.analysis_settings == AnalysisSettings.from_overrides(
         analysis_store.overrides
     ).model_dump(mode="json")

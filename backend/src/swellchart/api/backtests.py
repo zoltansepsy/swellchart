@@ -47,7 +47,7 @@ from swellchart.domain import (
     Timeframe,
 )
 from swellchart.planner.step import plan_instrument_for
-from swellchart.settings import AnalysisSettings, UserSettings
+from swellchart.settings import INTERFACE_ONLY, AnalysisSettings, UserSettings
 
 router = APIRouter(tags=["backtests"])
 
@@ -419,7 +419,7 @@ def start_backtest(
         cover.end,
         equity,
         settings.model_dump(mode="json"),
-        snapshot.model_dump(mode="json"),
+        snapshot.model_dump(mode="json", exclude=INTERFACE_ONLY),
         ENGINE_VERSION,
         {
             "requested_start": body.start.isoformat(),

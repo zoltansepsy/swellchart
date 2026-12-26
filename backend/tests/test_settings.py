@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import get_args
 
@@ -15,6 +16,7 @@ from swellchart.settings import (
     AnalysisSettings,
     CmeRoot,
     DataSettings,
+    SeenKey,
     UserSettings,
     WaveSettings,
 )
@@ -173,6 +175,13 @@ def test_the_web_app_has_every_setting_and_its_default() -> None:
         "docs/decisions.md, Settings screen) and add a field for every new setting in "
         "web/src/features/settings/personalFields.ts or analysisFields.ts"
     )
+
+
+def test_the_web_app_knows_every_seen_key() -> None:
+    path = Path(__file__).resolve().parents[2] / "web/src/lib/settings.ts"
+    listed = re.search(r"SEEN_KEYS = \[(.*?)\] as const", path.read_text(), re.DOTALL)
+    assert listed is not None
+    assert re.findall(r"'([^']+)'", listed[1]) == list(get_args(SeenKey))
 
 
 def test_guideline_weights_are_checked_against_the_guideline_names() -> None:

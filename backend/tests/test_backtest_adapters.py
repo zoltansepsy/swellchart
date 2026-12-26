@@ -172,7 +172,7 @@ def test_settings_are_only_the_runs_users_own() -> None:
     with pytest.raises(PermissionError):
         store.load_overrides(uuid.uuid4())
     with pytest.raises(PermissionError):
-        store.save_overrides(user, {})
+        store.change_overrides(user, lambda stored: stored)
 
 
 def test_pruned_pivots_give_the_same_swings() -> None:

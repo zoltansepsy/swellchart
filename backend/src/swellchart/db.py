@@ -68,7 +68,12 @@ class AnalysisSettingsStore(Protocol):
 class UserSettingsStore(Protocol):
     def load_overrides(self, user_id: UUID) -> dict[str, Any]: ...
 
-    def save_overrides(self, user_id: UUID, overrides: dict[str, Any]) -> None: ...
+    def change_overrides(
+        self, user_id: UUID, change: Callable[[dict[str, Any]], dict[str, Any]]
+    ) -> None:
+        """Store what `change` makes of the member's stored overrides. No other save of theirs
+        happens in between; if `change` raises, nothing is stored."""
+        ...
 
 
 class PostgresAnalysisSettingsStore:
@@ -115,31 +120,42 @@ class PostgresUserSettingsStore:
             ).fetchone()
         return dict(row[0]) if row else {}
 
-    def save_overrides(self, user_id: UUID, overrides: dict[str, Any]) -> None:
-        with exact_connection(get_pool()) as conn:
+    def change_overrides(
+        self, user_id: UUID, change: Callable[[dict[str, Any]], dict[str, Any]]
+    ) -> None:
+        with exact_connection(get_pool()) as conn, conn.transaction():
+            # A row to lock, also for a member who has never saved.
             conn.execute(
-                "insert into user_settings (user_id, data) values (%s, %s) "
-                "on conflict (user_id) do update set data = excluded.data, updated_at = now()",
-                [user_id, Jsonb(overrides)],
+                "insert into user_settings (user_id) values (%s) on conflict (user_id) do nothing",
+                [user_id],
+            )
+            row = conn.execute(
+                "select data from user_settings where user_id = %s for update", [user_id]
+            ).fetchone()
+            assert row is not None  # noqa: S101
+            conn.execute(
+                "update user_settings set data = %s, updated_at = now() where user_id = %s",
+                [Jsonb(change(dict(row[0]))), user_id],
             )
 
 
 # Members ------------------------------------------------------------------------------------------
 
 _MEMBER_COLUMNS = (
-    "select m.user_id, m.role, m.display_name, m.must_change_password, u.email "
+    "select m.user_id, m.role, m.display_name, m.must_change_password, u.email, m.created_at "
     "from private.app_user m join auth.users u on u.id = m.user_id"
 )
 
 
 def _member(row: tuple[Any, ...]) -> Member:
-    user_id, role, display_name, must_change_password, email = row
+    user_id, role, display_name, must_change_password, email, created_at = row
     return Member(
         user_id=user_id,
         role=role,
         display_name=display_name,
         must_change_password=must_change_password,
         email=email,
+        member_since=created_at,
     )
 
 
