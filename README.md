@@ -1135,17 +1135,21 @@ finds:
 Text under an open sheet, dialog, panel or sticky bar does not count, nor does text for screen
 readers or inside a closed `details`. CI runs the same in its `text` job, in two shards.
 
-- `web/visual/text-known.json` holds what is found today, as a number per story, width and rule. A
-  run fails when a number rises, naming every text of that rule with a picture that has a box around
-  each (in `web/test-results` and the report), and also when a number falls. So the list only gets
-  shorter.
-- After fixing findings: `corepack pnpm visual:text:update` writes the new numbers. Never to let a
-  number rise without saying why in the pull request.
+- `web/visual/text-known.json` holds what is found today, one line per story, width, rule and text:
+  for R1 the pair of texts, for R2 and R3 the text, each with how often; R4 and R5 are numbers. It
+  holds no places or sizes. A run fails on anything the list does not have, or has less often, even
+  when there is less in all. It names the new findings and boxes them in a picture (in
+  `web/test-results` and the report). It also fails when something listed is gone and nothing is
+  new. So the list only gets shorter.
+- After fixing findings: `corepack pnpm visual:text:update` rewrites the list and prints every entry
+  it added. Add none without saying why in the pull request.
+- A text that changes (another fixture price, a renamed label) is a new entry and a gone one: update,
+  and check in the output that the added lines are the old findings under their new text.
 - A new story starts with no findings. It needs no entry anywhere.
-- The list holds numbers only: one text fixed and another broken under the same rule in the same
-  story passes.
-- Limits: inside a list that scrolls on its own, only what shows is compared for overlaps; and a
-  wave number is known by its pill's height (18 px, `visual/text/record.ts`).
+- Limits: the value of an `input` and `::before` or `::after` text are not read. On a canvas, text
+  painted over by an opaque plate still counts as touching, so code must leave such a text out rather
+  than paint over it. Inside a list that scrolls on its own, only what shows is compared for
+  overlaps. A wave number is known by its pill's height (18 px, `visual/text/record.ts`).
 
 ## Chart performance
 

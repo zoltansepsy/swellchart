@@ -1,6 +1,6 @@
 /*
  * Opens every story and fails when texts touch, are cut, stand alone or are too small (README,
- * "Visual tests"). `text-known.json` holds what is found today, as numbers that may only fall.
+ * "Visual tests"). `text-known.json` holds what is found today; nothing may join it unnoticed.
  */
 import { readFileSync } from 'node:fs'
 
@@ -9,7 +9,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { openStory } from './helpers.ts'
 import { collect } from './text/collect.ts'
 import { record } from './text/record.ts'
-import { compare, counts, findings, type Counts, type Finding } from './text/rules.ts'
+import { compare, entries, findings, type Finding, type Known } from './text/rules.ts'
 
 interface Story {
   id: string
@@ -21,7 +21,7 @@ const read = (path: string): unknown =>
 const stories = Object.values(
   (read('../storybook-static/index.json') as { entries: Record<string, Story> }).entries,
 ).filter((entry) => entry.type === 'story')
-const known = read('./text-known.json') as Record<string, Counts>
+const known = read('./text-known.json') as Known
 const update = !!process.env.TEXT_UPDATE
 
 const HEIGHTS: Record<number, number> = {
@@ -35,6 +35,8 @@ const HEIGHTS: Record<number, number> = {
 const EVERY_STORY = [390, 1440]
 /** The dense chart stories are also looked at here, and zoomed in and out. */
 const DENSE_ONLY = [360, 768, 1280, 1920]
+/** These write a new number every second: they are looked at as they first appear. */
+const TICKING = ['live-liveprice--ticking']
 /** Presses of the chart's zoom key. */
 const ZOOM = { 'zoomed-in': '+++', 'zoomed-out': '---' }
 
@@ -91,12 +93,12 @@ const FIRST = { still: 300, most: 6000 }
 const AGAIN = { still: 150, most: 1000 }
 
 /** The findings, once two looks in a row agree. */
-async function look(page: Page): Promise<Finding[]> {
+async function look(page: Page, where: string): Promise<Finding[]> {
   let before = ''
   for (let i = 0; i < 6; i++) {
     await quiet(page, i === 0 ? FIRST : AGAIN)
     const found = findings(await page.evaluate(collect))
-    const now = JSON.stringify(counts(found))
+    const now = JSON.stringify(entries(where, found))
     if (now === before) return found
     before = now
   }
@@ -123,7 +125,8 @@ async function picture(page: Page, found: Finding[], info: TestInfo) {
 
 test('the known list names only stories that exist', () => {
   const keys = new Set(cases.map((c) => c.key))
-  expect(update ? [] : Object.keys(known).filter((key) => !keys.has(key))).toEqual([])
+  const stale = Object.keys(known).filter((key) => !keys.has(key.split(' ')[0]!))
+  expect(update ? [] : stale).toEqual([])
 })
 
 for (const { key, story, width, zoom } of cases) {
@@ -136,6 +139,10 @@ for (const { key, story, width, zoom } of cases) {
     )
     await page.routeWebSocket(/.*/, () => {})
     await page.addInitScript(record)
+    if (TICKING.includes(story))
+      await page.addInitScript(() => {
+        window.setInterval = (() => 0) as unknown as typeof window.setInterval
+      })
     await openStory(page, story)
     await page.addStyleTag({
       content: '*{animation:none!important;transition:none!important;caret-color:transparent}',
@@ -155,12 +162,12 @@ for (const { key, story, width, zoom } of cases) {
         )
       }
     }
-    const found = await look(page)
-    info.annotations.push({ type: 'texts', description: JSON.stringify(counts(found)) })
+    const found = await look(page, key)
+    info.annotations.push({ type: 'texts', description: JSON.stringify(entries(key, found)) })
     if (update) return
-    const problems = compare(key.replace('@', ' @'), found, known[key])
+    const { problems, fresh } = compare(key, found, known)
     if (problems.length === 0) return
-    const path = await picture(page, found, info)
-    throw new Error(`${problems.join('\n')}\nPicture: ${path}`)
+    const shot = fresh.length ? `\nPicture: ${await picture(page, fresh, info)}` : ''
+    throw new Error(`${problems.join('\n')}${shot}`)
   })
 }

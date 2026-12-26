@@ -7,9 +7,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
 
 - **Why:** labels on the chart lie on each other and many numbers have no name; screenshots accept
   both once they are in a baseline. The rules are in the README ("Texts that touch").
-- **A list of numbers per story, width and rule,** not of texts: texts move with every fixture
-  change, and a number that may only fall is enough to stop new findings. The price: a swap of one
-  finding for another passes. The list is deleted when it is empty.
+- **The list names what was found** (the pair or the text, with a count; no places or sizes), so
+  that a new finding fails even when another went away. A number per rule would have let a swap, or
+  several fixes and one new overlap, pass. R4 and R5 stay numbers. The price: a changed text needs
+  an update of the list. The list is deleted when it is empty.
 - **The canvas is read by wrapping its drawing calls** in the page, so the app has no code for the
   check. It knows the main count's wave numbers by their pill's height.
 - **Every other host and every socket is cut off,** `Math.random` is seeded and animations are off,

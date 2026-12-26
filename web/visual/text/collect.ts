@@ -106,13 +106,15 @@ export function collect(): TextPage {
     text: string,
     lines: Box[],
     glyphs: Box[],
-    rest: Pick<PageText, 'size' | 'axis' | 'wave' | 'labelled' | 'canvas'>,
+    rest: Pick<PageText, 'size' | 'axis' | 'wave' | 'labelled' | 'canvas' | 'layer'>,
     ownBounds: Box | null,
   ) => {
     const { all, gone } = clips(el)
     if (gone) return
     const scrolls = el.closest('[data-scrolls]') !== null
     const unit = items.length
+    // A line that `overflow: hidden` leaves out entirely, while another shows: the text is cut.
+    let hidden = false
     lines.forEach((line, i) => {
       const glyph = glyphs[i]!
       let visible: Box | null = ownBounds ? cross(glyph, ownBounds) : glyph
@@ -123,11 +125,16 @@ export function collect(): TextPage {
           glyph[1] < ownBounds[1] - 0.5 ||
           glyph[2] > ownBounds[2] + 0.5 ||
           glyph[3] > ownBounds[3] + 0.5)
+      // Scrolled out of a list: what the boxes around the list cut off is then no matter.
+      let scrolledX = false
+      let scrolledY = false
       for (const c of all) {
         const [left, top, right, bottom] = c.box
         const outX = c.x && (glyph[2] <= left + 1 || glyph[0] >= right - 1)
         const outY = c.y && (glyph[3] <= top + 1 || glyph[1] >= bottom - 1)
-        if ((outX && c.hardX) || (outY && c.hardY)) reachable = false
+        if ((outX && c.hardX && !scrolledX) || (outY && c.hardY && !scrolledY)) reachable = false
+        scrolledX ||= outX && !c.hardX
+        scrolledY ||= outY && !c.hardY
         if (c.x && !outX && !scrolls && (glyph[2] > right + 1.5 || glyph[0] < left - 1.5))
           cut = true
         // Cut at the top or bottom of a list that scrolls is only where the scrolling stands.
@@ -140,7 +147,10 @@ export function collect(): TextPage {
             c.y ? bottom : Infinity,
           ])
       }
-      if (!reachable) return
+      if (!reachable) {
+        hidden = true
+        return
+      }
       const open = uncovered(el, visible ?? glyph)
       if (!open) return
       if (visible) visible = open
@@ -154,6 +164,8 @@ export function collect(): TextPage {
         visible: visible && inPage(visible),
       })
     })
+    const shownLines = items.filter((i) => i.unit === unit)
+    if (hidden && shownLines.length && !shownLines.some((i) => i.cut)) shownLines.at(-1)!.cut = true
   }
 
   const shown = (el: Element | null | undefined) => {
@@ -224,7 +236,8 @@ export function collect(): TextPage {
         const pad = Math.max(0, (l[3] - l[1] - size * 0.75) / 2)
         return [l[0], l[1] + pad, l[2], l[3] - pad]
       })
-      const names = { size, axis: el.closest('[data-axis]') !== null, wave: false, canvas: false }
+      const axis = el.closest('[data-axis]') !== null
+      const names = { size, axis, wave: false, canvas: false, layer: null }
       add(el, text, lines, glyphs, { ...names, labelled: labelled(el) }, null)
     }
     for (const node of el.childNodes) {
@@ -234,7 +247,9 @@ export function collect(): TextPage {
     flush()
   }
 
+  let layer = 0
   for (const [canvas, list] of window.__canvas) {
+    layer++
     if (!canvas.isConnected || !canvas.width || !canvas.height) continue
     const r = canvas.getBoundingClientRect()
     if (r.width <= 1 || r.height <= 1) continue
@@ -260,7 +275,7 @@ export function collect(): TextPage {
         t.text,
         [box],
         [box],
-        { size: t.size * sy, axis, wave: t.wave, labelled: false, canvas: true },
+        { size: t.size * sy, axis, wave: t.wave, labelled: false, canvas: true, layer },
         [r.left, r.top, r.right, r.bottom],
       )
     }
