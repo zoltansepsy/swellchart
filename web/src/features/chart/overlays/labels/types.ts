@@ -70,6 +70,11 @@ export interface SpotLabel {
   places: (w: number, h: number) => readonly Point[]
   /** The point a thin line goes to when the label is not at its first place. */
   leader?: () => Point | null
+  /**
+   * `short` is a mark rather than a name, such as a release's dot: it may lie over candles, so
+   * that its card can still be reached.
+   */
+  shortOver?: boolean
   /** Same key at the same spot: one label. */
   mergeKey?: string
   /** The text of a merged label; the best ranked comes first. */

@@ -649,7 +649,11 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
   const leaders: Segment[] = [...view.leaders]
   const out: Spots = { placed: [], dropped: 0, lost: [] }
 
-  const attempt = (label: SpotLabel, text: string): Omit<PlacedSpot, 'members'> | null => {
+  const attempt = (
+    label: SpotLabel,
+    text: string,
+    over = false,
+  ): Omit<PlacedSpot, 'members'> | null => {
     const pill = label.look === 'pill' || label.look === 'hollow'
     const w = spotWidth(label, text, measure)
     const h = SPOT_HEIGHT
@@ -664,7 +668,7 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
         box.y + h <= height - MARGIN
       if (!inside || taken.some((t) => tooClose(box, t))) continue
       // A pill may hide a wick; a text on a plate no part of a candle.
-      if (view.covers?.(box, pill)) continue
+      if (!over && view.covers?.(box, pill)) continue
       if (leaders.some((line) => crosses(line, box))) continue
       let leader: Segment | null = null
       const target = i > 0 ? (label.leader?.() ?? null) : null
@@ -690,7 +694,8 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
         ? label
         : (label.merge?.(members) ?? { text: joined(members.map((m) => m.text)), short: undefined })
     const placed =
-      attempt(label, both.text) ?? (both.short === undefined ? null : attempt(label, both.short))
+      attempt(label, both.text) ??
+      (both.short === undefined ? null : attempt(label, both.short, label.shortOver))
     if (!placed) {
       out.dropped += members.length
       out.lost.push(...members)
