@@ -1,10 +1,12 @@
 import { Info } from 'lucide-react'
 
+import { Hint } from '@/components/Hint'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMarketNow } from '@/features/context/api'
 import { HistoryLine } from '@/features/context/HistoryLine'
+import { label, type TermKey } from '@/features/help/terms'
 import {
   CROWD_WORDS,
   formatIndex,
@@ -18,38 +20,45 @@ import type { CrowdWord, MarketReading, VolatilityWord } from '@/lib/marketConte
 import { cn } from '@/lib/utils'
 
 function Row<Word extends CrowdWord | VolatilityWord>({
-  label,
+  term,
+  unit,
+  source,
   reading,
   words,
   format,
   notes,
 }: {
-  label: string
+  term: TermKey
+  /** What the number counts, shown behind it. */
+  unit: string
+  source: string
   reading: MarketReading<Word>
   words: Record<Word, string>
   format: (value: number) => string
   notes: string[]
 }) {
   return (
-    <div role="group" aria-label={label} className="flex flex-col">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <div className="flex items-center gap-2">
-        <p className="flex shrink-0 items-baseline gap-x-2 text-sm">
+    <div role="group" aria-label={label(term)} className="flex flex-col">
+      <p className="text-xs text-muted-foreground">
+        <Hint term={term}>{label(term)}</Hint>
+      </p>
+      <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
+        <span className="whitespace-nowrap">
           <span className="price font-medium">
             {reading.value === null ? '—' : format(reading.value)}
+          </span>{' '}
+          <span className="text-xs text-muted-foreground">{unit}</span>
+        </span>
+        {reading.reading && (
+          <span className={cn(isMarked(reading.reading) && 'text-warning')}>
+            {words[reading.reading]}
           </span>
-          {reading.reading && (
-            <span className={cn(isMarked(reading.reading) && 'text-warning')}>
-              {words[reading.reading]}
-            </span>
-          )}
-        </p>
-        {reading.mean !== null && (
-          <div className="min-w-0 flex-1">
-            <HistoryLine history={reading.history} mean={reading.mean} format={format} />
-          </div>
         )}
-      </div>
+      </p>
+      <p className="text-xs text-muted-foreground">{source}</p>
+      {reading.mean !== null && (
+        <HistoryLine history={reading.history} mean={reading.mean} format={format} />
+      )}
       {notes.map((note) => (
         <p key={note} className="text-xs">
           {note}
@@ -110,7 +119,9 @@ export function MarketRows() {
   return (
     <>
       <Row
-        label={`BTC long/short accounts · ${exchange}`}
+        term="long-to-short"
+        unit="long per short"
+        source={`BTC, ${exchange}`}
         reading={crowd}
         words={CROWD_WORDS}
         format={formatRatio}
@@ -122,7 +133,9 @@ export function MarketRows() {
         )}
       />
       <Row
-        label="BTC implied volatility · Deribit"
+        term="expected-swings"
+        unit="% a year"
+        source="BTC, Deribit"
         reading={volatility}
         words={VOLATILITY_WORDS}
         format={formatIndex}

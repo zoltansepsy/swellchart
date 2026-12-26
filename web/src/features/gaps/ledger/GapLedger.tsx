@@ -4,12 +4,15 @@ import { useMemo, useState } from 'react'
 
 import { useLayout } from '@/app/layout'
 import { EmptyState } from '@/components/EmptyState'
+import { Fold } from '@/components/Fold'
+import { Hint } from '@/components/Hint'
 import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton, TableSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
-import { delayText, useInstruments } from '@/features/instruments/instruments'
+import { delayText, plainName, useInstruments } from '@/features/instruments/instruments'
 import { selectGap, useGapList } from '@/features/gaps/api'
 import { marketLabel } from '@/features/gaps/format'
+import { label } from '@/features/help/terms'
 import { GapCards } from '@/features/gaps/ledger/GapCards'
 import { GapTable } from '@/features/gaps/ledger/GapTable'
 import { LedgerFilters as LedgerFiltersBar } from '@/features/gaps/ledger/LedgerFilters'
@@ -31,8 +34,8 @@ import { useUi } from '@/stores/ui'
 const NUMBER = new Intl.NumberFormat('en-US')
 
 /**
- * When the distances' prices are from. A market with late data is named with its own price time,
- * as the request's time would not say it.
+ * What "Away from price" is measured from, and when. A market with late data is named with its own
+ * price time, as the request's time would not say it.
  */
 function distancesFrom(page: GapPage, instruments: Instrument[]): string {
   const late = page.prices.flatMap((p) => {
@@ -40,15 +43,30 @@ function distancesFrom(page: GapPage, instruments: Instrument[]): string {
     const delay = market && delayText(market)
     return delay
       ? [
-          `${marketLabel(p.instrument, instruments).symbol}: ${formatClock(p.price_at)}, ` +
-            `as its data arrives ${delay} late.`,
+          `${plainName(marketLabel(p.instrument, instruments).symbol)}: as of ` +
+            `${formatClock(p.price_at)}, as its data arrives ${delay} late.`,
         ]
       : []
   })
-  const from = "Distances from each market's last 1m close"
+  const from =
+    `${label('away')} is measured from the last 1-minute price of the gap's own market ` +
+    '(for a CME gap the CME price)'
   return late.length === 0
-    ? `${from} at ${formatClock(page.as_of)}.`
+    ? `${from}, as of ${formatClock(page.as_of)}.`
     : [`${from}.`, ...late].join(' ')
+}
+
+/** One line on what the list is, with the term's hint. */
+function Intro({ kind }: { kind: LedgerFilters['kind'] }) {
+  const cme = kind === 'cme'
+  return (
+    <p className="text-sm text-muted-foreground">
+      {cme
+        ? 'Price areas the CME skipped while it was closed.'
+        : 'Price areas that a fast move left behind.'}{' '}
+      <Hint term={cme ? 'cme-gap' : 'fair-value-gap'} bare />
+    </p>
+  )
 }
 
 /** Filters, the query and its four states, then the table (or cards on a phone) and a footer. */
@@ -95,7 +113,7 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
     : reset
   const query = useGapList(ledgerQuery(effective, showMinor), { refetchInterval: 60_000 })
   const nameFor = useMemo(
-    () => (key: string) => marketLabel(key, instruments).symbol,
+    () => (key: string) => plainName(marketLabel(key, instruments).symbol),
     [instruments],
   )
   const sorted = useMemo(
@@ -123,6 +141,19 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
     </EmptyState>
   )
 
+  const filterBar = (
+    <LedgerFiltersBar
+      variant={variant}
+      filters={effective}
+      sort={sort}
+      phone={phone}
+      markets={markets}
+      instruments={instruments}
+      showMinorSetting={showMinor}
+      onChange={onChange}
+    />
+  )
+
   return (
     <div
       className={cn(
@@ -132,16 +163,20 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
         variant === 'screen' && inspectorOpen && 'xl:pr-84',
       )}
     >
-      <LedgerFiltersBar
-        variant={variant}
-        filters={effective}
-        sort={sort}
-        phone={phone}
-        markets={markets}
-        instruments={instruments}
-        showMinorSetting={showMinor}
-        onChange={onChange}
-      />
+      {phone && !drawer ? (
+        <Fold
+          id="gap-filters"
+          title="Filter"
+          summary={`${kind === 'cme' ? 'CME gaps' : 'Fair value gaps'}, ${effective.status}`}
+          pro="open"
+          className="border-t-0"
+        >
+          {filterBar}
+        </Fold>
+      ) : (
+        filterBar
+      )}
+      {!drawer && <Intro kind={effective.kind} />}
       <QueryStates<GapPage>
         query={query}
         label="gap ledger"
@@ -158,12 +193,15 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
       >
         {(page) => (
           <div className="flex flex-col gap-2">
+            {/* Above the list: what is measured, and from when, is read before the figures. */}
+            <p className="text-xs text-muted-foreground">{distancesFrom(page, instruments)}</p>
             {phone ? (
               <GapCards
                 gaps={sorted}
                 selectedId={selectedId}
                 onSelect={onSelect}
                 instruments={instruments}
+                asOf={page.as_of}
               />
             ) : (
               <GapTable
@@ -175,6 +213,7 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
                 selectedId={selectedId}
                 onSelect={onSelect}
                 instruments={instruments}
+                openOnly={effective.status === 'open'}
                 caption={`${effective.kind === 'cme' ? 'CME gaps' : 'Fair value gaps'}, ${NUMBER.format(sorted.length)} shown`}
               />
             )}
@@ -182,8 +221,9 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
               {NUMBER.format(page.gaps.length)} gaps
               {page.has_more &&
                 ` (newest ${NUMBER.format(page.gaps.length)} of ${NUMBER.format(page.total)}: narrow the filters to see older ones)`}
-              . {distancesFrom(page, instruments)} Spot ≈ uses the current basis, so it is
-              approximate.
+              .
+              {effective.kind === 'cme' &&
+                ' A spot price (≈) is the CME price less the present difference between the two markets, so it is approximate.'}
             </p>
           </div>
         )}

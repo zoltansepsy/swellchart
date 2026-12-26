@@ -28,7 +28,7 @@ export function KindBadge({ gap }: { gap: Gap }) {
       {gap.direction && (
         <>
           <span aria-hidden>{DIRECTION_ARROW[gap.direction]}</span>
-          <span className="sr-only">{directionWord(gap.direction)}</span>
+          <span className="text-xs text-muted-foreground">{directionWord(gap.direction)}</span>
         </>
       )}
     </span>
@@ -49,16 +49,18 @@ export function StatusLabel({ gap }: { gap: Pick<Gap, 'status' | 'tracked'> }) {
 }
 
 /** The fill share as text and a small decorative bar. */
-export function FillCell({ gap }: { gap: Gap }) {
+export function FillCell({ gap, bar = true }: { gap: Gap; bar?: boolean }) {
   if (!gap.tracked) return <span className="text-muted-foreground">—</span>
   return (
     <span className="inline-flex items-center justify-end gap-2">
-      <span aria-hidden className="h-1.5 w-8 overflow-hidden rounded-full bg-muted">
-        <span
-          className="block h-full bg-gap-cme"
-          style={{ width: `${Math.round(gap.fill_pct * 100)}%` }}
-        />
-      </span>
+      {bar && (
+        <span aria-hidden className="h-1.5 w-8 overflow-hidden rounded-full bg-muted">
+          <span
+            className="block h-full bg-gap-cme"
+            style={{ width: `${Math.round(gap.fill_pct * 100)}%` }}
+          />
+        </span>
+      )}
       <span>{formatFillPct(gap.fill_pct)}</span>
     </span>
   )

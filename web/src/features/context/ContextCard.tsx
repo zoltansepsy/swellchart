@@ -1,3 +1,4 @@
+import { Hint } from '@/components/Hint'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useReleaseNow } from '@/features/context/api'
 import { AboutReadings, MarketRows } from '@/features/context/MarketRows'
@@ -8,7 +9,9 @@ import {
   RELEASE_NAMES,
   releaseTime,
   whenText,
+  zoneName,
 } from '@/features/context/releases'
+import { label } from '@/features/help/terms'
 import type { Releases } from '@/lib/releases'
 import { cn } from '@/lib/utils'
 
@@ -20,17 +23,24 @@ function NextRelease({ data, now }: { data: Releases; now: number }) {
   const others = next.filter((r) => r.event !== main.event)
   return (
     <div className="flex flex-col gap-0.5">
-      <p className="text-xs text-muted-foreground">Next release</p>
+      <p className="text-xs text-muted-foreground">
+        <Hint term="release">Next release</Hint>
+      </p>
       <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
         <span className="font-medium">{RELEASE_NAMES[main.event]}</span>
         <span className={cn(due && 'text-warning')}>{whenText(main, now)}</span>
-        <span className="price text-xs text-muted-foreground">{releaseTime(main, now)}</span>
+        <span className="price text-xs text-muted-foreground">
+          {releaseTime(main, now)} {zoneName(main.ts)}
+        </span>
       </p>
       {others.length > 0 && (
         <ul className="text-xs text-muted-foreground">
           {others.map((r) => (
             <li key={r.event}>
-              {RELEASE_NAMES[r.event]} <span className="price">{releaseTime(r, now)}</span>
+              {RELEASE_NAMES[r.event]}{' '}
+              <span className="price">
+                {releaseTime(r, now)} {zoneName(r.ts)}
+              </span>
             </li>
           ))}
         </ul>
@@ -70,11 +80,13 @@ function ReleaseRow() {
 export function ContextCard() {
   return (
     <section
-      aria-label="Context"
+      aria-label={label('market-mood')}
       data-context-card
-      className="flex flex-col gap-1 border-b p-2 last:border-b-0"
+      className="flex flex-col gap-1 border-b px-2 py-3 last:border-b-0"
     >
-      <h2 className="px-1 text-xs text-muted-foreground">Context</h2>
+      <h2 className="px-1 text-xs text-muted-foreground">
+        <Hint term="market-mood">{label('market-mood')}</Hint>
+      </h2>
       <div className="flex flex-col gap-1.5 px-1">
         <div className="flex items-center gap-1">
           <p className="text-xs text-muted-foreground">Context, not a signal.</p>

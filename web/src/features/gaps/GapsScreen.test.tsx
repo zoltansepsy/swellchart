@@ -77,7 +77,7 @@ describe('the drawer ledger', () => {
       </Providers>,
     )
     await userEvent.click(await screen.findByRole('combobox', { name: 'Market' }))
-    await userEvent.click(await screen.findByRole('option', { name: 'ES' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'S&P 500' }))
     await waitFor(() =>
       expect(
         calls.some(
@@ -130,7 +130,7 @@ describe('GapsScreen ledger', () => {
     const table = await screen.findByRole('table')
     const expected = filterLedger(ledgerGaps(), DEFAULT_LEDGER, false).length
     expect(within(table).getAllByRole('row')).toHaveLength(expected + 1)
-    expect(screen.getByText(/gaps\. Distances from each market/)).toBeInTheDocument()
+    expect(screen.getByText(/measured from the last 1-minute price/)).toBeInTheDocument()
   })
 
   it('gives the price time of a market with late data', async () => {
@@ -152,7 +152,7 @@ describe('GapsScreen ledger', () => {
     })
     expect(
       await screen.findByText(
-        /last 1m close\. BTC: 1 Dec \d\d:02, as its data arrives about 8 h late\. Spot/,
+        /the CME price\)\. Bitcoin: as of 1 Dec \d\d:02, as its data arrives about 8 h late\./,
       ),
     ).toBeInTheDocument()
   })
@@ -184,16 +184,16 @@ describe('GapsScreen ledger', () => {
     expect(useLedger.getState().minor).toBe(false)
   })
 
-  it('switches to FVGs', async () => {
+  it('switches to fair value gaps', async () => {
     const fvgFilters = { ...DEFAULT_LEDGER, kind: 'fvg' as const }
     const calls = fakeApi({
       [`GET ${pathFor(fvgFilters)}`]: [200, gapPage(ledgerGaps().filter((g) => g.kind === 'fvg'))],
     })
     renderScreen()
-    await userEvent.click(await screen.findByRole('radio', { name: 'FVGs' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Fair value gaps' }))
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0]!.path).toContain('kind=fvg')
-    expect(await screen.findByText('FVG 1h')).toBeInTheDocument()
+    expect(await screen.findByText('1h candles')).toBeInTheDocument()
   })
 
   it('shows a skeleton while loading', async () => {
@@ -256,10 +256,10 @@ describe('GapsScreen ledger', () => {
     expect(screen.getByRole('button', { name: 'Descending' })).toBeInTheDocument()
   })
 
-  it('opens Statistics from ?tab=stats', async () => {
+  it('opens the statistics from ?tab=stats', async () => {
     renderScreen((c) => seedGapQueries(c), '/gaps?tab=stats')
     expect(
-      await screen.findByRole('tab', { name: 'Statistics', selected: true }),
+      await screen.findByRole('tab', { name: 'How often they fill', selected: true }),
     ).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Seed list check' })).toBeInTheDocument()
   })

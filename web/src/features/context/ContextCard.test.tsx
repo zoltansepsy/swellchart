@@ -22,7 +22,7 @@ const show = (data: Releases) =>
 describe('ContextCard', () => {
   it('names the next release and the next date of the other two', () => {
     show(quietReleases)
-    const card = screen.getByRole('region', { name: 'Context' })
+    const card = screen.getByRole('region', { name: 'Market mood' })
     expect(card).toHaveTextContent('Context, not a signal.')
     expect(card).toHaveTextContent(/Next releaseUS jobs report\s*in 17 days/)
     expect(card).toHaveTextContent(/CPI .*Fed statement /)

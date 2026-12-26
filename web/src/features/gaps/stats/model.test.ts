@@ -31,7 +31,12 @@ describe('populationsFor', () => {
   it('has one per FVG timeframe for an FVG instrument', () => {
     const ps = populationsFor('BTCUSDT@binance-spot', markets)
     expect(ps.map((p) => p.id)).toEqual(['fvg-15m', 'fvg-1h', 'fvg-4h', 'fvg-1d'])
-    expect(ps[1]).toMatchObject({ kind: 'fvg', tier: 'minor', tf: '1h', label: 'FVGs on 1h' })
+    expect(ps[1]).toMatchObject({
+      kind: 'fvg',
+      tier: 'minor',
+      tf: '1h',
+      label: 'Fair value gaps, 1h candles',
+    })
   })
 })
 
@@ -60,7 +65,7 @@ describe('buildSeries', () => {
     const [s, ...rest] = buildSeries(fixtureStats('none'), session, 'none')
     expect(rest).toEqual([])
     expect(s).toMatchObject({
-      label: 'Weekend & holiday gaps',
+      label: 'Weekend and holiday gaps',
       style: { tone: 'gap-cme', opacity: 1 },
     })
   })

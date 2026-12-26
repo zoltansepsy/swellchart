@@ -1,4 +1,5 @@
 import { kindLabel, marketLabel } from '@/features/gaps/format'
+import { plainName } from '@/features/instruments/instruments'
 import type { GapMarkets } from '@/features/gaps/settings'
 import type { Timeframe } from '@/lib/contract'
 import type { Gap, GapQuery } from '@/lib/gaps'
@@ -114,7 +115,8 @@ export function marketOptions(
     { value: 'all', label: 'All markets' },
     ...keys.map((key) => {
       const { symbol, venue } = marketLabel(key, instruments)
-      return { value: key, label: kind === 'fvg' && venue ? `${symbol} · ${venue}` : symbol }
+      const name = plainName(symbol)
+      return { value: key, label: kind === 'fvg' && venue ? `${name}, ${venue}` : name }
     }),
   ]
 }

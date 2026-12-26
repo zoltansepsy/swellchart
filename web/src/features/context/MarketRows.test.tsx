@@ -29,11 +29,11 @@ const row = (name: string) => screen.getByRole('group', { name })
 describe('market rows', () => {
   it('show value, word, history and what is counted', () => {
     show(quietMarketContext)
-    const crowd = row('BTC long/short accounts · Binance')
+    const crowd = row('Long to short accounts')
     expect(crowd).toHaveTextContent('1.24')
     expect(crowd).toHaveTextContent('Normal')
     expect(crowd).toHaveTextContent(/30 days: from .* average 1\.24/)
-    expect(row('BTC implied volatility · Deribit')).toHaveTextContent('51.3')
+    expect(row('Expected swings')).toHaveTextContent('51.3')
   })
 
   it('keep what is counted behind one button', async () => {
@@ -62,20 +62,18 @@ describe('market rows', () => {
 
   it('mark words with the warning colour only', () => {
     show(markedMarketContext)
-    expect(within(row('BTC long/short accounts · Binance')).getByText('Crowded long')).toHaveClass(
+    expect(within(row('Long to short accounts')).getByText('Crowded long')).toHaveClass(
       'text-warning',
     )
-    expect(within(row('BTC implied volatility · Deribit')).getByText('Tense')).toHaveClass(
-      'text-warning',
-    )
+    expect(within(row('Expected swings')).getByText('Tense')).toHaveClass('text-warning')
   })
 
   it('say that an exchange refuses, and what an admin can do', () => {
     show(refusedMarketContext)
-    expect(row('BTC long/short accounts · Binance')).toHaveTextContent(
+    expect(row('Long to short accounts')).toHaveTextContent(
       'Binance refuses this server. An admin can choose the other source in Settings.',
     )
-    expect(row('BTC implied volatility · Deribit')).toHaveTextContent('not up to date')
+    expect(row('Expected swings')).toHaveTextContent('not up to date')
   })
 
   it('show their place while loading', () => {

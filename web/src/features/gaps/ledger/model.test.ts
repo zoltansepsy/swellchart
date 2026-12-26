@@ -132,11 +132,11 @@ describe('marketOptions and isDefaultLedger', () => {
   it('lists all markets first, then the kind markets', () => {
     expect(marketOptions('cme', markets, instruments).map((o) => o.label)).toEqual([
       'All markets',
-      'BTC',
-      'ES',
-      'NQ',
-      'GC',
-      'CL',
+      'Bitcoin',
+      'S&P 500',
+      'Nasdaq',
+      'Gold',
+      'Oil',
     ])
     expect(marketOptions('fvg', markets, instruments).map((o) => o.value)).toEqual([
       'all',

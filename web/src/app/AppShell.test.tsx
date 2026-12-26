@@ -86,7 +86,7 @@ describe('AppShell on desktop', () => {
     await screen.findByRole('heading', { name: 'No gaps yet' })
     expect(useUi.getState().instrument).toBe('BTCUSDT@binance-spot')
     const list = screen.getByRole('list', { name: 'Watchlist' })
-    await userEvent.click(within(list).getByRole('button', { name: /^ESCME/ }))
+    await userEvent.click(within(list).getByRole('button', { name: /^S&P 500 futures/ }))
     expect(useUi.getState().instrument).toBe('ES@cme-continuous')
   })
 
@@ -212,7 +212,7 @@ describe('AppShell on a phone', () => {
     await screen.findByRole('heading', { name: 'No gaps yet' })
     await userEvent.click(screen.getByRole('button', { name: /BTCUSDT · Binance spot · 1d/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Market' })
-    await userEvent.click(within(dialog).getByRole('button', { name: /^ESCME/ }))
+    await userEvent.click(within(dialog).getByRole('button', { name: /^S&P 500 futures/ }))
     expect(useUi.getState().instrument).toBe('ES@cme-continuous')
     expect(useUi.getState().marketSheetOpen).toBe(false)
   })

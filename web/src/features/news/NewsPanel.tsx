@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 
+import { Hint } from '@/components/Hint'
 import { Button } from '@/components/ui/button'
+import { label } from '@/features/help/terms'
 import { useNews } from '@/features/news/api'
 import { NewsFilters } from '@/features/news/NewsFilters'
 import { NewsList } from '@/features/news/NewsList'
@@ -19,6 +21,9 @@ export function NewsPanel() {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <NewsFilters filter={filter} onChange={setFilter} />
         <p className="text-sm text-muted-foreground">Context, not a signal.</p>
+        <p className="text-xs text-muted-foreground">
+          “{label('received')}” is when this app got the headline. <Hint term="received" bare />
+        </p>
         <Button asChild variant="ghost" size="sm" className="ml-auto">
           <Link to="/news">Open the News screen</Link>
         </Button>

@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useId } from 'react'
 
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/IconButton'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -20,17 +20,21 @@ import {
   type LedgerSort,
 } from '@/features/gaps/ledger/model'
 import { useLedger } from '@/features/gaps/ledger/store'
+import { label } from '@/features/help/terms'
 import type { Timeframe } from '@/lib/contract'
 import type { Instrument } from '@/lib/market'
 
-const SORT_COLUMNS: { value: LedgerColumn; label: string }[] = [
-  { value: 'date', label: 'Date' },
-  { value: 'distance', label: 'Distance' },
-  { value: 'fill', label: 'Fill %' },
-  { value: 'age', label: 'Age' },
-  { value: 'market', label: 'Market' },
-  { value: 'level', label: 'Level' },
-]
+function sortColumns(kind: Filters['kind'], status: Filters['status']) {
+  const columns: { value: LedgerColumn; label: string }[] = [
+    { value: 'date', label: 'Date' },
+    { value: 'distance', label: label('away') },
+    { value: 'fill', label: label('filled') },
+    { value: 'age', label: status === 'open' ? label('gap-age') : 'Appeared' },
+    { value: 'market', label: 'Market' },
+    { value: 'level', label: kind === 'cme' ? `${label('fills-at')}, CME` : label('fills-at') },
+  ]
+  return columns
+}
 
 function Segmented<T extends string>({
   label,
@@ -130,7 +134,7 @@ export function LedgerFilters({
           value={filters.kind}
           options={[
             { value: 'cme', label: 'CME gaps' },
-            { value: 'fvg', label: 'FVGs' },
+            { value: 'fvg', label: 'Fair value gaps' },
           ]}
           onChange={(value) => set({ kind: value })}
         />
@@ -154,10 +158,10 @@ export function LedgerFilters({
       />
       {kind === 'fvg' && (
         <Pick
-          label="FVG timeframe"
+          label="Candle length"
           value={filters.fvgTf}
           options={[
-            { value: 'all', label: 'All timeframes' },
+            { value: 'all', label: 'All candle lengths' },
             ...FVG_TFS.filter((tf) => markets.fvgTimeframes.includes(tf)).map((tf) => ({
               value: tf,
               label: tf,
@@ -185,20 +189,19 @@ export function LedgerFilters({
           <Pick
             label="Sort by"
             value={sort.column}
-            options={SORT_COLUMNS}
+            options={sortColumns(kind, filters.status)}
             onChange={(column) => {
               // Picking a column sets its natural direction.
               if (column !== sort.column) setColumn(column as LedgerColumn)
             }}
           />
-          <Button
+          <IconButton
             variant="outline"
-            size="icon-sm"
-            aria-label={sort.dir === 'asc' ? 'Ascending' : 'Descending'}
+            label={sort.dir === 'asc' ? 'Ascending' : 'Descending'}
             onClick={() => setDir(sort.dir === 'asc' ? 'desc' : 'asc')}
           >
             {sort.dir === 'asc' ? <ArrowUp aria-hidden /> : <ArrowDown aria-hidden />}
-          </Button>
+          </IconButton>
         </div>
       )}
     </div>

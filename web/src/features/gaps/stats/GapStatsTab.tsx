@@ -28,7 +28,7 @@ import {
 } from '@/features/gaps/stats/model'
 import { Reconciliation } from '@/features/gaps/stats/Reconciliation'
 import { SurvivalChart } from '@/features/gaps/stats/SurvivalChart'
-import { useInstruments } from '@/features/instruments/instruments'
+import { plainName, useInstruments } from '@/features/instruments/instruments'
 import type { GapStats, Reconciliation as Report } from '@/lib/gaps'
 
 function untrackedNote(stats: GapStats | undefined): string | undefined {
@@ -104,7 +104,9 @@ export function GapStatsTab() {
                   const { symbol, venue } = marketLabel(key, instruments)
                   return (
                     <SelectItem key={key} value={key}>
-                      {markets.cme.includes(key) ? symbol : `${symbol} · ${venue}`}
+                      {markets.cme.includes(key)
+                        ? plainName(symbol)
+                        : `${plainName(symbol)}, ${venue}`}
                     </SelectItem>
                   )
                 })}
@@ -163,16 +165,14 @@ export function GapStatsTab() {
                   series={series.filter((s) => s.group.n > 0)}
                   height={mode === 'phone' ? 200 : 240}
                 />
-                <div className="overflow-x-auto">
-                  <FillRateTable
-                    series={series}
-                    untracked={data.untracked}
-                    trackedUntil={data.tracked_until.filter(
-                      (w) => !query.instrument || query.instrument.includes(w.instrument),
-                    )}
-                    marketName={(key) => marketLabel(key, instruments).symbol}
-                  />
-                </div>
+                <FillRateTable
+                  series={series}
+                  untracked={data.untracked}
+                  trackedUntil={data.tracked_until.filter(
+                    (w) => !query.instrument || query.instrument.includes(w.instrument),
+                  )}
+                  marketName={(key) => plainName(marketLabel(key, instruments).symbol)}
+                />
               </div>
             )
           }}

@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
 import { useState } from 'react'
 
+import { Hint } from '@/components/Hint'
 import { Button } from '@/components/ui/button'
 import {
   Table,
@@ -19,6 +20,8 @@ import {
   gapTitle,
   marketLabel,
 } from '@/features/gaps/format'
+import { label, type TermKey } from '@/features/help/terms'
+import { plainName } from '@/features/instruments/instruments'
 import { DistanceCell, FillCell, KindBadge, StatusLabel } from '@/features/gaps/ledger/parts'
 import type { LedgerColumn, LedgerKind, LedgerSort } from '@/features/gaps/ledger/model'
 import { formatPrice } from '@/lib/format'
@@ -38,26 +41,50 @@ interface Props {
   onSelect: (gap: Gap) => void
   instruments: readonly Instrument[]
   caption: string
+  /** Only open and partly filled gaps: then the age is how long each has been open. */
+  openOnly: boolean
 }
 
 interface Column {
   id: LedgerColumn
   label: string
+  term?: TermKey
   numeric?: boolean
-  cmeOnly?: boolean
 }
 
-const COLUMNS: Column[] = [
-  { id: 'market', label: 'Market' },
-  { id: 'kind', label: 'Kind' },
-  { id: 'date', label: 'Date' },
-  { id: 'level', label: 'Level', numeric: true },
-  { id: 'spot', label: 'Spot ≈', numeric: true, cmeOnly: true },
-  { id: 'distance', label: 'Distance', numeric: true },
-  { id: 'status', label: 'Status' },
-  { id: 'fill', label: 'Fill', numeric: true },
-  { id: 'age', label: 'Age', numeric: true },
-]
+function columnsFor(kind: LedgerKind, openOnly: boolean): Column[] {
+  const cme = kind === 'cme'
+  return [
+    { id: 'market', label: 'Market' },
+    { id: 'kind', label: label('gap-kind'), term: 'gap-kind' },
+    { id: 'date', label: 'Date' },
+    {
+      id: 'level',
+      label: cme ? `${label('fills-at')}, CME` : label('fills-at'),
+      term: 'fills-at',
+      numeric: true,
+    },
+    ...(cme
+      ? [
+          {
+            id: 'spot' as const,
+            label: `${label('fills-at')}, spot`,
+            term: 'approx' as const,
+            numeric: true,
+          },
+        ]
+      : []),
+    { id: 'distance', label: label('away'), term: 'away', numeric: true },
+    { id: 'status', label: 'Status' },
+    { id: 'fill', label: label('filled'), term: 'filled', numeric: true },
+    {
+      id: 'age',
+      label: openOnly ? label('gap-age') : 'Appeared',
+      term: 'gap-age',
+      numeric: true,
+    },
+  ]
+}
 
 function ariaSort(sort: LedgerSort, id: LedgerColumn) {
   if (sort.column !== id) return 'none' as const
@@ -74,9 +101,10 @@ export function GapTable({
   onSelect,
   instruments,
   caption,
+  openOnly,
 }: Props) {
   const [shown, setShown] = useState(PAGE_ROWS)
-  const columns = COLUMNS.filter((c) => kind === 'cme' || !c.cmeOnly)
+  const columns = columnsFor(kind, openOnly)
   const rows = gaps.slice(0, shown)
   const comfortable = density === 'comfortable'
   return (
@@ -90,38 +118,33 @@ export function GapTable({
                 key={c.id}
                 scope="col"
                 aria-sort={ariaSort(sort, c.id)}
-                className={cn(c.numeric && 'text-right')}
+                className={cn('px-1.5 align-bottom whitespace-normal', c.numeric && 'text-right')}
               >
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className={cn('-mx-1.5', c.numeric && 'flex-row-reverse')}
-                  // The visible label is in the name (WCAG 2.5.3): "Sort by cme level".
-                  aria-label={`Sort by ${(c.id === 'level' && kind === 'cme' ? 'CME level' : c.label).toLowerCase()}`}
-                  onClick={() => onSort(c.id)}
-                >
-                  {c.id === 'spot' ? (
-                    <abbr
-                      title="Basis-adjusted level: the CME level minus the current basis. Approximate, because the basis drifts."
-                      className="no-underline"
-                    >
-                      {c.label}
-                    </abbr>
-                  ) : c.id === 'level' && kind === 'cme' ? (
-                    'CME level'
-                  ) : (
-                    c.label
-                  )}
-                  {sort.column === c.id ? (
-                    sort.dir === 'asc' ? (
-                      <ArrowUp aria-hidden />
+                <span className={cn('flex items-center gap-1', c.numeric && 'justify-end')}>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    className={cn(
+                      '-mx-1.5 h-auto min-h-6 shrink whitespace-normal',
+                      c.numeric && 'flex-row-reverse text-right',
+                    )}
+                    // The visible label is in the name (WCAG 2.5.3): "Sort by fills at, cme".
+                    aria-label={`Sort by ${c.label.toLowerCase()}`}
+                    onClick={() => onSort(c.id)}
+                  >
+                    {c.label}
+                    {sort.column === c.id ? (
+                      sort.dir === 'asc' ? (
+                        <ArrowUp aria-hidden />
+                      ) : (
+                        <ArrowDown aria-hidden />
+                      )
                     ) : (
-                      <ArrowDown aria-hidden />
-                    )
-                  ) : (
-                    <ArrowUpDown aria-hidden className="opacity-40" />
-                  )}
-                </Button>
+                      <ArrowUpDown aria-hidden className="opacity-40" />
+                    )}
+                  </Button>
+                  {c.term && <Hint term={c.term} name={c.label} bare />}
+                </span>
               </TableHead>
             ))}
           </TableRow>
@@ -138,7 +161,7 @@ export function GapTable({
                 className={cn('relative', selected && 'bg-accent hover:bg-accent')}
               >
                 <TableCell className={cn(!comfortable && 'py-1')}>
-                  {symbol}
+                  {plainName(symbol)}
                   {kind === 'fvg' && venue && (
                     <span className="ml-1 text-muted-foreground">{venue}</span>
                   )}
@@ -185,6 +208,7 @@ export function GapTable({
                 </TableCell>
                 <TableCell className={cn('price text-right', !comfortable && 'py-1')}>
                   {formatDuration(g.age_seconds)}
+                  {!openOnly && ' ago'}
                 </TableCell>
               </TableRow>
             )
