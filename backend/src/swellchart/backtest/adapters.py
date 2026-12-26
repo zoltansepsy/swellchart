@@ -8,7 +8,7 @@ import copy
 import dataclasses
 import heapq
 from bisect import bisect_right
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -214,5 +214,7 @@ class FixedUserSettings:
             raise PermissionError("a backtest run reads only its own user's settings")
         return copy.deepcopy(self._overrides)
 
-    def save_overrides(self, user_id: UUID, overrides: dict[str, Any]) -> None:
+    def change_overrides(
+        self, user_id: UUID, change: Callable[[dict[str, Any]], dict[str, Any]]
+    ) -> None:
         raise PermissionError("a backtest run never writes settings")

@@ -11,6 +11,8 @@ export interface Me {
   role: 'admin' | 'trader'
   /** True until the user replaces the one-time password their admin gave them. */
   must_change_password: boolean
+  /** When the membership was made (an ISO time). Absent from older servers. */
+  member_since?: string | null
 }
 
 export const meQueryKey = queryKeys.me

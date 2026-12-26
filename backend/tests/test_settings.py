@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import pytest
 from hypothesis import given
@@ -15,6 +16,7 @@ from swellchart.settings import (
     AnalysisSettings,
     CmeRoot,
     DataSettings,
+    SeenKey,
     UserSettings,
     WaveSettings,
 )
@@ -175,6 +177,13 @@ def test_the_web_app_has_every_setting_and_its_default() -> None:
     )
 
 
+def test_the_web_app_knows_every_seen_key() -> None:
+    path = Path(__file__).resolve().parents[2] / "web/src/lib/settings.ts"
+    listed = re.search(r"SEEN_KEYS = \[(.*?)\] as const", path.read_text(), re.DOTALL)
+    assert listed is not None
+    assert re.findall(r"'([^']+)'", listed[1]) == list(get_args(SeenKey))
+
+
 def test_guideline_weights_are_checked_against_the_guideline_names() -> None:
     with pytest.raises(ValidationError):
         AnalysisSettings.from_overrides({"waves": {"guideline_weights": {"w9_magic": 1.0}}})
@@ -295,3 +304,18 @@ def test_move_on_retrace_is_off_by_default() -> None:
     for bad in (-0.01, 0.91):
         with pytest.raises(ValidationError):
             WaveSettings(move_on_retrace=bad)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"risk": {"max_leverage": 0}},
+        {"risk": {"leverage": 5}},
+        {"display": {"theme": "dark"}},
+        {"display": {"seen": "tour"}},
+        {"display": {"seen": ["tour", "tour"]}},
+    ],
+)
+def test_anything_else_stored_wrong_is_still_an_error(stored: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        UserSettings.from_overrides(stored)

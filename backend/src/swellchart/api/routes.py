@@ -6,6 +6,7 @@ Members, settings and data endpoints; each module's own endpoints are in its own
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -23,7 +24,7 @@ from swellchart.db import (
     get_user_settings_store,
 )
 from swellchart.env import get_env
-from swellchart.settings import AnalysisSettings, UserSettings, merge_overrides
+from swellchart.settings import AnalysisSettings, UserSettings
 from swellchart.users import (
     AuthAdmin,
     Member,
@@ -61,7 +62,7 @@ def _apply[S: (AnalysisSettings, UserSettings)](
     model: type[S], stored: dict[str, Any], changes: dict[str, Any]
 ) -> S:
     try:
-        return model.from_overrides(merge_overrides(stored, changes))
+        return model.changed(stored, changes)
     except ValidationError as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -116,9 +117,15 @@ class MemberOut(BaseModel):
         )
 
 
+class MeOut(MemberOut):
+    """The signed-in member's own account. An admin's list of members does not carry the date."""
+
+    member_since: datetime | None
+
+
 @router.get("/me", tags=["users"])
-def read_me(member: SignedInDep) -> MemberOut:
-    return MemberOut.of(member)
+def read_me(member: SignedInDep) -> MeOut:
+    return MeOut(**MemberOut.of(member).model_dump(), member_since=member.member_since)
 
 
 @router.post("/me/password-changed", status_code=status.HTTP_204_NO_CONTENT, tags=["users"])
@@ -154,9 +161,15 @@ def update_settings(
     Only values that differ from the defaults are stored, so a default the user never changed
     follows the code when it is retuned.
     """
-    settings = _apply(UserSettings, store.load_overrides(member.user_id), changes)
-    store.save_overrides(member.user_id, settings.model_dump(mode="json", exclude_defaults=True))
-    return settings
+    saved: list[UserSettings] = []
+
+    def change(stored: dict[str, Any]) -> dict[str, Any]:
+        settings = _apply(UserSettings, stored, changes)
+        saved.append(settings)
+        return settings.model_dump(mode="json", exclude_defaults=True)
+
+    store.change_overrides(member.user_id, change)
+    return saved[0]
 
 
 @router.get("/analysis-settings", tags=["settings"])

@@ -16,7 +16,7 @@ from __future__ import annotations
 import itertools
 import re
 from functools import cache
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -284,8 +284,44 @@ class AlertSettings(_Section):
         return value
 
 
+# What a member has been shown once: the tour, the offer of the Simple view, the first-visit hint of
+# each screen (#132). A stored key that is not listed here (written by a newer version) is ignored;
+# a change that names one is refused.
+SeenKey = Literal[
+    "tour",
+    "view-offer",
+    "screen-counts",
+    "screen-count",
+    "screen-plans",
+    "screen-gaps",
+    "screen-news",
+    "screen-road-maps",
+    "screen-backtests",
+    "screen-bybit",
+    "screen-copilot",
+    "pro",
+]
+
+
+ViewName = Literal["simple", "pro"]
+
+
 class DisplaySettings(_Section):
     show_minor_gaps: bool = False
+    # The Simple or the Pro view (#132). None: not chosen, the web app decides.
+    view: ViewName | None = None
+    seen: list[SeenKey] = Field(default_factory=list, max_length=len(get_args(SeenKey)))
+
+    @field_validator("seen")
+    @classmethod
+    def _no_doubles(cls, value: list[SeenKey]) -> list[SeenKey]:
+        if len(set(value)) != len(value):
+            raise ValueError("seen holds a key twice")
+        return value
+
+
+# Personal settings that only change what a member sees: no run or calculation keeps them.
+INTERFACE_ONLY: dict[str, set[str]] = {"display": {"view", "seen"}}
 
 
 # The CME products the app knows (`swellchart.data.cme.CME_PRODUCTS`; a test keeps them equal).
@@ -427,7 +463,18 @@ class _Root(_Section):
     @classmethod
     def from_overrides(cls, overrides: dict[str, Any] | None) -> Self:
         """Merge the stored overrides over the defaults."""
-        return cls.model_validate(merge_overrides(cls().model_dump(), overrides or {}))
+        return cls.changed(overrides or {}, {})
+
+    @classmethod
+    def changed(cls, stored: dict[str, Any], changes: dict[str, Any]) -> Self:
+        """The settings after `changes` to the stored overrides; changes are checked strictly."""
+        overrides = merge_overrides(cls.readable(stored), changes)
+        return cls.model_validate(merge_overrides(cls().model_dump(), overrides))
+
+    @classmethod
+    def readable(cls, stored: dict[str, Any]) -> dict[str, Any]:
+        """The stored overrides, without what this version may ignore."""
+        return stored
 
 
 class AnalysisSettings(_Root):
@@ -449,6 +496,20 @@ class UserSettings(_Root):
     risk: RiskSettings = Field(default_factory=RiskSettings)
     alerts: AlertSettings = Field(default_factory=AlertSettings)
     display: DisplaySettings = Field(default_factory=DisplaySettings)
+
+    @classmethod
+    def readable(cls, stored: dict[str, Any]) -> dict[str, Any]:
+        """An unknown view or `seen` key, which a newer version wrote, must not stop the member's
+        plans and alerts: it is read as not chosen or not seen. Everything else stays as stored."""
+        display = stored.get("display")
+        if not isinstance(display, dict):
+            return stored
+        display = dict(display)
+        if display.get("view") not in (None, *get_args(ViewName)):
+            del display["view"]
+        if isinstance(display.get("seen"), list):
+            display["seen"] = [key for key in display["seen"] if key in get_args(SeenKey)]
+        return {**stored, "display": display}
 
 
 def merge_overrides(base: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:

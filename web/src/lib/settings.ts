@@ -63,8 +63,31 @@ export interface AlertSettings {
   news_per_hour: number
 }
 
+export type ViewName = 'simple' | 'pro'
+
+/** What a member can have been shown once. Kept equal to `SeenKey` in settings.py by a test. */
+export const SEEN_KEYS = [
+  'tour',
+  'view-offer',
+  'screen-counts',
+  'screen-count',
+  'screen-plans',
+  'screen-gaps',
+  'screen-news',
+  'screen-road-maps',
+  'screen-backtests',
+  'screen-bybit',
+  'screen-copilot',
+  'pro',
+] as const
+export type SeenKey = (typeof SEEN_KEYS)[number]
+
 export interface DisplaySettings {
   show_minor_gaps: boolean
+  /** Null: not chosen. Absent from older servers. */
+  view?: ViewName | null
+  /** Absent from older servers. */
+  seen?: SeenKey[]
 }
 
 export interface UserSettings {
@@ -192,3 +215,25 @@ export const getAnalysisSettings = () => api<AnalysisSettings>('/analysis-settin
 export const getAnalysisDefaults = () => api<AnalysisSettings>('/analysis-settings/defaults')
 export const putAnalysisSettings = (change: SettingsChange) =>
   put<AnalysisSettings>('/analysis-settings', change)
+
+/** The stored view, or null when none is stored (not chosen, still loading or an older server). */
+export const storedView = (settings: UserSettings | undefined): ViewName | null =>
+  settings?.display.view ?? null
+
+export const storedSeen = (settings: UserSettings | undefined): SeenKey[] =>
+  settings?.display.seen ?? []
+
+/**
+ * Saves the view or what was seen. Null when the server refuses it with a 422, as an older one
+ * does: the value is then not stored, and the caller keeps its own copy.
+ */
+export async function putInterfaceSettings(
+  change: Pick<DisplaySettings, 'view' | 'seen'>,
+): Promise<UserSettings | null> {
+  try {
+    return await putUserSettings({ display: { ...change } })
+  } catch (error) {
+    if (validationIssues(error)) return null
+    throw error
+  }
+}
