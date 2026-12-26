@@ -1,0 +1,99 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ChartMarks, HOVER_DELAY } from '@/features/chart/overlays/ChartMarks'
+import { useChartList } from '@/features/chart/overlays/chartListStore'
+import { ChartContext } from '@/features/chart/overlays/context'
+import type { MarkSource } from '@/features/chart/overlays/marks'
+import { fixtureBars } from '@/test/candles'
+import { resetStores } from '@/test/fixtures'
+import { Providers } from '@/test/Providers'
+import { realChart, stubCanvas } from '@/test/realChart'
+
+beforeAll(async () => {
+  // Both load on first use; loaded here, so that no test waits for them.
+  await import('@/features/chart/overlays/ChartHint')
+  await import('@/features/chart/overlays/ChartList')
+})
+
+let cleanup = () => {}
+beforeEach(() => {
+  resetStores()
+  stubCanvas()
+})
+afterEach(() => {
+  cleanup()
+  cleanup = () => {}
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+const gap: MarkSource = {
+  group: 'Gaps',
+  card: (id) => (id === 'gap:1' ? { name: 'CME gap 17 Dec', lines: ['49% filled'] } : null),
+  list: () => [{ id: 'gap:1', price: 100 }],
+}
+
+function mount() {
+  const chart = realChart('1h', fixtureBars({ count: 100, tf: '1h' }))
+  chart.context.marks.set('gaps', gap)
+  const view = render(
+    <Providers>
+      <ChartContext value={chart.context}>
+        <ChartMarks />
+      </ChartContext>
+    </Providers>,
+  )
+  cleanup = () => {
+    view.unmount()
+    chart.destroy()
+  }
+  const hover = (id: string | null) =>
+    act(() => chart.store.setState({ hovered: id === null ? null : { id, x: 50, y: 60 } }))
+  return { chart, hover }
+}
+
+describe('ChartMarks', () => {
+  it('opens the card of the mark the pointer rests on, and closes it when it leaves', async () => {
+    const { hover } = mount()
+    vi.useFakeTimers()
+    hover('gap:1')
+    expect(screen.queryByTestId('chart-hint')).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(HOVER_DELAY))
+    expect(screen.getByTestId('chart-hint')).toHaveTextContent('CME gap 17 Dec49% filled')
+    hover(null)
+    expect(screen.queryByTestId('chart-hint')).toBeNull()
+  })
+
+  it('has no card for a mark no layer knows', async () => {
+    const { hover } = mount()
+    vi.useFakeTimers()
+    hover('other:1')
+    await act(() => vi.advanceTimersByTimeAsync(HOVER_DELAY))
+    expect(screen.queryByTestId('chart-hint')).toBeNull()
+  })
+
+  it('lists what is on the chart, by button and when asked from Layers', async () => {
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: 'What is on the chart now' }))
+    const list = await screen.findByRole('dialog', { name: 'What is on the chart now' })
+    expect(list).toHaveTextContent('Gaps')
+    expect(list).toHaveTextContent('CME gap 17 Dec')
+    expect(list).toHaveTextContent('Level 100.00')
+    fireEvent.keyDown(list, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    act(() => useChartList.getState().ask())
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('says how many labels had no room, and opens the list from there', async () => {
+    const { chart } = mount()
+    const { labels } = chart.controller
+    vi.spyOn(labels, 'moreBox', 'get').mockReturnValue({ x: 8, y: 500, w: 90, h: 20 })
+    // The layout reports what it dropped; here it is told.
+    const lost = ['a', 'b'].map((id) => ({ id }))
+    await act(async () => (labels as unknown as { report: (l: unknown) => void }).report(lost))
+    fireEvent.click(await screen.findByRole('button', { name: '+2 more labels' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('CME gap 17 Dec')
+  })
+})
