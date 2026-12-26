@@ -19,12 +19,12 @@ vi.mock('@/features/chart/controller', () => ({
     candles = {}
     readoutSlots = registry
     summaryLines = registry
-    tags = {}
     act = act
     configure() {}
     setHasOlder() {}
     setPanes() {}
     setLogScale() {}
+    labels = { setQuiet() {} }
     setData() {}
     applyColors() {}
     reapplyFont() {}

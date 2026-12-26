@@ -6,7 +6,7 @@ import type { Registry } from '@/features/chart/overlays/registry'
 
 import type { ChartColors } from '@/features/chart/colors'
 import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
-import type { PriceTag, ReadoutProvider, ReadoutSlot } from '@/features/chart/overlays/types'
+import type { ReadoutProvider, ReadoutSlot } from '@/features/chart/overlays/types'
 
 export function useChart(): ChartContextValue {
   const value = useContext(ChartContext)
@@ -66,15 +66,6 @@ export function useReadoutSlot(slot: ReadoutSlot, provider: ReadoutProvider) {
     readoutSlots.set(key, { slot, provider: (price) => ref.current(price) })
     return () => readoutSlots.delete(key)
   }, [readoutSlots, slot, owner])
-}
-
-/** Shows price-scale tags while mounted; `owner` names the overlay. */
-export function usePriceTags(owner: string, tags: readonly PriceTag[]) {
-  const { tags: layer } = useChart()
-  useEffect(() => {
-    layer.set(owner, tags)
-    return () => layer.clear(owner)
-  }, [layer, owner, tags])
 }
 
 /** Shows level labels while mounted; `owner` names the overlay. Memoise the array. */

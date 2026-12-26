@@ -27,7 +27,6 @@ import type { ChartAction } from '@/features/chart/keyboard'
 import { logicalToX } from '@/features/chart/logicalToX'
 import { LabelLayer } from '@/features/chart/overlays/labels/LabelLayer'
 import { PaneTitlePrimitive } from '@/features/chart/overlays/PaneTitlePrimitive'
-import { PriceTagLayer } from '@/features/chart/overlays/priceTags'
 import type { MarkSource } from '@/features/chart/overlays/marks'
 import { createRegistry, type Registry } from '@/features/chart/overlays/registry'
 import type { ReadoutEntry } from '@/features/chart/overlays/types'
@@ -92,7 +91,6 @@ export class ChartController {
   readonly readoutSlots: Registry<string, ReadoutEntry> = createRegistry()
   readonly summaryLines: Registry<string, string> = createRegistry()
   readonly marks: Registry<string, MarkSource> = createRegistry()
-  readonly tags: PriceTagLayer
   /** All labels of the price pane, placed together so that no two texts touch. */
   readonly labels: LabelLayer
 
@@ -267,15 +265,6 @@ export class ChartController {
     })
     this.applyPaneVisibility()
 
-    this.tags = new PriceTagLayer(
-      () => this.colors,
-      () => {
-        const format = priceFormatter(this.config.decimals)
-        return (price) => format.format(price)
-      },
-      () => this.feed.data().at(-1)?.close ?? null,
-    )
-    this.candles.attachPrimitive(this.tags)
     // Attaches itself when a layer first asks for a label.
     this.labels = new LabelLayer({
       chart: this.chart,
@@ -347,7 +336,6 @@ export class ChartController {
       for (const s of [this.macdHist, this.macdLine, this.signalLine]) {
         s.applyOptions({ priceFormat: this.macdFormat() })
       }
-      this.tags.invalidate()
       this.labels.invalidate()
     }
     if (config.timeframe !== old.timeframe) {
@@ -391,7 +379,6 @@ export class ChartController {
     this.macdLine.applyOptions({ color: colors.indicator })
     this.signalLine.applyOptions({ color: colors.indicatorSignal })
     for (const title of this.titles) title.applyColors(colors)
-    this.tags.invalidate()
     this.labels.invalidate()
     // Per-item colours depend on the theme.
     if (this.hasData) {

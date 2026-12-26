@@ -75,6 +75,7 @@ export function ChartCellView({
       live={live}
       panes={panes}
       logScale={logScale}
+      quiet={!main}
       feedStale={feedStale}
       replay={replay ? { label: replayLabel(replay.time, replay.stepTf) } : undefined}
       legendExtra={[{ owner: 'cell', node: badges }]}

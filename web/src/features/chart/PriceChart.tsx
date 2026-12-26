@@ -38,6 +38,8 @@ export interface PriceChartProps {
   liveLabel: string
   /** A logarithmic price scale. */
   logScale?: boolean
+  /** A side chart of the grid: boxes on the axis and wave numbers only, no names. */
+  quiet?: boolean
   /** Overlays and the legend: rendered once the chart exists. */
   children?: ReactNode
 }
@@ -57,6 +59,7 @@ export function PriceChart({
   panes,
   liveLabel,
   logScale = false,
+  quiet = false,
   children,
 }: PriceChartProps) {
   const host = useRef<HTMLDivElement>(null)
@@ -124,6 +127,7 @@ export function PriceChart({
   useEffect(() => controller?.setHasOlder(candles.hasOlder), [controller, candles.hasOlder])
   useEffect(() => controller?.setPanes(panes), [controller, panes])
   useEffect(() => controller?.setLogScale(logScale), [controller, logScale])
+  useEffect(() => controller?.labels.setQuiet(quiet), [controller, quiet])
 
   useEffect(() => {
     if (!controller) return
@@ -158,7 +162,6 @@ export function PriceChart({
             readoutSlots: controller.readoutSlots,
             summaryLines: controller.summaryLines,
             marks: controller.marks,
-            tags: controller.tags,
             timeToX: (time) => controller.timeToX(time),
           }
         : null,

@@ -24,6 +24,8 @@ interface ChartViewProps {
   panes: Record<ChartPane, boolean>
   feedStale: boolean
   logScale?: boolean
+  /** A side chart of the grid: no names at its levels. */
+  quiet?: boolean
   /** Overlays (gaps, scenarios, plan levels): children of the chart, with `useChart`. */
   overlays?: ReactNode
   /**
@@ -50,6 +52,7 @@ export function ChartView({
   panes,
   feedStale,
   logScale,
+  quiet,
   overlays,
   legendExtra,
   replay,
@@ -79,6 +82,7 @@ export function ChartView({
         panes={panes}
         liveLabel={liveLabel}
         logScale={logScale}
+        quiet={quiet}
       >
         <ChartLegend
           name={name}
