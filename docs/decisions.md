@@ -7,7 +7,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 
 - **One layout for all chart labels** (`features/chart/overlays/labels`): a layer only asks for labels; pure functions place
   them, one primitive draws them. Screenshots accept text on text once it is a baseline, and each layer placing its own texts
-  cannot prevent it. No layer of the app uses it yet: the new look waits for the owner's approval.
+  cannot prevent it. Every layer of the price pane uses it; the owner approved the look on 2026-12-26.
 - **The axis numbers are blanked through the candle series' `tickmarksFormatter`,** not `localization.tickmarksPriceFormatter`
   as the plan said: the latter also formats the scales of volume, RSI and MACD, which have no boxes.
 - **A spot's leader point is a function** (`leader?: () => Point | null`): a fixed point would be stale after a pan.
@@ -19,6 +19,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
   80 px hold two stops and two liquidations; the library cannot set a least height for one pane, so none is set.
 - **Levels of different positions never share a label** (`group`), and "…, 2 orders" is opt-in (`fold`), for take
   profits only: a stop or a liquidation that disappears into another one hides a price that matters.
+- **A release's dot and a news count may lie over candles** (`shortOver`), names never: otherwise a release or its
+  news could not be reached where the price runs low in the pane.
+- **News marks are at least 64 px apart** (28 before), so that "31 news" does not touch the next one. "News marks start
+  here" is now said in the news card.
+- **The hover cards became one** (`ChartHint`), fed by what each layer says about its marks (`useMarks`).
+- **Not done:** the top number of a lower pane's scale can still sit at the pane's edge, and the crosshair's date can
+  lie on the time scale's names while pointing.
 - **The candle series' `formatter` is replaced while there are labels,** not only the tick formatter: the library sizes
   the axis from it, so decimals there made the phone's axis 92 px wide. The crosshair's axis label is whole too.
 - **The column and the pills are plain rectangles and paths only where round** (wave pills): a rounded path per box

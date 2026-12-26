@@ -21,7 +21,7 @@ with `useMemo`), which also detaches it on unmount and passes colour changes to 
 ## Adding an overlay (the steps)
 
 1. Write the primitive class (see `ZonePrimitive.ts`): `attached`, `detached`, `updateAllViews`,
-   `paneViews` (and `priceAxisViews` for scale tags).
+   `paneViews` (a layer draws no text of its own: see Labels).
 2. Take colours only from `ChartColors` (`colors.tone('target', 0.12)`), never hard-coded, so both
    themes and the colour-blind palette work. Add a tone to `types.ts` and `colors.ts` only for a
    new token.
@@ -33,9 +33,9 @@ with `useMemo`), which also detaches it on unmount and passes colour changes to 
      current price). Providers are kept per caller (slot and owner), so a CME-gap overlay and an FVG
      overlay can both fill `'gap'`: the readout shows the nearest level, and unmounting one removes
      only its own provider.
-   - `usePriceTags(owner, tags)`: price-scale tags. Priorities: invalidation 40, nearest gap 30,
-     targets 20 and 19, plan levels 10. The layer merges equal prices, keeps only as many tags as
-     fit, and Lightweight Charts' `alignLabels` stacks the rest around the current price.
+   - `useLevels(owner, levels)` and `useSpots(owner, spots)`: every name on the price pane (Labels below).
+   - `useMarks(owner, source)`: what its marks are, for the card under the pointer and the list "What is on the
+     chart now". A mark is known by its hit id.
    - `useSummaryLine(key, text)`: a sentence for the screen-reader summary.
 5. Pass the component as `overlays` to `ChartView`, or render it inside `PriceChart`.
 6. Add it to a story (`WithOverlays` in `ChartView.stories.tsx`) in both themes.
@@ -44,8 +44,7 @@ with `useMemo`), which also detaches it on unmount and passes colour changes to 
 
 `labels/` places every text of the price pane so that no two touch: `types.ts` (what a layer asks for), `layout.ts`
 (pure functions: no DOM, no chart), `LabelLayer.ts` (one primitive that draws the result, `controller.labels`).
-**No layer of the app uses it yet** (stories `Chart/Label layer`); until then layers still draw their own texts and
-price tags.
+No layer calls `fillText` itself (pane titles aside).
 
 - `useLevels(owner, levels)`: a price with a name, in a column against the axis, with a box on the axis. 20 px high and
   3 px apart, always in price order, pushed apart around their mean, with a leader line when moved. Lower `rank` is
@@ -63,6 +62,10 @@ price tags.
   first places are within 20 px.
 - **Owner names are per component.** A second call with the same name replaces the first one's labels, and whichever
   unmounts removes both.
+- **Spots.** `places` and `leader` are called again when the view changed, so they read the chart's coordinates each
+  time. No place at all (`[]`) means off the pane, which is not counted as dropped. `shortOver` lets a short form that
+  is a mark, not a name, lie over candles.
+- **Quiet** (`setQuiet`, the grid's side charts): axis boxes and wave numbers only.
 - **A low pane.** Under about 80 px the two stops and two liquidations of two positions cannot all stay (16 px each):
   the least important are dropped and counted. The library has no least height for one pane, so none is set.
 - `controller.labels`: `setReserved(owner, boxes)` keeps boxes of the price pane free (own levels win over them when
@@ -100,7 +103,7 @@ price tags.
 
 ## Several charts (#24)
 
-Each `PriceChart` makes its own `ChartController` and its own store, registries and tag layer, so
+Each `PriceChart` makes its own `ChartController` and its own store, registries and label layer, so
 several charts can sit side by side (the 2 × 2 grid in `features/mtf`). One chart's crosshair drives
 the others like this: `controller.subscribeUserCursor(listener)` reports only crosshair moves the
 user made (pointer or keyboard, not those from `followCursor` or a data update), at most one per
@@ -119,8 +122,10 @@ its own counts with a `ScenarioLayer` from the shared analysis summary.
   `t<i>` (a target band). Give every id a prefix so owners can tell theirs apart.
 - **`store.hovered`.** The controller copies the hovered id and the pointer position (pane pixels)
   to `ChartState.hovered` (`{ id, x, y }`, null when nothing is hovered or the pointer leaves).
-  DOM hover cards read it with `useStore(store, s => s.hovered)`. It only changes when the id or the
+  `ChartMarks` reads it with `useStore(store, s => s.hovered)`. It only changes when the id or the
   point does.
+- **The card.** `ChartMarks` (one per chart) shows `ChartHint` for the hovered or tapped mark. A layer's click target
+  asks the label first: `nearest([controller.labels.hitTest(x, y, owner, reach), primitive.hitTest(x, y, reach)])`.
 - **Clicks and taps.** Use `useClickTarget({ order, touchHit, onClick })` (`features/chart/clickTarget.ts`), never
   `chart.subscribeClick`: a tap moves no crosshair, so hover information does not say what a finger touched. Add the
   overlay to `CLICK_ORDER`, which decides between equally near shapes. `touchHit` is the primitive's
@@ -140,9 +145,9 @@ its own counts with a `ScenarioLayer` from the shared analysis summary.
 
 `features/gaps/chart` and `features/pivots/chart`; `ChartMarketOverlays` is the container the chart screen passes as `overlays`.
 
-- The bands draw at `'bottom'` (fills and edges); labels (on a plate of the chart background) and the selected outline at `'top'`.
+- The bands draw at `'bottom'` (fills and edges); the selected outline at `'top'`; names are labels (`spots.ts`).
 - `updateAllViews` is called about 18 times a frame: `ViewKey` keeps the computed views while the range, size, scale and bands are the same.
-- Clicks and taps go through `useClickTarget` (above); the hover card reads `ChartState.hovered`.
+- Clicks and taps go through `useClickTarget` (above).
 - Only the selected gap feeds `autoscaleInfo`, so one far gap moves the price scale and the rest never do. Selecting re-applies autoscale (`reveal.ts`).
 - Hit ids are `gap:<id>` and `fvg:<id>`; each layer ignores the others' ids.
 - `barOpen` anchors minute timestamps (`formed_at`, `filled_at`) to the bar that contains them.
@@ -161,7 +166,7 @@ chart draws plans: a plan is about now, and the grid and replay show none.
   Selecting scrolls to the plan's bar (`reveal.ts`).
 - Hit ids are `plan:<id>:entry|stop|liq|zone|t1|t2|t3`. A click reselects the same selection
   object, which reopens the details without scrolling.
-- Tags `plan-entry`, `plan-stop`, `plan-t1`, `plan-liq` at priority 10.
+- Its levels are named in the column ("≈ Plan stop").
 
 ## Positions (#37)
 
@@ -170,11 +175,10 @@ chart draws plans: a plan is about now, and the grid and replay show none.
 - Lines only on the position's own instrument, at exact prices. Other charts of the same coin show
   `PositionChip` in the legend instead.
 - Entry (side colour, solid, 2 px), each stop and take-profit (dashed) and the liquidation price
-  (dotted), across the whole pane, each with a filled pill at the right. Pills never overlap.
+  (dotted), across the whole pane, each named in the column with a filled label.
 - No autoscale: a far liquidation price must not squeeze the candles.
 - Old positions stay, in the `muted` tone, with the time they were read.
-- The primitive's data changes only when a drawn figure does (`toChartPositions` leaves out the mark
+- The levels change only when a drawn figure does (`toChartPositions` leaves out the mark
   price, the result and the read time), so a minute's poll redraws nothing.
 - Hit ids are `pos:<symbol>:<idx>:<part><n>`, part `entry`, `stop`, `tp` or `liq`. A tap or click
   pins the card until the next one elsewhere.
-- Tags at priority 15: entry, nearest stop, nearest take-profit, liquidation.
