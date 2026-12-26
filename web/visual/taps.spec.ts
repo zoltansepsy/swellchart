@@ -86,7 +86,7 @@ test('of two shapes under a finger one reacts, and it takes the card of the othe
 }) => {
   await open(page, 'stacked')
   const opened = page.getByTestId('opened')
-  const card = page.getByTestId('position-card')
+  const card = page.getByTestId('chart-hint')
   // The position's stop lies on the plan's: the position is first.
   await tap(page, await at(page, 'stop'))
   await expect(card).toContainText('Bybit position · Stop')

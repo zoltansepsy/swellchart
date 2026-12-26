@@ -1,34 +1,21 @@
-/** The open Bybit positions as chart lines, tags, a sentence and hover texts. Pure. */
+/** The open Bybit positions as chart levels, a sentence and the texts of their cards. Pure. */
 import { signedText } from '@/features/account/format'
 import type { ChartPosition } from '@/features/account/queries'
 import { sizeText, stampText } from '@/features/account/text'
-import type { PriceTag, Tone } from '@/features/chart/overlays/types'
+import type { LevelLabel, LevelLine } from '@/features/chart/overlays/labels/types'
+import type { Tone } from '@/features/chart/overlays/types'
+import { positionLabel } from '@/features/help/terms'
 import { pctFrom } from '@/features/scenarios/format'
 import type { MarginMode } from '@/lib/account'
 import { formatPct, formatPrice } from '@/lib/format'
 
 export type PositionPart = 'entry' | 'stop' | 'tp' | 'liq'
 
-export interface PositionLine {
-  id: string
-  kind: PositionPart
-  price: number
-  tone: Tone
-  dash: readonly number[]
-  width: number
-  label: string
-}
-
 export interface DrawOptions {
   /** When it was read, if that is old. */
   asOf: string | null
   marginMode: MarginMode | null
   decimals: number
-}
-
-export interface PositionDrawing {
-  lines: PositionLine[]
-  tags: PriceTag[]
 }
 
 /** One line for the exits of one kind at one shown price. `qty` null: the whole position. */
@@ -81,38 +68,40 @@ export function closedBy(exits: readonly Exit[], qty: number): { closes: number;
   })
 }
 
-export function positionDrawing(
-  positions: readonly ChartPosition[],
-  o: DrawOptions,
-): PositionDrawing {
-  const lines: PositionLine[] = []
-  const tags: PriceTag[] = []
+const RANK: Record<PositionPart, number> = { liq: 1, stop: 2, entry: 3, tp: 8 }
+
+/**
+ * The levels of the open positions, for the label layout. Its `short` keeps every warning: on a
+ * phone it is all the chart says.
+ */
+export function positionLevels(positions: readonly ChartPosition[], o: DrawOptions): LevelLabel[] {
+  const levels: LevelLabel[] = []
   for (const p of positions) {
-    const id = (part: PositionPart, n: number) => `pos:${p.symbol}:${p.position_idx}:${part}${n}`
-    const side: Tone = p.side === 'long' ? 'bull' : 'bear'
-    const tone = (t: Tone): Tone => (o.asOf === null ? t : 'muted')
-    const word = hedged(p) ? `Bybit ${p.side}` : 'Bybit'
-    // The axis is as wide as its longest tag, and a phone has little to spare: in hedge mode the
-    // side takes the place of "Bybit", which the labels on the lines say.
-    const axis = hedged(p) ? (p.side === 'long' ? 'Long' : 'Short') : 'Bybit'
+    const side = hedged(p) ? p.side : undefined
+    const age = o.asOf === null ? '' : ` · as of ${stampText(o.asOf)}`
     const add = (
-      kind: PositionPart,
+      part: PositionPart,
       n: number,
       price: number,
-      color: Tone,
-      dash: readonly number[],
-      width: number,
-      label: string,
-    ) => lines.push({ id: id(kind, n), kind, price, tone: tone(color), dash, width, label })
-    const tag = (part: PositionPart, price: number, color: Tone, label: string) =>
-      tags.push({
-        id: `pos-${p.symbol}-${p.position_idx}-${part}`,
+      tone: Tone,
+      line: LevelLine,
+      text: string,
+      short: string,
+    ) =>
+      levels.push({
+        id: `pos:${p.symbol}:${p.position_idx}:${part}${n}`,
+        kind: 'own',
         price,
-        tone: tone(color),
-        // The price follows the label on the axis.
-        // Only the entry's tag says it is old; every line's own label does too.
-        label: o.asOf === null || part !== 'entry' ? label : `${label} (old)`,
-        priority: 15,
+        text,
+        short,
+        tone: o.asOf === null ? tone : 'muted',
+        rank: RANK[part],
+        // The two take profits the price gets to first; entry, stop and liquidation always.
+        keep: part !== 'tp' || n < 2,
+        group: `${p.symbol}:${p.position_idx}`,
+        fold: part === 'tp',
+        line,
+        lineWidth: part === 'liq' ? 1 : 2,
       })
 
     const stopNote = noStop(p)
@@ -122,42 +111,52 @@ export function positionDrawing(
       : p.stop_covers_all
         ? ''
         : ' · stop for part'
-    const age = o.asOf === null ? '' : ` · as of ${stampText(o.asOf)}`
     add(
       'entry',
       0,
       p.entry_price,
-      side,
-      [],
-      2,
-      `Bybit ${p.side} ${sizeText(p.qty, p.symbol)}${stopNote}${age}`,
+      p.side === 'long' ? 'bull' : 'bear',
+      'solid',
+      `${positionLabel('your-entry', side)}, ${p.side} ${sizeText(p.qty, p.symbol)}${stopNote}${age}`,
+      `${positionLabel('your-entry', side)}${stopNote}${oldSuffix(o)}`,
     )
-    tag('entry', p.entry_price, side, axis)
 
     const exits = (
       kind: 'stop' | 'take_profit',
       part: 'stop' | 'tp',
-      color: Tone,
-      name: string,
+      term: 'your-stop' | 'your-take-profit',
+      tone: Tone,
     ) => {
-      const found = groupExits(p, kind, o.decimals)
-      found.forEach((e, n) => {
+      groupExits(p, kind, o.decimals).forEach((e, n) => {
         const size = e.qty === null ? '' : ` ${sizeText(e.qty, p.symbol)}`
-        add(part, n, e.price, color, [10, 4], 2, `${word} ${name}${size}${oldSuffix(o)}`)
+        add(
+          part,
+          n,
+          e.price,
+          tone,
+          'dashed',
+          `${positionLabel(term, side)}${size}${oldSuffix(o)}`,
+          `${positionLabel(term, side, true)}${oldSuffix(o)}`,
+        )
       })
-      // The first the price gets to, which for a stop in profit is not the one nearest the entry.
-      if (found[0]) tag(part, found[0].price, color, `${axis} ${name}`)
     }
-    exits('stop', 'stop', 'invalidation', 'stop')
-    exits('take_profit', 'tp', 'target', 'TP')
+    exits('stop', 'stop', 'your-stop', 'invalidation')
+    exits('take_profit', 'tp', 'your-take-profit', 'target')
 
     if (p.liq_price !== null) {
       const about = estimated(o.marginMode) ? ' ≈' : ''
-      add('liq', 0, p.liq_price, 'invalidation', [2, 3], 1, `${word} liq${about}${oldSuffix(o)}`)
-      tag('liq', p.liq_price, 'invalidation', `${axis} liq`)
+      add(
+        'liq',
+        0,
+        p.liq_price,
+        'invalidation',
+        'dotted',
+        `${positionLabel('your-liquidation', side)}${about}${oldSuffix(o)}`,
+        `${positionLabel('your-liquidation', side, true)}${about}${oldSuffix(o)}`,
+      )
     }
   }
-  return { lines, tags }
+  return levels
 }
 
 /** The screen reader's sentence for what is drawn. */

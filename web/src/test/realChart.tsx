@@ -67,6 +67,7 @@ export function realChart(tf: Timeframe, bars: readonly Bar[]) {
     store,
     readoutSlots: controller.readoutSlots,
     summaryLines: controller.summaryLines,
+    marks: controller.marks,
     tags: controller.tags,
     timeToX: (t) => controller.timeToX(t),
   }

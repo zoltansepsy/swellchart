@@ -87,8 +87,6 @@ export interface BenchResult {
   scenarioMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
   /** The plan overlay's own cost during the pan run; null without it. */
   planMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
-  /** The position lines' own cost during the pan run; null without them. */
-  positionMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
   /** The label layer's own cost during the pan run; null without it. */
   labelMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
   /** A stored bar replacing an older one: sync time and the frame that drew it. */
@@ -282,9 +280,6 @@ function Bench({
             draw: markStats('scenario:draw'),
           }
         : null
-      const positionMarks = withCounts
-        ? { updateAllViews: markStats('pos:updateAllViews'), draw: markStats('pos:draw') }
-        : null
       const planMarks = withCounts
         ? { updateAllViews: markStats('plan:updateAllViews'), draw: markStats('plan:draw') }
         : null
@@ -366,7 +361,6 @@ function Bench({
         panZoomedOut,
         scenarioMarks,
         planMarks,
-        positionMarks,
         labelMarks,
         tick: {
           forming: tickStats(samples.filter((x) => !x.full)),
@@ -673,7 +667,6 @@ export const FiftyThousandBars = meta.story({
   beforeEach: () => {
     ;(globalThis as { __scenarioPerf?: boolean }).__scenarioPerf = true
     ;(globalThis as { __planPerf?: boolean }).__planPerf = true
-    ;(globalThis as { __posPerf?: boolean }).__posPerf = true
     ;(globalThis as { __labelPerf?: boolean }).__labelPerf = true
   },
   render: () => (

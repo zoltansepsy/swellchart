@@ -15,6 +15,7 @@ import { createChartStore, type ChartState } from '@/features/chart/chartStore'
 import { readChartColors, useTokenVersion } from '@/features/chart/colors'
 import { ChartController } from '@/features/chart/controller'
 import { chartKeyAction } from '@/features/chart/keyboard'
+import { ChartMarks } from '@/features/chart/overlays/ChartMarks'
 import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
 import { useRegistry } from '@/features/chart/overlays/hooks'
 import { chartSummary } from '@/features/chart/summary'
@@ -155,6 +156,7 @@ export function PriceChart({
             store,
             readoutSlots: controller.readoutSlots,
             summaryLines: controller.summaryLines,
+            marks: controller.marks,
             tags: controller.tags,
             timeToX: (time) => controller.timeToX(time),
           }
@@ -197,7 +199,12 @@ export function PriceChart({
       <div aria-live="polite" className="sr-only">
         {announcement}
       </div>
-      {context && <ChartContext.Provider value={context}>{children}</ChartContext.Provider>}
+      {context && (
+        <ChartContext.Provider value={context}>
+          {children}
+          <ChartMarks />
+        </ChartContext.Provider>
+      )}
     </div>
   )
 }

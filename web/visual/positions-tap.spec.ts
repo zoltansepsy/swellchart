@@ -16,7 +16,7 @@ test('a tap near a position line opens its card, and a tap elsewhere closes it',
 }) => {
   await openStory(page, 'chart-positions--with-plan')
   await settle(page)
-  const card = page.getByTestId('position-card')
+  const card = page.getByTestId('chart-hint')
   // Not on the line: a finger is given more room than a pointer.
   await page.touchscreen.tap(60, Y.takeProfit + 10)
   await expect(card).toContainText('Bybit position · Take-profit')
@@ -32,7 +32,7 @@ test('a tap near a position line opens its card, and a tap elsewhere closes it',
 test('after a long press on a line, taps still go by where they are', async ({ page }) => {
   await openStory(page, 'chart-positions--with-plan')
   await settle(page)
-  const card = page.getByTestId('position-card')
+  const card = page.getByTestId('chart-hint')
   // Playwright's touchscreen only taps: the hold goes through the protocol.
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Input.dispatchTouchEvent', {

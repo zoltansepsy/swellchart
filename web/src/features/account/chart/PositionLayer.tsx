@@ -1,20 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
-import { CLICK_ORDER, useClickTarget, type TouchHit } from '@/features/chart/clickTarget'
-import {
-  useChart,
-  useCloseOnPan,
-  usePriceTags,
-  useSeriesPrimitive,
-  useSummaryLine,
-} from '@/features/chart/overlays/hooks'
+import { CLICK_ORDER, useClickTarget } from '@/features/chart/clickTarget'
+import { useChart, useLevels, useSummaryLine } from '@/features/chart/overlays/hooks'
+import { useMarks, type MarkSource } from '@/features/chart/overlays/marks'
 import type { ChartPosition } from '@/features/account/queries'
+import type { TermKey } from '@/features/help/terms'
 import type { MarginMode } from '@/lib/account'
 import type { Instrument } from '@/lib/market'
-import { parsePositionHit, positionDrawing, positionSummary } from './drawing'
-import { PositionHoverCard, type PinnedHit } from './PositionHoverCard'
-import { PositionPrimitive } from './PositionPrimitive'
+import {
+  describePositionHit,
+  parsePositionHit,
+  positionLevels,
+  positionSummary,
+  type PositionPart,
+} from './drawing'
 import { useDrawnPositions } from './useDrawn'
+
+const TERM: Record<PositionPart, TermKey> = {
+  entry: 'your-entry',
+  stop: 'your-stop',
+  tp: 'your-take-profit',
+  liq: 'your-liquidation',
+}
 
 /**
  * The open Bybit positions on their own market, at exact prices. Another chart of the same coin
@@ -40,23 +47,35 @@ function PositionOverlay({
   asOf: string | null
   marginMode: MarginMode | null
 }) {
-  const { decimals } = useChart()
+  const { controller, decimals } = useChart()
   const options = useMemo(() => ({ asOf, marginMode, decimals }), [asOf, marginMode, decimals])
-  const drawing = useMemo(() => positionDrawing(positions, options), [positions, options])
-  const primitive = useSeriesPrimitive(useMemo(() => new PositionPrimitive(), []))
-  useEffect(() => primitive.setDrawing(drawing), [primitive, drawing])
-  usePriceTags('positions', drawing.tags)
+  const levels = useMemo(() => positionLevels(positions, options), [positions, options])
+  useLevels('positions', levels)
   useSummaryLine('positions', positionSummary(positions, options))
 
-  // A tap or click pins the card until the next one elsewhere: touch has no hover.
-  const [pinned, setPinned] = useState<PinnedHit | null>(null)
+  const source = useMemo<MarkSource>(
+    () => ({
+      group: 'Yours',
+      card: (id) => {
+        const hit = parsePositionHit(id)
+        const p = positions.find((p) => p.symbol === hit?.symbol && p.position_idx === hit.idx)
+        if (!hit || !p) return null
+        const [name, ...lines] = describePositionHit(p, hit.part, hit.n, {
+          ...options,
+          lastClose: controller.lastClose,
+        })
+        return name ? { name, term: TERM[hit.part], lines } : null
+      },
+      list: () => levels,
+    }),
+    [positions, options, levels, controller],
+  )
+  useMarks('positions', source)
+  // Its own lines and names first, where another layer's are as near.
   useClickTarget({
     order: CLICK_ORDER.positions,
-    touchHit: (x, y, reach) => primitive.hitTest(x, y, reach) as TouchHit | null,
-    onClick: (id, point) =>
-      setPinned(id && point && parsePositionHit(id) ? { id, x: point.x, y: point.y } : null),
+    touchHit: (x, y, reach) => controller.labels.hitTest(x, y, 'positions', reach),
+    onClick: () => {},
   })
-  useCloseOnPan(useCallback(() => setPinned(null), []))
-
-  return <PositionHoverCard positions={positions} options={options} pinned={pinned} />
+  return null
 }

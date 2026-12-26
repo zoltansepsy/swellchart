@@ -156,3 +156,18 @@ export const invalidLabel = (side: 'below' | 'above') => `Invalid ${side}`
 
 /** "Target 1", "Target 2". */
 export const targetLabel = (n: number) => `Target ${n}`
+
+/**
+ * The name of a position's level on the chart, with the word that says it is a warning. With two
+ * positions open the side takes the place of "Your": "Long stop".
+ */
+export function positionLabel(
+  term: 'your-entry' | 'your-stop' | 'your-take-profit' | 'your-liquidation',
+  side?: 'long' | 'short',
+  short = false,
+): string {
+  const name = short ? shortLabel(term) : label(term)
+  if (!side) return name
+  const what = name.replace(/^Your /, '')
+  return `${side === 'long' ? 'Long' : 'Short'} ${what[0]!.toLowerCase()}${what.slice(1)}`
+}

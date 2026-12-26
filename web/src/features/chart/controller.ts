@@ -28,6 +28,7 @@ import { logicalToX } from '@/features/chart/logicalToX'
 import { LabelLayer } from '@/features/chart/overlays/labels/LabelLayer'
 import { PaneTitlePrimitive } from '@/features/chart/overlays/PaneTitlePrimitive'
 import { PriceTagLayer } from '@/features/chart/overlays/priceTags'
+import type { MarkSource } from '@/features/chart/overlays/marks'
 import { createRegistry, type Registry } from '@/features/chart/overlays/registry'
 import type { ReadoutEntry } from '@/features/chart/overlays/types'
 import { describeBar } from '@/features/chart/readout'
@@ -90,6 +91,7 @@ export class ChartController {
   readonly store: StoreApi<ChartState>
   readonly readoutSlots: Registry<string, ReadoutEntry> = createRegistry()
   readonly summaryLines: Registry<string, string> = createRegistry()
+  readonly marks: Registry<string, MarkSource> = createRegistry()
   readonly tags: PriceTagLayer
   /** All labels of the price pane, placed together so that no two texts touch. */
   readonly labels: LabelLayer

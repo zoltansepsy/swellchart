@@ -23,6 +23,8 @@ export const CLICK_ORDER = {
   fvgs: 4,
   roadmap: 5,
   news: 6,
+  /** Marks with no click target of their own: a card and nothing else. */
+  marks: 7,
 } as const
 
 export type TouchHit = PrimitiveHoveredItem & { externalId: string; distance: number }
@@ -76,8 +78,12 @@ interface ClickTarget {
   onClick: (id: string | null, point: ClickPoint | undefined) => void
 }
 
+/** Told of every click or tap: the mark it was on, whoever takes it, and where. */
+type ClickWatch = (id: string | null, point: ClickPoint | undefined) => void
+
 interface ChartClicks {
   targets: Set<ClickTarget>
+  watches: Set<ClickWatch>
   dispose: () => void
 }
 
@@ -85,6 +91,7 @@ const charts = new WeakMap<IChartApi, ChartClicks>()
 
 function listen(chart: IChartApi, hovered: () => string | undefined): ChartClicks {
   const targets = new Set<ClickTarget>()
+  const watches = new Set<ClickWatch>()
   const element = chart.chartElement()
   // The library's click says no pointer type: the press that led to it does.
   let touch = false
@@ -107,7 +114,9 @@ function listen(chart: IChartApi, hovered: () => string | undefined): ChartClick
     const all = [...targets].sort((a, b) => a.order - b.order)
     if (!touch) {
       const id: unknown = param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? hovered()
-      for (const t of all) t.onClick(typeof id === 'string' ? id : null, point)
+      const named = typeof id === 'string' ? id : null
+      for (const t of all) t.onClick(named, point)
+      for (const watch of [...watches]) watch(named, point)
       return
     }
     // Only the first pane has overlays.
@@ -118,18 +127,32 @@ function listen(chart: IChartApi, hovered: () => string | undefined): ChartClick
     const hit = nearest(hits)
     const winner = hit ? all[hits.indexOf(hit)] : undefined
     for (const t of all) t.onClick(t === winner ? hit!.externalId : null, point)
+    for (const watch of [...watches]) watch(hit?.externalId ?? null, point)
   }
   element.addEventListener('pointerdown', onDown, true)
   chart.subscribeClick(onClick)
   chart.subscribeCrosshairMove(onCrosshair)
   return {
     targets,
+    watches,
     dispose: () => {
       chart.unsubscribeClick(onClick)
       chart.unsubscribeCrosshairMove(onCrosshair)
       element.removeEventListener('pointerdown', onDown, true)
     },
   }
+}
+
+function clicksOf(chart: IChartApi, hovered: () => string | undefined): ChartClicks {
+  let clicks = charts.get(chart)
+  if (!clicks) charts.set(chart, (clicks = listen(chart, hovered)))
+  return clicks
+}
+
+function release(chart: IChartApi, clicks: ChartClicks) {
+  if (clicks.targets.size > 0 || clicks.watches.size > 0) return
+  clicks.dispose()
+  charts.delete(chart)
 }
 
 /** Takes part in the chart's clicks and taps while mounted. */
@@ -140,11 +163,7 @@ export function useClickTarget({ order, touchHit, onClick }: ClickTarget) {
     latest.current = { touchHit, onClick }
   })
   useEffect(() => {
-    let clicks = charts.get(chart)
-    if (!clicks) {
-      clicks = listen(chart, () => store.getState().hovered?.id)
-      charts.set(chart, clicks)
-    }
+    const clicks = clicksOf(chart, () => store.getState().hovered?.id)
     const target: ClickTarget = {
       order,
       touchHit: (x, y, reach) => latest.current.touchHit(x, y, reach),
@@ -153,9 +172,25 @@ export function useClickTarget({ order, touchHit, onClick }: ClickTarget) {
     clicks.targets.add(target)
     return () => {
       clicks.targets.delete(target)
-      if (clicks.targets.size > 0) return
-      clicks.dispose()
-      charts.delete(chart)
+      release(chart, clicks)
     }
   }, [chart, store, order])
+}
+
+/** Hears of every click and tap on the chart, after the targets have. */
+export function useClickWatch(watch: ClickWatch) {
+  const { chart, store } = useChart()
+  const latest = useRef(watch)
+  useEffect(() => {
+    latest.current = watch
+  })
+  useEffect(() => {
+    const clicks = clicksOf(chart, () => store.getState().hovered?.id)
+    const own: ClickWatch = (id, point) => latest.current(id, point)
+    clicks.watches.add(own)
+    return () => {
+      clicks.watches.delete(own)
+      release(chart, clicks)
+    }
+  }, [chart, store])
 }

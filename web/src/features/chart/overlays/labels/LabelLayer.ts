@@ -8,6 +8,7 @@ import type {
 } from 'lightweight-charts'
 
 import type { Bar } from '@/features/chart/candles'
+import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import { priceFormatter } from '@/lib/format'
 
@@ -91,6 +92,17 @@ export interface LabelHost {
   bar: (index: number) => Bar | undefined
 }
 
+/** How near a level line a pointer has to be. */
+const LINE_REACH = 4
+
+const hitOf = (externalId: string, zOrder: 'top' | 'normal', distance: number): TouchHit => ({
+  externalId,
+  zOrder,
+  cursorStyle: 'pointer',
+  hitTestPriority: 1,
+  distance,
+})
+
 type Label = LevelLabel | SpotLabel
 const NONE: readonly Label[] = []
 
@@ -140,6 +152,8 @@ export class LabelLayer implements ISeriesPrimitive {
   private paneHeight = 0
   private reserved: Box[] = []
   private logo: Box | null = null
+  /** A small chart of the grid: axis boxes and wave numbers, no names. */
+  private quiet = false
   private more: Box | null = null
   private reservedKey = ''
   /** What the column was laid out from (0 to 6), and what only moves things sideways (7 to 9). */
@@ -203,6 +217,13 @@ export class LabelLayer implements ISeriesPrimitive {
     this.changed()
   }
 
+  /** Only the boxes on the axis and the wave numbers: the other charts of the grid. */
+  setQuiet(quiet: boolean) {
+    if (quiet === this.quiet) return
+    this.quiet = quiet
+    this.changed()
+  }
+
   /** Colours or the price format changed. */
   invalidate() {
     this.changed()
@@ -237,6 +258,10 @@ export class LabelLayer implements ISeriesPrimitive {
     }
     this.requestUpdate?.()
     if (this.attachedNow || this.applied) this.schedule()
+  }
+
+  get isQuiet(): boolean {
+    return this.quiet
   }
 
   /** How many labels have no room. */
@@ -332,6 +357,8 @@ export class LabelLayer implements ISeriesPrimitive {
       this.columnFor = 0
       this.column = createColumn(this.rows.length)
       this.spots = collect(this.spotSets)
+      if (this.quiet)
+        this.spots = this.spots.filter((s) => s.look === 'pill' || s.look === 'hollow')
       this.reservedKey = ''
     }
     this.findReserved(width, height)
@@ -339,7 +366,7 @@ export class LabelLayer implements ISeriesPrimitive {
     this.paneHeight = height
     if (width !== this.columnFor) {
       this.columnFor = width
-      this.columnSize = columnWidth(this.rows, width, this.measure)
+      this.columnSize = this.quiet ? 0 : columnWidth(this.rows, width, this.measure)
     }
     if (vertical)
       layoutColumn(
@@ -378,7 +405,7 @@ export class LabelLayer implements ISeriesPrimitive {
       const newest = this.host.newest()
       const x = newest === null ? null : this.x(newest)
       if (x !== null) taken.push({ x: x - CANDLE_COLUMN / 2, y: 0, w: CANDLE_COLUMN, h: height })
-      for (let i = 0; i < column.length; i++) {
+      for (let i = 0; i < column.length && !this.quiet; i++) {
         const slot = column.slots[i]!
         taken.push(slot)
         const path = leaderPath(slot, width)
@@ -439,6 +466,7 @@ export class LabelLayer implements ISeriesPrimitive {
     const y = (this.logo ? this.logo.y - GAP : height - EDGE) - MORE_HEIGHT
     const w = Math.ceil(this.measure('+99 more labels')) + 12
     this.more = y >= 0 ? { x: MORE_LEFT, y, w, h: MORE_HEIGHT } : null
+    if (this.quiet) this.more = null
     if (this.more) this.reserved.push(this.more)
   }
 
@@ -726,6 +754,7 @@ export class LabelLayer implements ISeriesPrimitive {
     const colors = this.host.colors()
     const { column, paneWidth: width } = this
     const newest = this.host.newest()
+    const names = this.quiet ? 0 : column.length
     const newestX =
       newest === null
         ? null
@@ -738,7 +767,7 @@ export class LabelLayer implements ISeriesPrimitive {
 
       // Scrolled back, candles run under the column: a plate keeps them behind the names.
       const left = width - EDGE - this.columnSize
-      if (newestX !== null && newestX > left) {
+      if (!this.quiet && newestX !== null && newestX > left) {
         context.globalAlpha = 0.85
         context.fillStyle = colors.background
         // One plate per group of labels, so that the candles between groups stay.
@@ -754,7 +783,7 @@ export class LabelLayer implements ISeriesPrimitive {
         context.globalAlpha = 1
       }
 
-      for (let i = 0; i < column.length; i++) {
+      for (let i = 0; i < names; i++) {
         const slot = column.slots[i]!
         if (!slot.leader) continue
         const path = leaderPath(slot, width)
@@ -777,7 +806,7 @@ export class LabelLayer implements ISeriesPrimitive {
 
       // Plain rectangles: a new rounded path for every box costs more than all else here. Only
       // the wave pills are paths.
-      for (let i = 0; i < column.length; i++) {
+      for (let i = 0; i < names; i++) {
         const slot = column.slots[i]!
         const { kind, tone } = this.rows[slot.row]!.members[0]!
         const own = kind === 'own'
@@ -856,39 +885,59 @@ export class LabelLayer implements ISeriesPrimitive {
   // ---- hover and tap ----------------------------------------------------------------------------
 
   /**
-   * The label box at a point. With an owner, that layer's member of the label (null if the label
-   * has none of it). A finger passes its reach, and is told how far it was.
+   * The label box or level line at a point. With an owner, that layer's member (null if nothing
+   * there is its own). A finger passes its reach, and is told how far it was. A box under the
+   * pointer wins over a line, a line over a box nearby.
    */
-  hitTest(x: number, y: number, owner?: string, finger?: number) {
+  hitTest(x: number, y: number, owner?: string, finger?: number): TouchHit | null {
+    const hit = nearest([this.boxAt(x, y, owner, finger), this.lineAt(x, y, owner, finger)])
+    if (hit === null || finger !== undefined) return hit
+    // The library reads no distance.
+    const { distance: _, ...plain } = hit
+    return plain as TouchHit
+  }
+
+  private boxAt(x: number, y: number, owner?: string, finger?: number): TouchHit | null {
     let found: string | null = null
     let best = finger ?? REACH
-    const distance = (box: Box) =>
-      Math.hypot(
-        Math.max(box.x - x, 0, x - box.x - box.w),
-        Math.max(box.y - y, 0, y - box.y - box.h),
-      )
+    const distance = (box: Box) => rectDistance(x, y, box.x, box.y, box.x + box.w, box.y + box.h)
     const consider = (off: number, members: () => readonly Label[]) => {
       if (off > best || (found !== null && off >= best)) return
-      const member =
-        owner === undefined ? members()[0] : members().find((m) => this.ownerOf.get(m) === owner)
+      const member = this.memberOf(members(), owner)
       if (!member) return
       found = member.id
       best = off
     }
-    for (let i = 0; i < this.column.length; i++) {
+    for (let i = 0; i < this.column.length && !this.quiet; i++) {
       const slot = this.column.slots[i]!
       consider(distance(slot), () => this.slotMembers(i))
     }
     for (const spot of this.placedSpots) consider(distance(spot), () => spot.members)
-    return found === null
-      ? null
-      : {
-          externalId: found as string,
-          zOrder: 'top' as const,
-          cursorStyle: 'pointer',
-          hitTestPriority: 1,
-          ...(finger === undefined ? {} : { distance: best }),
-        }
+    return found === null ? null : hitOf(found, 'top', best)
+  }
+
+  /** The level lines, which run further than their names: the nearest within reach. */
+  private lineAt(x: number, y: number, owner?: string, finger?: number): TouchHit | null {
+    let found: string | null = null
+    let best = finger ?? LINE_REACH
+    for (const row of this.rows) {
+      const level = row.members[0]!
+      if (!level.line) continue
+      const at = this.host.series.priceToCoordinate(level.price)
+      if (at === null || at < 0 || at > this.paneHeight) continue
+      const off = Math.abs(y - at)
+      if (off > best || (found !== null && off >= best)) continue
+      if (level.from !== undefined && x < (this.x(level.from) ?? 0) - best) continue
+      const member = this.memberOf(row.members, owner)
+      if (!member) continue
+      found = member.id
+      best = off
+    }
+    return found === null ? null : hitOf(found, 'normal', best)
+  }
+
+  private memberOf(members: readonly Label[], owner?: string): Label | undefined {
+    return owner === undefined ? members[0] : members.find((m) => this.ownerOf.get(m) === owner)
   }
 
   /** The levels a column label stands for, the best ranked first. */
