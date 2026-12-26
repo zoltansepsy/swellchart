@@ -25,6 +25,7 @@ import { createCandleFeed, type FeedChange } from '@/features/chart/feed'
 import { MacdState, RsiState } from '@/features/chart/indicators'
 import type { ChartAction } from '@/features/chart/keyboard'
 import { logicalToX } from '@/features/chart/logicalToX'
+import { LabelLayer } from '@/features/chart/overlays/labels/LabelLayer'
 import { PaneTitlePrimitive } from '@/features/chart/overlays/PaneTitlePrimitive'
 import { PriceTagLayer } from '@/features/chart/overlays/priceTags'
 import { createRegistry, type Registry } from '@/features/chart/overlays/registry'
@@ -90,6 +91,8 @@ export class ChartController {
   readonly readoutSlots: Registry<string, ReadoutEntry> = createRegistry()
   readonly summaryLines: Registry<string, string> = createRegistry()
   readonly tags: PriceTagLayer
+  /** All labels of the price pane, placed together so that no two texts touch. */
+  readonly labels: LabelLayer
 
   private readonly volume: ISeriesApi<'Histogram'>
   private readonly rsiLine: ISeriesApi<'Line'>
@@ -271,6 +274,19 @@ export class ChartController {
       () => this.feed.data().at(-1)?.close ?? null,
     )
     this.candles.attachPrimitive(this.tags)
+    // Attaches itself when a layer first asks for a label.
+    this.labels = new LabelLayer({
+      chart: this.chart,
+      series: this.candles,
+      colors: () => this.colors,
+      format: () => {
+        const format = priceFormatter(this.config.decimals)
+        return (price) => format.format(price)
+      },
+      current: () => this.lastClose,
+      newest: () => (this.feed.data().length > 0 ? this.feed.data().length - 1 : null),
+      bar: (index) => this.feed.data()[index],
+    })
 
     this.chart.subscribeCrosshairMove(this.onCrosshair)
     this.chart.timeScale().subscribeVisibleLogicalRangeChange(this.onRange)
@@ -330,6 +346,7 @@ export class ChartController {
         s.applyOptions({ priceFormat: this.macdFormat() })
       }
       this.tags.invalidate()
+      this.labels.invalidate()
     }
     if (config.timeframe !== old.timeframe) {
       this.chart.applyOptions({
@@ -373,6 +390,7 @@ export class ChartController {
     this.signalLine.applyOptions({ color: colors.indicatorSignal })
     for (const title of this.titles) title.applyColors(colors)
     this.tags.invalidate()
+    this.labels.invalidate()
     // Per-item colours depend on the theme.
     if (this.hasData) {
       this.setCandleData()
@@ -390,6 +408,7 @@ export class ChartController {
   reapplyFont() {
     if (this.destroyed) return
     this.chart.applyOptions({ layout: { fontFamily: `${CHART_FONT}, monospace` } })
+    this.labels.remeasure()
   }
 
   /** A logarithmic price scale, or the usual linear one. */
@@ -474,6 +493,7 @@ export class ChartController {
 
   private applyFull(change: Extract<FeedChange, { kind: 'full' }>) {
     if (change.keyChanged) this.cursorTime = null
+    this.labels.invalidate()
     this.cancelPending()
     this.setCandleData()
     if (this.panes.volume) this.setVolumeData()
@@ -503,6 +523,8 @@ export class ChartController {
     const data = this.feed.data()
     const { changed, appendedFrom, oldLength } = change
     const older = changed.some((i) => i < oldLength - 1)
+    // A name must not stay on a candle whose high or low changed.
+    if (older) this.labels.invalidate()
     const from = Math.min(changed[0] ?? Infinity, appendedFrom ?? Infinity)
     // The indicator state is always kept current; only the series updates are deferred.
     if (this.panes.rsi) this.updateRsi(from)
@@ -894,12 +916,22 @@ export class ChartController {
     this.refreshSnapshots()
   }
 
+  /**
+   * The newest candle back at its resting place. The library's own `scrollToRealTime` does not
+   * know the room the labels keep on the right, and would put candles under their names.
+   */
+  goToNewest(animated = true) {
+    if (this.destroyed) return
+    this.labels.goToNewest(animated)
+  }
+
   // ---- keyboard ------------------------------------------------------------------------------
 
   act(action: ChartAction) {
     if (this.destroyed) return
     const data = this.feed.data()
     const time = this.chart.timeScale()
+    if (action.type !== 'end') this.labels.stopGoing()
     switch (action.type) {
       case 'cursor': {
         if (data.length === 0) return
@@ -925,7 +957,11 @@ export class ChartController {
         const spacing = currentBarSpacing(this.chart)
         const min = time.options().minBarSpacing
         const next = action.dir === 1 ? spacing * 1.25 : spacing / 1.25
+        // Scrolled away, the right edge stays: with the labels' room in pixels the library
+        // would move it as the bars grow.
+        const position = this.labels.scrolledAway ? time.scrollPosition() : null
         time.applyOptions({ barSpacing: Math.min(MAX_BAR_SPACING, Math.max(min, next)) })
+        if (position !== null) time.scrollToPosition(position, false)
         return
       }
       case 'home': {
@@ -940,7 +976,7 @@ export class ChartController {
       }
       case 'end':
         if (data.length === 0) return
-        time.scrollToRealTime()
+        this.goToNewest()
         this.showCursorAt(data[data.length - 1]!.time)
         this.emitUser(this.cursorTime, null)
         this.announce(data.length - 1)
@@ -1049,6 +1085,7 @@ export class ChartController {
     this.destroyed = true
     if (this.frame) cancelAnimationFrame(this.frame)
     this.cancelPending()
+    this.labels.dispose()
     this.chart.unsubscribeCrosshairMove(this.onCrosshair)
     this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(this.onRange)
     this.chart.remove()

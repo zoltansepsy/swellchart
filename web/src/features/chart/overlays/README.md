@@ -40,6 +40,46 @@ with `useMemo`), which also detaches it on unmount and passes colour changes to 
 5. Pass the component as `overlays` to `ChartView`, or render it inside `PriceChart`.
 6. Add it to a story (`WithOverlays` in `ChartView.stories.tsx`) in both themes.
 
+## Labels
+
+`labels/` places every text of the price pane so that no two touch: `types.ts` (what a layer asks for), `layout.ts`
+(pure functions: no DOM, no chart), `LabelLayer.ts` (one primitive that draws the result, `controller.labels`).
+**No layer of the app uses it yet** (stories `Chart/Label layer`); until then layers still draw their own texts and
+price tags.
+
+- `useLevels(owner, levels)`: a price with a name, in a column against the axis, with a box on the axis. 20 px high and
+  3 px apart, always in price order, pushed apart around their mean, with a leader line when moved. Lower `rank` is
+  more important; without room the highest ranks go first, `keep` labels last (then 16 px high). Outside the pane own
+  and `keep` levels stack at the edge with ↑ or ↓, count and plan levels only within 35% of the price. Equal
+  formatted prices share one label, one's own name first. The column is never wider than 45% of the pane: names that
+  do not fit become the first one and "+2" (`membersOf` lists them all). With `line` the layer draws the level's line
+  and ends it before any name.
+- **`group` and `fold`.** Give every level of a position its `group` (the position's id): levels of different groups
+  are never merged or folded, so with two positions `text` and `short` must name the side. `fold: true` lets close
+  levels of one group and name become "…, 2 orders": only take profits set it (ranks 1 to 3 are never folded).
+- `useSpots(owner, spots)`: a text at a point. By rank, each takes the first of its `places` that is in the pane and
+  3 px from everything, else tries `short`, else is dropped. A text on a plate covers no candle from high to low
+  (grid, bands and lines are fine); a wave pill covers no candle body, wicks are fine. `mergeKey` joins labels whose
+  first places are within 20 px.
+- **Owner names are per component.** A second call with the same name replaces the first one's labels, and whichever
+  unmounts removes both.
+- **A low pane.** Under about 80 px the two stops and two liquidations of two positions cannot all stay (16 px each):
+  the least important are dropped and counted. The library has no least height for one pane, so none is set.
+- `controller.labels`: `setReserved(owner, boxes)` keeps boxes of the price pane free (own levels win over them when
+  they would be dropped otherwise; the library's logo is always kept free). `droppedLabels`, `dropped` and `subscribe`
+  say what had no room; `moreBox` is the room kept for a "+N more labels" button, whether or not anything was dropped.
+  `hitTest(x, y, owner, finger)` gives that layer's member of the label under the point (a finger's reach is the
+  fourth argument here, not the third), `membersOf(id)` all of a merged label.
+- **The newest candle.** Call `controller.goToNewest()`, not the library's `scrollToRealTime()`, which does not know
+  the room the labels keep on the right. That room moves the view only when it rests there.
+- While there are level labels the axis has a least width (78 px, 62 on phones; more for long numbers) that only
+  grows, its numbers within 19 px of a box are blank, prices above 10,000 are whole (also on the crosshair's axis
+  label), the last-price box is off, the library's price line is off while a "Price now" level draws one, and
+  `rightOffsetPixels` makes room for the column. All of it is undone with the last label. Scrolled back, each group of
+  labels has a plate behind it.
+- **A tick** that moves a level without covering or freeing a number of the axis does not redraw the whole chart.
+  A few px of slack keep labels from folding, unfolding or changing sides back and forth.
+
 ## Rules
 
 - **Redraw only on change.** A data setter (`setZones`) compares its input and calls

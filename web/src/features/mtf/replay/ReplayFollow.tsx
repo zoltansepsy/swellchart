@@ -9,7 +9,7 @@ import { useChart } from '@/features/chart/overlays/hooks'
  * store, not to props: an overlay's effect runs before the chart's own `setData`.
  */
 export function ReplayFollow({ rebased }: { rebased: unknown }) {
-  const { chart, store } = useChart()
+  const { chart, store, controller } = useChart()
   // The latest value, read inside the store callback (children's effects run before the chart's).
   const latest = useRef(rebased)
   useEffect(() => {
@@ -27,8 +27,8 @@ export function ReplayFollow({ rebased }: { rebased: unknown }) {
       const atEdge = scale.scrollPosition() > -2
       const wasRebased = latest.current !== seen
       seen = latest.current
-      if (wasRebased || atEdge) scale.scrollToPosition(scale.options().rightOffset, false)
+      if (wasRebased || atEdge) controller.goToNewest(false)
     })
-  }, [chart, store])
+  }, [chart, store, controller])
   return null
 }
