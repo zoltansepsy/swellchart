@@ -7,3 +7,4 @@ test-results
 playwright-report
 blob-report
 visual/__screenshots__
+visual/text-known.json

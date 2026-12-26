@@ -88,6 +88,43 @@ jobs:
             web/test-results
           retention-days: 7
 
+  text:
+    # Texts that touch, are cut, stand alone or are too small, in every story (README, "Texts that
+    # touch"). Two shards, so that neither takes long; the same image as `visual`.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
+      options: --user 1001
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build-storybook --quiet
+      - run: pnpm exec playwright test --config playwright.text.config.ts --shard=${{ matrix.shard }}/2
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: text-report-${{ matrix.shard }}
+          path: |
+            web/playwright-report
+            web/test-results
+          retention-days: 7
+
   database:
     runs-on: ubuntu-latest
     steps:

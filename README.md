@@ -1117,6 +1117,40 @@ their details and form, the road map on the chart, the engine's view of a road m
   `visual` job; when it fails, the job uploads a `playwright-report` artifact with the differences.
 - Always `--workers=2`: the machines are small.
 
+### Texts that touch
+
+`corepack pnpm visual:text` opens every story at 390 and 1440 px, and the dense chart stories
+(`Chart/Dense`, every layer on) also at 360, 768, 1280 and 1920 px and zoomed in and out, in the same
+Playwright image (needs Docker). It reads every text on the page and on the chart's canvases, and
+finds:
+
+| Rule | It fails when |
+| --- | --- |
+| R1 | two visible texts overlap by more than 1 px across and 1.5 px down |
+| R2 | a text ends outside its clipping parent or its canvas, and no parent has `data-scrolls` |
+| R3 | a number stands alone: no `dt` before its `dd`, no column or row head, not in an axis (`data-axis`), `time`, `kbd` or `input`, and no word of three letters beside it (12 px) or right above it (6 px). On the chart: not on an axis and not a wave number of the main count |
+| R4 | a text is smaller than 12 px |
+| R5 | the page scrolls sideways |
+
+Text under an open sheet, dialog, panel or sticky bar does not count, nor does text for screen
+readers or inside a closed `details`. CI runs the same in its `text` job, in two shards.
+
+- `web/visual/text-known.json` holds what is found today, one line per story, width, rule and text:
+  for R1 the pair of texts, for R2 and R3 the text, each with how often; R4 and R5 are numbers. It
+  holds no places or sizes. A run fails on anything the list does not have, or has less often, even
+  when there is less in all. It names the new findings and boxes them in a picture (in
+  `web/test-results` and the report). It also fails when something listed is gone and nothing is
+  new. So the list only gets shorter.
+- After fixing findings: `corepack pnpm visual:text:update` rewrites the list and prints every entry
+  it added. Add none without saying why in the pull request.
+- A text that changes (another fixture price, a renamed label) is a new entry and a gone one: update,
+  and check in the output that the added lines are the old findings under their new text.
+- A new story starts with no findings. It needs no entry anywhere.
+- Limits: the value of an `input` and `::before` or `::after` text are not read. On a canvas, text
+  painted over by an opaque plate still counts as touching, so code must leave such a text out rather
+  than paint over it. Inside a list that scrolls on its own, only what shows is compared for
+  overlaps. A wave number is known by its pill's height (18 px, `visual/text/record.ts`).
+
 ## Chart performance
 
 `cd web && corepack pnpm perf:chart` builds Storybook and runs `visual/perf.spec.ts` in the Playwright
