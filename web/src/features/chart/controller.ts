@@ -25,6 +25,7 @@ import { createCandleFeed, type FeedChange } from '@/features/chart/feed'
 import { MacdState, RsiState } from '@/features/chart/indicators'
 import type { ChartAction } from '@/features/chart/keyboard'
 import { logicalToX } from '@/features/chart/logicalToX'
+import { LabelLayer } from '@/features/chart/overlays/labels/LabelLayer'
 import { PaneTitlePrimitive } from '@/features/chart/overlays/PaneTitlePrimitive'
 import { PriceTagLayer } from '@/features/chart/overlays/priceTags'
 import { createRegistry, type Registry } from '@/features/chart/overlays/registry'
@@ -90,6 +91,8 @@ export class ChartController {
   readonly readoutSlots: Registry<string, ReadoutEntry> = createRegistry()
   readonly summaryLines: Registry<string, string> = createRegistry()
   readonly tags: PriceTagLayer
+  /** All labels of the price pane, placed together so that no two texts touch. */
+  readonly labels: LabelLayer
 
   private readonly volume: ISeriesApi<'Histogram'>
   private readonly rsiLine: ISeriesApi<'Line'>
@@ -271,6 +274,18 @@ export class ChartController {
       () => this.feed.data().at(-1)?.close ?? null,
     )
     this.candles.attachPrimitive(this.tags)
+    // Attaches itself when a layer first asks for a label.
+    this.labels = new LabelLayer({
+      chart: this.chart,
+      series: this.candles,
+      colors: () => this.colors,
+      format: () => {
+        const format = priceFormatter(this.config.decimals)
+        return (price) => format.format(price)
+      },
+      current: () => this.lastClose,
+      newest: () => (this.feed.data().length > 0 ? this.feed.data().length - 1 : null),
+    })
 
     this.chart.subscribeCrosshairMove(this.onCrosshair)
     this.chart.timeScale().subscribeVisibleLogicalRangeChange(this.onRange)
@@ -330,6 +345,7 @@ export class ChartController {
         s.applyOptions({ priceFormat: this.macdFormat() })
       }
       this.tags.invalidate()
+      this.labels.invalidate()
     }
     if (config.timeframe !== old.timeframe) {
       this.chart.applyOptions({
@@ -373,6 +389,7 @@ export class ChartController {
     this.signalLine.applyOptions({ color: colors.indicatorSignal })
     for (const title of this.titles) title.applyColors(colors)
     this.tags.invalidate()
+    this.labels.invalidate()
     // Per-item colours depend on the theme.
     if (this.hasData) {
       this.setCandleData()
@@ -390,6 +407,7 @@ export class ChartController {
   reapplyFont() {
     if (this.destroyed) return
     this.chart.applyOptions({ layout: { fontFamily: `${CHART_FONT}, monospace` } })
+    this.labels.remeasure()
   }
 
   /** A logarithmic price scale, or the usual linear one. */
@@ -1049,6 +1067,7 @@ export class ChartController {
     this.destroyed = true
     if (this.frame) cancelAnimationFrame(this.frame)
     this.cancelPending()
+    this.labels.dispose()
     this.chart.unsubscribeCrosshairMove(this.onCrosshair)
     this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(this.onRange)
     this.chart.remove()

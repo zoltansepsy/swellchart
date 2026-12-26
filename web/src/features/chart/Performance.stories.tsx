@@ -5,7 +5,8 @@ import { PositionLayer } from '@/features/account/chart/PositionLayer'
 import { ChartView } from '@/features/chart/ChartView'
 import type { Bar } from '@/features/chart/candles'
 import { macd, rsi } from '@/features/chart/indicators'
-import { useChart } from '@/features/chart/overlays/hooks'
+import { useChart, useLevels, useSpots } from '@/features/chart/overlays/hooks'
+import type { LevelLabel, SpotLabel } from '@/features/chart/overlays/labels/types'
 import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
 import { NewsLayer } from '@/features/news/chart/NewsLayer'
 import { CME_LOOK, FVG_LOOK } from '@/features/gaps/chart/GapBandPrimitive'
@@ -88,6 +89,8 @@ export interface BenchResult {
   planMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
   /** The position lines' own cost during the pan run; null without them. */
   positionMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
+  /** The label layer's own cost during the pan run; null without it. */
+  labelMarks: { updateAllViews: MarkStats; draw: MarkStats } | null
   /** A stored bar replacing an older one: sync time and the frame that drew it. */
   olderPatch: {
     notConflatedSyncMs: number
@@ -177,10 +180,12 @@ function Bench({
   history,
   older,
   withCounts,
+  withLabels,
 }: {
   history: readonly Bar[]
   older: readonly Bar[]
   withCounts: boolean
+  withLabels: boolean
 }) {
   const { controller, chart } = useChart()
   const [result, setResult] = useState<BenchResult | null>(null)
@@ -283,6 +288,9 @@ function Bench({
       const planMarks = withCounts
         ? { updateAllViews: markStats('plan:updateAllViews'), draw: markStats('plan:draw') }
         : null
+      const labelMarks = withLabels
+        ? { updateAllViews: markStats('labels:updateAllViews'), draw: markStats('labels:draw') }
+        : null
       const panZoomedOut = stats(
         deltas
           .slice(1)
@@ -359,6 +367,7 @@ function Bench({
         scenarioMarks,
         planMarks,
         positionMarks,
+        labelMarks,
         tick: {
           forming: tickStats(samples.filter((x) => !x.full)),
           full: tickStats(samples.filter((x) => x.full)),
@@ -390,7 +399,7 @@ function Bench({
     return () => {
       delete window.__chartBench
     }
-  }, [controller, chart, history, older, withCounts])
+  }, [controller, chart, history, older, withCounts, withLabels])
 
   return (
     <div className="absolute right-20 bottom-12 z-10 flex max-w-xs flex-col gap-2 rounded-md bg-chart-background/90 p-2 text-xs">
@@ -455,6 +464,46 @@ function PerfMarketOverlays({
   )
 }
 
+/** 40 level labels and 20 spot labels, as many as the label layout is made for. */
+function PerfLabels({ bars }: { bars: readonly Bar[] }) {
+  const { chart, candles } = useChart()
+  const { levels, spots } = useMemo(() => {
+    const last = bars.at(-1)!.close
+    const levels = Array.from({ length: 40 }, (_, i): LevelLabel => ({
+      id: `level-${i}`,
+      kind: i % 4 === 0 ? 'own' : 'count',
+      price: last * (0.95 + i * 0.0025),
+      text: `Level number ${i + 1}`,
+      short: `Level ${i + 1}`,
+      tone: 'target',
+      rank: 1 + (i % 16),
+      line: 'dashed',
+      keep: i % 8 === 0,
+    }))
+    const spots = Array.from({ length: 20 }, (_, i): SpotLabel => {
+      const bar = bars[bars.length - 1 - i * 12]!
+      return {
+        id: `spot-${i}`,
+        text: `Mark ${i + 1}`,
+        tone: 'muted',
+        rank: 10 + i,
+        places: (w, h) => {
+          const x = chart.timeScale().timeToCoordinate(bar.time) ?? NaN
+          const y = candles.priceToCoordinate(bar.high) ?? NaN
+          return [
+            { x: x - w / 2, y: y - h - 6 },
+            { x: x - w / 2, y: y + 6 },
+          ]
+        },
+      }
+    })
+    return { levels, spots }
+  }, [bars, chart, candles])
+  useLevels('perf', levels)
+  useSpots('perf', spots)
+  return null
+}
+
 /** `?layer=` in the frame's address draws one overlay alone, so that its cost can be seen. */
 type Layer =
   | 'none'
@@ -466,12 +515,15 @@ type Layer =
   | 'trend'
   | 'releases'
   | 'news'
+  | 'labels'
   | 'all'
 
 const layerOf = () => (new URLSearchParams(window.location.search).get('layer') ?? 'all') as Layer
 
 function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
   const layer = overlays ? layerOf() : 'none'
+  // Not part of 'all': no layer of the app uses the label layer yet.
+  const labels = layer === 'labels'
   const has = (one: Layer) => layer === one || layer === 'all'
   const panes = useUi((s) => s.panes)
   const data = useMemo(() => {
@@ -532,7 +584,13 @@ function FiftyThousand({ overlays = true }: { overlays?: boolean }) {
         overlays={
           <>
             {has('positions') && <PositionLayer instrument={instruments[0]!} />}
-            <Bench history={data.history} older={data.older} withCounts={overlays} />
+            <Bench
+              history={data.history}
+              older={data.older}
+              withCounts={overlays}
+              withLabels={labels}
+            />
+            {labels && <PerfLabels bars={data.history} />}
             {has('counts') && (
               <ScenarioLayer shown={scenarios} highlighted={scenarios[0] ?? null} />
             )}
@@ -613,6 +671,7 @@ export const FiftyThousandBars = meta.story({
     ;(globalThis as { __scenarioPerf?: boolean }).__scenarioPerf = true
     ;(globalThis as { __planPerf?: boolean }).__planPerf = true
     ;(globalThis as { __posPerf?: boolean }).__posPerf = true
+    ;(globalThis as { __labelPerf?: boolean }).__labelPerf = true
   },
   render: () => (
     <Providers

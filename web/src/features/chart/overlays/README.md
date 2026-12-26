@@ -40,6 +40,27 @@ with `useMemo`), which also detaches it on unmount and passes colour changes to 
 5. Pass the component as `overlays` to `ChartView`, or render it inside `PriceChart`.
 6. Add it to a story (`WithOverlays` in `ChartView.stories.tsx`) in both themes.
 
+## Labels
+
+`labels/` places every text of the price pane so that no two touch: `types.ts` (what a layer asks for), `layout.ts`
+(pure functions: no DOM, no chart), `LabelLayer.ts` (one primitive that draws the result, `controller.labels`).
+**No layer of the app uses it yet** (stories `Chart/Label layer`); until then layers still draw their own texts and
+price tags.
+
+- `useLevels(owner, levels)`: a price with a name, in a column against the axis, with a box on the axis. 20 px high and
+  3 px apart, always in price order, pushed apart around their mean, with a leader line when moved. Lower `rank` is
+  more important; without room the highest ranks go first, `keep` labels last (then 16 px high). Outside the pane own
+  and `keep` levels stack at the edge with ↑ or ↓, count and plan levels only within 35% of the price. Equal
+  formatted prices share one label; one name within 20 px becomes "…, 2 orders". With `line` the layer draws the level's
+  line and ends it before any name.
+- `useSpots(owner, spots)`: a text at a point. By rank, each takes the first of its `places` that is in the pane and
+  3 px from everything, else tries `short`, else is dropped. `mergeKey` joins labels whose first places are within 20 px.
+- `controller.labels.setReserved(owner, boxes)` keeps boxes of the price pane free (the library's logo is kept free by
+  itself). `dropped` and `subscribe` say how many labels had no room; `hitTest` gives the label's id.
+- While there are level labels the axis has a least width (78 px, 62 on phones) that only grows, its numbers within 19 px
+  of a box are blank, prices above 10,000 are whole, the last-price box is off and `rightOffsetPixels` makes room for
+  the column. All of it is undone with the last label. Scrolled back, the column has a plate behind it.
+
 ## Rules
 
 - **Redraw only on change.** A data setter (`setZones`) compares its input and calls

@@ -1,0 +1,67 @@
+/*
+ * What a layer asks the label layout for. A layer only names what it wants to show; `layout.ts`
+ * places all of it so that no two texts touch, and `LabelLayer` draws it (README, "Labels").
+ */
+
+import type { Tone } from '@/features/chart/overlays/types'
+
+export type LevelKind = 'own' | 'plan' | 'count' | 'price' | 'roadmap' | 'gap'
+export type LevelLine = 'solid' | 'dashed' | 'dotted'
+
+/** A price with a name: goes into the column at the right. */
+export interface LevelLabel {
+  /** Also the hit id for hover and tap. */
+  id: string
+  kind: LevelKind
+  price: number
+  /** "Your entry, long 0.12 BTC" */
+  text: string
+  /** "Your entry": panes below 480 px, and when `text` does not fit. */
+  short: string
+  tone: Tone
+  /** Lower is more important: 1 liquidation, 2 stop, 3 entry, … 8 take profit. */
+  rank: number
+  /** May not be dropped while the pane has room for the labels that may not. */
+  keep?: boolean
+  /** A line at the price, drawn by the label layer and ended before any name. None: no line. */
+  line?: LevelLine
+  lineWidth?: number
+  /** The logical index (bar) the line starts at; the left edge without it. */
+  from?: number
+}
+
+export interface Point {
+  x: number
+  y: number
+}
+
+export interface Box {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** A plain text on a plate, outlined, a wave pill (filled or hollow), or faded. */
+export type SpotLook = 'plate' | 'outline' | 'pill' | 'hollow' | 'faded'
+
+/** A text at a point: a wave number, a gap's name, a release, news. */
+export interface SpotLabel {
+  id: string
+  text: string
+  short?: string
+  tone: Tone
+  look?: SpotLook
+  rank: number
+  /**
+   * Top left corners for a label of this size, in pane pixels, tried in this order. Called again
+   * when the view changed, so it has to read the chart's coordinates each time.
+   */
+  places: (w: number, h: number) => readonly Point[]
+  /** The point a thin line goes to when the label is not at its first place. */
+  leader?: () => Point | null
+  /** Same key at the same spot: one label. */
+  mergeKey?: string
+  /** The text of a merged label; the best ranked comes first. */
+  merge?: (labels: readonly SpotLabel[]) => { text: string; short?: string }
+}

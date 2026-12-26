@@ -3,6 +3,20 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26 · Label layout (#132)
+
+- **One layout for all chart labels** (`features/chart/overlays/labels`): a layer only asks for labels; pure functions place
+  them, one primitive draws them. Screenshots accept text on text once it is a baseline, and each layer placing its own texts
+  cannot prevent it. No layer of the app uses it yet: the new look waits for the owner's approval.
+- **The axis numbers are blanked through the candle series' `tickmarksFormatter`,** not `localization.tickmarksPriceFormatter`
+  as the plan said: the latter also formats the scales of volume, RSI and MACD, which have no boxes.
+- **A spot's leader point is a function** (`leader?: () => Point | null`): a fixed point would be stale after a pan.
+- **The last-price box is off while there are level labels:** it would lie on a label's box. Whoever fills the column gives a
+  "Price now" level.
+- **Putting the chart back takes one reach into the library's options:** `rightOffsetPixels` cannot be unset through
+  `applyOptions`, so it is deleted from `chart.options().timeScale`. `LabelLayer.real.test.tsx` fails if that stops working.
+- **On a pane too low even for the labels to keep,** the least important of them go too: no overlap comes first.
+
 ## 2026-12-26 · A check for texts that touch and numbers without a name (#132)
 
 - **Why:** labels on the chart lie on each other and many numbers have no name; screenshots accept

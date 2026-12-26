@@ -41,6 +41,20 @@ const SHOTS: Shot[] = [
   { story: 'chart-chartview--error', viewports: BOTH, themes: ['dark'] },
   { story: 'chart-chartview--loading-older', viewports: DESKTOP, themes: ['dark'] },
   { story: 'chart-chartview--older-error', viewports: DESKTOP, themes: ['dark'] },
+  { story: 'chart-label-layer--crowded', viewports: BOTH, themes: ['dark'] },
+  { story: 'chart-label-layer--crowded', viewports: DESKTOP, themes: ['light'] },
+  {
+    story: 'chart-label-layer--crowded',
+    viewports: DESKTOP,
+    themes: ['dark'],
+    palette: 'colorblind',
+  },
+  { story: 'chart-label-layer--phone', viewports: ['phone'], themes: ['dark'] },
+  { story: 'chart-label-layer--low-pane', viewports: BOTH, themes: ['dark'] },
+  { story: 'chart-label-layer--far-levels', viewports: DESKTOP, themes: ['dark'] },
+  { story: 'chart-label-layer--tiny-prices', viewports: DESKTOP, themes: ['dark'] },
+  { story: 'chart-label-layer--huge-prices', viewports: BOTH, themes: ['dark'] },
+  { story: 'chart-label-layer--two-positions', viewports: BOTH, themes: ['dark'] },
 ]
 
 for (const { story, viewports, themes, palette = 'standard', noReady } of SHOTS) {
