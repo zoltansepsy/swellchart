@@ -67,7 +67,7 @@ describe('NewsPrimitive', () => {
   it('says when the grouping changed, and not for the same one', () => {
     const primitive = news([])
     const told = vi.fn()
-    primitive.onGroups = told
+    primitive.listen(told)
     primitive.setMarks([mark(1, iso(time(80)))])
     primitive.updateAllViews()
     primitive.updateAllViews()

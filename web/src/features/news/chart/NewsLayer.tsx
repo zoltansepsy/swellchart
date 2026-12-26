@@ -37,17 +37,18 @@ function NewsOverlay({ timeframe }: { timeframe: MarksTimeframe }) {
     useMemo(() => new NewsPrimitive(controller, timeframe), [controller, timeframe]),
   )
   useEffect(() => {
-    primitive.onGroups = (groups) =>
+    const stop = primitive.listen((groups) =>
       controller.labels.setSpots(
         'news',
         newsSpots(groups, {
           x: (bar) => controller.logicalToX(bar as Logical),
           size: () => chart.paneSize(0),
         }),
-      )
+      ),
+    )
     primitive.setMarks(data?.marks ?? [])
     return () => {
-      primitive.onGroups = () => {}
+      stop()
       controller.labels.setSpots('news', [])
     }
   }, [primitive, data, controller, chart])

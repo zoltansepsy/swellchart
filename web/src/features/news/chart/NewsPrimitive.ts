@@ -22,8 +22,7 @@ export class NewsPrimitive implements ISeriesPrimitive {
   /** The groups' ids and sizes, to tell a regrouping from a scroll. */
   private told = ''
   private paneWidth = 0
-  /** Set by the layer. */
-  onGroups: (groups: readonly MarkGroup[]) => void = () => {}
+  private onGroups: (groups: readonly MarkGroup[]) => void = () => {}
   private param: SeriesAttachedParameter<Time, SeriesType> | null = null
   private readonly viewKey = new ViewKey()
   /** The bar index of each time, which scrolling does not change: the bars that change it. */
@@ -47,6 +46,16 @@ export class NewsPrimitive implements ISeriesPrimitive {
     this.bars.clear()
     this.viewKey.reset()
     this.param?.requestUpdate()
+  }
+
+  /** Told of each new grouping until the returned function is called. */
+  listen(onGroups: (groups: readonly MarkGroup[]) => void): () => void {
+    this.onGroups = onGroups
+    this.told = ''
+    this.viewKey.reset()
+    return () => {
+      this.onGroups = () => {}
+    }
   }
 
   attached(param: SeriesAttachedParameter<Time, SeriesType>): void {
