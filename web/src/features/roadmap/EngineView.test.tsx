@@ -56,7 +56,7 @@ describe('what the engine says next to the active stage', () => {
     expect(
       await within(engine).findByText(/1 of 5 counts agrees · 46% of relative likelihood/),
     ).toBeInTheDocument()
-    expect(within(engine).getByText(/Calibrated 43% · n 214/)).toBeInTheDocument()
+    expect(within(engine).getByText(/Measured on past counts: 43% \(214 cases\)/)).toBeInTheDocument()
     expect(within(engine).getByText(/Leading count, #1 Impulse up/)).toBeInTheDocument()
     expect(within(engine).getByText('Disagrees: next move is up')).toBeInTheDocument()
     expect(within(engine).getByText(/not the chance that the road map comes true/)).toBeVisible()

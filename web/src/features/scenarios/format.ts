@@ -21,6 +21,13 @@ export function scenarioTitle(s: Scenario): string {
   return `${patternName(s.pattern)} ${s.direction}`
 }
 
+/** The count's name with its place: "Main count: impulse up", "Count 3: flat down". */
+export function countTitle(s: Scenario, rank = s.rank): string {
+  if (rank === null || rank === undefined) return scenarioTitle(s)
+  const name = `${patternName(s.pattern).toLowerCase()} ${s.direction}`
+  return `${rank === 1 ? 'Main count' : `Count ${rank}`}: ${name}`
+}
+
 /** Render with aria-hidden: the title already says the direction. */
 export const DIRECTION_ARROW = { up: '↑', down: '↓' } as const
 

@@ -1,3 +1,4 @@
+import { Fold } from '@/components/Fold'
 import { ListSkeleton } from '@/components/Skeletons'
 import type { ScenarioDetail } from '@/features/scenarios/api'
 import {
@@ -17,15 +18,20 @@ interface ScenarioHistoryProps {
   decimals: number
 }
 
-/** "How this count evolved": what changed from one snapshot to the next, newest first. */
+/** "How this count changed": what changed from one snapshot to the next, newest first. */
 export function ScenarioHistory({ detail, loading, decimals }: ScenarioHistoryProps) {
   const { degree } = detail.scenario
   const entries = loading ? [] : buildTimeline(detail)
   return (
-    <section aria-labelledby="scenario-history" className="flex flex-col gap-2">
-      <h4 id="scenario-history" className="text-sm font-medium">
-        How this count evolved
-      </h4>
+    <Fold
+      id="count-changes"
+      title="How this count changed"
+      term="count-changes"
+      pro="closed"
+      summary={
+        loading ? 'loading' : `${entries.length} ${entries.length === 1 ? 'change' : 'changes'}`
+      }
+    >
       {loading ? (
         <ListSkeleton rows={3} label="history" />
       ) : (
@@ -71,6 +77,6 @@ export function ScenarioHistory({ detail, loading, decimals }: ScenarioHistoryPr
           )}
         </>
       )}
-    </section>
+    </Fold>
   )
 }

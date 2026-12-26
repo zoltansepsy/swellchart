@@ -8,6 +8,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 
 import { openStory } from './helpers.ts'
 import { collect } from './text/collect.ts'
+import { oldWords } from './text/old-words.ts'
 import { record } from './text/record.ts'
 import { compare, entries, findings, type Finding, type Known } from './text/rules.ts'
 
@@ -164,6 +165,8 @@ for (const { key, story, width, zoom } of cases) {
     }
     const found = await look(page, key)
     info.annotations.push({ type: 'texts', description: JSON.stringify(entries(key, found)) })
+    const { items } = await page.evaluate(collect)
+    expect(oldWords(story, items), 'old names (visual/text/old-words.ts)').toEqual([])
     if (update) return
     const { problems, fresh } = compare(key, found, known)
     if (problems.length === 0) return

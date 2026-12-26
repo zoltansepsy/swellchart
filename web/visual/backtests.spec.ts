@@ -163,7 +163,12 @@ const SHOTS: Shot[] = [
   },
   { story: 'backtests-calibration--undo-dialog', viewports: DESKTOP, themes: DARK, ready: dialog },
   // The measured figure where members meet it.
-  { story: 'scenarios-screen--calibrated', viewports: BOTH, themes: DARK, ready: text(/n 214/) },
+  {
+    story: 'scenarios-screen--calibrated',
+    viewports: BOTH,
+    themes: DARK,
+    ready: text(/214 cases/),
+  },
   {
     story: 'scenarios-details--calibrated',
     viewports: DESKTOP,

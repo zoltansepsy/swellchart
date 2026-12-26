@@ -1,6 +1,7 @@
 import { countFigure } from '@/test/calibrationFixtures'
 import type { QueryClient } from '@tanstack/react-query'
 
+import { useFolds } from '@/components/foldStore'
 import { scenarioKeys } from '@/features/scenarios/api'
 import { ScenarioDetails } from '@/features/scenarios/ScenarioDetails'
 import { ApiError } from '@/lib/api'
@@ -49,6 +50,7 @@ const meta = preview.meta({
   parameters: { layout: 'fullscreen' },
   beforeEach: () => {
     resetStores()
+    useFolds.setState({}, true)
     useUi.setState({ instrument: BTC.key, timeframe: '1d' })
   },
 })
@@ -111,6 +113,7 @@ const chain = ['scn-1w-1', 'scn-1d-1', 'scn-4h-1'].map((sid) =>
 
 /** A count in the middle of a tree: its parent above, its child below, the tree's score. */
 export const WithTree = meta.story({
+  beforeEach: () => useFolds.setState({ 'count-tree': true }),
   render: () => (
     <Providers
       path="/scenarios"
@@ -154,6 +157,23 @@ export const Calibrated = meta.story({
           }),
         )
       }
+    />
+  ),
+})
+
+/** Price has passed the invalid level: the warning stands in words under the level. */
+export const LevelPassed = meta.story({
+  beforeEach: () => useFolds.setState({ 'count-changes': true }),
+  render: () => (
+    <Details
+      seed={(c) => {
+        const up = count.direction === 'up'
+        const level = daily.at(-1)!.close * (up ? 1.02 : 0.98)
+        c.setQueryData(
+          scenarioKeys.detail(id),
+          fixtureDetail({ ...count, invalidation: { ...count.invalidation, price: level } }),
+        )
+      }}
     />
   ),
 })

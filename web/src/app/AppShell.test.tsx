@@ -112,10 +112,10 @@ describe('AppShell on desktop', () => {
     await screen.findByRole('heading', { name: 'No gaps yet' })
     act(() => useUi.getState().select({ kind: 'scenario', id: 'scn-1' }))
     const inspector = await screen.findByRole('complementary', { name: 'Details' })
-    expect(within(inspector).getByRole('heading', { name: 'Scenario' })).toBeInTheDocument()
+    expect(within(inspector).getByRole('heading', { name: 'Wave count' })).toBeInTheDocument()
     // The count's own title, not its id.
     expect(
-      await within(inspector).findByRole('heading', { name: /^Impulse (up|down)$/ }),
+      await within(inspector).findByRole('heading', { name: /^Main count: impulse (up|down)$/ }),
     ).toBeInTheDocument()
     expect(within(inspector).queryByText('scn-1')).toBeNull()
   })

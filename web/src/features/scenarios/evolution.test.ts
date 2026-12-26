@@ -127,13 +127,13 @@ describe('describeChange', () => {
     )
     expect(describeChange({ kind: 'rank', from: 5, to: null }, D, 2)).toContain('out of the top 20')
     expect(describeChange({ kind: 'likelihood', from: 0.2, to: 0.41 }, D, 2)).toBe(
-      'Likelihood rose from 20% to 41%',
+      'Share of the ranking rose from 20% to 41%',
     )
     expect(describeChange({ kind: 'invalidation', from: 100, to: 120.5 }, D, 2)).toBe(
-      'Invalidation moved from 100.00 to 120.50',
+      'Invalid level moved from 100.00 to 120.50',
     )
     expect(describeChange({ kind: 'invalidation', from: 100, to: -26_820.57 }, D, 2)).toBe(
-      'Invalidation moved from 100.00 to no level above zero',
+      'Invalid level moved from 100.00 to no level above zero',
     )
     expect(describeChange({ kind: 'position', to: 'wave 3 in progress' }, D, 2)).toBe(
       'Wave (3) in progress',
@@ -149,7 +149,9 @@ describe('describeScenarioEvent', () => {
     const d = (status: 'invalidated' | 'superseded' | 'completed' | 'target_hit') =>
       fixtureTerminal(s, status).events.at(-1)!
     expect(describeScenarioEvent(d('completed'), D, 2)).toBe('Completed')
-    expect(describeScenarioEvent(d('target_hit'), D, 2)).toMatch(/^Target reached: .*–.* · \(5\)/)
+    expect(describeScenarioEvent(d('target_hit'), D, 2)).toMatch(
+      /^Target reached: .*–.*, Wave \(5\) as /,
+    )
     expect(describeScenarioEvent(d('invalidated'), D, 2)).toMatch(
       /^Invalidated at [\d,.]+: wave \(5\) below the end of wave \(4\) \(trade through\)$/,
     )

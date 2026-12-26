@@ -1,7 +1,8 @@
 import type { ScenarioDetail, ScenarioEvent } from '@/features/scenarios/api'
 import { levelText, likelihoodText, statusLabel, triggerWord } from '@/features/scenarios/format'
-import { capitalize, formatBasis, formatWaveRefs } from '@/features/scenarios/notation'
+import { capitalize, formatWaveRefs } from '@/features/scenarios/notation'
 import type { Degree, Scenario, ScenarioStatus } from '@/lib/contract'
+import { basisWords } from '@/features/scenarios/plain'
 import { formatPrice } from '@/lib/format'
 
 export type Change =
@@ -100,11 +101,11 @@ export function describeChange(c: Change, degree: Degree, decimals: number): str
     case 'position':
       return capitalize(formatWaveRefs(c.to, degree))
     case 'invalidation':
-      return `Invalidation moved from ${levelText(c.from, decimals)} to ${levelText(c.to, decimals)}`
+      return `Invalid level moved from ${levelText(c.from, decimals)} to ${levelText(c.to, decimals)}`
     case 'targets':
       return 'Targets changed'
     case 'likelihood':
-      return `Likelihood ${c.to > c.from ? 'rose' : 'fell'} from ${likelihoodText(c.from)} to ${likelihoodText(c.to)}`
+      return `Share of the ranking ${c.to > c.from ? 'rose' : 'fell'} from ${likelihoodText(c.from)} to ${likelihoodText(c.to)}`
   }
 }
 
@@ -127,8 +128,8 @@ export function describeScenarioEvent(
         low !== null && high !== null
           ? `${formatPrice(low, decimals)}–${formatPrice(high, decimals)}`
           : null
-      const parts = [zone, basis ? formatBasis(basis, degree) : null].filter(Boolean)
-      return parts.length > 0 ? `Target reached: ${parts.join(' · ')}` : 'Target reached'
+      const parts = [zone, basis ? basisWords(basis, degree) : null].filter(Boolean)
+      return parts.length > 0 ? `Target reached: ${parts.join(', ')}` : 'Target reached'
     }
     case 'invalidated': {
       const price = num(p.price)

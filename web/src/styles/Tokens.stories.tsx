@@ -4,7 +4,7 @@ const GROUPS: Record<string, string[]> = {
   Surfaces: ['background', 'card', 'popover', 'muted', 'accent'],
   Text: ['foreground', 'muted-foreground', 'primary', 'destructive'],
   Market: ['bull', 'bear', 'invalidation', 'target', 'gap-cme', 'gap-fvg', 'warning'],
-  Scenarios: ['scenario-1', 'scenario-2', 'scenario-3', 'scenario-4', 'scenario-5'],
+  'Wave counts': ['scenario-1', 'scenario-2', 'scenario-3', 'scenario-4', 'scenario-5'],
 }
 
 function Tokens() {

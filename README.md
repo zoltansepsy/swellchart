@@ -1135,6 +1135,8 @@ finds:
 Text under an open sheet, dialog, panel or sticky bar does not count, nor does text for screen
 readers or inside a closed `details`. CI runs the same in its `text` job, in two shards.
 
+- No story may show the old names "Scenario", "Inv" or "T1". The stories still to be renamed are
+  listed in `web/visual/text/old-words.ts`; that list only gets shorter.
 - `web/visual/text-known.json` holds what is found today, one line per story, width, rule and text:
   for R1 the pair of texts, for R2 and R3 the text, each with how often; R4 and R5 are numbers. It
   holds no places or sizes. A run fails on anything the list does not have, or has less often, even

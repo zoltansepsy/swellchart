@@ -3,6 +3,20 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26 · Wave counts in plain words (#132)
+
+- **Screens, tabs, palette and settings say “Wave counts”.** The address `/scenarios`, API and code names, stored
+  settings keys and Telegram links stay.
+- **One place turns a count into words** (`plain.ts`), so the list, the details and the chart cannot say different
+  things. The engine's own position text (“wave 3 in progress, subwave 3 of 5”) stays under the phrase.
+- **The side of “Invalid below / above” is derived in the web** from the pattern, wave and direction, because a
+  count does not carry it. It mirrors `hard_level` in the engine: change both together. Sending the side in the API
+  would replace the copy.
+- **Distances say “the last close”, not “the price”:** they are measured from the last candle the app has loaded.
+- **The list opens all counts, as the Pro view does;** “Hide the other counts” leaves the five on the chart.
+- **Two names are still old where other work is under way** (the chart's canvas and old legend). The text check now
+  fails on “Scenario”, “Inv” and “T1” in every story but those listed in `web/visual/text/old-words.ts`.
+
 ## 2026-12-26 · A check for texts that touch and numbers without a name (#132)
 
 - **Why:** labels on the chart lie on each other and many numbers have no name; screenshots accept

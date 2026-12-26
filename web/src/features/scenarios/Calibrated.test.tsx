@@ -9,15 +9,21 @@ const text = (node: ReactNode) => render(<>{node}</>).container.textContent
 
 describe('a calibrated figure', () => {
   it('always carries its sample size', () => {
-    expect(text(<CalibratedShort figure={countFigure()} />)).toBe('Calibrated 43% · n 214')
+    expect(text(<CalibratedShort figure={countFigure()} />)).toBe(
+      'Measured on past counts: 43% (214 cases)',
+    )
+  })
+
+  it('says when past plans were counted', () => {
+    expect(text(<CalibratedShort figure={planFigure()} />)).toContain('Measured on past plans: 41%')
   })
 
   it('says what was counted, in the words of the contract', () => {
     expect(text(<CalibratedText figure={countFigure()} />)).toBe(
-      'Of 214 past counts that price decided, first shown at a similar likelihood, 43% reached their first target before price broke the count. 95% interval 36–50%. Counts overlap in time, so the true range is wider.',
+      'Of 214 past counts that price decided, first shown at a similar share of the ranking, 43% reached their first target before price broke the count. 95% interval 36–50%. Counts overlap in time, so the true range is wider.',
     )
     expect(text(<CalibratedText figure={planFigure()} />)).toContain(
-      'Of 96 past plans that were closed, made at a similar likelihood, 41% reached the first target before the stop.',
+      'Of 96 past plans that were closed, made at a similar share of the ranking, 41% reached the first target before the stop.',
     )
   })
 

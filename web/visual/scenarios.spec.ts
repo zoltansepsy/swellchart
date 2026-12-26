@@ -25,7 +25,7 @@ const DESKTOP: ViewportName[] = ['desktop']
 const THEMES: Theme[] = ['dark', 'light']
 
 const screen = async (page: Page) => {
-  await page.getByRole('heading', { level: 1, name: 'Scenarios' }).waitFor()
+  await page.getByRole('heading', { level: 1, name: 'Wave counts' }).waitFor()
   await page
     .locator('#storybook-root')
     .locator('ul > li, [role="status"], [role="alert"], h2')
@@ -63,7 +63,7 @@ const SHOTS: Shot[] = [
   // The Scenarios screen.
   { story: 'scenarios-screen--default', viewports: ALL, themes: THEMES, ready: screen },
   {
-    story: 'scenarios-screen--candidates-open',
+    story: 'scenarios-screen--candidates-closed',
     viewports: DESKTOP,
     themes: ['dark'],
     ready: screen,

@@ -7,7 +7,7 @@ import { openStory, shotName, VIEWPORTS, type Theme, type ViewportName } from '.
  * waits for that content. (The stand-in chart is a skeleton for good: no wait for "no skeleton".)
  */
 const panels = async (page: Page) => {
-  await page.getByText('Likelihood', { exact: true }).waitFor()
+  await page.getByText('Place in the ranking').waitFor()
   await page.getByRole('table', { name: /^CME gaps/ }).waitFor()
 }
 const planSheet = async (page: Page) => {

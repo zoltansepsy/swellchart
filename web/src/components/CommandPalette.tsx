@@ -142,7 +142,7 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
             <CommandShortcut>F</CommandShortcut>
           </CommandItem>
           <CommandItem onSelect={() => run(toggleScenarios)}>
-            Scenarios {showScenarios ? 'off' : 'on'}
+            Wave counts {showScenarios ? 'off' : 'on'}
           </CommandItem>
           {connected && (
             <CommandItem onSelect={() => run(togglePositions)}>
