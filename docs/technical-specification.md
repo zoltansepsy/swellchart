@@ -503,6 +503,17 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 - Every screen has designed loading (skeletons), empty and error states. A stale-data banner appears when any feed is more than two bars late.
 - Installable as a PWA, so it opens from the phone’s home screen.
 
+### Words and hints
+
+One word per thing, in every view and on every screen (#132). `features/help/terms.ts` holds each term's label, its short name for the chart and its unit; `termTexts.ts` holds its hint (at most 140 characters), the longer text, its group, the screens that show it and related terms, and is loaded when the browser is idle or at the first hint. `scoreLabels.ts` holds the plain names of the score's parts.
+
+- **Say** "wave count" and "Main wave count" (not scenario, leading count), "Invalid below" or "Invalid above", "Target 1", "Your entry, stop, take profit, liquidation" for the Bybit position, "≈ Plan entry, stop, target 1", "Fair value gap", "Layers", "Market mood" (the sentence "Context, not a signal" stays), "Expected swings", candle lengths "15m, 1h, 4h, 1 day, 1 week" on buttons, reward to risk as "2.0 to 1", "2.0 times the risk", "Details" and "Lists" for the panels, "Share of the ranking", "214 cases". Screens take these up one by one. Code names, API fields and URLs keep their names.
+- **Never:** guaranteed, safe, will, signal (but "not a signal" and the MACD's signal line), opportunity, smart, powerful, easy money, probability (but "not a probability" and the measured figure). A test holds this and the hint length.
+- **A number never stands alone:** it has a visible name (`Fact`), and a unit where it has one. A hint is an extra, never the only name, and never the only place of a warning or a button.
+- **`Hint`** is a label with a ?; its card has the name, the hint, the value now and "More in Help" (once there is a help panel). Mouse: opens after 300 ms, closes 150 ms after the pointer left label and card, a click pins it. Keyboard: Enter or Space opens and moves into the card, Esc gives the focus back, focus alone does not open. Touch: a tap, a bottom sheet on phones and the card elsewhere, on a 44 px target (a pane that holds hints is padded 16 px or more). One card is open at a time, and pressing a ? never presses what holds it.
+- **`Fold`** is a title with its main value; one press opens it, and the choice stays until the app is reloaded; a warning stays in sight when it is closed. **`IconButton`** shows its name and key on hover and keyboard focus, not on touch.
+- **Screen readers:** the ? is named "What is …?"; "≈" and arrows are read as words.
+
 ### Frontend stack
 
 React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives; Motion (formerly Framer Motion) for transitions; TanStack Query for server state; Zustand for UI state; cmdk for the command palette; supabase-js for sign-in and Realtime; deployed on Vercel; Storybook for every component.

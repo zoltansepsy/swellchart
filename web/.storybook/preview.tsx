@@ -34,7 +34,7 @@ export default definePreview({
       const padding = parameters.layout === 'fullscreen' ? '' : 'p-4'
       return (
         <MotionConfig reducedMotion="user">
-          <TooltipProvider>
+          <TooltipProvider delayDuration={300} skipDelayDuration={200}>
             <div className={`bg-background text-foreground ${padding}`}>
               <Story />
             </div>

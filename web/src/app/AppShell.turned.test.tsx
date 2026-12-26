@@ -114,7 +114,7 @@ describe('a half-written journal entry under a changing layout', () => {
   it('follows the plan from the inspector to the side panel and the sheet', async () => {
     show('/chart', DESKTOP)
     await select()
-    await type(await screen.findByRole('complementary', { name: 'Inspector' }))
+    await type(await screen.findByRole('complementary', { name: 'Details' }))
     await turn(TABLET)
     await act(async () => useUi.getState().setSidePanel('details'))
     await expectKept()

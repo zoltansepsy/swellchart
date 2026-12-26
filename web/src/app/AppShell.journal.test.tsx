@@ -57,7 +57,7 @@ describe.each([
       </Providers>,
     )
     await act(async () => useUi.getState().select({ kind: 'plan', id: '103' }))
-    const name = role === 'complementary' ? { name: 'Inspector' } : {}
+    const name = role === 'complementary' ? { name: 'Details' } : {}
     const details = within(await screen.findByRole(role, name))
     await userEvent.click(await details.findByRole('button', { name: 'Log the exit' }))
     await userEvent.type(details.getByLabelText('Exit price (perpetual)'), '101350')
@@ -100,7 +100,7 @@ describe.each([
     await vi.waitFor(() => expect(listed()).toHaveLength(0))
     expect(heading()).not.toHaveFocus()
     expect(document.activeElement).toBeInstanceOf(HTMLElement)
-    expect(screen.getByRole(role, role === 'dialog' ? {} : { name: 'Inspector' })).toContainElement(
+    expect(screen.getByRole(role, role === 'dialog' ? {} : { name: 'Details' })).toContainElement(
       document.activeElement as HTMLElement,
     )
   })
@@ -158,7 +158,7 @@ describe.each([
     await userEvent.type(list.getByLabelText('Notes'), 'from the list')
     await userEvent.click(list.getByRole('button', { name: 'Save' }))
     await act(async () => useUi.getState().select({ kind: 'plan', id: '103' }))
-    const name = role === 'complementary' ? { name: 'Inspector' } : {}
+    const name = role === 'complementary' ? { name: 'Details' } : {}
     const details = within(await screen.findByRole(role, name))
     await userEvent.click(await details.findByLabelText('Notes'))
 
