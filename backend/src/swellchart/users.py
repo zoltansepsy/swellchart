@@ -16,6 +16,7 @@ from __future__ import annotations
 import secrets
 import string
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -33,6 +34,8 @@ class Member:
     display_name: str | None = None
     must_change_password: bool = True
     email: str | None = None
+    # When the membership was made. Set by the database; None for a member not stored yet.
+    member_since: datetime | None = None
 
     @property
     def is_admin(self) -> bool:

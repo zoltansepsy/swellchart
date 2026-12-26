@@ -111,6 +111,11 @@ _NUMBERS: dict[str, tuple[float, int, float]] = {
     "abe": (4_567_891.25, 79, 4_444.25),
 }
 
+# When each became a member, different per member too.
+_MEMBER_SINCE: dict[str, datetime] = {
+    name: datetime(2025, month, 3, 12, tzinfo=UTC) for month, name in enumerate(_NUMBERS, start=1)
+}
+
 # The shared routes, each as a call that answers 200: `test_isolation_pg.py` makes it as two
 # members and compares. Filled with %(instrument)s and %(scenario)s.
 SHARED_CALLS: dict[str, str] = {
@@ -158,6 +163,7 @@ class Seeded:
     session_id: UUID
     marker: str  # in every free-text column
     email: str
+    member_since: datetime
     equity: float  # in their settings
     messages: int  # copilot messages counted today
     risk: float  # of their taken plan, so their portfolio risk
@@ -226,6 +232,10 @@ def own_plans(member: Seeded, answer: Any) -> None:
     assert answer["portfolio"]["risk_usd"] == member.risk, answer
 
 
+def _own_member_since(member: Seeded, answer: Any) -> None:
+    assert datetime.fromisoformat(answer["member_since"]) == member.member_since, answer
+
+
 def _own_positions(member: Seeded, answer: Any) -> None:
     assert [p["symbol"] for p in answer["positions"]] == [member.symbol], answer
 
@@ -249,7 +259,13 @@ _FINISH_THE_RUN = (
 )
 
 CASES: tuple[Case, ...] = (
-    Case(("GET", "/me"), _at("/me"), other="own", shows=lambda s: s.email),
+    Case(
+        ("GET", "/me"),
+        _at("/me"),
+        other="own",
+        shows=lambda s: s.email,
+        own=_own_member_since,
+    ),
     Case(
         ("POST", "/me/password-changed"),
         _at("/me/password-changed"),
@@ -708,9 +724,9 @@ def seed_member(
             [user_id, email],
         )
         conn.execute(
-            "insert into private.app_user (user_id, role, display_name, must_change_password) "
-            "values (%s, %s, %s, false)",
-            [user_id, role, marker],
+            "insert into private.app_user (user_id, role, display_name, must_change_password, "
+            "created_at) values (%s, %s, %s, false, %s)",
+            [user_id, role, marker, _MEMBER_SINCE[name]],
         )
         conn.execute(
             "insert into auth.sessions (id, user_id) values (%s, %s)", [session_id, user_id]
@@ -910,6 +926,7 @@ def seed_member(
         session_id=session_id,
         marker=marker,
         email=email,
+        member_since=_MEMBER_SINCE[name],
         equity=equity,
         messages=messages,
         risk=risk,
