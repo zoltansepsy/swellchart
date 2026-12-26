@@ -51,7 +51,9 @@ price tags.
   3 px apart, always in price order, pushed apart around their mean, with a leader line when moved. Lower `rank` is
   more important; without room the highest ranks go first, `keep` labels last (then 16 px high). Outside the pane own
   and `keep` levels stack at the edge with ↑ or ↓, count and plan levels only within 35% of the price. Equal
-  formatted prices share one label. With `line` the layer draws the level's line and ends it before any name.
+  formatted prices share one label, one's own name first. The column is never wider than 45% of the pane: names that
+  do not fit become the first one and "+2" (`membersOf` lists them all). With `line` the layer draws the level's line
+  and ends it before any name.
 - **`group` and `fold`.** Give every level of a position its `group` (the position's id): levels of different groups
   are never merged or folded, so with two positions `text` and `short` must name the side. `fold: true` lets close
   levels of one group and name become "…, 2 orders": only take profits set it (ranks 1 to 3 are never folded).

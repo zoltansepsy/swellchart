@@ -493,6 +493,7 @@ export class ChartController {
 
   private applyFull(change: Extract<FeedChange, { kind: 'full' }>) {
     if (change.keyChanged) this.cursorTime = null
+    this.labels.invalidate()
     this.cancelPending()
     this.setCandleData()
     if (this.panes.volume) this.setVolumeData()
@@ -522,6 +523,8 @@ export class ChartController {
     const data = this.feed.data()
     const { changed, appendedFrom, oldLength } = change
     const older = changed.some((i) => i < oldLength - 1)
+    // A name must not stay on a candle whose high or low changed.
+    if (older) this.labels.invalidate()
     const from = Math.min(changed[0] ?? Infinity, appendedFrom ?? Infinity)
     // The indicator state is always kept current; only the series updates are deferred.
     if (this.panes.rsi) this.updateRsi(from)
@@ -919,11 +922,7 @@ export class ChartController {
    */
   goToNewest(animated = true) {
     if (this.destroyed) return
-    const time = this.chart.timeScale()
-    const resting = this.labels.restingOffset()
-    if (resting !== null) time.scrollToPosition(resting, animated)
-    else if (animated) time.scrollToRealTime()
-    else time.scrollToPosition(time.options().rightOffset, false)
+    this.labels.goToNewest(animated)
   }
 
   // ---- keyboard ------------------------------------------------------------------------------
@@ -932,6 +931,7 @@ export class ChartController {
     if (this.destroyed) return
     const data = this.feed.data()
     const time = this.chart.timeScale()
+    if (action.type !== 'end') this.labels.stopGoing()
     switch (action.type) {
       case 'cursor': {
         if (data.length === 0) return

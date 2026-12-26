@@ -28,6 +28,10 @@ const OFF_HEIGHT = 4
 const NEAR = 0.35
 /** How far past a threshold a level must go before it changes back, so that ticks move nothing. */
 const SLACK = 4
+/** The same for the share of `NEAR`. */
+const NEAR_SLACK = 0.01
+/** The column is never wider than this share of the pane. */
+const COLUMN_SHARE = 0.45
 /** The most important ranks (liquidation, stop, entry) are never folded into "N orders". */
 const NEVER_FOLD = 3
 /** Spots with one `mergeKey` whose first places are this close are one spot. */
@@ -40,7 +44,7 @@ const MARGIN = 2
 
 /** One label of the column before it is placed: one level, or several at the same formatted price. */
 export interface LevelRow {
-  /** The best ranked first; it gives the row its look, id and price. */
+  /** Own levels first, then by rank: the first gives the row its look, id and price. */
   members: readonly LevelLabel[]
   price: number
   rank: number
@@ -68,6 +72,10 @@ function joined(names: readonly string[]): string {
 
 const byRank = (a: { rank: number; id: string }, b: { rank: number; id: string }) =>
   a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
+/** The order of the levels of one label: one's own name always comes first. */
+export const byName = (a: LevelLabel, b: LevelLabel) =>
+  Number(b.kind === 'own') - Number(a.kind === 'own') || byRank(a, b)
 
 /** The levels at one formatted price, by group: levels of different groups stay apart. */
 function samePrice(levels: readonly LevelLabel[], format: (price: number) => string) {
@@ -100,7 +108,7 @@ export function prepareLevels(
 ): LevelRow[] {
   const orders = new Map<string, number>()
   const rows = samePrice(levels, format).map((group): LevelRow => {
-    const members = group.sort(byRank)
+    const members = group.sort(byName)
     const top = members[0]!
     const names = (of: (l: LevelLabel) => string) => joined([...new Set(members.map(of))])
     const name =
@@ -111,7 +119,7 @@ export function prepareLevels(
     return {
       members,
       price: top.price,
-      rank: top.rank,
+      rank: Math.min(...members.map((m) => m.rank)),
       keep: members.some((m) => m.keep),
       text: names((m) => m.text),
       short: names((m) => m.short),
@@ -127,8 +135,9 @@ export function prepareLevels(
 
 const ARROWS = [' ↓', '', ' ↑']
 
-/** The widest text of a label box in a pane this wide: room is left for the leader lines. */
-const widest = (width: number) => width - EDGE - LEADER - 4 - PADDING
+/** The widest text of a label box in a pane this wide: within its share, with room for leaders. */
+const widest = (width: number) =>
+  Math.min(Math.floor(width * COLUMN_SHARE), width - EDGE - LEADER - 4) - PADDING
 
 /** Cuts a text to the room, with an ellipsis: only for a name no pane this narrow can hold. */
 function cut(text: string, room: number, measure: Measure): string {
@@ -154,14 +163,19 @@ function variant(
   if (text !== undefined) return text
   const room = widest(width)
   const arrow = ARROWS[off + 1]!
+  // Which form fits is asked with an arrow and the most orders, whether there are any or not: one
+  // name then has one form, and the column's width holds it.
+  const spare = Math.max(measure(ARROWS[0]!), measure(ARROWS[2]!))
+  const fits = (name: string, orders: string) => measure(name + orders) + spare <= room
+  const most = count > 1 ? `, ${row.most} orders` : ''
+  let name = compact ? row.short : row.text
+  if (!fits(name, most)) name = row.short
+  const others = new Set(row.members.map((m) => m.short)).size - 1
+  if (!fits(name, most) && others > 0) name = `${row.members[0]!.short} +${others}`
   const orders = count > 1 ? `, ${count} orders` : ''
-  let name = `${compact ? row.short : row.text}${orders}`
-  if (measure(name + arrow) > room) name = `${row.short}${orders}`
-  if (measure(name + arrow) > room && row.members.length > 1)
-    name = `${row.members[0]!.short} +${row.members.length - 1}`
   // The arrow stays on a cut name: it says that the level is off the pane.
-  if (measure(name + arrow) > room) name = cut(name, room - measure(arrow), measure)
-  text = name + arrow
+  text = fits(name, most) ? name + orders : cut(name + orders, room - spare, measure)
+  text += arrow
   row.variants.set(key, text)
   return text
 }
@@ -173,8 +187,10 @@ function variant(
 export function columnWidth(rows: readonly LevelRow[], width: number, measure: Measure): number {
   let most = 0
   for (const row of rows) {
-    most = Math.max(most, measure(variant(row, 1, width, 1, measure)))
-    if (row.most > 1) most = Math.max(most, measure(variant(row, row.most, width, 1, measure)))
+    for (const off of [1, -1]) {
+      most = Math.max(most, measure(variant(row, 1, width, off, measure)))
+      if (row.most > 1) most = Math.max(most, measure(variant(row, row.most, width, off, measure)))
+    }
   }
   return most === 0 ? 0 : Math.ceil(most) + PADDING
 }
@@ -232,6 +248,8 @@ export interface Column {
   folded: Int32Array
   /** Per row: above the pane 1, below -1. */
   offs: Int8Array
+  /** Per row: whether the last layout placed it. */
+  before: Uint8Array
   /** The part of the pane the labels may use. */
   top: number
   bottom: number
@@ -265,6 +283,7 @@ export function createColumn(size: number): Column {
     into: new Int32Array(size),
     folded: new Int32Array(size),
     offs: new Int8Array(size),
+    before: new Uint8Array(size),
     top: 0,
     bottom: 0,
     size,
@@ -287,24 +306,31 @@ export const UNSHOWN = -1
 const LISTED = 1
 const OFF = 2
 const FOLDED = 4
+const PLACED = 8
 
 const fit = (room: number, height: number) => Math.max(0, Math.floor((room + GAP) / (height + GAP)))
 
-function shown(row: LevelRow, current: number | null): boolean {
+function shown(row: LevelRow, current: number | null, listed: boolean): boolean {
   if (row.keep) return true
-  const near = current !== null && Math.abs(row.price - current) <= NEAR * Math.abs(current)
+  const limit = listed ? NEAR + NEAR_SLACK : NEAR
+  const near = current !== null && Math.abs(row.price - current) <= limit * Math.abs(current)
   return row.members.some(
     (m) => m.kind === 'own' || (near && (m.kind === 'count' || m.kind === 'plan')),
   )
 }
 
-/** Removes the least important of the rows that may (or may not) be kept, the farthest first. */
+/**
+ * Removes the least important of the rows that may (or may not) be kept. Of equal rank, the one
+ * farthest from the current price goes, one placed last time counting a little nearer, so that
+ * two do not swap on every tick. Levels to keep go by id alone: which of two stops shows must not
+ * follow the price.
+ */
 function dropOne(
   out: Column,
   rows: readonly LevelRow[],
   length: number,
   keep: boolean,
-  current: number | null,
+  currentY: number | null,
 ): number {
   let worst = -1
   let rank = -Infinity
@@ -312,7 +338,10 @@ function dropOne(
   for (let i = 0; i < length; i++) {
     const row = rows[out.rows[i]!]!
     if (!!out.keeps[i] !== keep) continue
-    const far = current === null ? 0 : Math.abs(row.price - current)
+    const far =
+      keep || currentY === null
+        ? 0
+        : Math.abs(out.heights[i]! - currentY) - (out.before[out.rows[i]!] ? 2 * SLACK : 0)
     // Ties by id, so that it does not depend on the order the prices happen to be in.
     const later =
       far > distance ||
@@ -355,10 +384,11 @@ export function layoutColumn(rows: readonly LevelRow[], view: ColumnView, out: C
     const id = row.members[0]!.id
     const was = held?.get(id) ?? 0
     const slack = was & LISTED ? SLACK : 0
-    if ((y < -slack || y > height + slack) && !shown(row, current)) {
+    if ((y < -slack || y > height + slack) && !shown(row, current, slack > 0)) {
       held?.set(id, 0)
       continue
     }
+    out.before[i] = was & PLACED ? 1 : 0
     const inset = was & OFF ? SLACK : 0
     const off = y < inset ? 1 : y > height - inset ? -1 : 0
     out.offs[i] = off
@@ -409,18 +439,19 @@ export function layoutColumn(rows: readonly LevelRow[], view: ColumnView, out: C
   out.top = top
   out.bottom = bottom
 
+  const currentY = current === null ? null : view.toY(current)
   const room = bottom - top
   let h = LEVEL_HEIGHT
   let most = fit(room, h)
   while (length > most) {
-    const next = dropOne(out, rows, length, false, current)
+    const next = dropOne(out, rows, length, false, currentY)
     if (next === length) break
     length = next
   }
   if (length > most) {
     h = TIGHT_HEIGHT
     most = fit(room, h)
-    while (length > most) length = dropOne(out, rows, length, true, current)
+    while (length > most) length = dropOne(out, rows, length, true, currentY)
   }
 
   // Each label wants its level's height; neighbours that would touch become one group, centred on
@@ -462,7 +493,11 @@ export function layoutColumn(rows: readonly LevelRow[], view: ColumnView, out: C
     }
   }
   out.length = length
-  for (let i = 0; i < length; i++) out.into[out.rows[i]!] = i
+  for (let i = 0; i < length; i++) {
+    out.into[out.rows[i]!] = i
+    const id = rows[out.rows[i]!]!.members[0]!.id
+    held?.set(id, (held.get(id) ?? 0) | PLACED)
+  }
   for (let r = 0; r < rows.length; r++) {
     if (out.folded[r]! >= 0) out.into[r] = out.into[out.folded[r]!]!
     if (out.into[r] === LOST) out.dropped += rows[r]!.members.length

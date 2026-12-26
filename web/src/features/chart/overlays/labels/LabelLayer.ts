@@ -16,6 +16,7 @@ import {
   EDGE,
   GAP,
   LOST,
+  byName,
   columnWidth,
   createColumn,
   layoutColumn,
@@ -49,6 +50,8 @@ const CANDLE_COLUMN = 24
 /** The "+N more labels" button: its height and its place from the left and the bottom. */
 const MORE_HEIGHT = 20
 const MORE_LEFT = 8
+/** How long the library's scroll to the newest bar takes. */
+const END_MS = 400
 /** How far, in px, the view may be from its resting place and still count as resting. */
 const AT_REST = 3
 /** How far a pointer may miss a box. */
@@ -158,6 +161,8 @@ export class LabelLayer implements ISeriesPrimitive {
   private priceText: ((price: number) => string) | null = null
   /** Where the view was when the room on the right last changed: the chart moves it on painting. */
   private movedFrom: number | null = null
+  /** Until when a scroll to the newest candle is under way. */
+  private goingUntil = 0
 
   constructor(host: LabelHost) {
     this.host = host
@@ -523,6 +528,30 @@ export class LabelLayer implements ISeriesPrimitive {
     return resting !== null && !this.restsAt(resting)
   }
 
+  /**
+   * The newest candle back at its resting place, over the library's time for it. The library's
+   * scroll goes to its own offset in bars, which is set to the resting place for the call.
+   */
+  goToNewest(animated: boolean) {
+    const time = this.host.chart.timeScale()
+    const resting = this.restingOffset()
+    this.goingUntil = animated ? performance.now() + END_MS : 0
+    if (!animated) time.scrollToPosition(resting ?? time.options().rightOffset, false)
+    else if (resting === null) time.scrollToRealTime()
+    else {
+      const options = this.host.chart.options().timeScale
+      const own = options.rightOffset
+      options.rightOffset = resting
+      time.scrollToRealTime()
+      options.rightOffset = own
+    }
+  }
+
+  /** The view was moved otherwise: there is no scroll to the newest candle to carry on. */
+  stopGoing() {
+    this.goingUntil = 0
+  }
+
   private restsAt(offset: number): boolean {
     const at = this.host.chart.timeScale().scrollPosition()
     const zero = this.x(0)
@@ -551,13 +580,21 @@ export class LabelLayer implements ISeriesPrimitive {
     if (wanted ? !this.needsAxis() : !before) return
 
     const time = chart.timeScale()
-    // The view only moves with the room on the right if it rests there; else it stays.
-    const resting = before ? this.restingOffset() : time.options().rightOffset
-    const stays = resting === null || this.restsAt(resting) ? null : time.scrollPosition()
-    this.movedFrom = stays === null ? time.scrollPosition() : null
+    const size = wanted ? this.wanted() : null
+    // Only a change of the room on the right moves the view; anything else leaves a scroll that
+    // is under way alone. A view that rests there goes with the room, any other stays.
+    const moves = size?.offset !== before?.offset
+    const going = performance.now() < this.goingUntil
+    let stays: number | null = null
+    if (moves && !going) {
+      const resting = before ? this.restingOffset() : time.options().rightOffset
+      const at = time.scrollPosition()
+      if (resting !== null && !this.restsAt(resting)) stays = at
+      this.movedFrom = stays === null ? at : null
+    }
     const format = series.options().priceFormat
 
-    if (!wanted) {
+    if (!size) {
       this.applied = null
       this.tickPrices = []
       // The library cannot unset this option, and pixels would win over the chart's offset in bars.
@@ -575,12 +612,13 @@ export class LabelLayer implements ISeriesPrimitive {
           priceFormat: {
             ...format,
             formatter,
-            tickmarksFormatter: (prices: readonly number[]) => prices.map(formatter),
+            // None, as before: the library then follows the formatter. `null`, because its
+            // merge of options skips `undefined`.
+            tickmarksFormatter: null as unknown as undefined,
           },
         })
       }
     } else {
-      const size = this.wanted()
       let formatter = before?.formatter ?? ((price: number) => this.host.format()(price))
       if (format.type === 'custom' && format.formatter !== this.formatter)
         formatter = format.formatter as (price: number) => string
@@ -609,7 +647,9 @@ export class LabelLayer implements ISeriesPrimitive {
           },
         })
     }
-    if (stays !== null) time.scrollToPosition(stays, false)
+    // A scroll to the newest candle that is under way goes on to the new resting place.
+    if (moves && going) this.goToNewest(true)
+    else if (stays !== null) time.scrollToPosition(stays, false)
   }
 
   // ---- drawing ----------------------------------------------------------------------------------
@@ -856,7 +896,7 @@ export class LabelLayer implements ISeriesPrimitive {
     return this.rows
       .filter((_, i) => this.column.into[i] === slot)
       .flatMap((row) => row.members)
-      .sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : 1))
+      .sort(byName)
   }
 
   /** The ids of all labels drawn as one with this one, itself included. */

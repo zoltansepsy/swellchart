@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { mulberry32 } from '@/test/candles'
 
 import {
+  EDGE,
   GAP,
   TIGHT_HEIGHT,
   columnWidth,
@@ -193,7 +194,7 @@ describe('level column', () => {
     const rows = prepareLevels([level('e', 50, { text: 'x'.repeat(70), short: 'x' })], format)
     const out = createColumn(1)
     expect(layoutColumn(rows, view(500, 400), out).slots[0]!.text).toBe('x')
-    expect(layoutColumn(rows, view(800, 400), out).slots[0]!.text).toHaveLength(70)
+    expect(layoutColumn(rows, view(1200, 400), out).slots[0]!.text).toHaveLength(70)
   })
 
   it('keeps clear of reserved boxes that reach into the column', () => {
@@ -333,6 +334,124 @@ describe('level column', () => {
   it('leaves out levels without a finite price or a height', () => {
     expect(prepareLevels([level('nan', NaN)], format)).toEqual([])
     expect(column([level('a', 1)], view(800, 400, 100, { toY: () => null })).out.length).toBe(0)
+  })
+})
+
+describe('narrow panes', () => {
+  const NAMES = [
+    ['Long stop', 'Long stop'],
+    ['≈ Plan stop', '≈ Plan stop'],
+    ['Invalid below', 'Invalid below'],
+    ['Your entry, long 0.12 BTC', 'Your entry'],
+    ['Road map cancelled above', 'Cancelled above'],
+    ['Your take profit', 'Take profit'],
+  ] as const
+
+  it('keeps every label in its room, off the newest candle and within 45% of the pane', () => {
+    const wrong: string[] = []
+    for (let seed = 1; seed <= 1000; seed++) {
+      const rand = mulberry32(seed)
+      const int = (n: number) => Math.floor(rand() * n)
+      const width = 300 + int(101)
+      const height = 60 + int(600)
+      const levels = Array.from({ length: 1 + int(14) }, (_, i) => {
+        const [text, short] = NAMES[int(NAMES.length)]!
+        return level(`l${i}`, [50, 52, -20, 130][int(4)]! + (int(3) ? 0 : rand()), {
+          kind: (['own', 'plan', 'count'] as const)[int(3)],
+          text,
+          short,
+          rank: 1 + int(10),
+          keep: rand() < 0.3,
+          group: rand() < 0.3 ? 'long' : undefined,
+          fold: rand() < 0.5,
+        })
+      })
+      const rows = prepareLevels(levels, format)
+      const size = columnWidth(rows, width, measure)
+      const out = layoutColumn(rows, view(width, height), createColumn(rows.length))
+      const fail = (what: string) => wrong.push(`seed ${seed}: ${what}`)
+      if (size > width * 0.45) fail(`column ${size} of ${width}`)
+      for (const slot of out.slots.slice(0, out.length)) {
+        if (slot.w > size) fail(`${slot.text}: ${slot.w} in a room of ${size}`)
+        // At rest the newest candle ends left of the room: the column and `EDGE` on both sides.
+        if (slot.x < width - size - 2 * EDGE) fail(`${slot.text} over the newest candle`)
+      }
+    }
+    expect(wrong.slice(0, 5)).toEqual([])
+  })
+
+  it('names one by one only what fits, with or without an arrow', () => {
+    const at = (price: number) => [
+      level('s', price, { text: 'Long stop', short: 'Long stop', kind: 'own', rank: 2 }),
+      level('p', price, { text: '≈ Plan stop', short: '≈ Plan stop', kind: 'plan', rank: 4 }),
+      level('i', price, { text: 'Invalid below', short: 'Invalid below', kind: 'count', rank: 6 }),
+    ]
+    for (const [price, text] of [
+      [50, 'Long stop +2'],
+      [130, 'Long stop +2 ↑'],
+    ] as const) {
+      const { out } = column(
+        at(price).map((l) => ({ ...l, keep: true })),
+        view(320, 400),
+      )
+      expect(out.slots[0]!.text).toBe(text)
+    }
+  })
+
+  it("puts the name of one's own level first", () => {
+    const { rows, out } = column(
+      [
+        level('i', 50, { text: 'Invalid below', short: 'Invalid', kind: 'count', rank: 6 }),
+        level('t', 50, { text: 'Your take profit', short: 'Take profit', rank: 8 }),
+      ],
+      view(800, 400),
+    )
+    expect(placed(out, rows)[0]).toMatchObject({ text: 'Your take profit and invalid below' })
+    expect([rows[0]!.members[0]!.id, rows[0]!.rank]).toEqual(['t', 6])
+  })
+})
+
+describe('no swapping on ticks', () => {
+  /** The ids placed at each current price, with what the layout remembers kept. */
+  function ticks(
+    levels: readonly LevelLabel[],
+    height: number,
+    currents: readonly number[],
+    high = 100,
+  ) {
+    const held = new Map<string, number>()
+    const rows = prepareLevels(levels, format)
+    const out = createColumn(rows.length)
+    return currents.map((current) =>
+      ids(layoutColumn(rows, view(800, height, high, { held, current }), out), rows).join(),
+    )
+  }
+
+  it('keeps the same stop of two while the price crosses their middle', () => {
+    const stop = (id: string, price: number) => level(id, price, { rank: 2, keep: true })
+    expect(ticks([stop('long', 40), stop('short', 60)], 30, [49, 51, 49, 51])).toEqual(
+      Array(4).fill('long'),
+    )
+  })
+
+  it('lets another level take the place only when it is clearly nearer', () => {
+    const tp = (id: string, price: number) => level(id, price)
+    // One price is one pixel, and there is 8 px of slack.
+    const shownAt = ticks([tp('low', 5), tp('high', 25)], 30, [14, 17, 14, 25, 16], 30)
+    expect(shownAt).toEqual(['low', 'low', 'low', 'high', 'high'])
+  })
+
+  it('does not flip a target at the 35% limit', () => {
+    const target = level('t', 135, { kind: 'count' })
+    // 35% of 100 is 35: in at 100, then a little further and back, and at last clearly further.
+    expect(ticks([target], 400, [99.8, 100.2, 99.8, 100.2, 98, 99.8])).toEqual([
+      '',
+      't',
+      't',
+      't',
+      '',
+      '',
+    ])
   })
 })
 

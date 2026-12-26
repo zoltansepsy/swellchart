@@ -82,7 +82,7 @@ describe('LabelLayer on the real library', () => {
     expect(options()).toMatchObject({ width: 0, last: true })
     const after = controller.candles.options().priceFormat
     if (after.type !== 'custom') throw new Error('no formatter')
-    expect(after.tickmarksFormatter?.([close as BarPrice])[0]).not.toBe('')
+    expect(after.tickmarksFormatter).toBeFalsy()
     destroy()
   })
 
@@ -137,6 +137,85 @@ describe('LabelLayer on the real library', () => {
     controller.labels.setLevels('a', [])
     await settled()
     expect(priceFormat(controller).formatter(value)).toBe('1.5000')
+    destroy()
+  })
+
+  it('leaves the axis to follow the decimals once the labels are gone', async () => {
+    const { controller, destroy } = chart()
+    const numbers = () =>
+      (
+        controller.candles.priceFormatter() as unknown as {
+          formatTickmarks: (prices: number[]) => string[]
+        }
+      ).formatTickmarks([1.23456])
+    controller.labels.setLevels('a', [level])
+    await settled()
+    controller.labels.setLevels('a', [])
+    await settled()
+    expect(numbers()).toEqual(['1.23'])
+    controller.configure({ decimals: 4, tickSize: 0.0001, timeframe: '1h' })
+    expect(numbers()).toEqual(['1.2346'])
+    destroy()
+  })
+
+  /** Frames that run, so that the library moves the view and animates. */
+  const withFrames = () =>
+    vi.stubGlobal('requestAnimationFrame', (paint: (t: number) => void) =>
+      Number(setTimeout(() => paint(performance.now()), 4)),
+    )
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  it('carries a scroll to the newest candle on when labels change meanwhile', async () => {
+    withFrames()
+    const { controller, destroy } = chart()
+    const time = controller.chart.timeScale()
+    const end = async (levels: LevelLabel[]) => {
+      time.scrollToPosition(-100, false)
+      await wait(30)
+      controller.act({ type: 'end' })
+      await wait(100)
+      const under = time.scrollPosition()
+      expect(under).toBeGreaterThan(-100)
+      expect(under).toBeLessThan(0)
+      controller.labels.setLevels('a', levels)
+      await wait(600)
+      expect(time.scrollPosition()).toBeCloseTo(controller.labels.restingOffset()!)
+    }
+    controller.labels.setLevels('a', [level])
+    await wait(30)
+    // The same room: nothing touches the view. A wider column: on to the new resting place.
+    await end([{ ...level, price: close * 1.001 }])
+    await end([{ ...level, text: 'A much longer name for the entry' }])
+    expect(time.options().rightOffset).toBe(4)
+    destroy()
+  })
+
+  it('takes a name off a candle whose high has changed', async () => {
+    const { controller, destroy } = chart()
+    const at = bars.length - 30
+    const bar = bars[at]!
+    controller.labels.setSpots('news', [
+      {
+        id: 'n',
+        text: 'News',
+        tone: 'muted',
+        rank: 10,
+        places: (w, h) => {
+          const x = controller.chart.timeScale().logicalToCoordinate(at as Logical)!
+          const y = controller.candles.priceToCoordinate(bar.high)!
+          return [{ x: x - w / 2, y: y - 14 - h }]
+        },
+      },
+    ])
+    await settled()
+    controller.labels.updateAllViews()
+    expect(controller.labels.dropped).toBe(0)
+    // The stored bar replaces the streamed one, with a much higher high.
+    const higher = bars.map((b, i) => (i === at ? { ...b, high: b.high * 1.2 } : b))
+    controller.setData('k', higher, [])
+    await settled()
+    controller.labels.updateAllViews()
+    expect(controller.labels.dropped).toBe(1)
     destroy()
   })
 
