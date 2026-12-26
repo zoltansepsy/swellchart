@@ -17,6 +17,19 @@ Newest first. Each entry says what was decided, why, and what would change it.
   so that a run gives the same numbers again; each story is read twice and must agree.
 - **A CI job of its own,** so the screenshot job takes no longer.
 
+## 2026-12-26 · Words and hints (#132)
+
+- **Why the names changed:** the app used trade and code words for the same things ("Scenario", "Inv", "T1", "FVG",
+  "R:R", "Inspector"). A newcomer cannot guess them, and two names for one thing read as two things. One list of terms
+  now names everything; the header's panel buttons are "Details" and "Lists" from this change on, the screens follow.
+- **Where the plan's texts differ from the app, the app won:** an armed plan is one whose entry was reached; there is a
+  "Dismissed" plan status; the count statuses keep the names the app shows; "minor gap" means a daily pause, not a size;
+  a zone's strength is a sum, not 0 to 1; the gap guideline counts fair value gaps too; the soft level is crossed by a
+  close, not a wick; "few" is written by the backtest report only; the calibrated figure is matched by share of the
+  ranking.
+- **Left for later:** the sentence "If you hide them, the app reminds you" (no reminder yet), and the test that every
+  term is used (it lists what no screen shows yet).
+
 ## 2026-12-26 · Two personal settings for the Simple and Pro views (#132)
 
 - **`display.view`** (`simple`, `pro` or nothing) and **`display.seen`** (the first-visit hints already shown, from a

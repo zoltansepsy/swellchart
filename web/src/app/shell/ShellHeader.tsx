@@ -4,6 +4,7 @@ import { NavLink } from 'react-router'
 import type { LayoutMode } from '@/app/layout'
 import { HeaderNav } from '@/app/shell/ScreenNav'
 import { TimeframePicker } from '@/app/shell/TimeframePicker'
+import { IconButton } from '@/components/IconButton'
 import { Button } from '@/components/ui/button'
 import { instrumentName, useInstruments } from '@/features/instruments/instruments'
 import { ConnectionStatus } from '@/features/live/ConnectionStatus'
@@ -41,16 +42,12 @@ function MarketButton({ onClick, pressed }: { onClick: () => void; pressed?: boo
 
 function SearchButton({ withLabel }: { withLabel: boolean }) {
   const setPaletteOpen = useUi((s) => s.setPaletteOpen)
+  const shortcut = `${modKeyLabel()} K`
   if (!withLabel)
     return (
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Search"
-        onClick={() => setPaletteOpen(true)}
-      >
+      <IconButton label="Search" shortcut={shortcut} onClick={() => setPaletteOpen(true)}>
         <Search />
-      </Button>
+      </IconButton>
     )
   return (
     <Button variant="outline" size="sm" onClick={() => setPaletteOpen(true)}>
@@ -65,11 +62,11 @@ function SearchButton({ withLabel }: { withLabel: boolean }) {
 
 function SettingsLink() {
   return (
-    <Button variant="ghost" size="icon-sm" asChild>
-      <NavLink to="/settings" aria-label="Settings">
+    <IconButton label="Settings" asChild>
+      <NavLink to="/settings">
         <Settings />
       </NavLink>
-    </Button>
+    </IconButton>
   )
 }
 
@@ -88,9 +85,9 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
   const unread = useCopilot((s) => s.unread.length > 0)
 
   const copilot = (
-    <Button
+    <IconButton
+      label="Copilot"
       variant={copilotOpen ? 'secondary' : 'ghost'}
-      size="icon-sm"
       className="relative"
       aria-label={unread ? 'Copilot, new answer' : 'Copilot'}
       data-panel-toggle="copilot"
@@ -99,7 +96,7 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
     >
       <Bot />
       {unread && <span className="absolute top-1 right-1 size-2 rounded-full bg-primary" />}
-    </Button>
+    </IconButton>
   )
 
   return (
@@ -112,26 +109,24 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
             <ConnectionStatus />
             <SearchButton withLabel />
             <NotificationTray />
-            <Button
+            <IconButton
+              label="Lists"
               variant={drawerOpen ? 'secondary' : 'ghost'}
-              size="icon-sm"
-              aria-label="Gaps, plans and news"
               data-panel-toggle="drawer"
               aria-pressed={drawerOpen}
               onClick={() => setDrawerOpen(!drawerOpen)}
             >
               <PanelBottom />
-            </Button>
-            <Button
+            </IconButton>
+            <IconButton
+              label="Details"
               variant={inspectorOpen ? 'secondary' : 'ghost'}
-              size="icon-sm"
-              aria-label="Inspector"
               data-panel-toggle="inspector"
               aria-pressed={inspectorOpen}
               onClick={() => setInspectorOpen(!inspectorOpen)}
             >
               <PanelRight />
-            </Button>
+            </IconButton>
             {copilot}
             <SettingsLink />
           </div>
@@ -149,10 +144,9 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
             <ConnectionStatus compact />
             <SearchButton withLabel={false} />
             <NotificationTray />
-            <Button
+            <IconButton
+              label="Side panel"
               variant={sidePanel !== 'closed' ? 'secondary' : 'ghost'}
-              size="icon-sm"
-              aria-label="Side panel"
               data-panel-toggle="side"
               aria-pressed={sidePanel !== 'closed'}
               onClick={() =>
@@ -162,7 +156,7 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
               }
             >
               <PanelRight />
-            </Button>
+            </IconButton>
             {copilot}
           </div>
         </>

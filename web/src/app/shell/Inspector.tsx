@@ -24,7 +24,7 @@ export function Inspector() {
       {open && (
         <motion.aside
           ref={ref}
-          aria-label="Inspector"
+          aria-label="Details"
           className="absolute inset-y-0 right-0 z-30 flex w-80 flex-col border-l bg-card"
           initial={{ x: '100%' }}
           animate={{ x: 0 }}
@@ -33,7 +33,7 @@ export function Inspector() {
         >
           <div className="flex h-10 shrink-0 items-center gap-1 border-b pr-1 pl-3">
             <h2 className="flex-1 text-sm font-medium">
-              {selection ? DETAIL_VIEWS[selection.kind].title : 'Inspector'}
+              {selection ? DETAIL_VIEWS[selection.kind].title : 'Details'}
             </h2>
             {selection && (
               <Button variant="ghost" size="xs" onClick={clear}>
@@ -43,7 +43,7 @@ export function Inspector() {
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label="Close inspector"
+              aria-label="Close details"
               onClick={() => setOpen(false)}
             >
               <X />

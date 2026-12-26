@@ -21,6 +21,16 @@ if (typeof window !== 'undefined') {
   Element.prototype.hasPointerCapture ??= () => false
   Element.prototype.setPointerCapture ??= () => {}
   Element.prototype.releasePointerCapture ??= () => {}
+  // jsdom lays nothing out: with a 0 × 0 page and a 0 × 0 ?, every hint's card would count as
+  // scrolled out of sight (`hideWhenDetached`) and be hidden.
+  const rect = Element.prototype.getBoundingClientRect
+  Element.prototype.getBoundingClientRect = function () {
+    return this.hasAttribute('data-hint') ? new DOMRect(16, 16, 14, 14) : rect.call(this)
+  }
+  Object.defineProperties(document.documentElement, {
+    clientWidth: { configurable: true, get: () => window.innerWidth },
+    clientHeight: { configurable: true, get: () => window.innerHeight },
+  })
 
   afterEach(() => {
     cleanup()

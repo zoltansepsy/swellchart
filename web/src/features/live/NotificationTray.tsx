@@ -4,7 +4,7 @@ import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 
 import { EmptyState } from '@/components/EmptyState'
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/IconButton'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { describeEvent, EVENT_META, eventHref, type EventRow } from '@/features/live/events'
 import { instrumentName, useInstruments } from '@/features/instruments/instruments'
@@ -103,14 +103,14 @@ export function NotificationTray({ defaultOpen = false }: { defaultOpen?: boolea
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger asChild>
-        <Button ref={bell} variant="ghost" size="icon-sm" className="relative" aria-label={label}>
+        <IconButton ref={bell} label="Notifications" className="relative" aria-label={label}>
           <Bell />
           {count > 0 && (
             <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-xs text-primary-foreground">
               {count > 9 ? '9+' : count}
             </span>
           )}
-        </Button>
+        </IconButton>
       </PopoverTrigger>
       <PopoverContent
         align="end"
