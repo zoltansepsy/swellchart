@@ -171,7 +171,7 @@ describe('level column', () => {
 
   it('counts orders of one name within a label height', () => {
     const tp = (id: string, price: number, keep = false) =>
-      level(id, price, { text: 'Your take profit', short: 'Take profit', keep })
+      level(id, price, { text: 'Your take profit', short: 'Take profit', keep, fold: true })
     const { rows, out } = column([tp('a', 52), tp('b', 50, true)], view(800, 400))
     expect(placed(out, rows).map((s) => [s.text, s.count])).toEqual([
       ['Your take profit, 2 orders', 2],
@@ -211,6 +211,123 @@ describe('level column', () => {
   it('has the width of its widest label, placed or not', () => {
     const rows = prepareLevels([level('abc', 1000)], format)
     expect(columnWidth(rows, 800, measure)).toBe(Math.ceil(measure('abc ↑')) + 14)
+  })
+
+  it('never merges or folds the levels of two positions', () => {
+    const own = (group: string, name: string, price: number, rank: number) =>
+      level(`${group} ${name}`, price, { text: name, short: name, rank, group, fold: true })
+    for (const [name, rank] of [
+      ['Stop', 2],
+      ['Liquidation', 1],
+      ['Entry', 3],
+      ['Take profit', 8],
+    ] as const) {
+      // Close, and at one formatted price.
+      for (const price of [52, 50]) {
+        const two = [own('long', name, 50, rank), own('short', name, price, rank)]
+        const { rows, out } = column(two, view(800, 400))
+        expect(placed(out, rows).map((s) => s.count)).toEqual([1, 1])
+        expect(rows.map((r) => r.members.length)).toEqual([1, 1])
+      }
+    }
+  })
+
+  it('folds into "N orders" only when asked, and never an entry, stop or liquidation', () => {
+    const two = (extra: Partial<LevelLabel>) =>
+      column(
+        [level('a', 50, { text: 'Same', ...extra }), level('b', 51, { text: 'Same', ...extra })],
+        view(800, 400),
+      ).out.length
+    expect(two({})).toBe(2)
+    expect(two({ fold: true, rank: 8 })).toBe(1)
+    for (const rank of [1, 2, 3]) expect(two({ fold: true, rank })).toBe(2)
+  })
+
+  it('lets a level of no position share the label of one at the same price', () => {
+    const { rows, out } = column(
+      [
+        level('s', 50, { text: 'Short stop', group: 'short', rank: 2 }),
+        level('l', 50, { text: 'Long stop', group: 'long', rank: 2 }),
+        level('n', 50, { text: 'Price now', rank: 7 }),
+      ],
+      view(800, 400),
+    )
+    expect(placed(out, rows).map((s) => s.text)).toEqual(['Long stop and price now', 'Short stop'])
+  })
+
+  it('measures a folded label with its count, so it stays in its room', () => {
+    const tp = (id: string, price: number) =>
+      level(id, price, { text: 'Your take profit', short: 'Take profit', fold: true })
+    const levels = [tp('a', 50), tp('b', 50.5), tp('c', 51)]
+    for (const width of [390, 800]) {
+      const { rows, out } = column(levels, view(width, 400))
+      expect(out.slots[0]!.count).toBe(3)
+      expect(out.slots[0]!.w).toBeLessThanOrEqual(columnWidth(rows, width, measure))
+    }
+  })
+
+  it('keeps the arrow on a cut name', () => {
+    const far = level('l', 300, { text: 'x'.repeat(90), short: 'x'.repeat(60), keep: true })
+    const { out } = column([far], view(320, 400))
+    expect(out.slots[0]!.text.endsWith('… ↑')).toBe(true)
+  })
+
+  it('gives own levels the room of a reserved box when they need it, but never the logo', () => {
+    const keeps = [1, 2, 3].map((i) => level(`k${i}`, 40 + i * 10, { keep: true }))
+    const reading = { x: 0, y: 0, w: 800, h: 40 }
+    const enough = column(keeps, view(800, 400, 100, { reserved: [reading] }))
+    expect(enough.out.top).toBe(43)
+    const low = column(keeps, view(800, 90, 100, { reserved: [reading] }))
+    expect(low.out.top).toBe(2)
+    expect(low.out.length).toBe(3)
+    expect(low.out.dropped).toBe(0)
+    const logo = { x: 0, y: 70, w: 800, h: 19 }
+    expect(column(keeps, view(800, 90, 100, { logo, reserved: [] })).out.bottom).toBe(67)
+  })
+
+  it('counts a level to keep without a height as lost', () => {
+    const levels = [level('nan', 50, { keep: true }), level('null', 60)]
+    const { out } = column(levels, view(800, 400, 100, { toY: (p) => (p === 50 ? NaN : null) }))
+    expect([out.length, out.dropped]).toEqual([0, 1])
+  })
+
+  it('does not flip between two states while a level moves around a threshold', () => {
+    const held = new Map<string, number>()
+    const fold = (id: string, price: number) => level(id, price, { text: 'TP', fold: true })
+    const out = createColumn(2)
+    // 100 px high and 100 in price: one price is one pixel; labels are 20 px high.
+    const at = (price: number) =>
+      layoutColumn(
+        prepareLevels([fold('a', 50), fold('b', price)], format),
+        view(800, 100, 100, { held }),
+        out,
+      ).length
+    expect([at(75), at(69), at(71), at(69), at(75), at(71)]).toEqual([2, 1, 1, 1, 2, 2])
+
+    const arrow = (price: number) =>
+      layoutColumn(
+        prepareLevels([level('k', price, { keep: true })], format),
+        view(800, 100, 100, { held }),
+        out,
+      ).slots[0]!.off
+    expect([arrow(99), arrow(101), arrow(99), arrow(95), arrow(99)]).toEqual([0, 1, 1, 0, 0])
+
+    const count = (price: number) =>
+      layoutColumn(
+        prepareLevels([level('far', price, { kind: 'gap' })], format),
+        view(800, 100, 100, { held }),
+        out,
+      ).length
+    expect([count(102), count(99), count(102), count(106), count(102)]).toEqual([0, 1, 1, 0, 0])
+  })
+
+  it('drops the same label of two equal ones, whichever way the prices lie', () => {
+    const left = (a: number, b: number) => {
+      const { rows, out } = column([level('a', a), level('b', b)], view(800, 30))
+      return ids(out, rows)
+    }
+    expect(left(40, 60)).toEqual(['a'])
+    expect(left(60, 40)).toEqual(['a'])
   })
 
   it('leaves out levels without a finite price or a height', () => {
@@ -286,6 +403,22 @@ describe('spot labels', () => {
     expect(spots([spot('home', 100, 100, { leader: target })]).placed[0]!.leader).toBeNull()
   })
 
+  it('keeps names off candles: the short text next, then dropped and counted', () => {
+    const candle = { x: 100, w: 10 }
+    const asked: boolean[] = []
+    const covers = (box: Box, bodyOnly: boolean) => {
+      asked.push(bodyOnly)
+      return box.x < candle.x + candle.w && box.x + box.w > candle.x
+    }
+    const on = (list: SpotLabel[]) =>
+      layoutSpots(list, { width: 400, height: 200, measure, taken: [], leaders: [], covers })
+    const long = on([spot('a', 60, 50, { text: 'a long name', short: 'a' })])
+    expect(long.placed.map((p) => p.text)).toEqual(['a'])
+    const none = on([spot('b', 100, 50), spot('pill', 100, 90, { look: 'pill' })])
+    expect([none.dropped, none.lost.map((l) => l.id)]).toEqual([2, ['b', 'pill']])
+    expect(asked).toEqual([false, false, false, true])
+  })
+
   it('keeps labels off leader lines', () => {
     const line = { from: { x: 0, y: 55 }, to: { x: 200, y: 55 } }
     expect(spots([spot('on', 50, 50)], [], [line]).dropped).toBe(1)
@@ -309,11 +442,13 @@ describe('1,000 random panes', () => {
         short: name,
         rank: 1 + int(16),
         keep: rand() < 0.2,
+        group: rand() < 0.3 ? (rand() < 0.5 ? 'long' : 'short') : undefined,
+        fold: rand() < 0.3,
       })
     })
     const reserved: Box[] = []
     if (rand() < 0.3) reserved.push({ x: 0, y: 0, w: 100 + int(300), h: 18 })
-    if (rand() < 0.3) reserved.push({ x: 10, y: height - 29, w: 35, h: 19 })
+    const logo = rand() < 0.3 ? { x: 10, y: height - 29, w: 35, h: 19 } : null
     const list = Array.from({ length: int(30) }, (_, i): SpotLabel => {
       const x = rand() * width
       const y = rand() * height
@@ -334,12 +469,12 @@ describe('1,000 random panes', () => {
         ],
       }
     })
-    return { width, height, levels, reserved, spots: list }
+    return { width, height, levels, reserved, logo, spots: list }
   }
 
   function run(seed: number) {
-    const { width, height, levels, reserved, spots } = random(seed)
-    const { rows, out } = column(levels, view(width, height, 100, { reserved }))
+    const { width, height, levels, reserved, logo, spots } = random(seed)
+    const { rows, out } = column(levels, view(width, height, 100, { reserved, logo }))
     const slots = placed(out, rows)
     const leaders: Segment[] = []
     for (const slot of slots) {
@@ -350,27 +485,34 @@ describe('1,000 random panes', () => {
       width,
       height,
       measure,
-      taken: [...reserved, ...slots],
+      taken: [...reserved, ...(logo ? [logo] : []), ...slots],
       leaders,
     })
     const all = [...leaders, ...free.placed.flatMap((p) => (p.leader ? [p.leader] : []))]
-    return { width, height, rows, out, slots, reserved, spots: free, leaders: all }
+    return { width, height, rows, out, slots, reserved, logo, spots: free, leaders: all }
   }
 
   it('never breaks a rule of the layout', () => {
     const wrong: string[] = []
     for (let seed = 1; seed <= 1000; seed++) {
-      const { width, height, rows, out, slots, reserved, spots, leaders } = run(seed)
+      const { width, height, rows, out, slots, reserved, logo, spots, leaders } = run(seed)
       const fail = (what: string) => wrong.push(`seed ${seed}: ${what}`)
       const boxes: Box[] = [...slots, ...spots.placed]
       boxes.forEach((a, i) => {
         if (a.x < 0 || a.y < 0 || a.x + a.w > width || a.y + a.h > height + 1e-6)
           fail('a box outside the pane')
-        for (const b of [...boxes.slice(i + 1), ...reserved]) if (closer(a, b)) fail('too close')
+        for (const b of boxes.slice(i + 1)) if (closer(a, b)) fail('too close')
+        if (logo && closer(a, logo)) fail('on the logo')
         for (const line of leaders) if (crosses(line, a)) fail('a leader through a label')
       })
+      for (const box of reserved) {
+        if (spots.placed.some((p) => closer(p, box))) fail('a spot on a reserved box')
+        // Only the levels that must stay may take a reserved box's room.
+        if (slots.some((s) => closer(s, box)) && slots.some((s) => !out.keeps[slots.indexOf(s)]))
+          fail('a reserved box covered')
+      }
       for (let i = 1; i < slots.length; i++)
-        if (rows[slots[i]!.row]!.price >= rows[slots[i - 1]!.row]!.price) fail('out of order')
+        if (rows[slots[i]!.row]!.price > rows[slots[i - 1]!.row]!.price) fail('out of order')
 
       // A label to keep is there whenever the labels to keep fit at all.
       const shownIds = new Set(slots.map((s) => s.row))

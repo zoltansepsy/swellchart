@@ -15,7 +15,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   "Price now" level.
 - **Putting the chart back takes one reach into the library's options:** `rightOffsetPixels` cannot be unset through
   `applyOptions`, so it is deleted from `chart.options().timeScale`. `LabelLayer.real.test.tsx` fails if that stops working.
-- **On a pane too low even for the labels to keep,** the least important of them go too: no overlap comes first.
+- **On a pane too low even for the labels to keep,** the least important of them go too: no overlap comes first. About
+  80 px hold two stops and two liquidations; the library cannot set a least height for one pane, so none is set.
+- **Levels of different positions never share a label** (`group`), and "…, 2 orders" is opt-in (`fold`), for take
+  profits only: a stop or a liquidation that disappears into another one hides a price that matters.
+- **The candle series' `formatter` is replaced while there are labels,** not only the tick formatter: the library sizes
+  the axis from it, so decimals there made the phone's axis 92 px wide. The crosshair's axis label is whole too.
+- **The column and the pills are plain rectangles and paths only where round** (wave pills): a rounded path per box
+  was the largest part of the drawing.
 
 ## 2026-12-26 · A check for texts that touch and numbers without a name (#132)
 

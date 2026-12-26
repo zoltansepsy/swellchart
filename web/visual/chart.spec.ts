@@ -55,6 +55,7 @@ const SHOTS: Shot[] = [
   { story: 'chart-label-layer--tiny-prices', viewports: DESKTOP, themes: ['dark'] },
   { story: 'chart-label-layer--huge-prices', viewports: BOTH, themes: ['dark'] },
   { story: 'chart-label-layer--two-positions', viewports: BOTH, themes: ['dark'] },
+  { story: 'chart-label-layer--two-positions-phone', viewports: ['phone'], themes: ['dark'] },
 ]
 
 for (const { story, viewports, themes, palette = 'standard', noReady } of SHOTS) {

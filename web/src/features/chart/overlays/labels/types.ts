@@ -23,6 +23,16 @@ export interface LevelLabel {
   rank: number
   /** May not be dropped while the pane has room for the labels that may not. */
   keep?: boolean
+  /**
+   * Whose level it is, such as a position's id. Levels of different groups are never merged or
+   * folded into one label. With two positions, `text` and `short` should name the side.
+   */
+  group?: string
+  /**
+   * Levels of one group and name that are close may become one "…, 2 orders". Only for take
+   * profits: never for an entry, a stop or a liquidation (ranks 1 to 3 are not folded anyway).
+   */
+  fold?: boolean
   /** A line at the price, drawn by the label layer and ended before any name. None: no line. */
   line?: LevelLine
   lineWidth?: number

@@ -302,7 +302,7 @@ function Bench({
       // bar every 4th tick). The first tick pushes every series; later ones only the candles,
       // until the throttle (5 s) lets the others follow.
       time.applyOptions({ barSpacing: 3 })
-      time.scrollToRealTime()
+      controller.goToNewest()
       await nextFrame()
       // The streamed bars, as the live tail store holds them: the forming bar is the last.
       let tails: Bar[] = [full[full.length - 1]!]
@@ -464,7 +464,10 @@ function PerfMarketOverlays({
   )
 }
 
-/** 40 level labels and 20 spot labels, as many as the label layout is made for. */
+/**
+ * 40 level labels and 20 spot labels asked for, as many as the label layout is made for. The pane
+ * has no room for all of them: about 32 are drawn.
+ */
 function PerfLabels({ bars }: { bars: readonly Bar[] }) {
   const { chart, candles } = useChart()
   const { levels, spots } = useMemo(() => {

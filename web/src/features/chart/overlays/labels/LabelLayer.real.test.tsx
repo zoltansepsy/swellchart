@@ -1,4 +1,4 @@
-import type { BarPrice } from 'lightweight-charts'
+import type { BarPrice, Logical } from 'lightweight-charts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { fixtureBars } from '@/test/candles'
@@ -86,6 +86,171 @@ describe('LabelLayer on the real library', () => {
     destroy()
   })
 
+  const priceFormat = (controller: ReturnType<typeof chart>['controller']) => {
+    const format = controller.candles.options().priceFormat
+    if (format.type !== 'custom') throw new Error('no formatter')
+    return format
+  }
+
+  it('gives the axis its own numbers to measure, and the old formatter back after', async () => {
+    const { controller, destroy } = chart()
+    const before = priceFormat(controller).formatter
+    controller.labels.setLevels('a', [level])
+    await settled()
+    const on = priceFormat(controller).formatter
+    expect([on(123_456.78 as BarPrice), on(1234.5 as BarPrice)]).toEqual(['123,457', '1,234.50'])
+    expect(controller.chart.priceScale('right').options().minimumWidth).toBeLessThan(90)
+    controller.labels.setLevels('a', [])
+    await settled()
+    expect(priceFormat(controller).formatter).toBe(before)
+    destroy()
+  })
+
+  it('makes the numbers again only when a box covers or frees one', async () => {
+    const { controller, destroy } = chart()
+    const set = async (price: number) => {
+      controller.labels.setLevels('a', [{ ...level, price }])
+      await settled()
+    }
+    await set(close)
+    const y = controller.candles.priceToCoordinate(close)!
+    const price = (dy: number) => controller.candles.coordinateToPrice(y + dy)!
+    // The scale asks for two numbers, both well clear of the box.
+    priceFormat(controller).tickmarksFormatter!([price(-100), price(100)])
+    const apply = vi.spyOn(controller.candles, 'applyOptions')
+    await set(price(2))
+    await set(price(-3))
+    expect(apply).not.toHaveBeenCalled()
+    await set(price(100))
+    expect(apply.mock.calls.filter(([o]) => 'priceFormat' in o)).toHaveLength(1)
+    destroy()
+  })
+
+  it('takes the controller up again when the price format changes', async () => {
+    const { controller, destroy } = chart()
+    controller.labels.setLevels('a', [level])
+    await settled()
+    controller.configure({ decimals: 4, tickSize: 0.0001, timeframe: '1h' })
+    await settled()
+    const value = 1.5 as BarPrice
+    expect(priceFormat(controller).formatter(value)).toBe('1.5000')
+    controller.labels.setLevels('a', [])
+    await settled()
+    expect(priceFormat(controller).formatter(value)).toBe('1.5000')
+    destroy()
+  })
+
+  it("goes to the newest candle at the labels' room, and moves only a view that rests", async () => {
+    // With frames: the library moves the view when it paints.
+    vi.stubGlobal('requestAnimationFrame', (paint: (t: number) => void) =>
+      Number(setTimeout(() => paint(performance.now()))),
+    )
+    const painted = () => settled().then(settled)
+    const { controller, destroy } = chart()
+    const time = controller.chart.timeScale()
+    const resting = () => controller.labels.restingOffset()!
+    controller.labels.setLevels('a', [level])
+    await painted()
+    const spacing = () => time.options().barSpacing
+    expect(resting()).toBeCloseTo(time.options().rightOffsetPixels! / spacing())
+    expect(time.scrollPosition()).toBeCloseTo(resting())
+
+    // Scrolled back: a wider column, a zoom by key and the labels going leave the view.
+    time.scrollToPosition(-50, false)
+    await painted()
+    controller.labels.setLevels('a', [{ ...level, text: 'A much longer name for the entry' }])
+    await painted()
+    expect(time.scrollPosition()).toBeCloseTo(-50)
+    controller.act({ type: 'zoom', dir: 1 })
+    await painted()
+    expect(time.scrollPosition()).toBeCloseTo(-50)
+
+    controller.goToNewest(false)
+    await painted()
+    expect(time.scrollPosition()).toBeCloseTo(resting())
+    // At rest it follows the room.
+    controller.labels.setLevels('a', [level])
+    await painted()
+    expect(time.scrollPosition()).toBeCloseTo(resting())
+    controller.labels.setLevels('a', [])
+    await painted()
+    expect(time.scrollPosition()).toBeCloseTo(4)
+
+    time.scrollToPosition(-50, false)
+    await painted()
+    controller.labels.setLevels('a', [level])
+    await painted()
+    expect(time.scrollPosition()).toBeCloseTo(-50)
+    destroy()
+  })
+
+  it('answers each layer with its own member of a merged label', async () => {
+    const { controller, destroy } = chart()
+    controller.labels.setLevels('mine', [level])
+    controller.labels.setLevels('counts', [
+      { ...level, id: 'count:t1', kind: 'count', rank: 9, keep: false, text: 'Target 1' },
+    ])
+    await settled()
+    const y = controller.candles.priceToCoordinate(close)!
+    const x = controller.chart.timeScale().width() - 10
+    const hit = (owner?: string) => controller.labels.hitTest(x, y, owner)?.externalId
+    expect([hit(), hit('mine'), hit('counts'), hit('other')]).toEqual([
+      'pos:entry',
+      'pos:entry',
+      'count:t1',
+      undefined,
+    ])
+    expect(controller.labels.membersOf('count:t1')).toEqual(['pos:entry', 'count:t1'])
+    expect(controller.labels.membersOf('nothing')).toEqual([])
+    destroy()
+  })
+
+  it('turns the price line off while a "Price now" level draws one', async () => {
+    const { controller, destroy } = chart()
+    const line = () => controller.candles.options().priceLineVisible
+    controller.labels.setLevels('a', [level])
+    await settled()
+    expect(line()).toBe(true)
+    controller.labels.setLevels('b', [{ ...level, id: 'now', kind: 'price', line: 'dotted' }])
+    await settled()
+    expect(line()).toBe(false)
+    controller.labels.setLevels('b', [])
+    await settled()
+    expect(line()).toBe(true)
+    controller.labels.setLevels('b', [{ ...level, id: 'now', kind: 'price', line: 'dotted' }])
+    await settled()
+    controller.labels.setLevels('a', [])
+    controller.labels.setLevels('b', [])
+    await settled()
+    expect(line()).toBe(true)
+    destroy()
+  })
+
+  it('names what has no room, keeps names off candles and reserves the button', async () => {
+    const { controller, destroy } = chart()
+    const listener = vi.fn()
+    controller.labels.subscribe(listener)
+    const bar = bars.length - 30
+    const onCandle = (dy: number) => (w: number, h: number) => {
+      const x = controller.chart.timeScale().logicalToCoordinate(bar as Logical)!
+      const y = controller.candles.priceToCoordinate(bars[bar]!.high)!
+      return [{ x: x - w / 2, y: y + dy - h / 2 }]
+    }
+    const spot = { tone: 'muted' as const, rank: 10 }
+    controller.labels.setSpots('news', [
+      { ...spot, id: 'on', text: 'On a candle', places: onCandle(9) },
+      { ...spot, id: 'above', text: 'Above it', places: onCandle(-40) },
+    ])
+    await settled()
+    controller.labels.updateAllViews()
+    await settled()
+    expect(controller.labels.droppedLabels.map((l) => l.id)).toEqual(['on'])
+    expect(controller.labels.dropped).toBe(1)
+    expect(listener).toHaveBeenCalled()
+    expect(controller.labels.moreBox).toMatchObject({ x: 8, h: 20 })
+    destroy()
+  })
+
   it('tells which label is under the pointer or near a finger', async () => {
     const { controller, destroy } = chart()
     controller.labels.setLevels('a', [level])
@@ -95,7 +260,7 @@ describe('LabelLayer on the real library', () => {
     const right = controller.chart.timeScale().width() - 10
     expect(controller.labels.hitTest(right, y)).toMatchObject({ externalId: 'pos:entry' })
     expect(controller.labels.hitTest(right, y + 20)).toBeNull()
-    expect(controller.labels.hitTest(right, y + 20, 14)).toMatchObject({ distance: 10 })
+    expect(controller.labels.hitTest(right, y + 20, undefined, 14)).toMatchObject({ distance: 10 })
     expect(controller.labels.dropped).toBe(0)
     destroy()
   })

@@ -285,6 +285,7 @@ export class ChartController {
       },
       current: () => this.lastClose,
       newest: () => (this.feed.data().length > 0 ? this.feed.data().length - 1 : null),
+      bar: (index) => this.feed.data()[index],
     })
 
     this.chart.subscribeCrosshairMove(this.onCrosshair)
@@ -912,6 +913,19 @@ export class ChartController {
     this.refreshSnapshots()
   }
 
+  /**
+   * The newest candle back at its resting place. The library's own `scrollToRealTime` does not
+   * know the room the labels keep on the right, and would put candles under their names.
+   */
+  goToNewest(animated = true) {
+    if (this.destroyed) return
+    const time = this.chart.timeScale()
+    const resting = this.labels.restingOffset()
+    if (resting !== null) time.scrollToPosition(resting, animated)
+    else if (animated) time.scrollToRealTime()
+    else time.scrollToPosition(time.options().rightOffset, false)
+  }
+
   // ---- keyboard ------------------------------------------------------------------------------
 
   act(action: ChartAction) {
@@ -943,7 +957,11 @@ export class ChartController {
         const spacing = currentBarSpacing(this.chart)
         const min = time.options().minBarSpacing
         const next = action.dir === 1 ? spacing * 1.25 : spacing / 1.25
+        // Scrolled away, the right edge stays: with the labels' room in pixels the library
+        // would move it as the bars grow.
+        const position = this.labels.scrolledAway ? time.scrollPosition() : null
         time.applyOptions({ barSpacing: Math.min(MAX_BAR_SPACING, Math.max(min, next)) })
+        if (position !== null) time.scrollToPosition(position, false)
         return
       }
       case 'home': {
@@ -958,7 +976,7 @@ export class ChartController {
       }
       case 'end':
         if (data.length === 0) return
-        time.scrollToRealTime()
+        this.goToNewest()
         this.showCursorAt(data[data.length - 1]!.time)
         this.emitUser(this.cursorTime, null)
         this.announce(data.length - 1)

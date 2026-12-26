@@ -26,6 +26,10 @@ const LEADER = 12
 const OFF_HEIGHT = 4
 /** Count and plan levels outside the pane stay within this share of the current price. */
 const NEAR = 0.35
+/** How far past a threshold a level must go before it changes back, so that ticks move nothing. */
+const SLACK = 4
+/** The most important ranks (liquidation, stop, entry) are never folded into "N orders". */
+const NEVER_FOLD = 3
 /** Spots with one `mergeKey` whose first places are this close are one spot. */
 const SAME_SPOT = 20
 const PADDING = 14
@@ -43,8 +47,10 @@ export interface LevelRow {
   keep: boolean
   text: string
   short: string
-  /** Rows of one name, which become "…, 2 orders" when close. Null for merged rows. */
+  /** Rows of one name and group, which become "…, 2 orders" when close. Null: never folded. */
   name: string | null
+  /** How many rows share the name: the most orders its label can stand for. */
+  most: number
   /** Texts by (count, off) for a pane `variantsFor` px wide, filled when first needed. */
   variants: Map<number, string>
   variantsFor: number
@@ -63,23 +69,45 @@ function joined(names: readonly string[]): string {
 const byRank = (a: { rank: number; id: string }, b: { rank: number; id: string }) =>
   a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
+/** The levels at one formatted price, by group: levels of different groups stay apart. */
+function samePrice(levels: readonly LevelLabel[], format: (price: number) => string) {
+  const prices = new Map<string, Map<string, LevelLabel[]>>()
+  for (const level of levels) {
+    if (!Number.isFinite(level.price)) continue
+    const key = format(level.price)
+    let groups = prices.get(key)
+    if (!groups) prices.set(key, (groups = new Map()))
+    const members = groups.get(level.group ?? '')
+    if (members) members.push(level)
+    else groups.set(level.group ?? '', [level])
+  }
+  return [...prices.values()].flatMap((groups) => {
+    // Levels of no group join the most important group at their price.
+    const loose = groups.get('')
+    if (loose && groups.size > 1) {
+      groups.delete('')
+      const best = [...groups.values()].map((g) => g.sort(byRank))
+      best.sort((a, b) => byRank(a[0]!, b[0]!))[0]!.push(...loose)
+    }
+    return [...groups.values()]
+  })
+}
+
 /** Sorts by price and merges equal formatted prices. Again when labels or the format change. */
 export function prepareLevels(
   levels: readonly LevelLabel[],
   format: (price: number) => string,
 ): LevelRow[] {
-  const groups = new Map<string, LevelLabel[]>()
-  for (const level of levels) {
-    if (!Number.isFinite(level.price)) continue
-    const key = format(level.price)
-    const group = groups.get(key)
-    if (group) group.push(level)
-    else groups.set(key, [level])
-  }
-  const rows = [...groups.values()].map((group): LevelRow => {
+  const orders = new Map<string, number>()
+  const rows = samePrice(levels, format).map((group): LevelRow => {
     const members = group.sort(byRank)
     const top = members[0]!
     const names = (of: (l: LevelLabel) => string) => joined([...new Set(members.map(of))])
+    const name =
+      members.length === 1 && top.fold && top.rank > NEVER_FOLD
+        ? JSON.stringify([top.group, top.kind, top.text])
+        : null
+    if (name !== null) orders.set(name, (orders.get(name) ?? 0) + 1)
     return {
       members,
       price: top.price,
@@ -87,11 +115,13 @@ export function prepareLevels(
       keep: members.some((m) => m.keep),
       text: names((m) => m.text),
       short: names((m) => m.short),
-      name: members.length === 1 ? `${top.kind}|${top.text}` : null,
+      name,
+      most: 1,
       variants: new Map(),
       variantsFor: 0,
     }
   })
+  for (const row of rows) if (row.name !== null) row.most = orders.get(row.name)!
   return rows.sort((a, b) => b.price - a.price || byRank(a.members[0]!, b.members[0]!))
 }
 
@@ -125,11 +155,13 @@ function variant(
   const room = widest(width)
   const arrow = ARROWS[off + 1]!
   const orders = count > 1 ? `, ${count} orders` : ''
-  text = `${compact ? row.short : row.text}${orders}${arrow}`
-  if (measure(text) > room) text = `${row.short}${orders}${arrow}`
-  if (measure(text) > room && row.members.length > 1)
-    text = `${row.members[0]!.short} +${row.members.length - 1}${arrow}`
-  if (measure(text) > room) text = cut(text, room, measure)
+  let name = `${compact ? row.short : row.text}${orders}`
+  if (measure(name + arrow) > room) name = `${row.short}${orders}`
+  if (measure(name + arrow) > room && row.members.length > 1)
+    name = `${row.members[0]!.short} +${row.members.length - 1}`
+  // The arrow stays on a cut name: it says that the level is off the pane.
+  if (measure(name + arrow) > room) name = cut(name, room - measure(arrow), measure)
+  text = name + arrow
   row.variants.set(key, text)
   return text
 }
@@ -140,7 +172,10 @@ function variant(
  */
 export function columnWidth(rows: readonly LevelRow[], width: number, measure: Measure): number {
   let most = 0
-  for (const row of rows) most = Math.max(most, measure(variant(row, 1, width, 1, measure)))
+  for (const row of rows) {
+    most = Math.max(most, measure(variant(row, 1, width, 1, measure)))
+    if (row.most > 1) most = Math.max(most, measure(variant(row, row.most, width, 1, measure)))
+  }
   return most === 0 ? 0 : Math.ceil(most) + PADDING
 }
 
@@ -153,8 +188,12 @@ export interface ColumnView {
   /** A price's height in the pane, outside it included; null without a scale. */
   toY: (price: number) => number | null
   measure: Measure
-  /** Boxes nothing may cover. */
+  /** Boxes no label should cover; the levels that must stay win over them. */
   reserved: readonly Box[]
+  /** The library's logo, which nothing covers. */
+  logo?: Box | null
+  /** What the last layout decided per level id, kept by the caller; written here. */
+  held?: Map<string, number>
   /** `columnWidth` of these rows at this width, when the caller has it already. */
   column?: number
 }
@@ -185,8 +224,14 @@ export interface Column {
   /** The first `length` are placed, from the highest price down. */
   slots: ColumnSlot[]
   length: number
-  /** Labels without room. Levels far outside the pane are not counted. */
+  /** Levels without room. Levels far outside the pane are not counted. */
   dropped: number
+  /** Each prepared row's slot, or `LOST`, or `UNSHOWN`; rows folded into one share its slot. */
+  into: Int32Array
+  /** The row each row was folded into, or -1. */
+  folded: Int32Array
+  /** Per row: above the pane 1, below -1. */
+  offs: Int8Array
   /** The part of the pane the labels may use. */
   top: number
   bottom: number
@@ -217,6 +262,9 @@ export function createColumn(size: number): Column {
     })),
     length: 0,
     dropped: 0,
+    into: new Int32Array(size),
+    folded: new Int32Array(size),
+    offs: new Int8Array(size),
     top: 0,
     bottom: 0,
     size,
@@ -229,6 +277,16 @@ export function createColumn(size: number): Column {
     groupTop: new Float64Array(size),
   }
 }
+
+/** In `Column.into`: a level that should show but has no room. */
+export const LOST = -2
+/** In `Column.into`: a level that is not to be shown, such as one far off the pane. */
+export const UNSHOWN = -1
+
+// Bits of `ColumnView.held`.
+const LISTED = 1
+const OFF = 2
+const FOLDED = 4
 
 const fit = (room: number, height: number) => Math.max(0, Math.floor((room + GAP) / (height + GAP)))
 
@@ -255,14 +313,17 @@ function dropOne(
     const row = rows[out.rows[i]!]!
     if (!!out.keeps[i] !== keep) continue
     const far = current === null ? 0 : Math.abs(row.price - current)
-    if (row.rank > rank || (row.rank === rank && far >= distance)) {
+    // Ties by id, so that it does not depend on the order the prices happen to be in.
+    const later =
+      far > distance ||
+      (far === distance && row.members[0]!.id > rows[out.rows[worst]!]!.members[0]!.id)
+    if (row.rank > rank || (row.rank === rank && later)) {
       worst = i
       rank = row.rank
       distance = far
     }
   }
   if (worst < 0) return length
-  out.dropped += out.counts[worst]! * rows[out.rows[worst]!]!.members.length
   out.rows.copyWithin(worst, worst + 1, length)
   out.counts.copyWithin(worst, worst + 1, length)
   out.keeps.copyWithin(worst, worst + 1, length)
@@ -275,49 +336,78 @@ function dropOne(
  * group around the mean of their heights, inside the pane and clear of the reserved boxes.
  */
 export function layoutColumn(rows: readonly LevelRow[], view: ColumnView, out: Column): Column {
-  const { width, height, current, measure } = view
+  const { width, height, current, measure, held } = view
   out.length = 0
   out.dropped = 0
-
-  // Reserved boxes that reach into the column shorten it from their end of the pane.
-  let top = MARGIN
-  let bottom = height - MARGIN
-  if (view.reserved.length > 0) {
-    const left = width - EDGE - (view.column ?? columnWidth(rows, width, measure))
-    for (const box of view.reserved) {
-      if (box.x + box.w + GAP <= left) continue
-      if (box.y + box.h / 2 < height / 2) top = Math.max(top, box.y + box.h + GAP)
-      else bottom = Math.min(bottom, box.y - GAP)
-    }
-  }
-  out.top = top
-  out.bottom = bottom
+  out.into.fill(UNSHOWN)
+  out.folded.fill(-1)
 
   let length = 0
+  let keeps = 0
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!
     const y = view.toY(row.price)
     if (y === null) continue
-    if ((y < 0 || y > height) && !shown(row, current)) continue
+    if (!Number.isFinite(y)) {
+      if (row.keep) out.into[i] = LOST
+      continue
+    }
+    const id = row.members[0]!.id
+    const was = held?.get(id) ?? 0
+    const slack = was & LISTED ? SLACK : 0
+    if ((y < -slack || y > height + slack) && !shown(row, current)) {
+      held?.set(id, 0)
+      continue
+    }
+    const inset = was & OFF ? SLACK : 0
+    const off = y < inset ? 1 : y > height - inset ? -1 : 0
+    out.offs[i] = off
+    out.into[i] = LOST
+
     let same = -1
     if (row.name !== null) {
+      const reach = LEVEL_HEIGHT + (was & FOLDED ? SLACK : 0)
       for (let j = 0; j < length && same < 0; j++) {
-        if (rows[out.rows[j]!]!.name === row.name && Math.abs(out.heights[j]! - y) < LEVEL_HEIGHT)
-          same = j
+        if (rows[out.rows[j]!]!.name === row.name && Math.abs(out.heights[j]! - y) < reach) same = j
       }
     }
+    held?.set(id, LISTED | (off ? OFF : 0) | (same >= 0 ? FOLDED : 0))
     if (same >= 0) {
       out.counts[same] = out.counts[same]! + 1
+      out.folded[i] = out.rows[same]!
       // The one label must stay if any level it stands for must.
-      if (row.keep) out.keeps[same] = 1
+      if (row.keep && !out.keeps[same]) {
+        out.keeps[same] = 1
+        keeps++
+      }
       continue
     }
     out.rows[length] = i
     out.counts[length] = 1
     out.keeps[length] = row.keep ? 1 : 0
     out.heights[length] = y
+    if (row.keep) keeps++
     length++
   }
+
+  // Reserved boxes that reach into the column shorten it from their end of the pane, unless the
+  // levels that must stay would not fit then; the logo always does.
+  let top = MARGIN
+  let bottom = height - MARGIN
+  const left = width - EDGE - (view.column ?? columnWidth(rows, width, measure))
+  const shorten = (box: Box) => {
+    if (box.x + box.w + GAP <= left) return
+    if (box.y + box.h / 2 < height / 2) top = Math.max(top, box.y + box.h + GAP)
+    else bottom = Math.min(bottom, box.y - GAP)
+  }
+  if (view.logo) shorten(view.logo)
+  if (view.reserved.length > 0) {
+    const bare = { top, bottom }
+    for (const box of view.reserved) shorten(box)
+    if (keeps > fit(bottom - top, LEVEL_HEIGHT)) ({ top, bottom } = bare)
+  }
+  out.top = top
+  out.bottom = bottom
 
   const room = bottom - top
   let h = LEVEL_HEIGHT
@@ -362,7 +452,7 @@ export function layoutColumn(rows: readonly LevelRow[], view: ColumnView, out: C
       const lineY = out.heights[i]!
       slot.row = out.rows[i]!
       slot.count = out.counts[i]!
-      slot.off = lineY < 0 ? 1 : lineY > height ? -1 : 0
+      slot.off = out.offs[slot.row]!
       slot.text = variant(rows[slot.row]!, slot.count, width, slot.off, measure)
       slot.w = Math.ceil(measure(slot.text)) + PADDING
       slot.h = h
@@ -372,6 +462,11 @@ export function layoutColumn(rows: readonly LevelRow[], view: ColumnView, out: C
     }
   }
   out.length = length
+  for (let i = 0; i < length; i++) out.into[out.rows[i]!] = i
+  for (let r = 0; r < rows.length; r++) {
+    if (out.folded[r]! >= 0) out.into[r] = out.into[out.folded[r]!]!
+    if (out.into[r] === LOST) out.dropped += rows[r]!.members.length
+  }
 
   // A leader turns left of the widest label it passes on its way, so that it crosses no name.
   for (let i = 0; i < length; i++) {
@@ -420,18 +515,27 @@ export interface SpotView {
   taken: readonly Box[]
   /** Leader lines drawn already, which no label may cover. */
   leaders: readonly Segment[]
+  /**
+   * Whether a box would cover a candle: its body, or with `bodyOnly` false anything from its high
+   * to its low.
+   */
+  covers?: (box: Box, bodyOnly: boolean) => boolean
 }
 
 export interface PlacedSpot extends Box {
   /** The label, or the best ranked of the merged ones. */
   label: SpotLabel
+  /** All labels it stands for, the best ranked first. */
+  members: readonly SpotLabel[]
   text: string
   leader: Segment | null
 }
 
 export interface Spots {
   placed: PlacedSpot[]
+  /** How many labels have no room, and which. */
   dropped: number
+  lost: SpotLabel[]
 }
 
 const tooClose = (a: Box, b: Box) =>
@@ -508,9 +612,10 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
   const { width, height, measure } = view
   const taken: Box[] = [...view.taken]
   const leaders: Segment[] = [...view.leaders]
-  const out: Spots = { placed: [], dropped: 0 }
+  const out: Spots = { placed: [], dropped: 0, lost: [] }
 
-  const attempt = (label: SpotLabel, text: string): PlacedSpot | null => {
+  const attempt = (label: SpotLabel, text: string): Omit<PlacedSpot, 'members'> | null => {
+    const pill = label.look === 'pill' || label.look === 'hollow'
     const w = spotWidth(label, text, measure)
     const h = SPOT_HEIGHT
     const places = label.places(w, h)
@@ -523,6 +628,8 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
         box.x + w <= width - MARGIN &&
         box.y + h <= height - MARGIN
       if (!inside || taken.some((t) => tooClose(box, t))) continue
+      // A pill may hide a wick; a text on a plate no part of a candle.
+      if (view.covers?.(box, pill)) continue
       if (leaders.some((line) => crosses(line, box))) continue
       let leader: Segment | null = null
       const target = i > 0 ? (label.leader?.() ?? null) : null
@@ -549,9 +656,10 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
       attempt(label, both.text) ?? (both.short === undefined ? null : attempt(label, both.short))
     if (!placed) {
       out.dropped += members.length
+      out.lost.push(...members)
       continue
     }
-    out.placed.push(placed)
+    out.placed.push({ ...placed, members })
     taken.push(placed)
     if (placed.leader) leaders.push(placed.leader)
   }

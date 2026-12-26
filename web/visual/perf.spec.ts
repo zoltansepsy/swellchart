@@ -41,8 +41,9 @@ test.skip(!process.env.CHART_PERF, 'Run with pnpm perf:chart')
 const STORIES = [
   { id: 'chart-performance--fifty-thousand-bars-no-overlays', label: 'without overlays' },
   { id: 'chart-performance--fifty-thousand-bars', label: 'with overlays' },
-  // The label layer alone with 60 labels, to hold against the chart without overlays.
-  { id: 'chart-performance--fifty-thousand-bars&layer=labels', label: 'with 60 labels' },
+  // The label layer alone, asked for 60 labels (the pane has room for about half of them), to
+  // hold against the chart without overlays.
+  { id: 'chart-performance--fifty-thousand-bars&layer=labels', label: 'with 60 labels asked' },
 ] as const
 
 for (const story of STORIES)

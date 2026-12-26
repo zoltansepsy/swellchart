@@ -44,12 +44,24 @@ const OWN: Spec[] = [
   own('entry', 'own', 0.996, 'Your entry, long 0.12 BTC', 'Your entry', 'bull', 3, {
     line: 'solid',
   }),
-  own('tp', 'own', 1.03, 'Your take profit', 'Take profit', 'target', 8, { line: 'dashed' }),
+  own('tp', 'own', 1.03, 'Your take profit', 'Take profit', 'target', 8, {
+    line: 'dashed',
+    fold: true,
+  }),
 ]
 
 const CROWD: Spec[] = [
   ...OWN,
-  ['tp2', 'own', 1.033, 'Your take profit', 'Take profit', 'target', 8, { line: 'dashed' }],
+  [
+    'tp2',
+    'own',
+    1.033,
+    'Your take profit',
+    'Take profit',
+    'target',
+    8,
+    { line: 'dashed', fold: true },
+  ],
   ['plan-stop', 'plan', 0.972, '≈ Plan stop', '≈ Plan stop', 'invalidation', 4, { line: 'solid' }],
   ['plan-entry', 'plan', 0.991, '≈ Plan entry', '≈ Plan entry', 'bull', 5, { line: 'solid' }],
   ['inv', 'count', 0.967, 'Invalid below', 'Invalid below', 'invalidation', 6, { line: 'dashed' }],
@@ -78,48 +90,37 @@ const FAR: Spec[] = [
   ['now', 'price', 1, 'Price now', 'Price now', 'bull', 7],
 ]
 
+/** A position's levels, its side in every name; two positions never share a label. */
+const side = (group: 'long' | 'short', shares: readonly [number, number, number, number]) => {
+  const Side = group === 'long' ? 'Long' : 'Short'
+  const [liq, stop, entry, tp] = shares
+  const more = (line: LevelLabel['line']) => ({ group, line })
+  return [
+    own('liq-' + group, 'own', liq, `${Side} liquidation`, `${Side} liq.`, 'invalidation', 1, {
+      ...more('dotted'),
+    }),
+    own('stop-' + group, 'own', stop, `${Side} stop`, `${Side} stop`, 'invalidation', 2, {
+      ...more('dashed'),
+    }),
+    own(
+      'entry-' + group,
+      'own',
+      entry,
+      `${Side} entry, 0.12 BTC`,
+      `${Side} entry`,
+      group === 'long' ? 'bull' : 'bear',
+      3,
+      { ...more('solid') },
+    ),
+    own('tp-' + group, 'own', tp, `${Side} take profit`, `${Side} TP`, 'target', 8, {
+      ...more('dashed'),
+    }),
+  ]
+}
+
 const TWO: Spec[] = [
-  ...OWN,
-  [
-    'liq-s',
-    'own',
-    1.07,
-    'Your liquidation',
-    'Liquidation',
-    'invalidation',
-    1,
-    { keep: true, line: 'dotted' },
-  ],
-  [
-    'stop-s',
-    'own',
-    1.022,
-    'Your stop',
-    'Your stop',
-    'invalidation',
-    2,
-    { keep: true, line: 'dashed' },
-  ],
-  [
-    'entry-s',
-    'own',
-    1.008,
-    'Your entry, short 0.12 BTC',
-    'Your entry',
-    'bear',
-    3,
-    { keep: true, line: 'solid' },
-  ],
-  [
-    'tp-s',
-    'own',
-    0.965,
-    'Your take profit',
-    'Take profit',
-    'target',
-    8,
-    { keep: true, line: 'dashed' },
-  ],
+  ...side('long', [0.93, 0.979, 0.996, 1.03]),
+  ...side('short', [1.07, 1.022, 1.008, 0.965]),
   ['now', 'price', 1, 'Price now', 'Price now', 'bull', 7],
 ]
 
@@ -296,8 +297,11 @@ const meta = preview.meta({
 export const Crowded = meta.story({})
 export const Phone = meta.story({ args: { width: 390, height: 600 } })
 /** A price pane of 120 px: own stop and liquidation stay. */
-export const LowPane = meta.story({ args: { height: 120, specs: TWO.slice(0, 4), spots: false } })
+export const LowPane = meta.story({ args: { height: 120, specs: OWN, spots: false } })
 export const FarLevels = meta.story({ args: { specs: FAR, spots: false } })
 export const TinyPrices = meta.story({ args: { last: 0.00001234, decimals: 8 } })
 export const HugePrices = meta.story({ args: { last: 1_234_567.89 } })
 export const TwoPositions = meta.story({ args: { specs: TWO, spots: false } })
+export const TwoPositionsPhone = meta.story({
+  args: { specs: TWO, spots: false, width: 390, height: 600 },
+})

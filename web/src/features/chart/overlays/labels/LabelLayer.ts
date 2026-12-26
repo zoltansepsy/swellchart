@@ -7,6 +7,7 @@ import type {
   Logical,
 } from 'lightweight-charts'
 
+import type { Bar } from '@/features/chart/candles'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
 import { priceFormatter } from '@/lib/format'
 
@@ -14,6 +15,7 @@ import {
   COMPACT_WIDTH,
   EDGE,
   GAP,
+  LOST,
   columnWidth,
   createColumn,
   layoutColumn,
@@ -44,6 +46,11 @@ const AXIS_EDGE = 7
 const WHOLE_ABOVE = 10_000
 /** The newest candle's column, which no spot label covers. */
 const CANDLE_COLUMN = 24
+/** The "+N more labels" button: its height and its place from the left and the bottom. */
+const MORE_HEIGHT = 20
+const MORE_LEFT = 8
+/** How far, in px, the view may be from its resting place and still count as resting. */
+const AT_REST = 3
 /** How far a pointer may miss a box. */
 const REACH = 2
 const DASHES: Record<LevelLine, number[]> = { solid: [], dashed: [6, 4], dotted: [2, 3] }
@@ -77,16 +84,22 @@ export interface LabelHost {
   current: () => number | null
   /** The newest bar's logical index. */
   newest: () => number | null
+  /** The candle at a logical index. */
+  bar: (index: number) => Bar | undefined
 }
+
+type Label = LevelLabel | SpotLabel
+const NONE: readonly Label[] = []
 
 /**
  * Owns every label of the price pane: it places them together (`layout.ts`) and draws them, their
  * level lines and a box on the price axis for each level.
  *
  * Nothing about the chart changes until a layer asks for a label, and everything is put back when
- * the last label is gone. While there are level labels the axis has a fixed least width, its
- * numbers near a box are left out, the last-price box is off (give a "Price now" level) and there
- * is room for the column right of the newest candle.
+ * the last label is gone. While there are level labels the axis has a fixed least width and shows
+ * whole numbers above 10,000, its numbers near a box are left out, the last-price box is off (give
+ * a "Price now" level; with a line of its own it replaces the library's price line) and there is
+ * room for the column right of the newest candle.
  */
 export class LabelLayer implements ISeriesPrimitive {
   private readonly host: LabelHost
@@ -105,11 +118,13 @@ export class LabelLayer implements ISeriesPrimitive {
   private preparedVersion = -1
   private rows: LevelRow[] = []
   private column: Column = createColumn(0)
-  /** Where each prepared row is in the column, or -1. */
-  private slotOf = new Int32Array(0)
+  /** Which layer asked for each label. */
+  private ownerOf = new Map<Label, string>()
+  /** What the last column layout decided, so that ticks do not flip it back and forth. */
+  private readonly held = new Map<string, number>()
   private spots: SpotLabel[] = []
   private placedSpots: PlacedSpot[] = []
-  private droppedCount = 0
+  private lost: readonly Label[] = NONE
   private columnSize = 0
   /** The pane width `columnSize` was measured for. */
   private columnFor = 0
@@ -121,16 +136,28 @@ export class LabelLayer implements ISeriesPrimitive {
   private paneWidth = 0
   private paneHeight = 0
   private reserved: Box[] = []
+  private logo: Box | null = null
+  private more: Box | null = null
   private reservedKey = ''
+  /** What the column was laid out from (0 to 6), and what only moves things sideways (7 to 9). */
   private readonly key = new Float64Array(10).fill(NaN)
 
-  /** The boxes the axis numbers were last left out around, and where they are now. */
-  private blanked = NaN
-  private boxes = 0
+  /** The prices the scale last asked numbers for, and what it got. */
+  private tickPrices: number[] = []
+  private tickTexts: string[] = []
   private syncing = false
   /** What the chart is changed to; null while it is as the controller made it. */
-  private applied: { offset: number; width: number; rightOffset: number } | null = null
-  private axisVersion = -1
+  private applied: {
+    offset: number
+    width: number
+    base: number
+    rightOffset: number
+    priceLine: boolean
+    formatter: (price: number) => string
+  } | null = null
+  private priceText: ((price: number) => string) | null = null
+  /** Where the view was when the room on the right last changed: the chart moves it on painting. */
+  private movedFrom: number | null = null
 
   constructor(host: LabelHost) {
     this.host = host
@@ -185,6 +212,7 @@ export class LabelLayer implements ISeriesPrimitive {
   private changed() {
     if (this.disposed) return
     this.version++
+    this.priceText = null
     const wanted = this.levelSets.size > 0 || this.spotSets.size > 0
     if (wanted && !this.attachedNow) {
       this.attachedNow = true
@@ -196,10 +224,11 @@ export class LabelLayer implements ISeriesPrimitive {
       this.rows = []
       this.column = createColumn(0)
       this.placedSpots = []
-      this.boxes = 0
       this.columnSize = 0
+      this.more = null
+      this.held.clear()
       this.key.fill(NaN)
-      this.report(0)
+      this.report(NONE)
     }
     this.requestUpdate?.()
     if (this.attachedNow || this.applied) this.schedule()
@@ -207,7 +236,17 @@ export class LabelLayer implements ISeriesPrimitive {
 
   /** How many labels have no room. */
   get dropped(): number {
-    return this.droppedCount
+    return this.lost.length
+  }
+
+  /** The labels that have no room, for the list behind "+N more labels". */
+  get droppedLabels(): readonly (LevelLabel | SpotLabel)[] {
+    return this.lost
+  }
+
+  /** The room kept free for the "+N more labels" button, whether or not anything was dropped. */
+  get moreBox(): Box | null {
+    return this.more
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -215,9 +254,9 @@ export class LabelLayer implements ISeriesPrimitive {
     return () => void this.listeners.delete(listener)
   }
 
-  private report(dropped: number) {
-    if (dropped === this.droppedCount) return
-    this.droppedCount = dropped
+  private report(lost: readonly Label[]) {
+    if (lost.length === this.lost.length && lost.every((label, i) => label === this.lost[i])) return
+    this.lost = lost
     queueMicrotask(() => {
       for (const listener of this.listeners) listener()
     })
@@ -252,39 +291,42 @@ export class LabelLayer implements ISeriesPrimitive {
     const { width, height } = chart.paneSize(0)
     if (width <= 0 || height <= 0) return
     const key = this.key
-    let same = true
     const read = (i: number, value: number | null) => {
       const next = value ?? -1
-      if (key[i] !== next) {
-        key[i] = next
-        same = false
-      }
+      if (key[i] === next) return false
+      key[i] = next
+      return true
     }
-    read(0, this.version)
-    read(1, width)
-    read(2, height)
-    read(3, series.coordinateToPrice(0))
-    read(4, series.coordinateToPrice(height / 2))
-    read(5, series.coordinateToPrice(height))
-    read(6, time.logicalToCoordinate(0 as Logical))
-    read(7, time.logicalToCoordinate(100 as Logical))
-    read(8, this.host.current())
-    read(9, this.host.newest())
-    if (same) return
-    this.layout(width, height)
+    // Not `||`: every value is read, and the second group only moves things sideways.
+    let column = read(0, this.version)
+    column = read(1, width) || column
+    column = read(2, height) || column
+    column = read(3, series.coordinateToPrice(0)) || column
+    column = read(4, series.coordinateToPrice(height / 2)) || column
+    column = read(5, series.coordinateToPrice(height)) || column
+    column = read(6, this.host.current()) || column
+    let sideways = read(7, time.logicalToCoordinate(0 as Logical))
+    sideways = read(8, time.logicalToCoordinate(100 as Logical)) || sideways
+    sideways = read(9, this.host.newest()) || sideways
+    if (column || sideways) this.layout(width, height, column)
   }
 
-  private layout(width: number, height: number) {
-    const { series, chart } = this.host
+  private layout(width: number, height: number, vertical: boolean) {
+    const { series } = this.host
     if (this.preparedVersion !== this.version) {
       this.preparedVersion = this.version
-      this.rows = prepareLevels([...this.levelSets.values()].flat(), this.host.format())
+      this.ownerOf = new Map()
+      const collect = <T extends Label>(sets: Map<string, readonly T[]>): T[] =>
+        [...sets].flatMap(([owner, labels]) => {
+          for (const label of labels) this.ownerOf.set(label, owner)
+          return labels
+        })
+      this.rows = prepareLevels(collect(this.levelSets), this.host.format())
       this.axisTexts = this.rows.map((row) => this.axisText(row.price))
       this.axisWidest = this.axisTexts.reduce((w, t) => Math.max(w, Math.ceil(this.measure(t))), 0)
       this.columnFor = 0
       this.column = createColumn(this.rows.length)
-      this.slotOf = new Int32Array(this.rows.length)
-      this.spots = [...this.spotSets.values()].flat()
+      this.spots = collect(this.spotSets)
       this.reservedKey = ''
     }
     this.findReserved(width, height)
@@ -294,36 +336,42 @@ export class LabelLayer implements ISeriesPrimitive {
       this.columnFor = width
       this.columnSize = columnWidth(this.rows, width, this.measure)
     }
+    if (vertical)
+      layoutColumn(
+        this.rows,
+        {
+          width,
+          height,
+          current: this.host.current(),
+          toY: (price) => series.priceToCoordinate(price),
+          measure: this.measure,
+          reserved: this.reserved,
+          logo: this.logo,
+          held: this.held,
+          column: this.columnSize,
+        },
+        this.column,
+      )
+    this.layoutMarks(width, height)
+    if (this.needsAxis()) this.schedule()
+  }
 
-    const column = layoutColumn(
-      this.rows,
-      {
-        width,
-        height,
-        current: this.host.current(),
-        toY: (price) => series.priceToCoordinate(price),
-        measure: this.measure,
-        reserved: this.reserved,
-        column: this.columnSize,
-      },
-      this.column,
-    )
-    this.slotOf.fill(-1)
-    let boxes = column.length * 1e7
-    for (let i = 0; i < column.length; i++) {
-      const slot = column.slots[i]!
-      this.slotOf[slot.row] = i
-      boxes += Math.round(slot.y) * (i + 1)
+  /** The spot labels, around the column, and what has no room. */
+  private layoutMarks(width: number, height: number) {
+    const { column } = this
+    let lost: Label[] | null = null
+    if (column.dropped > 0) {
+      lost = []
+      for (let i = 0; i < this.rows.length; i++)
+        if (column.into[i] === LOST) lost.push(...this.rows[i]!.members)
     }
-    this.boxes = boxes
-
-    let dropped = column.dropped
-    if (this.spots.length > 0) {
+    if (this.spots.length === 0) this.placedSpots = []
+    else {
       const taken: Box[] = [...this.reserved]
+      if (this.logo) taken.push(this.logo)
       const leaders: Segment[] = []
       const newest = this.host.newest()
-      const x =
-        newest === null ? null : chart.timeScale().logicalToCoordinate(newest as unknown as Logical)
+      const x = newest === null ? null : this.x(newest)
       if (x !== null) taken.push({ x: x - CANDLE_COLUMN / 2, y: 0, w: CANDLE_COLUMN, h: height })
       for (let i = 0; i < column.length; i++) {
         const slot = column.slots[i]!
@@ -337,12 +385,38 @@ export class LabelLayer implements ISeriesPrimitive {
         measure: this.measure,
         taken,
         leaders,
+        covers: this.covers,
       })
       this.placedSpots = spots.placed
-      dropped += spots.dropped
-    } else this.placedSpots = []
-    this.report(dropped)
-    if ((this.rows.length > 0 && this.boxes !== this.blanked) || this.needsAxis()) this.schedule()
+      if (spots.lost.length > 0) lost = [...(lost ?? []), ...spots.lost]
+    }
+    this.report(lost ?? NONE)
+  }
+
+  private x(index: number): number | null {
+    return this.host.chart.timeScale().logicalToCoordinate(index as Logical)
+  }
+
+  /** Whether a box would cover a candle. No allocations: it is asked for every place tried. */
+  private readonly covers = (box: Box, bodyOnly: boolean): boolean => {
+    const newest = this.host.newest()
+    // The key holds the coordinates of bars 0 and 100: they give every other bar's.
+    const zero = this.key[7]!
+    const spacing = (this.key[8]! - zero) / 100
+    if (newest === null || !(spacing > 0)) return false
+    const half = Math.max(0.5, spacing * 0.4)
+    const first = Math.max(0, Math.ceil((box.x - half - zero) / spacing))
+    const last = Math.min(newest, Math.floor((box.x + box.w + half - zero) / spacing))
+    const { series } = this.host
+    for (let i = first; i <= last; i++) {
+      const bar = this.host.bar(i)
+      if (!bar) continue
+      const top = series.priceToCoordinate(bodyOnly ? Math.max(bar.open, bar.close) : bar.high)
+      const bottom = series.priceToCoordinate(bodyOnly ? Math.min(bar.open, bar.close) : bar.low)
+      if (top === null || bottom === null) continue
+      if (top < box.y + box.h && Math.max(bottom, top + 1) > box.y) return true
+    }
+    return false
   }
 
   /** The layers' boxes and the library's logo (its licence asks for it to show). */
@@ -353,50 +427,109 @@ export class LabelLayer implements ISeriesPrimitive {
     this.reserved = [...this.reservedSets.values()].flat()
     // The library puts its logo in the lowest pane, 10 px from the left and the bottom.
     const logo = this.host.chart.chartElement().querySelector('#tv-attr-logo')
-    if (logo && this.host.series.getPane().getHTMLElement()?.contains(logo))
-      this.reserved.push({ x: 10, y: height - 29, w: 35, h: 19 })
+    const here = logo && this.host.series.getPane().getHTMLElement()?.contains(logo)
+    this.logo = here ? { x: 10, y: height - 29, w: 35, h: 19 } : null
+    // Above the logo, or in the corner. Kept free always: a button that only took room once
+    // something was dropped could drop more, and then less, on every tick.
+    const y = (this.logo ? this.logo.y - GAP : height - EDGE) - MORE_HEIGHT
+    const w = Math.ceil(this.measure('+99 more labels')) + 12
+    this.more = y >= 0 ? { x: MORE_LEFT, y, w, h: MORE_HEIGHT } : null
+    if (this.more) this.reserved.push(this.more)
   }
 
   // ---- the axis and the room beside it ----------------------------------------------------------
 
   private axisText(price: number): string {
-    return Math.abs(price) > WHOLE_ABOVE ? whole.format(price) : this.host.format()(price)
+    if (Math.abs(price) > WHOLE_ABOVE) return whole.format(price)
+    this.priceText ??= this.host.format()
+    return this.priceText(price)
+  }
+
+  /** The series' formatter while there are boxes: the library sizes the axis from it. */
+  private readonly formatter = (price: number) => this.axisText(price)
+
+  /** Whether the scale's number at a price would be cut or touched by a box. */
+  private hidden(price: number, height: number): boolean {
+    const y = this.host.series.priceToCoordinate(price)
+    if (y === null) return false
+    if (height > 0 && (y < AXIS_EDGE || y > height - AXIS_EDGE)) return true
+    for (let i = 0; i < this.column.length; i++) {
+      const slot = this.column.slots[i]!
+      if (Math.abs(y - (slot.y + slot.h / 2)) < BLANK) return true
+    }
+    return false
   }
 
   /** The price scale's own numbers, without those a box would touch. */
   private readonly tickmarks = (prices: readonly number[]): string[] => {
     this.ensure()
-    this.blanked = this.boxes
     const { height } = this.host.chart.paneSize(0)
-    return prices.map((price) => {
-      const y = this.host.series.priceToCoordinate(price)
-      if (y !== null && height > 0 && (y < AXIS_EDGE || y > height - AXIS_EDGE)) return ''
-      for (let i = 0; y !== null && i < this.column.length; i++) {
-        const slot = this.column.slots[i]!
-        if (Math.abs(y - (slot.y + slot.h / 2)) < BLANK) return ''
-      }
-      return this.axisText(price)
-    })
+    this.tickPrices = prices.slice()
+    this.tickTexts = prices.map((p) => (this.hidden(p, height) ? '' : this.axisText(p)))
+    return this.tickTexts
   }
 
-  private wantedWidth(): number {
+  /** Whether the boxes moved so that another of the scale's numbers has to go or may come back. */
+  private staleTicks(): boolean {
+    for (let i = 0; i < this.tickPrices.length; i++) {
+      if (this.hidden(this.tickPrices[i]!, this.paneHeight) !== (this.tickTexts[i] === ''))
+        return true
+    }
+    return false
+  }
+
+  private wanted() {
     const { chart } = this.host
     const axis = chart.priceScale('right').width()
     const base = this.paneWidth + axis < COMPACT_WIDTH ? PHONE_AXIS_WIDTH : AXIS_WIDTH
-    const most = Math.max(base, this.axisWidest + 10)
     // Never narrower than it has been: the axis would jump as the numbers change.
-    return Math.max(most, axis, this.applied?.width ?? 0)
+    const before = this.applied?.base === base ? this.applied.width : 0
+    return {
+      base,
+      width: Math.max(base, this.axisWidest + 10, before),
+      offset: this.columnSize + 2 * EDGE,
+      // A "Price now" level with a line of its own takes the place of the library's price line.
+      priceLine: this.rows.some((row) => row.members.some((m) => m.kind === 'price' && m.line)),
+    }
   }
 
   private needsAxis(): boolean {
     if (this.rows.length === 0) return this.applied !== null
-    const applied = this.applied
+    const { applied } = this
+    if (!applied) return true
+    const format = this.host.series.options().priceFormat
+    const next = this.wanted()
     return (
-      !applied ||
-      this.axisVersion !== this.version ||
-      applied.offset !== this.columnSize + 2 * EDGE ||
-      applied.width < this.wantedWidth()
+      applied.offset !== next.offset ||
+      applied.width !== next.width ||
+      applied.priceLine !== next.priceLine ||
+      (format.type === 'custom' && format.formatter !== this.formatter) ||
+      this.staleTicks()
     )
+  }
+
+  /** The time scale's right offset in bars while pixels hold it; null without labels. */
+  restingOffset(): number | null {
+    if (!this.applied) return null
+    const zero = this.x(0)
+    const one = this.x(100)
+    if (zero === null || one === null || one <= zero) return null
+    return this.applied.offset / ((one - zero) / 100)
+  }
+
+  /** Whether the labels hold the room on the right and the view is elsewhere. */
+  get scrolledAway(): boolean {
+    const resting = this.restingOffset()
+    return resting !== null && !this.restsAt(resting)
+  }
+
+  private restsAt(offset: number): boolean {
+    const at = this.host.chart.timeScale().scrollPosition()
+    const zero = this.x(0)
+    const one = this.x(100)
+    // A view not moved yet still counts as resting.
+    if (zero === null || one === null || at === this.movedFrom) return true
+    return Math.abs(at - offset) * ((one - zero) / 100) <= AT_REST
   }
 
   /** After the frame: options may not be changed while the chart is drawing. */
@@ -415,45 +548,68 @@ export class LabelLayer implements ISeriesPrimitive {
     const { chart, series } = this.host
     const wanted = this.attachedNow && this.rows.length > 0
     const before = this.applied
-    if (!wanted && !before) return
-    const stale = this.boxes !== this.blanked
-    if (wanted && !this.needsAxis() && !stale) return
+    if (wanted ? !this.needsAxis() : !before) return
 
     const time = chart.timeScale()
-    // A view scrolled back stays where it is when the room on the right changes.
-    const range = time.scrollPosition() < 0 ? time.getVisibleLogicalRange() : null
+    // The view only moves with the room on the right if it rests there; else it stays.
+    const resting = before ? this.restingOffset() : time.options().rightOffset
+    const stays = resting === null || this.restsAt(resting) ? null : time.scrollPosition()
+    this.movedFrom = stays === null ? time.scrollPosition() : null
+    const format = series.options().priceFormat
+
     if (!wanted) {
       this.applied = null
-      this.blanked = NaN
+      this.tickPrices = []
       // The library cannot unset this option, and pixels would win over the chart's offset in bars.
       delete (chart.options().timeScale as { rightOffsetPixels?: number }).rightOffsetPixels
       time.applyOptions({ rightOffset: before!.rightOffset })
       chart.applyOptions({ rightPriceScale: { minimumWidth: 0 } })
-      series.applyOptions({ lastValueVisible: true })
-      this.formatAxis((prices) => prices.map((p) => this.host.format()(p)))
+      series.applyOptions({ lastValueVisible: true, priceLineVisible: true })
+      if (format.type === 'custom') {
+        // The controller's formatter again, unless it has set a new one meanwhile.
+        const formatter =
+          format.formatter === this.formatter
+            ? before!.formatter
+            : (format.formatter as (price: number) => string)
+        series.applyOptions({
+          priceFormat: {
+            ...format,
+            formatter,
+            tickmarksFormatter: (prices: readonly number[]) => prices.map(formatter),
+          },
+        })
+      }
     } else {
+      const size = this.wanted()
+      let formatter = before?.formatter ?? ((price: number) => this.host.format()(price))
+      if (format.type === 'custom' && format.formatter !== this.formatter)
+        formatter = format.formatter as (price: number) => string
       const next = {
-        offset: this.columnSize + 2 * EDGE,
-        width: this.wantedWidth(),
+        ...size,
+        formatter,
         rightOffset: before?.rightOffset ?? time.options().rightOffset,
       }
       this.applied = next
-      this.axisVersion = this.version
       if (next.width !== before?.width)
         chart.applyOptions({ rightPriceScale: { minimumWidth: next.width } })
       if (!before) series.applyOptions({ lastValueVisible: false })
+      if (next.priceLine !== (before?.priceLine ?? false))
+        series.applyOptions({ priceLineVisible: !next.priceLine })
       if (next.offset !== before?.offset) time.applyOptions({ rightOffsetPixels: next.offset })
-      this.formatAxis(this.tickmarks)
+      // Makes the scale's numbers again, at the price of a full redraw: only when they changed.
+      if (
+        format.type === 'custom' &&
+        (format.formatter !== this.formatter || this.staleTicks() || this.tickPrices.length === 0)
+      )
+        series.applyOptions({
+          priceFormat: {
+            ...format,
+            formatter: this.formatter,
+            tickmarksFormatter: this.tickmarks,
+          },
+        })
     }
-    if (range) time.setVisibleLogicalRange(range)
-  }
-
-  /** Gives the series a new formatter for the scale's numbers, which are then made again. */
-  private formatAxis(tickmarksFormatter: (prices: readonly number[]) => string[]) {
-    const { series } = this.host
-    const format = series.options().priceFormat
-    if (format.type === 'custom')
-      series.applyOptions({ priceFormat: { ...format, tickmarksFormatter } })
+    if (stays !== null) time.scrollToPosition(stays, false)
   }
 
   // ---- drawing ----------------------------------------------------------------------------------
@@ -507,7 +663,7 @@ export class LabelLayer implements ISeriesPrimitive {
         if (!level.line) continue
         const y = series.priceToCoordinate(level.price)
         if (y === null || y < 0 || y > this.paneHeight) continue
-        const at = this.slotOf[i]!
+        const at = this.column.into[i]!
         const end = at < 0 ? free : lineEnd(this.column.slots[at]!, this.paneWidth)
         const start =
           level.from === undefined
@@ -542,17 +698,19 @@ export class LabelLayer implements ISeriesPrimitive {
 
       // Scrolled back, candles run under the column: a plate keeps them behind the names.
       const left = width - EDGE - this.columnSize
-      if (column.length > 0 && newestX !== null && newestX > left) {
-        const first = column.slots[0]!
-        const last = column.slots[column.length - 1]!
+      if (newestX !== null && newestX > left) {
         context.globalAlpha = 0.85
         context.fillStyle = colors.background
-        context.fillRect(
-          left - GAP,
-          first.y - GAP,
-          width - left + GAP,
-          last.y + last.h - first.y + 2 * GAP,
-        )
+        // One plate per group of labels, so that the candles between groups stay.
+        let top = 0
+        for (let i = 0; i < column.length; i++) {
+          const slot = column.slots[i]!
+          if (i === 0 || slot.y - column.slots[i - 1]!.y - column.slots[i - 1]!.h > 2 * GAP)
+            top = slot.y - GAP
+          const next = column.slots[i + 1]
+          if (i + 1 < column.length && next!.y - slot.y - slot.h <= 2 * GAP) continue
+          context.fillRect(left - GAP, top, width - left + GAP, slot.y + slot.h + GAP - top)
+        }
         context.globalAlpha = 1
       }
 
@@ -577,26 +735,22 @@ export class LabelLayer implements ISeriesPrimitive {
         context.stroke()
       }
 
-      const box = (x: number, y: number, w: number, h: number, radius: number, fill: string) => {
-        context.beginPath()
-        context.roundRect(x, y, w, h, radius)
-        context.fillStyle = fill
-        context.fill()
-      }
-      const stroke = (style: string, dash: number[] = [], lineWidth = 1) => {
-        context.strokeStyle = style
-        context.lineWidth = lineWidth
-        context.setLineDash(dash)
-        context.stroke()
-        context.setLineDash([])
-      }
-
+      // Plain rectangles: a new rounded path for every box costs more than all else here. Only
+      // the wave pills are paths.
       for (let i = 0; i < column.length; i++) {
         const slot = column.slots[i]!
         const { kind, tone } = this.rows[slot.row]!.members[0]!
         const own = kind === 'own'
-        box(slot.x, slot.y, slot.w, slot.h, 4, own ? this.tone(tone) : colors.background)
-        if (!own) stroke(this.tone(tone, OUTLINE[kind].alpha), OUTLINE[kind].dash)
+        context.fillStyle = own ? this.tone(tone) : colors.background
+        context.fillRect(slot.x, slot.y, slot.w, slot.h)
+        if (!own) {
+          const { dash, alpha } = OUTLINE[kind]
+          context.strokeStyle = this.tone(tone, alpha)
+          context.lineWidth = 1
+          if (dash.length) context.setLineDash(dash)
+          context.strokeRect(slot.x, slot.y, slot.w, slot.h)
+          if (dash.length) context.setLineDash([])
+        }
         context.fillStyle = own ? colors.background : this.tone(tone)
         context.fillText(slot.text, slot.x + 7, slot.y + slot.h / 2 + 0.5)
       }
@@ -604,12 +758,26 @@ export class LabelLayer implements ISeriesPrimitive {
       for (const spot of this.placedSpots) {
         const { x, y, w, h, label } = spot
         const look = label.look ?? 'plate'
-        const pill = look === 'pill' || look === 'hollow'
         let ink = this.tone(label.tone, look === 'faded' ? 0.75 : 1)
-        box(x, y, w, h, pill ? h / 2 : 4, look === 'pill' ? ink : colors.background)
+        context.fillStyle = look === 'pill' ? ink : colors.background
+        if (look === 'pill' || look === 'hollow') {
+          context.beginPath()
+          context.roundRect(x, y, w, h, h / 2)
+          context.fill()
+          if (look === 'hollow') {
+            context.strokeStyle = ink
+            context.lineWidth = 1.5
+            context.stroke()
+          }
+        } else {
+          context.fillRect(x, y, w, h)
+          if (look === 'outline') {
+            context.strokeStyle = this.tone(label.tone, 0.7)
+            context.lineWidth = 1
+            context.strokeRect(x, y, w, h)
+          }
+        }
         if (look === 'pill') ink = colors.background
-        else if (look === 'hollow') stroke(ink, [], 1.5)
-        else if (look === 'outline') stroke(this.tone(label.tone, 0.7))
         context.fillStyle = ink
         context.fillText(spot.text, x + (w - this.measure(spot.text)) / 2, y + h / 2 + 0.5)
       }
@@ -647,25 +815,31 @@ export class LabelLayer implements ISeriesPrimitive {
 
   // ---- hover and tap ----------------------------------------------------------------------------
 
-  /** The label box at a point; a finger passes its reach, and is told how far it was. */
-  hitTest(x: number, y: number, finger?: number) {
+  /**
+   * The label box at a point. With an owner, that layer's member of the label (null if the label
+   * has none of it). A finger passes its reach, and is told how far it was.
+   */
+  hitTest(x: number, y: number, owner?: string, finger?: number) {
     let found: string | null = null
     let best = finger ?? REACH
-    const consider = (box: Box, id: string) => {
-      const off = Math.hypot(
+    const distance = (box: Box) =>
+      Math.hypot(
         Math.max(box.x - x, 0, x - box.x - box.w),
         Math.max(box.y - y, 0, y - box.y - box.h),
       )
-      if (off <= best && (found === null || off < best)) {
-        found = id
-        best = off
-      }
+    const consider = (off: number, members: () => readonly Label[]) => {
+      if (off > best || (found !== null && off >= best)) return
+      const member =
+        owner === undefined ? members()[0] : members().find((m) => this.ownerOf.get(m) === owner)
+      if (!member) return
+      found = member.id
+      best = off
     }
     for (let i = 0; i < this.column.length; i++) {
       const slot = this.column.slots[i]!
-      consider(slot, this.rows[slot.row]!.members[0]!.id)
+      consider(distance(slot), () => this.slotMembers(i))
     }
-    for (const spot of this.placedSpots) consider(spot, spot.label.id)
+    for (const spot of this.placedSpots) consider(distance(spot), () => spot.members)
     return found === null
       ? null
       : {
@@ -675,5 +849,23 @@ export class LabelLayer implements ISeriesPrimitive {
           hitTestPriority: 1,
           ...(finger === undefined ? {} : { distance: best }),
         }
+  }
+
+  /** The levels a column label stands for, the best ranked first. */
+  private slotMembers(slot: number): LevelLabel[] {
+    return this.rows
+      .filter((_, i) => this.column.into[i] === slot)
+      .flatMap((row) => row.members)
+      .sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : 1))
+  }
+
+  /** The ids of all labels drawn as one with this one, itself included. */
+  membersOf(id: string): string[] {
+    for (let i = 0; i < this.column.length; i++) {
+      const members = this.slotMembers(i)
+      if (members.some((m) => m.id === id)) return members.map((m) => m.id)
+    }
+    const spot = this.placedSpots.find((s) => s.members.some((m) => m.id === id))
+    return spot ? spot.members.map((m) => m.id) : []
   }
 }
