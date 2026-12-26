@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -180,6 +181,7 @@ def test_a_members_money_is_found_as_a_number_of_its_own() -> None:
         session_id=uuid4(),
         marker="alice-0f",
         email="alice-0f@example.test",
+        member_since=datetime(2025, 1, 3, tzinfo=UTC),
         equity=1_234_567.25,
         messages=1,
         risk=1_111.25,

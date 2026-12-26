@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import UTC, datetime
+from typing import get_args
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from swellchart.settings import AnalysisSettings, UserSettings
+from swellchart.settings import AnalysisSettings, SeenKey, UserSettings
 from swellchart.users import Member
 from tests.conftest import (
     ADMIN_ID,
@@ -36,8 +39,89 @@ def test_me_describes_the_signed_in_member(
         "display_name": "Owner",
         "role": "admin",
         "must_change_password": False,
+        "member_since": None,
     }
     assert client.get("/me", headers=trader).json()["role"] == "trader"
+
+
+def test_me_says_since_when_the_member_is_one(
+    client: TestClient, members: MemoryMemberStore, admin: Headers, trader: Headers
+) -> None:
+    since = datetime(2026, 12, 20, 8, 30, tzinfo=UTC)
+    members.members[TRADER_ID] = replace(members.members[TRADER_ID], member_since=since)
+
+    assert client.get("/me", headers=trader).json()["member_since"] == "2026-12-20T08:30:00Z"
+    # An admin sees their own date on /me and nobody's in the list of members.
+    assert client.get("/me", headers=admin).json()["member_since"] is None
+    listed = client.get("/admin/users", headers=admin).json()
+    assert listed
+    assert not [m for m in listed if "member_since" in m]
+
+
+# The view and what was seen ----------------------------------------------------------------------
+
+
+def test_view_and_seen_are_stored_beside_the_other_settings(
+    client: TestClient, trader: Headers, user_store: MemoryUserSettingsStore
+) -> None:
+    client.put("/settings", headers=trader, json={"display": {"show_minor_gaps": True}})
+    response = client.put(
+        "/settings", headers=trader, json={"display": {"view": "simple", "seen": ["tour"]}}
+    )
+    assert response.status_code == 200
+    assert response.json()["display"] == {
+        "show_minor_gaps": True,
+        "view": "simple",
+        "seen": ["tour"],
+    }
+    # A save of an older web app sends its own fields only, and these two stay.
+    client.put("/settings", headers=trader, json={"risk": {"max_leverage": 5}})
+    client.put("/settings", headers=trader, json={"display": {"show_minor_gaps": False}})
+    assert user_store.overrides[TRADER_ID] == {
+        "risk": {"max_leverage": 5.0},
+        "display": {"view": "simple", "seen": ["tour"]},
+    }
+    # Back to nothing chosen and nothing seen.
+    client.put("/settings", headers=trader, json={"display": {"view": None, "seen": []}})
+    assert user_store.overrides[TRADER_ID] == {"risk": {"max_leverage": 5.0}}
+
+
+def test_settings_stored_without_view_and_seen_still_load(
+    client: TestClient, trader: Headers, user_store: MemoryUserSettingsStore
+) -> None:
+    user_store.overrides[TRADER_ID] = {"display": {"show_minor_gaps": True}}
+    assert client.get("/settings", headers=trader).json()["display"] == {
+        "show_minor_gaps": True,
+        "view": None,
+        "seen": [],
+    }
+
+
+def test_every_key_can_be_seen_once(client: TestClient, trader: Headers) -> None:
+    every = list(get_args(SeenKey))
+    response = client.put("/settings", headers=trader, json={"display": {"seen": every}})
+    assert response.json()["display"]["seen"] == every
+
+
+@pytest.mark.parametrize(
+    "display",
+    [
+        {"view": "expert"},
+        {"seen": ["no-such-hint"]},
+        {"seen": ["tour", "tour"]},
+        {"seen": [*get_args(SeenKey), "tour"]},
+        {"seen": "tour"},
+    ],
+)
+def test_view_and_seen_refuse_anything_else(
+    client: TestClient,
+    trader: Headers,
+    user_store: MemoryUserSettingsStore,
+    display: dict[str, object],
+) -> None:
+    response = client.put("/settings", headers=trader, json={"display": display})
+    assert response.status_code == 422
+    assert user_store.overrides == {}
 
 
 # Personal settings ------------------------------------------------------------------------------
@@ -316,3 +400,26 @@ def test_an_unhandled_error_is_readable_across_origins(client: TestClient) -> No
     # Still raised to the server, which logs it.
     with pytest.raises(RuntimeError, match="boom"):
         client.get("/broken")
+
+
+def test_a_newer_versions_view_and_seen_keys_do_not_break_the_settings(
+    client: TestClient, trader: Headers, user_store: MemoryUserSettingsStore
+) -> None:
+    user_store.overrides[TRADER_ID] = {
+        "risk": {"max_leverage": 4},
+        "display": {"view": "expert", "seen": ["tour", "screen-of-tomorrow"]},
+    }
+    body = client.get("/settings", headers=trader).json()
+    assert body["risk"]["max_leverage"] == 4
+    assert (body["display"]["view"], body["display"]["seen"]) == (None, ["tour"])
+
+    # A change may still not name them.
+    for display in ({"view": "expert"}, {"seen": ["screen-of-tomorrow"]}):
+        assert client.put("/settings", headers=trader, json={"display": display}).status_code == 422
+
+    response = client.put("/settings", headers=trader, json={"risk": {"fee_per_side": 0.0004}})
+    assert response.status_code == 200
+    assert user_store.overrides[TRADER_ID] == {
+        "risk": {"max_leverage": 4.0, "fee_per_side": 0.0004},
+        "display": {"seen": ["tour"]},
+    }

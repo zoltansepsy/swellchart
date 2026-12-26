@@ -54,7 +54,9 @@
       "news_per_hour": 4
     },
     "display": {
-      "show_minor_gaps": false
+      "show_minor_gaps": false,
+      "view": null,
+      "seen": []
     }
   },
   "analysis": {

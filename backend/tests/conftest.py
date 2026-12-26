@@ -64,8 +64,10 @@ class MemoryUserSettingsStore:
     def load_overrides(self, user_id: uuid.UUID) -> dict[str, Any]:
         return dict(self.overrides.get(user_id, {}))
 
-    def save_overrides(self, user_id: uuid.UUID, overrides: dict[str, Any]) -> None:
-        self.overrides[user_id] = overrides
+    def change_overrides(
+        self, user_id: uuid.UUID, change: Callable[[dict[str, Any]], dict[str, Any]]
+    ) -> None:
+        self.overrides[user_id] = change(self.load_overrides(user_id))
 
 
 @dataclass
