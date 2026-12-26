@@ -1117,6 +1117,36 @@ their details and form, the road map on the chart, the engine's view of a road m
   `visual` job; when it fails, the job uploads a `playwright-report` artifact with the differences.
 - Always `--workers=2`: the machines are small.
 
+### Texts that touch
+
+`corepack pnpm visual:text` opens every story at 390 and 1440 px, and the dense chart stories
+(`Chart/Dense`, every layer on) also at 360, 768, 1280 and 1920 px and zoomed in and out, in the same
+Playwright image (needs Docker). It reads every text on the page and on the chart's canvases, and
+finds:
+
+| Rule | It fails when |
+| --- | --- |
+| R1 | two visible texts overlap by more than 1 px across and 1.5 px down |
+| R2 | a text ends outside its clipping parent or its canvas, and no parent has `data-scrolls` |
+| R3 | a number stands alone: no `dt` before its `dd`, no column or row head, not in an axis (`data-axis`), `time`, `kbd` or `input`, and no word of three letters beside it (12 px) or right above it (6 px). On the chart: not on an axis and not a wave number of the main count |
+| R4 | a text is smaller than 12 px |
+| R5 | the page scrolls sideways |
+
+Text under an open sheet, dialog, panel or sticky bar does not count, nor does text for screen
+readers or inside a closed `details`. CI runs the same in its `text` job, in two shards.
+
+- `web/visual/text-known.json` holds what is found today, as a number per story, width and rule. A
+  run fails when a number rises, naming every text of that rule with a picture that has a box around
+  each (in `web/test-results` and the report), and also when a number falls. So the list only gets
+  shorter.
+- After fixing findings: `corepack pnpm visual:text:update` writes the new numbers. Never to let a
+  number rise without saying why in the pull request.
+- A new story starts with no findings. It needs no entry anywhere.
+- The list holds numbers only: one text fixed and another broken under the same rule in the same
+  story passes.
+- Limits: inside a list that scrolls on its own, only what shows is compared for overlaps; and a
+  wave number is known by its pill's height (18 px, `visual/text/record.ts`).
+
 ## Chart performance
 
 `cd web && corepack pnpm perf:chart` builds Storybook and runs `visual/perf.spec.ts` in the Playwright

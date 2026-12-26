@@ -3,6 +3,19 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26 · A check for texts that touch and numbers without a name (#132)
+
+- **Why:** labels on the chart lie on each other and many numbers have no name; screenshots accept
+  both once they are in a baseline. The rules are in the README ("Texts that touch").
+- **A list of numbers per story, width and rule,** not of texts: texts move with every fixture
+  change, and a number that may only fall is enough to stop new findings. The price: a swap of one
+  finding for another passes. The list is deleted when it is empty.
+- **The canvas is read by wrapping its drawing calls** in the page, so the app has no code for the
+  check. It knows the main count's wave numbers by their pill's height.
+- **Every other host and every socket is cut off,** `Math.random` is seeded and animations are off,
+  so that a run gives the same numbers again; each story is read twice and must agree.
+- **A CI job of its own,** so the screenshot job takes no longer.
+
 ## 2026-12-25 · The market readings are kept for good (#113)
 
 - **Why:** they are the record of what the sources said at the time, which later studies need. Binance gives 30 days
