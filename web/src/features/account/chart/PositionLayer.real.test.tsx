@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { act, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { accountKeys } from '@/features/account/queries'
 import { ChartMarks } from '@/features/chart/overlays/ChartMarks'
@@ -21,6 +21,10 @@ const ES = instruments.find((i) => i.key === 'ES@cme-continuous')!
 const bars = fixtureBars({ count: 300, tf: '1h' })
 
 let cleanup = () => {}
+// The card loads with the first mark asked about: here before the tests ask.
+beforeAll(async () => {
+  await import('@/features/chart/overlays/ChartHint')
+})
 beforeEach(() => {
   resetStores()
   stubCanvas()
