@@ -153,7 +153,7 @@ export function Hint({ term, live, children, name, bare, className }: HintProps)
               <Said>{title}</Said>
             </p>
             {body}
-            <PopoverPrimitive.Arrow className="fill-border" />
+            <PopoverPrimitive.Arrow className="fill-popover drop-shadow-[0_1px_0_var(--muted-foreground)]" />
           </PopoverContent>
         )}
       </Popover>
