@@ -400,3 +400,26 @@ def test_an_unhandled_error_is_readable_across_origins(client: TestClient) -> No
     # Still raised to the server, which logs it.
     with pytest.raises(RuntimeError, match="boom"):
         client.get("/broken")
+
+
+def test_a_newer_versions_view_and_seen_keys_do_not_break_the_settings(
+    client: TestClient, trader: Headers, user_store: MemoryUserSettingsStore
+) -> None:
+    user_store.overrides[TRADER_ID] = {
+        "risk": {"max_leverage": 4},
+        "display": {"view": "expert", "seen": ["tour", "screen-of-tomorrow"]},
+    }
+    body = client.get("/settings", headers=trader).json()
+    assert body["risk"]["max_leverage"] == 4
+    assert (body["display"]["view"], body["display"]["seen"]) == (None, ["tour"])
+
+    # A change may still not name them.
+    for display in ({"view": "expert"}, {"seen": ["screen-of-tomorrow"]}):
+        assert client.put("/settings", headers=trader, json={"display": display}).status_code == 422
+
+    response = client.put("/settings", headers=trader, json={"risk": {"fee_per_side": 0.0004}})
+    assert response.status_code == 200
+    assert user_store.overrides[TRADER_ID] == {
+        "risk": {"max_leverage": 4.0, "fee_per_side": 0.0004},
+        "display": {"seen": ["tour"]},
+    }

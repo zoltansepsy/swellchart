@@ -100,6 +100,34 @@ describe('the view and what was seen', () => {
     expect(client.getQueryData(settingsKeys.mine)).toEqual(older)
   })
 
+  it('wait for each other, so a slow answer never replaces a newer one', async () => {
+    const newer = { ...saved, risk: { ...saved.risk, max_leverage: 5 } }
+    let answer: () => void = () => {}
+    const slow = new Promise<void>((resolve) => (answer = resolve))
+    const calls = fakeApi({
+      'PUT /settings': async ({ body }) => {
+        if (!(body as { display?: unknown }).display) return [200, newer]
+        await slow
+        return [200, saved]
+      },
+    })
+    const { client, wrapper } = loaded()
+    const { result } = renderHook(
+      () => ({ interface: useSaveInterfaceSettings(), form: useSaveUserSettings() }),
+      { wrapper },
+    )
+    await act(async () => {
+      const first = result.current.interface.mutateAsync({ seen: ['tour'] })
+      const second = result.current.form.mutateAsync({ risk: { max_leverage: 5 } })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(calls).toHaveLength(1)
+      answer()
+      await Promise.all([first, second])
+    })
+    expect(calls).toHaveLength(2)
+    expect(client.getQueryData(settingsKeys.mine)).toEqual(newer)
+  })
+
   it('report any other failure', async () => {
     fakeApi({ 'PUT /settings': [503, { detail: 'The database is not reachable.' }] })
     const { wrapper } = loaded()

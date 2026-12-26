@@ -6,8 +6,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
 ## 2026-12-26 · Two personal settings for the Simple and Pro views (#132)
 
 - **`display.view`** (`simple`, `pro` or nothing) and **`display.seen`** (the first-visit hints already shown, from a
-  fixed list) are part of the personal settings' JSON: no migration, and they follow the member to another device. A
-  key is added to the list in the server first, and never removed: stored settings holding an unknown key do not load.
+  fixed list) are part of the personal settings' JSON: no migration, and they follow the member to another device.
+- **API, worker and web are deployed apart,** so a stored view or `seen` key that a version does not know is read as
+  not chosen or not seen, and dropped when that version next saves: the hint then shows once more. A change that names
+  one is refused. Every other wrong or unknown setting is still an error.
 - **A missing field or a 422 means "not stored".** The web app is deployed apart from the server, so it may meet one
   that does not know them.
 - **A save locks the member's row** (`change_overrides`): two saves at once, from two tabs or devices, both stay. The
@@ -17,7 +19,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **`GET /me` has `member_since`,** the member's own date, for the default view. The admin's list of members does not
   carry it.
 - **Going back to a server from before this** would fail to load the settings of a member who has one of the two
-  stored. Nothing writes them until the views exist; after that, roll forward.
+  stored: it refuses the fields themselves. Nothing writes them until the views exist; after that, roll forward.
 
 ## 2026-12-25 · The market readings are kept for good (#113)
 

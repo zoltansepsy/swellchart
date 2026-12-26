@@ -37,10 +37,14 @@ export const useUserSettings = () =>
 export const useUserDefaults = () =>
   useQuery({ queryKey: settingsKeys.mineDefaults, queryFn: getUserDefaults, staleTime: Infinity })
 
+/** Both saves of the personal settings run one after another: each answer replaces the cache. */
+const PERSONAL_SAVES = { id: 'personal-settings' }
+
 export function useSaveUserSettings() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (change: SettingsChange) => putUserSettings(change),
+    scope: PERSONAL_SAVES,
     onSuccess: (data, change) => {
       client.setQueryData(settingsKeys.mine, data)
       // Display settings change what is drawn, not what plans or the account hold.
@@ -54,14 +58,14 @@ export function useSaveUserSettings() {
 }
 
 /**
- * The view and what was seen (#132), outside the settings form. Saves run one after another, so an
- * earlier answer never replaces a later one; data is null when the server did not store it.
+ * The view and what was seen (#132), outside the settings form. Data is null when the server did
+ * not store it.
  */
 export function useSaveInterfaceSettings() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: putInterfaceSettings,
-    scope: { id: 'interface-settings' },
+    scope: PERSONAL_SAVES,
     onSuccess: (data) => {
       if (data) client.setQueryData(settingsKeys.mine, data)
     },

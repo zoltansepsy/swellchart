@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import pytest
 from hypothesis import given
@@ -304,3 +304,18 @@ def test_move_on_retrace_is_off_by_default() -> None:
     for bad in (-0.01, 0.91):
         with pytest.raises(ValidationError):
             WaveSettings(move_on_retrace=bad)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"risk": {"max_leverage": 0}},
+        {"risk": {"leverage": 5}},
+        {"display": {"theme": "dark"}},
+        {"display": {"seen": "tour"}},
+        {"display": {"seen": ["tour", "tour"]}},
+    ],
+)
+def test_anything_else_stored_wrong_is_still_an_error(stored: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        UserSettings.from_overrides(stored)

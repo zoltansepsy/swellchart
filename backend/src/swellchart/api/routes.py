@@ -24,7 +24,7 @@ from swellchart.db import (
     get_user_settings_store,
 )
 from swellchart.env import get_env
-from swellchart.settings import AnalysisSettings, UserSettings, merge_overrides
+from swellchart.settings import AnalysisSettings, UserSettings
 from swellchart.users import (
     AuthAdmin,
     Member,
@@ -62,7 +62,7 @@ def _apply[S: (AnalysisSettings, UserSettings)](
     model: type[S], stored: dict[str, Any], changes: dict[str, Any]
 ) -> S:
     try:
-        return model.from_overrides(merge_overrides(stored, changes))
+        return model.changed(stored, changes)
     except ValidationError as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
