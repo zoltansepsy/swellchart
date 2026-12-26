@@ -103,15 +103,15 @@ describe('AppShell on desktop', () => {
   it('keeps the inspector and the drawer closed until asked', async () => {
     renderAt('/gaps')
     await screen.findByRole('heading', { name: 'No gaps yet' })
-    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Gaps, plans and news' })).toBeNull()
+    expect(screen.queryByRole('complementary', { name: 'Details' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Lists' })).toBeNull()
   })
 
   it('shows the selection in the inspector', async () => {
     renderAt('/gaps', withSelectedScenario())
     await screen.findByRole('heading', { name: 'No gaps yet' })
     act(() => useUi.getState().select({ kind: 'scenario', id: 'scn-1' }))
-    const inspector = await screen.findByRole('complementary', { name: 'Inspector' })
+    const inspector = await screen.findByRole('complementary', { name: 'Details' })
     expect(within(inspector).getByRole('heading', { name: 'Scenario' })).toBeInTheDocument()
     // The count's own title, not its id.
     expect(
@@ -123,8 +123,8 @@ describe('AppShell on desktop', () => {
   it('opens the gap ledger drawer from the header', async () => {
     renderAt('/gaps')
     await screen.findByRole('heading', { name: 'No gaps yet' })
-    await userEvent.click(screen.getByRole('button', { name: 'Gaps, plans and news' }))
-    const drawer = await screen.findByRole('region', { name: 'Gaps, plans and news' })
+    await userEvent.click(screen.getByRole('button', { name: 'Lists' }))
+    const drawer = await screen.findByRole('region', { name: 'Lists' })
     expect(
       await within(drawer).findByRole('link', { name: 'Open the Gaps screen' }),
     ).toBeInTheDocument()
@@ -162,12 +162,12 @@ describe('AppShell with the copilot', () => {
     act(() => useUi.getState().setCopilotOpen(true))
     expect(main()).toHaveClass('pr-112')
     expect(banner()).toHaveClass('right-[28.5rem]')
-    expect(screen.getByRole('region', { name: 'Gaps, plans and news' })).toHaveClass('right-112')
+    expect(screen.getByRole('region', { name: 'Lists' })).toHaveClass('right-112')
     // The same node: the screen did not remount.
     expect(heading).toBeInTheDocument()
     act(() => useUi.getState().setCopilotOpen(false))
     expect(main()).not.toHaveClass('pr-112')
-    expect(screen.getByRole('region', { name: 'Gaps, plans and news' })).toHaveClass('right-0')
+    expect(screen.getByRole('region', { name: 'Lists' })).toHaveClass('right-0')
   })
 
   it('overlays the chart', async () => {
@@ -232,7 +232,7 @@ describe('AppShell on a phone', () => {
     await screen.findByRole('heading', { name: 'No gaps yet' })
     act(() => useUi.getState().select({ kind: 'plan', id: 'plan-1' }))
     expect(await screen.findByRole('dialog', { name: 'Trade plan' })).toBeInTheDocument()
-    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull()
+    expect(screen.queryByRole('complementary', { name: 'Details' })).toBeNull()
   })
 })
 

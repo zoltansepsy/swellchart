@@ -128,9 +128,9 @@ describe('focus returns on close', () => {
         <Inspector />
       </Providers>,
     )
-    const toggle = await screen.findByRole('button', { name: 'Inspector' })
+    const toggle = await screen.findByRole('button', { name: 'Details' })
     await userEvent.click(toggle)
-    await userEvent.click(await screen.findByRole('button', { name: 'Close inspector' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Close details' }))
     expect(toggle).toHaveFocus()
   })
 
@@ -141,9 +141,9 @@ describe('focus returns on close', () => {
         <BottomDrawer />
       </Providers>,
     )
-    const toggle = await screen.findByRole('button', { name: 'Gaps, plans and news' })
+    const toggle = await screen.findByRole('button', { name: 'Lists' })
     await userEvent.click(toggle)
-    await userEvent.click(await screen.findByRole('button', { name: 'Close drawer' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Close lists' }))
     expect(toggle).toHaveFocus()
   })
 
