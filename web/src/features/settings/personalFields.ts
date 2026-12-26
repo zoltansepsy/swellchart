@@ -2,7 +2,7 @@
  * The personal settings forms. Mirrors RiskSettings, AlertSettings and DisplaySettings in
  * backend/src/swellchart/settings.py (bounds included); a test fails when a setting has no field.
  */
-import type { FormPage } from './form/fields'
+import type { FieldSpec, FormPage } from './form/fields'
 import { clean } from './form/units'
 import { likelihoodHint } from './likelihoodHint'
 
@@ -449,6 +449,23 @@ export const ALERTS_PAGE: FormPage = {
   ],
 }
 
+/** Off until the two views exist (#132, pull request 9). */
+export const SHOW_VIEW_SETTING: boolean = false
+
+export const VIEW_FIELD: FieldSpec = {
+  path: 'display.view',
+  label: 'View',
+  help: 'Simple shows the main points and folds the rest. Pro shows everything at once.',
+  kind: 'select',
+  nullable: true,
+  options: [
+    { value: 'simple', label: 'Simple' },
+    { value: 'pro', label: 'Pro' },
+  ],
+  // An older server has no such setting and would refuse it.
+  enabledWhen: (get) => get('display.view') !== undefined,
+}
+
 export const DISPLAY_PAGE: FormPage = {
   id: 'display',
   label: 'Display',
@@ -459,6 +476,7 @@ export const DISPLAY_PAGE: FormPage = {
         { path: 'display.show_minor_gaps', label: 'Show minor gaps on the chart', kind: 'toggle' },
       ],
     },
+    ...(SHOW_VIEW_SETTING ? [{ title: 'View', fields: [VIEW_FIELD] }] : []),
   ],
 }
 

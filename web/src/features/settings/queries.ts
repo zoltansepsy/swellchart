@@ -7,6 +7,7 @@ import {
   getUserDefaults,
   getUserSettings,
   putAnalysisSettings,
+  putInterfaceSettings,
   putUserSettings,
   type SettingsChange,
 } from '@/lib/settings'
@@ -40,12 +41,29 @@ export function useSaveUserSettings() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (change: SettingsChange) => putUserSettings(change),
-    onSuccess: (data) => {
+    onSuccess: (data, change) => {
       client.setQueryData(settingsKeys.mine, data)
+      // Display settings change what is drawn, not what plans or the account hold.
+      if (Object.keys(change).join() === 'display') return
       // Equity and the portfolio limit are read with the plans.
       void client.invalidateQueries({ queryKey: queryKeys.plans })
       // GET /account says which equity and fee are in force.
       void client.invalidateQueries({ queryKey: accountKeys.status })
+    },
+  })
+}
+
+/**
+ * The view and what was seen (#132), outside the settings form. Saves run one after another, so an
+ * earlier answer never replaces a later one; data is null when the server did not store it.
+ */
+export function useSaveInterfaceSettings() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: putInterfaceSettings,
+    scope: { id: 'interface-settings' },
+    onSuccess: (data) => {
+      if (data) client.setQueryData(settingsKeys.mine, data)
     },
   })
 }

@@ -4,6 +4,7 @@ import defaults from '@/test/settings-defaults.json'
 import { ANALYSIS_PAGES } from './analysisFields'
 import {
   boundMessage,
+  displayValue,
   getPath,
   pageFields,
   parse,
@@ -12,10 +13,17 @@ import {
   type FieldSpec,
   type ParseContext,
 } from './form/fields'
-import { PERSONAL_PAGES } from './personalFields'
+import { PERSONAL_PAGES, SHOW_VIEW_SETTING, VIEW_FIELD } from './personalFields'
 
 const all = { user: defaults.user, analysis: defaults.analysis }
-const specs = [...pageFields(PERSONAL_PAGES), ...pageFields(ANALYSIS_PAGES)]
+const specs = [
+  ...pageFields(PERSONAL_PAGES),
+  ...pageFields(ANALYSIS_PAGES),
+  // Hidden for now, and checked like the others.
+  ...(SHOW_VIEW_SETTING ? [] : [VIEW_FIELD]),
+]
+/** Settings the app writes by itself. */
+const WITHOUT_FIELD = ['display.seen']
 const specOf = (path: string): FieldSpec => specs.find((s) => s.path === path)!
 
 const ctx: ParseContext = {
@@ -41,7 +49,9 @@ function leafPaths(root: Record<string, Record<string, unknown>>): string[] {
 
 describe('the field tables', () => {
   it('have exactly one field for every setting, and none for an unknown one', () => {
-    const known = [...leafPaths(all.user), ...leafPaths(all.analysis)].sort()
+    const known = [...leafPaths(all.user), ...leafPaths(all.analysis)]
+      .filter((path) => !WITHOUT_FIELD.includes(path))
+      .sort()
     expect(specs.map((s) => s.path).sort()).toEqual(known)
   })
 
@@ -58,6 +68,16 @@ describe('the field tables', () => {
     const spec = specOf('risk.min_relative_confidence')
     expect(toRaw(spec, 0.05)).toBe('5')
     expect(parse(spec, '7', ctx)).toEqual({ ok: true, value: 0.07 })
+  })
+
+  it('leaves the view unchosen, or one of the two', () => {
+    expect(toRaw(VIEW_FIELD, null)).toBe('')
+    expect(parse(VIEW_FIELD, '', ctx)).toEqual({ ok: true, value: null })
+    expect(parse(VIEW_FIELD, 'pro', ctx)).toEqual({ ok: true, value: 'pro' })
+    expect(displayValue(VIEW_FIELD, null)).toBe('not set')
+    // Off for a server that does not have the setting.
+    expect(VIEW_FIELD.enabledWhen!(() => undefined)).toBe(false)
+    expect(VIEW_FIELD.enabledWhen!(() => null)).toBe(true)
   })
 
   it('emit timeframe sets in the default order', () => {

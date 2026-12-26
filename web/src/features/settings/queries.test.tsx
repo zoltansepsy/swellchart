@@ -6,9 +6,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { accountKeys } from '@/features/account/queries'
 import { planKeys } from '@/features/plans/api'
 import { planListQuery } from '@/features/plans/filters'
-import { useSaveUserSettings } from '@/features/settings/queries'
+import {
+  settingsKeys,
+  useSaveInterfaceSettings,
+  useSaveUserSettings,
+} from '@/features/settings/queries'
+import { storedSeen, storedView, type UserSettings } from '@/lib/settings'
 import { notConnected } from '@/test/accountFixtures'
 import { fakeApi } from '@/test/fakeApi'
+import { userDefaults } from '@/test/settingsFixtures'
 
 vi.mock('@/lib/supabase', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: null } }) } },
@@ -42,5 +48,68 @@ describe('useSaveUserSettings', () => {
     })
     await act(() => result.current.mutateAsync({}))
     expect(client.getQueryState(accountKeys.status)?.isInvalidated).toBe(true)
+  })
+})
+
+/** A client with plans and the account loaded, and a wrapper around it. */
+function loaded() {
+  const client = new QueryClient()
+  const plans = planKeys.list(planListQuery('open'))
+  client.setQueryData(plans, { plans: [] })
+  client.setQueryData(accountKeys.status, notConnected)
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  const stale = () =>
+    [plans, accountKeys.status].map((key) => client.getQueryState(key)?.isInvalidated)
+  return { client, wrapper, stale }
+}
+
+describe('the view and what was seen', () => {
+  const saved: UserSettings = {
+    ...userDefaults,
+    display: { show_minor_gaps: false, view: 'simple', seen: ['tour'] },
+  }
+  /** What a server without the two settings answers. */
+  const older: UserSettings = { ...userDefaults, display: { show_minor_gaps: false } }
+
+  it('save without loading plans or the account again', async () => {
+    const calls = fakeApi({ 'PUT /settings': [200, saved] })
+    const { client, wrapper, stale } = loaded()
+    const { result } = renderHook(() => useSaveInterfaceSettings(), { wrapper })
+    await act(() => result.current.mutateAsync({ view: 'simple' }))
+    expect(calls.at(-1)?.body).toEqual({ display: { view: 'simple' } })
+    expect(client.getQueryData(settingsKeys.mine)).toEqual(saved)
+    expect(stale()).toEqual([false, false])
+  })
+
+  it('nor does a save of the display settings in the form', async () => {
+    fakeApi({ 'PUT /settings': [200, saved] })
+    const { wrapper, stale } = loaded()
+    const { result } = renderHook(() => useSaveUserSettings(), { wrapper })
+    await act(() => result.current.mutateAsync({ display: { view: 'pro' } }))
+    expect(stale()).toEqual([false, false])
+  })
+
+  it('are not stored by an older server, which refuses them with a 422', async () => {
+    fakeApi({ 'PUT /settings': [422, { detail: [{ loc: ['display', 'view'] }] }] })
+    const { client, wrapper } = loaded()
+    client.setQueryData(settingsKeys.mine, older)
+    const { result } = renderHook(() => useSaveInterfaceSettings(), { wrapper })
+    await expect(act(() => result.current.mutateAsync({ view: 'pro' }))).resolves.toBeNull()
+    expect(client.getQueryData(settingsKeys.mine)).toEqual(older)
+  })
+
+  it('report any other failure', async () => {
+    fakeApi({ 'PUT /settings': [503, { detail: 'The database is not reachable.' }] })
+    const { wrapper } = loaded()
+    const { result } = renderHook(() => useSaveInterfaceSettings(), { wrapper })
+    await expect(act(() => result.current.mutateAsync({ seen: ['tour'] }))).rejects.toThrow()
+  })
+
+  it('read as not stored when the server does not send them', () => {
+    expect([storedView(older), storedSeen(older)]).toEqual([null, []])
+    expect([storedView(undefined), storedSeen(undefined)]).toEqual([null, []])
+    expect([storedView(saved), storedSeen(saved)]).toEqual(['simple', ['tour']])
   })
 })

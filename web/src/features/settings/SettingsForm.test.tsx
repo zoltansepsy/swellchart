@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { settingsKeys } from '@/features/settings/queries'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
 import { SettingsHarness } from '@/test/SettingsHarness'
@@ -410,5 +411,33 @@ describe('after a refused save', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await screen.findByText('Changes saved.', { selector: 'p' })
     expect(screen.getByRole('textbox', { name: /^Near means within/ })).toHaveValue('1')
+  })
+})
+
+describe('the display page', () => {
+  it('has no View field yet', async () => {
+    renderAt('/settings/display')
+    await screen.findByRole('switch', { name: 'Show minor gaps on the chart' })
+    expect(screen.queryByRole('radiogroup', { name: 'View' })).not.toBeInTheDocument()
+    expect(screen.queryByText('View')).not.toBeInTheDocument()
+  })
+
+  it('works with a server that has neither the view nor what was seen', async () => {
+    const older = { ...userSettings, display: { show_minor_gaps: false } }
+    const calls = fakeApi({
+      'PUT /settings': [200, { ...older, display: { show_minor_gaps: true } }],
+    })
+    render(
+      <SettingsHarness
+        path="/settings/display"
+        seed={(client) => client.setQueryData(settingsKeys.mine, older)}
+      />,
+    )
+    await userEvent.click(
+      await screen.findByRole('switch', { name: 'Show minor gaps on the chart' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText('Changes saved.', { selector: 'p' })
+    expect(calls.at(-1)?.body).toEqual({ display: { show_minor_gaps: true } })
   })
 })

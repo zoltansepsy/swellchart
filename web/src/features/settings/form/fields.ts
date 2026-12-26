@@ -361,6 +361,7 @@ export function parse(spec: FieldSpec, raw: unknown, ctx: ParseContext): Parsed 
       return ok(raw === true)
     case 'select': {
       const value = String(raw ?? '')
+      if (value === '' && spec.nullable) return ok(null)
       return (spec.options ?? []).some((o) => o.value === value) ? ok(value) : fail('Choose one')
     }
     case 'instrument': {
@@ -471,6 +472,7 @@ export function displayValue(spec: FieldSpec, value: unknown): string {
         .map((n) => `${fractionToPercent(Number(n))}%`)
         .join(', ')
     case 'select':
+      if (value === null || value === undefined) return 'not set'
       return spec.options?.find((o) => o.value === value)?.label ?? String(value)
     case 'record':
       return Object.entries((value ?? {}) as Record<string, unknown>)
