@@ -683,6 +683,8 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
 
   for (const { members } of group(spots)) {
     const label = members[0]!
+    // Its point is off the pane: nothing to name, and nothing dropped for want of room.
+    if (label.places(spotWidth(label, label.text, measure), SPOT_HEIGHT).length === 0) continue
     const both =
       members.length === 1
         ? label

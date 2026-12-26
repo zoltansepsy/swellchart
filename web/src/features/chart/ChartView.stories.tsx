@@ -4,12 +4,12 @@ import { ChartView } from '@/features/chart/ChartView'
 import type { Bar } from '@/features/chart/candles'
 import {
   useChart,
-  usePriceTags,
+  useLevels,
   useReadoutSlot,
   useSummaryLine,
 } from '@/features/chart/overlays/hooks'
 import { ZoneOverlay } from '@/features/chart/overlays/ZoneOverlay'
-import type { PriceTag } from '@/features/chart/overlays/types'
+import type { LevelLabel } from '@/features/chart/overlays/labels/types'
 import type { Zone } from '@/features/chart/overlays/ZonePrimitive'
 import { createLiveTailStore } from '@/features/prices/liveTail'
 import { candlesState, fixtureBars } from '@/test/candles'
@@ -113,7 +113,7 @@ export const OlderError = meta.story({
   ),
 })
 
-/** Overlays are children of the chart: zones, price tags, readout slots and a summary line. */
+/** Overlays are children of the chart: zones, level names, readout slots and a summary line. */
 function DemoOverlays({ bars }: { bars: readonly Bar[] }) {
   const { decimals } = useChart()
   const levels = useMemo(() => {
@@ -131,7 +131,6 @@ function DemoOverlays({ bars }: { bars: readonly Bar[] }) {
         low: at(0.15),
         high: at(0.3),
         tone: 'gap-cme',
-        label: 'CME gap',
       },
       {
         id: 't1',
@@ -140,20 +139,44 @@ function DemoOverlays({ bars }: { bars: readonly Bar[] }) {
         low: at(0.75),
         high: at(0.88),
         tone: 'target',
-        label: 'T1 · (3) = 1.618 × (1)',
       },
     ]
-    const tags: PriceTag[] = [
-      { id: 'inv', price: at(0.03), tone: 'invalidation', label: 'Inv', priority: 40 },
-      { id: 'gap', price: at(0.05), tone: 'gap-cme', label: 'Gap', priority: 30 },
-      { id: 't1', price: at(0.8), tone: 'target', label: 'T1', priority: 20 },
+    const named: LevelLabel[] = [
+      {
+        id: 'inv',
+        kind: 'count',
+        price: at(0.03),
+        text: 'Invalid below',
+        short: 'Invalid below',
+        tone: 'invalidation',
+        rank: 6,
+        line: 'dashed',
+      },
+      {
+        id: 'gap',
+        kind: 'gap',
+        price: at(0.05),
+        text: 'CME gap',
+        short: 'CME gap',
+        tone: 'gap-cme',
+        rank: 12,
+      },
+      {
+        id: 't1',
+        kind: 'count',
+        price: at(0.8),
+        text: 'Target 1',
+        short: 'Target 1',
+        tone: 'target',
+        rank: 9,
+      },
     ]
-    return { zones, tags, inv: at(0.03), gap: at(0.22), target: at(0.8) }
+    return { zones, named, inv: at(0.03), gap: at(0.22), target: at(0.8) }
   }, [bars])
 
-  usePriceTags('demo', levels.tags)
+  useLevels('demo', levels.named)
   useReadoutSlot('invalidation', () => ({ price: levels.inv }))
-  useReadoutSlot('target', () => ({ price: levels.target, label: 'T1' }))
+  useReadoutSlot('target', () => ({ price: levels.target, label: 'Target 1' }))
   useReadoutSlot('gap', () => ({ price: levels.gap }))
   useSummaryLine('demo', `Demo overlays: invalidation at ${levels.inv.toFixed(decimals)}.`)
   return <ZoneOverlay zones={levels.zones} />

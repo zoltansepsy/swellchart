@@ -10,6 +10,7 @@ import type {
 import type { Bar } from '@/features/chart/candles'
 import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
 import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
+import { onFontsLoaded } from '@/features/chart/fonts'
 import { priceFormatter } from '@/lib/format'
 
 import {
@@ -128,6 +129,7 @@ export class LabelLayer implements ISeriesPrimitive {
   private attachedNow = false
   private disposed = false
   private requestUpdate: (() => void) | null = null
+  private stopFonts: (() => void) | undefined
   /** Rises with every change of labels, colours, font or format. */
   private version = 0
   private preparedVersion = -1
@@ -302,9 +304,12 @@ export class LabelLayer implements ISeriesPrimitive {
 
   attached({ requestUpdate }: { requestUpdate: () => void }) {
     this.requestUpdate = requestUpdate
+    // A part of the web font can arrive with the first text that needs it, such as "≈".
+    this.stopFonts = onFontsLoaded(() => this.remeasure())
   }
 
   detached() {
+    this.stopFonts?.()
     this.requestUpdate = null
   }
 
