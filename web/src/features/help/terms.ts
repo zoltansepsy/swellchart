@@ -171,3 +171,9 @@ export function positionLabel(
   const what = name.replace(/^Your /, '')
   return `${side === 'long' ? 'Long' : 'Short'} ${what[0]!.toLowerCase()}${what.slice(1)}`
 }
+
+/** "≈ Plan stop": the name of a plan's level; ≈ for the spot equivalent or an estimate. */
+export function planLabel(term: 'entry' | 'stop' | 'liquidation' | number, about = false): string {
+  const name = typeof term === 'number' ? targetLabel(term) : label(term)
+  return `${about ? '≈ ' : ''}Plan ${name[0]!.toLowerCase()}${name.slice(1)}`
+}

@@ -83,17 +83,14 @@ describe('PlanPrimitive', () => {
     ['left', -50, false],
     ['right', 90, false],
     ['in view', 10, true],
-  ])('draws only while in view, so no label is left behind (%s)', (_, logical, inView) => {
+  ])('draws only while in view (%s)', (_, logical, inView) => {
     const { primitive } = make(logical)
     primitive.setDrawing(drawing)
     primitive.applyColors({ background: '#000', tone: () => '#abc' } as unknown as ChartColors)
     primitive.updateAllViews()
-    const fillText = vi.fn()
     const stroke = vi.fn()
     const fillRect = vi.fn()
     const context = {
-      measureText: () => ({ width: 30 }),
-      fillText,
       stroke,
       fillRect,
       setLineDash: () => {},
@@ -107,8 +104,9 @@ describe('PlanPrimitive', () => {
       useMediaCoordinateSpace: (draw: (s: typeof scope) => void) => draw(scope),
     }
     for (const view of primitive.paneViews()) view.renderer().draw(target as never)
-    const drawn = [fillText, stroke, fillRect].map((f) => f.mock.calls.length > 0)
-    expect(drawn).toEqual([inView, inView, inView])
+    const drawn = [stroke, fillRect].map((f) => f.mock.calls.length > 0)
+    // The names are the label layout's: the levels stay in its column.
+    expect(drawn).toEqual([inView, inView])
   })
 })
 
