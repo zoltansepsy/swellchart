@@ -1,12 +1,11 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { act, render } from '@testing-library/react'
 import type { Logical, UTCTimestamp } from 'lightweight-charts'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 
 import { createChartStore } from '@/features/chart/chartStore'
 import type { ChartColors } from '@/features/chart/colors'
 import { ChartController } from '@/features/chart/controller'
-import { PriceTagLayer } from '@/features/chart/overlays/priceTags'
 import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
 import { gapKeys, selectGap } from '@/features/gaps/api'
 import { ChartMarketOverlays } from '@/features/gaps/chart/ChartMarketOverlays'
@@ -75,6 +74,7 @@ afterEach(() => {
 interface Mounted {
   client: QueryClient
   controller: ChartController
+  spots: MockInstance<ChartController['labels']['setSpots']>
   store: ReturnType<typeof createChartStore>
   unmount: () => void
 }
@@ -106,6 +106,7 @@ function mount(
   })
   controller.setData('k', o.data ?? bars, [])
   store.setState({ ready: true })
+  const spots = vi.spyOn(controller.labels, 'setSpots')
   o.before?.(controller)
   const value: ChartContextValue = {
     controller,
@@ -138,6 +139,7 @@ function mount(
   return {
     client,
     controller,
+    spots,
     store,
     unmount: () => {
       view.unmount()
@@ -457,7 +459,7 @@ describe('the selected gap', () => {
   })
 })
 
-describe('the nearest-gap tag and the summary', () => {
+describe('the nearest gap’s name and the summary', () => {
   const cmeKey = (inst: Instrument) =>
     inst === SPOT ? { instrument: ['BTC@cme-continuous'] } : { instrument: [inst.key] }
   const seedNear = (inst: Instrument) => (c: QueryClient) => {
@@ -479,17 +481,15 @@ describe('the nearest-gap tag and the summary', () => {
     )
   }
 
-  it('marks the tag approximate on a spot chart and not on the CME chart', () => {
-    const set = vi.spyOn(PriceTagLayer.prototype, 'set')
-    const spot = mount({ instrument: SPOT, seed: seedNear(SPOT) })
-    const labels = (owner: string) =>
-      set.mock.calls.filter(([o, t]) => o === owner && t.length > 0).map(([, t]) => t[0]!.label)
-    expect(labels('gaps').at(-1)).toBe('Gap ≈')
-    spot.unmount()
-    set.mockClear()
-    const cme = mount({ instrument: CME, seed: seedNear(CME) })
-    expect(labels('gaps').at(-1)).toBe('Gap')
-    cme.unmount()
+  it('names the gap approximate on a spot chart and not on the CME chart', () => {
+    const names = (instrument: Instrument) => {
+      const view = mount({ instrument, seed: seedNear(instrument) })
+      const list = view.spots.mock.calls.filter(([o, t]) => o === 'gaps' && t.length > 0)
+      view.unmount()
+      return list.at(-1)![1].map((spot) => spot.text)
+    }
+    expect(names(SPOT)[0]).toMatch(/^CME gap .*, ≈[\d,.]+, 0% filled$/)
+    expect(names(CME)[0]).toMatch(/^CME gap .*, [\d,.]+, 0% filled$/)
   })
 
   it('keeps the sentence on the current price, and without a price says no distance', () => {

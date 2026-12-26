@@ -1,27 +1,27 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { CLICK_ORDER, useClickTarget, type TouchHit } from '@/features/chart/clickTarget'
+import { currentBarSpacing } from '@/features/chart/barSpacing'
+import { CLICK_ORDER, nearest, useClickTarget, type TouchHit } from '@/features/chart/clickTarget'
 import {
   useChart,
-  usePriceTags,
   useReadoutSlot,
   useSeriesPrimitive,
+  useSpots,
   useSummaryLine,
 } from '@/features/chart/overlays/hooks'
+import { useMarks, type MarkSource } from '@/features/chart/overlays/marks'
 import { MAX_LOADED_BARS, TF_SECONDS } from '@/features/chart/candles'
-import type { PriceTag } from '@/features/chart/overlays/types'
 import { selectGap } from '@/features/gaps/api'
 import { GapBandPrimitive, type BandLook } from '@/features/gaps/chart/GapBandPrimitive'
-import { GapHoverCard } from '@/features/gaps/chart/GapHoverCard'
-import { nearestOpen, type Band } from '@/features/gaps/chart/model'
+import { describeBand, nearestOpen, type Band } from '@/features/gaps/chart/model'
 import { revealBand } from '@/features/gaps/chart/reveal'
+import { gapSpots } from '@/features/gaps/chart/spots'
 import { useGapNotice } from '@/features/gaps/notice'
+import { useInstruments } from '@/features/instruments/instruments'
 import type { Gap } from '@/lib/gaps'
-import type { Time } from 'lightweight-charts'
+import type { Logical, Time } from 'lightweight-charts'
 import { useUi } from '@/stores/ui'
-
-const NO_TAGS: PriceTag[] = []
 
 interface Props {
   owner: 'gaps' | 'fvgs'
@@ -29,14 +29,15 @@ interface Props {
   bands: readonly Band[]
   /** For click, hover and selection. */
   gaps: ReadonlyMap<number, Gap>
-  /** The CME layer: price tag and the 'gap' readout slot. */
+  /** The CME layer: the 'gap' readout slot. */
   primary: boolean
   summary: string | null
 }
 
-/** Draws one set of bands on the chart and wires selection, click, hover and the tag. */
+/** Draws one set of bands on the chart, names them and wires selection, click and card. */
 export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Props) {
-  const { chart, candles, store, controller, timeframe } = useChart()
+  const { chart, candles, store, controller, timeframe, decimals } = useChart()
+  const instruments = useInstruments().data
   const client = useQueryClient()
   const primitive = useSeriesPrimitive(
     useMemo(
@@ -105,7 +106,11 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
   // Click selects.
   useClickTarget({
     order: CLICK_ORDER[owner],
-    touchHit: (x, y, reach) => primitive.hitTest(x, y, reach) as TouchHit | null,
+    touchHit: (x, y, reach) =>
+      nearest([
+        controller.labels.hitTest(x, y, owner, reach),
+        primitive.hitTest(x, y, reach) as TouchHit | null,
+      ]),
     onClick: (id) => {
       if (!id?.startsWith(owner === 'gaps' ? 'gap:' : 'fvg:')) return
       const band = bands.find((b) => b.id === id)
@@ -114,32 +119,64 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
     },
   })
 
-  // The nearest open gap's price tag changes only when that gap changes, not on every tick.
-  const [tags, setTags] = useState<PriceTag[]>(NO_TAGS)
+  // The nearest open gap is named first: the order changes with it, not on every tick.
+  const [near, setNear] = useState<string | null>(null)
   useEffect(() => {
-    if (!primary) return
     const update = () => {
       const price = store.getState().latest?.bar.close
-      const near = price === undefined ? null : nearestOpen(bands, price)
-      setTags((cur) => {
-        if (!near) return cur.length === 0 ? cur : NO_TAGS
-        const label = near.approximate ? 'Gap ≈' : 'Gap'
-        if (
-          cur[0]?.id === 'gap-nearest' &&
-          cur[0].price === near.target &&
-          cur[0].label === label
-        ) {
-          return cur
-        }
-        return [{ id: 'gap-nearest', price: near.target, tone: 'gap-cme', label, priority: 30 }]
-      })
+      setNear(price === undefined ? null : (nearestOpen(bands, price)?.id ?? null))
     }
     update()
     return store.subscribe((state, prev) => {
       if (state.latest?.bar.close !== prev.latest?.bar.close) update()
     })
-  }, [primary, bands, store])
-  usePriceTags('gaps', primary ? tags : NO_TAGS)
+  }, [bands, store])
+
+  const spots = useMemo(
+    () =>
+      gapSpots(
+        bands,
+        {
+          tone: look.tone,
+          minSpacing: look.labelMinBarSpacing,
+          selected: selectedId,
+          price: bands.find((b) => b.id === near)?.target ?? null,
+        },
+        {
+          x: (time) => {
+            const logical = controller.timeToLogical(time)
+            return logical === null ? null : controller.logicalToX(logical as Logical)
+          },
+          y: (price) => candles.priceToCoordinate(price),
+          spacing: () => currentBarSpacing(chart),
+          size: () => chart.paneSize(0),
+        },
+      ),
+    [bands, look, selectedId, near, controller, candles, chart],
+  )
+  useSpots(owner, spots)
+
+  const source = useMemo<MarkSource>(
+    () => ({
+      group: 'Gaps',
+      card: (id) => {
+        const band = bands.find((b) => b.id === id)
+        const gap = band && gaps.get(band.gapId)
+        if (!band || !gap) return null
+        const price = store.getState().latest?.bar.close ?? null
+        const [name, ...lines] = describeBand(band, gap, price, decimals, instruments ?? [])
+        return { name: name!, term: owner === 'gaps' ? 'cme-gap' : 'fair-value-gap', lines }
+      },
+      list: () => bands.map((b) => ({ id: b.id, price: b.target })),
+      select: (id) => {
+        const band = bands.find((b) => b.id === id)
+        const gap = band && gaps.get(band.gapId)
+        if (gap) selectGap(client, gap)
+      },
+    }),
+    [bands, gaps, owner, store, decimals, instruments, client],
+  )
+  useMarks(owner, source)
 
   useReadoutSlot('gap', (ref) => {
     if (!primary) return null
@@ -149,5 +186,5 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
 
   useSummaryLine(owner, summary)
 
-  return <GapHoverCard owner={owner} bands={bands} gaps={gaps} />
+  return null
 }

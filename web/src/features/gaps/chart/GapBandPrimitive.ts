@@ -11,8 +11,7 @@ import type {
 
 import { currentBarSpacing } from '@/features/chart/barSpacing'
 import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
-import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
-import { onFontsLoaded } from '@/features/chart/fonts'
+import type { ChartColors } from '@/features/chart/colors'
 import { logicalToX } from '@/features/chart/logicalToX'
 import type { Band } from '@/features/gaps/chart/model'
 import { ViewKey } from '@/features/gaps/chart/viewKey'
@@ -24,9 +23,8 @@ export interface BandLook {
   fillAlpha: number
   /** Bands are hidden below this bar spacing (zoomed far out). */
   minBarSpacing: number
-  /** Labels are hidden below this bar spacing. */
+  /** Names are left out below this bar spacing (`spots.ts`). */
   labelMinBarSpacing: number
-  labelSize: number
 }
 
 export const CME_LOOK: BandLook = {
@@ -34,21 +32,16 @@ export const CME_LOOK: BandLook = {
   fillAlpha: 0.14,
   minBarSpacing: 0,
   labelMinBarSpacing: 0,
-  labelSize: 11,
 }
 export const FVG_LOOK: BandLook = {
   tone: 'gap-fvg',
   fillAlpha: 0.08,
   minBarSpacing: 3,
   labelMinBarSpacing: 8,
-  labelSize: 10,
 }
 
 export const FADE_MS = 600
 const OPACITY = { open: 1, minor: 0.6, filled: 0.35 } as const
-const MAX_LABELS = 80
-const PLATE_ALPHA = 0.85
-const ESTIMATED_CHAR = 7
 
 interface Rect {
   band: Band
@@ -71,17 +64,6 @@ interface Palette {
 
 const STYLES = ['open', 'minor', 'filled'] as const
 
-interface Label {
-  band: Band
-  /** The full or the short label. */
-  text: string
-  rect: Rect
-  x: number
-  y: number
-  w: number
-  h: number
-}
-
 function sameBands(a: readonly Band[], b: readonly Band[]): boolean {
   if (a === b) return true
   if (a.length !== b.length) return false
@@ -98,8 +80,6 @@ function sameBands(a: readonly Band[], b: readonly Band[]): boolean {
       p.fillPct !== q.fillPct ||
       p.status !== q.status ||
       p.style !== q.style ||
-      p.label !== q.label ||
-      p.shortLabel !== q.shortLabel ||
       p.direction !== q.direction
     ) {
       return false
@@ -114,8 +94,8 @@ function reducedMotion(): boolean {
 
 /**
  * Gap and FVG bands: a translucent price band from the bar a gap formed in, running right until it
- * is filled, with a label, a faded look once filled, and an outline for the selected one. Fills
- * and edges draw at 'bottom' (under the candles); labels (on a plate) and the outline at 'top'. Coordinates
+ * is filled, a faded look once filled, and an outline for the selected one. Fills and edges draw at
+ * 'bottom' (under the candles), the outline at 'top'; the names are the label layout's. Coordinates
  * are computed in updateAllViews; nothing is allocated per frame after warm-up.
  */
 export class GapBandPrimitive implements ISeriesPrimitive<Time> {
@@ -126,19 +106,12 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
   private param: SeriesAttachedParameter<Time, SeriesType> | null = null
   private rects: Rect[] = []
   private rectCount = 0
-  private labels: Label[] = []
-  private labelCount = 0
-  private readonly widths = new Map<string, number>()
-  private measurer: CanvasRenderingContext2D | null | undefined
-  private stopFonts: (() => void) | undefined
   private readonly fades = new Map<string, number>()
   private readonly colorCache = new Map<string, string>()
   private palettes: Palette[] = []
-  private labelColor = 'transparent'
   /** Rect indices by style, rebuilt each updateAllViews; rects that are fading are drawn singly. */
   private readonly byStyle: number[][] = [[], [], []]
   private readonly fading: number[] = []
-  private readonly ranks: number[][] = [[], [], [], []]
   private frame = 0
   private readonly viewKey = new ViewKey()
 
@@ -191,28 +164,19 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
         target: colors.tone(this.look.tone, o),
       }
     })
-    // Label text is never faded: WCAG AA needs the full tone; the fill and edges carry the style.
-    this.labelColor = colors.tone(this.look.tone)
     this.param?.requestUpdate()
   }
 
   attached(param: SeriesAttachedParameter<Time, SeriesType>): void {
     this.param = param
     this.viewKey.reset()
-    this.stopFonts = onFontsLoaded(() => {
-      this.widths.clear()
-      this.viewKey.reset()
-      this.param?.requestUpdate()
-    })
   }
 
   detached(): void {
-    this.stopFonts?.()
     this.param = null
     this.viewKey.reset()
     this.rects = []
     this.rectCount = 0
-    this.labelCount = 0
     this.fades.clear()
     if (this.frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.frame)
     this.frame = 0
@@ -221,23 +185,6 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
   private findSelected(): Band | null {
     if (this.selected === null) return null
     return this.bands.find((b) => b.id === this.selected) ?? null
-  }
-
-  /** Measured when placed, not when drawn: the plate and the hit box are right from the start. */
-  private textWidth(text: string): number {
-    const known = this.widths.get(text)
-    if (known !== undefined) return known
-    if (this.measurer === undefined) {
-      this.measurer =
-        typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
-    }
-    let w = text.length * ESTIMATED_CHAR
-    if (this.measurer) {
-      this.measurer.font = `${this.look.labelSize}px ${CHART_FONT}`
-      w = this.measurer.measureText(text).width
-    }
-    this.widths.set(text, w)
-    return w
   }
 
   private color(alpha: number): string {
@@ -261,7 +208,6 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
     const param = this.param
     if (!param) {
       this.rectCount = 0
-      this.labelCount = 0
       return
     }
     const chart = param.chart as IChartApi
@@ -290,7 +236,6 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
     }
     if (this.viewKey.same()) return
     this.rectCount = 0
-    this.labelCount = 0
     for (const list of this.byStyle) list.length = 0
     this.fading.length = 0
     const spacing = currentBarSpacing(chart)
@@ -330,74 +275,6 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
       if (rect.fadeStart !== 0) this.fading.push(this.rectCount)
       else this.byStyle[STYLES.indexOf(band.style)]!.push(this.rectCount)
       this.rectCount++
-    }
-    this.placeLabels(width, spacing >= this.look.labelMinBarSpacing && !onlySelected)
-  }
-
-  /** Selected first, then open, minor and filled; a label that would overlap one placed is dropped. */
-  private placeLabels(width: number, all: boolean): void {
-    const h = this.look.labelSize + 4
-    for (const list of this.ranks) list.length = 0
-    for (let i = 0; i < this.rectCount; i++) {
-      const b = this.rects[i]!.band
-      if (!all && b.id !== this.selected) continue
-      this.ranks[
-        b.id === this.selected ? 0 : b.style === 'open' ? 1 : b.style === 'minor' ? 2 : 3
-      ]!.push(i)
-    }
-    for (const list of this.ranks) {
-      for (const i of list) {
-        if (this.labelCount >= MAX_LABELS) return
-        const r = this.rects[i]!
-        const b = r.band
-        const left = Math.max(r.x1, 0)
-        const full = this.textWidth(b.label)
-        const short = this.textWidth(b.shortLabel)
-        // The full label from the band's start; else the short one there; else the short one
-        // against the pane's right edge (on its plate, over whatever lies there).
-        const room = width - 6
-        let text = b.label
-        let w = full
-        let x = left + 6
-        if (x + w > room) {
-          text = b.shortLabel
-          w = short
-          if (x + w > room) x = Math.max(0, width - w - 6)
-        }
-        if (b.style === 'filled' && r.x2 - left < w + 12) continue
-        const rectHeight = r.bottom - r.top
-        const inside = rectHeight >= 16
-        const up = b.direction === 'up'
-        // The label sits at the target edge: inside the band when it is tall enough, else outside.
-        const y = inside ? (up ? r.bottom - 8 : r.top + 8) : up ? r.bottom + 8 : r.top - 8
-        let clash = false
-        for (let j = 0; j < this.labelCount; j++) {
-          const o = this.labels[j]!
-          if (
-            x < o.x + o.w &&
-            o.x < x + w &&
-            y - h / 2 < o.y + o.h / 2 &&
-            o.y - o.h / 2 < y + h / 2
-          ) {
-            clash = true
-            break
-          }
-        }
-        if (clash) continue
-        let label = this.labels[this.labelCount]
-        if (!label) {
-          label = { band: b, text, rect: r, x, y, w, h }
-          this.labels[this.labelCount] = label
-        }
-        this.labelCount++
-        label.band = b
-        label.text = text
-        label.rect = r
-        label.x = x
-        label.y = y
-        label.w = w
-        label.h = h
-      }
     }
   }
 
@@ -510,7 +387,7 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
     },
   }
 
-  private readonly labelRenderer: IPrimitivePaneRenderer = {
+  private readonly outlineRenderer: IPrimitivePaneRenderer = {
     draw: (target: DrawTarget) => {
       const colors = this.colors
       if (!colors) return
@@ -529,24 +406,6 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
           },
         )
       }
-      if (this.labelCount === 0) return
-      target.useMediaCoordinateSpace(({ context }) => {
-        context.font = `${this.look.labelSize}px ${CHART_FONT}`
-        context.textBaseline = 'middle'
-        // A plate of the chart background keeps candles from showing through the text.
-        context.fillStyle = colors.background
-        context.globalAlpha = PLATE_ALPHA
-        for (let i = 0; i < this.labelCount; i++) {
-          const l = this.labels[i]!
-          context.fillRect(l.x - 3, l.y - l.h / 2, l.w + 6, l.h)
-        }
-        context.globalAlpha = 1
-        context.fillStyle = this.labelColor
-        for (let i = 0; i < this.labelCount; i++) {
-          const l = this.labels[i]!
-          context.fillText(l.text, l.x, l.y)
-        }
-      })
     },
   }
 
@@ -557,11 +416,11 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
   }
 
   private readonly fillView = { zOrder: () => 'bottom' as const, renderer: () => this.fillRenderer }
-  private readonly labelView = {
+  private readonly outlineView = {
     zOrder: () => 'top' as const,
-    renderer: () => this.labelRenderer,
+    renderer: () => this.outlineRenderer,
   }
-  private readonly views = [this.fillView, this.labelView]
+  private readonly views = [this.fillView, this.outlineView]
 
   paneViews() {
     return this.views
@@ -570,17 +429,6 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
   /** The library passes no reach; a finger does, and gets the nearest shape and its distance. */
   hitTest(x: number, y: number, finger?: number) {
     if (finger !== undefined) return this.touchHit(x, y, finger)
-    for (let i = 0; i < this.labelCount; i++) {
-      const l = this.labels[i]!
-      if (x >= l.x && x <= l.x + l.w && y >= l.y - l.h / 2 && y <= l.y + l.h / 2) {
-        return {
-          externalId: l.band.id,
-          zOrder: 'top' as const,
-          cursorStyle: 'pointer',
-          hitTestPriority: 1,
-        }
-      }
-    }
     for (let i = 0; i < this.rectCount; i++) {
       const r = this.rects[i]!
       if (x >= r.x1 && x <= r.x2 && y >= r.top && y <= r.bottom) {
@@ -597,23 +445,17 @@ export class GapBandPrimitive implements ISeriesPrimitive<Time> {
 
   private touchHit(x: number, y: number, reach: number): TouchHit | null {
     const hits: TouchHit[] = []
-    const add = (id: string, label: boolean, distance: number) => {
-      if (distance > reach) return
-      hits.push({
-        externalId: id,
-        zOrder: label ? 'top' : 'bottom',
-        cursorStyle: 'pointer',
-        hitTestPriority: label ? 1 : 0,
-        distance,
-      })
-    }
-    for (let i = 0; i < this.labelCount; i++) {
-      const l = this.labels[i]!
-      add(l.band.id, true, rectDistance(x, y, l.x, l.y - l.h / 2, l.x + l.w, l.y + l.h / 2))
-    }
     for (let i = 0; i < this.rectCount; i++) {
       const r = this.rects[i]!
-      add(r.band.id, false, rectDistance(x, y, r.x1, r.top, r.x2, r.bottom))
+      const distance = rectDistance(x, y, r.x1, r.top, r.x2, r.bottom)
+      if (distance > reach) continue
+      hits.push({
+        externalId: r.band.id,
+        zOrder: 'bottom',
+        cursorStyle: 'pointer',
+        hitTestPriority: 0,
+        distance,
+      })
     }
     return nearest(hits)
   }
