@@ -3,6 +3,19 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26 · The plan card: warnings first, eight figures, folds (#132)
+
+- **Why:** the card about a person's money listed everything in one long run, with the warnings below the figures.
+  Now the warnings come first, then the person's own position, then the plan in eight named figures. The rest is one
+  press away. A test holds the card's numbers against what it showed before, on the same data: none went, none changed.
+- **"Plan stop" only beside "Your stop":** on a plan without a position the figures are plainly the plan's and keep the
+  short names; the converted prices say "≈ Plan stop" as on the chart.
+- **Reward to risk keeps two decimals** ("2.03 to 1") and distances keep theirs ("2.09% below the entry"): rounding
+  did not change with the wording.
+- **The journal form names the price by what happened** ("Price you paid" or "Price you sold at"), so that a short is
+  not told it paid its entry. The entry fields stay as the API has them: no size and no time.
+- **Buttons stay as they are** (no "More" menu yet): nothing is hidden by moving them.
+
 ## 2026-12-26 · A check for texts that touch and numbers without a name (#132)
 
 - **Why:** labels on the chart lie on each other and many numbers have no name; screenshots accept
