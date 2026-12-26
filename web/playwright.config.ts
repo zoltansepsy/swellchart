@@ -8,6 +8,8 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: './visual',
   snapshotPathTemplate: '{testDir}/__screenshots__/{testFilePath}/{arg}{ext}',
+  // The text check has its own config (`playwright.text.config.ts`); unit tests are Vitest's.
+  testIgnore: ['text.spec.ts', '**/*.test.ts'],
   fullyParallel: true,
   workers: 2,
   forbidOnly: !!process.env.CI,
