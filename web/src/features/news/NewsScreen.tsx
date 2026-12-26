@@ -38,8 +38,8 @@ export function NewsScreen({
           <h1 className="text-xl font-semibold">News</h1>
           <p className="text-sm text-muted-foreground">Context, not a signal.</p>
           <p className="text-xs text-muted-foreground">
-            “{label('received')}” is when this app got the headline, in your local time.{' '}
-            <Hint term="received" bare />
+            “{label('received')}” <Hint term="received" bare /> is when this app got the headline,
+            in your local time.
           </p>
           <NewsFilters filter={filter} onChange={setFilter} />
         </header>

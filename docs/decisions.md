@@ -3,6 +3,19 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-26 · Gaps, market mood, news and the watch list with names (#132)
+
+- **The CME price and the spot price stand apart.** A card shows the spot price among its figures and the CME price in
+  its sentence; the table has a column for each. "Away from price" is worked out on the gap's own market (for a CME gap
+  the late CME price), so the line above the list says that, with the time.
+- **"Open for" only while the list holds open gaps.** The age is the time since the gap appeared, which is not how long a
+  filled gap was open. With filled gaps listed the column is "Appeared" and reads "… ago".
+- **A card names the year only when it is not this one** ("S&P 500 gap, 18 Dec"): gaps can be years old.
+- **The chart's own words are unchanged:** its labels and hover cards still use the old gap names until the chart work
+  reaches them.
+- **Release names stay as the alerts write them** ("CPI", "Fed statement", "US jobs report"), so the card and a
+  Telegram message do not call one release two things.
+
 ## 2026-12-26 · A check for texts that touch and numbers without a name (#132)
 
 - **Why:** labels on the chart lie on each other and many numbers have no name; screenshots accept

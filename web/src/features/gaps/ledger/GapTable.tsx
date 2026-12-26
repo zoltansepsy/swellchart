@@ -54,13 +54,15 @@ interface Column {
 
 function columnsFor(kind: LedgerKind, openOnly: boolean): Column[] {
   const cme = kind === 'cme'
+  // "Fills at" stays on one line where the head wraps.
+  const fills = label('fills-at').replace(' ', '\u00a0')
   return [
     { id: 'market', label: 'Market' },
     { id: 'kind', label: label('gap-kind'), term: 'gap-kind' },
     { id: 'date', label: 'Date' },
     {
       id: 'level',
-      label: cme ? `${label('fills-at')}, CME` : label('fills-at'),
+      label: cme ? `${fills}, CME` : fills,
       term: 'fills-at',
       numeric: true,
     },
@@ -68,7 +70,7 @@ function columnsFor(kind: LedgerKind, openOnly: boolean): Column[] {
       ? [
           {
             id: 'spot' as const,
-            label: `${label('fills-at')}, spot`,
+            label: `${fills}, spot`,
             term: 'approx' as const,
             numeric: true,
           },

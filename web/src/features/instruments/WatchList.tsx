@@ -14,7 +14,7 @@ import type { Instrument } from '@/lib/market'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
-const isBitcoin = (i: Instrument) => plainName(i.symbol) === 'Bitcoin'
+const isBitcoin = (i: Instrument) => plainName(i.symbol).endsWith('Bitcoin')
 
 /** The watched instruments, Bitcoin first. Choosing one sets it for the chart and every screen. */
 export function WatchList({ onSelect }: { onSelect?: (key: string) => void }) {
@@ -68,14 +68,14 @@ export function WatchList({ onSelect }: { onSelect?: (key: string) => void }) {
                         )}
                         <span className="flex min-w-0 flex-1 flex-col">
                           <span className="font-medium">
-                            {isBitcoin(i) ? (
+                            {plainName(i.symbol) === 'Bitcoin' ? (
                               <span className="price">{i.symbol}</span>
                             ) : (
                               `${plainName(i.symbol)} futures`
                             )}
                           </span>
                           <span className="text-xs text-muted-foreground">
-                            {!isBitcoin(i) && `${i.symbol}, `}
+                            {plainName(i.symbol) !== 'Bitcoin' && `${i.symbol}, `}
                             {instrumentLabel(i)}
                           </span>
                           {delay && (

@@ -125,7 +125,7 @@ export function GapDetails({ id }: { id: string }) {
         {spot && (
           <Row name={`${label('fills-at')}, spot`} term="approx">
             ≈ {price(spot.fill_target)} (approximate)
-            <span className="block text-xs text-muted-foreground">
+            <span className="block font-sans text-xs text-muted-foreground">
               CME price minus spot price ({spot.spot_instrument.split('@')[0]}):{' '}
               {spot.basis >= 0 ? '+' : '−'}
               {price(Math.abs(spot.basis))} at {formatClock(spot.basis_at)}
@@ -140,10 +140,9 @@ export function GapDetails({ id }: { id: string }) {
         )}
         {g.tracked && g.distance_pct !== null && (
           <Row name={label('away')} term="away">
-            {formatPct(g.distance_pct * 100)}
-            <span className="block text-xs text-muted-foreground">
-              fills {g.distance_pct > 0 ? 'above' : 'below'} the {fvg ? '' : 'CME '}price
-            </span>
+            {/* The sign in words; the digits are formatPct's. */}
+            {formatPct(Math.abs(g.distance_pct) * 100).replace(/^\+/, '')}{' '}
+            {g.distance_pct > 0 ? 'above' : 'below'} the {fvg ? '' : 'CME '}price
           </Row>
         )}
         {g.tracked && (
@@ -176,7 +175,7 @@ export function GapDetails({ id }: { id: string }) {
         {g.max_excursion !== null && (
           <Row name={label('furthest-away')} term="furthest-away">
             {price(g.max_excursion)}
-            <span className="block text-xs text-muted-foreground">
+            <span className="block font-sans text-xs text-muted-foreground">
               the price furthest from the gap{' '}
               {g.status === 'filled' ? 'before it filled' : 'so far'}
             </span>
@@ -186,7 +185,7 @@ export function GapDetails({ id }: { id: string }) {
         {g.basis_at_formation !== null && (
           <Row name={label('price-difference')} term="price-difference">
             {price(g.basis_at_formation)}
-            <span className="block text-xs text-muted-foreground">
+            <span className="block font-sans text-xs text-muted-foreground">
               CME price minus spot price, when the gap appeared
             </span>
           </Row>

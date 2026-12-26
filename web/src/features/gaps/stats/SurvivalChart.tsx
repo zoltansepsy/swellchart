@@ -38,6 +38,8 @@ const GUIDES: [number, string][] = [
   [2_592_000, '30 d'],
   [7_776_000, '90 d'],
 ]
+/** What "90 d" at 12 px needs, with a little air. */
+const GUIDE_ROOM = 36
 const MARGIN = { top: 12, right: 16, bottom: 28, left: 44 }
 
 function describe(s: SurvivalSeries): string {
@@ -69,6 +71,14 @@ export function SurvivalChart({
   const x = scaleLog<number>({ domain, range: [0, inner.w] })
   const y = scaleLinear<number>({ domain: [0, 1], range: [inner.h, 0] })
   const ticks = xTicks(domain)
+  // A guide too close to the one before keeps its line and loses its name: the axis names it too.
+  const guides = GUIDES.filter(([v]) => v <= domain[1]).reduce<
+    { v: number; text: string; named: boolean; at: number }[]
+  >((out, [v, text]) => {
+    const last = out.filter((g) => g.named).at(-1)
+    out.push({ v, text, at: x(v), named: !last || x(v) - last.at >= GUIDE_ROOM })
+    return out
+  }, [])
 
   return (
     <figure className="flex flex-col gap-2">
@@ -87,19 +97,21 @@ export function SurvivalChart({
             <title id={titleId}>Share of gaps still open, by time since formation</title>
             <desc id={descId}>{series.map(describe).join(' ')}</desc>
             <Group left={MARGIN.left} top={MARGIN.top}>
-              {GUIDES.filter(([v]) => v <= domain[1]).map(([v, label]) => (
+              {guides.map(({ v, text, at, named }) => (
                 <g key={v}>
                   <line
-                    x1={x(v)}
-                    x2={x(v)}
+                    x1={at}
+                    x2={at}
                     y1={0}
                     y2={inner.h}
                     className="stroke-border"
                     strokeDasharray="3 4"
                   />
-                  <text x={x(v) + 3} y={10} className="fill-muted-foreground" fontSize={12}>
-                    {label}
-                  </text>
+                  {named && (
+                    <text x={at + 3} y={10} className="fill-muted-foreground" fontSize={12}>
+                      {text}
+                    </text>
+                  )}
                 </g>
               ))}
               <g data-axis>

@@ -35,6 +35,7 @@ const PLAIN_NAMES: Record<string, string> = {
   BTC: 'Bitcoin',
   BTCUSD: 'Bitcoin',
   BTCUSDT: 'Bitcoin',
+  MBT: 'Micro Bitcoin',
   ES: 'S&P 500',
   NQ: 'Nasdaq',
   GC: 'Gold',

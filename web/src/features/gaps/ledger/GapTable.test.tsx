@@ -54,16 +54,16 @@ describe('GapTable', () => {
 
   it('shows the CME and spot columns for CME gaps, with ≈ and — cells', () => {
     renderTable({ gaps: [fixtureGap({ id: 1 }), fixtureGap({ id: 2, spot_equivalent: null })] })
-    expect(screen.getByRole('columnheader', { name: /Fills at, spot/ })).toBeInTheDocument()
-    expect(screen.getByRole('columnheader', { name: /Fills at, CME/ })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: /Fills\sat, spot/ })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: /Fills\sat, CME/ })).toBeInTheDocument()
     expect(screen.getByText('≈ 95,980')).toBeInTheDocument()
     expect(screen.getAllByText('—').length).toBeGreaterThan(0)
   })
 
   it('has no spot column for fair value gaps', () => {
     renderTable({ kind: 'fvg', gaps: ledgerGaps().filter((g) => g.kind === 'fvg') })
-    expect(screen.queryByRole('columnheader', { name: /Fills at, spot/ })).toBeNull()
-    expect(screen.getByRole('columnheader', { name: /Fills at/ })).toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: /Fills\sat, spot/ })).toBeNull()
+    expect(screen.getByRole('columnheader', { name: /Fills\sat/ })).toBeInTheDocument()
   })
 
   it('shows 100 rows, then 100 more on request', async () => {

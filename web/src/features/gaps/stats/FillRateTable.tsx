@@ -158,9 +158,9 @@ export function FillRateTable({
     <div className="flex flex-col gap-2">
       {/* Outside the table, so that it wraps with the screen and is never cut. */}
       <p className="text-xs text-muted-foreground">
-        Share of gaps filled within each time, with the cases it rests on.{' '}
-        <Hint term="fill-rate" bare /> Gaps still open count as not yet filled for as long as they
-        have existed (Kaplan–Meier fill rates).
+        Share of gaps filled within each time <Hint term="fill-rate" bare />, with the cases it
+        rests on. Gaps still open count as not yet filled for as long as they have existed
+        (Kaplan–Meier fill rates).
       </p>
       {phone ? <RateCards series={series} /> : <RateTable series={series} />}
       <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">

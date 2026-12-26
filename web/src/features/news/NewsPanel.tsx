@@ -22,7 +22,7 @@ export function NewsPanel() {
         <NewsFilters filter={filter} onChange={setFilter} />
         <p className="text-sm text-muted-foreground">Context, not a signal.</p>
         <p className="text-xs text-muted-foreground">
-          “{label('received')}” is when this app got the headline. <Hint term="received" bare />
+          “{label('received')}” <Hint term="received" bare /> is when this app got the headline.
         </p>
         <Button asChild variant="ghost" size="sm" className="ml-auto">
           <Link to="/news">Open the News screen</Link>
