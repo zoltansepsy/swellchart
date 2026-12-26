@@ -6,6 +6,7 @@ import { RouterProvider } from 'react-router'
 import { router } from '@/app/router'
 import { resetUserScopedState } from '@/app/userState'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { preloadTermTexts } from '@/features/help/loadTermTexts'
 import { clearCacheOnUserChange, queryClient } from '@/lib/query'
 import { setThemeColor } from '@/pwa/themeColor'
 import { applyAppearance, useUi } from '@/stores/ui'
@@ -21,11 +22,12 @@ export function App() {
     setThemeColor(theme)
   }, [theme, palette])
   useEffect(() => clearCacheOnUserChange(queryClient, resetUserScopedState), [])
+  useEffect(() => preloadTermTexts(), [])
 
   return (
     <QueryClientProvider client={queryClient}>
       <MotionConfig reducedMotion="user">
-        <TooltipProvider>
+        <TooltipProvider delayDuration={300} skipDelayDuration={200}>
           <RouterProvider router={router} />
         </TooltipProvider>
       </MotionConfig>
