@@ -17,6 +17,7 @@ import { ChartController } from '@/features/chart/controller'
 import { chartKeyAction } from '@/features/chart/keyboard'
 import { ChartMarks } from '@/features/chart/overlays/ChartMarks'
 import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
+import { PriceLevel } from '@/features/chart/overlays/PriceLevel'
 import { useRegistry } from '@/features/chart/overlays/hooks'
 import { chartSummary } from '@/features/chart/summary'
 import type { CandlesState } from '@/features/chart/useCandles'
@@ -202,6 +203,7 @@ export function PriceChart({
       {context && (
         <ChartContext.Provider value={context}>
           {children}
+          <PriceLevel />
           <ChartMarks />
         </ChartContext.Provider>
       )}

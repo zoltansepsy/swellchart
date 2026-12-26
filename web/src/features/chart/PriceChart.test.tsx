@@ -32,6 +32,7 @@ vi.mock('@/features/chart/controller', () => ({
     destroy() {}
   },
 }))
+vi.mock('@/features/chart/overlays/PriceLevel', () => ({ PriceLevel: () => null }))
 vi.mock('@/features/chart/overlays/ChartMarks', () => ({ ChartMarks: () => null }))
 vi.mock('@/features/chart/colors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/chart/colors')>()),
