@@ -6365,8 +6365,6 @@
 
   "copilot-panel--waiting@390 R5": 1,
 
-  "gaps-drawer--default@390 R5": 1,
-
   "live-liveprice--default@1440 R3: «104,250.50»": 1,
 
   "live-liveprice--default@390 R3: «104,250.50»": 1,
@@ -6397,13 +6395,6 @@
 
   "live-notificationtray--unread@390 R3: «4»": 1,
 
-  "plans-drawer--default@390 R2: «96,980.0»": 1,
-  "plans-drawer--default@390 R2: «97,450.0»": 1,
-  "plans-drawer--default@390 R2: «Entry»": 1,
-
-  "plans-drawer--thrust@390 R2: «96,980.0»": 1,
-  "plans-drawer--thrust@390 R2: «97,400.0»": 1,
-
   "road-maps-engine--zone-levels@1440 R3: «31,200–32,400»": 1,
   "road-maps-engine--zone-levels@1440 R3: «32,101»": 1,
   "road-maps-engine--zone-levels@1440 R3: «32,800»": 1,
@@ -6411,140 +6402,6 @@
   "road-maps-engine--zone-levels@390 R3: «31,200–32,400»": 1,
   "road-maps-engine--zone-levels@390 R3: «32,101»": 1,
   "road-maps-engine--zone-levels@390 R3: «32,800»": 1,
-
-  "scenarios-details--calibrated@1440 R3: «3»": 1,
-  "scenarios-details--calibrated@1440 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--calibrated@1440 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--calibrated@390 R3: «3»": 1,
-  "scenarios-details--calibrated@390 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--calibrated@390 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--correction-in-progress@1440 R3: «3»": 1,
-  "scenarios-details--correction-in-progress@1440 R3: «83,129.58–84,196.83»": 1,
-  "scenarios-details--correction-in-progress@1440 R3: «89,426.34–90,493.59»": 1,
-
-  "scenarios-details--correction-in-progress@390 R3: «3»": 1,
-  "scenarios-details--correction-in-progress@390 R3: «83,129.58–84,196.83»": 1,
-  "scenarios-details--correction-in-progress@390 R3: «89,426.34–90,493.59»": 1,
-
-  "scenarios-details--default@1440 R3: «3»": 1,
-  "scenarios-details--default@1440 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--default@1440 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--default@390 R3: «3»": 1,
-  "scenarios-details--default@390 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--default@390 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--history-loading@1440 R3: «3»": 1,
-  "scenarios-details--history-loading@1440 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--history-loading@1440 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--history-loading@390 R3: «3»": 1,
-  "scenarios-details--history-loading@390 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--history-loading@390 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--invalidated@1440 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--invalidated@1440 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--invalidated@390 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--invalidated@390 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--no-level@1440 R3: «3»": 1,
-  "scenarios-details--no-level@1440 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--no-level@1440 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--no-level@390 R3: «3»": 1,
-  "scenarios-details--no-level@390 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--no-level@390 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--with-tree@1440 R3: «1»": 4,
-  "scenarios-details--with-tree@1440 R3: «61,494»": 1,
-  "scenarios-details--with-tree@1440 R3: «69,566–69,871»": 1,
-  "scenarios-details--with-tree@1440 R3: «81,304–81,609»": 1,
-
-  "scenarios-details--with-tree@390 R3: «1»": 4,
-  "scenarios-details--with-tree@390 R3: «61,494»": 1,
-  "scenarios-details--with-tree@390 R3: «69,566–69,871»": 1,
-  "scenarios-details--with-tree@390 R3: «81,304–81,609»": 1,
-
-  "scenarios-screen--calibrated@1440 R3: «10%»": 1,
-  "scenarios-screen--calibrated@1440 R3: «16%»": 1,
-  "scenarios-screen--calibrated@1440 R3: «1»": 1,
-  "scenarios-screen--calibrated@1440 R3: «24%»": 1,
-  "scenarios-screen--calibrated@1440 R3: «2»": 1,
-  "scenarios-screen--calibrated@1440 R3: «35%»": 1,
-  "scenarios-screen--calibrated@1440 R3: «3»": 1,
-  "scenarios-screen--calibrated@1440 R3: «4»": 1,
-  "scenarios-screen--calibrated@1440 R3: «5»": 1,
-  "scenarios-screen--calibrated@1440 R3: «7%»": 1,
-
-  "scenarios-screen--calibrated@390 R3: «10%»": 1,
-  "scenarios-screen--calibrated@390 R3: «16%»": 1,
-  "scenarios-screen--calibrated@390 R3: «1»": 1,
-  "scenarios-screen--calibrated@390 R3: «24%»": 1,
-  "scenarios-screen--calibrated@390 R3: «2»": 1,
-  "scenarios-screen--calibrated@390 R3: «35%»": 1,
-  "scenarios-screen--calibrated@390 R3: «3»": 1,
-  "scenarios-screen--calibrated@390 R3: «4»": 1,
-  "scenarios-screen--calibrated@390 R3: «5»": 1,
-  "scenarios-screen--calibrated@390 R3: «7%»": 1,
-
-  "scenarios-screen--candidates-open@1440 R3: «10%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «16%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «1»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «2%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «24%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «2»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «3%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «35%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «3»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «4%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «4»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «5»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «6»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «7%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «7»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «8»": 1,
-
-  "scenarios-screen--candidates-open@390 R3: «10%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «16%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «1»": 1,
-  "scenarios-screen--candidates-open@390 R3: «2%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «24%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «2»": 1,
-  "scenarios-screen--candidates-open@390 R3: «3%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «35%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «3»": 1,
-  "scenarios-screen--candidates-open@390 R3: «4%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «4»": 1,
-  "scenarios-screen--candidates-open@390 R3: «5»": 1,
-  "scenarios-screen--candidates-open@390 R3: «6»": 1,
-  "scenarios-screen--candidates-open@390 R3: «7%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «7»": 1,
-  "scenarios-screen--candidates-open@390 R3: «8»": 1,
-
-  "scenarios-screen--default@1440 R3: «10%»": 1,
-  "scenarios-screen--default@1440 R3: «16%»": 1,
-  "scenarios-screen--default@1440 R3: «1»": 1,
-  "scenarios-screen--default@1440 R3: «24%»": 1,
-  "scenarios-screen--default@1440 R3: «2»": 1,
-  "scenarios-screen--default@1440 R3: «35%»": 1,
-  "scenarios-screen--default@1440 R3: «3»": 1,
-  "scenarios-screen--default@1440 R3: «4»": 1,
-  "scenarios-screen--default@1440 R3: «5»": 1,
-  "scenarios-screen--default@1440 R3: «7%»": 1,
-
-  "scenarios-screen--default@390 R3: «10%»": 1,
-  "scenarios-screen--default@390 R3: «16%»": 1,
-  "scenarios-screen--default@390 R3: «1»": 1,
-  "scenarios-screen--default@390 R3: «24%»": 1,
-  "scenarios-screen--default@390 R3: «2»": 1,
-  "scenarios-screen--default@390 R3: «35%»": 1,
-  "scenarios-screen--default@390 R3: «3»": 1,
-  "scenarios-screen--default@390 R3: «4»": 1,
-  "scenarios-screen--default@390 R3: «5»": 1,
-  "scenarios-screen--default@390 R3: «7%»": 1,
 
   "settings-screen--alerts@1440 R2: «· UTC+01:00»": 1,
 
@@ -6574,38 +6431,9 @@
 
   "shell-layout--copilot-open@1440 R3: «1»": 1,
 
-  "shell-layout--copilot-open@390 R2: «102,600 – 102,900»": 1,
-  "shell-layout--copilot-open@390 R2: «1w #1»": 1,
-  "shell-layout--copilot-open@390 R2: «47 of 50 messages left today · Analysis, not advice.»": 1,
-  "shell-layout--copilot-open@390 R2: «91,400 – 91,800»": 1,
-  "shell-layout--copilot-open@390 R2: «Leading count, rank 1: bullish impulse, wave ③ in progress»": 1,
-  "shell-layout--copilot-open@390 R2: «Past 93,000 sits the fill target of another gap»": 1,
-  "shell-layout--copilot-open@390 R2: «Target zone: 102,300–102,900. It lines up with CME gap 4512.»": 1,
-  "shell-layout--copilot-open@390 R2: «The bullish daily count ranks first because it scores higher on the one factor the app shows.»": 1,
-  "shell-layout--copilot-open@390 R2: «Wave ① went from 90,000 to 96,000. Wave ② pulled back to 93,000.»": 1,
-  "shell-layout--copilot-open@390 R2: «Why does the bullish daily count rank first?»": 1,
-  "shell-layout--copilot-open@390 R3: «1»": 1,
-  "shell-layout--copilot-open@390 R5": 1,
-
-  "shell-layout--desktop-panels-open@1440 R3: «1»": 2,
-
-  "shell-layout--desktop-panels-open@390 R2: «Explain»": 1,
-  "shell-layout--desktop-panels-open@390 R2: «Invalidation moved from 91,581.44 to 92,506.51»": 1,
-  "shell-layout--desktop-panels-open@390 R2: «Likelihood rose from 28% to 29%»": 1,
-  "shell-layout--desktop-panels-open@390 R2: «Likelihood rose from 29% to 31%»": 1,
-  "shell-layout--desktop-panels-open@390 R2: «Likelihood rose from 31% to 32%»": 1,
-  "shell-layout--desktop-panels-open@390 R2: «Likelihood rose from 32% to 34%»": 1,
-  "shell-layout--desktop-panels-open@390 R2: «Likelihood rose from 34% to 35%»": 1,
-  "shell-layout--desktop-panels-open@390 R2: «Moved from rank 2 to rank 1»": 1,
-  "shell-layout--desktop-panels-open@390 R2: «Moved from rank 3 to rank 2»": 1,
-  "shell-layout--desktop-panels-open@390 R2: «Moved from rank 4 to rank 3»": 1,
-  "shell-layout--desktop-panels-open@390 R3: «1»": 1,
-  "shell-layout--desktop-panels-open@390 R5": 1,
+  "shell-layout--desktop-panels-open@1440 R3: «1»": 1,
 
   "shell-layout--desktop@1440 R3: «1»": 1,
-
-  "shell-layout--desktop@390 R3: «1»": 1,
-  "shell-layout--desktop@390 R5": 1,
 
   "shell-layout--phone-detail-sheet@1440 R3: «1»": 1,
 
@@ -6623,20 +6451,6 @@
 
   "shell-layout--tablet@390 R3: «1»": 1,
   "shell-layout--tablet@390 R5": 1,
-
-  "shell-pieces--drawer-plans@390 R2: «Proposed»": 1,
-
-  "shell-pieces--header-desktop@390 R5": 1,
-
-  "shell-pieces--inspector-scenario@1440 R3: «101,010.23–101,331.53»": 1,
-  "shell-pieces--inspector-scenario@1440 R3: «113,374.91–113,696.21»": 1,
-  "shell-pieces--inspector-scenario@1440 R3: «1»": 1,
-  "shell-pieces--inspector-scenario@1440 R3: «92,506.51»": 1,
-
-  "shell-pieces--inspector-scenario@390 R3: «101,010.23–101,331.53»": 1,
-  "shell-pieces--inspector-scenario@390 R3: «113,374.91–113,696.21»": 1,
-  "shell-pieces--inspector-scenario@390 R3: «1»": 1,
-  "shell-pieces--inspector-scenario@390 R3: «92,506.51»": 1,
 
   "shell-pieces--screen-nav-header@390 R5": 1,
 

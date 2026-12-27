@@ -44,6 +44,7 @@ function Frame({
 const meta = preview.meta({ title: 'Shell/Pieces', beforeEach: base })
 
 export const HeaderDesktop = meta.story({
+  tags: ['desktop-only'],
   render: () => (
     <Frame className="min-w-[1100px]">
       <ShellHeader mode="desktop" />
@@ -140,6 +141,7 @@ export const InspectorScenario = meta.story({
 })
 
 export const DrawerGaps = meta.story({
+  tags: ['desktop-only'],
   beforeEach: () => {
     base()
     useUi.getState().setDrawerTab('gaps')
@@ -151,6 +153,7 @@ export const DrawerGaps = meta.story({
   ),
 })
 export const DrawerPlans = meta.story({
+  tags: ['desktop-only'],
   beforeEach: () => {
     base()
     useUi.getState().setDrawerTab('plans')

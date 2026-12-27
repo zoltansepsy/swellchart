@@ -28,6 +28,8 @@ interface FactProps {
   value: ReactNode
   /** Under the value: a distance, a unit, a few words. */
   note?: ReactNode
+  /** A warning about this value, right under it so that "this level" has one meaning. */
+  warning?: string | null
   tone?: FactTone
   /** The name, when it is not the term's own ("Invalid below", "Target 1"). */
   label?: string
@@ -36,7 +38,7 @@ interface FactProps {
 }
 
 /** The normal way to show a number: its name with a hint, the value and a note. Inside `FactGrid`. */
-export function Fact({ term, value, note, tone, label, live }: FactProps) {
+export function Fact({ term, value, note, warning, tone, label, live }: FactProps) {
   const name = label ?? termLabel(term)
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
@@ -72,6 +74,7 @@ export function Fact({ term, value, note, tone, label, live }: FactProps) {
           <Said>{note}</Said>
         </dd>
       )}
+      {warning && <dd className="text-sm text-warning">{warning}</dd>}
     </div>
   )
 }

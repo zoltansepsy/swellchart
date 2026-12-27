@@ -24,7 +24,7 @@ const RoadMapDetails = lazy(() =>
 )
 
 export const DETAIL_VIEWS: Record<SelectionKind, DetailView> = {
-  scenario: { title: 'Scenario', Component: ScenarioDetails }, // #21
+  scenario: { title: 'Wave count', Component: ScenarioDetails }, // #21
   plan: { title: 'Trade plan', Component: PlanDetails }, // #27
   gap: { title: 'Gap', Component: GapDetailsView }, // #18
   roadmap: { title: 'Road map', Component: RoadMapDetails }, // #105

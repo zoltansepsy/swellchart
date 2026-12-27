@@ -126,7 +126,7 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
                 <span className="price">{s.rank}</span>
                 {scenarioTitle(s)}
                 <span className="price ml-auto text-muted-foreground">
-                  {likelihoodText(s.relative_confidence)}
+                  {likelihoodText(s.relative_confidence)} of the ranking
                 </span>
               </CommandItem>
             ))}
@@ -142,7 +142,7 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
             <CommandShortcut>F</CommandShortcut>
           </CommandItem>
           <CommandItem onSelect={() => run(toggleScenarios)}>
-            Scenarios {showScenarios ? 'off' : 'on'}
+            Wave counts {showScenarios ? 'off' : 'on'}
           </CommandItem>
           {connected && (
             <CommandItem onSelect={() => run(togglePositions)}>
