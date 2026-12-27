@@ -6,12 +6,16 @@ const FROM_START = 6
 /** How far further left of its start a running band's name may go, in steps of this. */
 const STEP_LEFT = 40
 const STEPS_LEFT = 4
+/** A band that starts this close to the newest candle, or closer, may be named further left. */
+const NEW_BAND = 48
 
 export interface Where {
   x: (time: number) => number | null
   y: (price: number) => number | null
   /** Pixels a bar. */
   spacing: () => number
+  /** Where the newest candle is. */
+  newest: () => number | null
   size: () => { width: number; height: number }
 }
 
@@ -33,6 +37,8 @@ export interface Naming {
 function places(band: Band, where: Where, w: number, h: number): Point[] {
   const { width, height } = where.size()
   const x1 = where.x(band.from) ?? 0
+  const newest = where.newest()
+  const fresh = band.to === null && newest !== null && newest - x1 <= NEW_BAND
   const x2 = band.to === null ? width : (where.x(band.to) ?? width)
   const y = where.y(band.target)
   if (y === null || y < 0 || y > height || x2 < 0 || x1 > width) return []
@@ -48,7 +54,7 @@ function places(band: Band, where: Where, w: number, h: number): Point[] {
     ]),
     { x: x1 - w - FROM_START, y: inside },
     // A gap that starts at the newest candles has them left of it: further back there is room.
-    ...(band.to === null
+    ...(fresh
       ? Array.from({ length: STEPS_LEFT }, (_, i) => x1 - w - FROM_START - (i + 1) * STEP_LEFT)
       : []
     ).flatMap((x) => [

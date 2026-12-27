@@ -157,6 +157,11 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
           },
           y: (price) => candles.priceToCoordinate(price),
           spacing: () => currentBarSpacing(chart),
+          newest: () => {
+            const time = store.getState().latest?.bar.time
+            const logical = time === undefined ? null : controller.timeToLogical(time)
+            return logical === null ? null : controller.logicalToX(logical as Logical)
+          },
           size: () => chart.paneSize(0),
         },
       ),

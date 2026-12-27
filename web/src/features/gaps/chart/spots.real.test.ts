@@ -57,6 +57,7 @@ describe('the names of gaps on the real chart', () => {
           x: () => x(299),
           y: (price) => controller.candles.priceToCoordinate(price),
           spacing: () => 10,
+          newest: () => x(299),
           size: () => controller.chart.paneSize(0),
         },
       ),
@@ -66,5 +67,27 @@ describe('the names of gaps on the real chart', () => {
     await settled()
     expect(controller.labels.droppedLabels).toEqual([])
     chart.destroy()
+  })
+
+  it('keeps the name of an older gap beside its start, not far left of it', () => {
+    const where = (newest: number) => ({
+      x: () => 400,
+      y: () => 100,
+      spacing: () => 10,
+      newest: () => newest,
+      size: () => ({ width: 800, height: 600 }),
+    })
+    const leftmost = (newest: number) =>
+      Math.min(
+        ...gapSpots(
+          [gap('a', close, 10)],
+          { tone: 'gap-cme', minSpacing: 0, selected: null, price: close },
+          where(newest),
+        )[0]!
+          .places(80, 14)
+          .map((p) => p.x),
+      )
+    expect(leftmost(700)).toBe(400 - 80 - 6)
+    expect(leftmost(420)).toBe(400 - 80 - 6 - 4 * 40)
   })
 })

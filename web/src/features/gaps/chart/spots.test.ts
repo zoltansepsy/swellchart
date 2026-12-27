@@ -27,6 +27,7 @@ const where: Where = {
   x: (time) => time,
   y: (price) => 600 - price,
   spacing: () => 10,
+  newest: () => 760,
   size: () => ({ width: 800, height: 600 }),
 }
 const naming: Naming = { tone: 'gap-cme', minSpacing: 0, selected: null, price: 100 }
