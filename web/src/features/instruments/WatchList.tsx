@@ -5,6 +5,7 @@ import { Link, useMatch } from 'react-router'
 import { EmptyState } from '@/components/EmptyState'
 import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton } from '@/components/Skeletons'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { label } from '@/features/help/terms'
 import {
   delayText,
@@ -118,24 +119,31 @@ export function WatchList({ onSelect }: { onSelect?: (key: string) => void }) {
       {/* No market to chart here: it opens a screen of its own, also with no market watched. */}
       <div className="flex flex-col gap-0.5 px-2 pb-2">
         <p className="px-3 pt-1 text-xs text-muted-foreground">Whole crypto market</p>
-        <Link
-          to="/market-cap"
-          aria-current={atCap ? 'page' : undefined}
-          onClick={() => onSelect?.('market-cap')}
-          className={cn(
-            'relative flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50',
-            atCap && 'bg-accent',
-          )}
-        >
-          {atCap && (
-            <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-primary" />
-          )}
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="font-medium">{label('market-cap')}</span>
-            <span className="text-xs text-muted-foreground">Samples, not traded prices</span>
-          </span>
-          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        </Link>
+        {/* One short line, so that the market context below keeps its room. */}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Link
+              to="/market-cap"
+              aria-label={label('market-cap')}
+              aria-current={atCap ? 'page' : undefined}
+              onClick={() => onSelect?.('market-cap')}
+              className={cn(
+                'relative flex min-h-10 w-full items-center gap-2 rounded-lg px-3 py-2 text-sm outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50',
+                atCap && 'bg-accent',
+              )}
+            >
+              {atCap && (
+                <span
+                  aria-hidden
+                  className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-primary"
+                />
+              )}
+              <span className="min-w-0 flex-1 truncate font-medium">Total market cap</span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            </Link>
+          </TooltipTrigger>
+          <TooltipContent side="right">{label('market-cap')}</TooltipContent>
+        </Tooltip>
       </div>
     </>
   )
