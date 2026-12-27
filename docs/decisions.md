@@ -20,6 +20,20 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Release names stay as the alerts write them** ("CPI", "Fed statement", "US jobs report"), so the card and a
   Telegram message do not call one release two things.
 
+## 2026-12-27 · Tree News becomes a news source (#140)
+
+- **Why:** the feeds are read every 5 to 30 minutes, too slow to say what was in the news when price moves
+  suddenly. Tree News pushes headlines and posts within seconds.
+- **Social media stays excluded except for this one feed,** by the owner's decision, with the operator's agreement.
+  This replaces what the entry on the news sources says about Tree News.
+- **Context, never a signal:** it changes no count, plan, likelihood, size or backtest, and gets no good or bad label.
+- **Nothing is connected yet.** This step is only the room for it: the source `tree`, a few empty columns and an index.
+- **Only what asks for it reads it.** Lists without a source filter, chart marks, topic alerts, the daily brief and
+  the export keep to the seven other sources, so that storing the first item changes nothing a member sees.
+- **A release can be taken back:** a source that the running version does not know is skipped. Versions older than
+  this one fail on a Tree News row: delete those rows before going back further.
+- **What would change it:** the operator or the owner withdrawing, or terms that forbid the use.
+
 ## 2026-12-26 · The plan card: warnings first, eight figures, folds (#132)
 
 - **Why:** the card about a person's money listed everything in one long run, with the warnings below the figures.

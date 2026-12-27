@@ -1,11 +1,12 @@
 """/news (#114): the stored headlines, one entry per feed item, how reading each source goes, and
 the marks for a chart.
-Shared data, read only. Titles, summaries and names are plain text, links http(s) only."""
+Shared data, read only. Titles, summaries and names are plain text, links http(s) only.
+Without a `source` filter both hold the feeds; `/news` gives `tree` items only when asked."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -34,7 +35,7 @@ class HeadlineOut(BaseModel):
     name: str
     title: str  # this, summary, link, about and topic: the latest version
     summary: str | None
-    link: str
+    link: str | None  # null: only for a `tree` item without a safe address
     published_at: datetime | None  # the first version's, like the three times below it
     about: list[NewsAbout]
     topic: NewsTopic
@@ -107,7 +108,7 @@ def _mark(marked: Marked) -> MarkOut:
         name=NAMES[marking.source],
         topic=marking.topic,
         title=latest.title,
-        link=latest.link,
+        link=cast(str, latest.link),  # marks are of the feeds, which always have one
         at=marking.received_at,
         edited_at=latest.received_at if latest.version > marking.version else None,
     )

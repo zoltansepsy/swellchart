@@ -418,6 +418,7 @@ class NewsSource(StrEnum):  # news_source.source, news_headline.source
     SEC = "sec"
     CFTC = "cftc"
     COINBASE_STATUS = "coinbase_status"
+    TREE = "tree"  # Tree News; not connected yet
 
 
 class NewsAbout(StrEnum):  # news_headline.about; none: not relevant here

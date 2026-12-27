@@ -1,6 +1,6 @@
 """What leaves the news store for a member: the Telegram alerts of the topics they asked for, and
 the headlines of the daily brief. What counts, and from when, is `marking_version`, through
-`NewsStore.marks`. Alert text never reaches the log."""
+`NewsStore.marks` with no source named: the feeds alone. Alert text never reaches the log."""
 
 from __future__ import annotations
 

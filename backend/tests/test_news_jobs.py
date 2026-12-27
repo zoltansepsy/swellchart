@@ -6,7 +6,7 @@ import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 from psycopg import errors
 
-from swellchart.domain import NewsSource
+from swellchart.news.sources import FEEDS
 from swellchart.news.store import MemoryNewsStore
 from swellchart.worker.news_jobs import add_news_job
 from tests.news_fakes import Clock, all_fixtures
@@ -20,7 +20,7 @@ def test_the_job_is_registered_and_runs_without_a_token() -> None:
     assert job.misfire_grace_time == 30
     assert "second='45'" in str(job.trigger)
     job.func()
-    assert {r.source for r in store.stored} == set(NewsSource)
+    assert {r.source for r in store.stored} == set(FEEDS)
 
 
 def test_before_the_migration_it_logs_and_asks_nothing(caplog: pytest.LogCaptureFixture) -> None:

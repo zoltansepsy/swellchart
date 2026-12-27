@@ -7,7 +7,8 @@
 
 `relabel` recomputes what each stored headline is about and its topic, and nothing else; with
 `--dry-run` it shows the first 50 changes and writes nothing. `export`
-is read-only and holds every version, relevant or not, with both times. The range is on
+is read-only and holds every version of the feeds' headlines, relevant or not, with both times;
+`tree` items are left out. The range is on
 `received_at`, start included, end not. A CSV puts an apostrophe before a text that a spreadsheet
 would run as a formula; Parquet keeps the exact text. Exit codes: 0 done, 1 a run failed, 2 usage.
 """
@@ -28,7 +29,7 @@ from swellchart.domain import NewsSource
 from swellchart.news.fetch import SourceProblem, read_feed
 from swellchart.news.job import usable_items
 from swellchart.news.model import Labels, Row
-from swellchart.news.sources import SOURCES, SourceSpec, spec_of, trouble
+from swellchart.news.sources import FEEDS, SOURCES, SourceSpec, spec_of, trouble
 from swellchart.news.store import NewsStore, PostgresNewsStore
 from swellchart.news.topics import label
 
@@ -142,7 +143,7 @@ def _at(ts: datetime | None) -> str:
 def _status(deps: NewsCliDeps) -> int:
     store, now = deps.store(), deps.clock()
     states, newest = store.states(), store.newest()
-    for key in NewsSource:
+    for key in FEEDS:
         state, spec = states.get(key), spec_of(key)
         parts = [
             f"{key.value}: last read {_at(state.read_at if state else None)}",
@@ -162,7 +163,8 @@ def _status(deps: NewsCliDeps) -> int:
 
 
 def _labels_now(source: NewsSource, title: str) -> Labels | None:
-    # A source that was taken out keeps its labels: its own rules went with it.
+    # A source that was taken out keeps its labels: its own rules went with it. So does `tree`,
+    # which has no feed rules here: its labels go with `held_back`, which these rules do not know.
     return None if spec_of(source) is None else label(source, title)
 
 

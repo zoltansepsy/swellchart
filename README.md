@@ -206,8 +206,11 @@ news" block. Neither reaches the model. In production, apply `20261225000501_new
 `supabase db push --include-all` before or right after the worker.
 
 Until the migration `20261225000500_news.sql` is applied, the job logs an error each minute and
-the endpoint fails; nothing else is affected. `test_news_store_pg.py` needs `SWELLCHART_TEST_DATABASE_URL` and empties the
+the endpoint fails; nothing else is affected. `test_news_store_pg.py` and `test_news_tree_pg.py` need `SWELLCHART_TEST_DATABASE_URL` and empty the
 news tables.
+
+`20261227000100_news_tree.sql` makes room for one more source, `tree` (Tree News, #140). Nothing is connected yet: lists
+without a source filter, chart marks, alerts, the brief, `news export` and `news status` keep to the feeds.
 
 ```sh
 cd backend
@@ -218,8 +221,8 @@ uv run swellchart-data news relabel --dry-run    # after changed rules, once the
 ```
 
 **Adding a source:** first check that its terms allow this use. Then add it to `NewsSource` (`domain.py`), in a new
-migration to the two source checks, and to `NAMES` and `SOURCES` (`news/sources.py`; `crypto_site=True` for a crypto news
-site; an official publisher also to `OFFICIAL` there). **Removing one:** delete its line in `SOURCES`; what it sent stays stored and shown.
+migration to the two source checks, and to `FEEDS`, `NAMES` and `SOURCES` (`news/sources.py`; `crypto_site=True` for a crypto news
+site; an official publisher also to `OFFICIAL` there). **Removing one:** delete its line in `SOURCES` (not in `FEEDS`); what it sent stays stored and shown.
 
 ## Market context
 
