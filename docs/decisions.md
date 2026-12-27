@@ -3,6 +3,31 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · Sudden moves: found from stored candles, shown with what was published (#140)
+
+- **Closed one-minute candles, no second price connection:** a move is seen some seconds after the minute closes, which
+  is soon enough to look up what was published.
+- **Large in itself and for the hour, on two markets:** 1.2% in 5 minutes or 2% in 15 is rare enough to be worth a look;
+  six times the usual keeps wild hours from reporting all the time; spot has to move with the perpetual, so that one
+  venue's fault is not reported.
+- **Measured from the extreme to the last close.** A wick that went out and came back within a minute on both markets
+  therefore counts as a move back.
+- **One swing is one move:** the pause, and after it only once the price has been calm since the last move. Inside the
+  pause a move is reported when the price went clearly further, or turned in a move twice the size it would have to be:
+  a small bounce is the same swing, a crash after a rise is not.
+- **Bitcoin only, by name,** so that a market that gets candles later is not watched by that.
+- **Beside a move, not its cause.** Posts of official bodies, headline desks and the US president stand there even when
+  no word matched: a sudden event may move the price without any of our words. Unlisted accounts never do.
+- **Only the same title is joined,** when the list is read (case, punctuation, links and lead words such as "BREAKING"
+  apart). No joining on shared words, as already decided for the news list: it puts later, even opposite, news under an
+  earlier headline.
+- **A headline reads as it did when the move was found;** a later edit is only noted, so that no wording written after
+  the move looks as if it stood there before it.
+- **Published or listed in the time:** a feed is read some minutes late, so the source's own time counts too, and is
+  given with each headline.
+- **Tree News connected** means connected without a break from the start of the headlines' time. It does not mean that
+  nothing is missing.
+
 ## 2026-12-27 · The phone chart's text leaves the candles, first step (#132)
 
 - **A phone in portrait shows two lines in the chart's corner:** market, price and change, then the count's

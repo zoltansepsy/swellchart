@@ -21,6 +21,7 @@ from swellchart.api.market import router as market_router
 from swellchart.api.market_cap import router as market_cap_router
 from swellchart.api.market_context import router as market_context_router
 from swellchart.api.matches import router as matches_router
+from swellchart.api.moves import router as moves_router
 from swellchart.api.news import router as news_router
 from swellchart.api.pivots import router as pivots_router
 from swellchart.api.plans import router as plans_router
@@ -105,6 +106,7 @@ def create_app() -> FastAPI:
     app.include_router(releases_router)
     app.include_router(market_context_router)
     app.include_router(market_cap_router)
+    app.include_router(moves_router)
     return app
 
 
