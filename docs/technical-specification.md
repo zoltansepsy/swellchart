@@ -95,7 +95,7 @@ Store 1-minute candles as the base and derive every higher timeframe from them, 
 | News headlines (after v1) | Free RSS and Atom feeds: CoinDesk, The Defiant, Federal Reserve, BEA, SEC, CFTC, Coinbase status | Headline, link, times and the feed's own short summary. Context only (see News). |
 | Pushed headlines and posts (after v1, not connected yet) | Tree News (Tree of Alpha) websocket, with its operator's agreement | The one feed that carries social media. Context only (see News). |
 | US release dates: Fed statements, CPI, jobs report | The Federal Reserve's meeting calendar and the BLS schedule pages | Read weekly; a page can be loaded by hand when a site refuses (see Market context). |
-| Total crypto market cap, Bitcoin's and ether's shares (after v1) | CoinLore, public endpoint without a key; credit "Data provided by CoinLore" with a link | Sampled every five minutes; not traded prices (see Total crypto market cap). |
+| Total crypto market cap, Bitcoin's and ether's shares (after v1) | CoinMarketCap's web site address (no key, not a documented API); CoinLore's public address as a spare | Samples every five minutes, not trades; CoinMarketCap from 2017-08-17 (see Total crypto market cap). |
 
 ### Storage
 
@@ -143,7 +143,7 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `release_source` | event, tried\_at, read\_at, error: how each schedule page was last read |
 | `market_metric` | metric (long\_short, implied\_volatility), source (binance, bybit, deribit), ts, value, fetched\_at (when that value was first stored): hourly, never deleted |
 | `market_metric_source` | metric, source, tried\_at, read\_at, error: how each series was last read |
-| `market_cap_sample` | source (coinlore), ts (when read), total\_usd, btc\_percent, eth\_percent: a sample every five minutes, never deleted |
+| `market_cap_sample` | source (coinmarketcap, coinlore), ts, total\_usd, btc\_percent, eth\_percent (null when unknown): a sample every five minutes, about a million rows, never deleted; the key (source, ts) is its only index |
 | `market_cap_source` | source, tried\_at, read\_at, error, seen\_total and changed\_at (to tell when it stopped changing), held (a jump waiting to be confirmed) |
 | event | id, ts, type (scenario, gap, plan, alert, health, road\_map, trend\_filter), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
 
@@ -601,7 +601,7 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET | `/news/marks` | Headlines that get a chart mark on `tf` (15m, 1h, 4h, 1d), with the time they are complete from |
 | GET | `/releases` | US releases around now, the warning window and whether each event's dates may be out of date |
 | GET | `/market-context` | The long/short ratio and the volatility index: newest value, its word, and 30 days of history |
-| GET | `/market-cap` | The total crypto market cap by period (`tf` 15m to 1w, `start`, `end`, `limit`): last, lowest and highest sample, their number, shares; since when, source and its link, last read, state |
+| GET | `/market-cap` | The total crypto market cap by period (`tf` 15m to 1w, `start`, `end`, `limit`, `source`): last, lowest and highest sample, their number, shares; since when, source and its link, last read, state |
 | GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
 | PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |
 | GET | `/me` | The signed-in member: role, and whether the one-time password is still to be replaced |
@@ -867,12 +867,14 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 
 The total value of all crypto, kept to look at. Never a signal: no alert, count, plan, likelihood, size, back-test, brief or copilot tool reads it.
 
-- **Source.** CoinLore's public totals, without a key, with a client name that says nothing about who runs the app. One request every five minutes from the worker, ten seconds at most, never two at once and no catching up after a pause. Switched by the shared setting `context.market_cap_enabled` (on).
-- **A line, not candles.** A sample is the total and Bitcoin's and ether's shares at the time it was read. What happened between two samples is not known, and there is no history from before the collecting began.
-- **Checks.** A total outside 0.1 to 50 trillion USD, or a share not between 0 and 100 %, is not stored. A move of more than 10 % from the last stored total is held and stored, with the held readings, once the next two agree with it within 10 %; the same number read again does not count, and a held reading is dropped after 30 minutes without another. A pause changes nothing: a real move is then stored ten minutes late. A total unchanged for over an hour is no longer stored.
+- **Sources.** CoinMarketCap, the address its web site draws its chart from: no key, not a documented API, so it can change or stop any day, which is why the values are stored. It is the series shown. CoinLore's public totals are collected beside it as a spare. The client name says nothing about who runs the app, and a refusal is never worked around. **The sources' terms are checked before the app is opened to others.**
+- **Samples, not trades; a line, not candles.** A sample is the total and Bitcoin's and ether's shares at one moment. CoinMarketCap's have their own times and go back to 2017-08-17; CoinLore's carry the time of reading. An unknown ether share is null, never 0.
+- **Live.** One request a source every five minutes, never two at once and no catching up of missed runs. CoinMarketCap is asked for the last hour and what is missing is stored; after a longer break, up to seven days at once. Switched by the shared setting `context.market_cap_enabled` (on).
+- **History.** `swellchart-data market-cap backfill`, by hand, week by week, one request every three seconds, resumable, safe beside the worker; `market-cap status` shows what is stored and missing per year.
+- **Checks.** A total outside 0.02 to 50 trillion USD, or a share not between 0 and 100 %, is not stored. Live: a move of more than 10 % from the last stored total is held and stored, with the held samples, once the next two agree with it within 10 %; the same number again does not count, and a held sample is dropped after 30 minutes without another. A total unchanged for over an hour is no longer stored. History: a sample more than 10 % away from both neighbours, while those agree, is left out; a move that stays is kept from its first sample.
 - **Periods** 15m, 1h, 4h, 1d and 1w, rounded as candles (weeks from Monday 00:00 UTC): the last sample, the lowest and highest, and how many. A period without a sample is left out, never filled.
-- **State:** ok, waiting (nothing yet), not updating since a time (refused, unreachable, changed, absurd, unchanged, held, or the worker silent), off, or unavailable (the tables are not there yet).
-- **One source a series.** Every sample names its source, and two sources are never joined: their totals differ by several percent.
+- **State:** ok, waiting (nothing yet), not updating since a time (refused, unreachable, changed, absurd, unchanged, held, behind, or the worker silent), off, or unavailable (the tables are not there yet).
+- **One source a series.** Two sources are never joined: their totals differ by several percent.
 
 ## Milestones
 

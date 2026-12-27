@@ -5,21 +5,21 @@ Newest first. Each entry says what was decided, why, and what would change it.
 
 ## 2026-12-27 · The total crypto market cap is sampled and kept (#142)
 
-- **Why now:** the history starts the day the collecting does. A day not collected is lost, so this goes live before
-  anything shows it. Nothing changes for members yet.
-- **Samples and a line, not candles:** the source gives one number for "now". Highs and lows between two readings
-  are not known, so candles would look exact and not be. It has its own tables, and nothing that reads candles
-  (swings, counts, alerts, plans, the copilot) can start on it.
-- **CoinLore:** of the sources compared, its terms most plainly allow free use in an app, with no key and no
-  account. Its terms ask for credit, "Data provided by CoinLore" with a link, and do not mention storing.
-- **No history is bought.** The line starts when the collecting starts.
-- **Both shares are stored from the first day** (Bitcoin's and ether's), because they cannot be collected later and
-  give the total without either.
-- **A jump of more than 10 % waits** for two more readings, also after a pause: a real move then arrives ten minutes
-  late with nothing lost, and a wrong number is not kept. A total unchanged for an hour is no longer stored, so
-  that a frozen source shows as a break and not as a flat market.
-- **What would change it:** the source refusing or saying no to storing (stop, and delete if they ask). Another
-  source would start a line of its own, never continue this one.
+- **Samples and a line, not candles:** the sources give a figure for a moment, not trades. What happened between two
+  samples is not known. It has its own tables, and nothing that reads candles (swings, counts, alerts, plans, the
+  copilot) can start on it.
+- **CoinMarketCap is the series shown,** by the owner's decision: it has five-minute samples from 2017-08-17, so the
+  history does not start only now. It is the address the web site itself uses, not a documented API, so it can change
+  or stop any day. That is the reason to store it.
+- **Terms:** the app is a closed beta with one user; the sources' terms are checked before it is opened to others.
+  Each series is shown with its source's name and link. A refusal stops the loading and is not worked around.
+- **CoinLore stays as a spare,** collected from the day it is switched on, in case the first one stops. The two are
+  never joined into one line.
+- **Both shares are stored** (Bitcoin's and ether's), which give the total without either. An unknown ether share is
+  null, never zero.
+- **Two rules for a jump of more than 10 %:** live it waits for two more samples, so a real move arrives ten minutes
+  late with nothing lost; in the history both neighbours are known, so only a single spike is left out.
+- **What would change it:** a source refusing, or terms that forbid the use (stop, and delete if they ask).
 
 ## 2026-12-26 · Gaps, market mood, news and the watch list with names (#132)
 
