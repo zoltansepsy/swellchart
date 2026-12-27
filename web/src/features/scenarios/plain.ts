@@ -7,7 +7,7 @@ import { CANDLE_LENGTHS, label } from '@/features/help/terms'
 import { hasLevel, inProgressIndex } from '@/features/scenarios/format'
 import { formatBasis } from '@/features/scenarios/notation'
 import type { CalibratedLikelihood, Degree, Scenario } from '@/lib/contract'
-import { formatPct, formatPrice } from '@/lib/format'
+import { formatClock, formatPct, formatPrice } from '@/lib/format'
 
 export type Side = 'below' | 'above'
 
@@ -129,14 +129,52 @@ function goingUp(s: Scenario): boolean {
   return (s.direction === 'up') === along
 }
 
-/** Whether the last close is beyond the whole target area, in the direction price is going. */
-export function targetPassed(
+/**
+ * Whether a target area is behind price: the last close is past all of it, or the wave in progress
+ * has touched its near edge since it began. The wave's own end is the farthest point the engine has
+ * stored for it (it may lag the market, never lead it), and needs no newer close. A finished
+ * pattern has no such point for what follows it, so only the last close tells.
+ */
+export function targetReached(
   s: Scenario,
   zone: readonly [number, number],
   last: LastClose | null,
 ): boolean {
-  if (ended(s) || last === null || last.closedAt < Date.parse(s.as_of)) return false
-  return goingUp(s) ? last.price > Math.max(...zone) : last.price < Math.min(...zone)
+  if (ended(s)) return false
+  const up = goingUp(s)
+  const now = waveNow(s)
+  const extreme = now ? s.waves[now.number - 1]!.end.price : null
+  if (extreme != null && (up ? extreme >= Math.min(...zone) : extreme <= Math.max(...zone)))
+    return true
+  if (last === null || last.closedAt < Date.parse(s.as_of)) return false
+  return up ? last.price > Math.max(...zone) : last.price < Math.min(...zone)
+}
+
+/** A price area as text; one price where both ends read the same. */
+export function areaText(
+  zone: readonly [number, number],
+  format: (n: number) => string,
+  between = '–',
+): string {
+  const low = format(Math.min(...zone))
+  const high = format(Math.max(...zone))
+  return low === high ? low : `${low}${between}${high}`
+}
+
+/** What to say under a count when price has been at every one of its targets, or null. */
+export function allReachedNote(
+  s: Scenario,
+  decimals: number,
+  last: LastClose | null,
+): string | null {
+  if (s.targets.length === 0 || !s.targets.every((t) => targetReached(s, t.zone, last))) return null
+  const reached = 'The price has reached all targets of this count.'
+  const says = 'it no longer says how far the move goes.'
+  const level = s.invalidation.price
+  if (!hasLevel(level) || passedSince(s, last))
+    return `${reached} It no longer says how far the move goes.`
+  const until = s.invalidation.trigger === 'close_beyond' ? 'a candle closes' : 'the price goes'
+  return `${reached} It stays valid until ${until} ${invalidSide(s)} ${formatPrice(level, decimals)}, but ${says}`
 }
 
 /** "Going up, wave 3 of 5" (the table of the plan, "Count sentence"). */
@@ -276,6 +314,7 @@ export function awayText(pct: number, decimals: number): string {
 export function awayRangeText(low: number, high: number, decimals: number): string {
   const a = awayText(low, decimals)
   const b = awayText(high, decimals)
+  if (a === b) return a
   const way = (t: string) => t.split(' ')[1]!
   const size = (t: string) => t.split(' ')[0]!
   // "from": an edge that rounds to the last close itself takes the side of the other edge.
@@ -322,3 +361,9 @@ export function basisWords(basis: string, degree: Degree | null): string {
 /** What a measured figure was counted on. */
 export const calibratedName = (f: CalibratedLikelihood) =>
   f.basis === 'counts' ? label('calibrated') : 'Measured on past plans'
+
+/** "last changed today 03:00", or with the day. A count is checked at every candle close. */
+export function changedText(asOf: string, now = new Date()): string {
+  const clock = formatClock(asOf, now)
+  return `last changed ${/^\d\d:\d\d$/.test(clock) ? 'today ' : ''}${clock}`
+}

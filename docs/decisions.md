@@ -3,6 +3,17 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · A target price has been at counts as reached (#132)
+
+- **Why:** targets reached weeks ago read as lying ahead once price had come part of the way back, because only the
+  last close was looked at.
+- **Reached:** the last close is past the area, or the wave in progress has touched its near edge. For the second
+  the web uses the wave's stored end. It is never farther than the market went, but can lag it (the engine leaves
+  it out of what counts as a change), so a reached target can show late, never wrongly. A finished pattern has no
+  such point for what follows it: only the last close tells.
+- **Reached targets do not end a count:** only its invalid level does, and the card says so.
+- **One price where both ends of an area read the same,** and “last changed” instead of “as of”.
+
 ## 2026-12-27 · CME ether futures, ready to load and hidden (#142)
 
 - **`ETH@cme-continuous` (50 ether) with `MET@cme-continuous` (0.1 ether) as its filler,** both on the

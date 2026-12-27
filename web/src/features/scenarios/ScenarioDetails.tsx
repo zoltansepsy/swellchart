@@ -32,8 +32,10 @@ import {
   pastSide,
   placeText,
   ruleWords,
-  targetPassed,
+  targetReached,
+  areaText,
   type LastClose,
+  changedText,
 } from '@/features/scenarios/plain'
 import { RankBadge } from '@/features/scenarios/RankBadge'
 import { ScenarioHistory } from '@/features/scenarios/ScenarioHistory'
@@ -138,7 +140,8 @@ export function ScenarioDetails({ id }: { id: string }) {
           </p>
         )}
         <p className="text-xs text-muted-foreground">
-          {s.degree} degree · {s.timeframe} · as of {formatClock(s.as_of)}
+          {s.degree} degree · {s.timeframe} · {changedText(s.as_of)}{' '}
+          <Hint term="last-changed" bare />
         </p>
       </header>
 
@@ -283,13 +286,11 @@ function Targets({
           <li key={i} className="flex flex-col gap-0.5 text-sm">
             <p className="flex flex-wrap items-baseline gap-x-2">
               <span className="font-medium text-target">{targetLabel(i + 1)}</span>
-              <span className="price whitespace-nowrap">
-                {p(low)}–{p(high)}
-              </span>
+              <span className="price whitespace-nowrap">{areaText(t.zone, p)}</span>
             </p>
             {lastClose !== null && (
               <p className="text-xs text-muted-foreground">
-                {targetPassed(s, t.zone, lastClose) && `${label('target-passed')}: `}
+                {targetReached(s, t.zone, lastClose) && `${label('target-passed')}: `}
                 {awayRangeText(pctFrom(low, lastClose.price), pctFrom(high, lastClose.price), 2)}
               </p>
             )}
