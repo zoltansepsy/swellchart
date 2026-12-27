@@ -218,9 +218,10 @@ describe('names where room or words are short', () => {
   it('names the market of a stored gap summary', () => {
     const row = {
       type: 'gap' as const,
-      id: '1',
+      id: 1,
       ts: '2026-12-21T14:00:00Z',
       ref_id: '1',
+      user_id: null,
       payload: { instrument: PERP, summary: `${PERP}: gap opened` },
     }
     expect(describeEvent(row, () => 'Ether, perpetual (Bybit)').detail).toBe(

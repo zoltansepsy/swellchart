@@ -36,6 +36,8 @@ function MarketButton({ onClick, pressed }: { onClick: () => void; pressed?: boo
       size="sm"
       className="min-w-0 shrink"
       aria-pressed={pressed}
+      // In two parts for the eye; read as one line.
+      aria-label={`${name} · ${timeframe}`}
       onClick={onClick}
     >
       {/* Only the name is cut: the timeframe stays. */}
