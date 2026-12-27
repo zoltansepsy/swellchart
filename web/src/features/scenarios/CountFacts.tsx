@@ -2,11 +2,13 @@ import { Fact, FactGrid } from '@/components/Fact'
 import { invalidLabel, label, targetLabel } from '@/features/help/terms'
 import { hasLevel, levelText, pctFrom } from '@/features/scenarios/format'
 import {
+  allReachedNote,
+  areaText,
   awayRangeText,
   awayText,
   invalidSide,
   passedWarning,
-  targetPassed,
+  targetReached,
   type LastClose,
 } from '@/features/scenarios/plain'
 import type { Scenario, TargetZone } from '@/lib/contract'
@@ -38,6 +40,7 @@ export function CountFacts({
   const p = (n: number) => formatPrice(n, decimals)
   const close = lastClose?.price ?? null
   const pct = (n: number) => pctFrom(n, close!)
+  const allReached = allReachedNote(s, decimals, lastClose)
   return (
     <div className="flex flex-col gap-1">
       {/* The hints stay pressable on a card that is one big button. */}
@@ -53,7 +56,8 @@ export function CountFacts({
         {targets.map((t, i) => {
           const low = Math.min(...t.zone)
           const high = Math.max(...t.zone)
-          let note: string | undefined
+          const reached = targetReached(s, t.zone, lastClose)
+          let note: string | undefined = reached ? label('target-passed') : undefined
           if (close !== null) {
             const near = close < low ? low : close > high ? high : close
             note =
@@ -62,20 +66,21 @@ export function CountFacts({
                 : edges === 'near'
                   ? awayText(pct(near), pctDecimals)
                   : awayRangeText(pct(low), pct(high), pctDecimals)
-            if (targetPassed(s, t.zone, lastClose)) note = `${label('target-passed')}: ${note}`
+            if (reached) note = `${label('target-passed')}: ${note}`
           }
           return (
             <Fact
               key={i}
               term="target"
               label={targetLabel(i + 1)}
-              value={`${p(low)}–${p(high)}`}
+              value={areaText(t.zone, p)}
               tone="target"
               note={note}
             />
           )
         })}
       </FactGrid>
+      {allReached && <p className="text-sm">{allReached}</p>}
       {targets.length === 0 && <p className="text-sm text-muted-foreground">No targets</p>}
     </div>
   )
