@@ -18,6 +18,7 @@ from swellchart.domain import FeedState, InstrumentKind, Timeframe
 from swellchart.gaps.fvg import fvg_instruments
 from swellchart.gaps.fvg_step import DetectFvgs, FvgResult
 from swellchart.market_context import sources
+from swellchart.market_context.model import SourceError
 from swellchart.pipeline import BarClose, Step, run_bar_close
 from swellchart.planner.step import PlanResult, PlanTrades, plan_instrument_for
 from swellchart.settings import AnalysisSettings
@@ -75,8 +76,8 @@ def test_a_closed_ether_bar_gives_no_waves_no_fair_value_gaps_and_no_plan(key: s
         LoadBars(candles),
         DetectFvgs(Untouched(), Untouched(), Untouched()),  # type: ignore[arg-type]
         DetectSwings(MemoryPivotStore(), candles, order_factory=lambda *_: OhlcOrder()),
-        SearchWaves(Untouched()),  # type: ignore[arg-type]
-        PlanTrades(plans=Untouched(), market=Untouched(), perps=Untouched()),  # type: ignore[arg-type]
+        SearchWaves(Untouched()),
+        PlanTrades(plans=Untouched(), market=Untouched(), perps=Untouched()),
     ]
     bar = BarClose(key, Timeframe.H1, T0 + 200 * hour, AnalysisSettings())
     results = run_bar_close(bar, steps).results
@@ -122,7 +123,7 @@ def test_the_trend_filter_and_the_market_readings_ask_for_bitcoin_only() -> None
         sources.fetch_bybit_ratio,
         sources.fetch_volatility,
     ):
-        with pytest.raises(sources.SourceError):
+        with pytest.raises(SourceError):
             fetch(httpx.MockTransport(refuse), NOW - timedelta(hours=6), NOW, NOW)
     assert len(asked) == 3
     assert all("BTC" in url and "ETH" not in url for url in asked)
