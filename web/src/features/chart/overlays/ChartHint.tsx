@@ -41,6 +41,15 @@ function useCards(id: string, sources: ReadonlyMap<string, MarkSource>): MarkCar
   return [...cards.values()]
 }
 
+/** "No stop on this position.": on the short card and first in its details. */
+function Warnings({ card }: { card: MarkCard }) {
+  return card.warnings?.map((warning, j) => (
+    <p key={j} className="text-xs text-warning">
+      <Said>{warning}</Said>
+    </p>
+  ))
+}
+
 /** Name, what it is, the value now and the way to Help, for each mark (spec: Words and hints). */
 function Body({ card, onClose }: { card: MarkCard; onClose: () => void }) {
   return (
@@ -112,11 +121,7 @@ export default function ChartHint({ at, pinned, sources, onClose, onEscape }: Pr
       <p className="text-sm font-medium">
         <Said>{card.name}</Said>
       </p>
-      {card.warnings?.map((warning, j) => (
-        <p key={j} className="text-xs text-warning">
-          <Said>{warning}</Said>
-        </p>
-      ))}
+      <Warnings card={card} />
       {/* On a phone the card is short; "Details" has the rest. */}
       {phone && pinned ? (
         card.lines.slice(0, 2).map((line, j) => (
@@ -191,6 +196,7 @@ export default function ChartHint({ at, pinned, sources, onClose, onEscape }: Pr
           {cards.map((card, i) => (
             <div key={i} className="flex flex-col gap-2">
               {i > 0 && <p className="text-sm font-medium">{card.name}</p>}
+              <Warnings card={card} />
               <Body card={card} onClose={onClose} />
             </div>
           ))}
