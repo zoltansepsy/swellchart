@@ -196,7 +196,14 @@ def test_settings_defaults() -> None:
     assert data.spike_atr_multiple == 10
     assert data.spike_confirm_ratio == 0.5
     assert data.spike_peers["BTC@cme-continuous"] == ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"]
-    assert data.hole_check_instruments == ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"]
+    assert data.spike_peers["ETHUSDT@binance-spot"] == ["ETHUSDT@bybit-perp"]
+    assert data.spike_peers["ETHUSDT@bybit-perp"] == ["ETHUSDT@binance-spot"]
+    assert data.hole_check_instruments == [
+        "BTCUSDT@binance-spot",
+        "BTCUSDT@bybit-perp",
+        "ETHUSDT@binance-spot",
+        "ETHUSDT@bybit-perp",
+    ]
     assert data.stale_after_bars == 2
     assert data.analysis_lookback_bars == 5000
 

@@ -3,6 +3,25 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · Ether spot and perpetual, candles only and hidden (#142)
+
+- **Two feeds, `ETHUSDT@binance-spot` and `ETHUSDT@bybit-perp`,** tick 0.01 (checked against both venues'
+  instrument lists on 2026-12-27). The history starts at the first bars the venues give: 2017-08-17 04:00
+  and 2021-03-15 00:00 UTC.
+- **`watched = false`.** The feeds run and nothing else: the pipeline drops the bars of an unwatched
+  instrument, and members cannot pick it.
+- **`waves.instruments` is not extended.** The list is part of the fingerprint of the wave settings, so adding
+  to it would discard every stored Bitcoin count. Fair value gaps and plans follow the Bitcoin series, and
+  proximity alerts, the trend filter and the market readings are fixed to Bitcoin; tests hold each of these.
+- **The ether perpetual is not marked `perp` in the sources:** funding, mark price and risk tiers need lot and
+  tick sizes that only planning uses. A source marked so without them now logs why and fetches its bars.
+- **An open Bybit ether position is now linked to the instrument** (by symbol, as Bitcoin's is). It gets no new
+  kind of warning. Its lines can show on an ether chart once that chart exists.
+- **Spike and hole checks cover both ether series,** each confirmed by the other. Stored settings replace the
+  default lists, so a system that has changed them adds the keys by hand.
+- **Ether comes after Bitcoin in the backfill order,** so a command without keys finishes Bitcoin even before
+  the migration has run.
+
 ## 2026-12-26 · Wave counts in plain words (#132)
 
 - **Screens, tabs, palette and settings say “Wave counts”.** The address `/scenarios`, API and code names, stored

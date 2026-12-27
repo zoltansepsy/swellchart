@@ -72,6 +72,7 @@ class World:
         self.feed: FeedState | None = FeedState.LIVE
         self.delay: timedelta | None = None
         self.releases: list[Release] = []
+        self.instruments = list(INSTRUMENTS)
         for user in (TRADER_ID, ADMIN_ID):
             self.store.link(user)
         self.store.follows[CME_BTC.id] = {TRADER_ID}
@@ -89,7 +90,7 @@ class World:
         job = GapProximityJob(
             self.store,
             MemoryGapReader(self.gaps),
-            lambda: list(INSTRUMENTS),
+            lambda: self.instruments,
             self.feeds,
             lambda instrument_id: PriceNow(self.price, at),
             web_url=WEB,

@@ -86,6 +86,9 @@ BITSTAMP = ins(3, "BTCUSD@bitstamp-spot", InstrumentKind.SPOT, watched=False)
 CME_BTC = ins(4, "BTC@cme-continuous", InstrumentKind.CONTINUOUS, tick=5, multiplier=5)
 CME_ES = ins(5, "ES@cme-continuous", InstrumentKind.CONTINUOUS, tick=0.25, multiplier=50)
 INSTRUMENTS = [BINANCE, BYBIT, BITSTAMP, CME_BTC, CME_ES]
+# Ether, watched here (the migration leaves it hidden): what must still not happen once it is shown.
+ETH_BINANCE = ins(6, "ETHUSDT@binance-spot", InstrumentKind.SPOT)
+ETH_BYBIT = ins(7, "ETHUSDT@bybit-perp", InstrumentKind.PERP)
 
 
 def minutes(start: datetime, n: int) -> list[datetime]:

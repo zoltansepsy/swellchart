@@ -46,7 +46,13 @@ from swellchart.data.exchanges import (
     source_for,
 )
 from swellchart.data.frame import Instrument
-from swellchart.data.perps import DEFAULT_PERP_SPECS, PerpStore, PerpSync, PostgresPerpStore
+from swellchart.data.perps import (
+    DEFAULT_PERP_SPECS,
+    NO_PERP_FACTS,
+    PerpStore,
+    PerpSync,
+    PostgresPerpStore,
+)
 from swellchart.data.service import CandleService
 from swellchart.data.store import PostgresCandleStore
 from swellchart.data.timeframes import DURATION, bucket_start
@@ -159,6 +165,7 @@ def cmd_check(deps: CliDeps, args: argparse.Namespace) -> int:
 
 
 def cmd_backfill(deps: CliDeps, args: argparse.Namespace) -> int:
+    failed = False
     now = deps.clock()
     settings = deps.settings()
     service = CandleService(deps.candles, settings.data)
@@ -204,7 +211,12 @@ def cmd_backfill(deps: CliDeps, args: argparse.Namespace) -> int:
                 refetch=None if args.no_repair else refetch,
             )
         if source.perp:
-            sync = PerpSync(client, deps.perps, source, instrument, DEFAULT_PERP_SPECS[source.key])
+            spec = DEFAULT_PERP_SPECS.get(source.key)
+            if spec is None:
+                failed = True
+                print(NO_PERP_FACTS % source.key, file=sys.stderr)
+                continue
+            sync = PerpSync(client, deps.perps, source, instrument, spec)
             if only in (None, "funding"):
                 n = sync.funding(now, since=start)
                 print(f"{source.key}: {n} funding settlements stored")
@@ -213,7 +225,7 @@ def cmd_backfill(deps: CliDeps, args: argparse.Namespace) -> int:
                 print(
                     f"{source.key}: risk tiers {'updated' if changed else 'unchanged or refused'}"
                 )
-    return 0
+    return 1 if failed else 0
 
 
 def cmd_repair(deps: CliDeps, args: argparse.Namespace) -> int:

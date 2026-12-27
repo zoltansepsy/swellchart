@@ -79,8 +79,9 @@ traders only: admins are reset or removed with this command.
 ## Market data
 
 The worker (`uv run swellchart-worker`, needs `DATABASE_URL`) polls the exchanges' public endpoints,
-no keys: closed 1m bars of Binance BTCUSDT spot and Bybit BTCUSDT perpetual every minute, Bybit's
-mark price and current funding every minute, funding settlements hourly and risk-limit tiers daily.
+no keys: closed 1m bars of BTCUSDT and ETHUSDT (Binance spot, Bybit perpetual) every minute, and for
+the Bitcoin perpetual Bybit's mark price and current funding every minute, funding settlements hourly
+and risk-limit tiers daily.
 Bars are validated, stored and resampled; each closed (or revised) 15m to 1w bar of a watched
 instrument then runs `pipeline.run_bar_close`. Run exactly one worker replica.
 
@@ -89,7 +90,7 @@ History comes from `swellchart-data`, from a terminal with the environment's `DA
 ```sh
 cd backend
 uv run swellchart-data check              # latest bar, mark price, funding and tiers; no database
-uv run swellchart-data backfill           # Bitstamp, Binance, Bybit; resumes where it stopped
+uv run swellchart-data backfill           # every series (Bitcoin, then ether); resumes where it stopped
 uv run swellchart-data backfill BTCUSDT@binance-spot --start 2026-12-01 [--restart] [--only bars|funding|tiers]
 uv run swellchart-data repair BTCUSDT@binance-spot --start 2026-01-01   # missing minutes, older than 72 h; rebuilds the 15m-1w bars, dispatches nothing to the pipeline
 uv run swellchart-data status
@@ -99,6 +100,37 @@ Run the first full backfill once per environment (one to two hours; until the 1m
 1 to 1.5 GB of 1m bars stay in Postgres). Run the worker in a European region: Binance refuses US
 addresses (HTTP 451; set `BINANCE_API_URL=https://data-api.binance.vision` if only Binance fails) and
 Bybit reportedly does too. Check with `swellchart-data check` after deploying.
+
+### Ether spot and perpetual
+
+`ETHUSDT@binance-spot` and `ETHUSDT@bybit-perp` are candles only: no wave counts, fair value gaps,
+trade plans or alerts are made for them, and both are hidden in the app (`watched = false`). After
+the migration and a restart of the worker, the live feeds run by themselves. Load the history in
+half-year stages, always with both keys (Bybit's series starts on 2021-03-15, and until then the
+command reports it as up to date), so that the 1m bars go to the archive before the next stage:
+
+```sh
+cd backend
+uv run swellchart-data check ETHUSDT@binance-spot ETHUSDT@bybit-perp
+uv run swellchart-archive status          # note "database: N MB"
+for end in 2018-01-01 2018-07-01 2019-01-01 2019-07-01 2020-01-01 2020-07-01 \
+  2021-01-01 2021-07-01 2022-01-01 2022-07-01 2023-01-01 2023-07-01 2024-01-01 2024-07-01 \
+  2025-01-01 2025-07-01 2026-01-01 2026-07-01; do
+  uv run swellchart-data backfill ETHUSDT@binance-spot ETHUSDT@bybit-perp --end "$end" &&
+    uv run swellchart-archive run --after-backfill &&
+    uv run swellchart-archive status || break
+done
+# the rest, up to now
+uv run swellchart-data backfill ETHUSDT@binance-spot ETHUSDT@bybit-perp &&
+  uv run swellchart-archive run --after-backfill
+uv run swellchart-data status
+uv run swellchart-archive verify
+```
+
+Stop if the database grows by more than 300 MB in one stage. In all, expect one to two hours, about
+5 million spot and 3 million perpetual minutes, 150 to 180 MB more in Postgres and 150 to 250 MB in
+the archive. If `data.spike_peers` or `data.hole_check_instruments` have been changed in Settings,
+the stored values replace the defaults: add the two ether keys there first.
 
 ## Wave counts
 

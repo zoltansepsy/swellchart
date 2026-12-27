@@ -28,6 +28,11 @@ log = logging.getLogger(__name__)
 FUNDING_PAGE = 200  # Bybit's maximum per request
 LIVE_FUNDING_MAX_AGE = timedelta(minutes=15)
 DEFAULT_PERP_SPECS: Mapping[str, PerpSpec] = {BYBIT_BTCUSDT_PERP.key: BYBIT_BTCUSDT_PERP}
+# For a source marked as a perpetual that has no entry above; its bars are still fetched.
+NO_PERP_FACTS = (
+    "%s is marked as a perpetual but has no lot and tick sizes in DEFAULT_PERP_SPECS: "
+    "its funding, mark price and risk tiers are not fetched"
+)
 
 
 @dataclass(frozen=True, slots=True)
