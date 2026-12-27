@@ -121,26 +121,24 @@ describe('leaving the top 20', () => {
 
 describe('describeChange', () => {
   it('reads each change as a sentence', () => {
-    expect(describeChange({ kind: 'created', rank: 4 }, D, 2, 'below')).toBe('Found at rank 4')
-    expect(describeChange({ kind: 'rank', from: 4, to: 3 }, D, 2, 'below')).toBe(
+    expect(describeChange({ kind: 'created', rank: 4 }, D, 2)).toBe('Found at rank 4')
+    expect(describeChange({ kind: 'rank', from: 4, to: 3 }, D, 2)).toBe(
       'Moved from rank 4 to rank 3',
     )
-    expect(describeChange({ kind: 'rank', from: 5, to: null }, D, 2, 'below')).toContain(
-      'out of the top 20',
-    )
-    expect(describeChange({ kind: 'likelihood', from: 0.2, to: 0.41 }, D, 2, 'below')).toBe(
+    expect(describeChange({ kind: 'rank', from: 5, to: null }, D, 2)).toContain('out of the top 20')
+    expect(describeChange({ kind: 'likelihood', from: 0.2, to: 0.41 }, D, 2)).toBe(
       'Share of the ranking rose from 20% to 41%',
     )
-    expect(describeChange({ kind: 'invalidation', from: 100, to: 120.5 }, D, 2, 'below')).toBe(
+    expect(describeChange({ kind: 'invalidation', from: 100, to: 120.5 }, D, 2)).toBe(
       'Invalid level moved from 100.00 to 120.50',
     )
-    expect(describeChange({ kind: 'invalidation', from: 100, to: -26_820.57 }, D, 2, 'below')).toBe(
+    expect(describeChange({ kind: 'invalidation', from: 100, to: -26_820.57 }, D, 2)).toBe(
       'Invalid level moved from 100.00 to no level above zero',
     )
-    expect(describeChange({ kind: 'position', to: 'wave 3 in progress' }, D, 2, 'below')).toBe(
+    expect(describeChange({ kind: 'position', to: 'wave 3 in progress' }, D, 2)).toBe(
       'Wave (3) in progress',
     )
-    expect(describeChange({ kind: 'status', from: 'candidate', to: 'active' }, D, 2, 'below')).toBe(
+    expect(describeChange({ kind: 'status', from: 'candidate', to: 'active' }, D, 2)).toBe(
       'Status changed from Candidate to Active',
     )
   })
