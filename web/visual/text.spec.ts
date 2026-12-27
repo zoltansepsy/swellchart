@@ -159,11 +159,9 @@ for (const { key, story, width, zoom } of cases) {
       await page.locator('[aria-roledescription="chart"]').focus()
       for (const press of ZOOM[zoom]) {
         await page.keyboard.press(press)
-        // The chart zooms from the spacing it has drawn, so each press needs its own frame.
-        await page.evaluate(
-          () =>
-            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-        )
+        // The chart zooms from the spacing it has drawn, and then moves its view to make room for
+        // the labels. A press that lands before both are done ends at another view, run by run.
+        await quiet(page, AGAIN)
       }
     }
     const found = await look(page, key)
