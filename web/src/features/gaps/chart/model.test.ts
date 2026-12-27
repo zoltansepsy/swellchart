@@ -50,8 +50,8 @@ describe('cmeBands', () => {
       style: 'open',
       approximate: false,
     })
-    expect(b!.label).toBe('CME 14 Dec 2026 · 96,150.00 · 0%')
-    expect(b!.shortLabel).toBe('CME 14 Dec · 0%')
+    expect(b!.label).toBe('CME gap 14 Dec, 96,150.00, 0% filled')
+    expect(b!.shortLabel).toBe('CME gap 14 Dec, 0% filled')
   })
 
   it('ends a filled gap at the bar of its fill', () => {
@@ -65,7 +65,7 @@ describe('cmeBands', () => {
   it('styles minor gaps and names their kind', () => {
     const [b] = cmeBands([fixtureGap({ kind: 'maintenance', tier: 'minor' })], opts)
     expect(b!.style).toBe('minor')
-    expect(b!.label.startsWith('CME daily')).toBe(true)
+    expect(b!.label.startsWith('CME daily gap')).toBe(true)
   })
 
   it('skips untracked gaps and gaps without a direction or zone', () => {
@@ -134,7 +134,7 @@ describe('fvgBands', () => {
     expect(bands.map((b) => b.gapId)).toEqual([1, 3].sort((a, b) => a - b))
     const first = bands.find((b) => b.gapId === 1)!
     expect(first.from).toBe(t('2026-12-14T10:00:00Z'))
-    expect(first).toMatchObject({ to: null, id: 'fvg:1', label: 'FVG ↑' })
+    expect(first).toMatchObject({ to: null, id: 'fvg:1', label: 'Fair value gap ↑' })
   })
 })
 

@@ -44,17 +44,27 @@ export interface Span {
 
 /**
  * From a little before the count's first point to the newest bar, with room on the right for the
- * targets. `start` and `last` are logical indexes, `width` the plot's width in pixels and
- * `minSpacing` the narrowest a bar can be.
+ * targets. `start` and `last` are logical indexes, `width` the plot's width in pixels,
+ * `minSpacing` the narrowest a bar can be and `room` the pixels the price labels need right of
+ * the newest bar, so that they do not cover the count's last waves.
  */
-export function countSpan(start: number, last: number, width: number, minSpacing: number): Span {
+export function countSpan(
+  start: number,
+  last: number,
+  width: number,
+  minSpacing: number,
+  room = 0,
+): Span {
   const bars = Math.max(0, last - start)
-  const to = last + Math.max(10, bars * 0.12)
   const first = start - Math.max(5, bars * 0.03)
+  // In bars, at the spacing the whole span will have.
+  const spacing = Math.min(USUAL_SPACING, (width - room) / (last - first))
+  const clear = spacing > 0 ? room / spacing : 0
+  const to = last + Math.max(10, bars * 0.12, clear)
   const most = width / minSpacing
   if (to - first > most) {
     // A narrow screen gives up room on the right before it gives up the first wave.
-    const near = last + 10
+    const near = last + Math.max(10, room / minSpacing)
     if (near - first <= most) return { from: first, to: first + most, cut: false }
     return { from: to - most, to, cut: true }
   }

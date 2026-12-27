@@ -46,6 +46,19 @@ describe('countSpan', () => {
     expect(span.to).toBeGreaterThan(6010)
   })
 
+  it('keeps the newest bar clear of the price labels', () => {
+    // A phone: labels 110 px wide in a plot of 320; a desktop's usual room is already enough.
+    for (const [start, last] of [
+      [100, 4999],
+      [980, 999],
+    ] as const) {
+      const span = countSpan(start, last, 320, MIN, 110)
+      const spacing = Math.min(7, 320 / (span.to - span.from))
+      expect((span.to - last) * spacing).toBeGreaterThanOrEqual(110 - 1e-6)
+    }
+    expect(countSpan(100, 4999, 1100, MIN, 110)).toEqual(countSpan(100, 4999, 1100, MIN))
+  })
+
   it('fits 4,900 bars on a desktop and on a phone', () => {
     for (const width of [1100, 320]) expect(countSpan(100, 5000, width, MIN).cut).toBe(false)
   })

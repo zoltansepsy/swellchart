@@ -7,8 +7,7 @@ import type {
   Time,
 } from 'lightweight-charts'
 
-import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
-import { ABOVE_STRIP, RELEASE_LABEL_HEIGHT } from '@/features/chart/overlays/bottomBand'
+import type { ChartColors } from '@/features/chart/colors'
 import {
   placeMarks,
   type PlacedMark,
@@ -17,18 +16,13 @@ import {
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 
-const FONT_SIZE = 10
-/** The chart's font is monospaced: a label's width follows from its length. */
-const CHAR = FONT_SIZE * 0.6
-
 /**
- * Release times as thin vertical lines on the price pane, their names near its bottom edge (the
- * legend is at the top), above the band the trend strip lies in. They take no hits and do not stretch the price scale.
+ * Release times as thin vertical lines on the price pane. Their names are labels (`marks.ts`).
+ * The lines take no hits and do not stretch the price scale.
  */
 export class ReleasePrimitive implements ISeriesPrimitive {
   private marks: readonly ReleaseMark[] = []
   private placed: PlacedMark[] = []
-  private height = 0
   private param: SeriesAttachedParameter<Time, SeriesType> | null = null
   private colors: ChartColors | null = null
 
@@ -49,13 +43,7 @@ export class ReleasePrimitive implements ISeriesPrimitive {
   private readonly lines: IPrimitivePaneRenderer = {
     draw: (target: DrawTarget) => this.drawLines(target),
   }
-  private readonly labels: IPrimitivePaneRenderer = {
-    draw: (target: DrawTarget) => this.drawLabels(target),
-  }
-  private readonly views = [
-    { zOrder: () => 'bottom' as const, renderer: () => this.lines },
-    { zOrder: () => 'top' as const, renderer: () => this.labels },
-  ]
+  private readonly views = [{ zOrder: () => 'bottom' as const, renderer: () => this.lines }]
 
   setMarks(marks: readonly ReleaseMark[]) {
     this.marks = marks
@@ -78,16 +66,15 @@ export class ReleasePrimitive implements ISeriesPrimitive {
   updateAllViews() {
     const param = this.param
     if (!param) return
-    this.height = param.chart.paneSize(0).height
-    this.placed = placeMarks(
-      this.marks,
-      (time) => {
-        const logical = this.timeToLogical(time)
-        return logical === null ? null : this.logicalToX(logical)
-      },
-      param.chart.timeScale().width(),
-      (text) => text.length * CHAR,
-    )
+    this.placed =
+      placeMarks(
+        this.marks,
+        (time) => {
+          const logical = this.timeToLogical(time)
+          return logical === null ? null : this.logicalToX(logical)
+        },
+        param.chart.timeScale().width(),
+      ) ?? []
   }
 
   private tone(state: PlacedMark['state'], colors: ChartColors): string {
@@ -113,26 +100,6 @@ export class ReleasePrimitive implements ISeriesPrimitive {
         context.setLineDash([])
       },
     )
-  }
-
-  private drawLabels(target: DrawTarget) {
-    const { colors } = this
-    if (!colors) return
-    target.useMediaCoordinateSpace(({ context }) => {
-      context.font = `${FONT_SIZE}px ${CHART_FONT}`
-      context.textBaseline = 'middle'
-      context.textAlign = 'center'
-      const top = this.height - ABOVE_STRIP - RELEASE_LABEL_HEIGHT
-      for (const mark of this.placed) {
-        if (mark.label === null) continue
-        const width = context.measureText(mark.label).width + 4
-        context.fillStyle = colors.background
-        context.fillRect(mark.x - width / 2, top, width, RELEASE_LABEL_HEIGHT)
-        context.fillStyle = colors.tone(mark.state === 'due' ? 'warning' : 'muted')
-        context.fillText(mark.label, mark.x, top + RELEASE_LABEL_HEIGHT / 2)
-      }
-      context.textAlign = 'start'
-    })
   }
 
   paneViews() {

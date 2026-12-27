@@ -74,7 +74,13 @@ export function WholeCountLayer({
         return
       }
       const first = controller.timeToLogical(start)!
-      const span = countSpan(first, bars.length - 1, controller.plotWidth, SPAN_MIN_BAR_SPACING)
+      const span = countSpan(
+        first,
+        bars.length - 1,
+        controller.plotWidth,
+        SPAN_MIN_BAR_SPACING,
+        controller.labels.room,
+      )
       former.current ??= controller.barSpacing
       if (!shown && !useUi.getState().logScale && needsLogScale(scenario, bars)) {
         useWholeCount.setState({ logScale: true })
@@ -125,6 +131,33 @@ export function WholeCountLayer({
   // A last page may bring no bars: only the chart's own state says that there are no more.
   useEffect(() => retry.current?.(), [hasOlder, loadingOlder])
 
+  // No chart name lies under the line.
+  const line = useRef<HTMLDivElement>(null)
+  const visible =
+    !!request && phase?.id === request.id && !(phase.name === 'loading' && olderFailed)
+  useEffect(() => {
+    const el = line.current
+    if (!el) return
+    const measure = () => {
+      const outer = el.parentElement!
+      controller.labels.setReserved('whole-count', [
+        {
+          x: outer.offsetLeft + el.offsetLeft,
+          y: outer.offsetTop + el.offsetTop,
+          w: el.offsetWidth,
+          h: el.offsetHeight,
+        },
+      ])
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+      controller.labels.setReserved('whole-count', [])
+    }
+  }, [controller, visible])
+
   // A view that was carried out ends with the screen.
   useEffect(
     () => () => {
@@ -146,7 +179,10 @@ export function WholeCountLayer({
       className="absolute right-16 bottom-20 left-2 z-10 flex justify-center"
       data-testid="whole-count"
     >
-      <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-md border bg-chart-background/95 px-2 py-1 text-xs">
+      <div
+        ref={line}
+        className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-md border bg-chart-background/95 px-2 py-1 text-xs"
+      >
         {phase.name === 'loading' ? (
           <>
             <Loader2 className="size-3 animate-spin" aria-hidden />

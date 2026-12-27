@@ -59,7 +59,8 @@ export const TERMS = {
   calibrated: { label: 'Measured on past counts', unit: '%, cases' },
   invalid: { label: 'Invalid below / Invalid above', short: 'Invalid', unit: 'price' },
   target: { label: 'Target 1, Target 2', short: 'Target', unit: 'price area' },
-  'target-passed': { label: 'Already passed' },
+  'target-passed': { label: 'Already reached' },
+  'last-changed': { label: 'Last changed' },
   'target-basis': { label: 'Why there' },
   'target-strength': { label: 'Strength of the area' },
   score: { label: 'Score', unit: '0–1' },
@@ -166,3 +167,42 @@ export const invalidLabel = (side: 'below' | 'above') => `Invalid ${side}`
 
 /** "Target 1", "Target 2". */
 export const targetLabel = (n: number) => `Target ${n}`
+
+/**
+ * The name of a position's level on the chart, with the word that says it is a warning. With two
+ * positions open the side takes the place of "Your": "Long stop".
+ */
+export function positionLabel(
+  term: 'your-entry' | 'your-stop' | 'your-take-profit' | 'your-liquidation',
+  side?: 'long' | 'short',
+  short = false,
+): string {
+  const name = short ? shortLabel(term) : label(term)
+  if (!side) return name
+  const what = name.replace(/^Your /, '')
+  return `${side === 'long' ? 'Long' : 'Short'} ${what[0]!.toLowerCase()}${what.slice(1)}`
+}
+
+/** "Entry", "Long stop": a position's level in the fewest words, for a label with a warning. */
+export function leastLabel(term: Parameters<typeof positionLabel>[0], side?: 'long' | 'short') {
+  const name = positionLabel(term, side, true).replace(/^Your /, '')
+  return `${name[0]!.toUpperCase()}${name.slice(1)}`
+}
+
+/**
+ * "≈ Plan stop": the name of a plan's level; ≈ for the spot equivalent or an estimate. `short`:
+ * "≈ Plan liq.", the one name too long for a phone.
+ */
+export function planLabel(
+  term: 'entry' | 'stop' | 'liquidation' | number,
+  about = false,
+  short = false,
+): string {
+  const name =
+    typeof term === 'number'
+      ? targetLabel(term)
+      : short && term === 'liquidation'
+        ? 'liq.'
+        : label(term)
+  return `${about ? '≈ ' : ''}Plan ${name[0]!.toLowerCase()}${name.slice(1)}`
+}

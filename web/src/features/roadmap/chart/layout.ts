@@ -130,57 +130,6 @@ export function fillX(xs: readonly (number | null)[], startX: number, endX: numb
   return out
 }
 
-export interface LabelItem {
-  number: number
-  active: boolean
-  box: { x1: number; y1: number; x2: number; y2: number }
-  /** The full label's size. */
-  width: number
-  height: number
-}
-
-export interface PlacedLabel {
-  number: number
-  x: number
-  y: number
-  width: number
-  height: number
-  /** Only the number: there was no room for the words. */
-  compact: boolean
-}
-
-const MARGIN = 4
-export const COMPACT = 16
-
-/** The active stage's label first, then by number: inside its box, above or below it. */
-export function placeLabels(
-  items: readonly LabelItem[],
-  pane: { width: number; height: number },
-): PlacedLabel[] {
-  const placed: PlacedLabel[] = []
-  const order = [...items].sort(
-    (a, b) => Number(b.active) - Number(a.active) || a.number - b.number,
-  )
-  const free = (x: number, y: number, w: number, h: number) =>
-    y >= MARGIN &&
-    y + h <= pane.height - MARGIN &&
-    placed.every((p) => x >= p.x + p.width || p.x >= x + w || y >= p.y + p.height || p.y >= y + h)
-  for (const { number, box, width, height } of order) {
-    if (box.x2 < 0 || box.x1 > pane.width) continue
-    for (const compact of [false, true]) {
-      const w = compact ? COMPACT : width
-      const h = compact ? COMPACT : height
-      const x = Math.max(MARGIN, Math.min(box.x1 + MARGIN, pane.width - w - MARGIN))
-      const inside = box.y2 - box.y1 >= h + 2 * MARGIN ? [box.y1 + MARGIN] : []
-      const y = [...inside, box.y1 - h - 2, box.y2 + 2].find((at) => free(x, at, w, h))
-      if (y === undefined) continue
-      placed.push({ number, x, y, width: w, height: h, compact })
-      break
-    }
-  }
-  return placed
-}
-
 export type RoadTimeframe = '4h' | '1d' | '1w'
 export const ROAD_TIMEFRAMES: readonly Timeframe[] = ['4h', '1d', '1w']
 /** The least a bar can be narrowed to and stay readable as a shape, in px. */

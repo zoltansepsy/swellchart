@@ -282,10 +282,15 @@ const WAVE_COUNTS = group('Wave counts', {
     related: ['target-basis', 'target-strength', 'target-passed'],
   },
   'target-passed': {
-    hint: 'Price has been at this target.',
-    more: 'The count may still be open, but this target is behind it.',
+    hint: 'Already reached: price has been at this target.',
+    more: 'The count may still be open, but this target is behind it. A reached target does not make a count wrong; only its invalid level does.',
     used: ['chart', 'counts'],
     related: ['target'],
+  },
+  'last-changed': {
+    hint: 'The count is checked at every candle close. This is when it last changed.',
+    used: ['counts'],
+    related: ['count-changes'],
   },
   'target-basis': {
     hint: 'The length of an earlier wave times a usual ratio, for example 1.618.',
@@ -316,7 +321,7 @@ const WAVE_COUNTS = group('Wave counts', {
     related: ['main-count'],
   },
   'count-status': {
-    hint: 'Active or Candidate: ranked higher or lower. Target hit: a target was reached. Completed: all its waves are done.',
+    hint: 'Target hit: reached, which does not make a count wrong; only its invalid level does. Active, Candidate: rank. Completed: waves done.',
     more: 'Invalidated: price went past the invalid level. Superseded: price went past the level too, but an earlier wave may only have become longer. The app then looks for a new count.',
     used: ['counts'],
     related: ['invalid', 'count-changes'],

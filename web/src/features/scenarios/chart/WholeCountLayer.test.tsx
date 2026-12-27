@@ -47,6 +47,7 @@ const controller = {
   loadOlderBars: vi.fn(),
   showSpan: vi.fn(),
   showLatest: vi.fn(),
+  labels: { setReserved: vi.fn(), room: 0 },
 }
 const chart = {
   chartElement: () => canvas,

@@ -3,13 +3,14 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
-<<<<<<< HEAD
 ## 2026-12-27 · Show on chart shows the whole count (#132)
 
 - **Why:** counts begin hundreds to thousands of bars back, so the chart's usual view showed only the tail of the
   last wave, or nothing.
 - **The narrowest bar is lowered for this view only** (0.5 px to 0.03 px): elsewhere the usual limit keeps a zoom
   from running away. A phone then fits more than 6,000 bars.
+- **The price labels get their own room on the right:** on a phone their column is a third of the plot and covered
+  the newest waves. The count is drawn narrower instead.
 - **The log scale is a temporary override,** above a price ratio of 5, not a change of the stored setting: the user
   asked to see a count, not to change their chart.
 - **It is asked for, never automatic:** picking another count leaves the view where it is, so comparing counts does
@@ -19,6 +20,81 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **On a phone the button is behind the (i):** beside the chips it pushed them away, and on its own line it made the
   legend cover more of the chart's labels.
 =======
+## 2026-12-27 · The phone chart's text leaves the candles, first step (#132)
+
+- **A phone in portrait shows two lines in the chart's corner:** market, price and change, then the count's
+  name. Under them only what must not be missed: the first warning in words with the others counted, and
+  the own position (stop, what it would lose, liquidation).
+- **Everything else is one press away, behind "Details",** which shows the same legend as before in a sheet.
+- **The label layout is given the room of these two lines** as a reserved box, so no chart name lies under them.
+- **A stopgap.** The whole phone chart replaces it; desktop, tablet and a turned phone are unchanged.
+
+## 2026-12-27 · Label layout, after its review (#132)
+
+- **A warning is never cut.** "no stop" and "old" stay whole on a 360 px phone: the name before them gets shorter, and the
+  column may then be wider than its share. The card shows warnings first, also in its short form.
+- **Who must stay on a low pane:** of a plan only its stop. Then, in order, your own levels, the price now, the invalid
+  level, the plan's stop and entry, targets.
+- **The strip at the newest candle** is free of names but not of wave numbers and the names of counts that end there.
+- **A tap on a phone shows the card first,** for every mark; "Details" opens the rest. A mouse click opens details at once.
+- **A target area has one price,** its near edge, on the chart, in the legend and in the card, which says "From … to …".
+- **The old legend still covers names on a phone.** Nothing is done about it here: the change that moves the legend off the
+  chart is merged together with this one.
+
+## 2026-12-27 · Tree News becomes a news source (#140)
+
+- **Why:** the feeds are read every 5 to 30 minutes, too slow to say what was in the news when price moves
+  suddenly. Tree News pushes headlines and posts within seconds.
+- **Social media stays excluded except for this one feed,** by the owner's decision, with the operator's agreement.
+  This replaces what the entry on the news sources says about Tree News.
+- **Context, never a signal:** it changes no count, plan, likelihood, size or backtest, and gets no good or bad label.
+- **Nothing is connected yet.** This step is only the room for it: the source `tree`, a few empty columns and an index.
+- **Only what asks for it reads it.** Lists without a source filter, chart marks, topic alerts, the daily brief and
+  the export keep to the seven other sources, so that storing the first item changes nothing a member sees.
+- **A release can be taken back:** a source that the running version does not know is skipped. Versions older than
+  this one fail on a Tree News row: delete those rows before going back further.
+- **What would change it:** the operator or the owner withdrawing, or terms that forbid the use.
+
+## 2026-12-26 · Label layout (#132)
+
+- **One layout for all chart labels** (`features/chart/overlays/labels`): a layer only asks for labels; pure functions place
+  them, one primitive draws them. Screenshots accept text on text once it is a baseline, and each layer placing its own texts
+  cannot prevent it. Every layer of the price pane uses it; the owner approved the look on 2026-12-26.
+- **The axis numbers are blanked through the candle series' `tickmarksFormatter`,** not `localization.tickmarksPriceFormatter`
+  as the plan said: the latter also formats the scales of volume, RSI and MACD, which have no boxes.
+- **A spot's leader point is a function** (`leader?: () => Point | null`): a fixed point would be stale after a pan.
+- **The last-price box is off while there are level labels:** it would lie on a label's box. Whoever fills the column gives a
+  "Price now" level.
+- **Putting the chart back takes one reach into the library's options:** `rightOffsetPixels` cannot be unset through
+  `applyOptions`, so it is deleted from `chart.options().timeScale`. `LabelLayer.real.test.tsx` fails if that stops working.
+- **On a pane too low even for the labels to keep,** the least important of them go too: no overlap comes first. About
+  80 px hold two stops and two liquidations; the library cannot set a least height for one pane, so none is set.
+- **Levels of different positions never share a label** (`group`), and "…, 2 orders" is opt-in (`fold`), for take
+  profits only: a stop or a liquidation that disappears into another one hides a price that matters.
+- **A release's dot may lie over candles** (`shortOver`), names never: otherwise a release could not be reached
+  where the price runs low in the pane. A news count without room is left out and counted in "+N more
+  labels": a bare number said nothing (2026-12-27).
+- **News marks are at least 64 px apart** (28 before), so that "31 news" does not touch the next one. "News marks start
+  here" is now said in the news card.
+- **The hover cards became one** (`ChartHint`), fed by what each layer says about its marks (`useMarks`).
+- **Not done:** the top number of a lower pane's scale can still sit at the pane's edge, and the crosshair's date can
+  lie on the time scale's names while pointing.
+- **The candle series' `formatter` is replaced while there are labels,** not only the tick formatter: the library sizes
+  the axis from it, so decimals there made the phone's axis 92 px wide. The crosshair's axis label is whole too.
+- **The column and the pills are plain rectangles and paths only where round** (wave pills): a rounded path per box
+  was the largest part of the drawing.
+
+## 2026-12-27 · A target price has been at counts as reached (#132)
+
+- **Why:** targets reached weeks ago read as lying ahead once price had come part of the way back, because only the
+  last close was looked at.
+- **Reached:** the last close is past the area, or the wave in progress has touched its near edge. For the second
+  the web uses the wave's stored end. It is never farther than the market went, but can lag it (the engine leaves
+  it out of what counts as a change), so a reached target can show late, never wrongly. A finished pattern has no
+  such point for what follows it: only the last close tells.
+- **Reached targets do not end a count:** only its invalid level does, and the card says so.
+- **One price where both ends of an area read the same,** and “last changed” instead of “as of”.
+
 ## 2026-12-27 · CME ether futures, ready to load and hidden (#142)
 
 - **`ETH@cme-continuous` (50 ether) with `MET@cme-continuous` (0.1 ether) as its filler,** both on the
@@ -102,7 +178,6 @@ Newest first. Each entry says what was decided, why, and what would change it.
   readings agree.
 - **A frozen source is stored as it speaks.** "Not updating" is what the route says, not a reason to drop rows.
 - **What would change it:** a source refusing, or terms that forbid the use (stop, and delete if they ask).
->>>>>>> origin/main
 
 ## 2026-12-26 · Wave counts in plain words (#132)
 
@@ -139,20 +214,6 @@ Newest first. Each entry says what was decided, why, and what would change it.
   calendar is out of date is now below the list and may need a scroll to be seen.
 - **Release names stay as the alerts write them** ("CPI", "Fed statement", "US jobs report"), so the card and a
   Telegram message do not call one release two things.
-
-## 2026-12-27 · Tree News becomes a news source (#140)
-
-- **Why:** the feeds are read every 5 to 30 minutes, too slow to say what was in the news when price moves
-  suddenly. Tree News pushes headlines and posts within seconds.
-- **Social media stays excluded except for this one feed,** by the owner's decision, with the operator's agreement.
-  This replaces what the entry on the news sources says about Tree News.
-- **Context, never a signal:** it changes no count, plan, likelihood, size or backtest, and gets no good or bad label.
-- **Nothing is connected yet.** This step is only the room for it: the source `tree`, a few empty columns and an index.
-- **Only what asks for it reads it.** Lists without a source filter, chart marks, topic alerts, the daily brief and
-  the export keep to the seven other sources, so that storing the first item changes nothing a member sees.
-- **A release can be taken back:** a source that the running version does not know is skipped. Versions older than
-  this one fail on a Tree News row: delete those rows before going back further.
-- **What would change it:** the operator or the owner withdrawing, or terms that forbid the use.
 
 ## 2026-12-26 · The plan card: warnings first, eight figures, folds (#132)
 
@@ -741,8 +802,7 @@ In the web app:
   default) is met by the best count, so the counts are not asked for. Only the title shows while the settings and the
   followed list are read, so that no text or button changes under the pointer. No state tells a member who follows to
   follow, unless the shared settings or the followed list could not be read. No new route.
-- **The hint under the minimum says how many of 100 counts had it when first shown**, from the 840 counts of 2018 to
-  2024. The planner reads the likelihood when a setup appears, by which time it can be higher, so it promises nothing.
+- **The hint under the minimum says how many of 100 counts had it when first shown**, from the 840 counts of 2018 to 2024. The planner reads the likelihood when a setup appears, by which time it can be higher, so it promises nothing.
   The table is fixed in the web app; a new scoring or temperature has to replace it.
 - **The likelihood axis ends at 20, 50 or 100%**, whichever first holds the groups and the curve.
 - **The report lists what became of the setups** by plan filter. Stop reasons are one line, and so are sizing's refusals.
@@ -792,12 +852,12 @@ In the web app:
   and the processor really slowed (`e2e/load.spec.ts`; CPU 4x; "4G" is 9 Mbit/s and 170 ms, "slow 4G"
   Lighthouse's phone profile), nothing cached, to the frame that shows the thing:
 
-  | Seconds, main → now | 4G | Slow 4G |
-  |---|---|---|
+  | Seconds, main → now              | 4G          | Slow 4G     |
+  | -------------------------------- | ----------- | ----------- |
   | Signed out, `/sign-in`: the form | 1.45 → 1.46 | 4.00 → 4.05 |
-  | Signed out, `/`: the form | 1.36 → 1.39 | 3.79 → 3.55 |
-  | Signed out, `/chart`: the form | 1.74 → 1.59 | 4.81 → 4.65 |
-  | Member's `/chart`: first paint | 2.07 → 2.06 | 5.51 → 4.99 |
+  | Signed out, `/`: the form        | 1.36 → 1.39 | 3.79 → 3.55 |
+  | Signed out, `/chart`: the form   | 1.74 → 1.59 | 4.81 → 4.65 |
+  | Member's `/chart`: first paint   | 2.07 → 2.06 | 5.51 → 4.99 |
   | Member's `/chart`: largest paint | 2.87 → 2.06 | 6.62 → 4.99 |
   | Member's `/chart`: first candles | 3.37 → 3.29 | 7.33 → 6.23 |
 
@@ -809,6 +869,7 @@ In the web app:
   be real for this much script); sign-in is 96
   (91–98) on both. With applied throttling sign-in scores 78 (77–79) on main and 77 (76–78) here, FCP
   4187 → 4262 ms.
+
 - **Kept: the member and the instruments are asked for before the app renders** (`app/earlyData.ts`),
   under the hooks' own query options, so the screens use the answers. Only with a stored session that
   has passed the second factor and is not within 90 s of its end, and not on `/sign-in`: otherwise
@@ -848,17 +909,18 @@ In the web app:
 - **Panning with every overlay: nothing changed.** CPU profile of a frame, 50,000 bars, all panes,
   software rendering in Docker, median of 3 rounds, ms a frame:
 
-  | | Total | Browser and drawing | Chart library | Our code | React |
-  |---|---|---|---|---|---|
-  | Scripted pan, no overlays | 27.1 | 19.8 | 5.4 | 0.5 | 0.4 |
-  | Scripted pan, all | 31.5 | 21.7 | 6.5 | 2.0 | 0.3 |
-  | Drag, no overlays | 16.2 | 13.7 | 1.4 | 0.2 | 0.3 |
-  | Drag, all | 25.9 | 22.1 | 2.0 | 1.2 | 0.5 |
+  |                           | Total | Browser and drawing | Chart library | Our code | React |
+  | ------------------------- | ----- | ------------------- | ------------- | -------- | ----- |
+  | Scripted pan, no overlays | 27.1  | 19.8                | 5.4           | 0.5      | 0.4   |
+  | Scripted pan, all         | 31.5  | 21.7                | 6.5           | 2.0      | 0.3   |
+  | Drag, no overlays         | 16.2  | 13.7                | 1.4           | 0.2      | 0.3   |
+  | Drag, all                 | 25.9  | 22.1                | 2.0           | 1.2      | 0.5   |
 
   Most of a frame is the browser and software drawing, so by the plan's rule nothing was changed: not
   the crosshair's snapshots, the primitives' `updateAllViews` or hit testing. Our largest function is
   `controller.timeToLogical`, 0.7 ms of a scripted frame. Alone, the gap bands cost the most of the
   overlays.
+
 - **`perf:chart` stays out of CI** and is run by hand before a chart change is merged. Its gates are
   unchanged.
 - **The end-to-end run's browser no longer reaches the exchanges.** The chart opened their public price
@@ -907,16 +969,16 @@ In the web app:
 - **Old figures are used and named**, never silently. Equity and positions are old after 15 minutes, the fee tier after a
   day. There is no age at which the last known equity stops being used: the spec keeps it.
 
-  | Use | When the sync is paused, failing or blocked |
-  |---|---|
-  | New plans, `/sizing` | last known equity, with `account_equity_old` on the plan, in the answer and in the Telegram alert |
-  | Backtest | last known equity; the run's `equity_source` and `equity_read_at` say which and from when |
-  | Fee | last known tier; a warning after a day |
-  | Guard, plan-card warnings | last known positions, with their time in the text and `positions_old` / `position.old` |
-  | Matches | still proposed; an exit only when the fills are complete past it; `stale` and `complete_to` say so |
-  | Copilot | `old` and the age beside each figure |
-  | Position alerts | already paused after 11 minutes (#35) |
-  | Disconnected | nothing left: no equity (no new plans) when the source is `bybit`; default fee; plans count by their own risk |
+  | Use                       | When the sync is paused, failing or blocked                                                                   |
+  | ------------------------- | ------------------------------------------------------------------------------------------------------------- |
+  | New plans, `/sizing`      | last known equity, with `account_equity_old` on the plan, in the answer and in the Telegram alert             |
+  | Backtest                  | last known equity; the run's `equity_source` and `equity_read_at` say which and from when                     |
+  | Fee                       | last known tier; a warning after a day                                                                        |
+  | Guard, plan-card warnings | last known positions, with their time in the text and `positions_old` / `position.old`                        |
+  | Matches                   | still proposed; an exit only when the fills are complete past it; `stale` and `complete_to` say so            |
+  | Copilot                   | `old` and the age beside each figure                                                                          |
+  | Position alerts           | already paused after 11 minutes (#35)                                                                         |
+  | Disconnected              | nothing left: no equity (no new plans) when the source is `bybit`; default fee; plans count by their own risk |
 
 - **USDT and USDC count as USD** in what a position can lose.
 - **A margin mode not known yet counts as isolated.** So after a replaced key is refused, the old positions of a
@@ -2337,17 +2399,18 @@ does not. **This is not met.**
   zigzags, 100 flats; conflicts and the summary read first place; nothing was tuned to these
   numbers):
 
-  | Families on | First place | Top 3 | Stored | Impulse first / top 3 / stored (of 200) | Zigzag first (of 100) | Flat first (of 100) |
-  | --- | --- | --- | --- | --- | --- | --- |
-  | none | 218 | 353 | 399 | 68 / 153 / 199 | 94 | 56 |
-  | diagonals only | 218 | 353 | 399 | 68 / 153 / 199 | 94 | 56 |
-  | triangles only | 207 | 346 | 394 | 58 / 146 / 194 | 94 | 55 |
-  | combinations only | 213 | 353 | 398 | 68 / 153 / 198 | 94 | 51 |
-  | all | 203 | 346 | 394 | 58 / 146 / 194 | 94 | 51 |
+  | Families on       | First place | Top 3 | Stored | Impulse first / top 3 / stored (of 200) | Zigzag first (of 100) | Flat first (of 100) |
+  | ----------------- | ----------- | ----- | ------ | --------------------------------------- | --------------------- | ------------------- |
+  | none              | 218         | 353   | 399    | 68 / 153 / 199                          | 94                    | 56                  |
+  | diagonals only    | 218         | 353   | 399    | 68 / 153 / 199                          | 94                    | 56                  |
+  | triangles only    | 207         | 346   | 394    | 58 / 146 / 194                          | 94                    | 55                  |
+  | combinations only | 213         | 353   | 398    | 68 / 153 / 198                          | 94                    | 51                  |
+  | all               | 203         | 346   | 394    | 58 / 146 / 194                          | 94                    | 51                  |
 
   Zigzags and flats are top 3 and stored in all 100 in every row. What it shows, in these runs:
   diagonals cost the v1 counts nothing; combinations cost flats 5 of 100 first places; triangles,
   which stay on, cost impulses 10 of 200.
+
 - **Ranking and twins.** By score, so rank 1 is always the count with the highest relative
   likelihood. Only equal scores (to 1e-9, float noise) fall back to: a complete count before one
   with a wave in progress, then the one that explains more pivots, the coarser level, the
@@ -2389,26 +2452,26 @@ does not. **This is not met.**
 
   **For the owner to accept** (top 3 of 40; gate seeds / other seeds):
 
-  | Rig | Gate seeds | Other seeds | Floor | Why it is under 70% |
-  | --- | --- | --- | --- | --- |
-  | impulse cut at 5 | 29 | 29 | 28 | |
-  | impulse cut at 3 | 0 | 0 | 0 | wave 3 in progress ranks under fragments; stored in 40 |
-  | zigzag | 40 | 40 | 39 | |
-  | flat | 39 | 40 | 38 | |
-  | triangle at D | 38 | 37 | 28 | |
-  | triangle after E | 40 | 40 | 28 | |
-  | impulse, triangle wave 4 | 35 | 34 | 28 | |
-  | impulse, triangle wave 4, legs 80% | 34 | 33 | 28 | |
-  | impulse, triangle wave 4, legs 62% | 7 | 10 | 5 | E is often no pivot at these thresholds |
-  | leading diagonal | 22 | 18 | 20 | zigzags of fewer pivots score higher, often by under 0.005 (see below) |
-  | leading diagonal 3-3-3-3-3 | 25 | 20 | 23 | the same |
-  | ending diagonal | 22 | 15 | 20 | the same |
-  | double zigzag, X 85% | 23 | 25 | 21 | |
-  | double three, X 85% | 21 | 23 | 19 | |
-  | double zigzag, X 50% | 0 | 0 | 0 | the same four prices as a zigzag, which scores higher and takes the place (the points are top 3 in 39) |
-  | double three, X 60% | 0 | 0 | 0 | stored as a zigzag (below); the legs guideline also scores Y = 0.9 × W near 0 |
-  | double three, X 60%, Y 100% | 0 | 0 | 0 | stored as a zigzag (below), with the legs guideline fully met |
-  | triple three | 0 | 0 | 0 | the legs guideline scores Y and Z = 0.8 × W near 0 |
+  | Rig                                | Gate seeds | Other seeds | Floor | Why it is under 70%                                                                                    |
+  | ---------------------------------- | ---------- | ----------- | ----- | ------------------------------------------------------------------------------------------------------ |
+  | impulse cut at 5                   | 29         | 29          | 28    |                                                                                                        |
+  | impulse cut at 3                   | 0          | 0           | 0     | wave 3 in progress ranks under fragments; stored in 40                                                 |
+  | zigzag                             | 40         | 40          | 39    |                                                                                                        |
+  | flat                               | 39         | 40          | 38    |                                                                                                        |
+  | triangle at D                      | 38         | 37          | 28    |                                                                                                        |
+  | triangle after E                   | 40         | 40          | 28    |                                                                                                        |
+  | impulse, triangle wave 4           | 35         | 34          | 28    |                                                                                                        |
+  | impulse, triangle wave 4, legs 80% | 34         | 33          | 28    |                                                                                                        |
+  | impulse, triangle wave 4, legs 62% | 7          | 10          | 5     | E is often no pivot at these thresholds                                                                |
+  | leading diagonal                   | 22         | 18          | 20    | zigzags of fewer pivots score higher, often by under 0.005 (see below)                                 |
+  | leading diagonal 3-3-3-3-3         | 25         | 20          | 23    | the same                                                                                               |
+  | ending diagonal                    | 22         | 15          | 20    | the same                                                                                               |
+  | double zigzag, X 85%               | 23         | 25          | 21    |                                                                                                        |
+  | double three, X 85%                | 21         | 23          | 19    |                                                                                                        |
+  | double zigzag, X 50%               | 0          | 0           | 0     | the same four prices as a zigzag, which scores higher and takes the place (the points are top 3 in 39) |
+  | double three, X 60%                | 0          | 0           | 0     | stored as a zigzag (below); the legs guideline also scores Y = 0.9 × W near 0                          |
+  | double three, X 60%, Y 100%        | 0          | 0           | 0     | stored as a zigzag (below), with the legs guideline fully met                                          |
+  | triple three                       | 0          | 0           | 0     | the legs guideline scores Y and Z = 0.8 × W near 0                                                     |
 
   Ranking by the exact score costs the diagonals most. With the earlier "equal to the
   hundredth" rule the three diagonal rigs were 31, 31 and 24 on the gate seeds and 22, 28 and
@@ -2427,6 +2490,7 @@ does not. **This is not met.**
   assumption of ours with no source; it is left as is rather than fitted to synthetic shapes,
   for M7's calibration. What would change the rest: real data showing which ambiguous reading
   is usually right.
+
 - **Deviations from the plan, found against #22's code.** `allowed_children` asks for the
   wave's contents with `last=False` before the parent's last wave (the plan passed `None` while in
   progress), so a triangle in a combination's Y is only a child when Y ends the count. A diagonal's
@@ -2682,16 +2746,16 @@ does not. **This is not met.**
   dispatcher lane runs an instrument's bars one at a time. Every read finishes before the next
   connection opens; nothing reads inside a write transaction.
 - **Setups** (spec: Setup types), on counts ranked in the shown five and not ended:
-  - *Wave 3 after wave 2*: while wave 2 is inside 0.5–0.786 of wave 1, a limit at the 0.618
+  - _Wave 3 after wave 2_: while wave 2 is inside 0.5–0.786 of wave 1, a limit at the 0.618
     retracement (the zone shown); once wave 3 has started and its first lower-degree wave is
     complete (wave 2 of it in progress), a stop order one tick beyond that wave's end. Stop
     beyond the start of wave 1; targets wave 3's projections.
-  - *Wave 5 after wave 4*: while wave 4 is at 0.236–0.382 of wave 3 without overlapping wave 1, a
+  - _Wave 5 after wave 4_: while wave 4 is at 0.236–0.382 of wave 3 without overlapping wave 1, a
     limit at 0.382; or, in wave 5, a stop beyond lower-degree wave 1. Stop beyond the end of
     wave 1.
-  - *Wave C*: B complete in its band (zigzag 0.382–0.786; flat minimum–1.05 or 1.236–1.382), a
+  - _Wave C_: B complete in its band (zigzag 0.382–0.786; flat minimum–1.05 or 1.236–1.382), a
     stop beyond lower-degree wave 1 of C ("break of the lower-degree structure"). Stop beyond B.
-  - *End of correction*: a complete zigzag or flat whose C ended within a cluster width
+  - _End of correction_: a complete zigzag or flat whose C ended within a cluster width
     (max(0.5%, 0.5 × ATR)) of a C projection, and a lower-degree impulse in the other direction
     with its waves 1 and 2 under way: a stop beyond lower-degree wave 1. Stop beyond the
     correction's extreme. Gap confluence is not required (the spec says "ideally").
@@ -2822,7 +2886,7 @@ does not. **This is not met.**
   projection counts when it would have clustered with the zone; an FVG when its zone reaches the
   cluster (step 4's "open FVG zones"). The three strongest zones are returned, nearest first, so T1
   and target_hit keep #20's meaning.
-- **Weights** (all *calibrate*, new settings): own projection 1 (corrections by preference), the
+- **Weights** (all _calibrate_, new settings): own projection 1 (corrections by preference), the
   parent's 1, a child's 0.5, CME gap 1, FVG 0.5, higher-timeframe target 0.5; strength is their sum,
   not normalised. Higher-timeframe targets are the own projections of each higher timeframe's top
   count, not its stored zones, so zones never feed on themselves; the parent is not counted twice.
@@ -2842,7 +2906,7 @@ does not. **This is not met.**
   foreign bases are written notated with their timeframe ("1d: (5) = 1.618 × (1)").
 - **Trees** are root-to-leaf chains of current counts linked by `parent_id`; score = weighted
   geometric mean of node scores clamped to [0.01, 1], with `waves.degree_weights` (Cycle 2.0 down to
-  Minuette 1.0, *calibrate*). A chain that stops early is not penalised. Plan filters still read one
+  Minuette 1.0, _calibrate_). A chain that stops early is not penalised. Plan filters still read one
   scenario's confidence on its own timeframe (spec).
 - **Conflicts**: for each pair of adjacent timeframes that have counts (empty ones skipped), when the
   lower timeframe's top count is not in the best tree through the higher one's top count and the two
@@ -3073,10 +3137,9 @@ does not. **This is not met.**
   end
   of wave 1, wave 4 beyond 0.5 of wave 3, wave 5 back below the end of wave 3, zigzag B beyond 0.786
   of A, zigzag C back inside A, flat B beyond 1.236 of A. Crossing subtracts
-  `waves.soft_invalidation_penalty` (0.15, new, *calibrate*); momentum is not used yet.
+  `waves.soft_invalidation_penalty` (0.15, new, _calibrate_); momentum is not used yet.
 - **Targets on one timeframe** (until #22 clusters them): wave 3 at 1.0, 1.618, 2.618 × wave 1 from
-  the end of wave 2; wave 5 at 0.618, 1.0, 1.618 × wave 1 and 0.382, 0.618 × (start of 1 to end of
-  3)
+  the end of wave 2; wave 5 at 0.618, 1.0, 1.618 × wave 1 and 0.382, 0.618 × (start of 1 to end of 3)
   from the end of wave 4; C at 0.618, 1.0, 1.618 × A from the end of B; corrective waves as bands
   that
   match the planner's setups and #19's bands (wave 2: 0.5–0.786, wave 4: 0.236–0.382, zigzag B:
@@ -3126,7 +3189,7 @@ does not. **This is not met.**
   `SUBDIVISION_EXTRA_LEGS_SCORE` is 1.0 (was 0.75): finer legs that group into the right structure
   are a match, and every true impulse has them because its legs are checked two degrees down, so
   0.75 put each true impulse below its lower-degree competitors. `waves.score_prior_weight` is 2.0
-  (was 1.0, *calibrate*): with 1 a three-point zigzag reading with two perfect guidelines scores
+  (was 1.0, _calibrate_): with 1 a three-point zigzag reading with two perfect guidelines scores
   0.833 and outranks a true impulse with a mixed score; a flat or zigzag with all guidelines at 1
   now scores (3 + 2 × 0.5) / 5 = 0.8. Both are first values; the backtester recalibrates them.
   The synthetic generator now keeps interior bars strictly inside each leg's range, so a labelled
@@ -3438,14 +3501,14 @@ does not. **This is not met.**
   names (`domain.Guideline`, also the `score_breakdown` keys), and a weight must be finite and
   not negative.
 - **Neutral prior.** mean = (sum(w*s) + w0*0.5) / (sum(w) + w0), `waves.score_prior_weight` w0 =
-  1.0 (*calibrate*). #20 ranks complete and in-progress counts together, and a count with one
+  1.0 (_calibrate_). #20 ranks complete and in-progress counts together, and a count with one
   complete wave has one guideline (or none): without the prior it scored 1.0 or, with an empty
   breakdown, 0.0 (minus the penalty), topping or leaving the ranking for reasons unrelated to fit.
   An empty breakdown now scores 0.5 (also with a prior weight of 0). Penalties are subtracted after.
 - **Boundaries** that are a pivot's level (W2 start, wave 1's end, truncation's wave 3 end) are that
   pivot's raw price exactly, not recomputed through the scale.
 - **New settings:** `waves.running_flat_penalty` 0.25 ("heavily penalised", the owner's default)
-  `waves.unresolved_subwave_penalty` 0.10 and `waves.score_prior_weight` 1.0, all *calibrate*. The settings screen shows all
+  `waves.unresolved_subwave_penalty` 0.10 and `waves.score_prior_weight` 1.0, all _calibrate_. The settings screen shows all
   three in the Waves page, Scoring group (`analysisFields.ts`, defaults JSON regenerated).
 - **Synthetic generator** (`waves/synthetic.py`): Fibonacci-shaped impulses, zigzags and flats,
   subdivided to any depth (wave 2 a zigzag and wave 4 a flat, for alternation), with ratio noise
@@ -3524,6 +3587,7 @@ does not. **This is not met.**
   Size is `|after − before| / before`, and a size equal to the minimum counts. `formed_at` is the
   close of the first bar after the break. Minor gaps keep `hidden = false`: `hidden` is for old FVGs,
   and the ledger (#18) hides the minor tier by default.
+
 - **Fill scans (#16) start at `first_bar_at`.** `formed_at` is the close of the first bar after the
   break, `session_break.first_bar_at` + 1 minute. #16's fill scan must include the bar at
   `first_bar_at`, or a gap filled in its first minute is missed.
@@ -3688,7 +3752,7 @@ does not. **This is not met.**
   again from Databento is the only fix). The other CME series have no such peers and can be
   backfilled after the archive.
 - **One archive run at a time** (advisory lock (12, 0)): the worker's job and `swellchart-archive
-  run` never overlap.
+run` never overlap.
 - **Direct or session-mode connection required.** Everything else in the repo uses only
   transaction-scoped state (`pg_advisory_xact_lock`, `set local`) and works behind any pooler; the
   archive keeps session state across statements (the run lock (12, 0), the backfill locks (11, id),
@@ -3846,6 +3910,7 @@ does not. **This is not met.**
   Otherwise only the new bars are fed. A bucket dispatched again with unchanged data costs nothing.
   A rebuild reads every closed bar up to the newest one the level had reached, not just the
   analysis window.
+
 - **The candle data version** (new table `candle_version`, migration `20261222000701`, kept by
   `CandleSession.upsert` and `replace_range`, so every writer is covered). It counts writes that
   change bars **behind the newest stored bar** of a series: an insert (a backfill, in any
@@ -3928,21 +3993,21 @@ are the planner's, in place until the owner changes them.
   fills on the series traders see (BTC1!). Databento's `v` ranks contracts by the previous day's
   volume, so the series switches the day after the next contract out-trades the old one. Prices are
   unadjusted. This replaces #6's assumption of a calendar front month. Changing the rule (`c`, by
-  expiry) means a new, paid backfill. *Owner default; the owner may change it.*
+  expiry) means a new, paid backfill. _Owner default; the owner may change it._
 - **Per-contract series are ranks 0 and 1** (`ROOT.v.0`, `ROOT.v.1`), kept for the whole history: the
   front month and the next contract, the two that matter at a roll (gap detection step 5 needs the
   new contract's prices before the break). They are unwatched `future` instruments
   (`BTCZ2026@cme-future`) listed in `futures_contract`; the continuous instrument holds rank 0 with
   `contract_symbol` on every bar. Rank 1 adds about half again to the cost and rows; keeping it only
-  around rolls would change this. *Owner default; the owner may change it.*
+  around rolls would change this. _Owner default; the owner may change it._
 - **Budgets: $25 per backfill run, $10 per month of live polling.** Invented defaults that protect
   the owner until they set a budget (spec: open question "Budget for Databento"): small runs pass,
-  the full history needs an explicit `--max-cost`. *Owner default; the owner may change it.*
+  the full history needs an explicit `--max-cost`. _Owner default; the owner may change it._
 - **No Databento Live.** The spec uses it only if subscribed, and gap fills need no sub-minute
-  latency, so CME data arrives through the 15-minute poll. *Owner default; revisit if they subscribe.*
+  latency, so CME data arrives through the 15-minute poll. _Owner default; revisit if they subscribe._
 - **The full backfill runs after #11** (Parquet archive, 90-day 1m limit): about 30 to 40 million rows,
   4 to 6 GB with indexes, would otherwise sit in Postgres. Check the Supabase disk first if it runs
-  earlier. *Owner default.*
+  earlier. _Owner default._
 - **`contract_symbol` is root + month code + four-digit year** (`ESZ2027`), as on TradingView. CME's raw
   symbols use one digit (`ESZ7`), and our range holds both the 2017 and the 2027 contract with that
   name. The raw symbol is kept in `futures_contract`. A one-digit year is read as the first year, not
@@ -4281,7 +4346,7 @@ are the planner's, in place until the owner changes them.
   fix ("Fix 1 field on Waves"). A field disabled by its switch (`enabledWhen`) is not checked and
   its edit is not sent.
 - **The plan instrument and the BTC wave series must be watched instruments:** `PUT
-  /analysis-settings` refuses (422, at `data.plan_instrument` or `data.wave_series_btc`) a key that
+/analysis-settings` refuses (422, at `data.plan_instrument` or `data.wave_series_btc`) a key that
   is not watched, and the UI offers only watched instruments for those two fields (all instruments
   for `data.wave_series_btc_history`). Together with the 409 on unwatching, the two can never
   disagree.
@@ -4507,17 +4572,18 @@ are the planner's, in place until the owner changes them.
     - Multiplier 1 for all three.
   - CME tick sizes and contract units, from CME's published contract specifications:
 
-    | Contract | Tick | Contract unit (multiplier) |
-    | --- | --- | --- |
-    | BTC | $5 per bitcoin | 5 |
-    | MBT | $5 per bitcoin | 0.1 |
-    | ES | 0.25 index points | 50 |
-    | NQ | 0.25 index points | 20 |
-    | GC | $0.10 per troy ounce | 100 |
-    | CL | $0.01 per barrel | 1,000 |
+    | Contract | Tick                 | Contract unit (multiplier) |
+    | -------- | -------------------- | -------------------------- |
+    | BTC      | $5 per bitcoin       | 5                          |
+    | MBT      | $5 per bitcoin       | 0.1                        |
+    | ES       | 0.25 index points    | 50                         |
+    | NQ       | 0.25 index points    | 20                         |
+    | GC       | $0.10 per troy ounce | 100                        |
+    | CL       | $0.01 per barrel     | 1,000                      |
 
     cmegroup.com refused scripted requests (HTTP 403), so recheck these against Databento's
     `definition` records (`min_price_increment`, unit of measure) in #10.
+
   - CME continuous series are keyed `<root>@cme-continuous`: BTC, MBT, ES, NQ, GC, CL. The roll
     rule (a calendar front month, matching TradingView's BTC1!) is #10's choice.
   - `watched` is false for Bitstamp (history for the wave series) and MBT (fill-in only).
@@ -4535,6 +4601,7 @@ are the planner's, in place until the owner changes them.
   - duplicates keep the last row
 
   Rejected bars are logged, never stored, so they become holes and get the one re-fetch.
+
 - **Spike rule.** "Range" is h − l of the bar. The comparison is with ATR(14) of the same 1m series
   up to the previous bar, and spike bars never update that ATR, so one bad print cannot hide the
   next.
@@ -4575,7 +4642,7 @@ are the planner's, in place until the owner changes them.
   - Hours come from `trading_hours_for`: crypto spot and perpetuals are 24/7; CME instruments have
     no checks until #15 links their session profiles.
 - **`health` event payload:** `{"kind": "feed", "instrument", "status": "live" | "stale",
-  "last_bar_close", "since"}`, with `ref_id` the instrument key and `user_id` null.
+"last_bar_close", "since"}`, with `ref_id` the instrument key and `user_id` null.
 - **`/instruments` also returns `feed_status` and `last_bar_close`**, so the stale banner has a
   state at page load.
 - **`/candles` semantics.** `start` is inclusive and `end` exclusive. The response holds the latest

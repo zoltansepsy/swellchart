@@ -1,20 +1,25 @@
 import { CandlestickChart, Loader2 } from 'lucide-react'
 import { Fragment, type ReactNode } from 'react'
 
+import { PHONE_LANDSCAPE_QUERY } from '@/app/layout'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { ChartSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
 import { ChartLegend } from '@/features/chart/ChartLegend'
+import { PhoneLegend } from '@/features/chart/PhoneLegend'
+import type { PhoneNotesSlot } from '@/features/chart/PhoneNotes'
 import { PriceChart } from '@/features/chart/PriceChart'
+import { baseSymbol } from '@/features/gaps/chart/markets'
 import type { CandlesState } from '@/features/chart/useCandles'
 import { delayText, instrumentName } from '@/features/instruments/instruments'
 import type { LiveTailStore } from '@/features/prices/liveTail'
 import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import type { Timeframe } from '@/lib/contract'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { decimalsForTick } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
-import type { ChartPane } from '@/stores/ui'
+import { useUi, type ChartPane } from '@/stores/ui'
 
 interface ChartViewProps {
   instrument: Instrument
@@ -24,6 +29,8 @@ interface ChartViewProps {
   panes: Record<ChartPane, boolean>
   feedStale: boolean
   logScale?: boolean
+  /** A side chart of the grid: no names at its levels. */
+  quiet?: boolean
   /** Overlays (gaps, scenarios, plan levels): children of the chart, with `useChart`. */
   overlays?: ReactNode
   /**
@@ -33,6 +40,8 @@ interface ChartViewProps {
   legendExtra?: readonly LegendSlot[]
   /** Replay: the legend and the screen-reader summary say which bars these are, not "live". */
   replay?: { label: string }
+  /** A phone in portrait: what stays on the chart under the price, the warnings first of all. */
+  phoneNotes?: PhoneNotesSlot
 }
 
 export interface LegendSlot {
@@ -50,10 +59,14 @@ export function ChartView({
   panes,
   feedStale,
   logScale,
+  quiet,
   overlays,
   legendExtra,
   replay,
+  phoneNotes,
 }: ChartViewProps) {
+  const phone = useUi((s) => s.layoutMode === 'phone')
+  const landscape = useMediaQuery(PHONE_LANDSCAPE_QUERY)
   const name = instrumentName(instrument)
   const slots = legendExtra?.filter((slot) => slot.node) ?? []
   const decimals = decimalsForTick(instrument.tick_size)
@@ -67,29 +80,36 @@ export function ChartView({
         ? 'Prices update every minute.'
         : 'Prices update live.'
 
+  const legend = {
+    name,
+    stream: live.status,
+    feedStale,
+    statusOverride: replay?.label,
+    delay,
+    children:
+      slots.length > 0 && slots.map((slot) => <Fragment key={slot.owner}>{slot.node}</Fragment>),
+  }
+
   return (
     <div className="relative size-full">
       <PriceChart
         name={name}
         decimals={decimals}
         tickSize={instrument.tick_size}
+        volumeUnit={instrument.venue === 'cme' ? 'contracts' : baseSymbol(instrument.symbol)}
         timeframe={timeframe}
         candles={candles}
         live={live.store}
         panes={panes}
         liveLabel={liveLabel}
         logScale={logScale}
+        quiet={quiet}
       >
-        <ChartLegend
-          name={name}
-          stream={live.status}
-          feedStale={feedStale}
-          statusOverride={replay?.label}
-          delay={delay}
-        >
-          {slots.length > 0 &&
-            slots.map((slot) => <Fragment key={slot.owner}>{slot.node}</Fragment>)}
-        </ChartLegend>
+        {phone && !landscape ? (
+          <PhoneLegend {...legend} symbol={instrument.symbol} notes={phoneNotes} />
+        ) : (
+          <ChartLegend {...legend} />
+        )}
         {overlays}
       </PriceChart>
 

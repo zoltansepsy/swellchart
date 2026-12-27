@@ -8,6 +8,7 @@ import { PHONE_LANDSCAPE_QUERY } from '@/app/layout'
 import { PositionChip } from '@/features/account/chart/PositionChip'
 import { PositionLayer } from '@/features/account/chart/PositionLayer'
 import { ChartView } from '@/features/chart/ChartView'
+import { PhoneNotes } from '@/features/chart/PhoneNotes'
 import { ChartMarketOverlays } from '@/features/gaps/chart/ChartMarketOverlays'
 import { useCandles } from '@/features/chart/useCandles'
 import { ContextChip } from '@/features/context/chart/ContextChip'
@@ -143,6 +144,16 @@ export function ChartScreen() {
       panes={panes}
       logScale={logScale}
       feedStale={instrument.feed_status === 'stale'}
+      phoneNotes={(priceWarnings, reading, button) => (
+        <PhoneNotes
+          instrument={instrument}
+          scenarios={scenarios}
+          showScenarios={showScenarios}
+          priceWarnings={priceWarnings}
+          reading={reading}
+          button={button}
+        />
+      )}
       legendExtra={[
         {
           owner: 'scenarios',
