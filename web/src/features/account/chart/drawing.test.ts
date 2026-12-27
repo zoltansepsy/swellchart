@@ -42,7 +42,7 @@ describe('positionLevels', () => {
     expect(levels.map((l) => [l.id, l.text, l.price, l.tone, l.line, l.rank, l.keep])).toEqual([
       ['pos:BTCUSDT:0:entry0', 'Your entry, long 0.12 BTC', 101_250, 'bull', 'solid', 3, true],
       ['pos:BTCUSDT:0:stop0', 'Your stop', 98_000, 'invalidation', 'dashed', 2, true],
-      ['pos:BTCUSDT:0:tp0', 'Your take profit 0.05 BTC', 110_000, 'target', 'dashed', 8, true],
+      ['pos:BTCUSDT:0:tp0', 'Your take profit 0.05 BTC', 110_000, 'target', 'dashed', 3.5, true],
       ['pos:BTCUSDT:0:liq0', 'Your liquidation', 91_420, 'invalidation', 'dotted', 1, true],
     ])
     expect(new Set(levels.map((l) => l.group))).toEqual(new Set(['BTCUSDT:0']))

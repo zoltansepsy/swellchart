@@ -38,4 +38,32 @@ describe("a plan's names on the real chart", () => {
     expect(texts.some((t) => t.startsWith('≈ Plan liq.'))).toBe(true)
     expect(texts.filter((t) => t.includes('…'))).toEqual([])
   })
+
+  it('gives way to the price and the invalid level on a low pane, all but its stop', async () => {
+    const at = (price: number, id: string, rank: number) => ({
+      id,
+      kind: 'count' as const,
+      price,
+      text: id,
+      short: id,
+      tone: 'muted' as const,
+      rank,
+    })
+    const chart = realChart('1h', bars, 700, 130)
+    const { labels } = chart.controller
+    const close = chart.controller.lastClose!
+    labels.setLevels('plans', drawing.levels)
+    labels.setLevels('price', [at(close, 'Price now', 4)])
+    labels.setLevels('scenarios', [at(close * 0.997, 'Invalid below', 5)])
+    await settled()
+    labels.updateAllViews()
+    await settled()
+    const lost = labels.droppedLabels.map((l) => l.id)
+    expect(lost.length).toBeGreaterThan(0)
+    expect(lost).not.toContain('Price now')
+    expect(lost).not.toContain('Invalid below')
+    expect(lost.filter((id) => id.endsWith(':stop'))).toEqual([])
+    expect(lost.some((id) => /:t[123]$/.test(id))).toBe(true)
+    chart.destroy()
+  })
 })

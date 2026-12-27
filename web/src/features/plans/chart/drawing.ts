@@ -186,18 +186,19 @@ export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
     short,
     tone,
     rank,
-    keep: true,
+    // Of a plan only the stop must stay; the rest gives way to the price and the invalid level.
+    keep: part === 'stop',
     group: `plan:${plan.id}`,
   })
   const names = [
-    level('entry', l.entry, side, 5, planLabel('entry', approximate)),
-    level('stop', l.stop, 'invalidation', 4, planLabel('stop', approximate)),
+    level('entry', l.entry, side, 7, planLabel('entry', approximate)),
+    level('stop', l.stop, 'invalidation', 6, planLabel('stop', approximate)),
     // The exchange's price, estimated: ≈ on either series.
     level(
       'liq',
       l.liq,
       'invalidation',
-      6,
+      8,
       planLabel('liquidation', true),
       planLabel('liquidation', true, true),
     ),

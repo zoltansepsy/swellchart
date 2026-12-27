@@ -26,7 +26,10 @@ export interface LevelLabel {
   /** "no stop": the warning inside `text`, `short` and `least`, so that a merged label keeps it. */
   warn?: string
   tone: Tone
-  /** Lower is more important: 1 liquidation, 2 stop, 3 entry, … 8 take profit. */
+  /**
+   * Lower is more important: one's own levels 1 to 3.5, price now 4, the invalid level 5, the
+   * plan's stop 6, entry 7 and liquidation 8, targets 9 and on.
+   */
   rank: number
   /** May not be dropped while the pane has room for the labels that may not. */
   keep?: boolean

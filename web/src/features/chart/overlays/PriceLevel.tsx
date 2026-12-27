@@ -25,7 +25,7 @@ export function PriceLevel() {
               text: label('price-now'),
               short: label('price-now'),
               tone: rising ? ('bull' as const) : ('bear' as const),
-              rank: 7,
+              rank: 4,
               line: 'dotted' as const,
             },
           ],

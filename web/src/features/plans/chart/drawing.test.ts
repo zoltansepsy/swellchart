@@ -45,12 +45,12 @@ describe('planDrawing', () => {
   it('names entry, stop, liquidation and every target at its near edge', () => {
     const levels = planDrawing(plan, 'spot').levels
     expect(levels.map((l) => [l.id, l.text, l.rank, l.keep])).toEqual([
-      ['plan:101:entry', '≈ Plan entry', 5, true],
-      ['plan:101:stop', '≈ Plan stop', 4, true],
-      ['plan:101:liq', '≈ Plan liquidation', 6, true],
-      ['plan:101:t1', expect.stringMatching(/^≈ Plan target 1, \d\.\dR$/), 9, true],
-      ['plan:101:t2', expect.stringMatching(/^≈ Plan target 2, \d\.\dR$/), 9, true],
-      ['plan:101:t3', expect.stringMatching(/^≈ Plan target 3, \d\.\dR$/), 9, true],
+      ['plan:101:entry', '≈ Plan entry', 7, false],
+      ['plan:101:stop', '≈ Plan stop', 6, true],
+      ['plan:101:liq', '≈ Plan liquidation', 8, false],
+      ['plan:101:t1', expect.stringMatching(/^≈ Plan target 1, \d\.\dR$/), 9, false],
+      ['plan:101:t2', expect.stringMatching(/^≈ Plan target 2, \d\.\dR$/), 9, false],
+      ['plan:101:t3', expect.stringMatching(/^≈ Plan target 3, \d\.\dR$/), 9, false],
     ])
     expect(levels[3]!.short).toBe('≈ Plan target 1')
     const perp = planDrawing(plan, 'perp').levels

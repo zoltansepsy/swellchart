@@ -176,7 +176,7 @@ export function buildDrawing(
         text: invalidLabel(side),
         short: invalidLabel(side),
         tone: 'invalidation',
-        rank: 6,
+        rank: 5,
         group,
         line: 'dashed',
         // From its wave on, not across the whole pane.

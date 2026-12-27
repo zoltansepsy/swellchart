@@ -52,7 +52,7 @@ describe('buildDrawing', () => {
       first.targets.map((_, i) => `scn|${first.scenario_id}|t${i}`),
     )
     expect(d.levels.map((l) => [l.text, l.rank])).toEqual([
-      [expect.stringMatching(/^Invalid (below|above)$/), 6],
+      [expect.stringMatching(/^Invalid (below|above)$/), 5],
       ['Target 1', 9],
       ['Target 2', 13],
     ])

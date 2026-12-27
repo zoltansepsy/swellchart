@@ -71,7 +71,8 @@ export function closedBy(exits: readonly Exit[], qty: number): { closes: number;
   })
 }
 
-const RANK: Record<PositionPart, number> = { liq: 1, stop: 2, entry: 3, tp: 8 }
+// One's own before all else: a take profit too before the price and any count's or plan's level.
+const RANK: Record<PositionPart, number> = { liq: 1, stop: 2, entry: 3, tp: 3.5 }
 
 /**
  * The levels of the open positions, for the label layout. Its `short` keeps every warning: on a
