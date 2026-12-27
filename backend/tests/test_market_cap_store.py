@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from swellchart.domain import MarketCapError, Timeframe
+from swellchart.market_cap.checks import faulty
 from swellchart.market_cap.model import MAIN, SPARE, Memory, Sample
 from swellchart.market_cap.store import MarketCapStore, MemoryMarketCapStore
 
@@ -130,7 +131,40 @@ def a_source_never_read_says_why(store: MarketCapStore) -> None:
     assert (state.read_at, state.error) == (None, MarketCapError.REFUSED)
 
 
+def samples_left_out_are_as_if_not_stored(store: MarketCapStore) -> None:
+    save(store, sample(MONDAY, 1.8e12), sample(MONDAY + 5 * MINUTE, 1.0e12))
+    store.add(MAIN, [sample(MONDAY + timedelta(days=1), 2.0e12)])
+    [first, _] = store.periods(MAIN, Timeframe.D1, start=None, end=None, limit=5)
+    assert (first.low_usd, first.samples) == (1.0e12, 2)
+    assert first.last_ts == MONDAY + 5 * MINUTE
+    bad = {MONDAY + 5 * MINUTE, MONDAY + timedelta(days=1)}
+    [only] = store.periods(MAIN, Timeframe.D1, start=None, end=None, limit=5, without=bad)
+    assert (only.total_usd, only.low_usd, only.samples) == (1.8e12, 1.8e12, 1)
+
+
+def what_judging_reads_is_enough_to_judge(store: MarketCapStore) -> None:
+    """Three days of invented samples with a fault of the source in the second."""
+    five = 5 * MINUTE
+    bad = range(400, 412)
+    every = [
+        # The faulty ones: a smaller total with Bitcoin's and ether's own parts unmoved.
+        Sample(MONDAY + n * five, 1.6e12, 68.75, 13.625)
+        if n in bad
+        else Sample(MONDAY + n * five, 2.0e12, 55.0, 10.9)
+        for n in range(3 * 288)
+    ]
+    save(store, *every)
+    expected = [every[n].ts for n in bad]
+    near = timedelta(hours=2)
+    for low in (None, every[380].ts):
+        read = store.around_moves(MAIN, low, spread=0.05, near=near)
+        assert [s.ts for s in read] == sorted({s.ts for s in read})
+        assert [ts for ts in faulty(read) if low is None or ts >= low] == expected
+
+
 CHECKS: tuple[Callable[[MarketCapStore], None], ...] = (
+    samples_left_out_are_as_if_not_stored,
+    what_judging_reads_is_enough_to_judge,
     every_period_holds_its_last_value_and_range,
     empty_periods_are_left_out_and_the_range_is_of_period_starts,
     the_state_and_what_is_held_are_kept,

@@ -3,6 +3,22 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · The total market cap screen, and faults of its source (#142)
+
+- **Faulty samples are left out when read, not deleted.** The source has faults lasting longer than the
+  checks before storing allow for. A sample is taken for one only when its total is more than 5 % off the
+  samples around it while Bitcoin's part and ether's part each stay within 2 % of theirs. Bitcoin alone is
+  not enough: in a real crash other coins usually fall further than Bitcoin. Where ether's share is not
+  stored, nothing is left out, so some faults may stay. This would change with a second source to compare.
+- **The judgement is kept by the server process and made in the background.** Judging years of samples
+  takes seconds, so no request waits for it: for the first seconds after a start the line is shown
+  unjudged. It starts with the first request, is made again once a day, and a failed one keeps the old
+  result and is tried again after ten minutes. After the first, only the newest hours are judged at a request.
+- **When the newest samples are left out, the screen says so** and names the last one shown.
+- **The screen draws its own line** and shows no change or comparison: samples are context, not prices.
+- **It shows the newest 1,000 periods of the chosen length;** 1w reaches the start, shorter ones do not.
+  Every time on it is in UTC.
+
 ## 2026-12-27 · The phone chart: rows around it, nothing over it (#132)
 
 - **Nothing lies over the candles on a phone in portrait.** Price and count stand above the chart, warnings in a

@@ -57,6 +57,7 @@ class Period:
     samples: int
     btc_percent: float | None  # of the last sample
     eth_percent: float | None
+    last_ts: datetime  # when the last sample is from
 
 
 class SourceError(Exception):
