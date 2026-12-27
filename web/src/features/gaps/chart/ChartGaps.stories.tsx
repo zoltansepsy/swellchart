@@ -191,14 +191,26 @@ export const ZoomedOut = meta.story({
 })
 
 function ZoomOut() {
-  const { chart, store } = useChart()
+  const { chart, store, controller } = useChart()
   useEffect(() => {
-    const zoom = () => chart.timeScale().applyOptions({ barSpacing: 1.5 })
+    // Only once the labels hold their room on the right: a zoom in the same frame as that makes
+    // the library count the room in the old bar width, and the picture differs from run to run.
+    let frame = 0
+    const zoom = () => {
+      const held = controller.labels.restingOffset() !== null
+      frame = requestAnimationFrame(
+        held ? () => chart.timeScale().applyOptions({ barSpacing: 1.5 }) : zoom,
+      )
+    }
     if (store.getState().ready) zoom()
-    return store.subscribe((state, prev) => {
+    const stop = store.subscribe((state, prev) => {
       if (state.ready && !prev.ready) zoom()
     })
-  }, [chart, store])
+    return () => {
+      cancelAnimationFrame(frame)
+      stop()
+    }
+  }, [chart, store, controller])
   return null
 }
 

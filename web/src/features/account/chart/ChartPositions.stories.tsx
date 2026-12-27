@@ -1,3 +1,5 @@
+import { expect, waitFor, within } from 'storybook/test'
+
 import { PositionChip } from '@/features/account/chart/PositionChip'
 import { PositionLayer } from '@/features/account/chart/PositionLayer'
 import { ChartView } from '@/features/chart/ChartView'
@@ -26,7 +28,9 @@ function around(changes: Partial<Position> = {}): Position {
   return position({
     entry_price: at(0.996),
     mark_price: close,
-    liq_price: at(0.978),
+    // Clear of the pane's lower edge on a phone: a line on the edge is named as inside or below it
+    // by what was drawn first, and the picture would differ from run to run.
+    liq_price: at(0.98),
     stop: at(0.986),
     take_profit: at(1.014),
     exits: [
@@ -82,6 +86,17 @@ function start(instrument: Instrument = PERP, shown?: Plan) {
   }
 }
 
+/** Opens the list once the chart has its candles: the marks stand at their prices. */
+async function openList(canvas: HTMLElement, user: { click: (e: Element) => Promise<void> }) {
+  await waitFor(() => expect(canvas.querySelector('[data-chart-ready="true"]')).not.toBeNull())
+  await user.click(await within(canvas).findByRole('button', { name: 'What is on the chart now' }))
+  const list = await within(document.body).findByRole('dialog', {
+    name: 'What is on the chart now',
+  })
+  await within(list).findByRole('button', { name: /entry/i })
+  return list
+}
+
 const meta = preview.meta({
   title: 'Chart/Positions',
   component: ChartView,
@@ -126,6 +141,26 @@ export const NoStop = meta.story({
       positions={[around({ exits: [], stop: null, stop_covers_all: false })]}
     />
   ),
+})
+
+/** The list "What is on the chart now", with a position that has no stop. */
+export const List = meta.story({
+  beforeEach: start(),
+  render: NoStop.input.render!,
+  play: async ({ canvasElement, userEvent }) => {
+    await openList(canvasElement, userEvent)
+  },
+})
+
+/** The card of that position's entry, chosen in the list: its warning comes first. */
+export const Card = meta.story({
+  beforeEach: start(),
+  render: NoStop.input.render!,
+  play: async ({ canvasElement, userEvent }) => {
+    const list = await openList(canvasElement, userEvent)
+    await userEvent.click(within(list).getByRole('button', { name: /entry/i }))
+    await within(document.body).findByTestId('chart-hint')
+  },
 })
 
 export const Hedge = meta.story({

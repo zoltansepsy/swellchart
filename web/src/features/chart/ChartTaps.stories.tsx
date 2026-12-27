@@ -41,9 +41,17 @@ declare global {
   }
 }
 
-function Probe({ data }: { data: NonNullable<Window['__tapData']> }) {
+function Probe({
+  data,
+  barSpacing,
+}: {
+  data: NonNullable<Window['__tapData']>
+  /** Narrower bars, where the shape to tap is further back than a phone shows. */
+  barSpacing?: number
+}) {
   const { chart, candles, timeToX } = useChart()
   useEffect(() => {
+    if (barSpacing) chart.timeScale().applyOptions({ barSpacing })
     window.__tapData = data
     window.__pointAt = (time, price) => {
       const x = timeToX(time as UTCTimestamp)
@@ -61,7 +69,7 @@ function Probe({ data }: { data: NonNullable<Window['__tapData']> }) {
       delete window.__tapData
       delete window.__pointAt
     }
-  }, [chart, candles, timeToX, data])
+  }, [chart, candles, timeToX, data, barSpacing])
   return null
 }
 
@@ -213,7 +221,7 @@ export const Waves = meta.story({
         overlays={
           <>
             <ScenarioLayer shown={scenarios.slice(0, 5)} highlighted={scenarios[0]!} />
-            <Probe data={{ label }} />
+            <Probe data={{ label }} barSpacing={4} />
           </>
         }
       />

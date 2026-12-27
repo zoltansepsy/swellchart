@@ -10,6 +10,7 @@ import { ChartLegend } from '@/features/chart/ChartLegend'
 import { PhoneLegend } from '@/features/chart/PhoneLegend'
 import type { PhoneNotesSlot } from '@/features/chart/PhoneNotes'
 import { PriceChart } from '@/features/chart/PriceChart'
+import { baseSymbol } from '@/features/gaps/chart/markets'
 import type { CandlesState } from '@/features/chart/useCandles'
 import { delayText, instrumentName } from '@/features/instruments/instruments'
 import type { LiveTailStore } from '@/features/prices/liveTail'
@@ -28,6 +29,8 @@ interface ChartViewProps {
   panes: Record<ChartPane, boolean>
   feedStale: boolean
   logScale?: boolean
+  /** A side chart of the grid: no names at its levels. */
+  quiet?: boolean
   /** Overlays (gaps, scenarios, plan levels): children of the chart, with `useChart`. */
   overlays?: ReactNode
   /**
@@ -56,6 +59,7 @@ export function ChartView({
   panes,
   feedStale,
   logScale,
+  quiet,
   overlays,
   legendExtra,
   replay,
@@ -92,12 +96,14 @@ export function ChartView({
         name={name}
         decimals={decimals}
         tickSize={instrument.tick_size}
+        volumeUnit={instrument.venue === 'cme' ? 'contracts' : baseSymbol(instrument.symbol)}
         timeframe={timeframe}
         candles={candles}
         live={live.store}
         panes={panes}
         liveLabel={liveLabel}
         logScale={logScale}
+        quiet={quiet}
       >
         {phone && !landscape ? (
           <PhoneLegend {...legend} symbol={instrument.symbol} notes={phoneNotes} />

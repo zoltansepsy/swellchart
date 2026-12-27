@@ -9,15 +9,13 @@ import type {
 } from 'lightweight-charts'
 
 import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
-import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
+import type { ChartColors } from '@/features/chart/colors'
 import { logicalToX } from '@/features/chart/logicalToX'
 import type { PlanDrawing } from '@/features/plans/chart/drawing'
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 
 const HIT = 4
-const PLATE_ALPHA = 0.85
-const FONT_SIZE = 11
 
 /** As WavePrimitive's: User Timing around `fn` when the perf story asks for it. */
 function measured(name: string, fn: () => void) {
@@ -42,7 +40,7 @@ export class PlanPrimitive implements ISeriesPrimitive {
   private x1 = 0
   private x2 = 0
   private paneWidth = 0
-  /** Scrolled out of view: nothing is drawn, so no label is left pinned to the pane's edge. */
+  /** Scrolled out of view: nothing is drawn. */
   private offScreen = false
   private lineY = new Float64Array(0)
   private bandTop = new Float64Array(0)
@@ -66,13 +64,9 @@ export class PlanPrimitive implements ISeriesPrimitive {
   private readonly lineRenderer: IPrimitivePaneRenderer = {
     draw: (target: DrawTarget) => measured('plan:draw', () => this.drawLines(target)),
   }
-  private readonly labelRenderer: IPrimitivePaneRenderer = {
-    draw: (target: DrawTarget) => measured('plan:draw', () => this.drawLabels(target)),
-  }
   private readonly views = [
     { zOrder: () => 'bottom' as const, renderer: () => this.bandRenderer },
     { zOrder: () => 'normal' as const, renderer: () => this.lineRenderer },
-    { zOrder: () => 'top' as const, renderer: () => this.labelRenderer },
   ]
 
   /** The same object is a no-op. */
@@ -220,42 +214,6 @@ export class PlanPrimitive implements ISeriesPrimitive {
         context.setLineDash([])
       },
     )
-  }
-
-  private drawLabels(target: DrawTarget) {
-    const { colors, drawing } = this
-    if (!colors || !drawing || this.offScreen) return
-    target.useMediaCoordinateSpace(({ context }) => {
-      context.font = `${FONT_SIZE}px ${CHART_FONT}`
-      context.textBaseline = 'middle'
-      // Kept inside the pane, also for a plan made at the newest bar.
-      const labelX = (width: number) =>
-        Math.max(0, Math.min(Math.max(this.x1, 0) + 6, this.paneWidth - width - 4))
-      const write = (text: string, y: number, tone: PlanDrawing['lines'][number]['tone']) => {
-        const width = context.measureText(text).width
-        const x = labelX(width)
-        // A plate of the chart background keeps candles from showing through the text.
-        context.fillStyle = colors.background
-        context.globalAlpha = PLATE_ALPHA
-        context.fillRect(x - 2, y - 7, width + 4, 14)
-        context.globalAlpha = 1
-        context.fillStyle = colors.tone(tone)
-        context.fillText(text, x, y)
-      }
-      for (let i = 0; i < drawing.lines.length; i++) {
-        const { label, tone } = drawing.lines[i]!
-        const x = i === this.pathLine ? labelX(context.measureText(label).width) : 0
-        const y = this.heightAt(i, x)
-        if (!Number.isNaN(y)) write(label, y - 8, tone)
-      }
-      for (let i = 0; i < drawing.bands.length; i++) {
-        const { label, tone } = drawing.bands[i]!
-        const top = this.bandTop[i]!
-        const height = this.bandBottom[i]! - top
-        if (!label || Number.isNaN(height)) continue
-        write(label, height >= 14 ? top + height / 2 : top - 8, tone)
-      }
-    })
   }
 
   paneViews() {

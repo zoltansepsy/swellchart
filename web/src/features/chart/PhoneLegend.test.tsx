@@ -58,12 +58,13 @@ const scenarios: ChartScenarios = {
 function setup({ positions = [position({ instrument: BTC.key })], feedStale = true } = {}) {
   const store = createChartStore()
   const setLegendBottom = vi.fn()
+  const setReserved = vi.fn()
   const value = {
     chart: {
       priceScale: () => ({ width: () => 70 }),
       timeScale: () => ({ subscribeSizeChange: vi.fn(), unsubscribeSizeChange: vi.fn() }),
     },
-    controller: { setLegendBottom } as unknown as ChartController,
+    controller: { setLegendBottom, labels: { setReserved } } as unknown as ChartController,
     store,
     decimals: 1,
     timeframe: '1d',
@@ -105,7 +106,7 @@ function setup({ positions = [position({ instrument: BTC.key })], feedStale = tr
     </Providers>,
   )
   act(() => store.setState({ latest: snap }))
-  return { store, setLegendBottom, box: within(screen.getByTestId('phone-legend')) }
+  return { store, setLegendBottom, setReserved, box: within(screen.getByTestId('phone-legend')) }
 }
 
 beforeEach(() => {
@@ -137,6 +138,11 @@ describe('the phone chart', () => {
   it('warns of a conflict in words when the prices are fine', () => {
     const { box } = setup({ feedStale: false })
     expect(box.getByText(/^Conflict with /)).toBeVisible()
+  })
+
+  it('keeps the chart names out of its room', () => {
+    const { setReserved } = setup()
+    expect(setReserved).toHaveBeenCalledWith('phone-legend', [expect.any(Object)])
   })
 
   it('opens the whole legend behind Details, which takes no room from the chart', async () => {

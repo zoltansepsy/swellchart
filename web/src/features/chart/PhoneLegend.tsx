@@ -53,11 +53,19 @@ export function PhoneLegend(props: PhoneLegendProps) {
   useEffect(() => {
     const el = box.current
     if (!el) return
-    const measure = () => controller.setLegendBottom(el.offsetTop + el.offsetHeight)
+    const measure = () => {
+      const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = el
+      controller.setLegendBottom(y + h)
+      // No chart name under these lines either.
+      controller.labels.setReserved('phone-legend', [{ x, y, w, h }])
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(el)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      controller.labels.setReserved('phone-legend', [])
+    }
   }, [controller, inset])
 
   const p = (v: number) => formatPrice(v, decimals)

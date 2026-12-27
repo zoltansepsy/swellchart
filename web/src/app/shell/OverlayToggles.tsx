@@ -1,5 +1,6 @@
 import { Button } from '@/components/ui/button'
 import { useAccountConnected } from '@/features/account/queries'
+import { useChartList } from '@/stores/chartList'
 import { useUi } from '@/stores/ui'
 
 /**
@@ -27,38 +28,44 @@ export function OverlayToggles() {
   const logScale = useUi((s) => s.logScale)
   const toggleLogScale = useUi((s) => s.toggleLogScale)
   const connected = useAccountConnected()
+  const askForList = useChartList((s) => s.ask)
   return (
-    <div role="group" aria-label="Chart overlays" className="flex flex-col gap-1">
-      {(
-        [
-          ['Gaps', 'g', showGaps, toggleGaps],
-          ['FVGs', 'f', showFvgs, toggleFvgs],
-          ['Wave counts', null, showScenarios, toggleScenarios],
-          ...(connected ? [['Positions', null, showPositions, togglePositions] as const] : []),
-          ['Road map', null, showRoadMap, toggleRoadMap],
-          ['Trend filter', null, showTrendFilter, toggleTrendFilter],
-          ['Releases', null, showReleases, toggleReleases],
-          ['News', null, showNews, toggleNews],
-          ['Log scale', null, logScale, toggleLogScale],
-        ] as const
-      ).map(([label, key, pressed, toggle]) => (
-        <Button
-          key={label}
-          size="sm"
-          variant={pressed ? 'secondary' : 'ghost'}
-          aria-pressed={pressed}
-          aria-keyshortcuts={key?.toUpperCase()}
-          className="justify-between"
-          onClick={toggle}
-        >
-          {label}
-          {key && (
-            <kbd aria-hidden className="price text-xs text-muted-foreground">
-              {key.toUpperCase()}
-            </kbd>
-          )}
-        </Button>
-      ))}
+    <div className="flex flex-col gap-1">
+      <div role="group" aria-label="Chart overlays" className="flex flex-col gap-1">
+        {(
+          [
+            ['Gaps', 'g', showGaps, toggleGaps],
+            ['FVGs', 'f', showFvgs, toggleFvgs],
+            ['Wave counts', null, showScenarios, toggleScenarios],
+            ...(connected ? [['Positions', null, showPositions, togglePositions] as const] : []),
+            ['Road map', null, showRoadMap, toggleRoadMap],
+            ['Trend filter', null, showTrendFilter, toggleTrendFilter],
+            ['Releases', null, showReleases, toggleReleases],
+            ['News', null, showNews, toggleNews],
+            ['Log scale', null, logScale, toggleLogScale],
+          ] as const
+        ).map(([label, key, pressed, toggle]) => (
+          <Button
+            key={label}
+            size="sm"
+            variant={pressed ? 'secondary' : 'ghost'}
+            aria-pressed={pressed}
+            aria-keyshortcuts={key?.toUpperCase()}
+            className="justify-between"
+            onClick={toggle}
+          >
+            {label}
+            {key && (
+              <kbd aria-hidden className="price text-xs text-muted-foreground">
+                {key.toUpperCase()}
+              </kbd>
+            )}
+          </Button>
+        ))}
+      </div>
+      <Button size="sm" variant="ghost" className="justify-between" onClick={askForList}>
+        What is on the chart now
+      </Button>
     </div>
   )
 }

@@ -19,8 +19,8 @@ function band(over: Partial<Band> = {}): Band {
     direction: 'up',
     status: 'open',
     style: 'open',
-    label: 'CME 14 Dec 2026 · 100.00 · 0%',
-    shortLabel: 'CME 14 Dec · 0%',
+    label: 'CME gap 14 Dec, 100.00, 0% filled',
+    shortLabel: 'CME gap 14 Dec, 0% filled',
     approximate: false,
     ...over,
   }
@@ -29,7 +29,6 @@ function band(over: Partial<Band> = {}): Band {
 // What the primitive stored, for assertions.
 interface Internals {
   rectCount: number
-  labelCount: number
   fades: Map<string, number>
   rects: { band: Band; x1: number; x2: number; top: number; bottom: number }[]
 }
@@ -163,28 +162,6 @@ describe('GapBandPrimitive', () => {
     expect(placed.x2 - placed.x1).toBeCloseTo(40, 0)
   })
 
-  it('uses the short label when the full one does not fit, then the right edge', () => {
-    const labelOf = (p: GapBandPrimitive) =>
-      (inside(p) as unknown as { labels: { text: string; x: number; w: number }[] }).labels[0]!
-    // 800 px for 100 bars: the band starts at bar 10 (x 80). The full label is about 230 px.
-    const room = attach()
-    room.p.setBands([band()])
-    room.p.updateAllViews()
-    expect(labelOf(room.p).text).toBe('CME 14 Dec 2026 · 100.00 · 0%')
-    // A band that starts at bar 95 (x 760): neither fits to its right; the short one sits at the edge.
-    const tight = attach()
-    tight.p.setBands([band({ from: (95 * 3600) as UTCTimestamp })])
-    tight.p.updateAllViews()
-    const l = labelOf(tight.p)
-    expect(l.text).toBe('CME 14 Dec · 0%')
-    expect(l.x + l.w).toBeLessThanOrEqual(800 - 6 + 0.001)
-    // Starts at bar 60 (x 480): the full one does not fit (480 + 6 + 230 < 794 does), so it does.
-    const mid = attach()
-    mid.p.setBands([band({ from: (75 * 3600) as UTCTimestamp })])
-    mid.p.updateAllViews()
-    expect(labelOf(mid.p).text).toBe('CME 14 Dec · 0%')
-  })
-
   it('always draws the selected band, even zoomed out where FVGs are hidden', () => {
     const { p } = attach(FVG_LOOK, { range: { from: 0, to: 800 } })
     p.setBands([band({ id: 'fvg:1', gapId: 1 }), band({ id: 'fvg:2', gapId: 2 })])
@@ -207,16 +184,12 @@ describe('GapBandPrimitive', () => {
     expect(inside(p).rectCount).toBe(1)
   })
 
-  it('hit-tests the label first, then the band', () => {
+  it('hit-tests the band', () => {
     const { p } = attach()
     p.setBands([band()])
     p.updateAllViews()
     const r = inside(p).rects[0]!
-    // A point in the band, away from the label at its target edge.
-    const hit = p.hitTest(r.x2 - 5, r.top + 1)
-    expect(hit).toMatchObject({ externalId: 'gap:1', zOrder: 'bottom' })
-    const onLabel = p.hitTest(r.x1 + 10, r.bottom - 8)
-    expect(onLabel).toMatchObject({ externalId: 'gap:1', zOrder: 'top', hitTestPriority: 1 })
+    expect(p.hitTest(r.x2 - 5, r.top + 1)).toMatchObject({ externalId: 'gap:1', zOrder: 'bottom' })
     expect(p.hitTest(-50, -50)).toBeNull()
   })
 
@@ -235,30 +208,10 @@ describe('GapBandPrimitive', () => {
     expect(p.paneViews()).toBe(p.paneViews())
     expect(p.paneViews().map((v) => v.zOrder())).toEqual(['bottom', 'top'])
   })
-
-  it('drops labels that would overlap, keeping the open band over a filled one', () => {
-    const { p } = attach()
-    p.setBands([
-      band({ id: 'gap:1', gapId: 1 }),
-      band({
-        id: 'gap:2',
-        gapId: 2,
-        status: 'filled',
-        style: 'filled',
-        to: (60 * 3600) as UTCTimestamp,
-      }),
-    ])
-    p.updateAllViews()
-    const placed = (p as unknown as { labels: { band: Band }[]; labelCount: number }).labels.slice(
-      0,
-      inside(p).labelCount,
-    )
-    expect(placed.map((l) => l.band.id)).toEqual(['gap:1'])
-  })
 })
 
 describe('GapBandPrimitive under a finger', () => {
-  it('reaches a band and its label 16 px off and no further', () => {
+  it('reaches a band 16 px off and no further', () => {
     const { p } = attach()
     p.setBands([band()])
     p.updateAllViews()
@@ -268,26 +221,5 @@ describe('GapBandPrimitive under a finger', () => {
     expect(at(x, rect.top)).toMatchObject({ externalId: 'gap:1', distance: 0 })
     expect(at(x, rect.top - 16)?.externalId).toBe('gap:1')
     expect(at(x, rect.top - 17)).toBeNull()
-    const label = (p as unknown as { labels: { x: number; y: number; h: number }[] }).labels[0]!
-    const under = at(label.x + 1, label.y)
-    expect(under).toMatchObject({ zOrder: 'top', distance: 0 })
-    // Left of the label and of the band, which both begin further right.
-    const left = Math.min(label.x, rect.x1)
-    expect(at(left - 16, label.y)?.externalId).toBe('gap:1')
-    expect(at(left - 17, label.y)).toBeNull()
-    expect(at(label.x - 6, label.y - label.h)).not.toBeNull()
-  })
-
-  it('reaches a label that stands outside its band', () => {
-    const { p } = attach()
-    // Too low for its label: it sits under the band.
-    p.setBands([band({ low: 100, high: 110 })])
-    p.updateAllViews()
-    const rect = inside(p).rects[0]!
-    const label = (p as unknown as { labels: { x: number; y: number; h: number }[] }).labels[0]!
-    const bottom = label.y + label.h / 2
-    expect(bottom).toBeGreaterThan(rect.bottom)
-    expect(p.hitTest(label.x + 1, bottom + 16, 16)?.externalId).toBe('gap:1')
-    expect(p.hitTest(label.x + 1, bottom + 17, 16)).toBeNull()
   })
 })

@@ -4,21 +4,27 @@ import { CLICK_ORDER, nearest, useClickTarget, type TouchHit } from '@/features/
 import { ZoneOverlay } from '@/features/chart/overlays/ZoneOverlay'
 import { ZonePrimitive } from '@/features/chart/overlays/ZonePrimitive'
 import {
-  usePriceTags,
+  useLevels,
   useReadoutSlot,
   useSeriesPrimitive,
   useChart,
+  useSpots,
   useSummaryLine,
 } from '@/features/chart/overlays/hooks'
+import { useMarks, type MarkSource } from '@/features/chart/overlays/marks'
 import {
   buildDrawing,
+  describeObject,
+  invalidationSide,
   liveEnds,
   nearestTarget,
   parseObjectId,
   summarySentence,
 } from '@/features/scenarios/chart/drawing'
+import { countSpots } from '@/features/scenarios/chart/spots'
 import { hasLevel } from '@/features/scenarios/format'
-import { ScenarioHoverCard } from '@/features/scenarios/chart/ScenarioHoverCard'
+import { invalidLabel, type TermKey } from '@/features/help/terms'
+import type { Logical } from 'lightweight-charts'
 import { WavePrimitive } from '@/features/scenarios/chart/WavePrimitive'
 import type { Scenario } from '@/lib/contract'
 import { useUi } from '@/stores/ui'
@@ -31,9 +37,19 @@ interface ScenarioLayerProps {
   total?: number
 }
 
+/** Whose explanation the card of a part shows. */
+const termOf = (part: string): TermKey =>
+  part === 'line'
+    ? 'wave-count'
+    : part === 'inv'
+      ? 'invalid'
+      : part[0] === 'w'
+        ? 'wave-number'
+        : 'target'
+
 /**
- * The wave counts as a chart overlay (#21): lines, pills, the invalidation line, target bands, axis
- * tags, readout levels, the screen-reader sentence and click and hover handling. Render it as a
+ * The wave counts as a chart overlay (#21): lines, wave numbers, the invalidation level, target
+ * bands, readout levels, the screen-reader sentence and click and hover handling. Render it as a
  * child of the chart (ChartView's `overlays`).
  */
 export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps) {
@@ -50,11 +66,10 @@ export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps)
     primitive.setDrawing(drawing)
   }, [primitive, drawing])
 
-  // The live end of the wave in progress and the reference price follow the newest bar.
+  // The live end of the wave in progress follows the newest bar.
   useEffect(() => {
     const sync = () => {
       primitive.setLiveEnds(liveEnds(drawing, (t, side) => controller.extremeSince(t, side)))
-      primitive.setReference(controller.lastClose)
     }
     sync()
     let latest = store.getState().latest?.bar
@@ -71,6 +86,7 @@ export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps)
     order: CLICK_ORDER.scenarios,
     touchHit: (x, y, reach) =>
       nearest([
+        controller.labels.hitTest(x, y, 'scenarios', reach),
         primitive.hitTest(x, y, reach) as TouchHit | null,
         zones.hitTest(x, y, reach) as TouchHit | null,
       ]),
@@ -80,19 +96,64 @@ export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps)
     },
   })
 
-  usePriceTags('scenarios', drawing.tags)
+  // The label layout asks for the places whenever the view changes.
+  const spots = useMemo(
+    () =>
+      countSpots(drawing, {
+        at: (time, price) => {
+          const logical = controller.timeToLogical(time)
+          const x = logical === null ? null : controller.logicalToX(logical as Logical)
+          const y = controller.candles.priceToCoordinate(price)
+          const { width, height } = controller.chart.paneSize(0)
+          return x === null || y === null || x < 0 || x > width || y < 0 || y > height
+            ? null
+            : { x, y }
+        },
+        end: (id) => primitive.liveEnd(id),
+      }),
+    [drawing, controller, primitive],
+  )
+  useLevels('scenarios', drawing.levels)
+  useSpots('scenarios', spots)
+
+  const source = useMemo<MarkSource>(
+    () => ({
+      group: 'Wave count',
+      opens: () => true,
+      card: (id) => {
+        const hit = parseObjectId(id)
+        const card = hit && describeObject(id, shown, decimals, controller.lastClose)
+        if (!hit || !card) return null
+        const [name, ...lines] = card
+        return { name: name!, term: termOf(hit.part), lines }
+      },
+      list: () => [
+        ...drawing.levels,
+        ...drawing.counts.flatMap((c) =>
+          c.highlighted
+            ? c.points.map((p) => ({ id: p.id, price: p.price }))
+            : [{ id: `scn|${c.id}|line`, price: c.points.at(-1)?.price ?? null }],
+        ),
+      ],
+      select: (id) => {
+        const hit = parseObjectId(id)
+        if (hit) useUi.getState().select({ kind: 'scenario', id: hit.scenarioId })
+      },
+    }),
+    [drawing, shown, decimals, controller],
+  )
+  useMarks('scenarios', source)
+
   useReadoutSlot('invalidation', () =>
     highlighted && hasLevel(highlighted.invalidation.price)
-      ? { price: highlighted.invalidation.price, label: 'Inv' }
+      ? {
+          price: highlighted.invalidation.price,
+          label: invalidLabel(invalidationSide(highlighted)),
+        }
       : null,
   )
   useReadoutSlot('target', (ref) => (highlighted ? nearestTarget(highlighted, ref) : null))
   useSummaryLine('scenarios', summarySentence(highlighted, total ?? shown.length, decimals))
 
-  return (
-    <>
-      <ZoneOverlay zones={drawing.zones} primitive={zones} />
-      <ScenarioHoverCard shown={shown} />
-    </>
-  )
+  return <ZoneOverlay zones={drawing.zones} primitive={zones} />
 }
