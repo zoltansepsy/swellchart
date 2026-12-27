@@ -282,6 +282,9 @@ describe('words for figures', () => {
     expect(awayText(0.001, 1)).toBe('0.0% from the last close')
     expect(awayRangeText(-1.59, -1.05, 2)).toBe('1.59% to 1.05% below the last close')
     expect(awayRangeText(-0.5, 0.3, 1)).toBe('0.5% below to 0.3% above the last close')
+    expect(awayRangeText(0, 1.2, 2)).toBe('0.00% to 1.20% above the last close')
+    expect(awayRangeText(-1.2, 0, 2)).toBe('1.20% to 0.00% below the last close')
+    expect(awayRangeText(0, 0.001, 2)).toBe('0.00% from the last close')
   })
 
   it.each([

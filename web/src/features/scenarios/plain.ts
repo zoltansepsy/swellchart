@@ -224,9 +224,14 @@ export function awayRangeText(low: number, high: number, decimals: number): stri
   const b = awayText(high, decimals)
   const way = (t: string) => t.split(' ')[1]!
   const size = (t: string) => t.split(' ')[0]!
-  return way(a) === way(b) && way(a) !== 'from'
-    ? `${size(a)} to ${b}`
-    : `${a.replace(' the last close', '')} to ${b}`
+  // "from": an edge that rounds to the last close itself takes the side of the other edge.
+  const side = way(a) === 'from' ? way(b) : way(a)
+  const other = way(b) === 'from' ? side : way(b)
+  return side === other && side !== 'from'
+    ? `${size(a)} to ${size(b)} ${side} the last close`
+    : side === 'from'
+      ? a
+      : `${a.replace(' the last close', '')} to ${b}`
 }
 
 /**
