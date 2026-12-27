@@ -109,14 +109,15 @@ export function Hint({ term, live, children, name, bare, flow, className }: Hint
   return (
     <span
       ref={wrap}
-      // In running text the room for the ? is padding, which wraps together with the last word.
-      className={cn(flow ? 'pr-[18px]' : 'inline-flex items-center gap-1', className)}
+      className={cn(!flow && 'inline-flex items-center gap-1', className)}
       onPointerEnter={enter}
       onPointerLeave={leave}
       onPointerDown={stop}
     >
       {!bare && (
-        <span>
+        // In running text the room for the ? is the label's own padding, so that no line can break
+        // between the last word and it.
+        <span className={flow ? 'pr-[18px]' : undefined}>
           <Said>{children ?? label(term)}</Said>
         </span>
       )}
@@ -135,7 +136,7 @@ export function Hint({ term, live, children, name, bare, flow, className }: Hint
         }}
         className={cn(
           // Without a place of its own it stands where the text ends.
-          flow ? 'absolute mt-px ml-1' : 'relative',
+          flow ? 'absolute mt-px -ml-3.5' : 'relative',
           'inline-flex size-3.5 shrink-0 cursor-help items-center justify-center rounded-full text-muted-foreground outline-none before:absolute before:-inset-1.5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:text-foreground pointer-coarse:before:-inset-[15px]',
         )}
       >
