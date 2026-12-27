@@ -3,9 +3,10 @@
  * Pure functions; the list, the details and the rows above the chart share them. The words say
  * what the app reads, never what price is going to do.
  */
+import { label } from '@/features/help/terms'
 import { hasLevel, inProgressIndex } from '@/features/scenarios/format'
 import { formatBasis } from '@/features/scenarios/notation'
-import type { Degree, Scenario } from '@/lib/contract'
+import type { CalibratedLikelihood, Degree, Scenario } from '@/lib/contract'
 import { formatPct, formatPrice } from '@/lib/format'
 
 export type Side = 'below' | 'above'
@@ -220,3 +221,7 @@ export function basisWords(basis: string, degree: Degree | null): string {
   const what = label === 'Correction' ? 'The correction' : `Wave ${label}`
   return `${what} as ${ratio} times ${name(ref)}`
 }
+
+/** What a measured figure was counted on. */
+export const calibratedName = (f: CalibratedLikelihood) =>
+  f.basis === 'counts' ? label('calibrated') : 'Measured on past plans'

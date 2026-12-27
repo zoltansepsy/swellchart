@@ -14,7 +14,8 @@ Newest first. Each entry says what was decided, why, and what would change it.
   would replace the copy.
 - **Distances say “the last close”, not “the price”:** they are measured from the last candle the app has loaded.
 - **The list opens all counts, as the Pro view does;** “Hide the other counts” leaves the five on the chart.
-- **Two names are still old where other work is under way** (the chart's canvas and old legend). The text check now
+- **Old names are left where other changes are under way** (the chart's canvas and old legend, plans, road maps; the
+  colour tokens keep their code names). The text check now
   fails on “Scenario”, “Inv” and “T1” in every story but those listed in `web/visual/text/old-words.ts`.
 
 ## 2026-12-26 · A check for texts that touch and numbers without a name (#132)

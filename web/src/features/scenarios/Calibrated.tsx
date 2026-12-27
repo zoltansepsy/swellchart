@@ -2,16 +2,12 @@
  * The measured figure beside a share of the ranking, always with its sample size. It is shown only
  * while the API sends one (a valid calibration).
  */
-import { label } from '@/features/help/terms'
+import { calibratedName } from '@/features/scenarios/plain'
 import type { CalibratedLikelihood } from '@/lib/contract'
 
 const percent = (v: number) => Math.round(v * 100)
 const list = (items: readonly string[]) =>
   items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
-
-/** What the figure was counted on. */
-export const calibratedName = (f: CalibratedLikelihood) =>
-  f.basis === 'counts' ? label('calibrated') : 'Measured on past plans'
 
 /** "Measured on past counts: 43% (214 cases)" */
 export function CalibratedShort({ figure }: { figure: CalibratedLikelihood }) {

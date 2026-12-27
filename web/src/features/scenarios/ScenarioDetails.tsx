@@ -20,12 +20,13 @@ import {
   triggerWord,
 } from '@/features/scenarios/format'
 import { useLastClose } from '@/features/scenarios/lastClose'
-import { calibratedName, CalibratedText } from '@/features/scenarios/Calibrated'
+import { CalibratedText } from '@/features/scenarios/Calibrated'
 import { CountFacts } from '@/features/scenarios/CountFacts'
 import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
 import {
   awayRangeText,
   basisWords,
+  calibratedName,
   detailsLine,
   invalidSide,
   placeText,

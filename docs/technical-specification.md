@@ -516,7 +516,7 @@ One word per thing, in every view and on every screen (#132). `features/help/ter
 
 ### Wave counts in plain words
 
-`features/scenarios/plain.ts` turns a count into words, for the list, the details and the rows above the chart. It says what the app reads and where that is wrong, never what price is going to do.
+`features/scenarios/plain.ts` turns a count into words, for the list and the details, and for the rows above the chart once they are built. It says what the app reads and where that is wrong, never what price is going to do.
 
 | Count | Phrase |
 | --- | --- |
