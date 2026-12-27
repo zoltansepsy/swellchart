@@ -253,7 +253,7 @@ def test_one_failing_product_does_not_stop_the_others(caplog: pytest.LogCaptureF
 
 
 def test_the_products_in_poll_order() -> None:
-    assert [p.root for p in CME_PRODUCTS] == ["BTC", "ES", "NQ", "GC", "CL"]
+    assert [p.root for p in CME_PRODUCTS] == ["BTC", "ES", "NQ", "GC", "CL", "ETH"]
     assert isinstance(CME_PRODUCTS[0], CmeProduct)
 
 

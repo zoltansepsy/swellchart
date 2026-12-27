@@ -118,6 +118,8 @@ refuses any other `--end` (`--any-end` overrides this). The archive needs `SUPAB
 ```sh
 cd backend
 uv run swellchart-data check ETHUSDT@binance-spot ETHUSDT@bybit-perp
+# Wait until the worker has stored its first live bars: both must show a latest bar of today.
+uv run swellchart-data status ETHUSDT@binance-spot ETHUSDT@bybit-perp
 uv run swellchart-archive status          # note "database: N MB"
 (set -e   # a failed step stops everything, the last stage included
 for end in 2018-01-01 2018-07-02 2018-12-31 2019-07-01 2019-12-30 2020-06-29 \
@@ -914,7 +916,7 @@ writes columns the migration adds.
 ## CME futures (Databento)
 
 With `DATABENTO_API_KEY` set, the worker also polls Databento's historical API every 15 minutes (at :02,
-:17, :32 and :47 UTC) for the active products (`data.cme_products`, default BTC; also ES, NQ, GC and CL;
+:17, :32 and :47 UTC) for the active products (`data.cme_products`, default BTC; also ES, ETH, NQ, GC and CL;
 `GLBX.MDP3`, `ohlcv-1m`), stores and resamples the new minutes and sends each closed 15m to 1w bar of the continuous series through the same dispatcher as the
 crypto feeds. Without a key the worker logs "CME polling off" and `swellchart-data cme` refuses to run
 (except `status`).
@@ -933,7 +935,8 @@ What is stored, from 2017-12-01 (BTC from 2017-12-17):
 - `ESZ2026@cme-future`, ...: each contract's own 1m series while it is the front month or the next one
   (`ROOT.v.0` and `ROOT.v.1`), as unwatched instruments listed in `futures_contract`.
 - MBT's front month fills the minutes BTC lacks, under the BTC contract of the same expiry, with zero
-  volume. Each filled minute is in `candle_fill`; MBT itself is never stored.
+  volume, and MET does the same for ETH (ether). Each filled minute is in `candle_fill`; MBT and MET
+  themselves are never stored, and neither can be named as a product.
 - Every data request is estimated first (`metadata.get_cost`, free) and logged in `databento_cost`.
   A backfill run refuses to start, or stops, above `data.cme_backfill_budget_usd` ($25) unless
   `--max-cost` raises it; live polls stop for the month above `data.cme_live_monthly_budget_usd` ($10).
@@ -944,11 +947,16 @@ cd backend
 uv run swellchart-data cme check                       # costs cents: tick sizes and multipliers, latest bars
 uv run swellchart-data cme check ES@cme-continuous     # the same for a named product
 uv run swellchart-data cme backfill --estimate         # free: the cost per product and in total
-uv run swellchart-data cme backfill --max-cost 60      # resumes where it stopped; one UTC week per step
-uv run swellchart-data cme backfill --max-total 40     # never above $40 over all backfill runs ever
-uv run swellchart-data cme backfill ES@cme-continuous --start 2026-01-01 [--restart]
+uv run swellchart-data cme backfill KEY --max-cost 60  # resumes where it stopped; one UTC week per step
+uv run swellchart-data cme backfill KEY --max-total 40 # never above $40 over all backfill runs ever
+uv run swellchart-data cme backfill KEY --start 2026-01-01 [--restart]   # --restart buys again
 uv run swellchart-data cme status                      # no network
 ```
+
+**Never run `cme backfill` for BTC or ES again**, and so never without a KEY once they are active: their
+histories are bought, the live poll does not move a backfill's progress, and a new run would buy every
+polled day a second time. The one exception is the gap after a restore from a backup
+([runbook](docs/runbook.md)).
 
 With no KEY, `backfill` and `check` take the active products; a named product may be inactive.
 Exit codes: 1 Databento or data failure, 2 usage or no key, 3 over the budget.
@@ -1038,9 +1046,62 @@ Bitcoin's spike check reads Binance's and Bybit's minutes from Postgres. The cry
 archived before the CME history, so CME minutes older than 90 days are **not** spike-checked against the
 crypto peers. This is an accepted choice.
 
-**Another product later** (no code change, and only after the owner approved its cost): `cme check
-ES@cme-continuous`, `cme backfill ES@cme-continuous --estimate`, the same loop with that key, `gaps history`
-and `gaps fills` for it, then add `ES` to Settings › Analysis settings › Data › Active products and restart the worker.
+### Buying the ether history
+
+`ETH@cme-continuous` (with MET, which fills its gaps) needs no code change, only the owner's approval of
+its cost: about **$8.92** on 2026-12-27. The history starts on 2021-02-07 (MET's on 2021-12-05). Load the
+[ether spot and perpetual history](#ether-spot-and-perpetual) first: ether's gaps and spike check read it.
+Always name the key, never use `--restart`, and run no other backfill or deployment at the same time.
+
+1. Apply migration `20261227000400`, restart the worker and redeploy the backtest service. If Settings
+   has a stored list of "Gap markets", add `ETH` to it (without it `gaps history` skips ether). Spike
+   peers need no change: stored ones merge with the defaults key by key.
+2. In a local shell set up as for Bitcoin (step 2 above):
+
+   ```sh
+   cd backend
+   uv run swellchart-archive status                                   # note "database: N MB"
+   uv run swellchart-data cme check ETH@cme-continuous                # cents; stop on MISMATCH
+   uv run swellchart-data cme backfill ETH@cme-continuous --estimate  # free
+   ```
+
+   **Above $10: stop and ask the owner.** `cme check` must say OK for tick 0.5 and multiplier 50.
+3. Buy and store it in parts. `--max-total` counts everything backfills ever spent: $41 is Bitcoin's $14.80,
+   S&P 500's $15.85 and ether's $8.92, with about $1.50 to spare. If "spent so far" says otherwise, use it
+   plus the fresh estimate plus about $1.50, after the owner agreed.
+
+   ```sh
+   (set -e
+   for end in 2021-12-27 2022-12-26 2023-12-25 2024-12-30 2025-12-29; do
+     uv run swellchart-data cme backfill ETH@cme-continuous --end "$end" --max-cost 3 --max-total 41
+     uv run swellchart-archive run --after-backfill
+   done
+   uv run swellchart-data cme backfill ETH@cme-continuous --max-cost 3 --max-total 41
+   uv run swellchart-archive run --after-backfill)
+   ```
+
+   Loading 2021 logs "definition has tick_size 0.25": CME raised the step to 0.50 on 2021-12-06. This is
+   expected and the load goes on. Resume and exit codes are as for Bitcoin (step 4 above).
+4. The gaps:
+
+   ```sh
+   uv run swellchart-data gaps history ETH@cme-continuous --dry-run   # calendar against the data
+   uv run swellchart-data gaps history ETH@cme-continuous
+   uv run swellchart-data gaps fills ETH@cme-continuous
+   uv run swellchart-archive verify
+   ```
+
+5. **Within 3 days** of the last part (the poll catches up 3 days at most): add `ETH` to Settings ›
+   Analysis settings › Data › Active products, keeping the ones there, and restart the worker.
+6. Check `cme status` (`ETH@cme-continuous`: `feed live, data about 8 h late`), then run `gaps history`
+   and `gaps fills` once more (free). **Do not run the loop of step 3 again.**
+
+To stop paying for ether, take `ETH` out of Active products and restart the worker. The bars stay. Do
+this **before** any rollback to a version without ether: the older code refuses the stored settings as a
+whole while `ETH` is among the active products.
+
+**Another product later** (NQ, GC, CL): the same steps with its key, after the owner approved its cost.
+
 **Switching to a plan with recent data:** nothing to change; set "Longest normal delay" to 1.
 
 ## 1m archive
@@ -1078,7 +1139,7 @@ month it could not finish.
 ## Session gaps (CME)
 
 The worker finds CME's session breaks and gaps after every CME poll: it rescans the last 7 days of each
-profiled series in `gaps.markets` (BTC, ES, NQ, GC, CL), stores `session_break` and `gap` rows (and a
+profiled series in `gaps.markets` (BTC, ES, NQ, GC, CL, ETH), stores `session_break` and `gap` rows (and a
 `gap` event for each new, revised or removed gap, primary or minor) and rebuilds the `1d_session`
 bars. The
 schedules (session profiles, weekly windows and CME holidays 2017 to 2027) are in the
@@ -1124,7 +1185,8 @@ loads the 14 seed levels as `source = 'seed'` rows (idempotent); the reconciliat
 with the computed BTC session gaps of the same week and works before `gaps seed` has run. The API:
 
 - `GET /gaps`: the ledger, newest first, with filters, size, age, distance from the price and, for BTC
-  CME levels, an approximate spot equivalent;
+  and ETH CME levels, an approximate spot equivalent. Without `instrument` and `id`, only the watched
+  markets, as for the statistics without `instrument`;
 - `GET /gaps/stats`: the fill statistics (`group_by`, filters, `curve=true` for the survival curve);
 - `GET /gaps/reconciliation`: the seed list against the computed gaps, each level matched, explained or
   unmatched with a reason.

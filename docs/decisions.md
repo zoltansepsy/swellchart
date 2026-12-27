@@ -21,6 +21,18 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Tree News connected** is its state when the move was found; a short break before that, which the list of recent
   items covers, is not told apart.
 
+## 2026-12-27 · CME ether futures, ready to load and hidden (#142)
+
+- **`ETH@cme-continuous` (50 ether) with `MET@cme-continuous` (0.1 ether) as its filler,** both on the
+  `cme-crypto` session, both `watched = false`. Nothing is requested from Databento until ETH is bought by
+  hand and added to the active products. History from 2021-02-07; MET from 2021-12-05.
+- **One price step, today's 0.50.** CME raised it from 0.25 on 2021-12-06 (notice SER-8875, read from search
+  results: CME's pages refused automated requests; `cme check` is the proof). The 2021 contracts log a
+  definition mismatch and load; their .25 and .75 prices are stored exactly and shown rounded.
+- **ETH is last in the product order,** so a run over the active products treats the others as before.
+- **Ether gaps get a spot price from Binance's ether spot,** a constant and not a setting: nothing is counted
+  or planned on it. `ETH` joins the default gap markets; a stored list replaces the default.
+
 ## 2026-12-27 · Ether spot and perpetual, candles only and hidden (#142)
 
 - **Two feeds, `ETHUSDT@binance-spot` and `ETHUSDT@bybit-perp`,** tick 0.01 (checked against both venues'

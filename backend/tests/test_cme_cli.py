@@ -293,7 +293,7 @@ def test_status_needs_no_client(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(deps, "status") == 0
     out = capsys.readouterr().out
     lines = out.splitlines()
-    assert len(lines) == 6
+    assert len(lines) == 7
     assert lines[0].startswith("BTC@cme-continuous; no backfill yet; no bars")
     assert "minutes filled from MBT" in lines[0]
     assert lines[-1].startswith("estimated Databento cost since 2026-12-01")

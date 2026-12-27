@@ -61,7 +61,7 @@ def test_shared_analysis_defaults_match_the_spec() -> None:
     assert s.waves.price_scale[Degree.INTERMEDIATE] == "linear"
     assert s.gaps.min_session_gap_pct == 0.002
     assert s.gaps.min_maintenance_gap_pct == 0.0015
-    assert s.gaps.markets == ["BTC", "ES", "NQ", "GC", "CL"]
+    assert s.gaps.markets == ["BTC", "ES", "NQ", "GC", "CL", "ETH"]
     assert s.data.timeframes == [
         Timeframe.W1,
         Timeframe.D1,

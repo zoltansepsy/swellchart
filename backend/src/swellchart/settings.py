@@ -196,7 +196,7 @@ class WaveSettings(_Section):
 
 
 class GapSettings(_Section):
-    markets: list[str] = Field(default_factory=lambda: ["BTC", "ES", "NQ", "GC", "CL"])
+    markets: list[str] = Field(default_factory=lambda: ["BTC", "ES", "NQ", "GC", "CL", "ETH"])
     min_session_gap_pct: float = Field(default=0.002, ge=0)  # calibrate against the seed list
     min_maintenance_gap_pct: float = Field(default=0.0015, ge=0)  # calibrate
     min_fvg_atr_multiple: float = Field(default=0.25, ge=0)
@@ -325,7 +325,7 @@ INTERFACE_ONLY: dict[str, set[str]] = {"display": {"view", "seen"}}
 
 
 # The CME products the app knows (`swellchart.data.cme.CME_PRODUCTS`; a test keeps them equal).
-CmeRoot = Literal["BTC", "ES", "NQ", "GC", "CL"]
+CmeRoot = Literal["BTC", "ES", "NQ", "GC", "CL", "ETH"]
 
 
 class DataSettings(_Section):
@@ -362,6 +362,7 @@ class DataSettings(_Section):
             "ETHUSDT@binance-spot": ["ETHUSDT@bybit-perp"],
             "ETHUSDT@bybit-perp": ["ETHUSDT@binance-spot"],
             "BTC@cme-continuous": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"],
+            "ETH@cme-continuous": ["ETHUSDT@binance-spot", "ETHUSDT@bybit-perp"],
         }
     )
     # Liquid instruments, where a missing minute is a hole (re-fetched once, then recorded).

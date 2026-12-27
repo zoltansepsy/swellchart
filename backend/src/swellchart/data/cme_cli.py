@@ -31,7 +31,7 @@ import polars as pl
 from swellchart.data.archive import ArchiveError
 from swellchart.data.backfill import ProgressStore
 from swellchart.data.cme import (
-    CME_MBT,
+    CME_FILLERS,
     CME_PRODUCTS,
     CmeProduct,
     ContractInfo,
@@ -190,7 +190,10 @@ def run_cme(args: argparse.Namespace, deps: CmeCliDeps) -> int:
         products = [product_for(k) for k in keys] or None
     except KeyError:
         bad = next(k for k in keys if k not in {p.key for p in CME_PRODUCTS})
-        extra = ": MBT is only a fill-in source for BTC" if bad == CME_MBT.key else ""
+        filled = CME_FILLERS.get(bad)
+        extra = (
+            f": {bad.split('@')[0]} is only a fill-in source for {filled.root}" if filled else ""
+        )
         print(f"swellchart-data: no CME product {bad}{extra}", file=sys.stderr)
         return 2
     try:
