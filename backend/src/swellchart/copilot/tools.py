@@ -239,9 +239,10 @@ TOOL_PARAMS: list[dict[str, Any]] = [
     _tool(
         "list_gaps",
         "Gaps of one instrument, newest first, at most 50, with zone, fill target, fill state, "
-        "age and distance from the latest price. CME session gaps are on BTC@cme-continuous and "
-        "ES@cme-continuous; fair value gaps and maintenance gaps are on the spot and perpetual "
-        "instruments. status defaults to unfilled (open or partially filled)." + _LATE,
+        "age and distance from the latest price. CME session gaps are on BTC@cme-continuous, "
+        "ETH@cme-continuous and ES@cme-continuous; fair value gaps and maintenance gaps are on "
+        "the spot and perpetual instruments. status defaults to unfilled (open or partially "
+        "filled)." + _LATE,
         {"instrument": _STRING, "status": _enum("open", "partial", "filled", "unfilled")},
         ["instrument"],
     ),

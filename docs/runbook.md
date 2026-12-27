@@ -343,7 +343,9 @@ In this order:
    `swellchart-data backfill --restart`. The restored progress rows say the history is already
    there, so `--restart` matters. CME bars came back with the restore; only what is newer than the
    backup has to be bought, which costs money (ask the owner first):
-   `swellchart-data cme backfill BTC@cme-continuous --start <day of the backup> --max-cost 1`.
+   `swellchart-data cme backfill BTC@cme-continuous --start <day of the backup> --max-cost 1`,
+   and the same for every other active product (`ES@cme-continuous`, `ETH@cme-continuous`). This is the
+   only time a bought history is backfilled again; name the key and `--start` every time.
 
 The restore script and the archive commands were tried locally. Nothing after them (deploy,
 backfill, a worker on restored data) has been rehearsed.
