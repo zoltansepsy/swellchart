@@ -103,6 +103,14 @@ describe('ScenarioDetails', () => {
     ).toBeTruthy()
   })
 
+  it('does not call a wave of an ended count "in progress"', async () => {
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureTerminal(s, 'invalidated')))
+    await userEvent.click(await screen.findByRole('button', { name: /^Each wave/ }))
+    const waves = screen.getByRole('list', { name: 'Waves' })
+    expect(waves).toHaveTextContent('not finished when the count ended')
+    expect(waves).not.toHaveTextContent('in progress')
+  })
+
   it('says nothing about proof for a superseded count', async () => {
     view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureTerminal(s, 'superseded')))
     expect(await screen.findByText('Not ranked any more')).toBeInTheDocument()

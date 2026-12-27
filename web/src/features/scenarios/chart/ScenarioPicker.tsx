@@ -156,12 +156,12 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
               size="icon-xs"
               variant="ghost"
               aria-label="About the bars, and Whole count"
-              className="shrink-0 sm:hidden"
+              className="size-10 shrink-0 sm:hidden"
             >
               <Info aria-hidden />
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="flex w-56 flex-col gap-1.5 p-2 text-xs">
+          <PopoverContent className="flex w-56 flex-col gap-3 p-2 text-xs">
             Relative likelihood among current counts, not a probability.
             {highlighted?.calibrated && <CalibratedText figure={highlighted.calibrated} />}
             {highlighted && (
@@ -169,6 +169,7 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
                 <Button
                   size="xs"
                   variant="outline"
+                  className="h-10"
                   onClick={() => {
                     setAboutOpen(false)
                     useWholeCount.getState().show(highlighted)

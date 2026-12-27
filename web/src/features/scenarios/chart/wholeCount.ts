@@ -11,6 +11,8 @@ interface WholeCount {
   done: boolean
   /** The log scale is on for this view only; the user's own setting is not touched. */
   logScale: boolean
+  /** Older pages are being loaded for the request: the chart's own loading line gives way. */
+  loading: boolean
   show: (scenario: Scenario) => void
   clear: () => void
 }
@@ -21,8 +23,10 @@ export const useWholeCount = create<WholeCount>()((set) => ({
   request: null,
   done: false,
   logScale: false,
-  show: (scenario) => set({ request: { scenario, id: ++presses }, done: false, logScale: false }),
-  clear: () => set({ request: null, done: false, logScale: false }),
+  loading: false,
+  show: (scenario) =>
+    set({ request: { scenario, id: ++presses }, done: false, logScale: false, loading: false }),
+  clear: () => set({ request: null, done: false, logScale: false, loading: false }),
 }))
 
 /** When the count's first wave begins, in seconds; null for a count without points. */

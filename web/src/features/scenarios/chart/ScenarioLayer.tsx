@@ -98,7 +98,8 @@ export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps)
   })
 
   // Asked for as a whole, every wave of the count has to be named.
-  const whole = useWholeCount((s) => s.request !== null && s.done)
+  const id = highlighted?.scenario_id
+  const whole = useWholeCount((s) => s.done && s.request?.scenario.scenario_id === id)
   // The label layout asks for the places whenever the view changes.
   const spots = useMemo(
     () =>

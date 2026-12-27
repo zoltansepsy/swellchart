@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ChartView } from '@/features/chart/ChartView'
 import type { CandlesState } from '@/features/chart/useCandles'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { createLiveTailStore } from '@/features/prices/liveTail'
 import { fixtureBars } from '@/test/candles'
 import { instruments } from '@/test/fixtures'
@@ -83,6 +84,13 @@ describe('ChartView', () => {
   it('shows the loading-older chip', () => {
     view(candles({ loadingOlder: true }))
     expect(screen.getByText('Loading older bars…')).toBeInTheDocument()
+  })
+
+  it('shows one loading message while "Whole count" loads older prices', () => {
+    useWholeCount.setState({ loading: true })
+    view(candles({ loadingOlder: true }))
+    expect(screen.queryByText('Loading older bars…')).not.toBeInTheDocument()
+    useWholeCount.getState().clear()
   })
 
   it('shows the older-error chip, whose button retries', async () => {

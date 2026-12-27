@@ -125,6 +125,7 @@ export class LabelLayer implements ISeriesPrimitive {
   private readonly spotSets = new Map<string, readonly SpotLabel[]>()
   private readonly reservedSets = new Map<string, readonly Box[]>()
   private readonly listeners = new Set<() => void>()
+  private readonly roomListeners = new Set<() => void>()
   private readonly widths = new Map<string, number>()
   private context: CanvasRenderingContext2D | null = null
 
@@ -305,10 +306,17 @@ export class LabelLayer implements ISeriesPrimitive {
     })
   }
 
+  /** Hears every change of `room`. */
+  onRoom(listener: () => void): () => void {
+    this.roomListeners.add(listener)
+    return () => void this.roomListeners.delete(listener)
+  }
+
   /** The chart is going away: nothing may be touched any more. */
   dispose() {
     this.disposed = true
     this.listeners.clear()
+    this.roomListeners.clear()
   }
 
   // ---- layout -----------------------------------------------------------------------------------
@@ -704,6 +712,7 @@ export class LabelLayer implements ISeriesPrimitive {
           },
         })
     }
+    if (moves) for (const listener of this.roomListeners) listener()
     // A scroll to the newest candle that is under way goes on to the new resting place.
     if (moves && going) this.goToNewest(true)
     else if (stays !== null) time.scrollToPosition(stays, false)

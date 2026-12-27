@@ -22,7 +22,6 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A count that cannot fit shows its newest part,** where the levels that matter now are.
 - **On a phone the button is behind the (i):** beside the chips it pushed them away, and on its own line it made the
   legend cover more of the chart's labels.
-=======
 ## 2026-12-27 · The phone chart's text leaves the candles, first step (#132)
 
 - **A phone in portrait shows two lines in the chart's corner:** market, price and change, then the count's

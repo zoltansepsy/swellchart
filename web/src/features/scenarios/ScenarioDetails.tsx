@@ -259,7 +259,11 @@ export function ScenarioDetails({ id }: { id: string }) {
             {s.waves.map((w, i) => (
               <li key={i}>
                 <WaveText text={`wave ${w.label}`} degree={s.degree} capital />
-                {w.confirmed === false ? ' in progress' : ' ended'}
+                {w.confirmed !== false
+                  ? ' ended'
+                  : over
+                    ? ' not finished when the count ended'
+                    : ' in progress'}
                 {w.confirmed !== false && w.end.price != null && ` at ${p(w.end.price)}`}
                 {w.confirmed !== false && w.end.ts && `, ${formatClock(w.end.ts)}`}
               </li>

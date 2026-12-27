@@ -190,6 +190,7 @@ export function ChartScreen() {
             />
           )}
           <WholeCountLayer
+            counts={showScenarios ? scenarios : null}
             olderFailed={candles.olderError !== null && !candles.loadingOlder}
             hasOlder={candles.hasOlder}
             loadingOlder={candles.loadingOlder}

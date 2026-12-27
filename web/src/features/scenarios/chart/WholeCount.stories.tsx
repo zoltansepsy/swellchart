@@ -145,7 +145,12 @@ function WholeCount({
       overlays={
         <>
           <ScenarioLayer shown={[count]} highlighted={count} total={1} />
-          <WholeCountLayer olderFailed={false} hasOlder={false} loadingOlder={false} />
+          <WholeCountLayer
+            counts={picked}
+            olderFailed={false}
+            hasOlder={false}
+            loadingOlder={false}
+          />
           {mine && <PositionLayer instrument={PERP} />}
           {mine && <PlanOverlay plan={planFromBars(bars, tf)} series="perp" revealKey={null} />}
         </>
@@ -190,7 +195,7 @@ const meta = preview.meta({
   title: 'Chart/Whole count',
   component: WholeCountLayer,
   parameters: { layout: 'fullscreen' },
-  args: { olderFailed: false, hasOlder: false, loadingOlder: false },
+  args: { counts: null, olderFailed: false, hasOlder: false, loadingOlder: false },
 })
 
 /** Five waves over 5,000 daily bars, on a log scale. */

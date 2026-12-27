@@ -47,11 +47,30 @@ const controller = {
   loadOlderBars: vi.fn(),
   showSpan: vi.fn(),
   showLatest: vi.fn(),
-  labels: { setReserved: vi.fn(), room: 0 },
+  setFooterTop: vi.fn(),
+  labels: {
+    setReserved: vi.fn(),
+    room: 0,
+    onRoom: (listener: () => void) => {
+      roomHeard = listener
+      return () => {}
+    },
+  },
 }
+let roomHeard = () => {}
+let ranged = () => {}
+let visibleRange = { from: -10_000, to: 10_000 }
 const chart = {
   chartElement: () => canvas,
-  timeScale: () => ({ subscribeSizeChange() {}, unsubscribeSizeChange() {} }),
+  timeScale: () => ({
+    subscribeSizeChange() {},
+    unsubscribeSizeChange() {},
+    subscribeVisibleLogicalRangeChange: (listener: () => void) => {
+      ranged = listener
+    },
+    unsubscribeVisibleLogicalRangeChange() {},
+    getVisibleLogicalRange: () => visibleRange,
+  }),
 }
 vi.mock('@/features/chart/overlays/hooks', () => ({
   useChart: () => ({ chart, controller, store, timeframe: '1d' }),
@@ -74,14 +93,41 @@ beforeEach(() => {
   useWholeCount.getState().clear()
   loaded = all.slice(-1000)
   controller.canLoadOlder = true
+  controller.plotWidth = 1100
+  visibleRange = { from: -10_000, to: 10_000 }
   vi.clearAllMocks()
   document.body.append(host)
 })
 afterEach(() => host.remove())
 
-function Layer({ olderFailed = false, hasOlder = true }) {
-  return <WholeCountLayer olderFailed={olderFailed} hasOlder={hasOlder} loadingOlder={false} />
+type Counts = Parameters<typeof WholeCountLayer>[0]['counts']
+/** The counts as the chart draws them: the one asked for is highlighted, unless said. */
+function Layer({
+  olderFailed = false,
+  hasOlder = true,
+  loadingOlder = false,
+  counts,
+}: {
+  olderFailed?: boolean
+  hasOlder?: boolean
+  loadingOlder?: boolean
+  counts?: Counts
+}) {
+  const asked = useWholeCount((s) => s.request?.scenario)
+  return (
+    <WholeCountLayer
+      counts={
+        counts !== undefined
+          ? counts
+          : { status: 'success', all: asked ? [asked] : [], highlighted: asked ?? null }
+      }
+      olderFailed={olderFailed}
+      hasOlder={hasOlder}
+      loadingOlder={loadingOlder}
+    />
+  )
 }
+const line = () => screen.getByRole('status')
 
 describe('WholeCountLayer', () => {
   it('stops waiting when the last page brings no bars', async () => {
@@ -90,7 +136,7 @@ describe('WholeCountLayer', () => {
     controller.canLoadOlder = false
     view.rerender(<Layer hasOlder={false} />)
     await frame()
-    expect(screen.getByRole('status')).toHaveTextContent('The count starts before what fits here')
+    expect(line()).toHaveTextContent('The count starts before what fits here')
   })
 
   it('shows a count that is loaded, says so and goes back to the former zoom', async () => {
@@ -99,10 +145,10 @@ describe('WholeCountLayer', () => {
     const [from, to] = controller.showSpan.mock.lastCall!
     expect(from).toBeLessThan(500)
     expect(to).toBeGreaterThan(999)
-    expect(screen.getByRole('status')).toHaveTextContent('The whole count')
+    expect(line()).toHaveTextContent('The whole count')
     await userEvent.click(screen.getByRole('button', { name: 'Back to the newest bars' }))
     expect(controller.showLatest).toHaveBeenCalledWith(7)
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(line()).toBeEmptyDOMElement()
   })
 
   it('acts again when the same count is asked for again', async () => {
@@ -117,19 +163,17 @@ describe('WholeCountLayer', () => {
     await ask(countFrom(100))
     expect(controller.loadOlderBars).toHaveBeenCalled()
     expect(controller.showSpan).not.toHaveBeenCalled()
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Loading older prices to show the whole count',
-    )
+    expect(line()).toHaveTextContent('Loading older prices to show the whole count')
     await olderPage()
     expect(controller.showSpan.mock.lastCall![0]).toBeLessThan(100)
-    expect(screen.getByRole('status')).toHaveTextContent('The whole count')
+    expect(line()).toHaveTextContent('The whole count')
   })
 
   it('leaves the line of the failed page to the chart', async () => {
     const view = render(<Layer />)
     await ask(countFrom(100))
     view.rerender(<Layer olderFailed />)
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(line()).toBeEmptyDOMElement()
   })
 
   it('gives up when the user moves the chart while older prices load', async () => {
@@ -138,7 +182,7 @@ describe('WholeCountLayer', () => {
     act(() => void canvas.dispatchEvent(new Event('wheel')))
     await olderPage()
     expect(controller.showSpan).not.toHaveBeenCalled()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(line()).toBeEmptyDOMElement()
   })
 
   it('drops the request when another market is chosen', async () => {
@@ -146,7 +190,7 @@ describe('WholeCountLayer', () => {
     await ask()
     act(() => useUi.setState({ instrument: 'ETHUSDT@binance-spot' }))
     expect(useWholeCount.getState().request).toBeNull()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(line()).toBeEmptyDOMElement()
   })
 
   it('waits for the chart to hold the count’s bars', async () => {
@@ -164,7 +208,7 @@ describe('WholeCountLayer', () => {
     await ask(countFrom(2500, 200, 100_000))
     expect(useWholeCount.getState().logScale).toBe(true)
     expect(useUi.getState().logScale).toBe(false)
-    expect(screen.getByRole('status')).toHaveTextContent('on a log scale')
+    expect(line()).toHaveTextContent('on a log scale')
     await userEvent.click(screen.getByRole('button', { name: 'Use the normal scale' }))
     expect(useWholeCount.getState().logScale).toBe(false)
   })
@@ -180,7 +224,7 @@ describe('WholeCountLayer', () => {
     controller.canLoadOlder = false
     render(<Layer />)
     await ask(countFrom(100))
-    expect(screen.getByRole('status')).toHaveTextContent('The count starts before what fits here')
+    expect(line()).toHaveTextContent('The count starts before what fits here')
   })
 
   it('does not carry out a shown request again when the screen comes back', async () => {
@@ -188,5 +232,117 @@ describe('WholeCountLayer', () => {
     await ask()
     view.unmount()
     expect(useWholeCount.getState().request).toBeNull()
+  })
+
+  it('keeps one empty status element from the start, for a screen reader', () => {
+    render(<Layer />)
+    expect(line()).toBeEmptyDOMElement()
+  })
+
+  it('does not ask for a failed page again until "Try again" has succeeded', async () => {
+    const view = render(<Layer />)
+    await ask(countFrom(100))
+    expect(controller.loadOlderBars).toHaveBeenCalledTimes(1)
+    for (let i = 0; i < 3; i++) {
+      view.rerender(<Layer loadingOlder />)
+      view.rerender(<Layer olderFailed />)
+      await frame()
+    }
+    expect(controller.loadOlderBars).toHaveBeenCalledTimes(1)
+    view.rerender(<Layer loadingOlder />)
+    await frame()
+    await olderPage()
+    view.rerender(<Layer />)
+    await frame()
+    expect(line()).toHaveTextContent('The whole count')
+  })
+
+  it('fits again when the price labels take another room, until the user moves', async () => {
+    render(<Layer />)
+    await ask()
+    act(() => roomHeard())
+    await frame()
+    expect(controller.showSpan).toHaveBeenCalledTimes(2)
+    act(() => void canvas.dispatchEvent(new Event('wheel')))
+    act(() => roomHeard())
+    await frame()
+    expect(controller.showSpan).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops saying "whole" once the count has left the view, and offers it again', async () => {
+    render(<Layer />)
+    await ask()
+    visibleRange = { from: 900, to: 1010 }
+    act(() => ranged())
+    expect(line()).toHaveTextContent('Not all of the count is in view')
+    await userEvent.click(screen.getByRole('button', { name: 'Whole count' }))
+    await frame()
+    expect(controller.showSpan).toHaveBeenCalledTimes(2)
+  })
+
+  it('says what is drawn instead of the count asked for', async () => {
+    const other = { ...countFrom(2600), scenario_id: 'other' }
+    const view = render(<Layer />)
+    await ask()
+    const asked = useWholeCount.getState().request!.scenario
+    const show = (counts: Counts) => view.rerender(<Layer counts={counts} />)
+    show({ status: 'success', all: [asked, other], highlighted: other })
+    expect(line()).toHaveTextContent('Another count is picked')
+    show({ status: 'success', all: [other], highlighted: other })
+    expect(line()).toHaveTextContent('That count is gone')
+    expect(screen.getByRole('button', { name: 'Whole count' })).toBeInTheDocument()
+    show({ status: 'error', all: [], highlighted: null })
+    expect(line()).toHaveTextContent('Wave counts could not be loaded')
+    show(null)
+    expect(line()).toHaveTextContent('Wave counts are switched off')
+  })
+
+  it('ends in the normal scale although the user switched their own log scale on', async () => {
+    render(<Layer />)
+    await ask(countFrom(2500, 200, 100_000))
+    act(() => useUi.getState().toggleLogScale())
+    await userEvent.click(screen.getByRole('button', { name: 'Use the normal scale' }))
+    expect(useUi.getState().logScale).toBe(false)
+    expect(useWholeCount.getState().logScale).toBe(false)
+  })
+
+  it('loads no further once the count cannot fit, and says so', async () => {
+    controller.plotWidth = 20 // Room for under 700 bars, and 1,000 are loaded.
+    render(<Layer />)
+    await ask(countFrom(100))
+    expect(controller.loadOlderBars).not.toHaveBeenCalled()
+    expect(line()).toHaveTextContent('The count starts before what fits here')
+  })
+
+  it('ends an unfinished request when the chart is left', async () => {
+    const view = render(<Layer />)
+    await ask(countFrom(100))
+    view.unmount()
+    expect(useWholeCount.getState().request).toBeNull()
+  })
+
+  it('keeps the candles above the line, and frees the height afterwards', async () => {
+    render(<Layer />)
+    await ask()
+    expect(controller.setFooterTop).toHaveBeenLastCalledWith(expect.any(Number))
+    await userEvent.click(screen.getByRole('button', { name: 'Back to the newest bars' }))
+    expect(controller.setFooterTop).toHaveBeenLastCalledWith(null)
+  })
+
+  it('gives the focus to the chart after "Back"', async () => {
+    host.tabIndex = 0
+    render(<Layer />)
+    await ask()
+    await userEvent.click(screen.getByRole('button', { name: 'Back to the newest bars' }))
+    expect(document.activeElement).toBe(host)
+  })
+
+  it('has buttons 40 px high and short words on a phone', async () => {
+    useUi.setState({ layoutMode: 'phone' })
+    render(<Layer />)
+    await ask(countFrom(2500, 200, 100_000))
+    expect(line()).toHaveTextContent('The whole count, log scale')
+    for (const name of ['Normal scale', 'Newest bars'])
+      expect(screen.getByRole('button', { name })).toHaveClass('h-10')
   })
 })

@@ -20,6 +20,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { decimalsForTick } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
 import { useUi, type ChartPane } from '@/stores/ui'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 
 interface ChartViewProps {
   instrument: Instrument
@@ -67,6 +68,8 @@ export function ChartView({
 }: ChartViewProps) {
   const phone = useUi((s) => s.layoutMode === 'phone')
   const landscape = useMediaQuery(PHONE_LANDSCAPE_QUERY)
+  // "Whole count" says itself that it is loading older prices.
+  const wholeCountLoading = useWholeCount((s) => s.loading)
   const name = instrumentName(instrument)
   const slots = legendExtra?.filter((slot) => slot.node) ?? []
   const decimals = decimalsForTick(instrument.tick_size)
@@ -132,7 +135,7 @@ export function ChartView({
         </div>
       )}
 
-      {candles.loadingOlder && (
+      {candles.loadingOlder && !wholeCountLoading && (
         <div
           role="status"
           className="absolute bottom-10 left-14 z-10 inline-flex items-center gap-2 rounded-md bg-chart-background/85 px-2 py-1 text-xs text-muted-foreground"
