@@ -28,7 +28,9 @@ function around(changes: Partial<Position> = {}): Position {
   return position({
     entry_price: at(0.996),
     mark_price: close,
-    liq_price: at(0.978),
+    // Clear of the pane's lower edge on a phone: a line on the edge is named as inside or below it
+    // by what was drawn first, and the picture would differ from run to run.
+    liq_price: at(0.98),
     stop: at(0.986),
     take_profit: at(1.014),
     exits: [
