@@ -437,6 +437,25 @@ class NewsTopic(StrEnum):  # news_headline.topic
     OTHER = "other"
 
 
+class NewsKind(StrEnum):  # news_headline.kind, `tree` only
+    POST = "post"
+    ARTICLE = "article"
+    NOTICE = "notice"
+    GOVERNMENT = "government"
+    UNKNOWN = "unknown"
+
+
+class NewsHeldBack(StrEnum):  # news_headline.held_back, `tree` only: why it is not shown
+    ACCOUNT = "account"
+    REPLY = "reply"
+    REPOST = "repost"
+    THREAD = "thread"
+    REPEAT = "repeat"
+    WORDS = "words"
+    OUTLET = "outlet"
+    KIND = "kind"
+
+
 class ContextMetric(StrEnum):  # market_metric.metric
     LONG_SHORT = "long_short"  # accounts long for each account short, BTCUSDT perpetual
     IMPLIED_VOLATILITY = "implied_volatility"  # Deribit's BTC volatility index
