@@ -79,6 +79,7 @@ vi.mock('lightweight-charts', () => {
     attachPrimitive: vi.fn(),
     setVisible: vi.fn(),
     setHeight: vi.fn(),
+    getHeight: () => fake.paneHeight,
   })
   const panes = [pane(), pane(), pane(), pane()]
   fake.panes = panes

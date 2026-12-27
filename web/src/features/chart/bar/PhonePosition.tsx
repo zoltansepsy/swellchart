@@ -30,7 +30,7 @@ export function PhonePosition({
       <dl
         key={`${p.symbol}:${p.position_idx}`}
         data-testid="phone-position"
-        className="grid min-h-12 grid-cols-3 items-center gap-2 border-t px-3"
+        className="grid min-h-12 grid-cols-[1.3fr_1fr_1fr] items-center gap-2 border-t px-3"
       >
         {cells.map(([name, value, warn]) => (
           <div key={name} className="min-w-0">

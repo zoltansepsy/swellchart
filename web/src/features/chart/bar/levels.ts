@@ -1,5 +1,5 @@
 /** The levels of the chosen count, as row 7 and Details give them. Pure. */
-import { invalidLabel, label } from '@/features/help/terms'
+import { invalidLabel, shortLabel } from '@/features/help/terms'
 import { invalidationSide, MAX_TARGETS, targetEdge } from '@/features/scenarios/chart/drawing'
 import { hasLevel } from '@/features/scenarios/format'
 import { levelPassed } from '@/features/scenarios/plain'
@@ -39,7 +39,7 @@ export function targets(
   return s.targets.slice(0, MAX_TARGETS).map((_, i) => {
     const price = targetEdge(s, i)
     return {
-      name: `${label('target')} ${i + 1}`,
+      name: `${shortLabel('target')} ${i + 1}`,
       value: formatPrice(price, decimals),
       note: reached.has(i) ? 'already passed' : awayShort(price, close),
     }
@@ -54,13 +54,13 @@ export function nextTarget(
   decimals: number,
 ): Level {
   const all = targets(s, reached, close, decimals)
-  if (all.length === 0) return { name: label('target'), value: 'none', note: '' }
+  if (all.length === 0) return { name: shortLabel('target'), value: 'none', note: '' }
   const open = all.find((_, i) => !reached.has(i))
   if (open) return open
   const numbers = all.map((_, i) => i + 1)
   const name =
     numbers.length === 1
-      ? `${label('target')} 1`
+      ? `${shortLabel('target')} 1`
       : `Targets ${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`
   return { name, value: 'Already passed', note: '' }
 }

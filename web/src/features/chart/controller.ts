@@ -526,14 +526,16 @@ export class ChartController {
 
   private fitVolume() {
     if (this.destroyed || !this.compactVolume || !this.panes.volume) return
-    const price = this.chart.paneSize(PANE.price).height
+    // The panes' own heights: `paneSize` throws for a pane that is not drawn yet.
+    const panes = this.chart.panes()
+    const price = panes[PANE.price]?.getHeight() ?? 0
     if (price <= 0) return
-    const room = price + (this.volumeShown ? this.chart.paneSize(PANE.volume).height : 0)
+    const room = price + (this.volumeShown ? (panes[PANE.volume]?.getHeight() ?? 0) : 0)
     // Showing and hiding the pane moves its separator, a pixel or two: not a new fit.
     if (Math.abs(room - this.fittedRoom) <= 4) return
     this.fittedRoom = room
     this.volumeShown = room - 48 >= 240
-    const pane = this.chart.panes()[PANE.volume]
+    const pane = panes[PANE.volume]
     pane?.setVisible(this.volumeShown)
     if (this.volumeShown) pane?.setHeight(48)
   }

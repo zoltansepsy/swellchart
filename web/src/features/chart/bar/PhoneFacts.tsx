@@ -50,8 +50,8 @@ export function PhoneFacts({
     ? ((latest.bar.close - latest.prevClose) / latest.prevClose) * 100
     : null
   return (
-    <div className="flex h-13 items-center gap-2 px-3 text-xs">
-      <div className="min-w-0 flex-1">
+    <div className="flex min-h-13 items-center gap-2 px-3 text-xs">
+      <div className="shrink-0 leading-tight">
         <p className={cn('truncate text-muted-foreground', old && 'text-warning')}>
           {older ?? status.line}
         </p>
@@ -87,7 +87,7 @@ export function PhoneFacts({
         <button
           type="button"
           onClick={onCount}
-          className="min-h-10 max-w-[45%] text-right focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="min-h-10 min-w-0 flex-1 text-right leading-tight focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
         >
           <span className="block text-muted-foreground">{countName}</span>
           <span className="block text-sm">{countPhrase}</span>
