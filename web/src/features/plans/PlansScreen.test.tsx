@@ -121,9 +121,9 @@ describe('PlansScreen', () => {
       }),
     )
     expect(
-      screen.getByRole('heading', { name: 'Add your account equity to get trade plans' }),
+      screen.getByRole('heading', { name: 'How much money is in your trading account?' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Settings › Risk' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Enter it in Settings' })).toHaveAttribute(
       'href',
       '/settings/risk',
     )
@@ -216,7 +216,9 @@ describe('PlansScreen', () => {
     const card = screen.getByRole('article')
     await userEvent.click(within(card).getByRole('button', { name: 'Dismiss' }))
     await userEvent.click(within(card).getByRole('button', { name: 'Dismiss plan' }))
-    expect(await screen.findByRole('heading', { name: 'No trade plans yet' })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'No trade plans right now' }),
+    ).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
   })
 })
@@ -232,7 +234,7 @@ describe('a plan that leaves the filter under an open form', () => {
       client.setQueryData(key, { ...page, plans: page.plans.filter((p) => p.id !== 101) })
     })
   }
-  const card = () => cards().find((c) => c.textContent.includes('#101'))!
+  const card = () => cards().find((c) => c.textContent.includes('Plan 101'))!
 
   it('keeps the card, the text and the focus until the form closes', async () => {
     fakeApi({ 'GET /plans/101': [200, fixturePlan({ status: 'expired' })] })

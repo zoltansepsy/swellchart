@@ -3134,8 +3134,6 @@
   "chart-dense--long-names@768 R3: «▶ 1 · 76,850–79,450»": 1,
   "chart-dense--long-names@768 R4": 31,
 
-  "chart-dense--plan-details@1280 R2: «to T1, net of fees and slippage»": 1,
-  "chart-dense--plan-details@1280 R3: «#101»": 1,
   "chart-dense--plan-details@1280 R3: «+0.56%»": 2,
   "chart-dense--plan-details@1280 R3: «10%»": 1,
   "chart-dense--plan-details@1280 R3: «16%»": 1,
@@ -3149,9 +3147,8 @@
   "chart-dense--plan-details@1280 R3: «5»": 1,
   "chart-dense--plan-details@1280 R3: «7%»": 1,
   "chart-dense--plan-details@1280 R3: «87,319.78»": 1,
-  "chart-dense--plan-details@1280 R4": 26,
+  "chart-dense--plan-details@1280 R4": 17,
 
-  "chart-dense--plan-details@1440 R3: «#101»": 1,
   "chart-dense--plan-details@1440 R3: «+0.56%»": 2,
   "chart-dense--plan-details@1440 R3: «10%»": 1,
   "chart-dense--plan-details@1440 R3: «16%»": 1,
@@ -3165,9 +3162,8 @@
   "chart-dense--plan-details@1440 R3: «5»": 1,
   "chart-dense--plan-details@1440 R3: «7%»": 1,
   "chart-dense--plan-details@1440 R3: «87,319.78»": 1,
-  "chart-dense--plan-details@1440 R4": 29,
+  "chart-dense--plan-details@1440 R4": 20,
 
-  "chart-dense--plan-details@1440-zoomed-in R3: «#101»": 1,
   "chart-dense--plan-details@1440-zoomed-in R3: «+0.56%»": 2,
   "chart-dense--plan-details@1440-zoomed-in R3: «10%»": 1,
   "chart-dense--plan-details@1440-zoomed-in R3: «16%»": 1,
@@ -3182,13 +3178,12 @@
   "chart-dense--plan-details@1440-zoomed-in R3: «7%»": 1,
   "chart-dense--plan-details@1440-zoomed-in R3: «87,319.78»": 1,
   "chart-dense--plan-details@1440-zoomed-in R3: «9»": 1,
-  "chart-dense--plan-details@1440-zoomed-in R4": 35,
+  "chart-dense--plan-details@1440-zoomed-in R4": 26,
 
   "chart-dense--plan-details@1440-zoomed-out R1: «1» × «CME 3 Oct 2025 · ≈132,705.44 · 63%»": 1,
   "chart-dense--plan-details@1440-zoomed-out R1: «24%» × «CME 3 Oct 2025 · ≈132,705.44 · 63%»": 1,
   "chart-dense--plan-details@1440-zoomed-out R1: «2» × «CME 3 Oct 2025 · ≈132,705.44 · 63%»": 1,
   "chart-dense--plan-details@1440-zoomed-out R1: «35%» × «CME 3 Oct 2025 · ≈132,705.44 · 63%»": 1,
-  "chart-dense--plan-details@1440-zoomed-out R3: «#101»": 1,
   "chart-dense--plan-details@1440-zoomed-out R3: «+0.56%»": 2,
   "chart-dense--plan-details@1440-zoomed-out R3: «10%»": 1,
   "chart-dense--plan-details@1440-zoomed-out R3: «16%»": 1,
@@ -3198,13 +3193,10 @@
   "chart-dense--plan-details@1440-zoomed-out R3: «5»": 1,
   "chart-dense--plan-details@1440-zoomed-out R3: «7%»": 1,
   "chart-dense--plan-details@1440-zoomed-out R3: «87,319.78»": 1,
-  "chart-dense--plan-details@1440-zoomed-out R4": 23,
+  "chart-dense--plan-details@1440-zoomed-out R4": 14,
 
   "chart-dense--plan-details@1920 R1: «CME 3 Oct 2025 · ≈132,705.44 · 63%» × «Inv 84,591.76 −3.12%»": 1,
   "chart-dense--plan-details@1920 R1: «CME 3 Oct 2025 · ≈132,705.44 · 63%» × «T1 110,270.90 +26.28%»": 1,
-  "chart-dense--plan-details@1920 R2: «$99.82 · 1.00% of equity ($10,000.00)»": 1,
-  "chart-dense--plan-details@1920 R2: «Risk»": 1,
-  "chart-dense--plan-details@1920 R3: «#101»": 1,
   "chart-dense--plan-details@1920 R3: «+0.56%»": 2,
   "chart-dense--plan-details@1920 R3: «10%»": 1,
   "chart-dense--plan-details@1920 R3: «16%»": 1,
@@ -3218,7 +3210,7 @@
   "chart-dense--plan-details@1920 R3: «5»": 1,
   "chart-dense--plan-details@1920 R3: «7%»": 1,
   "chart-dense--plan-details@1920 R3: «87,319.78»": 1,
-  "chart-dense--plan-details@1920 R4": 33,
+  "chart-dense--plan-details@1920 R4": 24,
 
   "chart-dense--plan-details@360 R1: «(1)» × «Bybit TP 0.05 BTC»": 1,
   "chart-dense--plan-details@360 R1: «84,000.00» × «Inv 84,591.76»": 1,
@@ -6643,146 +6635,6 @@
 
   "live-notificationtray--unread@390 R3: «4»": 1,
 
-  "plans-details--against-trend-filter@1440 R3: «#101»": 1,
-  "plans-details--against-trend-filter@1440 R4": 9,
-
-  "plans-details--against-trend-filter@390 R3: «#101»": 1,
-  "plans-details--against-trend-filter@390 R4": 9,
-
-  "plans-details--calibrated@1440 R3: «#101»": 1,
-  "plans-details--calibrated@1440 R4": 9,
-
-  "plans-details--calibrated@390 R3: «#101»": 1,
-  "plans-details--calibrated@390 R4": 9,
-
-  "plans-details--closed@1440 R3: «#104»": 1,
-  "plans-details--closed@1440 R4": 9,
-
-  "plans-details--closed@390 R3: «#104»": 1,
-  "plans-details--closed@390 R4": 9,
-
-  "plans-details--default@1440 R3: «#101»": 1,
-  "plans-details--default@1440 R4": 9,
-
-  "plans-details--default@390 R3: «#101»": 1,
-  "plans-details--default@390 R4": 9,
-
-  "plans-details--expired@1440 R3: «#105»": 1,
-  "plans-details--expired@1440 R4": 9,
-
-  "plans-details--expired@390 R3: «#105»": 1,
-  "plans-details--expired@390 R4": 9,
-
-  "plans-details--journal-form@1440 R3: «#101»": 1,
-  "plans-details--journal-form@1440 R4": 9,
-
-  "plans-details--journal-form@390 R3: «#101»": 1,
-  "plans-details--journal-form@390 R4": 9,
-
-  "plans-details--matched@1440 R3: «#103»": 1,
-  "plans-details--matched@1440 R4": 9,
-
-  "plans-details--matched@390 R3: «#103»": 1,
-  "plans-details--matched@390 R4": 9,
-
-  "plans-details--old-position@1440 R3: «#103»": 1,
-  "plans-details--old-position@1440 R4": 9,
-
-  "plans-details--old-position@390 R3: «#103»": 1,
-  "plans-details--old-position@390 R4": 9,
-
-  "plans-details--position-warnings@1440 R3: «#103»": 1,
-  "plans-details--position-warnings@1440 R4": 9,
-
-  "plans-details--position-warnings@390 R3: «#103»": 1,
-  "plans-details--position-warnings@390 R4": 9,
-
-  "plans-details--short@1440 R3: «#102»": 1,
-  "plans-details--short@1440 R4": 8,
-
-  "plans-details--short@390 R3: «#102»": 1,
-  "plans-details--short@390 R4": 8,
-
-  "plans-details--taken-with-position@1440 R3: «#103»": 1,
-  "plans-details--taken-with-position@1440 R4": 9,
-
-  "plans-details--taken-with-position@390 R3: «#103»": 1,
-  "plans-details--taken-with-position@390 R4": 9,
-
-  "plans-details--taken@1440 R3: «#103»": 1,
-  "plans-details--taken@1440 R4": 9,
-
-  "plans-details--taken@390 R3: «#103»": 1,
-  "plans-details--taken@390 R4": 9,
-
-  "plans-details--thrust-armed@1440 R3: «#108»": 1,
-  "plans-details--thrust-armed@1440 R4": 7,
-
-  "plans-details--thrust-armed@390 R3: «#108»": 1,
-  "plans-details--thrust-armed@390 R4": 7,
-
-  "plans-details--thrust@1440 R3: «#108»": 1,
-  "plans-details--thrust@1440 R4": 7,
-
-  "plans-details--thrust@390 R3: «#108»": 1,
-  "plans-details--thrust@390 R4": 7,
-
-  "plans-risk-ruler--gallery@1440 R4": 84,
-
-  "plans-risk-ruler--gallery@390 R4": 84,
-
-  "plans-risk-ruler--moving@1440 R4": 14,
-
-  "plans-risk-ruler--moving@390 R4": 14,
-
-  "plans-screen--all-statuses@1440 R3: «#101»": 1,
-  "plans-screen--all-statuses@1440 R3: «#102»": 1,
-  "plans-screen--all-statuses@1440 R3: «#103»": 1,
-  "plans-screen--all-statuses@1440 R3: «#104»": 1,
-  "plans-screen--all-statuses@1440 R3: «#105»": 1,
-  "plans-screen--all-statuses@1440 R3: «#106»": 1,
-  "plans-screen--all-statuses@1440 R4": 53,
-
-  "plans-screen--all-statuses@390 R3: «#101»": 1,
-  "plans-screen--all-statuses@390 R3: «#102»": 1,
-  "plans-screen--all-statuses@390 R3: «#103»": 1,
-  "plans-screen--all-statuses@390 R3: «#104»": 1,
-  "plans-screen--all-statuses@390 R3: «#105»": 1,
-  "plans-screen--all-statuses@390 R3: «#106»": 1,
-  "plans-screen--all-statuses@390 R4": 53,
-
-  "plans-screen--default@1440 R3: «#101»": 1,
-  "plans-screen--default@1440 R3: «#102»": 1,
-  "plans-screen--default@1440 R4": 17,
-
-  "plans-screen--default@390 R3: «#101»": 1,
-  "plans-screen--default@390 R3: «#102»": 1,
-  "plans-screen--default@390 R4": 17,
-
-  "plans-screen--guard-warning@1440 R3: «#101»": 1,
-  "plans-screen--guard-warning@1440 R3: «#102»": 1,
-  "plans-screen--guard-warning@1440 R4": 17,
-
-  "plans-screen--guard-warning@390 R3: «#101»": 1,
-  "plans-screen--guard-warning@390 R3: «#102»": 1,
-  "plans-screen--guard-warning@390 R4": 17,
-
-  "plans-screen--to-confirm@1440 R3: «#101»": 1,
-  "plans-screen--to-confirm@1440 R3: «#102»": 1,
-  "plans-screen--to-confirm@1440 R4": 17,
-
-  "plans-screen--to-confirm@390 R3: «#101»": 1,
-  "plans-screen--to-confirm@390 R3: «#102»": 1,
-  "plans-screen--to-confirm@390 R4": 17,
-
-  "plans-screen--unlimited@1440 R3: «#101»": 1,
-  "plans-screen--unlimited@1440 R3: «#102»": 1,
-  "plans-screen--unlimited@1440 R4": 17,
-
-  "plans-screen--unlimited@390 R3: «#101»": 1,
-  "plans-screen--unlimited@390 R3: «#102»": 1,
-  "plans-screen--unlimited@390 R4": 17,
-
   "road-maps-engine--zone-levels@1440 R3: «31,200–32,400»": 1,
   "road-maps-engine--zone-levels@1440 R3: «32,101»": 1,
   "road-maps-engine--zone-levels@1440 R3: «32,800»": 1,
@@ -6790,6 +6642,140 @@
   "road-maps-engine--zone-levels@390 R3: «31,200–32,400»": 1,
   "road-maps-engine--zone-levels@390 R3: «32,101»": 1,
   "road-maps-engine--zone-levels@390 R3: «32,800»": 1,
+
+  "scenarios-details--calibrated@1440 R3: «3»": 1,
+  "scenarios-details--calibrated@1440 R3: «97,363.03–97,899.66»": 1,
+  "scenarios-details--calibrated@1440 R3: «97,765.51–98,302.14»": 1,
+
+  "scenarios-details--calibrated@390 R3: «3»": 1,
+  "scenarios-details--calibrated@390 R3: «97,363.03–97,899.66»": 1,
+  "scenarios-details--calibrated@390 R3: «97,765.51–98,302.14»": 1,
+
+  "scenarios-details--correction-in-progress@1440 R3: «3»": 1,
+  "scenarios-details--correction-in-progress@1440 R3: «83,129.58–84,196.83»": 1,
+  "scenarios-details--correction-in-progress@1440 R3: «89,426.34–90,493.59»": 1,
+
+  "scenarios-details--correction-in-progress@390 R3: «3»": 1,
+  "scenarios-details--correction-in-progress@390 R3: «83,129.58–84,196.83»": 1,
+  "scenarios-details--correction-in-progress@390 R3: «89,426.34–90,493.59»": 1,
+
+  "scenarios-details--default@1440 R3: «3»": 1,
+  "scenarios-details--default@1440 R3: «97,363.03–97,899.66»": 1,
+  "scenarios-details--default@1440 R3: «97,765.51–98,302.14»": 1,
+
+  "scenarios-details--default@390 R3: «3»": 1,
+  "scenarios-details--default@390 R3: «97,363.03–97,899.66»": 1,
+  "scenarios-details--default@390 R3: «97,765.51–98,302.14»": 1,
+
+  "scenarios-details--history-loading@1440 R3: «3»": 1,
+  "scenarios-details--history-loading@1440 R3: «97,363.03–97,899.66»": 1,
+  "scenarios-details--history-loading@1440 R3: «97,765.51–98,302.14»": 1,
+
+  "scenarios-details--history-loading@390 R3: «3»": 1,
+  "scenarios-details--history-loading@390 R3: «97,363.03–97,899.66»": 1,
+  "scenarios-details--history-loading@390 R3: «97,765.51–98,302.14»": 1,
+
+  "scenarios-details--invalidated@1440 R3: «97,363.03–97,899.66»": 1,
+  "scenarios-details--invalidated@1440 R3: «97,765.51–98,302.14»": 1,
+
+  "scenarios-details--invalidated@390 R3: «97,363.03–97,899.66»": 1,
+  "scenarios-details--invalidated@390 R3: «97,765.51–98,302.14»": 1,
+
+  "scenarios-details--no-level@1440 R3: «3»": 1,
+  "scenarios-details--no-level@1440 R3: «97,363.03–97,899.66»": 1,
+  "scenarios-details--no-level@1440 R3: «97,765.51–98,302.14»": 1,
+
+  "scenarios-details--no-level@390 R3: «3»": 1,
+  "scenarios-details--no-level@390 R3: «97,363.03–97,899.66»": 1,
+  "scenarios-details--no-level@390 R3: «97,765.51–98,302.14»": 1,
+
+  "scenarios-details--with-tree@1440 R3: «1»": 4,
+  "scenarios-details--with-tree@1440 R3: «61,494»": 1,
+  "scenarios-details--with-tree@1440 R3: «69,566–69,871»": 1,
+  "scenarios-details--with-tree@1440 R3: «81,304–81,609»": 1,
+
+  "scenarios-details--with-tree@390 R3: «1»": 4,
+  "scenarios-details--with-tree@390 R3: «61,494»": 1,
+  "scenarios-details--with-tree@390 R3: «69,566–69,871»": 1,
+  "scenarios-details--with-tree@390 R3: «81,304–81,609»": 1,
+
+  "scenarios-screen--calibrated@1440 R3: «10%»": 1,
+  "scenarios-screen--calibrated@1440 R3: «16%»": 1,
+  "scenarios-screen--calibrated@1440 R3: «1»": 1,
+  "scenarios-screen--calibrated@1440 R3: «24%»": 1,
+  "scenarios-screen--calibrated@1440 R3: «2»": 1,
+  "scenarios-screen--calibrated@1440 R3: «35%»": 1,
+  "scenarios-screen--calibrated@1440 R3: «3»": 1,
+  "scenarios-screen--calibrated@1440 R3: «4»": 1,
+  "scenarios-screen--calibrated@1440 R3: «5»": 1,
+  "scenarios-screen--calibrated@1440 R3: «7%»": 1,
+
+  "scenarios-screen--calibrated@390 R3: «10%»": 1,
+  "scenarios-screen--calibrated@390 R3: «16%»": 1,
+  "scenarios-screen--calibrated@390 R3: «1»": 1,
+  "scenarios-screen--calibrated@390 R3: «24%»": 1,
+  "scenarios-screen--calibrated@390 R3: «2»": 1,
+  "scenarios-screen--calibrated@390 R3: «35%»": 1,
+  "scenarios-screen--calibrated@390 R3: «3»": 1,
+  "scenarios-screen--calibrated@390 R3: «4»": 1,
+  "scenarios-screen--calibrated@390 R3: «5»": 1,
+  "scenarios-screen--calibrated@390 R3: «7%»": 1,
+
+  "scenarios-screen--candidates-open@1440 R3: «10%»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «16%»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «1»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «2%»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «24%»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «2»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «3%»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «35%»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «3»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «4%»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «4»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «5»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «6»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «7%»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «7»": 1,
+  "scenarios-screen--candidates-open@1440 R3: «8»": 1,
+
+  "scenarios-screen--candidates-open@390 R3: «10%»": 1,
+  "scenarios-screen--candidates-open@390 R3: «16%»": 1,
+  "scenarios-screen--candidates-open@390 R3: «1»": 1,
+  "scenarios-screen--candidates-open@390 R3: «2%»": 1,
+  "scenarios-screen--candidates-open@390 R3: «24%»": 1,
+  "scenarios-screen--candidates-open@390 R3: «2»": 1,
+  "scenarios-screen--candidates-open@390 R3: «3%»": 1,
+  "scenarios-screen--candidates-open@390 R3: «35%»": 1,
+  "scenarios-screen--candidates-open@390 R3: «3»": 1,
+  "scenarios-screen--candidates-open@390 R3: «4%»": 1,
+  "scenarios-screen--candidates-open@390 R3: «4»": 1,
+  "scenarios-screen--candidates-open@390 R3: «5»": 1,
+  "scenarios-screen--candidates-open@390 R3: «6»": 1,
+  "scenarios-screen--candidates-open@390 R3: «7%»": 1,
+  "scenarios-screen--candidates-open@390 R3: «7»": 1,
+  "scenarios-screen--candidates-open@390 R3: «8»": 1,
+
+  "scenarios-screen--default@1440 R3: «10%»": 1,
+  "scenarios-screen--default@1440 R3: «16%»": 1,
+  "scenarios-screen--default@1440 R3: «1»": 1,
+  "scenarios-screen--default@1440 R3: «24%»": 1,
+  "scenarios-screen--default@1440 R3: «2»": 1,
+  "scenarios-screen--default@1440 R3: «35%»": 1,
+  "scenarios-screen--default@1440 R3: «3»": 1,
+  "scenarios-screen--default@1440 R3: «4»": 1,
+  "scenarios-screen--default@1440 R3: «5»": 1,
+  "scenarios-screen--default@1440 R3: «7%»": 1,
+
+  "scenarios-screen--default@390 R3: «10%»": 1,
+  "scenarios-screen--default@390 R3: «16%»": 1,
+  "scenarios-screen--default@390 R3: «1»": 1,
+  "scenarios-screen--default@390 R3: «24%»": 1,
+  "scenarios-screen--default@390 R3: «2»": 1,
+  "scenarios-screen--default@390 R3: «35%»": 1,
+  "scenarios-screen--default@390 R3: «3»": 1,
+  "scenarios-screen--default@390 R3: «4»": 1,
+  "scenarios-screen--default@390 R3: «5»": 1,
+  "scenarios-screen--default@390 R3: «7%»": 1,
 
   "settings-screen--alerts@1440 R2: «· UTC+01:00»": 1,
 
@@ -6819,17 +6805,13 @@
 
   "shell-layout--copilot-open@1440 R3: «1»": 1,
 
-  "shell-layout--desktop-panels-open@1440 R3: «1»": 1,
+  "shell-layout--desktop-panels-open@1440 R3: «1»": 2,
 
   "shell-layout--desktop@1440 R3: «1»": 1,
 
-  "shell-layout--phone-detail-sheet@1440 R3: «#101»": 1,
   "shell-layout--phone-detail-sheet@1440 R3: «1»": 1,
-  "shell-layout--phone-detail-sheet@1440 R4": 9,
 
-  "shell-layout--phone-detail-sheet@390 R3: «#101»": 1,
   "shell-layout--phone-detail-sheet@390 R3: «1»": 1,
-  "shell-layout--phone-detail-sheet@390 R4": 9,
 
   "shell-layout--phone-market-sheet@1440 R3: «1»": 1,
 
@@ -6844,27 +6826,17 @@
   "shell-layout--tablet@390 R3: «1»": 1,
   "shell-layout--tablet@390 R5": 1,
 
+  "shell-pieces--inspector-scenario@1440 R3: «101,010.23–101,331.53»": 1,
+  "shell-pieces--inspector-scenario@1440 R3: «113,374.91–113,696.21»": 1,
+  "shell-pieces--inspector-scenario@1440 R3: «1»": 1,
+  "shell-pieces--inspector-scenario@1440 R3: «92,506.51»": 1,
+
+  "shell-pieces--inspector-scenario@390 R3: «101,010.23–101,331.53»": 1,
+  "shell-pieces--inspector-scenario@390 R3: «113,374.91–113,696.21»": 1,
+  "shell-pieces--inspector-scenario@390 R3: «1»": 1,
+  "shell-pieces--inspector-scenario@390 R3: «92,506.51»": 1,
+
   "shell-pieces--screen-nav-header@390 R5": 1,
 
-  "shell-pieces--screen-nav-tab-bar@390 R5": 1,
-
-  "shell-pieces--sheet-detail@1440 R3: «#101»": 1,
-  "shell-pieces--sheet-detail@1440 R4": 9,
-
-  "shell-pieces--sheet-detail@390 R3: «#101»": 1,
-  "shell-pieces--sheet-detail@390 R4": 9,
-
-  "shell-pieces--side-panel-watchlist@1440 R2: «Bybit perp»": 1,
-
-  "shell-pieces--side-panel-watchlist@390 R2: «Bybit perp»": 1,
-
-  "shell-turned-phone--plans@1440 R2: «Expires in 18 bars · 22 Dec 09:00»": 1,
-  "shell-turned-phone--plans@1440 R3: «#101»": 1,
-  "shell-turned-phone--plans@1440 R3: «#102»": 1,
-  "shell-turned-phone--plans@1440 R4": 17,
-
-  "shell-turned-phone--plans@390 R2: «· +4.35% · 2.0R»": 1,
-  "shell-turned-phone--plans@390 R3: «#101»": 1,
-  "shell-turned-phone--plans@390 R3: «#102»": 1,
-  "shell-turned-phone--plans@390 R4": 17
+  "shell-pieces--screen-nav-tab-bar@390 R5": 1
 }

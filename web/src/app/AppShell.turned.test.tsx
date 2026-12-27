@@ -79,12 +79,14 @@ describe('a half-written journal entry under a changing layout', () => {
   async function type(root = screen.getByRole('main')) {
     const scope = within(root)
     await userEvent.click(await scope.findByRole('button', { name: 'Log the exit' }))
-    await userEvent.type(scope.getByLabelText('Exit price (perpetual)'), '101350,5')
+    await userEvent.type(scope.getByLabelText('Price you sold at, on the perpetual'), '101350,5')
     await userEvent.type(scope.getByLabelText('Notes'), 'half written')
   }
 
   async function expectKept() {
-    expect(await screen.findByLabelText('Exit price (perpetual)')).toHaveValue('101350,5')
+    expect(await screen.findByLabelText('Price you sold at, on the perpetual')).toHaveValue(
+      '101350,5',
+    )
     expect(screen.getByLabelText('Notes')).toHaveValue('half written')
   }
 

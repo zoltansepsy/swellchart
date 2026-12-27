@@ -1129,7 +1129,7 @@ finds:
 | Rule | It fails when |
 | --- | --- |
 | R1 | two visible texts overlap by more than 1 px across and 1.5 px down |
-| R2 | a text ends outside its clipping parent or its canvas, and no parent has `data-scrolls` |
+| R2 | a text ends outside its clipping parent or its canvas, and no parent has `data-scrolls`; a list that scrolls up and down excuses only a line it can bring into sight as a whole |
 | R3 | a number stands alone: no `dt` before its `dd`, no column or row head, not in an axis (`data-axis`), `time`, `kbd` or `input`, and no word of three letters beside it (12 px) or right above it (6 px). On the chart: not on an axis and not a wave number of the main count |
 | R4 | a text is smaller than 12 px |
 | R5 | the page scrolls sideways |

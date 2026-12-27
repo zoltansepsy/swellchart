@@ -47,9 +47,9 @@ describe('the empty Open view', () => {
       </Providers>,
     )
     expectState(
-      'Add your account equity to get trade plans',
-      'Plans are sized from your equity, and are made only for members who follow BTCUSDT on Binance spot or the Bybit perpetual.',
-      'Settings › Risk',
+      'How much money is in your trading account?',
+      'The app sizes each plan so that a stop costs only what you allow. It needs your account size for that. Plans are made only for members who follow BTCUSDT on Binance spot or the Bybit perpetual.',
+      'Enter it in Settings',
       '/settings/risk',
     )
   })
@@ -67,9 +67,9 @@ describe('the empty Open view', () => {
   it('says when the minimum is above every count, rounding the best one down', () => {
     show({ risk: { min_relative_confidence: 0.085 }, best: 0.08499 })
     expectState(
-      'Your minimum likelihood is above every current count',
-      'You ask for at least 8.5%. The highest current count has 8.4%. Up to 20 counts on a timeframe share 100%, so few have more than 15%.',
-      'Settings › Plan filters',
+      'Your filter lets nothing through',
+      'You ask for a share of the ranking of at least 8.5%. The highest current count has 8.4%. Up to 20 counts of one candle length share 100%, so few have more than 15%.',
+      'Change the filter',
       '/settings/filters',
     )
   })
@@ -77,9 +77,9 @@ describe('the empty Open view', () => {
   it('lists the filters while waiting', () => {
     show({})
     expectState(
-      'No trade plans yet',
-      'A plan appears when a BTC wave count offers a trade that passes your filters: at least 5% relative likelihood, a first target at least 2× as far as the stop after costs, and no more than 50% of the next higher timeframe’s likelihood pointing the other way. Few do, so weeks can pass without a plan.',
-      'Settings › Plan filters',
+      'No trade plans right now',
+      'A plan appears when a BTC wave count offers a trade that passes your filters: a share of the ranking of at least 5%, a first target at least 2× as far as the stop after costs, and no more than 50% of the next longer candles’ ranking pointing the other way. Few do, so weeks can pass without a plan. Doing nothing is a normal result.',
+      'See your filters',
       '/settings/filters',
     )
   })
@@ -87,7 +87,7 @@ describe('the empty Open view', () => {
   it('leaves the opposing limit out with counter-trend plans on', () => {
     show({ risk: { propose_counter_trend: true } })
     expect(screen.getByText(/passes your filters/)).toHaveTextContent(
-      'at least 5% relative likelihood and a first target at least 2× as far as the stop after costs. Few do',
+      'a share of the ranking of at least 5% and a first target at least 2× as far as the stop after costs. Few do',
     )
   })
 
@@ -116,9 +116,9 @@ describe('the empty Open view', () => {
 
   const expectGeneral = () =>
     expectState(
-      'No trade plans yet',
-      'Plans appear when a wave count on the BTC spot series sets up a trade that passes your filters.',
-      'Settings › Plan filters',
+      'No trade plans right now',
+      'A plan appears when a count offers a trade that passes your filters. Few do, so weeks can pass. Doing nothing is a normal result.',
+      'See your filters',
       '/settings/filters',
     )
 
@@ -130,7 +130,7 @@ describe('the empty Open view', () => {
     })
     show()
     await settle()
-    expect(screen.getByRole('heading', { name: 'No trade plans yet' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'No trade plans right now' })).toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
     expect(screen.queryByText(/Plans appear|A plan appears/)).not.toBeInTheDocument()
   })
@@ -144,7 +144,7 @@ describe('the empty Open view', () => {
     showAsking([[...queryKey]], {})
     await settle()
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([request])
-    expect(screen.getByRole('heading', { name: 'No trade plans yet' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'No trade plans right now' })).toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
@@ -158,7 +158,7 @@ describe('the empty Open view', () => {
   it('tells a member who follows nothing about following when the settings fail', async () => {
     const calls = fakeApi({ 'GET /settings': [500] })
     showAsking([[...settingsKeys.mine]], { risk: HIGH })
-    expect(await screen.findByRole('link', { name: 'Settings › Plan filters' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'See your filters' })).toBeInTheDocument()
     expectGeneral()
     await settle()
     expect(summaryCalls(calls)).toEqual([])
@@ -188,7 +188,7 @@ describe('the empty Open view', () => {
     await act(async () => answer([200, summaryWithBest(0.084)]))
     expect(
       await screen.findByRole('heading', {
-        name: 'Your minimum likelihood is above every current count',
+        name: 'Your filter lets nothing through',
       }),
     ).toBeInTheDocument()
   })

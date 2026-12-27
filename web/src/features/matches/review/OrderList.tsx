@@ -46,7 +46,7 @@ export function OrderList({
           const fresh = markNew ? o.fills.filter((f) => f.linked === false).length : 0
           const line = (
             <span className="price min-w-0">
-              {sizeText(o.qty, symbol)} @ {price(o.price)} · {stampText(o.at)}
+              {sizeText(o.qty, symbol)} at {price(o.price)} · {stampText(o.at)}
               {o.fills.length > 1 && ` · ${o.fills.length} fills`}
               {fresh > 0 && (
                 <NewMark>
@@ -79,7 +79,7 @@ export function OrderList({
                   <ul className="mt-1 flex flex-col gap-0.5">
                     {o.fills.map((f) => (
                       <li key={f.exec_id} className="price">
-                        {sizeText(f.qty, symbol)} @ {exact(f)} · {stampText(f.ts)}
+                        {sizeText(f.qty, symbol)} at {exact(f)} · {stampText(f.ts)}
                         {markNew && f.linked === false && <NewMark>New</NewMark>}
                       </li>
                     ))}

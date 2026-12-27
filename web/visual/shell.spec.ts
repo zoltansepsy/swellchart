@@ -11,7 +11,7 @@ const panels = async (page: Page) => {
   await page.getByRole('table', { name: /^CME gaps/ }).waitFor()
 }
 const planSheet = async (page: Page) => {
-  await page.getByRole('dialog').getByRole('term').filter({ hasText: 'Entry' }).waitFor()
+  await page.getByRole('dialog').getByRole('term').filter({ hasText: 'Entry' }).first().waitFor()
 }
 
 const SHELL: {

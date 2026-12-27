@@ -1,7 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 
 import { ContextCard } from '@/features/context/ContextCard'
-import { ReleaseWarning } from '@/features/context/ReleaseWarning'
 import type { MarketContext } from '@/lib/marketContext'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Releases } from '@/lib/releases'
@@ -71,15 +70,4 @@ export const Loading = meta.story({
 export const Failed = meta.story({
   name: 'Error',
   render: () => <Story seed={unanswered(() => Promise.reject(new Error('unreachable')))} />,
-})
-
-/** The line on a plan card and in the plan's details. */
-export const Warning = meta.story({
-  render: () => (
-    <Providers seed={seeded(dueSoonReleases)}>
-      <div className="max-w-80">
-        <ReleaseWarning />
-      </div>
-    </Providers>
-  ),
 })

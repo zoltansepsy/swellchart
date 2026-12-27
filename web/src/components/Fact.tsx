@@ -42,9 +42,10 @@ export function Fact({ term, value, note, warning, tone, label, live }: FactProp
   const name = label ?? termLabel(term)
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-xs text-muted-foreground">
+      <dt className="relative text-xs text-muted-foreground">
         <Hint
           term={term}
+          flow
           live={
             live ?? (
               <>
