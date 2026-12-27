@@ -1,11 +1,12 @@
 import { Info } from 'lucide-react'
 import { RadioGroup } from 'radix-ui'
-import { useId, useState } from 'react'
+import { useContext, useEffect, useId, useState } from 'react'
 
 import { Hint } from '@/components/Hint'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ChartContext } from '@/features/chart/overlays/context'
 import { CalibratedText } from '@/features/scenarios/Calibrated'
 import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
@@ -81,6 +82,34 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
   const captionId = useId()
   const [aboutOpen, setAboutOpen] = useState(false)
   const timeframe = useUi((s) => s.timeframe)
+  // The "Whole count" button makes its row wider: no chart name may lie under that row's texts.
+  const chart = useContext(ChartContext)
+  const [wholeRow, setWholeRow] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!chart || !wholeRow) return
+    const element = chart.chart.chartElement()
+    const measure = () => {
+      const pane = element.getBoundingClientRect()
+      // None on a phone: the picker lies in a sheet there, and the button behind the (i).
+      const boxes = [...wholeRow.children].flatMap((child) => {
+        const at = child.getBoundingClientRect()
+        return at.width > 1 && at.height > 1
+          ? [{ x: at.left - pane.left, y: at.top - pane.top, w: at.width, h: at.height }]
+          : []
+      })
+      chart.controller.labels.setReserved('whole-count-row', boxes)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    // The legend grows and shrinks around the row, and the chart with the window.
+    observer.observe(element)
+    const legend = wholeRow.closest('[data-chart-legend]')
+    if (legend) observer.observe(legend)
+    return () => {
+      observer.disconnect()
+      chart.controller.labels.setReserved('whole-count-row', [])
+    }
+  }, [chart, wholeRow])
 
   if (state.status === 'pending') {
     return (
@@ -111,7 +140,7 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
   return (
     <div className="flex min-w-0 flex-col gap-1 pt-1">
       {/* `contents` on a phone: an empty row would push the chips down by the gap. */}
-      <div className="contents sm:flex sm:items-center sm:gap-2">
+      <div ref={setWholeRow} className="contents sm:flex sm:items-center sm:gap-2">
         <p id={captionId} className="sr-only text-xs text-muted-foreground sm:not-sr-only">
           Relative likelihood among current counts
         </p>

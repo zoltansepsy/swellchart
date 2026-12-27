@@ -131,6 +131,7 @@ export function ChartLegend({
     <div
       ref={box}
       data-testid="chart-legend"
+      data-chart-legend
       className={sheet ? 'px-2 pb-4' : 'pointer-events-none absolute left-2 z-10'}
       style={
         sheet
