@@ -12,6 +12,8 @@ const TITLE = 'What is on the chart now'
 interface Props {
   sources: ReadonlyMap<string, MarkSource>
   onClose: () => void
+  /** The entry that takes the keyboard when the list opens: the one come back to. */
+  focus?: string | undefined
   /** Shows the chosen mark's card; null: its layer shows its own. */
   onChoose: (at: MarkAt | null) => void
 }
@@ -20,7 +22,7 @@ interface Props {
  * Every mark on the chart with its name, value and distance from the price, the highest first
  * within each group: the keyboard's and the screen reader's way to what a mouse can point at.
  */
-export default function ChartList({ sources, onClose, onChoose }: Props) {
+export default function ChartList({ sources, focus, onClose, onChoose }: Props) {
   const { controller, chart, decimals } = useChart()
   const phone = useLayout().mode === 'phone'
   const last = controller.lastClose
@@ -42,7 +44,8 @@ export default function ChartList({ sources, onClose, onChoose }: Props) {
   }).filter((g) => g.rows.length > 0)
 
   const choose = (row: (typeof groups)[number]['rows'][number]) => {
-    row.source.select?.(row.id)
+    // On a phone the card comes first; its "Details" selects.
+    if (!phone || row.source.ownCard) row.source.select?.(row.id)
     if (row.source.ownCard) return onChoose(null)
     const { width, height } = chart.paneSize(0)
     const y = row.price === null ? null : controller.candles.priceToCoordinate(row.price)
@@ -60,6 +63,12 @@ export default function ChartList({ sources, onClose, onChoose }: Props) {
               <li key={row.id}>
                 <button
                   type="button"
+                  // After the dialog has taken the focus for itself.
+                  ref={
+                    row.id === focus
+                      ? (entry) => void window.setTimeout(() => entry?.focus())
+                      : undefined
+                  }
                   className="flex min-h-10 w-full flex-col justify-center rounded-md px-2 py-1 text-left outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
                   onClick={() => choose(row)}
                 >

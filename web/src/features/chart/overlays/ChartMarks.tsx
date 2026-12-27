@@ -1,4 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { useStore } from 'zustand'
 
 import { useLayout } from '@/app/layout'
@@ -18,6 +26,8 @@ export interface MarkAt {
   id: string
   x: number
   y: number
+  /** Chosen in the list: the keyboard moves into the card, and Esc takes it back. */
+  listed?: boolean
 }
 
 /** The mark the pointer has rested on, unless a button is down (a drag passing over). */
@@ -61,6 +71,9 @@ export function ChartMarks() {
   const hovered = useRestedMark()
   const [pinned, setPinned] = useState<MarkAt | null>(null)
   const [listed, setListed] = useState(false)
+  // The list's entry to come back to, after Esc on the card chosen there.
+  const [back, setBack] = useState<string>()
+  const opener = useRef<HTMLButtonElement>(null)
   const close = useCallback(() => setPinned(null), [])
   useCloseOnPan(close)
 
@@ -96,18 +109,23 @@ export function ChartMarks() {
   const [seen, setSeen] = useState(asked)
   if (asked !== seen) {
     setSeen(asked)
+    setBack(undefined)
     if (!controller.labels.isQuiet) setListed(true)
   }
 
   // What the pointer is over wins over what was tapped.
-  const shown = hovered && cardFor(hovered.id) ? hovered : pinned
+  const shown = !pinned?.listed && hovered && cardFor(hovered.id) ? hovered : pinned
   return (
     <>
       {/* For the keyboard and screen readers, which cannot point at a mark. */}
       <button
+        ref={opener}
         type="button"
         className="sr-only z-20 rounded-md border bg-popover text-xs text-popover-foreground focus-visible:not-sr-only focus-visible:absolute focus-visible:bottom-12 focus-visible:left-2 focus-visible:px-2 focus-visible:py-1 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-        onClick={() => setListed(true)}
+        onClick={() => {
+          setBack(undefined)
+          setListed(true)
+        }}
       >
         What is on the chart now
       </button>
@@ -117,22 +135,41 @@ export function ChartMarks() {
           // The box is 18 px high: the press area reaches further, above all under a finger.
           className="absolute z-10 rounded-md border bg-popover px-1.5 font-mono text-xs leading-none text-popover-foreground outline-none before:absolute before:-inset-1.5 focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:before:-inset-[11px]"
           style={{ left: more.x, top: more.y, height: more.h }}
-          onClick={() => setListed(true)}
+          onClick={() => {
+            setBack(undefined)
+            setListed(true)
+          }}
         >
           +{dropped} more {dropped === 1 ? 'label' : 'labels'}
         </button>
       )}
       <Suspense fallback={null}>
         {shown && (
-          <ChartHint at={shown} pinned={shown === pinned} sources={sources} onClose={close} />
+          <ChartHint
+            key={shown.listed ? `listed ${shown.id}` : 'pointed'}
+            at={shown}
+            pinned={shown === pinned}
+            sources={sources}
+            onClose={() => {
+              close()
+              if (shown.listed) opener.current?.focus()
+            }}
+            onEscape={() => {
+              close()
+              if (!shown.listed) return
+              setBack(shown.id)
+              setListed(true)
+            }}
+          />
         )}
         {listed && (
           <ChartList
             sources={sources}
+            focus={back}
             onClose={() => setListed(false)}
             onChoose={(at) => {
               setListed(false)
-              setPinned(at)
+              setPinned(at && { ...at, listed: true })
             }}
           />
         )}

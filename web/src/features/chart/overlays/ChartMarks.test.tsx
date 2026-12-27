@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ChartMarks, HOVER_DELAY } from '@/features/chart/overlays/ChartMarks'
@@ -149,6 +149,22 @@ describe('ChartMarks', () => {
     fireEvent.click(screen.getByRole('button', { name: 'What is on the chart now' }))
     const list = await screen.findByRole('dialog')
     expect(list).toHaveTextContent(/Level ≈ [\d,.]+ · 2\.0% above the price/)
+  })
+
+  it('moves the keyboard into the chosen card, and Esc brings it back to the entry', async () => {
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: 'What is on the chart now' }))
+    const list = await screen.findByRole('dialog')
+    fireEvent.click(within(list).getByRole('button', { name: /CME gap/ }))
+    const card = await screen.findByTestId('chart-hint')
+    await waitFor(() => expect(card).toHaveFocus())
+    expect(card).toHaveAccessibleName('CME gap 17 Dec')
+    expect(card).toHaveAccessibleDescription(/49% filled/)
+    fireEvent.keyDown(card, { key: 'Escape' })
+    const again = await screen.findByRole('dialog', { name: 'What is on the chart now' })
+    await waitFor(() =>
+      expect(within(again).getByRole('button', { name: /CME gap/ })).toHaveFocus(),
+    )
   })
 
   it('says how many labels had no room, and opens the list from there', async () => {

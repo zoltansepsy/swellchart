@@ -1,6 +1,6 @@
 import { X } from 'lucide-react'
 import { Popover as PopoverPrimitive } from 'radix-ui'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { useLayout } from '@/app/layout'
 import { BottomSheet } from '@/components/BottomSheet'
@@ -20,6 +20,8 @@ interface Props {
   pinned: boolean
   sources: ReadonlyMap<string, MarkSource>
   onClose: () => void
+  /** Esc on a pinned card. */
+  onEscape: () => void
 }
 
 /** The cards of a mark, and of every mark that shares its label. */
@@ -76,7 +78,7 @@ function Explanation({ term, onLeave }: { term: TermKey; onLeave: () => void }) 
 }
 
 /** The card of a mark on the chart: 12 px from the pointer, turned away from the edges. */
-export default function ChartHint({ at, pinned, sources, onClose }: Props) {
+export default function ChartHint({ at, pinned, sources, onClose, onEscape }: Props) {
   const cards = useCards(at.id, sources)
   const phone = useLayout().mode === 'phone'
   const [details, setDetails] = useState(false)
@@ -88,11 +90,21 @@ export default function ChartHint({ at, pinned, sources, onClose }: Props) {
       if (e.key !== 'Escape') return
       // The card only: not the selection behind it.
       e.stopPropagation()
-      onClose()
+      onEscape()
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [pinned, onClose])
+  }, [pinned, onEscape])
+
+  // A card chosen in the list takes the keyboard, and is read out with all it says. After a tick:
+  // the list gives the focus back as it closes.
+  const card = useRef<HTMLDivElement>(null)
+  const said = useId()
+  useEffect(() => {
+    if (!at.listed) return
+    const timer = window.setTimeout(() => card.current?.focus())
+    return () => window.clearTimeout(timer)
+  }, [at.listed])
 
   if (!first) return null
   const content = cards.map((card, i) => (
@@ -125,7 +137,9 @@ export default function ChartHint({ at, pinned, sources, onClose }: Props) {
           <span aria-hidden className="absolute size-0" style={{ left: at.x, top: at.y }} />
         </PopoverPrimitive.Anchor>
         <PopoverContent
+          ref={card}
           data-testid="chart-hint"
+          aria-describedby={said}
           aria-label={first.name}
           aria-hidden={pinned ? undefined : true}
           side="top"
@@ -135,7 +149,9 @@ export default function ChartHint({ at, pinned, sources, onClose }: Props) {
           onOpenAutoFocus={(e) => e.preventDefault()}
           onCloseAutoFocus={(e) => e.preventDefault()}
         >
-          {content}
+          <div id={said} className="flex flex-col gap-2">
+            {content}
+          </div>
           {pinned && (
             <div className="flex items-center justify-end gap-2">
               {phone && (
