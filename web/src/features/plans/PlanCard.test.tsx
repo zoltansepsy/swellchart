@@ -21,6 +21,7 @@ import {
   fixtureShortPlan,
   fixtureTakenPlan,
   fixtureThrustPlan,
+  planPosition,
 } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
 import { dueSoonReleases } from '@/test/releaseFixtures'
@@ -75,6 +76,33 @@ describe('PlanCard', () => {
     expect(screen.getByRole('article')).toHaveTextContent(
       `does not hold for your account: ${mode} margin`,
     )
+  })
+
+  it('says of every planned figure that it is the plan’s, beside a position', () => {
+    render(
+      <Providers
+        seed={(c) => {
+          seedNoTrend(c)
+          seedAccount(c, { account: connected({ margin_mode: 'cross' }), positions: [] })
+        }}
+      >
+        <PlanCard plan={fixtureTakenPlan({ position: planPosition() })} variant="list" now={NOW} />
+      </Providers>,
+    )
+    const plan = screen.getByRole('heading', { name: 'The plan' }).closest('section')!
+    const names = [...plan.querySelectorAll('dt')].map((dt) => dt.textContent)
+    expect(names).toEqual([
+      'Plan entry, limit order',
+      'Plan stop',
+      'Plan target 1',
+      'Plan reward to risk',
+      'Planned risk',
+      'Plan size',
+      'Plan liquidation',
+      'Plan leverage',
+    ])
+    expect(plan).toHaveTextContent('budget, figured for isolated margin')
+    expect(screen.getByRole('button', { name: 'Plan targets 2 and 3' })).toBeInTheDocument()
   })
 
   it('says that a release is close on a plan that is still open, not on an ended one', () => {

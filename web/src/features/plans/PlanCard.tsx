@@ -248,7 +248,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
           />
           <Fact
             term="target"
-            label={targetLabel(1)}
+            label={planFigure(targetLabel(1))}
             tone="target"
             value={first ? p(nearEdge(first.zone, side)) : 'None'}
             note={
@@ -260,6 +260,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
           />
           <Fact
             term="reward-to-risk"
+            label={planFigure(label('reward-to-risk'))}
             value={`${plan.reward_to_risk.toFixed(2)} to 1`}
             note="to target 1, after fees and slippage"
           />
@@ -278,6 +279,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
           />
           <Fact
             term="size"
+            label={planFigure(label('size'))}
             value={formatQty(sizing.qty, plan.instrument)}
             note={
               <>
@@ -299,8 +301,9 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
           />
           <Fact
             term="leverage"
+            label={planFigure(label('leverage'))}
             value={`${Number(sizing.leverage.toFixed(2))}×`}
-            note={`${formatUsd(sizing.margin_usd)} margin of ${formatUsd(sizing.margin_budget_usd)} budget, isolated`}
+            note={`${formatUsd(sizing.margin_usd)} margin of ${formatUsd(sizing.margin_budget_usd)} budget, ${otherMargin ? 'figured for isolated margin' : 'isolated'}`}
           />
         </FactGrid>
         <LineRows plan={plan} format={p} now={now ?? clock} />
@@ -310,7 +313,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
         {later.length > 0 && (
           <Fold
             id="plan-targets"
-            title={later.length === 1 ? targetLabel(2) : 'Targets 2 and 3'}
+            title={planFigure(later.length === 1 ? targetLabel(2) : 'Targets 2 and 3')}
             summary={
               <span className="price">
                 {later.map((t) => p(nearEdge(t.zone, side))).join(' and ')}
@@ -321,7 +324,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
           >
             <dl className="flex flex-col gap-2 text-sm">
               {later.map((t, i) => (
-                <Line key={i} name={targetLabel(i + 2)} tone="text-target">
+                <Line key={i} name={planFigure(targetLabel(i + 2))} tone="text-target">
                   <p className="price">{range(t.zone, p)}</p>
                   <Sub>
                     {distance(nearEdge(t.zone, side))}, {t.reward_to_risk.toFixed(1)} times the risk
@@ -352,7 +355,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
               <Said>{`≈ ${ps(entry.price.spot)}`}</Said>
             </SpotLine>
             {entry.zone && (
-              <SpotLine name="≈ Entry zone">
+              <SpotLine name={`≈ ${planFigure('Entry zone')}`}>
                 <Said>{`≈ ${range([entry.zone[0].spot, entry.zone[1].spot], ps)}`}</Said>
               </SpotLine>
             )}
@@ -409,10 +412,10 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
               </Sub>
             )}
             <dl className="flex flex-col gap-2">
-              <Line name={label('entry')}>
+              <Line name={planFigure(label('entry'))}>
                 <WaveText text={entry.rule} degree={scenario.degree} capital />
               </Line>
-              <Line name={label('stop')}>
+              <Line name={planFigure(label('stop'))}>
                 <p className="price">
                   {invalidLabel(side === 'long' ? 'below' : 'above')} {p(stop.invalidation.perp)}
                 </p>
@@ -421,7 +424,7 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
                 </Sub>
               </Line>
               {first && (
-                <Line name={targetLabel(1)}>
+                <Line name={planFigure(targetLabel(1))}>
                   <Sub>{first.reward_to_risk.toFixed(1)} times the risk</Sub>
                   <TargetWhy target={first} degree={scenario.degree} />
                 </Line>
