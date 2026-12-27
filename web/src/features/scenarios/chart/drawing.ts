@@ -1,9 +1,10 @@
 import type { UTCTimestamp } from 'lightweight-charts'
 
 import { label as termLabel } from '@/features/help/terms'
-import { areaText, targetReached } from '@/features/scenarios/plain'
+import type { LevelLabel } from '@/features/chart/overlays/labels/types'
+import { targetReached } from '@/features/scenarios/plain'
 import type { Zone } from '@/features/chart/overlays/ZonePrimitive'
-import type { PriceTag, ReadoutLevel, Tone } from '@/features/chart/overlays/types'
+import type { ReadoutLevel, Tone } from '@/features/chart/overlays/types'
 import {
   hasLevel,
   inProgressIndex,
@@ -15,6 +16,7 @@ import {
   toneForRank,
   triggerWord,
 } from '@/features/scenarios/format'
+import { invalidLabel, targetLabel as targetName } from '@/features/help/terms'
 import { degreeLabel, formatWaveRefs, targetLabel } from '@/features/scenarios/notation'
 import type { Scenario } from '@/lib/contract'
 import { formatPct, formatPrice } from '@/lib/format'
@@ -52,7 +54,8 @@ export interface InvalidationDraw {
   id: string
   from: UTCTimestamp
   price: number
-  label: string
+  /** Which side of the level ends the count. */
+  side: 'below' | 'above'
 }
 
 export interface ScenarioDrawing {
@@ -60,10 +63,10 @@ export interface ScenarioDrawing {
   counts: CountDraw[]
   invalidation: InvalidationDraw | null
   zones: Zone[]
-  tags: PriceTag[]
+  /** The names of the invalidation level and the targets, for the label layout. */
+  levels: LevelLabel[]
 }
 
-export type HoverText = string
 export type LiveEnd = { time: UTCTimestamp; price: number }
 
 const finite = (n: number | null | undefined): n is number =>
@@ -98,6 +101,19 @@ function buildCount(s: Scenario, highlighted: boolean): CountDraw | null {
   }
 }
 
+/**
+ * The side the count breaks on: where its level lies from the end of the wave in progress (or of
+ * the count). The stored end, so that a tick never turns the word round.
+ */
+export function invalidationSide(s: Scenario): 'below' | 'above' {
+  const i = inProgressIndex(s)
+  const wave = i === -1 ? s.waves.at(-1) : s.waves[i]
+  const level = s.invalidation.price
+  const end = wave?.end.price
+  const from = finite(end) && end !== level ? end : wave?.start.price
+  return finite(from) && level > from ? 'above' : 'below'
+}
+
 /** The start of the wave in progress (or the end of a complete count), where levels begin. */
 function levelStart(s: Scenario): { time: UTCTimestamp; price: number } | null {
   const i = inProgressIndex(s)
@@ -110,6 +126,19 @@ function levelStart(s: Scenario): { time: UTCTimestamp; price: number } | null {
   const w = s.waves[i]
   if (!w?.start.ts || !finite(w.start.price)) return null
   return { time: toTime(w.start.ts), price: w.start.price }
+}
+
+/**
+ * A target area's two edges, the near one first: the edge nearer where the count's levels begin,
+ * which the price gets to first. The snapshot fixes it, so it never moves on a tick. The name on
+ * the chart, the legend and the card all give this one, as the plan card does.
+ */
+function edges(zone: readonly [number, number], origin: number | undefined): [number, number] {
+  const low = Math.min(...zone)
+  const high = Math.max(...zone)
+  return origin === undefined || Math.abs(low - origin) <= Math.abs(high - origin)
+    ? [low, high]
+    : [high, low]
 }
 
 export function buildDrawing(
@@ -129,51 +158,62 @@ export function buildDrawing(
 
   let invalidation: InvalidationDraw | null = null
   const zones: Zone[] = []
-  const tags: PriceTag[] = []
+  const levels: LevelLabel[] = []
   const origin = highlighted && top ? levelStart(highlighted) : null
   if (highlighted && origin) {
-    // A level at or below zero is no price: no line and no tag.
+    const group = `scn:${highlighted.scenario_id}`
+    // A level at or below zero is no price: no line and no name.
     if (hasLevel(highlighted.invalidation.price)) {
+      const side = invalidationSide(highlighted)
       invalidation = {
         id: `scn|${highlighted.scenario_id}|inv`,
         from: origin.time,
         price: highlighted.invalidation.price,
-        label: 'Inv',
+        side,
       }
-      tags.push({
-        id: 'scn-inv',
-        price: highlighted.invalidation.price,
+      levels.push({
+        id: invalidation.id,
+        kind: 'count',
+        price: invalidation.price,
+        text: invalidLabel(side),
+        short: invalidLabel(side),
         tone: 'invalidation',
-        label: 'Inv',
-        priority: 40,
+        rank: 5,
+        group,
+        line: 'dashed',
+        // From its wave on, not across the whole pane.
+        from: invalidation.from,
+        lineWidth: 1.5,
       })
     }
     highlighted.targets.slice(0, MAX_TARGETS).forEach((t, i) => {
       const [a, b] = t.zone
       const low = Math.min(a, b)
       const high = Math.max(a, b)
+      const id = `scn|${highlighted.scenario_id}|t${i}`
       zones.push({
-        id: `scn|${highlighted.scenario_id}|t${i}`,
+        id,
         from: origin.time,
         to: null,
         low,
         high,
         tone: 'target',
         fillAlpha: 0.1,
-        label: targetLabel(i, t.basis, highlighted.degree),
       })
-      // The edge nearer the wave's start: the snapshot fixes it, so the tag never moves on a tick.
-      const near = Math.abs(low - origin.price) <= Math.abs(high - origin.price) ? low : high
-      tags.push({
-        id: `scn-t${i}`,
+      const [near] = edges(t.zone, origin.price)
+      levels.push({
+        id,
+        kind: 'count',
         price: near,
+        text: targetName(i + 1),
+        short: targetName(i + 1),
         tone: 'target',
-        label: `T${i + 1}`,
-        priority: 20 - i,
+        rank: i === 0 ? 9 : 13,
+        group,
       })
     })
   }
-  return { counts, invalidation, zones, tags }
+  return { counts, invalidation, zones, levels }
 }
 
 /**
@@ -199,16 +239,15 @@ export function liveEnds(
   return out
 }
 
-/** The target nearest to `ref`, as a readout level at its near edge. */
+/** The target whose near edge is nearest to `ref`, as a readout level at that edge. */
 export function nearestTarget(s: Scenario, ref: number): ReadoutLevel | null {
   let best: { level: ReadoutLevel; gap: number } | null = null
   const targets = s.targets.slice(0, MAX_TARGETS)
+  const origin = levelStart(s)?.price
   for (let i = 0; i < targets.length; i++) {
-    const low = Math.min(...targets[i]!.zone)
-    const high = Math.max(...targets[i]!.zone)
-    const price = ref < low ? low : ref > high ? high : ref
+    const [price] = edges(targets[i]!.zone, origin)
     const gap = Math.abs(price - ref)
-    if (!best || gap < best.gap) best = { level: { price, label: `T${i + 1}` }, gap }
+    if (!best || gap < best.gap) best = { level: { price, label: targetName(i + 1) }, gap }
   }
   return best?.level ?? null
 }
@@ -226,9 +265,10 @@ export function summarySentence(
     hasLevel(s.invalidation.price)
       ? `Invalidation ${p(s.invalidation.price)} (${triggerWord(s.invalidation.trigger)}).`
       : `Invalidation: ${NO_LEVEL}.`,
-    ...s.targets
-      .slice(0, MAX_TARGETS)
-      .map((t, i) => `Target ${i + 1}: ${areaText(t.zone, p, ' to ')}.`),
+    ...s.targets.slice(0, MAX_TARGETS).map((t, i) => {
+      const [near, far] = edges(t.zone, levelStart(s)?.price).map(p)
+      return `Target ${i + 1}: ${near === far ? near : `from ${near} to ${far}`}.`
+    }),
   ]
   return parts.join(' ')
 }
@@ -245,42 +285,60 @@ export function parseObjectId(id: unknown): { scenarioId: string; part: string }
   return { scenarioId: id.slice(4, last), part }
 }
 
-/** The mouse hover card's text for a hit id. */
+/** The card of a hit id: its name first, then one fact to a line. */
 export function describeObject(
   id: string,
   shown: readonly Scenario[],
   decimals: number,
   lastClose: number | null = null,
-): HoverText | null {
+): string[] | null {
   const parsed = parseObjectId(id)
   if (!parsed) return null
   const s = shown.find((x) => x.scenario_id === parsed.scenarioId)
   if (!s) return null
   const p = (n: number) => formatPrice(n, decimals)
   const away = (n: number) =>
-    lastClose === null ? '' : ` · ${formatPct(pctFrom(n, lastClose), 1)} from the last close`
+    lastClose === null ? [] : [`${formatPct(pctFrom(n, lastClose), 1)} from the last close`]
   const { part } = parsed
   if (part === 'line')
-    return `${s.rank ?? '·'} · ${scenarioTitle(s)} · ${likelihoodText(s.relative_confidence)} · click to inspect`
-  if (part === 'inv')
-    return `Invalidation ${p(s.invalidation.price)} · ${formatWaveRefs(s.invalidation.rule, s.degree)} · ${triggerWord(s.invalidation.trigger)}${away(s.invalidation.price)}`
+    return [
+      s.rank === null ? scenarioTitle(s) : `Count ${s.rank} · ${scenarioTitle(s)}`,
+      likelihoodText(s.relative_confidence),
+      'click to inspect',
+    ]
+  if (part === 'inv') {
+    if (!hasLevel(s.invalidation.price)) return null
+    return [
+      invalidLabel(invalidationSide(s)),
+      `Level ${p(s.invalidation.price)}`,
+      formatWaveRefs(s.invalidation.rule, s.degree),
+      triggerWord(s.invalidation.trigger),
+      ...away(s.invalidation.price),
+    ]
+  }
   const n = Number(part.slice(1))
   if (part.startsWith('w')) {
     const w = s.waves[n]
     if (!w || !finite(w.end.price)) return null
     const hollow = w.end.provisional === true || w.confirmed === false
-    return `Wave ${degreeLabel(w.label, s.degree)} · ${p(w.end.price)}${hollow ? ' · provisional' : ''}`
+    return [
+      `Wave ${degreeLabel(w.label, s.degree)}`,
+      p(w.end.price),
+      ...(hollow ? ['provisional'] : []),
+    ]
   }
   const t = s.targets[n]
   if (!t) return null
-  const low = Math.min(...t.zone)
-  const high = Math.max(...t.zone)
-  const label = targetLabel(n, t.basis, s.degree)
-  const [name, ...basis] = label.split(' · ')
-  // The distance is to the edge nearer the last close, as the readout measures it.
-  const nearEdge = lastClose === null || lastClose < low ? low : lastClose > high ? high : lastClose
+  const [near, far] = edges(t.zone, levelStart(s)?.price)
+  const [, ...basis] = targetLabel(n, t.basis, s.degree).split(' · ')
   // The chart's close is the live one, so it is newer than the count.
   const last = lastClose === null ? null : { price: lastClose, closedAt: Date.now() }
-  const reached = targetReached(s, t.zone, last) ? ` · ${termLabel('target-passed')}` : ''
-  return `${name} ${areaText(t.zone, p)}${basis.length ? ` · ${basis.join(' · ')}` : ''}${reached}${lastClose !== null && nearEdge !== lastClose ? away(nearEdge) : ''}`
+  return [
+    targetName(n + 1),
+    p(near) === p(far) ? p(near) : `From ${p(near)} to ${p(far)}`,
+    ...basis,
+    ...(targetReached(s, t.zone, last) ? [termLabel('target-passed')] : []),
+    // To the edge named first; inside the area there is no distance to give.
+    ...(lastClose !== null && (lastClose - near) * (lastClose - far) > 0 ? away(near) : []),
+  ]
 }

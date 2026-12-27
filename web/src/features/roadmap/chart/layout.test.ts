@@ -2,18 +2,14 @@ import { describe, expect, it } from 'vitest'
 
 import { TF_SECONDS } from '@/features/chart/candles'
 import {
-  COMPACT,
   currentNumber,
   fillX,
   fitRange,
   fitTimeframe,
   pathPoints,
-  placeLabels,
   priceRange,
   seconds,
   stageBoxes,
-  type LabelItem,
-  type PlacedLabel,
 } from '@/features/roadmap/chart/layout'
 import type { RoadMap, RoadMapStage } from '@/lib/roadMaps'
 import { LAST_CLOSE, roadMaps } from '@/test/roadMapFixtures'
@@ -100,41 +96,6 @@ describe('fillX', () => {
 
   it('never runs backwards past the end', () => {
     expect(fillX([600, null], 0, 500)).toEqual([600, 640])
-  })
-})
-
-describe('placeLabels', () => {
-  const overlap = (a: PlacedLabel, b: PlacedLabel) =>
-    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-
-  for (const width of [320, 1300]) {
-    it(`overlaps nothing on a ${width} px pane`, () => {
-      const items: LabelItem[] = [1, 2, 3, 4, 5].map((number) => ({
-        number,
-        active: number === 2,
-        box: { x1: width * 0.6, y1: 100 + number * 4, x2: width * 0.8, y2: 120 + number * 4 },
-        width: 130,
-        height: 28,
-      }))
-      const placed = placeLabels(items, { width, height: 400 })
-      expect(placed[0]!.number).toBe(2)
-      for (const a of placed) {
-        expect(a.x).toBeGreaterThanOrEqual(0)
-        expect(a.x + a.width).toBeLessThanOrEqual(width)
-        for (const b of placed) if (a !== b) expect(overlap(a, b)).toBe(false)
-      }
-    })
-  }
-
-  it('falls back to the number alone, and skips a box out of view', () => {
-    const box = { x1: 10, y1: 10, x2: 60, y2: 20 }
-    const items: LabelItem[] = [
-      { number: 1, active: true, box, width: 80, height: 40 },
-      { number: 2, active: false, box: { ...box, x1: 500, x2: 600 }, width: 80, height: 40 },
-    ]
-    const [only, ...rest] = placeLabels(items, { width: 100, height: 60 })
-    expect(only).toMatchObject({ number: 1, compact: true, width: COMPACT })
-    expect(rest).toEqual([])
   })
 })
 

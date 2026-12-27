@@ -1,11 +1,20 @@
 import { useEffect, useMemo } from 'react'
 import { useStore } from 'zustand'
 
-import { CLICK_ORDER, useClickTarget } from '@/features/chart/clickTarget'
-import { useChart, useSeriesPrimitive, useSummaryLine } from '@/features/chart/overlays/hooks'
-import { parseRoadHit, roadDrawing, roadSummary } from '@/features/roadmap/chart/drawing'
+import { CLICK_ORDER, nearest, useClickTarget } from '@/features/chart/clickTarget'
+import {
+  useChart,
+  useLevels,
+  useSeriesPrimitive,
+  useSpots,
+  useSummaryLine,
+} from '@/features/chart/overlays/hooks'
+import { useMarks, type MarkSource } from '@/features/chart/overlays/marks'
+import { roadCard, roadLevels, roadSpots } from '@/features/roadmap/chart/marks'
+import { boxId, parseRoadHit, roadDrawing, roadSummary } from '@/features/roadmap/chart/drawing'
 import { RoadMapPrimitive } from '@/features/roadmap/chart/RoadMapPrimitive'
 import type { RoadMap } from '@/lib/roadMaps'
+import type { Logical } from 'lightweight-charts'
 import { useUi } from '@/stores/ui'
 
 /** Draws one road map and wires its clicks. */
@@ -33,11 +42,54 @@ export function RoadMapOverlay({ map }: { map: RoadMap }) {
   useEffect(() => () => primitive.setDrawing(null), [primitive])
   useSummaryLine('roadmap', roadSummary(map))
 
+  const levels = useMemo(() => {
+    if (!drawing) return []
+    const from = controller.timeToLogical(drawing.path.now.time)
+    return roadLevels(map, drawing, from ?? undefined)
+  }, [map, drawing, controller])
+  const spots = useMemo(
+    () =>
+      drawing
+        ? roadSpots(map, drawing, {
+            x: (t) => {
+              const logical = controller.timeToLogical(t)
+              return logical === null ? null : controller.logicalToX(logical as Logical)
+            },
+            y: (price) => controller.candles.priceToCoordinate(price),
+            size: () => controller.chart.paneSize(0),
+          })
+        : [],
+    [map, drawing, controller],
+  )
+  useLevels('roadmap', levels)
+  useSpots('roadmap', spots)
+
+  const source = useMemo<MarkSource | null>(
+    () =>
+      drawing && {
+        group: 'Other',
+        opens: (id) => parseRoadHit(id)?.mapId === map.id,
+        card: (id) => roadCard(map, drawing, id),
+        list: () => [
+          ...levels,
+          ...drawing.stages.map((s) => {
+            const { low, high } = map.stages[s.number - 1]!
+            return { id: boxId(map.id, s.number), price: high ?? low }
+          }),
+        ],
+        select: () => useUi.getState().select({ kind: 'roadmap', id: String(map.id) }),
+      },
+    [map, drawing, levels],
+  )
+  useMarks('roadmap', source)
+
   useClickTarget({
     order: CLICK_ORDER.roadmap,
-    touchHit: (x, y, reach) => primitive.hitTest(x, y, reach),
+    touchHit: (x, y, reach) =>
+      nearest([controller.labels.hitTest(x, y, 'roadmap', reach), primitive.hitTest(x, y, reach)]),
     onClick: (id) => {
       const hit = id === null ? null : parseRoadHit(id)
+      // A cancel level's card says what it is; there is nothing to open.
       if (hit?.mapId !== map.id) return
       const ui = useUi.getState()
       if (hit.part === 'fit') ui.fitRoadMap(map.id)

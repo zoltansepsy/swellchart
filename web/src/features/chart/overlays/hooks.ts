@@ -1,11 +1,12 @@
 import type { IPanePrimitive, ISeriesPrimitive } from 'lightweight-charts'
 import { useContext, useEffect, useId, useRef, useSyncExternalStore } from 'react'
 
+import type { LevelLabel, SpotLabel } from '@/features/chart/overlays/labels/types'
 import type { Registry } from '@/features/chart/overlays/registry'
 
 import type { ChartColors } from '@/features/chart/colors'
 import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
-import type { PriceTag, ReadoutProvider, ReadoutSlot } from '@/features/chart/overlays/types'
+import type { ReadoutProvider, ReadoutSlot } from '@/features/chart/overlays/types'
 
 export function useChart(): ChartContextValue {
   const value = useContext(ChartContext)
@@ -67,13 +68,18 @@ export function useReadoutSlot(slot: ReadoutSlot, provider: ReadoutProvider) {
   }, [readoutSlots, slot, owner])
 }
 
-/** Shows price-scale tags while mounted; `owner` names the overlay. */
-export function usePriceTags(owner: string, tags: readonly PriceTag[]) {
-  const { tags: layer } = useChart()
-  useEffect(() => {
-    layer.set(owner, tags)
-    return () => layer.clear(owner)
-  }, [layer, owner, tags])
+/** Shows level labels while mounted; `owner` names the overlay. Memoise the array. */
+export function useLevels(owner: string, levels: readonly LevelLabel[]) {
+  const { controller } = useChart()
+  useEffect(() => controller.labels.setLevels(owner, levels), [controller, owner, levels])
+  useEffect(() => () => controller.labels.setLevels(owner, []), [controller, owner])
+}
+
+/** Shows spot labels while mounted; `owner` names the overlay. Memoise the array. */
+export function useSpots(owner: string, spots: readonly SpotLabel[]) {
+  const { controller } = useChart()
+  useEffect(() => controller.labels.setSpots(owner, spots), [controller, owner, spots])
+  useEffect(() => () => controller.labels.setSpots(owner, []), [controller, owner])
 }
 
 /** Adds a sentence to the screen-reader summary while mounted (null: none). */

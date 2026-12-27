@@ -10,7 +10,7 @@ import type {
 
 import { ViewKey } from '@/features/gaps/chart/viewKey'
 import { currentBarSpacing } from '@/features/chart/barSpacing'
-import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
+import type { ChartColors } from '@/features/chart/colors'
 import type { PivotMark } from '@/features/pivots/chart/model'
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
@@ -18,12 +18,12 @@ type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 interface Point {
   x: number
   y: number
-  kind: 'H' | 'L'
+  mark: PivotMark
   provisional: boolean
 }
 
-const LETTER_MIN_SPACING = 4
-const LETTER_GAP = 14
+/** Below this bar spacing no swing point is named. */
+const NAME_MIN_SPACING = 4
 
 function sameMarks(a: readonly PivotMark[], b: readonly PivotMark[]): boolean {
   if (a === b) return true
@@ -55,7 +55,10 @@ function lowerBound(marks: readonly PivotMark[], t: number): number {
   return lo
 }
 
-/** The swing pivots as a thin zigzag with dots and H/L letters; the provisional extreme is hollow. */
+/**
+ * The swing pivots as a thin zigzag with dots; the provisional extreme is hollow. Their names are
+ * labels (`spots.ts`), for the marks `listen` is told of.
+ */
 const DASH = [4, 3]
 const NO_DASH: number[] = []
 
@@ -66,6 +69,18 @@ export class PivotPrimitive implements ISeriesPrimitive<Time> {
   private points: Point[] = []
   private count = 0
   private readonly viewKey = new ViewKey()
+  private onNamed: (marks: readonly PivotMark[]) => void = () => {}
+  private told = ''
+
+  /** Told of the marks to name, each time they change, until the returned function is called. */
+  listen(onNamed: (marks: readonly PivotMark[]) => void): () => void {
+    this.onNamed = onNamed
+    this.told = ''
+    this.viewKey.reset()
+    return () => {
+      this.onNamed = () => {}
+    }
+  }
 
   setMarks(marks: readonly PivotMark[]): void {
     if (sameMarks(this.marks, marks)) return
@@ -88,12 +103,14 @@ export class PivotPrimitive implements ISeriesPrimitive<Time> {
     this.param = null
     this.viewKey.reset()
     this.count = 0
+    this.told = ''
   }
 
   updateAllViews(): void {
     const param = this.param
     if (!param || this.marks.length === 0) {
       this.count = 0
+      this.tell(0)
       return
     }
     const chart = param.chart as IChartApi
@@ -114,7 +131,7 @@ export class PivotPrimitive implements ISeriesPrimitive<Time> {
     )
     if (this.viewKey.same()) return
     this.count = 0
-    if (!range || !firstBar) return
+    if (!range || !firstBar) return this.tell(0)
     // MismatchDirection.NearestRight (1) and NearestLeft (-1): the bars just inside the view.
     const startBar = series.dataByIndex(Math.floor(range.from), 1) ?? firstBar
     const lastBar = series.dataByIndex(Math.ceil(range.to), -1)
@@ -135,15 +152,29 @@ export class PivotPrimitive implements ISeriesPrimitive<Time> {
       if (x === null || y === null) continue
       let p = this.points[this.count]
       if (!p) {
-        p = { x: 0, y: 0, kind: 'H', provisional: false }
+        p = { x: 0, y: 0, mark: m, provisional: false }
         this.points[this.count] = p
       }
       this.count++
       p.x = x
       p.y = y
-      p.kind = m.kind
+      p.mark = m
       p.provisional = m.provisional
     }
+    this.tell(time.width(), currentBarSpacing(chart))
+  }
+
+  /** The marks in view, at a spacing wide enough to name them. */
+  private tell(width: number, spacing = 0): void {
+    const named: PivotMark[] = []
+    for (let i = 0; spacing >= NAME_MIN_SPACING && i < this.count; i++) {
+      const p = this.points[i]!
+      if (p.x >= 0 && p.x <= width) named.push(p.mark)
+    }
+    const told = named.map((m) => `${m.time}${m.kind}${m.price}${m.provisional}`).join()
+    if (told === this.told) return
+    this.told = told
+    this.onNamed(named)
   }
 
   private readonly renderer: IPrimitivePaneRenderer = {
@@ -151,8 +182,6 @@ export class PivotPrimitive implements ISeriesPrimitive<Time> {
       const colors = this.colors
       const n = this.count
       if (!colors || n === 0) return
-      const chart = this.param?.chart as IChartApi | undefined
-      const spacing = chart ? currentBarSpacing(chart) : 0
       target.useMediaCoordinateSpace(({ context }) => {
         // Two paths: the solid segments, then the dashed (provisional) ones; one stroke each.
         context.strokeStyle = colors.tone('muted', 0.7)
@@ -178,9 +207,6 @@ export class PivotPrimitive implements ISeriesPrimitive<Time> {
         context.stroke()
         context.setLineDash(NO_DASH)
         const dot = colors.tone('muted')
-        context.font = `10px ${CHART_FONT}`
-        let lastHigh = -Infinity
-        let lastLow = -Infinity
         context.fillStyle = dot
         context.beginPath()
         for (let i = 0; i < n; i++) {
@@ -199,18 +225,6 @@ export class PivotPrimitive implements ISeriesPrimitive<Time> {
           context.arc(p.x, p.y, 2.5, 0, Math.PI * 2)
         }
         context.stroke()
-        context.textAlign = 'center'
-        for (let i = 0; i < n; i++) {
-          if (spacing < LETTER_MIN_SPACING) break
-          const p = this.points[i]!
-          const high = p.kind === 'H'
-          if (p.x - (high ? lastHigh : lastLow) < LETTER_GAP) continue
-          if (high) lastHigh = p.x
-          else lastLow = p.x
-          context.textBaseline = high ? 'bottom' : 'top'
-          context.fillText(p.kind, p.x, p.y + (high ? -5 : 5))
-        }
-        context.textAlign = 'start'
       })
     },
   }
