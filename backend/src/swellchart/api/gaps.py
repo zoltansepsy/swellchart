@@ -119,6 +119,18 @@ def _ids(keys: list[str] | None, by_key: dict[str, Instrument]) -> tuple[int, ..
     return tuple(out)
 
 
+# Matches no row: an empty filter would mean every instrument.
+_NO_INSTRUMENT = 0
+
+
+def _asked(keys: list[str] | None, by_key: dict[str, Instrument]) -> tuple[int, ...]:
+    """The instruments named; with none named, the watched ones, so that a hidden market's gaps
+    are not listed."""
+    if keys:
+        return _ids(keys, by_key)
+    return tuple(i.id for i in by_key.values() if i.watched) or (_NO_INSTRUMENT,)
+
+
 def _check_range(start: datetime | None, end: datetime | None) -> None:
     if start is not None and end is not None and start >= end:
         raise HTTPException(
@@ -165,7 +177,7 @@ class GapOut(BaseModel):
     age_seconds: int  # as_of - formed_at
     time_to_fill_seconds: int | None  # filled_at - formed_at
     distance_pct: float | None  # (fill_target - price) / price; > 0: the target is above price
-    spot_equivalent: SpotEquivalentOut | None  # BTC CME gaps only
+    spot_equivalent: SpotEquivalentOut | None  # BTC and ETH CME gaps only
 
 
 class BasisOut(BaseModel):
@@ -291,15 +303,16 @@ def list_gaps(
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> GapsOut:
     """The gap ledger, newest first, with each gap's size, age, time to fill, distance from the
-    newest price and, for BTC CME levels, an approximate spot equivalent. Seed rows only with
-    source=seed or all; `id` (repeatable, at most 100) looks gaps up by id. The fill state is the
-    stored one (`tracked` says whether it is computed)."""
+    newest price and, for BTC and ETH CME levels, an approximate spot equivalent. Seed rows only
+    with source=seed or all; `id` (repeatable, at most 100) looks gaps up by id. Without
+    `instrument` and `id`, only the watched markets. The fill state is the stored one (`tracked`
+    says whether it is computed)."""
     _check_range(formed_from, formed_to)
     by_key = _instruments(market)
     settings = AnalysisSettings.from_overrides(analysis.load_overrides())
     f = GapFilter(
         ids=tuple(id_ or ()),
-        instrument_ids=_ids(instrument, by_key),
+        instrument_ids=_ids(instrument, by_key) if id_ else _asked(instrument, by_key),
         kinds=tuple(kind or ()),
         tiers=tuple(tier or ()),
         statuses=tuple(status_ or ()),
@@ -449,7 +462,8 @@ def gap_stats(
     """Kaplan–Meier time to fill of the computed gaps: fill rates at 24 h, 7, 30 and 90 days and to
     date with their sample sizes, split by `group_by` (default instrument, kind, tier, timeframe).
     Open gaps are censored at the fill watermark; gaps whose fill state is not computed are counted
-    in `untracked` and left out. No status filter: it would bias the estimate."""
+    in `untracked` and left out. Without `instrument`, only the watched markets. No status filter:
+    it would bias the estimate."""
     _check_range(formed_from, formed_to)
     by_key = _instruments(market)
     settings = AnalysisSettings.from_overrides(analysis.load_overrides())
@@ -462,7 +476,7 @@ def gap_stats(
             )
     dims: list[StatsDim] = list(dict.fromkeys(group_by or DEFAULT_GROUP_BY))
     f = GapFilter(
-        instrument_ids=_ids(instrument, by_key),
+        instrument_ids=_asked(instrument, by_key),
         kinds=tuple(kind or ()),
         tiers=tuple(tier or ()),
         tfs=tuple(tf or ()),
@@ -500,7 +514,7 @@ def gap_stats(
         tracked_until=[
             WatermarkOut(instrument=keys[i], tracked_until=t)
             for i, t in sorted(reader.watermarks().items())
-            if i in keys
+            if i in f.instrument_ids
         ],
         untracked=grouped.untracked,
         groups=[_group_out(g, keys) for g in grouped.groups],

@@ -1052,8 +1052,8 @@ its cost: about **$8.92** on 2026-12-27. The history starts on 2021-02-07 (MET's
 Always name the key, never use `--restart`, and run no other backfill or deployment at the same time.
 
 1. Apply migration `20261227000400`, restart the worker and redeploy the backtest service. If Settings
-   has stored values, add `ETH` to "Gap markets" (without it `gaps history` skips ether) and
-   `ETH@cme-continuous` with its two peers to "Spike peers".
+   has a stored list of "Gap markets", add `ETH` to it (without it `gaps history` skips ether). Spike
+   peers need no change: stored ones merge with the defaults key by key.
 2. In a local shell set up as for Bitcoin (step 2 above):
 
    ```sh
@@ -1094,7 +1094,9 @@ Always name the key, never use `--restart`, and run no other backfill or deploym
 6. Check `cme status` (`ETH@cme-continuous`: `feed live, data about 8 h late`), then run `gaps history`
    and `gaps fills` once more (free). **Do not run the loop of step 3 again.**
 
-To stop paying for ether, take `ETH` out of Active products and restart the worker. The bars stay.
+To stop paying for ether, take `ETH` out of Active products and restart the worker. The bars stay. Do
+this **before** any rollback to a version without ether: the older code refuses the stored settings as a
+whole while `ETH` is among the active products.
 
 **Another product later** (NQ, GC, CL): the same steps with its key, after the owner approved its cost.
 
@@ -1135,7 +1137,7 @@ month it could not finish.
 ## Session gaps (CME)
 
 The worker finds CME's session breaks and gaps after every CME poll: it rescans the last 7 days of each
-profiled series in `gaps.markets` (BTC, ES, NQ, GC, CL), stores `session_break` and `gap` rows (and a
+profiled series in `gaps.markets` (BTC, ES, NQ, GC, CL, ETH), stores `session_break` and `gap` rows (and a
 `gap` event for each new, revised or removed gap, primary or minor) and rebuilds the `1d_session`
 bars. The
 schedules (session profiles, weekly windows and CME holidays 2017 to 2027) are in the
@@ -1181,7 +1183,8 @@ loads the 14 seed levels as `source = 'seed'` rows (idempotent); the reconciliat
 with the computed BTC session gaps of the same week and works before `gaps seed` has run. The API:
 
 - `GET /gaps`: the ledger, newest first, with filters, size, age, distance from the price and, for BTC
-  CME levels, an approximate spot equivalent;
+  and ETH CME levels, an approximate spot equivalent. Without `instrument` and `id`, only the watched
+  markets, as for the statistics without `instrument`;
 - `GET /gaps/stats`: the fill statistics (`group_by`, filters, `curve=true` for the survival curve);
 - `GET /gaps/reconciliation`: the seed list against the computed gaps, each level matched, explained or
   unmatched with a reason.

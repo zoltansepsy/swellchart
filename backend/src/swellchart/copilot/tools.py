@@ -239,10 +239,10 @@ TOOL_PARAMS: list[dict[str, Any]] = [
     _tool(
         "list_gaps",
         "Gaps of one instrument, newest first, at most 50, with zone, fill target, fill state, "
-        "age and distance from the latest price. CME session gaps are on BTC@cme-continuous, "
-        "ETH@cme-continuous and ES@cme-continuous; fair value gaps and maintenance gaps are on "
-        "the spot and perpetual instruments. status defaults to unfilled (open or partially "
-        "filled)." + _LATE,
+        "age and distance from the latest price. CME session gaps are on the watched CME futures, "
+        "such as BTC@cme-continuous and ES@cme-continuous; fair value gaps and maintenance gaps "
+        "are on the spot and perpetual instruments. status defaults to unfilled (open or "
+        "partially filled)." + _LATE,
         {"instrument": _STRING, "status": _enum("open", "partial", "filled", "unfilled")},
         ["instrument"],
     ),
@@ -428,8 +428,24 @@ def _scenarios(ctx: ToolContext, i: ListScenariosIn) -> object:
     return _with_cme_delay(ctx, out, i.instrument)
 
 
+# Said instead of an empty result, which would read as "there are no gaps".
+NO_GAP_DATA = "no data for this market yet"
+
+
+def _hidden(ctx: ToolContext, key: str) -> bool:
+    return any(x.key == key and not x.watched for x in ctx.data.market.instruments())
+
+
+def _computed(ctx: ToolContext, key: str) -> bool:
+    """Whether any gap fill state has been computed for this market."""
+    marks = ctx.data.gaps.watermarks()
+    return any(x.key == key and x.id in marks for x in ctx.data.market.instruments())
+
+
 def _gaps(ctx: ToolContext, i: ListGapsIn) -> object:
     d = ctx.data
+    if _hidden(ctx, i.instrument):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_GAP_DATA)
     wanted = (
         [GapStatus.OPEN, GapStatus.PARTIAL]
         if i.status in (None, "unfilled")
@@ -445,6 +461,8 @@ def _gaps(ctx: ToolContext, i: ListGapsIn) -> object:
         status_=wanted,
         limit=GAP_LIST_LIMIT,
     ).model_dump(mode="json", exclude_none=True)
+    if not out["total"] and not _computed(ctx, i.instrument):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_GAP_DATA)
     for gap in out["gaps"]:
         for name in ("age", "time_to_fill"):
             seconds = gap.pop(f"{name}_seconds", None)
@@ -455,6 +473,8 @@ def _gaps(ctx: ToolContext, i: ListGapsIn) -> object:
 
 def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:
     d = ctx.data
+    if _hidden(ctx, i.instrument):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_GAP_DATA)
     out = gap_stats(
         _=ctx.member,
         reader=d.gaps,
@@ -465,6 +485,8 @@ def _gap_stats(ctx: ToolContext, i: GapStatsIn) -> object:
         instrument=[i.instrument],
         kind=[i.kind] if i.kind else None,
     ).model_dump(mode="json", exclude_none=True)
+    if not out["groups"] and not out["untracked"] and not _computed(ctx, i.instrument):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_GAP_DATA)
     # Nothing here is grouped by size, and the size limits are percentages that would support
     # any made-up "1 in 10".
     del out["size_buckets"]
