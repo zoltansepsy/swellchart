@@ -471,3 +471,15 @@ class ContextSourceError(StrEnum):  # release_source.error, market_metric_source
     REFUSED = "refused"  # the site does not let this client in
     UNREACHABLE = "unreachable"  # network, timeout, too many requests, server error
     CHANGED = "changed"  # the page moved or cannot be read any more
+
+
+class MarketCapSource(StrEnum):  # market_cap_sample.source, market_cap_source.source
+    COINMARKETCAP = "coinmarketcap"
+    COINLORE = "coinlore"
+
+
+class MarketCapError(StrEnum):  # market_cap_source.error
+    REFUSED = "refused"  # the site does not let this client in
+    UNREACHABLE = "unreachable"  # network, timeout, too many requests, server error
+    CHANGED = "changed"  # the answer cannot be read any more
+    ABSURD = "absurd"  # the answer reads, but its numbers cannot be right
