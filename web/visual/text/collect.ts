@@ -73,7 +73,15 @@ export function collect(): TextPage {
 
   /** What the element's ancestors leave of it, and which of them cut without a scroll bar. */
   const clips = (el: Element) => {
-    const all: { box: Box; x: boolean; y: boolean; hardX: boolean; hardY: boolean }[] = []
+    const all: {
+      box: Box
+      x: boolean
+      y: boolean
+      hardX: boolean
+      hardY: boolean
+      /** For a box that scrolls up and down: where its content starts and how tall both are. */
+      list: { top: number; height: number; view: number }
+    }[] = []
     let gone = false
     let escaping = false
     for (let a: Element | null = el; a && a !== document.body; a = a.parentElement) {
@@ -94,6 +102,11 @@ export function collect(): TextPage {
           y,
           hardX: hard(s.overflowX),
           hardY: hard(s.overflowY),
+          list: {
+            top: r.top + a.clientTop - a.scrollTop,
+            height: a.scrollHeight,
+            view: a.clientHeight,
+          },
         })
       }
       if (s.position === 'fixed') break
@@ -134,6 +147,7 @@ export function collect(): TextPage {
         const [left, top, right, bottom] = c.box
         const outX = c.x && (glyph[2] <= left + 1 || glyph[0] >= right - 1)
         const outY = c.y && (glyph[3] <= top + 1 || glyph[1] >= bottom - 1)
+        const scrolledBefore = scrolledY
         if ((outX && c.hardX && !scrolledX) || (outY && c.hardY && !scrolledY)) reachable = false
         scrolledX ||= outX && !c.hardX
         scrolledY ||= outY && !c.hardY
@@ -141,13 +155,23 @@ export function collect(): TextPage {
           cut = true
         // Cut at the top or bottom of a list that scrolls is only where the scrolling stands.
         // The same for a box around that list, as long as it leaves the whole list in sight.
-        if (c.hardY && !outY) {
+        if (c.hardY && !outY && !scrolledBefore) {
           const below = glyph[3] > bottom + 1.5 && !(across && bottom >= across[1] - 1)
           const above = glyph[1] < top - 1.5 && !(across && top <= across[0] + 1)
           if (below || above) cut = true
         }
-        if (c.y && !c.hardY && (glyph[3] > bottom + 1.5 || glyph[1] < top - 1.5))
-          across = [top, bottom]
+        // A list only excuses a line that scrolling can bring into sight as a whole: not one taller
+        // than the list (a strip that scrolls sideways is one too), nor one before its start.
+        if (c.y && !c.hardY && !scrolledBefore) {
+          if (glyph[3] > bottom + 1.5 || glyph[1] < top - 1.5) {
+            const inReach =
+              c.list.view >= glyph[3] - glyph[1] &&
+              glyph[1] >= c.list.top - 1.5 &&
+              glyph[3] <= c.list.top + c.list.height + 1.5
+            if (!inReach) cut = true
+            else if (!outY) across = [top, bottom]
+          }
+        }
         if (visible)
           visible = cross(visible, [
             c.x ? left : -Infinity,
