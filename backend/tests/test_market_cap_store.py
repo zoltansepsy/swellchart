@@ -136,6 +136,7 @@ def samples_left_out_are_as_if_not_stored(store: MarketCapStore) -> None:
     store.add(MAIN, [sample(MONDAY + timedelta(days=1), 2.0e12)])
     [first, _] = store.periods(MAIN, Timeframe.D1, start=None, end=None, limit=5)
     assert (first.low_usd, first.samples) == (1.0e12, 2)
+    assert first.last_ts == MONDAY + 5 * MINUTE
     bad = {MONDAY + 5 * MINUTE, MONDAY + timedelta(days=1)}
     [only] = store.periods(MAIN, Timeframe.D1, start=None, end=None, limit=5, without=bad)
     assert (only.total_usd, only.low_usd, only.samples) == (1.8e12, 1.8e12, 1)
@@ -146,7 +147,10 @@ def what_judging_reads_is_enough_to_judge(store: MarketCapStore) -> None:
     five = 5 * MINUTE
     bad = range(400, 412)
     every = [
-        sample(MONDAY + n * five, *((1.6e12, 68.75) if n in bad else (2.0e12, 55.0)))
+        # The faulty ones: a smaller total with Bitcoin's and ether's own parts unmoved.
+        Sample(MONDAY + n * five, 1.6e12, 68.75, 13.625)
+        if n in bad
+        else Sample(MONDAY + n * five, 2.0e12, 55.0, 10.9)
         for n in range(3 * 288)
     ]
     save(store, *every)

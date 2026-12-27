@@ -232,24 +232,36 @@ def test_how_the_line_stands() -> None:
     assert standing(quiet, old, now) == Standing("not_updating", "behind", old)
 
 
-def day(changed: dict[int, tuple[float, float]]) -> list[Sample]:
-    """288 invented samples five minutes apart; `changed` gives (total, Bitcoin's share) by
-    number."""
-    return [sample(5 * n, *changed.get(n, (2.0, 55.0))) for n in range(288)]
+def day(changed: dict[int, tuple[float, float, float]]) -> list[Sample]:
+    """288 invented samples five minutes apart. A sample is Bitcoin's, ether's and the other
+    coins' parts in trillions; `changed` gives them by number."""
+    parts = [changed.get(n, (1.1, 0.2, 0.7)) for n in range(288)]
+    return [
+        sample(5 * n, sum(p), btc=100 * p[0] / sum(p), eth=100 * p[1] / sum(p))
+        for n, p in enumerate(parts)
+    ]
+
+
+def hour(btc: float, eth: float, others: float) -> list[Sample]:
+    """An hour of the day with each part changed by that much."""
+    moved = (1.1 * (1 + btc), 0.2 * (1 + eth), 0.7 * (1 + others))
+    return day({n: moved for n in range(100, 112)})
 
 
 def test_a_fault_of_the_source_is_left_out_when_read() -> None:
-    # An hour at four fifths of the total, Bitcoin's own part unmoved: its share rose to match.
-    samples = day({n: (1.6, 68.75) for n in range(100, 112)})
+    # The total falls while both large coins stand still.
+    samples = hour(0, 0, -0.4)
     assert faulty(samples) == [samples[n].ts for n in range(100, 112)]
 
 
-def test_a_crash_stays() -> None:
-    # The same fall of the total, but Bitcoin fell with it.
-    assert faulty(day({n: (1.6, 56.0) for n in range(100, 112)})) == []
+@pytest.mark.parametrize(
+    ("btc", "eth", "others"),
+    [(-0.15, -0.25, -0.4), (-0.08, -0.12, -0.2), (0, -0.12, -0.12), (-0.2, -0.2, -0.2)],
+)
+def test_a_crash_stays_however_unequal(btc: float, eth: float, others: float) -> None:
+    assert faulty(hour(btc, eth, others)) == []
 
 
-def test_a_sample_without_a_share_is_not_judged() -> None:
-    samples = day({})
-    samples[100] = Sample(samples[100].ts, 1.0e12, None, None)
+def test_without_ethers_share_nothing_is_left_out() -> None:
+    samples = [Sample(s.ts, s.total_usd, s.btc_percent, None) for s in hour(0, 0, -0.4)]
     assert faulty(samples) == []

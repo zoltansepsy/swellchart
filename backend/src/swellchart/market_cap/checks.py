@@ -27,9 +27,11 @@ A source that stops changing is stored as it says; `standing` reports it.
 
 **When read** (`faulty`), some stored samples are still left out of the line: the source has faults
 that last longer than the rules above allow for. A sample is faulty when its total is more than 5 %
-off the median of the samples within 2 h before and after it, and Bitcoin's own part of it (total
-times Bitcoin's share) did not move with it: the two deviations differ by more than 5 points. In a
-real crash Bitcoin's part moves along. Nothing is deleted.
+off the median of the samples within 1 h before and after it while Bitcoin's own part (total times
+its share) and ether's are both within 2 % of their medians: the total moved and the two largest
+coins stood still. Coins mostly fall together, the smaller ones harder, so in a real crash Bitcoin
+or ether moves and the sample stays. Without ether's share a sample is never left out. Nothing is
+deleted.
 """
 
 from __future__ import annotations
@@ -54,10 +56,11 @@ SHORT_RUN = 6
 # Readings that have to agree, the held one included.
 AGREEING = 3
 HELD_MAX_GAP = timedelta(minutes=30)
-# When read: how far a total may be off the middle of its neighbours, and how far around a sample
-# the neighbours are.
+# When read: how far a total may be off the middle of its neighbours while Bitcoin and ether stand
+# still (that far off their own middle at most), and how far around a sample the neighbours are.
 FAULT = 0.05
-NEAR = timedelta(hours=2)
+STILL = 0.02
+NEAR = timedelta(hours=1)
 STUCK_AFTER = timedelta(hours=1)
 # A source's newest sample may be ten minutes old; this is two readings more.
 LATE_AFTER = timedelta(minutes=20)
@@ -143,18 +146,19 @@ def faulty(samples: Sequence[Sample]) -> list[datetime]:
     totals = [s.total_usd for s in samples]
     out: list[datetime] = []
     for sample in samples:
-        if sample.btc_percent is None:
+        if sample.btc_percent is None or sample.eth_percent is None:
             continue
         low = bisect_left(times, sample.ts - NEAR)
         high = bisect_right(times, sample.ts + NEAR)
-        move = sample.total_usd / median(totals[low:high]) - 1
-        if abs(move) <= FAULT:
+        if abs(sample.total_usd / median(totals[low:high]) - 1) <= FAULT:
             continue
-        parts = [
-            s.total_usd * s.btc_percent for s in samples[low:high] if s.btc_percent is not None
-        ]
-        part_move = sample.total_usd * sample.btc_percent / median(parts) - 1
-        if abs(move - part_move) > FAULT:
+        window = samples[low:high]
+        bitcoin = [s.total_usd * s.btc_percent for s in window if s.btc_percent is not None]
+        ether = [s.total_usd * s.eth_percent for s in window if s.eth_percent is not None]
+        if (
+            abs(sample.total_usd * sample.btc_percent / median(bitcoin) - 1) <= STILL
+            and abs(sample.total_usd * sample.eth_percent / median(ether) - 1) <= STILL
+        ):
             out.append(sample.ts)
     return out
 
@@ -198,7 +202,7 @@ def follow(samples: Sequence[Sample], memory: Memory) -> tuple[float | None, dat
     return seen, since
 
 
-State = Literal["ok", "waiting", "not_updating", "off", "unavailable"]
+State = Literal["ok", "newest_left_out", "waiting", "not_updating", "off", "unavailable"]
 Reason = Literal[
     "refused", "unreachable", "changed", "absurd", "unchanged", "held", "behind", "silent"
 ]

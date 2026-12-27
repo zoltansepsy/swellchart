@@ -35,6 +35,7 @@ from swellchart.api.telegram import router as telegram_router
 from swellchart.api.trend import router as trend_router
 from swellchart.api.watchlist import router as watchlist_router
 from swellchart.env import get_env
+from swellchart.market_cap.left_out import LeftOut
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ def _report_worker_secrets() -> None:
 def create_app() -> FastAPI:
     _report_worker_secrets()
     app = FastAPI(title="Swellchart API", version=__version__)
+    app.state.market_cap_left_out = LeftOut()
     # Added first, so it is inside CORS: a 500 carries the header too.
     app.add_middleware(ErrorResponse)
     app.add_middleware(

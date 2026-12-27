@@ -321,10 +321,10 @@ class PostgresMarketCapStore:
                 "max(ts) as last_ts from market_cap_sample where source = %(source)s "
                 "and ts >= coalesce(%(low)s::timestamptz, '-infinity') "
                 "and ts < coalesce(%(high)s::timestamptz, 'infinity') "
-                "and ts <> all(%(without)s::timestamptz[]) "
+                "and ts not in (select unnest(%(without)s::timestamptz[])) "
                 "group by opened order by opened desc limit %(limit)s) "
                 "select p.opened, s.total_usd, p.low, p.high, p.samples, s.btc_percent, "
-                "s.eth_percent from p join market_cap_sample s "
+                "s.eth_percent, p.last_ts from p join market_cap_sample s "
                 "on s.source = %(source)s and s.ts = p.last_ts order by p.opened",
                 {
                     "width": DURATION[tf],
@@ -333,8 +333,16 @@ class PostgresMarketCapStore:
                     "low": low,
                     "high": high,
                     "limit": limit,
-                    "without": without,
+                    # Only the times that can matter: the list is compared with every sample read.
+                    "without": [
+                        t
+                        for t in without
+                        if (low is None or t >= low) and (high is None or t < high)
+                    ],
                 },
+                # Never prepared: after some uses Postgres would plan it once for any values,
+                # which is several times slower.
+                prepare=False,
             ).fetchall()
         return [Period(*row) for row in rows]
 
@@ -448,6 +456,7 @@ class MemoryMarketCapStore:
                 len(group),
                 group[-1].btc_percent,
                 group[-1].eth_percent,
+                group[-1].ts,
             )
             for opened, group in by_start.items()
         ]

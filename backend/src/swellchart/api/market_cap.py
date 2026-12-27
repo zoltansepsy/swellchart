@@ -25,9 +25,7 @@ MarketCapStoreDep = Annotated[MarketCapStore, Depends(get_market_cap_store)]
 
 
 def get_left_out(request: Request) -> LeftOut:
-    """One memory of the faulty samples for the app."""
-    if not hasattr(request.app.state, "market_cap_left_out"):
-        request.app.state.market_cap_left_out = LeftOut()
+    """The app's one memory of the faulty samples (`create_app`)."""
     return request.app.state.market_cap_left_out  # type: ignore[no-any-return]
 
 
@@ -45,6 +43,7 @@ class PeriodOut(BaseModel):
     samples: int
     btc_percent: float | None  # Bitcoin's share of the total in the last sample, 0 to 100
     eth_percent: float | None  # a share is null when the source does not know it
+    last_ts: datetime  # when the last sample is from
 
 
 class MarketCapOut(BaseModel):
@@ -56,6 +55,8 @@ class MarketCapOut(BaseModel):
     state: State
     reason: Reason | None
     not_updating_since: datetime | None
+    # Set when the newest stored samples are faulty and left out: the last shown one's time.
+    shown_until: datetime | None
     collected_since: datetime | None  # the oldest sample of the source
     read_at: datetime | None  # the last time the source could be read
     periods: list[PeriodOut]  # oldest first; a period without a sample is left out
@@ -84,18 +85,19 @@ def market_cap(
     series = MarketCapSource(source)
     name, url = SOURCE_NAMES[series]
     periods: list[Period] = []
-    collected_since = read_at = None
+    collected_since = read_at = shown_until = None
     try:
         state = store.state(series)
         last = store.last(series)
         collected_since = store.first_ts(series)
+        out = left_out.times(store, series, now)
         periods = store.periods(
             series,
             Timeframe(tf),
             start=start,
             end=end,
             limit=limit + 1,
-            without=left_out.times(store, series, now),
+            without=out,
         )
     except UndefinedTable:  # deployed before its migration
         stands = Standing("unavailable")
@@ -103,6 +105,10 @@ def market_cap(
         read_at = None if state is None else state.read_at
         last_ts = None if last is None else last.ts
         stands = standing(state, last_ts, now) if enabled else Standing("off", since=last_ts)
+        if end is None and last_ts in out and periods:
+            shown_until = periods[-1].last_ts
+            if stands.state == "ok":
+                stands = Standing("newest_left_out")
     return MarketCapOut(
         as_of=now,
         tf=Timeframe(tf),
@@ -112,6 +118,7 @@ def market_cap(
         state=stands.state,
         reason=stands.reason,
         not_updating_since=stands.since,
+        shown_until=shown_until,
         collected_since=collected_since,
         read_at=read_at,
         periods=[PeriodOut.model_validate(p, from_attributes=True) for p in periods[-limit:]],
