@@ -2,7 +2,7 @@ import { CircleHelp } from 'lucide-react'
 import { Popover as PopoverPrimitive } from 'radix-ui'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
-import { useLayout } from '@/app/layout'
+import { useIsPhone } from '@/app/layout'
 import { BottomSheet } from '@/components/BottomSheet'
 import { useOpenHint } from '@/components/openHint'
 import { Said } from '@/components/Said'
@@ -40,9 +40,12 @@ interface HintProps {
  */
 export function Hint({ term, live, children, name, bare, className }: HintProps) {
   const title = name ?? (typeof children === 'string' ? children : label(term))
-  const phone = useLayout().mode === 'phone'
+  const phone = useIsPhone()
   const [mode, setMode] = useState<Mode>('closed')
   const open = mode !== 'closed'
+  // The card and the sheet are built once a hint has been opened: a screen holds hundreds.
+  const [used, setUsed] = useState(false)
+  if (open && !used) setUsed(true)
   const wrap = useRef<HTMLSpanElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const card = useRef<HTMLDivElement>(null)
@@ -111,27 +114,26 @@ export function Hint({ term, live, children, name, bare, className }: HintProps)
           <Said>{children ?? label(term)}</Said>
         </span>
       )}
-      <Popover open={open && !phone} onOpenChange={(next) => !next && close()}>
-        <PopoverPrimitive.Anchor asChild>
-          {/* The hit area is larger than the icon: 26 px, and 44 px under a finger. */}
-          <button
-            ref={button}
-            type="button"
-            data-hint
-            aria-label={`What is ${spoken(title)}?`}
-            aria-haspopup="dialog"
-            aria-expanded={open}
-            aria-controls={open ? id : undefined}
-            onClick={click}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
-            }}
-            className="relative inline-flex size-3.5 shrink-0 cursor-help items-center justify-center rounded-full text-muted-foreground outline-none before:absolute before:-inset-1.5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:text-foreground pointer-coarse:before:-inset-[15px]"
-          >
-            <CircleHelp aria-hidden className="size-3.5" />
-          </button>
-        </PopoverPrimitive.Anchor>
-        {!phone && (
+      {/* The hit area is larger than the icon: 26 px, and 44 px under a finger. */}
+      <button
+        ref={button}
+        type="button"
+        data-hint
+        aria-label={`What is ${spoken(title)}?`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={click}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+        }}
+        className="relative inline-flex size-3.5 shrink-0 cursor-help items-center justify-center rounded-full text-muted-foreground outline-none before:absolute before:-inset-1.5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:text-foreground pointer-coarse:before:-inset-[15px]"
+      >
+        <CircleHelp aria-hidden className="size-3.5" />
+      </button>
+      {used && !phone && (
+        <Popover open={open} onOpenChange={(next) => !next && close()}>
+          <PopoverPrimitive.Anchor virtualRef={button as React.RefObject<HTMLButtonElement>} />
           <PopoverContent
             ref={card}
             id={id}
@@ -175,9 +177,9 @@ export function Hint({ term, live, children, name, bare, className }: HintProps)
             {body}
             <PopoverPrimitive.Arrow className="fill-popover drop-shadow-[0_1px_0_var(--muted-foreground)]" />
           </PopoverContent>
-        )}
-      </Popover>
-      {phone && (
+        </Popover>
+      )}
+      {used && phone && (
         // React hands the sheet's clicks (×, the dimmed page) up to whatever holds the hint.
         <span className="contents" onClick={(event) => event.stopPropagation()}>
           <BottomSheet

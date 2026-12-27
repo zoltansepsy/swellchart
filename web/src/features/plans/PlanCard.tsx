@@ -1,5 +1,5 @@
 import { Clock, Info } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 
 import { Fact, FactGrid } from '@/components/Fact'
 import { Fold } from '@/components/Fold'
@@ -135,11 +135,7 @@ function SpotLine({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
-/**
- * One trade plan in full (spec: Trade planner › Plan card). Warnings first, then the member's own
- * position, the ruler, eight figures and the folds. Analysis, not advice.
- */
-export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange, now }: Props) {
+function Card({ plan, variant, selected, onStatusChange, onFormChange, now }: Props) {
   const clock = useNow()
   const instruments = useInstruments().data
   const instrument = useUi((s) => s.instrument)
@@ -483,3 +479,9 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
     </article>
   )
 }
+
+/**
+ * One trade plan in full (spec: Trade planner › Plan card). Warnings first, then the member's own
+ * position, the ruler, eight figures and the folds. Analysis, not advice.
+ */
+export const PlanCard = memo(Card)
