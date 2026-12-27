@@ -12,7 +12,7 @@ import type { PhoneNotesSlot } from '@/features/chart/PhoneNotes'
 import { PriceChart } from '@/features/chart/PriceChart'
 import { baseSymbol } from '@/features/gaps/chart/markets'
 import type { CandlesState } from '@/features/chart/useCandles'
-import { delayText, instrumentName } from '@/features/instruments/instruments'
+import { delayText, instrumentName, shortName } from '@/features/instruments/instruments'
 import type { LiveTailStore } from '@/features/prices/liveTail'
 import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import type { Timeframe } from '@/lib/contract'
@@ -106,7 +106,7 @@ export function ChartView({
         quiet={quiet}
       >
         {phone && !landscape ? (
-          <PhoneLegend {...legend} symbol={instrument.symbol} notes={phoneNotes} />
+          <PhoneLegend {...legend} symbol={shortName(instrument)} notes={phoneNotes} />
         ) : (
           <ChartLegend {...legend} />
         )}

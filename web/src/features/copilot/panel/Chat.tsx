@@ -13,7 +13,8 @@ import { Question, Reply } from '@/features/copilot/panel/Message'
 import { PendingTurn } from '@/features/copilot/panel/PendingTurn'
 import { resendTurn, sendTurn } from '@/features/copilot/panel/turns'
 import { TOUCH_HEIGHT } from '@/features/copilot/touch'
-import { isBitcoin, plainName } from '@/features/instruments/instruments'
+import { gapMarketFor } from '@/features/gaps/chart/markets'
+import { isBitcoin, plainName, useInstruments } from '@/features/instruments/instruments'
 import { ApiError } from '@/lib/api'
 import { refLabel, type Conversation, type CopilotMessage } from '@/lib/copilot'
 import { formatClock } from '@/lib/format'
@@ -34,43 +35,51 @@ const gapQuestions = (name: string) => [
 function Suggestions({ chat }: { chat: string }) {
   const tf = useUi((s) => s.timeframe)
   const instrument = useUi((s) => s.instrument)
-  const questions =
-    instrument !== null && !isBitcoin(instrument)
-      ? gapQuestions(plainName(instrument.split('@')[0]!))
-      : [
-          `Why is the top ${tf} count ranked first?`,
-          'Summarise all timeframes in five lines.',
-          'Which open CME gaps sit inside a target zone?',
-          `What would invalidate the leading ${tf} count?`,
-        ]
+  const instruments = useInstruments().data ?? []
+  const other = instrument !== null && !isBitcoin(instrument)
+  const market = instruments.find((i) => i.key === instrument)
+  // Only where there are gaps to ask about: a question the copilot refuses still costs a message.
+  const hasGaps = market !== undefined && gapMarketFor(market, instruments) !== null
+  const questions = other
+    ? hasGaps
+      ? gapQuestions(plainName(market.symbol))
+      : []
+    : [
+        `Why is the top ${tf} count ranked first?`,
+        'Summarise all timeframes in five lines.',
+        'Which open CME gaps sit inside a target zone?',
+        `What would invalidate the leading ${tf} count?`,
+      ]
   return (
     <EmptyState
       compact
       icon={Bot}
       title="Ask about the analysis"
       action={
-        <ul className="flex w-full flex-col gap-2">
-          {questions.map((q) => (
-            <li key={q}>
-              <Button
-                variant="outline"
-                size="sm"
-                className={cn('h-auto w-full py-1.5 text-left whitespace-normal', TOUCH_HEIGHT)}
-                // Fills the field: the user decides whether to send.
-                onClick={() => {
-                  useCopilot.getState().setDraft(chat, { text: q, prefill: null })
-                  useCopilot.getState().requestFocus()
-                }}
-              >
-                {q}
-              </Button>
-            </li>
-          ))}
-        </ul>
+        questions.length > 0 && (
+          <ul className="flex w-full flex-col gap-2">
+            {questions.map((q) => (
+              <li key={q}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={cn('h-auto w-full py-1.5 text-left whitespace-normal', TOUCH_HEIGHT)}
+                  // Fills the field: the user decides whether to send.
+                  onClick={() => {
+                    useCopilot.getState().setDraft(chat, { text: q, prefill: null })
+                    useCopilot.getState().requestFocus()
+                  }}
+                >
+                  {q}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )
       }
     >
       Answers use only this app&apos;s counts, gaps, plans and sizing.
-      {instrument !== null && !isBitcoin(instrument) && ' Counts and plans are for Bitcoin only.'}
+      {other && ' Counts and plans are for Bitcoin only.'}
     </EmptyState>
   )
 }

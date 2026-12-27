@@ -16,7 +16,7 @@ import { useUi } from '@/stores/ui'
 function Logo({ withName }: { withName: boolean }) {
   return (
     <span className="flex items-center gap-2 font-semibold">
-      <img src="/favicon.svg" alt="" className="size-6" />
+      <img src="/favicon.svg" alt="" className="size-6 shrink-0" />
       {withName ? 'Swellchart' : <span className="sr-only">Swellchart</span>}
     </span>
   )
@@ -31,9 +31,17 @@ function MarketButton({ onClick, pressed }: { onClick: () => void; pressed?: boo
   const found = instruments.data?.find((i) => i.key === instrument)
   const name = found ? instrumentName(found) : (instrument?.split('@')[0] ?? 'Market')
   return (
-    <Button variant="ghost" size="sm" aria-pressed={pressed} onClick={onClick}>
-      <span className="price max-w-[16rem] truncate">
-        {name} · {timeframe}
+    <Button
+      variant="ghost"
+      size="sm"
+      className="min-w-0 shrink"
+      aria-pressed={pressed}
+      onClick={onClick}
+    >
+      {/* Only the name is cut: the timeframe stays. */}
+      <span className="price flex max-w-[16rem] min-w-0">
+        <span className="truncate">{name}</span>
+        <span className="shrink-0 whitespace-pre"> · {timeframe}</span>
       </span>
       <ChevronDown aria-hidden />
     </Button>

@@ -16,6 +16,8 @@ import {
   instrumentDetail,
   instrumentName,
   instrumentTitle,
+  useInstruments,
+  withData,
 } from '@/features/instruments/instruments'
 import type { AdminInstrument } from '@/lib/watchlist'
 import { cn } from '@/lib/utils'
@@ -32,6 +34,9 @@ const REQUIRED: Record<string, string> = {
 export function WatchedInstrumentsSection() {
   const query = useAllInstruments()
   const save = useSetWatched()
+  const watchedList = useInstruments().data ?? []
+  const listed = new Set(withData(watchedList).map((i) => i.key))
+  const unlisted = new Set(watchedList.map((i) => i.key).filter((key) => !listed.has(key)))
   const [confirming, setConfirming] = useState<AdminInstrument | null>(null)
 
   const stop = async (instrument: AdminInstrument) => {
@@ -75,6 +80,11 @@ export function WatchedInstrumentsSection() {
                           {instrumentTitle(i)}
                         </span>
                         <span className="text-xs text-muted-foreground">{instrumentDetail(i)}</span>
+                        {i.watched && unlisted.has(i.key) && (
+                          <span className="text-xs text-muted-foreground">
+                            No data yet, so it is not listed
+                          </span>
+                        )}
                         {locked && (
                           <span className="text-xs text-muted-foreground">
                             {REQUIRED[i.required_by[0]!] ?? 'Named in the analysis settings'}

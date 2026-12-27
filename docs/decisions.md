@@ -12,9 +12,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
   gaps and the trend filter are left out on other markets. The app decides by the coin, not by a setting:
   switching ether wave counts on later needs these places changed with it.
 - **A market is listed once its feed has delivered a bar.** With no such market at all (a new set-up),
-  all are listed, so that the app is never empty because no worker has run yet.
-- **Left for later:** the volume and size units in `help/terms.ts` still say BTC, and the chart's legend says
-  nothing new about late data; both files are being changed elsewhere.
+  all are listed, so that the app is never empty because no worker has run yet. This holds for the lists
+  one chooses from only: a CME product that is switched off has no feed, and its history, its name and
+  Bitcoin's CME gaps stay. Settings says of such a market that it is not listed.
+- **Stored gap alerts keep the market's key in their text; the name is put in when one is shown.**
+- **The copilot suggests gap questions for another coin only where that coin has a watched CME future,**
+  so that nobody pays a message for a refusal.
+- **A phone's two lines name the market in the fewest words that tell it apart** ("Ether spot", "Ether
+  perp"); Bitcoin stays "BTCUSDT".
 
 ## 2026-12-27 · The phone chart's text leaves the candles, first step (#132)
 

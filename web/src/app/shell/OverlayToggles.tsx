@@ -52,23 +52,23 @@ export function OverlayToggles() {
         )
           .filter(([label]) => bitcoin || !bitcoinOnly.includes(label))
           .map(([label, key, pressed, toggle]) => (
-          <Button
-            key={label}
-            size="sm"
-            variant={pressed ? 'secondary' : 'ghost'}
-            aria-pressed={pressed}
-            aria-keyshortcuts={key?.toUpperCase()}
-            className="justify-between"
-            onClick={toggle}
-          >
-            {label}
-            {key && (
-              <kbd aria-hidden className="price text-xs text-muted-foreground">
-                {key.toUpperCase()}
-              </kbd>
-            )}
-          </Button>
-        ))}
+            <Button
+              key={label}
+              size="sm"
+              variant={pressed ? 'secondary' : 'ghost'}
+              aria-pressed={pressed}
+              aria-keyshortcuts={key?.toUpperCase()}
+              className="justify-between"
+              onClick={toggle}
+            >
+              {label}
+              {key && (
+                <kbd aria-hidden className="price text-xs text-muted-foreground">
+                  {key.toUpperCase()}
+                </kbd>
+              )}
+            </Button>
+          ))}
       </div>
       {!bitcoin && (
         <p className="px-2 text-xs text-muted-foreground">

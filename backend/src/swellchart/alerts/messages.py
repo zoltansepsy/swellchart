@@ -55,7 +55,17 @@ class Text:
 
 # The markets that go by a plain name: their symbols do not tell them apart (ether spot and
 # perpetual share one). Bitcoin goes by its symbol. Mirrors web `features/instruments`.
-_PLAIN_NAMES = {"ETH": "Ether", "ETHUSDT": "Ether", "ES": "S&P 500"}
+_PLAIN_NAMES = {
+    "MBT": "Micro Bitcoin",
+    "ETH": "Ether",
+    "ETHUSD": "Ether",
+    "ETHUSDT": "Ether",
+    "MET": "Micro Ether",
+    "ES": "S&P 500",
+    "NQ": "Nasdaq",
+    "GC": "Gold",
+    "CL": "Oil",
+}
 
 
 def instrument_name(i: Instrument) -> str:
@@ -65,7 +75,7 @@ def instrument_name(i: Instrument) -> str:
     if name is None:
         return f"{i.symbol} · {venue} {i.kind.value}"
     if i.venue == "cme":
-        return f"{name} futures (CME)" if name == "Ether" else f"{name} futures"
+        return f"{name} futures (CME)" if name.endswith("Ether") else f"{name} futures"
     kind = "perpetual" if i.kind is InstrumentKind.PERP else i.kind.value
     return f"{name}, {kind} ({venue})"
 
@@ -235,7 +245,11 @@ def target_reached(
 
 
 def gap_event(market: Instrument, title: str, summary: str) -> Text:
-    return _text(f"{title} · {instrument_name(market)}", summary)
+    name = instrument_name(market)
+    # A stored summary begins with the market's key, which is for the machine.
+    if summary.startswith(f"{market.key}: "):
+        summary = f"{name}: {summary.removeprefix(f'{market.key}: ')}"
+    return _text(f"{title} · {name}", summary)
 
 
 def gap_proximity(

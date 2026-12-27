@@ -10,7 +10,7 @@ import {
   instrumentName,
   instrumentTitle,
   isBitcoin,
-  useInstruments,
+  useListedInstruments,
 } from '@/features/instruments/instruments'
 import { cn } from '@/lib/utils'
 import { errorMessage } from './messages'
@@ -21,7 +21,7 @@ import { SettingsSkeleton } from './SettingsSkeleton'
 /** The watched instruments you get plans and alerts for. Each switch saves at once. */
 export function FollowedInstrumentsSection() {
   const me = useMe()
-  const query = combineQueries(useInstruments(), useWatchlist())
+  const query = combineQueries(useListedInstruments(), useWatchlist())
   const save = useSetWatchlist()
   return (
     <QueryStates
