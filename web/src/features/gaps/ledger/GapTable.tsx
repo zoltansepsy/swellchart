@@ -43,6 +43,8 @@ interface Props {
   caption: string
   /** Only open and partly filled gaps: then the age is how long each has been open. */
   openOnly: boolean
+  /** Too little room for the full table: see `listFit`. */
+  narrow?: boolean
 }
 
 interface Column {
@@ -104,11 +106,16 @@ export function GapTable({
   instruments,
   caption,
   openOnly,
+  narrow = false,
 }: Props) {
   const [shown, setShown] = useState(PAGE_ROWS)
   const columns = columnsFor(kind, openOnly)
   const rows = gaps.slice(0, shown)
   const comfortable = density === 'comfortable'
+  // Cells of words and of figures: tighter in the narrow table, where the words may wrap.
+  const pad = cn(!comfortable && 'py-1', narrow && 'px-1')
+  const words = cn(pad, narrow && 'whitespace-normal')
+  const figure = cn('price text-right', pad)
   return (
     <>
       <Table>
@@ -120,7 +127,11 @@ export function GapTable({
                 key={c.id}
                 scope="col"
                 aria-sort={ariaSort(sort, c.id)}
-                className={cn('px-1.5 align-bottom whitespace-normal', c.numeric && 'text-right')}
+                className={cn(
+                  'align-bottom whitespace-normal',
+                  narrow ? 'px-1' : 'px-1.5',
+                  c.numeric && 'text-right',
+                )}
               >
                 <span className={cn('flex items-center gap-1', c.numeric && 'justify-end')}>
                   <Button
@@ -162,16 +173,16 @@ export function GapTable({
                 key={id}
                 className={cn('relative', selected && 'bg-accent hover:bg-accent')}
               >
-                <TableCell className={cn(!comfortable && 'py-1')}>
+                <TableCell className={words}>
                   {plainName(symbol)}
                   {kind === 'fvg' && venue && (
                     <span className="ml-1 text-muted-foreground">{venue}</span>
                   )}
                 </TableCell>
-                <TableCell className={cn(!comfortable && 'py-1')}>
+                <TableCell className={cn(words, narrow && '[&>span]:flex-wrap')}>
                   <KindBadge gap={g} />
                 </TableCell>
-                <TableCell className={cn(!comfortable && 'py-1')}>
+                <TableCell className={words}>
                   <button
                     type="button"
                     aria-label={gapTitle(g, instruments)}
@@ -180,18 +191,16 @@ export function GapTable({
                     className="text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring/60 focus-visible:after:ring-inset"
                   >
                     {formatGapDate(g.formed_at)}
-                    {comfortable && (
+                    {comfortable && !narrow && (
                       <span className="ml-1 text-muted-foreground">
                         {formatGapTime(g.formed_at)}
                       </span>
                     )}
                   </button>
                 </TableCell>
-                <TableCell className={cn('price text-right', !comfortable && 'py-1')}>
-                  {formatPrice(g.fill_target, decimals)}
-                </TableCell>
+                <TableCell className={figure}>{formatPrice(g.fill_target, decimals)}</TableCell>
                 {kind === 'cme' && (
-                  <TableCell className={cn('price text-right', !comfortable && 'py-1')}>
+                  <TableCell className={figure}>
                     {g.spot_equivalent ? (
                       `≈ ${formatPrice(g.spot_equivalent.fill_target, decimals)}`
                     ) : (
@@ -199,16 +208,16 @@ export function GapTable({
                     )}
                   </TableCell>
                 )}
-                <TableCell className={cn('price text-right', !comfortable && 'py-1')}>
+                <TableCell className={figure}>
                   <DistanceCell gap={g} />
                 </TableCell>
-                <TableCell className={cn(!comfortable && 'py-1')}>
+                <TableCell className={words}>
                   <StatusLabel gap={g} />
                 </TableCell>
-                <TableCell className={cn('price text-right', !comfortable && 'py-1')}>
-                  <FillCell gap={g} />
+                <TableCell className={figure}>
+                  <FillCell gap={g} bar={!narrow} />
                 </TableCell>
-                <TableCell className={cn('price text-right', !comfortable && 'py-1')}>
+                <TableCell className={figure}>
                   {formatDuration(g.age_seconds)}
                   {(!openOnly || !g.tracked) && ' ago'}
                 </TableCell>

@@ -27,6 +27,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   act(() => setViewport(DEFAULT_VIEWPORT))
 })
 
@@ -254,6 +255,14 @@ describe('GapsScreen ledger', () => {
     expect(screen.queryByRole('table')).toBeNull()
     expect(screen.getAllByRole('listitem').length).toBeGreaterThan(3)
     expect(screen.getByRole('button', { name: 'Descending' })).toBeInTheDocument()
+  })
+
+  it('takes cards, with a sort picker, where the table has no room', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
+    vi.stubGlobal('ResizeObserver', undefined)
+    renderScreen()
+    expect(await screen.findByRole('combobox', { name: 'Sort by' })).toBeInTheDocument()
+    expect(screen.queryByRole('table')).toBeNull()
   })
 
   it('opens the statistics from ?tab=stats', async () => {

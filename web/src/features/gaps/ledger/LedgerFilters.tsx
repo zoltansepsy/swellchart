@@ -102,7 +102,8 @@ interface Props {
   variant: 'screen' | 'drawer'
   filters: Filters
   sort: LedgerSort
-  phone: boolean
+  /** Cards have no column heads to sort by: a picker does it. */
+  cards: boolean
   markets: GapMarkets
   instruments: readonly Instrument[]
   showMinorSetting: boolean
@@ -114,7 +115,7 @@ export function LedgerFilters({
   variant,
   filters,
   sort,
-  phone,
+  cards,
   markets,
   instruments,
   showMinorSetting,
@@ -184,7 +185,7 @@ export function LedgerFilters({
           </Label>
         </div>
       )}
-      {phone && (
+      {cards && (
         <div className="flex items-center gap-1">
           <Pick
             label="Sort by"

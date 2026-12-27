@@ -79,6 +79,12 @@ describe('GapTable', () => {
     expect(screen.getByText('Untracked')).toBeInTheDocument()
   })
 
+  it('leaves out the time and the fill bar where the room is small', () => {
+    renderTable({ narrow: true, gaps: [fixtureGap({ fill_pct: 0.5 })] })
+    expect(document.querySelector('tbody td button span')).toBeNull()
+    expect(document.querySelector('tbody [aria-hidden].rounded-full')).toBeNull()
+  })
+
   it('does not count an untracked gap as open for its age', () => {
     renderTable({ gaps: [fixtureGap({ tracked: false, age_seconds: 30 * 86_400 })] })
     expect(screen.getByRole('cell', { name: '30 d ago' })).toBeInTheDocument()

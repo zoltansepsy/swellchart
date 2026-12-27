@@ -39,7 +39,12 @@ const reconciliation = async (page: Page) => {
 
 const SHOTS: Shot[] = [
   { story: 'gaps-screen--ledger', viewports: ALL, themes: THEMES, ready: table },
-  { story: 'gaps-screen--ledger-fvgs', viewports: DESKTOP, themes: DARK, ready: table },
+  {
+    story: 'gaps-screen--ledger-fvgs',
+    viewports: ['desktop', 'tablet'],
+    themes: DARK,
+    ready: table,
+  },
   { story: 'gaps-screen--ledger-selected', viewports: DESKTOP, themes: DARK, ready: table },
   { story: 'gaps-screen--statistics', viewports: BOTH, themes: THEMES, ready: curve },
   { story: 'gaps-screen--loading', viewports: BOTH, themes: DARK },

@@ -22,7 +22,9 @@ import {
   ledgerQuery,
   sortGaps,
   type LedgerFilters,
+  listFit,
 } from '@/features/gaps/ledger/model'
+import { useElementWidth } from '@/features/gaps/stats/useElementWidth'
 import { useLedger } from '@/features/gaps/ledger/store'
 import { useGapMarkets, useShowMinorGaps } from '@/features/gaps/settings'
 import { formatClock } from '@/lib/format'
@@ -80,6 +82,7 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
   const instruments = useMemo(() => instrumentList ?? [], [instrumentList])
   const { mode } = useLayout()
   const phone = mode === 'phone'
+  const [listRef, listWidth] = useElementWidth<HTMLDivElement>()
   const inspectorOpen = useUi((s) => s.inspectorOpen)
   const selection = useUi((s) => s.selection)
   const selectedId = selection?.kind === 'gap' ? selection.id : null
@@ -141,12 +144,13 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
     </EmptyState>
   )
 
+  const fit = listFit(listWidth, effective.kind)
   const filterBar = (
     <LedgerFiltersBar
       variant={variant}
       filters={effective}
       sort={sort}
-      phone={phone}
+      cards={phone || fit === 'cards'}
       markets={markets}
       instruments={instruments}
       showMinorSetting={showMinor}
@@ -177,57 +181,61 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
         filterBar
       )}
       {!drawer && <Intro kind={effective.kind} />}
-      <QueryStates<GapPage>
-        query={query}
-        label="gap ledger"
-        compact
-        isEmpty={(page) => page.gaps.length === 0}
-        empty={empty}
-        skeleton={
-          phone ? (
-            <ListSkeleton label="gap ledger" />
-          ) : (
-            <TableSkeleton label="gap ledger" columns={8} />
-          )
-        }
-      >
-        {(page) => (
-          <div className="flex flex-col gap-2">
-            {/* Above the list: what is measured, and from when, is read before the figures. */}
-            <p className="text-xs text-muted-foreground">{distancesFrom(page, instruments)}</p>
-            {phone ? (
-              <GapCards
-                gaps={sorted}
-                selectedId={selectedId}
-                onSelect={onSelect}
-                instruments={instruments}
-                asOf={page.as_of}
-              />
+      {/* Its width decides between the table and the cards. */}
+      <div ref={listRef}>
+        <QueryStates<GapPage>
+          query={query}
+          label="gap ledger"
+          compact
+          isEmpty={(page) => page.gaps.length === 0}
+          empty={empty}
+          skeleton={
+            phone ? (
+              <ListSkeleton label="gap ledger" />
             ) : (
-              <GapTable
-                gaps={sorted}
-                kind={effective.kind}
-                density={variant === 'drawer' ? 'compact' : 'comfortable'}
-                sort={sort}
-                onSort={onSort}
-                selectedId={selectedId}
-                onSelect={onSelect}
-                instruments={instruments}
-                openOnly={effective.status === 'open'}
-                caption={`${effective.kind === 'cme' ? 'CME gaps' : 'Fair value gaps'}, ${NUMBER.format(sorted.length)} shown`}
-              />
-            )}
-            <p className="px-1 text-xs text-muted-foreground">
-              {NUMBER.format(page.gaps.length)} gaps
-              {page.has_more &&
-                ` (newest ${NUMBER.format(page.gaps.length)} of ${NUMBER.format(page.total)}: narrow the filters to see older ones)`}
-              .
-              {effective.kind === 'cme' &&
-                ' A spot price (≈) is the CME price less the present difference between the two markets, so it is approximate.'}
-            </p>
-          </div>
-        )}
-      </QueryStates>
+              <TableSkeleton label="gap ledger" columns={8} />
+            )
+          }
+        >
+          {(page) => (
+            <div className="flex flex-col gap-2">
+              {/* Above the list: what is measured, and from when, is read before the figures. */}
+              <p className="text-xs text-muted-foreground">{distancesFrom(page, instruments)}</p>
+              {phone || fit === 'cards' ? (
+                <GapCards
+                  gaps={sorted}
+                  selectedId={selectedId}
+                  onSelect={onSelect}
+                  instruments={instruments}
+                  asOf={page.as_of}
+                />
+              ) : (
+                <GapTable
+                  gaps={sorted}
+                  kind={effective.kind}
+                  density={variant === 'drawer' ? 'compact' : 'comfortable'}
+                  sort={sort}
+                  onSort={onSort}
+                  selectedId={selectedId}
+                  onSelect={onSelect}
+                  instruments={instruments}
+                  openOnly={effective.status === 'open'}
+                  narrow={fit === 'narrow'}
+                  caption={`${effective.kind === 'cme' ? 'CME gaps' : 'Fair value gaps'}, ${NUMBER.format(sorted.length)} shown`}
+                />
+              )}
+              <p className="px-1 text-xs text-muted-foreground">
+                {NUMBER.format(page.gaps.length)} gaps
+                {page.has_more &&
+                  ` (newest ${NUMBER.format(page.gaps.length)} of ${NUMBER.format(page.total)}: narrow the filters to see older ones)`}
+                .
+                {effective.kind === 'cme' &&
+                  ' A spot price (≈) is the CME price less the present difference between the two markets, so it is approximate.'}
+              </p>
+            </div>
+          )}
+        </QueryStates>
+      </div>
     </div>
   )
 }
