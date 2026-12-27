@@ -48,10 +48,63 @@ export function invalidSide(s: Scenario): Side {
   return (s.direction === 'up') === flipped ? 'above' : 'below'
 }
 
+/**
+ * Whether touching the level is already enough (`inclusive` in position.py): read from the rule it
+ * sends, and for wave D of a triangle from where waves A and C ended.
+ */
+export function touchCounts(s: Scenario): boolean {
+  const rule = s.invalidation.rule
+  if (/^wave D beyond the end of wave B$/.test(rule)) {
+    const a = s.waves[0]?.end.price
+    const c = s.waves[2]?.end.price
+    if (a == null || c == null) return false
+    return s.direction === 'up' ? c >= a : c <= a
+  }
+  return /^wave \S+ (below|above) the start of wave 1$|^wave 4 (as long as|overlaps) |^wave X beyond |^wave B beyond the start of wave A$/.test(
+    rule,
+  )
+}
+
+/** "below", or "at or below" where touching the level is enough. */
+export const pastSide = (s: Scenario) =>
+  touchCounts(s) ? `at or ${invalidSide(s)}` : invalidSide(s)
+
+/**
+ * The engine's rule as people speak: "wave 5 below the end of wave 4" → "wave 5 may not go below
+ * the end of wave 4". Waves keep their bare labels (WaveText writes them in the degree's own
+ * notation). A rule it does not know stays as it is.
+ */
+export function ruleWords(rule: string, side: Side): string {
+  const forms: [RegExp, (m: RegExpExecArray) => string][] = [
+    [
+      /^(wave \S+) (?:below|above) the start of wave 1$/,
+      (m) => `${m[1]} may not reach the start of wave 1`,
+    ],
+    [/^(wave \S+) (?:below|above) (the end of .+)$/, (m) => `${m[1]} may not go ${side} ${m[2]}`],
+    [/^wave 4 as long as wave 2$/, () => 'wave 4 may not grow as long as wave 2'],
+    [/^wave 4 overlaps wave 1$/, () => 'wave 4 may not reach into wave 1'],
+    [/^(wave X) beyond (the .+)$/, (m) => `${m[1]} may not reach ${m[2]}`],
+    [/^wave B beyond the start of wave A$/, () => 'wave B may not reach the start of wave A'],
+    [/^(wave \S+) beyond ([\d.]+% of wave .+)$/, (m) => `${m[1]} may not go further than ${m[2]}`],
+    [/^(wave \S+) beyond its start$/, (m) => `${m[1]} may not go ${side} its start`],
+    [
+      /^(wave \S+) extends beyond its end$/,
+      (m) => `${m[1]} has ended, so price may not go ${side} its end`,
+    ],
+    [/^(wave \S+) beyond (the end of .+)$/, (m) => `${m[1]} may not go ${side} ${m[2]}`],
+  ]
+  for (const [form, words] of forms) {
+    const m = form.exec(rule)
+    if (m) return `${words(m)}.`
+  }
+  return rule
+}
+
 /** Whether `price` stands past the invalid level. */
 export function levelPassed(s: Scenario, price: number | null): boolean {
   const level = s.invalidation.price
   if (price === null || !hasLevel(level)) return false
+  if (price === level) return touchCounts(s)
   return invalidSide(s) === 'below' ? price < level : price > level
 }
 
@@ -142,11 +195,11 @@ export function countSentence(
 ): string {
   const read = inSentence(s)
   const level = hasLevel(s.invalidation.price) ? formatPrice(s.invalidation.price, decimals) : null
-  const side = invalidSide(s)
+  const side = pastSide(s)
   if (ended(s)) return `The app no longer reads this as ${read}.`
   if (level === null) return `The app reads this as ${read}; it has no invalid level above zero.`
   if (passedSince(s, last))
-    return `The app reads this as ${read}, but the last close is already ${side} ${level}; the app checks the count again at its next analysis.`
+    return `The app reads this as ${read}, but the last close is already ${last!.price === s.invalidation.price ? 'at' : invalidSide(s)} ${level}; the app checks the count again at its next analysis.`
   return s.invalidation.trigger === 'close_beyond'
     ? `The app reads this as ${read}; it is wrong if a candle closes ${side} ${level}.`
     : `The app reads this as ${read}; it is wrong if price trades ${side} ${level}.`
@@ -155,7 +208,8 @@ export function countSentence(
 /** The warning under a level that the last close has passed, or null. */
 export function passedWarning(s: Scenario, last: LastClose | null): string | null {
   if (ended(s) || !passedSince(s, last)) return null
-  return `The last close is ${invalidSide(s)} this level. The app checks the count again at its next analysis.`
+  const where = last!.price === s.invalidation.price ? 'at' : invalidSide(s)
+  return `The last close is ${where} this level. The app checks the count again at its next analysis.`
 }
 
 export interface Line {

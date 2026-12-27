@@ -54,7 +54,7 @@ describe('ScenarioDetails', () => {
     expect(screen.getByText('What would prove it wrong')).toBeInTheDocument()
     // The rule and the target bases, in the degree's notation.
     expect(
-      screen.getAllByText(/wave \(5\) (below|above) the end of wave \(4\)/i).length,
+      screen.getAllByText(/wave \(5\) may not go (below|above) the end of wave \(4\)/i).length,
     ).toBeGreaterThan(0)
     expect(screen.getByText(/Wave \(5\) as 0\.618 times wave \(1\)/)).toBeInTheDocument()
     // Targets and score open as in Pro; the other two folds are closed.
@@ -114,6 +114,24 @@ describe('ScenarioDetails', () => {
           ),
       ),
     ).toBeInTheDocument()
+  })
+
+  it('says what proves it wrong exactly, and the rule as people speak', async () => {
+    const two = {
+      ...s,
+      direction: 'up' as const,
+      invalidation: {
+        price: 100,
+        rule: 'wave 2 below the start of wave 1',
+        trigger: 'trade_through' as const,
+      },
+    }
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureDetail(two)))
+    expect(
+      await screen.findByText(/^Any trade at or \w+ [\d,.]+ outside a spike candle\./),
+    ).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/The rule:|\(trade through\)\./)
+    expect(document.body).toHaveTextContent(/may not reach the start of wave/i)
   })
 
   it('says there is no level when the invalidation is at or below zero', async () => {

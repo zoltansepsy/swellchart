@@ -17,7 +17,6 @@ import {
   likelihoodText,
   NO_LEVEL,
   pctFrom,
-  triggerWord,
 } from '@/features/scenarios/format'
 import { useLastClose } from '@/features/scenarios/lastClose'
 import { CalibratedText } from '@/features/scenarios/Calibrated'
@@ -30,7 +29,9 @@ import {
   detailsLine,
   ended,
   invalidSide,
+  pastSide,
   placeText,
+  ruleWords,
   targetPassed,
   type LastClose,
 } from '@/features/scenarios/plain'
@@ -106,7 +107,7 @@ export function ScenarioDetails({ id }: { id: string }) {
       {end && (
         <p className="text-sm text-warning">
           <time dateTime={end.ts}>{formatClock(end.ts)}</time>:{' '}
-          {describeScenarioEvent(end, s.degree, decimals)}
+          {describeScenarioEvent(end, s.degree, decimals, invalidSide(s))}
         </p>
       )}
 
@@ -207,16 +208,19 @@ export function ScenarioDetails({ id }: { id: string }) {
           </h4>
           <p className="text-sm">
             {level === null
-              ? `No price above zero: ${NO_LEVEL} can break it. `
+              ? `No price above zero: ${NO_LEVEL} can break it.`
               : over
                 ? byClose
-                  ? `A candle closed ${invalidSide(s)} ${level}. `
-                  : `Price traded ${invalidSide(s)} ${level}. `
+                  ? `A candle closed ${pastSide(s)} ${level}.`
+                  : `Price traded ${pastSide(s)} ${level}.`
                 : byClose
-                  ? `A candle that closes ${invalidSide(s)} ${level}. `
-                  : `Any trade ${invalidSide(s)} ${level}. `}
-            The rule: <WaveText text={s.invalidation.rule} degree={s.degree} /> (
-            {triggerWord(s.invalidation.trigger)}).
+                  ? `A candle that closes ${pastSide(s)} ${level} and is not a spike.`
+                  : `Any trade ${pastSide(s)} ${level} outside a spike candle.`}{' '}
+            <WaveText
+              text={ruleWords(s.invalidation.rule, invalidSide(s))}
+              degree={s.degree}
+              capital
+            />
           </p>
         </section>
       )}

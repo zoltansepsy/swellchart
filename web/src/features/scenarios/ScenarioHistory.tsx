@@ -7,6 +7,7 @@ import {
   describeScenarioEvent,
   successorOf,
 } from '@/features/scenarios/evolution'
+import { invalidSide } from '@/features/scenarios/plain'
 import { HISTORY_LIMIT } from '@/features/scenarios/api'
 import { formatClock } from '@/lib/format'
 import { useUi } from '@/stores/ui'
@@ -43,7 +44,14 @@ export function ScenarioHistory({ detail, loading, decimals }: ScenarioHistoryPr
                   ? entry.changes.map((c) => describeChange(c, degree, decimals))
                   : entry.kind === 'left'
                     ? ['Left the top 20']
-                    : [describeScenarioEvent(entry.event, degree, decimals)]
+                    : [
+                        describeScenarioEvent(
+                          entry.event,
+                          degree,
+                          decimals,
+                          invalidSide(detail.scenario),
+                        ),
+                      ]
               return (
                 <li key={`${entry.kind}-${entry.at}-${i}`} className="flex flex-col text-sm">
                   <time dateTime={entry.at} className="price text-xs text-muted-foreground">

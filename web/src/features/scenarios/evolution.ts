@@ -2,7 +2,7 @@ import type { ScenarioDetail, ScenarioEvent } from '@/features/scenarios/api'
 import { levelText, likelihoodText, statusLabel, triggerWord } from '@/features/scenarios/format'
 import { capitalize, formatWaveRefs } from '@/features/scenarios/notation'
 import type { Degree, Scenario, ScenarioStatus } from '@/lib/contract'
-import { basisWords } from '@/features/scenarios/plain'
+import { basisWords, ruleWords, type Side } from '@/features/scenarios/plain'
 import { formatPrice } from '@/lib/format'
 
 export type Change =
@@ -117,8 +117,10 @@ export function describeScenarioEvent(
   e: ScenarioEvent,
   degree: Degree,
   decimals: number,
+  side: Side,
 ): string | null {
   const p = e.payload
+  const inWords = (rule: string) => capitalize(formatWaveRefs(ruleWords(rule, side), degree))
   switch (e.type) {
     case 'target_hit': {
       const low = num(p.low)
@@ -137,9 +139,8 @@ export function describeScenarioEvent(
       const trigger =
         p.trigger === 'close_beyond' || p.trigger === 'trade_through' ? p.trigger : null
       const at = price !== null ? ` at ${formatPrice(price, decimals)}` : ''
-      const why = rule ? `: ${formatWaveRefs(rule, degree)}` : ''
       const how = trigger ? ` (${triggerWord(trigger)})` : ''
-      return `Invalidated${at}${why}${how}`
+      return `Invalidated${at}${how}${rule ? `. ${inWords(rule)}` : ''}`
     }
     case 'completed':
       return 'Completed'
@@ -148,9 +149,7 @@ export function describeScenarioEvent(
       const at = price !== null ? ` at ${formatPrice(price, decimals)}` : ''
       if (p.reason === 'wave_extended') {
         const rule = str(p.rule)
-        return rule
-          ? `Replaced${at}: ${formatWaveRefs(rule, degree)}`
-          : `Replaced${at} by a longer count`
+        return rule ? `Replaced${at}. ${inWords(rule)}` : `Replaced${at} by a longer count`
       }
       if (p.reason === 'wick') return `Replaced${at} (wick through the level)`
       return `Replaced${at}`

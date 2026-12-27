@@ -11,6 +11,8 @@ import {
   levelPassed,
   passedWarning,
   placeText,
+  ruleWords,
+  touchCounts,
   shortPhrase,
   targetPassed,
 } from '@/features/scenarios/plain'
@@ -326,5 +328,56 @@ describe('words for figures', () => {
 
   it('writes plain labels for screen readers', () => {
     expect(basisWords('5 = 0.382 × (0→3)', null)).toBe('Wave 5 as 0.382 times waves 1 to 3')
+  })
+})
+
+// The rules of position.py `hard_level`, with whether touching the level crosses it.
+describe('the rule as people speak', () => {
+  it.each([
+    ['wave 1 beyond its start', 'wave 1 may not go below its start.', false],
+    ['wave 2 below the start of wave 1', 'wave 2 may not reach the start of wave 1.', true],
+    ['wave 3 below the end of wave 2', 'wave 3 may not go below the end of wave 2.', false],
+    ['wave 5 below the end of wave 4', 'wave 5 may not go below the end of wave 4.', false],
+    ['wave 4 overlaps wave 1', 'wave 4 may not reach into wave 1.', true],
+    ['wave 4 as long as wave 2', 'wave 4 may not grow as long as wave 2.', true],
+    ['wave B beyond the start of wave A', 'wave B may not reach the start of wave A.', true],
+    ['wave B beyond 138.2% of wave A', 'wave B may not go further than 138.2% of wave A.', false],
+    ['wave C beyond the end of wave B', 'wave C may not go below the end of wave B.', false],
+    ['wave E beyond the end of wave C', 'wave E may not go below the end of wave C.', false],
+    ['wave X beyond the start of wave W', 'wave X may not reach the start of wave W.', true],
+    ['wave X beyond the end of the first X', 'wave X may not reach the end of the first X.', true],
+    [
+      'wave Z beyond the end of the second X',
+      'wave Z may not go below the end of the second X.',
+      false,
+    ],
+    [
+      'wave 5 extends beyond its end',
+      'wave 5 has ended, so price may not go below its end.',
+      false,
+    ],
+    ['a rule of tomorrow', 'a rule of tomorrow', false],
+  ])('%s', (rule, words, touch) => {
+    const s = count('impulse', 'up', ['1', '2'], true)
+    expect(ruleWords(rule, 'below')).toBe(words)
+    expect(touchCounts({ ...s, invalidation: { ...s.invalidation, rule } })).toBe(touch)
+  })
+
+  it('reads wave D of a triangle from where waves A and C ended', () => {
+    const d = count('contracting_triangle', 'up', ['A', 'B', 'C', 'D'], true)
+    d.invalidation = { ...d.invalidation, rule: 'wave D beyond the end of wave B' }
+    d.waves[0]!.end = { price: 120 }
+    d.waves[2]!.end = { price: 110 }
+    expect(touchCounts(d)).toBe(false)
+    d.waves[2]!.end = { price: 120 }
+    expect(touchCounts(d)).toBe(true)
+  })
+
+  it('counts a touch where the engine does', () => {
+    const s = count('impulse', 'up', ['1', '2'], true)
+    s.invalidation = { ...s.invalidation, rule: 'wave 2 below the start of wave 1' }
+    expect(levelPassed(s, 100)).toBe(true)
+    expect(passedWarning(s, closed(100))).toMatch(/^The last close is at this level\./)
+    expect(countSentence(s, 2)).toContain('if price trades at or below 100.00.')
   })
 })

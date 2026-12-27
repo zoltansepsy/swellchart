@@ -121,24 +121,26 @@ describe('leaving the top 20', () => {
 
 describe('describeChange', () => {
   it('reads each change as a sentence', () => {
-    expect(describeChange({ kind: 'created', rank: 4 }, D, 2)).toBe('Found at rank 4')
-    expect(describeChange({ kind: 'rank', from: 4, to: 3 }, D, 2)).toBe(
+    expect(describeChange({ kind: 'created', rank: 4 }, D, 2, 'below')).toBe('Found at rank 4')
+    expect(describeChange({ kind: 'rank', from: 4, to: 3 }, D, 2, 'below')).toBe(
       'Moved from rank 4 to rank 3',
     )
-    expect(describeChange({ kind: 'rank', from: 5, to: null }, D, 2)).toContain('out of the top 20')
-    expect(describeChange({ kind: 'likelihood', from: 0.2, to: 0.41 }, D, 2)).toBe(
+    expect(describeChange({ kind: 'rank', from: 5, to: null }, D, 2, 'below')).toContain(
+      'out of the top 20',
+    )
+    expect(describeChange({ kind: 'likelihood', from: 0.2, to: 0.41 }, D, 2, 'below')).toBe(
       'Share of the ranking rose from 20% to 41%',
     )
-    expect(describeChange({ kind: 'invalidation', from: 100, to: 120.5 }, D, 2)).toBe(
+    expect(describeChange({ kind: 'invalidation', from: 100, to: 120.5 }, D, 2, 'below')).toBe(
       'Invalid level moved from 100.00 to 120.50',
     )
-    expect(describeChange({ kind: 'invalidation', from: 100, to: -26_820.57 }, D, 2)).toBe(
+    expect(describeChange({ kind: 'invalidation', from: 100, to: -26_820.57 }, D, 2, 'below')).toBe(
       'Invalid level moved from 100.00 to no level above zero',
     )
-    expect(describeChange({ kind: 'position', to: 'wave 3 in progress' }, D, 2)).toBe(
+    expect(describeChange({ kind: 'position', to: 'wave 3 in progress' }, D, 2, 'below')).toBe(
       'Wave (3) in progress',
     )
-    expect(describeChange({ kind: 'status', from: 'candidate', to: 'active' }, D, 2)).toBe(
+    expect(describeChange({ kind: 'status', from: 'candidate', to: 'active' }, D, 2, 'below')).toBe(
       'Status changed from Candidate to Active',
     )
   })
@@ -148,23 +150,35 @@ describe('describeScenarioEvent', () => {
   it('reads the four terminal event types', () => {
     const d = (status: 'invalidated' | 'superseded' | 'completed' | 'target_hit') =>
       fixtureTerminal(s, status).events.at(-1)!
-    expect(describeScenarioEvent(d('completed'), D, 2)).toBe('Completed')
-    expect(describeScenarioEvent(d('target_hit'), D, 2)).toMatch(
+    expect(describeScenarioEvent(d('completed'), D, 2, 'below')).toBe('Completed')
+    expect(describeScenarioEvent(d('target_hit'), D, 2, 'below')).toMatch(
       /^Target reached: .*–.*, Wave \(5\) as /,
     )
-    expect(describeScenarioEvent(d('invalidated'), D, 2)).toMatch(
-      /^Invalidated at [\d,.]+: wave \(5\) below the end of wave \(4\) \(trade through\)$/,
+    expect(describeScenarioEvent(d('invalidated'), D, 2, 'below')).toMatch(
+      /^Invalidated at [\d,.]+ \(trade through\)\. Wave \(5\) may not go below the end of wave \(4\)\.$/,
     )
-    expect(describeScenarioEvent(d('superseded'), D, 2)).toMatch(/^Replaced at [\d,.]+: wave \(5\)/)
+    expect(describeScenarioEvent(d('superseded'), D, 2, 'below')).toMatch(
+      /^Replaced at [\d,.]+\. Wave \(5\) may not/,
+    )
   })
   it('reads a dropped count', () => {
     expect(
-      describeScenarioEvent({ ts: 't', type: 'superseded', payload: { reason: 'dropped' } }, D, 2),
+      describeScenarioEvent(
+        { ts: 't', type: 'superseded', payload: { reason: 'dropped' } },
+        D,
+        2,
+        'below',
+      ),
     ).toBe('Replaced')
   })
   it('reads a wick supersession', () => {
     expect(
-      describeScenarioEvent({ ts: 't', type: 'superseded', payload: { reason: 'wick' } }, D, 2),
+      describeScenarioEvent(
+        { ts: 't', type: 'superseded', payload: { reason: 'wick' } },
+        D,
+        2,
+        'below',
+      ),
     ).toBe('Replaced (wick through the level)')
   })
   it('survives malformed payloads', () => {
@@ -174,9 +188,12 @@ describe('describeScenarioEvent', () => {
           { ts: 't', type, payload: { low: 'x', high: null, basis: 5, price: {}, rule: 3 } },
           D,
           2,
+          'below',
         ),
       ).not.toThrow()
     }
-    expect(describeScenarioEvent({ ts: 't', type: 'created', payload: {} }, D, 2)).toBeNull()
+    expect(
+      describeScenarioEvent({ ts: 't', type: 'created', payload: {} }, D, 2, 'below'),
+    ).toBeNull()
   })
 })
