@@ -3,6 +3,25 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · Tree News: what is shown, and how the connection behaves (#140)
+
+- **Off until switched on** (`TREE_NEWS_ENABLED`), and the owner sees the account list first.
+- **A list of accounts, not a ranking:** official bodies, headline desks, exchanges, security researchers and crypto
+  reporters, each with a public reason. Left out: transfer watchers, famous people who mostly post about other things,
+  accounts of outlets whose terms do not allow this use. A security researcher's or reporter's hack with a sum counts as
+  crypto news, as on a crypto news site.
+- **No outlet's article is shown yet.** The outlets read directly or left out for their terms are held back; any other
+  outlet's terms were not checked, so it is stored as of unknown kind. The worker names those hosts in its log. An
+  outlet is added after its terms were checked.
+- **A repeat is measured against what was shown,** not against a held back copy: else an unknown account that posts
+  first would hide the listed one.
+- **An item without text** (a picture alone) is not stored; one without a safe address is stored without a link.
+- **No request for missed items** until Tree has said that its permission covers one after a break.
+- **Held back items go after 30 days, whole:** an item with any version that was shown stays.
+- **Seen on the real feed without a key:** the connection is accepted and pings are answered, but very little arrived in
+  ten minutes and no post. Whether posts need the key is not known yet; the account list is checked once there is one.
+- **What would change it:** what the first days of collecting show.
+
 ## 2026-12-27 · Tree News becomes a news source (#140)
 
 - **Why:** the feeds are read every 5 to 30 minutes, too slow to say what was in the news when price moves
