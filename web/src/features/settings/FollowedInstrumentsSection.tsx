@@ -5,7 +5,14 @@ import { EmptyState } from '@/components/EmptyState'
 import { QueryStates } from '@/components/QueryStates'
 import { Switch } from '@/components/ui/switch'
 import { useMe } from '@/features/auth/me'
-import { instrumentLabel, instrumentName, useInstruments } from '@/features/instruments/instruments'
+import {
+  instrumentDetail,
+  instrumentName,
+  instrumentTitle,
+  isBitcoin,
+  useListedInstruments,
+} from '@/features/instruments/instruments'
+import { cn } from '@/lib/utils'
 import { errorMessage } from './messages'
 import { Notice } from './Notice'
 import { combineQueries, useSetWatchlist, useWatchlist } from './queries'
@@ -14,7 +21,7 @@ import { SettingsSkeleton } from './SettingsSkeleton'
 /** The watched instruments you get plans and alerts for. Each switch saves at once. */
 export function FollowedInstrumentsSection() {
   const me = useMe()
-  const query = combineQueries(useInstruments(), useWatchlist())
+  const query = combineQueries(useListedInstruments(), useWatchlist())
   const save = useSetWatchlist()
   return (
     <QueryStates
@@ -57,13 +64,26 @@ export function FollowedInstrumentsSection() {
                 {errorMessage(save.error)}
               </p>
             )}
+            {list.some((i) => !isBitcoin(i.symbol)) && (
+              <p className="text-sm text-muted-foreground">
+                Trade plans are made for Bitcoin only.
+              </p>
+            )}
             <ul className="divide-y overflow-hidden rounded-lg border bg-card">
               {list.map((i) => (
                 <li key={i.key}>
                   <label className="flex min-h-14 items-center justify-between gap-4 px-4 py-2">
                     <span className="flex flex-col">
-                      <span className="price text-sm font-medium">{i.symbol}</span>
-                      <span className="text-xs text-muted-foreground">{instrumentLabel(i)}</span>
+                      {/* A symbol is set as figures are, a name as words. */}
+                      <span
+                        className={cn(
+                          'text-sm font-medium',
+                          instrumentTitle(i) === i.symbol && 'price',
+                        )}
+                      >
+                        {instrumentTitle(i)}
+                      </span>
+                      <span className="text-xs text-muted-foreground">{instrumentDetail(i)}</span>
                     </span>
                     <Switch
                       aria-label={`Follow ${instrumentName(i)}`}

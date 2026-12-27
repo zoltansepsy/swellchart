@@ -86,7 +86,9 @@ describe('what the engine says next to the active stage', () => {
     const engine = await details()
 
     expect(
-      await within(engine).findByText(/is not analysed, so there are no counts/),
+      await within(engine).findByText(
+        /Wave counts are for Bitcoin only, so there are none to compare/,
+      ),
     ).toBeInTheDocument()
   })
 

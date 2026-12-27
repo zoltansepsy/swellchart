@@ -1,5 +1,5 @@
 import preview from '../../../.storybook/preview'
-import { resetStores, withDelay, withStale } from '@/test/fixtures'
+import { instruments, resetStores, withDelay, withStale } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { useUi } from '@/stores/ui'
 import { WatchList } from './WatchList'
@@ -32,6 +32,31 @@ export const DelayedMarket = meta.story({
   name: 'Delayed market',
   render: () => (
     <Providers instruments={withDelay(['BTC@cme-continuous'])}>
+      <WatchList />
+    </Providers>
+  ),
+})
+const MORE = [
+  ...instruments.filter((i) => ['BTCUSDT', 'BTC', 'ES'].includes(i.symbol)),
+  ...(
+    [
+      ['ETH', 'cme', 'continuous'],
+      ['ETHUSDT', 'binance', 'spot'],
+      ['ETHUSDT', 'bybit', 'perp'],
+    ] as const
+  ).map(([symbol, venue, kind]) => ({
+    ...instruments[0]!,
+    key: `${symbol}@${venue}-${kind}`,
+    symbol,
+    venue,
+    kind,
+    delay_seconds: venue === 'cme' ? 28_800 : null,
+  })),
+]
+export const MoreMarkets = meta.story({
+  name: 'More markets',
+  render: () => (
+    <Providers instruments={MORE}>
       <WatchList />
     </Providers>
   ),

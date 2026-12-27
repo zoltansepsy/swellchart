@@ -17,7 +17,7 @@ describe('followed instruments', () => {
   it('lists the watched instruments with what is followed', async () => {
     render(<SettingsHarness path="/settings/instruments" />)
     expect(await follow('BTCUSDT · Bybit perp')).toBeChecked()
-    expect(await follow('ES · CME continuous')).toBeChecked()
+    expect(await follow('S&P 500 futures')).toBeChecked()
     expect(await follow('BTCUSDT · Binance spot')).not.toBeChecked()
     expect(screen.queryByRole('switch', { name: /Bitstamp/ })).not.toBeInTheDocument()
   })

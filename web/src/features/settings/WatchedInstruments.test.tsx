@@ -22,8 +22,10 @@ describe('watched instruments', () => {
       'GET /admin/instruments': [200, adminInstruments],
     })
     render(<SettingsHarness path="/settings/watched" role="admin" />)
-    await userEvent.click(await row('ES · CME continuous'))
-    const dialog = await screen.findByRole('alertdialog', { name: 'Stop analysing ES?' })
+    await userEvent.click(await row('S&P 500 futures'))
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Stop analysing S&P 500 futures?',
+    })
     expect(dialog).toHaveTextContent('Who follows it is kept for when it is watched again.')
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(0)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Stop watching' }))
@@ -40,10 +42,25 @@ describe('watched instruments', () => {
   it('does not unwatch when the admin keeps watching', async () => {
     const calls = fakeApi({})
     render(<SettingsHarness path="/settings/watched" role="admin" />)
-    await userEvent.click(await row('ES · CME continuous'))
+    await userEvent.click(await row('S&P 500 futures'))
     await userEvent.click(await screen.findByRole('button', { name: 'Keep watching' }))
     expect(calls).toHaveLength(0)
-    expect(screen.getByRole('switch', { name: 'Watch ES · CME continuous' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Watch S&P 500 futures' })).toBeChecked()
+  })
+
+  it('lists no contract months', async () => {
+    const month = { ...adminInstruments[5]!, key: 'ESH7@cme-future', symbol: 'ESH7' }
+    fakeApi({
+      'GET /instruments': [200, []],
+      'GET /watchlist': [200, { instruments: [] }],
+      'GET /admin/instruments': [
+        200,
+        [...adminInstruments, { ...month, kind: 'future', watched: false }],
+      ],
+    })
+    render(<SettingsHarness path="/settings/watched" role="admin" />)
+    await row('S&P 500 futures')
+    expect(screen.getAllByRole('switch')).toHaveLength(adminInstruments.length)
   })
 
   it('watches at once', async () => {
@@ -67,7 +84,7 @@ describe('watched instruments', () => {
     expect(await row('BTCUSDT · Bybit perp')).toBeDisabled()
     expect(screen.getByText(/The plan instrument in the analysis settings/)).toBeInTheDocument()
     expect(await row('BTCUSDT · Binance spot')).toBeDisabled()
-    expect(await row('GC · CME continuous')).toBeEnabled()
+    expect(await row('Gold futures')).toBeEnabled()
   })
 
   it('shows the 409 message', async () => {
@@ -78,7 +95,7 @@ describe('watched instruments', () => {
       ],
     })
     render(<SettingsHarness path="/settings/watched" role="admin" />)
-    await userEvent.click(await row('NQ · CME continuous'))
+    await userEvent.click(await row('Nasdaq futures'))
     await userEvent.click(await screen.findByRole('button', { name: 'Stop watching' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('NQ is named somewhere')
   })

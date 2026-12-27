@@ -348,7 +348,7 @@ describe('the plan instrument and wave series', () => {
     renderAt('/settings/analysis', 'admin')
     await userEvent.click(await screen.findByRole('tab', { name: 'Data' }))
     await userEvent.click(await screen.findByRole('combobox', { name: 'Plan instrument' }))
-    expect(await screen.findByRole('option', { name: /ES · CME/ })).toBeInTheDocument()
+    expect(await screen.findByRole('option', { name: 'S&P 500 futures' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /Bitstamp/ })).not.toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
     await userEvent.click(

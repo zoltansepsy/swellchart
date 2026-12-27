@@ -62,6 +62,7 @@ export function ScenariosScreen({
   const decimals = instrument ? decimalsForTick(instrument.tick_size) : 2
 
   const all = query.data
+  const none = support.bitcoinOnly && !all?.length
   const visible = all ? (showCandidates ? all : all.slice(0, SHOWN_COUNTS)) : []
   const visibleKey = visible.map((s) => s.scenario_id).join('|')
   // [ and ] walk the cards on screen and open each in the inspector.
@@ -122,15 +123,24 @@ export function ScenariosScreen({
               </span>
             )}
           </div>
-          <TimeframePicker />
-          <p className="text-xs text-muted-foreground">
-            The shares are a ranking, not a probability: they compare the counts with each other.
-            {all?.some((s) => s.calibrated) &&
-              ' A “measured” figure comes from past cases, with their number.'}
-          </p>
+          {!none && (
+            <>
+              <TimeframePicker />
+              <p className="text-xs text-muted-foreground">
+                The shares are a ranking, not a probability: they compare the counts with each
+                other.
+                {all?.some((s) => s.calibrated) &&
+                  ' A “measured” figure comes from past cases, with their number.'}
+              </p>
+            </>
+          )}
         </header>
 
-        {notYet ? (
+        {none ? (
+          <EmptyState icon={Waves} title="No wave counts for this market">
+            <WaveInstrumentsNote runsOn={support.runsOn} bitcoinOnly />
+          </EmptyState>
+        ) : notYet ? (
           <EmptyState icon={Waves} title="Wave counts are not available yet">
             The wave engine is not connected to this server yet.
           </EmptyState>

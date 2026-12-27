@@ -24,8 +24,8 @@ export const ManyFeeds = meta.story({
   args: {
     feeds: [
       { name: 'BTC · CME continuous', lastBarClose: '2026-12-21T13:58:00Z' },
-      { name: 'ES · CME continuous', lastBarClose: '2026-12-21T13:58:00Z' },
-      { name: 'GC · CME continuous', lastBarClose: null },
+      { name: 'S&P 500 futures', lastBarClose: '2026-12-21T13:58:00Z' },
+      { name: 'Gold futures', lastBarClose: null },
     ],
   },
 })

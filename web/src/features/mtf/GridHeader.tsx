@@ -1,8 +1,10 @@
 import { History, LayoutGrid } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { isBitcoin } from '@/features/instruments/instruments'
 import { ConflictBanner } from '@/features/mtf/ConflictBanner'
 import type { AnalysisSummary } from '@/lib/analysis'
+import { useUi } from '@/stores/ui'
 
 interface GridHeaderProps {
   summary: AnalysisSummary | null
@@ -29,6 +31,7 @@ export function GridHeader({
   onReplay,
   onSingle,
 }: GridHeaderProps) {
+  const instrument = useUi((s) => s.instrument)
   let banner
   if (!showScenarios) {
     banner = (
@@ -38,7 +41,12 @@ export function GridHeader({
     )
   } else if (summary) {
     banner = (
-      <ConflictBanner conflicts={summary.conflicts} analysed={summary.analysed} onShow={onShow} />
+      <ConflictBanner
+        conflicts={summary.conflicts}
+        analysed={summary.analysed}
+        bitcoinOnly={instrument !== null && !isBitcoin(instrument)}
+        onShow={onShow}
+      />
     )
   } else if (status === 'error') {
     banner = (
