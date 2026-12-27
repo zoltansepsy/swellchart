@@ -130,7 +130,7 @@ describe('the rows of the phone chart', () => {
     const facts = row('facts')
     expect(facts.getByText('Binance spot, live')).toBeVisible()
     expect(facts.getByText('105.0')).toBeVisible()
-    expect(facts.getByText('↑ 5.00% today')).toBeVisible()
+    expect(facts.getByText('↑ 5.00%').parentElement).toHaveTextContent('↑ 5.00% today')
     expect(facts.getByText('Main wave count')).toBeVisible()
     expect(facts.getByText(shortPhrase(counts[0]!))).toBeVisible()
     expect(row('warnings').getByRole('button').textContent).toMatch(/point different ways/)

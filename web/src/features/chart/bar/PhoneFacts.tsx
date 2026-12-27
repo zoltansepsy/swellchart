@@ -67,16 +67,21 @@ export function PhoneFacts({
             />
             <span
               className={cn(
-                'price',
                 !status.asOf && pct !== null && pct > 0 && 'text-bull',
                 !status.asOf && pct !== null && pct < 0 && 'text-bear',
                 status.asOf && 'text-muted-foreground',
               )}
             >
+              {/* The words in the text font: the count's name beside them needs the room. */}
               {status.asOf ??
-                (pct === null
-                  ? ''
-                  : `${pct > 0 ? '↑ ' : pct < 0 ? '↓ ' : ''}${formatPct(pct).replace(/^[+−]/, '')} ${changeWords(timeframe)}`)}
+                (pct !== null && (
+                  <>
+                    <span className="price">
+                      {`${pct > 0 ? '↑ ' : pct < 0 ? '↓ ' : ''}${formatPct(pct).replace(/^[+−]/, '')}`}
+                    </span>{' '}
+                    {changeWords(timeframe)}
+                  </>
+                ))}
             </span>
           </p>
         ) : (
