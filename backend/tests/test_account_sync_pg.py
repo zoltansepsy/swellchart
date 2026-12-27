@@ -455,6 +455,23 @@ def test_the_mark_price_must_be_fresh(
     run(pool, "delete from perp_quote where instrument_id = %s", [instrument])
 
 
+def test_an_ether_position_is_linked_and_has_no_stored_mark(
+    pool: ConnectionPool, store: PostgresAccountSyncStore, user: UUID
+) -> None:
+    """The ether perpetual's row links the position; with no quote stored for it, the liquidation
+    warning still reads only the mark price Bybit gave with the position."""
+    [(instrument,)] = run(pool, "select id from instrument where key = 'ETHUSDT@bybit-perp'")
+    ref = connect(pool, store, user)
+    store.save_checks(ref, FACTS, INFO, None, NOW)
+    saved = store.save_state(ref, MONEY, [protected(symbol="ETHUSDT", stop="1000")], NOW, NOW)
+    assert saved is not None
+    assert [p.instrument_id for p in saved.positions] == [instrument]
+    assert store.save_fills(ref, [fill("eth", symbol="ETHUSDT")], NOW, NOW)
+    [(linked,)] = run(pool, "select instrument_id from execution where user_id = %s", [user])
+    assert linked == instrument
+    assert store.mark_price(instrument, NOW - 3 * MINUTE) is None
+
+
 def test_old_rows_are_pruned(
     pool: ConnectionPool, store: PostgresAccountSyncStore, user: UUID
 ) -> None:

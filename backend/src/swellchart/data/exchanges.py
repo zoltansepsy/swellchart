@@ -83,7 +83,7 @@ class CryptoSource:
     page_limit: int = 1000  # bars per request; never above the venue's maximum
     paging: Paging = "after"
     live: bool = True  # polled every minute by the worker
-    perp: bool = False  # has funding, a mark price and risk tiers
+    perp: bool = False  # funding, mark price and risk tiers are fetched (needs a PerpSpec)
 
     @property
     def chunk(self) -> timedelta:
@@ -92,7 +92,7 @@ class CryptoSource:
         return timedelta(days=7) if self.tf is Timeframe.M1 else timedelta(days=364)
 
 
-# Backfill order: Bitstamp, then Binance, then Bybit.
+# Backfill order: Bitcoin first (Bitstamp, Binance, Bybit), then ether (Binance, Bybit).
 CRYPTO_SOURCES: tuple[CryptoSource, ...] = (
     CryptoSource(
         "BTCUSD@bitstamp-spot",
@@ -117,6 +117,21 @@ CRYPTO_SOURCES: tuple[CryptoSource, ...] = (
         Timeframe.M1,
         datetime(2020, 3, 25, 10, 36, tzinfo=UTC),
         perp=True,
+    ),
+    CryptoSource(
+        "ETHUSDT@binance-spot",
+        "binance",
+        "ETH/USDT",
+        Timeframe.M1,
+        datetime(2017, 8, 17, 4, 0, tzinfo=UTC),
+    ),
+    # Candles only: no trade is planned on it, so no funding, mark price or risk tiers.
+    CryptoSource(
+        "ETHUSDT@bybit-perp",
+        "bybit",
+        "ETH/USDT:USDT",
+        Timeframe.M1,
+        datetime(2021, 3, 15, tzinfo=UTC),
     ),
 )
 

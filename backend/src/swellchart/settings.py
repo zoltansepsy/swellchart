@@ -359,12 +359,19 @@ class DataSettings(_Section):
         default_factory=lambda: {
             "BTCUSDT@binance-spot": ["BTCUSDT@bybit-perp"],
             "BTCUSDT@bybit-perp": ["BTCUSDT@binance-spot"],
+            "ETHUSDT@binance-spot": ["ETHUSDT@bybit-perp"],
+            "ETHUSDT@bybit-perp": ["ETHUSDT@binance-spot"],
             "BTC@cme-continuous": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"],
         }
     )
     # Liquid instruments, where a missing minute is a hole (re-fetched once, then recorded).
     hole_check_instruments: list[str] = Field(
-        default_factory=lambda: ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"]
+        default_factory=lambda: [
+            "BTCUSDT@binance-spot",
+            "BTCUSDT@bybit-perp",
+            "ETHUSDT@binance-spot",
+            "ETHUSDT@bybit-perp",
+        ]
     )
     # A feed is stale after this many bar-lengths (its cadence) without a bar during trading hours.
     stale_after_bars: float = Field(default=2.0, gt=0)
