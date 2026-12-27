@@ -8,6 +8,8 @@ import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
+from psycopg import Error as DatabaseError
+
 from swellchart.domain import MarketCapError, MarketCapSource
 from swellchart.market_cap.checks import Verdict, absurd, judge, judge_run
 from swellchart.market_cap.model import MAIN, SPARE, Memory, SourceError, SourceState
@@ -49,6 +51,8 @@ class _Job:
         except SourceError as exc:
             self._failed(exc, state)
             return
+        except DatabaseError:  # not the source's fault
+            raise
         except Exception as exc:  # an answer that trips the reader
             self._failed(SourceError(MarketCapError.CHANGED, type(exc).__name__), state)
             return

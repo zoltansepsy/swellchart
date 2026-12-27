@@ -6,9 +6,10 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from psycopg import OperationalError
 
 from swellchart.data_cli import main
-from swellchart.domain import MarketCapError
+from swellchart.domain import MarketCapError, MarketCapSource
 from swellchart.market_cap.backfill import FIRST, PAUSE, RETRY_PAUSE, backfill, slots
 from swellchart.market_cap.cli import MarketCapCliDeps
 from swellchart.market_cap.job import MainJob
@@ -118,6 +119,17 @@ def test_an_answer_with_nothing_to_keep(body: bytes, error: MarketCapError) -> N
     assert store.last(MAIN) is None
 
 
+def test_a_database_failure_is_not_blamed_on_the_source() -> None:
+    class Broken(MemoryMarketCapStore):
+        def before(self, source: MarketCapSource, ts: datetime) -> Sample | None:
+            raise OperationalError("connection lost")
+
+    store = Broken()
+    with pytest.raises(OperationalError):
+        live(store, Cmc(), NOW)
+    assert store.state(MAIN) is None
+
+
 class Load:
     def __init__(self, store: MemoryMarketCapStore | None = None, cmc: Cmc | None = None) -> None:
         self.store = store or MemoryMarketCapStore()
@@ -214,7 +226,7 @@ def test_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
     assert run("backfill", "--start", "2027-01-13T10:30") == 0  # to an hour ago
     last = store.last(MAIN)
     assert last is not None
-    assert last.ts == NOON - timedelta(hours=1, minutes=0)
+    assert last.ts == NOON - timedelta(hours=1)
     capsys.readouterr()
     assert run("status") == 0
     out = capsys.readouterr().out
