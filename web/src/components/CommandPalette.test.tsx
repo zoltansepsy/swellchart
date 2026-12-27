@@ -46,7 +46,7 @@ describe('command palette wave counts', () => {
     const items = within(group).getAllByRole('option')
     expect(items).toHaveLength(5)
     expect(items[0]).toHaveTextContent(/Impulse (up|down)/)
-    expect(items[0]).toHaveTextContent('%')
+    expect(items[0]).toHaveTextContent(/% of the ranking$/)
     await userEvent.click(items[1]!)
     expect(useUi.getState().selection).toEqual({ kind: 'scenario', id: scenarios[1]!.scenario_id })
     expect(useUi.getState().paletteOpen).toBe(false)
