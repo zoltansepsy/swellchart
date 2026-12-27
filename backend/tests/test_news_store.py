@@ -10,11 +10,18 @@ from typing import Any
 
 import pytest
 
-from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
+from swellchart.domain import (
+    ContextSourceError,
+    NewsAbout,
+    NewsHeldBack,
+    NewsKind,
+    NewsSource,
+    NewsTopic,
+)
 from swellchart.news import intake as news_intake
 from swellchart.news import store as news_store
 from swellchart.news.intake import MAX_VERSIONS, new_rows
-from swellchart.news.model import FeedItem, Labels, NewRow, Row
+from swellchart.news.model import FeedItem, Labels, NewRow, PushedItem, Row
 from swellchart.news.store import MemoryNewsStore, NewsStore
 from tests.news_fakes import NOW, item, spec
 
@@ -326,7 +333,114 @@ def check_tree_marks_only_when_named(store: NewsStore) -> None:
     assert marked(tree, CD) == {"a", "t"}
 
 
+def pushed(
+    key: str,
+    title: str = "Bitcoin from Tree",
+    *,
+    after: timedelta = timedelta(),
+    held: NewsHeldBack | None = None,
+    live: bool = True,
+    author: str | None = "example",
+) -> PushedItem:
+    at = NOW + after
+    about = () if held else (NewsAbout.BITCOIN,)
+    return PushedItem(
+        key, NewsKind.POST, author, title, None, at - MINUTE, at, at, at - MINUTE, live, held,
+        Labels(about, NewsTopic.ETF),
+    )  # fmt: skip
+
+
+def tree_rows(store: NewsStore) -> list[tuple[str, int, str]]:
+    found = store.rows(None, None, sources=[NewsSource.TREE])
+    return sorted((r.key, r.version, ",".join(r.about)) for r in found)
+
+
+def check_pushed_versions_and_places(store: NewsStore) -> None:
+    assert store.save_pushed([pushed("a"), pushed("a")]) == 1
+    assert store.save_pushed([pushed("a", "Bitcoin changed", after=MINUTE)]) == 1
+    assert store.save_pushed([pushed("b", "Ether", after=HOUR, live=False)]) == 1
+    rows = {(r.key, r.version): r for r in store.rows(None, None, sources=[NewsSource.TREE])}
+    assert rows["a", 2].listed_at == rows["a", 2].received_at == NOW + MINUTE
+    # Not live: at the source's own time.
+    assert rows["b", 1].listed_at == NOW + HOUR - MINUTE
+    assert [h.first.key for h in store.headlines(limit=10, sources=[NewsSource.TREE])] == [
+        "b",
+        "a",
+    ]
+    assert store.newest([NewsSource.TREE]) == {NewsSource.TREE: NOW + HOUR - MINUTE}
+    assert store.newest() == {}
+    for n in range(30):
+        store.save_pushed([pushed("a", f"Bitcoin {n % 2}", after=2 * HOUR)])
+    assert max(version for key, version, _ in tree_rows(store) if key == "a") == MAX_VERSIONS
+
+
+def check_the_same_text_is_shown_once_a_day(store: NewsStore) -> None:
+    store.save_pushed([pushed("first", held=NewsHeldBack.ACCOUNT)])
+    # A held back one is nothing to repeat: the listed account's post shows.
+    store.save_pushed([pushed("second"), pushed("third")])
+    store.save_pushed([pushed("fourth", after=23 * HOUR)])
+    store.save_pushed([pushed("fifth", after=25 * HOUR)])
+    assert tree_rows(store) == [
+        ("fifth", 1, "bitcoin"),
+        ("first", 1, ""),
+        ("fourth", 1, ""),
+        ("second", 1, "bitcoin"),
+        ("third", 1, ""),
+    ]
+    # A feed's headline with the same words is its own.
+    save(store, CD, item("cd", "Bitcoin from Tree"))
+    assert [h.first.key for h in store.headlines(limit=10)] == ["cd"]
+
+
+def check_held_back_items_are_deleted_whole(store: NewsStore) -> None:
+    old, words = -40 * 24 * HOUR, NewsHeldBack.WORDS
+    store.save_pushed(
+        [
+            pushed("gone", "one", after=old, held=words),
+            pushed("gone", "one edited", after=old, held=words),
+            pushed("gone too", "two", after=old, held=words),
+            # Shown in its second version, and in its first: both items stay whole.
+            pushed("later shown", "three", after=old, held=words),
+            pushed("later shown", "Bitcoin three", after=old),
+            pushed("first shown", "Bitcoin four", after=old),
+            pushed("first shown", "four", after=old, held=words),
+            # A held back version of late keeps the item.
+            pushed("young", "five", after=old, held=words),
+            pushed("young", "five edited", held=words),
+            pushed("shown", "Bitcoin six", after=old),
+        ]
+    )
+    save(store, CD, item("cd", "Nothing to see here"), after=old)
+    before = NOW - 30 * 24 * HOUR
+    assert store.prune_held_back(before, limit=1) == 1
+    assert store.prune_held_back(before, limit=10) == 1
+    assert store.prune_held_back(before, limit=10) == 0
+    assert {key for key, _, _ in tree_rows(store)} == {
+        "later shown",
+        "first shown",
+        "young",
+        "shown",
+    }
+    assert len(tree_rows(store)) == 7
+    assert len(everything(store)) == 1  # a feed's rows are never touched
+
+
+def check_everything_of_tree_can_be_deleted(store: NewsStore) -> None:
+    store.save_pushed([pushed("a"), pushed("b", held=NewsHeldBack.WORDS, author="other")])
+    store.save_unchanged(NewsSource.TREE, at=NOW, next_try_at=NOW)
+    save(store, CD, item("cd"))
+    assert store.authors(NOW - HOUR) == {"example", "other"}
+    assert store.authors(NOW + HOUR) == set()
+    assert store.forget() == 2
+    assert (tree_rows(store), set(store.states()), len(everything(store))) == ([], {CD}, 1)
+    assert store.forget() == 0
+
+
 CHECKS = (
+    check_pushed_versions_and_places,
+    check_the_same_text_is_shown_once_a_day,
+    check_held_back_items_are_deleted_whole,
+    check_everything_of_tree_can_be_deleted,
     check_tree_only_when_named,
     check_tree_marks_only_when_named,
     check_marks,

@@ -14,11 +14,17 @@ import pytest
 from psycopg import errors
 from psycopg_pool import ConnectionPool
 
-from swellchart.domain import ContextSourceError, NewsSource, NewsTopic
+from swellchart.domain import (
+    ContextSourceError,
+    NewsHeldBack,
+    NewsKind,
+    NewsSource,
+    NewsTopic,
+)
 from swellchart.news.model import Labels
 from swellchart.news.store import NewsStore, PostgresNewsStore
 from tests.news_fakes import item
-from tests.test_news_store import CD, CHECKS, everything, save
+from tests.test_news_store import CD, CHECKS, HOUR, everything, pushed, save
 
 URL = os.environ.get("SWELLCHART_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
@@ -80,6 +86,8 @@ def test_two_savers_at_once_store_each_headline_once(store: NewsStore) -> None:
         ("news_source", "news_source_error_known", ContextSourceError),
         ("news_headline", "news_headline_source_known", NewsSource),
         ("news_headline", "news_headline_topic_known", NewsTopic),
+        ("news_headline", "news_headline_kind_known", NewsKind),
+        ("news_headline", "news_headline_held_back_known", NewsHeldBack),
     ],
 )
 def test_the_database_checks_name_the_same_values(
@@ -127,3 +135,18 @@ def test_relabel_keeps_the_batches_saved_before_a_failure(
     after = sorted(everything(store), key=lambda r: r.id)
     assert [(r.about, r.topic) for r in after[:2]] == [((), NewsTopic.ETF)] * 2
     assert after[2:] == before[2:]
+
+
+def test_the_new_columns_of_a_pushed_item(store: NewsStore, pool: ConnectionPool) -> None:
+    store.save_pushed([pushed("a"), pushed("b", after=HOUR), pushed("c", held=NewsHeldBack.WORDS)])
+    with pool.connection() as conn:
+        rows = conn.execute(
+            "select item_key, kind, author, relayed_at is not null, held_back, repeat_of, id, "
+            "about from news_headline order by item_key"
+        ).fetchall()
+    first = rows[0][6]
+    assert [(*r[:6], r[7]) for r in rows] == [
+        ("a", "post", "example", True, None, None, ["bitcoin"]),
+        ("b", "post", "example", True, "repeat", first, []),
+        ("c", "post", "example", True, "words", None, []),
+    ]
