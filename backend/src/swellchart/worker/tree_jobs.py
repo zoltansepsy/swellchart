@@ -4,9 +4,11 @@ nightly deletion of held back items, which runs also when the connection is swit
 from __future__ import annotations
 
 import logging
+import signal
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from types import FrameType
 
 from apscheduler.schedulers.base import BaseScheduler
 from psycopg import Error as DatabaseError
@@ -20,8 +22,9 @@ from swellchart.news.store import NewsStore, PostgresNewsStore
 log = logging.getLogger("swellchart.worker")
 
 KEPT = timedelta(days=30)  # a held back item, after its last version arrived
-UNSEEN = timedelta(days=60)  # a listed account without a post for this long is noted
+UNSEEN = KEPT  # a listed account without a post for this long is noted: held back posts are gone
 _ITEMS = 500  # items per transaction
+_STOP_S = 10.0  # per thread, on SIGTERM
 
 
 def prune(store: NewsStore, now: datetime) -> int:
@@ -46,6 +49,21 @@ def note_unseen_accounts(store: NewsStore, now: datetime) -> None:
         log.info("tree: no post stored for %d days of: %s", UNSEEN.days, ", ".join(unseen))
 
 
+def stop_on_sigterm(stop: threading.Event, threads: list[threading.Thread]) -> None:
+    """A deployment stops the worker with SIGTERM: the connection closes and what waits is stored.
+    Then the signal does what it did before. From the main thread only."""
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def handle(_signum: int, _frame: FrameType | None) -> None:
+        stop.set()
+        for thread in threads:
+            thread.join(_STOP_S)
+        signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
+        signal.raise_signal(signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, handle)
+
+
 def add_tree_jobs(
     scheduler: BaseScheduler,
     env: Env,
@@ -58,10 +76,10 @@ def add_tree_jobs(
 
     def nightly() -> None:
         try:
+            if env.tree_news_enabled:  # before the deletion, which shortens what was collected
+                note_unseen_accounts(used, clock())
             if count := prune(used, clock()):
                 log.info("tree: %d held back items deleted", count)
-            if env.tree_news_enabled:
-                note_unseen_accounts(used, clock())
         except DatabaseError as exc:  # before the migration
             log.error("tree prune job failed: %s", db.why(exc))
         except Exception:

@@ -70,7 +70,7 @@ from swellchart.worker.jobs import (
 from swellchart.worker.news_jobs import add_news_job
 from swellchart.worker.release_jobs import add_release_jobs
 from swellchart.worker.roadmap_jobs import add_road_map_job
-from swellchart.worker.tree_jobs import add_tree_jobs
+from swellchart.worker.tree_jobs import add_tree_jobs, stop_on_sigterm
 from swellchart.worker.trend_jobs import add_trend_filter_job
 
 log = logging.getLogger("swellchart.worker")
@@ -216,7 +216,9 @@ def main() -> None:
     add_road_map_job(scheduler)
     add_trend_filter_job(scheduler, client_for)
     add_news_job(scheduler, clock=market.clock, env=get_env())
-    add_tree_jobs(scheduler, get_env(), clock=market.clock)
+    tree = add_tree_jobs(scheduler, get_env(), clock=market.clock)
+    if tree is not None:
+        stop_on_sigterm(*tree)
     add_release_jobs(scheduler, get_env(), clock=market.clock)
     add_context_job(scheduler, clock=market.clock)
     heartbeat()

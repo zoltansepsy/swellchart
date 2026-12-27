@@ -31,7 +31,16 @@ EXAMPLES: list[tuple[str, dict[str, Any], NewsHeldBack | None]] = [
     ("ether", post(WU, "Ethereum developers set a date"), SHOWN),
     ("crypto word", post(DESK, "Invented bank to hold crypto for clients"), SHOWN),
     ("stablecoin", post(WU, "A new stablecoin is announced"), SHOWN),
-    ("exchange name", post("binance", "Binance will list a new token"), SHOWN),
+    ("exchange name and a coin", post("binance", "Binance will list a bitcoin pair"), SHOWN),
+    ("own name only, exchange", post("binance", "Binance will list a new token"), WORDS),
+    ("own name, greeting", post("binance", "Good morning from Binance! Tag a friend"), WORDS),
+    ("own name, hiring", post("coinbase", "Coinbase is hiring"), WORDS),
+    ("another exchange's name", post("binance", "Kraken halts withdrawals"), SHOWN),
+    ("the fed's contest", post("federalreserve",
+                               "Federal Reserve Board announces winners of its student contest"),
+     WORDS),
+    ("the fed's own house", post("federalreserve", "FOMC names a new education lead"), WORDS),
+    ("own name in a notice", notice("OKX scheduled system upgrade"), WORDS),
     ("fed", post(DESK, "Fed holds interest rates"), SHOWN),
     ("fomc", post(DESK, "FOMC minutes are out"), SHOWN),
     ("us cpi", post(DESK, "US CPI comes in at 3%"), SHOWN),
@@ -57,7 +66,8 @@ EXAMPLES: list[tuple[str, dict[str, Any], NewsHeldBack | None]] = [
     ("thread", post(WU, "Also, bitcoin", isSelfReply=True), THREAD),
     ("thread before reply", post(WU, "Also, bitcoin", isSelfReply=True, isReply=True), THREAD),
     ("form before account", post(NOBODY, "Bitcoin indeed", isReply=True), REPLY),
-    ("quote is shown", post(WU, "Bitcoin indeed", isQuote=True), SHOWN),
+    ("quote with nothing to cut", post(WU, "Bitcoin indeed", isQuote=True), REPOST),
+    ("quote cut off", post(WU, "Bitcoin indeed\n>> @x: other words", isQuote=True), SHOWN),
     ("the word is in the quote", post(WU, "Look at this\n>> @x: bitcoin"), WORDS),
     ("exchange notice", notice(), SHOWN),
     ("listing notice", notice("Invented exchange will list a bitcoin pair"), SHOWN),
@@ -120,7 +130,7 @@ def test_a_post() -> None:
             {"body": "Bitcoin fund with Alice (@alice): approved"},
             "Bitcoin fund with Alice (@alice): approved",
         ),
-        ({"body": ">> Bitcoin at the start stays"}, ">> Bitcoin at the start stays"),
+        ({"body": "Bitcoin &amp;amp; more"}, "Bitcoin &amp; more"),
         ({"body": "Bitcoin " * 100}, ("Bitcoin " * 100)[:299].rstrip() + "…"),
     ],
 )
@@ -216,3 +226,109 @@ def test_the_account_list_is_well_formed() -> None:
         assert 10 <= len(account.why) <= 100
         assert account_of(account.handle.upper()) is account
     assert account_of(None) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Bitcoin look\n&gt;&gt; @x: ether words",
+        "Bitcoin look<br>>> @x: ether words",
+        "Bitcoin look<p>>> @x: ether words</p>",
+        "Bitcoin look\r\n  ↘️ Quote @x: ether words",
+        "Bitcoin look\u2028↘ Quote [@x] ether words",
+        "Bitcoin look >>@x: ether words",
+        "Bitcoin look\n> @x ether words",
+        "Bitcoin look\nQuote: ether words",
+        "Bitcoin look<blockquote>ether words</blockquote>",
+        "Bitcoin look\n>\u200b> @x ether words",
+    ],
+)
+def test_a_quote_is_cut_off(body: str) -> None:
+    item = parse.read(post() | {"body": body, "info": {"isQuote": True}})
+    assert isinstance(item, parse.Parsed)
+    assert (item.title, item.quoted) == ("Bitcoin look", False)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        ">> @x: bitcoin words",
+        "Quote [@x]: bitcoin words",
+        "&gt;&gt; bitcoin words",
+        "↘️ Quote @x: bitcoin words",
+    ],
+)
+def test_a_quote_alone_is_not_the_accounts_text(body: str) -> None:
+    found = parse.read(post() | {"body": body})
+    assert isinstance(found, parse.Skipped)
+    assert found.no_text
+
+
+def test_a_quote_in_one_field_only_holds_the_post() -> None:
+    item = parse.read(post() | {"en": "Bitcoin in English", "body": "Bitcoin\n>> @x: words"})
+    assert isinstance(item, parse.Parsed)
+    assert rules.judge(item)[0] is REPOST
+
+
+@pytest.mark.parametrize(
+    ("title", "held"),
+    [
+        ("Name (@nobody)", ACCOUNT),
+        ("Name (@nobody): Bitcoin (@WuBlockchain)", ACCOUNT),
+        ("Name (@wublockchain)", SHOWN),
+        ("Name (@WuBlockchain): with (@other)", SHOWN),
+    ],
+)
+def test_a_title_that_names_another_account(title: str, held: NewsHeldBack | None) -> None:
+    item = parse.read(post() | {"title": title})
+    assert isinstance(item, parse.Parsed)
+    assert rules.judge(item)[0] is held
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        None,
+        "https://evil.example/a",
+        "http://www.okx.com/a",
+        "http://www.justice.gov/a",
+        "https://x@www.justice.gov/a",
+        "javascript://www.justice.gov/a",
+    ],
+)
+def test_no_notice_or_government_item_without_a_checked_link(url: str | None) -> None:
+    message = notice("Binance halts bitcoin withdrawals", url=url or "")
+    for source in ("Exchanges", "Blogs", None):
+        item = parse.read(message | {"source": source})
+        assert isinstance(item, parse.Parsed)
+        assert (item.kind, rules.judge(item)[0]) == (NewsKind.UNKNOWN, KIND)
+
+
+def test_a_government_host_is_no_exchange_notice() -> None:
+    item = parse.read(notice(url="https://www.justice.gov/a"))
+    assert isinstance(item, parse.Parsed)
+    assert item.kind is NewsKind.GOVERNMENT
+
+
+@pytest.mark.parametrize(
+    ("title", "topic"),
+    [
+        ("Binance launches a USDT leveraged ETF contract", NewsTopic.EXCHANGE),
+        ("Binance lists a spot bitcoin ETF contract", NewsTopic.ETF),
+    ],
+)
+def test_an_exchange_notice_is_not_etf_news(title: str, topic: NewsTopic) -> None:
+    item = parse.read(notice(title, url="https://www.binance.com/en/support/a"))
+    assert isinstance(item, parse.Parsed)
+    found, labels = rules.judge(item)
+    assert (found, labels.topic) == (None, topic)
+
+
+def test_tracking_parts_of_a_link_are_left_out() -> None:
+    url = "https://www.okx.com/help/a?utm_source=t&id=7&ref=abc&fbclid=1&refresh=1#part"
+    item = parse.read(notice(url=url))
+    assert isinstance(item, parse.Parsed)
+    assert item.link == "https://www.okx.com/help/a?id=7&refresh=1#part"
+    bare = parse.read(notice(url="https://www.okx.com/help/a?utm_source=t", ident=""))
+    assert isinstance(bare, parse.Parsed)
+    assert (bare.key, bare.link) == ("https://www.okx.com/help/a",) * 2

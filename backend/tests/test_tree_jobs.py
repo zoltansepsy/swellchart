@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import signal
 import subprocess
 import sys
 import threading
@@ -111,12 +112,61 @@ def test_unseen_accounts_are_noted_once_enough_was_collected(
 ) -> None:
     caplog.set_level(logging.INFO, logger="swellchart.worker")
     store = MemoryNewsStore()
-    store.save_pushed([pushed("a", author="wublockchain", after=-59 * DAY)])
+    store.save_pushed([pushed("a", author="wublockchain", after=-29 * DAY)])
     note_unseen_accounts(store, NOW)
     assert caplog.text == ""
     note_unseen_accounts(store, NOW + DAY)
-    assert "no post stored for 60 days of: SECGov" in caplog.text
+    assert "no post stored for 30 days of: SECGov" in caplog.text
     assert "WuBlockchain" not in caplog.text
+
+
+def test_the_note_comes_before_the_deletion(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Held back posts are all that was collected: after the deletion there is nothing to tell."""
+    caplog.set_level(logging.INFO, logger="swellchart.worker")
+    store = MemoryNewsStore()
+    store.save_pushed([pushed("a", after=-31 * DAY, held=NewsHeldBack.WORDS)])
+    monkeypatch.setattr(intake, "start", lambda *_a, **_k: None)
+    scheduler = BackgroundScheduler()
+    add_tree_jobs(scheduler, Env(tree_news_enabled=True), store=store, clock=lambda: NOW)
+    scheduler.get_job("tree_prune").func()
+    assert "no post stored for 30 days of" in caplog.text
+    assert store.stored == []
+
+
+@pytest.mark.parametrize(
+    ("value", "on"),
+    [("true ", True), (" true", True), ("ON", True), ("1", True), (" ", False), ("off", False)],
+)
+def test_the_switch_reads_loosely(value: str, on: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TREE_NEWS_ENABLED", value)
+    assert Env().tree_news_enabled is on
+
+
+@pytest.mark.parametrize("value", ["enabled", "ture", "2"])
+def test_a_slip_in_the_switch_is_off_and_said(
+    value: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("TREE_NEWS_ENABLED", value)
+    assert Env().tree_news_enabled is False
+    assert caplog.text.count("TREE_NEWS_ENABLED is neither true nor false") == 1
+
+
+def test_sigterm_stops_the_threads_and_then_does_what_it_did() -> None:
+    stop = threading.Event()
+    thread = threading.Thread(target=lambda: stop.wait(10), daemon=True)
+    thread.start()
+    seen: list[tuple[bool, bool]] = []
+    before = signal.signal(
+        signal.SIGTERM, lambda *_: seen.append((stop.is_set(), thread.is_alive()))
+    )
+    try:
+        tree_jobs.stop_on_sigterm(stop, [thread])
+        signal.raise_signal(signal.SIGTERM)
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert seen == [(True, False)]
 
 
 def run(argv: list[str], store: MemoryNewsStore) -> int:
@@ -159,7 +209,7 @@ def test_the_check_takes_up_to_an_hour(minutes: str) -> None:
     [
         (0, None, 0, TreeState.CONNECTED),
         (0, None, 181, TreeState.SILENT),
-        (0, None, None, TreeState.SILENT),
+        (0, None, None, TreeState.CONNECTED),
         (4, None, 0, TreeState.LOST),
         (None, ContextSourceError.UNREACHABLE, 0, TreeState.LOST),
         (0, ContextSourceError.UNREACHABLE, 0, TreeState.LOST),
@@ -175,5 +225,24 @@ def test_the_state(
     minute = timedelta(minutes=1)
     read_at = None if heard is None else NOW - heard * minute
     stored = SourceState(TREE, NOW, read_at, NOW, error=error)
+    last = None if newest is None else NOW - newest * minute
+    assert tree_state(stored, last, NOW)[0] is state
+
+
+@pytest.mark.parametrize(
+    ("since", "newest", "state"),
+    [
+        (10, None, TreeState.CONNECTED),
+        (181, None, TreeState.SILENT),
+        (10, 600, TreeState.CONNECTED),  # up again after a long break
+        (600, 10, TreeState.CONNECTED),
+        (600, 181, TreeState.SILENT),
+    ],
+)
+def test_silence_counts_from_the_connection(
+    since: int, newest: int | None, state: TreeState
+) -> None:
+    minute = timedelta(minutes=1)
+    stored = SourceState(TREE, NOW, NOW, NOW, etag=(NOW - since * minute).isoformat())
     last = None if newest is None else NOW - newest * minute
     assert tree_state(stored, last, NOW)[0] is state

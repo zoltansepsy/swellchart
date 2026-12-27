@@ -13,10 +13,17 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from swellchart.domain import NewsKind
-from swellchart.news.clean import MAX_KEY, MAX_TITLE, plain_text, safe_link
+from swellchart.news.clean import (
+    MAX_KEY,
+    MAX_TITLE,
+    one_line,
+    plain_lines,
+    plain_text,
+    safe_link,
+)
 
 # Hosts whose links are kept, each with its subdomains.
 EXCHANGE_HOSTS = (
@@ -48,9 +55,19 @@ _X_EPOCH_MS = 1288834974657  # an X post number holds its time, counted from thi
 _EXCHANGE_SOURCES = re.compile(
     r"(?i)^(exchanges?|binance( \w+)?|upbit|bithumb|coinbase|bybit|okx)$"
 )
-# Where a quoted post starts, on a line of its own below the post. Assumed forms: no sample of a
-# quote was seen.
-_QUOTE = re.compile(r"(?i)\n[ \t]*(?:>>|quote \[|quoting @|qt @|↘ ?quote)")
+# Where someone else's words may start: at the start of a line, or anywhere for the plainest
+# forms. Guesses, as no sample of a quote was seen, so a doubt holds the post back.
+_QUOTE = re.compile(
+    r"(?im)(?:^[^\S\n]*(?:>>|> ?@|(?:quote|quoting) ?[\[@:]|qt ?@)"
+    r"|>>\s*@|[↘»]\s*quot|quote ?\[\s*@)"
+)
+# The handle in "Name (@handle)" at the start of a title.
+_TITLE_HANDLE = re.compile(r"(?s)^.{0,100}?\(@([A-Za-z0-9_]{1,50})\)")
+# Parameters of a link that say where the reader came from, not which page it is.
+_TRACKING = re.compile(
+    r"(?i)^(utm_.*|ref|ref_.*|referrer|referral|fbclid|gclid|dclid|msclkid|yclid|igshid"
+    r"|mc_cid|mc_eid|_ga)$"
+)
 _NOT_A_NAME = re.compile(r"[^A-Za-z0-9_]")
 _MAX_FIELDS = 20
 
@@ -68,6 +85,8 @@ class Parsed:
     reply: bool = False
     repost: bool = False
     thread: bool = False
+    quoted: bool = False  # may hold someone else's words, and none were cut off
+    other_name: bool = False  # the title names another account than the link does
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,24 +142,38 @@ def _checked_link(link: str, host: str) -> str | None:
     listed = (*EXCHANGE_HOSTS, *GOVERNMENT_HOSTS, *DIRECT_HOSTS, *LEFT_OUT_HOSTS, *SHOWN_HOSTS)
     if not link.startswith("https://"):
         return None
-    return next(
+    safe = next(
         (safe for h in listed if on_host(host, (h,)) and (safe := safe_link(link, h))), None
     )
+    return None if safe is None else _without_tracking(safe)
 
 
-def _post_text(message: dict[str, Any], handle: str) -> str:
+def _without_tracking(link: str) -> str:
+    parts = urlsplit(link)
+    kept = [p for p in parts.query.split("&") if p and not _TRACKING.match(p.split("=", 1)[0])]
+    return urlunsplit(parts._replace(query="&".join(kept)))
+
+
+def _post_text(message: dict[str, Any], handle: str, *, is_quote: bool) -> tuple[str, bool]:
+    """The account's own text, and whether it may still hold someone else's words: a sign of a
+    quote with nothing cut off for it."""
     # "Name (@handle): text", where a message joins the two. Only the author's own handle: a post
     # may name others this way.
     named = re.compile(rf"(?i)^[^\n]{{0,100}}?\(@{handle}\)[ \t]*:?\s*")
-    title = _text(message, "title")
+    title = plain_lines(_text(message, "title"))
     joined = title[found.end() :] if (found := named.match(title)) else ""
-    for text in (_text(message, "en"), _text(message, "body"), joined):
-        text = named.sub("", text, count=1)
-        if quote := _QUOTE.search(text):
-            text = text[: quote.start()]
-        if clean := plain_text(text, MAX_TITLE):
-            return clean
-    return ""
+    texts = [named.sub("", plain_lines(_text(message, f)), count=1) for f in ("en", "body")]
+    texts.append(joined)
+    chosen = next((t for t in texts if one_line(t, MAX_TITLE)), "")
+    suspected = is_quote or any(_QUOTE.search(t) for t in texts)
+    quote = _QUOTE.search(chosen)
+    own = chosen if quote is None else chosen[: quote.start()]
+    return one_line(own, MAX_TITLE), suspected and quote is None
+
+
+def _names_another(message: dict[str, Any], handle: str) -> bool:
+    found = _TITLE_HANDLE.match(plain_lines(_text(message, "title")))
+    return found is not None and found[1].lower() != handle.lower()
 
 
 def _key(raw: str) -> str:
@@ -162,9 +195,9 @@ def read(message: object) -> Parsed | Skipped:
 
     if post := _post(link):
         handle, number = post
-        title = _post_text(message, handle)
+        title, quoted = _post_text(message, handle, is_quote=bool(info.get("isQuote")))
         if not title:
-            # A title that is only the name, and no body: a post of a picture or a video.
+            # Nothing of its own: a post of a picture or a video, or of a quote alone.
             return Skipped(no_text=True, fields=fields)
         posted = (int(number) >> 22) + _X_EPOCH_MS
         return Parsed(
@@ -179,6 +212,8 @@ def read(message: object) -> Parsed | Skipped:
             reply=info.get("isReply") is True or title.startswith("@"),
             repost=info.get("isRetweet") is True or title.startswith("RT @"),
             thread=info.get("isSelfReply") is True,
+            quoted=quoted,
+            other_name=_names_another(message, handle),
         )
 
     if not any(_text(message, f) for f in ("title", "en", "body")):
@@ -189,17 +224,19 @@ def read(message: object) -> Parsed | Skipped:
         return Skipped(no_text=True, fields=fields)
     ident = _text(message, "_id") or _text(message, "id")
     safe = _checked_link(link, host)
+    # A notice or a government page only with a checked link to prove who wrote it.
+    proven = "" if safe is None else host
     kind = NewsKind.UNKNOWN
-    if _EXCHANGE_SOURCES.match(source):
+    if _EXCHANGE_SOURCES.match(source) and on_host(proven, EXCHANGE_HOSTS):
         kind = NewsKind.NOTICE
-    elif on_host(host, GOVERNMENT_HOSTS):
+    elif on_host(proven, GOVERNMENT_HOSTS):
         kind = NewsKind.GOVERNMENT
     elif source == "Blogs" and on_host(host, (*DIRECT_HOSTS, *LEFT_OUT_HOSTS, *SHOWN_HOSTS)):
         kind = NewsKind.ARTICLE
     if kind is NewsKind.ARTICLE and link.startswith("https://"):
         key = link.split("?", 1)[0].split("#", 1)[0]
     else:
-        key = ident or link
+        key = ident or safe or link
     if not key or not key.isprintable():
         return Skipped(no_text=False, fields=fields)
     return Parsed(

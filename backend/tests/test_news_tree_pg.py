@@ -17,12 +17,14 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.api.gaps import get_now
 from swellchart.data_cli import main
-from swellchart.domain import NewsSource, NewsTopic
+from swellchart.domain import ContextSourceError, NewsSource, NewsTopic
 from swellchart.news.alerts import NewsAlertJob, brief_news
 from swellchart.news.cli import NewsCliDeps
 from swellchart.news.model import Labels
 from swellchart.news.sources import FEEDS
 from swellchart.news.store import PostgresNewsStore, get_news_store
+from swellchart.news.tree.intake import Inbox, Writer
+from swellchart.news.tree.state import connected_since
 from tests.alert_fakes import WEB, MemoryAlertStore
 from tests.conftest import TRADER_ID, Headers
 from tests.news_fakes import NOW, Clock, all_fixtures
@@ -187,3 +189,24 @@ def test_an_unknown_source_is_left_out(
     assert [r.source for r in store.rows(None, None)] == [NewsSource.COINDESK]
     changed = store.relabel(lambda _source, _title: Labels((), NewsTopic.OTHER), dry_run=False)
     assert {old.source for old, _ in changed} == {NewsSource.COINDESK, NewsSource.TREE}
+
+
+def test_the_start_of_the_connection_is_stored_without_items(pool: ConnectionPool) -> None:
+    """The writer keeps it where a feed keeps its ETag; a failure leaves it there."""
+    store = PostgresNewsStore(pool)
+    inbox, clock = Inbox(), Clock()
+    writer = Writer(inbox, store, clock=clock)
+    inbox.heard = NOW
+    writer.tick()
+    inbox.heard = clock.forward(minutes=1)
+    writer.tick()
+    state = store.states()[NewsSource.TREE]
+    assert (connected_since(state), state.read_at, state.error) == (NOW, NOW + MINUTE, None)
+    store.save_failure(
+        NewsSource.TREE,
+        ContextSourceError.UNREACHABLE,
+        "tree: closed",
+        at=clock(),
+        next_try_at=clock(),
+    )
+    assert connected_since(store.states()[NewsSource.TREE]) == NOW

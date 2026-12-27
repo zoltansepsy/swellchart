@@ -67,7 +67,8 @@ class Socket:
         self._pings: list[tuple[float, threading.Event]] = []
         self._pinged = 0.0
         self.alive_at = 0.0  # when the other side was last heard: handshake, message or pong
-        self.round_trips: list[float] = []  # seconds, one per answered ping
+        self.measure = False  # tree-check alone wants every round trip
+        self.round_trips: list[float] = []  # seconds, one per answered ping, when measured
 
     def open(self, key: str | None) -> None:
         connection = None
@@ -128,7 +129,8 @@ class Socket:
         now = self._clock()
         answered = [sent for sent, pong in self._pings if pong.is_set()]
         if answered:
-            self.round_trips.append(connection.latency)
+            if self.measure:
+                self.round_trips.append(connection.latency)
             self.alive_at = now
             # A pong answers every ping before it too.
             self._pings = [(s, p) for s, p in self._pings if s > max(answered)]

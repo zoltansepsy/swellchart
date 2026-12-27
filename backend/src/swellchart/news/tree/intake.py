@@ -27,7 +27,7 @@ from swellchart.domain import ContextSourceError, NewsKind, NewsSource
 from swellchart.news.model import PushedItem
 from swellchart.news.store import NewsStore
 from swellchart.news.tree import parse, rules, stream
-from swellchart.news.tree.state import SILENT_AFTER
+from swellchart.news.tree.state import LOST_AFTER, SILENT_AFTER, connected_since
 from swellchart.news.tree.stream import Socket, TreeError
 
 log = logging.getLogger("swellchart.worker")
@@ -37,13 +37,16 @@ GROUP = 200
 WRITE_EVERY_S = 1.0
 ALIVE_EVERY = timedelta(minutes=1)
 FIRST_WAIT_S, MAX_WAIT_S = 1.0, 300.0
+FIRST_REFUSED_WAIT_S = 60.0  # once may be a deployment: the old worker still connected
 REFUSED_WAIT_S, MAX_REFUSED_WAIT_S = 3600.0, 86400.0
+REFUSAL_WITHIN_S = 30.0  # of the login: later, the same answer is an ordinary disconnect
 STEADY_S = 300.0  # a connection this long sets the waits back to the first
 QUIET_RECONNECT_S = 3600.0
 # Received live: the connection was heard this shortly before, and Tree's time is this near.
 PROOF_S = 30.0
 AHEAD, BEHIND = timedelta(seconds=5), timedelta(minutes=2)
 CLOCK_OFF_S = 30.0
+STOP_WITHIN_S = 5.0  # for the connection to close before the last save
 NOTE_EVERY_S = 3600.0
 BREAK = timedelta(seconds=60)
 
@@ -143,6 +146,7 @@ class Receiver:
         self._silence_told = False
         self._last_heard: datetime | None = None
         self._connected_at: float | None = None
+        self._got_item = False  # on this connection
         self.failures = self.refusals = 0
         self._delays: deque[float] = deque(maxlen=100)
         self._skipped: Counter[tuple[str, ...]] = Counter()
@@ -160,6 +164,7 @@ class Receiver:
     def attempt(self, stop: threading.Event) -> float:
         """One connection from start to end; the seconds to wait before the next."""
         self._connected_at = None
+        self._got_item = False
         failed: TreeError | None = None
         try:
             self._listen(stop)
@@ -170,28 +175,37 @@ class Receiver:
             failed = TreeError("closed")
         finally:
             self._inbox.heard = None
-        if self._connected_at is not None and self._mono() - self._connected_at >= STEADY_S:
+        lived = None if self._connected_at is None else self._mono() - self._connected_at
+        if lived is not None and lived >= STEADY_S:
             self.failures = self.refusals = 0
+        if self._got_item:  # the key works
+            self.refusals = 0
         if failed is None:  # stopped, or reconnecting after silence
             return FIRST_WAIT_S
-        refused = failed.kind == "refused"
+        # Refused at the handshake, or shortly after the login and before any item. A close code
+        # that comes later is an ordinary disconnect, whatever its number.
+        refused = failed.kind == "refused" and (
+            lived is None or (lived <= REFUSAL_WITHIN_S and not self._got_item)
+        )
+        if failed.kind == "refused" and not refused:
+            failed = TreeError("closed", failed.code)
+        error_kind = ContextSourceError.UNREACHABLE
         if refused:
-            wait = min(REFUSED_WAIT_S * 2 ** min(self.refusals, 10), MAX_REFUSED_WAIT_S)
+            if self.refusals:
+                error_kind = ContextSourceError.REFUSED
+                wait = min(REFUSED_WAIT_S * 2 ** min(self.refusals - 1, 10), MAX_REFUSED_WAIT_S)
+            else:
+                wait = FIRST_REFUSED_WAIT_S
             self.refusals += 1
+            loud = self.refusals <= 2
         else:
             wait = FIRST_WAIT_S * 2 ** min(self.failures, 16) * random.uniform(0.8, 1.2)  # noqa: S311
             wait = min(wait, MAX_WAIT_S)
             self.failures += 1
+            loud = self.failures == 1
         now = self._clock()
-        error_kind = ContextSourceError.REFUSED if refused else ContextSourceError.UNREACHABLE
         self._inbox.failure = Failure(error_kind, str(failed), now, now + timedelta(seconds=wait))
-        first = self.refusals == 1 if refused else self.failures == 1
-        log.log(
-            logging.WARNING if first else logging.INFO,
-            "%s; next try in %.0f s",
-            failed,
-            wait,
-        )
+        log.log(logging.WARNING if loud else logging.INFO, "%s; next try in %.0f s", failed, wait)
         return wait
 
     def _listen(self, stop: threading.Event) -> None:
@@ -221,7 +235,8 @@ class Receiver:
             self._inbox.broken = now
         self._inbox.heard = self._last_heard = now
         self._inbox.failure = None
-        log.info("tree: connected%s", " and logged in" if self._key else " without a key")
+        # The server does not answer a login: what it thinks of the key shows later.
+        log.info("tree: connected; login sent" if self._key else "tree: connected without a key")
 
     def _quiet_too_long(self) -> bool:
         """Once per silence: the line may be dead without saying so."""
@@ -244,11 +259,13 @@ class Receiver:
         item = parse.read_raw(raw)
         if isinstance(item, parse.Skipped):
             if item.no_text:
+                self._got_item = True
                 self._no_text += 1
             else:
                 self._refusal(raw)
                 self._skipped[item.fields] += 1
             return
+        self._got_item = True
         self._last_item = self._mono()
         self._quiet_retried = self._silence_told = False
         live = False
@@ -256,6 +273,9 @@ class Receiver:
             delay = received_at - item.relayed_at
             self._delays.append(delay.total_seconds())
             live = proven and -AHEAD <= delay <= BEHIND
+        if item.kind is NewsKind.POST:  # an old post relayed now is not live
+            posted = item.published_at
+            live = live and posted is not None and -AHEAD <= received_at - posted <= BEHIND
         if item.kind is NewsKind.UNKNOWN and item.host:
             self._outlets[re.sub(r"[^a-z0-9.\-]", "?", item.host)[:60]] += 1
         self._inbox.put(pushed(item, received_at=received_at, seen_after=seen_after, live=live))
@@ -346,12 +366,20 @@ class Writer:
         self._catch_up = catch_up
         self._asked: datetime | None = None
         self._written: datetime | None = None  # when "heard" was last written
+        self._since: datetime | None = None  # when the connection now up began
+        self._heard: datetime | None = None
         self._complained: datetime | None = None
 
-    def run(self, stop: threading.Event) -> None:
+    def run(self, stop: threading.Event, receiver: threading.Thread | None = None) -> None:
         while not stop.wait(WRITE_EVERY_S):
             self.tick()
-        self.tick()
+        # The last save, once nothing more arrives: the queue's groups, and no retry loop.
+        if receiver is not None:
+            receiver.join(STOP_WITHIN_S)
+        for _ in range(QUEUE // GROUP + 1):
+            self.tick()
+            if not len(self._inbox):
+                break
 
     def tick(self) -> None:
         for step in (self._save, self._state, self._caught_up):
@@ -373,20 +401,28 @@ class Writer:
             self._store.save_pushed(group)
         except (IntegrityError, DataError):
             self._one_by_one(group)
-        except DatabaseError:
+        except DatabaseError:  # the database is away: all of it can wait
             self._inbox.put_back(group)
             raise
+        except Exception:
+            self._one_by_one(group)
 
     def _one_by_one(self, group: Sequence[PushedItem]) -> None:
-        """An item the database refuses must not hold back the others for good."""
+        """An item that cannot be stored must not lose the others, or hold them back for good."""
+        dropped, why = 0, ""
         for at, item in enumerate(group):
             try:
                 self._store.save_pushed([item])
             except (IntegrityError, DataError) as exc:
-                log.error("tree: an item was refused and is dropped: %s", db.why(exc))
+                dropped, why = dropped + 1, db.why(exc)
             except DatabaseError:
                 self._inbox.put_back(group[at:])
                 raise
+            except Exception as error:
+                dropped, why = dropped + 1, type(error).__name__
+        if dropped:
+            self._inbox.broken = self._clock()
+            log.error("tree: %d items could not be stored and are dropped: %s", dropped, why)
 
     def _state(self) -> None:
         failure, heard, now = self._inbox.failure, self._inbox.heard, self._clock()
@@ -401,9 +437,32 @@ class Writer:
             if self._inbox.failure is failure:
                 self._inbox.failure = None
             self._written = None
-        elif heard is not None and (self._written is None or now - self._written >= ALIVE_EVERY):
-            self._store.save_unchanged(NewsSource.TREE, at=heard, next_try_at=heard + ALIVE_EVERY)
-            self._written = now
+            return
+        if heard is None:
+            return
+        since = self._connected_since(heard)
+        if self._written is None or now - self._written >= ALIVE_EVERY or since != self._since:
+            # No items: this writes "heard", and the start of the connection as the ETag.
+            self._store.save_read(
+                NewsSource.TREE,
+                [],
+                received_at=heard,
+                etag=since.isoformat(),
+                last_modified=None,
+                next_try_at=heard + ALIVE_EVERY,
+            )
+            self._written, self._since = now, since
+        self._heard = heard
+
+    def _connected_since(self, heard: datetime) -> datetime:
+        """Kept over a short gap, also over a restart of the worker; a break starts it anew."""
+        if self._heard is not None:
+            assert self._since is not None  # noqa: S101 - set with the first write
+            return heard if heard - self._heard > BREAK else self._since
+        stored = self._store.states().get(NewsSource.TREE)
+        if stored is None or stored.read_at is None or heard - stored.read_at > LOST_AFTER:
+            return heard
+        return connected_since(stored) or heard
 
     def _caught_up(self) -> None:
         broken, now = self._inbox.broken, self._clock()
@@ -433,12 +492,13 @@ def start(
     """The two daemon threads, and the event that stops them."""
     inbox, stop = Inbox(), threading.Event()
     receiver = Receiver(inbox, key=key, socket=lambda: Socket(url=url))
-    threads = [
-        threading.Thread(target=receiver.run, args=(stop,), name="tree-receiver", daemon=True),
-        threading.Thread(
-            target=Writer(inbox, store).run, args=(stop,), name="tree-writer", daemon=True
-        ),
-    ]
+    receiving = threading.Thread(
+        target=receiver.run, args=(stop,), name="tree-receiver", daemon=True
+    )
+    writing = threading.Thread(
+        target=Writer(inbox, store).run, args=(stop, receiving), name="tree-writer", daemon=True
+    )
+    threads = [receiving, writing]
     for thread in threads:
         thread.start()
     return stop, threads

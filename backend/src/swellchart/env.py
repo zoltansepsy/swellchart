@@ -5,6 +5,7 @@ Settings users change in the app are not here: they live in the `analysis_settin
 `user_settings` (personal) tables, see `swellchart.settings`.
 """
 
+import logging
 from functools import lru_cache
 
 from pydantic import Field, SecretStr, field_validator
@@ -72,8 +73,16 @@ class Env(BaseSettings):
 
     @field_validator("tree_news_enabled", mode="before")
     @classmethod
-    def _empty_is_off(cls, value: object) -> object:
-        return False if value == "" else value
+    def _unreadable_is_off(cls, value: object) -> bool:
+        """A slip in this switch must not stop the worker and its market data."""
+        text = str(value).strip().lower()
+        if text in ("1", "true", "yes", "on", "t", "y"):
+            return True
+        if text not in ("0", "false", "no", "off", "f", "n", ""):
+            logging.getLogger("swellchart.worker").warning(
+                "TREE_NEWS_ENABLED is neither true nor false: Tree News is off"
+            )
+        return False
 
     @property
     def jwt_issuer(self) -> str | None:

@@ -134,6 +134,7 @@ def run_check(
 ) -> int:
     """0: items arrived. 1: the connection failed, or nothing came."""
     socket = socket or Socket()
+    socket.measure = True
     seen = Seen()
     kept: list[str] = []
     failed: TreeError | None = None

@@ -392,17 +392,22 @@ list offers it.
   a text, and writes nothing to the database. `--sample <file>` also keeps raw messages in a file; keep it out of the
   repository and delete it afterwards. From Railway's shell it uses the worker's key.
 - **Switch on:** `TREE_NEWS_ENABLED=true` on the worker, and `TREE_NEWS_API_KEY` if there is one. Redeploy the worker.
-  Its log says `tree: connected and logged in`, or `tree: connected without a key`.
+  Its log says `tree: connected; login sent`, or `tree: connected without a key`. The server does not answer a login:
+  a key it does not accept shows afterwards, as `tree: refused`. The switch takes `true` or `false` (also `1`, `0`,
+  `yes`, `no`, `on`, `off`); anything else is off, with one line in the log that says so.
 - **Switch off:** remove `TREE_NEWS_ENABLED` (or set it `false`) and redeploy the worker. No thread and no connection
   start; what was stored stays.
 - **State:** `swellchart-data news status`, the line `tree:`. `connected`; `connection lost` since it was last heard;
-  `silent` when nothing arrived for 3 h; `not allowed` when the key or access is refused (then it waits 1 h, doubling to
-  24 h). Worker log lines start with `tree:`; an hour's counts name hosts of links of unknown kind and field names of
+  `silent` when it has been connected for 3 h and nothing arrived in them; `not allowed` when the key or access is
+  refused twice in a row (it tries again after 1 min, then waits 1 h, doubling to 24 h). A deployment can show one
+  refusal while the old worker is still connected. Worker log lines start with `tree:`; an hour's counts name hosts of links of unknown kind and field names of
   messages that were not understood, never a text.
 - **Kept:** what is shown stays. Held back items are deleted by the `tree_prune` job after 30 days.
 - **Delete everything of Tree:** switch off first, then `swellchart-data news tree-forget --yes`. It deletes every `tree`
   headline and the connection's state, for good. Do this before going back to a release older than the one that added
   the source.
+- **A deployment or restart** closes the connection and stores what waits before the worker stops. What Tree sends
+  while no worker is connected is not received.
 - **After a break** the gap stays empty. Tree's list of recent items is not asked for (`CATCH_UP_PERMITTED` in
   `news/tree/intake.py`) until Tree has said that its permission covers it.
 

@@ -87,6 +87,15 @@ def server(handler: Callable[[ServerConnection], None], *, refuse: bool = False)
     def process(connection: ServerConnection, _request: Any) -> Any:
         return connection.respond(HTTPStatus.UNAUTHORIZED, "no\n") if refuse else None
 
+    with serving(handler, process) as url:
+        yield url
+
+
+@contextmanager
+def serving(
+    handler: Callable[[ServerConnection], None], process: Callable[..., Any]
+) -> Iterator[str]:
+    """`process` sees the handshake first and may answer it."""
     with serve(
         handler, "127.0.0.1", 0, process_request=process, logger=quiet_server_logger()
     ) as running:

@@ -13,6 +13,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **No outlet's article is shown yet.** The outlets read directly or left out for their terms are held back; any other
   outlet's terms were not checked, so it is stored as of unknown kind. The worker names those hosts in its log. An
   outlet is added after its terms were checked.
+- **A doubt about who wrote something holds it back.** No sample of a quoted post was seen, so the signs of one are
+  guesses: what follows a sign is cut off, and a post marked as a quote with nothing to cut is not shown. A notice or a
+  government page without a checked link on a listed host is of unknown kind.
+- **The writer's own name is no subject.** An exchange that says its own name is not news of the market, so a listing
+  notice that names only the exchange is not shown.
+- **One refusal is not yet "not allowed".** The old and the new worker overlap in a deployment, and the server may turn
+  one of them away: a second try follows after a minute, and only a second refusal waits an hour.
 - **A repeat is measured against what was shown,** not against a held back copy: else an unknown account that posts
   first would hide the listed one.
 - **An item without text** (a picture alone) is not stored; one without a safe address is stored without a link.
