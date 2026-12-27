@@ -87,7 +87,7 @@ describe('ScenariosScreen', () => {
       }),
     )
     const section = await screen.findByRole('region', { name: 'Shown on the chart' })
-    expect(section).toHaveTextContent('Measured on past counts: 43% (214 cases)')
+    expect(section).toHaveTextContent('Measured on past counts: 43% reached target 1 (214 cases)')
   })
 
   it('opens a count in the inspector from its title', async () => {

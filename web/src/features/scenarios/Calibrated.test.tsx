@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 
@@ -10,12 +10,18 @@ const text = (node: ReactNode) => render(<>{node}</>).container.textContent
 describe('a calibrated figure', () => {
   it('always carries its sample size', () => {
     expect(text(<CalibratedShort figure={countFigure()} />)).toBe(
-      'Measured on past counts: 43% (214 cases)',
+      'Measured on past counts: 43% reached target 1 (214 cases) ',
     )
+    render(<CalibratedShort figure={countFigure()} />)
+    expect(
+      screen.getAllByRole('button', { name: /Measured on past counts/ })[0],
+    ).toBeInTheDocument()
   })
 
   it('says when past plans were counted', () => {
-    expect(text(<CalibratedShort figure={planFigure()} />)).toContain('Measured on past plans: 41%')
+    expect(text(<CalibratedShort figure={planFigure()} />)).toContain(
+      'Measured on past plans: 41% reached target 1 before the stop',
+    )
   })
 
   it('says what was counted, in the words of the contract', () => {
