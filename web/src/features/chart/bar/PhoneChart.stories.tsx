@@ -205,6 +205,7 @@ export const MarketWithoutCounts = meta.story({
   render: () =>
     screen({ instrument: ES }, (client) => {
       seed(client, ES, BYBIT)
+      seedScenarioQueries(client, { instrument: ES.key, tf: '1d', scenarios: [] })
       client.setQueryData(settingsKeys.analysis, { waves: { instruments: [BTC.key] } })
     }),
 })
