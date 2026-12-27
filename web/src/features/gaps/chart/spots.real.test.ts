@@ -90,4 +90,21 @@ describe('the names of gaps on the real chart', () => {
     expect(leftmost(700)).toBe(400 - 80 - 6)
     expect(leftmost(420)).toBe(400 - 80 - 6 - 4 * 40)
   })
+
+  it('draws a line to its gap from a name that stands far left of it', () => {
+    const [spot] = gapSpots(
+      [gap('a', close, 10)],
+      { tone: 'gap-cme', minSpacing: 0, selected: null, price: close },
+      {
+        x: () => 400,
+        y: () => 100,
+        spacing: () => 10,
+        newest: () => 420,
+        size: () => ({ width: 800, height: 600 }),
+      },
+    )
+    const box = (x: number) => ({ x, y: 101, w: 80, h: 18 })
+    expect(spot!.leader!(box(400 - 80 - 6))).toBeNull()
+    expect(spot!.leader!(box(400 - 80 - 126))).toEqual({ x: 400, y: 100 })
+  })
 })

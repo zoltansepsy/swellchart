@@ -19,6 +19,17 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **It shows the newest 1,000 periods of the chosen length;** 1w reaches the start, shorter ones do not.
   Every time on it is in UTC.
 
+## 2026-12-27 · Labels and the legend (#132)
+
+- **The layout remembers its last choice on price ticks only.** The margin that keeps a label from coming and going
+  with the price also remembered a passing state, such as the scale before the legend was measured, so the same chart
+  could look two ways. Any other change now starts from nothing.
+- **The legend of wide screens is kept free of labels,** as the phone's lines already were.
+- **A gap's name that stands far left of its band has a line to it,** which may enter the newest candle's column when
+  that is where the band starts.
+- **The 2 × 2 grid's stories are checked at desktop widths only:** the app has no grid below them.
+- **What would change it:** labels that come and go while a chart is left alone.
+
 ## 2026-12-27 · Market names, groups and what only Bitcoin has (#142)
 
 - **Ether and the S&P 500 go by names that stand alone** ("Ether, perpetual (Bybit)"), since ether spot and
