@@ -13,11 +13,13 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The scale puts the candles first.** Your stop, entry and next take profit are pulled into the picture only while
   the candles keep 60% of its height.
 - **Targets the price has already been at leave the chart,** so that they do not look like targets ahead.
-- **A turned phone** shows the price row and the chart.
+- **A turned phone** shows the chart and one line: the price and the first warning.
+- **A low phone screen** has a volume pane of 48 px, closed while the price pane would still be under 240 px.
+- **A CME gap is named without its price,** which its card gives.
 - **Release names and news marks have rows of their own on a phone:** while one is in view, the scale keeps the
   candles out of them, and a release is named by its short word ("CPI") rather than a dot, also next to the
   newest candle.
-- **Not built yet:** "Show on chart", the gap's name with how much is filled, and the first warning on a turned phone.
+- **Not here:** "Show on chart", which is its own change.
 - **What would change it:** how the owner finds it on their phone.
 
 ## 2026-12-27 · The phone chart's text leaves the candles, first step (#132)

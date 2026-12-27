@@ -117,6 +117,10 @@ export class ChartController {
   private legendBottom = 0
   private phoneScale = false
   private readonly bottomRows = new Map<string, () => number>()
+  private compactVolume = false
+  /** While compact: whether volume is shown, and the height it was fitted to. */
+  private volumeShown = false
+  private fittedRoom = -1
   private appliedTop = -1
   /** Volume, RSI and MACD updates for the forming bar wait here (see `deferTail`). */
   private pendingFrom: number | null = null
@@ -271,7 +275,10 @@ export class ChartController {
     // is a fraction of it, so it is re-derived whenever the pane is laid out again.
     panes[PANE.price]?.attachPrimitive({
       paneViews: () => [],
-      updateAllViews: () => this.applyTopMargin(),
+      updateAllViews: () => {
+        this.applyTopMargin()
+        this.fitVolume()
+      },
     })
     this.applyPaneVisibility()
 
@@ -503,6 +510,34 @@ export class ChartController {
     if (this.phoneScale) this.candles.applyOptions({})
   }
 
+  /**
+   * A low phone screen: volume is 48 px, and is closed while the price pane would still be under
+   * 240 px. The setting of the volume pane stays as it is.
+   */
+  setCompactVolume(on: boolean) {
+    if (this.destroyed || on === this.compactVolume) return
+    this.compactVolume = on
+    this.applyPaneVisibility()
+    if (on) return this.fitVolume()
+    const panes = this.chart.panes()
+    panes[PANE.price]?.setStretchFactor(3)
+    panes[PANE.volume]?.setStretchFactor(1)
+  }
+
+  private fitVolume() {
+    if (this.destroyed || !this.compactVolume || !this.panes.volume) return
+    const price = this.chart.paneSize(PANE.price).height
+    if (price <= 0) return
+    const room = price + (this.volumeShown ? this.chart.paneSize(PANE.volume).height : 0)
+    // Showing and hiding the pane moves its separator, a pixel or two: not a new fit.
+    if (Math.abs(room - this.fittedRoom) <= 4) return
+    this.fittedRoom = room
+    this.volumeShown = room - 48 >= 240
+    const pane = this.chart.panes()[PANE.volume]
+    pane?.setVisible(this.volumeShown)
+    if (this.volumeShown) pane?.setHeight(48)
+  }
+
   private applyTopMargin() {
     if (this.destroyed || this.phoneScale) return
     const height = this.chart.paneSize(PANE.price).height
@@ -520,6 +555,8 @@ export class ChartController {
     panes[PANE.volume]?.setVisible(this.panes.volume)
     panes[PANE.rsi]?.setVisible(this.panes.rsi)
     panes[PANE.macd]?.setVisible(this.panes.macd)
+    this.volumeShown = this.panes.volume
+    this.fittedRoom = -1
   }
 
   // ---- data ----------------------------------------------------------------------------------

@@ -11,7 +11,7 @@ import { useDrawnPositions } from '@/features/account/chart/useDrawn'
 import { useAccountOutage } from '@/features/live/useAccountOutage'
 import { invalidLevel, nextTarget, rankedName, targets } from '@/features/chart/bar/levels'
 import { PhoneDetails } from '@/features/chart/bar/PhoneDetails'
-import { PhoneFacts } from '@/features/chart/bar/PhoneFacts'
+import { FactsSkeleton, PhoneFacts, PhoneLine } from '@/features/chart/bar/PhoneFacts'
 import { PhoneNotes } from '@/features/chart/bar/PhoneNotes'
 import { PhonePeek } from '@/features/chart/bar/PhonePeek'
 import { PhonePosition } from '@/features/chart/bar/PhonePosition'
@@ -36,6 +36,7 @@ import { passedWarning, shortPhrase } from '@/features/scenarios/plain'
 import { useWaveSupport } from '@/features/scenarios/waveSupport'
 import { useTrendFilter } from '@/features/trend/api'
 import { isFlat, limitText, utcDay } from '@/features/trend/text'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { formatClock } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
 import { useUi } from '@/stores/ui'
@@ -48,9 +49,18 @@ export interface PhoneRowsProps {
   older?: string | null
   /** "Replay, up to 25 Dec 16:00". */
   replay?: string | null
+  /** The candles are not there yet: the rows keep their height with nothing to read. */
+  loading?: boolean
 }
 
-export function PhoneRows({ slots, instrument, scenarios, older, replay = null }: PhoneRowsProps) {
+export function PhoneRows({
+  slots,
+  instrument,
+  scenarios,
+  older,
+  replay = null,
+  loading,
+}: PhoneRowsProps) {
   const { controller, store, decimals, timeframe } = useChart()
   const [sheet, setSheet] = useState(false)
   // A count, a marker or the market sheet opened from here takes the sheet's place.
@@ -171,6 +181,13 @@ export function PhoneRows({ slots, instrument, scenarios, older, replay = null }
 
   // A market the engine does not run on names no count at all.
   const unsupported = useWaveSupport(instrument.key).supported === false
+  // App area under 700 px: the header and the tabs take 105 px of the screen.
+  const low = useMediaQuery('(max-height: 804px)')
+  useEffect(() => {
+    controller.setCompactVolume(low)
+    return () => controller.setCompactVolume(false)
+  }, [controller, low])
+
   const rank = chosen?.rank
   const countName = unsupported
     ? ''
@@ -195,7 +212,10 @@ export function PhoneRows({ slots, instrument, scenarios, older, replay = null }
 
   const open = () => setSheet(true)
   const rows: Record<PhoneRow, React.ReactNode> = {
-    facts: (
+    line: <PhoneLine status={status} warnings={warnings} onOpen={open} />,
+    facts: loading ? (
+      <FactsSkeleton />
+    ) : (
       <PhoneFacts
         status={status}
         older={older ?? null}
@@ -214,7 +234,9 @@ export function PhoneRows({ slots, instrument, scenarios, older, replay = null }
     ),
     lengths: null,
     position: <PhonePosition positions={here} marginMode={drawn?.marginMode ?? null} />,
-    peek: (
+    peek: loading ? (
+      <FactsSkeleton />
+    ) : (
       <PhonePeek
         scenarios={scenarios}
         enabled={showScenarios}

@@ -28,6 +28,8 @@ export interface Naming {
   price: number | null
   /** Named before all others: the nearest open gap above the price and the one below it. */
   first?: readonly string[]
+  /** A phone names a CME gap without its price, which its card gives. */
+  phone?: boolean
 }
 
 /**
@@ -80,10 +82,11 @@ export function gapSpots(bands: readonly Band[], naming: Naming, where: Where): 
       )
       .map((band, i) => {
         const chosen = band.id === naming.selected
+        const brief = naming.phone === true && band.name !== undefined
         return {
           id: band.id,
-          text: band.label,
-          short: band.shortLabel,
+          text: brief ? band.shortLabel : band.label,
+          short: brief ? band.name : band.shortLabel,
           tone: naming.tone,
           look: fvg && !chosen ? ('faded' as const) : ('plate' as const),
           rank: chosen ? 12 : (fvg ? 16 : 12) + (i + 1) / 1000,

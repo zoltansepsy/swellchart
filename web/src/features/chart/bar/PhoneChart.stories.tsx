@@ -134,7 +134,12 @@ function Screen({
                 )}
                 <ChartMarketOverlays instrument={instrument} timeframe="1d" />
                 <PositionLayer instrument={instrument} />
-                <PhoneRows slots={slots} instrument={instrument} scenarios={scenarios} />
+                <PhoneRows
+                  slots={slots}
+                  instrument={instrument}
+                  scenarios={scenarios}
+                  loading={candles.status === 'pending'}
+                />
               </>
             }
           />

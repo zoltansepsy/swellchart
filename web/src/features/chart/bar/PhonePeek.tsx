@@ -10,6 +10,7 @@ import { likelihoodText } from '@/features/scenarios/format'
 import { RankBadge } from '@/features/scenarios/RankBadge'
 import { useWaveSupport } from '@/features/scenarios/waveSupport'
 import type { Scenario, Timeframe } from '@/lib/contract'
+import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 
 export interface PhoneLevels {
@@ -24,10 +25,11 @@ function Levels({ levels, onOpen }: { levels: PhoneLevels; onOpen: () => void })
       type="button"
       data-testid="phone-levels"
       onClick={onOpen}
-      className="grid min-h-11 w-full grid-cols-3 items-center gap-2 border-t px-3 text-left text-xs focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
+      className="grid min-h-11 w-full grid-cols-3 max-[379px]:grid-cols-2 items-center gap-2 border-t px-3 text-left text-xs focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
     >
       {[levels.invalid, levels.target, levels.rank].map((level, i) => (
-        <span key={i} className="min-w-0">
+        // Under 380 px the rank's share stands on its chip and in Details only.
+        <span key={i} className={cn('min-w-0', i === 2 && 'max-[379px]:hidden')}>
           <span className="block text-muted-foreground">{level.name}</span>
           <span className="price block text-sm">{level.value}</span>
           {level.note && <span className="block text-muted-foreground">{level.note}</span>}
@@ -61,7 +63,7 @@ function Chips({ scenarios }: { scenarios: ChartScenarios }) {
             if (s.scenario_id === highlighted?.scenario_id)
               useUi.getState().select({ kind: 'scenario', id: s.scenario_id })
           }}
-          className="flex min-h-10 min-w-10 flex-1 flex-col items-center justify-center rounded-md px-0.5 text-xs focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none data-[state=checked]:bg-secondary"
+          className="flex min-h-10 min-w-10 flex-1 flex-col items-center justify-center rounded-md px-1.5 text-xs max-[379px]:px-[3px] focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none data-[state=checked]:bg-secondary"
         >
           <RankBadge rank={s.rank} />
           <span className="price">{likelihoodText(s.relative_confidence)}</span>

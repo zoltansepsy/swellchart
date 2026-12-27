@@ -74,7 +74,7 @@ function setup({
   const store = createChartStore()
   const setPhoneScale = vi.fn()
   const value = {
-    controller: { setPhoneScale, extremeSince: () => null } as unknown as ChartController,
+    controller: { setPhoneScale, setCompactVolume: () => {} } as unknown as ChartController,
     store,
     decimals: 1,
     timeframe: '1d',

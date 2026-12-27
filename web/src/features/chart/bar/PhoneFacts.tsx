@@ -1,4 +1,5 @@
 /** Row 2: the price with what it is of, and the count that is drawn. Read, not pressed, on the left. */
+import { AlertTriangle } from 'lucide-react'
 import { useStore } from 'zustand'
 
 import { LivePrice } from '@/components/LivePrice'
@@ -59,7 +60,10 @@ export function PhoneFacts({
             <LivePrice
               value={latest.bar.close}
               decimals={decimals}
-              className={cn('text-xl font-semibold', old && 'text-muted-foreground')}
+              className={cn(
+                'text-xl font-semibold max-[379px]:text-base',
+                old && 'text-muted-foreground',
+              )}
             />
             <span
               className={cn(
@@ -90,6 +94,44 @@ export function PhoneFacts({
         </button>
       )}
     </div>
+  )
+}
+
+/** A turned phone's one line: what the price is of, the price, and the first warning. */
+export function PhoneLine({
+  status,
+  warnings,
+  onOpen,
+}: {
+  status: PriceStatus
+  warnings: readonly string[]
+  onOpen: () => void
+}) {
+  const { store, decimals } = useChart()
+  const latest = useStore(store, (s) => s.latest)
+  const old = status.kind === 'stale' || status.kind === 'lost'
+  const more = warnings.length - 1
+  return (
+    <button
+      type="button"
+      data-testid="phone-line"
+      onClick={onOpen}
+      className={cn(
+        'flex h-8 w-full items-center gap-2 px-3 text-left text-xs whitespace-nowrap focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset',
+        old && 'bg-warning/12',
+      )}
+    >
+      <span className="text-muted-foreground">{status.line}</span>
+      {latest && <span className="price">{formatPrice(latest.bar.close, decimals)}</span>}
+      {status.asOf && <span className="text-muted-foreground">{status.asOf}</span>}
+      {warnings[0] && (
+        <span className="flex min-w-0 items-center gap-1">
+          <AlertTriangle aria-hidden className="size-3.5 shrink-0 text-warning" />
+          <span className="truncate">{warnings[0]}</span>
+          {more > 0 && <span>· {more === 1 ? '1 more warning' : `${more} more warnings`}</span>}
+        </span>
+      )}
+    </button>
   )
 }
 

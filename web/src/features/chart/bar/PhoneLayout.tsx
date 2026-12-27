@@ -23,7 +23,7 @@ export function PhoneLayout({
   // One callback per row, so that React does not attach it again on every render.
   const [attach] = useState(() =>
     Object.fromEntries(
-      [...PHONE_ROWS.above, ...PHONE_ROWS.below].map((name) => [
+      (['line', ...PHONE_ROWS.above, ...PHONE_ROWS.below] as const).map((name) => [
         name,
         (el: HTMLDivElement | null) => setSlots((s) => ({ ...s, [name]: el })),
       ]),
@@ -34,12 +34,12 @@ export function PhoneLayout({
       <TimeframeSwiper key={name} instrument={instrument} />
     ) : (
       <div key={name} ref={attach[name]} className="shrink-0 empty:hidden">
-        {name === 'facts' && !slots.facts && <FactsSkeleton />}
+        {(name === 'facts' || name === 'line') && !slots[name] && <FactsSkeleton />}
       </div>
     )
   return (
     <div className="flex size-full flex-col">
-      {PHONE_ROWS.above.filter((n) => !landscape || n === 'facts').map(row)}
+      {landscape ? row('line') : PHONE_ROWS.above.map(row)}
       <div className="relative min-h-0 flex-1">{chart(slots)}</div>
       {!landscape && PHONE_ROWS.below.map(row)}
       {footer}
