@@ -33,7 +33,7 @@ export function OverlayToggles() {
         [
           ['Gaps', 'g', showGaps, toggleGaps],
           ['FVGs', 'f', showFvgs, toggleFvgs],
-          ['Scenarios', null, showScenarios, toggleScenarios],
+          ['Wave counts', null, showScenarios, toggleScenarios],
           ...(connected ? [['Positions', null, showPositions, togglePositions] as const] : []),
           ['Road map', null, showRoadMap, toggleRoadMap],
           ['Trend filter', null, showTrendFilter, toggleTrendFilter],

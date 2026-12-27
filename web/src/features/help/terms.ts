@@ -139,6 +139,15 @@ export const TERMS = {
   copilot: { label: 'Copilot' },
 } satisfies Record<string, Term>
 
+/** A candle length in words: "On 1 day candles". */
+export const CANDLE_LENGTHS = {
+  '15m': '15 minute',
+  '1h': '1 hour',
+  '4h': '4 hour',
+  '1d': '1 day',
+  '1w': '1 week',
+} as const
+
 export type TermKey = keyof typeof TERMS
 
 export const label = (key: TermKey): string => TERMS[key].label

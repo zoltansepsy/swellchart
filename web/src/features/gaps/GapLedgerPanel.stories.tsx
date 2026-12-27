@@ -8,6 +8,7 @@ import preview from '../../../.storybook/preview'
 const meta = preview.meta({
   title: 'Gaps/Drawer',
   component: GapLedgerPanel,
+  tags: ['desktop-only'],
   beforeEach: () => {
     resetStores()
     useLedger.setState(useLedger.getInitialState(), true)

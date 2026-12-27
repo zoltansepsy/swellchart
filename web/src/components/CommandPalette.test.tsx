@@ -40,11 +40,13 @@ function renderPalette(list = scenarios) {
 describe('command palette wave counts', () => {
   it('lists the top five counts and selects one', async () => {
     renderPalette()
-    const group = (await screen.findByText('Wave counts')).closest('[cmdk-group]') as HTMLElement
+    const group = (
+      await screen.findByText('Wave counts', { selector: '[cmdk-group-heading]' })
+    ).closest('[cmdk-group]') as HTMLElement
     const items = within(group).getAllByRole('option')
     expect(items).toHaveLength(5)
     expect(items[0]).toHaveTextContent(/Impulse (up|down)/)
-    expect(items[0]).toHaveTextContent('%')
+    expect(items[0]).toHaveTextContent(/% of the ranking$/)
     await userEvent.click(items[1]!)
     expect(useUi.getState().selection).toEqual({ kind: 'scenario', id: scenarios[1]!.scenario_id })
     expect(useUi.getState().paletteOpen).toBe(false)
@@ -53,12 +55,14 @@ describe('command palette wave counts', () => {
   it('has no group when no counts are stored', async () => {
     renderPalette([])
     await screen.findByText('Overlays')
-    expect(screen.queryByText('Wave counts')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Wave counts', { selector: '[cmdk-group-heading]' }),
+    ).not.toBeInTheDocument()
   })
 
-  it('toggles the scenarios overlay', async () => {
+  it('toggles the wave counts overlay', async () => {
     renderPalette()
-    await userEvent.click(await screen.findByRole('option', { name: /Scenarios off/ }))
+    await userEvent.click(await screen.findByRole('option', { name: /Wave counts off/ }))
     expect(useUi.getState().showScenarios).toBe(false)
   })
 

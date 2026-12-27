@@ -29,6 +29,25 @@ Newest first. Each entry says what was decided, why, and what would change it.
   ten minutes and no post. Whether posts need the key is not known yet; the account list is checked once there is one.
 - **What would change it:** what the first days of collecting show.
 
+## 2026-12-26 · Wave counts in plain words (#132)
+
+- **Screens, tabs, palette and settings say “Wave counts”.** The address `/scenarios`, API and code names, stored
+  settings keys and Telegram links stay.
+- **One place turns a count into words** (`plain.ts`), so the list, the details and the chart cannot say different
+  things. The engine's own position text (“wave 3 in progress, subwave 3 of 5”) stays under the phrase.
+- **The side of “Invalid below / above” is derived in the web** from the pattern, wave and direction, because a
+  count does not carry it. It mirrors `hard_level` in the engine: change both together. Sending the side in the API
+  would replace the copy.
+- **Distances say “the last close”, not “the price”:** they are measured from the last candle the app has loaded.
+  The app claims a level or a target is passed only from a close that is not older than the count and not a spike,
+  and says it will check the count again, since only the engine ends a count.
+- **The list opens all counts, as the Pro view does;** “Hide the other counts” leaves the five on the chart.
+- **Old names are left where other changes are under way** (the chart's canvas and old legend, plans, road maps; the
+  colour tokens keep their code names). The text check now
+  fails on “Scenario”, “Inv” and “T1” to “T3” in every story but those listed in `web/visual/text/old-words.ts`.
+- **Stories that force the desktop layout are tagged `desktop-only`** and the text check leaves them out at 390 px:
+  the app never shows that layout there.
+
 ## 2026-12-26 · Gaps, market mood, news and the watch list with names (#132)
 
 - **The CME price and the spot price stand apart.** A card shows the spot price among its figures and the CME price in

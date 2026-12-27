@@ -10,7 +10,7 @@ interface LikelihoodBarProps {
   meter?: boolean
 }
 
-/** A bar of relative likelihood among current counts (not a probability). */
+/** A bar of the count's share of the ranking (a ranking, not a probability). */
 export function LikelihoodBar({ value, rank, className, meter = false }: LikelihoodBarProps) {
   const percent = Math.round(Math.min(1, Math.max(0, value)) * 100)
   return (
@@ -21,7 +21,7 @@ export function LikelihoodBar({ value, rank, className, meter = false }: Likelih
             'aria-valuemin': 0,
             'aria-valuemax': 100,
             'aria-valuenow': percent,
-            'aria-label': 'Relative likelihood among current counts',
+            'aria-label': 'Share of the ranking',
           }
         : { 'aria-hidden': true })}
       className={cn('block h-1.5 w-10 overflow-hidden rounded-full bg-muted', className)}

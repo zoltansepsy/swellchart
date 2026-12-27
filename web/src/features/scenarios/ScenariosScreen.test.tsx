@@ -56,20 +56,20 @@ describe('ScenariosScreen without instruments', () => {
 
 describe('ScenariosScreen', () => {
   it('shows the top five, then a disclosure for the candidates', async () => {
-    view(seeded)
-    expect(await screen.findByRole('heading', { level: 1, name: 'Scenarios' })).toBeInTheDocument()
+    view(seeded, { initialShowCandidates: false })
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Wave counts' }),
+    ).toBeInTheDocument()
     const section = screen.getByRole('region', { name: 'Shown on the chart' })
     expect(within(section).getAllByRole('listitem')).toHaveLength(5)
-    expect(
-      screen.getByText('Bars show relative likelihood among current counts, not probabilities.'),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Candidates' })).toBeNull()
-    const toggle = screen.getByRole('button', { name: 'Show 3 more candidates' })
+    expect(screen.getByText(/a ranking, not a probability/)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'More counts' })).toBeNull()
+    const toggle = screen.getByRole('button', { name: 'Show 3 more counts' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await userEvent.click(toggle)
-    const candidates = screen.getByRole('region', { name: 'Candidates' })
+    const candidates = screen.getByRole('region', { name: 'More counts' })
     expect(within(candidates).getAllByRole('listitem')).toHaveLength(3)
-    expect(screen.getByRole('button', { name: 'Hide candidates' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Hide the other counts' })).toHaveAttribute(
       'aria-expanded',
       'true',
     )
@@ -77,7 +77,7 @@ describe('ScenariosScreen', () => {
 
   it('shows a measured figure only when the API sends one', async () => {
     const plain = view(seeded)
-    expect(plain.container.textContent).not.toContain('Calibrated')
+    expect(plain.container.textContent).not.toContain('Measured on')
     plain.unmount()
     view((client) =>
       seedScenarioQueries(client, {
@@ -87,13 +87,15 @@ describe('ScenariosScreen', () => {
       }),
     )
     const section = await screen.findByRole('region', { name: 'Shown on the chart' })
-    expect(section).toHaveTextContent('Calibrated 43% · n 214')
+    expect(section).toHaveTextContent('Measured on past counts: 43% reached target 1 (214 cases)')
   })
 
   it('opens a count in the inspector from its title', async () => {
     view(seeded)
     const section = await screen.findByRole('region', { name: 'Shown on the chart' })
-    await userEvent.click(within(section).getAllByRole('button', { name: /^(Impulse|Zigzag)/ })[1]!)
+    await userEvent.click(
+      within(section).getAllByRole('button', { name: /^(Main count|Count \d)/ })[1]!,
+    )
     expect(useUi.getState().selection).toEqual({
       kind: 'scenario',
       id: scenarios[1]!.scenario_id,
@@ -113,7 +115,7 @@ describe('ScenariosScreen', () => {
 
   it('walks the candidates too once they are open', async () => {
     view(seeded, { initialShowCandidates: true })
-    await screen.findByRole('region', { name: 'Candidates' })
+    await screen.findByRole('region', { name: 'More counts' })
     expect(useUi.getState().scenarioOrder).toHaveLength(8)
   })
 

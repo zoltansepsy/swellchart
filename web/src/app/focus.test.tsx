@@ -177,7 +177,7 @@ describe('focus returns on close', () => {
     )
     await userEvent.click(await screen.findByRole('button', { name: /^Notifications/ }))
     await userEvent.click(await screen.findByRole('button', { name: /Wave count update/ }))
-    expect(await screen.findByRole('dialog', { name: 'Scenario' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Wave count' })).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
     expect(screen.getByRole('button', { name: 'Notifications' })).toHaveFocus()
   })

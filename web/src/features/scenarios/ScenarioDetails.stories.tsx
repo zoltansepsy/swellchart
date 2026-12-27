@@ -1,6 +1,7 @@
 import { countFigure } from '@/test/calibrationFixtures'
 import type { QueryClient } from '@tanstack/react-query'
 
+import { useFolds } from '@/components/foldStore'
 import { scenarioKeys } from '@/features/scenarios/api'
 import { ScenarioDetails } from '@/features/scenarios/ScenarioDetails'
 import { ApiError } from '@/lib/api'
@@ -49,6 +50,7 @@ const meta = preview.meta({
   parameters: { layout: 'fullscreen' },
   beforeEach: () => {
     resetStores()
+    useFolds.setState({}, true)
     useUi.setState({ instrument: BTC.key, timeframe: '1d' })
   },
 })
@@ -111,6 +113,7 @@ const chain = ['scn-1w-1', 'scn-1d-1', 'scn-4h-1'].map((sid) =>
 
 /** A count in the middle of a tree: its parent above, its child below, the tree's score. */
 export const WithTree = meta.story({
+  beforeEach: () => useFolds.setState({ 'count-tree': true }),
   render: () => (
     <Providers
       path="/scenarios"
@@ -154,6 +157,60 @@ export const Calibrated = meta.story({
           }),
         )
       }
+    />
+  ),
+})
+
+/** Price has passed the invalid level: the warning stands in words under the level. */
+export const LevelPassed = meta.story({
+  beforeEach: () => useFolds.setState({ 'count-changes': true }),
+  render: () => (
+    <Details
+      seed={(c) => {
+        const up = count.direction === 'up'
+        const level = daily.at(-1)!.close * (up ? 1.02 : 0.98)
+        c.setQueryData(
+          scenarioKeys.detail(id),
+          fixtureDetail({ ...count, invalidation: { ...count.invalidation, price: level } }),
+        )
+      }}
+    />
+  ),
+})
+
+/** With the counts of the candle length loaded, the share says its place among them. */
+export const ListLoaded = meta.story({
+  render: () => (
+    <Details
+      seed={(c) => {
+        seedScenarioQueries(c, { instrument: BTC.key, tf: '1d', scenarios })
+        c.setQueryData(scenarioKeys.detail(id), fixtureDetail(count))
+      }}
+    />
+  ),
+})
+
+/** A target behind the last close says so. */
+export const TargetPassed = meta.story({
+  beforeEach: () => useFolds.setState({ 'count-targets': true }),
+  render: () => (
+    <Details
+      seed={(c) => {
+        const close = daily.at(-1)!.close
+        const up = count.direction === 'up'
+        // Behind the close in the direction of the wave in progress.
+        const behind = (waves: number) => (waves % 2 === 1) === up
+        const zone = (behind(count.waves.length) ? [0.98, 0.99] : [1.01, 1.02]).map(
+          (f) => close * f,
+        ) as [number, number]
+        c.setQueryData(
+          scenarioKeys.detail(id),
+          fixtureDetail({
+            ...count,
+            targets: [{ ...count.targets[0]!, zone }, ...count.targets.slice(1)],
+          }),
+        )
+      }}
     />
   ),
 })

@@ -4,10 +4,20 @@ import { DIRECTION_ARROW, scenarioTitle } from '@/features/scenarios/format'
 import { RankBadge } from '@/features/scenarios/RankBadge'
 import { WaveText } from '@/features/scenarios/WaveText'
 import { nextMove, treeRows } from '@/features/scenarios/tree'
+import { Fold } from '@/components/Fold'
 import { Button } from '@/components/ui/button'
 import { useReplay } from '@/features/mtf/replay/replayStore'
 import { cn } from '@/lib/utils'
+import type { Scenario } from '@/lib/contract'
 import { useUi } from '@/stores/ui'
+
+/** "1w and 4h": the other candle lengths the tree reaches; its own when there is no other. */
+function timeframes(rows: readonly Scenario[], self: Scenario): string {
+  const all = [...new Set(rows.map((r) => r.timeframe))]
+  const others = all.filter((tf) => tf !== self.timeframe)
+  const names = others.length > 0 ? others : all
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+}
 
 /** Where a count sits in its tree of parent and child counts, with the two ways to study it. */
 export function ScenarioTreeSection({
@@ -27,10 +37,20 @@ export function ScenarioTreeSection({
   if (detail.tree === undefined) return null
 
   return (
-    <section aria-labelledby="scenario-tree" className="flex flex-col gap-2">
-      <h4 id="scenario-tree" className="text-sm font-medium">
-        Tree
-      </h4>
+    <Fold
+      id="count-tree"
+      title="Larger and smaller waves"
+      term="count-tree"
+      pro="closed"
+      summary={
+        empty
+          ? 'none stored'
+          : `on ${timeframes(
+              rows.map((r) => r.scenario),
+              s,
+            )}`
+      }
+    >
       {empty ? (
         <p className="text-sm text-muted-foreground">No parent or child counts are stored.</p>
       ) : (
@@ -48,7 +68,7 @@ export function ScenarioTreeSection({
                   useUi.getState().select({ kind: 'scenario', id: scenario.scenario_id })
                 }
                 className={cn(
-                  'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm',
+                  'flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-sm',
                   role === 'self' ? 'bg-muted font-medium' : 'hover:bg-muted/60',
                 )}
               >
@@ -80,14 +100,14 @@ export function ScenarioTreeSection({
         </ol>
       )}
       {(!current || score !== null) && (
-        <p className="text-xs text-muted-foreground">
+        <p className="pt-2 text-xs text-muted-foreground">
           {current && score !== null
-            ? `Tree score ${score.toFixed(2)} — a ranking, not a probability`
+            ? `Score of these counts together ${score.toFixed(2)} of 1: a ranking, not a probability.`
             : 'Not current, so it is in no tree now.'}
         </p>
       )}
       {current && s.rank != null && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 pt-2">
           {desktop && (
             <Button
               size="sm"
@@ -112,6 +132,6 @@ export function ScenarioTreeSection({
           </Button>
         </div>
       )}
-    </section>
+    </Fold>
   )
 }
