@@ -118,6 +118,8 @@ refuses any other `--end` (`--any-end` overrides this). The archive needs `SUPAB
 ```sh
 cd backend
 uv run swellchart-data check ETHUSDT@binance-spot ETHUSDT@bybit-perp
+# Wait until the worker has stored its first live bars: both must show a latest bar of today.
+uv run swellchart-data status ETHUSDT@binance-spot ETHUSDT@bybit-perp
 uv run swellchart-archive status          # note "database: N MB"
 (set -e   # a failed step stops everything, the last stage included
 for end in 2018-01-01 2018-07-02 2018-12-31 2019-07-01 2019-12-30 2020-06-29 \
