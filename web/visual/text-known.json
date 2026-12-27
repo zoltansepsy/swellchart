@@ -6643,140 +6643,6 @@
   "road-maps-engine--zone-levels@390 R3: «32,101»": 1,
   "road-maps-engine--zone-levels@390 R3: «32,800»": 1,
 
-  "scenarios-details--calibrated@1440 R3: «3»": 1,
-  "scenarios-details--calibrated@1440 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--calibrated@1440 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--calibrated@390 R3: «3»": 1,
-  "scenarios-details--calibrated@390 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--calibrated@390 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--correction-in-progress@1440 R3: «3»": 1,
-  "scenarios-details--correction-in-progress@1440 R3: «83,129.58–84,196.83»": 1,
-  "scenarios-details--correction-in-progress@1440 R3: «89,426.34–90,493.59»": 1,
-
-  "scenarios-details--correction-in-progress@390 R3: «3»": 1,
-  "scenarios-details--correction-in-progress@390 R3: «83,129.58–84,196.83»": 1,
-  "scenarios-details--correction-in-progress@390 R3: «89,426.34–90,493.59»": 1,
-
-  "scenarios-details--default@1440 R3: «3»": 1,
-  "scenarios-details--default@1440 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--default@1440 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--default@390 R3: «3»": 1,
-  "scenarios-details--default@390 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--default@390 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--history-loading@1440 R3: «3»": 1,
-  "scenarios-details--history-loading@1440 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--history-loading@1440 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--history-loading@390 R3: «3»": 1,
-  "scenarios-details--history-loading@390 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--history-loading@390 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--invalidated@1440 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--invalidated@1440 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--invalidated@390 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--invalidated@390 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--no-level@1440 R3: «3»": 1,
-  "scenarios-details--no-level@1440 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--no-level@1440 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--no-level@390 R3: «3»": 1,
-  "scenarios-details--no-level@390 R3: «97,363.03–97,899.66»": 1,
-  "scenarios-details--no-level@390 R3: «97,765.51–98,302.14»": 1,
-
-  "scenarios-details--with-tree@1440 R3: «1»": 4,
-  "scenarios-details--with-tree@1440 R3: «61,494»": 1,
-  "scenarios-details--with-tree@1440 R3: «69,566–69,871»": 1,
-  "scenarios-details--with-tree@1440 R3: «81,304–81,609»": 1,
-
-  "scenarios-details--with-tree@390 R3: «1»": 4,
-  "scenarios-details--with-tree@390 R3: «61,494»": 1,
-  "scenarios-details--with-tree@390 R3: «69,566–69,871»": 1,
-  "scenarios-details--with-tree@390 R3: «81,304–81,609»": 1,
-
-  "scenarios-screen--calibrated@1440 R3: «10%»": 1,
-  "scenarios-screen--calibrated@1440 R3: «16%»": 1,
-  "scenarios-screen--calibrated@1440 R3: «1»": 1,
-  "scenarios-screen--calibrated@1440 R3: «24%»": 1,
-  "scenarios-screen--calibrated@1440 R3: «2»": 1,
-  "scenarios-screen--calibrated@1440 R3: «35%»": 1,
-  "scenarios-screen--calibrated@1440 R3: «3»": 1,
-  "scenarios-screen--calibrated@1440 R3: «4»": 1,
-  "scenarios-screen--calibrated@1440 R3: «5»": 1,
-  "scenarios-screen--calibrated@1440 R3: «7%»": 1,
-
-  "scenarios-screen--calibrated@390 R3: «10%»": 1,
-  "scenarios-screen--calibrated@390 R3: «16%»": 1,
-  "scenarios-screen--calibrated@390 R3: «1»": 1,
-  "scenarios-screen--calibrated@390 R3: «24%»": 1,
-  "scenarios-screen--calibrated@390 R3: «2»": 1,
-  "scenarios-screen--calibrated@390 R3: «35%»": 1,
-  "scenarios-screen--calibrated@390 R3: «3»": 1,
-  "scenarios-screen--calibrated@390 R3: «4»": 1,
-  "scenarios-screen--calibrated@390 R3: «5»": 1,
-  "scenarios-screen--calibrated@390 R3: «7%»": 1,
-
-  "scenarios-screen--candidates-open@1440 R3: «10%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «16%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «1»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «2%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «24%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «2»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «3%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «35%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «3»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «4%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «4»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «5»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «6»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «7%»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «7»": 1,
-  "scenarios-screen--candidates-open@1440 R3: «8»": 1,
-
-  "scenarios-screen--candidates-open@390 R3: «10%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «16%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «1»": 1,
-  "scenarios-screen--candidates-open@390 R3: «2%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «24%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «2»": 1,
-  "scenarios-screen--candidates-open@390 R3: «3%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «35%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «3»": 1,
-  "scenarios-screen--candidates-open@390 R3: «4%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «4»": 1,
-  "scenarios-screen--candidates-open@390 R3: «5»": 1,
-  "scenarios-screen--candidates-open@390 R3: «6»": 1,
-  "scenarios-screen--candidates-open@390 R3: «7%»": 1,
-  "scenarios-screen--candidates-open@390 R3: «7»": 1,
-  "scenarios-screen--candidates-open@390 R3: «8»": 1,
-
-  "scenarios-screen--default@1440 R3: «10%»": 1,
-  "scenarios-screen--default@1440 R3: «16%»": 1,
-  "scenarios-screen--default@1440 R3: «1»": 1,
-  "scenarios-screen--default@1440 R3: «24%»": 1,
-  "scenarios-screen--default@1440 R3: «2»": 1,
-  "scenarios-screen--default@1440 R3: «35%»": 1,
-  "scenarios-screen--default@1440 R3: «3»": 1,
-  "scenarios-screen--default@1440 R3: «4»": 1,
-  "scenarios-screen--default@1440 R3: «5»": 1,
-  "scenarios-screen--default@1440 R3: «7%»": 1,
-
-  "scenarios-screen--default@390 R3: «10%»": 1,
-  "scenarios-screen--default@390 R3: «16%»": 1,
-  "scenarios-screen--default@390 R3: «1»": 1,
-  "scenarios-screen--default@390 R3: «24%»": 1,
-  "scenarios-screen--default@390 R3: «2»": 1,
-  "scenarios-screen--default@390 R3: «35%»": 1,
-  "scenarios-screen--default@390 R3: «3»": 1,
-  "scenarios-screen--default@390 R3: «4»": 1,
-  "scenarios-screen--default@390 R3: «5»": 1,
-  "scenarios-screen--default@390 R3: «7%»": 1,
-
   "settings-screen--alerts@1440 R2: «· UTC+01:00»": 1,
 
   "settings-screen--analysis-waves@390 R2: «Copilot»": 1,
@@ -6805,7 +6671,7 @@
 
   "shell-layout--copilot-open@1440 R3: «1»": 1,
 
-  "shell-layout--desktop-panels-open@1440 R3: «1»": 2,
+  "shell-layout--desktop-panels-open@1440 R3: «1»": 1,
 
   "shell-layout--desktop@1440 R3: «1»": 1,
 
@@ -6825,16 +6691,6 @@
 
   "shell-layout--tablet@390 R3: «1»": 1,
   "shell-layout--tablet@390 R5": 1,
-
-  "shell-pieces--inspector-scenario@1440 R3: «101,010.23–101,331.53»": 1,
-  "shell-pieces--inspector-scenario@1440 R3: «113,374.91–113,696.21»": 1,
-  "shell-pieces--inspector-scenario@1440 R3: «1»": 1,
-  "shell-pieces--inspector-scenario@1440 R3: «92,506.51»": 1,
-
-  "shell-pieces--inspector-scenario@390 R3: «101,010.23–101,331.53»": 1,
-  "shell-pieces--inspector-scenario@390 R3: «113,374.91–113,696.21»": 1,
-  "shell-pieces--inspector-scenario@390 R3: «1»": 1,
-  "shell-pieces--inspector-scenario@390 R3: «92,506.51»": 1,
 
   "shell-pieces--screen-nav-header@390 R5": 1,
 
