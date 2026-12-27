@@ -147,9 +147,16 @@
       "spike_peers": {
         "BTCUSDT@binance-spot": ["BTCUSDT@bybit-perp"],
         "BTCUSDT@bybit-perp": ["BTCUSDT@binance-spot"],
+        "ETHUSDT@binance-spot": ["ETHUSDT@bybit-perp"],
+        "ETHUSDT@bybit-perp": ["ETHUSDT@binance-spot"],
         "BTC@cme-continuous": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"]
       },
-      "hole_check_instruments": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"],
+      "hole_check_instruments": [
+        "BTCUSDT@binance-spot",
+        "BTCUSDT@bybit-perp",
+        "ETHUSDT@binance-spot",
+        "ETHUSDT@bybit-perp"
+      ],
       "stale_after_bars": 2.0,
       "analysis_lookback_bars": 5000,
       "live_overlap_minutes": 2,

@@ -86,7 +86,7 @@ Store 1-minute candles as the base and derive every higher timeframe from them, 
 | Data | Source | Notes |
 | --- | --- | --- |
 | CME futures 1m OHLCV: BTC, ES, NQ, GC, CL | [Databento](https://databento.com/futures) dataset GLBX.MDP3, schema `ohlcv-1m` | Covers all CME Globex futures since June 2010 ([docs](https://databento.com/docs/venues-and-datasets/glbx-mdp3.md)). Pull per-contract series plus continuous symbology for the front month. Usage-based pricing: call the client’s cost estimate before each backfill and log it. Backfill every product from 2017-12-01. Use MBT only to fill minutes missing from BTC, never as a second source of gaps. |
-| Crypto spot and perpetual 1m OHLCV, funding rate, mark price, maintenance margin tiers | Exchanges through `ccxt` (Binance, Bybit) | Spot BTCUSDT from Aug 2017; perpetual from its listing date. |
+| Crypto spot and perpetual 1m OHLCV, funding rate, mark price, maintenance margin tiers | Exchanges through `ccxt` (Binance, Bybit) | Spot BTCUSDT from Aug 2017; perpetual from its listing date. Ether (after v1): ETHUSDT spot and Bybit perpetual, candles only, hidden until the screens can show a second asset; no waves, fair value gaps, plans or alerts, and no funding, mark price or risk tiers. |
 | Long BTC history for high-degree counts | Bitstamp daily through `ccxt` | Back to 2011, needed for cycle-degree counts. |
 | Live crypto prices | Exchange WebSocket through `ccxt` | Drives plan triggers and alerts. |
 | Live CME prices | Databento live if subscribed; otherwise poll the historical API every 15 minutes | Gap fills do not need sub-minute latency. |

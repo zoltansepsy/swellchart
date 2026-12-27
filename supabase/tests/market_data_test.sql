@@ -12,10 +12,12 @@ select results_eq(
     ('BTCUSDT@bybit-perp', 0.1, 1, true),
     ('CL@cme-continuous', 0.01, 1000, true),
     ('ES@cme-continuous', 0.25, 50, true),
+    ('ETHUSDT@binance-spot', 0.01, 1, false),
+    ('ETHUSDT@bybit-perp', 0.01, 1, false),
     ('GC@cme-continuous', 0.1, 100, true),
     ('MBT@cme-continuous', 5, 0.1, false),
     ('NQ@cme-continuous', 0.25, 20, true)$$,
-  'the nine v1 instruments are loaded with checked tick sizes and multipliers'
+  'the instruments are loaded with checked tick sizes and multipliers, ether hidden'
 );
 
 select results_eq(
