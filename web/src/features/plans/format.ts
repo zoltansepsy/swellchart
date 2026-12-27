@@ -27,9 +27,6 @@ export function planTitle(plan: Plan): string {
   return `${sideWord(plan.side)} · ${SETUP_NAMES[plan.setup_type]} · ${plan.timeframe}`
 }
 
-export const entryKindLabel = (kind: Plan['entry']['kind']) =>
-  kind === 'limit' ? 'Limit' : 'Stop order'
-
 /** The signed distance of a level from the plan's entry: "−2.09%". */
 export function fromEntry(level: number, entry: number): string {
   return formatPct(pctFrom(level, entry), 2)
