@@ -73,12 +73,12 @@ export function SurvivalChart({
   const x = scaleLog<number>({ domain, range: [0, inner.w] })
   const y = scaleLinear<number>({ domain: [0, 1], range: [inner.h, 0] })
   // On a narrow chart a tick too close to the one before keeps its mark and loses its name.
-  let lastNamed = -Infinity
-  const ticks = xTicks(domain).map((t) => {
-    if (x(t.value) - lastNamed < TICK_ROOM) return { ...t, label: '' }
-    lastNamed = x(t.value)
-    return t
-  })
+  const ticks = xTicks(domain).reduce<{ value: number; label: string }[]>((out, t) => {
+    const last = out.filter((done) => done.label).at(-1)
+    const room = !last || x(t.value) - x(last.value) >= TICK_ROOM
+    out.push(room ? t : { ...t, label: '' })
+    return out
+  }, [])
   // A guide too close to the one before keeps its line and loses its name: the axis names it too.
   const guides = GUIDES.filter(([v]) => v <= domain[1]).reduce<
     { v: number; text: string; named: boolean; at: number }[]
