@@ -68,6 +68,24 @@ export interface LastClose {
 const passedSince = (s: Scenario, last: LastClose | null): boolean =>
   last !== null && last.closedAt >= Date.parse(s.as_of) && levelPassed(s, last.price)
 
+/** Whether the wave in progress (or the correction of a finished pattern) goes up. */
+function goingUp(s: Scenario): boolean {
+  const now = waveNow(s)
+  // Waves 1, 3, 5 and A, C, E go with the count, the others and a correction after it against it.
+  const along = now !== null && now.number % 2 === 1
+  return (s.direction === 'up') === along
+}
+
+/** Whether the last close is beyond the whole target area, in the direction price is going. */
+export function targetPassed(
+  s: Scenario,
+  zone: readonly [number, number],
+  last: LastClose | null,
+): boolean {
+  if (ended(s) || last === null || last.closedAt < Date.parse(s.as_of)) return false
+  return goingUp(s) ? last.price > Math.max(...zone) : last.price < Math.min(...zone)
+}
+
 /** "Going up, wave 3 of 5" (the table of the plan, "Count sentence"). */
 export function countPhrase(s: Scenario): string {
   const now = waveNow(s)

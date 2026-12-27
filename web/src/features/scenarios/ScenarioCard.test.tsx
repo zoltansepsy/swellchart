@@ -51,4 +51,26 @@ describe('ScenarioCard', () => {
     ).toBeInTheDocument()
     expect(screen.getAllByText('1.0% above the last close').length).toBeGreaterThan(0)
   })
+
+  it('says a target behind the last close is already passed', () => {
+    render(
+      <Providers path="/scenarios">
+        <ul>
+          <ScenarioCard
+            scenario={{
+              ...s,
+              direction: 'up',
+              waves: s.waves.slice(0, 1).map((w) => ({ ...w, confirmed: false })),
+              invalidation: { ...s.invalidation, price: 1 },
+              targets: [{ ...s.targets[0]!, zone: [90_000, 99_000] }],
+            }}
+            lastClose={{ price: 100_000, closedAt: Date.now() }}
+            decimals={2}
+            selected={false}
+          />
+        </ul>
+      </Providers>,
+    )
+    expect(screen.getByText(/^Already passed: 1\.0% below the last close$/)).toBeInTheDocument()
+  })
 })

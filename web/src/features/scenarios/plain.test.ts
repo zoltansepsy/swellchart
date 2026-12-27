@@ -12,6 +12,7 @@ import {
   passedWarning,
   placeText,
   shortPhrase,
+  targetPassed,
 } from '@/features/scenarios/plain'
 import type { Direction, Pattern, Scenario, Wave } from '@/lib/contract'
 
@@ -223,6 +224,29 @@ describe('the sentence', () => {
       strong: 'finished',
       rest: '.',
     })
+  })
+
+  it.each([
+    // the wave in progress, its pattern direction, whether price is going up
+    [['1'], 'up', true],
+    [['1', '2'], 'up', false],
+    [['1', '2', '3', '4', '5'], 'up', true],
+    [['1', '2', '3', '4', '5'], 'down', false],
+  ] as const)('knows a target is passed in waves %s of a count %s', (labels, way, up) => {
+    const c = count('impulse', way, [...labels], true)
+    const above = closed(120)
+    const below = closed(80)
+    expect(targetPassed(c, [90, 110], up ? above : below)).toBe(true)
+    expect(targetPassed(c, [90, 110], up ? below : above)).toBe(false)
+    expect(targetPassed(c, [90, 110], closed(100))).toBe(false)
+  })
+
+  it('judges a target of a finished move by its correction, against the move', () => {
+    const done = count('impulse', 'up', FIVE, false)
+    expect(targetPassed(done, [90, 110], closed(80))).toBe(true)
+    expect(targetPassed(done, [90, 110], closed(120))).toBe(false)
+    expect(targetPassed({ ...done, status: 'superseded' }, [90, 110], closed(80))).toBe(false)
+    expect(targetPassed(done, [90, 110], { price: 80, closedAt: 0 })).toBe(false)
   })
 
   it('says a correction is still running after a finished move', () => {

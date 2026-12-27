@@ -1,11 +1,12 @@
 import { Fact, FactGrid } from '@/components/Fact'
-import { invalidLabel, targetLabel } from '@/features/help/terms'
+import { invalidLabel, label, targetLabel } from '@/features/help/terms'
 import { hasLevel, levelText, pctFrom } from '@/features/scenarios/format'
 import {
   awayRangeText,
   awayText,
   invalidSide,
   passedWarning,
+  targetPassed,
   type LastClose,
 } from '@/features/scenarios/plain'
 import type { Scenario, TargetZone } from '@/lib/contract'
@@ -61,6 +62,7 @@ export function CountFacts({
                 : edges === 'near'
                   ? awayText(pct(near), pctDecimals)
                   : awayRangeText(pct(low), pct(high), pctDecimals)
+            if (targetPassed(s, t.zone, lastClose)) note = `${label('target-passed')}: ${note}`
           }
           return (
             <Fact

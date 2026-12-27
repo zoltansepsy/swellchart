@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { useCountActions } from '@/features/scenarios/actions'
 import { useInstruments } from '@/features/instruments/instruments'
 import { useIsCurrent, useScenario, useScenarios } from '@/features/scenarios/api'
-import { targetLabel } from '@/features/help/terms'
+import { label, targetLabel } from '@/features/help/terms'
 import {
   countTitle,
   DIRECTION_ARROW,
@@ -31,6 +31,7 @@ import {
   ended,
   invalidSide,
   placeText,
+  targetPassed,
   type LastClose,
 } from '@/features/scenarios/plain'
 import { RankBadge } from '@/features/scenarios/RankBadge'
@@ -286,6 +287,7 @@ function Targets({
             </p>
             {lastClose !== null && (
               <p className="text-xs text-muted-foreground">
+                {targetPassed(s, t.zone, lastClose) && `${label('target-passed')}: `}
                 {awayRangeText(pctFrom(low, lastClose.price), pctFrom(high, lastClose.price), 2)}
               </p>
             )}
