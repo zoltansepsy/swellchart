@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -50,6 +50,7 @@ function sentence(g: Gap, decimals: number, venue: string): string {
 /** The phone's ledger: one card per gap, every figure under its name. */
 export function GapCards({ gaps, selectedId, onSelect, instruments, asOf }: Props) {
   const [shown, setShown] = useState(PAGE_ROWS)
+  const ids = useId()
   return (
     <>
       <ul className="flex flex-col gap-2">
@@ -71,6 +72,8 @@ export function GapCards({ gaps, selectedId, onSelect, instruments, asOf }: Prop
                 <button
                   type="button"
                   aria-current={selected ? 'true' : undefined}
+                  // Two gaps of one market and day have one name: the rest tells them apart.
+                  aria-describedby={`${ids}-${id}-text ${ids}-${id}-figures`}
                   onClick={() => onSelect(g)}
                   className="min-w-0 text-left font-medium outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
                 >
@@ -80,7 +83,7 @@ export function GapCards({ gaps, selectedId, onSelect, instruments, asOf }: Prop
                   <StatusLabel gap={g} />
                 </span>
               </div>
-              <dl className="flex flex-wrap gap-x-2 gap-y-3">
+              <dl id={`${ids}-${id}-figures`} className="flex flex-wrap gap-x-2 gap-y-3">
                 {spot ? (
                   <Figure name={`${label('fills-at')}, spot`}>
                     ≈ {formatPrice(spot.fill_target, decimals)}
@@ -103,7 +106,9 @@ export function GapCards({ gaps, selectedId, onSelect, instruments, asOf }: Prop
                   <FillCell gap={g} bar={false} />
                 </Figure>
               </dl>
-              <p className="text-xs text-muted-foreground">{sentence(g, decimals, venue)}</p>
+              <p id={`${ids}-${id}-text`} className="text-xs text-muted-foreground">
+                {sentence(g, decimals, venue)}
+              </p>
             </li>
           )
         })}

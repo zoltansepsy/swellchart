@@ -32,6 +32,14 @@ describe('GapCards', () => {
     expect(screen.getByText(/1\.24%/).querySelector('.sr-only')).toHaveTextContent(/^price$/)
   })
 
+  it('describes each title button with its own sentence and figures', () => {
+    show([fixtureGap({ id: 1, fill_target: 90_000 }), fixtureGap({ id: 2, fill_target: 80_000 })])
+    const [first, second] = screen.getAllByRole('button')
+    expect(first).toHaveAccessibleDescription(/90,000/)
+    expect(first).toHaveAccessibleDescription(/Gap (up|down)/)
+    expect(second).toHaveAccessibleDescription(/80,000/)
+  })
+
   it('does not call an untracked gap open', () => {
     show([fixtureGap({ tracked: false, age_seconds: 30 * 86_400 })])
     expect(screen.getByText(/Appeared 30 days ago\./)).toBeInTheDocument()
