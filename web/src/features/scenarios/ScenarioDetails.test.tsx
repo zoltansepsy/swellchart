@@ -79,6 +79,26 @@ describe('ScenarioDetails', () => {
     ).toBeInTheDocument()
   })
 
+  it('tells the end of an invalidated count at the top, in the past', async () => {
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureTerminal(s, 'invalidated')))
+    expect(await screen.findByText(/^What proved it wrong$/)).toBeInTheDocument()
+    expect(screen.getByText('Not ranked any more')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('<1%')
+    expect(document.body).not.toHaveTextContent(/of the ranking|would prove|in progress/)
+    const top = screen.getAllByText(/Invalidated at /)[0]!
+    expect(
+      top.compareDocumentPosition(screen.getByRole('heading', { level: 3 })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('says nothing about proof for a superseded count', async () => {
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureTerminal(s, 'superseded')))
+    expect(await screen.findByText('Not ranked any more')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/prove[ds]? it wrong/)
+    expect(screen.getAllByText(/Replaced at /)[0]).toBeInTheDocument()
+  })
+
   it('says there is no level when the invalidation is at or below zero', async () => {
     const low = { ...s, invalidation: { ...s.invalidation, price: -26_820.57 } }
     view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureDetail(low)))

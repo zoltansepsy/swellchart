@@ -213,6 +213,18 @@ describe('the sentence', () => {
     }
   })
 
+  it('tells a finished superseded count in the past', () => {
+    const done = count('impulse', 'up', FIVE, false, {
+      status: 'superseded',
+      position: 'impulse complete, correction in progress',
+    })
+    expect(detailsLine(done)).toEqual({
+      lead: 'A move up in five waves. The app read it as ',
+      strong: 'finished',
+      rest: '.',
+    })
+  })
+
   it('says a correction is still running after a finished move', () => {
     const done = count('impulse', 'down', FIVE, false, {
       position: 'impulse complete, correction in progress',

@@ -34,7 +34,7 @@ export function waveNow(s: Scenario): { number: number; label: string } | null {
 export const correctionRunning = (s: Scenario) => s.position.includes('correction in progress')
 
 /** The count has ended: the app does not read it this way any more. */
-const ended = (s: Scenario) => s.status === 'invalidated' || s.status === 'superseded'
+export const ended = (s: Scenario) => s.status === 'invalidated' || s.status === 'superseded'
 
 /**
  * On which side of the invalid level the count is wrong (mirrors `hard_level`,
@@ -160,6 +160,8 @@ export function detailsLine(s: Scenario): Line {
       : s.pattern === 'combination'
         ? 'Two or three corrections in a row.'
         : 'A correction in three waves.'
+  if (!now && ended(s))
+    return { lead: `${pattern} The app read it as `, strong: 'finished', rest: '.' }
   if (!now)
     return {
       lead: `${pattern} It is `,

@@ -155,7 +155,7 @@ describe('describeScenarioEvent', () => {
     expect(describeScenarioEvent(d('invalidated'), D, 2)).toMatch(
       /^Invalidated at [\d,.]+: wave \(5\) below the end of wave \(4\) \(trade through\)$/,
     )
-    expect(describeScenarioEvent(d('superseded'), D, 2)).toMatch(/^Replaced: wave \(5\)/)
+    expect(describeScenarioEvent(d('superseded'), D, 2)).toMatch(/^Replaced at [\d,.]+: wave \(5\)/)
   })
   it('reads a dropped count', () => {
     expect(

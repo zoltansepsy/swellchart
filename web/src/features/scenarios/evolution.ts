@@ -144,12 +144,16 @@ export function describeScenarioEvent(
     case 'completed':
       return 'Completed'
     case 'superseded': {
+      const price = num(p.price)
+      const at = price !== null ? ` at ${formatPrice(price, decimals)}` : ''
       if (p.reason === 'wave_extended') {
         const rule = str(p.rule)
-        return rule ? `Replaced: ${formatWaveRefs(rule, degree)}` : 'Replaced by a longer count'
+        return rule
+          ? `Replaced${at}: ${formatWaveRefs(rule, degree)}`
+          : `Replaced${at} by a longer count`
       }
-      if (p.reason === 'wick') return 'Replaced (wick through the level)'
-      return 'Replaced'
+      if (p.reason === 'wick') return `Replaced${at} (wick through the level)`
+      return `Replaced${at}`
     }
     case 'created':
     case 'rescored':
