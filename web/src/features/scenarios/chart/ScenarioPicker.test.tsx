@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ScenarioPicker } from '@/features/scenarios/chart/ScenarioPicker'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { settingsKeys } from '@/features/settings/queries'
 import { ApiError } from '@/lib/api'
 import { fixtureBars } from '@/test/candles'
@@ -54,8 +55,29 @@ describe('ScenarioPicker', () => {
     expect(screen.getByText(/Inv: no level above zero/)).toBeInTheDocument()
   })
 
+  it('shows the whole count only when asked, not on selection', async () => {
+    render(<ScenarioPicker state={state()} decimals={2} />)
+    await userEvent.click(screen.getAllByRole('radio')[1]!)
+    expect(useWholeCount.getState().request).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Whole count' }))
+    expect(useWholeCount.getState().request?.scenario).toBe(all[0])
+  })
+
+  it('offers it behind the (i), where a phone has no room beside the chips', async () => {
+    render(<ScenarioPicker state={state()} decimals={2} />)
+    await userEvent.click(screen.getByRole('button', { name: 'About the bars, and Whole count' }))
+    await userEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Whole count' }),
+    )
+    expect(useWholeCount.getState().request?.scenario).toBe(all[0])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('arrow keys move to the next count and select it', async () => {
     const { rerender } = render(<ScenarioPicker state={state()} decimals={2} />)
+    // Past "Whole count" and its hint, which stand on the caption's line before the chips.
+    await userEvent.tab()
+    await userEvent.tab()
     await userEvent.tab()
     expect(screen.getAllByRole('radio')[0]).toHaveFocus()
     // Held down: Radix moves focus on a timer, and the key must still be down when it does.
@@ -149,7 +171,7 @@ describe('ScenarioPicker', () => {
 
   it('puts the explanation of the bars in a popover for phones', async () => {
     render(<ScenarioPicker state={state()} decimals={2} />)
-    await userEvent.click(screen.getByRole('button', { name: 'About the bars' }))
+    await userEvent.click(screen.getByRole('button', { name: 'About the bars, and Whole count' }))
     expect(await screen.findByText(/not a probability/)).toBeInTheDocument()
   })
 })

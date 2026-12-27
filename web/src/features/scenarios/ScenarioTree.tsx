@@ -114,7 +114,7 @@ export function ScenarioTreeSection({
               variant="outline"
               onClick={() => {
                 useUi.getState().setChartLayout('grid')
-                actions.showOnChart(s)
+                actions.openOnChart(s)
               }}
             >
               Show on the 2 × 2 grid
@@ -124,7 +124,7 @@ export function ScenarioTreeSection({
             size="sm"
             variant="outline"
             onClick={() => {
-              actions.showOnChart(s)
+              actions.openOnChart(s)
               useReplay.getState().start(s.instrument, Date.now() / 1000)
             }}
           >

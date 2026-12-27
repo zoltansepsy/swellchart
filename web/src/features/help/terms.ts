@@ -45,6 +45,7 @@ export const TERMS = {
 
   // Wave counts
   'wave-count': { label: 'Wave count' },
+  'whole-count': { label: 'Whole count' },
   'main-count': { label: 'Main wave count' },
   impulse: { label: 'Impulse' },
   zigzag: { label: 'Zigzag' },

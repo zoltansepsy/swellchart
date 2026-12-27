@@ -1,13 +1,15 @@
 import { Info } from 'lucide-react'
 import { RadioGroup } from 'radix-ui'
-import { useId } from 'react'
+import { useId, useState } from 'react'
 
+import { Hint } from '@/components/Hint'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { CalibratedText } from '@/features/scenarios/Calibrated'
 import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { RankBadge } from '@/features/scenarios/RankBadge'
 import {
   hasLevel,
@@ -77,6 +79,7 @@ function NoCounts({ timeframe }: { timeframe: string }) {
  */
 export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
   const captionId = useId()
+  const [aboutOpen, setAboutOpen] = useState(false)
   const timeframe = useUi((s) => s.timeframe)
 
   if (state.status === 'pending') {
@@ -107,9 +110,25 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
   const { highlighted, extra } = state
   return (
     <div className="flex min-w-0 flex-col gap-1 pt-1">
-      <p id={captionId} className="sr-only text-xs text-muted-foreground sm:not-sr-only">
-        Relative likelihood among current counts
-      </p>
+      {/* `contents` on a phone: an empty row would push the chips down by the gap. */}
+      <div className="contents sm:flex sm:items-center sm:gap-2">
+        <p id={captionId} className="sr-only text-xs text-muted-foreground sm:not-sr-only">
+          Relative likelihood among current counts
+        </p>
+        {/* On the caption's line, so that the legend grows neither taller nor wider. */}
+        {highlighted && (
+          <span className="-my-1 hidden shrink-0 items-center gap-1 sm:flex">
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => useWholeCount.getState().show(highlighted)}
+            >
+              Whole count
+            </Button>
+            <Hint term="whole-count" bare />
+          </span>
+        )}
+      </div>
       <div className="flex min-w-0 items-center gap-1">
         <RadioGroup.Root
           aria-label="Wave counts"
@@ -130,12 +149,13 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
             </>
           )}
         </RadioGroup.Root>
-        <Popover>
+        {/* A phone has no room beside the chips: the button waits behind the (i). */}
+        <Popover open={aboutOpen} onOpenChange={setAboutOpen}>
           <PopoverTrigger asChild>
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label="About the bars"
+              aria-label="About the bars, and Whole count"
               className="shrink-0 sm:hidden"
             >
               <Info aria-hidden />
@@ -144,6 +164,21 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
           <PopoverContent className="flex w-56 flex-col gap-1.5 p-2 text-xs">
             Relative likelihood among current counts, not a probability.
             {highlighted?.calibrated && <CalibratedText figure={highlighted.calibrated} />}
+            {highlighted && (
+              <>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    setAboutOpen(false)
+                    useWholeCount.getState().show(highlighted)
+                  }}
+                >
+                  Whole count
+                </Button>
+                Zooms out until the count's first wave and the newest candle are both on screen.
+              </>
+            )}
           </PopoverContent>
         </Popover>
       </div>
