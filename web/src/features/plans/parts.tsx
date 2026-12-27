@@ -7,12 +7,10 @@ import {
   CircleX,
   Clock,
   Crosshair,
-  TriangleAlert,
   type LucideIcon,
 } from 'lucide-react'
 
 import { sideWord } from '@/features/plans/format'
-import { formatPrice } from '@/lib/format'
 import { PLAN_STATUS_LABELS, type PlanStatus } from '@/lib/plans'
 import type { Side } from '@/lib/sizing'
 import { cn } from '@/lib/utils'
@@ -53,39 +51,5 @@ export function PlanStatusBadge({ status }: { status: PlanStatus }) {
       <Icon aria-hidden className="size-3" />
       {PLAN_STATUS_LABELS[status]}
     </span>
-  )
-}
-
-export function CounterTrendBadge() {
-  return (
-    <span className="inline-flex items-center gap-1 text-xs text-warning">
-      <TriangleAlert aria-hidden className="size-3" />
-      Counter-trend
-    </span>
-  )
-}
-
-/** A perpetual price with the analysed series' approximate equivalent beside it. */
-export function PriceWithSpot({
-  perp,
-  spot,
-  decimals,
-  spotDecimals,
-  label,
-}: {
-  perp: number
-  spot: number
-  decimals: number
-  spotDecimals: number
-  /** "spot" or "CME". */
-  label: string
-}) {
-  return (
-    <>
-      <span className="price">{formatPrice(perp, decimals)}</span>{' '}
-      <span className="price text-xs whitespace-nowrap text-muted-foreground">
-        ≈ {formatPrice(spot, spotDecimals)} {label}
-      </span>
-    </>
   )
 }

@@ -71,6 +71,12 @@ const SHOTS: Shot[] = [
   { story: 'plans-details--short', viewports: DESKTOP, themes: ['light'], ready: details },
   { story: 'plans-details--taken', viewports: DESKTOP, themes: ['dark'], ready: details },
   {
+    story: 'plans-details--ended-with-warnings',
+    viewports: ['phone'],
+    themes: ['dark'],
+    ready: details,
+  },
+  {
     story: 'plans-details--journal-form',
     viewports: DESKTOP,
     themes: ['dark'],
@@ -78,13 +84,21 @@ const SHOTS: Shot[] = [
     // Whatever the focus scrolled to, the whole card is in the shot.
     fullPage: true,
   },
-  { story: 'plans-risk-ruler--gallery', viewports: DESKTOP, themes: THEMES, ready: ruler },
+  {
+    story: 'plans-risk-ruler--gallery',
+    viewports: DESKTOP,
+    themes: THEMES,
+    ready: ruler,
+    // Every case at every width.
+    fullPage: true,
+  },
   {
     story: 'plans-risk-ruler--gallery',
     viewports: DESKTOP,
     themes: ['dark'],
     palette: 'colorblind',
     ready: ruler,
+    fullPage: true,
   },
   { story: 'plans-drawer--default', viewports: DESKTOP, themes: THEMES, ready: drawer },
   { story: 'chart-plans--perp', viewports: DESKTOP, themes: THEMES, ready: 'chart' },
@@ -175,3 +189,26 @@ for (const { story, viewports, themes, palette = 'standard', ready, fullPage } o
     }
   }
 }
+
+test('the ? of a label on two lines stands behind its last word', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.desktop)
+  await openStory(page, 'plans-details--taken-with-position')
+  const what = page.getByRole('button', { name: 'What is Plan entry, limit order?' })
+  await what.waitFor()
+  const found = await what.evaluate((button) => {
+    const range = document.createRange()
+    range.selectNodeContents(button.previousElementSibling!)
+    const lines = [...range.getClientRects()]
+    const last = lines.at(-1)!
+    const icon = button.getBoundingClientRect()
+    return {
+      lines: new Set(lines.map((line) => Math.round(line.top))).size,
+      gap: icon.left - last.right,
+      off: Math.abs((icon.top + icon.bottom) / 2 - (last.top + last.bottom) / 2),
+    }
+  })
+  expect(found.lines).toBe(2)
+  expect(found.gap).toBeGreaterThanOrEqual(0)
+  expect(found.gap).toBeLessThanOrEqual(6)
+  expect(found.off).toBeLessThanOrEqual(2)
+})

@@ -29,6 +29,7 @@ import { PlansEmpty } from '@/features/plans/PlansEmpty'
 import { PortfolioBanner } from '@/features/plans/PortfolioBanner'
 import { TradesToConfirm } from '@/features/plans/TradesToConfirm'
 import { TrendBadge } from '@/features/trend/TrendBadge'
+import { useStableCallback } from '@/hooks/useStableCallback'
 import type { Plan } from '@/lib/plans'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
@@ -127,10 +128,10 @@ export function PlansScreen() {
     const at = document.activeElement
     if (!at || at === document.body || at.closest(`[data-plan="${id}"]`)) heading.current?.focus()
   }
-  const onStatusChange = (plan: Plan, message: string) => {
+  const onStatusChange = useStableCallback((plan: Plan, message: string) => {
     setAnnouncement(message)
     if (!inFilter(filter, plan.status)) keepFocus(plan.id)
-  }
+  })
 
   const page = query.data
   const [pinned, setPinned] = useState<{ filter: PlanFilter; pins: Pin[] }>({ filter, pins: [] })
@@ -143,7 +144,7 @@ export function PlansScreen() {
     setPinned({ filter, pins })
   }
   const entries = withPinned(page?.plans ?? [], pinned.pins)
-  const onFormChange = (plan: Plan, open: boolean, endedHere: boolean) => {
+  const onFormChange = useStableCallback((plan: Plan, open: boolean, endedHere: boolean) => {
     const index = entries.findIndex((e) => e.plan.id === plan.id)
     // A form ended elsewhere (the inspector, the phone's sheet) leaves the focus where the user is.
     // (A card that leaves while it holds the focus sees to it itself: `ListedPlan`.)
@@ -152,7 +153,7 @@ export function PlansScreen() {
       const others = prev.pins.filter((p) => p.plan.id !== plan.id)
       return { filter: prev.filter, pins: open ? [...others, { plan, index }] : others }
     })
-  }
+  })
   return (
     <div className="h-full overflow-y-auto">
       <div className={cn('mx-auto flex max-w-3xl flex-col gap-4 p-4', inspectorOpen && 'xl:pr-84')}>

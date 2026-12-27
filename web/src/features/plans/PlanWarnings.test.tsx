@@ -51,14 +51,18 @@ describe('plan warnings', () => {
     expect(list[0]).toHaveTextContent(
       'No full stop at Bybit. There is no stop on your BTCUSDT position. Swellchart cannot set one. You can set it at Bybit.',
     )
-    expect(list[0]!.querySelector('svg')).toHaveClass('text-destructive')
-    expect(list[2]!.querySelector('svg')).toHaveClass('text-warning')
+    expect(within(list[0]!).getByText('No full stop at Bybit.')).toHaveClass('text-destructive')
+    expect(within(list[2]!).getByText('Stop differs from the plan.')).not.toHaveClass(
+      'text-destructive',
+    )
+    expect(screen.getByText('6 things need your attention')).toHaveClass('text-destructive')
   })
 
   it('has nothing red on old positions, and says from when they are', async () => {
     const position = planPosition({ old: true, read_at: '2026-12-23T09:50:00Z' })
     const list = items(await show({ position }))
-    expect(list[0]!.querySelector('svg')).toHaveClass('text-warning')
+    expect(within(list[0]!).getByText('No full stop at Bybit.')).not.toHaveClass('text-destructive')
+    expect(screen.getByText('6 things need your attention')).toHaveClass('text-warning')
     expect(list[0]).toHaveTextContent(`As of ${stampText(position.read_at)}.`)
     expect(list.at(-1)).not.toHaveTextContent('As of')
   })
@@ -71,4 +75,26 @@ describe('plan warnings', () => {
     })
     expect(list.textContent!.match(/As of/g)).toHaveLength(1)
   })
+
+  it.each(['closed', 'expired', 'dismissed'] as const)(
+    'raises no alarm on a %s plan, and keeps the warnings',
+    async (status) => {
+      const list = await show({
+        status,
+        warnings: [
+          { code: 'position_no_stop', message: 'There is no stop on your BTCUSDT position.' },
+        ],
+        counter_trend: true,
+      })
+      expect(screen.getByText('Warnings when the plan was made')).toHaveClass(
+        'text-muted-foreground',
+      )
+      expect(screen.queryByText(/your attention/)).toBeNull()
+      expect(screen.getByText('No full stop at Bybit.')).not.toHaveClass('text-destructive')
+      expect(items(list).map((li) => li.textContent)).toEqual([
+        'No full stop at Bybit. There is no stop on your BTCUSDT position.',
+        'Against the larger trend. The next longer candles pointed the other way.',
+      ])
+    },
+  )
 })

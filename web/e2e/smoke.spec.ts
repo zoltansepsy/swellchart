@@ -68,12 +68,12 @@ test('two members, from invitation to removal', async ({ browser }) => {
   await test.step('the friend takes the plan and logs the exit', async () => {
     await friendsPlan.getByRole('button', { name: 'Mark as taken' }).click()
     const take = friendsPlan.getByRole('form', { name: 'Mark as taken' })
-    await take.getByLabel('Fill price (perpetual)').fill('93450')
+    await take.getByLabel(/on the perpetual/).fill('93450')
     await take.getByRole('button', { name: 'Save' }).click()
     await theirs.page.getByRole('radio', { name: 'Taken' }).click()
     await friendsPlan.getByRole('button', { name: 'Log the exit' }).click()
     const exit = friendsPlan.getByRole('form', { name: 'Log the exit' })
-    await exit.getByLabel('Exit price (perpetual)').fill('95000')
+    await exit.getByLabel(/on the perpetual/).fill('95000')
     await exit.getByRole('button', { name: 'Save' }).click()
 
     await theirs.page.getByRole('radio', { name: 'Closed' }).click()

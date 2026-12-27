@@ -1,5 +1,6 @@
 import { TrendingDown, TrendingUp } from 'lucide-react'
 
+import { Hint } from '@/components/Hint'
 import {
   Table,
   TableBody,
@@ -9,6 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { label, targetLabel, type TermKey } from '@/features/help/terms'
 import { decimalsOf, expiryShort, formatShare, nearEdge, planTitle } from '@/features/plans/format'
 import { lineView } from '@/features/plans/line'
 import { PlanStatusBadge, SideBadge } from '@/features/plans/parts'
@@ -18,8 +20,16 @@ import type { Instrument } from '@/lib/market'
 import { SETUP_NAMES, type Plan } from '@/lib/plans'
 import { cn } from '@/lib/utils'
 
-const COLUMNS = ['Plan', 'Status', 'Entry', 'Stop', 'T1', 'R:R', 'Risk', 'Expires']
-const NUMERIC = new Set(['Entry', 'Stop', 'T1', 'R:R', 'Risk'])
+const COLUMNS: { head: string; term?: TermKey; numeric?: true }[] = [
+  { head: 'Plan' },
+  { head: 'Status', term: 'plan-status' },
+  { head: label('entry'), term: 'entry', numeric: true },
+  { head: label('stop'), term: 'stop', numeric: true },
+  { head: targetLabel(1), term: 'target', numeric: true },
+  { head: label('reward-to-risk'), term: 'reward-to-risk', numeric: true },
+  { head: label('planned-risk'), term: 'planned-risk', numeric: true },
+  { head: label('expires'), term: 'expires' },
+]
 
 /** The drawer's compact table; the row's button selects the plan. */
 export function PlanTable({
@@ -39,9 +49,13 @@ export function PlanTable({
       <TableCaption className="sr-only">Trade plans, {plans.length} shown</TableCaption>
       <TableHeader className="sticky top-0 z-10 bg-card">
         <TableRow>
-          {COLUMNS.map((c) => (
-            <TableHead key={c} className={cn('h-8', NUMERIC.has(c) && 'text-right')}>
-              {c}
+          {COLUMNS.map(({ head, term, numeric }) => (
+            <TableHead
+              key={head}
+              // The drawer is not on phones; in a window that narrow the ? would cut the heads.
+              className={cn('h-8 max-sm:[&_[data-hint]]:hidden', numeric && 'text-right')}
+            >
+              {term ? <Hint term={term}>{head}</Hint> : head}
             </TableHead>
           ))}
         </TableRow>
@@ -57,7 +71,7 @@ export function PlanTable({
             formatPrice(plan.entry.price.perp, decimals),
             formatPrice(plan.stop.price.perp, decimals),
             target ? formatPrice(nearEdge(target.zone, plan.side), decimals) : '—',
-            `${plan.reward_to_risk.toFixed(2)}R`,
+            `${plan.reward_to_risk.toFixed(2)} to 1`,
             formatShare(plan.sizing.risk_pct),
           ]
           return (

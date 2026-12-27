@@ -2,7 +2,6 @@ import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { ContextCard } from '@/features/context/ContextCard'
-import { ReleaseWarning } from '@/features/context/ReleaseWarning'
 import { queryKeys } from '@/lib/queryKeys'
 import type { Releases } from '@/lib/releases'
 import { resetStores } from '@/test/fixtures'
@@ -15,7 +14,6 @@ const show = (data: Releases) =>
   render(
     <Providers seed={(c) => c.setQueryData(queryKeys.releases, data)}>
       <ContextCard />
-      <ReleaseWarning />
     </Providers>,
   )
 
@@ -29,10 +27,9 @@ describe('ContextCard', () => {
     expect(card).not.toHaveTextContent('moves are larger')
   })
 
-  it('shows a release that is close, and the warning with it', () => {
+  it('shows a release that is close', () => {
     show(dueSoonReleases)
     expect(screen.getByText('in 40 minutes')).toHaveClass('text-warning')
-    expect(screen.getByText(/CPI in 40 minutes .*moves are larger/)).toBeInTheDocument()
   })
 
   it('says when the calendar may be out of date', () => {
@@ -40,7 +37,7 @@ describe('ContextCard', () => {
     expect(screen.getByText(/^No coming CPI date is stored/)).toBeInTheDocument()
   })
 
-  it('shows its place while loading, and no warning', () => {
+  it('shows its place while loading', () => {
     render(
       <Providers
         seed={(c) => {
@@ -51,7 +48,6 @@ describe('ContextCard', () => {
         }}
       >
         <ContextCard />
-        <ReleaseWarning />
       </Providers>,
     )
     expect(screen.getByRole('status', { name: 'Loading releases' })).toBeInTheDocument()

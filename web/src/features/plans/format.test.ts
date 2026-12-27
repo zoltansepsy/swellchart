@@ -86,14 +86,20 @@ describe('plan formatting', () => {
   })
 
   it('labels the journal', () => {
-    expect(journalLabels(fixtureClosedPlan().journal, 1).map((j) => j.label)).toEqual([
-      'Marked taken · fill 96,940.0',
+    expect(journalLabels(fixtureClosedPlan().journal, 1, 'long').map((j) => j.label)).toEqual([
+      'Marked taken, bought at 96,940.0',
       'Note',
-      'Exit 101,350.0',
+      'Sold at 101,350.0',
+    ])
+    expect(journalLabels(fixtureClosedPlan().journal, 1, 'short').map((l) => l.label)).toEqual([
+      'Marked taken, sold at 96,940.0',
+      'Note',
+      'Bought at 101,350.0',
     ])
     const [j] = journalLabels(
       [{ id: 1, taken: false, fill_price: null, exit_price: null, notes: 'no', created_at: '' }],
       1,
+      'long',
     )
     expect(j?.label).toBe('Note (not taken)')
   })

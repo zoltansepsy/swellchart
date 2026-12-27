@@ -431,7 +431,7 @@ Suggested, not enforced: take 30–50% at the first target and move the stop to 
 
 ### Plan card
 
-Each card shows: scenario and position, setup type, side, entry, stop with its invalidation reason, targets with their bases, reward-to-risk, size, leverage, liquidation price, risk in USD and % of equity, funding estimate, warnings (open gap near the stop, conflicting timeframe), expiry, and a one-line note that it is analysis, not advice. The user can mark a plan as taken and log fills in their journal.
+Each card shows (order and folds: UI › Interaction): scenario and position, setup type, side, entry, stop with its invalidation reason, targets with their bases, reward-to-risk, size, leverage, liquidation price, risk in USD and % of equity, funding estimate, warnings (open gap near the stop, conflicting timeframe), expiry, and a one-line note that it is analysis, not advice. The user can mark a plan as taken and log fills in their journal.
 
 ### Portfolio guard
 
@@ -498,7 +498,8 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 - Command palette (Ctrl or ⌘ + K): jump to an instrument, timeframe, scenario or gap, or ask the copilot.
 - Shortcuts: 1 to 5 switch timeframe, \[ and \] cycle scenarios, G toggles gaps, F toggles FVGs.
 - Selecting a scenario card highlights it on the chart; selecting a gap or plan row scrolls the chart to it.
-- Each plan card has a **risk ruler**: one horizontal scale showing liquidation, stop, entry and targets in true proportion, so a cramped stop or a close liquidation is obvious before reading any number.
+- Each plan card has a **risk ruler**: one horizontal scale showing liquidation, stop, entry and targets in true proportion, so a cramped stop or a close liquidation is obvious before reading any number. Its levels are named in full words in two rows that never touch; names are placed for the ruler’s measured width, each at its own mark, with a short tick where that is not plain. Liquidation, stop and entry are always named; a target without room is named under the ruler as not named there.
+- The **plan card** reads from the top: side, market, plan number, status and expiry; one box with every warning; the member's own position at Bybit on a taken plan; the ruler; eight named figures (entry, stop, target 1, reward to risk, planned risk, size, liquidation, leverage); then folds (further targets, the same prices on spot, fees and funding, why this entry and stop, all open; how to manage it, closed), the journal, the buttons and the note that it is analysis, not advice. A warning is never inside a fold. Beside the member's own figures ("Your stop"), the plan's say "Plan stop"; converted prices say "≈ Plan stop". An account that is not isolated is named by its mode. A closed, expired or dismissed plan keeps its warnings under "Warnings when the plan was made", without an alarm. Prices are in the quote coin per base coin and the card says so once.
 - Live prices flash for 300 ms on change; new events slide into a notification tray instead of popping up.
 - Every screen has designed loading (skeletons), empty and error states. A stale-data banner appears when any feed is more than two bars late.
 - Installable as a PWA, so it opens from the phone’s home screen.

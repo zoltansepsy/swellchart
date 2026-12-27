@@ -1,6 +1,7 @@
-import { useId, type ReactNode } from 'react'
+import { useId } from 'react'
 import { Link } from 'react-router'
 
+import { Fact, FactGrid } from '@/components/Fact'
 import { Age } from '@/features/account/Age'
 import {
   unreachable,
@@ -12,28 +13,49 @@ import { isOld, positionOld } from '@/features/account/freshness'
 import { useServerNow } from '@/features/account/useServerNow'
 import { needsAnswer, useMatches } from '@/features/matches/queries'
 import { formatQty, formatUsd } from '@/features/plans/format'
+import type { MarginMode } from '@/lib/account'
 import { formatPrice } from '@/lib/format'
 import type { Plan, PlanPosition as Position } from '@/lib/plans'
 import { cn } from '@/lib/utils'
 
-/** What the position can lose, in words; "plan" figures are left out when plans share it. */
-function atRisk(p: Position, planned: string | null): string {
-  if (p.risk_basis === 'unknown') return 'Not known'
-  if (p.risk_usd === null) return 'No fixed limit'
+/**
+ * What the position can lose, and by what that is measured. The plan's figure is left out when plans
+ * share the position. Without a limit the note says why: a stop that is missing or does not close all
+ * of it, together with what lets the loss go past the position's margin.
+ */
+function atRisk(
+  p: Position,
+  planned: string | null,
+  margin: MarginMode | null | undefined,
+): { value: string; note: string } {
+  const stop = p.stop === null ? 'there is no fixed stop' : 'no stop closes all of it'
+  if (p.risk_basis === 'unknown') {
+    return {
+      value: 'Not known',
+      note: `${stop}, and Bybit gives no liquidation price or margin to measure by`,
+    }
+  }
+  if (p.risk_basis === 'unlimited' || p.risk_usd === null) {
+    const why = p.auto_add_margin
+      ? ' and auto-add margin is on'
+      : margin === 'cross' || margin === 'portfolio'
+        ? ` and the account uses ${margin} margin`
+        : ''
+    return { value: 'No fixed limit', note: `because ${stop}${why}` }
+  }
   const usd = formatUsd(p.risk_usd)
-  const plan = planned === null ? '' : ` (plan ${planned})`
+  const plan = planned === null ? '' : `, planned ${planned}`
   switch (p.risk_basis) {
     case 'stop':
-      return `${usd} if the stop is hit${plan}`
+      return { value: usd, note: `if the stop is hit${plan}` }
     case 'liquidation':
-      return `${usd} up to the liquidation price${plan}`
+      return { value: usd, note: `up to the liquidation price${plan}` }
     case 'margin':
       // A lower bound: margin added by hand may be missing from it.
-      return p.liq_price === null
-        ? `At least ${usd}, its margin: Bybit gives no liquidation price${plan}`
-        : `At least ${usd}, its margin${plan}`
-    default:
-      return 'No fixed limit'
+      return {
+        value: `At least ${usd}`,
+        note: `its margin${p.liq_price === null ? ': Bybit gives no liquidation price' : ''}${plan}`,
+      }
   }
 }
 
@@ -42,15 +64,6 @@ const list = (ids: readonly number[]) => {
   return names.length === 1
     ? `Plan ${names[0]} is on this position too.`
     : `Plans ${names.slice(0, -1).join(', ')} and ${names.at(-1)} are on this position too.`
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="price min-w-0 break-words">{children}</dd>
-    </>
-  )
 }
 
 /** The open position of a taken plan, beside the plan's own figures. */
@@ -66,41 +79,55 @@ export function PlanPosition({ plan, decimals }: { plan: Plan; decimals: number 
   const shared = p.shared_with ?? []
   const own = shared.length === 0
   const old = positionOld(p.read_at, at, p.old)
-  const liq =
-    p.liq_price === null
-      ? 'Not given by Bybit'
-      : margin === 'cross' || margin === 'portfolio'
-        ? `≈ ${price(p.liq_price)} estimate`
-        : price(p.liq_price)
-  const stop =
-    p.stop === null
-      ? 'No fixed stop'
-      : `${price(p.stop)} for ${p.stop_covers_all ? 'the whole position' : 'part of it'} (plan ${price(plan.stop.price.perp)})`
+  const cross = margin === 'cross' || margin === 'portfolio'
+  const planned = (text: string) => `planned ${text}`
+  const risk = atRisk(p, own ? formatUsd(plan.sizing.risk_usd) : null, margin)
+  // Old figures are never shown as current: nothing of them is coloured.
+  const tone = old ? undefined : ('invalidation' as const)
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-2 rounded-lg border p-2">
+    <section
+      aria-labelledby={id}
+      className={cn('flex flex-col gap-2 rounded-lg border p-3', old && 'text-muted-foreground')}
+    >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h4 id={id} className="text-sm font-medium">
-          Your Bybit position
+          Your position at Bybit
         </h4>
         <Age iso={p.read_at} now={at} stale={old} />
       </header>
-      <dl
-        className={cn(
-          'grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm',
-          old && 'text-muted-foreground',
-        )}
-      >
-        <Row label="Size">
-          {formatQty(p.qty, plan.instrument)}
-          {own && ` (plan ${formatQty(plan.sizing.qty, plan.instrument)})`}
-        </Row>
-        <Row label="Entry">
-          {price(p.entry_price)} (plan {price(plan.entry.price.perp)})
-        </Row>
-        <Row label="Stop">{stop}</Row>
-        <Row label="Liquidation">{liq}</Row>
-        <Row label="At risk">{atRisk(p, own ? formatUsd(plan.sizing.risk_usd) : null)}</Row>
-      </dl>
+      <FactGrid className="sm:grid-cols-2">
+        <Fact
+          term="your-entry"
+          value={price(p.entry_price)}
+          note={planned(price(plan.entry.price.perp))}
+        />
+        <Fact
+          term="your-size"
+          value={formatQty(p.qty, plan.instrument)}
+          note={own ? planned(formatQty(plan.sizing.qty, plan.instrument)) : undefined}
+        />
+        <Fact
+          term="your-stop"
+          tone={tone}
+          value={p.stop === null ? 'No fixed stop' : price(p.stop)}
+          note={
+            p.stop === null
+              ? planned(price(plan.stop.price.perp))
+              : `for ${p.stop_covers_all ? 'the whole position' : 'part of it'}, ${planned(price(plan.stop.price.perp))}`
+          }
+        />
+        <Fact
+          term="your-liquidation"
+          tone={tone}
+          value={
+            p.liq_price === null
+              ? 'Not given by Bybit'
+              : `${cross ? '≈ ' : ''}${price(p.liq_price)}`
+          }
+          note={p.liq_price !== null && cross ? 'an estimate' : undefined}
+        />
+        <Fact term="at-risk" value={risk.value} note={risk.note} />
+      </FactGrid>
       {!own && <p className="text-xs text-muted-foreground">{list(shared)}</p>}
       <Link to="/account" className="self-start text-xs underline underline-offset-3">
         Bybit account

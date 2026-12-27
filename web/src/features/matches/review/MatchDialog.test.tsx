@@ -258,7 +258,7 @@ describe('MatchDialog', () => {
     const { dialog, posts } = await show(match())
     act(() => void client.setQueryData(matchKeys.list, matchList([twoOrders()])))
     await waitFor(() =>
-      expect(dialog).toHaveTextContent('1 more fill has arrived: 0.04 BTC @ 101,400.0.'),
+      expect(dialog).toHaveTextContent('1 more fill has arrived: 0.04 BTC at 101,400.0.'),
     )
     expect(entry().value).toBe('101218.75')
     await user().type(screen.getByLabelText('Notes'), 'kept')
