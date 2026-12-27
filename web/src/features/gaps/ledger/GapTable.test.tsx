@@ -78,4 +78,9 @@ describe('GapTable', () => {
     renderTable({ gaps: [fixtureGap({ tracked: false })] })
     expect(screen.getByText('Untracked')).toBeInTheDocument()
   })
+
+  it('does not count an untracked gap as open for its age', () => {
+    renderTable({ gaps: [fixtureGap({ tracked: false, age_seconds: 30 * 86_400 })] })
+    expect(screen.getByRole('cell', { name: '30 d ago' })).toBeInTheDocument()
+  })
 })

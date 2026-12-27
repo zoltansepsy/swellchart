@@ -210,7 +210,7 @@ export function GapTable({
                 </TableCell>
                 <TableCell className={cn('price text-right', !comfortable && 'py-1')}>
                   {formatDuration(g.age_seconds)}
-                  {!openOnly && ' ago'}
+                  {(!openOnly || !g.tracked) && ' ago'}
                 </TableCell>
               </TableRow>
             )

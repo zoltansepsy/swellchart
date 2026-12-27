@@ -38,7 +38,9 @@ function Figure({ name, children }: { name: string; children: ReactNode }) {
 function sentence(g: Gap, decimals: number, venue: string): string {
   const age = durationWords(g.age_seconds)
   const parts = [gapSentence(g)]
-  parts.push(g.status === 'filled' ? `Appeared ${age} ago.` : `${label('gap-age')} ${age}.`)
+  // A gap whose fill is not computed yet may be filled: it is not called open.
+  const open = g.tracked && g.status !== 'filled'
+  parts.push(open ? `${label('gap-age')} ${age}.` : `Appeared ${age} ago.`)
   if (g.spot_equivalent) parts.push(`${formatPrice(g.fill_target, decimals)} at the CME.`)
   if (g.kind === 'fvg' && venue) parts.push(`${venue}.`)
   if (!g.tracked) parts.push('How far it is filled is not computed yet.')
