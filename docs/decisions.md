@@ -29,8 +29,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
   tick sizes that only planning uses. A source marked so without them now logs why and fetches its bars.
 - **An open Bybit ether position is now linked to the instrument** (by symbol, as Bitcoin's is). It gets no new
   kind of warning. Its lines can show on an ether chart once that chart exists.
-- **Spike and hole checks cover both ether series,** each confirmed by the other. Stored settings replace the
-  default lists, so a system that has changed them adds the keys by hand.
+- **Spike and hole checks cover both ether series,** each confirmed by the other. Stored spike peers merge with
+  the defaults key by key; a stored hole-check list replaces the default, so a system that has changed it adds
+  the keys by hand.
+- **`backfill --end` takes a Monday 00:00 UTC only** (`--any-end` overrides): a staged load is archived between
+  the stages, and a stop inside a week would leave that week's 1w bar built from a part of it.
 - **Ether comes after Bitcoin in the backfill order,** so a command without keys finishes Bitcoin even before
   the migration has run.
 

@@ -80,10 +80,13 @@ class World:
     def feeds(self) -> dict[int, FeedRow]:
         if self.feed is None:
             return {}
-        row = FeedRow(
-            CME_BTC.id, timedelta(minutes=15), NOW, NOW, self.feed, NOW, source_delay=self.delay
-        )
-        return {CME_BTC.id: row}
+        # A row for every market, so that only the job's own choice keeps one out.
+        return {
+            i.id: FeedRow(
+                i.id, timedelta(minutes=15), NOW, NOW, self.feed, NOW, source_delay=self.delay
+            )
+            for i in self.instruments
+        }
 
     def run(self, price: float, at: datetime = NOW) -> int:
         self.price = price
