@@ -24,4 +24,14 @@ describe('RiskRuler', () => {
     const { container } = render(<RiskRuler plan={fixtureShortPlan()} decimals={1} />)
     expect(container.querySelector('[data-break]')).toBeNull()
   })
+
+  it('says which target a narrow ruler has no room to name', () => {
+    const base = fixturePlan()
+    const close = base.targets.map((t, i) => ({
+      ...t,
+      zone: [101_200 + i * 250, 101_300 + i * 250] as [number, number],
+    }))
+    render(<RiskRuler plan={{ ...base, targets: close }} decimals={1} />)
+    expect(screen.getByText('Target 3 not named here, see below')).toBeInTheDocument()
+  })
 })
