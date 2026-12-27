@@ -124,6 +124,8 @@ export class LabelLayer implements ISeriesPrimitive {
   private readonly levelSets = new Map<string, readonly LevelLabel[]>()
   private readonly spotSets = new Map<string, readonly SpotLabel[]>()
   private readonly reservedSets = new Map<string, readonly Box[]>()
+  /** Boxes that keep names at a point off, and leave the column where it is. */
+  private readonly clearSets = new Map<string, readonly Box[]>()
   private readonly listeners = new Set<() => void>()
   private readonly roomListeners = new Set<() => void>()
   private readonly widths = new Map<string, number>()
@@ -215,6 +217,11 @@ export class LabelLayer implements ISeriesPrimitive {
   /** Boxes of the price pane that no label may cover, such as a reading line over the chart. */
   setReserved(owner: string, boxes: readonly Box[]) {
     this.put(this.reservedSets, owner, boxes)
+  }
+
+  /** Boxes no name at a point may cover; the column of price labels does not move for them. */
+  setClear(owner: string, boxes: readonly Box[]) {
+    this.put(this.clearSets, owner, boxes)
   }
 
   private put<T>(sets: Map<string, readonly T[]>, owner: string, items: readonly T[]) {
@@ -429,7 +436,8 @@ export class LabelLayer implements ISeriesPrimitive {
       const blocks = this.quiet
         ? { taken: [], leaders: [], yielding: [] }
         : columnBlocks(this.rows, column, width)
-      const taken: Box[] = [...this.reserved, ...blocks.taken]
+      const clear = [...this.clearSets.values()].flat()
+      const taken: Box[] = [...this.reserved, ...clear, ...blocks.taken]
       if (this.logo) taken.push(this.logo)
       const newest = this.host.newest()
       const x = newest === null ? null : this.x(newest)

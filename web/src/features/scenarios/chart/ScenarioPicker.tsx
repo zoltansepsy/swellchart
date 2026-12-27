@@ -97,7 +97,7 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
           ? [{ x: at.left - pane.left, y: at.top - pane.top, w: at.width, h: at.height }]
           : []
       })
-      chart.controller.labels.setReserved('whole-count-row', boxes)
+      chart.controller.labels.setClear('whole-count-row', boxes)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -107,7 +107,7 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
     if (legend) observer.observe(legend)
     return () => {
       observer.disconnect()
-      chart.controller.labels.setReserved('whole-count-row', [])
+      chart.controller.labels.setClear('whole-count-row', [])
     }
   }, [chart, wholeRow])
 
