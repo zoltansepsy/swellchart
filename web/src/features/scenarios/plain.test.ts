@@ -19,8 +19,6 @@ import {
   areaText,
   changedText,
 } from '@/features/scenarios/plain'
-import { fixtureBars } from '@/test/candles'
-import { fixtureScenarios } from '@/test/scenarioFixtures'
 import type { Direction, Pattern, Scenario, Wave } from '@/lib/contract'
 
 /** A count of `pattern` in wave `n` (n past the last label: finished). */
