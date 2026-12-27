@@ -107,3 +107,23 @@ def test_relabel_writes_more_than_one_batch(
 
     assert len(store.relabel(labeller, dry_run=False)) == 5
     assert {(r.about, r.topic) for r in everything(store)} == {((), NewsTopic.ETF)}
+
+
+def test_relabel_keeps_the_batches_saved_before_a_failure(
+    store: NewsStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("swellchart.news.store._BATCH", 2)
+    save(store, CD, *[item(str(n), f"Bitcoin story {n}") for n in range(4)])
+    before = sorted(everything(store), key=lambda r: r.id)
+    third = before[2].title
+
+    def labeller(source: NewsSource, title: str) -> Labels:
+        if title == third:
+            raise RuntimeError("the rules broke")
+        return Labels((), NewsTopic.ETF)
+
+    with pytest.raises(RuntimeError):
+        store.relabel(labeller, dry_run=False)
+    after = sorted(everything(store), key=lambda r: r.id)
+    assert [(r.about, r.topic) for r in after[:2]] == [((), NewsTopic.ETF)] * 2
+    assert after[2:] == before[2:]
