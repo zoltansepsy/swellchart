@@ -1,4 +1,5 @@
 import { kindLabel, marketLabel } from '@/features/gaps/format'
+import { plainName } from '@/features/instruments/instruments'
 import type { GapMarkets } from '@/features/gaps/settings'
 import type { Timeframe } from '@/lib/contract'
 import type { Gap, GapQuery } from '@/lib/gaps'
@@ -114,7 +115,8 @@ export function marketOptions(
     { value: 'all', label: 'All markets' },
     ...keys.map((key) => {
       const { symbol, venue } = marketLabel(key, instruments)
-      return { value: key, label: kind === 'fvg' && venue ? `${symbol} · ${venue}` : symbol }
+      const name = plainName(symbol)
+      return { value: key, label: kind === 'fvg' && venue ? `${name}, ${venue}` : name }
     }),
   ]
 }
@@ -127,4 +129,15 @@ export function isDefaultLedger(f: LedgerFilters): boolean {
     f.fvgTf === DEFAULT_LEDGER.fvgTf &&
     f.minor === DEFAULT_LEDGER.minor
   )
+}
+
+/**
+ * How the list is drawn in the room it has, not by the size of the window: the full table, a narrow
+ * one (no time, no fill bar, words may wrap) or cards, so that no column is ever cut off. The widths
+ * are the table's own, measured in the browser. Zero means not measured yet.
+ */
+export function listFit(width: number, kind: LedgerKind): 'full' | 'narrow' | 'cards' {
+  const [full, narrow] = kind === 'cme' ? [980, 720] : [900, 690]
+  if (width === 0 || width >= full) return 'full'
+  return width >= narrow ? 'narrow' : 'cards'
 }

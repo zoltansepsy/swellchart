@@ -1,6 +1,8 @@
 import { useState } from 'react'
 
 import { useLayout } from '@/app/layout'
+import { Hint } from '@/components/Hint'
+import { label } from '@/features/help/terms'
 import { useNews } from '@/features/news/api'
 import { NewsFilters } from '@/features/news/NewsFilters'
 import { NewsList } from '@/features/news/NewsList'
@@ -35,6 +37,10 @@ export function NewsScreen({
         <header className="flex flex-col gap-2">
           <h1 className="text-xl font-semibold">News</h1>
           <p className="text-sm text-muted-foreground">Context, not a signal.</p>
+          <p className="text-xs text-muted-foreground">
+            “{label('received')}” <Hint term="received" bare /> is when this app got the headline,
+            in your local time.
+          </p>
           <NewsFilters filter={filter} onChange={setFilter} />
         </header>
         <NewsList

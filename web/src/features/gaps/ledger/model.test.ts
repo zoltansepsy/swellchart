@@ -7,6 +7,7 @@ import {
   marketOptions,
   sortGaps,
   type LedgerFilters,
+  listFit,
 } from '@/features/gaps/ledger/model'
 import { gapMarketsFor } from '@/features/gaps/settings'
 import { analysisDefaults } from '@/test/settingsFixtures'
@@ -132,11 +133,11 @@ describe('marketOptions and isDefaultLedger', () => {
   it('lists all markets first, then the kind markets', () => {
     expect(marketOptions('cme', markets, instruments).map((o) => o.label)).toEqual([
       'All markets',
-      'BTC',
-      'ES',
-      'NQ',
-      'GC',
-      'CL',
+      'Bitcoin',
+      'S&P 500',
+      'Nasdaq',
+      'Gold',
+      'Oil',
     ])
     expect(marketOptions('fvg', markets, instruments).map((o) => o.value)).toEqual([
       'all',
@@ -149,5 +150,15 @@ describe('marketOptions and isDefaultLedger', () => {
     expect(isDefaultLedger(f())).toBe(true)
     expect(isDefaultLedger(f({ status: 'all' }))).toBe(false)
     expect(isDefaultLedger(f({ minor: true }))).toBe(false)
+  })
+})
+
+describe('listFit', () => {
+  it('takes the table only where it fits', () => {
+    expect(listFit(1100, 'cme')).toBe('full')
+    expect(listFit(736, 'cme')).toBe('narrow')
+    expect(listFit(688, 'cme')).toBe('cards')
+    expect(listFit(880, 'fvg')).toBe('narrow')
+    expect(listFit(0, 'cme')).toBe('full')
   })
 })

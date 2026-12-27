@@ -1,5 +1,5 @@
-import { formatClock } from '@/lib/format'
-import type { Watermark } from '@/lib/gaps'
+import { useLayout } from '@/app/layout'
+import { Hint } from '@/components/Hint'
 import {
   Table,
   TableBody,
@@ -9,16 +9,136 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { formatDuration } from '@/features/gaps/format'
+import { durationWords } from '@/features/gaps/format'
 import { rateCell, type SurvivalSeries } from '@/features/gaps/stats/model'
+import { label } from '@/features/help/terms'
+import { formatClock } from '@/lib/format'
+import type { FillRate, GapStatsGroup, Watermark } from '@/lib/gaps'
 
 const HORIZONS = ['24h', '7d', '30d', '90d', 'to_date'] as const
 const HEADS: Record<(typeof HORIZONS)[number], string> = {
-  '24h': '24 h',
-  '7d': '7 d',
-  '30d': '30 d',
-  '90d': '90 d',
-  to_date: 'To date',
+  '24h': 'Within 24 hours',
+  '7d': 'Within 7 days',
+  '30d': 'Within 30 days',
+  '90d': 'Within 90 days',
+  to_date: 'So far',
+}
+
+const cases = (n: number) => `${n} ${label('cases')}`
+
+function Rate({ rate }: { rate: FillRate }) {
+  const cell = rateCell(rate)
+  return (
+    <span title={cell.title} className="flex flex-col">
+      <span className="price">{cell.text}</span>
+      {rate.rate === null && <span className="sr-only">not enough follow-up</span>}
+      <span className="text-xs text-muted-foreground">{cases(cell.sample)}</span>
+    </span>
+  )
+}
+
+function median(g: GapStatsGroup): string {
+  if (g.n === 0) return '—'
+  return g.median_seconds === null ? 'not reached' : durationWords(g.median_seconds)
+}
+
+const untrackedText = (n: number) => `+${n} not tracked yet`
+
+/** The phone's form of the table: one card per group, every share under its name. */
+function RateCards({ series }: { series: SurvivalSeries[] }) {
+  return (
+    <ul className="flex flex-col gap-2">
+      {series.map((s) => (
+        <li key={s.key} className="flex flex-col gap-3 rounded-lg border bg-card p-3 text-sm">
+          <h3 className="font-medium">{s.label}</h3>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+            <div>
+              <dt className="text-xs text-muted-foreground">Gaps followed</dt>
+              <dd className="price">{cases(s.group.n)}</dd>
+              {s.group.untracked > 0 && (
+                <dd className="text-xs text-muted-foreground">
+                  {untrackedText(s.group.untracked)}
+                </dd>
+              )}
+            </div>
+            {HORIZONS.map((h) => {
+              const rate = s.group.rates.find((r) => r.horizon === h)
+              if (!rate) return null
+              return (
+                <div key={h}>
+                  <dt className="text-xs text-muted-foreground">
+                    {h === 'to_date' ? 'Filled so far' : `Filled ${HEADS[h].toLowerCase()}`}
+                  </dt>
+                  <dd>
+                    <Rate rate={rate} />
+                  </dd>
+                </div>
+              )
+            })}
+            <div>
+              <dt className="text-xs text-muted-foreground">Median time to fill</dt>
+              <dd className="price">{median(s.group)}</dd>
+            </div>
+          </dl>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function RateTable({ series }: { series: SurvivalSeries[] }) {
+  const head = 'px-1.5 align-bottom whitespace-normal text-right'
+  return (
+    <Table>
+      <TableCaption className="sr-only">Share of gaps filled within each time</TableCaption>
+      <TableHeader>
+        <TableRow>
+          <TableHead scope="col" className="sticky left-0 bg-background px-1.5 align-bottom">
+            Group
+          </TableHead>
+          <TableHead scope="col" className={head}>
+            Gaps followed
+          </TableHead>
+          {HORIZONS.map((h) => (
+            <TableHead key={h} scope="col" className={head}>
+              {HEADS[h]}
+            </TableHead>
+          ))}
+          <TableHead scope="col" className={head}>
+            Median time to fill
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {series.map((s) => (
+          <TableRow key={s.key}>
+            <TableCell className="sticky left-0 bg-background px-1.5 font-medium whitespace-normal">
+              {s.label}
+            </TableCell>
+            <TableCell className="price px-1.5 text-right">
+              {s.group.n}
+              {s.group.untracked > 0 && (
+                <span className="block text-xs whitespace-normal text-muted-foreground">
+                  {untrackedText(s.group.untracked)}
+                </span>
+              )}
+            </TableCell>
+            {HORIZONS.map((h) => {
+              const rate = s.group.rates.find((r) => r.horizon === h)
+              return (
+                <TableCell key={h} className="px-1.5 text-right">
+                  {rate && <Rate rate={rate} />}
+                </TableCell>
+              )
+            })}
+            <TableCell className="price px-1.5 text-right whitespace-normal">
+              {median(s.group)}
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  )
 }
 
 export function FillRateTable({
@@ -33,68 +153,16 @@ export function FillRateTable({
   trackedUntil: Watermark[]
   marketName: (instrument: string) => string
 }) {
+  const phone = useLayout().mode === 'phone'
   return (
     <div className="flex flex-col gap-2">
-      <Table>
-        <TableCaption className="mb-2 text-left text-xs text-muted-foreground">
-          Kaplan–Meier fill rates: open gaps count as not yet filled up to their age. Under each
-          rate, the gaps it rests on.
-        </TableCaption>
-        <TableHeader>
-          <TableRow>
-            <TableHead scope="col" className="sticky left-0 bg-background">
-              Group
-            </TableHead>
-            <TableHead scope="col" className="text-right">
-              n
-            </TableHead>
-            {HORIZONS.map((h) => (
-              <TableHead key={h} scope="col" className="text-right">
-                {HEADS[h]}
-              </TableHead>
-            ))}
-            <TableHead scope="col" className="text-right">
-              Median
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {series.map((s) => (
-            <TableRow key={s.key}>
-              <TableCell className="sticky left-0 bg-background font-medium">{s.label}</TableCell>
-              <TableCell className="price text-right">
-                {s.group.n}
-                {s.group.untracked > 0 && (
-                  <span className="block text-xs text-muted-foreground">
-                    +{s.group.untracked} untracked
-                  </span>
-                )}
-              </TableCell>
-              {HORIZONS.map((h) => {
-                const rate = s.group.rates.find((r) => r.horizon === h)
-                if (!rate) return <TableCell key={h} />
-                const cell = rateCell(rate)
-                return (
-                  <TableCell key={h} className="price text-right" title={cell.title}>
-                    {cell.text}
-                    {rate.rate === null && <span className="sr-only">not enough follow-up</span>}
-                    <span className="block text-xs text-muted-foreground">n {cell.sample}</span>
-                  </TableCell>
-                )
-              })}
-              <TableCell className="price text-right">
-                {s.group.n === 0 ? (
-                  <span className="text-muted-foreground">—</span>
-                ) : s.group.median_seconds === null ? (
-                  <span className="text-muted-foreground">not reached</span>
-                ) : (
-                  formatDuration(s.group.median_seconds)
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      {/* Outside the table, so that it wraps with the screen and is never cut. */}
+      <p className="text-xs text-muted-foreground">
+        Share of gaps filled within each time <Hint term="fill-rate" bare />, with the cases it
+        rests on. Gaps still open count as not yet filled for as long as they have existed
+        (Kaplan–Meier fill rates).
+      </p>
+      {phone ? <RateCards series={series} /> : <RateTable series={series} />}
       <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
         {untracked > 0 && <p>{untracked} gaps are not tracked yet and are left out.</p>}
         {trackedUntil.map((w) => (
