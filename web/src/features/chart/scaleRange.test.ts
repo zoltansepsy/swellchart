@@ -32,7 +32,7 @@ describe('scaleRange', () => {
   })
 
   it('measures a logarithmic scale in logs', () => {
-    expect(scaleRange({ min: 100, max: 200 }, [320], [], true).max).toBe(320)
-    expect(scaleRange({ min: 100, max: 200 }, [320]).max).toBe(200)
+    expect(scaleRange({ min: 100, max: 200 }, [310], [], true).max).toBe(310)
+    expect(scaleRange({ min: 100, max: 200 }, [310]).max).toBe(200)
   })
 })
