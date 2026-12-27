@@ -165,10 +165,13 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
   const planFigure = (name: string) => (held ? `Plan ${name.toLowerCase()}` : name)
   const first = targets[0]
   const later = targets.slice(1)
-  const notIsolated =
-    margin === 'cross' ||
-    margin === 'portfolio' ||
-    plan.warnings.some((w) => w.code === 'account_not_isolated')
+  // Named as it is: a portfolio-margin account is not told that it uses cross margin.
+  const otherMargin =
+    margin === 'cross' || margin === 'portfolio'
+      ? `${margin} margin`
+      : plan.warnings.some((w) => w.code === 'account_not_isolated')
+        ? 'not isolated margin'
+        : null
   const moving = lineView(plan)?.moving
   const lower = plan.basis > 0 ? 'lower' : 'higher'
   const signedBasis = `${plan.basis >= 0 ? '+' : '−'}${Math.abs(plan.basis).toFixed(2)}`
@@ -289,8 +292,8 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
             tone="invalidation"
             value={`≈ ${p(sizing.liquidation_price)}`}
             note={`${distance(sizing.liquidation_price)}, ${liqMultiple(plan).toFixed(1)} times as far as the stop. An estimate that ${
-              notIsolated
-                ? 'does not hold for your account: cross margin'
+              otherMargin
+                ? `does not hold for your account: ${otherMargin}`
                 : 'assumes isolated margin'
             }`}
           />

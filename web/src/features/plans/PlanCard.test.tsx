@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BottomSheet } from '@/components/BottomSheet'
 import { planKeys } from '@/features/plans/api'
 import { PlanCard } from '@/features/plans/PlanCard'
+import { connected, seedAccount } from '@/test/accountFixtures'
 import { withFigure } from '@/test/calibrationFixtures'
 import { queryKeys } from '@/lib/queryKeys'
 import { fakeApi } from '@/test/fakeApi'
@@ -58,6 +59,22 @@ describe('PlanCard', () => {
     open.unmount()
     show({ plan: withFigure(fixtureClosedPlan()) })
     expect(screen.getByRole('article').textContent).not.toContain('Of 96 past plans')
+  })
+
+  it.each(['cross', 'portfolio'] as const)('names %s margin as it is', (mode) => {
+    render(
+      <Providers
+        seed={(c) => {
+          seedNoTrend(c)
+          seedAccount(c, { account: connected({ margin_mode: mode }), positions: [] })
+        }}
+      >
+        <PlanCard plan={fixturePlan()} variant="list" now={NOW} />
+      </Providers>,
+    )
+    expect(screen.getByRole('article')).toHaveTextContent(
+      `does not hold for your account: ${mode} margin`,
+    )
   })
 
   it('says that a release is close on a plan that is still open, not on an ended one', () => {
