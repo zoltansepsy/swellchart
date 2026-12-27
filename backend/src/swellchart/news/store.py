@@ -18,7 +18,7 @@ import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Any, Protocol
 
@@ -27,8 +27,15 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from swellchart.db import exact_connection, get_pool
-from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
-from swellchart.news.intake import first_of_each, new_rows
+from swellchart.domain import (
+    ContextSourceError,
+    NewsAbout,
+    NewsHeldBack,
+    NewsKind,
+    NewsSource,
+    NewsTopic,
+)
+from swellchart.news.intake import MAX_VERSIONS, first_of_each, new_rows
 from swellchart.news.model import (
     IMPORTANT,
     FeedItem,
@@ -36,6 +43,7 @@ from swellchart.news.model import (
     Labels,
     Marked,
     NewRow,
+    PushedItem,
     Row,
     SourceState,
     build_headlines,
@@ -49,6 +57,7 @@ log = logging.getLogger("swellchart.worker")
 _LOCK = 114
 _BATCH = 500  # rows per transaction of `relabel`
 _KNOWN = [s.value for s in NewsSource]
+REPEAT_WITHIN = timedelta(hours=24)  # the same text within this is shown once (`tree`)
 
 
 Labeller = Callable[[NewsSource, str], Labels | None]
@@ -57,8 +66,31 @@ Labeller = Callable[[NewsSource, str], Labels | None]
 class NewsStore(Protocol):
     def states(self) -> dict[NewsSource, SourceState]: ...
 
-    def newest(self) -> dict[NewsSource, datetime]:
-        """The newest `listed_at` per feed."""
+    def newest(self, sources: Sequence[NewsSource] = ()) -> dict[NewsSource, datetime]:
+        """The newest `listed_at` per source of `sources` (none named: per feed)."""
+        ...
+
+    def save_pushed(self, items: Sequence[PushedItem]) -> int:
+        """Stores items of `tree` in the order given; returns how many rows are new. An item
+        with the title of its latest version adds nothing. A new item with exactly the text of
+        another that was shown within a day is held back and points to it."""
+        ...
+
+    def prune_held_back(self, before: datetime, *, limit: int) -> int:
+        """Deletes, whole, up to `limit` items of `tree` of which every version is held back and
+        the last arrived before `before`; returns how many."""
+        ...
+
+    def forget(self) -> int:
+        """Deletes every row of `tree` and its state; returns the number of headline rows."""
+        ...
+
+    def authors(self, since: datetime) -> set[str]:
+        """The handles of the stored posts received since."""
+        ...
+
+    def article_links(self, since: datetime) -> list[str]:
+        """The links of the articles of `tree` received since, one for each, shown or not."""
         ...
 
     def save_read(
@@ -144,7 +176,7 @@ class NewsStore(Protocol):
 
 _COLUMNS = (
     "id, source, item_key, version, title, summary, link, published_at, received_at, seen_after, "
-    "live, listed_at, about, topic"
+    "live, listed_at, about, topic, author"
 )
 _INSERT = (
     "insert into news_headline (source, item_key, version, title, summary, link, published_at, "
@@ -169,6 +201,7 @@ def _row(row: Mapping[str, Any]) -> Row:
         row["listed_at"],
         tuple(NewsAbout(a) for a in row["about"]),
         NewsTopic(row["topic"]),
+        row["author"],
     )
 
 
@@ -225,11 +258,34 @@ def _select(conn: Connection[Any], where: str, params: Any, order: str = "id") -
     return [_row(r) for r in found]
 
 
+_REMEMBERED = 2000
+
+
+class _Repeats:
+    """Tree names what an item repeats. When that one was never shown, the first of its repeats
+    is, and the later ones are held back: which they were is kept in memory only."""
+
+    def __init__(self) -> None:
+        self._first: dict[str, int] = {}
+
+    def get(self, key: str) -> int | None:
+        return self._first.get(key)
+
+    def add(self, key: str, number: int) -> None:
+        self._first.setdefault(key, number)
+        while len(self._first) > _REMEMBERED:
+            del self._first[next(iter(self._first))]
+
+    def clear(self) -> None:
+        self._first.clear()
+
+
 class PostgresNewsStore:
     """`NewsStore` on Postgres. The pool is looked up lazily, so tests can pass their own."""
 
     def __init__(self, pool: ConnectionPool | None = None) -> None:
         self._given = pool
+        self._repeats = _Repeats()
 
     def _pool(self) -> ConnectionPool:
         return self._given or get_pool()
@@ -256,13 +312,13 @@ class PostgresNewsStore:
             )
         return found
 
-    def newest(self) -> dict[NewsSource, datetime]:
+    def newest(self, sources: Sequence[NewsSource] = ()) -> dict[NewsSource, datetime]:
         with exact_connection(self._pool()) as conn:
             # One look into the index on (source, listed_at) per feed, however large the table is.
             rows = conn.execute(
                 "select s, (select max(listed_at) from news_headline where source = s) "
                 "from unnest(%s::text[]) s",
-                [_named(())],
+                [_named(sources)],
             ).fetchall()
         return {NewsSource(source): at for source, at in rows if at is not None}
 
@@ -315,6 +371,120 @@ class PostgresNewsStore:
                 [source.value, received_at, received_at, next_try_at, etag, last_modified],
             )
         return len(rows)
+
+    def save_pushed(self, items: Sequence[PushedItem]) -> int:
+        stored = 0
+        shown: list[tuple[str, int]] = []  # repeats shown now, remembered once committed
+        repeated = dict[str, int]()
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            conn.execute("select pg_advisory_xact_lock(%s, 0)", [_LOCK])
+            for item in items:
+                latest = conn.execute(
+                    "select version, title from news_headline where source = 'tree' "
+                    "and item_key = %s order by version desc limit 1",
+                    [item.key],
+                ).fetchone()
+                version = 1
+                if latest is not None:
+                    if latest[1] == item.title or latest[0] >= MAX_VERSIONS:
+                        continue
+                    version = latest[0] + 1
+                repeat_of = None
+                if version == 1 and item.held_back is None:
+                    # `listed_at` is at most `received_at`, and is what the index is on.
+                    found = conn.execute(
+                        "select id from news_headline where source = 'tree' and title = %s "
+                        "and held_back is null and item_key <> %s and listed_at >= %s "
+                        "order by id limit 1",
+                        [item.title, item.key, item.received_at - REPEAT_WITHIN],
+                    ).fetchone()
+                    repeat_of = None if found is None else found[0]
+                    if repeat_of is None and item.repeats and item.repeats != item.key:
+                        found = conn.execute(
+                            "select coalesce(repeat_of, id) from news_headline where "
+                            "source = 'tree' and item_key = %s and (held_back is null or "
+                            "repeat_of is not null) order by version limit 1",
+                            [item.repeats],
+                        ).fetchone()
+                        repeat_of = found[0] if found else None
+                        repeat_of = repeat_of or repeated.get(item.repeats)
+                        repeat_of = repeat_of or self._repeats.get(item.repeats)
+                held = NewsHeldBack.REPEAT if repeat_of is not None else item.held_back
+                number = conn.execute(
+                    "insert into news_headline (source, item_key, version, title, summary, link, "
+                    "published_at, received_at, seen_after, live, listed_at, about, topic, kind, "
+                    "author, relayed_at, held_back, repeat_of) values ('tree', %s, %s, %s, %s, %s, "
+                    "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+                    [
+                        item.key,
+                        version,
+                        item.title,
+                        item.note,
+                        item.link,
+                        item.published_at,
+                        item.received_at,
+                        item.seen_after,
+                        item.live,
+                        item.listed_at,
+                        [] if held else [a.value for a in item.labels.about],
+                        item.labels.topic.value,
+                        item.kind.value,
+                        item.author,
+                        item.relayed_at,
+                        None if held is None else held.value,
+                        repeat_of,
+                    ],
+                ).fetchone()
+                stored += 1
+                if number and item.repeats and version == 1 and held is None:
+                    repeated.setdefault(item.repeats, number[0])
+                    shown.append((item.repeats, number[0]))
+        for key, number_shown in shown:
+            self._repeats.add(key, number_shown)
+        return stored
+
+    def prune_held_back(self, before: datetime, *, limit: int) -> int:
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            conn.execute("select pg_advisory_xact_lock(%s, 0)", [_LOCK])
+            found = conn.execute(
+                "with old as (select item_key from news_headline where source = 'tree' "
+                "group by item_key "
+                # By item: with one version shown, the whole item stays.
+                "having bool_and(held_back is not null) and max(received_at) < %s "
+                # Items of a stored price move are to be left out here (#140, price moves).
+                "limit %s), "
+                "gone as (delete from news_headline where source = 'tree' "
+                "and item_key in (select item_key from old)) "
+                "select count(*) from old",
+                [before, limit],
+            ).fetchone()
+        return found[0] if found else 0
+
+    def forget(self) -> int:
+        self._repeats.clear()
+        with exact_connection(self._pool()) as conn, conn.transaction():
+            conn.execute("select pg_advisory_xact_lock(%s, 0)", [_LOCK])
+            count = conn.execute("delete from news_headline where source = 'tree'").rowcount
+            conn.execute("delete from news_source where source = 'tree'")
+        return count
+
+    def authors(self, since: datetime) -> set[str]:
+        with exact_connection(self._pool()) as conn:
+            rows = conn.execute(
+                "select distinct author from news_headline where source = 'tree' "
+                "and author is not null and listed_at >= %s",
+                [since],
+            ).fetchall()
+        return {author for (author,) in rows}
+
+    def article_links(self, since: datetime) -> list[str]:
+        with exact_connection(self._pool()) as conn:
+            rows = conn.execute(
+                "select link from news_headline where source = 'tree' and kind = 'article' "
+                "and version = 1 and link is not null and received_at >= %s",
+                [since],
+            ).fetchall()
+        return [link for (link,) in rows]
 
     def save_unchanged(self, source: NewsSource, *, at: datetime, next_try_at: datetime) -> None:
         with exact_connection(self._pool()) as conn:
@@ -494,15 +664,17 @@ class MemoryNewsStore:
     def __init__(self) -> None:
         self.stored: list[Row] = []
         self.sources: dict[NewsSource, SourceState] = {}
+        self.pushed: dict[int, tuple[PushedItem, NewsHeldBack | None, int | None]] = {}  # by id
+        self._repeats = _Repeats()
         self._lock = threading.Lock()
 
     def states(self) -> dict[NewsSource, SourceState]:
         return dict(self.sources)
 
-    def newest(self) -> dict[NewsSource, datetime]:
+    def newest(self, sources: Sequence[NewsSource] = ()) -> dict[NewsSource, datetime]:
         found: dict[NewsSource, datetime] = {}
         for row in self.stored:
-            if row.source in FEEDS:
+            if row.source in (sources or FEEDS):
                 found[row.source] = max(row.listed_at, found.get(row.source, row.listed_at))
         return found
 
@@ -566,6 +738,118 @@ class MemoryNewsStore:
                 last_modified=last_modified,
             )
         return len(rows)
+
+    def save_pushed(self, items: Sequence[PushedItem]) -> int:
+        stored = 0
+        with self._lock:
+            for item in items:
+                known = [
+                    r for r in self.stored if r.source is NewsSource.TREE and r.key == item.key
+                ]
+                version = 1
+                if known:
+                    latest = max(known, key=lambda r: r.version)
+                    if latest.title == item.title or latest.version >= MAX_VERSIONS:
+                        continue
+                    version = latest.version + 1
+                repeat_of = None
+                if version == 1 and item.held_back is None:
+                    repeat_of = next(
+                        (
+                            r.id
+                            for r in sorted(self.stored, key=lambda r: r.id)
+                            if r.source is NewsSource.TREE
+                            and r.title == item.title
+                            and r.key != item.key
+                            and self.pushed[r.id][1] is None
+                            and r.listed_at >= item.received_at - REPEAT_WITHIN
+                        ),
+                        None,
+                    )
+                    if repeat_of is None and item.repeats and item.repeats != item.key:
+                        repeat_of = next(
+                            (
+                                self.pushed[r.id][2] or r.id
+                                for r in sorted(self.stored, key=lambda r: r.id)
+                                if r.source is NewsSource.TREE
+                                and r.key == item.repeats
+                                and (
+                                    self.pushed[r.id][1] is None or self.pushed[r.id][2] is not None
+                                )
+                            ),
+                            self._repeats.get(item.repeats),
+                        )
+                held = NewsHeldBack.REPEAT if repeat_of is not None else item.held_back
+                number = max((r.id for r in self.stored), default=0) + 1
+                self.stored.append(
+                    Row(
+                        number,
+                        NewsSource.TREE,
+                        item.key,
+                        version,
+                        item.title,
+                        item.note,
+                        item.link,
+                        item.published_at,
+                        item.received_at,
+                        item.seen_after,
+                        item.live,
+                        item.listed_at,
+                        () if held else item.labels.about,
+                        item.labels.topic,
+                        item.author,
+                    )
+                )
+                self.pushed[number] = (item, held, repeat_of)
+                if item.repeats and version == 1 and held is None:
+                    self._repeats.add(item.repeats, number)
+                stored += 1
+        return stored
+
+    def prune_held_back(self, before: datetime, *, limit: int) -> int:
+        with self._lock:
+            items: dict[str, list[Row]] = {}
+            for row in self.stored:
+                if row.source is NewsSource.TREE:
+                    items.setdefault(row.key, []).append(row)
+            old = [
+                rows
+                for rows in items.values()
+                if all(self.pushed[r.id][1] is not None for r in rows)
+                and max(r.received_at for r in rows) < before
+            ][:limit]
+            gone = {r.id for rows in old for r in rows}
+            self.stored = [r for r in self.stored if r.id not in gone]
+        return len(old)
+
+    def forget(self) -> int:
+        self._repeats.clear()
+        with self._lock:
+            kept = [r for r in self.stored if r.source is not NewsSource.TREE]
+            count, self.stored = len(self.stored) - len(kept), kept
+            self.sources.pop(NewsSource.TREE, None)
+        return count
+
+    def article_links(self, since: datetime) -> list[str]:
+        with self._lock:
+            return [
+                row.link
+                for row in self.stored
+                if row.id in self.pushed
+                and self.pushed[row.id][0].kind is NewsKind.ARTICLE
+                and row.version == 1
+                and row.link
+                and row.received_at >= since
+            ]
+
+    def authors(self, since: datetime) -> set[str]:
+        return {
+            item.author
+            for row in self.stored
+            if row.id in self.pushed
+            and row.listed_at >= since
+            and (item := self.pushed[row.id][0]).author
+        }
 
     def save_unchanged(self, source: NewsSource, *, at: datetime, next_try_at: datetime) -> None:
         state = self.sources.get(source) or SourceState(source, at, at, next_try_at)

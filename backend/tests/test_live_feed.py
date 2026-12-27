@@ -496,3 +496,20 @@ def test_a_retry_starts_from_the_newest_stored_bar_and_records_the_feed() -> Non
     assert again > first + 40 * MIN  # the first page was stored and is not asked for again
     assert report.transition is None
     assert rig.store.feeds[BYBIT.id].last_bar_close == T0 + 15 * MIN
+
+
+@pytest.mark.parametrize("beyond", [False, True], ids=["within the retention", "older than it"])
+def test_how_far_back_a_poll_catches_up(beyond: bool, caplog: pytest.LogCaptureFixture) -> None:
+    """A stored bar older than the 1m retention (a history loaded in stages) is not caught up
+    from."""
+    days = timedelta(days=AnalysisSettings().data.one_minute_days_in_postgres)
+    close = NOW - days + (-MIN if beyond else MIN)
+    last = close.replace(second=0) - MIN
+    rig = build(both(T0 - timedelta(hours=2), 240))
+    rig.store.upsert(BINANCE.id, Timeframe.M1, flat(last, 1))
+    with caplog.at_level("WARNING"):
+        report = rig.feeds[BINANCE.key].poll(NOW)
+    hour_back = NOW.replace(second=0) - timedelta(hours=1)
+    assert report.since == (hour_back if beyond else last - MIN)  # MIN: the overlap of two
+    assert rig.exchanges[BINANCE.key].requests[0][1] == report.since
+    assert ("`swellchart-data backfill BTCUSDT@binance-spot`" in caplog.text) is beyond

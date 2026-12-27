@@ -22,6 +22,7 @@ from tests.account_figure_fakes import worked_positions
 from tests.conftest import ADMIN_ID, TRADER_ID, MemoryUserSettingsStore
 from tests.copilot_fakes import NOW, World, connect_account, copilot_world, iso
 from tests.data_fakes import BINANCE, CME_BTC, MemoryCandleStore, minute_bars
+from tests.gap_read_fakes import MemoryGapReader
 from tests.plan_fakes import THRUST_AS_OF, thrust_draft
 
 KEY = BINANCE.key
@@ -120,6 +121,30 @@ def test_gaps_default_to_unfilled(world: World) -> None:
     assert [g["id"] for g in got["gaps"]] == [4400]
     got = run(world, "list_gaps", {"instrument": KEY, "status": "unfilled"})
     assert [g["id"] for g in got["gaps"]] == [4600]
+
+
+def test_a_market_without_gap_data_says_so(world: World) -> None:
+    """Never `total: 0`, which would read as "there are no gaps"."""
+    reader = world.data.gaps
+    assert isinstance(reader, MemoryGapReader)
+    reader.observations = []  # the fake does not filter them by instrument
+    for name in ("list_gaps", "get_gap_stats"):
+        for key in ("ES@cme-continuous", "BTCUSD@bitstamp-spot"):  # nothing computed; hidden
+            assert error(world, name, {"instrument": key}) == "no data for this market yet"
+
+
+def test_a_computed_market_without_a_matching_gap_says_zero(world: World) -> None:
+    reader = world.data.gaps
+    assert isinstance(reader, MemoryGapReader)
+    reader.rows, reader.observations = [], []
+    es = next(i for i in world.data.market.instruments() if i.key == "ES@cme-continuous")
+    reader.marks = {es.id: NOW}
+    assert run(world, "list_gaps", {"instrument": es.key})["total"] == 0
+    assert run(world, "get_gap_stats", {"instrument": es.key})["groups"] == []
+
+
+def test_the_gap_tool_names_no_market_that_may_be_hidden() -> None:
+    assert "ETH" not in json.dumps(TOOL_PARAMS)
 
 
 def test_gap_stats_give_times_in_words(world: World) -> None:

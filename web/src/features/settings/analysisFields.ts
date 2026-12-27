@@ -483,7 +483,7 @@ export const ANALYSIS_PAGES: FormPage[] = [
           {
             path: 'data.cme_products',
             label: 'Active products',
-            help: 'CME roots that are polled and backfilled: BTC, ES, NQ, GC, CL. Each costs money at Databento. Applies when the worker restarts.',
+            help: 'CME roots that are polled and backfilled: BTC, ES, NQ, GC, CL, ETH. Each costs money at Databento. Applies when the worker restarts.',
             kind: 'textList',
             upper: true,
           },
@@ -720,6 +720,19 @@ export const ANALYSIS_PAGES: FormPage[] = [
             kind: 'percent',
             gt: 1,
             le: 5,
+          },
+        ],
+      },
+      {
+        title: 'Total crypto market cap',
+        description:
+          'Samples of a public source, not traded prices. Nothing in the analysis reads them.',
+        fields: [
+          {
+            path: 'context.market_cap_enabled',
+            label: 'Collect every 5 minutes',
+            help: 'From CoinMarketCap, with CoinLore kept as a spare.',
+            kind: 'toggle',
           },
         ],
       },

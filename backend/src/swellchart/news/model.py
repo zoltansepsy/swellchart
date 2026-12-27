@@ -6,7 +6,14 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
+from swellchart.domain import (
+    ContextSourceError,
+    NewsAbout,
+    NewsHeldBack,
+    NewsKind,
+    NewsSource,
+    NewsTopic,
+)
 
 # The topics that can put a mark on the chart.
 IMPORTANT = (NewsTopic.HACK_OUTAGE, NewsTopic.ETF, NewsTopic.REGULATION, NewsTopic.MACRO)
@@ -44,6 +51,36 @@ class NewRow:
 
 
 @dataclass(frozen=True, slots=True)
+class PushedItem:
+    """An item of `tree` that is about to be stored; the store gives it its version."""
+
+    key: str
+    kind: NewsKind
+    # A post's handle, from its link. Of another item, what Tree called it, where the name shown
+    # needs it (`news.sources.name_of`).
+    author: str | None
+    title: str
+    link: str | None
+    published_at: datetime | None
+    relayed_at: datetime | None
+    received_at: datetime
+    seen_after: datetime | None
+    live: bool
+    held_back: NewsHeldBack | None
+    labels: Labels  # no subject when held back
+    note: str | None = None  # stored as the summary: "Quotes a post by @x"
+    repeats: str | None = None  # the key of the item Tree says this one repeats
+
+    @property
+    def listed_at(self) -> datetime:
+        """Its place in lists: when it arrived if live, else the source's own time."""
+        if self.live:
+            return self.received_at
+        own = self.published_at or self.relayed_at or self.received_at
+        return min(own, self.received_at)
+
+
+@dataclass(frozen=True, slots=True)
 class Row:
     """A stored version of a headline (`news_headline`)."""
 
@@ -61,6 +98,7 @@ class Row:
     listed_at: datetime
     about: tuple[NewsAbout, ...]
     topic: NewsTopic
+    author: str | None = None  # `tree` only: see `PushedItem.author`
 
 
 @dataclass(frozen=True, slots=True)

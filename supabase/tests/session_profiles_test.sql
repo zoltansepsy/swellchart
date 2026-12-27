@@ -10,10 +10,12 @@ select results_eq(
     ('BTC@cme-continuous'::text, 'cme-crypto'::text),
     ('CL@cme-continuous', 'cme-energy'),
     ('ES@cme-continuous', 'cme-equity-index'),
+    ('ETH@cme-continuous', 'cme-crypto'),
     ('GC@cme-continuous', 'cme-metals'),
     ('MBT@cme-continuous', 'cme-crypto'),
+    ('MET@cme-continuous', 'cme-crypto'),
     ('NQ@cme-continuous', 'cme-equity-index')$$,
-  'the six CME continuous series are linked to their session profiles'
+  'the eight CME continuous series are linked to their session profiles'
 );
 
 select is((select count(*) from session_window), 32::bigint, 'there are 32 weekly windows');

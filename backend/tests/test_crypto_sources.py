@@ -40,7 +40,12 @@ def source(page_limit: int = 1000, **kwargs: object) -> CryptoSource:
 
 def test_source_facts() -> None:
     by_key = {s.key: s for s in CRYPTO_SOURCES}
-    assert list(by_key) == [BITSTAMP.key, BINANCE.key, BYBIT.key]
+    ether = ["ETHUSDT@binance-spot", "ETHUSDT@bybit-perp"]
+    assert list(by_key) == [BITSTAMP.key, BINANCE.key, BYBIT.key, *ether]
+    assert (by_key[ether[0]].symbol, by_key[ether[1]].symbol) == ("ETH/USDT", "ETH/USDT:USDT")
+    assert by_key[ether[0]].history_start == datetime(2017, 8, 17, 4, 0, tzinfo=UTC)
+    assert by_key[ether[1]].history_start == datetime(2021, 3, 15, tzinfo=UTC)
+    assert all(by_key[k].live and by_key[k].tf is Timeframe.M1 for k in ether)
     assert by_key[BITSTAMP.key].history_start == datetime(2011, 8, 18, tzinfo=UTC)
     assert by_key[BINANCE.key].history_start == datetime(2017, 8, 17, 4, 0, tzinfo=UTC)
     assert by_key[BYBIT.key].history_start == datetime(2020, 3, 25, 10, 36, tzinfo=UTC)

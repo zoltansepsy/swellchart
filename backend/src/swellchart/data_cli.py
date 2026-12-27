@@ -13,6 +13,7 @@ hour or two):
     uv run swellchart-data gaps --help         # CME session gaps: history, sessions, status
     uv run swellchart-data news --help         # news headlines: check feeds, status, export
     uv run swellchart-data releases --help     # the US release calendar: status, read, load
+    uv run swellchart-data market-cap --help   # the total crypto market cap: backfill, status
 """
 
 from __future__ import annotations
@@ -46,13 +47,25 @@ from swellchart.data.exchanges import (
     source_for,
 )
 from swellchart.data.frame import Instrument
-from swellchart.data.perps import DEFAULT_PERP_SPECS, PerpStore, PerpSync, PostgresPerpStore
+from swellchart.data.perps import (
+    DEFAULT_PERP_SPECS,
+    NO_PERP_FACTS,
+    PerpStore,
+    PerpSync,
+    PostgresPerpStore,
+)
 from swellchart.data.service import CandleService
 from swellchart.data.store import PostgresCandleStore
 from swellchart.data.timeframes import DURATION, bucket_start
 from swellchart.domain import Timeframe
 from swellchart.env import get_env
 from swellchart.gaps.cli import GapsCliDeps, add_gaps_parser, default_gaps_deps, run_gaps
+from swellchart.market_cap.cli import (
+    MarketCapCliDeps,
+    add_market_cap_parser,
+    default_market_cap_deps,
+    run_market_cap,
+)
 from swellchart.news.cli import NewsCliDeps, add_news_parser, default_news_deps, run_news
 from swellchart.releases.cli import (
     ReleasesCliDeps,
@@ -159,6 +172,16 @@ def cmd_check(deps: CliDeps, args: argparse.Namespace) -> int:
 
 
 def cmd_backfill(deps: CliDeps, args: argparse.Namespace) -> int:
+    end = args.end
+    if end is not None and not args.any_end and end != bucket_start(end, Timeframe.W1):
+        print(
+            "swellchart-data: --end must be a Monday 00:00 UTC: an archive run after a stop inside "
+            "a week deletes that week's first minutes, and its 1w bar stays built from a part of "
+            "it (--any-end to do it anyway)",
+            file=sys.stderr,
+        )
+        return 2
+    failed = False
     now = deps.clock()
     settings = deps.settings()
     service = CandleService(deps.candles, settings.data)
@@ -204,7 +227,12 @@ def cmd_backfill(deps: CliDeps, args: argparse.Namespace) -> int:
                 refetch=None if args.no_repair else refetch,
             )
         if source.perp:
-            sync = PerpSync(client, deps.perps, source, instrument, DEFAULT_PERP_SPECS[source.key])
+            spec = DEFAULT_PERP_SPECS.get(source.key)
+            if spec is None:
+                failed = True
+                print(NO_PERP_FACTS % source.key, file=sys.stderr)
+                continue
+            sync = PerpSync(client, deps.perps, source, instrument, spec)
             if only in (None, "funding"):
                 n = sync.funding(now, since=start)
                 print(f"{source.key}: {n} funding settlements stored")
@@ -213,7 +241,7 @@ def cmd_backfill(deps: CliDeps, args: argparse.Namespace) -> int:
                 print(
                     f"{source.key}: risk tiers {'updated' if changed else 'unchanged or refused'}"
                 )
-    return 0
+    return 1 if failed else 0
 
 
 def cmd_repair(deps: CliDeps, args: argparse.Namespace) -> int:
@@ -293,6 +321,7 @@ def main(
     gaps_deps: Callable[[], GapsCliDeps] | None = None,
     news_deps: Callable[[], NewsCliDeps] | None = None,
     releases_deps: Callable[[], ReleasesCliDeps] | None = None,
+    market_cap_deps: Callable[[], MarketCapCliDeps] | None = None,
 ) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     parser = argparse.ArgumentParser(prog="swellchart-data", description=__doc__.splitlines()[0])
@@ -304,7 +333,10 @@ def main(
     backfill = commands.add_parser("backfill", help="fetch history; resumes where it stopped")
     backfill.add_argument("keys", nargs="*", metavar="KEY")
     backfill.add_argument("--start", type=parse_when, help="default: the venue's first bar")
-    backfill.add_argument("--end", type=parse_when, help="default: now")
+    backfill.add_argument("--end", type=parse_when, help="a Monday 00:00 UTC; default: now")
+    backfill.add_argument(
+        "--any-end", action="store_true", help="take an --end inside a week (see the README)"
+    )
     backfill.add_argument("--restart", action="store_true", help="fetch from --start again")
     backfill.add_argument("--no-repair", action="store_true", help="skip the one re-fetch")
     backfill.add_argument("--only", choices=["bars", "funding", "tiers"])
@@ -321,6 +353,7 @@ def main(
     add_gaps_parser(commands, parse_when)
     add_news_parser(commands, parse_when)
     add_releases_parser(commands)
+    add_market_cap_parser(commands, parse_when)
 
     args = parser.parse_args(argv)
     if args.command == "cme":
@@ -333,6 +366,9 @@ def main(
         return run_news(args, (news_deps or default_news_deps)())
     if args.command == "releases":
         return run_releases(args, (releases_deps or default_releases_deps)())
+    if args.command == "market-cap":
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+        return run_market_cap(args, (market_cap_deps or default_market_cap_deps)())
     keys = args.keys if hasattr(args, "keys") else [args.key]
     for key in keys:
         try:

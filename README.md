@@ -79,8 +79,9 @@ traders only: admins are reset or removed with this command.
 ## Market data
 
 The worker (`uv run swellchart-worker`, needs `DATABASE_URL`) polls the exchanges' public endpoints,
-no keys: closed 1m bars of Binance BTCUSDT spot and Bybit BTCUSDT perpetual every minute, Bybit's
-mark price and current funding every minute, funding settlements hourly and risk-limit tiers daily.
+no keys: closed 1m bars of BTCUSDT and ETHUSDT (Binance spot, Bybit perpetual) every minute, and for
+the Bitcoin perpetual Bybit's mark price and current funding every minute, funding settlements hourly
+and risk-limit tiers daily.
 Bars are validated, stored and resampled; each closed (or revised) 15m to 1w bar of a watched
 instrument then runs `pipeline.run_bar_close`. Run exactly one worker replica.
 
@@ -89,7 +90,7 @@ History comes from `swellchart-data`, from a terminal with the environment's `DA
 ```sh
 cd backend
 uv run swellchart-data check              # latest bar, mark price, funding and tiers; no database
-uv run swellchart-data backfill           # Bitstamp, Binance, Bybit; resumes where it stopped
+uv run swellchart-data backfill           # every series (Bitcoin, then ether); resumes where it stopped
 uv run swellchart-data backfill BTCUSDT@binance-spot --start 2026-12-01 [--restart] [--only bars|funding|tiers]
 uv run swellchart-data repair BTCUSDT@binance-spot --start 2026-01-01   # missing minutes, older than 72 h; rebuilds the 15m-1w bars, dispatches nothing to the pipeline
 uv run swellchart-data status
@@ -99,6 +100,47 @@ Run the first full backfill once per environment (one to two hours; until the 1m
 1 to 1.5 GB of 1m bars stay in Postgres). Run the worker in a European region: Binance refuses US
 addresses (HTTP 451; set `BINANCE_API_URL=https://data-api.binance.vision` if only Binance fails) and
 Bybit reportedly does too. Check with `swellchart-data check` after deploying.
+
+### Ether spot and perpetual
+
+`ETHUSDT@binance-spot` and `ETHUSDT@bybit-perp` are candles only: no wave counts, fair value gaps,
+trade plans or alerts are made for them, and both are hidden in the app (`watched = false`). After
+the migration and a restart of the worker, the live feeds run by themselves. Load the history in
+half-year stages, always with both keys (Bybit's series starts on 2021-03-15, and until then the
+command reports it as up to date), so that the 1m bars go to the archive before the next stage.
+
+Every end is a Monday, because the archive deletes whole weeks: after a stop inside a week it would
+delete that week's first minutes, and the 1w bar would stay built from a part of the week. `backfill`
+refuses any other `--end` (`--any-end` overrides this). The archive needs `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` besides `DATABASE_URL`, and `DATABASE_URL` must be the session pooler
+(port 5432, not 6543).
+
+```sh
+cd backend
+uv run swellchart-data check ETHUSDT@binance-spot ETHUSDT@bybit-perp
+# Wait until the worker has stored its first live bars: both must show a latest bar of today.
+uv run swellchart-data status ETHUSDT@binance-spot ETHUSDT@bybit-perp
+uv run swellchart-archive status          # note "database: N MB"
+(set -e   # a failed step stops everything, the last stage included
+for end in 2018-01-01 2018-07-02 2018-12-31 2019-07-01 2019-12-30 2020-06-29 \
+  2020-12-28 2021-06-28 2021-12-27 2022-06-27 2022-12-26 2023-06-26 \
+  2023-12-25 2024-07-01 2024-12-30 2025-06-30 2025-12-29 2026-06-29; do
+  uv run swellchart-data backfill ETHUSDT@binance-spot ETHUSDT@bybit-perp --end "$end"
+  uv run swellchart-archive run --after-backfill
+  uv run swellchart-archive status
+done
+# the rest, up to now
+uv run swellchart-data backfill ETHUSDT@binance-spot ETHUSDT@bybit-perp
+uv run swellchart-archive run --after-backfill)
+uv run swellchart-data status
+uv run swellchart-archive verify
+```
+
+Stop if the database grows by more than 300 MB in one stage. In all, expect one to two hours, about
+5 million spot and 3 million perpetual minutes, 150 to 180 MB more in Postgres and 150 to 250 MB in
+the archive. If `data.hole_check_instruments` has been changed in Settings, the stored list replaces
+the default: add the two ether keys there first. `data.spike_peers` merges key by key, so the two
+ether entries apply without a change.
 
 ## Wave counts
 
@@ -209,8 +251,9 @@ Until the migration `20261225000500_news.sql` is applied, the job logs an error 
 the endpoint fails; nothing else is affected. `test_news_store_pg.py` and `test_news_tree_pg.py` need `SWELLCHART_TEST_DATABASE_URL` and empty the
 news tables.
 
-`20261227000100_news_tree.sql` makes room for one more source, `tree` (Tree News, #140). Nothing is connected yet: lists
-without a source filter, chart marks, alerts, the brief, `news export` and `news status` keep to the feeds.
+`20261227000100_news_tree.sql` makes room for one more source, `tree` (Tree News, #140). The worker connects to it only
+with `TREE_NEWS_ENABLED` ([runbook](docs/runbook.md#tree-news)); lists without a source filter, chart marks, alerts, the
+brief and `news export` keep to the feeds.
 
 ```sh
 cd backend
@@ -265,6 +308,74 @@ In production, apply `20261225000400_release_calendar.sql` and `20261225000401_m
 before deploying. Until then the context endpoints and the worker's context jobs fail.
 `test_release_store_pg.py` and `test_context_store_pg.py` need `SWELLCHART_TEST_DATABASE_URL`. No test
 calls the sites.
+
+
+## Total crypto market cap
+
+The total value of all crypto, with Bitcoin's and ether's shares of it, sampled every five minutes.
+These are samples of a source's figure, not trades: there are no candles. No alert, count, plan,
+back-test, brief or copilot tool reads them.
+
+| Source | What it is | Kept as |
+| --- | --- | --- |
+| [CoinMarketCap](https://coinmarketcap.com) | The address its web site draws its chart from: no key, **not a documented API**, so it can change or stop any day. That is why the values are stored. | The series shown. History from 2017-08-17; each sample has the source's own time. |
+| [CoinLore](https://www.coinlore.com) | A public address for the total of now, without a key | A spare series, from the day it was switched on; each sample has the time of reading. |
+
+The two differ by several percent and are never joined into one line. Wherever a series is shown, its
+source's name and link go with it. **The sources' terms are to be checked before the app is opened to
+others.** A share the source does not give (ether's in the early years) is stored as null, never 0.
+
+The worker asks CoinMarketCap for the last hour and stores what is missing, so a short break heals by
+itself; after a longer one it asks for up to seven days at once. It asks CoinLore for the total of now.
+
+Load the history once, by hand, also while the worker runs:
+
+```sh
+cd backend
+uv run swellchart-data market-cap backfill           # [--start 2017-08-17] [--end], about 500 requests
+uv run swellchart-data market-cap status             # first, last, count, missing samples per year
+```
+
+It takes one request every three seconds (about half an hour in all), goes week by week and skips a
+full week that lacks at most three samples, so running it again goes on where it stopped. A week the
+source itself has holes in is asked once in each run, and the output says how many stay missing. For
+a single hole, give a range shorter than a week around it (`--start 2027-01-13T11:00 --end
+2027-01-13T11:30`): that is asked for whatever it lacks. A row that cannot be read is skipped and
+counted. **Every jump of more than 10 % that is kept is printed with its time and values: look at
+them.** A refusal (403, 429 or a challenge page) stops it; do not work around it. About a million
+rows: some 65 MB of table and 40 MB of index.
+
+Before storing, a total outside 0.02 to 50 trillion USD or impossible shares are left out. For
+CoinMarketCap the live job and the loader follow one rule, judging a sample by both sides:
+
+- a single sample more than 10 % away from the last kept one and from the next, while those two
+  agree within 10 %, is left out;
+- so is a run of up to six samples that are all more than 50 % away from both sides, while the sides
+  agree;
+- live, the newest sample waits if it moved more than 10 %, and up to six wait if they moved more
+  than 50 %; a source's very first samples count from the first one the next two agree with.
+
+So a fall of 15 % that is back ten minutes later is kept. **A real move lasting a single sample is
+lost, and a wrong value lasting longer than these rules say is kept.** The live job also takes over
+values the source changes within the last hour, nothing older; the loader never replaces a sample.
+CoinLore gives one reading at a time, so a move of more than 10 % (and the very first reading) waits
+until three readings in a row each agree with the one before. A source that stops changing is stored
+as it says, and after an hour the route says it is not updating (`market_cap/checks.py`).
+
+Look at it with `GET /market-cap?tf=1h` (15m, 1h, 4h, 1d, 1w; weeks start Monday 00:00 UTC;
+`source=coinlore` for the spare), which answers each period's last value, lowest and highest sample
+and number of samples, the oldest sample's time, and whether it is up to date; or in the database:
+
+```sql
+select source, ts, total_usd, btc_percent, eth_percent from market_cap_sample
+  where source = 'coinmarketcap' order by ts desc limit 12;
+select * from market_cap_source;  -- the last try, the last good read and why a try failed
+```
+
+Settings › Analysis › Market context has the switch for both (`context.market_cap_enabled`, on). In
+production, apply `20261227000200_market_cap.sql`; before that the worker logs that the tables are
+missing and the route answers `unavailable`. `test_market_cap_store_pg.py` needs
+`SWELLCHART_TEST_DATABASE_URL`. No test calls a source.
 
 
 ## Telegram alerts
@@ -805,7 +916,7 @@ writes columns the migration adds.
 ## CME futures (Databento)
 
 With `DATABENTO_API_KEY` set, the worker also polls Databento's historical API every 15 minutes (at :02,
-:17, :32 and :47 UTC) for the active products (`data.cme_products`, default BTC; also ES, NQ, GC and CL;
+:17, :32 and :47 UTC) for the active products (`data.cme_products`, default BTC; also ES, ETH, NQ, GC and CL;
 `GLBX.MDP3`, `ohlcv-1m`), stores and resamples the new minutes and sends each closed 15m to 1w bar of the continuous series through the same dispatcher as the
 crypto feeds. Without a key the worker logs "CME polling off" and `swellchart-data cme` refuses to run
 (except `status`).
@@ -824,7 +935,8 @@ What is stored, from 2017-12-01 (BTC from 2017-12-17):
 - `ESZ2026@cme-future`, ...: each contract's own 1m series while it is the front month or the next one
   (`ROOT.v.0` and `ROOT.v.1`), as unwatched instruments listed in `futures_contract`.
 - MBT's front month fills the minutes BTC lacks, under the BTC contract of the same expiry, with zero
-  volume. Each filled minute is in `candle_fill`; MBT itself is never stored.
+  volume, and MET does the same for ETH (ether). Each filled minute is in `candle_fill`; MBT and MET
+  themselves are never stored, and neither can be named as a product.
 - Every data request is estimated first (`metadata.get_cost`, free) and logged in `databento_cost`.
   A backfill run refuses to start, or stops, above `data.cme_backfill_budget_usd` ($25) unless
   `--max-cost` raises it; live polls stop for the month above `data.cme_live_monthly_budget_usd` ($10).
@@ -835,11 +947,16 @@ cd backend
 uv run swellchart-data cme check                       # costs cents: tick sizes and multipliers, latest bars
 uv run swellchart-data cme check ES@cme-continuous     # the same for a named product
 uv run swellchart-data cme backfill --estimate         # free: the cost per product and in total
-uv run swellchart-data cme backfill --max-cost 60      # resumes where it stopped; one UTC week per step
-uv run swellchart-data cme backfill --max-total 40     # never above $40 over all backfill runs ever
-uv run swellchart-data cme backfill ES@cme-continuous --start 2026-01-01 [--restart]
+uv run swellchart-data cme backfill KEY --max-cost 60  # resumes where it stopped; one UTC week per step
+uv run swellchart-data cme backfill KEY --max-total 40 # never above $40 over all backfill runs ever
+uv run swellchart-data cme backfill KEY --start 2026-01-01 [--restart]   # --restart buys again
 uv run swellchart-data cme status                      # no network
 ```
+
+**Never run `cme backfill` for BTC or ES again**, and so never without a KEY once they are active: their
+histories are bought, the live poll does not move a backfill's progress, and a new run would buy every
+polled day a second time. The one exception is the gap after a restore from a backup
+([runbook](docs/runbook.md)).
 
 With no KEY, `backfill` and `check` take the active products; a named product may be inactive.
 Exit codes: 1 Databento or data failure, 2 usage or no key, 3 over the budget.
@@ -929,9 +1046,62 @@ Bitcoin's spike check reads Binance's and Bybit's minutes from Postgres. The cry
 archived before the CME history, so CME minutes older than 90 days are **not** spike-checked against the
 crypto peers. This is an accepted choice.
 
-**Another product later** (no code change, and only after the owner approved its cost): `cme check
-ES@cme-continuous`, `cme backfill ES@cme-continuous --estimate`, the same loop with that key, `gaps history`
-and `gaps fills` for it, then add `ES` to Settings › Analysis settings › Data › Active products and restart the worker.
+### Buying the ether history
+
+`ETH@cme-continuous` (with MET, which fills its gaps) needs no code change, only the owner's approval of
+its cost: about **$8.92** on 2026-12-27. The history starts on 2021-02-07 (MET's on 2021-12-05). Load the
+[ether spot and perpetual history](#ether-spot-and-perpetual) first: ether's gaps and spike check read it.
+Always name the key, never use `--restart`, and run no other backfill or deployment at the same time.
+
+1. Apply migration `20261227000400`, restart the worker and redeploy the backtest service. If Settings
+   has a stored list of "Gap markets", add `ETH` to it (without it `gaps history` skips ether). Spike
+   peers need no change: stored ones merge with the defaults key by key.
+2. In a local shell set up as for Bitcoin (step 2 above):
+
+   ```sh
+   cd backend
+   uv run swellchart-archive status                                   # note "database: N MB"
+   uv run swellchart-data cme check ETH@cme-continuous                # cents; stop on MISMATCH
+   uv run swellchart-data cme backfill ETH@cme-continuous --estimate  # free
+   ```
+
+   **Above $10: stop and ask the owner.** `cme check` must say OK for tick 0.5 and multiplier 50.
+3. Buy and store it in parts. `--max-total` counts everything backfills ever spent: $41 is Bitcoin's $14.80,
+   S&P 500's $15.85 and ether's $8.92, with about $1.50 to spare. If "spent so far" says otherwise, use it
+   plus the fresh estimate plus about $1.50, after the owner agreed.
+
+   ```sh
+   (set -e
+   for end in 2021-12-27 2022-12-26 2023-12-25 2024-12-30 2025-12-29; do
+     uv run swellchart-data cme backfill ETH@cme-continuous --end "$end" --max-cost 3 --max-total 41
+     uv run swellchart-archive run --after-backfill
+   done
+   uv run swellchart-data cme backfill ETH@cme-continuous --max-cost 3 --max-total 41
+   uv run swellchart-archive run --after-backfill)
+   ```
+
+   Loading 2021 logs "definition has tick_size 0.25": CME raised the step to 0.50 on 2021-12-06. This is
+   expected and the load goes on. Resume and exit codes are as for Bitcoin (step 4 above).
+4. The gaps:
+
+   ```sh
+   uv run swellchart-data gaps history ETH@cme-continuous --dry-run   # calendar against the data
+   uv run swellchart-data gaps history ETH@cme-continuous
+   uv run swellchart-data gaps fills ETH@cme-continuous
+   uv run swellchart-archive verify
+   ```
+
+5. **Within 3 days** of the last part (the poll catches up 3 days at most): add `ETH` to Settings ›
+   Analysis settings › Data › Active products, keeping the ones there, and restart the worker.
+6. Check `cme status` (`ETH@cme-continuous`: `feed live, data about 8 h late`), then run `gaps history`
+   and `gaps fills` once more (free). **Do not run the loop of step 3 again.**
+
+To stop paying for ether, take `ETH` out of Active products and restart the worker. The bars stay. Do
+this **before** any rollback to a version without ether: the older code refuses the stored settings as a
+whole while `ETH` is among the active products.
+
+**Another product later** (NQ, GC, CL): the same steps with its key, after the owner approved its cost.
+
 **Switching to a plan with recent data:** nothing to change; set "Longest normal delay" to 1.
 
 ## 1m archive
@@ -969,7 +1139,7 @@ month it could not finish.
 ## Session gaps (CME)
 
 The worker finds CME's session breaks and gaps after every CME poll: it rescans the last 7 days of each
-profiled series in `gaps.markets` (BTC, ES, NQ, GC, CL), stores `session_break` and `gap` rows (and a
+profiled series in `gaps.markets` (BTC, ES, NQ, GC, CL, ETH), stores `session_break` and `gap` rows (and a
 `gap` event for each new, revised or removed gap, primary or minor) and rebuilds the `1d_session`
 bars. The
 schedules (session profiles, weekly windows and CME holidays 2017 to 2027) are in the
@@ -1015,7 +1185,8 @@ loads the 14 seed levels as `source = 'seed'` rows (idempotent); the reconciliat
 with the computed BTC session gaps of the same week and works before `gaps seed` has run. The API:
 
 - `GET /gaps`: the ledger, newest first, with filters, size, age, distance from the price and, for BTC
-  CME levels, an approximate spot equivalent;
+  and ETH CME levels, an approximate spot equivalent. Without `instrument` and `id`, only the watched
+  markets, as for the statistics without `instrument`;
 - `GET /gaps/stats`: the fill statistics (`group_by`, filters, `curve=true` for the survival curve);
 - `GET /gaps/reconciliation`: the seed list against the computed gaps, each level matched, explained or
   unmatched with a reason.

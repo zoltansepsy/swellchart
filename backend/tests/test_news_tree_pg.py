@@ -17,16 +17,20 @@ from psycopg_pool import ConnectionPool
 
 from swellchart.api.gaps import get_now
 from swellchart.data_cli import main
-from swellchart.domain import NewsSource, NewsTopic
+from swellchart.domain import ContextSourceError, NewsSource, NewsTopic
 from swellchart.news.alerts import NewsAlertJob, brief_news
 from swellchart.news.cli import NewsCliDeps
 from swellchart.news.model import Labels
 from swellchart.news.sources import FEEDS
 from swellchart.news.store import PostgresNewsStore, get_news_store
+from swellchart.news.tree import parse
+from swellchart.news.tree.intake import Inbox, Writer, pushed
+from swellchart.news.tree.state import connected_since
 from tests.alert_fakes import WEB, MemoryAlertStore
 from tests.conftest import TRADER_ID, Headers
 from tests.news_fakes import NOW, Clock, all_fixtures
 from tests.test_news_store_pg import URL, _empty
+from tests.tree_fakes import article, quoting
 
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
 
@@ -187,3 +191,72 @@ def test_an_unknown_source_is_left_out(
     assert [r.source for r in store.rows(None, None)] == [NewsSource.COINDESK]
     changed = store.relabel(lambda _source, _title: Labels((), NewsTopic.OTHER), dry_run=False)
     assert {old.source for old, _ in changed} == {NewsSource.COINDESK, NewsSource.TREE}
+
+
+def test_the_start_of_the_connection_is_stored_without_items(pool: ConnectionPool) -> None:
+    """The writer keeps it where a feed keeps its ETag; a failure leaves it there."""
+    store = PostgresNewsStore(pool)
+    inbox, clock = Inbox(), Clock()
+    writer = Writer(inbox, store, clock=clock)
+    inbox.heard = NOW
+    writer.tick()
+    inbox.heard = clock.forward(minutes=1)
+    writer.tick()
+    state = store.states()[NewsSource.TREE]
+    assert (connected_since(state), state.read_at, state.error) == (NOW, NOW + MINUTE, None)
+    store.save_failure(
+        NewsSource.TREE,
+        ContextSourceError.UNREACHABLE,
+        "tree: closed",
+        at=clock(),
+        next_try_at=clock(),
+    )
+    assert connected_since(store.states()[NewsSource.TREE]) == NOW
+
+
+def test_the_links_of_the_articles(pool: ConnectionPool) -> None:
+    store = PostgresNewsStore(pool)
+    item = parse.read(article("Invented bitcoin", "https://news.example.com/a"))
+    assert isinstance(item, parse.Parsed)
+    store.save_pushed([pushed(item, received_at=NOW, seen_after=None, live=False)])
+    assert store.article_links(NOW) == ["https://news.example.com/a"]
+    assert store.article_links(NOW + MINUTE) == []
+
+
+def test_an_item_is_named_after_the_site_of_its_link(
+    api: TestClient, trader: Headers, pool: ConnectionPool
+) -> None:
+    add(pool, "tree", "article", link="https://www.coindesk.com/a")
+    found = get(api, trader, "/news?source=tree")["headlines"]
+    assert [h["name"] for h in found] == ["CoinDesk", "Tree News"]
+    assert api.get("/news?source=tree").status_code == 401  # members only
+
+
+def test_a_repeat_that_tree_marks_and_the_note_of_a_quote(pool: ConnectionPool) -> None:
+    store = PostgresNewsStore(pool)
+
+    def save(message: dict[str, Any]) -> None:
+        item = parse.read(message)
+        assert isinstance(item, parse.Parsed)
+        store.save_pushed([pushed(item, received_at=NOW, seen_after=None, live=False)])
+
+    save(article("Good morning", "https://news.example.com/a", ident="a"))
+    for n in ("b", "c"):
+        message = article(f"Bitcoin {n}", f"https://news.example.com/{n}", ident=n)
+        save(message | {"repeatOf": "a"})
+    save(article("Bitcoin d", "https://news.example.com/d", ident="d") | {"repeatOf": "b"})
+    save(quoting("Bitcoin indeed", "invented words of someone else"))
+    with pool.connection() as conn:
+        found = conn.execute(
+            "select title, held_back, summary from news_headline order by id"
+        ).fetchall()
+    assert [(title, held) for title, held, _ in found] == [
+        ("Good morning", "words"),
+        ("Bitcoin b", None),
+        ("Bitcoin c", "repeat"),
+        ("Bitcoin d", "repeat"),
+        ("Bitcoin indeed", None),
+    ]
+    assert found[-1][2] == "Quotes a post by @invented_other"
+    [shown] = [h for h in store.headlines(limit=9, sources=[NewsSource.TREE]) if h.first.author]
+    assert (shown.latest.author, shown.latest.summary) == ("WuBlockchain", found[-1][2])

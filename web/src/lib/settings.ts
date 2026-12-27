@@ -172,6 +172,8 @@ export interface ContextSettings {
   crowded_spread: number
   calm_below: number
   tense_above: number
+  /** Absent from older servers. */
+  market_cap_enabled?: boolean
 }
 
 export interface AnalysisSettings {

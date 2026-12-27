@@ -305,7 +305,7 @@ def _gap_levels(
             i
             for i in instruments
             if i.kind is InstrumentKind.CONTINUOUS
-            and spot_key_for(i, settings) is not None  # only Bitcoin has a spot series
+            and spot_key_for(i, settings) is not None  # Bitcoin and ether have a spot series
             and instrument.symbol.startswith(i.symbol)
         ]
     )

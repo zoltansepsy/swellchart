@@ -119,7 +119,7 @@
       "move_on_retrace": 0.0
     },
     "gaps": {
-      "markets": ["BTC", "ES", "NQ", "GC", "CL"],
+      "markets": ["BTC", "ES", "NQ", "GC", "CL", "ETH"],
       "min_session_gap_pct": 0.002,
       "min_maintenance_gap_pct": 0.0015,
       "min_fvg_atr_multiple": 0.25,
@@ -147,9 +147,17 @@
       "spike_peers": {
         "BTCUSDT@binance-spot": ["BTCUSDT@bybit-perp"],
         "BTCUSDT@bybit-perp": ["BTCUSDT@binance-spot"],
-        "BTC@cme-continuous": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"]
+        "ETHUSDT@binance-spot": ["ETHUSDT@bybit-perp"],
+        "ETHUSDT@bybit-perp": ["ETHUSDT@binance-spot"],
+        "BTC@cme-continuous": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"],
+        "ETH@cme-continuous": ["ETHUSDT@binance-spot", "ETHUSDT@bybit-perp"]
       },
-      "hole_check_instruments": ["BTCUSDT@binance-spot", "BTCUSDT@bybit-perp"],
+      "hole_check_instruments": [
+        "BTCUSDT@binance-spot",
+        "BTCUSDT@bybit-perp",
+        "ETHUSDT@binance-spot",
+        "ETHUSDT@bybit-perp"
+      ],
       "stale_after_bars": 2.0,
       "analysis_lookback_bars": 5000,
       "live_overlap_minutes": 2,
@@ -186,7 +194,8 @@
       "ratio_source": "binance",
       "crowded_spread": 1.5,
       "calm_below": 0.85,
-      "tense_above": 1.15
+      "tense_above": 1.15,
+      "market_cap_enabled": true
     }
   }
 }
