@@ -58,6 +58,7 @@ export function PhoneFacts({
         {latest ? (
           <p className="flex items-baseline gap-2 whitespace-nowrap">
             <LivePrice
+              flush
               value={latest.bar.close}
               decimals={decimals}
               className={cn(

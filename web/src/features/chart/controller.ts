@@ -473,6 +473,8 @@ export class ChartController {
   setPhoneScale(wanted: readonly (number | null)[] | null) {
     if (this.destroyed) return
     this.phoneScale = wanted !== null
+    // In the low panes of a phone the top number of a scale was cut in half.
+    this.chart.applyOptions({ rightPriceScale: { entireTextOnly: this.phoneScale } })
     this.appliedTop = -1
     this.candles.applyOptions({
       autoscaleInfoProvider:

@@ -172,7 +172,11 @@ const meta = preview.meta({
 })
 
 export const Crowded = meta.story({ render: () => screen() })
-export const Landscape = meta.story({ render: () => screen({ landscape: true }) })
+export const Landscape = meta.story({
+  // Its one line is cut at a portrait width, where this layout never shows.
+  tags: ['desktop-only'],
+  render: () => screen({ landscape: true }),
+})
 export const Loading = meta.story({
   render: () => screen({ candles: candlesState([], { status: 'pending' }) }),
 })
