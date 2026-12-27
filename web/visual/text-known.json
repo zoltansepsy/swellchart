@@ -769,7 +769,6 @@
   "chart-dense--hedge@768 R3: «7%»": 1,
   "chart-dense--hedge@768 R3: «87,319.78»": 1,
 
-  "chart-dense--huge-prices@1280 R1: «CME gap 3 Oct, ≈1,876,251.58, 63% filled» × «Relative likelihood among current counts»": 1,
   "chart-dense--huge-prices@1280 R1: «CME gap 31 May, ≈1,602,752.11, 14% filled» × «Conflict with 4h»": 1,
   "chart-dense--huge-prices@1280 R1: «Count 2» × «Log»": 1,
   "chart-dense--huge-prices@1280 R2: «13 Sept»": 1,
@@ -840,11 +839,6 @@
   "chart-dense--huge-prices@1440-zoomed-out R3: «5»": 1,
   "chart-dense--huge-prices@1440-zoomed-out R3: «7%»": 1,
 
-  "chart-dense--huge-prices@1920 R1: «1» × «CME gap 3 Oct, ≈1,876,251.58, 63% filled»": 1,
-  "chart-dense--huge-prices@1920 R1: «24%» × «CME gap 3 Oct, ≈1,876,251.58, 63% filled»": 1,
-  "chart-dense--huge-prices@1920 R1: «2» × «CME gap 3 Oct, ≈1,876,251.58, 63% filled»": 1,
-  "chart-dense--huge-prices@1920 R1: «35%» × «CME gap 3 Oct, ≈1,876,251.58, 63% filled»": 1,
-  "chart-dense--huge-prices@1920 R1: «3» × «CME gap 3 Oct, ≈1,876,251.58, 63% filled»": 1,
   "chart-dense--huge-prices@1920 R1: «CME gap 31 May, ≈1,602,752.11, 14% filled» × «Crowded long · Tense»": 1,
   "chart-dense--huge-prices@1920 R1: «CME gap 31 May, ≈1,602,752.11, 14% filled» × «Trend filter: up (4 of 4) · size limit 62%»": 1,
   "chart-dense--huge-prices@1920 R2: «13 Jun»": 1,
@@ -852,8 +846,12 @@
   "chart-dense--huge-prices@1920 R3: «1,234,567.89»": 1,
   "chart-dense--huge-prices@1920 R3: «10%»": 1,
   "chart-dense--huge-prices@1920 R3: «16%»": 1,
+  "chart-dense--huge-prices@1920 R3: «1»": 1,
   "chart-dense--huge-prices@1920 R3: «2 × 2»": 1,
-  "chart-dense--huge-prices@1920 R3: «3»": 1,
+  "chart-dense--huge-prices@1920 R3: «24%»": 1,
+  "chart-dense--huge-prices@1920 R3: «2»": 1,
+  "chart-dense--huge-prices@1920 R3: «35%»": 1,
+  "chart-dense--huge-prices@1920 R3: «3»": 2,
   "chart-dense--huge-prices@1920 R3: «4»": 1,
   "chart-dense--huge-prices@1920 R3: «5»": 1,
   "chart-dense--huge-prices@1920 R3: «7%»": 1,
@@ -896,7 +894,6 @@
   "chart-dense--huge-prices@768 R3: «5»": 1,
   "chart-dense--huge-prices@768 R3: «7%»": 1,
 
-  "chart-dense--indicators@1280 R1: «CME gap 31 May, ≈113,361.09, 14% filled» × «Relative likelihood among current counts»": 1,
   "chart-dense--indicators@1280 R2: «1.2K»": 1,
   "chart-dense--indicators@1280 R2: «13 Sept»": 1,
   "chart-dense--indicators@1280 R3: «+0.56%»": 2,
@@ -2255,14 +2252,18 @@
   "chart-whole-count--five-waves@1440 R3: «35%»": 1,
   "chart-whole-count--five-waves@1440 R3: «99,202.5»": 1,
   "chart-whole-count--five-waves@1440 R3: «−0.07%»": 2,
+
   "chart-whole-count--five-waves@390 R3: «99,202.5»": 1,
   "chart-whole-count--five-waves@390 R3: «−0.07%»": 1,
+
   "chart-whole-count--zigzag@1440 R3: «+0.07%»": 2,
   "chart-whole-count--zigzag@1440 R3: «1»": 1,
   "chart-whole-count--zigzag@1440 R3: «35%»": 1,
   "chart-whole-count--zigzag@1440 R3: «88,228.5»": 1,
+
   "chart-whole-count--zigzag@390 R3: «+0.07%»": 1,
   "chart-whole-count--zigzag@390 R3: «88,228.5»": 1,
+
   "components-progressbar--steps@1440 R3: «0%»": 1,
   "components-progressbar--steps@1440 R3: «100%»": 1,
   "components-progressbar--steps@1440 R3: «40%»": 1,
