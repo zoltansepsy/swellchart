@@ -25,6 +25,7 @@ const THEMES: Theme[] = ['dark', 'light']
 
 const SHOTS: Shot[] = [
   { story: 'chart-chartview--default', viewports: BOTH, themes: THEMES },
+  { story: 'chart-phone--crowded', viewports: ['phone'], themes: THEMES },
   { story: 'chart-chartview--all-panes', viewports: BOTH, themes: ['dark'] },
   { story: 'chart-chartview--all-panes', viewports: DESKTOP, themes: ['light'] },
   { story: 'chart-chartview--with-overlays', viewports: DESKTOP, themes: THEMES },

@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react'
 
 import { ChartView } from '@/features/chart/ChartView'
+import { NoteLines } from '@/features/chart/PhoneNotes'
 import type { CandlesState } from '@/features/chart/useCandles'
 import { CellBadges } from '@/features/mtf/CellBadges'
 import { CellSummaryLine } from '@/features/mtf/CellSummaryLine'
@@ -10,6 +11,7 @@ import { ReplayFollow } from '@/features/mtf/replay/ReplayFollow'
 import { replayLabel } from '@/features/mtf/replay/text'
 import { useReplayCandles } from '@/features/mtf/replay/useReplayCandles'
 import type { CellCounts } from '@/features/mtf/summary'
+import { countTitle } from '@/features/scenarios/format'
 import { createLiveTailStore, type LiveTailStore } from '@/features/prices/liveTail'
 import { liveSourceFor } from '@/features/prices/sources'
 import { useLiveCandles, type LiveStatus } from '@/features/prices/useLiveCandles'
@@ -77,6 +79,12 @@ export function ChartCellView({
       logScale={logScale}
       feedStale={feedStale}
       replay={replay ? { label: replayLabel(replay.time, replay.stepTf) } : undefined}
+      phoneNotes={(warnings, reading) => (
+        <NoteLines
+          count={!reading && counts?.highlighted ? countTitle(counts.highlighted) : null}
+          warnings={warnings}
+        />
+      )}
       legendExtra={[{ owner: 'cell', node: badges }]}
       overlays={
         <>

@@ -27,6 +27,8 @@ interface ChartLegendProps {
   statusOverride?: string
   /** "about 8 h": the market's data arrives that late. Not shown with `statusOverride`. */
   delay?: string | null
+  /** On a phone it stands in the Details sheet, not over the chart. */
+  sheet?: boolean
   /** Extra rows under the readout (the scenario picker); interactive. */
   children?: ReactNode
 }
@@ -43,7 +45,7 @@ const SLOT_STYLE: Record<ReadoutSlot, { label: string; className: string }> = {
   gap: { label: 'Gap', className: 'text-gap-cme' },
 }
 
-function Change({ pct }: { pct: number | null }) {
+export function Change({ pct }: { pct: number | null }) {
   if (pct === null) return <span className="price text-muted-foreground">—</span>
   const up = pct > 0
   const down = pct < 0
@@ -63,6 +65,7 @@ export function ChartLegend({
   feedStale,
   statusOverride,
   delay,
+  sheet = false,
   children,
 }: ChartLegendProps) {
   const { chart, controller, store, decimals, timeframe, readoutSlots } = useChart()
@@ -79,13 +82,14 @@ export function ChartLegend({
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = box.current
-    if (!el) return
+    // In the sheet it takes no room from the chart.
+    if (!el || sheet) return
     const measure = () => controller.setLegendBottom(el.offsetTop + el.offsetHeight)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [controller, inset])
+  }, [controller, inset, sheet])
 
   // The legend never reaches under the price axis: its room is the chart minus the axis as wide
   // as it really is (axis tags such as "Inv 92,506.51" widen it), kept current on every render.
@@ -137,8 +141,12 @@ export function ChartLegend({
     <div
       ref={box}
       data-testid="chart-legend"
-      className="pointer-events-none absolute left-2 z-10"
-      style={{ top: 8 + inset, maxWidth: `calc(100% - ${Math.max(axisWidth, 64) + 16}px)` }}
+      className={sheet ? 'px-2 pb-4' : 'pointer-events-none absolute left-2 z-10'}
+      style={
+        sheet
+          ? undefined
+          : { top: 8 + inset, maxWidth: `calc(100% - ${Math.max(axisWidth, 64) + 16}px)` }
+      }
     >
       <div className="inline-flex max-w-full flex-col gap-0.5 rounded-md bg-chart-background/85 px-2 py-1 text-xs">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

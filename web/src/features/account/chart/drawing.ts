@@ -217,7 +217,7 @@ export function parsePositionHit(id: unknown): PositionHit | null {
 }
 
 /** What closing `qty` at `price` would make, before fees; null when the coin is not dollars. */
-function result(p: ChartPosition, qty: number, price: number): string | null {
+export function result(p: ChartPosition, qty: number, price: number): string | null {
   if (p.settle_coin !== 'USDT' && p.settle_coin !== 'USDC') return null
   const move = p.side === 'long' ? price - p.entry_price : p.entry_price - price
   return signedText(move * qty, p.settle_coin)
