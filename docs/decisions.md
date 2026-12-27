@@ -21,6 +21,14 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A phone's two lines name the market in the fewest words that tell it apart** ("Ether spot", "Ether
   perp"); Bitcoin stays "BTCUSDT".
 
+## 2026-12-27 · Alert links open what they name (#142)
+
+- **`/gaps?gap=`, `/scenarios?scenario=` and `/chart?instrument=` are read,** as `/plans?plan=` already was:
+  the app switches to the item's market (a wave count also to its timeframe, a fair value gap to its own)
+  and opens the item. A market alert keeps the timeframe, since the link names none.
+- **A gap or count that no longer exists** is opened all the same, and its details say so. A market that is
+  no longer watched is said in the chart's status line, and the chart stays where it was.
+
 ## 2026-12-27 · Sudden moves: found from stored candles, shown with what was published (#140)
 
 - **Closed one-minute candles, no second price connection:** a move is seen some seconds after the minute closes, which
