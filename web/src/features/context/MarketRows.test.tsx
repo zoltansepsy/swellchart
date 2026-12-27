@@ -36,6 +36,12 @@ describe('market rows', () => {
     expect(row('Expected swings')).toHaveTextContent('51.3')
   })
 
+  it('name the unit of each reading', () => {
+    show(quietMarketContext)
+    expect(row('Long to short accounts')).toHaveTextContent('1.24 long per short')
+    expect(row('Expected swings')).toHaveTextContent('51.3 % a year')
+  })
+
   it('keep what is counted behind one button', async () => {
     show(quietMarketContext)
     expect(screen.queryByText(/counts accounts/)).toBeNull()

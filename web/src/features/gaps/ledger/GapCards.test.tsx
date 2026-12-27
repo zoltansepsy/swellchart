@@ -40,6 +40,21 @@ describe('GapCards', () => {
     expect(second).toHaveAccessibleDescription(/80,000/)
   })
 
+  /** The figure's value under a name. */
+  const figure = (name: string) => screen.getByText(name, { selector: 'dt' }).nextElementSibling
+
+  it('puts the spot price under "Fills at, spot" and the CME price nowhere near it', () => {
+    show([fixtureGap()])
+    expect(figure('Fills at, spot')).toHaveTextContent('≈ 95,980')
+    expect(screen.queryByText('Fills at, CME', { selector: 'dt' })).toBeNull()
+  })
+
+  it('puts the CME price under "Fills at, CME" where there is no spot price', () => {
+    show([fixtureGap({ spot_equivalent: null })])
+    expect(figure('Fills at, CME')).toHaveTextContent('96,150')
+    expect(screen.queryByText('Fills at, spot', { selector: 'dt' })).toBeNull()
+  })
+
   it('does not call an untracked gap open', () => {
     show([fixtureGap({ tracked: false, age_seconds: 30 * 86_400 })])
     expect(screen.getByText(/Appeared 30 days ago\./)).toBeInTheDocument()

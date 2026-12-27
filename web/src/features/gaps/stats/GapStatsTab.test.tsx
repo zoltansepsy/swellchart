@@ -10,6 +10,7 @@ import { populationsFor, statsQuery } from '@/features/gaps/stats/model'
 import { gapMarketsFor } from '@/features/gaps/settings'
 import { ApiError } from '@/lib/api'
 import { gapStatsPath } from '@/lib/gaps'
+import { DEFAULT_VIEWPORT, setViewport } from '@/test/media'
 import { fakeApi } from '@/test/fakeApi'
 import { instruments, resetStores } from '@/test/fixtures'
 import {
@@ -26,7 +27,10 @@ import { useUi } from '@/stores/ui'
 import { normalizeStatsQuery } from '@/features/gaps/api'
 
 beforeEach(resetStores)
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  act(() => setViewport(DEFAULT_VIEWPORT))
+})
 
 // jsdom has no layout: the chart needs a width to draw.
 beforeEach(() => {
@@ -79,6 +83,18 @@ describe('GapStatsTab', () => {
       screen.getByText(/Fill-rate figures that circulate online are unverified/),
     ).toBeInTheDocument()
     expect(screen.getByText('2.1 days')).toBeInTheDocument()
+  })
+
+  it('shows every figure under its name on a phone, in cards', async () => {
+    act(() => setViewport({ width: 390, height: 844, coarse: true }))
+    renderTab()
+    await screen.findByText('Gaps followed')
+    expect(screen.queryByRole('table')).toBeNull()
+    const figure = (name: string) => screen.getByText(name, { selector: 'dt' }).nextElementSibling
+    expect(figure('Gaps followed')).toHaveTextContent('412 cases')
+    expect(figure('Filled within 24 hours')).toHaveTextContent('31%')
+    expect(figure('Filled within 24 hours')).toHaveTextContent('409 cases')
+    expect(figure('Median time to fill')).toBeInTheDocument()
   })
 
   it('draws the survival curve with an accessible title and description', async () => {
