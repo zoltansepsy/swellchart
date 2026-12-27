@@ -9,6 +9,7 @@ import { GapsScreen } from '@/features/gaps/GapsScreen'
 import { gapKeys } from '@/features/gaps/api'
 import { useLedger } from '@/features/gaps/ledger/store'
 import { ledgerQuery, DEFAULT_LEDGER } from '@/features/gaps/ledger/model'
+import { useFolds } from '@/components/foldStore'
 import { ApiError } from '@/lib/api'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
@@ -24,6 +25,7 @@ import { useUi } from '@/stores/ui'
 beforeEach(() => {
   resetStores()
   useLedger.setState(useLedger.getInitialState(), true)
+  useFolds.setState(useFolds.getInitialState(), true)
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -155,6 +157,61 @@ describe('GapsScreen ledger', () => {
       await screen.findByText(
         /the CME price\)\. Bitcoin: as of 1 Dec \d\d:02, as its data arrives about 8 h late\./,
       ),
+    ).toBeInTheDocument()
+  })
+
+  const LATE = ['BTC', 'ES', 'NQ', 'GC', 'CL'].map((s) => `${s}@cme-continuous`)
+  const priced = (c: QueryClient, late: string[], at: (i: number) => string) => {
+    seedGapQueries(c)
+    c.setQueryData(queryKeys.instruments, withDelay(late))
+    c.setQueryData<GapPage>(gapKeys.list(ledgerQuery(DEFAULT_LEDGER, false)), (page) => ({
+      ...page!,
+      prices: LATE.map((instrument, i) => ({
+        instrument,
+        price: 100,
+        price_at: at(i),
+        basis: null,
+      })),
+    }))
+  }
+
+  it('says late data once for markets with the same time and delay', async () => {
+    renderScreen((c) => priced(c, LATE, () => '2026-12-01T02:02:00Z'))
+    const line = await screen.findByText(/measured from the last 1-minute price/)
+    expect(line).toHaveTextContent(
+      /Bitcoin, S&P 500, Nasdaq, Gold and Oil: as of 1 Dec \d\d:02, as their data arrives about 8 h late\./,
+    )
+    expect(line.textContent?.match(/data arrives/g)).toHaveLength(1)
+  })
+
+  it('gives the time of the price, not of the request, when no data is late', async () => {
+    renderScreen((c) => priced(c, [], () => '2026-12-01T02:07:00Z'))
+    const line = await screen.findByText(/measured from the last 1-minute price/)
+    expect(line).toHaveTextContent(/the CME price\), as of 1 Dec \d\d:07\.$/)
+  })
+
+  it('gives each market its own price time when only some are late', async () => {
+    renderScreen((c) =>
+      priced(c, [LATE[0]!], (i) => (i === 0 ? '2026-12-01T02:02:00Z' : '2026-12-01T10:02:00Z')),
+    )
+    const line = await screen.findByText(/measured from the last 1-minute price/)
+    expect(line).toHaveTextContent(/Bitcoin: as of 1 Dec \d\d:02, as its data arrives/)
+    expect(line).toHaveTextContent(/S&P 500, Nasdaq, Gold and Oil: as of 1 Dec \d\d:02\./)
+  })
+
+  it('names every changed filter on the closed Filter line', async () => {
+    act(() => setViewport({ width: 390, height: 844, coarse: true }))
+    useFolds.setState({ 'gap-filters': false })
+    useLedger.setState({ market: 'BTC@cme-continuous', minor: true })
+    renderScreen((c) =>
+      seedGapQueries(c, {
+        filters: { ...DEFAULT_LEDGER, market: 'BTC@cme-continuous', minor: true },
+      }),
+    )
+    expect(
+      await screen.findByRole('button', {
+        name: /Filter.*CME gaps, open, Bitcoin, minor gaps shown/,
+      }),
     ).toBeInTheDocument()
   })
 

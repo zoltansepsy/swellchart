@@ -23,6 +23,7 @@ import {
   sortGaps,
   type LedgerFilters,
   listFit,
+  marketOptions,
 } from '@/features/gaps/ledger/model'
 import { useElementWidth } from '@/features/gaps/stats/useElementWidth'
 import { useLedger } from '@/features/gaps/ledger/store'
@@ -35,27 +36,52 @@ import { useUi } from '@/stores/ui'
 
 const NUMBER = new Intl.NumberFormat('en-US')
 
+const NAMES = new Intl.ListFormat('en-GB')
+
 /**
- * What "Away from price" is measured from, and when. A market with late data is named with its own
- * price time, as the request's time would not say it.
+ * What "Away from price" is measured from, and as of when: the time of each market's price, not of
+ * the request. Markets with the same time and the same delay share one sentence.
  */
 function distancesFrom(page: GapPage, instruments: Instrument[]): string {
-  const late = page.prices.flatMap((p) => {
+  const groups = new Map<string, { names: string[]; at: string; delay: string | null }>()
+  for (const p of page.prices) {
     const market = instruments.find((i) => i.key === p.instrument)
-    const delay = market && delayText(market)
-    return delay
-      ? [
-          `${plainName(marketLabel(p.instrument, instruments).symbol)}: as of ` +
-            `${formatClock(p.price_at)}, as its data arrives ${delay} late.`,
-        ]
-      : []
-  })
+    const delay = (market && delayText(market)) || null
+    const at = formatClock(p.price_at)
+    const { symbol, venue } = marketLabel(p.instrument, instruments)
+    const name = plainName(symbol) + (venue && venue !== 'CME' ? ` (${venue})` : '')
+    const group = groups.get(`${at} ${delay}`)
+    if (group) group.names.push(name)
+    else groups.set(`${at} ${delay}`, { names: [name], at, delay })
+  }
   const from =
     `${label('away')} is measured from the last 1-minute price of the gap's own market ` +
     '(for a CME gap the CME price)'
-  return late.length === 0
-    ? `${from}, as of ${formatClock(page.as_of)}.`
-    : [`${from}.`, ...late].join(' ')
+  const [first, ...rest] = [...groups.values()]
+  if (!first) return `${from}.`
+  if (rest.length === 0 && !first.delay) return `${from}, as of ${first.at}.`
+  const sentences = [first, ...rest].map(({ names, at, delay }) => {
+    const late = delay
+      ? `, as ${names.length > 1 ? 'their' : 'its'} data arrives ${delay} late`
+      : ''
+    return `${NAMES.format(names)}: as of ${at}${late}.`
+  })
+  return [`${from}.`, ...sentences].join(' ')
+}
+
+/** What the filters are, for the closed "Filter" line: every one that is not at its default. */
+function filterSummary(
+  f: LedgerFilters,
+  markets: { value: string; label: string }[],
+  showMinor: boolean,
+): string {
+  const parts = [f.kind === 'cme' ? 'CME gaps' : 'Fair value gaps', f.status as string]
+  if (f.market !== 'all') parts.push(markets.find((m) => m.value === f.market)?.label ?? f.market)
+  if (f.kind === 'cme' && f.minor !== null && f.minor !== showMinor) {
+    parts.push(f.minor ? 'minor gaps shown' : 'minor gaps hidden')
+  }
+  if (f.kind === 'fvg' && f.fvgTf !== 'all') parts.push(`${f.fvgTf} candles`)
+  return parts.join(', ')
 }
 
 /** One line on what the list is, with the term's hint. */
@@ -171,7 +197,7 @@ export function GapLedger({ variant }: { variant: 'screen' | 'drawer' }) {
         <Fold
           id="gap-filters"
           title="Filter"
-          summary={`${kind === 'cme' ? 'CME gaps' : 'Fair value gaps'}, ${effective.status}`}
+          summary={filterSummary(effective, marketOptions(kind, markets, instruments), showMinor)}
           pro="open"
           className="border-t-0"
         >
