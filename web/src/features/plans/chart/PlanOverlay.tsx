@@ -34,6 +34,13 @@ const TERMS_OF: Partial<Record<string, TermKey>> = {
   liq: 'liquidation',
 }
 
+/** Opens the plan's details again. */
+function reopen() {
+  const { selection, select } = useUi.getState()
+  // The same object, so the chart does not scroll again.
+  if (selection) select(selection)
+}
+
 /**
  * Draws one plan and wires its names, card, click and reveal. A new `revealKey` scrolls the chart
  * to the bar the plan was made at, once; null never scrolls.
@@ -77,6 +84,7 @@ export function PlanOverlay({
         const term = TERMS_OF[hit.part] ?? 'target'
         return name ? { name, term, lines } : null
       },
+      select: reopen,
       list: () => [
         ...drawing.levels,
         ...drawing.bands
@@ -154,10 +162,7 @@ export function PlanOverlay({
         primitive.hitTest(x, y, reach) as TouchHit | null,
       ]),
     onClick: (id) => {
-      if (parsePlanHit(id)?.planId !== plan.id) return
-      const { selection, select } = useUi.getState()
-      // The same object, so the chart does not scroll again.
-      if (selection) select(selection)
+      if (parsePlanHit(id)?.planId === plan.id) reopen()
     },
   })
 

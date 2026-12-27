@@ -78,8 +78,15 @@ interface ClickTarget {
   onClick: (id: string | null, point: ClickPoint | undefined) => void
 }
 
-/** Told of every click or tap: the mark it was on, whoever takes it, and where. */
-type ClickWatch = (id: string | null, point: ClickPoint | undefined) => void
+/**
+ * Told of every click or tap: the mark it was on and where. A click has reached its target by then.
+ * A tap (`touch`) is told before: a watch that answers true keeps it, and no target reacts to it.
+ */
+type ClickWatch = (
+  id: string | null,
+  point: ClickPoint | undefined,
+  touch: boolean,
+) => boolean | void
 
 interface ChartClicks {
   targets: Set<ClickTarget>
@@ -116,7 +123,7 @@ function listen(chart: IChartApi, hovered: () => string | undefined): ChartClick
       const id: unknown = param.hoveredInfo?.objectId ?? param.hoveredObjectId ?? hovered()
       const named = typeof id === 'string' ? id : null
       for (const t of all) t.onClick(named, point)
-      for (const watch of [...watches]) watch(named, point)
+      for (const watch of [...watches]) watch(named, point, false)
       return
     }
     // Only the first pane has overlays.
@@ -126,8 +133,10 @@ function listen(chart: IChartApi, hovered: () => string | undefined): ChartClick
         : []
     const hit = nearest(hits)
     const winner = hit ? all[hits.indexOf(hit)] : undefined
-    for (const t of all) t.onClick(t === winner ? hit!.externalId : null, point)
-    for (const watch of [...watches]) watch(hit?.externalId ?? null, point)
+    let kept = false
+    for (const watch of [...watches])
+      kept = watch(hit?.externalId ?? null, point, true) === true || kept
+    for (const t of all) t.onClick(!kept && t === winner ? hit!.externalId : null, point)
   }
   element.addEventListener('pointerdown', onDown, true)
   chart.subscribeClick(onClick)
@@ -177,7 +186,7 @@ export function useClickTarget({ order, touchHit, onClick }: ClickTarget) {
   }, [chart, store, order])
 }
 
-/** Hears of every click and tap on the chart, after the targets have. */
+/** Hears of every click and tap on the chart (see `ClickWatch`). */
 export function useClickWatch(watch: ClickWatch) {
   const { chart, store } = useChart()
   const latest = useRef(watch)
@@ -186,7 +195,7 @@ export function useClickWatch(watch: ClickWatch) {
   })
   useEffect(() => {
     const clicks = clicksOf(chart, () => store.getState().hovered?.id)
-    const own: ClickWatch = (id, point) => latest.current(id, point)
+    const own: ClickWatch = (id, point, touch) => latest.current(id, point, touch)
     clicks.watches.add(own)
     return () => {
       clicks.watches.delete(own)

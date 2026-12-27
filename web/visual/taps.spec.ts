@@ -48,6 +48,11 @@ async function tap(page: Page, { x, y }: { x: number; y: number }) {
   await page.touchscreen.tap(x, y)
 }
 
+/** On a phone a tap shows the card first; its "Details" opens them. */
+async function details(page: Page) {
+  await page.getByTestId('chart-hint').getByRole('button', { name: 'Details' }).click()
+}
+
 /** Playwright's touchscreen only taps: a hold, a drag and a pinch go through the protocol. */
 async function fingers(page: Page) {
   const cdp = await page.context().newCDPSession(page)
@@ -66,10 +71,12 @@ test("a tap near a plan's line or a gap's band opens its details", async ({ page
   await expect(opened).toHaveText('closed')
   // Not on the line: a finger is given more room than a pointer.
   await tap(page, { x: entry.x, y: entry.y + 10 })
+  await details(page)
   await expect(opened).toHaveText('plan:101')
   await opened.click()
   await expect(opened).toHaveText('closed')
   await tap(page, await at(page, 'gap'))
+  await details(page)
   await expect(opened).toHaveText('gap:7')
 })
 
@@ -78,6 +85,7 @@ test('a tap on a wave label selects its count', async ({ page }) => {
   const opened = page.getByTestId('opened')
   const opens = await page.evaluate(() => window.__tapData!.label!.opens!)
   await tap(page, await at(page, 'label'))
+  await details(page)
   await expect(opened).toHaveText(opens)
 })
 
@@ -95,6 +103,7 @@ test('of two shapes under a finger one reacts, and it takes the card of the othe
   await card.getByRole('button', { name: 'Close' }).click()
   // The plan's entry line over a gap band: the line is first.
   await tap(page, await at(page, 'entry'))
+  await details(page)
   await expect(opened).toHaveText('plan:101')
   await expect(card).toHaveCount(0)
   await opened.click()
@@ -118,6 +127,7 @@ test('after a long press on a shape, taps still go by where they are', async ({ 
   await tap(page, await at(page, 'empty'))
   await expect(opened).toHaveText('closed')
   await tap(page, await at(page, 'gap'))
+  await details(page)
   await expect(opened).toHaveText('gap:7')
 })
 
@@ -132,6 +142,7 @@ test('the tap that removes a long press’s crosshair opens nothing', async ({ p
   await tap(page, gap)
   await expect(opened).toHaveText('closed')
   await tap(page, gap)
+  await details(page)
   await expect(opened).toHaveText('gap:7')
 })
 
@@ -147,6 +158,7 @@ test('after a long press on the volume pane, the first tap on a line opens it', 
   await touch('touchEnd')
   // The crosshair stays up: the library removes it only for a tap in the pane of the long press.
   await tap(page, entry)
+  await details(page)
   await expect(opened).toHaveText('plan:101')
 })
 
@@ -157,6 +169,7 @@ test('a finger reaches a shape while a resting mouse shows a crosshair', async (
   const entry = await at(page, 'entry')
   await page.mouse.move(empty.x, empty.y)
   await tap(page, entry)
+  await details(page)
   await expect(opened).toHaveText('plan:101')
 })
 
@@ -185,5 +198,6 @@ test('a drag or a pinch opens nothing', async ({ page }) => {
   await expect(opened).toHaveText('closed')
   // And a tap still reaches: the view has moved, the shapes with it.
   await tap(page, await at(page, 'gap'))
+  await details(page)
   await expect(opened).toHaveText('gap:7')
 })

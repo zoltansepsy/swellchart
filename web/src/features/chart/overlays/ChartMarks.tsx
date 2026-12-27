@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { useStore } from 'zustand'
 
+import { useLayout } from '@/app/layout'
 import { CLICK_ORDER, useClickTarget, useClickWatch } from '@/features/chart/clickTarget'
 import { findMark, type MarkSource } from '@/features/chart/overlays/marks'
 import { useChart, useCloseOnPan, useRegistry } from '@/features/chart/overlays/hooks'
@@ -76,9 +77,15 @@ export function ChartMarks() {
       null,
     onClick: () => {},
   })
-  useClickWatch((id, point) => {
+  // On a phone a tap shows the card first, for every mark; its "Details" then opens the rest. With
+  // a mouse a mark that opens details does so at once.
+  const phone = useLayout().mode === 'phone'
+  useClickWatch((id, point, touch) => {
     const found = id ? cardFor(id) : null
-    setPinned(id && point && found && !found.source.opens?.(id) ? { id, ...point } : null)
+    const first = touch && phone
+    const pin = id && point && found && (first || !found.source.opens?.(id))
+    setPinned(pin ? { id, ...point } : null)
+    return Boolean(pin && first)
   })
 
   const dropped = useSyncExternalStore(controller.labels.subscribe, () => controller.labels.dropped)

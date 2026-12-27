@@ -8,6 +8,7 @@ import type { MarkSource } from '@/features/chart/overlays/marks'
 import { fixtureBars } from '@/test/candles'
 import { resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
+import { setViewport } from '@/test/media'
 import { realChart, stubCanvas } from '@/test/realChart'
 
 beforeAll(async () => {
@@ -56,8 +57,44 @@ function mount(source = gap) {
     act(() => chart.store.setState({ hovered: id === null ? null : { id, x: 50, y: 60 } }))
   const click = (id: string) =>
     act(() => handlers.forEach((h) => h({ point: { x: 5, y: 5 }, hoveredObjectId: id } as never)))
-  return { chart, hover, click }
+  const clickAt = (point: { x: number; y: number }) =>
+    act(() => handlers.forEach((h) => h({ point } as never)))
+  return { chart, hover, click, clickAt }
 }
+
+describe('a tap on a phone', () => {
+  /** A finger on a level with details of its own, drawn by the real layout. */
+  async function tap() {
+    setViewport({ width: 360, height: 780, coarse: true })
+    const select = vi.fn()
+    const made = mount({ ...gap, opens: () => true, select })
+    const { controller } = made.chart
+    const price = controller.lastClose!
+    controller.labels.setLevels('gaps', [
+      { id: 'gap:1', kind: 'gap', price, text: 'Gap', short: 'Gap', tone: 'gap-cme', rank: 12 },
+    ])
+    await act(async () => {})
+    controller.labels.updateAllViews()
+    const y = controller.candles.priceToCoordinate(price)!
+    const x = controller.chart.timeScale().width() - 12
+    const press = new MouseEvent('pointerdown', { bubbles: true })
+    Object.defineProperty(press, 'pointerType', { value: 'touch' })
+    act(() => void controller.chart.chartElement().dispatchEvent(press))
+    made.clickAt({ x, y })
+    return select
+  }
+
+  it('shows the card first, and the details only from "Details"', async () => {
+    const select = await tap()
+    const card = await screen.findByTestId('chart-hint')
+    expect(card).toHaveTextContent('CME gap 17 Dec')
+    expect(select).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(select).toHaveBeenCalledWith('gap:1')
+    expect(screen.queryByTestId('chart-hint')).toBeNull()
+    setViewport({ width: 1280, height: 800, coarse: false })
+  })
+})
 
 describe('ChartMarks', () => {
   it('opens the card of the mark the pointer rests on, and closes it when it leaves', async () => {

@@ -139,7 +139,17 @@ export default function ChartHint({ at, pinned, sources, onClose }: Props) {
           {pinned && (
             <div className="flex items-center justify-end gap-2">
               {phone && (
-                <Button variant="outline" size="sm" onClick={() => setDetails(true)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    // A mark with details of its own opens those; else the card opens in full.
+                    const found = findMark(sources, at.id)
+                    if (!found?.source.opens?.(at.id)) return setDetails(true)
+                    onClose()
+                    found.source.select?.(at.id)
+                  }}
+                >
                   Details
                 </Button>
               )}
