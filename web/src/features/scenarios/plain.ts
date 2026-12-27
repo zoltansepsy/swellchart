@@ -139,6 +139,30 @@ export function targetPassed(
   return goingUp(s) ? last.price > Math.max(...zone) : last.price < Math.min(...zone)
 }
 
+/** The most extreme price from the candle at `time` (epoch seconds) on; null when not known. */
+export type ExtremeSince = (time: number, side: 'high' | 'low') => { price: number } | null
+
+/**
+ * Whether price has been at the target: the last close is past the area, or it was touched since
+ * the wave in progress began. Loaded candles that do not reach back and show no touch say no.
+ */
+export function targetReached(
+  s: Scenario,
+  zone: readonly [number, number],
+  last: LastClose | null,
+  extremeSince: ExtremeSince,
+): boolean {
+  if (ended(s)) return false
+  if (targetPassed(s, zone, last)) return true
+  const index = inProgressIndex(s)
+  const from = index === -1 ? s.waves.at(-1)?.end.ts : s.waves[index]!.start.ts
+  if (!from) return false
+  const up = goingUp(s)
+  const extreme = extremeSince(Date.parse(from) / 1000, up ? 'high' : 'low')
+  if (!extreme) return false
+  return up ? extreme.price >= Math.min(...zone) : extreme.price <= Math.max(...zone)
+}
+
 /** "Going up, wave 3 of 5" (the table of the plan, "Count sentence"). */
 export function countPhrase(s: Scenario): string {
   const now = waveNow(s)

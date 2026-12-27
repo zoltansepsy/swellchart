@@ -15,7 +15,11 @@ import {
   touchCounts,
   shortPhrase,
   targetPassed,
+  targetReached,
+  waveNow,
 } from '@/features/scenarios/plain'
+import { fixtureBars } from '@/test/candles'
+import { fixtureScenarios } from '@/test/scenarioFixtures'
 import type { Direction, Pattern, Scenario, Wave } from '@/lib/contract'
 
 /** A count of `pattern` in wave `n` (n past the last label: finished). */
@@ -379,5 +383,19 @@ describe('the rule as people speak', () => {
     expect(levelPassed(s, 100)).toBe(true)
     expect(passedWarning(s, closed(100))).toMatch(/^The last close is at this level\./)
     expect(countSentence(s, 2)).toContain('if price trades at or below 100.00.')
+  })
+})
+
+describe('targetReached', () => {
+  const none = () => null
+  it('counts a touch since the wave in progress began, not only the last close', () => {
+    const s = fixtureScenarios({ bars: fixtureBars({ count: 300, tf: '1d' }), tf: '1d' })[0]!
+    const up = s.direction === 'up'
+    const zone: [number, number] = [1000, 1100]
+    const last = { price: up ? 900 : 1200, closedAt: Date.parse(s.as_of) }
+    expect(targetReached(s, zone, last, none)).toBe(false)
+    const goesUp = (waveNow(s)!.number % 2 === 1) === up
+    expect(targetReached(s, zone, null, () => ({ price: goesUp ? 1000 : 1100 }))).toBe(true)
+    expect(targetReached(s, zone, null, () => ({ price: goesUp ? 999 : 1101 }))).toBe(false)
   })
 })
