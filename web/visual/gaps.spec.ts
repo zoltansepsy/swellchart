@@ -111,3 +111,16 @@ for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {
     }
   }
 }
+
+// A narrow tablet: the table loses the time and the fill bar, and no column is cut off.
+test('gaps-screen--ledger at 768 px, dark', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 })
+  await openStory(page, 'gaps-screen--ledger', { theme: 'dark', palette: 'standard' })
+  await table(page)
+  await settle(page)
+  const over = await page
+    .locator('[data-slot="table-container"]')
+    .evaluate((el) => el.scrollWidth - el.clientWidth)
+  expect(over).toBe(0)
+  await expect(page).toHaveScreenshot('gaps-screen--ledger-768-dark.png')
+})
