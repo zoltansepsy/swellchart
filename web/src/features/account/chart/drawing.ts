@@ -1,34 +1,21 @@
-/** The open Bybit positions as chart lines, tags, a sentence and hover texts. Pure. */
+/** The open Bybit positions as chart levels, a sentence and the texts of their cards. Pure. */
 import { signedText } from '@/features/account/format'
 import type { ChartPosition } from '@/features/account/queries'
 import { sizeText, stampText } from '@/features/account/text'
-import type { PriceTag, Tone } from '@/features/chart/overlays/types'
+import type { LevelLabel, LevelLine } from '@/features/chart/overlays/labels/types'
+import type { Tone } from '@/features/chart/overlays/types'
+import { leastLabel, positionLabel } from '@/features/help/terms'
 import { pctFrom } from '@/features/scenarios/format'
 import type { MarginMode } from '@/lib/account'
 import { formatPct, formatPrice } from '@/lib/format'
 
 export type PositionPart = 'entry' | 'stop' | 'tp' | 'liq'
 
-export interface PositionLine {
-  id: string
-  kind: PositionPart
-  price: number
-  tone: Tone
-  dash: readonly number[]
-  width: number
-  label: string
-}
-
 export interface DrawOptions {
   /** When it was read, if that is old. */
   asOf: string | null
   marginMode: MarginMode | null
   decimals: number
-}
-
-export interface PositionDrawing {
-  lines: PositionLine[]
-  tags: PriceTag[]
 }
 
 /** One line for the exits of one kind at one shown price. `qty` null: the whole position. */
@@ -57,7 +44,7 @@ export function groupExits(
 }
 
 /** Cross and portfolio margin: the liquidation price moves with the rest of the account. */
-const estimated = (mode: MarginMode | null) => mode === 'cross' || mode === 'portfolio'
+export const estimated = (mode: MarginMode | null) => mode === 'cross' || mode === 'portfolio'
 
 /** In hedge mode both sides can be open, so every label names its side. */
 const hedged = (p: ChartPosition) => p.position_idx !== 0
@@ -65,6 +52,9 @@ const hedged = (p: ChartPosition) => p.position_idx !== 0
 const noStop = (p: ChartPosition) => !p.exits.some((e) => e.kind === 'stop')
 
 const oldSuffix = (o: DrawOptions) => (o.asOf === null ? '' : ' · old')
+
+/** A level's warning, without the dot before it; nothing without one. */
+const warning = (suffix: string) => (suffix ? { warn: suffix.slice(3) } : {})
 
 /**
  * What each exit of one kind closes when the price reaches it: the ones before it (the API sends
@@ -81,38 +71,45 @@ export function closedBy(exits: readonly Exit[], qty: number): { closes: number;
   })
 }
 
-export function positionDrawing(
-  positions: readonly ChartPosition[],
-  o: DrawOptions,
-): PositionDrawing {
-  const lines: PositionLine[] = []
-  const tags: PriceTag[] = []
+// One's own before all else: a take profit too before the price and any count's or plan's level.
+const RANK: Record<PositionPart, number> = { liq: 1, stop: 2, entry: 3, tp: 3.5 }
+
+/**
+ * The levels of the open positions, for the label layout. Its `short` keeps every warning: on a
+ * phone it is all the chart says.
+ */
+export function positionLevels(positions: readonly ChartPosition[], o: DrawOptions): LevelLabel[] {
+  const levels: LevelLabel[] = []
   for (const p of positions) {
-    const id = (part: PositionPart, n: number) => `pos:${p.symbol}:${p.position_idx}:${part}${n}`
-    const side: Tone = p.side === 'long' ? 'bull' : 'bear'
-    const tone = (t: Tone): Tone => (o.asOf === null ? t : 'muted')
-    const word = hedged(p) ? `Bybit ${p.side}` : 'Bybit'
-    // The axis is as wide as its longest tag, and a phone has little to spare: in hedge mode the
-    // side takes the place of "Bybit", which the labels on the lines say.
-    const axis = hedged(p) ? (p.side === 'long' ? 'Long' : 'Short') : 'Bybit'
+    const side = hedged(p) ? p.side : undefined
+    const age = o.asOf === null ? '' : ` · as of ${stampText(o.asOf)}`
     const add = (
-      kind: PositionPart,
+      part: PositionPart,
       n: number,
       price: number,
-      color: Tone,
-      dash: readonly number[],
-      width: number,
-      label: string,
-    ) => lines.push({ id: id(kind, n), kind, price, tone: tone(color), dash, width, label })
-    const tag = (part: PositionPart, price: number, color: Tone, label: string) =>
-      tags.push({
-        id: `pos-${p.symbol}-${p.position_idx}-${part}`,
+      tone: Tone,
+      line: LevelLine,
+      text: string,
+      short: string,
+      least: string,
+      suffix: string,
+    ) =>
+      levels.push({
+        id: `pos:${p.symbol}:${p.position_idx}:${part}${n}`,
+        kind: 'own',
         price,
-        tone: tone(color),
-        // The price follows the label on the axis.
-        // Only the entry's tag says it is old; every line's own label does too.
-        label: o.asOf === null || part !== 'entry' ? label : `${label} (old)`,
-        priority: 15,
+        text,
+        short,
+        least,
+        ...warning(suffix),
+        tone: o.asOf === null ? tone : 'muted',
+        rank: RANK[part],
+        // The two take profits the price gets to first; entry, stop and liquidation always.
+        keep: part !== 'tp' || n < 2,
+        group: `${p.symbol}:${p.position_idx}`,
+        fold: part === 'tp',
+        line,
+        lineWidth: part === 'liq' ? 1 : 2,
       })
 
     const stopNote = noStop(p)
@@ -122,42 +119,58 @@ export function positionDrawing(
       : p.stop_covers_all
         ? ''
         : ' · stop for part'
-    const age = o.asOf === null ? '' : ` · as of ${stampText(o.asOf)}`
     add(
       'entry',
       0,
       p.entry_price,
-      side,
-      [],
-      2,
-      `Bybit ${p.side} ${sizeText(p.qty, p.symbol)}${stopNote}${age}`,
+      p.side === 'long' ? 'bull' : 'bear',
+      'solid',
+      `${positionLabel('your-entry', side)}, ${p.side} ${sizeText(p.qty, p.symbol)}${stopNote}${age}`,
+      `${positionLabel('your-entry', side)}${stopNote}${oldSuffix(o)}`,
+      `${leastLabel('your-entry', side)}${stopNote}${oldSuffix(o)}`,
+      `${stopNote}${oldSuffix(o)}`,
     )
-    tag('entry', p.entry_price, side, axis)
 
     const exits = (
       kind: 'stop' | 'take_profit',
       part: 'stop' | 'tp',
-      color: Tone,
-      name: string,
+      term: 'your-stop' | 'your-take-profit',
+      tone: Tone,
     ) => {
-      const found = groupExits(p, kind, o.decimals)
-      found.forEach((e, n) => {
+      groupExits(p, kind, o.decimals).forEach((e, n) => {
         const size = e.qty === null ? '' : ` ${sizeText(e.qty, p.symbol)}`
-        add(part, n, e.price, color, [10, 4], 2, `${word} ${name}${size}${oldSuffix(o)}`)
+        add(
+          part,
+          n,
+          e.price,
+          tone,
+          'dashed',
+          `${positionLabel(term, side)}${size}${oldSuffix(o)}`,
+          `${positionLabel(term, side, true)}${oldSuffix(o)}`,
+          `${leastLabel(term, side)}${oldSuffix(o)}`,
+          oldSuffix(o),
+        )
       })
-      // The first the price gets to, which for a stop in profit is not the one nearest the entry.
-      if (found[0]) tag(part, found[0].price, color, `${axis} ${name}`)
     }
-    exits('stop', 'stop', 'invalidation', 'stop')
-    exits('take_profit', 'tp', 'target', 'TP')
+    exits('stop', 'stop', 'your-stop', 'invalidation')
+    exits('take_profit', 'tp', 'your-take-profit', 'target')
 
     if (p.liq_price !== null) {
       const about = estimated(o.marginMode) ? ' ≈' : ''
-      add('liq', 0, p.liq_price, 'invalidation', [2, 3], 1, `${word} liq${about}${oldSuffix(o)}`)
-      tag('liq', p.liq_price, 'invalidation', `${axis} liq`)
+      add(
+        'liq',
+        0,
+        p.liq_price,
+        'invalidation',
+        'dotted',
+        `${positionLabel('your-liquidation', side)}${about}${oldSuffix(o)}`,
+        `${positionLabel('your-liquidation', side, true)}${about}${oldSuffix(o)}`,
+        `${leastLabel('your-liquidation', side)}${about}${oldSuffix(o)}`,
+        oldSuffix(o),
+      )
     }
   }
-  return { lines, tags }
+  return levels
 }
 
 /** The screen reader's sentence for what is drawn. */
@@ -217,7 +230,7 @@ export function parsePositionHit(id: unknown): PositionHit | null {
 }
 
 /** What closing `qty` at `price` would make, before fees; null when the coin is not dollars. */
-function result(p: ChartPosition, qty: number, price: number): string | null {
+export function result(p: ChartPosition, qty: number, price: number): string | null {
   if (p.settle_coin !== 'USDT' && p.settle_coin !== 'USDC') return null
   const move = p.side === 'long' ? price - p.entry_price : p.entry_price - price
   return signedText(move * qty, p.settle_coin)
@@ -243,9 +256,7 @@ export function describePositionHit(
   if (part === 'entry') {
     level = p.entry_price
     facts = [`${p.side === 'long' ? 'Long' : 'Short'} ${sizeText(p.qty, p.symbol)}`]
-    if (noStop(p)) {
-      facts.push(p.trailing ? 'No fixed stop: a trailing stop only.' : 'No stop on this position.')
-    } else if (p.trailing) facts.push('It also has a trailing stop.')
+    if (!noStop(p) && p.trailing) facts.push('It also has a trailing stop.')
   } else if (part === 'liq') {
     if (p.liq_price === null) return []
     level = p.liq_price
@@ -275,6 +286,19 @@ export function describePositionHit(
   if (part === 'stop' || part === 'tp') lines[1] = `${price(level)} · ${facts.shift()}`
   lines.push(...facts)
   if (o.lastClose) lines.push(`${formatPct(pctFrom(level, o.lastClose), 1)} from the last close`)
-  if (o.asOf !== null) lines.push(`Read ${stampText(o.asOf)}, old`)
   return lines
+}
+
+/** The hover card's warnings: shown before everything else, and never left out. */
+export function positionWarnings(p: ChartPosition, part: PositionPart, o: DrawOptions): string[] {
+  const warnings: string[] = []
+  if (part === 'entry') {
+    if (noStop(p)) {
+      warnings.push(
+        p.trailing ? 'No fixed stop: a trailing stop only.' : 'No stop on this position.',
+      )
+    } else if (!p.stop_covers_all) warnings.push('The stop covers only part of the position.')
+  }
+  if (o.asOf !== null) warnings.push(`Read ${stampText(o.asOf)}, old`)
+  return warnings
 }

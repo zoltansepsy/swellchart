@@ -479,17 +479,23 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 
 - **Library.** TradingView Lightweight Charts v5, which supports multiple panes and plugin primitives for custom drawing ([v5 announcement](https://www.tradingview.com/blog/en/tradingview-lightweight-charts-version-5-50837), [pane primitives](https://tradingview.github.io/lightweight-charts/docs/plugins/pane-primitives)). Build gap zones, target zones, wave labels and invalidation lines as series or pane primitives. Show the TradingView attribution through the `attributionLogo` option, as its licence requires.
 - **Panes.** Price on top; optional volume, RSI and MACD panes below, resizable, on one shared time axis.
-- **Wave labels.** Small pill badges at each pivot in the scenario’s colour and degree notation; provisional pivots drawn hollow.
-- **Invalidation.** Dashed line with a right-edge price tag showing the price and its distance in %.
-- **Targets.** Translucent bands labelled with their basis, for example “T1 · (3) = 1.618 × (1)”.
-- **Gaps.** CME gaps as bands that extend right until filled, labelled with date, level and fill %; filled gaps fade out. FVGs are quieter and hide below a zoom threshold.
-- **Price tags.** The right scale tags the current price, invalidation, each target and the nearest open gap, de-cluttered so tags never overlap.
+- **Names on the price pane.** No two texts touch. A layer only asks for labels; one label layout places them all and draws them.
+  - **Levels** (your entry, stop, take profit and liquidation, plan levels, invalidation, targets, the price now, road map) are named in a column against the right scale, in price order, with a box on the scale for each and a leader line when a name had to move. Room is kept right of the newest candle. Without room the least important go first, in this order of importance: your own levels, the price now, the invalid level, the plan's stop and entry, then targets. Your stop, liquidation, entry, first two take profits and the plan's stop are never left out while the pane can hold them. A warning ("no stop", "old") is never cut: the name gets shorter. A target area is named by its near edge everywhere.
+  - **Other names** (wave numbers, gaps, releases, news, the trend filter's strip, swing points) stand at their place. A name covers no candle; a wave number covers no candle body. A narrow strip at the newest candle stays free of names, except wave numbers and the names of counts that end there. The nearest open CME gap above and below the price are named first. One that has no room is shortened, else left out and counted: "+N more labels" opens the list.
+  - **Whose a level is** shows in the word (Your, Plan, none), the form (filled, solid outline, dashed outline) and the line.
+- **The mark's card.** Resting on a mark for 120 ms, or a tap, shows its name, its warnings, what it is, its value and the way to Help. With a mouse, a click on a plan, a wave count, a gap or a road map opens its details at once. On a phone a tap shows the card first, for every mark, and "Details" opens the details or the whole card in a sheet. Warnings are in the short card too. Marks that share a label share the card.
+- **What is on the chart now.** A list of every mark with its level and distance from the price, from the keyboard, from Layers and from "+N more labels". It says which names have no room on the chart. Choosing an entry moves the keyboard into its card; Esc goes back to the entry.
+- **Grid.** Only the main chart names its levels; the others show the boxes on the scale and the wave numbers, and say "+N more labels" when one has no room.
+- **Wave labels.** Small pill badges at each pivot in the scenario’s colour and degree notation; provisional pivots drawn hollow. Another count is named by its end, “Count 4”, not by a bare digit.
+- **Invalidation and targets.** A dashed level named “Invalid below” or “Invalid above”; targets as translucent bands and levels named “Target 1”.
+- **Gaps.** CME gaps as bands that extend right until filled, named with date and fill %; filled gaps fade out and are named in their card. FVGs are quieter and hide below a zoom threshold.
+- **Price scale.** It shows numbers only: its own and one box for each named level. Whole numbers above 10,000 while there are levels; the exact price is in the card.
 - **Crosshair readout.** OHLC, change %, and distance to the nearest invalidation, target and gap.
 - **Replay.** A time slider scrubs through scenario snapshots, so a user can watch how a count evolved bar by bar.
 - **Multi-timeframe.** Desktop: a 2 × 2 grid of timeframes with a synced crosshair and the selected scenario tree highlighted in all four. Phone: swipe between timeframes.
 - **Analytics charts.** Survival curves, calibration plots and backtest R-curves use visx or ECharts, styled with the same tokens.
 - **Performance.** Pan and zoom at 60 fps with 50,000 bars loaded; history loads lazily; overlays redraw only when their data changes.
-- **Releases.** A vertical mark at each release on 15m to 1d (see Market context). On Bitcoin charts the legend's chip also names the market readings that are not normal.
+- **Releases.** A vertical mark at each release on 15m to 1d (see Market context), named at its foot; where names would touch the more important one stays and the other keeps a dot. On Bitcoin charts the legend's chip also names the market readings that are not normal.
 
 ### Layout
 

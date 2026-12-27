@@ -31,8 +31,8 @@ test('hovering a ghost shows its card and clicking it highlights that count', as
   expect(at).not.toBeNull()
 
   await page.mouse.move(at!.x, at!.y)
-  const card = page.locator('[aria-hidden="true"].pointer-events-none.z-20')
-  await expect(card).toContainText(/^4 · .* click to inspect$/)
+  const card = page.getByTestId('chart-hint')
+  await expect(card).toContainText(/^Count 4 · .*click to inspect/)
 
   await page.mouse.click(at!.x, at!.y)
   await expect(rank4).toBeChecked()

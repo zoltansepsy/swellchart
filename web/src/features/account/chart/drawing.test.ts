@@ -5,9 +5,10 @@ import { toChartPositions, type ChartPosition } from '@/features/account/queries
 import { position } from '@/test/accountFixtures'
 import {
   describePositionHit,
+  positionWarnings,
   groupExits,
   parsePositionHit,
-  positionDrawing,
+  positionLevels,
   positionSummary,
   type DrawOptions,
 } from './drawing'
@@ -19,7 +20,7 @@ const options: DrawOptions = { asOf: null, marginMode: 'isolated', decimals: 1 }
 const AT = '2026-12-23T09:50:00Z'
 const old: DrawOptions = { ...options, asOf: AT }
 
-const labels = (p: ChartPosition, o = options) => positionDrawing([p], o).lines.map((l) => l.label)
+const labels = (p: ChartPosition, o = options) => positionLevels([p], o).map((l) => l.text)
 
 describe('toChartPositions', () => {
   it('keeps what is drawn and drops positions without an instrument', () => {
@@ -33,21 +34,19 @@ describe('toChartPositions', () => {
   })
 })
 
-describe('positionDrawing', () => {
-  it('draws entry, stop, take-profit and liquidation', () => {
-    const { lines, tags } = positionDrawing([chart()], options)
-    expect(lines.map((l) => [l.id, l.label, l.price, l.tone, l.dash, l.width])).toEqual([
-      ['pos:BTCUSDT:0:entry0', 'Bybit long 0.12 BTC', 101_250, 'bull', [], 2],
-      ['pos:BTCUSDT:0:stop0', 'Bybit stop', 98_000, 'invalidation', [10, 4], 2],
-      ['pos:BTCUSDT:0:tp0', 'Bybit TP 0.05 BTC', 110_000, 'target', [10, 4], 2],
-      ['pos:BTCUSDT:0:liq0', 'Bybit liq', 91_420, 'invalidation', [2, 3], 1],
+describe('positionLevels', () => {
+  const names = (p: ChartPosition, o = options) => positionLevels([p], o).map((l) => l.short)
+
+  it('asks for entry, stop, take-profit and liquidation', () => {
+    const levels = positionLevels([chart()], options)
+    expect(levels.map((l) => [l.id, l.text, l.price, l.tone, l.line, l.rank, l.keep])).toEqual([
+      ['pos:BTCUSDT:0:entry0', 'Your entry, long 0.12 BTC', 101_250, 'bull', 'solid', 3, true],
+      ['pos:BTCUSDT:0:stop0', 'Your stop', 98_000, 'invalidation', 'dashed', 2, true],
+      ['pos:BTCUSDT:0:tp0', 'Your take profit 0.05 BTC', 110_000, 'target', 'dashed', 3.5, true],
+      ['pos:BTCUSDT:0:liq0', 'Your liquidation', 91_420, 'invalidation', 'dotted', 1, true],
     ])
-    expect(tags.map((t) => [t.label, t.price, t.priority])).toEqual([
-      ['Bybit', 101_250, 15],
-      ['Bybit stop', 98_000, 15],
-      ['Bybit TP', 110_000, 15],
-      ['Bybit liq', 91_420, 15],
-    ])
+    expect(new Set(levels.map((l) => l.group))).toEqual(new Set(['BTCUSDT:0']))
+    expect(names(chart())).toEqual(['Your entry', 'Your stop', 'Take profit', 'Liquidation'])
   })
 
   it('names partial sizes, merges exits at one shown price', () => {
@@ -58,30 +57,23 @@ describe('positionDrawing', () => {
         { kind: 'take_profit', price: 110_000.01, qty: 0.05, source: 'order' },
         { kind: 'take_profit', price: 110_000.02, qty: 0.02, source: 'order' },
         { kind: 'take_profit', price: 120_000, qty: 0.05, source: 'order' },
+        { kind: 'take_profit', price: 130_000, qty: 0.01, source: 'order' },
       ],
     })
     expect(labels(p)).toEqual([
-      'Bybit long 0.12 BTC',
-      'Bybit stop 0.05 BTC',
-      'Bybit stop 0.03 BTC',
-      'Bybit TP 0.07 BTC',
-      'Bybit TP 0.05 BTC',
-      'Bybit liq',
+      'Your entry, long 0.12 BTC',
+      'Your stop 0.05 BTC',
+      'Your stop 0.03 BTC',
+      'Your take profit 0.07 BTC',
+      'Your take profit 0.05 BTC',
+      'Your take profit 0.01 BTC',
+      'Your liquidation',
     ])
-    expect(positionDrawing([p], options).tags.map((t) => t.price)).toContain(99_000)
-  })
-
-  it('tags the stop reached first, not the one nearest the entry', () => {
-    // A long with its stops in profit: the price comes down to 110,000 first.
-    const p = chart({
-      entry_price: 100_000,
-      exits: [
-        { kind: 'stop', price: 110_000, qty: 0.05, source: 'order' },
-        { kind: 'stop', price: 105_000, qty: null, source: 'position' },
-      ],
-    })
-    const tag = positionDrawing([p], options).tags.find((t) => t.label === 'Bybit stop')
-    expect(tag?.price).toBe(110_000)
+    // The stop reached first is never folded away, nor is a stop at all.
+    const levels = positionLevels([p], options)
+    expect(levels.filter((l) => l.fold).map((l) => l.price)).toEqual([110_000.01, 120_000, 130_000])
+    // Only the two take profits the price gets to first may not be dropped.
+    expect(levels.filter((l) => !l.keep).map((l) => l.price)).toEqual([130_000])
   })
 
   it('says on the entry that the stops close only part', () => {
@@ -89,7 +81,8 @@ describe('positionDrawing', () => {
       stop_covers_all: false,
       exits: [{ kind: 'stop', price: 98_000, qty: 0.05, source: 'order' }],
     })
-    expect(labels(p)[0]).toBe('Bybit long 0.12 BTC · stop for part')
+    expect(labels(p)[0]).toBe('Your entry, long 0.12 BTC · stop for part')
+    expect(names(p)[0]).toBe('Your entry · stop for part')
   })
 
   it('lets "whole position" win, also when sizes add up to it', () => {
@@ -106,42 +99,46 @@ describe('positionDrawing', () => {
   })
 
   it('says when there is no stop, or only a trailing one, which is not drawn', () => {
-    expect(labels(chart({ exits: [] }))[0]).toBe('Bybit long 0.12 BTC · no stop')
+    expect(labels(chart({ exits: [] }))[0]).toBe('Your entry, long 0.12 BTC · no stop')
+    expect(names(chart({ exits: [] }))[0]).toBe('Your entry · no stop')
     expect(labels(chart({ exits: [], trailing_stop: 500 }))).toEqual([
-      'Bybit long 0.12 BTC · no fixed stop',
-      'Bybit liq',
+      'Your entry, long 0.12 BTC · no fixed stop',
+      'Your liquidation',
     ])
   })
 
   it('names the side in every label in hedge mode', () => {
-    expect(labels(chart({ position_idx: 2, side: 'short', liq_price: 110_000 }))).toEqual([
-      'Bybit short 0.12 BTC',
-      'Bybit short stop',
-      'Bybit short TP 0.05 BTC',
-      'Bybit short liq',
-    ])
     const two = chart({ position_idx: 2, side: 'short', liq_price: 110_000 })
-    expect(positionDrawing([two], options).tags.map((t) => t.label)).toEqual([
-      'Short',
+    expect(labels(two)).toEqual([
+      'Short entry, short 0.12 BTC',
       'Short stop',
-      'Short TP',
-      'Short liq',
+      'Short take profit 0.05 BTC',
+      'Short liquidation',
     ])
-    expect(positionDrawing([chart({ side: 'short' })], options).lines[0]!.tone).toBe('bear')
+    expect(names(two)).toEqual([
+      'Short entry',
+      'Short stop',
+      'Short take profit',
+      'Short liquidation',
+    ])
+    expect(positionLevels([chart({ side: 'short' })], options)[0]!.tone).toBe('bear')
   })
 
-  it('draws no liquidation line without a price, and ≈ in cross margin', () => {
-    expect(labels(chart({ liq_price: null }))).not.toContain('Bybit liq')
-    expect(labels(chart(), { ...options, marginMode: 'cross' })).toContain('Bybit liq ≈')
+  it('asks for no liquidation level without a price, and says ≈ in cross margin', () => {
+    expect(labels(chart({ liq_price: null }))).not.toContain('Your liquidation')
+    expect(labels(chart(), { ...options, marginMode: 'cross' })).toContain('Your liquidation ≈')
   })
 
   it('greys everything when old and says since when', () => {
-    const { lines, tags } = positionDrawing([chart()], old)
-    expect(new Set(lines.map((l) => l.tone))).toEqual(new Set(['muted']))
-    expect(new Set(tags.map((t) => t.tone))).toEqual(new Set(['muted']))
-    expect(lines[0]!.label).toBe(`Bybit long 0.12 BTC · as of ${stampText(AT)}`)
-    expect(lines[1]!.label).toBe('Bybit stop · old')
-    expect(tags.map((t) => t.label)).toEqual(['Bybit (old)', 'Bybit stop', 'Bybit TP', 'Bybit liq'])
+    const levels = positionLevels([chart()], old)
+    expect(new Set(levels.map((l) => l.tone))).toEqual(new Set(['muted']))
+    expect(levels[0]!.text).toBe(`Your entry, long 0.12 BTC · as of ${stampText(AT)}`)
+    expect(levels.map((l) => l.short)).toEqual([
+      'Your entry · old',
+      'Your stop · old',
+      'Take profit · old',
+      'Liquidation · old',
+    ])
   })
 })
 
@@ -223,13 +220,15 @@ describe('describePositionHit', () => {
   })
 
   it('describes the entry and the liquidation', () => {
-    expect(card(chart({ exits: [] }), 'entry')).toContain('No stop on this position.')
+    expect(positionWarnings(chart({ exits: [] }), 'entry', options)).toEqual([
+      'No stop on this position.',
+    ])
     expect(card(chart(), 'entry')).toContain('Long 0.12 BTC')
     expect(card(chart(), 'liq')).toContain('Reported by Bybit')
     expect(card(chart(), 'liq', { ...options, marginMode: 'cross' })).toContain(
       "Bybit's estimate: cross margin",
     )
-    expect(card(chart(), 'entry', old).at(-1)).toBe(`Read ${stampText(AT)}, old`)
+    expect(positionWarnings(chart(), 'entry', old)).toEqual([`Read ${stampText(AT)}, old`])
   })
 
   it('is empty for a line that is gone', () => {
@@ -239,8 +238,8 @@ describe('describePositionHit', () => {
 })
 
 describe('parsePositionHit', () => {
-  it('reads the ids the lines have, and nothing else', () => {
-    for (const line of positionDrawing([chart({ position_idx: 1 })], options).lines) {
+  it('reads the ids the levels have, and nothing else', () => {
+    for (const line of positionLevels([chart({ position_idx: 1 })], options)) {
       expect(parsePositionHit(line.id)).toMatchObject({ symbol: 'BTCUSDT', idx: 1, n: 0 })
     }
     expect(parsePositionHit('pos:BTCUSDT:0:tp2')).toEqual({

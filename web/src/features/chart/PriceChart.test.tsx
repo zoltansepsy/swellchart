@@ -19,12 +19,12 @@ vi.mock('@/features/chart/controller', () => ({
     candles = {}
     readoutSlots = registry
     summaryLines = registry
-    tags = {}
     act = act
     configure() {}
     setHasOlder() {}
     setPanes() {}
     setLogScale() {}
+    labels = { setQuiet() {} }
     setData() {}
     applyColors() {}
     reapplyFont() {}
@@ -32,6 +32,8 @@ vi.mock('@/features/chart/controller', () => ({
     destroy() {}
   },
 }))
+vi.mock('@/features/chart/overlays/PriceLevel', () => ({ PriceLevel: () => null }))
+vi.mock('@/features/chart/overlays/ChartMarks', () => ({ ChartMarks: () => null }))
 vi.mock('@/features/chart/colors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/chart/colors')>()),
   readChartColors: () => ({ tone: () => '#000' }),

@@ -16,7 +16,7 @@ const groups = (spacing: number, all = marks) =>
 
 describe('barsPerCell', () => {
   it('is the smallest power of two that is wide enough', () => {
-    expect([40, 28, 14, 13, 6, 0.5].map(barsPerCell)).toEqual([1, 1, 2, 4, 8, 64])
+    expect([80, 64, 32, 31, 14, 0.5].map(barsPerCell)).toEqual([1, 1, 2, 4, 8, 128])
   })
 })
 
@@ -45,8 +45,8 @@ describe('groupMarks', () => {
 
   it('parts two marks at a bar’s edge, when bars are wide enough', () => {
     const at = [start + STEP, start + STEP - 1].map((s, i) => mark(i, iso(s)))
-    expect(groups(30, at)).toHaveLength(2)
-    expect(groups(30, [at[1]!, mark(9, iso(start))])).toHaveLength(1)
+    expect(groups(70, at)).toHaveLength(2)
+    expect(groups(70, [at[1]!, mark(9, iso(start))])).toHaveLength(1)
   })
 
   it('leaves out a mark that has no place', () => {

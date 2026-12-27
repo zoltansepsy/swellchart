@@ -2,30 +2,47 @@ import type { UTCTimestamp } from 'lightweight-charts'
 import { useEffect, useMemo, useRef } from 'react'
 
 import { MAX_LOADED_BARS, TF_SECONDS } from '@/features/chart/candles'
-import { CLICK_ORDER, useClickTarget, type TouchHit } from '@/features/chart/clickTarget'
+import { CLICK_ORDER, nearest, useClickTarget, type TouchHit } from '@/features/chart/clickTarget'
 import {
   useChart,
-  usePriceTags,
+  useLevels,
   useSeriesPrimitive,
   useSummaryLine,
 } from '@/features/chart/overlays/hooks'
 import { revealBand } from '@/features/gaps/chart/reveal'
+import { useMarks, type MarkSource } from '@/features/chart/overlays/marks'
 import {
+  describePlanHit,
   parsePlanHit,
   planDrawing,
   planSummary,
   type PlanSeries,
 } from '@/features/plans/chart/drawing'
-import { PlanHoverCard } from '@/features/plans/chart/PlanHoverCard'
 import { PlanPrimitive } from '@/features/plans/chart/PlanPrimitive'
+import type { TermKey } from '@/features/help/terms'
 import type { Plan } from '@/lib/plans'
 import { useUi } from '@/stores/ui'
 
 /** The chart's keys that move or zoom the view. */
 const MOVE_KEYS = /^(ArrowLeft|ArrowRight|Home|End|\+|=|-)$/
 
+/** Whose explanation the card of a part shows; the targets: 'target'. */
+const TERMS_OF: Partial<Record<string, TermKey>> = {
+  entry: 'entry',
+  zone: 'entry',
+  stop: 'stop',
+  liq: 'liquidation',
+}
+
+/** Opens the plan's details again. */
+function reopen() {
+  const { selection, select } = useUi.getState()
+  // The same object, so the chart does not scroll again.
+  if (selection) select(selection)
+}
+
 /**
- * Draws one plan and wires its tags, click, hover and reveal. A new `revealKey` scrolls the chart
+ * Draws one plan and wires its names, card, click and reveal. A new `revealKey` scrolls the chart
  * to the bar the plan was made at, once; null never scrolls.
  */
 export function PlanOverlay({
@@ -49,7 +66,44 @@ export function PlanOverlay({
     primitive.setDrawing(drawing)
     return () => primitive.setDrawing(null)
   }, [primitive, drawing])
-  usePriceTags('plans', drawing.tags)
+  useLevels('plans', drawing.levels)
+  const source = useMemo<MarkSource>(
+    () => ({
+      group: 'Plan',
+      opens: () => true,
+      card: (id) => {
+        const hit = parsePlanHit(id)
+        if (hit?.planId !== plan.id) return null
+        const [name, ...lines] = describePlanHit(
+          plan,
+          series,
+          hit.part,
+          controller.lastClose,
+          decimals,
+        )
+        const term = TERMS_OF[hit.part] ?? 'target'
+        return name ? { name, term, lines } : null
+      },
+      select: reopen,
+      list: () => [
+        // ≈ as on the chart: spot equivalents, and the liquidation, which is an estimate.
+        ...drawing.levels.map(({ id, price }) => ({
+          id,
+          price,
+          approximate: drawing.approximate || parsePlanHit(id)?.part === 'liq',
+        })),
+        ...drawing.bands
+          .filter((band) => band.kind === 'zone')
+          .map((band) => ({
+            id: band.id,
+            price: (band.low + band.high) / 2,
+            approximate: drawing.approximate,
+          })),
+      ],
+    }),
+    [plan, series, drawing, controller, decimals],
+  )
+  useMarks('plans', source)
   useSummaryLine('plans', planSummary(plan, series, decimals))
 
   const revealed = useRef<unknown>(null)
@@ -111,14 +165,15 @@ export function PlanOverlay({
   // A click on a level opens the details again.
   useClickTarget({
     order: CLICK_ORDER.plans,
-    touchHit: (x, y, reach) => primitive.hitTest(x, y, reach) as TouchHit | null,
+    touchHit: (x, y, reach) =>
+      nearest([
+        controller.labels.hitTest(x, y, 'plans', reach),
+        primitive.hitTest(x, y, reach) as TouchHit | null,
+      ]),
     onClick: (id) => {
-      if (parsePlanHit(id)?.planId !== plan.id) return
-      const { selection, select } = useUi.getState()
-      // The same object, so the chart does not scroll again.
-      if (selection) select(selection)
+      if (parsePlanHit(id)?.planId === plan.id) reopen()
     },
   })
 
-  return <PlanHoverCard plan={plan} series={series} />
+  return null
 }
