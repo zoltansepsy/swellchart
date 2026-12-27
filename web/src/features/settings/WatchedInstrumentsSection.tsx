@@ -18,6 +18,7 @@ import {
   instrumentTitle,
 } from '@/features/instruments/instruments'
 import type { AdminInstrument } from '@/lib/watchlist'
+import { cn } from '@/lib/utils'
 import { errorMessage } from './messages'
 import { useAllInstruments, useSetWatched } from './queries'
 import { SettingsSkeleton } from './SettingsSkeleton'
@@ -64,7 +65,15 @@ export function WatchedInstrumentsSection() {
                   <li key={i.key}>
                     <label className="flex min-h-14 items-center justify-between gap-4 px-4 py-2">
                       <span className="flex min-w-0 flex-col">
-                        <span className="price text-sm font-medium">{instrumentTitle(i)}</span>
+                        {/* A symbol is set as figures are, a name as words. */}
+                        <span
+                          className={cn(
+                            'text-sm font-medium',
+                            instrumentTitle(i) === i.symbol && 'price',
+                          )}
+                        >
+                          {instrumentTitle(i)}
+                        </span>
                         <span className="text-xs text-muted-foreground">{instrumentDetail(i)}</span>
                         {locked && (
                           <span className="text-xs text-muted-foreground">

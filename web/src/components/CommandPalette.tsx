@@ -113,7 +113,9 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
               ].join(' ')}
               onSelect={() => run(() => setInstrument(i.key))}
             >
-              <span className="price">{instrumentTitle(i)}</span>
+              <span className={instrumentTitle(i) === i.symbol ? 'price' : undefined}>
+                {instrumentTitle(i)}
+              </span>
               <span className="text-muted-foreground">{instrumentDetail(i)}</span>
               {i.key === instrument && <Check className="ml-auto" aria-label="Selected" />}
             </CommandItem>

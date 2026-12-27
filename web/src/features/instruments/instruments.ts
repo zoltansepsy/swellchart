@@ -74,7 +74,8 @@ type Named = Pick<Instrument, 'symbol' | 'venue' | 'kind'>
  */
 function ownName({ symbol, venue, kind }: Named): string | null {
   const name = PLAIN_NAMES[symbol]
-  if (!name || isBitcoin(symbol)) return null
+  // "Micro Bitcoin" is not Bitcoin's own market, so it says what it is.
+  if (!name || name === 'Bitcoin') return null
   if (venue !== 'cme') {
     return `${name}, ${kind === 'perp' ? 'perpetual' : kind} (${venueLabel(venue)})`
   }

@@ -12,6 +12,7 @@ import {
   isBitcoin,
   useInstruments,
 } from '@/features/instruments/instruments'
+import { cn } from '@/lib/utils'
 import { errorMessage } from './messages'
 import { Notice } from './Notice'
 import { combineQueries, useSetWatchlist, useWatchlist } from './queries'
@@ -73,7 +74,15 @@ export function FollowedInstrumentsSection() {
                 <li key={i.key}>
                   <label className="flex min-h-14 items-center justify-between gap-4 px-4 py-2">
                     <span className="flex flex-col">
-                      <span className="price text-sm font-medium">{instrumentTitle(i)}</span>
+                      {/* A symbol is set as figures are, a name as words. */}
+                      <span
+                        className={cn(
+                          'text-sm font-medium',
+                          instrumentTitle(i) === i.symbol && 'price',
+                        )}
+                      >
+                        {instrumentTitle(i)}
+                      </span>
                       <span className="text-xs text-muted-foreground">{instrumentDetail(i)}</span>
                     </span>
                     <Switch
