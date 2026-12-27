@@ -147,6 +147,21 @@ export function nearestOpen(bands: readonly Band[], price: number): Band | null 
   return best
 }
 
+/** The nearest open gap above the price and the nearest one below it. */
+export function nearestEachSide(bands: readonly Band[], price: number): Band[] {
+  const open = bands.filter((b) => b.style !== 'minor')
+  return [
+    nearestOpen(
+      open.filter((b) => b.target > price),
+      price,
+    ),
+    nearestOpen(
+      open.filter((b) => b.target <= price),
+      price,
+    ),
+  ].filter((b) => b !== null)
+}
+
 /** The lines of a hover card. */
 export function describeBand(
   b: Band,

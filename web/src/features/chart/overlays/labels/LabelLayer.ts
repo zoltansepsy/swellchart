@@ -404,7 +404,8 @@ export class LabelLayer implements ISeriesPrimitive {
   private layoutMarks(width: number, height: number) {
     const { column } = this
     let lost: Label[] | null = null
-    if (column.dropped > 0) {
+    // A quiet chart names no level, so none of them is missing.
+    if (column.dropped > 0 && !this.quiet) {
       lost = []
       for (let i = 0; i < this.rows.length; i++)
         if (column.into[i] === LOST) lost.push(...this.rows[i]!.members)
@@ -416,7 +417,6 @@ export class LabelLayer implements ISeriesPrimitive {
       const leaders: Segment[] = []
       const newest = this.host.newest()
       const x = newest === null ? null : this.x(newest)
-      if (x !== null) taken.push({ x: x - CANDLE_COLUMN / 2, y: 0, w: CANDLE_COLUMN, h: height })
       for (let i = 0; i < column.length && !this.quiet; i++) {
         const slot = column.slots[i]!
         taken.push(slot)
@@ -428,6 +428,7 @@ export class LabelLayer implements ISeriesPrimitive {
         height,
         measure: this.measure,
         taken,
+        newest: x === null ? null : { x: x - CANDLE_COLUMN / 2, y: 0, w: CANDLE_COLUMN, h: height },
         leaders,
         covers: this.covers,
       })
@@ -478,7 +479,6 @@ export class LabelLayer implements ISeriesPrimitive {
     const y = (this.logo ? this.logo.y - GAP : height - EDGE) - MORE_HEIGHT
     const w = Math.ceil(this.measure('+99 more labels')) + 12
     this.more = y >= 0 ? { x: MORE_LEFT, y, w, h: MORE_HEIGHT } : null
-    if (this.quiet) this.more = null
     if (this.more) this.reserved.push(this.more)
   }
 

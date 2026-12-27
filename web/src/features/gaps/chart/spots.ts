@@ -3,6 +3,9 @@ import type { Point, SpotLabel } from '@/features/chart/overlays/labels/types'
 import type { Band } from '@/features/gaps/chart/model'
 
 const FROM_START = 6
+/** How far further left of its start a running band's name may go, in steps of this. */
+const STEP_LEFT = 40
+const STEPS_LEFT = 4
 
 export interface Where {
   x: (time: number) => number | null
@@ -17,8 +20,10 @@ export interface Naming {
   /** Names are left out below this bar spacing, except the selected gap's. */
   minSpacing: number
   selected: string | null
-  /** The price the order of the names goes by: the nearest open gap first. */
+  /** The price the order of the names goes by. */
   price: number | null
+  /** Named before all others: the nearest open gap above the price and the one below it. */
+  first?: readonly string[]
 }
 
 /**
@@ -42,18 +47,30 @@ function places(band: Band, where: Where, w: number, h: number): Point[] {
       { x: left + dx, y: outside },
     ]),
     { x: x1 - w - FROM_START, y: inside },
+    // A gap that starts at the newest candles has them left of it: further back there is room.
+    ...(band.to === null
+      ? Array.from({ length: STEPS_LEFT }, (_, i) => x1 - w - FROM_START - (i + 1) * STEP_LEFT)
+      : []
+    ).flatMap((x) => [
+      { x, y: inside },
+      { x, y: outside },
+    ]),
   ]
 }
 
 export function gapSpots(bands: readonly Band[], naming: Naming, where: Where): SpotLabel[] {
   const fvg = naming.tone === 'gap-fvg'
   const away = (b: Band) => Math.abs(b.target - (naming.price ?? b.target))
+  const later = (b: Band) => Number(!naming.first?.includes(b.id))
   return (
     bands
       // A filled gap is named in its card only, unless it is the one chosen.
       .filter((b) => b.style !== 'filled' || b.id === naming.selected)
       .sort(
-        (a, b) => Number(a.style === 'minor') - Number(b.style === 'minor') || away(a) - away(b),
+        (a, b) =>
+          Number(a.style === 'minor') - Number(b.style === 'minor') ||
+          later(a) - later(b) ||
+          away(a) - away(b),
       )
       .map((band, i) => {
         const chosen = band.id === naming.selected

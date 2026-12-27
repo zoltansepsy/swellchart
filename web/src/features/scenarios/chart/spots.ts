@@ -3,6 +3,8 @@ import type { Point, SpotLabel } from '@/features/chart/overlays/labels/types'
 import type { LiveEnd, ScenarioDrawing } from '@/features/scenarios/chart/drawing'
 
 const GAP = 6
+/** How far left of a point its name goes to pass a wave number that stands on it. */
+const PAST_PILL = 22
 
 export interface Where {
   /** Pane coordinates; null off the pane, where nothing is named. */
@@ -11,9 +13,11 @@ export interface Where {
   end: (countId: string) => LiveEnd | undefined
 }
 
-/** "Count 4"; "Counts 2, 3, 4, 5 also end here". */
+/** "Count 4"; "Counts 2, 4 also end here"; "Counts 2 to 5 also end here". */
 function ranksText(ranks: readonly number[]) {
-  const list = [...ranks].sort((a, b) => a - b).join(', ')
+  const sorted = [...ranks].sort((a, b) => a - b)
+  const run = sorted.length > 2 && sorted.at(-1)! - sorted[0]! === sorted.length - 1
+  const list = run ? `${sorted[0]} to ${sorted.at(-1)}` : sorted.join(', ')
   return { text: `Counts ${list} also end here`, short: `Counts ${list}` }
 }
 
@@ -37,6 +41,7 @@ export function countSpots(d: ScenarioDrawing, where: Where): SpotLabel[] {
           tone: count.tone,
           look: p.hollow ? 'hollow' : 'pill',
           rank: 10,
+          atNewest: true,
           places: (w, h) => {
             const to = point(i)
             if (!to) return []
@@ -67,6 +72,7 @@ export function countSpots(d: ScenarioDrawing, where: Where): SpotLabel[] {
       look: 'outline',
       rank: 14 + count.rank / 100,
       mergeKey: 'count-end',
+      atNewest: true,
       merge: (labels) => ranksText(labels.map((l) => ranks.get(l.id)!)),
       places: (w, h) => {
         const to = point(last)
@@ -76,6 +82,10 @@ export function countSpots(d: ScenarioDrawing, where: Where): SpotLabel[] {
           { x: to.x - GAP - w, y: to.y - h / 2 },
           { x: to.x - w / 2, y: to.y - GAP - h },
           { x: to.x - w / 2, y: to.y + GAP },
+          // Past the wave number on the point, level with it or a row off.
+          { x: to.x - PAST_PILL - w, y: to.y - h / 2 },
+          { x: to.x - PAST_PILL - w, y: to.y - GAP - h - h / 2 },
+          { x: to.x - PAST_PILL - w, y: to.y + h },
         ]
       },
       leader: () => point(last),

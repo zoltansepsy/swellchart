@@ -14,7 +14,7 @@ import { useMarks, type MarkSource } from '@/features/chart/overlays/marks'
 import { MAX_LOADED_BARS, TF_SECONDS } from '@/features/chart/candles'
 import { selectGap } from '@/features/gaps/api'
 import { GapBandPrimitive, type BandLook } from '@/features/gaps/chart/GapBandPrimitive'
-import { describeBand, nearestOpen, type Band } from '@/features/gaps/chart/model'
+import { describeBand, nearestEachSide, nearestOpen, type Band } from '@/features/gaps/chart/model'
 import { revealBand } from '@/features/gaps/chart/reveal'
 import { gapSpots } from '@/features/gaps/chart/spots'
 import { useGapNotice } from '@/features/gaps/notice'
@@ -119,12 +119,19 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
     },
   })
 
-  // The nearest open gap is named first: the order changes with it, not on every tick.
-  const [near, setNear] = useState<string | null>(null)
+  // The nearest open gap above the price and the one below are named first: the order changes with
+  // them, not on every tick. The ids as one text, so that the same two are no change.
+  const [near, setNear] = useState('')
   useEffect(() => {
     const update = () => {
       const price = store.getState().latest?.bar.close
-      setNear(price === undefined ? null : (nearestOpen(bands, price)?.id ?? null))
+      setNear(
+        price === undefined
+          ? ''
+          : nearestEachSide(bands, price)
+              .map((b) => b.id)
+              .join(' '),
+      )
     }
     update()
     return store.subscribe((state, prev) => {
@@ -140,7 +147,8 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
           tone: look.tone,
           minSpacing: look.labelMinBarSpacing,
           selected: selectedId,
-          price: bands.find((b) => b.id === near)?.target ?? null,
+          price: store.getState().latest?.bar.close ?? null,
+          first: near ? near.split(' ') : [],
         },
         {
           x: (time) => {
@@ -152,7 +160,7 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
           size: () => chart.paneSize(0),
         },
       ),
-    [bands, look, selectedId, near, controller, candles, chart],
+    [bands, look, selectedId, near, controller, candles, chart, store],
   )
   useSpots(owner, spots)
 

@@ -32,6 +32,13 @@ describe('countSpots', () => {
     })
   })
 
+  it('says a run of ranks as a range', () => {
+    expect(others[0]!.merge!(others)).toEqual({
+      text: 'Counts 2 to 5 also end here',
+      short: 'Counts 2 to 5',
+    })
+  })
+
   it('asks for nothing where the point is off the pane', () => {
     const off = countSpots(drawing, { ...here, at: () => null })
     expect(off.every((s) => s.places(20, 18).length === 0)).toBe(true)

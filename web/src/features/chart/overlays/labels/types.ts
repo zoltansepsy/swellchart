@@ -64,6 +64,8 @@ export type SpotLook = 'plate' | 'outline' | 'pill' | 'hollow' | 'faded'
 
 /** A text at a point: a wave number, a gap's name, a release, news. */
 export interface SpotLabel {
+  /** It may stand in the strip kept free at the newest candle: it names a point there. */
+  atNewest?: boolean
   id: string
   text: string
   short?: string

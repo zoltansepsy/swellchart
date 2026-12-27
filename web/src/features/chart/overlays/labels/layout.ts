@@ -572,8 +572,10 @@ export interface SpotView {
   width: number
   height: number
   measure: Measure
-  /** Boxes taken already: the reserved ones, the newest candle's column, the level column. */
+  /** Boxes taken already: the reserved ones and the level column. */
   taken: readonly Box[]
+  /** The strip at the newest candle: free of every label but the ones that name a point there. */
+  newest?: Box | null
   /** Leader lines drawn already, which no label may cover. */
   leaders: readonly Segment[]
   /**
@@ -693,6 +695,8 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
         box.x + w <= width - MARGIN &&
         box.y + h <= height - MARGIN
       if (!inside || taken.some((t) => tooClose(box, t))) continue
+      const newest = label.atNewest ? null : view.newest
+      if (newest && tooClose(box, newest)) continue
       // A pill may hide a wick; a text on a plate no part of a candle.
       if (!over && view.covers?.(box, pill)) continue
       if (leaders.some((line) => crosses(line, box))) continue
@@ -705,6 +709,7 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
         }
         leader = { from: target, to }
         if (taken.some((t) => crosses(leader!, t))) continue
+        if (newest && crosses(leader, newest)) continue
       }
       return { ...box, label, text, leader }
     }
