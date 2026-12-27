@@ -97,7 +97,7 @@ describe('AppShell on desktop', () => {
     await screen.findByRole('heading', { name: 'No gaps yet' })
     await userEvent.keyboard('{Control>}k{/Control}')
     const dialog = await screen.findByRole('dialog')
-    await userEvent.click(await within(dialog).findByText('GC'))
+    await userEvent.click(await within(dialog).findByText('Gold futures'))
     expect(useUi.getState().instrument).toBe('GC@cme-continuous')
     expect(useUi.getState().paletteOpen).toBe(false)
   })

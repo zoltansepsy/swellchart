@@ -1,6 +1,6 @@
 import { ErrorState } from '@/components/ErrorState'
 import { ListSkeleton } from '@/components/Skeletons'
-import { instrumentName, useInstruments } from '@/features/instruments/instruments'
+import { instrumentName, isBitcoin, useInstruments } from '@/features/instruments/instruments'
 import { useAgreement } from '@/features/roadmap/engineApi'
 import { timeframeText, verdictText } from '@/features/roadmap/engineText'
 import { ZoneMeasure } from '@/features/roadmap/ZoneMeasure'
@@ -60,7 +60,9 @@ function Counts({ found }: { found: Agreement }) {
   if (found.counts_instrument === null) {
     return (
       <p className="text-sm text-muted-foreground">
-        {nameOf(found.instrument)} is not analysed, so there are no counts to compare.
+        {isBitcoin(found.instrument)
+          ? `${nameOf(found.instrument)} is not analysed, so there are no counts to compare.`
+          : 'Wave counts are for Bitcoin only, so there are none to compare.'}
       </p>
     )
   }

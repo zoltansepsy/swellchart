@@ -26,6 +26,7 @@ from swellchart.domain import (
     AccountStatus,
     AlertType,
     Direction,
+    InstrumentKind,
     MarginMode,
     Pattern,
     PlanStatus,
@@ -52,10 +53,31 @@ class Text:
     body: str  # HTML, without the link
 
 
+# The markets that go by a plain name: their symbols do not tell them apart (ether spot and
+# perpetual share one). Bitcoin goes by its symbol. Mirrors web `features/instruments`.
+_PLAIN_NAMES = {
+    "MBT": "Micro Bitcoin",
+    "ETH": "Ether",
+    "ETHUSD": "Ether",
+    "ETHUSDT": "Ether",
+    "MET": "Micro Ether",
+    "ES": "S&P 500",
+    "NQ": "Nasdaq",
+    "GC": "Gold",
+    "CL": "Oil",
+}
+
+
 def instrument_name(i: Instrument) -> str:
-    """ "BTCUSDT · Bybit perp", as the web app shows it."""
+    """ "BTCUSDT · Bybit perp", "Ether, perpetual (Bybit)", as the web app shows it."""
     venue = _VENUES.get(i.venue, i.venue[:1].upper() + i.venue[1:])
-    return f"{i.symbol} · {venue} {i.kind.value}"
+    name = _PLAIN_NAMES.get(i.symbol)
+    if name is None:
+        return f"{i.symbol} · {venue} {i.kind.value}"
+    if i.venue == "cme":
+        return f"{name} futures (CME)" if name.endswith("Ether") else f"{name} futures"
+    kind = "perpetual" if i.kind is InstrumentKind.PERP else i.kind.value
+    return f"{name}, {kind} ({venue})"
 
 
 def format_price(x: float, tick: float) -> str:
@@ -223,7 +245,11 @@ def target_reached(
 
 
 def gap_event(market: Instrument, title: str, summary: str) -> Text:
-    return _text(f"{title} · {instrument_name(market)}", summary)
+    name = instrument_name(market)
+    # A stored summary begins with the market's key, which is for the machine.
+    if summary.startswith(f"{market.key}: "):
+        summary = f"{name}: {summary.removeprefix(f'{market.key}: ')}"
+    return _text(f"{title} · {name}", summary)
 
 
 def gap_proximity(

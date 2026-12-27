@@ -23,6 +23,35 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **On a phone the button is behind the (i):** beside the chips it pushed them away, and on its own line it made the
   legend cover more of the chart's labels.
 
+## 2026-12-27 · Labels and the legend (#132)
+
+- **The layout remembers its last choice on price ticks only.** The margin that keeps a label from coming and going
+  with the price also remembered a passing state, such as the scale before the legend was measured, so the same chart
+  could look two ways. Any other change now starts from nothing.
+- **The legend of wide screens is kept free of labels,** as the phone's lines already were.
+- **A gap's name that stands far left of its band has a line to it,** which may enter the newest candle's column when
+  that is where the band starts.
+- **The 2 × 2 grid's stories are checked at desktop widths only:** the app has no grid below them.
+- **What would change it:** labels that come and go while a chart is left alone.
+
+## 2026-12-27 · Market names, groups and what only Bitcoin has (#142)
+
+- **Ether and the S&P 500 go by names that stand alone** ("Ether, perpetual (Bybit)"), since ether spot and
+  perpetual share a symbol. Bitcoin's names are unchanged. Alerts and the daily brief use the same names,
+  so their texts for these markets change too.
+- **"Bitcoin only" is said where something would be missing,** and the switches for wave counts, fair value
+  gaps and the trend filter are left out on other markets. The app decides by the coin, not by a setting:
+  switching ether wave counts on later needs these places changed with it.
+- **A market is listed once its feed has delivered a bar.** With no such market at all (a new set-up),
+  all are listed, so that the app is never empty because no worker has run yet. This holds for the lists
+  one chooses from only: a CME product that is switched off has no feed, and its history, its name and
+  Bitcoin's CME gaps stay. Settings says of such a market that it is not listed.
+- **Stored gap alerts keep the market's key in their text; the name is put in when one is shown.**
+- **The copilot suggests gap questions for another coin only where that coin has a watched CME future,**
+  so that nobody pays a message for a refusal.
+- **A phone's two lines name the market in the fewest words that tell it apart** ("Ether spot", "Ether
+  perp"); Bitcoin stays "BTCUSDT".
+
 ## 2026-12-27 · Alert links open what they name (#142)
 
 - **`/gaps?gap=`, `/scenarios?scenario=` and `/chart?instrument=` are read,** as `/plans?plan=` already was:

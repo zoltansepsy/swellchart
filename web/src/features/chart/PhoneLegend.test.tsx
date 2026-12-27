@@ -131,6 +131,26 @@ describe('the phone chart', () => {
     expect(box.queryByTestId('readout')).toBeNull()
   })
 
+  it('says for another coin that the counts are for Bitcoin only', () => {
+    render(
+      <Providers>
+        <ChartContext.Provider
+          value={{ decimals: 1, timeframe: '1d' } as unknown as ChartContextValue}
+        >
+          <PhoneNotes
+            instrument={{ ...BTC, key: 'ETHUSDT@bybit-perp', symbol: 'ETHUSDT' }}
+            scenarios={{ ...scenarios, highlighted: null }}
+            showScenarios
+            priceWarnings={[]}
+            reading={false}
+            button={null}
+          />
+        </ChartContext.Provider>
+      </Providers>,
+    )
+    expect(screen.getByText('Wave counts are for Bitcoin only')).toBeInTheDocument()
+  })
+
   it('says when the position has no stop', () => {
     const { box } = setup({ positions: [position({ instrument: BTC.key, exits: [] })] })
     expect(box.getByText(/^Your long: no stop · liquidation/)).toBeVisible()

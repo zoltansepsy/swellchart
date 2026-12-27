@@ -12,8 +12,15 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import { instrumentLabel, instrumentName } from '@/features/instruments/instruments'
+import {
+  instrumentDetail,
+  instrumentName,
+  instrumentTitle,
+  useInstruments,
+  withData,
+} from '@/features/instruments/instruments'
 import type { AdminInstrument } from '@/lib/watchlist'
+import { cn } from '@/lib/utils'
 import { errorMessage } from './messages'
 import { useAllInstruments, useSetWatched } from './queries'
 import { SettingsSkeleton } from './SettingsSkeleton'
@@ -27,6 +34,9 @@ const REQUIRED: Record<string, string> = {
 export function WatchedInstrumentsSection() {
   const query = useAllInstruments()
   const save = useSetWatched()
+  const watchedList = useInstruments().data ?? []
+  const listed = new Set(withData(watchedList).map((i) => i.key))
+  const unlisted = new Set(watchedList.map((i) => i.key).filter((key) => !listed.has(key)))
   const [confirming, setConfirming] = useState<AdminInstrument | null>(null)
 
   const stop = async (instrument: AdminInstrument) => {
@@ -48,39 +58,58 @@ export function WatchedInstrumentsSection() {
             </p>
           )}
           <ul className="divide-y overflow-hidden rounded-lg border bg-card">
-            {list.map((i) => {
-              const pending = save.isPending && save.variables.key === i.key
-              const watched = pending ? save.variables.watched : i.watched
-              const locked = i.watched && i.required_by.length > 0
-              return (
-                <li key={i.key}>
-                  <label className="flex min-h-14 items-center justify-between gap-4 px-4 py-2">
-                    <span className="flex min-w-0 flex-col">
-                      <span className="price text-sm font-medium">{i.symbol}</span>
-                      <span className="text-xs text-muted-foreground">{instrumentLabel(i)}</span>
-                      {locked && (
-                        <span className="text-xs text-muted-foreground">
-                          {REQUIRED[i.required_by[0]!] ?? 'Named in the analysis settings'}
+            {/* Contract months are filled in by the data job, not chosen. One that is watched
+                stays, so that it can be switched off. */}
+            {list
+              .filter((i) => i.kind !== 'future' || i.watched)
+              .map((i) => {
+                const pending = save.isPending && save.variables.key === i.key
+                const watched = pending ? save.variables.watched : i.watched
+                const locked = i.watched && i.required_by.length > 0
+                return (
+                  <li key={i.key}>
+                    <label className="flex min-h-14 items-center justify-between gap-4 px-4 py-2">
+                      <span className="flex min-w-0 flex-col">
+                        {/* A symbol is set as figures are, a name as words. */}
+                        <span
+                          className={cn(
+                            'text-sm font-medium',
+                            instrumentTitle(i) === i.symbol && 'price',
+                          )}
+                        >
+                          {instrumentTitle(i)}
                         </span>
-                      )}
-                    </span>
-                    <Switch
-                      aria-label={`Watch ${instrumentName(i)}`}
-                      checked={watched}
-                      disabled={save.isPending || locked}
-                      onCheckedChange={(on) =>
-                        on ? save.mutate({ key: i.key, watched: true }) : setConfirming(i)
-                      }
-                    />
-                  </label>
-                </li>
-              )
-            })}
+                        <span className="text-xs text-muted-foreground">{instrumentDetail(i)}</span>
+                        {i.watched && unlisted.has(i.key) && (
+                          <span className="text-xs text-muted-foreground">
+                            No data yet, so it is not listed
+                          </span>
+                        )}
+                        {locked && (
+                          <span className="text-xs text-muted-foreground">
+                            {REQUIRED[i.required_by[0]!] ?? 'Named in the analysis settings'}
+                          </span>
+                        )}
+                      </span>
+                      <Switch
+                        aria-label={`Watch ${instrumentName(i)}`}
+                        checked={watched}
+                        disabled={save.isPending || locked}
+                        onCheckedChange={(on) =>
+                          on ? save.mutate({ key: i.key, watched: true }) : setConfirming(i)
+                        }
+                      />
+                    </label>
+                  </li>
+                )
+              })}
           </ul>
           <AlertDialog open={confirming !== null} onOpenChange={(o) => !o && setConfirming(null)}>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>Stop analysing {confirming?.symbol}?</AlertDialogTitle>
+                <AlertDialogTitle>
+                  Stop analysing {confirming && instrumentTitle(confirming)}?
+                </AlertDialogTitle>
                 <AlertDialogDescription>
                   Members stop seeing it and get no plans or alerts for it. Who follows it is kept
                   for when it is watched again.

@@ -479,7 +479,7 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 
 - **Library.** TradingView Lightweight Charts v5, which supports multiple panes and plugin primitives for custom drawing ([v5 announcement](https://www.tradingview.com/blog/en/tradingview-lightweight-charts-version-5-50837), [pane primitives](https://tradingview.github.io/lightweight-charts/docs/plugins/pane-primitives)). Build gap zones, target zones, wave labels and invalidation lines as series or pane primitives. Show the TradingView attribution through the `attributionLogo` option, as its licence requires.
 - **Panes.** Price on top; optional volume, RSI and MACD panes below, resizable, on one shared time axis.
-- **Names on the price pane.** No two texts touch. A layer only asks for labels; one label layout places them all and draws them.
+- **Names on the price pane.** No two texts touch. A layer only asks for labels; one label layout places them all and draws them. No name goes under the legend, and what shows depends only on the state of the chart, not on the order it arrived in (price ticks aside, which move nothing for a few pixels).
   - **Levels** (your entry, stop, take profit and liquidation, plan levels, invalidation, targets, the price now, road map) are named in a column against the right scale, in price order, with a box on the scale for each and a leader line when a name had to move. Room is kept right of the newest candle. Without room the least important go first, in this order of importance: your own levels, the price now, the invalid level, the plan's stop and entry, then targets. Your stop, liquidation, entry, first two take profits and the plan's stop are never left out while the pane can hold them. A warning ("no stop", "old") is never cut: the name gets shorter. A target area is named by its near edge everywhere.
   - **Other names** (wave numbers, gaps, releases, news, the trend filter's strip, swing points) stand at their place. A name covers no candle; a wave number covers no candle body. A narrow strip at the newest candle stays free of names, except wave numbers and the names of counts that end there. The nearest open CME gap above and below the price are named first. One that has no room is shortened, else left out and counted: "+N more labels" opens the list.
   - **Whose a level is** shows in the word (Your, Plan, none), the form (filled, solid outline, dashed outline) and the line.
@@ -600,7 +600,9 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 7. **Copilot.** Chat drawer available on every screen.
 8. **News** (after v1). Headlines, newest first, filtered by topic and source; also a tab of the bottom drawer. Context, not a signal (see News). The top of the list says that "Received" is when the app got a headline.
 
-The **watch list** lists Bitcoin first and then the other markets by their plain names ("S&P 500 futures"; "futures" only for CME markets), with the symbol and, for late data, "Data arrives about 8 h late".
+The **watch list** has three groups: Bitcoin, Ether, and other markets (the S&P 500 first). Bitcoin goes by its symbol. Every other market goes by a name that says which one it is, everywhere it is named (watch list, header, command palette, Settings, alerts): "Ether, spot (Binance)", "Ether, perpetual (Bybit)", "Ether futures (CME)", "S&P 500 futures", with the symbol below where there is room and, for late data, "Data arrives about 8 h late". A watched market whose feed has never delivered a bar is not listed (all are while none has one). Settings list no single contract months.
+
+**What only Bitcoin has** (wave counts, trade plans, fair value gaps, the market mood readings, the trend filter) is not offered on another coin's or the index's market: its switches are left out, and where a panel would stay empty or load, a sentence says these are for Bitcoin only.
 
 ### Alerts (Telegram)
 

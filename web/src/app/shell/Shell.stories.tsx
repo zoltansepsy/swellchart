@@ -59,6 +59,8 @@ export const HeaderTablet = meta.story({
   ),
 })
 export const HeaderPhone = meta.story({
+  // A phone's whole width: with the story's usual margin it is narrower than any phone.
+  parameters: { layout: 'fullscreen' },
   render: () => (
     <Frame>
       <ShellHeader mode="phone" />

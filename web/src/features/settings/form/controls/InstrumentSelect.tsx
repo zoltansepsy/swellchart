@@ -16,7 +16,7 @@ export function InstrumentSelect({
   const instruments = useAllInstruments()
   const current = String(value ?? '')
   const options = (instruments.data ?? [])
-    .filter((i) => i.watched || !spec.watchedOnly)
+    .filter((i) => i.watched || (!spec.watchedOnly && i.kind !== 'future'))
     .map((i) => ({ value: i.key, label: instrumentName(i) }))
   if (current !== '' && !options.some((o) => o.value === current))
     options.unshift({ value: current, label: current })

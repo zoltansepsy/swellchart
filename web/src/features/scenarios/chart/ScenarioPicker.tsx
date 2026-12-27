@@ -1,12 +1,12 @@
 import { Info } from 'lucide-react'
 import { RadioGroup } from 'radix-ui'
-import { useContext, useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 
 import { Hint } from '@/components/Hint'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
-import { ChartContext } from '@/features/chart/overlays/context'
+import { isBitcoin } from '@/features/instruments/instruments'
 import { CalibratedText } from '@/features/scenarios/Calibrated'
 import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
@@ -62,11 +62,11 @@ function Chip({ s, extra = false }: { s: Scenario; extra?: boolean }) {
 /** Nothing stored: say why when the market is one the engine does not run on. */
 function NoCounts({ timeframe }: { timeframe: string }) {
   const instrument = useUi((s) => s.instrument)
-  const { supported, runsOn } = useWaveSupport(instrument)
+  const { supported, bitcoinOnly, runsOn } = useWaveSupport(instrument)
   return (
     <p className="pt-1 text-xs text-muted-foreground">
-      {supported === false && runsOn.length > 0 ? (
-        <WaveInstrumentsNote runsOn={runsOn} />
+      {bitcoinOnly || (supported === false && runsOn.length > 0) ? (
+        <WaveInstrumentsNote runsOn={runsOn} bitcoinOnly={bitcoinOnly} />
       ) : (
         <>No wave counts on {timeframe} yet</>
       )}
@@ -82,35 +82,12 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
   const captionId = useId()
   const [aboutOpen, setAboutOpen] = useState(false)
   const timeframe = useUi((s) => s.timeframe)
-  // The "Whole count" button makes its row wider: no chart name may lie under that row's texts.
-  const chart = useContext(ChartContext)
-  const [wholeRow, setWholeRow] = useState<HTMLDivElement | null>(null)
-  useEffect(() => {
-    if (!chart || !wholeRow) return
-    const element = chart.chart.chartElement()
-    const measure = () => {
-      const pane = element.getBoundingClientRect()
-      // None on a phone: the picker lies in a sheet there, and the button behind the (i).
-      const boxes = [...wholeRow.children].flatMap((child) => {
-        const at = child.getBoundingClientRect()
-        return at.width > 1 && at.height > 1
-          ? [{ x: at.left - pane.left, y: at.top - pane.top, w: at.width, h: at.height }]
-          : []
-      })
-      chart.controller.labels.setClear('whole-count-row', boxes)
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    // The legend grows and shrinks around the row, and the chart with the window.
-    observer.observe(element)
-    const legend = wholeRow.closest('[data-chart-legend]')
-    if (legend) observer.observe(legend)
-    return () => {
-      observer.disconnect()
-      chart.controller.labels.setClear('whole-count-row', [])
-    }
-  }, [chart, wholeRow])
+  const instrument = useUi((s) => s.instrument)
 
+  // Nothing to wait for on another coin's market.
+  if (instrument !== null && !isBitcoin(instrument) && state.status !== 'success') {
+    return <NoCounts timeframe={timeframe} />
+  }
   if (state.status === 'pending') {
     return (
       <div className="flex gap-1 pt-1" role="status">
@@ -140,7 +117,7 @@ export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
   return (
     <div className="flex min-w-0 flex-col gap-1 pt-1">
       {/* `contents` on a phone: an empty row would push the chips down by the gap. */}
-      <div ref={setWholeRow} className="contents sm:flex sm:items-center sm:gap-2">
+      <div className="contents sm:flex sm:items-center sm:gap-2">
         <p id={captionId} className="sr-only text-xs text-muted-foreground sm:not-sr-only">
           Relative likelihood among current counts
         </p>

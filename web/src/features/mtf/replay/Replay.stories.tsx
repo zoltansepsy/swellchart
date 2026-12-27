@@ -37,6 +37,8 @@ const meta = preview.meta({
 
 /** The grid four days before now: the counts are as they stood then, nothing after is drawn. */
 export const GridReplay = meta.story({
+  // The 2 × 2 grid is on the desktop layout only: there is no phone width to check.
+  tags: ['desktop-only'],
   beforeEach: () => {
     useUi.setState({ chartLayout: 'grid' })
     // The grid steps on its main timeframe (1d): the time is one of that domain's closes.

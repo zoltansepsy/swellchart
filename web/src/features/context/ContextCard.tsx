@@ -12,8 +12,10 @@ import {
   zoneName,
 } from '@/features/context/releases'
 import { label } from '@/features/help/terms'
+import { isBitcoin } from '@/features/instruments/instruments'
 import type { Releases } from '@/lib/releases'
 import { cn } from '@/lib/utils'
+import { useUi } from '@/stores/ui'
 
 function NextRelease({ data, now }: { data: Releases; now: number }) {
   const [due] = dueReleases(data, now)
@@ -79,6 +81,7 @@ function ReleaseRow() {
 
 /** What surrounds the market, beside the analysis and never part of it. */
 export function ContextCard() {
+  const instrument = useUi((s) => s.instrument)
   return (
     <section
       aria-label={label('market-mood')}
@@ -93,6 +96,9 @@ export function ContextCard() {
           <p className="text-xs text-muted-foreground">Context, not a signal.</p>
           <AboutReadings />
         </div>
+        {instrument !== null && !isBitcoin(instrument) && (
+          <p className="text-xs">The two readings below are about Bitcoin only.</p>
+        )}
         <MarketRows />
         <ReleaseRow />
       </div>

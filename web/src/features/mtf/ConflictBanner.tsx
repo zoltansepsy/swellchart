@@ -7,6 +7,8 @@ import type { Conflict } from '@/lib/analysis'
 interface ConflictBannerProps {
   conflicts: readonly Conflict[]
   analysed: boolean
+  /** A market of another coin: there are no counts to switch on. */
+  bitcoinOnly?: boolean
   /** Selects the conflict's higher-timeframe count. */
   onShow: (scenarioId: string) => void
 }
@@ -17,11 +19,13 @@ const title = (c: Conflict) => `${c.higher_timeframe} and ${c.lower_timeframe}`
  * Whether the timeframes agree, in words (spec: Degrees and timeframes): the conflicts are never
  * hidden, and never shown by colour alone. A polite live region.
  */
-export function ConflictBanner({ conflicts, analysed, onShow }: ConflictBannerProps) {
+export function ConflictBanner({ conflicts, analysed, bitcoinOnly, onShow }: ConflictBannerProps) {
   if (!analysed) {
     return (
       <p role="status" aria-live="polite" className="text-xs text-muted-foreground">
-        Not analysed: wave counts are off for this instrument.
+        {bitcoinOnly
+          ? 'Wave counts are for Bitcoin only.'
+          : 'Not analysed: wave counts are off for this instrument.'}
       </p>
     )
   }

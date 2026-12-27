@@ -194,6 +194,14 @@ describe('GapStatsTab', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/not built yet/i)
   })
 
+  it('shows the Bitcoin seed list under Bitcoin only', async () => {
+    fakeApi({})
+    renderTab(undefined, '/gaps?tab=stats&market=ES%40cme-continuous')
+    await screen.findByRole('combobox', { name: 'Market' })
+    expect(screen.queryByText('Agrees')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: /seed reconciliation/ })).not.toBeInTheDocument()
+  })
+
   it('opens the market and type from the URL', async () => {
     const q = statsQuery(
       'ES@cme-continuous',

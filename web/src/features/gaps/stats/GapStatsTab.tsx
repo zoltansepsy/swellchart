@@ -178,15 +178,18 @@ export function GapStatsTab() {
           }}
         </QueryStates>
       </section>
-      <QueryStates<Report>
-        query={report}
-        label="seed reconciliation"
-        compact
-        skeleton={<ListSkeleton label="seed reconciliation" />}
-        isEmpty={() => false}
-      >
-        {(data) => <Reconciliation report={data} />}
-      </QueryStates>
+      {/* The seed list is of Bitcoin CME gap levels. */}
+      {market === DEFAULT_MARKET && (
+        <QueryStates<Report>
+          query={report}
+          label="seed reconciliation"
+          compact
+          skeleton={<ListSkeleton label="seed reconciliation" />}
+          isEmpty={() => false}
+        >
+          {(data) => <Reconciliation report={data} />}
+        </QueryStates>
+      )}
     </div>
   )
 }

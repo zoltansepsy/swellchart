@@ -1,4 +1,3 @@
-import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -36,25 +35,6 @@ function state(over: Partial<ChartScenarios> = {}): ChartScenarios {
 beforeEach(resetStores)
 
 describe('ScenarioPicker', () => {
-  it('keeps chart names off its "Whole count" button, and frees the place with it', () => {
-    const setClear = vi.fn()
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 90, 24))
-    const chart = { chartElement: () => document.body }
-    const value = { chart, controller: { labels: { setClear } } } as unknown as ChartContextValue
-    const view = render(
-      <ChartContext.Provider value={value}>
-        <ScenarioPicker state={state()} decimals={2} />
-      </ChartContext.Provider>,
-    )
-    expect(setClear).toHaveBeenLastCalledWith('whole-count-row', [
-      expect.anything(),
-      expect.objectContaining({ x: expect.any(Number), w: expect.any(Number) }),
-    ])
-    view.unmount()
-    expect(setClear).toHaveBeenLastCalledWith('whole-count-row', [])
-    vi.restoreAllMocks()
-  })
-
   it('captions the bars and names each chip with plain labels', () => {
     render(<ScenarioPicker state={state()} decimals={2} />)
     expect(screen.getByText('Relative likelihood among current counts')).toBeInTheDocument()
@@ -178,14 +158,24 @@ describe('ScenarioPicker', () => {
     it('says which instrument counts run on, with a way to switch, on any other market', async () => {
       view('ES@cme-continuous', ['BTCUSDT@binance-spot'])
       const link = await screen.findByRole('button', { name: /^BTCUSDT · / })
-      expect(screen.getByText(/Wave counts run on/)).toBeInTheDocument()
+      expect(screen.getByText(/Wave counts are for Bitcoin only\. Open/)).toBeInTheDocument()
       await userEvent.click(link)
       expect(useUi.getState().instrument).toBe('BTCUSDT@binance-spot')
     })
 
+    it('names the series on a Bitcoin market without counts, as before', async () => {
+      view('BTCUSDT@bybit-perp', ['BTCUSDT@binance-spot'])
+      expect(await screen.findByText(/Wave counts run on/)).toBeInTheDocument()
+    })
+
     it('falls back to the plain text when the settings are unknown', async () => {
-      view('ES@cme-continuous')
+      view('BTCUSDT@bybit-perp')
       expect(await screen.findByText('No wave counts on 1d yet')).toBeInTheDocument()
+    })
+
+    it('says for another coin that the counts are for Bitcoin only, settings or not', async () => {
+      view('ETHUSDT@binance-spot')
+      expect(await screen.findByText('Wave counts are for Bitcoin only.')).toBeInTheDocument()
     })
   })
 

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 
+import { isBitcoin } from '@/features/instruments/instruments'
 import { TIMEFRAMES, useUi } from '@/stores/ui'
 
 export type Shortcut =
@@ -62,7 +63,8 @@ export function useShortcuts() {
         if (timeframe) ui.setTimeframe(timeframe)
       } else if (shortcut.kind === 'cycle') ui.cycleScenario(shortcut.step)
       else if (shortcut.overlay === 'gaps') ui.toggleGaps()
-      else ui.toggleFvgs()
+      // Not offered for other markets, so the key does nothing there either.
+      else if (ui.instrument === null || isBitcoin(ui.instrument)) ui.toggleFvgs()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
