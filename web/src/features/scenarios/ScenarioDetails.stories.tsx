@@ -177,3 +177,40 @@ export const LevelPassed = meta.story({
     />
   ),
 })
+
+/** With the counts of the candle length loaded, the share says its place among them. */
+export const ListLoaded = meta.story({
+  render: () => (
+    <Details
+      seed={(c) => {
+        seedScenarioQueries(c, { instrument: BTC.key, tf: '1d', scenarios })
+        c.setQueryData(scenarioKeys.detail(id), fixtureDetail(count))
+      }}
+    />
+  ),
+})
+
+/** A target behind the last close says so. */
+export const TargetPassed = meta.story({
+  beforeEach: () => useFolds.setState({ 'count-targets': true }),
+  render: () => (
+    <Details
+      seed={(c) => {
+        const close = daily.at(-1)!.close
+        const up = count.direction === 'up'
+        // Behind the close in the direction of the wave in progress.
+        const behind = (waves: number) => (waves % 2 === 1) === up
+        const zone = (behind(count.waves.length) ? [0.98, 0.99] : [1.01, 1.02]).map(
+          (f) => close * f,
+        ) as [number, number]
+        c.setQueryData(
+          scenarioKeys.detail(id),
+          fixtureDetail({
+            ...count,
+            targets: [{ ...count.targets[0]!, zone }, ...count.targets.slice(1)],
+          }),
+        )
+      }}
+    />
+  ),
+})

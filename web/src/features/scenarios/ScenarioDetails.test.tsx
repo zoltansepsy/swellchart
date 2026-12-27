@@ -13,6 +13,7 @@ import { Providers } from '@/test/Providers'
 import {
   fixtureCorrection,
   fixtureDetail,
+  seedScenarioQueries,
   fixtureScenarios,
   fixtureTerminal,
 } from '@/test/scenarioFixtures'
@@ -97,6 +98,22 @@ describe('ScenarioDetails', () => {
     expect(await screen.findByText('Not ranked any more')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent(/prove[ds]? it wrong/)
     expect(screen.getAllByText(/Replaced at /)[0]).toBeInTheDocument()
+  })
+
+  it('gives the share and the place once the list is loaded', async () => {
+    view((c) => {
+      seedScenarioQueries(c, { instrument: 'BTCUSDT@binance-spot', tf: '1d', scenarios })
+      c.setQueryData(scenarioKeys.detail(id), fixtureDetail(s))
+    })
+    expect(
+      await screen.findByText(
+        (_, el) =>
+          el?.tagName === 'SPAN' &&
+          new RegExp(`^\\S+% of the ranking, third of ${scenarios.length} counts$`).test(
+            el.textContent ?? '',
+          ),
+      ),
+    ).toBeInTheDocument()
   })
 
   it('says there is no level when the invalidation is at or below zero', async () => {

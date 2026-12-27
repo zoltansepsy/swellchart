@@ -177,11 +177,9 @@ export function ScenarioDetails({ id }: { id: string }) {
                 <span className="price text-base text-foreground">
                   {likelihoodText(s.relative_confidence)}
                 </span>{' '}
-                {rank === null
-                  ? 'of the ranking'
-                  : total === undefined
-                    ? `rank ${rank}`
-                    : placeText(rank, total)}
+                of the ranking
+                {rank !== null &&
+                  `, ${total === undefined ? `rank ${rank}` : placeText(rank, total)}`}
               </span>
             </div>
             <p className="text-xs text-muted-foreground">

@@ -82,6 +82,19 @@ const SHOTS: Shot[] = [
     themes: THEMES,
     ready: details,
   },
+  { story: 'scenarios-details--list-loaded', viewports: DESKTOP, themes: ['dark'], ready: details },
+  {
+    story: 'scenarios-details--level-passed',
+    viewports: DESKTOP,
+    themes: ['dark'],
+    ready: details,
+  },
+  {
+    story: 'scenarios-details--target-passed',
+    viewports: DESKTOP,
+    themes: ['dark'],
+    ready: details,
+  },
 ]
 
 for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {
