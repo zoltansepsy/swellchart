@@ -10,7 +10,9 @@ from fastapi.testclient import TestClient
 from psycopg.errors import UndefinedTable
 
 from swellchart.api.gaps import get_now
+from swellchart.api.market_cap import get_left_out
 from swellchart.domain import MarketCapSource
+from swellchart.market_cap.left_out import LeftOut
 from swellchart.market_cap.model import MAIN, SPARE, Memory, Sample, SourceState
 from swellchart.market_cap.store import MemoryMarketCapStore, get_market_cap_store
 from tests.conftest import Headers, MemoryAnalysisSettingsStore
@@ -30,6 +32,9 @@ def store(app: FastAPI) -> MemoryMarketCapStore:
     store = MemoryMarketCapStore()
     app.dependency_overrides[get_market_cap_store] = lambda: store
     app.dependency_overrides[get_now] = lambda: NOW
+    # A memory of its own for each test, judging at once instead of on a thread.
+    left_out = LeftOut(run=lambda work: work())
+    app.dependency_overrides[get_left_out] = lambda: left_out
     return store
 
 
@@ -65,6 +70,7 @@ def test_the_line_with_its_source_and_state(
         "samples": 12,
         "btc_percent": 55.6,
         "eth_percent": 10.9,
+        "last_ts": "2027-01-13T11:55:00Z",
     }
     older = client.get("/market-cap?tf=1h&end=2027-01-13T11:00:00Z", headers=trader).json()
     assert [p["samples"] for p in older["periods"]] == [12, 12]
@@ -112,6 +118,74 @@ def test_before_the_migration(app: FastAPI, client: TestClient, trader: Headers)
     app.dependency_overrides[get_market_cap_store] = NoTables
     body = client.get("/market-cap?tf=1h", headers=trader).json()
     assert (body["state"], body["periods"]) == ("unavailable", [])
+
+
+def test_faulty_samples_are_left_out_of_old_and_new(
+    app: FastAPI, client: TestClient, trader: Headers, store: MemoryMarketCapStore
+) -> None:
+    def at(n: int, bad: bool = False) -> Sample:
+        total, btc, eth = (1.6e12, 68.75, 13.625) if bad else (2.0e12, 55.0, 10.9)
+        return Sample(AT - timedelta(hours=12) + timedelta(minutes=5 * n), total, btc, eth)
+
+    def lows() -> list[float]:
+        body = client.get("/market-cap?tf=1h", headers=trader).json()
+        return [p["low_usd"] for p in body["periods"]]
+
+    store.save(MAIN, AT, [at(n, bad=20 <= n < 26) for n in range(100)], Memory())
+    assert set(lows()) == {2.0e12}
+    # Judged once: the next answer adds what has come since, and keeps what was found before.
+    store.add(MAIN, [at(n, bad=110 <= n < 114) for n in range(100, 145)])
+    assert set(lows()) == {2.0e12}
+    body = client.get("/market-cap?tf=1h", headers=trader).json()
+    assert body["shown_until"] is None
+    # The samples stay stored.
+    assert min(s.total_usd for s in store.samples(MAIN, at(0).ts, AT)) == 1.6e12
+
+
+def test_the_newest_left_out_is_said(
+    client: TestClient, trader: Headers, store: MemoryMarketCapStore
+) -> None:
+    good = [Sample(AT - timedelta(minutes=5 * n), 2.0e12, 55.0, 10.9) for n in range(3, 40)]
+    bad = [Sample(AT - timedelta(minutes=5 * n), 1.6e12, 68.75, 13.625) for n in range(3)]
+    store.save(MAIN, AT, sorted(good + bad), Memory(seen_total=1.6e12, changed_at=AT))
+    body = client.get("/market-cap?tf=1d", headers=trader).json()
+    assert (body["state"], body["shown_until"]) == ("newest_left_out", "2027-01-13T11:45:00Z")
+    assert body["periods"][-1]["last_ts"] == "2027-01-13T11:45:00Z"
+
+
+def test_a_judging_that_fails_keeps_the_last_result() -> None:
+    store = MemoryMarketCapStore()
+    store.add(
+        MAIN,
+        [
+            Sample(AT + timedelta(minutes=5 * n), *values, 13.625 if values[0] < 2e12 else 10.9)
+            for n in range(100)
+            for values in [(1.6e12, 68.75) if 20 <= n < 26 else (2.0e12, 55.0)]
+        ],
+    )
+    left_out = LeftOut(run=lambda work: work())
+    now = AT + timedelta(days=1)
+    before = left_out.times(store, MAIN, now)
+    assert len(before) == 6
+    works = store.around_moves
+
+    def fails(source, low, **kw):  # type: ignore[no-untyped-def]
+        if low is None:
+            raise RuntimeError("timeout")
+        return works(source, low, **kw)
+
+    store.around_moves = fails  # type: ignore[method-assign]
+    assert left_out.times(store, MAIN, now + timedelta(days=2)) == before
+
+
+def test_nothing_is_left_out_before_the_first_judging_is_done() -> None:
+    store = MemoryMarketCapStore()
+    store.add(MAIN, [Sample(AT, 2.0e12, 55.0, 10.9)])
+    waiting: list[object] = []
+    left_out = LeftOut(run=waiting.append)
+    assert left_out.times(store, MAIN, NOW) == frozenset()
+    assert left_out.times(store, MAIN, NOW) == frozenset()
+    assert len(waiting) == 1  # one judging at a time
 
 
 @pytest.mark.parametrize(

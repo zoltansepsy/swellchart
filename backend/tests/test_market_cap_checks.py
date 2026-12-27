@@ -13,6 +13,7 @@ from swellchart.market_cap.checks import (
     Standing,
     absurd,
     clean,
+    faulty,
     follow,
     judge,
     standing,
@@ -229,3 +230,38 @@ def test_how_the_line_stands() -> None:
     # Nothing new for hours is behind, not unchanged: the samples' own times say since when.
     quiet = state(now, memory=Memory(changed_at=old - FIVE))
     assert standing(quiet, old, now) == Standing("not_updating", "behind", old)
+
+
+def day(changed: dict[int, tuple[float, float, float]]) -> list[Sample]:
+    """288 invented samples five minutes apart. A sample is Bitcoin's, ether's and the other
+    coins' parts in trillions; `changed` gives them by number."""
+    parts = [changed.get(n, (1.1, 0.2, 0.7)) for n in range(288)]
+    return [
+        sample(5 * n, sum(p), btc=100 * p[0] / sum(p), eth=100 * p[1] / sum(p))
+        for n, p in enumerate(parts)
+    ]
+
+
+def hour(btc: float, eth: float, others: float) -> list[Sample]:
+    """An hour of the day with each part changed by that much."""
+    moved = (1.1 * (1 + btc), 0.2 * (1 + eth), 0.7 * (1 + others))
+    return day({n: moved for n in range(100, 112)})
+
+
+def test_a_fault_of_the_source_is_left_out_when_read() -> None:
+    # The total falls while both large coins stand still.
+    samples = hour(0, 0, -0.4)
+    assert faulty(samples) == [samples[n].ts for n in range(100, 112)]
+
+
+@pytest.mark.parametrize(
+    ("btc", "eth", "others"),
+    [(-0.15, -0.25, -0.4), (-0.08, -0.12, -0.2), (0, -0.12, -0.12), (-0.2, -0.2, -0.2)],
+)
+def test_a_crash_stays_however_unequal(btc: float, eth: float, others: float) -> None:
+    assert faulty(hour(btc, eth, others)) == []
+
+
+def test_without_ethers_share_nothing_is_left_out() -> None:
+    samples = [Sample(s.ts, s.total_usd, s.btc_percent, None) for s in hour(0, 0, -0.4)]
+    assert faulty(samples) == []
