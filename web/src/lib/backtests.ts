@@ -296,12 +296,15 @@ export function durationText(seconds: number): string {
   return rest ? `${text} ${rest} h` : text
 }
 
-/** "+1.23R", "−0.50R", "0.00R" (a true minus sign); "—" for none. */
+/**
+ * A result in times the risk: "+1.23", "−0.50", "0.00" (a true minus sign); "—" for none. The unit
+ * stands beside it in words.
+ */
 export function rText(r: number | null | undefined): string {
   if (r === null || r === undefined || !Number.isFinite(r)) return '—'
   const text = Math.abs(r).toFixed(2)
-  if (Number(text) === 0) return '0.00R'
-  return `${r > 0 ? '+' : '−'}${text}R`
+  if (Number(text) === 0) return '0.00'
+  return `${r > 0 ? '+' : '−'}${text}`
 }
 
 /** A fraction as a whole percent, "—" for none. */

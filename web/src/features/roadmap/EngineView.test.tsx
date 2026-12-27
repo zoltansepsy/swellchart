@@ -54,12 +54,12 @@ describe('what the engine says next to the active stage', () => {
     const engine = await details()
 
     expect(
-      await within(engine).findByText(/1 of 5 counts agrees · 46% of relative likelihood/),
+      await within(engine).findByText(/1 of 5 counts agrees, together 46% of the ranking/),
     ).toBeInTheDocument()
     expect(
       within(engine).getByText(/Measured on past counts: 43% reached target 1 \(214 cases\)/),
     ).toBeInTheDocument()
-    expect(within(engine).getByText(/Leading count, #1 Impulse up/)).toBeInTheDocument()
+    expect(within(engine).getByText(/Main count \(ranked 1\): Impulse up/)).toBeInTheDocument()
     expect(within(engine).getByText('Disagrees: next move is up')).toBeInTheDocument()
     expect(within(engine).getByText(/not the chance that the road map comes true/)).toBeVisible()
   })
@@ -68,7 +68,7 @@ describe('what the engine says next to the active stage', () => {
     serve(agreements.disagreeing)
     const engine = await details()
 
-    expect(await within(engine).findByText(/1w/)).toBeInTheDocument()
+    expect(await within(engine).findByText(/1 week candles/)).toBeInTheDocument()
     expect(within(engine).getAllByText(/None of 5 counts agree/)).toHaveLength(2)
     expect(within(engine).getByText(/Analysis from .*may be out of date/)).toBeInTheDocument()
     expect(within(engine).getByText(/stops short of the zone/)).toBeInTheDocument()
@@ -142,7 +142,7 @@ describe('what the engine says next to the active stage', () => {
 
     await userEvent.click(within(engine).getByRole('button', { name: 'What is in this zone?' }))
 
-    expect(await within(engine).findByText('32,101')).toBeInTheDocument()
+    expect(await within(engine).findByText('Price 32,101')).toBeInTheDocument()
     expect(within(engine).getByText(/CME gap: open CME gap of 12 Dec 2022/)).toBeInTheDocument()
     expect(calls.find((c) => c.path.startsWith('/zone-measure'))!.path).toBe(
       '/zone-measure?instrument=BTCUSDT%40binance-spot&low=31000&high=33000',
@@ -155,7 +155,7 @@ describe('what the engine says next to the active stage', () => {
     await userEvent.click(within(engine).getByRole('button', { name: 'What is in this zone?' }))
 
     expect(
-      await within(engine).findByText('No engine level falls in 31,000–33,000'),
+      await within(engine).findByText('The app knows no level in 31,000–33,000'),
     ).toBeInTheDocument()
     expect(within(engine).getByText(/Nearest below, 6.5% under: 29,000/)).toBeInTheDocument()
     expect(within(engine).getByText(/Nearest above, 16.4% over/)).toBeInTheDocument()
@@ -176,10 +176,10 @@ describe('what the engine says next to the active stage', () => {
     await userEvent.type(within(form).getByLabelText('From price'), '31000')
     await userEvent.type(within(form).getByLabelText('To price'), '33000')
     await userEvent.click(measure())
-    expect(await within(form).findByText(/Engine levels in/)).toBeInTheDocument()
+    expect(await within(form).findByText(/Levels the app knows in/)).toBeInTheDocument()
 
     await userEvent.type(within(form).getByLabelText('To price'), '0')
-    expect(within(form).queryByText(/Engine levels in/)).not.toBeInTheDocument()
+    expect(within(form).queryByText(/Levels the app knows in/)).not.toBeInTheDocument()
     expect(calls.filter((c) => c.path.startsWith('/zone-measure'))).toHaveLength(1)
   })
 })

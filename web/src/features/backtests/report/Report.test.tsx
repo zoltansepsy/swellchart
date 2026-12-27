@@ -57,22 +57,22 @@ describe('the report', { timeout: 30_000 }, () => {
     expect(tables.length).toBeGreaterThan(2)
     for (const table of tables) {
       // A table that lists the sample size in its own column needs none inside the cell.
-      if (within(table).queryByRole('columnheader', { name: 'n' })) continue
+      if (within(table).queryByRole('columnheader', { name: 'Cases' })) continue
       for (const cell of table.querySelectorAll('td')) {
         const text = cell.textContent ?? ''
-        if (/^\d+(\.\d+)?%/.test(text)) expect(text).toMatch(/n [\d,]+/)
+        if (/^\d+(\.\d+)?%/.test(text)) expect(text).toMatch(/[\d,]+ cases?/)
       }
     }
-    expect(screen.getByText(/n 22 closed trades \(few\)/)).toBeInTheDocument()
+    expect(screen.getByText(/of 22 closed trades \(few\)/)).toBeInTheDocument()
     expect(container.textContent!.toLowerCase()).not.toContain('probability')
   })
 
   it('gives each chart an alternative in words', async () => {
     await show(oneYearReport())
-    expect(screen.getByRole('img', { name: /Running total of R/ })).toHaveTextContent(
+    expect(screen.getByRole('img', { name: /Running total in times the risk/ })).toHaveTextContent(
       'closed trades: ends at',
     )
-    expect(screen.getByRole('columnheader', { name: 'R in year' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Result in year, × risk' })).toBeInTheDocument()
   })
 
   it('says that the whole run is in the test years', async () => {
@@ -133,7 +133,7 @@ describe('the report', { timeout: 30_000 }, () => {
     await show(noPlansReport(), emptyCurve())
     const first = screen.getByRole('heading', { name: 'Read this first' }).parentElement!
     expect(within(first).getByText(/No plans were made in this run/)).toBeInTheDocument()
-    expect(screen.getByText('No closed trades, so there is no curve.')).toBeInTheDocument()
+    expect(screen.getByText(/No closed trades, so there is no curve\./)).toBeInTheDocument()
   })
 
   it('shows no totals without a closed trade', async () => {
@@ -141,7 +141,9 @@ describe('the report', { timeout: 30_000 }, () => {
     report.plans.all = fixtureStats([], { plans: 4, expired: 4 })
     await show(report, emptyCurve())
     expect(screen.getByText('No trade was closed, so there are no rates.')).toBeInTheDocument()
-    expect(screen.getByText('Result').parentElement).toHaveTextContent('—')
+    expect(screen.getByText('Result in dollars').closest('dt')!.parentElement).toHaveTextContent(
+      '—',
+    )
   })
   it('runs the curve on to trades that closed after the range ended', async () => {
     const curve = oneYearCurve()
@@ -150,11 +152,11 @@ describe('the report', { timeout: 30_000 }, () => {
     await show(oneYearReport(), curve)
     const slider = await screen.findByRole('slider', { name: 'Trade on the curve' })
     expect(slider).toHaveAttribute('aria-valuetext', expect.stringMatching(/^10 Feb 2027: /))
-    expect(screen.getByRole('img', { name: /Running total of R/ })).toHaveTextContent(
+    expect(screen.getByRole('img', { name: /Running total in times the risk/ })).toHaveTextContent(
       '1 trade closed after the run’s range ended.',
     )
     // The axis reaches the late exit: the range ends inside the plot, and the line ends at its edge.
-    const chart = screen.getByRole('img', { name: /Running total of R/ })
+    const chart = screen.getByRole('img', { name: /Running total in times the risk/ })
     const plot = chart.querySelector('rect[fill="transparent"]')!
     const width = Number(plot.getAttribute('width'))
     const marker = screen.getByText('range ends').previousElementSibling!
@@ -166,7 +168,7 @@ describe('the report', { timeout: 30_000 }, () => {
     fireEvent.pointerMove(plot, { clientX: 0 })
     fireEvent.pointerMove(plot, { clientX: width })
     expect(slider).toHaveAttribute('aria-valuetext', expect.stringMatching(/^10 Feb 2027: /))
-    expect(screen.getByRole('rowheader', { name: /^2027/ })).toBeInTheDocument()
+    expect(screen.getByRole('rowheader', { name: /^Year 2027/ })).toBeInTheDocument()
     // By keyboard: to the first trade, and back to the late one.
     act(() => slider.focus())
     await userEvent.keyboard('{Home}')
@@ -178,8 +180,8 @@ describe('the report', { timeout: 30_000 }, () => {
   it('shows the average per closed trade beside the expectancy per plan', async () => {
     const report = oneYearReport()
     await show(report)
-    const tile = screen.getByText('Average per closed trade').parentElement!
+    const tile = screen.getByText('Average result').closest('dt')!.parentElement!
     expect(tile).toHaveTextContent(rText(report.plans.all.avg_r))
-    expect(screen.getAllByRole('columnheader', { name: 'R per closed trade' })).toHaveLength(1)
+    expect(screen.getAllByRole('columnheader', { name: /^Average result, × risk/ })).toHaveLength(1)
   })
 })

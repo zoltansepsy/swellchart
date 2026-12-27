@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { label as termLabel } from '@/features/help/terms'
 import { bucketRows, PLAN_COLUMNS, timeframeRows } from '@/features/backtests/report/columns'
 import { StatsTable, type Row } from '@/features/backtests/report/StatsTable'
 import type { PlanGroups, PlanStats } from '@/lib/backtests'
@@ -66,21 +67,22 @@ export function PlanTables({ plans }: { plans: PlanGroups }) {
         value={by}
         onChange={setBy}
         options={[
-          ['setup', 'Setup type'],
-          ['likelihood', 'Relative likelihood'],
-          ['timeframe', 'Timeframe'],
+          ['setup', termLabel('setup')],
+          ['likelihood', termLabel('ranking')],
+          ['timeframe', termLabel('timeframe')],
         ]}
       />
       <StatsTable
         caption="Plans by group"
+        head={termLabel(by === 'setup' ? 'setup' : by === 'likelihood' ? 'ranking' : 'timeframe')}
         columns={PLAN_COLUMNS}
         rows={[{ id: 'all', label: 'All plans', data: plans.all }, ...rows(plans, by)]}
       />
       <p className="text-xs text-muted-foreground">
-        Win rate: trades that reached the first target, of closed trades. Expectancy: R per plan
-        made; a plan that never filled counts as 0, open and unknown ones are left out. Worst drop:
-        the largest fall of the running total, in the order trades closed. “few”: fewer than 30
-        closed trades.
+        Results are in times the risk (× risk): 2 means twice what the trade risked was won. Share
+        won: of the closed trades, those that ended in profit. Result per plan: a plan that never
+        filled counts as 0, open and unknown ones are left out. Worst drop: the largest fall of the
+        running total, in the order trades closed. “few”: fewer than 30 cases.
       </p>
     </section>
   )

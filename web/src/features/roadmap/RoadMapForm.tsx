@@ -1,6 +1,7 @@
 import { Loader2, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react'
 
+import { Hint } from '@/components/Hint'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -13,6 +14,7 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import type { TermKey } from '@/features/help/terms'
 import { instrumentName, useInstruments, withData } from '@/features/instruments/instruments'
 import { useSaveRoadMap } from '@/features/roadmap/api'
 import {
@@ -47,10 +49,15 @@ const isConflict = (error: unknown, code: 'revision' | 'key') =>
 function Field({
   label,
   problem,
+  term,
+  help,
   children,
 }: {
   label: string
   problem: string | undefined
+  term?: TermKey
+  /** Under the field: what to type. */
+  help?: string
   children: (props: {
     id: string
     'aria-invalid': boolean
@@ -61,12 +68,21 @@ function Field({
   const error = `${id}-problem`
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <Label htmlFor={id}>{label}</Label>
+      <div className="flex items-center gap-2">
+        <Label htmlFor={id}>{label}</Label>
+        {term && <Hint term={term} name={label} bare />}
+      </div>
       {children({
         id,
         'aria-invalid': problem !== undefined,
-        'aria-describedby': problem === undefined ? undefined : error,
+        'aria-describedby':
+          problem !== undefined ? error : help === undefined ? undefined : `${id}-help`,
       })}
+      {help !== undefined && problem === undefined && (
+        <p id={`${id}-help`} className="text-xs text-muted-foreground">
+          {help}
+        </p>
+      )}
       {problem !== undefined && (
         <p id={error} className="text-sm text-destructive">
           {problem}
@@ -145,7 +161,10 @@ export function RoadMapForm({
       aria-label={form.id === null ? 'New road map' : `Edit ${current?.name ?? 'road map'}`}
       className="flex flex-col gap-4 rounded-lg border bg-card p-4"
     >
-      <h2 className="font-semibold">{form.id === null ? 'New road map' : 'Edit road map'}</h2>
+      <div className="flex items-center gap-2">
+        <h2 className="font-semibold">{form.id === null ? 'New road map' : 'Edit road map'}</h2>
+        <Hint term="road-map" bare />
+      </div>
       <Field label="Name" problem={problems.name}>
         {(props) => (
           <Input
@@ -160,7 +179,7 @@ export function RoadMapForm({
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         {form.id === null ? (
-          <Field label="Instrument" problem={undefined}>
+          <Field label="Market" problem={undefined}>
             {(props) => (
               <Select value={draft.instrument} onValueChange={(v) => set({ instrument: v })}>
                 <SelectTrigger {...props} className="w-full">
@@ -178,11 +197,15 @@ export function RoadMapForm({
           </Field>
         ) : (
           <div className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">Instrument</span>
+            <span className="font-medium">Market</span>
             <span>{nameOf(draft.instrument)}</span>
           </div>
         )}
-        <Field label="Stage is done after price turns back (%)" problem={problems.reversal}>
+        <Field
+          label="Stage is done after price turns back (%)"
+          problem={problems.reversal}
+          help="With 20, a stage ends once price has moved 20% back from its low or high."
+        >
           {(props) => (
             <Input
               {...props}
@@ -202,8 +225,9 @@ export function RoadMapForm({
           field: 'low' | 'high' | 'cancelBelow' | 'cancelAbove',
           label: string,
           placeholder?: string,
+          term?: TermKey,
         ) => (
-          <Field label={label} problem={problems[`${stage.key}.${field}`]}>
+          <Field label={label} term={term} problem={problems[`${stage.key}.${field}`]}>
             {(props) => (
               <Input
                 {...props}
@@ -233,7 +257,7 @@ export function RoadMapForm({
         return (
           <fieldset key={stage.key} className="flex min-w-0 flex-col gap-3 rounded-md border p-3">
             <legend className="px-1 text-sm font-medium">
-              Stage {number}: {direction}
+              Stage {number}: {direction} <Hint term="stage" bare />
             </legend>
             {i === 0 && (
               <ToggleGroup
@@ -253,7 +277,12 @@ export function RoadMapForm({
               {text('high', 'To price', direction === 'up' ? 'Open end' : undefined)}
               {day('from', 'Earliest')}
               {day('to', 'Latest')}
-              {text('cancelBelow', 'Cancel below', direction === 'up' ? fallback : undefined)}
+              {text(
+                'cancelBelow',
+                'Cancel below',
+                direction === 'up' ? fallback : undefined,
+                'road-map-cancel',
+              )}
               {text('cancelAbove', 'Cancel above', direction === 'down' ? fallback : undefined)}
             </div>
             <ZoneMeasure zone={zone && { instrument: draft.instrument, ...zone }} />

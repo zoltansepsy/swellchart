@@ -43,7 +43,8 @@ export function CalibrationScreen() {
           <header>
             <h1 className="text-xl font-semibold">Calibration</h1>
             <p className="text-sm text-muted-foreground">
-              Turns relative likelihoods into measured ones, for every member.
+              Adds to each share of the ranking how often such counts came true in the past, for
+              every member.
             </p>
           </header>
           <InForce />

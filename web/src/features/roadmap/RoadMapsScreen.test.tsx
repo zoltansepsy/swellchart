@@ -45,7 +45,7 @@ async function fillNew() {
 describe('RoadMapsScreen', () => {
   it('says there are none', () => {
     show([])
-    expect(screen.getByText('No road maps yet')).toBeInTheDocument()
+    expect(screen.getByText('You have no road map')).toBeInTheDocument()
   })
 
   it('creates a road map with a key, and closes the form', async () => {
@@ -141,7 +141,7 @@ describe('RoadMapsScreen', () => {
     expect(sent('DELETE')).toEqual([])
     const dialog = screen.getByRole('alertdialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete road map' }))
-    expect(await screen.findByText('No road maps yet')).toBeInTheDocument()
+    expect(await screen.findByText('You have no road map')).toBeInTheDocument()
   })
 
   /** An answer that waits until it is given. */
@@ -182,7 +182,7 @@ describe('RoadMapsScreen', () => {
 
   /** The instrument is changed to the Bybit perpetual. */
   async function choosePerp() {
-    await userEvent.click(screen.getByRole('combobox', { name: 'Instrument' }))
+    await userEvent.click(screen.getByRole('combobox', { name: 'Market' }))
     await userEvent.click(screen.getByRole('option', { name: 'BTCUSDT · Bybit perp' }))
   }
 

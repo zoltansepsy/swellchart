@@ -22,6 +22,8 @@ import { useCurveTrades } from '@/features/backtests/api'
 import { buildCurve, byYear, type CurveFilter } from '@/features/backtests/report/curve'
 import { RCurveChart } from '@/features/backtests/report/RCurveChart'
 import { TIMEFRAME_ORDER } from '@/features/backtests/startForm'
+import { candleName } from '@/features/backtests/words'
+import { label } from '@/features/help/terms'
 import { rText, type BacktestReport } from '@/lib/backtests'
 import { TEST_START } from '@/lib/calibration'
 import { SETUP_NAMES, type SetupType } from '@/lib/plans'
@@ -73,11 +75,11 @@ export function RCurve({ runId, report }: { runId: number; report: BacktestRepor
   return (
     <section aria-labelledby="curve-heading" className="flex flex-col gap-2">
       <h2 id="curve-heading" className="text-base font-medium">
-        R over time
+        Running total over time
       </h2>
       <div className="flex flex-wrap gap-3">
         <Picker
-          label="Setup"
+          label={label('setup')}
           value={filter.setup}
           onChange={(setup) => setFilter((f) => ({ ...f, setup: setup as CurveFilter['setup'] }))}
           options={[
@@ -86,12 +88,12 @@ export function RCurve({ runId, report }: { runId: number; report: BacktestRepor
           ]}
         />
         <Picker
-          label="Timeframe"
+          label={label('timeframe')}
           value={filter.timeframe}
           onChange={(tf) => setFilter((f) => ({ ...f, timeframe: tf as CurveFilter['timeframe'] }))}
           options={[
             { value: 'all', label: 'All' },
-            ...timeframes.map((tf) => ({ value: tf, label: tf })),
+            ...timeframes.map((tf) => ({ value: tf, label: candleName(tf) })),
           ]}
         />
       </div>
@@ -107,7 +109,10 @@ export function RCurve({ runId, report }: { runId: number; report: BacktestRepor
           onRetry={() => void trades.refetch()}
         />
       ) : !points.length ? (
-        <p className="text-sm text-muted-foreground">No closed trades, so there is no curve.</p>
+        <p className="text-sm text-muted-foreground">
+          No closed trades, so there is no curve. Test a longer range, or look at your plan filters
+          in Settings.
+        </p>
       ) : (
         <>
           <RCurveChart
@@ -129,15 +134,15 @@ export function RCurve({ runId, report }: { runId: number; report: BacktestRepor
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead scope="col">Year</TableHead>
-                <TableHead scope="col" className="text-right">
-                  Closed
+                <TableHead scope="col">Period</TableHead>
+                <TableHead scope="col" className="text-right whitespace-normal">
+                  Closed trades
                 </TableHead>
-                <TableHead scope="col" className="text-right">
-                  R in year
+                <TableHead scope="col" className="text-right whitespace-normal">
+                  Result in year, × risk
                 </TableHead>
-                <TableHead scope="col" className="text-right">
-                  Total R
+                <TableHead scope="col" className="text-right whitespace-normal">
+                  Running total, × risk
                 </TableHead>
               </TableRow>
             </TableHeader>
@@ -145,7 +150,7 @@ export function RCurve({ runId, report }: { runId: number; report: BacktestRepor
               {byYear(points).map((y) => (
                 <TableRow key={y.year}>
                   <TableHead scope="row" className="price font-normal">
-                    {y.year}
+                    Year {y.year}
                     {y.year >= TEST_YEAR && (
                       <span className="ml-1.5 text-xs text-muted-foreground">test</span>
                     )}

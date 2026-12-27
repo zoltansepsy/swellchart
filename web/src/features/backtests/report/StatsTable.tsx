@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { Fragment, useState, type ReactNode } from 'react'
 
 import { useLayout } from '@/app/layout'
+import { Hint } from '@/components/Hint'
 import {
   Table,
   TableBody,
@@ -10,10 +11,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import type { TermKey } from '@/features/help/terms'
 
 export interface Column<T> {
   key: string
   header: string
+  /** For a head that is a special word: adds its hint. */
+  term?: TermKey
   cell: (data: T) => ReactNode
 }
 
@@ -29,6 +33,17 @@ interface StatsTableProps<T> {
   caption: string
   columns: Column<T>[]
   rows: Row<T>[]
+  /** What the rows are grouped by: the head of the first column. */
+  head: string
+}
+
+function Head({ term, header }: { term?: TermKey; header: string }) {
+  if (!term) return header
+  return (
+    <Hint term={term} name={header} flow>
+      {header}
+    </Hint>
+  )
 }
 
 function Disclosure({
@@ -59,7 +74,9 @@ function Card<T>({ row, columns }: { row: Row<T>; columns: Column<T>[] }) {
     <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
       {columns.map((c) => (
         <div key={c.key}>
-          <dt className="text-xs text-muted-foreground">{c.header}</dt>
+          <dt className="relative text-xs text-muted-foreground">
+            <Head term={c.term} header={c.header} />
+          </dt>
           <dd className="price text-sm">{c.cell(row.data)}</dd>
         </div>
       ))}
@@ -68,7 +85,7 @@ function Card<T>({ row, columns }: { row: Row<T>; columns: Column<T>[] }) {
 }
 
 /** Groups of a report: a table with the group held in place, or one card each on the phone. */
-export function StatsTable<T>({ caption, columns, rows }: StatsTableProps<T>) {
+export function StatsTable<T>({ caption, columns, rows, head }: StatsTableProps<T>) {
   const phone = useLayout().mode === 'phone'
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const toggle = (id: string) =>
@@ -89,7 +106,7 @@ export function StatsTable<T>({ caption, columns, rows }: StatsTableProps<T>) {
               <>
                 <div className="text-sm">
                   <Disclosure
-                    label={`Likelihood groups of ${row.label}`}
+                    label={`${row.label} by share of the ranking`}
                     open={open.has(row.id)}
                     onToggle={() => toggle(row.id)}
                   />
@@ -121,11 +138,15 @@ export function StatsTable<T>({ caption, columns, rows }: StatsTableProps<T>) {
       <TableHeader>
         <TableRow>
           <TableHead scope="col" className="sticky left-0 bg-background">
-            Group
+            {head}
           </TableHead>
           {columns.map((c) => (
-            <TableHead key={c.key} scope="col" className="px-1.5 text-right whitespace-normal">
-              {c.header}
+            <TableHead
+              key={c.key}
+              scope="col"
+              className="relative px-1.5 text-right whitespace-normal"
+            >
+              <Head term={c.term} header={c.header} />
             </TableHead>
           ))}
         </TableRow>

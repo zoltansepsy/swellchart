@@ -22,7 +22,7 @@ export function Coverage({ report, run }: { report: BacktestReport; run: Backtes
                   </span>
                 ))}
               {y.closes_without_basis > 0 &&
-                ` ${y.closes_without_basis.toLocaleString('en-US')} of ${y.closes.toLocaleString('en-US')} bar closes had no price basis.`}
+                ` ${y.closes_without_basis.toLocaleString('en-US')} of ${y.closes.toLocaleString('en-US')} candle closes had no price difference between the two markets.`}
             </li>
           ))}
         </ul>

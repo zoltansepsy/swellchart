@@ -14,9 +14,9 @@ import { rText } from '@/lib/backtests'
 import type { PlanEffect, Tuning } from '@/lib/calibration'
 
 const PERIOD: Record<PlanEffect['period'], string> = {
-  train: '2018–22',
-  validation: '2023–24',
-  test: '2025 on',
+  train: 'Years 2018–22',
+  validation: 'Years 2023–24',
+  test: 'Years from 2025',
 }
 
 export function WorseWarning({ children }: { children: string }) {
@@ -64,18 +64,18 @@ export function TuningCard({ tuning }: { tuning: Tuning }) {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead scope="col">Plans made</TableHead>
-                    <TableHead scope="col" className="text-right">
-                      Before
+                    <TableHead scope="col">Period</TableHead>
+                    <TableHead scope="col" className="text-right whitespace-normal">
+                      Plans before
                     </TableHead>
-                    <TableHead scope="col" className="text-right">
-                      After
+                    <TableHead scope="col" className="text-right whitespace-normal">
+                      Plans after
                     </TableHead>
-                    <TableHead scope="col" className="text-right">
-                      R before
+                    <TableHead scope="col" className="text-right whitespace-normal">
+                      Per plan before, × risk
                     </TableHead>
-                    <TableHead scope="col" className="text-right">
-                      R after
+                    <TableHead scope="col" className="text-right whitespace-normal">
+                      Per plan after, × risk
                     </TableHead>
                   </TableRow>
                 </TableHeader>
@@ -98,8 +98,8 @@ export function TuningCard({ tuning }: { tuning: Tuning }) {
                 </TableBody>
               </Table>
               <p className="text-xs text-muted-foreground">
-                R is per plan made. Only plans the new weights would drop are taken out. Plans they
-                would add are unknown.
+                Results are per plan made, in times the risk. Only plans the new weights would drop
+                are taken out. Plans they would add are unknown.
               </p>
             </>
           )}

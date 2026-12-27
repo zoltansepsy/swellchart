@@ -88,7 +88,7 @@ describe('BacktestsScreen', () => {
   it('shows the form on an empty list, and no calibration link to a trader', () => {
     fakeApi({})
     show(empty)
-    expect(screen.getByRole('heading', { name: 'No backtests yet' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Nothing tested yet' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'New backtest' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Calibration/ })).toBeNull()
   })

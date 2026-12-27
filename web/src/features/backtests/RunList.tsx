@@ -42,7 +42,7 @@ export function RunList({ runs }: { runs: BacktestSummary[] }) {
             to={`/backtests/${run.id}`}
             className="price rounded-sm font-medium outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
           >
-            <span className="sr-only">Backtest </span>#{run.id}
+            Backtest #{run.id}
           </Link>
           <span className="text-sm">{rangeText(run.start, run.end)}</span>
           <RunStatusBadge status={run.status} />

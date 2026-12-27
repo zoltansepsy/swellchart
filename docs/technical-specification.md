@@ -763,6 +763,8 @@ The backtester replays history bar by bar with no look-ahead, so a user can see 
 
 Per setup type and per confidence bucket: number of plans per month, win rate, average R, expectancy, maximum drawdown in R, time in trade. Per scenario: share invalidated, share reaching the first target before invalidation.
 
+On screen every figure carries its name in plain words (share won, result per plan, average result, worst drop). Results are shown in times the risk ("× risk") and a rate always has its number of cases ("214 cases", "few" below 30). The report says what would have happened in the past with these rules and after which costs, never what will happen. Four figures stand in view (plans made, share won, average result, worst drop); the rest are under "All figures".
+
 ### Calibration and weight tuning
 
 - Plot relative confidence against the realised rate of reaching the first target before invalidation. Fit isotonic regression per timeframe only where at least 100 plans exist; otherwise pool timeframes and say so. Once fitted, the UI may show calibrated probabilities with their sample size.
@@ -858,6 +860,7 @@ A road map is a user's own big-picture scenario on one instrument: up to 12 stag
 - **On the chart** the map is drawn on its own market on 4h, 1d and 1w (not in the grid or replay); other charts of the coin link to it. A "Whole map" view fits every zone, and the price scale can be switched to logarithmic.
 - **Alerts:** the user is told on Telegram when a stage's zone is reached, when a stage is done (the last one: the whole map) and when the map is cancelled. One switch for the three, held in quiet hours, one alert per transition (a unique index). Changes made by hand are not sent.
 - **Limits:** 20 road maps a user.
+- **On screen:** stages are named ("Stage 1: down to …"), and the engine's view of the active stage is called "What the app's counts say", open by default. A count is shown with its rank and its share of the ranking in words.
 - **Against the engine:** next to the active stage, per timeframe, the shown counts whose next move is the stage's direction with a nearest target in its zone (not reached yet, or reached with price still in it), with their relative likelihood (and calibrated figure), and the leading count when it does not agree. A sum of relative likelihoods is never a probability of the road map. The plan instrument is read through the BTC wave series.
 - **Measuring a zone:** the stored levels inside a typed price zone, each with its source: target zones of the shown counts (not reached, or holding the price), open primary CME gaps (spot equivalent off the CME instrument) and retracements of the last four confirmed legs of the 1w and 1d swings. With none, it says so and names the nearest on each side. Both only read; they create no plan.
 

@@ -11,6 +11,7 @@ import { ApplyDialog, type ApplyChoice } from '@/features/backtests/calibration/
 import { CurveSetCard } from '@/features/backtests/calibration/CurveSetCard'
 import { FIT_STATUS, manyUndecided } from '@/features/backtests/calibration/texts'
 import { TuningCard } from '@/features/backtests/calibration/TuningCard'
+import { candleName } from '@/features/backtests/words'
 import { countText, type Backtest } from '@/lib/backtests'
 import type { FitDetail, FitReport } from '@/lib/calibration'
 import type { Timeframe } from '@/lib/contract'
@@ -35,7 +36,7 @@ function Undecided({ report }: { report: FitReport }) {
       <ul className="flex flex-col gap-1">
         {found.map(({ timeframe, n, of }) => (
           <li key={timeframe}>
-            On {timeframe}, price had not decided {countText(n, 'count')}
+            On {candleName(timeframe)} candles, price had not decided {countText(n, 'count')}
             {of ? ` of ${of.toLocaleString('en-US')} (${Math.round((n / of) * 100)}%)` : ''} when
             the run ended. They are in no sample, so its figures say nothing about them.
           </li>

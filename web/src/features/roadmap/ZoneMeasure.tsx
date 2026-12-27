@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { ErrorState } from '@/components/ErrorState'
+import { Hint } from '@/components/Hint'
 import { ListSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
 import { instrumentName, useInstruments } from '@/features/instruments/instruments'
@@ -19,7 +20,7 @@ function Level({ level, where }: { level: LevelFound; where?: string }) {
   return (
     <li className="text-sm">
       <span className="price font-medium">
-        {where && `${where}: `}
+        {where ? `${where}: ` : 'Price '}
         {levelRange(level)}
       </span>
       <span className="block text-muted-foreground">
@@ -39,8 +40,8 @@ function Result({ result }: { result: Measured }) {
     <div className="flex flex-col gap-2">
       <p className="text-sm font-medium">
         {inside.length === 0
-          ? `No engine level falls in ${askedZoneText(result)}`
-          : `Engine levels in ${askedZoneText(result)}`}
+          ? `The app knows no level in ${askedZoneText(result)}`
+          : `Levels the app knows in ${askedZoneText(result)}`}
       </p>
       <ul className="flex flex-col gap-1.5">
         {inside.map((level) => (
@@ -75,7 +76,8 @@ function Result({ result }: { result: Measured }) {
         </p>
       ))}
       <p className="text-xs text-muted-foreground">
-        A level shows where a number comes from, not that price will go there.
+        A level shows where a number comes from, not that price will go there.{' '}
+        <Hint term="target" bare />
       </p>
     </div>
   )
@@ -109,6 +111,9 @@ export function ZoneMeasure({ zone }: { zone: Zone | null }) {
       >
         What is in this zone?
       </Button>
+      {zone === null && (
+        <p className="text-xs text-muted-foreground">Type a price for the zone first.</p>
+      )}
       {open && <ZoneResult zone={zone!} />}
     </div>
   )

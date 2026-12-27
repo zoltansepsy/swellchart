@@ -68,7 +68,7 @@ describe('CalibrationScreen', () => {
 
   it('says that nothing is in force', () => {
     show(admin({}))
-    expect(screen.getByText(/None. Members see only the relative likelihood/)).toBeInTheDocument()
+    expect(screen.getByText(/None. Members see only the share of the ranking/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Undo the last change' })).toBeNull()
   })
 

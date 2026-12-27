@@ -52,10 +52,10 @@ describe('durationText', () => {
 
 describe('figures', () => {
   it('signs R with a true minus and has no sign at zero', () => {
-    expect(rText(1.234)).toBe('+1.23R')
-    expect(rText(-0.5)).toBe('−0.50R')
-    expect(rText(0)).toBe('0.00R')
-    expect(rText(-0.001)).toBe('0.00R')
+    expect(rText(1.234)).toBe('+1.23')
+    expect(rText(-0.5)).toBe('−0.50')
+    expect(rText(0)).toBe('0.00')
+    expect(rText(-0.001)).toBe('0.00')
     expect(rText(null)).toBe('—')
   })
   it('shows shares as whole percents', () => {

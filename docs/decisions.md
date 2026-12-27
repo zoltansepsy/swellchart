@@ -3,6 +3,18 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · Backtests and road maps in plain words (#132)
+
+- **Results read "× risk", not "R".** `rText` gives the signed number and the unit stands beside it, as the
+  words table asks. Values and rounding are unchanged.
+- **Four figures in view, five under "All figures"** (open for now). The Simple view will close that fold.
+- **Candle lengths read "1 day", "1 week"** on these screens, and "relative likelihood" is "share of the
+  ranking".
+- **Charts name their axes at 12 px.** Where the points of the reliability chart stand too close for "214
+  cases", the number is left to the table under the chart.
+- **The road maps empty state changed too,** though the screen's file is not in the plan's list: it is where
+  a road map screen says the next step.
+
 ## 2026-12-27 · The total market cap screen, and faults of its source (#142)
 
 - **Faulty samples are left out when read, not deleted.** The source has faults lasting longer than the

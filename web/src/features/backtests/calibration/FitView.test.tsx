@@ -54,7 +54,7 @@ describe('a fit', () => {
   it('shows the verdict, the sample and what was left out', () => {
     show(fixtureDetailOf(fixtureFitReport()))
     const curves = screen.getByRole('region', { name: 'Curves as replayed' })
-    expect(curves).toHaveTextContent('n 2,140')
+    expect(curves).toHaveTextContent('2,140 cases')
     expect(curves).toHaveTextContent(/closer to what happened than always saying/)
     expect(curves).toHaveTextContent(/Left out of the whole run on 1h: 210 counts/)
     expect(curves).toHaveTextContent('Plans: no curve.')
@@ -66,7 +66,9 @@ describe('a fit', () => {
     const report = fixtureFitReport()
     report.excluded.counts!['1w'] = { unresolved: 400 }
     show(fixtureDetailOf(report))
-    expect(screen.getByText(/On 1w, price had not decided 400 counts/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/On 1 week candles, price had not decided 400 counts/),
+    ).toBeInTheDocument()
   })
 
   it('advises against a worse verdict, before the button', () => {
@@ -171,7 +173,7 @@ describe('a fit', () => {
     show(fixtureDetailOf(fixtureFitReport()))
     await userEvent.click(applyCurves())
     const dialog = screen.getByRole('alertdialog')
-    expect(dialog).toHaveTextContent('relative likelihood of counts.')
+    expect(dialog).toHaveTextContent('share of the ranking of counts.')
     expect(dialog).toHaveTextContent('Plans get no figure. 64 plans were made')
     expect(dialog).not.toHaveTextContent(/n \d[\d,]* plans/)
   })

@@ -685,6 +685,16 @@ const APP = group('Road maps, backtests and the app', {
     used: ['backtests'],
     related: ['r'],
   },
+  'time-in-trade': {
+    hint: 'How long a trade was open, from entry to exit.',
+    more: 'The median is the middle one: half of the trades were shorter, half longer.',
+    used: ['backtests'],
+  },
+  'money-result': {
+    hint: 'What the closed trades would have made or lost on the account size you gave, after costs.',
+    more: 'Every trade is sized from the same starting amount: gains are not reinvested.',
+    used: ['backtests'],
+  },
   cases: {
     hint: 'How many trades or counts a figure rests on.',
     more: 'Below 30 the backtest report writes "few": such a figure can be luck.',
