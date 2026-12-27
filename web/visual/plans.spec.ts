@@ -71,6 +71,12 @@ const SHOTS: Shot[] = [
   { story: 'plans-details--short', viewports: DESKTOP, themes: ['light'], ready: details },
   { story: 'plans-details--taken', viewports: DESKTOP, themes: ['dark'], ready: details },
   {
+    story: 'plans-details--ended-with-warnings',
+    viewports: ['phone'],
+    themes: ['dark'],
+    ready: details,
+  },
+  {
     story: 'plans-details--journal-form',
     viewports: DESKTOP,
     themes: ['dark'],

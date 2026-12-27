@@ -75,4 +75,26 @@ describe('plan warnings', () => {
     })
     expect(list.textContent!.match(/As of/g)).toHaveLength(1)
   })
+
+  it.each(['closed', 'expired', 'dismissed'] as const)(
+    'raises no alarm on a %s plan, and keeps the warnings',
+    async (status) => {
+      const list = await show({
+        status,
+        warnings: [
+          { code: 'position_no_stop', message: 'There is no stop on your BTCUSDT position.' },
+        ],
+        counter_trend: true,
+      })
+      expect(screen.getByText('Warnings when the plan was made')).toHaveClass(
+        'text-muted-foreground',
+      )
+      expect(screen.queryByText(/your attention/)).toBeNull()
+      expect(screen.getByText('No full stop at Bybit.')).not.toHaveClass('text-destructive')
+      expect(items(list).map((li) => li.textContent)).toEqual([
+        'No full stop at Bybit. There is no stop on your BTCUSDT position.',
+        'Against the larger trend. The next longer candles pointed the other way.',
+      ])
+    },
+  )
 })
