@@ -70,6 +70,39 @@ describe('GapDetails', () => {
     )
   })
 
+  it('gives "Furthest away" as a distance with its unit, not as a price', async () => {
+    renderDetails('1', [fixtureGap({ id: 1, max_excursion: 2_400 })])
+    expect(await screen.findByText(/2,400 USD/)).toHaveTextContent(
+      'how far price moved away from the gap so far',
+    )
+    expect(screen.queryByText(/price furthest from the gap/)).toBeNull()
+  })
+
+  it('counts the distance of an index in points, and until the fill', async () => {
+    renderDetails('1', [
+      fixtureGap({
+        id: 1,
+        instrument: 'ES@cme-continuous',
+        spot_equivalent: null,
+        status: 'filled',
+        max_excursion: 40,
+      }),
+    ])
+    expect(await screen.findByText(/40(\.00)? points/)).toHaveTextContent('before it filled')
+  })
+
+  it('says "at the price" at the level, not "below"', async () => {
+    renderDetails('1', [fixtureGap({ id: 1, distance_pct: 0 })])
+    expect(await screen.findByText('at the CME price')).toBeInTheDocument()
+    expect(screen.queryByText(/0\.00% (above|below)/)).toBeNull()
+  })
+
+  it('calls no fair value gap a minor gap', async () => {
+    renderDetails('1', [fixtureGap({ id: 1, kind: 'fvg', tier: 'minor', tf: '1h' })])
+    await screen.findByRole('heading', { level: 3 })
+    expect(screen.queryByText(/Minor gap/)).toBeNull()
+  })
+
   it('says how late a delayed market is', async () => {
     renderDetails('1', undefined, (c) =>
       c.setQueryData(queryKeys.instruments, withDelay(['BTC@cme-continuous'])),

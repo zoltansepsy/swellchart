@@ -55,6 +55,13 @@ function Row({
   )
 }
 
+/** What a distance in price is counted in: index futures move in points. */
+function distanceUnit(instrument: string): string {
+  const symbol = instrument.split('@')[0] ?? ''
+  if (symbol === 'ES' || symbol === 'NQ') return 'points'
+  return symbol.endsWith('USDT') ? 'USDT' : 'USD'
+}
+
 /** The statistics population a gap belongs to, for the "Fill statistics" link. */
 function populationOf(g: Gap): string {
   if (g.kind === 'fvg') return `fvg-${g.tf}`
@@ -107,9 +114,14 @@ export function GapDetails({ id }: { id: string }) {
         <h3 className="text-sm font-medium">{gapName(g, instruments)}</h3>
         <p className="text-xs text-muted-foreground">{gapSentence(g)}</p>
         <p className="text-xs text-muted-foreground">
-          {market ? instrumentName(market) : g.instrument} ·{' '}
-          {g.tier === 'primary' ? 'Primary gap' : label('minor-gap')}
-          {fvg && g.tf ? ` · ${g.tf} candles` : ''}
+          {market ? instrumentName(market) : g.instrument}
+          {(!fvg || g.tf) && ' · '}
+          {/* Fair value gaps have no tiers to tell apart. */}
+          {fvg
+            ? g.tf && `${g.tf} candles`
+            : g.tier === 'primary'
+              ? 'Primary gap'
+              : label('minor-gap')}
         </p>
         {market && delay && market.last_bar_close && (
           <p className="text-xs text-muted-foreground">
@@ -141,8 +153,12 @@ export function GapDetails({ id }: { id: string }) {
         {g.tracked && g.distance_pct !== null && (
           <Row name={label('away')} term="away">
             {/* The sign in words; the digits are formatPct's. */}
-            {formatPct(Math.abs(g.distance_pct) * 100).replace(/^\+/, '')}{' '}
-            {g.distance_pct > 0 ? 'above' : 'below'} the {fvg ? '' : 'CME '}price
+            {g.distance_pct === 0
+              ? 'at'
+              : `${formatPct(Math.abs(g.distance_pct) * 100).replace(/^\+/, '')} ${
+                  g.distance_pct > 0 ? 'above' : 'below'
+                }`}{' '}
+            the {fvg ? '' : 'CME '}price
           </Row>
         )}
         {g.tracked && (
@@ -174,9 +190,10 @@ export function GapDetails({ id }: { id: string }) {
         )}
         {g.max_excursion !== null && (
           <Row name={label('furthest-away')} term="furthest-away">
-            {price(g.max_excursion)}
+            {/* A distance from the gap's edge, not a price (gaps/fills.py). */}
+            {price(g.max_excursion)} {distanceUnit(g.instrument)}
             <span className="block font-sans text-xs text-muted-foreground">
-              the price furthest from the gap{' '}
+              how far price moved away from the gap{' '}
               {g.status === 'filled' ? 'before it filled' : 'so far'}
             </span>
           </Row>
