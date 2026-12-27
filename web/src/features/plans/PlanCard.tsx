@@ -366,7 +366,7 @@ function Card({ plan, variant, selected, onStatusChange, onFormChange, now }: Pr
                 <Said>{`≈ ${range(t.zone_spot, ps)}`}</Said>
               </SpotLine>
             ))}
-            <SpotLine name="Price difference, perpetual minus spot">
+            <SpotLine name={`Price difference, perpetual minus ${spot}`}>
               {signedBasis} {quote} at {formatClock(plan.basis_at)}
             </SpotLine>
           </dl>

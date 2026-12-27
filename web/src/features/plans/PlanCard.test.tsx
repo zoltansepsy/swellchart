@@ -11,7 +11,7 @@ import { withFigure } from '@/test/calibrationFixtures'
 import { queryKeys } from '@/lib/queryKeys'
 import { fakeApi } from '@/test/fakeApi'
 import { closedMatch, confirmedMatch, match, seedMatches, updateMatch } from '@/test/matchFixtures'
-import { resetStores } from '@/test/fixtures'
+import { instruments, resetStores } from '@/test/fixtures'
 import {
   fixtureArmedThrustPlan,
   fixtureClosedPlan,
@@ -103,6 +103,23 @@ describe('PlanCard', () => {
     ])
     expect(plan).toHaveTextContent('budget, figured for isolated margin')
     expect(screen.getByRole('button', { name: 'Plan targets 2 and 3' })).toBeInTheDocument()
+  })
+
+  it('names the other market the same way all through its fold', () => {
+    const cme = {
+      ...instruments[0]!,
+      key: 'BTC@cme-future',
+      venue: 'cme' as const,
+      symbol: 'BTC',
+      kind: 'future' as const,
+    }
+    render(
+      <Providers instruments={[...instruments, cme]} seed={seedNoTrend}>
+        <PlanCard plan={fixturePlan({ analysis_instrument: cme.key })} variant="list" now={NOW} />
+      </Providers>,
+    )
+    expect(screen.getByRole('button', { name: 'The same prices on CME' })).toBeInTheDocument()
+    expect(screen.getByText('Price difference, perpetual minus CME')).toBeInTheDocument()
   })
 
   it('says that a release is close on a plan that is still open, not on an ended one', () => {
