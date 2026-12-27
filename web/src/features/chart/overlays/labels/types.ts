@@ -80,8 +80,11 @@ export interface SpotLabel {
    * when the view changed, so it has to read the chart's coordinates each time.
    */
   places: (w: number, h: number) => readonly Point[]
-  /** The point a thin line goes to when the label is not at its first place. */
-  leader?: () => Point | null
+  /**
+   * The point a thin line goes to when the label is not at its first place; given the label's box,
+   * for a label that needs none while it stands near.
+   */
+  leader?: (box: Box) => Point | null
   /**
    * `short` is a mark rather than a name, such as a release's dot: it may lie over candles, so
    * that its card can still be reached.

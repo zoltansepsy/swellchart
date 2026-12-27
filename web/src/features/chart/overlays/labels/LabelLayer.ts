@@ -139,7 +139,10 @@ export class LabelLayer implements ISeriesPrimitive {
   private column: Column = createColumn(0)
   /** Which layer asked for each label. */
   private ownerOf = new Map<Label, string>()
-  /** What the last column layout decided, so that ticks do not flip it back and forth. */
+  /**
+   * What the last column layout decided, so that ticks do not flip it back and forth. Forgotten on
+   * every other change, so that what shows never depends on the order things arrived in.
+   */
   private readonly held = new Map<string, number>()
   private spots: SpotLabel[] = []
   private placedSpots: PlacedSpot[] = []
@@ -341,17 +344,21 @@ export class LabelLayer implements ISeriesPrimitive {
       key[i] = next
       return true
     }
-    // Not `||`: every value is read, and the second group only moves things sideways.
-    let column = read(0, this.version)
-    column = read(1, width) || column
-    column = read(2, height) || column
-    column = read(3, series.coordinateToPrice(0)) || column
-    column = read(4, series.coordinateToPrice(height / 2)) || column
-    column = read(5, series.coordinateToPrice(height)) || column
-    column = read(6, this.host.current()) || column
+    // Not `||`: every value is read, and the last group only moves things sideways.
+    let other = read(0, this.version)
+    other = read(1, width) || other
+    other = read(2, height) || other
+    let scale = read(3, series.coordinateToPrice(0))
+    scale = read(4, series.coordinateToPrice(height / 2)) || scale
+    scale = read(5, series.coordinateToPrice(height)) || scale
+    const before = key[6]!
+    const price = read(6, this.host.current())
     let sideways = read(7, time.logicalToCoordinate(0 as Logical))
     sideways = read(8, time.logicalToCoordinate(100 as Logical)) || sideways
     sideways = read(9, this.host.newest()) || sideways
+    const column = other || scale || price
+    // A tick is the price moving and nothing else but the scale following it.
+    if (column && !(price && before >= 0 && !other && !sideways)) this.held.clear()
     if (column || sideways) this.layout(width, height, column)
   }
 

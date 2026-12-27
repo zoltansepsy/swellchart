@@ -3,6 +3,16 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · Labels and the legend (#132)
+
+- **The layout remembers its last choice on price ticks only.** The margin that keeps a label from coming and going
+  with the price also remembered a passing state, such as the scale before the legend was measured, so the same chart
+  could look two ways. Any other change now starts from nothing.
+- **The legend of wide screens is kept free of labels,** as the phone's lines already were.
+- **A gap's name that stands far left of its band has a line to it,** which may enter the newest candle's column when
+  that is where the band starts.
+- **What would change it:** labels that come and go while a chart is left alone.
+
 ## 2026-12-27 · Sudden moves: found from stored candles, shown with what was published (#140)
 
 - **Closed one-minute candles, no second price connection:** a move is seen some seconds after the minute closes, which

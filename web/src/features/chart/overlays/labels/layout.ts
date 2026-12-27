@@ -701,7 +701,7 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
       if (!over && view.covers?.(box, pill)) continue
       if (leaders.some((line) => crosses(line, box))) continue
       let leader: Segment | null = null
-      const target = i > 0 ? (label.leader?.() ?? null) : null
+      const target = i > 0 ? (label.leader?.(box) ?? null) : null
       if (target) {
         const to = {
           x: Math.min(Math.max(target.x, box.x), box.x + w),
@@ -709,7 +709,9 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
         }
         leader = { from: target, to }
         if (taken.some((t) => crosses(leader!, t))) continue
-        if (newest && crosses(leader, newest)) continue
+        // A line to a point in the strip has to enter it.
+        const into = newest && target.x >= newest.x && target.x <= newest.x + newest.w
+        if (newest && !into && crosses(leader, newest)) continue
       }
       return { ...box, label, text, leader }
     }
