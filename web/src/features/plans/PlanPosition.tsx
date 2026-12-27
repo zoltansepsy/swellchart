@@ -2,7 +2,6 @@ import { useId } from 'react'
 import { Link } from 'react-router'
 
 import { Fact, FactGrid } from '@/components/Fact'
-import { Hint } from '@/components/Hint'
 import { Age } from '@/features/account/Age'
 import {
   unreachable,
@@ -14,28 +13,49 @@ import { isOld, positionOld } from '@/features/account/freshness'
 import { useServerNow } from '@/features/account/useServerNow'
 import { needsAnswer, useMatches } from '@/features/matches/queries'
 import { formatQty, formatUsd } from '@/features/plans/format'
+import type { MarginMode } from '@/lib/account'
 import { formatPrice } from '@/lib/format'
 import type { Plan, PlanPosition as Position } from '@/lib/plans'
 import { cn } from '@/lib/utils'
 
-/** What the position can lose, in words; "plan" figures are left out when plans share it. */
-function atRisk(p: Position, planned: string | null): string {
-  if (p.risk_basis === 'unknown') return 'Not known'
-  if (p.risk_usd === null) return 'No fixed limit'
+/**
+ * What the position can lose, and by what that is measured. The plan's figure is left out when plans
+ * share the position. Without a limit the note says why: a stop that is missing or does not close all
+ * of it, together with what lets the loss go past the position's margin.
+ */
+function atRisk(
+  p: Position,
+  planned: string | null,
+  margin: MarginMode | null | undefined,
+): { value: string; note: string } {
+  const stop = p.stop === null ? 'there is no fixed stop' : 'no stop closes all of it'
+  if (p.risk_basis === 'unknown') {
+    return {
+      value: 'Not known',
+      note: `${stop}, and Bybit gives no liquidation price or margin to measure by`,
+    }
+  }
+  if (p.risk_basis === 'unlimited' || p.risk_usd === null) {
+    const why = p.auto_add_margin
+      ? ' and auto-add margin is on'
+      : margin === 'cross' || margin === 'portfolio'
+        ? ` and the account uses ${margin} margin`
+        : ''
+    return { value: 'No fixed limit', note: `because ${stop}${why}` }
+  }
   const usd = formatUsd(p.risk_usd)
-  const plan = planned === null ? '' : ` (plan ${planned})`
+  const plan = planned === null ? '' : `, planned ${planned}`
   switch (p.risk_basis) {
     case 'stop':
-      return `${usd} if the stop is hit${plan}`
+      return { value: usd, note: `if the stop is hit${plan}` }
     case 'liquidation':
-      return `${usd} up to the liquidation price${plan}`
+      return { value: usd, note: `up to the liquidation price${plan}` }
     case 'margin':
       // A lower bound: margin added by hand may be missing from it.
-      return p.liq_price === null
-        ? `At least ${usd}, its margin: Bybit gives no liquidation price${plan}`
-        : `At least ${usd}, its margin${plan}`
-    default:
-      return 'No fixed limit'
+      return {
+        value: `At least ${usd}`,
+        note: `its margin${p.liq_price === null ? ': Bybit gives no liquidation price' : ''}${plan}`,
+      }
   }
 }
 
@@ -61,6 +81,7 @@ export function PlanPosition({ plan, decimals }: { plan: Plan; decimals: number 
   const old = positionOld(p.read_at, at, p.old)
   const cross = margin === 'cross' || margin === 'portfolio'
   const planned = (text: string) => `planned ${text}`
+  const risk = atRisk(p, own ? formatUsd(plan.sizing.risk_usd) : null, margin)
   // Old figures are never shown as current: nothing of them is coloured.
   const tone = old ? undefined : ('invalidation' as const)
   return (
@@ -105,11 +126,8 @@ export function PlanPosition({ plan, decimals }: { plan: Plan; decimals: number 
           }
           note={p.liq_price !== null && cross ? 'an estimate' : undefined}
         />
+        <Fact term="at-risk" value={risk.value} note={risk.note} />
       </FactGrid>
-      <p className="text-sm">
-        <Hint term="at-risk">At risk</Hint>:{' '}
-        <span className="price">{atRisk(p, own ? formatUsd(plan.sizing.risk_usd) : null)}</span>
-      </p>
       {!own && <p className="text-xs text-muted-foreground">{list(shared)}</p>}
       <Link to="/account" className="self-start text-xs underline underline-offset-3">
         Bybit account

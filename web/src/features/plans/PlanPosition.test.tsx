@@ -45,8 +45,6 @@ async function rows(changes: Partial<Held> = {}, seed?: Seed) {
     fact.querySelector('dt span span')!.textContent!,
     [...fact.querySelectorAll('dd')].map((dd) => dd.textContent).join(' | '),
   ])
-  const risk = [...box.querySelectorAll('p')].find((p) => p.textContent!.startsWith('At risk'))!
-  facts.push(['At risk', risk.textContent!.replace(/^At risk:\s*/, '')])
   return { box, row: Object.fromEntries(facts) as Record<string, string> }
 }
 
@@ -58,7 +56,7 @@ describe('PlanPosition', () => {
       'Your size': '0.12 BTC | planned 0.047 BTC',
       'Your stop': '98,000.0 | for the whole position, planned 94,950.0',
       'Your liquidation': '91,420.0',
-      'At risk': '$212.20 if the stop is hit (plan $99.82)',
+      'At risk': '$212.20 | if the stop is hit, planned $99.82',
     })
   })
 
@@ -69,15 +67,33 @@ describe('PlanPosition', () => {
     [
       { risk_basis: 'liquidation' as const },
       'At risk',
-      '$212.20 up to the liquidation price (plan $99.82)',
+      '$212.20 | up to the liquidation price, planned $99.82',
     ],
     [
       { risk_basis: 'margin' as const, liq_price: null },
       'At risk',
-      'At least $212.20, its margin: Bybit gives no liquidation price (plan $99.82)',
+      'At least $212.20 | its margin: Bybit gives no liquidation price, planned $99.82',
     ],
-    [{ risk_basis: 'unlimited' as const, risk_usd: null }, 'At risk', 'No fixed limit'],
-    [{ risk_basis: 'unknown' as const, risk_usd: null }, 'At risk', 'Not known'],
+    [
+      { risk_basis: 'unlimited' as const, risk_usd: null, stop: null },
+      'At risk',
+      'No fixed limit | because there is no fixed stop',
+    ],
+    [
+      {
+        risk_basis: 'unlimited' as const,
+        risk_usd: null,
+        stop_covers_all: false,
+        auto_add_margin: true,
+      },
+      'At risk',
+      'No fixed limit | because no stop closes all of it and auto-add margin is on',
+    ],
+    [
+      { risk_basis: 'unknown' as const, risk_usd: null, stop: null },
+      'At risk',
+      'Not known | there is no fixed stop, and Bybit gives no liquidation price or margin to measure by',
+    ],
   ])('writes %o', async (changes, label, text) => {
     expect((await rows(changes)).row[label]).toBe(text)
   })
@@ -90,7 +106,7 @@ describe('PlanPosition', () => {
   it('compares no size or risk with one plan when plans share the position', async () => {
     const { box, row } = await rows({ shared_with: [12, 14] })
     expect(row['Your size']).toBe('0.12 BTC')
-    expect(row['At risk']).toBe('$212.20 if the stop is hit')
+    expect(row['At risk']).toBe('$212.20 | if the stop is hit')
     expect(box).toHaveTextContent('Plans #12 and #14 are on this position too.')
   })
 
