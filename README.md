@@ -267,6 +267,74 @@ before deploying. Until then the context endpoints and the worker's context jobs
 calls the sites.
 
 
+## Total crypto market cap
+
+The total value of all crypto, with Bitcoin's and ether's shares of it, sampled every five minutes.
+These are samples of a source's figure, not trades: there are no candles. No alert, count, plan,
+back-test, brief or copilot tool reads them.
+
+| Source | What it is | Kept as |
+| --- | --- | --- |
+| [CoinMarketCap](https://coinmarketcap.com) | The address its web site draws its chart from: no key, **not a documented API**, so it can change or stop any day. That is why the values are stored. | The series shown. History from 2017-08-17; each sample has the source's own time. |
+| [CoinLore](https://www.coinlore.com) | A public address for the total of now, without a key | A spare series, from the day it was switched on; each sample has the time of reading. |
+
+The two differ by several percent and are never joined into one line. Wherever a series is shown, its
+source's name and link go with it. **The sources' terms are to be checked before the app is opened to
+others.** A share the source does not give (ether's in the early years) is stored as null, never 0.
+
+The worker asks CoinMarketCap for the last hour and stores what is missing, so a short break heals by
+itself; after a longer one it asks for up to seven days at once. It asks CoinLore for the total of now.
+
+Load the history once, by hand, also while the worker runs:
+
+```sh
+cd backend
+uv run swellchart-data market-cap backfill           # [--start 2017-08-17] [--end], about 500 requests
+uv run swellchart-data market-cap status             # first, last, count, missing samples per year
+```
+
+It takes one request every three seconds (about half an hour in all), goes week by week and skips a
+full week that lacks at most three samples, so running it again goes on where it stopped. A week the
+source itself has holes in is asked once in each run, and the output says how many stay missing. For
+a single hole, give a range shorter than a week around it (`--start 2027-01-13T11:00 --end
+2027-01-13T11:30`): that is asked for whatever it lacks. A row that cannot be read is skipped and
+counted. **Every jump of more than 10 % that is kept is printed with its time and values: look at
+them.** A refusal (403, 429 or a challenge page) stops it; do not work around it. About a million
+rows: some 65 MB of table and 40 MB of index.
+
+Before storing, a total outside 0.02 to 50 trillion USD or impossible shares are left out. For
+CoinMarketCap the live job and the loader follow one rule, judging a sample by both sides:
+
+- a single sample more than 10 % away from the last kept one and from the next, while those two
+  agree within 10 %, is left out;
+- so is a run of up to six samples that are all more than 50 % away from both sides, while the sides
+  agree;
+- live, the newest sample waits if it moved more than 10 %, and up to six wait if they moved more
+  than 50 %; a source's very first samples count from the first one the next two agree with.
+
+So a fall of 15 % that is back ten minutes later is kept. **A real move lasting a single sample is
+lost, and a wrong value lasting longer than these rules say is kept.** The live job also takes over
+values the source changes within the last hour, nothing older; the loader never replaces a sample.
+CoinLore gives one reading at a time, so a move of more than 10 % (and the very first reading) waits
+until three readings in a row each agree with the one before. A source that stops changing is stored
+as it says, and after an hour the route says it is not updating (`market_cap/checks.py`).
+
+Look at it with `GET /market-cap?tf=1h` (15m, 1h, 4h, 1d, 1w; weeks start Monday 00:00 UTC;
+`source=coinlore` for the spare), which answers each period's last value, lowest and highest sample
+and number of samples, the oldest sample's time, and whether it is up to date; or in the database:
+
+```sql
+select source, ts, total_usd, btc_percent, eth_percent from market_cap_sample
+  where source = 'coinmarketcap' order by ts desc limit 12;
+select * from market_cap_source;  -- the last try, the last good read and why a try failed
+```
+
+Settings › Analysis › Market context has the switch for both (`context.market_cap_enabled`, on). In
+production, apply `20261227000200_market_cap.sql`; before that the worker logs that the tables are
+missing and the route answers `unavailable`. `test_market_cap_store_pg.py` needs
+`SWELLCHART_TEST_DATABASE_URL`. No test calls a source.
+
+
 ## Telegram alerts
 
 The worker turns new events into each user's alerts and sends them to the chat that user linked.

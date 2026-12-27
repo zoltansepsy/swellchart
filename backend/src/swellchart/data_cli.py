@@ -13,6 +13,7 @@ hour or two):
     uv run swellchart-data gaps --help         # CME session gaps: history, sessions, status
     uv run swellchart-data news --help         # news headlines: check feeds, status, export
     uv run swellchart-data releases --help     # the US release calendar: status, read, load
+    uv run swellchart-data market-cap --help   # the total crypto market cap: backfill, status
 """
 
 from __future__ import annotations
@@ -53,6 +54,12 @@ from swellchart.data.timeframes import DURATION, bucket_start
 from swellchart.domain import Timeframe
 from swellchart.env import get_env
 from swellchart.gaps.cli import GapsCliDeps, add_gaps_parser, default_gaps_deps, run_gaps
+from swellchart.market_cap.cli import (
+    MarketCapCliDeps,
+    add_market_cap_parser,
+    default_market_cap_deps,
+    run_market_cap,
+)
 from swellchart.news.cli import NewsCliDeps, add_news_parser, default_news_deps, run_news
 from swellchart.releases.cli import (
     ReleasesCliDeps,
@@ -293,6 +300,7 @@ def main(
     gaps_deps: Callable[[], GapsCliDeps] | None = None,
     news_deps: Callable[[], NewsCliDeps] | None = None,
     releases_deps: Callable[[], ReleasesCliDeps] | None = None,
+    market_cap_deps: Callable[[], MarketCapCliDeps] | None = None,
 ) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     parser = argparse.ArgumentParser(prog="swellchart-data", description=__doc__.splitlines()[0])
@@ -321,6 +329,7 @@ def main(
     add_gaps_parser(commands, parse_when)
     add_news_parser(commands, parse_when)
     add_releases_parser(commands)
+    add_market_cap_parser(commands, parse_when)
 
     args = parser.parse_args(argv)
     if args.command == "cme":
@@ -333,6 +342,9 @@ def main(
         return run_news(args, (news_deps or default_news_deps)())
     if args.command == "releases":
         return run_releases(args, (releases_deps or default_releases_deps)())
+    if args.command == "market-cap":
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+        return run_market_cap(args, (market_cap_deps or default_market_cap_deps)())
     keys = args.keys if hasattr(args, "keys") else [args.key]
     for key in keys:
         try:
