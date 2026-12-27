@@ -58,7 +58,7 @@ class NewsStore(Protocol):
     def states(self) -> dict[NewsSource, SourceState]: ...
 
     def newest(self) -> dict[NewsSource, datetime]:
-        """The newest `listed_at` per source."""
+        """The newest `listed_at` per feed."""
         ...
 
     def save_read(
@@ -258,12 +258,13 @@ class PostgresNewsStore:
 
     def newest(self) -> dict[NewsSource, datetime]:
         with exact_connection(self._pool()) as conn:
+            # One look into the index on (source, listed_at) per feed, however large the table is.
             rows = conn.execute(
-                "select source, max(listed_at) from news_headline where source = any(%s) "
-                "group by source",
-                [_KNOWN],
+                "select s, (select max(listed_at) from news_headline where source = s) "
+                "from unnest(%s::text[]) s",
+                [_named(())],
             ).fetchall()
-        return {NewsSource(source): at for source, at in rows}
+        return {NewsSource(source): at for source, at in rows if at is not None}
 
     def save_read(
         self,
@@ -501,7 +502,8 @@ class MemoryNewsStore:
     def newest(self) -> dict[NewsSource, datetime]:
         found: dict[NewsSource, datetime] = {}
         for row in self.stored:
-            found[row.source] = max(row.listed_at, found.get(row.source, row.listed_at))
+            if row.source in FEEDS:
+                found[row.source] = max(row.listed_at, found.get(row.source, row.listed_at))
         return found
 
     def save_read(

@@ -16,7 +16,14 @@ def test_no_copilot_tool_reads_the_news() -> None:
         if path.parent.name != "brief"
         and any(
             named in path.read_text()
-            for named in ("swellchart.news", "news_headline", "news_source")
+            for named in (
+                "swellchart.news",
+                "swellchart.api.news",
+                "api import news",
+                "swellchart import news",
+                "news_headline",
+                "news_source",
+            )
         )
     ]
     assert found == []

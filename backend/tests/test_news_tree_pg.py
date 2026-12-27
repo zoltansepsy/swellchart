@@ -166,7 +166,7 @@ def newer(pool: ConnectionPool) -> Iterator[None]:
                 conn.execute(f"alter table {table} add constraint {name} {kept[table]}")
 
 
-def test_an_unknown_source_is_skipped(
+def test_an_unknown_source_is_left_out(
     newer: None,
     api: TestClient,
     trader: Headers,
@@ -183,7 +183,7 @@ def test_an_unknown_source_is_skipped(
     assert titles(get(api, trader, "/news")["headlines"]) == ["Invented feed-item"]
     assert titles(get(api, trader, "/news/marks?tf=1h")["marks"]) == ["Invented feed-item"]
     assert store.states() == {}
-    assert set(store.newest()) == {NewsSource.COINDESK, NewsSource.TREE}
+    assert set(store.newest()) == {NewsSource.COINDESK}
     assert [r.source for r in store.rows(None, None)] == [NewsSource.COINDESK]
     changed = store.relabel(lambda _source, _title: Labels((), NewsTopic.OTHER), dry_run=False)
     assert {old.source for old, _ in changed} == {NewsSource.COINDESK, NewsSource.TREE}
