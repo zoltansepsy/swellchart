@@ -46,7 +46,7 @@ describe('ScenarioDetails', () => {
     expect(
       await screen.findByRole('heading', { name: /^Count 3: impulse (up|down)$/ }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/Intermediate degree · 1d · last changed/)).toBeInTheDocument()
+    expect(screen.getByText(/Intermediate degree · 1d ·/)).toBeInTheDocument()
     expect(screen.getByText('wave 5 of 5')).toBeInTheDocument()
     expect(screen.getByText(/Invalid (below|above)/)).toBeInTheDocument()
     expect(screen.getAllByText('Target 1').length).toBeGreaterThan(0)

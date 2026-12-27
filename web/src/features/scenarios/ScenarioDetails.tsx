@@ -140,8 +140,10 @@ export function ScenarioDetails({ id }: { id: string }) {
           </p>
         )}
         <p className="text-xs text-muted-foreground">
-          {s.degree} degree · {s.timeframe} · {changedText(s.as_of)}{' '}
-          <Hint term="last-changed" bare />
+          {s.degree} degree · {s.timeframe} · {/* The hint never stands alone on a line. */}
+          <span className="whitespace-nowrap">
+            {changedText(s.as_of)} <Hint term="last-changed" bare />
+          </span>
         </p>
       </header>
 

@@ -93,7 +93,7 @@ export function ScenariosScreen({
               <span className="text-sm text-muted-foreground">{instrumentName(instrument)}</span>
             )}
             {all?.[0] && (
-              <span className="text-xs text-muted-foreground">
+              <span className="text-xs whitespace-nowrap text-muted-foreground">
                 {changedText(all[0].as_of)} <Hint term="last-changed" bare />
               </span>
             )}
