@@ -375,6 +375,7 @@
   "chart-dense--corrections@1440-zoomed-in R3: «5»": 1,
   "chart-dense--corrections@1440-zoomed-in R3: «7%»": 1,
   "chart-dense--corrections@1440-zoomed-in R3: «87,319.78»": 1,
+  "chart-dense--corrections@1440-zoomed-in R3: «9»": 1,
   "chart-dense--corrections@1440-zoomed-in R3: «−0.55%»": 2,
 
   "chart-dense--corrections@1440-zoomed-out R1: «(2)» × «2 × 2»": 1,
@@ -979,6 +980,7 @@
 
   "chart-dense--huge-prices@1280 R1: «CME gap 3 Oct, ≈1,876,251.58, 63% filled» × «Relative likelihood among current counts»": 1,
   "chart-dense--huge-prices@1280 R1: «CME gap 31 May, ≈1,602,752.11, 14% filled» × «Conflict with 4h»": 1,
+  "chart-dense--huge-prices@1280 R1: «Count 2» × «Log»": 1,
   "chart-dense--huge-prices@1280 R2: «13 Sept»": 1,
   "chart-dense--huge-prices@1280 R3: «+0.56%»": 2,
   "chart-dense--huge-prices@1280 R3: «1,234,567.89»": 1,
@@ -1113,6 +1115,7 @@
   "chart-dense--huge-prices@390-zoomed-in R1: «16%» × «Take profit, 2 orders»": 1,
   "chart-dense--huge-prices@390-zoomed-in R1: «3» × «Take profit, 2 orders»": 1,
   "chart-dense--huge-prices@390-zoomed-in R1: «4» × «Take profit, 2 orders»": 1,
+  "chart-dense--huge-prices@390-zoomed-in R1: «Count 2» × «Stage 1 of 4 ↓ 1,086,541.24353612–1,123,301.25958288 · −9.0% · waiting»": 1,
   "chart-dense--huge-prices@390-zoomed-in R1: «Crowded long · Tense» × «FVG ↑»": 1,
   "chart-dense--huge-prices@390-zoomed-in R1: «FVG ↑» × «Stage 1 of 4 ↓ 1,086,541.24353612–1,123,301.25958288 · −9.0% · waiting»": 1,
   "chart-dense--huge-prices@390-zoomed-in R1: «Invalid below 1,195,997.87 −3.12%» × «Target 2»": 1,
