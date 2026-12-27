@@ -68,6 +68,15 @@ describe('ScenarioDetails', () => {
     expect(screen.getByText(/Target reached/)).toBeInTheDocument()
   })
 
+  it('lists every wave with its end, for the ones whose label the chart left out', async () => {
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureDetail(s)))
+    await userEvent.click(await screen.findByRole('button', { name: /^Each wave/ }))
+    const rows = within(screen.getByRole('list', { name: 'Waves' })).getAllByRole('listitem')
+    expect(rows).toHaveLength(s.waves.length)
+    expect(rows[0]).toHaveTextContent(/ ended at [\d,.]+, /)
+    expect(rows.at(-1)).toHaveTextContent('in progress')
+  })
+
   it('says a finished pattern is being corrected, and measures its targets', async () => {
     view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureCorrection(s)))
     expect(

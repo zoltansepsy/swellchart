@@ -369,10 +369,18 @@ export class WavePrimitive implements ISeriesPrimitive {
             }
           }
           const text = this.pctText
-          if (text && !Number.isNaN(this.invY)) {
-            c.font = `11px ${CHART_FONT}`
-            const w = c.measureText(text).width + 8
-            const x = mediaSize.width - 6
+          // The distance is in the legend too: it gives way to a wave label standing there.
+          const covered = (left: number) =>
+            this.geometry.some((g) =>
+              g.pills.some(
+                (p) =>
+                  p.x + p.w > left && p.y < this.invY - 2 && p.y + PILL_HEIGHT > this.invY - 17,
+              ),
+            )
+          c.font = `11px ${CHART_FONT}`
+          const w = text ? c.measureText(text).width + 8 : 0
+          const x = mediaSize.width - 6
+          if (text && !Number.isNaN(this.invY) && !covered(x - w)) {
             c.fillStyle = colors.background
             c.globalAlpha = 0.85
             c.fillRect(x - w, this.invY - 17, w, 15)
@@ -411,6 +419,16 @@ export class WavePrimitive implements ISeriesPrimitive {
         }
       }
     }
+    // A wave end whose pill was left out for room still answers with its label.
+    const hidden = this.hiddenEnds().findLast((e) => Math.hypot(x - e.x, y - e.y) <= HIT * 2)
+    if (hidden) {
+      return {
+        externalId: hidden.id,
+        zOrder: 'top' as const,
+        cursorStyle: 'pointer',
+        hitTestPriority: 2,
+      }
+    }
     const inv = this.drawing.invalidation
     if (inv && !Number.isNaN(this.invY) && Math.abs(y - this.invY) <= HIT) {
       const left = Number.isNaN(this.invX) ? 0 : this.invX
@@ -439,6 +457,17 @@ export class WavePrimitive implements ISeriesPrimitive {
     return null
   }
 
+  /** The highlighted count's wave ends that have no pill. */
+  private hiddenEnds(): { id: string; x: number; y: number }[] {
+    return this.geometry.flatMap(({ count, pills, xs, ys }) =>
+      count.highlighted
+        ? count.points.flatMap((p, i) =>
+            pills.some((q) => q.id === p.id) ? [] : [{ id: p.id, x: xs[i + 1]!, y: ys[i + 1]! }],
+          )
+        : [],
+    )
+  }
+
   private touchHit(x: number, y: number, reach: number): TouchHit | null {
     const hits: TouchHit[] = []
     const add = (id: string, pill: boolean, distance: number) => {
@@ -461,6 +490,11 @@ export class WavePrimitive implements ISeriesPrimitive {
         const off = distanceToSegment(x, y, xs[i - 1]!, ys[i - 1]!, xs[i]!, ys[i]!)
         add(`scn|${count.id}|line`, false, off)
       }
+    }
+    // A finger right on such an end means it, not the line that runs through it.
+    for (const e of this.hiddenEnds()) {
+      const off = Math.hypot(x - e.x, y - e.y)
+      add(e.id, true, off <= HIT * 2 ? 0 : off)
     }
     const inv = this.drawing.invalidation
     if (inv && !Number.isNaN(this.invY)) {

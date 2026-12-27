@@ -105,6 +105,22 @@ describe('WavePrimitive geometry and pills', () => {
   })
 })
 
+describe('wave ends without a pill', () => {
+  it('answer with their label under the pointer and a finger', () => {
+    const prim = make(drawing)
+    const pills = new Set<string>()
+    for (const p of hl.points) {
+      const hit = prim.hitTest(toX(p.time), toY(p.price) + (p.side === 'above' ? -15 : 15))
+      if (hit?.externalId === p.id) pills.add(p.id)
+    }
+    // Zoomed out so far that all stand on one spot: one label shows, the end still answers.
+    const tight = make(drawing, true)
+    expect(tight.hitTest(0, 200)?.externalId).toMatch(/\|w\d+$/)
+    expect(tight.hitTest(0, 202, 16)?.externalId).toMatch(/\|w\d+$/)
+    expect(pills.size).toBeGreaterThan(0)
+  })
+})
+
 describe('WavePrimitive hitTest order', () => {
   const prim = make(drawing)
   const inv = drawing.invalidation!
