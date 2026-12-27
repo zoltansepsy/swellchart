@@ -13,6 +13,7 @@ import { Providers } from '@/test/Providers'
 import {
   fixtureCorrection,
   fixtureDetail,
+  seedLastClose,
   seedScenarioQueries,
   fixtureScenarios,
   fixtureTerminal,
@@ -132,6 +133,32 @@ describe('ScenarioDetails', () => {
     ).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent(/The rule:|\(trade through\)\./)
     expect(document.body).toHaveTextContent(/may not reach the start of wave/i)
+  })
+
+  it('warns under the level when the last close is past it', async () => {
+    const past = {
+      ...s,
+      direction: 'up' as const,
+      invalidation: {
+        ...s.invalidation,
+        price: 10_000_000,
+        rule: 'wave 3 below the end of wave 2',
+      },
+      waves: s.waves.slice(0, 3).map((w, i) => ({ ...w, confirmed: i < 2 })),
+    }
+    view((c) => {
+      seedLastClose(c, {
+        instrument: s.instrument,
+        tf: s.timeframe,
+        bars: fixtureBars({ count: 300, tf: '1d' }),
+      })
+      c.setQueryData(scenarioKeys.detail(id), fixtureDetail(past))
+    })
+    expect(
+      await screen.findByText(
+        'The last close is below this level. The app checks the count again at its next analysis.',
+      ),
+    ).toBeInTheDocument()
   })
 
   it('says there is no level when the invalidation is at or below zero', async () => {
