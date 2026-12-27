@@ -1,8 +1,6 @@
 {
   "account-screen--blocked@1440 R3: «$12,480.52»": 2,
 
-  "shell-pieces--side-panel-watchlist@390 R2: «Watchlist»": 1,
-  "shell-pieces--side-panel-watchlist@1440 R2: «Watchlist»": 1,
   "account-screen--blocked@390 R3: «$12,480.52»": 2,
 
   "account-screen--connected@1440 R3: «$12,480.52»": 2,
@@ -6775,6 +6773,7 @@
 
   "shell-layout--tablet@1440 R3: «1»": 1,
 
+  "shell-layout--tablet@390 R2: «Expected swings»": 1,
   "shell-layout--tablet@390 R3: «1»": 1,
   "shell-layout--tablet@390 R5": 1,
 
