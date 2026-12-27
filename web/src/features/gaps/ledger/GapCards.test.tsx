@@ -21,6 +21,17 @@ const show = (gaps: Gap[]) =>
   )
 
 describe('GapCards', () => {
+  it('says above or below in words next to the distance', () => {
+    show([
+      fixtureGap({ id: 1, distance_pct: -0.0124 }),
+      fixtureGap({ id: 2, distance_pct: 0.0042 }),
+    ])
+    const values = screen.getAllByRole('definition').map((d) => d.textContent)
+    expect(values).toContain('1.24% below price')
+    expect(values).toContain('0.42% above price')
+    expect(screen.getByText(/1\.24%/).querySelector('.sr-only')).toHaveTextContent(/^price$/)
+  })
+
   it('does not call an untracked gap open', () => {
     show([fixtureGap({ tracked: false, age_seconds: 30 * 86_400 })])
     expect(screen.getByText(/Appeared 30 days ago\./)).toBeInTheDocument()

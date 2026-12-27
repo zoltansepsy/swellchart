@@ -69,9 +69,12 @@ export function FillCell({ gap, bar = true }: { gap: Gap; bar?: boolean }) {
 export function DistanceCell({
   gap,
   decimals = 2,
+  word = false,
 }: {
   gap: Pick<Gap, 'distance_pct'>
   decimals?: number
+  /** Says "above" or "below" next to the arrow, where there is room for it. */
+  word?: boolean
 }) {
   if (gap.distance_pct === null) return <span className="text-muted-foreground">—</span>
   const above = gap.distance_pct > 0
@@ -85,7 +88,16 @@ export function DistanceCell({
         <ArrowDown className="size-3" aria-hidden />
       )}
       {text}
-      <span className="sr-only">{at ? ' at price' : above ? ' above price' : ' below price'}</span>
+      {word ? (
+        <>
+          {at ? ' at price' : above ? ' above' : ' below'}
+          {!at && <span className="sr-only"> price</span>}
+        </>
+      ) : (
+        <span className="sr-only">
+          {at ? ' at price' : above ? ' above price' : ' below price'}
+        </span>
+      )}
     </span>
   )
 }

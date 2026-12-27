@@ -97,7 +97,7 @@ export function GapCards({ gaps, selectedId, onSelect, instruments, asOf }: Prop
                   </Figure>
                 )}
                 <Figure name={label('away')}>
-                  <DistanceCell gap={g} />
+                  <DistanceCell gap={g} word />
                 </Figure>
                 <Figure name={label('filled')}>
                   <FillCell gap={g} bar={false} />
