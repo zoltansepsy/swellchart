@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from swellchart.data.cme import CME_MBT, product_for
+from swellchart.data.cme import CME_FILLERS, product_for
 from swellchart.data.frame import Instrument
 from swellchart.data.sessions import CT, SessionCalendar
 from swellchart.data.store import MarketReader, PostgresCandleStore
@@ -144,8 +144,9 @@ def run_gaps(args: argparse.Namespace, deps: GapsCliDeps) -> int:
     single = getattr(args, "key", None)
     keys: list[str] = [single] if single else list(getattr(args, "keys", []))
     for key in keys:
-        if key == CME_MBT.key:
-            return _usage("MBT is only a fill-in source for BTC")
+        filled = CME_FILLERS.get(key)
+        if filled is not None:
+            return _usage(f"{key.split('@')[0]} is only a fill-in source for {filled.root}")
         found = instruments.get(key)
         if found is None:
             return _usage(f"no instrument {key}")

@@ -139,7 +139,7 @@ def _has(rule: Rule, title: str) -> bool:
     return rule.pattern.search(title) is not None
 
 
-def _about(source: NewsSource, title: str) -> tuple[NewsAbout, ...]:
+def _about(source: NewsSource, title: str, crypto_site: bool) -> tuple[NewsAbout, ...]:
     if _has(ROUNDUP, title):
         return ()
     found: set[NewsAbout] = set()
@@ -156,7 +156,7 @@ def _about(source: NewsSource, title: str) -> tuple[NewsAbout, ...]:
             found.add(NewsAbout.CRYPTO)
     else:
         spec = spec_of(source)
-        hack = spec is not None and spec.crypto_site and _has(HACK, title)
+        hack = (crypto_site or (spec is not None and spec.crypto_site)) and _has(HACK, title)
         if _has(CRYPTO, title) or (
             hack and (_has(AMOUNT, title) or _has(CHAIN, title) or _has(TOKENS, title))
         ):
@@ -194,9 +194,10 @@ def _topic(source: NewsSource, title: str, about: tuple[NewsAbout, ...]) -> News
     return NewsTopic.OTHER
 
 
-def label(source: NewsSource, title: str) -> Labels:
+def label(source: NewsSource, title: str, *, crypto_site: bool = False) -> Labels:
+    """`crypto_site`: read a hack as on a crypto news site, for a source that says so itself."""
     text = title.replace("’", "'")
     if (own := _OWN_NAME.get(source)) is not None:
         text = own.sub(" ", text)
-    about = _about(source, text)
+    about = _about(source, text, crypto_site)
     return Labels(about, _topic(source, text, about))

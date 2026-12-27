@@ -12,17 +12,22 @@ select results_eq(
     ('BTCUSDT@bybit-perp', 0.1, 1, true),
     ('CL@cme-continuous', 0.01, 1000, true),
     ('ES@cme-continuous', 0.25, 50, true),
+    ('ETH@cme-continuous', 0.5, 50, false),
+    ('ETHUSDT@binance-spot', 0.01, 1, false),
+    ('ETHUSDT@bybit-perp', 0.01, 1, false),
     ('GC@cme-continuous', 0.1, 100, true),
     ('MBT@cme-continuous', 5, 0.1, false),
+    ('MET@cme-continuous', 0.5, 0.1, false),
     ('NQ@cme-continuous', 0.25, 20, true)$$,
-  'the nine v1 instruments are loaded with checked tick sizes and multipliers'
+  'the instruments are loaded with checked tick sizes and multipliers, ether hidden'
 );
 
 select results_eq(
   $$select key from instrument where session_profile_id is not null order by key$$,
   $$values ('BTC@cme-continuous'::text), ('CL@cme-continuous'), ('ES@cme-continuous'),
-    ('GC@cme-continuous'), ('MBT@cme-continuous'), ('NQ@cme-continuous')$$,
-  'only the six CME continuous series have session profiles (#15)'
+    ('ETH@cme-continuous'), ('GC@cme-continuous'), ('MBT@cme-continuous'),
+    ('MET@cme-continuous'), ('NQ@cme-continuous')$$,
+  'only the eight CME continuous series have session profiles (#15)'
 );
 
 select ok(

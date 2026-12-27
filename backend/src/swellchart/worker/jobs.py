@@ -19,7 +19,7 @@ from swellchart.data.frame import Instrument
 from swellchart.data.health import FeedHealth, FeedStore
 from swellchart.data.hours import TradingHours, trading_hours_for
 from swellchart.data.live import CryptoFeed, SerialFeedHealth
-from swellchart.data.perps import DEFAULT_PERP_SPECS, PerpStore, PerpSync
+from swellchart.data.perps import DEFAULT_PERP_SPECS, NO_PERP_FACTS, PerpStore, PerpSync
 from swellchart.data.service import CandleService
 from swellchart.data.store import CandleStore
 from swellchart.db import PostgresAnalysisSettingsStore
@@ -124,9 +124,11 @@ def build_market_worker(
             )
         )
         if source.perp:
-            syncs.append(
-                PerpSync(client, perps, source, instrument, DEFAULT_PERP_SPECS[source.key])
-            )
+            spec = DEFAULT_PERP_SPECS.get(source.key)
+            if spec is None:
+                log.error(NO_PERP_FACTS, source.key)
+                continue
+            syncs.append(PerpSync(client, perps, source, instrument, spec))
     return MarketWorker(feeds, syncs, dispatcher, health, clock)
 
 

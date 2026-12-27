@@ -57,6 +57,90 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The column and the pills are plain rectangles and paths only where round** (wave pills): a rounded path per box
   was the largest part of the drawing.
 
+## 2026-12-27 · CME ether futures, ready to load and hidden (#142)
+
+- **`ETH@cme-continuous` (50 ether) with `MET@cme-continuous` (0.1 ether) as its filler,** both on the
+  `cme-crypto` session, both `watched = false`. Nothing is requested from Databento until ETH is bought by
+  hand and added to the active products. History from 2021-02-07; MET from 2021-12-05.
+- **One price step, today's 0.50.** CME raised it from 0.25 on 2021-12-06 (notice SER-8875, read from search
+  results: CME's pages refused automated requests; `cme check` is the proof). The 2021 contracts log a
+  definition mismatch and load; their .25 and .75 prices are stored exactly and shown rounded.
+- **ETH is last in the product order,** so a run over the active products treats the others as before.
+- **Ether gaps get a spot price from Binance's ether spot,** a constant and not a setting: nothing is counted
+  or planned on it. `ETH` joins the default gap markets; a stored list replaces the default.
+
+## 2026-12-27 · Ether spot and perpetual, candles only and hidden (#142)
+
+- **Two feeds, `ETHUSDT@binance-spot` and `ETHUSDT@bybit-perp`,** tick 0.01 (checked against both venues'
+  instrument lists on 2026-12-27). The history starts at the first bars the venues give: 2017-08-17 04:00
+  and 2021-03-15 00:00 UTC.
+- **`watched = false`.** The feeds run and nothing else: the pipeline drops the bars of an unwatched
+  instrument, and members cannot pick it.
+- **`waves.instruments` is not extended.** The list is part of the fingerprint of the wave settings, so adding
+  to it would discard every stored Bitcoin count. Fair value gaps and plans follow the Bitcoin series, and
+  proximity alerts, the trend filter and the market readings are fixed to Bitcoin; tests hold each of these.
+- **The ether perpetual is not marked `perp` in the sources:** funding, mark price and risk tiers need lot and
+  tick sizes that only planning uses. A source marked so without them now logs why and fetches its bars.
+- **An open Bybit ether position is now linked to the instrument** (by symbol, as Bitcoin's is). It gets no new
+  kind of warning. Its lines can show on an ether chart once that chart exists.
+- **Spike and hole checks cover both ether series,** each confirmed by the other. Stored spike peers merge with
+  the defaults key by key; a stored hole-check list replaces the default, so a system that has changed it adds
+  the keys by hand.
+- **`backfill --end` takes a Monday 00:00 UTC only** (`--any-end` overrides): a staged load is archived between
+  the stages, and a stop inside a week would leave that week's 1w bar built from a part of it.
+- **Ether comes after Bitcoin in the backfill order,** so a command without keys finishes Bitcoin even before
+  the migration has run.
+
+## 2026-12-27 · Tree News: what is shown, and how the connection behaves (#140)
+
+- **Off until switched on** (`TREE_NEWS_ENABLED`), and the owner sees the account list first.
+- **A list of accounts, not a ranking:** official bodies, headline desks, exchanges, security researchers and crypto
+  reporters, firms and well-known people, each with a public reason. The owner wants to use what Tree delivers, so
+  outlets and well-known people are on it; the word lists keep their private remarks out. A security researcher's or reporter's hack with a sum counts as
+  crypto news, as on a crypto news site.
+- **Articles of every outlet are shown while the app is a closed beta** (the owner's decision); the sources' terms are
+  checked before it is opened to others. The items stay for signed-in members, with no public page and no export. An
+  item is named after the site of its link.
+- **A doubt about who wrote something holds it back.** A quoted post usually comes apart from the account's words;
+  where it does not, what follows a sign of a quote is cut off, and a marked quote with nothing to cut is not shown. A
+  notice or a government page without a checked link on a listed host is of unknown kind, except where Tree itself
+  says the origin (`Terminal`, `Bloomberg`, `Binance EN`, `usGov`): no poster sets that.
+- **The writer's own name is no subject.** An exchange that says its own name is not news of the market, so a listing
+  notice that names only the exchange is not shown.
+- **One refusal is not yet "not allowed".** The old and the new worker overlap in a deployment, and the server may turn
+  one of them away: a second try follows after a minute, and only a second refusal waits an hour.
+- **A repeat is measured against what was shown,** not against a held back copy: else an unknown account that posts
+  first would hide the listed one.
+- **An item without text** (a picture alone) is not stored; one without a safe address is stored without a link.
+- **Missed items are asked for after a break,** for the break alone and at most its last day, and never count as live.
+- **Held back items go after 30 days, whole:** an item with any version that was shown stays.
+- **Seen on the real feed:** without a key very little arrived. Three days of the list of recent items were then used
+  to check the rules: most repeats of one event carry Tree's mark, but not all, so a large story still shows several
+  times.
+- **What would change it:** what the first days of collecting show.
+
+## 2026-12-27 · The total crypto market cap is sampled and kept (#142)
+
+- **Samples and a line, not candles:** the sources give a figure for a moment, not trades. What happened between two
+  samples is not known. It has its own tables, and nothing that reads candles (swings, counts, alerts, plans, the
+  copilot) can start on it.
+- **CoinMarketCap is the series shown,** by the owner's decision: it has five-minute samples from 2017-08-17, so the
+  history does not start only now. It is the address the web site itself uses, not a documented API, so it can change
+  or stop any day. That is the reason to store it.
+- **Terms:** the app is a closed beta with one user; the sources' terms are checked before it is opened to others.
+  Each series is shown with its source's name and link. A refusal stops the loading and is not worked around.
+- **CoinLore stays as a spare,** collected from the day it is switched on, in case the first one stops. The two are
+  never joined into one line.
+- **Both shares are stored** (Bitcoin's and ether's), which give the total without either. A share the source does
+  not give is null, never zero.
+- **One rule for wrong values where both sides are known** (CoinMarketCap, live and history): a single sample more
+  than 10 % off both sides, or up to six in a row more than 50 % off, are left out. This loses a real move that
+  lasts one sample, and keeps a wrong value that lasts longer; the loader prints the jumps it keeps, to be looked at.
+- **CoinLore waits instead,** as nothing is known of what comes next: a move of more than 10 % is stored once three
+  readings agree.
+- **A frozen source is stored as it speaks.** "Not updating" is what the route says, not a reason to drop rows.
+- **What would change it:** a source refusing, or terms that forbid the use (stop, and delete if they ask).
+
 ## 2026-12-26 · Wave counts in plain words (#132)
 
 - **Screens, tabs, palette and settings say “Wave counts”.** The address `/scenarios`, API and code names, stored

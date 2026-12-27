@@ -18,7 +18,14 @@ from swellchart.gaps.seed import SEED_GAPS
 from swellchart.gaps.seed_match import CandidateGap, SeedInputs
 from swellchart.gaps.stats import DAY, StatsRow
 from tests.conftest import TRADER_ID, Headers, MemoryAnalysisSettingsStore, MemoryMemberStore
-from tests.data_fakes import BINANCE, CME_BTC, CME_ES, MemoryCandleStore, minute_bars
+from tests.data_fakes import (
+    BINANCE,
+    BITSTAMP,
+    CME_BTC,
+    CME_ES,
+    MemoryCandleStore,
+    minute_bars,
+)
 from tests.gap_read_fakes import MemoryGapReader, gap_row
 
 NOW = datetime(2026, 12, 21, 12, tzinfo=UTC)
@@ -323,6 +330,34 @@ def test_the_size_buckets_come_from_settings(
     assert [b["label"] for b in body["size_buckets"]] == ["<1%", "≥1%"]
     assert body["groups"][0]["key"]["size_bucket"] == 1
     assert get(client, trader, "/gaps/stats", size_bucket=2)[0] == 422
+
+
+def test_without_an_instrument_only_watched_markets_are_listed(
+    client: TestClient, gaps: Env, trader: Headers
+) -> None:
+    """A hidden market's gaps (BITSTAMP stands for one) show only when it is asked for."""
+    gaps.reader.rows = [
+        gap_row(1, instrument_id=CME_BTC.id, formed_at=FORMED),
+        gap_row(2, instrument_id=BITSTAMP.id, formed_at=FORMED),
+    ]
+    gaps.reader.marks = {CME_BTC.id: NOW, BITSTAMP.id: NOW}
+    _, body = get(client, trader, "/gaps")
+    assert [g["id"] for g in body["gaps"]] == [1]
+    _, stats = get(client, trader, "/gaps/stats")
+    f, _ = gaps.reader.observation_calls[-1]
+    assert CME_BTC.id in f.instrument_ids
+    assert BITSTAMP.id not in f.instrument_ids
+    assert [w["instrument"] for w in stats["tracked_until"]] == [CME_BTC.key]
+    for params in ({"instrument": BITSTAMP.key}, {"id": 2}):
+        assert [g["id"] for g in get(client, trader, "/gaps", **params)[1]["gaps"]] == [2]
+
+
+def test_with_nothing_watched_nothing_is_listed(
+    client: TestClient, gaps: Env, trader: Headers
+) -> None:
+    gaps.candles._instruments = [replace(i, watched=False) for i in gaps.candles.instruments()]
+    gaps.reader.rows = [gap_row(1, instrument_id=CME_BTC.id, formed_at=FORMED)]
+    assert get(client, trader, "/gaps")[1]["gaps"] == []
 
 
 # /gaps/reconciliation ---------------------------------------------------------------------------

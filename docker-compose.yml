@@ -13,6 +13,7 @@ services:
       # Both read the same .env; only the worker may hold the key that opens members' exchange keys.
       BYBIT_KEY_SEAL_PRIVATE_KEY: ""
       BYBIT_RELAY_PRIVATE_KEY: ""
+      TREE_NEWS_API_KEY: ""
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["8000:8000"]
 

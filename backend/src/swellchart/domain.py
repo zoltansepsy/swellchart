@@ -437,6 +437,25 @@ class NewsTopic(StrEnum):  # news_headline.topic
     OTHER = "other"
 
 
+class NewsKind(StrEnum):  # news_headline.kind, `tree` only
+    POST = "post"
+    ARTICLE = "article"
+    NOTICE = "notice"
+    GOVERNMENT = "government"
+    UNKNOWN = "unknown"
+
+
+class NewsHeldBack(StrEnum):  # news_headline.held_back, `tree` only: why it is not shown
+    ACCOUNT = "account"
+    REPLY = "reply"
+    REPOST = "repost"
+    THREAD = "thread"
+    REPEAT = "repeat"
+    WORDS = "words"
+    OUTLET = "outlet"
+    KIND = "kind"
+
+
 class ContextMetric(StrEnum):  # market_metric.metric
     LONG_SHORT = "long_short"  # accounts long for each account short, BTCUSDT perpetual
     IMPLIED_VOLATILITY = "implied_volatility"  # Deribit's BTC volatility index
@@ -452,3 +471,15 @@ class ContextSourceError(StrEnum):  # release_source.error, market_metric_source
     REFUSED = "refused"  # the site does not let this client in
     UNREACHABLE = "unreachable"  # network, timeout, too many requests, server error
     CHANGED = "changed"  # the page moved or cannot be read any more
+
+
+class MarketCapSource(StrEnum):  # market_cap_sample.source, market_cap_source.source
+    COINMARKETCAP = "coinmarketcap"
+    COINLORE = "coinlore"
+
+
+class MarketCapError(StrEnum):  # market_cap_source.error
+    REFUSED = "refused"  # the site does not let this client in
+    UNREACHABLE = "unreachable"  # network, timeout, too many requests, server error
+    CHANGED = "changed"  # the answer cannot be read any more
+    ABSURD = "absurd"  # the answer reads, but its numbers cannot be right

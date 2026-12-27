@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import polars as pl
@@ -22,7 +23,7 @@ from swellchart.gaps.job import (
 from swellchart.gaps.reconcile import Desired
 from swellchart.gaps.store import Scope
 from swellchart.settings import AnalysisSettings, GapSettings
-from tests.data_fakes import BINANCE, MemoryCandleStore, flat_bars
+from tests.data_fakes import BINANCE, ETH_BINANCE, MemoryCandleStore, flat_bars
 from tests.databento_fakes import MemoryCmeStore
 from tests.gap_fakes import MemoryGapStore
 from tests.session_fakes import CME_BTC_P, CME_ES_P, calendar, open_minutes
@@ -40,6 +41,10 @@ class Rig:
         self.settings = AnalysisSettings()
         if markets is not None:
             self.settings = AnalysisSettings(gaps=GapSettings(markets=markets))
+        self.build()
+
+    def build(self) -> None:
+        """The detector and the job over the current instruments."""
         self.detector = SessionGapDetector(
             calendar(),
             StoreMinutes(self.candles),
@@ -164,6 +169,26 @@ def btc_data() -> pl.DataFrame:
             open_minutes(s, z(2026, 5, 17, 22), z(2026, 5, 18, 0), 101, "BTCK6"),
         ]
     )
+
+
+def test_ether_and_bitcoin_gaps_each_take_their_own_spot_price() -> None:
+    eth = replace(CME_BTC_P, id=10, key="ETH@cme-continuous", symbol="ETH")
+    rig = Rig()
+    rig.candles = MemoryCandleStore([BINANCE, ETH_BINANCE, CME_BTC_P, CME_ES_P, eth])
+    rig.build()
+    rig.put(eth, btc_data())
+    rig.put(CME_BTC_P, btc_data())
+    at = z(2026, 5, 17, 21, 50)
+    rig.put(BINANCE, flat_bars(at, 30, 99.0))
+    rig.put(ETH_BINANCE, flat_bars(at, 30, 96.0))
+
+    def bases() -> list[float]:
+        return sorted(g.row.basis_at_formation or 0.0 for g in rig.gaps.gaps.values())
+
+    rig.job.after_poll([report(CME_BTC_P.key, z(2026, 5, 18))], z(2026, 5, 18))
+    assert bases() == [pytest.approx(2.0)]
+    rig.job.after_poll([report(eth.key, z(2026, 5, 18))], z(2026, 5, 18))
+    assert bases() == [pytest.approx(2.0), pytest.approx(5.0)]
 
 
 def test_btc_gap_has_a_basis_and_es_gap_has_none() -> None:

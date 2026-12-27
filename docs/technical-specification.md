@@ -85,16 +85,17 @@ Store 1-minute candles as the base and derive every higher timeframe from them, 
 
 | Data | Source | Notes |
 | --- | --- | --- |
-| CME futures 1m OHLCV: BTC, ES, NQ, GC, CL | [Databento](https://databento.com/futures) dataset GLBX.MDP3, schema `ohlcv-1m` | Covers all CME Globex futures since June 2010 ([docs](https://databento.com/docs/venues-and-datasets/glbx-mdp3.md)). Pull per-contract series plus continuous symbology for the front month. Usage-based pricing: call the client’s cost estimate before each backfill and log it. Backfill every product from 2017-12-01. Use MBT only to fill minutes missing from BTC, never as a second source of gaps. |
-| Crypto spot and perpetual 1m OHLCV, funding rate, mark price, maintenance margin tiers | Exchanges through `ccxt` (Binance, Bybit) | Spot BTCUSDT from Aug 2017; perpetual from its listing date. |
+| CME futures 1m OHLCV: BTC, ES, NQ, GC, CL; ether (ETH, after v1) | [Databento](https://databento.com/futures) dataset GLBX.MDP3, schema `ohlcv-1m` | Covers all CME Globex futures since June 2010 ([docs](https://databento.com/docs/venues-and-datasets/glbx-mdp3.md)). Pull per-contract series plus continuous symbology for the front month. Usage-based pricing: call the client’s cost estimate before each backfill and log it. Backfill every product from 2017-12-01. Use MBT only to fill minutes missing from BTC, never as a second source of gaps, and MET the same way for ETH (from 2021-02-07; MET from 2021-12-05). Ether futures are hidden until the screens can show a second asset. |
+| Crypto spot and perpetual 1m OHLCV, funding rate, mark price, maintenance margin tiers | Exchanges through `ccxt` (Binance, Bybit) | Spot BTCUSDT from Aug 2017; perpetual from its listing date. Ether (after v1): ETHUSDT spot and Bybit perpetual, candles only, hidden until the screens can show a second asset; no waves, fair value gaps, plans or alerts, and no funding, mark price or risk tiers. |
 | Long BTC history for high-degree counts | Bitstamp daily through `ccxt` | Back to 2011, needed for cycle-degree counts. |
 | Live crypto prices | Exchange WebSocket through `ccxt` | Drives plan triggers and alerts. |
 | Live CME prices | Databento live if subscribed; otherwise poll the historical API every 15 minutes | Gap fills do not need sub-minute latency. |
 | Long/short account ratio of the BTCUSDT perpetual (after v1) | Binance futures or Bybit, public endpoints | Hourly; the source is one shared setting, never mixed (see Market context). |
 | BTC implied volatility index (after v1) | Deribit, public endpoint | Hourly (see Market context). |
 | News headlines (after v1) | Free RSS and Atom feeds: CoinDesk, The Defiant, Federal Reserve, BEA, SEC, CFTC, Coinbase status | Headline, link, times and the feed's own short summary. Context only (see News). |
-| Pushed headlines and posts (after v1, not connected yet) | Tree News (Tree of Alpha) websocket, with its operator's agreement | The one feed that carries social media. Context only (see News). |
+| Pushed headlines and posts (after v1, off unless switched on) | Tree News (Tree of Alpha) websocket, with its operator's agreement | The one feed that carries social media. Context only (see News). |
 | US release dates: Fed statements, CPI, jobs report | The Federal Reserve's meeting calendar and the BLS schedule pages | Read weekly; a page can be loaded by hand when a site refuses (see Market context). |
+| Total crypto market cap, Bitcoin's and ether's shares (after v1) | CoinMarketCap's web site address (no key, not a documented API); CoinLore's public address as a spare | Samples every five minutes, not trades; CoinMarketCap from 2017-08-17 (see Total crypto market cap). |
 
 ### Storage
 
@@ -142,6 +143,8 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `release_source` | event, tried\_at, read\_at, error: how each schedule page was last read |
 | `market_metric` | metric (long\_short, implied\_volatility), source (binance, bybit, deribit), ts, value, fetched\_at (when that value was first stored): hourly, never deleted |
 | `market_metric_source` | metric, source, tried\_at, read\_at, error: how each series was last read |
+| `market_cap_sample` | source (coinmarketcap, coinlore), ts, total\_usd, btc\_percent, eth\_percent (a share is null when unknown): a sample every five minutes, about a million rows, never deleted; the key (source, ts) is its only index |
+| `market_cap_source` | source, tried\_at, read\_at, error, seen\_total and changed\_at (to tell when it stopped changing), held (a jump waiting to be confirmed) |
 | event | id, ts, type (scenario, gap, plan, alert, health, road\_map, trend\_filter), ref\_id, user\_id (null for shared events), payload. Published to the web app through Supabase Realtime. |
 
 Tables with a `user_id` hold one user's data (see Users and access); every other table is shared. Scenario rows are append-only snapshots keyed by `as_of`. Never update a snapshot in place; write a new one. Each snapshot records the engine version and a hash of the settings it ran with, which keeps history reproducible for the UI and the backtester.
@@ -624,6 +627,7 @@ REST behind Supabase Auth. Each user signs in with email, password and TOTP; sig
 | GET | `/news/marks` | Headlines that get a chart mark on `tf` (15m, 1h, 4h, 1d), with the time they are complete from |
 | GET | `/releases` | US releases around now, the warning window and whether each event's dates may be out of date |
 | GET | `/market-context` | The long/short ratio and the volatility index: newest value, its word, and 30 days of history |
+| GET | `/market-cap` | The total crypto market cap by period (`tf` 15m to 1w, `start`, `end`, `limit`, `source`): last, lowest and highest sample, their number, shares; since when, source and its link, last read, state |
 | GET | `/admin/instruments` | Every instrument with whether it is watched (admin) |
 | PUT | `/admin/instruments/{key}` | Watch or unwatch an instrument (admin) |
 | GET | `/me` | The signed-in member: role, and whether the one-time password is still to be replaced |
@@ -845,7 +849,10 @@ One size limit for the long side of Bitcoin, from 0 to 100% of the account witho
 Headlines on crypto and US macro, stored with the minute they reached the app. **Context, never a signal:** they change no count, plan, likelihood or backtest, and get no good or bad label.
 
 - **Sources:** free feeds only, offered for this kind of reading (see Sources). Sources and rules are code. Never article text, scraping or paid sources. Social media stays excluded except for one feed, Tree News, by the owner's decision and with its operator's agreement. A site that refuses is left alone.
-- **Tree News** (source `tree`; nothing is connected yet): context, never a signal, like every headline. Its rows are read only by what names it: `/news` gives them when `source=tree` is asked for. A list without a source filter, the chart marks, the topic alerts, the daily brief and the export hold the seven other sources; the copilot reads no headlines.
+- **Tree News** (source `tree`): context, never a signal, like every headline. Its rows are read only by what names it: `/news` gives them when `source=tree` is asked for. A list without a source filter, the chart marks, the topic alerts, the daily brief and the export hold the seven other sources; the copilot reads no headlines.
+- **Tree News, the connection:** one websocket in the worker (`wss://news.treeofalpha.com/ws`), off unless `TREE_NEWS_ENABLED`; a free key, if set, is sent as a login and never logged. A ping every 20 s, closed after 45 s without an answer; connected again after 1 s, doubling to 5 min. Refused (at the handshake, or within 30 s of the login and before any item; a later close is an ordinary disconnect): once again after 1 min, then after 1 h, doubling to 24 h, and shown as not allowed. Nothing for 60 min: connected again once; connected for 3 h without an item: silent. Items wait in a queue of at most 500 and are stored in groups, at most once a second; on SIGTERM what waits is stored first. After a break of more than 60 s, a restart included, Tree's list of recent items is asked once, after 3 min: kept is what lies in the break or 2 min before it, at most its last day, never as `live`; one time limit of 30 s for the whole request, and a list that cannot be saved is asked again. The server's answer to an accepted login names the user; none of it is stored or logged.
+- **Tree News, what is shown:** posts of a fixed list of accounts on X and Truth Social, exchange notices, government pages and articles of any outlet, each only when the word lists give a subject, not counting the writer's own name. Replies, reposts and later parts of a thread are held back. A post's first paragraph is its title, without links at its end. Where the quoted text comes apart from the title, the account's own words are shown, with "Quotes a post by @x" as the summary. Otherwise text from a likely sign of a quote is cut off, and a post marked as a quote with no sign to cut at, or whose title names another account, is held back. Tree's own origin `Terminal`, `Bloomberg`, `Binance EN` and `usGov` is taken at its word, also without a link, and named as what it is. Any other notice or government page needs an https link on a listed host, and any other article an https link; it is named after that link's site, on Tree's own pages after the outlet Tree names. An outlet's name in front of its headline is left out. Explanations ("How to …", "What is a …") and pages that members write (Binance Square) are not shown. A notice or government page of a site the app reads itself is held back. Items are for signed-in members only and are not exported. The same text within 24 h is shown once, and so is what Tree marks as a repeat of a shown item (or of one already shown as its repeat; the latter is kept in memory and lost on a restart). Held back items are stored for 30 days, then deleted whole; images, coin suggestions and the text of articles are not kept.
+- **Tree News, times and links:** `live` only when it came over the connection, the connection was heard within 30 s before, and Tree's time is at most 2 min before or 5 s after arrival, and for a post its own time too. A post's time is read from its number; other items have no publisher's time. Links to posts are built by the app; others are kept only when https and on a listed host, without tracking parameters.
 - **Unknown source:** a row of a source that the running version does not know is skipped, so that a release can be taken back.
 - **Reading:** a worker job every minute asks the feeds that are due (5 to 30 minutes), with conditional requests, a size and time limit and no redirects. One source that fails or changes its format does not stop the others.
 - **Input is untrusted:** XML with a document type or entity is refused; titles and summaries become plain text of at most 300 characters; a commercial site's description over 600 is dropped; links must be http(s) on the source's own site.
@@ -884,6 +891,22 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 - **Shown** in the "Market mood" card of the market panel, the time with its zone, a chip in the chart's legend when a release is within a day, and marks on the chart (15m to 1d; switched per browser; left out when zoomed so far out that they would crowd).
 - **Heads-up alert:** per user, off by default, 60 minutes before, once per release, not sent during quiet hours.
 - **Daily brief:** the releases due in the next 24 hours.
+
+## Total crypto market cap (after v1)
+
+The total value of all crypto, kept to look at. Never a signal: no alert, count, plan, likelihood, size, back-test, brief or copilot tool reads it.
+
+- **Sources.** CoinMarketCap, the address its web site draws its chart from: no key, not a documented API, so it can change or stop any day, which is why the values are stored. It is the series shown. CoinLore's public totals are collected beside it as a spare. The client name says nothing about who runs the app, and a refusal is never worked around. **The sources' terms are checked before the app is opened to others.**
+- **Samples, not trades; a line, not candles.** A sample is the total and Bitcoin's and ether's shares at one moment. CoinMarketCap's have their own times and go back to 2017-08-17; CoinLore's carry the time of reading. A share the source does not give is null, never 0.
+- **Live.** One request a source every five minutes, never two at once and no catching up of missed runs. CoinMarketCap is asked for the last hour; what is missing is stored and what the source changed within that hour is taken over, nothing older; after a longer break, up to seven days at once. Switched by the shared setting `context.market_cap_enabled` (on).
+- **History.** `swellchart-data market-cap backfill`, by hand, week by week, one request every three seconds, resumable, safe beside the worker; `market-cap status` shows what is stored and missing per year.
+- **Checks.** A total outside 0.02 to 50 trillion USD, or a share not between 0 and 100 %, is not stored. A row of an answer that cannot be read is skipped and counted; the answer counts as changed only when no row can be read.
+  - **CoinMarketCap, one rule for the live job and the history:** left out are a single sample more than 10 % from the last kept one and from the next while those agree within 10 %, and a run of up to six samples all more than 50 % from both sides while the sides agree. At the newest end a sample that moved more than 10 % waits, and up to six that moved more than 50 %. With nothing kept before, samples count from the first one the next two agree with. A real move lasting one sample is lost; a wrong value lasting longer than the rules say is kept. The loader prints every jump over 10 % it keeps.
+  - **CoinLore, one reading at a time:** a move of more than 10 % from the last stored total, and the very first reading, are held until three readings in a row each agree with the one before within 10 %; the same number again does not count, and a held reading is dropped after 30 minutes without another.
+  - A source that stops changing is stored as it says, with each sample's time.
+- **Periods** 15m, 1h, 4h, 1d and 1w, rounded as candles (weeks from Monday 00:00 UTC): the last sample, the lowest and highest, and how many. A period without a sample is left out, never filled.
+- **State:** ok, waiting (nothing yet), not updating since a time (refused, unreachable, changed, absurd, unchanged: its own samples have shown one number for over an hour; held: a move waits; behind: it answers with nothing new; or the worker silent), off, or unavailable (the tables are not there yet).
+- **One source a series.** Two sources are never joined: their totals differ by several percent.
 
 ## Milestones
 
@@ -933,7 +956,7 @@ Use these defaults until they are changed in Settings. *Personal* settings are e
 | Wave-analysis series for BTC | Shared | Binance BTCUSDT spot; on 1d and 1w, Bitstamp before Binance's first bar and in place of that partial one (Aug 2017) |  |
 | Plan instrument | Shared | Bybit BTCUSDT perpetual |  |
 | Equity source | Personal | Manual | Option from M9: Bybit account equity |
-| Gap markets | Shared | CME BTC, ES, NQ, GC, CL | ETH and SOL later |
+| Gap markets | Shared | CME BTC, ES, NQ, GC, CL, ETH | SOL later |
 | Alert dedupe window | Personal | 30 minutes |  |
 | Confidence temperature T | Shared | 0.1 | *calibrate* |
 | Flat: minimum wave B retracement | Shared | 90% | Option: 61.8% |

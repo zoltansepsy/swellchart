@@ -24,7 +24,17 @@ from tests.crypto_fakes import (
     funding_series,
     quote,
 )
-from tests.data_fakes import BINANCE, BITSTAMP, BYBIT, MemoryCandleStore, flat_bars, minute_bars
+from tests.data_fakes import (
+    BINANCE,
+    BITSTAMP,
+    BYBIT,
+    ETH_BINANCE,
+    ETH_BYBIT,
+    INSTRUMENTS,
+    MemoryCandleStore,
+    flat_bars,
+    minute_bars,
+)
 
 NOW = datetime(2026, 12, 21, 10, 15, 5, tzinfo=UTC)
 
@@ -56,7 +66,7 @@ def make_deps(*, fail: bool = False) -> tuple[CliDeps, dict[str, FakeExchange]]:
 
     deps = CliDeps(
         client_for,
-        MemoryCandleStore(),
+        MemoryCandleStore([*INSTRUMENTS, ETH_BINANCE, ETH_BYBIT]),
         MemoryPerpStore(keys={BYBIT.key: BYBIT.id}),
         MemoryProgressStore(),
         AnalysisSettings,
@@ -98,7 +108,7 @@ def test_backfill_runs_every_source_in_order(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(PerpSync, "funding", fake_funding)
     monkeypatch.setattr(PerpSync, "tiers", fake_tiers)
     assert main(["backfill", "--start", "2026-12-10", "--no-repair"], deps=lambda: deps) == 0
-    assert calls == ["BTC/USD", "BTC/USDT", "BTC/USDT:USDT"]
+    assert calls == ["BTC/USD", "BTC/USDT", "BTC/USDT:USDT", "ETH/USDT", "ETH/USDT:USDT"]
     assert funding == tiers == [BYBIT.key]
 
 
@@ -132,8 +142,9 @@ def test_check(capsys: pytest.CaptureFixture[str]) -> None:
     deps, _ = make_deps()
     assert main(["check"], deps=lambda: deps) == 0
     out = capsys.readouterr().out.splitlines()
-    assert len(out) == 3
+    assert len(out) == 5
     assert "35 risk tiers" in out[2]
+    assert "risk tiers" not in out[4]  # the ether perpetual: bars only
     failing, _ = make_deps(fail=True)
     assert main(["check"], deps=lambda: failing) == 1
     assert "FAILED" in capsys.readouterr().err
@@ -298,3 +309,24 @@ def test_an_archive_error_is_a_message_not_a_traceback(
     deps.hold_locks = pooler
     assert main(["backfill", BINANCE.key, "--start", "2026-12-21"], deps=lambda: deps) == 1
     assert "swellchart-data: DATABASE_URL uses port 6543" in capsys.readouterr().err
+
+
+def test_a_stage_that_ends_before_the_ether_perpetual_starts_is_fine() -> None:
+    """The README loads both ether series with one `--end` per half year."""
+    deps, exchanges = make_deps()
+    args = ["backfill", ETH_BINANCE.key, ETH_BYBIT.key, "--end", "2018-01-01", "--no-repair"]
+    assert main(args, deps=lambda: deps) == 0
+    assert not exchanges["bybit"].requests
+
+
+@pytest.mark.parametrize("end", ["2018-07-01", "2018-07-02T00:01"])
+def test_a_backfill_end_inside_a_week_is_refused(
+    end: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deps, exchanges = make_deps()
+    args = ["backfill", ETH_BINANCE.key, "--start", "2018-06-25", "--end", end, "--no-repair"]
+    assert main(args, deps=lambda: deps) == 2
+    assert "--end must be a Monday 00:00 UTC" in capsys.readouterr().err
+    assert not exchanges["binance"].requests
+    assert main([*args, "--any-end"], deps=lambda: deps) == 0
+    assert exchanges["binance"].requests

@@ -72,6 +72,7 @@ class World:
         self.feed: FeedState | None = FeedState.LIVE
         self.delay: timedelta | None = None
         self.releases: list[Release] = []
+        self.instruments = list(INSTRUMENTS)
         for user in (TRADER_ID, ADMIN_ID):
             self.store.link(user)
         self.store.follows[CME_BTC.id] = {TRADER_ID}
@@ -79,17 +80,20 @@ class World:
     def feeds(self) -> dict[int, FeedRow]:
         if self.feed is None:
             return {}
-        row = FeedRow(
-            CME_BTC.id, timedelta(minutes=15), NOW, NOW, self.feed, NOW, source_delay=self.delay
-        )
-        return {CME_BTC.id: row}
+        # A row for every market, so that only the job's own choice keeps one out.
+        return {
+            i.id: FeedRow(
+                i.id, timedelta(minutes=15), NOW, NOW, self.feed, NOW, source_delay=self.delay
+            )
+            for i in self.instruments
+        }
 
     def run(self, price: float, at: datetime = NOW) -> int:
         self.price = price
         job = GapProximityJob(
             self.store,
             MemoryGapReader(self.gaps),
-            lambda: list(INSTRUMENTS),
+            lambda: self.instruments,
             self.feeds,
             lambda instrument_id: PriceNow(self.price, at),
             web_url=WEB,

@@ -15,7 +15,8 @@ it follows the members' road maps (`swellchart.worker.roadmap_jobs`), and every 
 brings the trend filter up to date (`swellchart.worker.trend_jobs`). Every minute it also reads the
 news feeds that are due (`swellchart.worker.news_jobs`; with a token it also sends the news alerts
 members asked for). It keeps the US release calendar (`swellchart.worker.release_jobs`), and every
-hour the long/short ratio and the volatility index (`swellchart.worker.context_jobs`). Run exactly
+hour the long/short ratio and the volatility index (`swellchart.worker.context_jobs`), and every
+five minutes it reads the total crypto market cap (`swellchart.worker.market_cap_jobs`). Run exactly
 one replica: the dispatcher's queue lives in memory.
 """
 
@@ -67,9 +68,11 @@ from swellchart.worker.jobs import (
     quiet_lane_skips,
     register_market_jobs,
 )
+from swellchart.worker.market_cap_jobs import add_market_cap_jobs
 from swellchart.worker.news_jobs import add_news_job
 from swellchart.worker.release_jobs import add_release_jobs
 from swellchart.worker.roadmap_jobs import add_road_map_job
+from swellchart.worker.tree_jobs import add_tree_jobs, stop_on_sigterm
 from swellchart.worker.trend_jobs import add_trend_filter_job
 
 log = logging.getLogger("swellchart.worker")
@@ -215,8 +218,12 @@ def main() -> None:
     add_road_map_job(scheduler)
     add_trend_filter_job(scheduler, client_for)
     add_news_job(scheduler, clock=market.clock, env=get_env())
+    tree = add_tree_jobs(scheduler, get_env(), clock=market.clock)
+    if tree is not None:
+        stop_on_sigterm(*tree)
     add_release_jobs(scheduler, get_env(), clock=market.clock)
     add_context_job(scheduler, clock=market.clock)
+    add_market_cap_jobs(scheduler, clock=market.clock)
     heartbeat()
     from swellchart.worker.archive_job import add_archive_job
 
