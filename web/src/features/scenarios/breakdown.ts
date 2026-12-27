@@ -17,7 +17,9 @@ function humanise(key: string): string {
 }
 
 /** A guideline's name, e.g. for the weights of a calibration. */
-export const guidelineLabel = (key: string) => SCORE_LABELS[key]?.label ?? humanise(key)
+export const guidelineLabel = (key: string) =>
+  SCORE_LABELS[key]?.label ??
+  (key.startsWith('penalty_') ? `Taken off: ${humanise(key).toLowerCase()}` : humanise(key))
 
 const isPenalty = (key: string) => key.startsWith('penalty_') || key === 'soft_invalidation'
 

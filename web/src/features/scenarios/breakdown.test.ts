@@ -52,6 +52,6 @@ describe('breakdownRows', () => {
       'Alpha thing',
       'Zeta thing',
     ])
-    expect(penalties[0]!.label).toBe('Odd case')
+    expect(penalties[0]!.label).toBe('Taken off: odd case')
   })
 })
