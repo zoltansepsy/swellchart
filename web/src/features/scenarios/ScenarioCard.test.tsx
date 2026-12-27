@@ -73,6 +73,6 @@ describe('ScenarioCard', () => {
         </ul>
       </Providers>,
     )
-    expect(screen.getByText(/^Already passed: 1\.0% below the last close$/)).toBeInTheDocument()
+    expect(screen.getByText(/^Already reached: 1\.0% below the last close$/)).toBeInTheDocument()
   })
 })

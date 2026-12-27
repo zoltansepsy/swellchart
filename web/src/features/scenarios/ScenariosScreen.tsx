@@ -11,12 +11,13 @@ import { Button } from '@/components/ui/button'
 import { instrumentName, useInstruments } from '@/features/instruments/instruments'
 import { SHOWN_COUNTS, useScenarios } from '@/features/scenarios/api'
 import { useLastClose } from '@/features/scenarios/lastClose'
+import { changedText } from '@/features/scenarios/plain'
 import { ScenarioCard } from '@/features/scenarios/ScenarioCard'
 import { WaveInstrumentsNote } from '@/features/scenarios/waveInstruments'
 import { useWaveSupport } from '@/features/scenarios/waveSupport'
 import { ApiError } from '@/lib/api'
 import type { Scenario } from '@/lib/contract'
-import { decimalsForTick, formatClock } from '@/lib/format'
+import { decimalsForTick } from '@/lib/format'
 import { useUi } from '@/stores/ui'
 
 /** The wave counts of one timeframe: the top five that the chart draws, then the candidates. */
@@ -93,8 +94,8 @@ export function ScenariosScreen({
               <span className="text-sm text-muted-foreground">{instrumentName(instrument)}</span>
             )}
             {all?.[0] && (
-              <span className="text-xs text-muted-foreground">
-                as of {formatClock(all[0].as_of)}
+              <span className="text-xs whitespace-nowrap text-muted-foreground">
+                {changedText(all[0].as_of)} <Hint term="last-changed" bare />
               </span>
             )}
           </div>
