@@ -79,14 +79,16 @@ export function PhoneFacts({
           <p className="text-muted-foreground">no price</p>
         )}
       </div>
-      <button
-        type="button"
-        onClick={onCount}
-        className="min-h-10 max-w-[45%] text-right focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-      >
-        <span className="block text-muted-foreground">{countName}</span>
-        <span className="block text-sm">{countPhrase}</span>
-      </button>
+      {countName && (
+        <button
+          type="button"
+          onClick={onCount}
+          className="min-h-10 max-w-[45%] text-right focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+        >
+          <span className="block text-muted-foreground">{countName}</span>
+          <span className="block text-sm">{countPhrase}</span>
+        </button>
+      )}
     </div>
   )
 }

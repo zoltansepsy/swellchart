@@ -33,6 +33,7 @@ import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenario
 import { useReachedTargets } from '@/features/scenarios/chart/useReachedTargets'
 import { likelihoodText } from '@/features/scenarios/format'
 import { passedWarning, shortPhrase } from '@/features/scenarios/plain'
+import { useWaveSupport } from '@/features/scenarios/waveSupport'
 import { useTrendFilter } from '@/features/trend/api'
 import { isFlat, limitText, utcDay } from '@/features/trend/text'
 import { formatClock } from '@/lib/format'
@@ -168,23 +169,29 @@ export function PhoneRows({ slots, instrument, scenarios, older, replay = null }
     return () => controller.setPhoneScale(null)
   }, [controller, wanted])
 
+  // A market the engine does not run on names no count at all.
+  const unsupported = useWaveSupport(instrument.key).supported === false
   const rank = chosen?.rank
-  const countName = !showScenarios
-    ? 'Wave counts'
-    : scenarios.status === 'error'
+  const countName = unsupported
+    ? ''
+    : !showScenarios
       ? 'Wave counts'
-      : rank && rank > 1
-        ? `Wave count ${rank} of ${scenarios.all.length}`
-        : 'Main wave count'
-  const phrase = !showScenarios
-    ? 'switched off'
-    : scenarios.status === 'error'
-      ? 'not loaded'
-      : chosen
-        ? shortPhrase(chosen)
-        : scenarios.status === 'success'
-          ? `none on ${timeframe} yet`
-          : ''
+      : scenarios.status === 'error'
+        ? 'Wave counts'
+        : rank && rank > 1
+          ? `Wave count ${rank} of ${scenarios.all.length}`
+          : 'Main wave count'
+  const phrase = unsupported
+    ? ''
+    : !showScenarios
+      ? 'switched off'
+      : scenarios.status === 'error'
+        ? 'not loaded'
+        : chosen
+          ? shortPhrase(chosen)
+          : scenarios.status === 'success'
+            ? `none on ${timeframe} yet`
+            : ''
 
   const open = () => setSheet(true)
   const rows: Record<PhoneRow, React.ReactNode> = {
