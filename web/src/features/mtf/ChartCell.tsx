@@ -79,10 +79,11 @@ export function ChartCellView({
       logScale={logScale}
       feedStale={feedStale}
       replay={replay ? { label: replayLabel(replay.time, replay.stepTf) } : undefined}
-      phoneNotes={(warnings, reading) => (
+      phoneNotes={(warnings, reading, button) => (
         <NoteLines
           count={!reading && counts?.highlighted ? countTitle(counts.highlighted) : null}
           warnings={warnings}
+          button={button}
         />
       )}
       legendExtra={[{ owner: 'cell', node: badges }]}

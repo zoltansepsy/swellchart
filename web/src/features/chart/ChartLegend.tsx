@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowDown, ArrowUp, History } from 'lucide-react'
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
 import { LivePrice } from '@/components/LivePrice'
@@ -12,6 +12,7 @@ import {
   nearestLevel,
   streamStatusLabel,
 } from '@/features/chart/readout'
+import { useAxisWidth } from '@/features/chart/useAxisWidth'
 import { useBannerInset } from '@/features/chart/useBannerInset'
 import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import { formatPct, formatPrice, formatVolume } from '@/lib/format'
@@ -68,7 +69,7 @@ export function ChartLegend({
   sheet = false,
   children,
 }: ChartLegendProps) {
-  const { chart, controller, store, decimals, timeframe, readoutSlots } = useChart()
+  const { controller, store, decimals, timeframe, readoutSlots } = useChart()
   const latest = useStore(store, (s) => s.latest)
   const crosshair = useStore(store, (s) => s.crosshair)
   const crosshairPrice = useStore(store, (s) => s.crosshairPrice)
@@ -91,18 +92,7 @@ export function ChartLegend({
     return () => observer.disconnect()
   }, [controller, inset, sheet])
 
-  // The legend never reaches under the price axis: its room is the chart minus the axis as wide
-  // as it really is (axis tags such as "Inv 92,506.51" widen it), kept current on every render.
-  const axisWidth = useSyncExternalStore(
-    (notify) => {
-      // The time scale resizes whenever the axis does (a tag widens it, the window changes).
-      // The library fires this before it stores the new axis width: read it after the layout.
-      const later = () => queueMicrotask(notify)
-      chart.timeScale().subscribeSizeChange(later)
-      return () => chart.timeScale().unsubscribeSizeChange(later)
-    },
-    () => chart.priceScale('right').width(),
-  )
+  const axisWidth = useAxisWidth()
 
   const shown = crosshair ?? latest
   const p = (v: number) => formatPrice(v, decimals)

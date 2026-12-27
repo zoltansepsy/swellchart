@@ -1,5 +1,6 @@
 /** What a phone shows under the price: the count's name, warnings, and the member's position. */
 import { AlertTriangle } from 'lucide-react'
+import type { ReactNode } from 'react'
 
 import { closedBy, groupExits, result } from '@/features/account/chart/drawing'
 import { useDrawnPositions, type Drawn } from '@/features/account/chart/useDrawn'
@@ -16,22 +17,40 @@ import { utcDay } from '@/features/trend/text'
 import { formatPrice } from '@/lib/format'
 import type { Instrument } from '@/lib/market'
 
-/** The count's name, then the first warning in words and the others counted. */
-export function NoteLines({ count, warnings }: { count: string | null; warnings: string[] }) {
+export type PhoneNotesSlot = (
+  priceWarnings: string[],
+  /** A finger is on the chart: the candle's values stand where the count's name does. */
+  reading: boolean,
+  button: ReactNode,
+) => ReactNode
+
+/** The count's name, then beside the button the first warning in words and the others counted. */
+export function NoteLines({
+  count,
+  warnings,
+  button,
+}: {
+  count: string | null
+  warnings: string[]
+  button: ReactNode
+}) {
   const [first, ...more] = warnings
   return (
     <>
-      {count && <div className="col-start-1">{count}</div>}
-      {first && (
-        <div className="col-span-2 flex items-start gap-1">
-          <AlertTriangle aria-hidden className="mt-0.5 size-3 shrink-0 text-warning" />
-          <span>
-            {first}
-            {more.length > 0 &&
-              ` · ${more.length} more ${more.length === 1 ? 'warning' : 'warnings'}`}
-          </span>
-        </div>
-      )}
+      {count && <div>{count}</div>}
+      <div className="flex items-center gap-2">
+        {button}
+        {first && (
+          <div className="flex min-w-0 items-start gap-1">
+            <AlertTriangle aria-hidden className="mt-0.5 size-3 shrink-0 text-warning" />
+            <span>
+              {first}
+              {more.length > 0 &&
+                ` · ${more.length} more ${more.length === 1 ? 'warning' : 'warnings'}`}
+            </span>
+          </div>
+        )}
+      </div>
     </>
   )
 }
@@ -62,8 +81,8 @@ interface PhoneNotesProps {
   scenarios: ChartScenarios
   showScenarios: boolean
   priceWarnings: string[]
-  /** A finger is on the chart: the candle's values stand where the count's name does. */
   reading: boolean
+  button: ReactNode
 }
 
 export function PhoneNotes({
@@ -72,6 +91,7 @@ export function PhoneNotes({
   showScenarios,
   priceWarnings,
   reading,
+  button,
 }: PhoneNotesProps) {
   const { decimals, timeframe } = useChart()
   const summaryQuery = useAnalysisSummary(instrument.key, {
@@ -103,6 +123,7 @@ export function PhoneNotes({
     <>
       <NoteLines
         count={reading ? null : count}
+        button={button}
         warnings={[
           ...priceWarnings,
           ...(partners.length > 0 ? [`Conflict with ${partners.join(' and ')}`] : []),
@@ -112,7 +133,7 @@ export function PhoneNotes({
         ]}
       />
       {here.map((p) => (
-        <div key={`${p.symbol}:${p.position_idx}`} className="price col-span-2">
+        <div key={`${p.symbol}:${p.position_idx}`} className="price">
           {positionLine(p, drawn!, decimals)}
         </div>
       ))}

@@ -88,13 +88,14 @@ function setup({ positions = [position({ instrument: BTC.key })], feedStale = tr
           name="BTCUSDT · Binance spot"
           stream="live"
           feedStale={feedStale}
-          notes={(priceWarnings, reading) => (
+          notes={(priceWarnings, reading, button) => (
             <PhoneNotes
               instrument={BTC}
               scenarios={scenarios}
               showScenarios
               priceWarnings={priceWarnings}
               reading={reading}
+              button={button}
             />
           )}
         >

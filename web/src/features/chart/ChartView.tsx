@@ -8,6 +8,7 @@ import { ChartSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
 import { ChartLegend } from '@/features/chart/ChartLegend'
 import { PhoneLegend } from '@/features/chart/PhoneLegend'
+import type { PhoneNotesSlot } from '@/features/chart/PhoneNotes'
 import { PriceChart } from '@/features/chart/PriceChart'
 import type { CandlesState } from '@/features/chart/useCandles'
 import { delayText, instrumentName } from '@/features/instruments/instruments'
@@ -37,7 +38,7 @@ interface ChartViewProps {
   /** Replay: the legend and the screen-reader summary say which bars these are, not "live". */
   replay?: { label: string }
   /** A phone in portrait: what stays on the chart under the price, the warnings first of all. */
-  phoneNotes?: (priceWarnings: string[], reading: boolean) => ReactNode
+  phoneNotes?: PhoneNotesSlot
 }
 
 export interface LegendSlot {

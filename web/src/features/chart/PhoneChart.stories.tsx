@@ -103,13 +103,14 @@ function Screen() {
         { owner: 'trend', node: <ChartTrendBadge instrument={BTC} /> },
         { owner: 'modes', node: <ChartModeButtons instrument={BTC.key} /> },
       ]}
-      phoneNotes={(priceWarnings, reading) => (
+      phoneNotes={(priceWarnings, reading, button) => (
         <PhoneNotes
           instrument={BTC}
           scenarios={scenarios}
           showScenarios
           priceWarnings={priceWarnings}
           reading={reading}
+          button={button}
         />
       )}
       overlays={

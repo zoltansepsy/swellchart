@@ -139,13 +139,14 @@ export function ChartScreen() {
       panes={panes}
       logScale={logScale}
       feedStale={instrument.feed_status === 'stale'}
-      phoneNotes={(priceWarnings, reading) => (
+      phoneNotes={(priceWarnings, reading, button) => (
         <PhoneNotes
           instrument={instrument}
           scenarios={scenarios}
           showScenarios={showScenarios}
           priceWarnings={priceWarnings}
           reading={reading}
+          button={button}
         />
       )}
       legendExtra={[
