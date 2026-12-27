@@ -4,6 +4,8 @@ import { position } from '@/test/accountFixtures'
 import { fixtureBars } from '@/test/candles'
 import { drawnBy, realChart, stubCanvas } from '@/test/realChart'
 
+import { toChartPositions } from '@/features/account/queries'
+
 import { positionLevels, positionWarnings } from './drawing'
 
 const bars = fixtureBars({ count: 300, tf: '1h' })
@@ -37,17 +39,20 @@ async function drawn(width: number, levels: ReturnType<typeof positionLevels>) {
   return texts
 }
 
-const short = position({
+const chartPosition = (changes: Parameters<typeof position>[0]) =>
+  toChartPositions({ positions: [position(changes)] })[0]!
+
+const short = chartPosition({
   side: 'short',
   entry_price: close,
   liq_price: close * 1.01,
   exits: [],
 })
-const stopped = position({
+const stopped = chartPosition({
   side: 'short',
   entry_price: close,
   liq_price: null,
-  exits: [{ kind: 'stop', price: close * 1.005, qty: null }],
+  exits: [{ kind: 'stop', price: close * 1.005, qty: null, source: 'position' }],
 })
 const options = { decimals: 2, marginMode: 'cross' as const, asOf: null }
 

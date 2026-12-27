@@ -44,7 +44,7 @@ async function named(quiet = false) {
   const { controller } = chart
   const where: Where = {
     at: (time, price) => ({
-      x: controller.timeToX(time)!,
+      x: controller.timeToX(time as UTCTimestamp)!,
       y: controller.candles.priceToCoordinate(price)! - (price === ceiling ? 40 : 0),
     }),
     end: () => undefined,
