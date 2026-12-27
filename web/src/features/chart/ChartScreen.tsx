@@ -5,6 +5,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { ChartSkeleton } from '@/components/Skeletons'
 import { PHONE_LANDSCAPE_QUERY } from '@/app/layout'
+import { useAlertLink } from '@/app/useAlertLink'
 import { PositionChip } from '@/features/account/chart/PositionChip'
 import { PositionLayer } from '@/features/account/chart/PositionLayer'
 import { ChartView } from '@/features/chart/ChartView'
@@ -13,6 +14,7 @@ import { ChartMarketOverlays } from '@/features/gaps/chart/ChartMarketOverlays'
 import { useCandles } from '@/features/chart/useCandles'
 import { ContextChip } from '@/features/context/chart/ContextChip'
 import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
+import { useGapNotice } from '@/features/gaps/notice'
 import { useInstruments } from '@/features/instruments/instruments'
 import { NewsLayer } from '@/features/news/chart/NewsLayer'
 import { liveSourceFor } from '@/features/prices/sources'
@@ -82,6 +84,13 @@ export function ChartScreen() {
   // get nothing to load, so there is no second stream and no extra requests.
   const grid = chartLayout === 'grid' && layoutMode === 'desktop'
   const special = grid || replayActive
+  // `/chart?instrument=<key>` (alert links) shows that market.
+  useAlertLink('instrument', (named, watched) => {
+    if (watched.some((i) => i.key === named)) useUi.getState().setInstrument(named)
+    else if (watched.length > 0) {
+      useGapNotice.getState().set('The market of this link is not watched any more.')
+    }
+  })
   const painted = usePainted()
   const instruments = useInstruments()
   const instrument = instruments.data?.find((i) => i.key === key)
