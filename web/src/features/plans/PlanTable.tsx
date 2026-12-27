@@ -50,7 +50,11 @@ export function PlanTable({
       <TableHeader className="sticky top-0 z-10 bg-card">
         <TableRow>
           {COLUMNS.map(({ head, term, numeric }) => (
-            <TableHead key={head} className={cn('h-8', numeric && 'text-right')}>
+            <TableHead
+              key={head}
+              // The drawer is not on phones; in a window that narrow the ? would cut the heads.
+              className={cn('h-8 max-sm:[&_[data-hint]]:hidden', numeric && 'text-right')}
+            >
               {term ? <Hint term={term}>{head}</Hint> : head}
             </TableHead>
           ))}

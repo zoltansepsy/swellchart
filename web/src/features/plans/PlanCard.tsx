@@ -125,6 +125,16 @@ function Line({ name, children, tone }: { name: ReactNode; children: ReactNode; 
   )
 }
 
+/** A converted price: its name at the left, the price at the right. */
+function SpotLine({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+      <dt className="text-xs text-muted-foreground">{name}</dt>
+      <dd className="price min-w-0 text-right break-words">{children}</dd>
+    </div>
+  )
+}
+
 /**
  * One trade plan in full (spec: Trade planner › Plan card). Warnings first, then the member's own
  * position, the ruler, eight figures and the folds. Analysis, not advice.
@@ -334,39 +344,29 @@ export function PlanCard({ plan, variant, selected, onStatusChange, onFormChange
           term="price-difference"
           pro="open"
         >
-          <dl className="flex flex-col gap-2 text-sm">
-            <Line name="≈ Plan entry">
-              <p className="price">
-                <Said>{`≈ ${ps(entry.price.spot)}`}</Said>
-              </p>
-              {entry.zone && (
-                <Sub>
-                  Zone <Said>{`≈ ${range([entry.zone[0].spot, entry.zone[1].spot], ps)}`}</Said>
-                </Sub>
-              )}
-            </Line>
-            <Line name="≈ Plan stop">
-              <p className="price">
-                <Said>{`≈ ${ps(stop.price.spot)}`}</Said>
-              </p>
-            </Line>
-            <Line name={`≈ ${invalidLabel(side === 'long' ? 'below' : 'above')}`}>
-              <p className="price">
-                <Said>{`≈ ${ps(stop.invalidation.spot)}`}</Said>
-              </p>
-            </Line>
+          <dl className="flex flex-col gap-1 text-sm">
+            <SpotLine name="≈ Plan entry">
+              <Said>{`≈ ${ps(entry.price.spot)}`}</Said>
+            </SpotLine>
+            {entry.zone && (
+              <SpotLine name="≈ Entry zone">
+                <Said>{`≈ ${range([entry.zone[0].spot, entry.zone[1].spot], ps)}`}</Said>
+              </SpotLine>
+            )}
+            <SpotLine name="≈ Plan stop">
+              <Said>{`≈ ${ps(stop.price.spot)}`}</Said>
+            </SpotLine>
+            <SpotLine name={`≈ ${invalidLabel(side === 'long' ? 'below' : 'above')}`}>
+              <Said>{`≈ ${ps(stop.invalidation.spot)}`}</Said>
+            </SpotLine>
             {targets.map((t, i) => (
-              <Line key={i} name={`≈ Plan target ${i + 1}`}>
-                <p className="price">
-                  <Said>{`≈ ${range(t.zone_spot, ps)}`}</Said>
-                </p>
-              </Line>
+              <SpotLine key={i} name={`≈ Plan target ${i + 1}`}>
+                <Said>{`≈ ${range(t.zone_spot, ps)}`}</Said>
+              </SpotLine>
             ))}
-            <Line name="Price difference, perpetual minus spot">
-              <p className="price">
-                {signedBasis} {quote} at {formatClock(plan.basis_at)}
-              </p>
-            </Line>
+            <SpotLine name="Price difference, perpetual minus spot">
+              {signedBasis} {quote} at {formatClock(plan.basis_at)}
+            </SpotLine>
           </dl>
         </Fold>
         <Fold
