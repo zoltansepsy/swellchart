@@ -123,12 +123,14 @@ function DemoOverlays({ bars }: { bars: readonly Bar[] }) {
     const r = hi - lo
     const at = (f: number) => Math.round((lo + r * f) * 100) / 100
     const time = (back: number) => bars[bars.length - back]!.time
+    // The gap has one price to reach: the area's edge, its name and the legend all give it.
+    const gap = at(0.15)
     const zones: Zone[] = [
       {
         id: 'gap',
         from: time(55),
         to: time(20),
-        low: at(0.15),
+        low: gap,
         high: at(0.3),
         tone: 'gap-cme',
       },
@@ -155,7 +157,7 @@ function DemoOverlays({ bars }: { bars: readonly Bar[] }) {
       {
         id: 'gap',
         kind: 'gap',
-        price: at(0.05),
+        price: gap,
         text: 'CME gap',
         short: 'CME gap',
         tone: 'gap-cme',
@@ -171,7 +173,7 @@ function DemoOverlays({ bars }: { bars: readonly Bar[] }) {
         rank: 9,
       },
     ]
-    return { zones, named, inv: at(0.03), gap: at(0.22), target: at(0.8) }
+    return { zones, named, inv: at(0.03), gap, target: at(0.8) }
   }, [bars])
 
   useLevels('demo', levels.named)
