@@ -1,26 +1,35 @@
-"""The checks on a reading before it is stored, and what the readings add up to. All pure.
+"""The checks on samples before they are stored, and what they add up to. All pure.
 
-- A total outside 0.02 to 50 trillion USD, or shares that cannot be (not between 0 and 100 %,
-  or more than 100 % together), are absurd and never stored.
-- A total more than 10 % away from the last stored one is held. It is stored, with the held ones,
-  when the next two readings agree with it (within 10 % of it). A reading back near the last
-  stored one drops it. The same number read again is not a second opinion and confirms nothing.
-- A pause changes nothing in this: after hours without samples a move of 10 % is normal, and if it
-  is real the next two readings confirm it, ten minutes late and with nothing lost. So a wrong
-  number right after a pause is held like any other. A held reading is forgotten after 30 minutes
-  without another one.
-- A total that has not changed for over an hour is not stored again: the source is not updating,
-  and a flat line would claim otherwise.
+A total outside 0.02 to 50 trillion USD, or shares that cannot be (a share not between 0 and
+100 %, or more than 100 % together), are absurd and never stored.
 
-The live readings are judged as above, one after the other: nothing is known of what comes next.
-History (`without_spikes`) has both neighbours, so it needs no waiting: a sample more than 10 % away
-from both, while they agree, is left out. A real move that stays is kept from its first sample.
+**The main source** gives each sample with its time, many at once, so a sample is judged by what is
+on both sides of it (`clean`, the same for the live job and the history loader):
+
+- A single sample more than 10 % away from the last kept one and from the next one, while those two
+  are within 10 % of each other, is left out.
+- A run of up to six samples that are all more than 50 % away from both sides, while the sides are
+  within 10 % of each other, is left out.
+- At the newest end nothing comes after yet, so what could still turn out to be one of the two
+  waits: the newest sample if it moved more than 10 %, and up to six that moved more than 50 %.
+- With no kept sample before them, samples count from the first one that the next two agree with.
+
+So a move that stays, or a fall of 15 % that is back ten minutes later, is kept. A real move that
+lasts one sample only is lost, and a wrong value that lasts longer than the rules say is kept.
+
+**The spare source** gives one number, stamped when read, so nothing is known of what comes next
+(`judge`). A reading more than 10 % away from the last stored one, or a first reading with nothing
+stored, is held. It is stored, with the held ones, once three readings in a row are each within
+10 % of the one before. The same number read again confirms nothing, a reading back near the last
+stored one drops what is held, and a held reading is forgotten after 30 minutes without another.
+
+A source that stops changing is stored as it says; `standing` reports it.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
@@ -31,6 +40,9 @@ from swellchart.market_cap.model import Memory, Sample, SourceState
 MIN_TOTAL_USD = 0.02e12
 MAX_TOTAL_USD = 50e12
 JUMP = 0.10
+# A run of samples this far from both sides is left out, up to this many of them.
+WILD = 0.50
+SHORT_RUN = 6
 # Readings that have to agree, the held one included.
 AGREEING = 3
 HELD_MAX_GAP = timedelta(minutes=30)
@@ -41,19 +53,75 @@ LATE_AFTER = timedelta(minutes=20)
 
 def absurd(sample: Sample) -> str | None:
     """Why the numbers cannot be right, or None."""
-    total, btc, eth = sample.total_usd, sample.btc_percent, sample.eth_percent
-    if not all(map(math.isfinite, (total, btc, 0 if eth is None else eth))):
+    total = sample.total_usd
+    shares = [s for s in (sample.btc_percent, sample.eth_percent) if s is not None]
+    if not all(map(math.isfinite, (total, *shares))):
         return "not a number"
     if not MIN_TOTAL_USD <= total <= MAX_TOTAL_USD:
         return f"total of {total:.4g} USD"
     # Neither can be nothing: a zero is how a missing value tends to look.
-    if not (0 < btc < 100 and (eth is None or (0 < eth < 100 and btc + eth <= 100))):
-        return f"shares of {btc} % and {eth} %"
+    if not (all(0 < s < 100 for s in shares) and sum(shares) <= 100):
+        return f"shares of {sample.btc_percent} % and {sample.eth_percent} %"
     return None
 
 
-def jumped(total: float, since: float) -> bool:
-    return abs(total - since) > JUMP * since
+def far(sample: Sample, other: Sample, limit: float = JUMP) -> bool:
+    return abs(sample.total_usd - other.total_usd) > limit * other.total_usd
+
+
+@dataclass(frozen=True, slots=True)
+class Cleaned:
+    kept: list[Sample]
+    left_out: list[Sample]
+    waiting: list[Sample]  # the newest ones, not to be judged yet
+
+
+def clean(samples: Sequence[Sample], before: Sample | None) -> Cleaned:
+    """The main source's samples, oldest first and none absurd. `before` is the newest kept sample
+    older than all of them."""
+    kept: list[Sample] = []
+    left_out: list[Sample] = []
+    i, last = 0, before
+    if last is None:
+        anchor = next(
+            (
+                a
+                for a in range(len(samples) - AGREEING + 1)
+                if not any(far(s, samples[a]) for s in samples[a + 1 : a + AGREEING])
+            ),
+            None,
+        )
+        if anchor is None:
+            return Cleaned([], [], list(samples))
+        left_out, last = list(samples[:anchor]), samples[anchor]
+        kept, i = [last], anchor + 1
+    while i < len(samples):
+        end = _leftover(samples, i, last)
+        if end > i:
+            left_out += samples[i:end]
+            i = end
+            continue
+        rest = samples[i:]
+        if (len(rest) == 1 and far(rest[0], last)) or (
+            len(rest) <= SHORT_RUN and all(far(s, last, WILD) for s in rest)
+        ):
+            return Cleaned(kept, left_out, list(rest))
+        last = samples[i]
+        kept.append(last)
+        i += 1
+    return Cleaned(kept, left_out, [])
+
+
+def _leftover(samples: Sequence[Sample], i: int, last: Sample) -> int:
+    """The index after a run from `i` that is to be left out; `i` when there is none."""
+    for j in range(i + 1, min(i + SHORT_RUN + 1, len(samples))):
+        after = samples[j]
+        if far(after, last):
+            continue
+        limit = JUMP if j - i == 1 else WILD
+        if all(far(s, last, limit) and far(s, after, limit) for s in samples[i:j]):
+            return j
+    return i
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +131,8 @@ class Verdict:
 
 
 def judge(last: Sample | None, memory: Memory, new: Sample) -> Verdict:
-    """What to do with a reading that is not absurd. `last` is the newest stored sample."""
+    """What to do with a reading of the spare source that is not absurd. `last` is the newest
+    stored sample."""
     repeated = memory.seen_total == new.total_usd and memory.changed_at is not None
     changed_at = memory.changed_at if repeated and memory.changed_at else new.ts
     held = memory.held
@@ -71,11 +140,9 @@ def judge(last: Sample | None, memory: Memory, new: Sample) -> Verdict:
         held = ()
 
     store: tuple[Sample, ...] = ()
-    if last is None or not jumped(new.total_usd, last.total_usd):
-        held = ()
-        if new.ts - changed_at <= STUCK_AFTER:
-            store = (new,)
-    elif not held or jumped(new.total_usd, held[0].total_usd):
+    if last is not None and not far(new, last):
+        held, store = (), (new,)
+    elif not held or far(new, held[-1]):
         held = (new,)
     elif not repeated:
         held = (*held, new)
@@ -84,47 +151,16 @@ def judge(last: Sample | None, memory: Memory, new: Sample) -> Verdict:
     return Verdict(store, Memory(held, new.total_usd, changed_at))
 
 
-def judge_run(
-    before: Sample | None,
-    memory: Memory,
-    samples: Sequence[Sample],
-    stored: Mapping[datetime, Sample],
-) -> Verdict:
-    """`judge` over an answer with many samples, oldest first. `before` is the newest stored sample
-    older than all of them, `stored` those already kept, `memory` what the last run left. A held
-    jump is not taken over: the answer holds the samples again."""
-    last = before
-    current = Memory()
-    if before is not None:
-        known = memory.seen_total == before.total_usd and memory.changed_at is not None
-        current = Memory((), before.total_usd, memory.changed_at if known else before.ts)
-    store: list[Sample] = []
+def follow(samples: Sequence[Sample], memory: Memory) -> tuple[float | None, datetime | None]:
+    """The newest total of the main source and since when it has been that number, given what was
+    known before these samples (oldest first)."""
+    seen, since = memory.seen_total, memory.changed_at
     for sample in samples:
-        kept = stored.get(sample.ts)
-        if kept is not None:
-            last = kept
-            same = current.seen_total == kept.total_usd
-            current = Memory((), kept.total_usd, current.changed_at if same else kept.ts)
-            continue
-        verdict = judge(last, current, sample)
-        store += verdict.store
-        last = verdict.store[-1] if verdict.store else last
-        current = verdict.memory
-    return Verdict(tuple(store), current)
-
-
-def without_spikes(samples: Sequence[Sample]) -> list[Sample]:
-    """History, oldest first, without each sample that is more than 10 % away from both its
-    neighbours while those agree. The first and the last have one neighbour and stay."""
-    out = list(samples[:1])
-    for i in range(1, len(samples)):
-        now = samples[i].total_usd
-        if i + 1 < len(samples):
-            before, after = samples[i - 1].total_usd, samples[i + 1].total_usd
-            if jumped(now, before) and jumped(now, after) and not jumped(after, before):
-                continue
-        out.append(samples[i])
-    return out
+        if sample.total_usd != seen or since is None:
+            seen, since = sample.total_usd, sample.ts
+        else:
+            since = min(since, sample.ts)
+    return seen, since
 
 
 State = Literal["ok", "waiting", "not_updating", "off", "unavailable"]
@@ -146,15 +182,15 @@ def standing(source: SourceState | None, last_ts: datetime | None, now: datetime
         return Standing("waiting")
     if now - source.tried_at > LATE_AFTER:  # the worker is not asking
         return Standing("not_updating", "silent", last_ts)
+    # By the samples' own times: a source that gives nothing new is behind, not unchanged.
     changed_at = source.memory.changed_at
-    if source.read_at and changed_at and source.read_at - changed_at > STUCK_AFTER:
+    if last_ts and changed_at and last_ts - changed_at > STUCK_AFTER:
         return Standing("not_updating", "unchanged", changed_at)
-    if last_ts is None or now - last_ts > LATE_AFTER:
-        if source.error is not None:
-            return Standing("not_updating", source.error.value, last_ts)
-        if source.memory.held:
-            return Standing("not_updating", "held", last_ts)
-        if last_ts is None:
-            return Standing("waiting")
-        return Standing("not_updating", "behind", last_ts)  # it answers, with nothing new
-    return Standing("ok")
+    if last_ts is not None and now - last_ts <= LATE_AFTER:
+        return Standing("ok")
+    if source.error is not None:
+        return Standing("not_updating", source.error.value, last_ts)
+    if last_ts is None:
+        return Standing("waiting")
+    # It answers: with a move that waits, or with nothing new.
+    return Standing("not_updating", "held" if source.memory.held else "behind", last_ts)

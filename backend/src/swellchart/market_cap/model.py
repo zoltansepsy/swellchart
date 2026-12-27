@@ -24,8 +24,8 @@ STEP = timedelta(minutes=5)  # between two samples
 class Sample:
     ts: datetime  # UTC
     total_usd: float
-    btc_percent: float  # Bitcoin's share of the total, 0 to 100
-    eth_percent: float | None  # None: the source does not know it
+    btc_percent: float | None  # Bitcoin's share of the total, 0 to 100
+    eth_percent: float | None  # a share is None when the source does not know it
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +33,7 @@ class Memory:
     """What the checks need from the readings before, kept in the database so that a restart of
     the worker changes nothing."""
 
-    held: tuple[Sample, ...] = ()  # a jump waiting to be confirmed, oldest first
+    held: tuple[Sample, ...] = ()  # samples waiting to be judged, oldest first
     seen_total: float | None = None  # the total of the last reading, stored or not
     changed_at: datetime | None = None  # when that total was first read
 
@@ -55,7 +55,7 @@ class Period:
     low_usd: float
     high_usd: float
     samples: int
-    btc_percent: float  # of the last sample
+    btc_percent: float | None  # of the last sample
     eth_percent: float | None
 
 

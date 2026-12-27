@@ -32,8 +32,8 @@ class PeriodOut(BaseModel):
     low_usd: float  # the lowest and highest sample: not a traded low and high
     high_usd: float
     samples: int
-    btc_percent: float  # Bitcoin's share of the total in the last sample, 0 to 100
-    eth_percent: float | None  # null: the source does not know it
+    btc_percent: float | None  # Bitcoin's share of the total in the last sample, 0 to 100
+    eth_percent: float | None  # a share is null when the source does not know it
 
 
 class MarketCapOut(BaseModel):

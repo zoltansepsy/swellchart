@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from psycopg import Error as DatabaseError
 
 from swellchart.domain import MarketCapError, MarketCapSource
-from swellchart.market_cap.checks import Verdict, absurd, judge, judge_run
+from swellchart.market_cap.checks import SHORT_RUN, Verdict, absurd, clean, follow, judge
 from swellchart.market_cap.model import MAIN, SPARE, Memory, SourceError, SourceState
 from swellchart.market_cap.source import Transport, fetch_coinlore, fetch_coinmarketcap
 from swellchart.market_cap.store import MarketCapStore
@@ -79,8 +79,8 @@ class _Job:
 
 
 class MainJob(_Job):
-    """CoinMarketCap: asks for the last hour, or since the newest stored sample, and keeps what
-    is missing. Each sample has its own time."""
+    """CoinMarketCap: asks for the last hour, or since the newest stored sample. Keeps what is
+    missing, and takes over what the source has changed within the last hour, nothing older."""
 
     source = MAIN
 
@@ -91,15 +91,24 @@ class MainJob(_Job):
         if last is not None and last.ts < start:
             start = max(last.ts, now - CATCH_UP)
         answer = fetch_coinmarketcap(self._transport, start, now)
-        samples = [s for s in answer if absurd(s) is None]
+        if answer.unreadable:
+            log.info("market cap: %d rows could not be read", answer.unreadable)
+        samples = [s for s in answer.samples if absurd(s) is None]
         if not samples:
-            if answer:
-                raise SourceError(MarketCapError.ABSURD, str(absurd(answer[-1])))
-            raise SourceError(MarketCapError.CHANGED, "no samples in the answer")
+            if answer.samples:
+                raise SourceError(MarketCapError.ABSURD, str(absurd(answer.samples[-1])))
+            if last is None:
+                raise SourceError(MarketCapError.CHANGED, "no samples in the answer")
         stored = {s.ts: s for s in self._store.samples(self.source, start, now)}
-        before = self._store.before(self.source, start)
+        cleaned = clean(samples, self._store.before(self.source, start))
+        store = tuple(
+            s
+            for s in cleaned.kept
+            if s.ts not in stored or (s.ts >= now - WINDOW and stored[s.ts] != s)
+        )
         memory = Memory() if state is None else state.memory
-        return judge_run(before, memory, samples, stored)
+        waiting = tuple(cleaned.waiting[-SHORT_RUN:])
+        return Verdict(store, Memory(waiting, *follow(samples, memory)))
 
 
 class SpareJob(_Job):

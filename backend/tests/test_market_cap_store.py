@@ -112,6 +112,17 @@ def adding_keeps_what_is_there_and_counts_the_new(store: MarketCapStore) -> None
     assert store.periods(SPARE, Timeframe.W1, start=None, end=None, limit=5) == []
 
 
+def a_saved_sample_replaces_and_an_added_one_does_not(store: MarketCapStore) -> None:
+    store.save(MAIN, MONDAY, [sample(MONDAY, 1.8e12)], Memory())
+    assert store.add(MAIN, [sample(MONDAY, 1.9e12)]) == 0
+    assert store.last(MAIN) == sample(MONDAY, 1.8e12)
+    revised = Sample(MONDAY, 1.9e12, None, None)
+    store.save(MAIN, MONDAY, [revised], Memory())
+    assert store.last(MAIN) == revised
+    [period] = store.periods(MAIN, Timeframe.H1, start=None, end=None, limit=5)
+    assert (period.btc_percent, period.eth_percent) == (None, None)
+
+
 def a_source_never_read_says_why(store: MarketCapStore) -> None:
     store.save_failure(MAIN, MONDAY, MarketCapError.REFUSED)
     state = store.state(MAIN)
@@ -125,6 +136,7 @@ CHECKS: tuple[Callable[[MarketCapStore], None], ...] = (
     the_state_and_what_is_held_are_kept,
     a_window_widens_over_holes_in_the_line,
     adding_keeps_what_is_there_and_counts_the_new,
+    a_saved_sample_replaces_and_an_added_one_does_not,
     a_source_never_read_says_why,
 )
 

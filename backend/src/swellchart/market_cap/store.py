@@ -56,7 +56,8 @@ class MarketCapStore(Protocol):
     def save(
         self, source: MarketCapSource, at: datetime, samples: Sequence[Sample], memory: Memory
     ) -> None:
-        """A successful read: the samples to keep (none, while one is held) and the memory."""
+        """A successful read: the samples to keep and the memory. A sample already stored for
+        the same time is replaced."""
         ...
 
     def save_failure(self, source: MarketCapSource, at: datetime, error: MarketCapError) -> None:
@@ -88,7 +89,12 @@ _INSERT = (
     "insert into market_cap_sample (source, ts, total_usd, btc_percent, eth_percent) "
     "select %s, t, v, b, e from "
     "unnest(%s::timestamptz[], %s::float8[], %s::float4[], %s::float4[]) as u(t, v, b, e) "
-    "on conflict (source, ts) do nothing"
+    "on conflict (source, ts) do "
+)
+_ADD = _INSERT + "nothing"
+_REPLACE = _INSERT + (
+    "update set total_usd = excluded.total_usd, btc_percent = excluded.btc_percent, "
+    "eth_percent = excluded.eth_percent"
 )
 
 
@@ -98,7 +104,7 @@ def _arrays(source: MarketCapSource, samples: Sequence[Sample]) -> list[object]:
         [s.ts for s in samples],
         # One type a list, as psycopg wants: a whole number may have come as an int.
         [float(s.total_usd) for s in samples],
-        [float(s.btc_percent) for s in samples],
+        [None if s.btc_percent is None else float(s.btc_percent) for s in samples],
         [None if s.eth_percent is None else float(s.eth_percent) for s in samples],
     ]
 
@@ -184,13 +190,13 @@ class PostgresMarketCapStore:
 
     def add(self, source: MarketCapSource, samples: Sequence[Sample]) -> int:
         with exact_connection(self._pool()) as conn:
-            return conn.execute(_INSERT, _arrays(source, samples)).rowcount
+            return conn.execute(_ADD.encode(), _arrays(source, samples)).rowcount
 
     def save(
         self, source: MarketCapSource, at: datetime, samples: Sequence[Sample], memory: Memory
     ) -> None:
         with exact_connection(self._pool()) as conn, conn.transaction():
-            conn.execute(_INSERT, _arrays(source, samples))
+            conn.execute(_REPLACE.encode(), _arrays(source, samples))
             conn.execute(
                 "insert into market_cap_source "
                 "(source, tried_at, read_at, seen_total, changed_at, held) "
@@ -335,7 +341,7 @@ class MemoryMarketCapStore:
         with self._lock:
             held = self._samples.setdefault(source, {})
             for s in samples:
-                held.setdefault(s.ts, s)
+                held[s.ts] = s
             self._states[source] = SourceState(at, at, None, memory)
 
     def save_failure(self, source: MarketCapSource, at: datetime, error: MarketCapError) -> None:

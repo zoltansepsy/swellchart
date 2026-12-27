@@ -1,19 +1,21 @@
 """Loads CoinMarketCap's past samples and says what is stored (#142). Run by hand with
 `swellchart-data market-cap`, also while the worker runs: a stored sample is never replaced.
 
-It goes week by week and skips a week that is all but complete, so that a stopped run goes on where
-it was. It stops at the first refusal and does not try to get around it.
+It goes week by week, from Monday, and skips a week that lacks no more than a few samples, so that
+a stopped run goes on where it was. A range given by hand that is shorter than a week is asked for
+whatever it lacks. It stops at the first refusal and does not try to get around it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 
 from swellchart.domain import MarketCapError, MarketCapSource
-from swellchart.market_cap.checks import absurd, without_spikes
+from swellchart.market_cap.checks import absurd, clean, far
 from swellchart.market_cap.model import MAIN, STEP, Sample, SourceError
-from swellchart.market_cap.source import Transport, fetch_coinmarketcap
+from swellchart.market_cap.source import Answer, Transport, fetch_coinmarketcap
 from swellchart.market_cap.store import MarketCapStore
 
 FIRST = datetime(2017, 8, 17, tzinfo=UTC)
@@ -21,10 +23,9 @@ WEEK = timedelta(days=7)  # 2016 samples, under the limit of one request
 PAUSE = 3.0  # seconds between two requests
 RETRY_PAUSE = 30.0
 TRIES = 3  # for a source that cannot be reached; a refusal is final
-# Samples before and after a week, so that its first and last have neighbours.
-MARGIN = 2 * STEP
-# A week lacking no more than one sample in 200 counts as loaded: the source has small holes.
-TOLERANCE = 200
+# Asked for before and after a range, so that its first and last samples have neighbours.
+MARGIN = 12 * STEP
+FEW = 3  # a full week lacking no more counts as loaded
 MAX_EMPTY = 3  # weeks in a row without any sample
 _MONDAY = datetime(2001, 1, 1, tzinfo=UTC)  # weeks are counted from one
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -57,10 +58,10 @@ def backfill(
 ) -> bool:
     """False when it stopped before the end."""
     weeks = _weeks(start, end)
-    asked = added = bad = spikes = empty = 0
+    asked = added = bad = spikes = unreadable = jumps = empty = 0
     for number, (low, high) in enumerate(weeks, 1):
         expected = slots(low, high)
-        if expected - store.count(MAIN, low, high) <= expected // TOLERANCE:
+        if expected - store.count(MAIN, low, high) <= (FEW if high - low == WEEK else 0):
             continue
         if asked:
             sleep(PAUSE)
@@ -70,24 +71,35 @@ def backfill(
         except SourceError as exc:
             _stopped(exc, low, say)
             return False
-        usable = [s for s in answer if absurd(s) is None]
-        kept = without_spikes(usable)
+        usable = [s for s in answer.samples if absurd(s) is None]
+        cleaned = clean(usable, None)
 
         def inside(found: list[Sample], low: datetime = low, high: datetime = high) -> list[Sample]:
             return [s for s in found if low <= s.ts < high]
 
-        bad += len(inside(answer)) - len(inside(usable))
-        spikes += len(inside(usable)) - len(inside(kept))
-        new = store.add(MAIN, inside(kept))
+        bad += len(inside(answer.samples)) - len(inside(usable))
+        spikes += len(inside(cleaned.left_out))
+        unreadable += answer.unreadable
+        new = store.add(MAIN, inside(cleaned.kept))
         added += new
-        say(f"week {number} of {len(weeks)}, from {low:%Y-%m-%d}: {new} new samples")
-        empty = 0 if inside(answer) else empty + 1
+        missing = expected - store.count(MAIN, low, high)
+        nothing = "" if new or not missing else f"; the source has no more, {missing} stay missing"
+        say(f"week {number} of {len(weeks)}, from {low:%Y-%m-%d}: {new} new samples{nothing}")
+        for before, after in pairwise(cleaned.kept):
+            if low <= after.ts < high and far(after, before):
+                jumps += 1
+                say(
+                    f"  jump at {after.ts:%Y-%m-%d %H:%M}: {before.total_usd:,.0f} to "
+                    f"{after.total_usd:,.0f} USD"
+                )
+        empty = 0 if inside(answer.samples) else empty + 1
         if empty == MAX_EMPTY:
             say(f"Stopped: {MAX_EMPTY} weeks in a row came back empty. Has the source changed?")
             return False
     say(
         f"Done: {added} new samples from {asked} requests. Left out: {bad} with numbers that "
-        f"cannot be right, {spikes} single spikes."
+        f"cannot be right, {spikes} spikes. Rows that could not be read: {unreadable}. "
+        f"Jumps of more than 10 % kept: {jumps}."
     )
     return True
 
@@ -98,7 +110,7 @@ def _ask(
     end: datetime,
     sleep: Callable[[float], None],
     say: Callable[[str], None],
-) -> list[Sample]:
+) -> Answer:
     for attempt in range(1, TRIES):
         try:
             return fetch_coinmarketcap(transport, start, end)

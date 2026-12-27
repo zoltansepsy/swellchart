@@ -68,21 +68,33 @@ def job(
     )
 
 
+def read_three(run: SpareJob, site: Site, clock: Clock) -> None:
+    """A source's first readings are stored once three agree: each a little different."""
+    for n in range(3):
+        site.body = json.dumps([{**ANSWER, "total_mcap": 1788000000000.5 + n}]).encode()
+        run.run()
+        clock.now += timedelta(minutes=5)
+
+
 def state_of(store: MemoryMarketCapStore) -> SourceState:
     state = store.state(SPARE)
     assert state is not None
     return state
 
 
-def test_a_good_answer_is_stored_with_one_request_that_names_nobody() -> None:
-    store, site = MemoryMarketCapStore(), Site()
-    job(store, site).run()
+def test_good_answers_are_stored_with_one_request_each_that_names_nobody() -> None:
+    store, site, clock = MemoryMarketCapStore(), Site(), Clock()
+    run = job(store, site, clock)
+    run.run()
+    assert store.last(SPARE) is None  # nothing to compare the first with yet
+    read_three(run, site, clock)
     stored = store.last(SPARE)
     assert stored is not None
-    assert (stored.ts, stored.total_usd) == (NOW, 1788000000000.5)
+    assert stored.total_usd == 1788000000002.5
     assert (stored.btc_percent, stored.eth_percent) == (55.6, 10.95)
     assert state_of(store).error is None
-    [request] = site.asked
+    assert len(site.asked) == 4
+    [request, *_] = site.asked
     assert str(request.url) == "https://api.coinlore.net/api/global/"
     assert request.headers["User-Agent"] == "market-data/1.0"
     assert not {"from", "referer", "authorization", "cookie"} & set(request.headers)
@@ -159,38 +171,37 @@ def test_an_absurd_value_is_not_stored_and_leaves_the_stored_one(
 ) -> None:
     store, site, clock = MemoryMarketCapStore(), Site(), Clock()
     run = job(store, site, clock)
-    run.run()
+    read_three(run, site, clock)
+    last = store.last(SPARE)
+    caplog.clear()
     site.body = json.dumps([{**ANSWER, "total_mcap": 3.3e16}]).encode()
     for _ in range(2):
-        clock.now += timedelta(minutes=5)
         run.run()
+        clock.now += timedelta(minutes=5)
     state = state_of(store)
-    assert (state.error, state.read_at) == (MarketCapError.ABSURD, NOW)
-    assert store.first_ts(SPARE) == NOW
-    stored = store.last(SPARE)
-    assert stored is not None
-    assert stored.ts == NOW
+    assert (state.error, state.read_at) == (MarketCapError.ABSURD, NOW + timedelta(minutes=10))
+    assert store.last(SPARE) == last
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1  # once for each new kind of failure
 
 
 def test_a_held_jump_survives_a_restart() -> None:
     store, site, clock = MemoryMarketCapStore(), Site(), Clock()
+    read_three(job(store, site, clock), site, clock)
 
     def read(total: float) -> None:
         site.body = json.dumps([{**ANSWER, "total_mcap": total}]).encode()
         job(store, site, clock).run()  # a new job each time: a restarted worker
         clock.now += timedelta(minutes=5)
 
-    for total in (1.8e12, 2.2e12, 2.21e12):
+    for total in (2.2e12, 2.21e12):
         read(total)
     stored = store.last(SPARE)
     assert stored is not None
-    assert stored.total_usd == 1.8e12
+    assert stored.total_usd < 2e12
     read(2.22e12)
-    periods = store.periods(SPARE, Timeframe.H1, start=None, end=None, limit=10)
-    assert [p.samples for p in periods] == [4]
-    assert periods[0].total_usd == 2.22e12
+    [period] = store.periods(SPARE, Timeframe.H1, start=None, end=None, limit=10)
+    assert (period.samples, period.total_usd) == (6, 2.22e12)
     assert state_of(store).memory.held == ()
 
 
@@ -241,4 +252,5 @@ def test_before_the_migration_it_says_so_once_and_asks_nobody(
     store.missing = False
     jobs["market_cap_spare"]()
     assert len(site.asked) == 1
-    assert store.last(SPARE) is not None
+    state = store.state(SPARE)
+    assert state is not None

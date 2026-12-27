@@ -14,7 +14,9 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 import httpx
 
@@ -47,9 +49,16 @@ def fetch_coinlore(transport: Transport, clock: Callable[[], datetime]) -> Sampl
         raise SourceError(MarketCapError.CHANGED, f"unexpected answer: {exc!r}"[:200]) from exc
 
 
-def fetch_coinmarketcap(transport: Transport, start: datetime, end: datetime) -> list[Sample]:
+@dataclass(frozen=True, slots=True)
+class Answer:
+    samples: list[Sample]
+    unreadable: int  # rows left out
+
+
+def fetch_coinmarketcap(transport: Transport, start: datetime, end: datetime) -> Answer:
     """The five-minute samples from `start` to `end`, oldest first, one a time, and none from
-    outside that range, whatever the answer holds. At most `CMC_LIMIT` of them."""
+    outside that range, whatever the answer holds. At most `CMC_LIMIT` of them. A row without a
+    time or a total is skipped and counted; a share that is missing alone is unknown."""
     params: dict[str, str | int] = {
         "format": "chart",
         "interval": "5m",
@@ -65,23 +74,45 @@ def fetch_coinmarketcap(transport: Transport, start: datetime, end: datetime) ->
         # Errors come with HTTP 200 and no data.
         if str(status["error_code"]) != "0":
             raise SourceError(MarketCapError.CHANGED, str(status.get("error_message"))[:200])
-        out: dict[datetime, Sample] = {}
-        for row in answer["data"]["quotes"]:
-            at = datetime.fromisoformat(row["timestamp"])
-            if at.tzinfo is None:
-                raise ValueError("a time without a zone")
-            if start <= at <= end:
-                [quote] = row["quote"]
-                eth = float(row["ethDominance"])
-                out[at] = Sample(
-                    at,
-                    float(quote["totalMarketCap"]),
-                    float(row["btcDominance"]),
-                    None if eth == 0 else eth,  # 0 in the early years: unknown
-                )
-    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:
+        rows = answer["data"]["quotes"]
+        if not isinstance(rows, list):
+            raise TypeError("quotes is not a list")
+    except (AttributeError, LookupError, TypeError, ValueError) as exc:
         raise SourceError(MarketCapError.CHANGED, f"unexpected answer: {exc!r}"[:200]) from exc
-    return [out[at] for at in sorted(out)]
+    out: dict[datetime, Sample] = {}
+    unreadable = 0
+    for row in rows:
+        try:
+            sample = _row(row)
+        except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError):
+            unreadable += 1
+            continue
+        if start <= sample.ts <= end:
+            out[sample.ts] = sample
+    if rows and unreadable == len(rows):
+        raise SourceError(MarketCapError.CHANGED, "no row of the answer can be read")
+    return Answer([out[at] for at in sorted(out)], unreadable)
+
+
+def _row(row: Any) -> Sample:
+    at = datetime.fromisoformat(row["timestamp"])
+    if at.tzinfo is None:
+        raise ValueError("a time without a zone")
+    return Sample(
+        at,
+        float(row["quote"][0]["totalMarketCap"]),
+        _share(row.get("btcDominance")),
+        _share(row.get("ethDominance")),
+    )
+
+
+def _share(raw: Any) -> float | None:
+    """None for a missing or unreadable share, and for the 0 of the early years."""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value or None
 
 
 def _get(transport: Transport, url: str, params: dict[str, str | int], deadline: float) -> bytes:

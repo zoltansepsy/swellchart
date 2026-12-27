@@ -280,7 +280,7 @@ back-test, brief or copilot tool reads them.
 
 The two differ by several percent and are never joined into one line. Wherever a series is shown, its
 source's name and link go with it. **The sources' terms are to be checked before the app is opened to
-others.** An ether share the source does not know (the early years) is stored as null, never 0.
+others.** A share the source does not give (ether's in the early years) is stored as null, never 0.
 
 The worker asks CoinMarketCap for the last hour and stores what is missing, so a short break heals by
 itself; after a longer one it asks for up to seven days at once. It asks CoinLore for the total of now.
@@ -294,14 +294,30 @@ uv run swellchart-data market-cap status             # first, last, count, missi
 ```
 
 It takes one request every three seconds (about half an hour in all), goes week by week and skips a
-week that is already stored, so running it again goes on where it stopped. A refusal (403, 429 or a
-challenge page) stops it; do not work around it. About a million rows: some 65 MB of table and 40 MB
-of index.
+full week that lacks at most three samples, so running it again goes on where it stopped. A week the
+source itself has holes in is asked once in each run, and the output says how many stay missing. For
+a single hole, give a range shorter than a week around it (`--start 2027-01-13T11:00 --end
+2027-01-13T11:30`): that is asked for whatever it lacks. A row that cannot be read is skipped and
+counted. **Every jump of more than 10 % that is kept is printed with its time and values: look at
+them.** A refusal (403, 429 or a challenge page) stops it; do not work around it. About a million
+rows: some 65 MB of table and 40 MB of index.
 
-Before storing, a total outside 0.02 to 50 trillion USD or impossible shares are left out. Live, a
-move of more than 10 % waits until the next two samples agree, and a total that stays the same for
-over an hour is no longer stored. In the history, where both neighbours are known, a single sample
-more than 10 % away from both is left out while they agree (`market_cap/checks.py`).
+Before storing, a total outside 0.02 to 50 trillion USD or impossible shares are left out. For
+CoinMarketCap the live job and the loader follow one rule, judging a sample by both sides:
+
+- a single sample more than 10 % away from the last kept one and from the next, while those two
+  agree within 10 %, is left out;
+- so is a run of up to six samples that are all more than 50 % away from both sides, while the sides
+  agree;
+- live, the newest sample waits if it moved more than 10 %, and up to six wait if they moved more
+  than 50 %; a source's very first samples count from the first one the next two agree with.
+
+So a fall of 15 % that is back ten minutes later is kept. **A real move lasting a single sample is
+lost, and a wrong value lasting longer than these rules say is kept.** The live job also takes over
+values the source changes within the last hour, nothing older; the loader never replaces a sample.
+CoinLore gives one reading at a time, so a move of more than 10 % (and the very first reading) waits
+until three readings in a row each agree with the one before. A source that stops changing is stored
+as it says, and after an hour the route says it is not updating (`market_cap/checks.py`).
 
 Look at it with `GET /market-cap?tf=1h` (15m, 1h, 4h, 1d, 1w; weeks start Monday 00:00 UTC;
 `source=coinlore` for the spare), which answers each period's last value, lowest and highest sample

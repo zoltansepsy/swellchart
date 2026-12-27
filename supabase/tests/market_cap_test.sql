@@ -1,7 +1,7 @@
 -- The market cap samples: what the database itself guarantees (run with `supabase test db`).
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(17);
 
 select ok(
   (select bool_and(relrowsecurity) from pg_class
@@ -36,6 +36,8 @@ select lives_ok($$insert into market_cap_sample (source, ts, total_usd, btc_perc
   values ('coinmarketcap', '2017-08-17T00:00:00Z', 1.4e11, 50.6)$$, 'an unknown ether share is null');
 select throws_ok($$insert into market_cap_sample (source, ts, total_usd, btc_percent, eth_percent)
   values ('coinmarketcap', '2017-08-17T00:05:00Z', 1.4e11, 50.6, 0)$$, '23514', null, 'and never zero');
+select lives_ok($$insert into market_cap_sample (source, ts, total_usd)
+  values ('coinmarketcap', '2017-08-17T00:10:00Z', 1.4e11)$$, 'both shares can be unknown');
 
 select lives_ok($$insert into market_cap_source (source, tried_at, error)
   values ('coinlore', now(), 'absurd')$$, 'a source never read says why');

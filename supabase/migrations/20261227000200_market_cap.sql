@@ -6,9 +6,9 @@ create table market_cap_sample (
   ts timestamptz not null check (isfinite(ts)),   -- the moment the sample describes
   total_usd double precision not null
     constraint market_cap_total_check check (total_usd > 0 and total_usd < 'Infinity'),  -- refuses NaN too
-  btc_percent real not null
+  btc_percent real                                -- a share is null when the source does not know it
     constraint market_cap_btc_check check (btc_percent > 0 and btc_percent <= 100),
-  eth_percent real                                -- null: the source does not know it
+  eth_percent real
     constraint market_cap_eth_check check (eth_percent > 0 and eth_percent <= 100),
   source text not null
     constraint market_cap_sample_source_known check (source in ('coinmarketcap', 'coinlore')),
@@ -26,7 +26,7 @@ create table market_cap_source (
       check (error in ('refused', 'unreachable', 'changed', 'absurd')),
   seen_total double precision,                    -- the total of the last reading
   changed_at timestamptz,                         -- when that total was first read
-  held jsonb not null default '[]'                -- a jump waiting to be confirmed
+  held jsonb not null default '[]'                -- samples waiting to be judged
     constraint market_cap_held_list check (jsonb_typeof(held) = 'array'),
   constraint market_cap_state_check check (read_at is not null or error is not null)
 );
