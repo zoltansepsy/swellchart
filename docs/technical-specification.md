@@ -560,8 +560,10 @@ A count can begin thousands of bars back, while the chart opens at about 165. �
   the log scale, says so and offers the normal one. The stored setting does not change;
 - “Back to the newest bars” restores the former zoom at the newest bar.
 
-Wave names go through the chart's label layout, which leaves out what has no room. The count's details list
-every wave with its end price and time.
+Every wave of the shown count is named, on a phone too. Its names are placed before all other names in the pane,
+in more places around the turn (with a short line when moved), on candles if nothing else is free, and in place of
+price labels other than one's own levels and the price, which then count in “+N more labels”. The count's details
+list every wave with its end price and time.
 
 ### Frontend stack
 

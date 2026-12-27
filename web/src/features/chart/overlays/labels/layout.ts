@@ -561,6 +561,28 @@ export function leaderPath(slot: ColumnSlot, width: number): Point[] {
   ]
 }
 
+/**
+ * The placed column as the spot labels see it: what they keep clear of, and what gives way to a
+ * name that must be read. One's own levels and the price give way to nothing.
+ */
+export function columnBlocks(rows: readonly LevelRow[], column: Column, width: number) {
+  const taken: Box[] = []
+  const leaders: Segment[] = []
+  const yielding: { box: Box; leaders: Segment[]; slot: number }[] = []
+  for (let i = 0; i < column.length; i++) {
+    const slot = column.slots[i]!
+    const path = leaderPath(slot, width)
+    const lines = path.slice(1).map((to, p) => ({ from: path[p]!, to }))
+    const stays = rows[slot.row]!.members.some((m) => m.kind === 'own' || m.kind === 'price')
+    if (!stays) yielding.push({ box: slot, leaders: lines, slot: i })
+    else {
+      taken.push(slot)
+      leaders.push(...lines)
+    }
+  }
+  return { taken, leaders, yielding }
+}
+
 // ---- spot labels ---------------------------------------------------------------------------------
 
 export interface Segment {
@@ -578,6 +600,8 @@ export interface SpotView {
   newest?: Box | null
   /** Leader lines drawn already, which no label may cover. */
   leaders: readonly Segment[]
+  /** Taken boxes, with their leader lines, that give way to a label that must be read. */
+  yielding?: readonly { box: Box; leaders: readonly Segment[] }[]
   /**
    * Whether a box would cover a candle: its body, or with `bodyOnly` false anything from its high
    * to its low.
@@ -599,6 +623,8 @@ export interface Spots {
   /** How many labels have no room, and which. */
   dropped: number
   lost: SpotLabel[]
+  /** Which of `SpotView.yielding` gave way, by index. */
+  pushed: number[]
 }
 
 const tooClose = (a: Box, b: Box) =>
@@ -668,14 +694,33 @@ function group(spots: readonly SpotLabel[]): SpotGroup[] {
 }
 
 /**
- * Places the spot labels by rank: each takes the first of its places that is inside the pane and
- * clear of everything placed, then tries its short text, then is dropped and counted.
+ * Places the spot labels by rank, the ones that must be read first: each takes the first of its
+ * places that is inside the pane and clear of everything placed, then tries its short text, then is
+ * dropped and counted. One that must be read goes on to stand on candles, and last to take the
+ * place of a label that yields.
  */
 export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots {
   const { width, height, measure } = view
-  const taken: Box[] = [...view.taken]
-  const leaders: Segment[] = [...view.leaders]
-  const out: Spots = { placed: [], dropped: 0, lost: [] }
+  const placedBoxes: Box[] = []
+  const placedLeaders: Segment[] = []
+  const out: Spots = { placed: [], dropped: 0, lost: [], pushed: [] }
+  const yielding = view.yielding ?? []
+  const standing = new Set(yielding.keys())
+  const taken: Box[] = []
+  const leaders: Segment[] = []
+  /** What a label has to keep clear of, with or without the yielding ones. */
+  const fill = (withYielding: boolean) => {
+    taken.length = 0
+    taken.push(...view.taken, ...placedBoxes)
+    leaders.length = 0
+    leaders.push(...view.leaders, ...placedLeaders)
+    if (!withYielding) return
+    for (const i of standing) {
+      taken.push(yielding[i]!.box)
+      leaders.push(...yielding[i]!.leaders)
+    }
+  }
+  fill(true)
 
   const attempt = (
     label: SpotLabel,
@@ -717,7 +762,9 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
   }
 
   let tried = 0
-  for (const { members } of group(spots)) {
+  const groups = group(spots)
+  const must = (g: SpotGroup) => !!g.members[0]!.must
+  for (const { members } of [...groups.filter(must), ...groups.filter((g) => !must(g))]) {
     const label = members[0]!
     // Its point is off the pane: nothing to name, and nothing dropped for want of room.
     if (label.places(spotWidth(label, label.text, measure), SPOT_HEIGHT).length === 0) continue
@@ -731,17 +778,41 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
       members.length === 1
         ? label
         : (label.merge?.(members) ?? { text: joined(members.map((m) => m.text)), short: undefined })
-    const placed =
+    let placed =
       attempt(label, both.text) ??
       (both.short === undefined ? null : attempt(label, both.short, label.shortOver))
+    if (!placed && label.must) {
+      placed = attempt(label, both.text, true)
+      if (!placed && standing.size > 0) {
+        fill(false)
+        placed = attempt(label, both.text) ?? attempt(label, both.text, true)
+        if (placed) {
+          for (const i of standing) {
+            const { box, leaders: lines } = yielding[i]!
+            const hit =
+              tooClose(placed, box) ||
+              lines.some((line) => crosses(line, placed!)) ||
+              (placed.leader !== null && crosses(placed.leader, box))
+            if (!hit) continue
+            standing.delete(i)
+            out.pushed.push(i)
+          }
+        }
+        fill(true)
+      }
+    }
     if (!placed) {
       out.dropped += members.length
       out.lost.push(...members)
       continue
     }
     out.placed.push({ ...placed, members })
+    placedBoxes.push(placed)
     taken.push(placed)
-    if (placed.leader) leaders.push(placed.leader)
+    if (placed.leader) {
+      placedLeaders.push(placed.leader)
+      leaders.push(placed.leader)
+    }
   }
   return out
 }

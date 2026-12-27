@@ -22,6 +22,9 @@ export interface ChartStoryProps {
   feedStale?: boolean
   overlays?: ReactNode
   legendExtra?: readonly LegendSlot[]
+  /** Forces the log scale on, over the stored setting. */
+  log?: boolean
+  phoneNotes?: React.ComponentProps<typeof ChartView>['phoneNotes']
 }
 
 /** A full-height chart screen with a forming bar, for stories. */
@@ -34,6 +37,8 @@ export function ChartStory({
   feedStale = false,
   overlays,
   legendExtra,
+  log = false,
+  phoneNotes,
 }: ChartStoryProps) {
   const panes = useUi((s) => s.panes)
   const logScale = useUi((s) => s.logScale)
@@ -65,10 +70,11 @@ export function ChartStory({
         candles={candles}
         live={{ store, status }}
         panes={panes}
-        logScale={logScale}
+        logScale={log || logScale}
         feedStale={feedStale}
         overlays={overlays}
         legendExtra={legendExtra}
+        phoneNotes={phoneNotes}
       />
     </div>
   )

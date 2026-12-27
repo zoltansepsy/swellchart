@@ -11,6 +11,9 @@ Newest first. Each entry says what was decided, why, and what would change it.
   from running away. A phone then fits more than 6,000 bars.
 - **The price labels get their own room on the right:** on a phone their column is a third of the plot and covered
   the newest waves. The count is drawn narrower instead.
+- **Its wave names come first** (owner: the waves are expected on the chart). Targets, the invalid level, plan and
+  gap labels give up their name for them; one's own levels and the price never do. Only in this view: elsewhere the
+  usual order holds.
 - **The log scale is a temporary override,** above a price ratio of 5, not a change of the stored setting: the user
   asked to see a count, not to change their chart.
 - **It is asked for, never automatic:** picking another count leaves the view where it is, so comparing counts does

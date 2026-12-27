@@ -22,6 +22,7 @@ import {
   summarySentence,
 } from '@/features/scenarios/chart/drawing'
 import { countSpots } from '@/features/scenarios/chart/spots'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { hasLevel } from '@/features/scenarios/format'
 import { invalidLabel, type TermKey } from '@/features/help/terms'
 import type { Logical } from 'lightweight-charts'
@@ -96,22 +97,28 @@ export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps)
     },
   })
 
+  // Asked for as a whole, every wave of the count has to be named.
+  const whole = useWholeCount((s) => s.request !== null && s.done)
   // The label layout asks for the places whenever the view changes.
   const spots = useMemo(
     () =>
-      countSpots(drawing, {
-        at: (time, price) => {
-          const logical = controller.timeToLogical(time)
-          const x = logical === null ? null : controller.logicalToX(logical as Logical)
-          const y = controller.candles.priceToCoordinate(price)
-          const { width, height } = controller.chart.paneSize(0)
-          return x === null || y === null || x < 0 || x > width || y < 0 || y > height
-            ? null
-            : { x, y }
+      countSpots(
+        drawing,
+        {
+          at: (time, price) => {
+            const logical = controller.timeToLogical(time)
+            const x = logical === null ? null : controller.logicalToX(logical as Logical)
+            const y = controller.candles.priceToCoordinate(price)
+            const { width, height } = controller.chart.paneSize(0)
+            return x === null || y === null || x < 0 || x > width || y < 0 || y > height
+              ? null
+              : { x, y }
+          },
+          end: (id) => primitive.liveEnd(id),
         },
-        end: (id) => primitive.liveEnd(id),
-      }),
-    [drawing, controller, primitive],
+        whole,
+      ),
+    [drawing, controller, primitive, whole],
   )
   useLevels('scenarios', drawing.levels)
   useSpots('scenarios', spots)

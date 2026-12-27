@@ -84,6 +84,19 @@ describe('a tap on a phone', () => {
     return select
   }
 
+  it('shows the warnings of a mark without details of its own in the sheet too', async () => {
+    setViewport({ width: 360, height: 780, coarse: true })
+    const made = mount({
+      ...gap,
+      card: () => ({ name: 'Your entry', warnings: ['No stop on this position.'], lines: [] }),
+    })
+    made.click('gap:1')
+    const card = await screen.findByTestId('chart-hint')
+    fireEvent.click(within(card).getByRole('button', { name: 'Details' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Your entry' })
+    expect(within(sheet).getByText('No stop on this position.')).toBeInTheDocument()
+  })
+
   it('shows the card first, and the details only from "Details"', async () => {
     const select = await tap()
     const card = await screen.findByTestId('chart-hint')

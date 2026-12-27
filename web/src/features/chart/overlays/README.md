@@ -60,6 +60,9 @@ No layer calls `fillText` itself (pane titles aside).
   3 px from everything, else tries `short`, else is dropped. A text on a plate covers no candle from high to low
   (grid, bands and lines are fine); a wave pill covers no candle body, wicks are fine. `mergeKey` joins labels whose
   first places are within 20 px.
+- **`must`.** A name that has to be read (the main waves of a count shown whole): placed before all other spots, on
+  candles if nothing else is free, and in place of column labels other than own levels and the price (`columnBlocks`),
+  which are then counted as dropped. Never over another label.
 - **Owner names are per component.** A second call with the same name replaces the first one's labels, and whichever
   unmounts removes both.
 - **Spots.** `places` and `leader` are called again when the view changed, so they read the chart's coordinates each

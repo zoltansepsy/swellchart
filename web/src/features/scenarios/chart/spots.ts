@@ -29,7 +29,27 @@ function ranksText(ranks: readonly number[]) {
   return { text: `Counts ${list} also end here`, short: `Counts ${list}` }
 }
 
-export function countSpots(d: ScenarioDrawing, where: Where): SpotLabel[] {
+/** The places a name that must be read tries after its usual ones, the nearest first. */
+function around(to: Point, w: number, h: number): Point[] {
+  const x = to.x - w / 2
+  const y = to.y - h / 2
+  const places: Point[] = [
+    { x: to.x + GAP, y },
+    { x: to.x - GAP - w, y },
+  ]
+  for (let row = 0; row <= 8; row++) {
+    for (const column of [0, -0.5, 0.5, -1, 1, -2, 2]) {
+      for (const side of row === 0 ? [0] : [-1, 1]) {
+        places.push({ x: x + column * (w + GAP), y: y + side * (row * (h + 4) + GAP) })
+      }
+    }
+  }
+  const far = (p: Point) => Math.hypot(p.x - x, p.y - y)
+  return places.sort((a, b) => far(a) - far(b))
+}
+
+/** `shown`: the highlighted count was asked for as a whole, so every wave of it must be named. */
+export function countSpots(d: ScenarioDrawing, where: Where, shown = false): SpotLabel[] {
   const spots: SpotLabel[] = []
   const ranks = new Map<string, number>()
   for (const count of d.counts) {
@@ -49,6 +69,7 @@ export function countSpots(d: ScenarioDrawing, where: Where): SpotLabel[] {
           tone: count.tone,
           look: p.hollow ? 'hollow' : 'pill',
           rank: 10,
+          must: shown,
           atNewest: true,
           places: (w, h) => {
             const to = point(i)
@@ -62,6 +83,7 @@ export function countSpots(d: ScenarioDrawing, where: Where): SpotLabel[] {
               { x, y: near },
               { x, y: further },
               { x, y: other },
+              ...(shown ? around(to, w, h) : []),
             ]
           },
           leader: () => point(i),
