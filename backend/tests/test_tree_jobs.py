@@ -18,12 +18,18 @@ from swellchart.env import Env, WorkerSecrets
 from swellchart.news.cli import NewsCliDeps
 from swellchart.news.model import SourceState
 from swellchart.news.store import MemoryNewsStore
-from swellchart.news.tree import intake
+from swellchart.news.tree import intake, parse
 from swellchart.news.tree.state import TreeState, tree_state
 from swellchart.worker import tree_jobs
-from swellchart.worker.tree_jobs import add_tree_jobs, note_unseen_accounts, prune
+from swellchart.worker.tree_jobs import (
+    add_tree_jobs,
+    note_article_hosts,
+    note_unseen_accounts,
+    prune,
+)
 from tests.news_fakes import NOW, Clock, all_fixtures
 from tests.test_news_store import pushed
+from tests.tree_fakes import article
 
 DAY = timedelta(days=1)
 TREE = NewsSource.TREE
@@ -151,6 +157,26 @@ def test_a_slip_in_the_switch_is_off_and_said(
     monkeypatch.setenv("TREE_NEWS_ENABLED", value)
     assert Env().tree_news_enabled is False
     assert caplog.text.count("TREE_NEWS_ENABLED is neither true nor false") == 1
+
+
+def test_the_articles_of_a_day_are_counted_by_host(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="swellchart.worker")
+    store = MemoryNewsStore()
+
+    def stored(n: int, host: str, *, after: timedelta = -DAY / 2) -> None:
+        message = article(f"Invented {n}", f"https://{host}/{n}")
+        item = parse.read(message)
+        assert isinstance(item, parse.Parsed)
+        received = NOW + after
+        store.save_pushed([intake.pushed(item, received_at=received, seen_after=None, live=False)])
+
+    stored(1, "news.example.com")
+    stored(2, "www.coindesk.com")
+    stored(3, "news.example.com")
+    stored(4, "old.example.com", after=-2 * DAY)
+    note_article_hosts(store, NOW)
+    assert "by host: news.example.com 2, coindesk.com 1" in caplog.text
+    assert "old.example.com" not in caplog.text
 
 
 def test_sigterm_stops_the_threads_and_then_does_what_it_did() -> None:

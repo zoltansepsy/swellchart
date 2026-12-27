@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import signal
 import threading
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from types import FrameType
@@ -17,6 +18,7 @@ from swellchart import db
 from swellchart.data.backfill import utcnow
 from swellchart.domain import NewsSource
 from swellchart.env import Env, WorkerSecrets
+from swellchart.news.sources import link_host
 from swellchart.news.store import NewsStore, PostgresNewsStore
 
 log = logging.getLogger("swellchart.worker")
@@ -49,6 +51,14 @@ def note_unseen_accounts(store: NewsStore, now: datetime) -> None:
         log.info("tree: no post stored for %d days of: %s", UNSEEN.days, ", ".join(unseen))
 
 
+def note_article_hosts(store: NewsStore, now: datetime) -> None:
+    """So that a noisy outlet can be seen."""
+    counted = Counter(link_host(link) for link in store.article_links(now - timedelta(days=1)))
+    if counted:
+        named = ", ".join(f"{host} {n}" for host, n in counted.most_common(30))
+        log.info("tree: articles of the last day by host: %s", named)
+
+
 def stop_on_sigterm(stop: threading.Event, threads: list[threading.Thread]) -> None:
     """A deployment stops the worker with SIGTERM: the connection closes and what waits is stored.
     Then the signal does what it did before. From the main thread only."""
@@ -78,6 +88,7 @@ def add_tree_jobs(
         try:
             if env.tree_news_enabled:  # before the deletion, which shortens what was collected
                 note_unseen_accounts(used, clock())
+                note_article_hosts(used, clock())
             if count := prune(used, clock()):
                 log.info("tree: %d held back items deleted", count)
         except DatabaseError as exc:  # before the migration

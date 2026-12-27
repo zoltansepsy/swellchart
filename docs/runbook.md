@@ -408,8 +408,10 @@ list offers it.
   the source.
 - **A deployment or restart** closes the connection and stores what waits before the worker stops. What Tree sends
   while no worker is connected is not received.
-- **After a break** the gap stays empty. Tree's list of recent items is not asked for (`CATCH_UP_PERMITTED` in
-  `news/tree/intake.py`) until Tree has said that its permission covers it.
+- **After a break,** a restart included, the worker asks Tree's list of recent items once and keeps what lies in the
+  break, at most its last day, never as received live. The list holds 100 items, so a long break is filled in part.
+  `CATCH_UP_PERMITTED` in `news/tree/intake.py` switches this off.
+- **Noisy outlets:** the `tree_prune` job logs once a day how many articles came from each site.
 
 ## When something is wrong
 

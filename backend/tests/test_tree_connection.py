@@ -49,6 +49,12 @@ def quick_pings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stream, "PONG_WITHIN_S", 2.0)
 
 
+@pytest.fixture(autouse=True)
+def no_list_of_tree(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches Tree, also not after a break."""
+    monkeypatch.setattr(intake, "CATCH_UP_URL", "http://127.0.0.1:1/")
+
+
 def wait_for(done: Callable[[], bool], seconds: float = 10.0) -> None:
     end = time.monotonic() + seconds
     while not done():
@@ -428,7 +434,7 @@ def test_a_full_queue_drops_the_oldest_and_is_a_break() -> None:
     inbox = Inbox()
     for n in range(intake.QUEUE + 3):
         inbox.put(item(n))
-    assert (len(inbox), inbox.dropped, inbox.broken) == (intake.QUEUE, 3, NOW)
+    assert (len(inbox), inbox.dropped, inbox.broken) == (intake.QUEUE, 3, (NOW, NOW))
     assert inbox.take(1)[0].key == item(3).key
 
 
@@ -458,7 +464,7 @@ def test_an_unexpected_store_error_does_not_lose_the_group(
         "Bitcoin story 1",
         "Bitcoin story 3",
     ]
-    assert inbox.broken == NOW
+    assert inbox.broken == (NOW, NOW)
     assert "1 items could not be stored and are dropped: RuntimeError" in caplog.text
     assert "words of an item" not in caplog.text
 
@@ -574,26 +580,45 @@ def test_a_refused_item_does_not_hold_back_the_others() -> None:
     assert len(inbox) == 0
 
 
-def test_no_request_for_old_items_without_the_permission() -> None:
-    assert not intake.CATCH_UP_PERMITTED
+def test_no_request_for_old_items_when_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(intake, "CATCH_UP_PERMITTED", False)
     inbox = Inbox()
-    inbox.broken = NOW - timedelta(hours=1)
+    inbox.mark_break(NOW - timedelta(hours=1), NOW)
     Writer(inbox, MemoryNewsStore(), clock=Clock()).tick()
     assert inbox.broken is None
+
+
+def test_the_list_is_asked_after_a_break_unless_switched_off() -> None:
+    assert intake.CATCH_UP_PERMITTED
+    assert Writer(Inbox(), MemoryNewsStore())._catch_up is intake.recent_items
+
+
+def listing(asked: list[Any], *answer: Any) -> Callable[[Any], list[PushedItem]]:
+    def listed(now: Any) -> list[PushedItem]:
+        asked.append(now)
+        transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=list(answer)))
+        return intake.recent_items(now, transport=transport)
+
+    return listed
 
 
 def test_catching_up_after_a_break() -> None:
     inbox, store, clock = Inbox(), MemoryNewsStore(), Clock()
     asked: list[Any] = []
-
-    def listed(now: Any) -> list[PushedItem]:
-        asked.append(now)
-        answer = [post(serial=7), "rubbish", notice()]
-        transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=answer))
-        return intake.recent_items(now, transport=transport)
-
-    writer = Writer(inbox, store, clock=clock, catch_up=listed)
-    inbox.broken = NOW
+    start = NOW - timedelta(minutes=10)
+    inside = NOW - timedelta(minutes=5)
+    answer = [
+        post(serial=7, at=inside, text="Bitcoin inside"),
+        "rubbish",
+        notice(at=inside),
+        post(serial=8, at=start - timedelta(seconds=1), text="Bitcoin before"),
+        notice("Invented bitcoin later", at=NOW + timedelta(seconds=6), ident="n2"),
+        # Posted long before, relayed within the break.
+        post(serial=9, at=start - timedelta(days=3), text="Bitcoin old") | {"time": millis(inside)},
+        {k: v for k, v in notice("Invented bitcoin, no time", ident="n3").items() if k != "time"},
+    ]
+    writer = Writer(inbox, store, clock=clock, catch_up=listing(asked, *answer))
+    inbox.mark_break(start, NOW)
     writer.tick()
     assert asked == []  # that list is delayed
     clock.forward(minutes=3)
@@ -601,15 +626,48 @@ def test_catching_up_after_a_break() -> None:
     writer.tick()
     assert len(asked) == 1
     rows = store.rows(None, None, sources=[TREE])
-    assert [(r.live, r.seen_after) for r in rows] == [(False, None)] * 2
-    assert rows[0].listed_at == NOW  # the source's own time
-    inbox.broken = clock()
+    assert sorted(r.title for r in rows) == [
+        "Bitcoin inside",
+        "Invented exchange lists a bitcoin product",
+    ]
+    assert [(r.live, r.seen_after, r.listed_at) for r in rows] == [(False, None, inside)] * 2
+    inbox.mark_break(NOW, clock())
     clock.forward(minutes=4)
     writer.tick()  # not within five minutes of the last
     assert len(asked) == 1
     clock.forward(minutes=1)
     writer.tick()
     assert len(asked) == 2
+
+
+@pytest.mark.parametrize(("age", "stored"), [(23, 1), (25, 0)])
+def test_of_a_long_break_only_the_last_day(age: int, stored: int) -> None:
+    inbox, store = Inbox(), MemoryNewsStore()
+    at = NOW - timedelta(hours=age)
+    writer = Writer(inbox, store, clock=Clock(), catch_up=listing([], notice(at=at)))
+    inbox.mark_break(NOW - timedelta(days=9), NOW - timedelta(minutes=3))
+    writer.tick()
+    assert len(store.rows(None, None, sources=[TREE])) == stored
+
+
+@pytest.mark.parametrize(("down", "found"), [(30, False), (61, True), (86400, True)])
+def test_a_restart_of_the_worker_is_a_break_too(down: int, found: bool) -> None:
+    inbox, store, clock = Inbox(), MemoryNewsStore(), Clock()
+    inbox.heard = NOW
+    Writer(inbox, store, clock=clock).tick()
+    assert inbox.broken is None  # the first start: nothing was missed
+    inbox.heard = clock.forward(seconds=down)
+    Writer(inbox, store, clock=clock, catch_up=lambda _now: []).tick()
+    assert inbox.broken == ((NOW, clock()) if found else None)
+
+
+def test_no_request_while_stopping() -> None:
+    inbox, asked = Inbox(), list[Any]()
+    inbox.mark_break(NOW - timedelta(hours=1), NOW - timedelta(minutes=5))
+    stop = threading.Event()
+    stop.set()
+    Writer(inbox, MemoryNewsStore(), clock=Clock(), catch_up=listing(asked)).run(stop)
+    assert asked == []
 
 
 def test_a_break_is_more_than_a_minute_and_never_the_first_start() -> None:
@@ -623,7 +681,7 @@ def test_a_break_is_more_than_a_minute_and_never_the_first_start() -> None:
     assert inbox.broken is None
     fake.pass_time(120)
     receiver.attempt(stop_after(fake, 200))
-    assert inbox.broken is not None
+    assert inbox.broken == (NOW + timedelta(seconds=70), NOW + timedelta(seconds=190))
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(302), httpx.Response(200, json={"a": 1})])

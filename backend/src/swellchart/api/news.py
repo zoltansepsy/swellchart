@@ -15,7 +15,7 @@ from swellchart.api.auth import UserDep
 from swellchart.api.gaps import NowDep
 from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
 from swellchart.news.model import Headline, Marked
-from swellchart.news.sources import NAMES, OFFICIAL, SOURCES, Trouble, trouble
+from swellchart.news.sources import NAMES, OFFICIAL, SOURCES, Trouble, name_of, trouble
 from swellchart.news.store import NewsStore, get_news_store
 
 router = APIRouter(tags=["news"])
@@ -85,7 +85,7 @@ def _headline(h: Headline) -> HeadlineOut:
     return HeadlineOut(
         id=first.id,
         source=first.source,
-        name=NAMES[first.source],
+        name=name_of(first.source, latest.link),
         title=latest.title,
         summary=latest.summary,
         link=latest.link,

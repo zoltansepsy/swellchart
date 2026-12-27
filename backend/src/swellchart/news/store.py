@@ -31,6 +31,7 @@ from swellchart.domain import (
     ContextSourceError,
     NewsAbout,
     NewsHeldBack,
+    NewsKind,
     NewsSource,
     NewsTopic,
 )
@@ -86,6 +87,10 @@ class NewsStore(Protocol):
 
     def authors(self, since: datetime) -> set[str]:
         """The handles of the stored posts received since."""
+        ...
+
+    def article_links(self, since: datetime) -> list[str]:
+        """The links of the articles of `tree` received since, one for each, shown or not."""
         ...
 
     def save_read(
@@ -429,6 +434,15 @@ class PostgresNewsStore:
             ).fetchall()
         return {author for (author,) in rows}
 
+    def article_links(self, since: datetime) -> list[str]:
+        with exact_connection(self._pool()) as conn:
+            rows = conn.execute(
+                "select link from news_headline where source = 'tree' and kind = 'article' "
+                "and version = 1 and link is not null and received_at >= %s",
+                [since],
+            ).fetchall()
+        return [link for (link,) in rows]
+
     def save_unchanged(self, source: NewsSource, *, at: datetime, next_try_at: datetime) -> None:
         with exact_connection(self._pool()) as conn:
             conn.execute(
@@ -754,6 +768,18 @@ class MemoryNewsStore:
             count, self.stored = len(self.stored) - len(kept), kept
             self.sources.pop(NewsSource.TREE, None)
         return count
+
+    def article_links(self, since: datetime) -> list[str]:
+        with self._lock:
+            return [
+                row.link
+                for row in self.stored
+                if row.id in self.pushed
+                and self.pushed[row.id][0].kind is NewsKind.ARTICLE
+                and row.version == 1
+                and row.link
+                and row.received_at >= since
+            ]
 
     def authors(self, since: datetime) -> set[str]:
         return {

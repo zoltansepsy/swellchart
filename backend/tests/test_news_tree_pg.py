@@ -23,12 +23,14 @@ from swellchart.news.cli import NewsCliDeps
 from swellchart.news.model import Labels
 from swellchart.news.sources import FEEDS
 from swellchart.news.store import PostgresNewsStore, get_news_store
-from swellchart.news.tree.intake import Inbox, Writer
+from swellchart.news.tree import parse
+from swellchart.news.tree.intake import Inbox, Writer, pushed
 from swellchart.news.tree.state import connected_since
 from tests.alert_fakes import WEB, MemoryAlertStore
 from tests.conftest import TRADER_ID, Headers
 from tests.news_fakes import NOW, Clock, all_fixtures
 from tests.test_news_store_pg import URL, _empty
+from tests.tree_fakes import article
 
 pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
 
@@ -210,3 +212,21 @@ def test_the_start_of_the_connection_is_stored_without_items(pool: ConnectionPoo
         next_try_at=clock(),
     )
     assert connected_since(store.states()[NewsSource.TREE]) == NOW
+
+
+def test_the_links_of_the_articles(pool: ConnectionPool) -> None:
+    store = PostgresNewsStore(pool)
+    item = parse.read(article("Invented bitcoin", "https://news.example.com/a"))
+    assert isinstance(item, parse.Parsed)
+    store.save_pushed([pushed(item, received_at=NOW, seen_after=None, live=False)])
+    assert store.article_links(NOW) == ["https://news.example.com/a"]
+    assert store.article_links(NOW + MINUTE) == []
+
+
+def test_an_item_is_named_after_the_site_of_its_link(
+    api: TestClient, trader: Headers, pool: ConnectionPool
+) -> None:
+    add(pool, "tree", "article", link="https://www.coindesk.com/a")
+    found = get(api, trader, "/news?source=tree")["headlines"]
+    assert [h["name"] for h in found] == ["CoinDesk", "Tree News"]
+    assert api.get("/news?source=tree").status_code == 401  # members only

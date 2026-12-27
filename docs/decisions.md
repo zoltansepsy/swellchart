@@ -8,11 +8,11 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Off until switched on** (`TREE_NEWS_ENABLED`), and the owner sees the account list first.
 - **A list of accounts, not a ranking:** official bodies, headline desks, exchanges, security researchers and crypto
   reporters, each with a public reason. Left out: transfer watchers, famous people who mostly post about other things,
-  accounts of outlets whose terms do not allow this use. A security researcher's or reporter's hack with a sum counts as
+  accounts of outlets whose terms do not allow this use. The owner approved the list. A security researcher's or reporter's hack with a sum counts as
   crypto news, as on a crypto news site.
-- **No outlet's article is shown yet.** The outlets read directly or left out for their terms are held back; any other
-  outlet's terms were not checked, so it is stored as of unknown kind. The worker names those hosts in its log. An
-  outlet is added after its terms were checked.
+- **Articles of every outlet are shown while the app is a closed beta** (the owner's decision); the sources' terms are
+  checked before it is opened to others. The items stay for signed-in members, with no public page and no export. An
+  item is named after the site of its link.
 - **A doubt about who wrote something holds it back.** No sample of a quoted post was seen, so the signs of one are
   guesses: what follows a sign is cut off, and a post marked as a quote with nothing to cut is not shown. A notice or a
   government page without a checked link on a listed host is of unknown kind.
@@ -23,7 +23,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A repeat is measured against what was shown,** not against a held back copy: else an unknown account that posts
   first would hide the listed one.
 - **An item without text** (a picture alone) is not stored; one without a safe address is stored without a link.
-- **No request for missed items** until Tree has said that its permission covers one after a break.
+- **Missed items are asked for after a break,** for the break alone and at most its last day, and never count as live.
 - **Held back items go after 30 days, whole:** an item with any version that was shown stays.
 - **Seen on the real feed without a key:** the connection is accepted and pings are answered, but very little arrived in
   ten minutes and no post. Whether posts need the key is not known yet; the account list is checked once there is one.

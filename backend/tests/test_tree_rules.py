@@ -7,7 +7,8 @@ from typing import Any
 
 import pytest
 
-from swellchart.domain import NewsAbout, NewsHeldBack, NewsKind, NewsTopic
+from swellchart.domain import NewsAbout, NewsHeldBack, NewsKind, NewsSource, NewsTopic
+from swellchart.news.sources import name_of
 from swellchart.news.tree import parse, rules
 from swellchart.news.tree.accounts import ACCOUNTS, account_of
 from tests.news_fakes import NOW
@@ -79,14 +80,17 @@ EXAMPLES: list[tuple[str, dict[str, Any], NewsHeldBack | None]] = [
     ("fed page", article("Federal Reserve issues FOMC statement",
                          "https://www.federalreserve.gov/a"), OUTLET),
     ("government without a word", article("New staff", "https://www.justice.gov/b"), WORDS),
-    ("coindesk", blog("Bitcoin does something", "www.coindesk.com"), OUTLET),
-    ("the defiant", blog("Ether does something", "thedefiant.io"), OUTLET),
-    ("cointelegraph", blog("Bitcoin does something", "cointelegraph.com"), OUTLET),
-    ("the block", blog("Bitcoin does something", "www.theblock.co"), OUTLET),
-    ("decrypt", blog("Bitcoin does something", "decrypt.co"), OUTLET),
-    ("fxstreet", blog("Bitcoin does something", "www.fxstreet.com"), OUTLET),
-    ("unchecked outlet", blog("Bitcoin does something", "news.example.com"), KIND),
-    ("look-alike outlet", blog("Bitcoin does something", "coindesk.com.example.net"), KIND),
+    ("coindesk", blog("Bitcoin does something", "www.coindesk.com"), SHOWN),
+    ("cointelegraph", blog("Bitcoin does something", "cointelegraph.com"), SHOWN),
+    ("any outlet", blog("Ether does something", "news.example.com"), SHOWN),
+    ("article without a word", blog("Good morning", "news.example.com"), WORDS),
+    ("article of a roundup", blog("Crypto market news wrap", "news.example.com"), WORDS),
+    ("article on x", blog("Bitcoin does something", "x.com"), KIND),
+    ("article on a subdomain of x", blog("Bitcoin does something", "news.twitter.com"), KIND),
+    ("article by number", blog("Bitcoin does something", "127.0.0.1"), KIND),
+    ("article without a dot", blog("Bitcoin does something", "intranet"), KIND),
+    ("article not https", article("Bitcoin", "http://news.example.com/a"), KIND),
+    ("article with a login", article("Bitcoin", "https://u@news.example.com/a"), KIND),
     ("no source, no post", {"_id": "u1", "title": "Bitcoin", "url": "https://example.com"}, KIND),
     ("unknown source word", {"_id": "u2", "title": "Bitcoin", "source": "Terminal"}, KIND),
     ("x link without a number", {"_id": "u3", "title": "Bitcoin", "link": "https://x.com/a"}, KIND),
@@ -206,9 +210,10 @@ def test_hostile_types_do_not_raise() -> None:
 
 
 def test_an_article_key_drops_the_query() -> None:
-    item = parse.read(article("Bitcoin", "https://decrypt.co/1/story?utm=x#top"))
+    item = parse.read(article("Bitcoin", "https://decrypt.co/1/story?id=2&utm_source=x#top"))
     assert isinstance(item, parse.Parsed)
-    assert (item.key, item.published_at) == ("https://decrypt.co/1/story", None)
+    assert (item.key, item.published_at) == ("https://decrypt.co/1/story?id=2", None)
+    assert item.link == "https://decrypt.co/1/story?id=2#top"
 
 
 def test_the_topic_of_a_hack() -> None:
@@ -298,10 +303,13 @@ def test_a_title_that_names_another_account(title: str, held: NewsHeldBack | Non
 )
 def test_no_notice_or_government_item_without_a_checked_link(url: str | None) -> None:
     message = notice("Binance halts bitcoin withdrawals", url=url or "")
-    for source in ("Exchanges", "Blogs", None):
+    for source in ("Exchanges", None):
         item = parse.read(message | {"source": source})
         assert isinstance(item, parse.Parsed)
         assert (item.kind, rules.judge(item)[0]) == (NewsKind.UNKNOWN, KIND)
+    blogged = parse.read(message | {"source": "Blogs"})
+    assert isinstance(blogged, parse.Parsed)
+    assert blogged.kind not in (NewsKind.NOTICE, NewsKind.GOVERNMENT)
 
 
 def test_a_government_host_is_no_exchange_notice() -> None:
@@ -332,3 +340,19 @@ def test_tracking_parts_of_a_link_are_left_out() -> None:
     bare = parse.read(notice(url="https://www.okx.com/help/a?utm_source=t", ident=""))
     assert isinstance(bare, parse.Parsed)
     assert (bare.key, bare.link) == ("https://www.okx.com/help/a",) * 2
+
+
+@pytest.mark.parametrize(
+    ("link", "name"),
+    [
+        ("https://www.coindesk.com/a", "CoinDesk"),
+        ("https://news.example.com/a", "news.example.com"),
+        ("https://coindesk.com.example.net/a", "coindesk.com.example.net"),
+        ("https://www.okx.com/help", "OKX"),
+        (f"https://x.com/{WU}/status/1", "Tree News"),
+        (None, "Tree News"),
+    ],
+)
+def test_the_name_is_the_links_site(link: str | None, name: str) -> None:
+    assert name_of(NewsSource.TREE, link) == name
+    assert name_of(NewsSource.SEC, link) == "SEC"

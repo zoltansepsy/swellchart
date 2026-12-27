@@ -50,13 +50,14 @@ STOP_WITHIN_S = 5.0  # for the connection to close before the last save
 NOTE_EVERY_S = 3600.0
 BREAK = timedelta(seconds=60)
 
-# The request for the last items after a break. Off until Tree has said that the permission covers
-# it: until then a gap stays empty.
-CATCH_UP_PERMITTED = False
+# The request for the last items after a break: for what the break missed, never older history.
+CATCH_UP_PERMITTED = True
 CATCH_UP_URL = "https://news.treeofalpha.com/api/news?limit=100"
 CATCH_UP_AFTER = timedelta(minutes=3)  # that list is delayed
 CATCH_UP_APART = timedelta(minutes=5)
 CATCH_UP_BYTES = 5 * 2**20
+CATCH_UP_WITHIN_S = 30.0  # for the whole answer
+CATCH_UP_MOST = timedelta(days=1)  # of a longer break, the last day
 
 _REFUSAL = re.compile(r"(?i)invalid|unauthori[sz]ed|forbidden|denied")
 
@@ -78,7 +79,21 @@ class Inbox:
         self.dropped = 0
         self.heard: datetime | None = None  # None while not connected
         self.failure: Failure | None = None
-        self.broken: datetime | None = None  # the end of a break that is not yet caught up
+        self.broken: tuple[datetime, datetime] | None = None  # a break not yet caught up
+
+    def mark_break(self, start: datetime, end: datetime) -> None:
+        with self._lock:
+            self._mark(start, end)
+
+    def _mark(self, start: datetime, end: datetime) -> None:
+        if self.broken is not None:  # one stretch over both
+            start, end = min(start, self.broken[0]), max(end, self.broken[1])
+        self.broken = (start, end)
+
+    def take_break(self) -> tuple[datetime, datetime] | None:
+        with self._lock:
+            found, self.broken = self.broken, None
+        return found
 
     def put(self, item: PushedItem) -> None:
         with self._lock:
@@ -94,9 +109,9 @@ class Inbox:
 
     def _trim(self, now: datetime) -> None:
         while len(self._items) > QUEUE:  # the oldest go, and that is a break
-            self._items.popleft()
+            lost = self._items.popleft()
             self.dropped += 1
-            self.broken = now
+            self._mark(lost.received_at, now)
 
     def take(self, limit: int = GROUP) -> list[PushedItem]:
         with self._lock:
@@ -232,7 +247,7 @@ class Receiver:
     def _connected(self, now: datetime) -> None:
         self._connected_at = self._mono()
         if self._last_heard is not None and now - self._last_heard > BREAK:
-            self._inbox.broken = now
+            self._inbox.mark_break(self._last_heard, now)
         self._inbox.heard = self._last_heard = now
         self._inbox.failure = None
         # The server does not answer a login: what it thinks of the key shows later.
@@ -328,6 +343,7 @@ def recent_items(
 ) -> list[PushedItem]:
     """Tree's list of recent items, asked once: none of them counts as received live."""
     body = bytearray()
+    deadline = time.monotonic() + CATCH_UP_WITHIN_S
     with (
         httpx.Client(
             transport=transport, timeout=10, follow_redirects=False, trust_env=False
@@ -337,8 +353,8 @@ def recent_items(
         answer.raise_for_status()
         for part in answer.iter_bytes():
             body += part
-            if len(body) > CATCH_UP_BYTES:
-                raise ValueError("too large")
+            if len(body) > CATCH_UP_BYTES or time.monotonic() > deadline:
+                raise ValueError("too large or too slow")
     listed = httpx.Response(200, content=bytes(body)).json()
     if not isinstance(listed, list):
         raise ValueError("not a list")
@@ -347,6 +363,12 @@ def recent_items(
         for message in listed[:200]
         if isinstance(item := parse.read(message), parse.Parsed)
     ]
+
+
+def _missed(item: PushedItem, start: datetime, end: datetime) -> bool:
+    """Every time the item carries lies in the break. One without a time could be of any age."""
+    times = [t for t in (item.published_at, item.relayed_at) if t is not None]
+    return bool(times) and all(start <= t <= end + AHEAD for t in times)
 
 
 class Writer:
@@ -377,12 +399,15 @@ class Writer:
         if receiver is not None:
             receiver.join(STOP_WITHIN_S)
         for _ in range(QUEUE // GROUP + 1):
-            self.tick()
+            self.tick(catch_up=False)
             if not len(self._inbox):
                 break
 
-    def tick(self) -> None:
-        for step in (self._save, self._state, self._caught_up):
+    def tick(self, *, catch_up: bool = True) -> None:
+        steps = [self._save, self._state]
+        if catch_up:  # not while stopping: it may take long
+            steps.append(self._caught_up)
+        for step in steps:
             try:
                 step()
             except DatabaseError as exc:  # before a migration, or the database is away
@@ -409,19 +434,20 @@ class Writer:
 
     def _one_by_one(self, group: Sequence[PushedItem]) -> None:
         """An item that cannot be stored must not lose the others, or hold them back for good."""
-        dropped, why = 0, ""
+        dropped, why, first = 0, "", self._clock()
         for at, item in enumerate(group):
             try:
                 self._store.save_pushed([item])
             except (IntegrityError, DataError) as exc:
-                dropped, why = dropped + 1, db.why(exc)
+                dropped, why, first = dropped + 1, db.why(exc), min(first, item.received_at)
             except DatabaseError:
                 self._inbox.put_back(group[at:])
                 raise
             except Exception as error:
                 dropped, why = dropped + 1, type(error).__name__
+                first = min(first, item.received_at)
         if dropped:
-            self._inbox.broken = self._clock()
+            self._inbox.mark_break(first, self._clock())
             log.error("tree: %d items could not be stored and are dropped: %s", dropped, why)
 
     def _state(self) -> None:
@@ -460,7 +486,11 @@ class Writer:
             assert self._since is not None  # noqa: S101 - set with the first write
             return heard if heard - self._heard > BREAK else self._since
         stored = self._store.states().get(NewsSource.TREE)
-        if stored is None or stored.read_at is None or heard - stored.read_at > LOST_AFTER:
+        if stored is None or stored.read_at is None:  # never heard: nothing was missed
+            return heard
+        if heard - stored.read_at > BREAK:  # the worker was down, or without a connection
+            self._inbox.mark_break(stored.read_at, heard)
+        if heard - stored.read_at > LOST_AFTER:
             return heard
         return connected_since(stored) or heard
 
@@ -469,18 +499,23 @@ class Writer:
         if broken is None:
             return
         if self._catch_up is None:
-            self._inbox.broken = None
+            self._inbox.take_break()
             return
-        if now - broken < CATCH_UP_AFTER:
+        if now - broken[1] < CATCH_UP_AFTER:
             return
         if self._asked is not None and now - self._asked < CATCH_UP_APART:
             return
-        self._asked, self._inbox.broken = now, None
+        broken = self._inbox.take_break()
+        assert broken is not None  # noqa: S101 - only this thread takes it
+        self._asked = now
+        start, end = max(broken[0], now - CATCH_UP_MOST), broken[1]
         try:
             items = self._catch_up(now)
         except (httpx.HTTPError, ValueError) as error:
             log.warning("tree: the list of recent items was not read: %s", type(error).__name__)
             return
+        items = [i for i in items if _missed(i, start, end)]
+        log.info("tree: %d items of a break read from the list of recent items", len(items))
         # Straight to the store: the queue is for what arrives now.
         for at in range(0, len(items), GROUP):
             self._store.save_pushed(items[at : at + GROUP])

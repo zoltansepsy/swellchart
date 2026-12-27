@@ -10,7 +10,7 @@ from swellchart.domain import NewsAbout, NewsHeldBack, NewsKind, NewsSource, New
 from swellchart.news.model import Labels
 from swellchart.news.topics import NOT_POLICY, label
 from swellchart.news.tree.accounts import CRYPTO_ROLES, Account, account_of
-from swellchart.news.tree.parse import DIRECT_HOSTS, LEFT_OUT_HOSTS, Parsed, on_host
+from swellchart.news.tree.parse import DIRECT_HOSTS, Parsed, on_host
 
 # An exchange's name in its own notices, by the host of the notice's link.
 _EXCHANGE_NAMES = {
@@ -76,8 +76,8 @@ def _held_back(item: Parsed, *, listed: bool, relevant: bool) -> NewsHeldBack | 
         return NewsHeldBack.ACCOUNT
     if not relevant:
         return NewsHeldBack.WORDS
-    if item.kind is not NewsKind.POST and on_host(
-        item.host or "", (*DIRECT_HOSTS, *LEFT_OUT_HOSTS)
-    ):
+    # Read directly already: the same news twice.
+    official = item.kind in (NewsKind.NOTICE, NewsKind.GOVERNMENT)
+    if official and on_host(item.host or "", DIRECT_HOSTS):
         return NewsHeldBack.OUTLET
     return None

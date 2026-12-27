@@ -34,22 +34,16 @@ GOVERNMENT_HOSTS = (
     "sec.gov", "cftc.gov", "federalreserve.gov", "treasury.gov", "justice.gov", "whitehouse.gov",
     "bls.gov", "bea.gov", "congress.gov",
 )  # fmt: skip
-# Read from their own feeds already, so shown from there alone.
+# Read from their own feeds already: a notice or government page of theirs is shown from there.
 DIRECT_HOSTS = (
     "coindesk.com", "thedefiant.io", "federalreserve.gov", "bea.gov", "sec.gov", "cftc.gov",
     "status.coinbase.com",
 )  # fmt: skip
-# Left out by docs/decisions.md: their terms do not allow this use, are unclear, or they refuse
-# automated readers. Tree's permission covers Tree's feed, not theirs.
-LEFT_OUT_HOSTS = (
-    "cointelegraph.com", "theblock.co", "decrypt.co", "bitcoinmagazine.com", "beincrypto.com",
-    "cryptopotato.com", "protos.com", "cnbc.com", "investinglive.com", "fxstreet.com",
-    "cryptoslate.com",
-)  # fmt: skip
-# Outlets whose articles are shown. None yet: an outlet is added once its terms were checked.
-SHOWN_HOSTS: tuple[str, ...] = ()
 
+# A name under a domain, not an address by number or one without a dot.
+_DOMAIN = re.compile(r"(?:[a-z0-9\-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9\-]+)", re.ASCII)
 _X_HOSTS = frozenset({"x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.twitter.com"})
+_X_DOMAINS = ("x.com", "twitter.com")
 _STATUS = re.compile(r"/([A-Za-z0-9_]{1,50})/status/([0-9]{1,19})/?", re.ASCII)
 _X_EPOCH_MS = 1288834974657  # an X post number holds its time, counted from this
 _EXCHANGE_SOURCES = re.compile(
@@ -139,12 +133,20 @@ def _post(link: str) -> tuple[str, str] | None:
 
 
 def _checked_link(link: str, host: str) -> str | None:
-    listed = (*EXCHANGE_HOSTS, *GOVERNMENT_HOSTS, *DIRECT_HOSTS, *LEFT_OUT_HOSTS, *SHOWN_HOSTS)
+    listed = (*EXCHANGE_HOSTS, *GOVERNMENT_HOSTS, *DIRECT_HOSTS)
     if not link.startswith("https://"):
         return None
     safe = next(
         (safe for h in listed if on_host(host, (h,)) and (safe := safe_link(link, h))), None
     )
+    return None if safe is None else _without_tracking(safe)
+
+
+def _article_link(link: str, host: str) -> str | None:
+    """An article may be of any outlet. A link to X is not one: whose posts are shown is a list."""
+    if not link.startswith("https://") or not _DOMAIN.fullmatch(host) or on_host(host, _X_DOMAINS):
+        return None
+    safe = safe_link(link, host)
     return None if safe is None else _without_tracking(safe)
 
 
@@ -231,12 +233,11 @@ def read(message: object) -> Parsed | Skipped:
         kind = NewsKind.NOTICE
     elif on_host(proven, GOVERNMENT_HOSTS):
         kind = NewsKind.GOVERNMENT
-    elif source == "Blogs" and on_host(host, (*DIRECT_HOSTS, *LEFT_OUT_HOSTS, *SHOWN_HOSTS)):
-        kind = NewsKind.ARTICLE
-    if kind is NewsKind.ARTICLE and link.startswith("https://"):
-        key = link.split("?", 1)[0].split("#", 1)[0]
-    else:
-        key = ident or safe or link
+    elif source == "Blogs" and (article := _article_link(link, host)):
+        kind, safe = NewsKind.ARTICLE, article
+    # An article is its address; the query stays, as it may say which article.
+    address = safe.split("#", 1)[0] if kind is NewsKind.ARTICLE and safe else ""
+    key = address or ident or safe or link
     if not key or not key.isprintable():
         return Skipped(no_text=False, fields=fields)
     return Parsed(

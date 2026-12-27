@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from urllib.parse import urlsplit
 
 from swellchart.domain import ContextSourceError, NewsSource
 from swellchart.news.model import SourceState
@@ -184,3 +185,47 @@ def next_try(
     if retry_after is not None:
         wait = max(wait, min(retry_after, MAX_REFUSED_WAIT))
     return now + wait
+
+
+# A Tree News item is named after the site its checked link opens, never after anything it says.
+_OUTLETS = {
+    "coindesk.com": "CoinDesk",
+    "thedefiant.io": "The Defiant",
+    "cointelegraph.com": "Cointelegraph",
+    "theblock.co": "The Block",
+    "decrypt.co": "Decrypt",
+    "bitcoinmagazine.com": "Bitcoin Magazine",
+    "beincrypto.com": "BeInCrypto",
+    "cryptopotato.com": "CryptoPotato",
+    "protos.com": "Protos",
+    "cnbc.com": "CNBC",
+    "investinglive.com": "investingLive",
+    "fxstreet.com": "FXStreet",
+    "cryptoslate.com": "CryptoSlate",
+    "binance.com": "Binance",
+    "coinbase.com": "Coinbase",
+    "kraken.com": "Kraken",
+    "bybit.com": "Bybit",
+    "okx.com": "OKX",
+    "deribit.com": "Deribit",
+    "bitfinex.com": "Bitfinex",
+    "bitstamp.net": "Bitstamp",
+    "upbit.com": "Upbit",
+    "bithumb.com": "Bithumb",
+}
+
+
+def link_host(link: str | None) -> str:
+    """The host of a stored link, without "www."; empty without one."""
+    try:
+        return (urlsplit(link or "").hostname or "").removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+def name_of(source: NewsSource, link: str | None) -> str:
+    """The name shown with a headline. A post, or an item without a link, is "Tree News"."""
+    host = link_host(link)
+    if source is not NewsSource.TREE or host in ("", "x.com"):
+        return NAMES[source]
+    return next((n for h, n in _OUTLETS.items() if host == h or host.endswith("." + h)), host)
