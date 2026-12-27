@@ -79,9 +79,13 @@ function copilot(layout: Layout) {
   }
 }
 
-export const Desktop = meta.story({ render: () => <Shell layout={DESKTOP} /> })
+export const Desktop = meta.story({
+  tags: ['desktop-only'],
+  render: () => <Shell layout={DESKTOP} />,
+})
 
 export const DesktopPanelsOpen = meta.story({
+  tags: ['desktop-only'],
   beforeEach: seed(() => {
     const ui = useUi.getState()
     ui.select({ kind: 'scenario', id: 'scn-1' })
@@ -121,7 +125,7 @@ export const PhoneMarketSheet = meta.story({
 
 export const PhoneLandscape = meta.story({ render: () => <Shell layout={LANDSCAPE} /> })
 
-export const CopilotOpen = meta.story(copilot(DESKTOP))
+export const CopilotOpen = meta.story({ ...copilot(DESKTOP), tags: ['desktop-only'] })
 
 export const CopilotOpenTablet = meta.story(copilot(TABLET))
 
