@@ -68,10 +68,11 @@ export function WatchList({ onSelect }: { onSelect?: (key: string) => void }) {
                         )}
                         <span className="flex min-w-0 flex-1 flex-col">
                           <span className="font-medium">
+                            {/* Only a CME instrument is a futures contract. */}
                             {plainName(i.symbol) === 'Bitcoin' ? (
                               <span className="price">{i.symbol}</span>
                             ) : (
-                              `${plainName(i.symbol)} futures`
+                              `${plainName(i.symbol)}${i.venue === 'cme' ? ' futures' : ''}`
                             )}
                           </span>
                           <span className="text-xs text-muted-foreground">

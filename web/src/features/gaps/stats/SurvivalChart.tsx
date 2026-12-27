@@ -40,6 +40,8 @@ const GUIDES: [number, string][] = [
 ]
 /** What "90 d" at 12 px needs, with a little air. */
 const GUIDE_ROOM = 36
+/** The same for the centred names under the axis ("90d"). */
+const TICK_ROOM = 32
 const MARGIN = { top: 12, right: 16, bottom: 28, left: 44 }
 
 function describe(s: SurvivalSeries): string {
@@ -70,7 +72,13 @@ export function SurvivalChart({
   }
   const x = scaleLog<number>({ domain, range: [0, inner.w] })
   const y = scaleLinear<number>({ domain: [0, 1], range: [inner.h, 0] })
-  const ticks = xTicks(domain)
+  // On a narrow chart a tick too close to the one before keeps its mark and loses its name.
+  let lastNamed = -Infinity
+  const ticks = xTicks(domain).map((t) => {
+    if (x(t.value) - lastNamed < TICK_ROOM) return { ...t, label: '' }
+    lastNamed = x(t.value)
+    return t
+  })
   // A guide too close to the one before keeps its line and loses its name: the axis names it too.
   const guides = GUIDES.filter(([v]) => v <= domain[1]).reduce<
     { v: number; text: string; named: boolean; at: number }[]
