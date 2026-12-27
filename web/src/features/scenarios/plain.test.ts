@@ -51,6 +51,9 @@ function count(
   }
 }
 
+/** A close that came after the count was read. */
+const closed = (price: number) => ({ price, closedAt: Date.parse('2026-01-02T00:00:00Z') })
+
 const FIVE = ['1', '2', '3', '4', '5']
 const ABC = ['A', 'B', 'C']
 const ABCDE = ['A', 'B', 'C', 'D', 'E']
@@ -153,22 +156,31 @@ describe.each(['up', 'down'] as const)('every pattern and wave, %s', (direction)
   it('says a passed level is passed', () => {
     const s = count('impulse', direction, ['1', '2', '3'], true)
     const side = direction === 'up' ? 'below' : 'above'
-    const past = direction === 'up' ? 99 : 101
-    expect(levelPassed(s, past)).toBe(true)
+    const past = closed(direction === 'up' ? 99 : 101)
+    expect(levelPassed(s, past.price)).toBe(true)
     expect(levelPassed(s, 100)).toBe(false)
     expect(levelPassed(s, null)).toBe(false)
-    expect(countSentence(s, 2, past)).toBe(
-      `The app reads this as going ${direction}, wave 3 of 5, but price is already ${side} 100.00, so this reading no longer holds.`,
-    )
-    expect(passedWarning(s, past)).toBe(
-      `The last close is ${side} this level, so the count no longer holds.`,
-    )
-    expect(passedWarning(s, 100)).toBeNull()
+    for (const trigger of ['trade_through', 'close_beyond'] as const) {
+      const c = { ...s, invalidation: { ...s.invalidation, trigger } }
+      expect(countSentence(c, 2, past)).toBe(
+        `The app reads this as going ${direction}, wave 3 of 5, but the last close is already ${side} 100.00; the app checks the count again at its next analysis.`,
+      )
+      expect(passedWarning(c, past)).toBe(
+        `The last close is ${side} this level. The app checks the count again at its next analysis.`,
+      )
+    }
+    expect(passedWarning(s, closed(100))).toBeNull()
     const byClose = { ...s, invalidation: { ...s.invalidation, trigger: 'close_beyond' as const } }
     expect(countSentence(byClose, 2)).toContain(`wrong if a candle closes ${side} 100.00.`)
-    expect(countSentence(byClose, 2, past)).toContain(
-      `price is ${side} 100.00; a candle that closes there`,
-    )
+  })
+
+  it('does not warn from a close older than the count', () => {
+    const s = count('impulse', direction, ['1', '2', '3'], true)
+    const price = direction === 'up' ? 99 : 101
+    const old = { price, closedAt: Date.parse(s.as_of) - 1 }
+    expect(passedWarning(s, old)).toBeNull()
+    expect(countSentence(s, 2, old)).toContain('it is wrong if price trades')
+    expect(passedWarning(s, { price, closedAt: Date.parse(s.as_of) })).not.toBeNull()
   })
 })
 
@@ -184,7 +196,7 @@ describe('the sentence', () => {
 
   it('says when there is no level', () => {
     const none = { ...s, invalidation: { ...s.invalidation, price: -5 } }
-    expect(countSentence(none, 2, 1)).toBe(
+    expect(countSentence(none, 2, closed(1))).toBe(
       'The app reads this as going up, wave 3 of 5; it has no invalid level above zero.',
     )
     expect(levelPassed(none, 1)).toBe(false)
@@ -193,10 +205,10 @@ describe('the sentence', () => {
   it('does not say the app reads an ended count', () => {
     for (const status of ['invalidated', 'superseded'] as const) {
       const over = { ...s, status }
-      expect(countSentence(over, 2, 1)).toBe(
+      expect(countSentence(over, 2, closed(1))).toBe(
         'The app no longer reads this as going up, wave 3 of 5.',
       )
-      expect(passedWarning(over, 1)).toBeNull()
+      expect(passedWarning(over, closed(1))).toBeNull()
       expect(detailsLine(over).lead).toContain('Price was in')
     }
   })

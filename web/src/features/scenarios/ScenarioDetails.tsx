@@ -30,6 +30,7 @@ import {
   detailsLine,
   invalidSide,
   placeText,
+  type LastClose,
 } from '@/features/scenarios/plain'
 import { RankBadge } from '@/features/scenarios/RankBadge'
 import { ScenarioHistory } from '@/features/scenarios/ScenarioHistory'
@@ -240,7 +241,7 @@ function Targets({
   decimals,
 }: {
   scenario: Scenario
-  lastClose: number | null
+  lastClose: LastClose | null
   decimals: number
 }) {
   const p = (n: number) => formatPrice(n, decimals)
@@ -260,7 +261,7 @@ function Targets({
             </p>
             {lastClose !== null && (
               <p className="text-xs text-muted-foreground">
-                {awayRangeText(pctFrom(low, lastClose), pctFrom(high, lastClose), 2)}
+                {awayRangeText(pctFrom(low, lastClose.price), pctFrom(high, lastClose.price), 2)}
               </p>
             )}
             {t.basis.length > 0 && (

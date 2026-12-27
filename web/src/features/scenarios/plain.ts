@@ -55,6 +55,19 @@ export function levelPassed(s: Scenario, price: number | null): boolean {
   return invalidSide(s) === 'below' ? price < level : price > level
 }
 
+/** The newest close the app has: its price, and when that candle closed (ms). */
+export interface LastClose {
+  price: number
+  closedAt: number
+}
+
+/**
+ * Whether `last` stands past the level and is not older than the count: an older close says
+ * nothing about a count read after it.
+ */
+const passedSince = (s: Scenario, last: LastClose | null): boolean =>
+  last !== null && last.closedAt >= Date.parse(s.as_of) && levelPassed(s, last.price)
+
 /** "Going up, wave 3 of 5" (the table of the plan, "Count sentence"). */
 export function countPhrase(s: Scenario): string {
   const now = waveNow(s)
@@ -101,32 +114,30 @@ function inSentence(s: Scenario): string {
 }
 
 /**
- * One sentence: what the app reads, and where that is wrong. `price` is the newest price the
+ * One sentence: what the app reads, and where that is wrong. `last` is the newest close the
  * caller has; with it the sentence says when the level is already passed.
  */
-export function countSentence(s: Scenario, decimals: number, price: number | null = null): string {
+export function countSentence(
+  s: Scenario,
+  decimals: number,
+  last: LastClose | null = null,
+): string {
   const read = inSentence(s)
   const level = hasLevel(s.invalidation.price) ? formatPrice(s.invalidation.price, decimals) : null
   const side = invalidSide(s)
   if (ended(s)) return `The app no longer reads this as ${read}.`
   if (level === null) return `The app reads this as ${read}; it has no invalid level above zero.`
-  const byClose = s.invalidation.trigger === 'close_beyond'
-  if (levelPassed(s, price))
-    return byClose
-      ? `The app reads this as ${read}, but price is ${side} ${level}; a candle that closes there makes it wrong.`
-      : `The app reads this as ${read}, but price is already ${side} ${level}, so this reading no longer holds.`
-  return byClose
+  if (passedSince(s, last))
+    return `The app reads this as ${read}, but the last close is already ${side} ${level}; the app checks the count again at its next analysis.`
+  return s.invalidation.trigger === 'close_beyond'
     ? `The app reads this as ${read}; it is wrong if a candle closes ${side} ${level}.`
     : `The app reads this as ${read}; it is wrong if price trades ${side} ${level}.`
 }
 
-/** The warning under a level that price has passed, or null. */
-export function passedWarning(s: Scenario, price: number | null): string | null {
-  if (ended(s) || !levelPassed(s, price)) return null
-  const side = invalidSide(s)
-  return s.invalidation.trigger === 'close_beyond'
-    ? `The last close is ${side} this level. A candle that closes there makes the count wrong.`
-    : `The last close is ${side} this level, so the count no longer holds.`
+/** The warning under a level that the last close has passed, or null. */
+export function passedWarning(s: Scenario, last: LastClose | null): string | null {
+  if (ended(s) || !passedSince(s, last)) return null
+  return `The last close is ${invalidSide(s)} this level. The app checks the count again at its next analysis.`
 }
 
 export interface Line {

@@ -9,6 +9,7 @@ import { countPhrase } from '@/features/scenarios/plain'
 import { RankBadge } from '@/features/scenarios/RankBadge'
 import { StatusBadge } from '@/features/scenarios/StatusBadge'
 import { WaveText } from '@/features/scenarios/WaveText'
+import type { LastClose } from '@/features/scenarios/plain'
 import type { Scenario } from '@/lib/contract'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
@@ -16,7 +17,7 @@ import { useUi } from '@/stores/ui'
 interface ScenarioCardProps {
   scenario: Scenario
   /** Distances are measured from it; hidden while it is null. */
-  lastClose: number | null
+  lastClose: LastClose | null
   decimals: number
   selected: boolean
 }

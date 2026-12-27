@@ -1,14 +1,20 @@
 import { Fact, FactGrid } from '@/components/Fact'
 import { invalidLabel, targetLabel } from '@/features/help/terms'
 import { hasLevel, levelText, pctFrom } from '@/features/scenarios/format'
-import { awayRangeText, awayText, invalidSide, passedWarning } from '@/features/scenarios/plain'
+import {
+  awayRangeText,
+  awayText,
+  invalidSide,
+  passedWarning,
+  type LastClose,
+} from '@/features/scenarios/plain'
 import type { Scenario, TargetZone } from '@/lib/contract'
 import { formatPrice } from '@/lib/format'
 
 interface CountFactsProps {
   scenario: Scenario
   /** Distances are measured from it; hidden while it is null. */
-  lastClose: number | null
+  lastClose: LastClose | null
   decimals: number
   /** Decimals of the distances in percent. */
   pctDecimals: number
@@ -30,7 +36,8 @@ export function CountFacts({
   const price = s.invalidation.price
   const warning = passedWarning(s, lastClose)
   const p = (n: number) => formatPrice(n, decimals)
-  const pct = (n: number) => pctFrom(n, lastClose!)
+  const close = lastClose?.price ?? null
+  const pct = (n: number) => pctFrom(n, close!)
   return (
     <div className="flex flex-col gap-1">
       {/* The hints stay pressable on a card that is one big button. */}
@@ -40,18 +47,16 @@ export function CountFacts({
           label={invalidLabel(invalidSide(s))}
           value={levelText(price, decimals)}
           tone="invalidation"
-          note={
-            lastClose !== null && hasLevel(price) ? awayText(pct(price), pctDecimals) : undefined
-          }
+          note={close !== null && hasLevel(price) ? awayText(pct(price), pctDecimals) : undefined}
         />
         {targets.map((t, i) => {
           const low = Math.min(...t.zone)
           const high = Math.max(...t.zone)
           let note: string | undefined
-          if (lastClose !== null) {
-            const near = lastClose < low ? low : lastClose > high ? high : lastClose
+          if (close !== null) {
+            const near = close < low ? low : close > high ? high : close
             note =
-              near === lastClose
+              near === close
                 ? 'the last close is in this area'
                 : edges === 'near'
                   ? awayText(pct(near), pctDecimals)

@@ -15,7 +15,7 @@ describe('ScenarioCard', () => {
         <ul>
           <ScenarioCard
             scenario={{ ...s, invalidation: { ...s.invalidation, price } }}
-            lastClose={100_000}
+            lastClose={{ price: 100_000, closedAt: Date.now() }}
             decimals={2}
             selected={false}
           />
@@ -39,14 +39,16 @@ describe('ScenarioCard', () => {
               direction: 'up',
               invalidation: { ...s.invalidation, price: 101_000 },
             }}
-            lastClose={100_000}
+            lastClose={{ price: 100_000, closedAt: Date.now() }}
             decimals={2}
             selected={false}
           />
         </ul>
       </Providers>,
     )
-    expect(screen.getByText(/so the count no longer holds/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/The app checks the count again at its next analysis/),
+    ).toBeInTheDocument()
     expect(screen.getAllByText('1.0% above the last close').length).toBeGreaterThan(0)
   })
 })
