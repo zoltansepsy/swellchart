@@ -3,6 +3,19 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · Market names, groups and what only Bitcoin has (#142)
+
+- **Ether and the S&P 500 go by names that stand alone** ("Ether, perpetual (Bybit)"), since ether spot and
+  perpetual share a symbol. Bitcoin's names are unchanged. Alerts and the daily brief use the same names,
+  so their texts for these markets change too.
+- **"Bitcoin only" is said where something would be missing,** and the switches for wave counts, fair value
+  gaps and the trend filter are left out on other markets. The app decides by the coin, not by a setting:
+  switching ether wave counts on later needs these places changed with it.
+- **A market is listed once its feed has delivered a bar.** With no such market at all (a new set-up),
+  all are listed, so that the app is never empty because no worker has run yet.
+- **Left for later:** the volume and size units in `help/terms.ts` still say BTC, and the chart's legend says
+  nothing new about late data; both files are being changed elsewhere.
+
 ## 2026-12-27 · CME ether futures, ready to load and hidden (#142)
 
 - **`ETH@cme-continuous` (50 ether) with `MET@cme-continuous` (0.1 ether) as its filler,** both on the

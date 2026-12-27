@@ -15,9 +15,18 @@ export const instrumentsQuery = queryOptions({
   staleTime: 5 * 60_000,
 })
 
+/**
+ * A market whose feed has never delivered a bar is not listed: there is nothing to show of it.
+ * With no market that has one (a new set-up), all are.
+ */
+export function withData(list: Instrument[]): Instrument[] {
+  const listed = list.filter((i) => i.last_bar_close !== null)
+  return listed.length === 0 || listed.length === list.length ? list : listed
+}
+
 /** The watched instruments in id order, each with its feed status. */
 export function useInstruments() {
-  return useQuery(instrumentsQuery)
+  return useQuery({ ...instrumentsQuery, select: withData })
 }
 
 const VENUES: Record<string, string> = {
@@ -36,6 +45,10 @@ const PLAIN_NAMES: Record<string, string> = {
   BTCUSD: 'Bitcoin',
   BTCUSDT: 'Bitcoin',
   MBT: 'Micro Bitcoin',
+  ETH: 'Ether',
+  ETHUSD: 'Ether',
+  ETHUSDT: 'Ether',
+  MET: 'Micro Ether',
   ES: 'S&P 500',
   NQ: 'Nasdaq',
   GC: 'Gold',
@@ -50,9 +63,36 @@ export function instrumentLabel(i: Pick<Instrument, 'venue' | 'kind'>): string {
   return `${venueLabel(i.venue)} ${i.kind}`
 }
 
-/** "BTCUSDT · Binance spot". */
-export function instrumentName(i: Pick<Instrument, 'symbol' | 'venue' | 'kind'>): string {
-  return `${i.symbol} · ${instrumentLabel(i)}`
+/** By key or by symbol. Wave counts, plans, fair value gaps and market mood are Bitcoin's only. */
+export const isBitcoin = (key: string): boolean => plainName(key.split('@')[0]!).endsWith('Bitcoin')
+
+type Named = Pick<Instrument, 'symbol' | 'venue' | 'kind'>
+
+/**
+ * The name that says which market this is on its own: "Ether, perpetual (Bybit)", "Ether futures
+ * (CME)", "S&P 500 futures". Null: Bitcoin and symbols without a plain name go by their symbol.
+ */
+function ownName({ symbol, venue, kind }: Named): string | null {
+  const name = PLAIN_NAMES[symbol]
+  if (!name || isBitcoin(symbol)) return null
+  if (venue !== 'cme') {
+    return `${name}, ${kind === 'perp' ? 'perpetual' : kind} (${venueLabel(venue)})`
+  }
+  // Ether is also traded as spot and perpetual, so its future says where it trades.
+  return `${name} futures${name.endsWith('Ether') ? ' (CME)' : ''}`
+}
+
+/** The first line of a market's row. */
+export const instrumentTitle = (i: Named): string => ownName(i) ?? i.symbol
+
+/** The line under it: "Binance spot", or "ETHUSDT, Binance spot" below a plain name. */
+export function instrumentDetail(i: Named): string {
+  return ownName(i) === null ? instrumentLabel(i) : `${i.symbol}, ${instrumentLabel(i)}`
+}
+
+/** A market in one line: "BTCUSDT · Binance spot", "Ether, spot (Binance)". */
+export function instrumentName(i: Named): string {
+  return ownName(i) ?? `${i.symbol} · ${instrumentLabel(i)}`
 }
 
 /** The instrument to show: the current one if it is watched, else the default, else the first. */

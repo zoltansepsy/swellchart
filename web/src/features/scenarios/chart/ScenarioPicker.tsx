@@ -5,6 +5,7 @@ import { useId } from 'react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
+import { isBitcoin } from '@/features/instruments/instruments'
 import { CalibratedText } from '@/features/scenarios/Calibrated'
 import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
@@ -59,11 +60,11 @@ function Chip({ s, extra = false }: { s: Scenario; extra?: boolean }) {
 /** Nothing stored: say why when the market is one the engine does not run on. */
 function NoCounts({ timeframe }: { timeframe: string }) {
   const instrument = useUi((s) => s.instrument)
-  const { supported, runsOn } = useWaveSupport(instrument)
+  const { supported, bitcoinOnly, runsOn } = useWaveSupport(instrument)
   return (
     <p className="pt-1 text-xs text-muted-foreground">
-      {supported === false && runsOn.length > 0 ? (
-        <WaveInstrumentsNote runsOn={runsOn} />
+      {bitcoinOnly || (supported === false && runsOn.length > 0) ? (
+        <WaveInstrumentsNote runsOn={runsOn} bitcoinOnly={bitcoinOnly} />
       ) : (
         <>No wave counts on {timeframe} yet</>
       )}
@@ -78,7 +79,12 @@ function NoCounts({ timeframe }: { timeframe: string }) {
 export function ScenarioPicker({ state, decimals }: ScenarioPickerProps) {
   const captionId = useId()
   const timeframe = useUi((s) => s.timeframe)
+  const instrument = useUi((s) => s.instrument)
 
+  // Nothing to wait for on another coin's market.
+  if (instrument !== null && !isBitcoin(instrument) && state.status !== 'success') {
+    return <NoCounts timeframe={timeframe} />
+  }
   if (state.status === 'pending') {
     return (
       <div className="flex gap-1 pt-1" role="status">

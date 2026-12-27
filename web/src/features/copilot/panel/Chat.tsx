@@ -13,6 +13,7 @@ import { Question, Reply } from '@/features/copilot/panel/Message'
 import { PendingTurn } from '@/features/copilot/panel/PendingTurn'
 import { resendTurn, sendTurn } from '@/features/copilot/panel/turns'
 import { TOUCH_HEIGHT } from '@/features/copilot/touch'
+import { isBitcoin, plainName } from '@/features/instruments/instruments'
 import { ApiError } from '@/lib/api'
 import { refLabel, type Conversation, type CopilotMessage } from '@/lib/copilot'
 import { formatClock } from '@/lib/format'
@@ -24,14 +25,24 @@ import { useUi } from '@/stores/ui'
 const topicOf = (m: CopilotMessage): CopilotTopic | null =>
   m.topic && { ...m.topic, title: refLabel(m.topic) }
 
+/** Another coin and the index have no wave counts: ask about the gaps, which they have. */
+const gapQuestions = (name: string) => [
+  `Which open ${name} CME gaps are closest to the price?`,
+  `How often have ${name} CME gaps filled?`,
+]
+
 function Suggestions({ chat }: { chat: string }) {
   const tf = useUi((s) => s.timeframe)
-  const questions = [
-    `Why is the top ${tf} count ranked first?`,
-    'Summarise all timeframes in five lines.',
-    'Which open CME gaps sit inside a target zone?',
-    `What would invalidate the leading ${tf} count?`,
-  ]
+  const instrument = useUi((s) => s.instrument)
+  const questions =
+    instrument !== null && !isBitcoin(instrument)
+      ? gapQuestions(plainName(instrument.split('@')[0]!))
+      : [
+          `Why is the top ${tf} count ranked first?`,
+          'Summarise all timeframes in five lines.',
+          'Which open CME gaps sit inside a target zone?',
+          `What would invalidate the leading ${tf} count?`,
+        ]
   return (
     <EmptyState
       compact
@@ -59,6 +70,7 @@ function Suggestions({ chat }: { chat: string }) {
       }
     >
       Answers use only this app&apos;s counts, gaps, plans and sizing.
+      {instrument !== null && !isBitcoin(instrument) && ' Counts and plans are for Bitcoin only.'}
     </EmptyState>
   )
 }
