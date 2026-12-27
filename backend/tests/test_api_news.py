@@ -13,6 +13,7 @@ from swellchart.api.gaps import get_now
 from swellchart.domain import ContextSourceError, NewsSource
 from swellchart.news.clean import clean_item
 from swellchart.news.feeds import parse_feed
+from swellchart.news.sources import FEEDS
 from swellchart.news.store import MemoryNewsStore, get_news_store
 from tests.conftest import Headers
 from tests.news_fakes import NOW, feed_bytes, item, spec
@@ -43,7 +44,7 @@ def test_sign_in_is_needed(client: TestClient, store: MemoryNewsStore) -> None:
 def test_nothing_stored(client: TestClient, store: MemoryNewsStore, trader: Headers) -> None:
     found = get(client, trader)
     assert (found["headlines"], found["next"]) == ([], None)
-    assert [s["source"] for s in found["sources"]] == [s.value for s in NewsSource]
+    assert [s["source"] for s in found["sources"]] == [s.value for s in FEEDS]
     assert {s["trouble"] for s in found["sources"]} == {"never_read"}
 
 

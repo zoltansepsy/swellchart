@@ -25,7 +25,7 @@ const THEMES: Theme[] = ['dark', 'light']
 const DARK: Theme[] = ['dark']
 
 const table = async (page: Page) => {
-  await page.locator('[data-slot="table"], ul > li > button').first().waitFor()
+  await page.locator('[data-slot="table"], ul > li > div > button').first().waitFor()
 }
 const curve = async (page: Page) => {
   await page.locator('figure svg path').first().waitFor()
@@ -39,7 +39,13 @@ const reconciliation = async (page: Page) => {
 
 const SHOTS: Shot[] = [
   { story: 'gaps-screen--ledger', viewports: ALL, themes: THEMES, ready: table },
-  { story: 'gaps-screen--ledger-fvgs', viewports: DESKTOP, themes: DARK, ready: table },
+  { story: 'gaps-screen--ledger-late', viewports: BOTH, themes: DARK, ready: table },
+  {
+    story: 'gaps-screen--ledger-fvgs',
+    viewports: ['desktop', 'tablet'],
+    themes: DARK,
+    ready: table,
+  },
   { story: 'gaps-screen--ledger-selected', viewports: DESKTOP, themes: DARK, ready: table },
   { story: 'gaps-screen--statistics', viewports: BOTH, themes: THEMES, ready: curve },
   { story: 'gaps-screen--loading', viewports: BOTH, themes: DARK },
@@ -105,3 +111,16 @@ for (const { story, viewports, themes, palette = 'standard', ready } of SHOTS) {
     }
   }
 }
+
+// A narrow tablet: the table loses the time and the fill bar, and no column is cut off.
+test('gaps-screen--ledger at 768 px, dark', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 })
+  await openStory(page, 'gaps-screen--ledger', { theme: 'dark', palette: 'standard' })
+  await table(page)
+  await settle(page)
+  const over = await page
+    .locator('[data-slot="table-container"]')
+    .evaluate((el) => el.scrollWidth - el.clientWidth)
+  expect(over).toBe(0)
+  await expect(page).toHaveScreenshot('gaps-screen--ledger-768-dark.png')
+})

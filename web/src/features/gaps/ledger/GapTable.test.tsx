@@ -21,6 +21,7 @@ function renderTable(over: Partial<React.ComponentProps<typeof GapTable>> = {}) 
       onSelect={onSelect}
       instruments={instruments}
       caption="CME gaps"
+      openOnly
       {...over}
     />,
   )
@@ -36,7 +37,7 @@ describe('GapTable', () => {
       'aria-sort',
       'none',
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Sort by distance' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Sort by away from price' }))
     expect(onSort).toHaveBeenCalledWith('distance')
   })
 
@@ -51,18 +52,18 @@ describe('GapTable', () => {
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 24 }))
   })
 
-  it('shows the CME level and Spot ≈ columns for CME gaps, with ≈ and — cells', () => {
+  it('shows the CME and spot columns for CME gaps, with ≈ and — cells', () => {
     renderTable({ gaps: [fixtureGap({ id: 1 }), fixtureGap({ id: 2, spot_equivalent: null })] })
-    expect(screen.getByRole('columnheader', { name: /Spot ≈/ })).toBeInTheDocument()
-    expect(screen.getByRole('columnheader', { name: /CME level/ })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: /Fills\sat, spot/ })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: /Fills\sat, CME/ })).toBeInTheDocument()
     expect(screen.getByText('≈ 95,980')).toBeInTheDocument()
     expect(screen.getAllByText('—').length).toBeGreaterThan(0)
   })
 
-  it('has no Spot ≈ column for FVGs', () => {
+  it('has no spot column for fair value gaps', () => {
     renderTable({ kind: 'fvg', gaps: ledgerGaps().filter((g) => g.kind === 'fvg') })
-    expect(screen.queryByRole('columnheader', { name: /Spot ≈/ })).toBeNull()
-    expect(screen.getByRole('columnheader', { name: /^Level/ })).toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: /Fills\sat, spot/ })).toBeNull()
+    expect(screen.getByRole('columnheader', { name: /Fills\sat/ })).toBeInTheDocument()
   })
 
   it('shows 100 rows, then 100 more on request', async () => {
@@ -76,5 +77,22 @@ describe('GapTable', () => {
   it('says untracked for a gap without fill state', () => {
     renderTable({ gaps: [fixtureGap({ tracked: false })] })
     expect(screen.getByText('Untracked')).toBeInTheDocument()
+  })
+
+  it('leaves out the time and the fill bar where the room is small', () => {
+    renderTable({ narrow: true, gaps: [fixtureGap({ fill_pct: 0.5 })] })
+    expect(document.querySelector('tbody td button span')).toBeNull()
+    expect(document.querySelector('tbody [aria-hidden].rounded-full')).toBeNull()
+  })
+
+  it('heads the fair value gap column "Candle length", not "Kind of gap"', () => {
+    renderTable({ kind: 'fvg', gaps: ledgerGaps().filter((g) => g.kind === 'fvg') })
+    expect(screen.getByRole('button', { name: 'Sort by candle length' })).toBeInTheDocument()
+    expect(screen.queryByText('Kind of gap')).toBeNull()
+  })
+
+  it('does not count an untracked gap as open for its age', () => {
+    renderTable({ gaps: [fixtureGap({ tracked: false, age_seconds: 30 * 86_400 })] })
+    expect(screen.getByRole('cell', { name: '30 d ago' })).toBeInTheDocument()
   })
 })

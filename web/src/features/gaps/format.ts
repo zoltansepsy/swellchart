@@ -1,6 +1,6 @@
 import { Circle, CircleCheck, CircleDashed, CircleDot, type LucideIcon } from 'lucide-react'
 
-import { venueLabel } from '@/features/instruments/instruments'
+import { plainName, venueLabel } from '@/features/instruments/instruments'
 import type { Direction } from '@/lib/contract'
 import { decimalsForTick } from '@/lib/format'
 import type { Gap } from '@/lib/gaps'
@@ -8,11 +8,11 @@ import type { Instrument } from '@/lib/market'
 
 type KindFields = Pick<Gap, 'kind' | 'tier' | 'tf'>
 
-/** The kind column: "Session", "Sat window", "Daily", "FVG 1h". */
+/** The kind column: "Weekend or holiday", "Saturday pause", "Daily pause", "1h candles". */
 export function kindLabel(g: KindFields): string {
-  if (g.kind === 'cme_session') return 'Session'
-  if (g.kind === 'maintenance') return g.tier === 'primary' ? 'Sat window' : 'Daily'
-  return `FVG ${g.tf ?? ''}`.trim()
+  if (g.kind === 'cme_session') return 'Weekend or holiday'
+  if (g.kind === 'maintenance') return g.tier === 'primary' ? 'Saturday pause' : 'Daily pause'
+  return g.tf ? `${g.tf} candles` : 'Fair value gap'
 }
 
 export function kindTitle(g: KindFields): string {
@@ -55,7 +55,7 @@ export function statusInfo(g: Pick<Gap, 'status' | 'tracked'>): StatusInfo {
     }
   }
   if (g.status === 'filled') return { label: 'Filled', icon: CircleCheck, muted: false }
-  if (g.status === 'partial') return { label: 'Partial', icon: CircleDot, muted: false }
+  if (g.status === 'partial') return { label: 'Partly filled', icon: CircleDot, muted: false }
   return { label: 'Open', icon: Circle, muted: false }
 }
 
@@ -78,6 +78,21 @@ export function formatDuration(seconds: number): string {
   if (days < 60) return `${days < 10 ? trim(days) : Math.round(days)} d`
   if (days < 730) return `${Math.round(days / 30.44)} mo`
   return `${trim(days / 365.25)} y`
+}
+
+const WORDS: Record<string, string> = {
+  min: 'minute',
+  h: 'hour',
+  d: 'day',
+  mo: 'month',
+  y: 'year',
+}
+
+/** The same duration with the same rounding, in words: "5.5 hours", "1 day". */
+export function durationWords(seconds: number): string {
+  if (seconds < 60) return 'less than 1 minute'
+  const [n = '', unit = ''] = formatDuration(seconds).split(' ')
+  return `${n} ${WORDS[unit] ?? unit}${n === '1' ? '' : 's'}`
 }
 
 /** "17 Dec 2018". */
@@ -139,4 +154,29 @@ export function gapTitle(
           : 'daily-break gap'
         : `${g.tf ?? ''} fair value gap`.trim()
   return `${symbol} ${noun} ${directionWord(g.direction)} of ${formatGapDate(g.formed_at, timeZone)}`
+}
+
+/**
+ * The name of a gap as a card shows it: "S&P 500 gap, 18 Dec". The year is left out only when it
+ * is the year of `asOf`.
+ */
+export function gapName(
+  g: Pick<Gap, 'instrument' | 'kind' | 'formed_at'>,
+  instruments: readonly Instrument[],
+  asOf: string | number = Date.now(),
+  timeZone?: string,
+): string {
+  const { symbol } = marketLabel(g.instrument, instruments)
+  const noun = g.kind === 'fvg' ? 'fair value gap' : 'gap'
+  const full = formatGapDate(g.formed_at, timeZone)
+  const year = formatGapDate(new Date(asOf).toISOString(), timeZone).slice(-5)
+  return `${plainName(symbol)} ${noun}, ${full.endsWith(year) ? full.slice(0, -5) : full}`
+}
+
+/** What kind of gap it is and which way price jumped, as one sentence. */
+export function gapSentence(g: Pick<Gap, 'kind' | 'tier' | 'tf' | 'direction'>): string {
+  const way = g.direction ? ` ${g.direction}` : ''
+  if (g.kind === 'fvg') return `Gap${way} on ${g.tf ?? 'shorter'} candles.`
+  if (g.kind === 'cme_session') return `Gap${way} over a weekend or holiday.`
+  return g.tier === 'primary' ? `Gap${way} in the Saturday pause.` : `Gap${way} in the daily pause.`
 }

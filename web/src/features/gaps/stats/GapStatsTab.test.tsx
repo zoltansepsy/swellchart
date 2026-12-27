@@ -10,6 +10,7 @@ import { populationsFor, statsQuery } from '@/features/gaps/stats/model'
 import { gapMarketsFor } from '@/features/gaps/settings'
 import { ApiError } from '@/lib/api'
 import { gapStatsPath } from '@/lib/gaps'
+import { DEFAULT_VIEWPORT, setViewport } from '@/test/media'
 import { fakeApi } from '@/test/fakeApi'
 import { instruments, resetStores } from '@/test/fixtures'
 import {
@@ -26,7 +27,10 @@ import { useUi } from '@/stores/ui'
 import { normalizeStatsQuery } from '@/features/gaps/api'
 
 beforeEach(resetStores)
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  act(() => setViewport(DEFAULT_VIEWPORT))
+})
 
 // jsdom has no layout: the chart needs a width to draw.
 beforeEach(() => {
@@ -72,13 +76,25 @@ describe('GapStatsTab', () => {
     expect(screen.getByText('412')).toBeInTheDocument()
     expect(screen.getByText('31%')).toBeInTheDocument()
     // Under each rate, the gaps it rests on: 128 filled + 281 followed past 24 h.
-    expect(screen.getByText('n 409')).toBeInTheDocument()
-    expect(screen.getByText('+7 untracked')).toBeInTheDocument()
+    expect(screen.getByText('409 cases')).toBeInTheDocument()
+    expect(screen.getByText('+7 not tracked yet')).toBeInTheDocument()
     expect(screen.getByText('7 gaps are not tracked yet and are left out.')).toBeInTheDocument()
     expect(
       screen.getByText(/Fill-rate figures that circulate online are unverified/),
     ).toBeInTheDocument()
-    expect(screen.getByText('2.1 d')).toBeInTheDocument()
+    expect(screen.getByText('2.1 days')).toBeInTheDocument()
+  })
+
+  it('shows every figure under its name on a phone, in cards', async () => {
+    act(() => setViewport({ width: 390, height: 844, coarse: true }))
+    renderTab()
+    await screen.findByText('Gaps followed')
+    expect(screen.queryByRole('table')).toBeNull()
+    const figure = (name: string) => screen.getByText(name, { selector: 'dt' }).nextElementSibling
+    expect(figure('Gaps followed')).toHaveTextContent('412 cases')
+    expect(figure('Filled within 24 hours')).toHaveTextContent('31%')
+    expect(figure('Filled within 24 hours')).toHaveTextContent('409 cases')
+    expect(figure('Median time to fill')).toBeInTheDocument()
   })
 
   it('draws the survival curve with an accessible title and description', async () => {
@@ -86,7 +102,7 @@ describe('GapStatsTab', () => {
     const svg = await screen.findByRole('img', { name: /Share of gaps still open/ })
     expect(svg).toBeInTheDocument()
     expect(svg.querySelectorAll('path').length).toBeGreaterThan(0)
-    expect(svg.querySelector('desc')?.textContent).toMatch(/Weekend & holiday gaps \(n = 412\)/)
+    expect(svg.querySelector('desc')?.textContent).toMatch(/Weekend and holiday gaps \(412 cases\)/)
   })
 
   it('requests the new stats when the split changes', async () => {
@@ -164,7 +180,7 @@ describe('GapStatsTab', () => {
     }, '/gaps?tab=stats&split=direction')
     const svg = await screen.findByRole('img', { name: /Share of gaps still open/ })
     expect(svg.querySelector('desc')?.textContent).not.toMatch(/Up gaps/)
-    expect(screen.getByText('+5 untracked')).toBeInTheDocument()
+    expect(screen.getByText('+5 not tracked yet')).toBeInTheDocument()
   })
 
   it('shows "Not built yet" on a 501', async () => {
@@ -190,7 +206,7 @@ describe('GapStatsTab', () => {
     renderTab(undefined, '/gaps?tab=stats&market=ES%40cme-continuous&type=saturday')
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(screen.getByRole('combobox', { name: 'Gap type' })).toHaveTextContent(
-      'Saturday-window gaps',
+      'Saturday pause gaps',
     )
   })
 })
@@ -234,14 +250,14 @@ describe('the stats deep link and footer', () => {
         <Outlet />
       </Providers>,
     )
-    expect(await screen.findByRole('combobox', { name: 'Market' })).toHaveTextContent('BTC')
+    expect(await screen.findByRole('combobox', { name: 'Market' })).toHaveTextContent('Bitcoin')
     await userEvent.click(screen.getByRole('button', { name: 'go' }))
     await waitFor(() =>
       expect(screen.getByRole('combobox', { name: 'Gap type' })).toHaveTextContent(
-        'Saturday-window gaps',
+        'Saturday pause gaps',
       ),
     )
-    expect(screen.getByRole('combobox', { name: 'Market' })).toHaveTextContent('ES')
+    expect(screen.getByRole('combobox', { name: 'Market' })).toHaveTextContent('S&P 500')
   })
 
   it("shows only the population's markets in the fill-state footer", async () => {
