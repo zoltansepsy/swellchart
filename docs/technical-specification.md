@@ -927,6 +927,8 @@ The total value of all crypto, kept to look at. Never a signal: no alert, count,
 - **Periods** 15m, 1h, 4h, 1d and 1w, rounded as candles (weeks from Monday 00:00 UTC): the last sample, the lowest and highest, and how many. A period without a sample is left out, never filled.
 - **State:** ok, waiting (nothing yet), not updating since a time (refused, unreachable, changed, absurd, unchanged: its own samples have shown one number for over an hour; held: a move waits; behind: it answers with nothing new; or the worker silent), off, or unavailable (the tables are not there yet).
 - **One source a series.** Two sources are never joined: their totals differ by several percent.
+- **Faulty samples are left out when the line is read,** old and new; they stay stored. A sample is left out when its total is more than 5 % off the median of the samples within 2 h before and after it and Bitcoin's own part of it did not move with it (the two deviations differ by more than 5 points). The server judges the history once, keeps the result, judges the newest hours at each request and everything again once a day.
+- **Screen** (`/market-cap`, from the watch list group "Whole crypto market" and the command palette): a line of its own for periods of 15m to 1w, the total or without Bitcoin (total × (1 − Bitcoin's share)), the newest 1,000 periods; since when samples are kept, "not traded prices", that faulty samples are left out, the source with its link, and "not updating since …" when it is not. A period without a sample breaks the line. No change figures and nothing that reads like a forecast.
 
 ## Milestones
 

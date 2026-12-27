@@ -1,9 +1,11 @@
 import { AlertTriangle, Eye } from 'lucide-react'
 import { Fragment } from 'react'
+import { Link } from 'react-router'
 
 import { EmptyState } from '@/components/EmptyState'
 import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton } from '@/components/Skeletons'
+import { label } from '@/features/help/terms'
 import {
   delayText,
   instrumentDetail,
@@ -104,6 +106,20 @@ export function WatchList({ onSelect }: { onSelect?: (key: string) => void }) {
               })}
             </Fragment>
           ))}
+          <li role="presentation" className="px-3 pt-1 text-xs text-muted-foreground">
+            Whole crypto market
+          </li>
+          {/* No market to chart here: it opens a screen of its own. */}
+          <li>
+            <Link
+              to="/market-cap"
+              onClick={() => onSelect?.('market-cap')}
+              className="flex w-full flex-col rounded-lg px-3 py-2 text-sm outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <span className="font-medium">{label('market-cap')}</span>
+              <span className="text-xs text-muted-foreground">Samples, not traded prices</span>
+            </Link>
+          </li>
         </ul>
       )}
     </QueryStates>

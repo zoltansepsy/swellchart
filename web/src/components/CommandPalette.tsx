@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Check } from 'lucide-react'
+import { ChartLine, Check } from 'lucide-react'
 import { useNavigate } from 'react-router'
 
 import { useScreens } from '@/app/useScreens'
@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/command'
 import { PALETTE_PLACEHOLDER } from '@/components/palettePlaceholder'
 import { paletteFilter } from '@/features/copilot/ask'
+import { label as termLabel } from '@/features/help/terms'
 import { AskItem } from '@/features/copilot/AskItem'
 import { selectGap, useGapList } from '@/features/gaps/api'
 import { formatGapDate, marketLabel, decimalsFor } from '@/features/gaps/format'
@@ -178,6 +179,10 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
               {label}
             </CommandItem>
           ))}
+          <CommandItem onSelect={() => run(() => void navigate('/market-cap'))}>
+            <ChartLine aria-hidden />
+            {termLabel('market-cap')}
+          </CommandItem>
         </CommandGroup>
         <CommandGroup heading="Copilot">
           <AskItem

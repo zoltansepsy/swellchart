@@ -3,6 +3,16 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · The total market cap screen, and faults of its source (#142)
+
+- **Faulty samples are left out when read, not deleted.** The source has faults lasting longer than the
+  checks before storing allow for. A total that leaves its neighbours while Bitcoin's own part does not is
+  taken for one; in a real crash Bitcoin moves along, so it stays.
+- **The judgement is kept by the server process.** Judging years of samples takes a few seconds, too long
+  for each request; after the first, only the newest hours are judged, and all again once a day.
+- **The screen draws its own line** and shows no change or comparison: samples are context, not prices.
+- **It shows the newest 1,000 periods of the chosen length;** 1w reaches the start, shorter ones do not.
+
 ## 2026-12-27 · Market names, groups and what only Bitcoin has (#142)
 
 - **Ether and the S&P 500 go by names that stand alone** ("Ether, perpetual (Bybit)"), since ether spot and

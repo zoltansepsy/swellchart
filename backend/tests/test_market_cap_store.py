@@ -134,7 +134,7 @@ def a_source_never_read_says_why(store: MarketCapStore) -> None:
 def samples_left_out_are_as_if_not_stored(store: MarketCapStore) -> None:
     save(store, sample(MONDAY, 1.8e12), sample(MONDAY + 5 * MINUTE, 1.0e12))
     store.add(MAIN, [sample(MONDAY + timedelta(days=1), 2.0e12)])
-    [first, second] = store.periods(MAIN, Timeframe.D1, start=None, end=None, limit=5)
+    [first, _] = store.periods(MAIN, Timeframe.D1, start=None, end=None, limit=5)
     assert (first.low_usd, first.samples) == (1.0e12, 2)
     bad = {MONDAY + 5 * MINUTE, MONDAY + timedelta(days=1)}
     [only] = store.periods(MAIN, Timeframe.D1, start=None, end=None, limit=5, without=bad)

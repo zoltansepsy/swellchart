@@ -32,6 +32,12 @@ export const appScreens: RouteObject[] = [
     }),
   },
   {
+    path: 'market-cap',
+    lazy: async () => ({
+      Component: (await import('@/features/marketCap/MarketCapScreen')).MarketCapScreen,
+    }),
+  },
+  {
     path: 'news',
     lazy: async () => ({ Component: (await import('@/features/news/NewsScreen')).NewsScreen }),
   },
