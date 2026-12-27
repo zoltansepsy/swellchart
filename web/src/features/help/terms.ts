@@ -115,6 +115,7 @@ export const TERMS = {
 
   // Market mood, releases, news, trend
   'market-mood': { label: 'Market mood' },
+  'market-cap': { label: 'Total crypto market cap', unit: 'USD' },
   'long-to-short': { label: 'Long to short accounts', unit: 'accounts per account' },
   'expected-swings': { label: 'Expected swings', unit: '% a year' },
   'reading-curve': { label: 'Small curve' },
