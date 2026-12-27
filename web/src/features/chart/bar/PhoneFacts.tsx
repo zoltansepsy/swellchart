@@ -51,7 +51,8 @@ export function PhoneFacts({
       )}
       <div
         className={cn(
-          'col-start-1 row-start-1 flex min-h-13 items-center gap-2 px-3 text-xs',
+          // Large text: the count goes under the price rather than a word to a line.
+          'col-start-1 row-start-1 flex min-h-13 flex-wrap items-center gap-x-2 px-3 text-xs',
           bar && 'invisible',
         )}
       >
@@ -97,7 +98,7 @@ export function PhoneFacts({
           <button
             type="button"
             onClick={onCount}
-            className="min-h-10 min-w-0 flex-1 text-right leading-tight focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+            className="min-h-10 min-w-[7rem] flex-1 text-right leading-tight focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
             <span className="block text-muted-foreground">{countName}</span>
             <span className="block text-sm">{countPhrase}</span>

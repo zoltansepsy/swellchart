@@ -252,6 +252,13 @@ describe('the rows of the phone chart', () => {
     )
   })
 
+  it('keep price and count laid out under a finger, so that the row keeps its height', () => {
+    const { row, store } = setup()
+    act(() => store.setState({ crosshair: snap }))
+    expect(row('facts').getByText(/^O 100.0 H 112.0/)).toBeVisible()
+    expect(row('facts').getByText('Main wave count').closest('.invisible')).not.toBeNull()
+  })
+
   it('show nothing of today in a replay', async () => {
     setup({ replay: 'Replay: bars up to 18 Dec 13:00' })
     expect(screen.getByText('that day', { exact: false })).toBeInTheDocument()

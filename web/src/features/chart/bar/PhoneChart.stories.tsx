@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 
+import { ShellLayout } from '@/app/shell/ShellLayout'
 import { PositionLayer } from '@/features/account/chart/PositionLayer'
 import { PhoneLayout } from '@/features/chart/bar/PhoneLayout'
 import { PhoneRows } from '@/features/chart/bar/PhoneRows'
@@ -9,6 +10,7 @@ import { gapKeys } from '@/features/gaps/api'
 import { ChartMarketOverlays } from '@/features/gaps/chart/ChartMarketOverlays'
 import { summaryKeys } from '@/features/mtf/summary'
 import { pivotKeys } from '@/features/pivots/api'
+import { planKeys } from '@/features/plans/api'
 import type { LiveStatus } from '@/features/prices/useLiveCandles'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { useChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
@@ -24,6 +26,7 @@ import { instruments, resetStores, withDelay, withStale } from '@/test/fixtures'
 import { chartGapFixtures, fixturePivots, gapPage, seedGapQueries } from '@/test/gapFixtures'
 import { markedMarketContext } from '@/test/marketContextFixtures'
 import { mtfSummary } from '@/test/mtfFixtures'
+import { fixturePortfolio } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
 import { dueSoonReleases } from '@/test/releaseFixtures'
 import { fixtureScenarios, seedLastClose, seedScenarioQueries } from '@/test/scenarioFixtures'
@@ -41,7 +44,13 @@ const close = daily.at(-1)!.close
 const at = (f: number) => Math.round(close * f * 10) / 10
 
 /** Five counts, a gap, a conflict, a crowded market, a release and an open position. */
-function seed(client: QueryClient, market: Instrument = BTC, held: Instrument = market) {
+function seed(
+  client: QueryClient,
+  market: Instrument = BTC,
+  held: Instrument = market,
+  /** A short on top of the long, as hedge mode allows. */
+  hedged = false,
+) {
   seedGapQueries(client)
   client.setQueryData(
     gapKeys.list({
@@ -76,22 +85,51 @@ function seed(client: QueryClient, market: Instrument = BTC, held: Instrument = 
   client.setQueryData(queryKeys.marketContext, markedMarketContext)
   client.setQueryData(queryKeys.releases, dueSoonReleases)
   seedTrend(client)
-  seedAccount(client, {
-    account: connected(),
-    positions: [
-      position({
-        instrument: held.key,
-        entry_price: at(0.996),
-        mark_price: close,
-        liq_price: at(0.9),
-        stop: at(0.97),
-        take_profit: at(1.04),
-        exits: [
-          { kind: 'stop', price: at(0.97), qty: null, source: 'position' },
-          { kind: 'take_profit', price: at(1.04), qty: null, source: 'position' },
-        ],
-      }),
+  const long = position({
+    instrument: held.key,
+    position_idx: hedged ? 1 : 0,
+    entry_price: at(0.996),
+    mark_price: close,
+    liq_price: at(0.9),
+    stop: at(0.97),
+    take_profit: at(1.04),
+    exits: [
+      { kind: 'stop', price: at(0.97), qty: null, source: 'position' },
+      { kind: 'take_profit', price: at(1.04), qty: null, source: 'position' },
     ],
+  })
+  const positions = hedged
+    ? [
+        long,
+        position({
+          instrument: held.key,
+          position_idx: 2,
+          side: 'short',
+          qty: 0.05,
+          entry_price: at(1.012),
+          mark_price: close,
+          liq_price: at(1.11),
+          stop: null,
+          exits: [],
+          trailing_stop: at(0.01),
+        }),
+      ]
+    : [long]
+  seedAccount(client, { account: connected(), positions })
+  client.setQueryData(planKeys.list({ limit: 1 }), {
+    plans: [],
+    portfolio: {
+      ...fixturePortfolio(),
+      positions: positions.map((p, i) => ({
+        symbol: p.symbol,
+        instrument: p.instrument,
+        position_idx: p.position_idx,
+        side: p.side,
+        qty: p.qty,
+        risk_usd: i === 0 ? 390 : null,
+        basis: i === 0 ? 'stop' : 'unlimited',
+      })),
+    },
   })
 }
 
@@ -100,6 +138,8 @@ interface ScreenProps {
   candles?: CandlesState
   status?: LiveStatus
   landscape?: boolean
+  /** The height of the screen, or what the app's own frame leaves. */
+  className?: string
 }
 
 function Screen({
@@ -107,11 +147,12 @@ function Screen({
   candles = candlesState(daily),
   status,
   landscape,
+  className = 'h-dvh',
 }: ScreenProps) {
   const enabled = useUi((s) => s.showScenarios)
   const scenarios = useChartScenarios(instrument.key, '1d', { enabled })
   return (
-    <div className="h-dvh">
+    <div className={className}>
       <PhoneLayout
         instrument={instrument.key}
         landscape={landscape}
@@ -152,6 +193,13 @@ function Screen({
 const screen = (props: ScreenProps = {}, data: (client: QueryClient) => void = seed) => (
   <Providers seed={data}>
     <Screen {...props} />
+  </Providers>
+)
+
+/** Inside the app's real header and tab bar. */
+const inApp = (data: (client: QueryClient) => void) => (
+  <Providers seed={data} screens={[{ path: 'chart', element: <Screen className="h-full" /> }]}>
+    <ShellLayout layout={{ mode: 'phone', fullscreenChart: false }} />
   </Providers>
 )
 
@@ -218,4 +266,11 @@ export const CountsSwitchedOff = meta.story({
     useUi.setState({ showScenarios: false })
   },
   render: () => screen(),
+})
+export const InApp = meta.story({ render: () => inApp(seed) })
+export const TwoPositions = meta.story({
+  beforeEach: () => {
+    useUi.setState({ panes: { volume: true, rsi: true, macd: true } })
+  },
+  render: () => inApp((client) => seed(client, BTC, BTC, true)),
 })

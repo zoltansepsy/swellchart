@@ -325,16 +325,16 @@ export function PhoneRows({
           risk={risk}
           marginMode={drawn?.marginMode ?? null}
           readAt={drawn?.asOf ?? null}
-          more={crowded ? here.length - 1 : 0}
-          onMore={openTop}
         />
-        {folded && (
+        {/* A low screen: the other positions and the folded indicators in one line. */}
+        {crowded && (
           <button
             type="button"
             onClick={openTop}
             className="price min-h-10 w-full border-t px-3 text-left text-xs focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
           >
-            RSI {rsi?.toFixed(2) ?? '–'} · MACD {macd?.toFixed(2) ?? '–'}
+            +{here.length - 1} more {here.length === 2 ? 'position' : 'positions'}
+            {folded && ` · RSI ${rsi?.toFixed(2) ?? '–'} · MACD ${macd?.toFixed(2) ?? '–'}`}
           </button>
         )}
       </>

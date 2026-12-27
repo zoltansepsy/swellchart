@@ -510,6 +510,16 @@ then a row for warnings. Below it: candle lengths, your position, the chosen cou
 "Details". Your stop, liquidation and amount at risk, the invalid level, and late or old prices are always on the
 screen. The price scale keeps at least 60% of its height for the candles; reached targets are not drawn.
 
+- Only a broken price stream or an old feed greys the price; the app's own update channel has the quieter note "Live
+  updates are paused". The row shows the worst price trouble, the warnings list every one.
+- Amount at risk is the server's figure, the one the plan card shows, with fees and slippage. A missing stop is a
+  warning. Old account figures say their age.
+- A level counts as passed, and a target as reached, by the last closed candle.
+- Nothing done on the chart and no price tick changes its height. With large text the chart keeps 220 px and the
+  screen scrolls.
+- A low screen with two positions shows one, and RSI and MACD as one line of values.
+- Replay shows nothing of the present.
+
 ### Interaction
 
 - Command palette (Ctrl or ⌘ + K): jump to an instrument, timeframe, scenario or gap, or ask the copilot.

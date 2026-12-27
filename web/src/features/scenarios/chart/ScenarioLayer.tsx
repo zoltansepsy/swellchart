@@ -59,8 +59,8 @@ export function ScenarioLayer({ shown, highlighted, total, hidePassed }: Scenari
   const { controller, store, decimals } = useChart()
   const passed = useReachedTargets(hidePassed ? highlighted : null)
   const drawing = useMemo(
-    () => buildDrawing(shown, highlighted, passed),
-    [shown, highlighted, passed],
+    () => buildDrawing(shown, highlighted, passed, hidePassed),
+    [shown, highlighted, passed, hidePassed],
   )
   const primitive = useSeriesPrimitive(
     useMemo(

@@ -151,6 +151,8 @@ export function buildDrawing(
   highlighted: Scenario | null,
   /** Targets not to draw, by place from 0: a phone leaves those already passed. */
   passed: ReadonlySet<number> = new Set(),
+  /** A phone: little room for labels. */
+  small = false,
 ): ScenarioDrawing {
   const id = highlighted?.scenario_id
   const ghosts: CountDraw[] = []
@@ -185,7 +187,9 @@ export function buildDrawing(
         text: invalidLabel(side),
         short: invalidLabel(side),
         tone: 'invalidation',
-        rank: 5,
+        // On a phone the cancel level and the next target never go behind "more labels".
+        rank: small ? 0.6 : 5,
+        keep: small,
         group,
         line: 'dashed',
         // From its wave on, not across the whole pane.
@@ -193,6 +197,7 @@ export function buildDrawing(
         lineWidth: 1.5,
       })
     }
+    const next = highlighted.targets.findIndex((_, i) => !passed.has(i))
     highlighted.targets.slice(0, MAX_TARGETS).forEach((t, i) => {
       if (passed.has(i)) return
       const [a, b] = t.zone
@@ -216,7 +221,7 @@ export function buildDrawing(
         text: targetName(i + 1),
         short: targetName(i + 1),
         tone: 'target',
-        rank: i === 0 ? 9 : 13,
+        ...(small && i === next ? { rank: 0.7, keep: true } : { rank: i === 0 ? 9 : 13 }),
         group,
       })
     })

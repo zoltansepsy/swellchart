@@ -13,17 +13,12 @@ export function PhonePosition({
   risk,
   marginMode,
   readAt,
-  more = 0,
-  onMore,
 }: {
   positions: readonly ChartPosition[]
   risk: (p: ChartPosition) => Risk
   marginMode: MarginMode | null
   /** When they were read, if that is long ago. */
   readAt: string | null
-  /** Positions without a row of their own on a low screen. */
-  more?: number
-  onMore?: () => void
 }) {
   const { decimals } = useChart()
   const now = useServerNow()
@@ -63,15 +58,6 @@ export function PhonePosition({
           </dl>
         )
       })}
-      {more > 0 && (
-        <button
-          type="button"
-          onClick={onMore}
-          className="min-h-10 w-full border-t px-3 text-left text-xs focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
-        >
-          +{more} more {more === 1 ? 'position' : 'positions'}
-        </button>
-      )}
     </>
   )
 }
