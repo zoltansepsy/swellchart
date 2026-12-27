@@ -179,6 +179,8 @@ export function buildDrawing(
         rank: 6,
         group,
         line: 'dashed',
+        // From its wave on, not across the whole pane.
+        from: invalidation.from,
         lineWidth: 1.5,
       })
     }

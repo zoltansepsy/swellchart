@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDrawing } from '@/features/scenarios/chart/drawing'
 import { countSpots, type Where } from '@/features/scenarios/chart/spots'
 import { fixtureBars } from '@/test/candles'
-import { realChart, stubCanvas } from '@/test/realChart'
+import { drawnBy, realChart, stubCanvas } from '@/test/realChart'
 import { fixtureScenarios } from '@/test/scenarioFixtures'
 
 const bars = fixtureBars({ count: 300, tf: '1d' })
@@ -79,5 +79,20 @@ describe('counts that end at the newest candle', () => {
     const { wave, lost, more } = await named(true)
     expect(lost).not.toContain(wave)
     expect(more).not.toBeNull()
+  })
+})
+
+describe('the invalidation line on the real chart', () => {
+  it('starts at its wave, not at the left edge of the pane', async () => {
+    const chart = realChart('1d', bars)
+    const { controller } = chart
+    const level = built.levels.find((l) => l.id === built.invalidation!.id)!
+    controller.labels.setLevels('scenarios', [level])
+    await settled()
+    const [move] = drawnBy(controller.labels).filter(([method]) => method === 'moveTo')
+    const x = controller.timeToX(built.invalidation!.from)!
+    expect(x).toBeGreaterThan(0)
+    expect(move![1]).toBeCloseTo(x, 0)
+    chart.destroy()
   })
 })

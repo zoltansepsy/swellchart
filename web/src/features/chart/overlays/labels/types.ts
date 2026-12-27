@@ -43,7 +43,7 @@ export interface LevelLabel {
   /** A line at the price, drawn by the label layer and ended before any name. None: no line. */
   line?: LevelLine
   lineWidth?: number
-  /** The logical index (bar) the line starts at; the left edge without it. */
+  /** The time (s) the line starts at; the left edge without it. */
   from?: number
 }
 

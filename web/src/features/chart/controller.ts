@@ -279,6 +279,7 @@ export class ChartController {
         return (price) => format.format(price)
       },
       current: () => this.lastClose,
+      logical: (time) => this.timeToLogical(time),
       newest: () => (this.feed.data().length > 0 ? this.feed.data().length - 1 : null),
       bar: (index) => this.feed.data()[index],
     })

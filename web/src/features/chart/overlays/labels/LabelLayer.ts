@@ -87,6 +87,8 @@ export interface LabelHost {
   /** The instrument's price with all its decimals. */
   format: () => (price: number) => string
   current: () => number | null
+  /** The logical index of a time (s); null without bars. */
+  logical: (time: number) => number | null
   /** The newest bar's logical index. */
   newest: () => number | null
   /** The candle at a logical index. */
@@ -732,8 +734,14 @@ export class LabelLayer implements ISeriesPrimitive {
     return this.axisViews
   }
 
+  /** Where a level's line starts: at its time, or at the left edge. */
+  private lineStart(level: LevelLabel): number {
+    const logical = level.from === undefined ? null : this.host.logical(level.from)
+    return logical === null ? 0 : Math.max(0, this.x(logical) ?? 0)
+  }
+
   private drawLines(target: DrawTarget) {
-    const { series, chart } = this.host
+    const { series } = this.host
     // Lines with no label of their own end left of every name.
     const free = Math.max(0, this.paneWidth - this.columnSize - 4 * EDGE)
     target.useMediaCoordinateSpace(({ context }) => {
@@ -745,10 +753,7 @@ export class LabelLayer implements ISeriesPrimitive {
         if (y === null || y < 0 || y > this.paneHeight) continue
         const at = this.column.into[i]!
         const end = at < 0 ? free : lineEnd(this.column.slots[at]!, this.paneWidth)
-        const start =
-          level.from === undefined
-            ? 0
-            : Math.max(0, chart.timeScale().logicalToCoordinate(level.from as Logical) ?? 0)
+        const start = this.lineStart(level)
         if (start >= end) continue
         context.strokeStyle = this.tone(level.tone, level.kind === 'own' ? 1 : 0.75)
         context.lineWidth = level.lineWidth ?? 1
@@ -939,7 +944,7 @@ export class LabelLayer implements ISeriesPrimitive {
       if (at === null || at < 0 || at > this.paneHeight) continue
       const off = Math.abs(y - at)
       if (off > best || (found !== null && off >= best)) continue
-      if (level.from !== undefined && x < (this.x(level.from) ?? 0) - best) continue
+      if (x < this.lineStart(level) - best) continue
       const member = this.memberOf(row.members, owner)
       if (!member) continue
       found = member.id
