@@ -68,7 +68,7 @@ export function ScenarioTreeSection({
                   useUi.getState().select({ kind: 'scenario', id: scenario.scenario_id })
                 }
                 className={cn(
-                  'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm',
+                  'flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-sm',
                   role === 'self' ? 'bg-muted font-medium' : 'hover:bg-muted/60',
                 )}
               >
