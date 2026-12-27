@@ -35,7 +35,6 @@ export function CountFacts({
   edges,
 }: CountFactsProps) {
   const price = s.invalidation.price
-  const warning = passedWarning(s, lastClose)
   const p = (n: number) => formatPrice(n, decimals)
   const close = lastClose?.price ?? null
   const pct = (n: number) => pctFrom(n, close!)
@@ -48,6 +47,7 @@ export function CountFacts({
           label={invalidLabel(invalidSide(s))}
           value={levelText(price, decimals)}
           tone="invalidation"
+          warning={passedWarning(s, lastClose)}
           note={close !== null && hasLevel(price) ? awayText(pct(price), pctDecimals) : undefined}
         />
         {targets.map((t, i) => {
@@ -77,7 +77,6 @@ export function CountFacts({
         })}
       </FactGrid>
       {targets.length === 0 && <p className="text-sm text-muted-foreground">No targets</p>}
-      {warning && <p className="text-sm text-warning">{warning}</p>}
     </div>
   )
 }

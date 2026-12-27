@@ -50,6 +50,8 @@ describe('ScenarioCard', () => {
       screen.getByText(/The app checks the count again at its next analysis/),
     ).toBeInTheDocument()
     expect(screen.getAllByText('1.0% above the last close').length).toBeGreaterThan(0)
+    // Under the invalid level itself, not under a target.
+    expect(screen.getByText('Invalid below').closest('div')).toHaveTextContent('this level')
   })
 
   it('says a target behind the last close is already passed', () => {
