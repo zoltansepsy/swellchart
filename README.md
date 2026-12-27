@@ -267,6 +267,34 @@ before deploying. Until then the context endpoints and the worker's context jobs
 calls the sites.
 
 
+## Total crypto market cap
+
+The worker reads the total value of all crypto from [CoinLore](https://www.coinlore.com)'s public
+address (no key) every five minutes, with Bitcoin's and ether's shares of it. The answer carries no
+time, so each sample is stamped with the time it was read. These are samples, not traded prices: there
+are no candles, and the history starts the day the collecting does. No alert, count, plan, back-test,
+brief or copilot tool reads them. Wherever they are shown, "Data provided by CoinLore" with a link
+goes with them.
+
+Before storing, a total outside 0.1 to 50 trillion USD or impossible shares are left out, a move of
+more than 10 % waits until the next two readings agree, and a total that stays the same for over an
+hour is no longer stored (`market_cap/checks.py`).
+
+Look at it with `GET /market-cap?tf=1h` (15m, 1h, 4h, 1d, 1w; weeks start Monday 00:00 UTC), which
+answers each period's last value, lowest and highest sample and number of samples, since when it is
+collected, and whether it is up to date; or in the database:
+
+```sql
+select ts, total_usd, btc_percent, eth_percent from market_cap_sample order by ts desc limit 12;
+select * from market_cap_source;  -- the last try, the last good read and why a try failed
+```
+
+Settings › Analysis › Market context has the switch (`context.market_cap_enabled`, on). In
+production, apply `20261227000200_market_cap.sql`; before that the worker logs that the tables are
+missing and the route answers `unavailable`. `test_market_cap_store_pg.py` needs
+`SWELLCHART_TEST_DATABASE_URL`. No test calls CoinLore.
+
+
 ## Telegram alerts
 
 The worker turns new events into each user's alerts and sends them to the chat that user linked.

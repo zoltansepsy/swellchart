@@ -3,6 +3,24 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · The total crypto market cap is sampled and kept (#142)
+
+- **Why now:** the history starts the day the collecting does. A day not collected is lost, so this goes live before
+  anything shows it. Nothing changes for members yet.
+- **Samples and a line, not candles:** the source gives one number for "now". Highs and lows between two readings
+  are not known, so candles would look exact and not be. It has its own tables, and nothing that reads candles
+  (swings, counts, alerts, plans, the copilot) can start on it.
+- **CoinLore:** of the sources compared, its terms most plainly allow free use in an app, with no key and no
+  account. Its terms ask for credit, "Data provided by CoinLore" with a link, and do not mention storing.
+- **No history is bought.** The line starts when the collecting starts.
+- **Both shares are stored from the first day** (Bitcoin's and ether's), because they cannot be collected later and
+  give the total without either.
+- **A jump of more than 10 % waits** for two more readings, also after a pause: a real move then arrives ten minutes
+  late with nothing lost, and a wrong number is not kept. A total unchanged for an hour is no longer stored, so
+  that a frozen source shows as a break and not as a flat market.
+- **What would change it:** the source refusing or saying no to storing (stop, and delete if they ask). Another
+  source would start a line of its own, never continue this one.
+
 ## 2026-12-27 · Tree News becomes a news source (#140)
 
 - **Why:** the feeds are read every 5 to 30 minutes, too slow to say what was in the news when price moves
