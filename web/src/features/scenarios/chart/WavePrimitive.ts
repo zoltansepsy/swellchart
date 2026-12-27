@@ -7,13 +7,10 @@ import type {
   Time,
 } from 'lightweight-charts'
 
-import { nearest, rectDistance, type TouchHit } from '@/features/chart/clickTarget'
-import { CHART_FONT, type ChartColors } from '@/features/chart/colors'
-import { onFontsLoaded } from '@/features/chart/fonts'
+import { nearest, type TouchHit } from '@/features/chart/clickTarget'
+import type { ChartColors } from '@/features/chart/colors'
 import { logicalToX } from '@/features/chart/logicalToX'
 import type { CountDraw, LiveEnd, ScenarioDrawing } from '@/features/scenarios/chart/drawing'
-import { pctFrom } from '@/features/scenarios/format'
-import { formatPct } from '@/lib/format'
 
 type DrawTarget = Parameters<IPrimitivePaneRenderer['draw']>[0]
 
@@ -22,36 +19,23 @@ export interface WavePrimitiveOptions {
   timeToLogical: (time: number) => Logical | null
 }
 
-const PILL_HEIGHT = 18
-const PILL_PAD = 6
-const PILL_GAP = 6
 const HIT = 4
-const EMPTY: ScenarioDrawing = { counts: [], invalidation: null, zones: [], tags: [] }
-
-interface Pill {
-  id: string
-  label: string
-  x: number
-  y: number
-  w: number
-  hollow: boolean
-}
+const EMPTY: ScenarioDrawing = { counts: [], invalidation: null, zones: [], levels: [] }
 
 /** A count's points in pane pixels (NaN where off the scales); index 0 is the start. */
 interface Geometry {
   count: CountDraw
   xs: Float64Array
   ys: Float64Array
-  pills: Pill[]
 }
 
 const SAME_END = (a: LiveEnd | undefined, b: LiveEnd | undefined) =>
   a === b || (a !== undefined && b !== undefined && a.time === b.time && a.price === b.price)
 
 /**
- * The wave counts on the price pane (#21): a polyline per count, pills on the highlighted one, a
- * dashed invalidation line with its % tag. Target bands are drawn by ZonePrimitive. Coordinates are
- * computed in updateAllViews (every pan and zoom); `draw` allocates nothing.
+ * The wave counts on the price pane (#21): a polyline per count. Their names, wave numbers and the
+ * invalidation line are the label layout's; target bands are drawn by ZonePrimitive. Coordinates
+ * are computed in updateAllViews (every pan and zoom); `draw` allocates nothing.
  */
 /**
  * Times `fn` as a User Timing measure when `window.__scenarioPerf` is set (the perf story does),
@@ -70,17 +54,9 @@ function measured(name: string, fn: () => void) {
 export class WavePrimitive implements ISeriesPrimitive {
   private drawing: ScenarioDrawing = EMPTY
   private ends: ReadonlyMap<string, LiveEnd> = new Map()
-  private reference: number | null = null
-  private pctText: string | null = null
   private colors: ChartColors | null = null
   private param: SeriesAttachedParameter<Time, SeriesType> | null = null
   private geometry: Geometry[] = []
-  private invY = NaN
-  private invX = NaN
-  private paneWidth = 0
-  private readonly widths = new Map<string, number>()
-  private measurer: CanvasRenderingContext2D | null | undefined
-  private stopFonts: (() => void) | undefined
 
   private readonly opts: WavePrimitiveOptions
 
@@ -97,9 +73,7 @@ export class WavePrimitive implements ISeriesPrimitive {
       count,
       xs: new Float64Array(count.points.length + 1),
       ys: new Float64Array(count.points.length + 1),
-      pills: [],
     }))
-    this.recomputePct()
     this.param?.requestUpdate()
   }
 
@@ -111,60 +85,25 @@ export class WavePrimitive implements ISeriesPrimitive {
     this.param?.requestUpdate()
   }
 
-  /** The price the invalidation distance is measured from (the last close). */
-  setReference(price: number | null) {
-    this.reference = price
-    if (this.recomputePct()) this.param?.requestUpdate()
-  }
-
-  private recomputePct(): boolean {
-    const inv = this.drawing.invalidation
-    const text =
-      inv && this.reference !== null && this.reference !== 0
-        ? formatPct(pctFrom(inv.price, this.reference))
-        : null
-    if (text === this.pctText) return false
-    this.pctText = text
-    return true
+  /** Where a count's wave in progress ends now, if that is beyond its stored end. */
+  liveEnd(countId: string): LiveEnd | undefined {
+    return this.ends.get(countId)
   }
 
   applyColors(colors: ChartColors) {
     this.colors = colors
-    this.widths.clear()
     this.param?.requestUpdate()
   }
 
   attached(param: SeriesAttachedParameter<Time, SeriesType>) {
     this.param = param
-    this.stopFonts = onFontsLoaded(() => {
-      this.widths.clear()
-      this.param?.requestUpdate()
-    })
   }
 
   detached() {
-    this.stopFonts?.()
     this.param = null
-    for (const g of this.geometry) g.pills = []
   }
 
   // ---- coordinates -----------------------------------------------------------------------------
-
-  private textWidth(label: string): number {
-    const known = this.widths.get(label)
-    if (known !== undefined) return known
-    if (this.measurer === undefined) {
-      this.measurer =
-        typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
-    }
-    let w = label.length * 7.5
-    if (this.measurer) {
-      this.measurer.font = `12px ${CHART_FONT}`
-      w = this.measurer.measureText(label).width
-    }
-    this.widths.set(label, w)
-    return w
-  }
 
   updateAllViews() {
     measured('scenario:updateAllViews', () => this.layout())
@@ -175,7 +114,6 @@ export class WavePrimitive implements ISeriesPrimitive {
     if (!param) return
     const time = param.chart.timeScale()
     const series = param.series
-    this.paneWidth = time.width()
     const toX = (t: number) => {
       const logical = this.opts.timeToLogical(t)
       if (logical === null) return NaN
@@ -185,46 +123,15 @@ export class WavePrimitive implements ISeriesPrimitive {
 
     for (const g of this.geometry) {
       const { count, xs, ys } = g
-      const last = count.points.length - 1
       xs[0] = toX(count.start.time)
       ys[0] = toY(count.start.price)
-      for (let i = 0; i <= last; i++) {
+      for (let i = 0; i < count.points.length; i++) {
         const p = count.points[i]!
         const end = i === count.live ? this.ends.get(count.id) : undefined
         xs[i + 1] = toX(end ? end.time : p.time)
         ys[i + 1] = toY(end ? end.price : p.price)
       }
-      g.pills.length = 0
-      if (!count.highlighted) continue
-      // De-clutter from the newest pill backwards: a pill that overlaps one already placed is
-      // left out, the newest always stays.
-      for (let i = last; i >= 0; i--) {
-        const x = xs[i + 1]!
-        const y = ys[i + 1]!
-        if (Number.isNaN(x) || Number.isNaN(y)) continue
-        const p = count.points[i]!
-        const w = this.textWidth(p.label) + PILL_PAD * 2
-        const top = p.side === 'above' ? y - PILL_GAP - PILL_HEIGHT : y + PILL_GAP
-        const left = x - w / 2
-        let clash = false
-        for (const q of g.pills) {
-          if (
-            left < q.x + q.w &&
-            left + w > q.x &&
-            top < q.y + PILL_HEIGHT &&
-            top + PILL_HEIGHT > q.y
-          ) {
-            clash = true
-            break
-          }
-        }
-        if (!clash) g.pills.push({ id: p.id, label: p.label, x: left, y: top, w, hollow: p.hollow })
-      }
     }
-
-    const inv = this.drawing.invalidation
-    this.invY = inv ? toY(inv.price) : NaN
-    this.invX = inv ? toX(inv.from) : NaN
   }
 
   // ---- drawing ---------------------------------------------------------------------------------
@@ -235,7 +142,7 @@ export class WavePrimitive implements ISeriesPrimitive {
         const colors = this.colors
         if (!colors) return
         target.useBitmapCoordinateSpace(
-          ({ context: c, horizontalPixelRatio: h, verticalPixelRatio: v, bitmapSize }) => {
+          ({ context: c, horizontalPixelRatio: h, verticalPixelRatio: v }) => {
             c.lineJoin = 'round'
             for (const g of this.geometry) {
               const { count, xs, ys } = g
@@ -300,88 +207,25 @@ export class WavePrimitive implements ISeriesPrimitive {
                 }
               }
             }
-            if (Number.isNaN(this.invY)) return
-            c.strokeStyle = colors.tone('invalidation')
-            c.lineWidth = Math.max(1, 1.5 * h)
-            c.setLineDash([6 * h, 4 * h])
-            c.beginPath()
-            const from = Number.isNaN(this.invX) ? 0 : Math.max(0, this.invX * h)
-            c.moveTo(from, this.invY * v)
-            c.lineTo(bitmapSize.width, this.invY * v)
-            c.stroke()
-            c.setLineDash([])
           },
         )
       }),
   }
 
+  /** A dot where the highlighted count starts. */
   private readonly topRenderer: IPrimitivePaneRenderer = {
     draw: (target: DrawTarget) =>
       measured('scenario:draw', () => {
         const colors = this.colors
         if (!colors) return
-        target.useMediaCoordinateSpace(({ context: c, mediaSize }) => {
-          c.textBaseline = 'middle'
-          c.textAlign = 'center'
-          for (const g of this.geometry) {
-            const { count, xs, ys } = g
-            const last = xs.length - 1
-            if (!count.highlighted) {
-              if (count.rank === null || Number.isNaN(xs[last]! + ys[last]!)) continue
-              c.font = `11px ${CHART_FONT}`
-              c.textAlign = 'left'
-              // Full tone with a background halo: the digit is the ghost's only non-colour cue and
-              // must pass text contrast; only its line is faded.
-              const digit = String(count.rank)
-              c.lineJoin = 'round'
-              c.lineWidth = 3
-              c.strokeStyle = colors.background
-              c.strokeText(digit, xs[last]! + 6, ys[last]!)
-              c.fillStyle = colors.tone(count.tone)
-              c.fillText(digit, xs[last]! + 6, ys[last]!)
-              c.textAlign = 'center'
-              continue
-            }
-            if (!Number.isNaN(xs[0]! + ys[0]!)) {
-              c.fillStyle = colors.tone(count.tone)
-              c.beginPath()
-              c.arc(xs[0]!, ys[0]!, 2, 0, Math.PI * 2)
-              c.fill()
-            }
-            c.font = `12px ${CHART_FONT}`
-            const tone = colors.tone(count.tone)
-            for (const pill of g.pills) {
-              c.beginPath()
-              c.roundRect(pill.x, pill.y, pill.w, PILL_HEIGHT, PILL_HEIGHT / 2)
-              if (pill.hollow) {
-                c.fillStyle = colors.background
-                c.fill()
-                c.strokeStyle = tone
-                c.lineWidth = 1.5
-                c.stroke()
-                c.fillStyle = tone
-              } else {
-                c.fillStyle = tone
-                c.fill()
-                c.fillStyle = colors.background
-              }
-              c.fillText(pill.label, pill.x + pill.w / 2, pill.y + PILL_HEIGHT / 2 + 0.5)
-            }
+        target.useMediaCoordinateSpace(({ context: c }) => {
+          for (const { count, xs, ys } of this.geometry) {
+            if (!count.highlighted || Number.isNaN(xs[0]! + ys[0]!)) continue
+            c.fillStyle = colors.tone(count.tone)
+            c.beginPath()
+            c.arc(xs[0]!, ys[0]!, 2, 0, Math.PI * 2)
+            c.fill()
           }
-          const text = this.pctText
-          if (text && !Number.isNaN(this.invY)) {
-            c.font = `11px ${CHART_FONT}`
-            const w = c.measureText(text).width + 8
-            const x = mediaSize.width - 6
-            c.fillStyle = colors.background
-            c.globalAlpha = 0.85
-            c.fillRect(x - w, this.invY - 17, w, 15)
-            c.globalAlpha = 1
-            c.textAlign = 'right'
-            c.fillStyle = colors.tone('invalidation')
-            c.fillText(text, x - 4, this.invY - 9.5)
-          }
-          c.textAlign = 'start'
         })
       }),
   }
@@ -396,76 +240,24 @@ export class WavePrimitive implements ISeriesPrimitive {
 
   // ---- hit testing -----------------------------------------------------------------------------
 
-  /** The library passes no reach; a finger does, and gets the nearest shape and its distance. */
-  hitTest(x: number, y: number, finger?: number) {
-    if (finger !== undefined) return this.touchHit(x, y, finger)
-    for (let g = this.geometry.length - 1; g >= 0; g--) {
-      for (const pill of this.geometry[g]!.pills) {
-        if (x >= pill.x && x <= pill.x + pill.w && y >= pill.y && y <= pill.y + PILL_HEIGHT) {
-          return {
-            externalId: pill.id,
-            zOrder: 'top' as const,
-            cursorStyle: 'pointer',
-            hitTestPriority: 2,
-          }
-        }
-      }
-    }
-    const inv = this.drawing.invalidation
-    if (inv && !Number.isNaN(this.invY) && Math.abs(y - this.invY) <= HIT) {
-      const left = Number.isNaN(this.invX) ? 0 : this.invX
-      if (x >= left && x <= this.paneWidth) {
-        return {
-          externalId: inv.id,
-          zOrder: 'normal' as const,
-          cursorStyle: 'pointer',
-          hitTestPriority: 1,
-        }
-      }
-    }
+  /** The library passes no reach; a finger does, and gets the nearest line and its distance. */
+  hitTest(x: number, y: number, finger?: number): TouchHit | null {
+    const reach = finger ?? HIT
+    const hits: TouchHit[] = []
+    // Back to front, so that of equals the one drawn last wins.
     for (let g = this.geometry.length - 1; g >= 0; g--) {
       const { count, xs, ys } = this.geometry[g]!
       for (let i = 1; i < xs.length; i++) {
-        if (distanceToSegment(x, y, xs[i - 1]!, ys[i - 1]!, xs[i]!, ys[i]!) <= HIT) {
-          return {
-            externalId: `scn|${count.id}|line`,
-            zOrder: 'normal' as const,
-            cursorStyle: 'pointer',
-            hitTestPriority: 1,
-          }
-        }
+        const distance = distanceToSegment(x, y, xs[i - 1]!, ys[i - 1]!, xs[i]!, ys[i]!)
+        if (distance > reach) continue
+        hits.push({
+          externalId: `scn|${count.id}|line`,
+          zOrder: 'normal',
+          cursorStyle: 'pointer',
+          hitTestPriority: 1,
+          distance,
+        })
       }
-    }
-    return null
-  }
-
-  private touchHit(x: number, y: number, reach: number): TouchHit | null {
-    const hits: TouchHit[] = []
-    const add = (id: string, pill: boolean, distance: number) => {
-      if (distance > reach) return
-      hits.push({
-        externalId: id,
-        zOrder: pill ? 'top' : 'normal',
-        cursorStyle: 'pointer',
-        hitTestPriority: pill ? 2 : 1,
-        distance,
-      })
-    }
-    // Back to front, so that of equals the one drawn last wins, as under a mouse.
-    for (let g = this.geometry.length - 1; g >= 0; g--) {
-      const { count, pills, xs, ys } = this.geometry[g]!
-      for (const p of pills) {
-        add(p.id, true, rectDistance(x, y, p.x, p.y, p.x + p.w, p.y + PILL_HEIGHT))
-      }
-      for (let i = 1; i < xs.length; i++) {
-        const off = distanceToSegment(x, y, xs[i - 1]!, ys[i - 1]!, xs[i]!, ys[i]!)
-        add(`scn|${count.id}|line`, false, off)
-      }
-    }
-    const inv = this.drawing.invalidation
-    if (inv && !Number.isNaN(this.invY)) {
-      const left = Number.isNaN(this.invX) ? 0 : this.invX
-      add(inv.id, false, rectDistance(x, y, left, this.invY, this.paneWidth, this.invY))
     }
     return nearest(hits)
   }

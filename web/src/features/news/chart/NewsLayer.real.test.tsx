@@ -1,15 +1,18 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ABOVE_RELEASES } from '@/features/chart/overlays/bottomBand'
 import { ChartContext } from '@/features/chart/overlays/context'
+import { SPOT_HEIGHT } from '@/features/chart/overlays/labels/layout'
 import { NewsLayer } from '@/features/news/chart/NewsLayer'
-import { NewsPrimitive } from '@/features/news/chart/NewsPrimitive'
+import { groupId, NewsPrimitive } from '@/features/news/chart/NewsPrimitive'
 import type { Timeframe } from '@/lib/contract'
 import type { MarksTimeframe, NewsMarks } from '@/lib/news'
 import { fixtureBars } from '@/test/candles'
 import { resetStores } from '@/test/fixtures'
 import { AS_OF, mark, newsMarks, seedNewsMarks } from '@/test/newsFixtures'
 import { Providers } from '@/test/Providers'
+import type { Logical } from 'lightweight-charts'
 import { realChart, stubCanvas } from '@/test/realChart'
 
 let cleanup = () => {}
@@ -63,10 +66,18 @@ function mount(tf: Timeframe = '1h', data: NewsMarks = newsMarks()) {
   }
   const primitive = () =>
     attach.mock.calls.map((c) => c[0]).find((p) => p instanceof NewsPrimitive)!
-  /** The newest glyph's middle. */
+  /** The newest mark's middle. */
   const newest = () => {
-    const glyph = primitive().inView().at(-1)!
-    return { x: glyph.x, y: 600 - 27 - 7 }
+    const group = primitive().inView().at(-1)!
+    // The label layer is drawn by the library, so its hit is given here.
+    const x = chart.controller.logicalToX(group.bar as Logical)!
+    const y = 600 - ABOVE_RELEASES - SPOT_HEIGHT / 2
+    vi.spyOn(chart.controller.labels, 'hitTest').mockImplementation((px, py) =>
+      Math.hypot(px - x, py - y) < 16
+        ? { externalId: groupId(group), zOrder: 'top', hitTestPriority: 1, distance: 0 }
+        : null,
+    )
+    return { x, y }
   }
   return { chart, set, frame, click, primitive, newest }
 }
@@ -89,7 +100,7 @@ describe('NewsLayer', () => {
     click('mouse', newest(), 'news:8')
     expect(card()).toHaveTextContent('Example Chain fund draws fresh money')
     expect(card()).toHaveTextContent('Edit seen')
-    expect(card()).not.toHaveTextContent('Example statement on rates')
+    expect(card()).toHaveTextContent('News marks start ')
     click('mouse', { x: 5, y: 5 }, 'gap:3')
     expect(card()).toBeNull()
   })

@@ -1,4 +1,6 @@
-import type { PriceTag, Tone } from '@/features/chart/overlays/types'
+import type { LevelLabel } from '@/features/chart/overlays/labels/types'
+import type { Tone } from '@/features/chart/overlays/types'
+import { planLabel } from '@/features/help/terms'
 import { priceRange } from '@/features/plans/format'
 import { lineView } from '@/features/plans/line'
 import { formatBasis } from '@/features/scenarios/notation'
@@ -42,7 +44,6 @@ export interface PlanLine {
   tone: Tone
   dash: readonly number[]
   width: number
-  label: string
   /** A line that is not level: a moving entry. The last price holds to the drawing's end. */
   path?: readonly PathPoint[]
 }
@@ -54,7 +55,6 @@ export interface PlanBand {
   high: number
   tone: Tone
   alpha: number
-  label: string | null
 }
 
 export interface PlanDrawing {
@@ -65,7 +65,8 @@ export interface PlanDrawing {
   /** B, D and the first level: where a moving entry's line comes from. Not hoverable. */
   guide: readonly PathPoint[] | null
   bands: PlanBand[]
-  tags: PriceTag[]
+  /** The names of the levels, for the label layout; the lines and bands are drawn here. */
+  levels: LevelLabel[]
   /** Entry, stop and first target; not the liquidation or later targets. */
   autoscale: { min: number; max: number }
   /** Spot equivalents. */
@@ -117,7 +118,6 @@ function guidePath(plan: Plan, series: PlanSeries): PathPoint[] | null {
 export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
   const l = levels(plan, series)
   const approximate = series === 'spot'
-  const about = (label: string) => (approximate ? `${label} ≈` : label)
   const side: Tone = plan.side === 'long' ? 'bull' : 'bear'
   const id = (part: string) => `plan:${plan.id}:${part}`
 
@@ -129,7 +129,6 @@ export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
       tone: side,
       dash: [],
       width: 1.5,
-      label: about('Entry'),
       path: entryPath(plan, series),
     },
     {
@@ -139,7 +138,6 @@ export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
       tone: 'invalidation',
       dash: [6, 4],
       width: 1.5,
-      label: about('Stop'),
     },
     {
       id: id('liq'),
@@ -148,7 +146,6 @@ export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
       tone: 'invalidation',
       dash: [2, 3],
       width: 1,
-      label: 'Liq ≈',
     },
   ]
   const bands: PlanBand[] = []
@@ -160,11 +157,9 @@ export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
       high: l.zone[1],
       tone: side,
       alpha: 0.1,
-      label: null,
     })
   }
   l.targets.forEach(([low, high], i) => {
-    const rr = plan.targets[i]!.reward_to_risk.toFixed(1)
     bands.push({
       id: id(`t${i + 1}`),
       kind: 'target',
@@ -172,26 +167,49 @@ export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
       high,
       tone: 'target',
       alpha: 0.12,
-      label: about(`T${i + 1} · ${rr}R`),
     })
   })
 
   const first = l.targets[0]
-  const tags: PriceTag[] = [
-    { id: 'plan-entry', price: l.entry, tone: side, label: about('Entry'), priority: 10 },
-    { id: 'plan-stop', price: l.stop, tone: 'invalidation', label: about('Stop'), priority: 10 },
-  ]
-  if (first) {
-    const near = plan.side === 'long' ? first[0] : first[1]
-    tags.push({ id: 'plan-t1', price: near, tone: 'target', label: about('T1'), priority: 10 })
-  }
-  tags.push({
-    id: 'plan-liq',
-    price: l.liq,
-    tone: 'invalidation',
-    label: about('Liq'),
-    priority: 10,
+  const level = (
+    part: string,
+    price: number,
+    tone: Tone,
+    rank: number,
+    text: string,
+    short = text,
+  ): LevelLabel => ({
+    id: id(part),
+    kind: 'plan',
+    price,
+    text,
+    short,
+    tone,
+    rank,
+    // Of a plan only the stop must stay; the rest gives way to the price and the invalid level.
+    keep: part === 'stop',
+    group: `plan:${plan.id}`,
   })
+  const names = [
+    level('entry', l.entry, side, 7, planLabel('entry', approximate)),
+    level('stop', l.stop, 'invalidation', 6, planLabel('stop', approximate)),
+    // The exchange's price, estimated: ≈ on either series.
+    level(
+      'liq',
+      l.liq,
+      'invalidation',
+      8,
+      planLabel('liquidation', true),
+      planLabel('liquidation', true, true),
+    ),
+    // At the edge of the area the price gets to first.
+    ...l.targets.map(([low, high], i) => {
+      const name = planLabel(i + 1, approximate)
+      const rr = plan.targets[i]!.reward_to_risk.toFixed(1)
+      const near = plan.side === 'long' ? low : high
+      return level(`t${i + 1}`, near, 'target', 9, `${name}, ${rr}R`, name)
+    }),
+  ]
 
   const path = lines[0]!.path?.map((point) => point.price) ?? []
   const inView = [l.entry, l.stop, ...(l.zone ?? []), ...(first ?? []), ...path]
@@ -202,7 +220,7 @@ export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
     lines,
     guide: guidePath(plan, series),
     bands,
-    tags,
+    levels: names,
     autoscale: { min: Math.min(...inView), max: Math.max(...inView) },
     approximate,
   }

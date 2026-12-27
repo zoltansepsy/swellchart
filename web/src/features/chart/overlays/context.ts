@@ -5,7 +5,7 @@ import type { StoreApi } from 'zustand/vanilla'
 import type { ChartColors } from '@/features/chart/colors'
 import type { ChartState } from '@/features/chart/chartStore'
 import type { ChartController } from '@/features/chart/controller'
-import type { PriceTagLayer } from '@/features/chart/overlays/priceTags'
+import type { MarkSource } from '@/features/chart/overlays/marks'
 import type { Registry } from '@/features/chart/overlays/registry'
 import type { ReadoutEntry } from '@/features/chart/overlays/types'
 import type { Timeframe } from '@/lib/contract'
@@ -22,7 +22,8 @@ export interface ChartContextValue {
   /** Keyed by `slot:owner`; the readout shows the nearest level of each slot. */
   readoutSlots: Registry<string, ReadoutEntry>
   summaryLines: Registry<string, string>
-  tags: PriceTagLayer
+  /** What each layer says about its marks (`marks.ts`). */
+  marks: Registry<string, MarkSource>
   /** The x coordinate of a time, or null when it is off the scale. */
   timeToX(time: UTCTimestamp): number | null
 }

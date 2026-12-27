@@ -1,8 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { act, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { accountKeys } from '@/features/account/queries'
+import { ChartMarks } from '@/features/chart/overlays/ChartMarks'
 import { ChartContext } from '@/features/chart/overlays/context'
 import type { Instrument } from '@/lib/market'
 import { useUi } from '@/stores/ui'
@@ -10,9 +11,9 @@ import { ago, connected, notConnected, position, seedAccount } from '@/test/acco
 import { fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
+import { setViewport } from '@/test/media'
 import { realChart, stubCanvas } from '@/test/realChart'
 import { PositionLayer } from './PositionLayer'
-import { PositionPrimitive } from './PositionPrimitive'
 
 const PERP = instruments.find((i) => i.key === 'BTCUSDT@bybit-perp')!
 const SPOT = instruments.find((i) => i.key === 'BTCUSDT@binance-spot')!
@@ -21,6 +22,10 @@ const ES = instruments.find((i) => i.key === 'ES@cme-continuous')!
 const bars = fixtureBars({ count: 300, tf: '1h' })
 
 let cleanup = () => {}
+// The card loads with the first mark asked about: here before the tests ask.
+beforeAll(async () => {
+  await import('@/features/chart/overlays/ChartHint')
+})
 beforeEach(() => {
   resetStores()
   stubCanvas()
@@ -41,8 +46,7 @@ function mount(instrument: Instrument = PERP, seed: Parameters<typeof seedAccoun
   vi.spyOn(chart.controller.chart, 'unsubscribeClick').mockImplementation(
     (h) => void clicks.delete(h as never),
   )
-  const drawn = vi.spyOn(PositionPrimitive.prototype, 'setDrawing')
-  const attach = vi.spyOn(chart.controller.candles, 'attachPrimitive')
+  const drawn = vi.spyOn(chart.controller.labels, 'setLevels')
   let client!: QueryClient
   const view = render(
     <Providers
@@ -53,6 +57,7 @@ function mount(instrument: Instrument = PERP, seed: Parameters<typeof seedAccoun
     >
       <ChartContext value={chart.context}>
         <PositionLayer instrument={instrument} />
+        <ChartMarks />
       </ChartContext>
     </Providers>,
   )
@@ -65,10 +70,9 @@ function mount(instrument: Instrument = PERP, seed: Parameters<typeof seedAccoun
   return {
     client,
     drawn,
-    attach,
     chart,
-    labels: () => drawn.mock.lastCall?.[0]?.lines.map((l) => l.label) ?? [],
-    tones: () => new Set(drawn.mock.lastCall?.[0]?.lines.map((l) => l.tone)),
+    labels: () => drawn.mock.lastCall?.[1].map((l) => l.text) ?? [],
+    tones: () => new Set(drawn.mock.lastCall?.[1].map((l) => l.tone)),
     click: (id: string | undefined) => clickAt({ x: 100, y: 50 }, id),
     clickAt,
   }
@@ -80,7 +84,7 @@ describe('PositionLayer', () => {
   it('draws the position on its perpetual', async () => {
     const m = mount(PERP, held())
     await act(async () => {})
-    expect(m.labels()[0]).toBe('Bybit long 0.12 BTC')
+    expect(m.labels()[0]).toBe('Your entry, long 0.12 BTC')
     expect(m.chart.context.summaryLines.getSnapshot().get('positions')).toContain(
       'Bybit position: long',
     )
@@ -160,9 +164,9 @@ describe('PositionLayer', () => {
     const m = mount(PERP, held())
     await act(async () => {})
     m.click('pos:BTCUSDT:0:stop0')
-    expect(screen.getByTestId('position-card')).toHaveTextContent('Bybit position · Stop')
+    expect(await screen.findByTestId('chart-hint')).toHaveTextContent('Bybit position · Stop')
     m.click(undefined)
-    expect(screen.queryByTestId('position-card')).toBeNull()
+    expect(screen.queryByTestId('chart-hint')).toBeNull()
   })
 
   /** A click on the drawn stop's line, 2 px off, after a press by that kind of pointer. */
@@ -172,16 +176,14 @@ describe('PositionLayer', () => {
       held({ exits: [{ kind: 'stop', price: 98_000, qty: null, source: 'position' }] }),
     )
     await act(async () => {})
-    const primitive = m.attach.mock.calls
-      .map((c) => c[0])
-      .find((p) => p instanceof PositionPrimitive)!
-    primitive.updateAllViews!()
+    m.chart.context.controller.labels.updateAllViews()
     const y = m.chart.context.controller.candles.priceToCoordinate(98_000)!
     const press = new MouseEvent('pointerdown', { bubbles: true })
     Object.defineProperty(press, 'pointerType', { value: pointerType })
     act(() => void m.chart.context.controller.chart.chartElement().dispatchEvent(press))
     m.clickAt({ x: 100, y: y + away }, hovered)
-    return screen.queryByTestId('position-card')
+    await act(async () => {})
+    return screen.queryByTestId('chart-hint')
   }
 
   it("opens no card for a mouse click on another overlay's line beside the stop", async () => {
@@ -206,13 +208,25 @@ describe('PositionLayer', () => {
         element.dispatchEvent(e)
       })
     m.click('pos:BTCUSDT:0:stop0')
+    await screen.findByTestId('chart-hint')
     pointer('pointerdown', 100)
     pointer('pointermove', 103)
-    expect(screen.getByTestId('position-card')).toBeInTheDocument()
+    expect(screen.getByTestId('chart-hint')).toBeInTheDocument()
     pointer('pointermove', 140)
-    expect(screen.queryByTestId('position-card')).toBeNull()
+    expect(screen.queryByTestId('chart-hint')).toBeNull()
     m.click('pos:BTCUSDT:0:stop0')
     act(() => void element.dispatchEvent(new WheelEvent('wheel', { bubbles: true })))
-    expect(screen.queryByTestId('position-card')).toBeNull()
+    expect(screen.queryByTestId('chart-hint')).toBeNull()
+  })
+
+  it('shows every warning in the short card on a phone', async () => {
+    setViewport({ width: 360, height: 780, coarse: true })
+    const m = mount(PERP, { positions: [position({ exits: [] })] })
+    await act(async () => {})
+    m.click('pos:BTCUSDT:0:entry0')
+    const hint = await screen.findByTestId('chart-hint')
+    expect(hint).toHaveTextContent('No stop on this position.')
+    expect(hint).toHaveTextContent('Details')
+    setViewport({ width: 1280, height: 800, coarse: false })
   })
 })

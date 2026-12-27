@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 
-import { CLICK_ORDER, useClickTarget, type TouchHit } from '@/features/chart/clickTarget'
-import { ABOVE_RELEASES, NEWS_SIZE } from '@/features/chart/overlays/bottomBand'
+import { CLICK_ORDER, useClickTarget } from '@/features/chart/clickTarget'
+import { ABOVE_RELEASES } from '@/features/chart/overlays/bottomBand'
 import {
   useChart,
   useCloseOnPan,
   useSeriesPrimitive,
   useSummaryLine,
 } from '@/features/chart/overlays/hooks'
+import { SPOT_HEIGHT } from '@/features/chart/overlays/labels/layout'
+import { useMarks, type MarkSource } from '@/features/chart/overlays/marks'
 import { useNewsMarks } from '@/features/news/api'
 import { NewsCard } from '@/features/news/chart/NewsCard'
 import { newsSummary } from '@/features/news/chart/newsMarks'
-import { NewsPrimitive } from '@/features/news/chart/NewsPrimitive'
+import { groupId, NewsPrimitive } from '@/features/news/chart/NewsPrimitive'
+import { newsName, newsSpots } from '@/features/news/chart/spots'
 import type { MarksTimeframe } from '@/lib/news'
+import type { Logical } from 'lightweight-charts'
 
 const CARD_WIDTH = 288
 /** Keys that move the chart, and so the mark from under its card. */
@@ -33,9 +37,21 @@ function NewsOverlay({ timeframe }: { timeframe: MarksTimeframe }) {
     useMemo(() => new NewsPrimitive(controller, timeframe), [controller, timeframe]),
   )
   useEffect(() => {
-    const since = data?.since ? Date.parse(data.since) / 1000 : null
-    primitive.setMarks(data?.marks ?? [], since)
-  }, [primitive, data])
+    const stop = primitive.listen((groups) =>
+      controller.labels.setSpots(
+        'news',
+        newsSpots(groups, {
+          x: (bar) => controller.logicalToX(bar as Logical),
+          size: () => chart.paneSize(0),
+        }),
+      ),
+    )
+    primitive.setMarks(data?.marks ?? [])
+    return () => {
+      stop()
+      controller.labels.setSpots('news', [])
+    }
+  }, [primitive, data, controller, chart])
   useSummaryLine('news', data ? newsSummary(data) : null)
 
   const [open, setOpen] = useState<Open | null>(null)
@@ -52,7 +68,7 @@ function NewsOverlay({ timeframe }: { timeframe: MarksTimeframe }) {
     const box = chart.chartElement()
     const width = Math.min(CARD_WIDTH, box.clientWidth - 16)
     const height = chart.paneSize(0).height
-    const above = ABOVE_RELEASES + NEWS_SIZE + 4
+    const above = ABOVE_RELEASES + SPOT_HEIGHT + 4
     return {
       width,
       left: Math.max(8, Math.min(x - width / 2, box.clientWidth - width - 8)),
@@ -61,9 +77,30 @@ function NewsOverlay({ timeframe }: { timeframe: MarksTimeframe }) {
     }
   }
 
+  const source = useMemo<MarkSource>(
+    () => ({
+      group: 'Other',
+      // Its own card, with the headlines, opens instead of the chart's.
+      ownCard: true,
+      card: (id) => {
+        const marks = primitive.marksAt(id)
+        return marks && { name: newsName(marks.length), term: 'news-mark', lines: [] }
+      },
+      list: () => primitive.inView().map((g) => ({ id: groupId(g), price: null })),
+      select: (id) => {
+        const marks = primitive.marksAt(id)
+        if (marks) setOpen({ ids: marks.map((m) => m.id), style: place(0), keyboard: true })
+      },
+    }),
+    // `place` only reads the chart.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [primitive],
+  )
+  useMarks('news', source)
+
   useClickTarget({
     order: CLICK_ORDER.news,
-    touchHit: (x, y, reach) => primitive.hitTest(x, y, reach) as TouchHit | null,
+    touchHit: (x, y, reach) => controller.labels.hitTest(x, y, 'news', reach),
     onClick: (id, point) => {
       const marks = id && point ? primitive.marksAt(id) : null
       setOpen(
@@ -126,6 +163,7 @@ function NewsOverlay({ timeframe }: { timeframe: MarksTimeframe }) {
           marks={shown}
           asOf={data.as_of}
           officialOnly={data.official_only}
+          since={data.since}
           style={open.style}
           focus={open.keyboard}
           onClose={close}

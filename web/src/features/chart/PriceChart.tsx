@@ -15,7 +15,9 @@ import { createChartStore, type ChartState } from '@/features/chart/chartStore'
 import { readChartColors, useTokenVersion } from '@/features/chart/colors'
 import { ChartController } from '@/features/chart/controller'
 import { chartKeyAction } from '@/features/chart/keyboard'
+import { ChartMarks } from '@/features/chart/overlays/ChartMarks'
 import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
+import { PriceLevel } from '@/features/chart/overlays/PriceLevel'
 import { useRegistry } from '@/features/chart/overlays/hooks'
 import { chartSummary } from '@/features/chart/summary'
 import type { CandlesState } from '@/features/chart/useCandles'
@@ -28,6 +30,8 @@ export interface PriceChartProps {
   name: string
   decimals: number
   tickSize: number
+  /** What the volume counts, named in its pane's title. */
+  volumeUnit?: string
   timeframe: Timeframe
   candles: Pick<CandlesState, 'key' | 'history' | 'recent' | 'hasOlder' | 'loadOlder' | 'status'>
   live: LiveTailStore
@@ -36,6 +40,8 @@ export interface PriceChartProps {
   liveLabel: string
   /** A logarithmic price scale. */
   logScale?: boolean
+  /** A side chart of the grid: boxes on the axis and wave numbers only, no names. */
+  quiet?: boolean
   /** Overlays and the legend: rendered once the chart exists. */
   children?: ReactNode
 }
@@ -49,12 +55,14 @@ export function PriceChart({
   name,
   decimals,
   tickSize,
+  volumeUnit,
   timeframe,
   candles,
   live,
   panes,
   liveLabel,
   logScale = false,
+  quiet = false,
   children,
 }: PriceChartProps) {
   const host = useRef<HTMLDivElement>(null)
@@ -67,7 +75,7 @@ export function PriceChart({
 
   // The latest callbacks and first-render values, read once at mount.
   const loadOlder = useRef(candles.loadOlder)
-  const initial = useRef({ decimals, tickSize, timeframe })
+  const initial = useRef({ decimals, tickSize, volumeUnit, timeframe })
   useEffect(() => {
     loadOlder.current = candles.loadOlder
   })
@@ -117,11 +125,12 @@ export function PriceChart({
   }, [controller, colors])
 
   useEffect(() => {
-    controller?.configure({ decimals, tickSize, timeframe })
-  }, [controller, decimals, tickSize, timeframe])
+    controller?.configure({ decimals, tickSize, volumeUnit, timeframe })
+  }, [controller, decimals, tickSize, volumeUnit, timeframe])
   useEffect(() => controller?.setHasOlder(candles.hasOlder), [controller, candles.hasOlder])
   useEffect(() => controller?.setPanes(panes), [controller, panes])
   useEffect(() => controller?.setLogScale(logScale), [controller, logScale])
+  useEffect(() => controller?.labels.setQuiet(quiet), [controller, quiet])
 
   useEffect(() => {
     if (!controller) return
@@ -155,7 +164,7 @@ export function PriceChart({
             store,
             readoutSlots: controller.readoutSlots,
             summaryLines: controller.summaryLines,
-            tags: controller.tags,
+            marks: controller.marks,
             timeToX: (time) => controller.timeToX(time),
           }
         : null,
@@ -197,7 +206,13 @@ export function PriceChart({
       <div aria-live="polite" className="sr-only">
         {announcement}
       </div>
-      {context && <ChartContext.Provider value={context}>{children}</ChartContext.Provider>}
+      {context && (
+        <ChartContext.Provider value={context}>
+          {children}
+          <PriceLevel />
+          <ChartMarks />
+        </ChartContext.Provider>
+      )}
     </div>
   )
 }

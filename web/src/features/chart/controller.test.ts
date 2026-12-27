@@ -401,6 +401,15 @@ describe('ChartController time mapping', () => {
     expect(controller.timeToLogical(t(119) + 2.5 * step)).toBeCloseTo(121.5)
   })
 
+  it('timeToLogical: works a time out again once a bar has come', () => {
+    const { controller } = setup()
+    const all = fixtureBars({ count: 120, tf: '1h' })
+    controller.setData('k', all.slice(20), [])
+    expect(controller.timeToLogical(all[30]!.time)).toBe(10)
+    controller.setData('k', all, [])
+    expect(controller.timeToLogical(all[30]!.time)).toBe(30)
+  })
+
   it('extremeSince: skips spikes and takes the earliest of equal extremes', () => {
     const { controller } = setup()
     const bars = history.map((b) => ({ ...b, high: 100, low: 90 }))

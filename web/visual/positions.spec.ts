@@ -16,6 +16,8 @@ interface Shot {
   viewports: ViewportName[]
   themes: Theme[]
   palette?: Palette
+  /** What the story opens by itself, waited for before the picture. */
+  shows?: 'dialog' | 'chart-hint'
 }
 
 const DESKTOP: ViewportName[] = ['desktop']
@@ -33,16 +35,32 @@ const SHOTS: Shot[] = [
   { story: 'chart-positions--hedge', viewports: DESKTOP, themes: DARK },
   { story: 'chart-positions--old', viewports: DESKTOP, themes: DARK },
   { story: 'chart-positions--other-market', viewports: DESKTOP, themes: DARK },
+  {
+    story: 'chart-positions--list',
+    viewports: ['desktop', 'phone'],
+    themes: DARK,
+    shows: 'dialog',
+  },
+  {
+    story: 'chart-positions--card',
+    viewports: ['desktop', 'phone'],
+    themes: DARK,
+    shows: 'chart-hint',
+  },
 ]
 
-for (const { story, viewports, themes, palette = 'standard' } of SHOTS) {
+for (const { story, viewports, themes, palette = 'standard', shows } of SHOTS) {
   for (const viewport of viewports) {
     for (const theme of themes) {
       test(`${story} at ${viewport}, ${theme}, ${palette}`, async ({ page }) => {
         await page.setViewportSize(VIEWPORTS[viewport])
         await openStory(page, story, { theme, palette })
         await settle(page)
-        await expect(page).toHaveScreenshot(shotName(story, viewport, theme, palette))
+        if (shows === 'dialog') await page.getByRole('dialog').waitFor()
+        if (shows === 'chart-hint') await page.getByTestId('chart-hint').waitFor()
+        await expect(page).toHaveScreenshot(shotName(story, viewport, theme, palette), {
+          animations: 'disabled',
+        })
       })
     }
   }
