@@ -21,30 +21,37 @@ MAX_LINK = 2000
 MAX_KEY = 200
 
 
-class _Text(HTMLParser):
-    """Keeps text only, a space for each tag, and nothing inside `script` and `style`."""
+_BLOCKS = frozenset({"br", "p", "div", "li", "blockquote"})
 
-    def __init__(self) -> None:
+
+class _Text(HTMLParser):
+    """Keeps text only, a space for each tag, and nothing inside `script` and `style`. With
+    `lines`, a tag that starts a new line stays one, and a quote block is marked with ">>"."""
+
+    def __init__(self, *, lines: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self._hidden = 0
+        self._lines = lines
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in ("script", "style"):
             self._hidden += 1
-        self.parts.append(" ")
+        self.parts.append("\n" if self._lines and tag in _BLOCKS else " ")
+        if self._lines and tag == "blockquote":
+            self.parts.append(">> ")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in ("script", "style") and self._hidden:
             self._hidden -= 1
-        self.parts.append(" ")
+        self.parts.append("\n" if self._lines and tag in _BLOCKS else " ")
 
     def handle_data(self, data: str) -> None:
         if not self._hidden:
             self.parts.append(data)
 
 
-def _printable(text: str, limit: int) -> str:
+def one_line(text: str, limit: int) -> str:
     """Line breaks and control characters become spaces; format, surrogate and private-use
     characters (zero width, text direction) go; whitespace collapses; a longer text is cut."""
     out = []
@@ -63,14 +70,28 @@ def cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def plain_text(raw: str, limit: int) -> str:
-    parser = _Text()
+def _decoded(raw: str, *, lines: bool) -> str:
+    parser = _Text(lines=lines)
     try:
         parser.feed(raw[:MAX_FIELD])
         parser.close()
     except (AssertionError, ValueError):  # the library gives up on some broken markup
         return ""
-    return _printable("".join(parser.parts), limit)
+    return "".join(parser.parts)
+
+
+def plain_text(raw: str, limit: int) -> str:
+    return one_line(_decoded(raw, lines=False), limit)
+
+
+def plain_lines(raw: str) -> str:
+    """The text with its line breaks, for what has to be found at the start of a line: entities
+    decoded once, without format characters and emoji variation selectors. Not yet safe to store:
+    pass it through `one_line`, not through `plain_text`, which would decode it again."""
+    text = "\n".join(_decoded(raw, lines=True).splitlines())
+    return "".join(
+        c for c in text if unicodedata.category(c) != "Cf" and not "\ufe00" <= c <= "\ufe0f"
+    )
 
 
 def safe_link(raw: str, host: str) -> str | None:
@@ -189,7 +210,7 @@ def clean_item(raw: RawItem, spec: SourceSpec) -> FeedItem | None:
     else:
         summary = cut(summary, MAX_SUMMARY)
     # An id is not markup: it is kept as written, so it does not change under us.
-    key = _printable(raw.key, MAX_FIELD) or link
+    key = one_line(raw.key, MAX_FIELD) or link
     if len(key) > MAX_KEY:
         key = "sha256:" + hashlib.sha256(key.encode()).hexdigest()
     return FeedItem(

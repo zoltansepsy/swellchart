@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -28,10 +28,11 @@ import polars as pl
 from swellchart.domain import NewsSource
 from swellchart.news.fetch import SourceProblem, read_feed
 from swellchart.news.job import usable_items
-from swellchart.news.model import Labels, Row
+from swellchart.news.model import Labels, Row, SourceState
 from swellchart.news.sources import FEEDS, SOURCES, SourceSpec, spec_of, trouble
 from swellchart.news.store import NewsStore, PostgresNewsStore
 from swellchart.news.topics import label
+from swellchart.news.tree.state import tree_state
 
 _TIME = pl.Datetime("us", "UTC")
 _SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
@@ -79,6 +80,13 @@ def add_news_parser(
     check = sub.add_parser("check", help="ask each source once (no database)")
     check.add_argument("keys", nargs="*", metavar="KEY")
     check.add_argument("--titles", action="store_true", help="print each title with its labels")
+    tree = sub.add_parser(
+        "tree-check", help="listen to Tree News and say what arrives (no database)"
+    )
+    tree.add_argument("--minutes", type=float, default=10.0)
+    tree.add_argument("--sample", type=Path, help="also write some raw messages to this file")
+    forget = sub.add_parser("tree-forget", help="delete everything stored from Tree News")
+    forget.add_argument("--yes", action="store_true", help="really delete")
     sub.add_parser("status", help="last read, newest headline and trouble per source")
     relabel = sub.add_parser("relabel", help="apply today's rules to the stored labels")
     relabel.add_argument("--dry-run", action="store_true", help="show the changes, write nothing")
@@ -103,6 +111,10 @@ def run_news(args: argparse.Namespace, deps: NewsCliDeps) -> int:
         return _check(deps, args)
     if args.news_command == "status":
         return _status(deps)
+    if args.news_command == "tree-check":
+        return _tree_check(args)
+    if args.news_command == "tree-forget":
+        return _tree_forget(deps, args.yes)
     if args.news_command == "relabel":
         return _relabel(deps, args.dry_run)
     return _export(deps, args)
@@ -136,6 +148,20 @@ def _check(deps: NewsCliDeps, args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def _tree_check(args: argparse.Namespace) -> int:
+    from swellchart.env import WorkerSecrets
+    from swellchart.news.tree.check import run_check  # websockets: only when asked
+
+    if not 0 < args.minutes <= 60:
+        return _usage("--minutes must be above 0 and at most 60")
+    sample: Path | None = None if args.sample is None else args.sample.expanduser()
+    if sample is not None and (sample.exists() or not sample.parent.is_dir()):
+        return _usage(f"{sample} exists already or has no directory")
+    secret = WorkerSecrets().tree_news_api_key
+    key = None if secret is None else secret.get_secret_value().strip() or None
+    return run_check(args.minutes, key=key, sample=sample)
+
+
 def _at(ts: datetime | None) -> str:
     return "never" if ts is None else f"{ts:%Y-%m-%d %H:%M}Z"
 
@@ -159,6 +185,30 @@ def _status(deps: NewsCliDeps) -> int:
         if state is not None and spec is not None:
             parts.append(f"next try {_at(state.next_try_at)}")
         print("; ".join(parts))
+    _tree_status(states, store.newest([NewsSource.TREE]).get(NewsSource.TREE), now)
+    return 0
+
+
+def _tree_status(
+    states: Mapping[NewsSource, SourceState], newest: datetime | None, now: datetime
+) -> None:
+    """Nothing while the connection never ran."""
+    if (state := states.get(NewsSource.TREE)) is None:
+        return
+    found, since = tree_state(state, newest, now)
+    parts = [f"tree: {found.value}" + ("" if since is None else f" since {_at(since)}")]
+    parts += [f"last heard {_at(state.read_at)}", f"newest item {_at(newest)}"]
+    if state.error is not None:
+        parts.append(f"{state.error_note} ({state.failures} in a row)")
+        parts.append(f"next try {_at(state.next_try_at)}")
+    print("; ".join(parts))
+
+
+def _tree_forget(deps: NewsCliDeps, yes: bool) -> int:
+    if not yes:
+        return _usage("tree-forget deletes every Tree News item for good: add --yes")
+    print(f"{deps.store().forget()} Tree News rows deleted, and its connection state")
+    print("While TREE_NEWS_ENABLED is on, the worker goes on storing new items.")
     return 0
 
 

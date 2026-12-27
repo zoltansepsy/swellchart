@@ -22,6 +22,34 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Ether comes after Bitcoin in the backfill order,** so a command without keys finishes Bitcoin even before
   the migration has run.
 
+## 2026-12-27 · Tree News: what is shown, and how the connection behaves (#140)
+
+- **Off until switched on** (`TREE_NEWS_ENABLED`), and the owner sees the account list first.
+- **A list of accounts, not a ranking:** official bodies, headline desks, exchanges, security researchers and crypto
+  reporters, firms and well-known people, each with a public reason. The owner wants to use what Tree delivers, so
+  outlets and well-known people are on it; the word lists keep their private remarks out. A security researcher's or reporter's hack with a sum counts as
+  crypto news, as on a crypto news site.
+- **Articles of every outlet are shown while the app is a closed beta** (the owner's decision); the sources' terms are
+  checked before it is opened to others. The items stay for signed-in members, with no public page and no export. An
+  item is named after the site of its link.
+- **A doubt about who wrote something holds it back.** A quoted post usually comes apart from the account's words;
+  where it does not, what follows a sign of a quote is cut off, and a marked quote with nothing to cut is not shown. A
+  notice or a government page without a checked link on a listed host is of unknown kind, except where Tree itself
+  says the origin (`Terminal`, `Bloomberg`, `Binance EN`, `usGov`): no poster sets that.
+- **The writer's own name is no subject.** An exchange that says its own name is not news of the market, so a listing
+  notice that names only the exchange is not shown.
+- **One refusal is not yet "not allowed".** The old and the new worker overlap in a deployment, and the server may turn
+  one of them away: a second try follows after a minute, and only a second refusal waits an hour.
+- **A repeat is measured against what was shown,** not against a held back copy: else an unknown account that posts
+  first would hide the listed one.
+- **An item without text** (a picture alone) is not stored; one without a safe address is stored without a link.
+- **Missed items are asked for after a break,** for the break alone and at most its last day, and never count as live.
+- **Held back items go after 30 days, whole:** an item with any version that was shown stays.
+- **Seen on the real feed:** without a key very little arrived. Three days of the list of recent items were then used
+  to check the rules: most repeats of one event carry Tree's mark, but not all, so a large story still shows several
+  times.
+- **What would change it:** what the first days of collecting show.
+
 ## 2026-12-27 · The total crypto market cap is sampled and kept (#142)
 
 - **Samples and a line, not candles:** the sources give a figure for a moment, not trades. What happened between two

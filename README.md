@@ -241,8 +241,9 @@ Until the migration `20261225000500_news.sql` is applied, the job logs an error 
 the endpoint fails; nothing else is affected. `test_news_store_pg.py` and `test_news_tree_pg.py` need `SWELLCHART_TEST_DATABASE_URL` and empty the
 news tables.
 
-`20261227000100_news_tree.sql` makes room for one more source, `tree` (Tree News, #140). Nothing is connected yet: lists
-without a source filter, chart marks, alerts, the brief, `news export` and `news status` keep to the feeds.
+`20261227000100_news_tree.sql` makes room for one more source, `tree` (Tree News, #140). The worker connects to it only
+with `TREE_NEWS_ENABLED` ([runbook](docs/runbook.md#tree-news)); lists without a source filter, chart marks, alerts, the
+brief and `news export` keep to the feeds.
 
 ```sh
 cd backend
