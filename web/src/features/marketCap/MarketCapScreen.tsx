@@ -78,9 +78,10 @@ export function MarketCapScreen() {
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-3xl flex-col gap-4 p-4">
         <header className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <h1 className="text-xl font-semibold">{label('market-cap')}</h1>
-            <Hint term="market-cap" bare />
+          {/* The ? stays behind the title's last word, also where the title wraps. */}
+          <div className="relative">
+            <h1 className="inline pr-6 text-xl font-semibold">{label('market-cap')}</h1>
+            <Hint term="market-cap" bare flow className="[&>button]:mt-1.5" />
           </div>
           <p className="text-sm text-muted-foreground">
             Samples every 5 minutes

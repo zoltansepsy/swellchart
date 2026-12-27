@@ -25,9 +25,8 @@ const value = () => screen.getByTestId('cap-value')
 describe('the market cap screen', () => {
   it('names the newest value, the start and the source', () => {
     show()
-    expect(value()).toHaveTextContent(
-      'Total, 10 Jan 2027, last sample 10 Jan, 23:55 UTC, still running: 2.090 trillion USD',
-    )
+    expect(value()).toHaveTextContent('Total 2.090 trillion USD')
+    expect(value()).toHaveTextContent('10 Jan 2027 · last sample 10 Jan, 23:55 UTC · still running')
     expect(screen.getByText(/Samples every 5 minutes since 17 Aug 2017/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'CoinMarketCap' })).toHaveAttribute(
       'href',
@@ -40,9 +39,8 @@ describe('the market cap screen', () => {
   it('takes Bitcoin out in the other view', async () => {
     show()
     await userEvent.click(screen.getByRole('radio', { name: 'Without Bitcoin' }))
-    expect(value()).toHaveTextContent(
-      'Without Bitcoin, 10 Jan 2027, last sample 10 Jan, 23:55 UTC, still running: 836.0 billion USD',
-    )
+    expect(value()).toHaveTextContent('Without Bitcoin 836.0 billion USD')
+    expect(value()).toHaveTextContent('10 Jan 2027 · last sample 10 Jan, 23:55 UTC · still running')
   })
 
   it('breaks the line where a day has no sample', () => {
@@ -82,7 +80,7 @@ describe('the market cap screen', () => {
     show()
     await userEvent.click(screen.getByRole('radio', { name: '1w' }))
     expect(screen.getByRole('status')).toHaveTextContent('Loading 1w')
-    expect(value()).toHaveTextContent('Total, 10 Jan 2027')
+    expect(value()).toHaveTextContent('10 Jan 2027')
   })
 
   it('says when a refresh fails, and keeps what it has', async () => {
@@ -118,7 +116,7 @@ describe('the market cap screen', () => {
     const plot = screen.getByTestId('cap-plot')
     plot.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect
     fireEvent.pointerDown(plot, { clientX: 0 })
-    expect(value()).toHaveTextContent('Total, 31 Dec 2026, last sample 31 Dec, 23:55 UTC:')
+    expect(value()).toHaveTextContent('31 Dec 2026 · last sample 31 Dec, 23:55 UTC')
   })
 })
 

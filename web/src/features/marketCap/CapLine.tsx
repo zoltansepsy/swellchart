@@ -49,8 +49,12 @@ export function CapLine({
   const left = (t: number) => `${(x(t) / WIDTH) * 100}%`
   const top = (usd: number) => `${(y(usd) / HEIGHT) * 100}%`
   const grid = gridValues(low, high)
-  const running = point.t + LENGTH[tf] > asOf ? ', still running' : ''
-  const said = `${periodName(point.t, tf)}, last sample ${stamp(point.last)}${running}: ${amount(point.usd)}`
+  const when = [
+    periodName(point.t, tf),
+    `last sample ${stamp(point.last)}`,
+    ...(point.t + LENGTH[tf] > asOf ? ['still running'] : []),
+  ]
+  const said = `${when.join(', ')}: ${amount(point.usd)}`
 
   const pick = (at: number) => setPicked(at === points.length - 1 ? null : points[at]!.t)
   const pointAt = (e: PointerEvent<HTMLDivElement>) => {
@@ -65,9 +69,13 @@ export function CapLine({
 
   return (
     <figure className="flex flex-col gap-2">
-      <p data-testid="cap-value" className="price text-sm">
-        {name}, {said}
-      </p>
+      <div data-testid="cap-value">
+        <p className="text-sm">
+          {name} <span className="price text-lg font-semibold">{amount(point.usd)}</span>
+        </p>
+        {/* Room for two lines where it may wrap, so that nothing moves under a finger. */}
+        <p className="price min-h-8 text-xs text-muted-foreground sm:min-h-4">{when.join(' · ')}</p>
+      </div>
       <p className="price text-xs text-muted-foreground">Highest shown: {amount(high)}</p>
       <div className="flex gap-2">
         <div aria-hidden className="price relative w-14 shrink-0 text-xs text-muted-foreground">
