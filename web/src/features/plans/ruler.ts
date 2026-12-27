@@ -1,3 +1,4 @@
+import { label as termLabel, targetLabel } from '@/features/help/terms'
 import { formatPct, formatPrice } from '@/lib/format'
 import { pctFrom } from '@/features/scenarios/format'
 import { liqMultiple, priceRange } from '@/features/plans/format'
@@ -19,8 +20,13 @@ export interface RulerMark {
   x: number
   label: string
   price: number
-  /** 0 above the track, 1 and 2 below it. */
-  lane: 0 | 1 | 2
+  /** 0 above the track, 1 below it; null: no room, so the line stands without its name. */
+  lane: 0 | 1 | null
+  /** The name's left edge and width, in pixels of the ruler. */
+  start: number
+  width: number
+  /** The name is not plainly its mark's by where it stands, so a short line ties the two. */
+  tick: boolean
 }
 
 export interface RulerSpan {
@@ -47,29 +53,138 @@ export interface RulerModel {
 const PAD = 0.03
 export const OFF_SCALE_START = 0.12
 const END = 1 - PAD
-/** The narrowest ruler (the inspector less its padding), for the label lanes. */
-export const ASSUMED_WIDTH = 280
+/** The narrowest ruler (the inspector less its padding), used until the ruler has been measured. */
+export const NARROWEST_WIDTH = 280
 export const MIN_GAP = 4
 
-/** The estimated width of an 11 px label. */
-export const labelWidth = (label: string) => label.length * 7 + 8
+/** The estimated width of a 12 px label. */
+export const labelWidth = (label: string) => label.length * 7.2 + 4
 
 const TARGET_KEYS = ['t1', 't2', 't3'] as const
 
-/** Each label goes into the first lane it does not overlap, else the lane with the most room. */
-function assignLanes(marks: Omit<RulerMark, 'lane'>[]): RulerMark[] {
-  const ends = [-Infinity, -Infinity, -Infinity]
-  return [...marks]
-    .sort((a, b) => a.x - b.x)
-    .map((mark) => {
-      const width = labelWidth(mark.label) / ASSUMED_WIDTH
-      // Labels are centred on their mark and kept inside the ruler.
-      const start = Math.min(Math.max(mark.x - width / 2, 0), 1 - width)
-      let lane = ends.findIndex((end) => end + MIN_GAP / ASSUMED_WIDTH <= start)
-      if (lane === -1) lane = ends.indexOf(Math.min(...ends))
-      ends[lane] = start + width
-      return { ...mark, lane: lane as 0 | 1 | 2 }
+type Mark = Omit<RulerMark, 'lane' | 'start' | 'width' | 'tick'>
+
+/**
+ * Which names are placed first, and the row each goes to first. The liquidation, at the left end,
+ * comes first so that nothing pushes its name away from it; the far targets lose theirs first.
+ */
+const PLACING: readonly (readonly [MarkKey, 0 | 1])[] = [
+  ['liq', 0],
+  ['stop', 1],
+  ['entry', 0],
+  ['t1', 1],
+  ['t2', 0],
+  ['t3', 1],
+]
+
+interface Placed {
+  key: MarkKey
+  lane: 0 | 1
+  start: number
+  width: number
+}
+
+/**
+ * Two rows of names that never touch, on a ruler `ruler` pixels wide. A name stands centred on its
+ * own mark, kept inside the ruler; else in the other row, else as near its mark as there is room
+ * (never past a neighbour whose mark is on the other side). The liquidation, stop and entry are
+ * always named: where the entry has no room, it shares the lower row with the stop, side by side
+ * around the middle of their two marks. A target that still does not fit goes without.
+ */
+function assignLanes(marks: readonly Mark[], ruler: number): RulerMark[] {
+  const at = (key: MarkKey) => marks.find((m) => m.key === key)!.x * ruler
+  let placed: Placed[] = []
+  const inside = (start: number, width: number) => Math.min(Math.max(start, 0), ruler - width)
+  const free = (name: Placed) =>
+    placed.every(
+      (o) =>
+        o.lane !== name.lane ||
+        name.start + name.width + MIN_GAP <= o.start + 1e-6 ||
+        name.start + 1e-6 >= o.start + o.width + MIN_GAP,
+    )
+  const inOrder = (name: Placed) =>
+    placed.every((o) => o.lane !== name.lane || o.start < name.start === at(o.key) < at(name.key))
+
+  /** At the ruler's end: the targets of a row move left together to let one more in. */
+  const squeeze = (added: Placed): Placed[] | null => {
+    const moving = [...placed.filter((o) => o.lane === added.lane && o.key[0] === 't'), added]
+      .map((o) => ({ ...o }))
+      .sort((a, b) => at(b.key) - at(a.key))
+    let limit = ruler
+    for (const name of moving) {
+      name.start = Math.min(inside(at(name.key) - name.width / 2, name.width), limit - name.width)
+      limit = name.start - MIN_GAP
+      const moved = Math.abs(name.start + name.width / 2 - at(name.key))
+      if (name.start < 0 || moved > name.width + MIN_GAP) return null
+    }
+    const rest = placed.filter((o) => !moving.some((m) => m.key === o.key))
+    const all = [...rest, ...moving]
+    const clear = moving.every((m) =>
+      rest.every(
+        (o) =>
+          o.lane !== m.lane ||
+          m.start + m.width + MIN_GAP <= o.start + 1e-6 ||
+          m.start + 1e-6 >= o.start + o.width + MIN_GAP,
+      ),
+    )
+    return clear ? all : null
+  }
+
+  for (const [key, first] of PLACING) {
+    if (!marks.some((m) => m.key === key)) continue
+    const width = labelWidth(marks.find((m) => m.key === key)!.label)
+    const x = at(key)
+    const lanes = [first, first === 0 ? 1 : 0] as const
+    const centred = lanes
+      .map((lane) => ({ key, lane, width, start: inside(x - width / 2, width) }))
+      .find(free)
+    if (centred) {
+      placed.push(centred)
+      continue
+    }
+    const stop = placed.find((p) => p.key === 'stop')
+    if (key === 'entry' && stop) {
+      const pair = stop.width + MIN_GAP + width
+      const start = inside((at('stop') + x) / 2 - pair / 2, pair)
+      placed = placed.filter((p) => p !== stop)
+      placed.push(
+        { ...stop, lane: 1, start },
+        { key, lane: 1, width, start: start + stop.width + MIN_GAP },
+      )
+      continue
+    }
+    // Beside a name that is in the way, at most a name's width from its own mark.
+    const distance = (n: Placed) => Math.abs(n.start + n.width / 2 - x)
+    const beside = lanes
+      .flatMap((lane) =>
+        placed
+          .filter((o) => o.lane === lane)
+          .flatMap((o) => [o.start + o.width + MIN_GAP, o.start - MIN_GAP - width])
+          .map((start) => ({ key, lane, width, start: inside(start, width) })),
+      )
+      .filter((n) => free(n) && inOrder(n) && distance(n) <= width + MIN_GAP)
+      .sort((a, b) => distance(a) - distance(b))[0]
+    if (beside) placed.push(beside)
+    else if (key.startsWith('t')) {
+      const squeezed = lanes.map((lane) => squeeze({ key, lane, width, start: 0 })).find(Boolean)
+      if (squeezed) placed = squeezed
+    }
+  }
+
+  return marks
+    .map((m): RulerMark => {
+      const name = placed.find((p) => p.key === m.key)
+      if (!name) return { ...m, lane: null, start: 0, width: 0, tick: false }
+      const { lane, start, width } = name
+      const centre = start + width / 2
+      const x = m.x * ruler
+      const nearest = marks.every(
+        (o) => o.key === m.key || Math.abs(o.x * ruler - centre) > Math.abs(x - centre),
+      )
+      const over = x >= start && x <= start + width
+      return { ...m, lane, start, width, tick: !(nearest && over) }
     })
+    .sort((a, b) => a.x - b.x)
 }
 
 function description(plan: Plan, decimals: number, liqOffScale: boolean): string {
@@ -94,7 +209,8 @@ function description(plan: Plan, decimals: number, liqOffScale: boolean): string
   )
 }
 
-export function rulerModel(plan: Plan, decimals: number): RulerModel {
+/** `width` is the ruler's in pixels: the names are placed for it. */
+export function rulerModel(plan: Plan, decimals: number, width = NARROWEST_WIDTH): RulerModel {
   const dir = plan.side === 'long' ? 1 : -1
   const E = plan.entry.price.perp
   const u = (price: number) => (price - E) * dir
@@ -122,21 +238,21 @@ export function rulerModel(plan: Plan, decimals: number): RulerModel {
   })
 
   const liqX = liqOffScale ? PAD : x(u(liq))
-  const marks: Omit<RulerMark, 'lane'>[] = [
-    { key: 'liq', x: liqX, label: liqOffScale ? 'Liq ←' : 'Liq', price: liq },
-    { key: 'stop', x: x(u(stop)), label: 'Stop', price: stop },
-    { key: 'entry', x: x(0), label: 'Entry', price: E },
+  const marks: Mark[] = [
+    { key: 'liq', x: liqX, label: termLabel('liquidation'), price: liq },
+    { key: 'stop', x: x(u(stop)), label: termLabel('stop'), price: stop },
+    { key: 'entry', x: x(0), label: termLabel('entry'), price: E },
     ...targetU.map(([lo, hi], i) => ({
       key: TARGET_KEYS[i]!,
       x: x((lo + hi) / 2),
-      label: `T${i + 1}`,
+      label: targetLabel(i + 1),
       price: (plan.targets[i]!.zone[0] + plan.targets[i]!.zone[1]) / 2,
     })),
   ]
 
   return {
     side: plan.side,
-    marks: assignLanes(marks),
+    marks: assignLanes(marks, width),
     zone: zoneU.length ? range(zoneU) : null,
     targets: targetU.map((t) => range(t)),
     risk: range([u(stop), 0]),

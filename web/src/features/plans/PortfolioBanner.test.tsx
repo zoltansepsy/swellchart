@@ -73,7 +73,7 @@ describe('PortfolioBanner', () => {
   it('sums plans and positions under a warning', async () => {
     const text = await show(withPositions({ warning: 'Above your limit' }))
     expect(text).toContain('$1,271.83 at risk of $20,000.00 equity.')
-    expect(text).toContain('Plans $400.00 · open positions $1,071.83.')
+    expect(text).toContain('Plans $400.00, open positions $1,071.83.')
   })
 
   it('takes the plans alone from an older server', async () => {

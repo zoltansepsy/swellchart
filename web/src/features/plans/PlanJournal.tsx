@@ -18,6 +18,7 @@ import { notReloaded, useDismissPlan, useJournalPlan } from '@/features/plans/ap
 import {
   ACTION_LABELS,
   actionsFor,
+  coinsOf,
   FAR_FROM_ENTRY,
   formatExactPrice,
   journalBody,
@@ -81,7 +82,7 @@ export function JournalHistory({ plan, decimals }: { plan: Plan; decimals: numbe
   }
   return (
     <ol className="flex flex-col gap-2">
-      {journalLabels(plan.journal, decimals).map((j) => (
+      {journalLabels(plan.journal, decimals, plan.side).map((j) => (
         <li key={j.id} className="border-l-2 pl-2 text-sm">
           <p className="flex flex-wrap items-baseline gap-x-2">
             <span className="price">{j.label}</span>
@@ -533,18 +534,26 @@ function JournalForm({
     >
       {mode !== 'note' && (
         <div className="flex flex-col gap-1">
-          <Label htmlFor={`${id}-price`}>{exit ? 'Exit' : 'Fill'} price (perpetual)</Label>
-          <Input
-            id={`${id}-price`}
-            inputMode="decimal"
-            autoComplete="off"
-            className="price"
-            placeholder={suggested === undefined ? undefined : formatPrice(suggested, decimals)}
-            value={price}
-            readOnly={pending}
-            onChange={(e) => edit({ price: e.target.value })}
-            {...invalid('price')}
-          />
+          <Label htmlFor={`${id}-price`}>
+            {(plan.side === 'long') === exit ? 'Price you sold at' : 'Price you paid'}, on the
+            perpetual
+          </Label>
+          <div className="relative">
+            <Input
+              id={`${id}-price`}
+              inputMode="decimal"
+              autoComplete="off"
+              className="price pr-14"
+              placeholder={suggested === undefined ? undefined : formatPrice(suggested, decimals)}
+              value={price}
+              readOnly={pending}
+              onChange={(e) => edit({ price: e.target.value })}
+              {...invalid('price')}
+            />
+            <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-muted-foreground">
+              {coinsOf(plan.instrument).quote}
+            </span>
+          </div>
           {mode === 'take' && (
             <p id={`${id}-price-hint`} className="text-xs text-muted-foreground">
               Optional

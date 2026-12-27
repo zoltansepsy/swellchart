@@ -67,7 +67,9 @@ describe('AppShell on desktop', () => {
     const nav = await screen.findByRole('navigation', { name: 'Screens' })
     await userEvent.click(nav.querySelector('a[href="/plans"]')!)
     // Screens load lazily, so the navigation completes once the heading appears.
-    expect(await screen.findByRole('heading', { name: 'No trade plans yet' })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'No trade plans right now' }),
+    ).toBeInTheDocument()
   })
 
   it('switches timeframe with the number keys and toggles gaps with G', async () => {
@@ -131,7 +133,7 @@ describe('AppShell on desktop', () => {
     expect(within(drawer).getByRole('heading', { name: 'No gaps yet' })).toBeInTheDocument()
     await userEvent.click(within(drawer).getByRole('tab', { name: 'Plans' }))
     expect(
-      await within(drawer).findByRole('heading', { name: 'No trade plans yet' }),
+      await within(drawer).findByRole('heading', { name: 'No trade plans right now' }),
     ).toBeInTheDocument()
     await userEvent.click(within(drawer).getByRole('tab', { name: 'News' }))
     await userEvent.click(await within(drawer).findByRole('link', { name: 'Open the News screen' }))

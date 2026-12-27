@@ -27,8 +27,8 @@ export function matchLine(m: Match, instruments: readonly Instrument[] = []): st
   const start = `${sideName(m.side)} ${symbol} · ${sizeText(m.qty, symbol)}`
   const price = (n: number) => formatPrice(n, decimalsFor(m.instrument, instruments))
   return isClosing(m)
-    ? `${start} · out @ ${price(m.exit_price!)}`
-    : `${start} @ ${price(m.fill_price)}`
+    ? `${start} · out at ${price(m.exit_price!)}`
+    : `${start} at ${price(m.fill_price)}`
 }
 
 export const openedText = (m: Match) => `Opened ${stampText(m.opened_at)}`

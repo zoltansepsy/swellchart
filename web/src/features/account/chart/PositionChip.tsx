@@ -28,7 +28,7 @@ export function PositionChip({ instrument }: { instrument: Instrument }) {
   const what =
     found.length > 1
       ? `${found.length} positions`
-      : `${first.side} ${sizeText(first.qty, first.symbol)} @ ${formatPrice(first.entry_price, decimalsFor(first.instrument, instruments ?? []))}`
+      : `${first.side} ${sizeText(first.qty, first.symbol)} at ${formatPrice(first.entry_price, decimalsFor(first.instrument, instruments ?? []))}`
   const text = `Bybit perpetual: ${what}${age}`
   const shape =
     'price inline-flex min-h-6 max-w-full items-center gap-1 self-start rounded-md border px-2 text-left text-xs'

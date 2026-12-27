@@ -1,10 +1,12 @@
 import { TriangleAlert } from 'lucide-react'
 import { Link } from 'react-router'
 
+import { Hint } from '@/components/Hint'
 import { useAccount } from '@/features/account/queries'
 import { readLongAgo } from '@/features/account/freshness'
 import { stampText } from '@/features/account/text'
 import { useServerNow } from '@/features/account/useServerNow'
+import { label } from '@/features/help/terms'
 import { equityNote } from '@/features/plans/equity'
 import { formatShare, formatUsd } from '@/features/plans/format'
 import type { Portfolio } from '@/lib/plans'
@@ -79,7 +81,9 @@ export function PortfolioBanner({
       >
         <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
         <div className="flex min-w-0 flex-col gap-1">
-          <strong className="font-medium">Portfolio guard</strong>
+          <strong className="font-medium">
+            <Hint term="portfolio-guard">{label('portfolio-guard')}</Hint>
+          </strong>
           <p>{sentence(warning)}</p>
           {portfolio.unlimited ? (
             <p>Plans risk {formatUsd(risk)}. Not every open position has a limit.</p>
@@ -92,7 +96,7 @@ export function PortfolioBanner({
               </p>
               {positions > 0 && typeof portfolio.positions_risk_usd === 'number' && (
                 <p className="text-xs text-muted-foreground">
-                  Plans {formatUsd(risk)} · open positions {atLeast}
+                  Plans {formatUsd(risk)}, open positions {atLeast}
                   {formatUsd(portfolio.positions_risk_usd)}. A taken plan with confirmed fills
                   counts through its position.
                 </p>
