@@ -107,30 +107,38 @@ Bybit reportedly does too. Check with `swellchart-data check` after deploying.
 trade plans or alerts are made for them, and both are hidden in the app (`watched = false`). After
 the migration and a restart of the worker, the live feeds run by themselves. Load the history in
 half-year stages, always with both keys (Bybit's series starts on 2021-03-15, and until then the
-command reports it as up to date), so that the 1m bars go to the archive before the next stage:
+command reports it as up to date), so that the 1m bars go to the archive before the next stage.
+
+Every end is a Monday, because the archive deletes whole weeks: after a stop inside a week it would
+delete that week's first minutes, and the 1w bar would stay built from a part of the week. `backfill`
+refuses any other `--end` (`--any-end` overrides this). The archive needs `SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` besides `DATABASE_URL`, and `DATABASE_URL` must be the session pooler
+(port 5432, not 6543).
 
 ```sh
 cd backend
 uv run swellchart-data check ETHUSDT@binance-spot ETHUSDT@bybit-perp
 uv run swellchart-archive status          # note "database: N MB"
-for end in 2018-01-01 2018-07-01 2019-01-01 2019-07-01 2020-01-01 2020-07-01 \
-  2021-01-01 2021-07-01 2022-01-01 2022-07-01 2023-01-01 2023-07-01 2024-01-01 2024-07-01 \
-  2025-01-01 2025-07-01 2026-01-01 2026-07-01; do
-  uv run swellchart-data backfill ETHUSDT@binance-spot ETHUSDT@bybit-perp --end "$end" &&
-    uv run swellchart-archive run --after-backfill &&
-    uv run swellchart-archive status || break
+(set -e   # a failed step stops everything, the last stage included
+for end in 2018-01-01 2018-07-02 2018-12-31 2019-07-01 2019-12-30 2020-06-29 \
+  2020-12-28 2021-06-28 2021-12-27 2022-06-27 2022-12-26 2023-06-26 \
+  2023-12-25 2024-07-01 2024-12-30 2025-06-30 2025-12-29 2026-06-29; do
+  uv run swellchart-data backfill ETHUSDT@binance-spot ETHUSDT@bybit-perp --end "$end"
+  uv run swellchart-archive run --after-backfill
+  uv run swellchart-archive status
 done
 # the rest, up to now
-uv run swellchart-data backfill ETHUSDT@binance-spot ETHUSDT@bybit-perp &&
-  uv run swellchart-archive run --after-backfill
+uv run swellchart-data backfill ETHUSDT@binance-spot ETHUSDT@bybit-perp
+uv run swellchart-archive run --after-backfill)
 uv run swellchart-data status
 uv run swellchart-archive verify
 ```
 
 Stop if the database grows by more than 300 MB in one stage. In all, expect one to two hours, about
 5 million spot and 3 million perpetual minutes, 150 to 180 MB more in Postgres and 150 to 250 MB in
-the archive. If `data.spike_peers` or `data.hole_check_instruments` have been changed in Settings,
-the stored values replace the defaults: add the two ether keys there first.
+the archive. If `data.hole_check_instruments` has been changed in Settings, the stored list replaces
+the default: add the two ether keys there first. `data.spike_peers` merges key by key, so the two
+ether entries apply without a change.
 
 ## Wave counts
 

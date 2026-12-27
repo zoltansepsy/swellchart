@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
-from swellchart.data.step import LoadBars
+from swellchart.data.step import BarData, LoadBars
 from swellchart.data.timeframes import DURATION
 from swellchart.data_cli import main
 from swellchart.domain import FeedState, InstrumentKind, Timeframe
@@ -22,7 +22,7 @@ from swellchart.market_context.model import SourceError
 from swellchart.pipeline import BarClose, Step, run_bar_close
 from swellchart.planner.step import PlanResult, PlanTrades, plan_instrument_for
 from swellchart.settings import AnalysisSettings
-from swellchart.swings.step import DetectSwings
+from swellchart.swings.step import DetectSwings, SwingResult
 from swellchart.swings.store import MemoryPivotStore
 from swellchart.trend.model import SERIES_KEY
 from swellchart.waves.step import SearchWaves, WaveResult, settings_hash
@@ -95,6 +95,28 @@ def test_no_ether_series_is_a_fair_value_gap_or_plan_series() -> None:
     settings = AnalysisSettings()
     assert not set(KEYS) & set(fvg_instruments(settings.data))
     assert [plan_instrument_for(k, settings) for k in KEYS] == [None, None]
+
+
+def test_a_searched_count_of_ether_would_still_give_no_plan() -> None:
+    """The plan step's own fence, apart from the waves step skipping ether."""
+    key = ETH_BINANCE.key
+    as_of = T0 + DURATION[Timeframe.H1]
+    frame = minute_bars(T0, [(100.0, 101.0, 99.0, 100.0)], tf=Timeframe.H1)
+    waves = WaveResult(key, Timeframe.H1, as_of, "searched", "test", False, False, (), ())
+    bar = BarClose(
+        key,
+        Timeframe.H1,
+        as_of,
+        AnalysisSettings(),
+        {
+            "data": BarData(ETH_BINANCE, Timeframe.H1, frame),
+            "swings": SwingResult(ETH_BINANCE, Timeframe.H1, as_of, {}),
+            "waves": waves,
+        },
+    )
+    step = PlanTrades(plans=Untouched(), market=Untouched(), perps=Untouched())
+    result = step(bar)
+    assert (result.ran, result.reason) == ("skipped", "no plan instrument")
 
 
 def test_an_open_gap_of_ether_gives_no_proximity_alert() -> None:

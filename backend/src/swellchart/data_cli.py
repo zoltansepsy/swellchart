@@ -172,6 +172,15 @@ def cmd_check(deps: CliDeps, args: argparse.Namespace) -> int:
 
 
 def cmd_backfill(deps: CliDeps, args: argparse.Namespace) -> int:
+    end = args.end
+    if end is not None and not args.any_end and end != bucket_start(end, Timeframe.W1):
+        print(
+            "swellchart-data: --end must be a Monday 00:00 UTC: an archive run after a stop inside "
+            "a week deletes that week's first minutes, and its 1w bar stays built from a part of "
+            "it (--any-end to do it anyway)",
+            file=sys.stderr,
+        )
+        return 2
     failed = False
     now = deps.clock()
     settings = deps.settings()
@@ -324,7 +333,10 @@ def main(
     backfill = commands.add_parser("backfill", help="fetch history; resumes where it stopped")
     backfill.add_argument("keys", nargs="*", metavar="KEY")
     backfill.add_argument("--start", type=parse_when, help="default: the venue's first bar")
-    backfill.add_argument("--end", type=parse_when, help="default: now")
+    backfill.add_argument("--end", type=parse_when, help="a Monday 00:00 UTC; default: now")
+    backfill.add_argument(
+        "--any-end", action="store_true", help="take an --end inside a week (see the README)"
+    )
     backfill.add_argument("--restart", action="store_true", help="fetch from --start again")
     backfill.add_argument("--no-repair", action="store_true", help="skip the one re-fetch")
     backfill.add_argument("--only", choices=["bars", "funding", "tiers"])
