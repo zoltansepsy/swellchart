@@ -5,7 +5,9 @@
 one copy for every member.
 
 What a stored headline said, and when, is never changed (the database refuses it): an edit is a new
-version beside the first. Only the labels may be recomputed (`relabel`). `save_read` is one
+version beside the first. Only the labels may be recomputed (`relabel`). Whatever reads headlines
+without naming sources gets the feeds (`FEEDS`), and a source stored by a newer version, which this
+one does not know, is skipped, so that a release can be taken back. `save_read` is one
 transaction under one advisory lock, so two writers cannot store a headline twice.
 `MemoryNewsStore` mirrors `PostgresNewsStore` for tests.
 """
@@ -39,12 +41,14 @@ from swellchart.news.model import (
     build_headlines,
     marking_version,
 )
+from swellchart.news.sources import FEEDS
 
 log = logging.getLogger("swellchart.worker")
 
 # Any number not used elsewhere: the advisory lock under which a read is saved.
 _LOCK = 114
 _BATCH = 500  # rows per transaction of `relabel`
+_KNOWN = [s.value for s in NewsSource]
 
 
 Labeller = Callable[[NewsSource, str], Labels | None]
@@ -95,8 +99,9 @@ class NewsStore(Protocol):
         sources: Sequence[NewsSource] = (),
         before: tuple[datetime, int] | None = None,
     ) -> list[Headline]:
-        """The relevant headlines, newest listed first; `before` is the time and id of the last one
-        of the page before. Relevance and topic are those of the latest version."""
+        """The relevant headlines of `sources` (none named: of the feeds), newest listed first;
+        `before` is the time and id of the last one of the page before. Relevance and topic are
+        those of the latest version."""
         ...
 
     def marks(
@@ -108,22 +113,30 @@ class NewsStore(Protocol):
         topics: Sequence[NewsTopic] = IMPORTANT,
     ) -> list[Marked]:
         """The headlines that count on `topics` (`marking_version`; by default those that get a
-        chart mark), the newest first; `since` is by the time the marking version was received."""
+        chart mark), the newest first; `since` is by the time the marking version was received.
+        No `sources` named: the feeds."""
         ...
 
     def collecting_since(self, sources: Sequence[NewsSource] = ()) -> datetime | None:
-        """When the first stored headline of these sources (none named: of any) was received;
+        """When the first stored headline of these sources (none named: the feeds) was received;
         None: nothing is stored."""
         ...
 
-    def rows(self, start: datetime | None, end: datetime | None) -> list[Row]:
-        """Every stored version received from `start` up to `end`, oldest first."""
+    def rows(
+        self,
+        start: datetime | None,
+        end: datetime | None,
+        *,
+        sources: Sequence[NewsSource] = (),
+    ) -> list[Row]:
+        """Every stored version of `sources` (none named: of the feeds) received from `start` up
+        to `end`, oldest first."""
         ...
 
     def relabel(self, labeller: Labeller, *, dry_run: bool) -> list[tuple[Row, Row]]:
         """Puts `labeller`'s labels on every stored row whose labels differ, and returns those rows
         as they were and as they become. Nothing else of a row changes; None keeps a row's
-        labels."""
+        labels. Works through the rows in batches, each saved before the next is read."""
         ...
 
 
@@ -175,7 +188,7 @@ _MARKS = (
     "select m.source, m.item_key, m.version from news_headline m "
     "where m.live and cardinality(m.about) > 0 and m.topic = any(%(topics)s) "
     "and (%(since)s::timestamptz is null or m.received_at >= %(since)s) "
-    "and (%(sources)s::text[] is null or m.source = any(%(sources)s)) "
+    "and m.source = any(%(sources)s) "
     "and not exists (select 1 from news_headline e where e.source = m.source "
     "and e.item_key = m.item_key and e.version < m.version "
     "and cardinality(e.about) > 0 and e.topic = any(%(topics)s)) "
@@ -199,6 +212,11 @@ def _entries(conn: Connection[Any], query: str, params: Mapping[str, Any]) -> li
     return _versions(conn, found) if found else []
 
 
+def _named(sources: Sequence[NewsSource]) -> list[str]:
+    """What a query filters `source` by: the sources asked for, else the feeds."""
+    return [s.value for s in sources or FEEDS]
+
+
 def _select(conn: Connection[Any], where: str, params: Any, order: str = "id") -> list[Row]:
     with conn.cursor(row_factory=dict_row) as cur:
         found = cur.execute(
@@ -220,7 +238,8 @@ class PostgresNewsStore:
         with exact_connection(self._pool()) as conn:
             rows = conn.execute(
                 "select source, tried_at, read_at, next_try_at, error, error_note, failures, "
-                "etag, last_modified from news_source"
+                "etag, last_modified from news_source where source = any(%s)",
+                [_KNOWN],
             ).fetchall()
         found = {}
         for source, tried, read, next_try, error, note, failures, etag, modified in rows:
@@ -240,7 +259,9 @@ class PostgresNewsStore:
     def newest(self) -> dict[NewsSource, datetime]:
         with exact_connection(self._pool()) as conn:
             rows = conn.execute(
-                "select source, max(listed_at) from news_headline group by source"
+                "select source, max(listed_at) from news_headline where source = any(%s) "
+                "group by source",
+                [_KNOWN],
             ).fetchall()
         return {NewsSource(source): at for source, at in rows}
 
@@ -337,7 +358,7 @@ class PostgresNewsStore:
             "at": None if before is None else before[0],
             "id": None if before is None else before[1],
             "topics": [t.value for t in topics] or None,
-            "sources": [s.value for s in sources] or None,
+            "sources": _named(sources),
             "limit": limit,
         }
         with exact_connection(self._pool()) as conn:
@@ -346,7 +367,7 @@ class PostgresNewsStore:
                 _ITEMS + "and (%(at)s::timestamptz is null "
                 "or (f.listed_at, f.id) < (%(at)s, %(id)s::bigint)) "
                 "and (%(topics)s::text[] is null or latest.topic = any(%(topics)s)) "
-                "and (%(sources)s::text[] is null or f.source = any(%(sources)s)) " + _NEWEST_FIRST,
+                "and f.source = any(%(sources)s) " + _NEWEST_FIRST,
                 params,
             )
 
@@ -361,7 +382,7 @@ class PostgresNewsStore:
         params = {
             "since": since,
             "topics": [t.value for t in topics],
-            "sources": [s.value for s in sources] or None,
+            "sources": _named(sources),
             "limit": limit,
         }
         with exact_connection(self._pool()) as conn:
@@ -381,40 +402,53 @@ class PostgresNewsStore:
         with exact_connection(self._pool()) as conn:
             # Ids follow arrival, so this needs no index on `received_at`.
             row = conn.execute(
-                "select received_at from news_headline "
-                "where (%(sources)s::text[] is null or source = any(%(sources)s)) "
-                "order by id limit 1",
-                {"sources": [s.value for s in sources] or None},
+                "select received_at from news_headline where source = any(%s) order by id limit 1",
+                [_named(sources)],
             ).fetchone()
         return row[0] if row else None
 
-    def rows(self, start: datetime | None, end: datetime | None) -> list[Row]:
+    def rows(
+        self,
+        start: datetime | None,
+        end: datetime | None,
+        *,
+        sources: Sequence[NewsSource] = (),
+    ) -> list[Row]:
         with exact_connection(self._pool()) as conn:
             conn.execute("set transaction read only")
             return _select(
                 conn,
-                "(%(start)s::timestamptz is null or received_at >= %(start)s) "
+                "source = any(%(sources)s) "
+                "and (%(start)s::timestamptz is null or received_at >= %(start)s) "
                 "and (%(end)s::timestamptz is null or received_at < %(end)s)",
-                {"start": start, "end": end},
+                {"sources": _named(sources), "start": start, "end": end},
                 "received_at, id",
             )
 
     def relabel(self, labeller: Labeller, *, dry_run: bool) -> list[tuple[Row, Row]]:
         # Without the saving lock: a read only adds rows, and this only changes their labels.
-        with exact_connection(self._pool()) as conn:
-            changes = _relabelled(_select(conn, "true", []), labeller)
-            if not dry_run:
-                for at in range(0, len(changes), _BATCH):
+        changes: list[tuple[Row, Row]] = []
+        after = 0  # the last id of the batch before
+        while True:
+            # A transaction per batch, so no row stays locked and no run holds the whole table.
+            with exact_connection(self._pool()) as conn:
+                batch = _select(
+                    conn,
+                    "source = any(%s) and id > %s",
+                    [_KNOWN, after, _BATCH],
+                    "id limit %s",
+                )
+                found = _relabelled(batch, labeller)
+                if found and not dry_run:
                     with conn.cursor() as cur:
                         cur.executemany(
                             "update news_headline set about = %s, topic = %s where id = %s",
-                            [
-                                [[a.value for a in new.about], new.topic.value, new.id]
-                                for _, new in changes[at : at + _BATCH]
-                            ],
+                            [[[a.value for a in n.about], n.topic.value, n.id] for _, n in found],
                         )
-                    conn.commit()  # a batch at a time, so no row stays locked for the whole run
-        return changes
+            changes += found
+            if len(batch) < _BATCH:
+                return changes
+            after = batch[-1].id
 
 
 def _dropped(source: NewsSource) -> None:
@@ -577,7 +611,7 @@ class MemoryNewsStore:
             for h in build_headlines(self.stored)
             if h.latest.about
             and (not topics or h.latest.topic in topics)
-            and (not sources or h.first.source in sources)
+            and h.first.source in (sources or FEEDS)
             and (before is None or (h.first.listed_at, h.first.id) < before)
         ]
         return found[:limit]
@@ -595,21 +629,28 @@ class MemoryNewsStore:
             for h in build_headlines(self.stored)
             if (row := marking_version(h, topics))
             and (since is None or row.received_at >= since)
-            and (not sources or row.source in sources)
+            and row.source in (sources or FEEDS)
         ]
         found.sort(key=lambda m: (m.version.received_at, m.version.id), reverse=True)
         return found[:limit]
 
     def collecting_since(self, sources: Sequence[NewsSource] = ()) -> datetime | None:
-        held = [r for r in self.stored if not sources or r.source in sources]
+        held = [r for r in self.stored if r.source in (sources or FEEDS)]
         return min(held, key=lambda r: r.id).received_at if held else None
 
-    def rows(self, start: datetime | None, end: datetime | None) -> list[Row]:
+    def rows(
+        self,
+        start: datetime | None,
+        end: datetime | None,
+        *,
+        sources: Sequence[NewsSource] = (),
+    ) -> list[Row]:
         return sorted(
             (
                 r
                 for r in self.stored
-                if (start is None or r.received_at >= start)
+                if r.source in (sources or FEEDS)
+                and (start is None or r.received_at >= start)
                 and (end is None or r.received_at < end)
             ),
             key=lambda r: (r.received_at, r.id),

@@ -53,7 +53,7 @@ class Row:
     version: int
     title: str
     summary: str | None
-    link: str
+    link: str | None  # None: only for `tree`, which may have no address that is safe to open
     published_at: datetime | None
     received_at: datetime
     seen_after: datetime | None

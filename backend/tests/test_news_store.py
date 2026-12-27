@@ -288,7 +288,25 @@ def check_marks(store: NewsStore) -> None:
     assert marked(topics=[NewsTopic.ETF]) == ["etf"]
 
 
+def check_tree_only_when_named(store: NewsStore) -> None:
+    tree = NewsSource.TREE
+    save(store, tree, item("t", "Bitcoin from Tree"))
+    save(store, CD, item("a", "Bitcoin from a feed"), after=MINUTE)
+
+    def listed(*sources: NewsSource) -> list[str]:
+        return [h.first.key for h in store.headlines(limit=10, sources=sources)]
+
+    assert listed() == ["a"]
+    assert listed(tree) == ["t"]
+    assert listed(tree, CD) == ["a", "t"]
+    assert store.collecting_since() == NOW + MINUTE
+    assert store.collecting_since([tree]) == NOW
+    assert [r.key for r in everything(store)] == ["a"]
+    assert [r.key for r in store.rows(None, None, sources=[tree])] == ["t"]
+
+
 CHECKS = (
+    check_tree_only_when_named,
     check_marks,
     check_a_title_changed_back_is_a_third_version,
     check_after_an_outage_nothing_is_live,

@@ -8,7 +8,16 @@ from urllib.parse import urlsplit
 
 from swellchart.domain import ContextSourceError, NewsSource
 from swellchart.news.model import SourceState
-from swellchart.news.sources import NAMES, OFFICIAL, SOURCES, Trouble, next_try, spec_of, trouble
+from swellchart.news.sources import (
+    FEEDS,
+    NAMES,
+    OFFICIAL,
+    SOURCES,
+    Trouble,
+    next_try,
+    spec_of,
+    trouble,
+)
 from tests.news_fakes import NOW, spec
 
 FED = spec(NewsSource.FED)
@@ -16,7 +25,9 @@ HOUR, DAY = timedelta(hours=1), timedelta(days=1)
 
 
 def test_the_list_and_the_enum_agree() -> None:
-    assert [s.key for s in SOURCES] == list(NewsSource) == list(NAMES)
+    assert [s.key for s in SOURCES] == list(FEEDS)
+    # Tree News is named, and is no feed that is read.
+    assert list(NAMES) == list(NewsSource) == [*FEEDS, NewsSource.TREE]
     assert {s.key for s in SOURCES if s.official} == OFFICIAL
     assert all(s.official != s.crypto_site for s in SOURCES)
     for s in SOURCES:

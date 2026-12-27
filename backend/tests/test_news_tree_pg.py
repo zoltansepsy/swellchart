@@ -1,0 +1,189 @@
+"""The source `tree` in the test database (#140): its rows reach nothing that does not name it.
+The rows are invented. Also: a source that this version does not know is skipped. Set
+SWELLCHART_TEST_DATABASE_URL (see the README) or these are skipped."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import polars as pl
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from psycopg_pool import ConnectionPool
+
+from swellchart.api.gaps import get_now
+from swellchart.data_cli import main
+from swellchart.domain import NewsSource, NewsTopic
+from swellchart.news.alerts import NewsAlertJob, brief_news
+from swellchart.news.cli import NewsCliDeps
+from swellchart.news.model import Labels
+from swellchart.news.sources import FEEDS
+from swellchart.news.store import PostgresNewsStore, get_news_store
+from tests.alert_fakes import WEB, MemoryAlertStore
+from tests.conftest import TRADER_ID, Headers
+from tests.news_fakes import NOW, Clock, all_fixtures
+from tests.test_news_store_pg import URL, _empty
+
+pytestmark = pytest.mark.skipif(not URL, reason="SWELLCHART_TEST_DATABASE_URL is not set")
+
+MINUTE = timedelta(minutes=1)
+
+
+@pytest.fixture
+def pool() -> Iterator[ConnectionPool]:
+    assert URL is not None
+    with ConnectionPool(URL, min_size=1, max_size=1, timeout=5, open=True) as found:
+        _empty(found)
+        yield found
+        _empty(found)
+
+
+def add(
+    pool: ConnectionPool,
+    source: str,
+    key: str,
+    *,
+    at: datetime = NOW,
+    link: str | None = "https://example.com/a",
+) -> None:
+    """A row that passes for any list, mark, alert and brief: live, relevant and important."""
+    with pool.connection() as conn:
+        conn.execute(
+            "insert into news_headline (source, item_key, title, link, received_at, seen_after, "
+            "live, listed_at, about, topic) values (%s, %s, %s, %s, %s, %s, true, %s, "
+            "'{bitcoin}', 'etf')",
+            [source, key, f"Invented {key}", link, at, at - MINUTE, at],
+        )
+
+
+@pytest.fixture
+def store(pool: ConnectionPool) -> PostgresNewsStore:
+    """One Tree row, stored first, then one of a feed."""
+    add(pool, "tree", "tree-item", at=NOW - 2 * MINUTE, link=None)
+    add(pool, "coindesk", "feed-item")
+    return PostgresNewsStore(pool)
+
+
+@pytest.fixture
+def api(client: TestClient, store: PostgresNewsStore) -> TestClient:
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_news_store] = lambda: store
+    app.dependency_overrides[get_now] = lambda: NOW + MINUTE
+    return client
+
+
+def get(client: TestClient, headers: Headers, path: str) -> dict[str, Any]:
+    response = client.get(path, headers=headers)
+    assert response.status_code == 200, response.text
+    return cast("dict[str, Any]", response.json())
+
+
+def titles(found: list[dict[str, Any]]) -> list[str]:
+    return [h["title"] for h in found]
+
+
+def test_the_list_gives_tree_items_only_when_asked(api: TestClient, trader: Headers) -> None:
+    found = get(api, trader, "/news")
+    assert titles(found["headlines"]) == ["Invented feed-item"]
+    assert [s["source"] for s in found["sources"]] == [s.value for s in FEEDS]
+    [tree] = get(api, trader, "/news?source=tree")["headlines"]
+    assert (tree["title"], tree["name"], tree["link"]) == ("Invented tree-item", "Tree News", None)
+    both = get(api, trader, "/news?source=tree&source=coindesk")["headlines"]
+    assert titles(both) == ["Invented feed-item", "Invented tree-item"]
+
+
+@pytest.mark.parametrize("tf", ["15m", "1h", "4h", "1d"])
+def test_no_chart_marks_and_no_start_of_them(
+    api: TestClient,
+    trader: Headers,
+    pool: ConnectionPool,
+    tf: str,
+) -> None:
+    add(pool, "sec", "official")
+    found = get(api, trader, f"/news/marks?tf={tf}")
+    wanted = {"Invented official"} | (set() if tf in ("4h", "1d") else {"Invented feed-item"})
+    assert set(titles(found["marks"])) == wanted
+    # The Tree row is older than both, and does not say from when the marks are complete.
+    assert datetime.fromisoformat(found["since"]) == NOW
+
+
+def test_no_topic_alert(store: PostgresNewsStore) -> None:
+    alerts = MemoryAlertStore()
+    alerts.link(TRADER_ID)
+    alerts.settings[TRADER_ID] = {"alerts": {"news_etf": True}}
+    assert NewsAlertJob(alerts, store, web_url=WEB, clock=lambda: NOW + MINUTE).run() == 1
+    [row] = alerts.rows
+    assert "Invented feed-item" in row.draft.message
+
+
+def test_not_in_the_daily_brief(store: PostgresNewsStore) -> None:
+    found = brief_news(store, NOW - timedelta(hours=1), NOW + MINUTE)
+    assert [m.headline.latest.title for m in found] == ["Invented feed-item"]
+
+
+def test_not_in_the_export(store: PostgresNewsStore, tmp_path: Path) -> None:
+    out = tmp_path / "news.parquet"
+    deps = NewsCliDeps(lambda: store, all_fixtures().transport, Clock())
+    assert main(["news", "export", "--out", str(out)], news_deps=lambda: deps) == 0
+    assert pl.read_parquet(out)["source"].to_list() == ["coindesk"]
+
+
+def test_relabel_leaves_tree_rows(
+    store: PostgresNewsStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deps = NewsCliDeps(lambda: store, all_fixtures().transport, Clock())
+    assert main(["news", "relabel"], news_deps=lambda: deps) == 0
+    assert "1 headline versions with new labels" in capsys.readouterr().out
+    [tree] = store.rows(None, None, sources=[NewsSource.TREE])
+    assert tree.topic is NewsTopic.ETF
+
+
+@pytest.fixture
+def newer(pool: ConnectionPool) -> Iterator[None]:
+    """The database of a newer version: it has a source that this code has no name for."""
+    checks = {"news_source": "news_source_known", "news_headline": "news_headline_source_known"}
+    with pool.connection() as conn:
+        kept = {}
+        for table, name in checks.items():
+            row = conn.execute(
+                "select pg_get_constraintdef(oid) from pg_constraint "
+                "where conrelid = %s::regclass and conname = %s",
+                [table, name],
+            ).fetchone()
+            assert row is not None
+            kept[table] = row[0]
+            conn.execute(f"alter table {table} drop constraint {name}")
+    try:
+        yield
+    finally:
+        with pool.connection() as conn:
+            for table, name in checks.items():
+                conn.execute(f"delete from {table} where source = 'later'")  # noqa: S608
+                conn.execute(f"alter table {table} add constraint {name} {kept[table]}")
+
+
+def test_an_unknown_source_is_skipped(
+    newer: None,
+    api: TestClient,
+    trader: Headers,
+    store: PostgresNewsStore,
+    pool: ConnectionPool,
+) -> None:
+    add(pool, "later", "later-item")
+    with pool.connection() as conn:
+        conn.execute(
+            "insert into news_source (source, tried_at, read_at, next_try_at) "
+            "values ('later', %s, %s, %s)",
+            [NOW, NOW, NOW],
+        )
+    assert titles(get(api, trader, "/news")["headlines"]) == ["Invented feed-item"]
+    assert titles(get(api, trader, "/news/marks?tf=1h")["marks"]) == ["Invented feed-item"]
+    assert store.states() == {}
+    assert set(store.newest()) == {NewsSource.COINDESK, NewsSource.TREE}
+    assert [r.source for r in store.rows(None, None)] == [NewsSource.COINDESK]
+    changed = store.relabel(lambda _source, _title: Labels((), NewsTopic.OTHER), dry_run=False)
+    assert {old.source for old, _ in changed} == {NewsSource.COINDESK, NewsSource.TREE}
