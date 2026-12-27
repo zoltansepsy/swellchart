@@ -3,6 +3,21 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · Show on chart shows the whole count (#132)
+
+- **Why:** counts begin hundreds to thousands of bars back, so the chart's usual view showed only the tail of the
+  last wave, or nothing.
+- **The narrowest bar is lowered for this view only** (0.5 px to 0.03 px): elsewhere the usual limit keeps a zoom
+  from running away. A phone then fits more than 6,000 bars.
+- **The log scale is a temporary override,** above a price ratio of 5, not a change of the stored setting: the user
+  asked to see a count, not to change their chart.
+- **It is asked for, never automatic:** picking another count leaves the view where it is, so comparing counts does
+  not move the chart under the user.
+- **“Back to the newest bars” lives in the same line as the message,** because the chart had no such control before.
+- **A count that cannot fit shows its newest part,** where the levels that matter now are.
+- **On a phone the button is behind the (i):** beside the chips it pushed them away, and on its own line it made the
+  legend cover more of the chart's labels.
+
 ## 2026-12-26 · Wave counts in plain words (#132)
 
 - **Screens, tabs, palette and settings say “Wave counts”.** The address `/scenarios`, API and code names, stored

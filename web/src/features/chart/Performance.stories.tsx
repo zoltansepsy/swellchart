@@ -109,6 +109,8 @@ declare global {
        * The pan and zoom of `run` alone, or a still view for the pointer to drag, for a profile.
        * `setUp` loads the bars first, so that the profile holds frames only.
        */
+      /** 5,000 bars all in view, as "show the whole count" leaves them, panned back and forth. */
+      wholeView(seconds: number): Promise<{ bars: number; visible: number; pan: FrameStats }>
       profile: {
         setUp(panes: Panes): Promise<void>
         pan(seconds: number): Promise<number>
@@ -375,8 +377,27 @@ function Bench({
       setResult(r)
       return r
     }
+    const wholeView = async (seconds: number) => {
+      await setUp('default')
+      const bars = history.slice(-5000)
+      controller.setData(`bench-${++runs}`, bars, [])
+      await nextFrame()
+      controller.showSpan(-200, bars.length + 600)
+      await nextFrame()
+      await nextFrame()
+      const time = chart.timeScale()
+      const range = time.getVisibleLogicalRange()!
+      const start = time.scrollPosition()
+      const deltas: number[] = []
+      await frames(seconds * 1000, (frame, delta) => {
+        deltas.push(delta)
+        time.scrollToPosition(start - 400 * (1 - Math.cos(frame / 30)), false)
+      })
+      return { bars: bars.length, visible: range.to - range.from, pan: stats(deltas.slice(1)) }
+    }
     window.__chartBench = {
       run,
+      wholeView,
       profile: {
         setUp,
         pan: async (seconds) => (await scriptedPan(seconds)).length,

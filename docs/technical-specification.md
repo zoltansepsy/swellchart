@@ -536,6 +536,24 @@ One word per thing, in every view and on every screen (#132). `features/help/ter
 - **The side** of the invalid level follows the engine: against the count's direction, except for a finished pattern and for waves C and E of a triangle.
 - **The share** of a count is a ranking, not a probability; that is written once per list and in every count's details, and never folded away. The score is written “0.66 of 1”, a measured figure with what it counted and its cases (“43% reached target 1 (214 cases)”).
 
+### Showing a whole wave count
+
+A count can begin thousands of bars back, while the chart opens at about 165. “Show on chart” on a count, and
+“Whole count” by the count picker (behind the (i) on a phone, where the legend has no room), show all of it:
+
+- from a little before its first point to the newest bar, with room on the right for the targets; a short count
+  keeps the usual zoom. Older bars are loaded first when needed (1,000, then 5,000 a page), and a line says so;
+- the wave layer is turned on, a replay ends, the 2 × 2 grid gives way to one chart and the phone's sheet closes.
+  A move by the user while older bars load cancels it. Picking another count in the picker does not move the view;
+- bars may get narrower than usual for this view (0.03 px instead of 0.5). A screen too narrow even then shows the
+  newest part and says so;
+- when the highest price in the count's range is over five times the lowest and the log scale is off, the view uses
+  the log scale, says so and offers the normal one. The stored setting does not change;
+- “Back to the newest bars” restores the former zoom at the newest bar.
+
+A wave end whose label was left out for room still answers with it on hover or tap, and the count's details list
+every wave with its end price and time.
+
 ### Frontend stack
 
 React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives; Motion (formerly Framer Motion) for transitions; TanStack Query for server state; Zustand for UI state; cmdk for the command palette; supabase-js for sign-in and Realtime; deployed on Vercel; Storybook for every component.
