@@ -34,7 +34,7 @@ describe('WatchList', () => {
         seed={(c) =>
           c.setQueryData(queryKeys.instruments, [
             ...instruments,
-            { ...gold, key: 'GC@bitstamp-spot', venue: 'bitstamp', market: 'spot' },
+            { ...gold, key: 'GC@bitstamp-spot', venue: 'bitstamp', kind: 'spot' as const },
           ])
         }
       >
@@ -42,7 +42,9 @@ describe('WatchList', () => {
       </Providers>,
     )
     expect(await screen.findAllByRole('button', { name: /^Gold futures/ })).toHaveLength(1)
-    expect(screen.getByRole('button', { name: /^GoldGC, Bitstamp/ })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /^Gold, spot \(Bitstamp\)GC, Bitstamp/ }),
+    ).toBeInTheDocument()
   })
 
   it('marks a stale feed in words', async () => {

@@ -92,7 +92,7 @@ const PRICE_AND_CHART = group('Price and chart', {
     related: ['candle'],
   },
   spot: {
-    hint: 'The market where Bitcoin itself is bought and sold.',
+    hint: 'The market where the coin itself is bought and sold.',
     more: 'The wave counts are made on the spot price of Binance.',
     used: ['chart', 'plans', 'gaps'],
     related: ['perpetual', 'price-difference'],

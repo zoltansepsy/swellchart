@@ -159,6 +159,15 @@ function gapEventTime(row: EventRow): string {
   return at && !Number.isNaN(Date.parse(at)) ? ` ${verb} ${formatClock(at)}.` : ''
 }
 
+/** A gap's summary begins with the market's key, which is for the machine: the name goes there. */
+function namedSummary(payload: EventRow['payload'], nameFor: (key: string) => string) {
+  const summary = str(payload.summary)
+  const key = str(payload.instrument)
+  return summary && key && summary.startsWith(`${key}: `)
+    ? `${nameFor(key)}: ${summary.slice(key.length + 2)}`
+    : summary
+}
+
 /** The tray's title and detail line. An optional payload.summary wins as the detail. */
 export function describeEvent(
   row: EventRow,
@@ -171,7 +180,7 @@ export function describeEvent(
       : 'Feed live again'
     : EVENT_META[row.type].label
   const summary =
-    str(row.payload.summary) ??
+    namedSummary(row.payload, nameFor) ??
     (row.type === 'plan'
       ? describePlanEvent(row.payload)
       : row.type === 'backtest'

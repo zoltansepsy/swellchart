@@ -1,5 +1,6 @@
 import { Button } from '@/components/ui/button'
 import { useAccountConnected } from '@/features/account/queries'
+import { isBitcoin } from '@/features/instruments/instruments'
 import { useChartList } from '@/stores/chartList'
 import { useUi } from '@/stores/ui'
 
@@ -29,6 +30,10 @@ export function OverlayToggles() {
   const toggleLogScale = useUi((s) => s.toggleLogScale)
   const connected = useAccountConnected()
   const askForList = useChartList((s) => s.ask)
+  const instrument = useUi((s) => s.instrument)
+  // What another coin's market does not have is not offered for it.
+  const bitcoin = instrument === null || isBitcoin(instrument)
+  const bitcoinOnly = ['FVGs', 'Wave counts', 'Trend filter']
   return (
     <div className="flex flex-col gap-1">
       <div role="group" aria-label="Chart overlays" className="flex flex-col gap-1">
@@ -44,25 +49,32 @@ export function OverlayToggles() {
             ['News', null, showNews, toggleNews],
             ['Log scale', null, logScale, toggleLogScale],
           ] as const
-        ).map(([label, key, pressed, toggle]) => (
-          <Button
-            key={label}
-            size="sm"
-            variant={pressed ? 'secondary' : 'ghost'}
-            aria-pressed={pressed}
-            aria-keyshortcuts={key?.toUpperCase()}
-            className="justify-between"
-            onClick={toggle}
-          >
-            {label}
-            {key && (
-              <kbd aria-hidden className="price text-xs text-muted-foreground">
-                {key.toUpperCase()}
-              </kbd>
-            )}
-          </Button>
-        ))}
+        )
+          .filter(([label]) => bitcoin || !bitcoinOnly.includes(label))
+          .map(([label, key, pressed, toggle]) => (
+            <Button
+              key={label}
+              size="sm"
+              variant={pressed ? 'secondary' : 'ghost'}
+              aria-pressed={pressed}
+              aria-keyshortcuts={key?.toUpperCase()}
+              className="justify-between"
+              onClick={toggle}
+            >
+              {label}
+              {key && (
+                <kbd aria-hidden className="price text-xs text-muted-foreground">
+                  {key.toUpperCase()}
+                </kbd>
+              )}
+            </Button>
+          ))}
       </div>
+      {!bitcoin && (
+        <p className="px-2 text-xs text-muted-foreground">
+          Wave counts, FVGs and the trend filter are for Bitcoin only.
+        </p>
+      )}
       <Button size="sm" variant="ghost" className="justify-between" onClick={askForList}>
         What is on the chart now
       </Button>

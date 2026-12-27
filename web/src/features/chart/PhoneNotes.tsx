@@ -8,6 +8,7 @@ import type { ChartPosition } from '@/features/account/queries'
 import { useChart } from '@/features/chart/overlays/hooks'
 import { useContextWords } from '@/features/context/chart/useContextWords'
 import { baseSymbol } from '@/features/gaps/chart/markets'
+import { isBitcoin } from '@/features/instruments/instruments'
 import { conflictPartners } from '@/features/mtf/conflicts'
 import { useAnalysisSummary, usableAt } from '@/features/mtf/summary'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
@@ -117,7 +118,9 @@ export function PhoneNotes({
     else if (scenarios.status === 'success')
       count = scenarios.highlighted
         ? countTitle(scenarios.highlighted)
-        : `No wave counts on ${timeframe}`
+        : isBitcoin(instrument.symbol)
+          ? `No wave counts on ${timeframe}`
+          : 'Wave counts are for Bitcoin only'
   }
   return (
     <>

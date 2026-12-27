@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { instrumentName, useInstruments } from '@/features/instruments/instruments'
+import { instrumentName, useInstruments, withData } from '@/features/instruments/instruments'
 import { useSaveRoadMap } from '@/features/roadmap/api'
 import {
   defaultCancel,
@@ -167,7 +167,7 @@ export function RoadMapForm({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {instruments.map((i) => (
+                  {withData(instruments).map((i) => (
                     <SelectItem key={i.key} value={i.key}>
                       {instrumentName(i)}
                     </SelectItem>

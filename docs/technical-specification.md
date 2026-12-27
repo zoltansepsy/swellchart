@@ -573,7 +573,9 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 7. **Copilot.** Chat drawer available on every screen.
 8. **News** (after v1). Headlines, newest first, filtered by topic and source; also a tab of the bottom drawer. Context, not a signal (see News). The top of the list says that "Received" is when the app got a headline.
 
-The **watch list** lists Bitcoin first and then the other markets by their plain names ("S&P 500 futures"; "futures" only for CME markets), with the symbol and, for late data, "Data arrives about 8 h late".
+The **watch list** has three groups: Bitcoin, Ether, and other markets (the S&P 500 first). Bitcoin goes by its symbol. Every other market goes by a name that says which one it is, everywhere it is named (watch list, header, command palette, Settings, alerts): "Ether, spot (Binance)", "Ether, perpetual (Bybit)", "Ether futures (CME)", "S&P 500 futures", with the symbol below where there is room and, for late data, "Data arrives about 8 h late". A watched market whose feed has never delivered a bar is not listed (all are while none has one). Settings list no single contract months.
+
+**What only Bitcoin has** (wave counts, trade plans, fair value gaps, the market mood readings, the trend filter) is not offered on another coin's or the index's market: its switches are left out, and where a panel would stay empty or load, a sentence says these are for Bitcoin only.
 
 ### Alerts (Telegram)
 

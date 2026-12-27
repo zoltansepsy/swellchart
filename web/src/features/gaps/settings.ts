@@ -29,7 +29,7 @@ export function gapMarketsFor(
   const cme = (
     symbols
       ? continuous.filter((i) => symbols.includes(i.symbol))
-      : continuous.filter((i) => i.symbol !== 'MBT')
+      : continuous.filter((i) => i.symbol !== 'MBT' && i.symbol !== 'MET')
   ).map((i) => i.key)
   const wanted = settings ? [settings.data.wave_series_btc, settings.data.plan_instrument] : []
   const fvg = wanted.length
