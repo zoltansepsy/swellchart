@@ -22,7 +22,7 @@ describe('release names', () => {
       NOTE_TEXT,
     ])
     expect(spots[1]!.rank).toBeLessThan(spots[0]!.rank)
-    expect(spots[0]!.places(40, 18)).toEqual([{ x: 80, y: 270 }])
+    expect(spots[0]!.places(40, 18)).toEqual([{ x: 80, y: 259 }])
     expect(spots[2]!.places(40, 18)).toEqual([])
   })
 

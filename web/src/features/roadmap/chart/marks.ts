@@ -84,10 +84,11 @@ export function roadSpots(map: RoadMap, drawing: RoadDrawing, where: Where): Spo
         if (!now) return []
         const { width, height } = now
         const y = now.arrow === '↑' ? 8 : now.arrow === '↓' ? height - h - 40 : Math.max(8, now.y1)
-        return [width - w - 8, width / 2 - w / 2, 8].map((x) => ({
-          x,
-          y: Math.min(y, height - h - 40),
-        }))
+        const row = Math.min(y, height - h - 40)
+        // Rows above and below, so that candles in one do not lose where the zone lies.
+        return [row, row + h + 4, row - h - 4, row - 2 * (h + 4), row - 3 * (h + 4)].flatMap((at) =>
+          [width - w - 8, width / 2 - w / 2, 8].map((x) => ({ x, y: at })),
+        )
       },
     })
   }

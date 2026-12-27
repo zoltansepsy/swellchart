@@ -91,6 +91,8 @@ test('of two shapes under a finger one reacts, and it takes the card of the othe
   await tap(page, await at(page, 'stop'))
   await expect(card).toContainText('Bybit position · Stop')
   await expect(opened).toHaveText('closed')
+  // The card lies over what is above the stop.
+  await card.getByRole('button', { name: 'Close' }).click()
   // The plan's entry line over a gap band: the line is first.
   await tap(page, await at(page, 'entry'))
   await expect(opened).toHaveText('plan:101')

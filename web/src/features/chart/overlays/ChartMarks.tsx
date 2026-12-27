@@ -82,6 +82,8 @@ export function ChartMarks() {
   })
 
   const dropped = useSyncExternalStore(controller.labels.subscribe, () => controller.labels.dropped)
+  // The button's place too: it moves when a lower pane opens.
+  useSyncExternalStore(controller.labels.subscribe, () => controller.labels.moreBox?.y)
   const more = controller.labels.moreBox
   const asked = useChartList((s) => s.asked)
   const [seen, setSeen] = useState(asked)

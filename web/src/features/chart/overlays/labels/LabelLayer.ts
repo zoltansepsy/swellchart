@@ -142,6 +142,8 @@ export class LabelLayer implements ISeriesPrimitive {
   private spots: SpotLabel[] = []
   private placedSpots: PlacedSpot[] = []
   private lost: readonly Label[] = NONE
+  /** Where the "+N more labels" button was when the listeners last heard. */
+  private toldAt: number | null = null
   private columnSize = 0
   /** The pane width `columnSize` was measured for. */
   private columnFor = 0
@@ -287,8 +289,13 @@ export class LabelLayer implements ISeriesPrimitive {
   }
 
   private report(lost: readonly Label[]) {
-    if (lost.length === this.lost.length && lost.every((label, i) => label === this.lost[i])) return
+    // Also when only the button's place moved, such as when a lower pane was opened.
+    const at = this.more?.y ?? null
+    const same =
+      lost.length === this.lost.length && lost.every((label, i) => label === this.lost[i])
+    if (same && (at === this.toldAt || lost.length === 0)) return
     this.lost = lost
+    this.toldAt = at
     queueMicrotask(() => {
       for (const listener of this.listeners) listener()
     })
