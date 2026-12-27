@@ -3,6 +3,14 @@
 The spec asks for every assumption to be logged here (see `technical-specification.md`, Overview).
 Newest first. Each entry says what was decided, why, and what would change it.
 
+## 2026-12-27 · The phone chart's text leaves the candles, first step (#132)
+
+- **A phone in portrait shows two lines in the chart's corner:** market, price and change, then the count's
+  name. Under them only what must not be missed: the first warning in words with the others counted, and
+  the own position (stop, what it would lose, liquidation).
+- **Everything else is one press away, behind "Details",** which shows the same legend as before in a sheet.
+- **A stopgap.** The whole phone chart replaces it; desktop, tablet and a turned phone are unchanged.
+
 ## 2026-12-27 · Label layout, after its review (#132)
 
 - **A warning is never cut.** "no stop" and "old" stay whole on a 360 px phone: the name before them gets shorter, and the
