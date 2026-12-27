@@ -6,7 +6,14 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from swellchart.domain import ContextSourceError, NewsAbout, NewsSource, NewsTopic
+from swellchart.domain import (
+    ContextSourceError,
+    NewsAbout,
+    NewsHeldBack,
+    NewsKind,
+    NewsSource,
+    NewsTopic,
+)
 
 # The topics that can put a mark on the chart.
 IMPORTANT = (NewsTopic.HACK_OUTAGE, NewsTopic.ETF, NewsTopic.REGULATION, NewsTopic.MACRO)
@@ -41,6 +48,32 @@ class NewRow:
     live: bool
     listed_at: datetime
     labels: Labels
+
+
+@dataclass(frozen=True, slots=True)
+class PushedItem:
+    """An item of `tree` that is about to be stored; the store gives it its version."""
+
+    key: str
+    kind: NewsKind
+    author: str | None  # a post's handle, from its link
+    title: str
+    link: str | None
+    published_at: datetime | None
+    relayed_at: datetime | None
+    received_at: datetime
+    seen_after: datetime | None
+    live: bool
+    held_back: NewsHeldBack | None
+    labels: Labels  # no subject when held back
+
+    @property
+    def listed_at(self) -> datetime:
+        """Its place in lists: when it arrived if live, else the source's own time."""
+        if self.live:
+            return self.received_at
+        own = self.published_at or self.relayed_at or self.received_at
+        return min(own, self.received_at)
 
 
 @dataclass(frozen=True, slots=True)

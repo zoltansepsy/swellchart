@@ -1,0 +1,218 @@
+"""What a Tree News message becomes and whether it is shown. Every example is invented."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import pytest
+
+from swellchart.domain import NewsAbout, NewsHeldBack, NewsKind, NewsTopic
+from swellchart.news.tree import parse, rules
+from swellchart.news.tree.accounts import ACCOUNTS, account_of
+from tests.news_fakes import NOW
+from tests.tree_fakes import article, notice, number, post
+
+SHOWN = None
+ACCOUNT, REPLY, REPOST = NewsHeldBack.ACCOUNT, NewsHeldBack.REPLY, NewsHeldBack.REPOST
+THREAD, WORDS = NewsHeldBack.THREAD, NewsHeldBack.WORDS
+OUTLET, KIND = NewsHeldBack.OUTLET, NewsHeldBack.KIND
+WU, ZACH, SEC, DESK = "WuBlockchain", "zachxbt", "SECGov", "DeItaone"
+NOBODY = "invented_person"
+
+
+def blog(title: str, host: str) -> dict[str, Any]:
+    return article(title, f"https://{host}/invented-story")
+
+
+EXAMPLES: list[tuple[str, dict[str, Any], NewsHeldBack | None]] = [
+    ("bitcoin", post(WU, "Bitcoin does something"), SHOWN),
+    ("btc", post(DESK, "BTC spikes on invented news"), SHOWN),
+    ("ether", post(WU, "Ethereum developers set a date"), SHOWN),
+    ("crypto word", post(DESK, "Invented bank to hold crypto for clients"), SHOWN),
+    ("stablecoin", post(WU, "A new stablecoin is announced"), SHOWN),
+    ("exchange name", post("binance", "Binance will list a new token"), SHOWN),
+    ("fed", post(DESK, "Fed holds interest rates"), SHOWN),
+    ("fomc", post(DESK, "FOMC minutes are out"), SHOWN),
+    ("us cpi", post(DESK, "US CPI comes in at 3%"), SHOWN),
+    ("us tariffs", post(DESK, "United States announces new tariffs"), SHOWN),
+    ("etf", post("EricBalchunas", "A spot bitcoin ETF starts trading"), SHOWN),
+    ("handle without case", post("wublockchain", "Bitcoin does something"), SHOWN),
+    ("hack by a researcher", post(ZACH, "Invented bridge exploited for $12M"), SHOWN),
+    ("hack by a reporter", post(WU, "Wallet drained in an invented attack"), SHOWN),
+    ("hack by an official", post(SEC, "Hackers drained a wallet of $3 million"), WORDS),
+    ("official, no word", post(SEC, "The Commission meets on Tuesday"), WORDS),
+    ("own name only", post("CFTC", "CFTC names a new director"), WORDS),
+    ("chatter", post(WU, "Good morning everyone"), WORDS),
+    ("abroad", post(DESK, "Japan CPI rises"), WORDS),
+    ("roundup", post(WU, "Crypto market news wrap: bitcoin and more"), WORDS),
+    ("bitcoin cash is not bitcoin", post(DESK, "Bitcoin Cash moves"), WORDS),
+    ("unknown account", post(NOBODY, "Bitcoin to the moon"), ACCOUNT),
+    ("unknown, hack", post(NOBODY, "Invented exchange hacked"), ACCOUNT),
+    ("look-alike handle", post("SECGov_", "SEC approves a bitcoin ETF"), ACCOUNT),
+    ("reply flag", post(WU, "Bitcoin indeed", isReply=True), REPLY),
+    ("reply by its start", post(WU, "@invented_person bitcoin indeed"), REPLY),
+    ("repost flag", post(WU, "Bitcoin indeed", isRetweet=True), REPOST),
+    ("repost by its start", post(WU, "RT @invented_person: bitcoin"), REPOST),
+    ("thread", post(WU, "Also, bitcoin", isSelfReply=True), THREAD),
+    ("thread before reply", post(WU, "Also, bitcoin", isSelfReply=True, isReply=True), THREAD),
+    ("form before account", post(NOBODY, "Bitcoin indeed", isReply=True), REPLY),
+    ("quote is shown", post(WU, "Bitcoin indeed", isQuote=True), SHOWN),
+    ("the word is in the quote", post(WU, "Look at this\n>> @x: bitcoin"), WORDS),
+    ("exchange notice", notice(), SHOWN),
+    ("listing notice", notice("Invented exchange will list a bitcoin pair"), SHOWN),
+    ("notice without a word", notice("Scheduled system upgrade"), WORDS),
+    ("notice from a status page", notice(url="https://status.coinbase.com/incidents/x"), OUTLET),
+    ("treasury", article("Treasury acts on crypto mixers", "https://home.treasury.gov/a"), SHOWN),
+    ("justice", article("Crypto founder charged", "https://www.justice.gov/a"), SHOWN),
+    ("sec page", article("SEC charges a crypto firm", "https://www.sec.gov/a"), OUTLET),
+    ("fed page", article("Federal Reserve issues FOMC statement",
+                         "https://www.federalreserve.gov/a"), OUTLET),
+    ("government without a word", article("New staff", "https://www.justice.gov/b"), WORDS),
+    ("coindesk", blog("Bitcoin does something", "www.coindesk.com"), OUTLET),
+    ("the defiant", blog("Ether does something", "thedefiant.io"), OUTLET),
+    ("cointelegraph", blog("Bitcoin does something", "cointelegraph.com"), OUTLET),
+    ("the block", blog("Bitcoin does something", "www.theblock.co"), OUTLET),
+    ("decrypt", blog("Bitcoin does something", "decrypt.co"), OUTLET),
+    ("fxstreet", blog("Bitcoin does something", "www.fxstreet.com"), OUTLET),
+    ("unchecked outlet", blog("Bitcoin does something", "news.example.com"), KIND),
+    ("look-alike outlet", blog("Bitcoin does something", "coindesk.com.example.net"), KIND),
+    ("no source, no post", {"_id": "u1", "title": "Bitcoin", "url": "https://example.com"}, KIND),
+    ("unknown source word", {"_id": "u2", "title": "Bitcoin", "source": "Terminal"}, KIND),
+    ("x link without a number", {"_id": "u3", "title": "Bitcoin", "link": "https://x.com/a"}, KIND),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("name", "message", "held"), EXAMPLES, ids=[e[0] for e in EXAMPLES])
+def test_the_examples(name: str, message: dict[str, Any], held: NewsHeldBack | None) -> None:
+    item = parse.read(message)
+    assert isinstance(item, parse.Parsed)
+    found, labels = rules.judge(item)
+    assert found is held
+    # Shown is having a subject.
+    assert bool(labels.about) is (held is None)
+
+
+def test_there_are_many_examples() -> None:
+    assert len(EXAMPLES) >= 50
+
+
+def test_a_post() -> None:
+    message = post(WU, "  Bitcoin&amp;Ether <b>move</b>‮\n now ")
+    item = parse.read(message)
+    assert isinstance(item, parse.Parsed)
+    assert (item.key, item.kind, item.author) == (number(), NewsKind.POST, WU)
+    assert item.title == "Bitcoin&Ether move now"
+    assert item.link == f"https://x.com/{WU}/status/{number()}"
+    assert (item.published_at, item.relayed_at) == (NOW, NOW)
+    found, labels = rules.judge(item)
+    assert (found, labels.about) == (None, (NewsAbout.BITCOIN, NewsAbout.ETHER))
+
+
+@pytest.mark.parametrize(
+    ("change", "title"),
+    [
+        ({"en": "Bitcoin in English"}, "Bitcoin in English"),
+        ({"body": "", "title": "Name (@WuBlockchain): Bitcoin joined"}, "Bitcoin joined"),
+        ({"body": "Bitcoin up\n\nQuote [@x] other words"}, "Bitcoin up"),
+        ({"body": "Name (@wublockchain): Bitcoin up"}, "Bitcoin up"),
+        (
+            {"body": "Bitcoin fund with Alice (@alice): approved"},
+            "Bitcoin fund with Alice (@alice): approved",
+        ),
+        ({"body": ">> Bitcoin at the start stays"}, ">> Bitcoin at the start stays"),
+        ({"body": "Bitcoin " * 100}, ("Bitcoin " * 100)[:299].rstrip() + "…"),
+    ],
+)
+def test_the_text_of_a_post(change: dict[str, str], title: str) -> None:
+    item = parse.read(post() | change)
+    assert isinstance(item, parse.Parsed)
+    assert item.title == title
+
+
+@pytest.mark.parametrize("message", [post(text=""), post(text="​  "), notice(title=" <i></i> ")])
+def test_an_item_without_text_is_skipped(message: dict[str, Any]) -> None:
+    found = parse.read(message)
+    assert isinstance(found, parse.Skipped)
+    assert found.no_text
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "pong",
+        "[1]",
+        "null",
+        "{",
+        "[" * 100_000,
+        b"\xff\xfe",
+        '{"user": "x"}',
+        '{"title": 5, "body": {}}',
+        '{"title": "Bitcoin"}',  # no id and no link: nothing to tell two apart
+    ],
+)
+def test_what_is_not_an_item(raw: str | bytes) -> None:
+    found = parse.read_raw(raw)
+    assert isinstance(found, parse.Skipped)
+    assert not found.no_text
+
+
+def test_field_names_are_made_safe_for_the_log() -> None:
+    found = parse.read({"<b>Bitcoin went up today, says who?": 1, "a" * 100: 2})
+    assert isinstance(found, parse.Skipped)
+    assert all(re.fullmatch(r"[A-Za-z0-9_?]{1,30}", f) for f in found.fields)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://www.okx.com/a",
+        "https://okx.com.example.net/a",
+        "https://user:pass@okx.com/a",
+        "javascript:alert(1)",
+        "https://оkx.com/a",  # a Cyrillic letter
+        "https://example.com/a",
+        "https://[",
+    ],
+)
+def test_a_link_is_kept_only_when_listed_and_https(url: str) -> None:
+    item = parse.read(notice(url=url))
+    assert isinstance(item, parse.Parsed)
+    assert item.link is None
+
+
+def test_hostile_types_do_not_raise() -> None:
+    for change in (
+        {"time": 1e300},
+        {"time": "now"},
+        {"info": "no"},
+        {"source": ["x"]},
+        {"_id": {}, "link": "https://x.com/a/status/99999999999999999999"},
+    ):
+        parse.read(post() | change)
+    long = parse.read(notice(ident="i" * 1000, url=""))
+    assert isinstance(long, parse.Parsed)
+    assert long.key.startswith("sha256:")
+
+
+def test_an_article_key_drops_the_query() -> None:
+    item = parse.read(article("Bitcoin", "https://decrypt.co/1/story?utm=x#top"))
+    assert isinstance(item, parse.Parsed)
+    assert (item.key, item.published_at) == ("https://decrypt.co/1/story", None)
+
+
+def test_the_topic_of_a_hack() -> None:
+    item = parse.read(post(ZACH, "Invented bridge exploited for $12M"))
+    assert isinstance(item, parse.Parsed)
+    assert rules.judge(item)[1].topic is NewsTopic.HACK_OUTAGE
+
+
+def test_the_account_list_is_well_formed() -> None:
+    handles = [a.handle.lower() for a in ACCOUNTS]
+    assert len(set(handles)) == len(handles)
+    assert 20 <= len(handles) <= 40
+    for account in ACCOUNTS:
+        assert re.fullmatch(r"[A-Za-z0-9_]{1,15}", account.handle), account.handle
+        assert 10 <= len(account.why) <= 100
+        assert account_of(account.handle.upper()) is account
+    assert account_of(None) is None
