@@ -114,6 +114,26 @@ def test_before_the_migration(app: FastAPI, client: TestClient, trader: Headers)
     assert (body["state"], body["periods"]) == ("unavailable", [])
 
 
+def test_faulty_samples_are_left_out_of_old_and_new(
+    app: FastAPI, client: TestClient, trader: Headers, store: MemoryMarketCapStore
+) -> None:
+    def at(n: int, bad: bool = False) -> Sample:
+        total, share = (1.6e12, 68.75) if bad else (2.0e12, 55.0)
+        return Sample(AT - timedelta(hours=12) + timedelta(minutes=5 * n), total, share, 10.9)
+
+    def lows() -> list[float]:
+        body = client.get("/market-cap?tf=1h", headers=trader).json()
+        return [p["low_usd"] for p in body["periods"]]
+
+    store.save(MAIN, AT, [at(n, bad=20 <= n < 26) for n in range(100)], Memory())
+    assert set(lows()) == {2.0e12}
+    # Judged once: the next answer adds what has come since, and keeps what was found before.
+    store.add(MAIN, [at(n, bad=110 <= n < 114) for n in range(100, 145)])
+    assert set(lows()) == {2.0e12}
+    # The samples stay stored.
+    assert min(s.total_usd for s in store.samples(MAIN, at(0).ts, AT)) == 1.6e12
+
+
 @pytest.mark.parametrize(
     "query",
     [

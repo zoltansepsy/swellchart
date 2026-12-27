@@ -13,6 +13,7 @@ from swellchart.market_cap.checks import (
     Standing,
     absurd,
     clean,
+    faulty,
     follow,
     judge,
     standing,
@@ -229,3 +230,26 @@ def test_how_the_line_stands() -> None:
     # Nothing new for hours is behind, not unchanged: the samples' own times say since when.
     quiet = state(now, memory=Memory(changed_at=old - FIVE))
     assert standing(quiet, old, now) == Standing("not_updating", "behind", old)
+
+
+def day(changed: dict[int, tuple[float, float]]) -> list[Sample]:
+    """288 invented samples five minutes apart; `changed` gives (total, Bitcoin's share) by
+    number."""
+    return [sample(5 * n, *changed.get(n, (2.0, 55.0))) for n in range(288)]
+
+
+def test_a_fault_of_the_source_is_left_out_when_read() -> None:
+    # An hour at four fifths of the total, Bitcoin's own part unmoved: its share rose to match.
+    samples = day({n: (1.6, 68.75) for n in range(100, 112)})
+    assert faulty(samples) == [samples[n].ts for n in range(100, 112)]
+
+
+def test_a_crash_stays() -> None:
+    # The same fall of the total, but Bitcoin fell with it.
+    assert faulty(day({n: (1.6, 56.0) for n in range(100, 112)})) == []
+
+
+def test_a_sample_without_a_share_is_not_judged() -> None:
+    samples = day({})
+    samples[100] = Sample(samples[100].ts, 1.0e12, None, None)
+    assert faulty(samples) == []

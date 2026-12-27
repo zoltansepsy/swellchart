@@ -72,9 +72,10 @@ class MarketCapStore(Protocol):
         spread: float,
         near: timedelta,
     ) -> list[Sample]:
-        """Every sample within `near` of an hour from `low` on whose neighbourhood ranges more
-        than `spread`, oldest first. That is all `checks.faulty` needs: where the highest and
-        lowest total around a sample are closer than that, it cannot be that far off them."""
+        """The samples `checks.faulty` needs to judge those from `low` on (all with None), oldest
+        first. Without `low`, only those within `near` of an hour whose neighbourhood ranges more
+        than `spread`: where the highest and lowest total around a sample are closer than that, it
+        cannot be that far off them."""
         ...
 
     def periods(
@@ -270,19 +271,25 @@ class PostgresMarketCapStore:
         # Whole hours reaching `near` to each side; one more, as a sample may sit late in its hour.
         reach = near + timedelta(hours=1)
         with exact_connection(self._pool()) as conn:
+            if low is not None:
+                # The newest hours are few: reading them all is quicker than looking for moves.
+                rows = conn.execute(
+                    "select ts, total_usd, btc_percent, eth_percent from market_cap_sample "
+                    "where source = %s and ts >= %s order by ts",
+                    (source.value, low - reach),
+                ).fetchall()
+                return [Sample(*row) for row in rows]
             rows = conn.execute(
                 "with h as (select date_bin('1 hour', ts, %(origin)s) as hr, "
                 "min(total_usd) as low, max(total_usd) as high from market_cap_sample "
-                "where source = %(source)s "
-                "and ts >= coalesce(%(low)s::timestamptz - %(reach)s, '-infinity') group by hr), "
+                "where source = %(source)s group by hr), "
                 "w as (select hr, min(low) over around as low, max(high) over around as high "
                 "from h window around as (order by hr "
                 "range between %(near)s preceding and %(near)s following)), "
                 # The wild hours, widened by `near` and merged, so that no sample comes twice.
                 "r as (select range_agg(tstzrange(hr - %(near)s, "
                 "hr + interval '1 hour' + %(near)s)) as ranges "
-                "from w where high > low * %(factor)s "
-                "and hr >= coalesce(%(low)s::timestamptz - interval '1 hour', '-infinity')) "
+                "from w where high > low * %(factor)s) "
                 "select s.ts, s.total_usd, s.btc_percent, s.eth_percent "
                 "from r cross join lateral unnest(r.ranges) as u(span) "
                 "join market_cap_sample s on s.source = %(source)s "
@@ -290,9 +297,7 @@ class PostgresMarketCapStore:
                 {
                     "source": source.value,
                     "origin": _ORIGIN,
-                    "low": low,
                     "near": near,
-                    "reach": reach,
                     "factor": 1 + spread,
                 },
             ).fetchall()
