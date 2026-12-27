@@ -26,6 +26,7 @@ from swellchart.domain import (
     AccountStatus,
     AlertType,
     Direction,
+    InstrumentKind,
     MarginMode,
     Pattern,
     PlanStatus,
@@ -52,10 +53,21 @@ class Text:
     body: str  # HTML, without the link
 
 
+# The markets that go by a plain name: their symbols do not tell them apart (ether spot and
+# perpetual share one). Bitcoin goes by its symbol. Mirrors web `features/instruments`.
+_PLAIN_NAMES = {"ETH": "Ether", "ETHUSDT": "Ether", "ES": "S&P 500"}
+
+
 def instrument_name(i: Instrument) -> str:
-    """ "BTCUSDT · Bybit perp", as the web app shows it."""
+    """ "BTCUSDT · Bybit perp", "Ether, perpetual (Bybit)", as the web app shows it."""
     venue = _VENUES.get(i.venue, i.venue[:1].upper() + i.venue[1:])
-    return f"{i.symbol} · {venue} {i.kind.value}"
+    name = _PLAIN_NAMES.get(i.symbol)
+    if name is None:
+        return f"{i.symbol} · {venue} {i.kind.value}"
+    if i.venue == "cme":
+        return f"{name} futures (CME)" if name == "Ether" else f"{name} futures"
+    kind = "perpetual" if i.kind is InstrumentKind.PERP else i.kind.value
+    return f"{name}, {kind} ({venue})"
 
 
 def format_price(x: float, tick: float) -> str:
