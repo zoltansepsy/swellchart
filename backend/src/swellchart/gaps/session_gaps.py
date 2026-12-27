@@ -105,9 +105,15 @@ def basis_at(cme_price: float, minute: datetime, spot: pl.DataFrame) -> float | 
     return cme_price - float(prior["c"][-1])
 
 
+# Not a setting, unlike Bitcoin's: nothing is counted or planned on it.
+ETH_SPOT = "ETHUSDT@binance-spot"
+
+
 def spot_key_for(instrument: Instrument, settings: AnalysisSettings) -> str | None:
-    """BTC -> settings.data.wave_series_btc (BTCUSDT on Binance by default); other roots have no
-    spot series: None."""
+    """BTC -> settings.data.wave_series_btc (BTCUSDT on Binance by default); ETH -> Binance's
+    ether spot; other roots have no spot series: None."""
     if instrument.symbol == "BTC":
         return settings.data.wave_series_btc
+    if instrument.symbol == "ETH":
+        return ETH_SPOT
     return None

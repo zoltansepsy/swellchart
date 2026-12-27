@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -23,7 +23,7 @@ class CmeProduct:
     root: str  # CME product code and Databento continuous root
     history_start: datetime  # first data worth requesting (UTC)
     ranks: int = 2  # 0 = front month (the continuous series), 1 = next contract
-    fill_from: CmeProduct | None = None  # BTC: MBT fills its missing minutes
+    fill_from: CmeProduct | None = None  # the micro contract that fills its missing minutes
 
     @property
     def key(self) -> str:
@@ -39,6 +39,8 @@ class CmeProduct:
 
 # MBT launched 2021-05-03 (its session opens Sunday evening).
 CME_MBT = CmeProduct("MBT", datetime(2021, 5, 2, tzinfo=UTC), ranks=1)
+# MET launched 2021-12-06 (its session opens Sunday evening).
+CME_MET = CmeProduct("MET", datetime(2021, 12, 5, tzinfo=UTC), ranks=1)
 CME_PRODUCTS: tuple[CmeProduct, ...] = (
     # BTC's first session was the evening of 2017-12-17 (CT).
     CmeProduct("BTC", datetime(2017, 12, 17, tzinfo=UTC), fill_from=CME_MBT),
@@ -46,7 +48,14 @@ CME_PRODUCTS: tuple[CmeProduct, ...] = (
     CmeProduct("NQ", datetime(2017, 12, 1, tzinfo=UTC)),
     CmeProduct("GC", datetime(2017, 12, 1, tzinfo=UTC)),
     CmeProduct("CL", datetime(2017, 12, 1, tzinfo=UTC)),
+    # Ether's first session was the evening of 2021-02-07 (CT). Last, so that a run of the active
+    # products goes on with the others as before.
+    CmeProduct("ETH", datetime(2021, 2, 7, tzinfo=UTC), fill_from=CME_MET),
 )
+# Filler key -> the product whose missing minutes it fills. A filler is not a product.
+CME_FILLERS: Mapping[str, CmeProduct] = {
+    p.fill_from.key: p for p in CME_PRODUCTS if p.fill_from is not None
+}
 
 
 def active_products(roots: Collection[str]) -> list[CmeProduct]:
@@ -61,7 +70,7 @@ def inactive_keys(roots: Collection[str]) -> set[str]:
 
 
 def product_for(key: str) -> CmeProduct:
-    """MBT is not a product to backfill: it only fills BTC."""
+    """A filler (MBT, MET) is not a product to backfill: it only fills another."""
     for product in CME_PRODUCTS:
         if product.key == key:
             return product

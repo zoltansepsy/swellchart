@@ -60,6 +60,7 @@ def test_products() -> None:
         "NQ@cme-continuous",
         "GC@cme-continuous",
         "CL@cme-continuous",
+        "ETH@cme-continuous",
     ]
     assert CME_BTC.key in keys
     es = product_for("ES@cme-continuous")

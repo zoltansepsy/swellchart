@@ -1,7 +1,8 @@
 """The live crypto 1m feeds (spec: Data layer › Sources, Data quality), by REST polling.
 
 Every minute a feed asks for the bars since its newest stored bar (minus a short overlap, so a
-minute an exchange revised or published late is stored again), validates and stores them through
+minute an exchange revised or published late is stored again; an hour back instead when that bar
+is older than the 1m retention), validates and stores them through
 `CandleService.ingest`, records feed health, and hands what the ingest closed or revised to the
 bar-close dispatcher. A refused poll is tried again within its minute.
 """
@@ -178,6 +179,20 @@ class CryptoFeed:
             log.warning(
                 "%s has no stored bars: starting an hour back. Run `swellchart-data backfill %s`",
                 inst.key,
+                inst.key,
+            )
+        elif now - (last.ts_open + CADENCE) > timedelta(
+            days=self._settings.one_minute_days_in_postgres
+        ):
+            # A history loaded in stages ends long ago: catching up from there would page
+            # through years in one poll, with no higher bars that old.
+            since = bucket_start(now, Timeframe.M1) - LIVE_START
+            log.warning(
+                "%s: the newest stored bar closed at %s, more than %d days ago: starting an hour "
+                "back. The minutes between need `swellchart-data backfill %s`",
+                inst.key,
+                (last.ts_open + CADENCE).isoformat(),
+                self._settings.one_minute_days_in_postgres,
                 inst.key,
             )
         else:

@@ -287,7 +287,11 @@ CME_MBT = ins(
 CME_NQ = ins(7, "NQ@cme-continuous", InstrumentKind.CONTINUOUS, tick=0.25, multiplier=20)
 CME_GC = ins(8, "GC@cme-continuous", InstrumentKind.CONTINUOUS, tick=0.1, multiplier=100)
 CME_CL = ins(9, "CL@cme-continuous", InstrumentKind.CONTINUOUS, tick=0.01, multiplier=1000)
-CME_EXTRA = [CME_MBT, CME_NQ, CME_GC, CME_CL]
+CME_ETH = ins(10, "ETH@cme-continuous", InstrumentKind.CONTINUOUS, tick=0.5, multiplier=50)
+CME_MET = ins(
+    11, "MET@cme-continuous", InstrumentKind.CONTINUOUS, watched=False, tick=0.5, multiplier=0.1
+)
+CME_EXTRA = [CME_MBT, CME_NQ, CME_GC, CME_CL, CME_ETH, CME_MET]
 
 
 def cme_candles() -> MemoryCandleStore:
