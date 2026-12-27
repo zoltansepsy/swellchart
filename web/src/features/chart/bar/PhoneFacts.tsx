@@ -61,7 +61,7 @@ export function PhoneFacts({
               value={latest.bar.close}
               decimals={decimals}
               className={cn(
-                'text-xl font-semibold max-[379px]:text-base',
+                'text-lg font-semibold max-[379px]:text-base',
                 old && 'text-muted-foreground',
               )}
             />
