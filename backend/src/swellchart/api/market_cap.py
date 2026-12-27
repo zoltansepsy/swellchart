@@ -1,0 +1,97 @@
+"""The total crypto market cap (#142): /market-cap, the same answer for every member. Samples of a
+source, not traded prices, and never a signal."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from psycopg.errors import UndefinedTable
+from pydantic import AwareDatetime, BaseModel
+
+from swellchart.api.auth import UserDep
+from swellchart.api.gaps import AnalysisStoreDep, NowDep
+from swellchart.domain import Timeframe
+from swellchart.market_cap.checks import Reason, Standing, State, standing
+from swellchart.market_cap.model import SOURCE, SOURCE_NAMES, Period
+from swellchart.market_cap.store import MarketCapStore, get_market_cap_store
+from swellchart.settings import AnalysisSettings
+
+router = APIRouter(tags=["market cap"])
+
+MarketCapStoreDep = Annotated[MarketCapStore, Depends(get_market_cap_store)]
+
+DEFAULT_LIMIT = 1000
+MAX_LIMIT = 5000
+
+
+class PeriodOut(BaseModel):
+    ts: datetime  # the period's start
+    total_usd: float  # the last sample
+    low_usd: float  # the lowest and highest sample: not a traded low and high
+    high_usd: float
+    samples: int
+    btc_percent: float  # Bitcoin's share of the total in the last sample, 0 to 100
+    eth_percent: float
+
+
+class MarketCapOut(BaseModel):
+    as_of: datetime
+    tf: Timeframe
+    source: str
+    source_name: str  # the credit line the source asks for, with its link
+    source_url: str
+    state: State
+    reason: Reason | None
+    not_updating_since: datetime | None
+    collected_since: datetime | None
+    read_at: datetime | None  # the last time the source could be read
+    periods: list[PeriodOut]  # oldest first; a period without a sample is left out
+    has_more: bool  # older periods were left out by `limit`
+
+
+@router.get("/market-cap")
+def market_cap(
+    _: UserDep,
+    store: MarketCapStoreDep,
+    settings: AnalysisStoreDep,
+    now: NowDep,
+    tf: Literal["15m", "1h", "4h", "1d", "1w"],
+    start: AwareDatetime | None = None,
+    end: AwareDatetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+) -> MarketCapOut:
+    """The latest `limit` periods with start <= their start < end. Page back by passing the first
+    one as `end`."""
+    if start is not None and end is not None and start >= end:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "start must be before end")
+    enabled = AnalysisSettings.from_overrides(settings.load_overrides()).context.market_cap_enabled
+    name, url = SOURCE_NAMES[SOURCE]
+    periods: list[Period] = []
+    collected_since = read_at = None
+    try:
+        source = store.state(SOURCE)
+        last = store.last(SOURCE)
+        collected_since = store.first_ts(SOURCE)
+        periods = store.periods(SOURCE, Timeframe(tf), start=start, end=end, limit=limit + 1)
+    except UndefinedTable:  # deployed before its migration
+        stands = Standing("unavailable")
+    else:
+        read_at = None if source is None else source.read_at
+        last_ts = None if last is None else last.ts
+        stands = standing(source, last_ts, now) if enabled else Standing("off", since=last_ts)
+    return MarketCapOut(
+        as_of=now,
+        tf=Timeframe(tf),
+        source=SOURCE.value,
+        source_name=name,
+        source_url=url,
+        state=stands.state,
+        reason=stands.reason,
+        not_updating_since=stands.since,
+        collected_since=collected_since,
+        read_at=read_at,
+        periods=[PeriodOut.model_validate(p, from_attributes=True) for p in periods[-limit:]],
+        has_more=len(periods) > limit,
+    )
