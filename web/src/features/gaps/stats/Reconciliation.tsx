@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Check, CircleSlash, Minus, X, type LucideIcon } from 'lucide-react'
-import { Fragment, useId, useState } from 'react'
+import { Fragment, useId, useState, type ReactNode } from 'react'
 
+import { useLayout } from '@/app/layout'
 import { Button } from '@/components/ui/button'
 import {
   Table,
@@ -66,12 +67,58 @@ function Chip({ label, value }: { label: string; value: number }) {
 
 const DECIMALS = 0
 
+function onList(row: SeedRow): string {
+  if (row.seed.status_on_list === 'open') return 'Open'
+  return row.seed.marked_invalid ? 'Filled (marked invalid)' : 'Filled'
+}
+
+const matchedGap = (row: SeedRow) =>
+  row.matched
+    ? `${formatGapDate(row.matched.formed_at, 'UTC')} · ${formatPrice(row.matched.fill_target, DECIMALS)}`
+    : '—'
+
+const difference = (row: SeedRow) =>
+  row.distance_pct === null ? '—' : formatPct(row.distance_pct * 100)
+
+function computed(row: SeedRow): string {
+  if (!row.matched) return '—'
+  if (!row.matched.tracked) return 'Untracked'
+  const { status } = row.matched
+  return status === 'partial' ? 'Partly filled' : status.charAt(0).toUpperCase() + status.slice(1)
+}
+
+function Named({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{name}</dt>
+      <dd className="break-words">{children}</dd>
+    </div>
+  )
+}
+
+function Explanation({ row, id }: { row: SeedRow; id?: string }) {
+  return (
+    <div id={id}>
+      <p className="text-sm">{row.explanation}</p>
+      {row.hints.length > 0 && (
+        <ul className="mt-1 list-disc pl-5 text-sm text-muted-foreground">
+          {row.hints.map((h) => (
+            <li key={h}>{h}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 /** The seed list check: each level from the trading contact against the computed ledger. */
 export function Reconciliation({ report }: { report: Report }) {
   const client = useQueryClient()
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set())
   const baseId = useId()
   const s = report.summary
+  // Eight columns need a desktop: narrower, the verdict was cut off.
+  const wide = useLayout().mode === 'desktop'
 
   const toggle = (i: number) =>
     setOpen((cur) => {
@@ -127,6 +174,35 @@ export function Reconciliation({ report }: { report: Report }) {
     selectGap(client, gap)
   }
 
+  const actions = (row: SeedRow, i: number) => {
+    const expanded = open.has(i)
+    const day = formatGapDate(row.seed.reopen_date, 'UTC')
+    return (
+      <>
+        <Button
+          variant="ghost"
+          size="xs"
+          aria-expanded={expanded}
+          aria-controls={expanded ? `${baseId}-d${i}` : undefined}
+          aria-label={`Details for the ${day} level`}
+          onClick={() => toggle(i)}
+        >
+          Details
+        </Button>
+        {row.matched && (
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-label={`Show gap of the ${day} level`}
+            onClick={() => void showGap(row)}
+          >
+            Show gap
+          </Button>
+        )}
+      </>
+    )
+  }
+
   return (
     <section aria-labelledby={`${baseId}-h`} className="flex flex-col gap-3">
       <h2 id={`${baseId}-h`} className="text-base font-medium">
@@ -148,108 +224,82 @@ export function Reconciliation({ report }: { report: Report }) {
           Could not load that gap. Try again.
         </p>
       )}
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead scope="col">List date</TableHead>
-            <TableHead scope="col" className="text-right">
-              Level
-            </TableHead>
-            <TableHead scope="col">On the list</TableHead>
-            <TableHead scope="col">Matched gap</TableHead>
-            <TableHead scope="col" className="text-right">
-              Δ
-            </TableHead>
-            <TableHead scope="col">Computed</TableHead>
-            <TableHead scope="col">Verdict</TableHead>
-            <TableHead scope="col">
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {report.rows.map((row, i) => {
-            const expanded = open.has(i)
-            const detailId = `${baseId}-d${i}`
-            return (
-              <Fragment key={`${row.seed.reopen_date}-${row.seed.level}`}>
-                <TableRow>
-                  <TableCell>{formatGapDate(row.seed.reopen_date, 'UTC')}</TableCell>
-                  <TableCell className="price text-right">
-                    {formatPrice(row.seed.level, DECIMALS)}
-                  </TableCell>
-                  <TableCell>
-                    {row.seed.status_on_list === 'open'
-                      ? 'Open'
-                      : row.seed.marked_invalid
-                        ? 'Filled (marked invalid)'
-                        : 'Filled'}
-                  </TableCell>
-                  <TableCell className="price">
-                    {row.matched ? (
-                      <>
-                        {formatGapDate(row.matched.formed_at, 'UTC')} ·{' '}
-                        {formatPrice(row.matched.fill_target, DECIMALS)}
-                      </>
-                    ) : (
-                      '—'
-                    )}
-                  </TableCell>
-                  <TableCell className="price text-right">
-                    {row.distance_pct === null ? '—' : formatPct(row.distance_pct * 100)}
-                  </TableCell>
-                  <TableCell>
-                    {row.matched
-                      ? row.matched.tracked
-                        ? row.matched.status.charAt(0).toUpperCase() + row.matched.status.slice(1)
-                        : 'Untracked'
-                      : '—'}
-                  </TableCell>
-                  <TableCell>
-                    <Verdict row={row} />
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      aria-expanded={expanded}
-                      aria-controls={expanded ? detailId : undefined}
-                      aria-label={`Details for the ${formatGapDate(row.seed.reopen_date, 'UTC')} level`}
-                      onClick={() => toggle(i)}
-                    >
-                      Details
-                    </Button>
-                    {row.matched && (
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        aria-label={`Show gap of the ${formatGapDate(row.seed.reopen_date, 'UTC')} level`}
-                        onClick={() => void showGap(row)}
-                      >
-                        Show gap
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-                {expanded && (
-                  <TableRow id={detailId}>
-                    <TableCell colSpan={8} className="whitespace-normal bg-muted/30">
-                      <p className="text-sm">{row.explanation}</p>
-                      {row.hints.length > 0 && (
-                        <ul className="mt-1 list-disc pl-5 text-sm text-muted-foreground">
-                          {row.hints.map((h) => (
-                            <li key={h}>{h}</li>
-                          ))}
-                        </ul>
-                      )}
+      {wide ? (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">List date</TableHead>
+              <TableHead scope="col" className="text-right">
+                Level on the list
+              </TableHead>
+              <TableHead scope="col">On the list</TableHead>
+              <TableHead scope="col">Matched gap</TableHead>
+              <TableHead scope="col" className="text-right">
+                Level difference
+              </TableHead>
+              <TableHead scope="col">Computed</TableHead>
+              <TableHead scope="col">Verdict</TableHead>
+              <TableHead scope="col">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {report.rows.map((row, i) => {
+              const expanded = open.has(i)
+              const detailId = `${baseId}-d${i}`
+              return (
+                <Fragment key={`${row.seed.reopen_date}-${row.seed.level}`}>
+                  <TableRow>
+                    <TableCell>{formatGapDate(row.seed.reopen_date, 'UTC')}</TableCell>
+                    <TableCell className="price text-right">
+                      {formatPrice(row.seed.level, DECIMALS)}
                     </TableCell>
+                    <TableCell>{onList(row)}</TableCell>
+                    <TableCell className="price">{matchedGap(row)}</TableCell>
+                    <TableCell className="price text-right">{difference(row)}</TableCell>
+                    <TableCell>{computed(row)}</TableCell>
+                    <TableCell>
+                      <Verdict row={row} />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">{actions(row, i)}</TableCell>
                   </TableRow>
-                )}
-              </Fragment>
-            )
-          })}
-        </TableBody>
-      </Table>
+                  {expanded && (
+                    <TableRow id={detailId}>
+                      <TableCell colSpan={8} className="whitespace-normal bg-muted/30">
+                        <Explanation row={row} />
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </Fragment>
+              )
+            })}
+          </TableBody>
+        </Table>
+      ) : (
+        <ul className="grid gap-2 sm:grid-cols-2">
+          {report.rows.map((row, i) => (
+            <li
+              key={`${row.seed.reopen_date}-${row.seed.level}`}
+              className="flex flex-col gap-3 rounded-lg border bg-card p-3 text-sm"
+            >
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+                <Named name="List date">{formatGapDate(row.seed.reopen_date, 'UTC')}</Named>
+                <Named name="Level on the list">{formatPrice(row.seed.level, DECIMALS)}</Named>
+                <Named name="On the list">{onList(row)}</Named>
+                <Named name="Matched gap">{matchedGap(row)}</Named>
+                <Named name="Level difference">{difference(row)}</Named>
+                <Named name="Computed">{computed(row)}</Named>
+                <Named name="Verdict">
+                  <Verdict row={row} />
+                </Named>
+              </dl>
+              <div className="flex flex-wrap gap-1">{actions(row, i)}</div>
+              {open.has(i) && <Explanation id={`${baseId}-d${i}`} row={row} />}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   )
 }

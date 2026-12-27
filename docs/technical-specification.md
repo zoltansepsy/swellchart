@@ -93,6 +93,7 @@ Store 1-minute candles as the base and derive every higher timeframe from them, 
 | Long/short account ratio of the BTCUSDT perpetual (after v1) | Binance futures or Bybit, public endpoints | Hourly; the source is one shared setting, never mixed (see Market context). |
 | BTC implied volatility index (after v1) | Deribit, public endpoint | Hourly (see Market context). |
 | News headlines (after v1) | Free RSS and Atom feeds: CoinDesk, The Defiant, Federal Reserve, BEA, SEC, CFTC, Coinbase status | Headline, link, times and the feed's own short summary. Context only (see News). |
+| Pushed headlines and posts (after v1, not connected yet) | Tree News (Tree of Alpha) websocket, with its operator's agreement | The one feed that carries social media. Context only (see News). |
 | US release dates: Fed statements, CPI, jobs report | The Federal Reserve's meeting calendar and the BLS schedule pages | Read weekly; a page can be loaded by hand when a site refuses (see Market context). |
 
 ### Storage
@@ -133,7 +134,7 @@ Timeframes: 15m, 1h, 4h, 1d, 1w. Align to UTC; weeks start Monday 00:00 UTC. CME
 | `user_watchlist` | user\_id, instrument\_id: which analysed instruments a user follows |
 | `private.app_user` | user\_id (a Supabase Auth user), role (admin, trader), display\_name, must\_change\_password, one\_time\_password\_digest |
 | `road_map` | id, user\_id, instrument\_id, name, reversal, revision, status (active, done, cancelled), active stage and its progress, evaluated\_through (see Road maps) |
-| `news_headline` | source, item\_key, version, title, summary, link, published\_at, received\_at, seen\_after, live, listed\_at (all frozen); about, topic (derived) |
+| `news_headline` | source, item\_key, version, title, summary, link, published\_at, received\_at, seen\_after, live, listed\_at, kind, author, relayed\_at, repeat\_of (all frozen); about, topic, held\_back (derived). The link may be empty only for `tree`; the five newest columns are empty for the other sources |
 | `news_source` | source, tried\_at, read\_at, next\_try\_at, error, failures, etag, last\_modified |
 | `road_map_stage` | road\_map\_id, user\_id, number, direction, zone low and high, window dates, note, typed cancel levels, entered\_at, extreme, done\_at, done\_by |
 | `trend_filter_day` | instrument\_id, day, close, votes\_up, score, volatility, wanted, size\_limit (see Trend filter) |
@@ -536,12 +537,18 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 
 1. **Chart.** Candles with every overlay described under Chart design, each one toggleable. Instrument, timeframe and scenario pickers; the top five scenarios with confidence bars.
 2. **Scenarios.** List per timeframe with pattern, position, invalidation, targets, score breakdown and snapshot history (“how this count evolved”). An Explain button opens the copilot on that scenario.
-3. **Gap ledger.** Table of gaps: market, kind, date, CME level, basis-adjusted level, distance from price (%), status, fill %, age. A stats tab shows the survival curve and fill rates with sample sizes, plus the seed reconciliation report.
+3. **Gaps.** Two tabs: "Open gaps" and "How often they fill".
+   - Desktop and tablet show a table: market by its plain name, kind of gap, date, "Fills at, CME", "Fills at, spot", "Away from price", status, "Filled so far" and "Open for" ("Appeared" when filled gaps are listed too). Where the table has less room it loses the time and the fill bar and lets words wrap; with less still, and on phones, there is one card per gap ("S&P 500 gap, 18 Dec"), each figure under its name, with "above" or "below" next to the distance; the card with a spot price names the CME price in its sentence. The fair value gap table heads the kind column "Candle length". A gap whose fill is not computed yet is not called open: "Appeared 30 days ago".
+   - The CME price and the spot price are always named as such. "Away from price" is measured on the gap's own market; the line above the list says so, with the time of each market's price and how late it arrives, once for markets that share both. "Furthest away" in the details is a distance from the gap's edge, with its unit.
+   - The statistics tab shows the survival curve and, for each time, the share filled with the number of cases; on phones one card per group instead of the table. The seed list check is a table on desktops and cards below that width.
+   - The filters fold under "Filter" on phones (open in Pro); the closed line names every filter that is not at its default.
 4. **Trade plans.** Cards as specified above, filterable by status, with journal entry.
 5. **Settings.** The user's own settings (risk, plan filters, fees, alerts, display), account equity, followed instruments, alert rules and Telegram link. An admin also sees the shared analysis settings, the watched instruments and Members (invite, reset sign-in, remove). After v1, also the user's Bybit connection: status, key checks, expiry and equity source.
 6. **Bybit account** (after v1). Equity and wallet, margin mode, open positions, fee rates and recent fills, each with its age. Shown in the navigation while an account is connected.
 7. **Copilot.** Chat drawer available on every screen.
-8. **News** (after v1). Headlines, newest first, filtered by topic and source; also a tab of the bottom drawer. Context, not a signal (see News).
+8. **News** (after v1). Headlines, newest first, filtered by topic and source; also a tab of the bottom drawer. Context, not a signal (see News). The top of the list says that "Received" is when the app got a headline.
+
+The **watch list** lists Bitcoin first and then the other markets by their plain names ("S&P 500 futures"; "futures" only for CME markets), with the symbol and, for late data, "Data arrives about 8 h late".
 
 ### Alerts (Telegram)
 
@@ -817,14 +824,16 @@ One size limit for the long side of Bitcoin, from 0 to 100% of the account witho
 
 Headlines on crypto and US macro, stored with the minute they reached the app. **Context, never a signal:** they change no count, plan, likelihood or backtest, and get no good or bad label.
 
-- **Sources:** free feeds only, offered for this kind of reading (see Sources). Sources and rules are code. Never article text, scraping, paid sources or social media. A site that refuses is left alone.
+- **Sources:** free feeds only, offered for this kind of reading (see Sources). Sources and rules are code. Never article text, scraping or paid sources. Social media stays excluded except for one feed, Tree News, by the owner's decision and with its operator's agreement. A site that refuses is left alone.
+- **Tree News** (source `tree`; nothing is connected yet): context, never a signal, like every headline. Its rows are read only by what names it: `/news` gives them when `source=tree` is asked for. A list without a source filter, the chart marks, the topic alerts, the daily brief and the export hold the seven other sources; the copilot reads no headlines.
+- **Unknown source:** a row of a source that the running version does not know is skipped, so that a release can be taken back.
 - **Reading:** a worker job every minute asks the feeds that are due (5 to 30 minutes), with conditional requests, a size and time limit and no redirects. One source that fails or changes its format does not stop the others.
 - **Input is untrusted:** XML with a document type or entity is refused; titles and summaries become plain text of at most 300 characters; a commercial site's description over 600 is dropped; links must be http(s) on the source's own site.
 - **Times:** `published_at` as the feed gives it, empty unless certain and with its zone; `received_at` set once and never changed; `seen_after`, the read before. A row is `live` only when the source was read within the last three intervals (not a first read, not after an outage) and, for a first version with a time, when that time is less than an hour before that read.
 - **Versions:** an edited title is a new row beside the first, at most 20. One item of one source is one entry. The same news from several sources is not grouped, on purpose: there is little to group and a wrong join does harm. It can be added later, computed from what is stored.
 - **Labels:** what it is about (Bitcoin, Ether, crypto, US macro; none: stored, not shown) and a topic (hack or outage, ETF, regulation, macro, exchange, other), from word lists on the title.
 - **Health:** a source that was not read for an hour (or three intervals), or has had nothing new for longer than its usual pause, is reported as such.
-- **Export:** `swellchart-data news export` writes every stored version with all its times; `news relabel` recomputes labels only.
+- **Export:** `swellchart-data news export` writes every stored version of the seven feeds with all its times, and nothing of Tree News; `news relabel` recomputes labels only, in batches, and leaves Tree News rows alone.
 
 - **In the app:** `/news` and a tab of the desktop drawer, asked again every minute: time, source and topic of each entry, filters by topic and source, a link that opens the article in a new tab, and the sources that are silent or cannot be read. An entry that was not received live is not shown as received at that time; an edited one says when its latest wording arrived. Feed text is shown as text only.
 
@@ -843,7 +852,7 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 - **Volatility:** Deribit's BTC volatility index, the close of each finished hour.
 - **Readings** against the 30 days up to the newest value: the ratio is "crowded long" or "crowded short" from 1.5 standard deviations off their mean, else "normal"; the index is "calm" at or below 0.85 and "tense" at or above 1.15 of their mean, else "normal". Shared settings. No word with fewer than 480 of the 720 hours, or a newest value over 3 hours old, which the app works out again while it is open. No value from after now is read.
 - **Failures** keep what is stored and are shown on the card: refused, unreachable or changed. An answer without an hour of the asked range counts as changed; a request has 30 seconds in all.
-- **Shown** on the Context card with a 30-day line, what they count behind an info button, and on the chip of Bitcoin charts when not "Normal". No alert, and no bull or bear colour.
+- **Shown** on the "Market mood" card, each reading with its name and unit ("long per short", "% a year") and a line captioned "last 30 days, dashed: average", what they count behind an info button, and on the chip of Bitcoin charts when not "Normal". No alert, and no bull or bear colour.
 - **Kept** without an end date, about 17,500 rows a year. A value read again keeps the time it was first stored.
 
 **US release calendar:** Federal Reserve statements, CPI and the jobs report.
@@ -852,7 +861,7 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 - **Changes.** A page read replaces the future dates of the years it lists; past releases stay. A page that is not fully understood, or would remove at least two more coming dates than it adds, in total or in any one year, stores nothing (a saved page: unless loaded with `--allow-removals`).
 - **May be out of date** when an event was never read, has no future date, or was last read longer ago than the shared setting allows; dates from a saved page, when they reach less than 45 days ahead or were loaded over 200 days ago. The card says so, and so does the chart's chip.
 - **Warning window**, shared, 2 hours before to 1 hour after: "moves are larger than usual around releases". It is shown on open plans and added to alerts about the market or an open position.
-- **Shown** in a Context card in the market panel, a chip in the chart's legend when a release is within a day, and marks on the chart (15m to 1d; switched per browser; left out when zoomed so far out that they would crowd).
+- **Shown** in the "Market mood" card of the market panel, the time with its zone, a chip in the chart's legend when a release is within a day, and marks on the chart (15m to 1d; switched per browser; left out when zoomed so far out that they would crowd).
 - **Heads-up alert:** per user, off by default, 60 minutes before, once per release, not sent during quiet hours.
 - **Daily brief:** the releases due in the next 24 hours.
 

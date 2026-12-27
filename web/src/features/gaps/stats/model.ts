@@ -27,24 +27,24 @@ export function populationsFor(market: string, markets: GapMarkets): Population[
     return [
       {
         id: 'session',
-        label: 'Weekend & holiday gaps',
+        label: 'Weekend and holiday gaps',
         kind: 'cme_session',
         tier: 'primary',
         tf: null,
       },
       {
         id: 'saturday',
-        label: 'Saturday-window gaps',
+        label: 'Saturday pause gaps',
         kind: 'maintenance',
         tier: 'primary',
         tf: null,
       },
-      { id: 'daily', label: 'Daily-break gaps', kind: 'maintenance', tier: 'minor', tf: null },
+      { id: 'daily', label: 'Daily pause gaps', kind: 'maintenance', tier: 'minor', tf: null },
     ]
   }
   return markets.fvgTimeframes.map((tf) => ({
     id: `fvg-${tf}` as const,
-    label: `FVGs on ${tf}`,
+    label: `Fair value gaps, ${tf} candles`,
     kind: 'fvg' as const,
     tier: 'minor' as const,
     tf,

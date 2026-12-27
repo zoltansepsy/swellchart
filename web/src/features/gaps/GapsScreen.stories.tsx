@@ -5,11 +5,13 @@ import { gapKeys } from '@/features/gaps/api'
 import { DEFAULT_LEDGER, ledgerQuery } from '@/features/gaps/ledger/model'
 import { useLedger } from '@/features/gaps/ledger/store'
 import { ApiError } from '@/lib/api'
-import { resetStores } from '@/test/fixtures'
+import { resetStores, withDelay } from '@/test/fixtures'
 import { seedGapQueries } from '@/test/gapFixtures'
 import { Providers } from '@/test/Providers'
 import { seedError, seedPending } from '@/test/seed'
 import { useUi } from '@/stores/ui'
+import { queryKeys } from '@/lib/queryKeys'
+import type { GapPage } from '@/lib/gaps'
 import preview from '../../../.storybook/preview'
 import type { LedgerFilters } from '@/features/gaps/ledger/model'
 import type { QueryClient } from '@tanstack/react-query'
@@ -51,6 +53,28 @@ export const LedgerSelected = meta.story({
     useUi.setState({ selection: { kind: 'gap', id: '23' }, inspectorOpen: true })
   },
   render: () => <Screen />,
+})
+
+/** Five markets whose data arrives late: said once, with the time of their prices. */
+const LATE_MARKETS = ['BTC', 'ES', 'NQ', 'GC', 'CL'].map((s) => `${s}@cme-continuous`)
+export const LedgerLate = meta.story({
+  render: () => (
+    <Screen
+      seed={(c) => {
+        seedGapQueries(c)
+        c.setQueryData(queryKeys.instruments, withDelay(LATE_MARKETS))
+        c.setQueryData<GapPage>(gapKeys.list(ledgerQuery(DEFAULT_LEDGER, false)), (page) => ({
+          ...page!,
+          prices: LATE_MARKETS.map((instrument) => ({
+            instrument,
+            price: 97_000,
+            price_at: '2026-12-21T06:05:00Z',
+            basis: null,
+          })),
+        }))
+      }}
+    />
+  ),
 })
 
 export const Statistics = meta.story({

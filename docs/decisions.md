@@ -15,6 +15,20 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The old legend still covers names on a phone.** Nothing is done about it here: the change that moves the legend off the
   chart is merged together with this one.
 
+## 2026-12-27 · Tree News becomes a news source (#140)
+
+- **Why:** the feeds are read every 5 to 30 minutes, too slow to say what was in the news when price moves
+  suddenly. Tree News pushes headlines and posts within seconds.
+- **Social media stays excluded except for this one feed,** by the owner's decision, with the operator's agreement.
+  This replaces what the entry on the news sources says about Tree News.
+- **Context, never a signal:** it changes no count, plan, likelihood, size or backtest, and gets no good or bad label.
+- **Nothing is connected yet.** This step is only the room for it: the source `tree`, a few empty columns and an index.
+- **Only what asks for it reads it.** Lists without a source filter, chart marks, topic alerts, the daily brief and
+  the export keep to the seven other sources, so that storing the first item changes nothing a member sees.
+- **A release can be taken back:** a source that the running version does not know is skipped. Versions older than
+  this one fail on a Tree News row: delete those rows before going back further.
+- **What would change it:** the operator or the owner withdrawing, or terms that forbid the use.
+
 ## 2026-12-26 · Label layout (#132)
 
 - **One layout for all chart labels** (`features/chart/overlays/labels`): a layer only asks for labels; pure functions place
@@ -42,6 +56,23 @@ Newest first. Each entry says what was decided, why, and what would change it.
   the axis from it, so decimals there made the phone's axis 92 px wide. The crosshair's axis label is whole too.
 - **The column and the pills are plain rectangles and paths only where round** (wave pills): a rounded path per box
   was the largest part of the drawing.
+
+## 2026-12-26 · Gaps, market mood, news and the watch list with names (#132)
+
+- **The CME price and the spot price stand apart.** A card shows the spot price among its figures and the CME price in
+  its sentence; the table has a column for each. "Away from price" is worked out on the gap's own market (for a CME gap
+  the late CME price), so the line above the list says that, with the time.
+- **"Open for" only while the list holds open gaps.** The age is the time since the gap appeared, which is not how long a
+  filled gap was open. With filled gaps listed the column is "Appeared" and reads "… ago".
+- **A card names the year only when it is not this one** ("S&P 500 gap, 18 Dec"): gaps can be years old.
+- **The chart's own words are unchanged:** its labels and hover cards still use the old gap names until the chart work
+  reaches them.
+- **The table or cards is chosen by the room the list has,** not by the window: the details panel takes a third of a
+  laptop screen. The price: at 1280 px, opening the details turns the narrow table into cards.
+- **The watch list is first in the market panel,** then market mood with the next release. The note that the release
+  calendar is out of date is now below the list and may need a scroll to be seen.
+- **Release names stay as the alerts write them** ("CPI", "Fed statement", "US jobs report"), so the card and a
+  Telegram message do not call one release two things.
 
 ## 2026-12-26 · The plan card: warnings first, eight figures, folds (#132)
 

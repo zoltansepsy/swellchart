@@ -15,6 +15,7 @@ import {
   type SeriesTone,
   type SurvivalSeries,
 } from '@/features/gaps/stats/model'
+import { label } from '@/features/help/terms'
 import { useElementWidth } from '@/features/gaps/stats/useElementWidth'
 
 // Literal class names: Tailwind finds them by scanning the source.
@@ -37,7 +38,11 @@ const GUIDES: [number, string][] = [
   [2_592_000, '30 d'],
   [7_776_000, '90 d'],
 ]
-const MARGIN = { top: 12, right: 16, bottom: 28, left: 40 }
+/** What "90 d" at 12 px needs, with a little air. */
+const GUIDE_ROOM = 36
+/** The same for the centred names under the axis ("90d"). */
+const TICK_ROOM = 32
+const MARGIN = { top: 12, right: 16, bottom: 28, left: 44 }
 
 function describe(s: SurvivalSeries): string {
   const g = s.group
@@ -46,7 +51,7 @@ function describe(s: SurvivalSeries): string {
       ? 'median not reached'
       : `median time to fill ${formatDuration(g.median_seconds)}`
   const day = g.rates.find((r) => r.horizon === '24h')?.rate
-  return `${s.label} (n = ${g.n}): ${median}${day === null || day === undefined ? '' : `; ${Math.round(day * 100)}% filled within 24 h`}.`
+  return `${s.label} (${g.n} ${label('cases')}): ${median}${day === null || day === undefined ? '' : `; ${Math.round(day * 100)}% filled within 24 h`}.`
 }
 
 /** Kaplan–Meier "still open" step curves on a logarithmic time axis. */
@@ -67,10 +72,27 @@ export function SurvivalChart({
   }
   const x = scaleLog<number>({ domain, range: [0, inner.w] })
   const y = scaleLinear<number>({ domain: [0, 1], range: [inner.h, 0] })
-  const ticks = xTicks(domain)
+  // On a narrow chart a tick too close to the one before keeps its mark and loses its name.
+  const ticks = xTicks(domain).reduce<{ value: number; label: string }[]>((out, t) => {
+    const last = out.filter((done) => done.label).at(-1)
+    const room = !last || x(t.value) - x(last.value) >= TICK_ROOM
+    out.push(room ? t : { ...t, label: '' })
+    return out
+  }, [])
+  // A guide too close to the one before keeps its line and loses its name: the axis names it too.
+  const guides = GUIDES.filter(([v]) => v <= domain[1]).reduce<
+    { v: number; text: string; named: boolean; at: number }[]
+  >((out, [v, text]) => {
+    const last = out.filter((g) => g.named).at(-1)
+    out.push({ v, text, at: x(v), named: !last || x(v) - last.at >= GUIDE_ROOM })
+    return out
+  }, [])
 
   return (
     <figure className="flex flex-col gap-2">
+      <figcaption className="text-xs text-muted-foreground">
+        Share of gaps still open, by time since they appeared
+      </figcaption>
       <div ref={ref} className="w-full">
         {width > 0 && (
           <svg
@@ -83,52 +105,56 @@ export function SurvivalChart({
             <title id={titleId}>Share of gaps still open, by time since formation</title>
             <desc id={descId}>{series.map(describe).join(' ')}</desc>
             <Group left={MARGIN.left} top={MARGIN.top}>
-              {GUIDES.filter(([v]) => v <= domain[1]).map(([v, label]) => (
+              {guides.map(({ v, text, at, named }) => (
                 <g key={v}>
                   <line
-                    x1={x(v)}
-                    x2={x(v)}
+                    x1={at}
+                    x2={at}
                     y1={0}
                     y2={inner.h}
                     className="stroke-border"
                     strokeDasharray="3 4"
                   />
-                  <text x={x(v) + 3} y={10} className="fill-muted-foreground" fontSize={10}>
-                    {label}
-                  </text>
+                  {named && (
+                    <text x={at + 3} y={10} className="fill-muted-foreground" fontSize={12}>
+                      {text}
+                    </text>
+                  )}
                 </g>
               ))}
-              <AxisLeft
-                scale={y}
-                tickValues={[0, 0.25, 0.5, 0.75, 1]}
-                tickFormat={(v) => `${Math.round(Number(v) * 100)}%`}
-                stroke="currentColor"
-                tickStroke="currentColor"
-                tickClassName="text-border"
-                axisClassName="text-border"
-                tickLabelProps={{
-                  className: 'fill-muted-foreground',
-                  fontSize: 10,
-                  textAnchor: 'end',
-                  dx: -4,
-                  dy: 3,
-                }}
-              />
-              <AxisBottom
-                top={inner.h}
-                scale={x}
-                tickValues={ticks.map((t) => t.value)}
-                tickFormat={(v) => ticks.find((t) => t.value === Number(v))?.label ?? ''}
-                stroke="currentColor"
-                tickStroke="currentColor"
-                tickClassName="text-border"
-                axisClassName="text-border"
-                tickLabelProps={{
-                  className: 'fill-muted-foreground',
-                  fontSize: 10,
-                  textAnchor: 'middle',
-                }}
-              />
+              <g data-axis>
+                <AxisLeft
+                  scale={y}
+                  tickValues={[0, 0.25, 0.5, 0.75, 1]}
+                  tickFormat={(v) => `${Math.round(Number(v) * 100)}%`}
+                  stroke="currentColor"
+                  tickStroke="currentColor"
+                  tickClassName="text-border"
+                  axisClassName="text-border"
+                  tickLabelProps={{
+                    className: 'fill-muted-foreground',
+                    fontSize: 12,
+                    textAnchor: 'end',
+                    dx: -4,
+                    dy: 3,
+                  }}
+                />
+                <AxisBottom
+                  top={inner.h}
+                  scale={x}
+                  tickValues={ticks.map((t) => t.value)}
+                  tickFormat={(v) => ticks.find((t) => t.value === Number(v))?.label ?? ''}
+                  stroke="currentColor"
+                  tickStroke="currentColor"
+                  tickClassName="text-border"
+                  axisClassName="text-border"
+                  tickLabelProps={{
+                    className: 'fill-muted-foreground',
+                    fontSize: 12,
+                    textAnchor: 'middle',
+                  }}
+                />
+              </g>
               {series.map((s) => {
                 const points = stepPoints(s.group.curve ?? [])
                 // The curve runs on at its last level to the end of its own follow-up, no further:
@@ -155,7 +181,6 @@ export function SurvivalChart({
           </svg>
         )}
       </div>
-      <figcaption className="sr-only">Share of gaps still open, by time since formation</figcaption>
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         {series.map((s) => (
           <li key={s.key} className="flex items-center gap-2">
@@ -170,7 +195,9 @@ export function SurvivalChart({
               }}
             />
             <span className="text-foreground">{s.label}</span>
-            <span className="price">n = {s.group.n}</span>
+            <span className="price">
+              {s.group.n} {label('cases')}
+            </span>
           </li>
         ))}
       </ul>

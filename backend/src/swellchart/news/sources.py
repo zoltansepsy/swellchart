@@ -21,6 +21,19 @@ OFFICIAL = frozenset(
     }
 )
 
+# The feeds: what lists, marks, alerts, the brief and the export hold when no source is named. Any
+# other source is read only when asked for by name. Written out: a feed that is no longer read
+# stays here.
+FEEDS = (
+    NewsSource.COINDESK,
+    NewsSource.DEFIANT,
+    NewsSource.FED,
+    NewsSource.BEA,
+    NewsSource.SEC,
+    NewsSource.CFTC,
+    NewsSource.COINBASE_STATUS,
+)
+
 
 @dataclass(frozen=True, slots=True)
 class SourceSpec:
@@ -53,6 +66,7 @@ NAMES: dict[NewsSource, str] = {
     NewsSource.SEC: "SEC",
     NewsSource.CFTC: "CFTC",
     NewsSource.COINBASE_STATUS: "Coinbase status",
+    NewsSource.TREE: "Tree News",
 }
 
 
