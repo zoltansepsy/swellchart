@@ -84,13 +84,21 @@ const SHOTS: Shot[] = [
     // Whatever the focus scrolled to, the whole card is in the shot.
     fullPage: true,
   },
-  { story: 'plans-risk-ruler--gallery', viewports: DESKTOP, themes: THEMES, ready: ruler },
+  {
+    story: 'plans-risk-ruler--gallery',
+    viewports: DESKTOP,
+    themes: THEMES,
+    ready: ruler,
+    // Every case at every width.
+    fullPage: true,
+  },
   {
     story: 'plans-risk-ruler--gallery',
     viewports: DESKTOP,
     themes: ['dark'],
     palette: 'colorblind',
     ready: ruler,
+    fullPage: true,
   },
   { story: 'plans-drawer--default', viewports: DESKTOP, themes: THEMES, ready: drawer },
   { story: 'chart-plans--perp', viewports: DESKTOP, themes: THEMES, ready: 'chart' },
