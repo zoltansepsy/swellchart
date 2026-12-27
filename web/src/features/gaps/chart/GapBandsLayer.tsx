@@ -159,6 +159,7 @@ export function GapBandsLayer({ owner, look, bands, gaps, primary, summary }: Pr
   const source = useMemo<MarkSource>(
     () => ({
       group: 'Gaps',
+      opens: () => true,
       card: (id) => {
         const band = bands.find((b) => b.id === id)
         const gap = band && gaps.get(band.gapId)

@@ -68,6 +68,7 @@ export function RoadMapOverlay({ map }: { map: RoadMap }) {
     () =>
       drawing && {
         group: 'Other',
+        opens: (id) => parseRoadHit(id)?.mapId === map.id,
         card: (id) => roadCard(map, drawing, id),
         list: () => [
           ...levels,

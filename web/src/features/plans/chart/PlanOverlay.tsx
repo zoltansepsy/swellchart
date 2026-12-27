@@ -63,6 +63,7 @@ export function PlanOverlay({
   const source = useMemo<MarkSource>(
     () => ({
       group: 'Plan',
+      opens: () => true,
       card: (id) => {
         const hit = parsePlanHit(id)
         if (hit?.planId !== plan.id) return null

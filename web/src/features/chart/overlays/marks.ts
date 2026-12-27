@@ -35,6 +35,8 @@ export interface MarkSource {
   list: () => readonly ListedMark[]
   /** The layer shows a card of its own (news): `select` opens it, and there is no hint card. */
   ownCard?: boolean
+  /** A click or tap on it opens its details, so no card is pinned over them. */
+  opens?: (id: string) => boolean
   /** What choosing it does besides showing its card, such as selecting a wave count. */
   select?: (id: string) => void
   /** A finger's hit on a mark that has neither a label nor a click target of its own. */

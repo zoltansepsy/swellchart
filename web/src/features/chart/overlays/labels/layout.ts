@@ -36,6 +36,8 @@ const COLUMN_SHARE = 0.45
 const NEVER_FOLD = 3
 /** Spots with one `mergeKey` whose first places are this close are one spot. */
 const SAME_SPOT = 20
+/** The layout is made for this many spots in view; the best ranked are the ones placed. */
+export const MOST_SPOTS = 60
 const PADDING = 14
 /** The pane's margin no label enters. */
 const MARGIN = 2
@@ -685,10 +687,17 @@ export function layoutSpots(spots: readonly SpotLabel[], view: SpotView): Spots 
     return null
   }
 
+  let tried = 0
   for (const { members } of group(spots)) {
     const label = members[0]!
     // Its point is off the pane: nothing to name, and nothing dropped for want of room.
     if (label.places(spotWidth(label, label.text, measure), SPOT_HEIGHT).length === 0) continue
+    // Far past what a pane can hold: counted, not tried, so that a zoom out stays smooth.
+    if (tried++ >= MOST_SPOTS) {
+      out.dropped += members.length
+      out.lost.push(...members)
+      continue
+    }
     const both =
       members.length === 1
         ? label

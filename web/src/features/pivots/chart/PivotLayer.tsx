@@ -1,11 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 
-import {
-  useChart,
-  useSeriesPrimitive,
-  useSpots,
-  useSummaryLine,
-} from '@/features/chart/overlays/hooks'
+import { useChart, useSeriesPrimitive, useSummaryLine } from '@/features/chart/overlays/hooks'
 import { useMarks, type MarkSource } from '@/features/chart/overlays/marks'
 import type { PivotMark } from '@/features/pivots/chart/model'
 import { PivotPrimitive } from '@/features/pivots/chart/PivotPrimitive'
@@ -21,28 +16,33 @@ export function PivotLayer({
 }) {
   const primitive = useSeriesPrimitive(useMemo(() => new PivotPrimitive(), []))
   const { controller, decimals } = useChart()
-  const [named, setNamed] = useState<readonly PivotMark[]>([])
-  useEffect(() => primitive.listen(setNamed), [primitive])
+  // Not React state: the names change while the chart is panned, and nothing is rendered.
+  const named = useRef<readonly PivotMark[]>([])
+  useEffect(() => {
+    const where = {
+      x: (time: number) => {
+        const logical = controller.timeToLogical(time)
+        return logical === null ? null : controller.logicalToX(logical as Logical)
+      },
+      y: (price: number) => controller.candles.priceToCoordinate(price),
+    }
+    const stop = primitive.listen((now) => {
+      named.current = now
+      controller.labels.setSpots('pivots', pivotSpots(now, where))
+    })
+    return () => {
+      stop()
+      controller.labels.setSpots('pivots', [])
+    }
+  }, [primitive, controller])
   useEffect(() => primitive.setMarks(marks), [primitive, marks])
-  const spots = useMemo(
-    () =>
-      pivotSpots(named, {
-        x: (time) => {
-          const logical = controller.timeToLogical(time)
-          return logical === null ? null : controller.logicalToX(logical as Logical)
-        },
-        y: (price) => controller.candles.priceToCoordinate(price),
-      }),
-    [named, controller],
-  )
-  useSpots('pivots', spots)
   const source = useMemo<MarkSource>(
     () => ({
       group: 'Other',
-      card: (id) => pivotCard(named, id, decimals),
-      list: () => named.map((mark) => ({ id: pivotId(mark), price: mark.price })),
+      card: (id) => pivotCard(named.current, id, decimals),
+      list: () => named.current.map((mark) => ({ id: pivotId(mark), price: mark.price })),
     }),
-    [named, decimals],
+    [decimals],
   )
   useMarks('pivots', source)
   useSummaryLine('pivots', summary)

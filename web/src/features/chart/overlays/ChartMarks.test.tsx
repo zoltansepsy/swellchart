@@ -34,9 +34,13 @@ const gap: MarkSource = {
   list: () => [{ id: 'gap:1', price: 100 }],
 }
 
-function mount() {
+function mount(source = gap) {
   const chart = realChart('1h', fixtureBars({ count: 100, tf: '1h' }))
-  chart.context.marks.set('gaps', gap)
+  chart.context.marks.set('gaps', source)
+  const handlers = new Set<(param: never) => void>()
+  vi.spyOn(chart.controller.chart, 'subscribeClick').mockImplementation(
+    (handler) => void handlers.add(handler as never),
+  )
   const view = render(
     <Providers>
       <ChartContext value={chart.context}>
@@ -50,7 +54,9 @@ function mount() {
   }
   const hover = (id: string | null) =>
     act(() => chart.store.setState({ hovered: id === null ? null : { id, x: 50, y: 60 } }))
-  return { chart, hover }
+  const click = (id: string) =>
+    act(() => handlers.forEach((h) => h({ point: { x: 5, y: 5 }, hoveredObjectId: id } as never)))
+  return { chart, hover, click }
 }
 
 describe('ChartMarks', () => {
@@ -70,6 +76,20 @@ describe('ChartMarks', () => {
     vi.useFakeTimers()
     hover('other:1')
     await act(() => vi.advanceTimersByTimeAsync(HOVER_DELAY))
+    expect(screen.queryByTestId('chart-hint')).toBeNull()
+  })
+
+  it('pins the card of a clicked mark', async () => {
+    const { click } = mount()
+    click('gap:1')
+    expect(await screen.findByTestId('chart-hint')).toHaveTextContent('CME gap 17 Dec')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByTestId('chart-hint')).toBeNull()
+  })
+
+  it('pins none where the click opens the mark’s details', () => {
+    const { click } = mount({ ...gap, opens: () => true })
+    click('gap:1')
     expect(screen.queryByTestId('chart-hint')).toBeNull()
   })
 

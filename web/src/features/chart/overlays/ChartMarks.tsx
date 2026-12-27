@@ -76,7 +76,10 @@ export function ChartMarks() {
       null,
     onClick: () => {},
   })
-  useClickWatch((id, point) => setPinned(id && point && cardFor(id) ? { id, ...point } : null))
+  useClickWatch((id, point) => {
+    const found = id ? cardFor(id) : null
+    setPinned(id && point && found && !found.source.opens?.(id) ? { id, ...point } : null)
+  })
 
   const dropped = useSyncExternalStore(controller.labels.subscribe, () => controller.labels.dropped)
   const more = controller.labels.moreBox

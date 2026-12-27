@@ -119,6 +119,7 @@ export function ScenarioLayer({ shown, highlighted, total }: ScenarioLayerProps)
   const source = useMemo<MarkSource>(
     () => ({
       group: 'Wave count',
+      opens: () => true,
       card: (id) => {
         const hit = parseObjectId(id)
         const card = hit && describeObject(id, shown, decimals, controller.lastClose)

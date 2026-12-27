@@ -9,7 +9,7 @@ import { openStory, settle, VIEWPORTS } from './helpers.ts'
 test.use({ viewport: VIEWPORTS.phone, hasTouch: true, isMobile: true })
 
 /** Where the story's lines are at this size: see the screenshot of the same story on a phone. */
-const Y = { takeProfit: 289, stop: 485, nothing: 360 }
+const Y = { takeProfit: 289, stop: 485, nothing: 590 }
 
 test('a tap near a position line opens its card, and a tap elsewhere closes it', async ({
   page,

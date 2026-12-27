@@ -11,6 +11,7 @@ import {
   crosses,
   layoutColumn,
   layoutSpots,
+  MOST_SPOTS,
   leaderPath,
   lineEnd,
   prepareLevels,
@@ -656,5 +657,26 @@ describe('1,000 random panes', () => {
     const straight = column(levels, view(width, height))
     const turned = column([...levels].reverse(), view(width, height))
     expect(placed(turned.out, turned.rows)).toEqual(placed(straight.out, straight.rows))
+  })
+})
+
+describe('many spots in view', () => {
+  it('tries the best ranked and counts the rest', () => {
+    const spots = Array.from({ length: MOST_SPOTS + 5 }, (_, i) => ({
+      id: `s${i}`,
+      text: 'x',
+      tone: 'muted' as const,
+      rank: i,
+      places: () => [{ x: 10 + (i % 10) * 40, y: 10 + Math.floor(i / 10) * 30 }],
+    }))
+    const out = layoutSpots(spots, {
+      width: 800,
+      height: 600,
+      measure: () => 8,
+      taken: [],
+      leaders: [],
+    })
+    expect(out.placed).toHaveLength(MOST_SPOTS)
+    expect(out.lost.map((l) => l.id)).toEqual(['s60', 's61', 's62', 's63', 's64'])
   })
 })
