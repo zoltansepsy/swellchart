@@ -193,7 +193,14 @@ export function planDrawing(plan: Plan, series: PlanSeries): PlanDrawing {
     level('entry', l.entry, side, 5, planLabel('entry', approximate)),
     level('stop', l.stop, 'invalidation', 4, planLabel('stop', approximate)),
     // The exchange's price, estimated: ≈ on either series.
-    level('liq', l.liq, 'invalidation', 6, planLabel('liquidation', true)),
+    level(
+      'liq',
+      l.liq,
+      'invalidation',
+      6,
+      planLabel('liquidation', true),
+      planLabel('liquidation', true, true),
+    ),
     // At the edge of the area the price gets to first.
     ...l.targets.map(([low, high], i) => {
       const name = planLabel(i + 1, approximate)

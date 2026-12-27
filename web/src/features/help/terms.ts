@@ -178,8 +178,20 @@ export function leastLabel(term: Parameters<typeof positionLabel>[0], side?: 'lo
   return `${name[0]!.toUpperCase()}${name.slice(1)}`
 }
 
-/** "≈ Plan stop": the name of a plan's level; ≈ for the spot equivalent or an estimate. */
-export function planLabel(term: 'entry' | 'stop' | 'liquidation' | number, about = false): string {
-  const name = typeof term === 'number' ? targetLabel(term) : label(term)
+/**
+ * "≈ Plan stop": the name of a plan's level; ≈ for the spot equivalent or an estimate. `short`:
+ * "≈ Plan liq.", the one name too long for a phone.
+ */
+export function planLabel(
+  term: 'entry' | 'stop' | 'liquidation' | number,
+  about = false,
+  short = false,
+): string {
+  const name =
+    typeof term === 'number'
+      ? targetLabel(term)
+      : short && term === 'liquidation'
+        ? 'liq.'
+        : label(term)
   return `${about ? '≈ ' : ''}Plan ${name[0]!.toLowerCase()}${name.slice(1)}`
 }
