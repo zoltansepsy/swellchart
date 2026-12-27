@@ -68,7 +68,7 @@ from swellchart.worker.jobs import (
     quiet_lane_skips,
     register_market_jobs,
 )
-from swellchart.worker.market_cap_jobs import add_market_cap_job
+from swellchart.worker.market_cap_jobs import add_market_cap_jobs
 from swellchart.worker.news_jobs import add_news_job
 from swellchart.worker.release_jobs import add_release_jobs
 from swellchart.worker.roadmap_jobs import add_road_map_job
@@ -219,7 +219,7 @@ def main() -> None:
     add_news_job(scheduler, clock=market.clock, env=get_env())
     add_release_jobs(scheduler, get_env(), clock=market.clock)
     add_context_job(scheduler, clock=market.clock)
-    add_market_cap_job(scheduler, clock=market.clock)
+    add_market_cap_jobs(scheduler, clock=market.clock)
     heartbeat()
     from swellchart.worker.archive_job import add_archive_job
 

@@ -16,11 +16,11 @@ from psycopg.errors import UndefinedTable
 
 from swellchart.domain import MarketCapError, Timeframe
 from swellchart.market_cap import source
-from swellchart.market_cap.job import MarketCapJob
-from swellchart.market_cap.model import SOURCE, SourceState
+from swellchart.market_cap.job import SpareJob
+from swellchart.market_cap.model import SPARE, SourceState
 from swellchart.market_cap.store import MemoryMarketCapStore
 from swellchart.settings import AnalysisSettings
-from swellchart.worker.market_cap_jobs import add_market_cap_job
+from swellchart.worker.market_cap_jobs import add_market_cap_jobs
 
 NOW = datetime(2027, 1, 13, 12, 0, tzinfo=UTC)
 # The shape of an answer, with rounded numbers.
@@ -61,15 +61,15 @@ class Clock:
 
 def job(
     store: MemoryMarketCapStore, site: Site, clock: Clock | None = None, *, enabled: bool = True
-) -> MarketCapJob:
+) -> SpareJob:
     settings = AnalysisSettings.from_overrides({"context": {"market_cap_enabled": enabled}})
-    return MarketCapJob(
+    return SpareJob(
         store, transport=site.transport, settings=lambda: settings, clock=clock or Clock()
     )
 
 
 def state_of(store: MemoryMarketCapStore) -> SourceState:
-    state = store.state(SOURCE)
+    state = store.state(SPARE)
     assert state is not None
     return state
 
@@ -77,7 +77,7 @@ def state_of(store: MemoryMarketCapStore) -> SourceState:
 def test_a_good_answer_is_stored_with_one_request_that_names_nobody() -> None:
     store, site = MemoryMarketCapStore(), Site()
     job(store, site).run()
-    stored = store.last(SOURCE)
+    stored = store.last(SPARE)
     assert stored is not None
     assert (stored.ts, stored.total_usd) == (NOW, 1788000000000.5)
     assert (stored.btc_percent, stored.eth_percent) == (55.6, 10.95)
@@ -92,14 +92,14 @@ def test_switched_off_nothing_is_asked() -> None:
     store, site = MemoryMarketCapStore(), Site()
     job(store, site, enabled=False).run()
     assert site.asked == []
-    assert store.state(SOURCE) is None
+    assert store.state(SPARE) is None
 
 
 @pytest.mark.parametrize(
     ("status", "error"),
     [
         (403, MarketCapError.REFUSED),
-        (429, MarketCapError.UNREACHABLE),
+        (429, MarketCapError.REFUSED),
         (503, MarketCapError.UNREACHABLE),
         (404, MarketCapError.CHANGED),
         (302, MarketCapError.CHANGED),
@@ -110,7 +110,7 @@ def test_a_failing_status(status: int, error: MarketCapError) -> None:
     site.status = status
     job(store, site).run()
     assert state_of(store).error is error
-    assert store.last(SOURCE) is None
+    assert store.last(SPARE) is None
     assert len(site.asked) == 1  # no retry
 
 
@@ -151,7 +151,7 @@ def test_a_changed_format(body: bytes) -> None:
     site.body = body
     job(store, site).run()
     assert state_of(store).error is MarketCapError.CHANGED
-    assert store.last(SOURCE) is None
+    assert store.last(SPARE) is None
 
 
 def test_an_absurd_value_is_not_stored_and_leaves_the_stored_one(
@@ -166,8 +166,8 @@ def test_an_absurd_value_is_not_stored_and_leaves_the_stored_one(
         run.run()
     state = state_of(store)
     assert (state.error, state.read_at) == (MarketCapError.ABSURD, NOW)
-    assert store.first_ts(SOURCE) == NOW
-    stored = store.last(SOURCE)
+    assert store.first_ts(SPARE) == NOW
+    stored = store.last(SPARE)
     assert stored is not None
     assert stored.ts == NOW
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
@@ -184,11 +184,11 @@ def test_a_held_jump_survives_a_restart() -> None:
 
     for total in (1.8e12, 2.2e12, 2.21e12):
         read(total)
-    stored = store.last(SOURCE)
+    stored = store.last(SPARE)
     assert stored is not None
     assert stored.total_usd == 1.8e12
     read(2.22e12)
-    periods = store.periods(SOURCE, Timeframe.H1, start=None, end=None, limit=10)
+    periods = store.periods(SPARE, Timeframe.H1, start=None, end=None, limit=10)
     assert [p.samples for p in periods] == [4]
     assert periods[0].total_usd == 2.22e12
     assert state_of(store).memory.held == ()
@@ -202,27 +202,26 @@ class NoTables(MemoryMarketCapStore):
     def state(self, *args: object) -> SourceState | None:
         if self.missing:
             raise UndefinedTable("relation does not exist")
-        return super().state(SOURCE)
+        return super().state(SPARE)
 
 
-def scheduled(store: MemoryMarketCapStore, site: Site) -> tuple[BackgroundScheduler, list[object]]:
+def scheduled(store: MemoryMarketCapStore, site: Site) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone="UTC")
-    add_market_cap_job(
+    add_market_cap_jobs(
         scheduler, store=store, transport=site.transport, settings=AnalysisSettings, clock=Clock()
     )
-    return scheduler, [j.func for j in scheduler.get_jobs()]
+    return scheduler
 
 
-def test_the_job_runs_every_five_minutes_without_overlap_or_catch_up() -> None:
-    scheduler, funcs = scheduled(MemoryMarketCapStore(), Site())
-    [added] = scheduler.get_jobs()
-    assert added.id == "market_cap"
-    assert str(added.trigger) == "cron[minute='*/5', second='20']"
-    assert len(funcs) == 1
+def test_the_jobs_run_every_five_minutes_without_overlap_or_catch_up() -> None:
+    scheduler = scheduled(MemoryMarketCapStore(), Site())
     scheduler.start(paused=True)
     try:
-        [added] = scheduler.get_jobs()
-        assert (added.max_instances, added.coalesce, added.misfire_grace_time) == (1, True, 60)
+        added = {job.id: job for job in scheduler.get_jobs()}
+        assert set(added) == {"market_cap", "market_cap_spare"}
+        assert str(added["market_cap"].trigger) == "cron[minute='*/5', second='50']"
+        for job in added.values():
+            assert (job.max_instances, job.coalesce, job.misfire_grace_time) == (1, True, 60)
     finally:
         scheduler.shutdown(wait=False)
 
@@ -231,16 +230,15 @@ def test_before_the_migration_it_says_so_once_and_asks_nobody(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     store, site = NoTables(), Site()
-    scheduler, _ = scheduled(store, site)
-    [added] = scheduler.get_jobs()
-    added.func()
-    added.func()
+    jobs = {job.id: job.func for job in scheduled(store, site).get_jobs()}
+    for run in (*jobs.values(), *jobs.values()):
+        run()
     assert site.asked == []
     errors: Sequence[logging.LogRecord] = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert [r.getMessage() for r in errors] == [
         "market cap: its tables are missing; apply the market cap migration"
     ]
     store.missing = False
-    added.func()
+    jobs["market_cap_spare"]()
     assert len(site.asked) == 1
-    assert store.last(SOURCE) is not None
+    assert store.last(SPARE) is not None

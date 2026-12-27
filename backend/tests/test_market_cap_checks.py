@@ -9,7 +9,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from swellchart.domain import MarketCapError
-from swellchart.market_cap.checks import Standing, absurd, judge, standing
+from swellchart.market_cap.checks import (
+    Standing,
+    absurd,
+    judge,
+    judge_run,
+    standing,
+    without_spikes,
+)
 from swellchart.market_cap.model import Memory, Sample, SourceState
 
 T0 = datetime(2027, 1, 13, 12, 0, tzinfo=UTC)
@@ -34,7 +41,7 @@ def run(readings: Iterable[Sample]) -> tuple[list[float], Memory]:
 @pytest.mark.parametrize(
     "reading",
     [
-        sample(0, 0.09),
+        sample(0, 0.019),
         sample(0, 50.1),
         sample(0, 0),
         sample(0, -1.8),
@@ -53,7 +60,13 @@ def test_absurd_values(reading: Sample) -> None:
 
 
 def test_usual_and_edge_values_are_not_absurd() -> None:
-    for reading in (sample(0, 1.8), sample(0, 0.1), sample(0, 50), sample(0, 1, 60, 40)):
+    for reading in (
+        sample(0, 1.8),
+        sample(0, 0.02),
+        sample(0, 0.1),
+        sample(0, 50),
+        sample(0, 1, 60, 40),
+    ):
         assert absurd(reading) is None
 
 
@@ -125,7 +138,7 @@ def state(
 
 def test_how_the_line_stands() -> None:
     now = T0 + timedelta(hours=3)
-    recent, old = now - FIVE, now - timedelta(minutes=20)
+    recent, old = now - FIVE, now - timedelta(minutes=25)
     assert standing(None, None, now) == Standing("waiting")
     assert standing(state(now), recent, now) == Standing("ok")
     # One failed try is not yet a source that stopped.
@@ -138,3 +151,43 @@ def test_how_the_line_stands() -> None:
     assert standing(stuck, recent, now) == Standing("not_updating", "unchanged", T0)
     held = state(now, memory=Memory(held=(sample(0, 2.2),), changed_at=now))
     assert standing(held, old, now) == Standing("not_updating", "held", old)
+    assert standing(state(now), old, now) == Standing("not_updating", "behind", old)
+
+
+def totals(samples: Iterable[Sample]) -> list[float]:
+    return [round(s.total_usd / 1e12, 3) for s in samples]
+
+
+def test_history_leaves_out_a_single_spike_and_keeps_a_real_crash() -> None:
+    spike = [sample(0, 1.8), sample(5, 2.5), sample(10, 1.81)]
+    assert totals(without_spikes(spike)) == [1.8, 1.81]
+    crash = [sample(0, 1.8), sample(5, 1.4), sample(10, 1.39), sample(15, 1.38)]
+    assert without_spikes(crash) == crash
+    # Neighbours that disagree leave the middle one: nothing says which is wrong.
+    steps = [sample(0, 1.8), sample(5, 2.2), sample(10, 2.8)]
+    assert without_spikes(steps) == steps
+    assert without_spikes([]) == []
+    assert without_spikes(spike[:2]) == spike[:2]
+
+
+def test_one_answer_with_many_samples() -> None:
+    readings = [sample(5, 1.81), sample(10, 2.5), sample(15, 1.82), sample(20, 2.2)]
+    before = sample(0, 1.8)
+    verdict = judge_run(before, Memory(), readings, {})
+    assert totals(verdict.store) == [1.81, 1.82]
+    assert totals(verdict.memory.held) == [2.2]
+    # The next answer holds the held one again, with those that agree.
+    stored = {s.ts: s for s in verdict.store}
+    longer = [*readings, sample(25, 2.21), sample(30, 2.22)]
+    verdict = judge_run(before, verdict.memory, longer, stored)
+    assert totals(verdict.store) == [2.2, 2.21, 2.22]
+
+
+def test_a_frozen_source_is_not_stored_after_an_hour_across_answers() -> None:
+    frozen = [sample(5 * n, 1.8) for n in range(30)]
+    first = judge_run(None, Memory(), frozen[:13], {})
+    assert len(first.store) == 13
+    stored = {s.ts: s for s in first.store}
+    later = judge_run(frozen[4], first.memory, frozen[5:], stored)
+    assert later.store == ()
+    assert later.memory.changed_at == T0

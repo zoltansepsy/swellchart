@@ -1,23 +1,31 @@
-"""One read of the total crypto market cap (#142), every five minutes. A source that fails is
-never replaced by another: the line stands still and says why."""
+"""The live reads of the total crypto market cap (#142), every five minutes, one request each. A
+source that fails is never replaced by another within a series: its line stands still and says why.
+"""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from swellchart.domain import MarketCapError
-from swellchart.market_cap.checks import absurd, judge
-from swellchart.market_cap.model import SOURCE, Memory, SourceError
-from swellchart.market_cap.source import Transport, fetch_sample
+from swellchart.domain import MarketCapError, MarketCapSource
+from swellchart.market_cap.checks import Verdict, absurd, judge, judge_run
+from swellchart.market_cap.model import MAIN, SPARE, Memory, SourceError, SourceState
+from swellchart.market_cap.source import Transport, fetch_coinlore, fetch_coinmarketcap
 from swellchart.market_cap.store import MarketCapStore
 from swellchart.settings import AnalysisSettings
 
 log = logging.getLogger(__name__)
 
+# Asked each time, so that a short break heals by itself.
+WINDOW = timedelta(hours=1)
+# The longest break one read closes; older ones are left to the backfill.
+CATCH_UP = timedelta(days=7)
 
-class MarketCapJob:
+
+class _Job:
+    source: MarketCapSource
+
     def __init__(
         self,
         store: MarketCapStore,
@@ -35,36 +43,70 @@ class MarketCapJob:
         if not self._settings().context.market_cap_enabled:
             return
         # Read before the source is asked: without the tables nothing is requested.
-        state = self._store.state(SOURCE)
-        memory = Memory() if state is None else state.memory
+        state = self._store.state(self.source)
         try:
-            sample = fetch_sample(self._transport, self._clock)
-            why = absurd(sample)
-            if why is not None:
-                raise SourceError(MarketCapError.ABSURD, why)
+            verdict = self._read(state)
         except SourceError as exc:
-            self._failed(exc, state is None or state.error is not exc.kind)
+            self._failed(exc, state)
             return
         except Exception as exc:  # an answer that trips the reader
-            error = SourceError(MarketCapError.CHANGED, type(exc).__name__)
-            self._failed(error, state is None or state.error is not error.kind)
+            self._failed(SourceError(MarketCapError.CHANGED, type(exc).__name__), state)
             return
-        verdict = judge(self._store.last(SOURCE), memory, sample)
-        if verdict.memory.held and not memory.held:
+        if verdict.memory.held and not (state and state.memory.held):
             log.warning(
-                "market cap: a move of more than 10 %% to %.4g USD is held until the next "
-                "readings agree",
-                sample.total_usd,
+                "market cap: %s moved more than 10 %%, held until the next samples agree",
+                self.source.value,
             )
-        self._store.save(SOURCE, sample.ts, verdict.store, verdict.memory)
+        self._store.save(self.source, self._clock(), verdict.store, verdict.memory)
 
-    def _failed(self, error: SourceError, is_new: bool) -> None:
+    def _read(self, state: SourceState | None) -> Verdict:
+        raise NotImplementedError
+
+    def _failed(self, error: SourceError, state: SourceState | None) -> None:
         # Once for each new kind of failure, not every five minutes.
         log.log(
-            logging.WARNING if is_new else logging.DEBUG,
+            logging.WARNING if state is None or state.error is not error.kind else logging.DEBUG,
             "market cap: %s could not be read (%s: %s); the stored samples stay",
-            SOURCE.value,
+            self.source.value,
             error.kind.value,
             error.detail,
         )
-        self._store.save_failure(SOURCE, self._clock(), error.kind)
+        self._store.save_failure(self.source, self._clock(), error.kind)
+
+
+class MainJob(_Job):
+    """CoinMarketCap: asks for the last hour, or since the newest stored sample, and keeps what
+    is missing. Each sample has its own time."""
+
+    source = MAIN
+
+    def _read(self, state: SourceState | None) -> Verdict:
+        now = self._clock()
+        start = now - WINDOW
+        last = self._store.last(self.source)
+        if last is not None and last.ts < start:
+            start = max(last.ts, now - CATCH_UP)
+        answer = fetch_coinmarketcap(self._transport, start, now)
+        samples = [s for s in answer if absurd(s) is None]
+        if not samples:
+            if answer:
+                raise SourceError(MarketCapError.ABSURD, str(absurd(answer[-1])))
+            raise SourceError(MarketCapError.CHANGED, "no samples in the answer")
+        stored = {s.ts: s for s in self._store.samples(self.source, start, now)}
+        before = self._store.before(self.source, start)
+        memory = Memory() if state is None else state.memory
+        return judge_run(before, memory, samples, stored)
+
+
+class SpareJob(_Job):
+    """CoinLore: the total of now."""
+
+    source = SPARE
+
+    def _read(self, state: SourceState | None) -> Verdict:
+        sample = fetch_coinlore(self._transport, self._clock)
+        why = absurd(sample)
+        if why is not None:
+            raise SourceError(MarketCapError.ABSURD, why)
+        memory = Memory() if state is None else state.memory
+        return judge(self._store.last(self.source), memory, sample)

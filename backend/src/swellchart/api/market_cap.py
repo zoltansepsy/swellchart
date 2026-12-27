@@ -12,9 +12,9 @@ from pydantic import AwareDatetime, BaseModel
 
 from swellchart.api.auth import UserDep
 from swellchart.api.gaps import AnalysisStoreDep, NowDep
-from swellchart.domain import Timeframe
+from swellchart.domain import MarketCapSource, Timeframe
 from swellchart.market_cap.checks import Reason, Standing, State, standing
-from swellchart.market_cap.model import SOURCE, SOURCE_NAMES, Period
+from swellchart.market_cap.model import SOURCE_NAMES, Period
 from swellchart.market_cap.store import MarketCapStore, get_market_cap_store
 from swellchart.settings import AnalysisSettings
 
@@ -33,7 +33,7 @@ class PeriodOut(BaseModel):
     high_usd: float
     samples: int
     btc_percent: float  # Bitcoin's share of the total in the last sample, 0 to 100
-    eth_percent: float
+    eth_percent: float | None  # null: the source does not know it
 
 
 class MarketCapOut(BaseModel):
@@ -45,7 +45,7 @@ class MarketCapOut(BaseModel):
     state: State
     reason: Reason | None
     not_updating_since: datetime | None
-    collected_since: datetime | None
+    collected_since: datetime | None  # the oldest sample of the source
     read_at: datetime | None  # the last time the source could be read
     periods: list[PeriodOut]  # oldest first; a period without a sample is left out
     has_more: bool  # older periods were left out by `limit`
@@ -61,30 +61,32 @@ def market_cap(
     start: AwareDatetime | None = None,
     end: AwareDatetime | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+    source: Literal["coinmarketcap", "coinlore"] = "coinmarketcap",
 ) -> MarketCapOut:
-    """The latest `limit` periods with start <= their start < end. Page back by passing the first
-    one as `end`."""
+    """The latest `limit` periods with start <= their start < end of one source's series. Page back
+    by passing the first one as `end`."""
     if start is not None and end is not None and start >= end:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "start must be before end")
     enabled = AnalysisSettings.from_overrides(settings.load_overrides()).context.market_cap_enabled
-    name, url = SOURCE_NAMES[SOURCE]
+    series = MarketCapSource(source)
+    name, url = SOURCE_NAMES[series]
     periods: list[Period] = []
     collected_since = read_at = None
     try:
-        source = store.state(SOURCE)
-        last = store.last(SOURCE)
-        collected_since = store.first_ts(SOURCE)
-        periods = store.periods(SOURCE, Timeframe(tf), start=start, end=end, limit=limit + 1)
+        state = store.state(series)
+        last = store.last(series)
+        collected_since = store.first_ts(series)
+        periods = store.periods(series, Timeframe(tf), start=start, end=end, limit=limit + 1)
     except UndefinedTable:  # deployed before its migration
         stands = Standing("unavailable")
     else:
-        read_at = None if source is None else source.read_at
+        read_at = None if state is None else state.read_at
         last_ts = None if last is None else last.ts
-        stands = standing(source, last_ts, now) if enabled else Standing("off", since=last_ts)
+        stands = standing(state, last_ts, now) if enabled else Standing("off", since=last_ts)
     return MarketCapOut(
         as_of=now,
         tf=Timeframe(tf),
-        source=SOURCE.value,
+        source=series.value,
         source_name=name,
         source_url=url,
         state=stands.state,

@@ -1,15 +1,16 @@
 """Where the market cap samples are stored (#142; spec: Core tables > market_cap_sample,
 market_cap_source). Shared: no method takes a member. Every series is one source, so two sources
-are never mixed. Nothing is deleted: a sample not taken or lost cannot be had again.
+are never mixed. Nothing is deleted: a source may stop giving what it once gave.
 `MemoryMarketCapStore` mirrors `PostgresMarketCapStore` for tests.
 """
 
 from __future__ import annotations
 
 import threading
+from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -29,7 +30,27 @@ class MarketCapStore(Protocol):
     def last(self, source: MarketCapSource) -> Sample | None: ...
 
     def first_ts(self, source: MarketCapSource) -> datetime | None:
-        """Since when it is collected."""
+        """Since when there are samples."""
+        ...
+
+    def before(self, source: MarketCapSource, ts: datetime) -> Sample | None:
+        """The newest sample older than `ts`."""
+        ...
+
+    def samples(self, source: MarketCapSource, start: datetime, end: datetime) -> list[Sample]:
+        """start <= ts <= end, oldest first."""
+        ...
+
+    def count(self, source: MarketCapSource, start: datetime, end: datetime) -> int:
+        """How many samples have start <= ts < end."""
+        ...
+
+    def per_year(self, source: MarketCapSource) -> list[tuple[int, int]]:
+        """(year in UTC, number of samples), oldest first."""
+        ...
+
+    def add(self, source: MarketCapSource, samples: Sequence[Sample]) -> int:
+        """Keeps those not stored yet and returns their number. The state of the source stays."""
         ...
 
     def save(
@@ -63,6 +84,25 @@ def _first_start_from(ts: datetime, tf: Timeframe) -> datetime:
     return opened if opened == ts else opened + DURATION[tf]
 
 
+_INSERT = (
+    "insert into market_cap_sample (source, ts, total_usd, btc_percent, eth_percent) "
+    "select %s, t, v, b, e from "
+    "unnest(%s::timestamptz[], %s::float8[], %s::float4[], %s::float4[]) as u(t, v, b, e) "
+    "on conflict (source, ts) do nothing"
+)
+
+
+def _arrays(source: MarketCapSource, samples: Sequence[Sample]) -> list[object]:
+    return [
+        source.value,
+        [s.ts for s in samples],
+        # One type a list, as psycopg wants: a whole number may have come as an int.
+        [float(s.total_usd) for s in samples],
+        [float(s.btc_percent) for s in samples],
+        [None if s.eth_percent is None else float(s.eth_percent) for s in samples],
+    ]
+
+
 class PostgresMarketCapStore:
     def __init__(self, pool: ConnectionPool | None = None) -> None:
         self._given = pool
@@ -90,34 +130,67 @@ class PostgresMarketCapStore:
             Memory(waiting, seen_total, changed_at),
         )
 
-    def last(self, source: MarketCapSource) -> Sample | None:
+    def _one(self, query: str, params: list[object]) -> tuple[Any, ...] | None:
         with exact_connection(self._pool()) as conn:
-            row = conn.execute(
-                "select ts, total_usd, btc_percent, eth_percent from market_cap_sample "
-                "where source = %s order by ts desc limit 1",
-                [source.value],
-            ).fetchone()
+            return conn.execute(query.encode(), params).fetchone()
+
+    def last(self, source: MarketCapSource) -> Sample | None:
+        row = self._one(
+            "select ts, total_usd, btc_percent, eth_percent from market_cap_sample "
+            "where source = %s order by ts desc limit 1",
+            [source.value],
+        )
+        return None if row is None else Sample(*row)
+
+    def before(self, source: MarketCapSource, ts: datetime) -> Sample | None:
+        row = self._one(
+            "select ts, total_usd, btc_percent, eth_percent from market_cap_sample "
+            "where source = %s and ts < %s order by ts desc limit 1",
+            [source.value, ts],
+        )
         return None if row is None else Sample(*row)
 
     def first_ts(self, source: MarketCapSource) -> datetime | None:
-        with exact_connection(self._pool()) as conn:
-            row = conn.execute(
-                "select ts from market_cap_sample where source = %s order by ts limit 1",
-                [source.value],
-            ).fetchone()
+        row = self._one(
+            "select ts from market_cap_sample where source = %s order by ts limit 1",
+            [source.value],
+        )
         return None if row is None else row[0]
+
+    def samples(self, source: MarketCapSource, start: datetime, end: datetime) -> list[Sample]:
+        with exact_connection(self._pool()) as conn:
+            rows = conn.execute(
+                "select ts, total_usd, btc_percent, eth_percent from market_cap_sample "
+                "where source = %s and ts >= %s and ts <= %s order by ts",
+                [source.value, start, end],
+            ).fetchall()
+        return [Sample(*row) for row in rows]
+
+    def count(self, source: MarketCapSource, start: datetime, end: datetime) -> int:
+        row = self._one(
+            "select count(*) from market_cap_sample where source = %s and ts >= %s and ts < %s",
+            [source.value, start, end],
+        )
+        return 0 if row is None else int(row[0])
+
+    def per_year(self, source: MarketCapSource) -> list[tuple[int, int]]:
+        with exact_connection(self._pool()) as conn:
+            rows = conn.execute(
+                "select extract(year from ts at time zone 'UTC')::int as year, count(*) "
+                "from market_cap_sample where source = %s group by year order by year",
+                [source.value],
+            ).fetchall()
+        return [(year, count) for year, count in rows]
+
+    def add(self, source: MarketCapSource, samples: Sequence[Sample]) -> int:
+        with exact_connection(self._pool()) as conn:
+            return conn.execute(_INSERT, _arrays(source, samples)).rowcount
 
     def save(
         self, source: MarketCapSource, at: datetime, samples: Sequence[Sample], memory: Memory
     ) -> None:
         with exact_connection(self._pool()) as conn, conn.transaction():
-            for s in samples:
-                conn.execute(
-                    "insert into market_cap_sample "
-                    "(source, ts, total_usd, btc_percent, eth_percent) "
-                    "values (%s, %s, %s, %s, %s) on conflict (source, ts) do nothing",
-                    [source.value, s.ts, s.total_usd, s.btc_percent, s.eth_percent],
-                )
+            conn.execute(_INSERT, _arrays(source, samples))
             conn.execute(
                 "insert into market_cap_source "
                 "(source, tried_at, read_at, seen_total, changed_at, held) "
@@ -148,16 +221,44 @@ class PostgresMarketCapStore:
     ) -> list[Period]:
         low = None if start is None else _first_start_from(start, tf)
         high = None if end is None else _first_start_from(end, tf)
+        first, last = self.first_ts(source), self.last(source)
+        if first is None or last is None:
+            return []
+        # Only the samples the newest `limit` periods need are read: a window of that many periods
+        # back from the newest, widened while holes in the line leave it short.
+        top = bucket_start(last.ts, tf) + DURATION[tf]
+        top = top if high is None else min(top, high)
+        span = DURATION[tf] * limit
+        while True:
+            window = top - span if top - first > span else None
+            if low is not None and (window is None or window < low):
+                window = low
+            found = self._periods(source, tf, window, high, limit)
+            if len(found) >= limit or window is None or window == low:
+                return found
+            span *= 4
+
+    def _periods(
+        self,
+        source: MarketCapSource,
+        tf: Timeframe,
+        low: datetime | None,
+        high: datetime | None,
+        limit: int,
+    ) -> list[Period]:
         with exact_connection(self._pool()) as conn:
             rows = conn.execute(
-                "select date_bin(%(width)s, ts, %(origin)s) as opened, "
-                "(array_agg(total_usd order by ts desc))[1], min(total_usd), max(total_usd), "
-                "count(*), (array_agg(btc_percent order by ts desc))[1], "
-                "(array_agg(eth_percent order by ts desc))[1] "
-                "from market_cap_sample where source = %(source)s "
+                # The range first and then the last sample of each, by its key: far cheaper than
+                # sorting every sample inside its period.
+                "with p as (select date_bin(%(width)s, ts, %(origin)s) as opened, "
+                "min(total_usd) as low, max(total_usd) as high, count(*) as samples, "
+                "max(ts) as last_ts from market_cap_sample where source = %(source)s "
                 "and ts >= coalesce(%(low)s::timestamptz, '-infinity') "
                 "and ts < coalesce(%(high)s::timestamptz, 'infinity') "
-                "group by opened order by opened desc limit %(limit)s",
+                "group by opened order by opened desc limit %(limit)s) "
+                "select p.opened, s.total_usd, p.low, p.high, p.samples, s.btc_percent, "
+                "s.eth_percent from p join market_cap_sample s "
+                "on s.source = %(source)s and s.ts = p.last_ts order by p.opened",
                 {
                     "width": DURATION[tf],
                     "origin": _ORIGIN,
@@ -167,7 +268,7 @@ class PostgresMarketCapStore:
                     "limit": limit,
                 },
             ).fetchall()
-        return [Period(*row) for row in reversed(rows)]
+        return [Period(*row) for row in rows]
 
 
 def _json(memory: Memory) -> Jsonb:
@@ -203,6 +304,31 @@ class MemoryMarketCapStore:
         with self._lock:
             return min(self._samples.get(source, {}), default=None)
 
+    def _all(self, source: MarketCapSource) -> list[Sample]:
+        with self._lock:
+            return sorted(self._samples.get(source, {}).values())
+
+    def before(self, source: MarketCapSource, ts: datetime) -> Sample | None:
+        older = [s for s in self._all(source) if s.ts < ts]
+        return older[-1] if older else None
+
+    def samples(self, source: MarketCapSource, start: datetime, end: datetime) -> list[Sample]:
+        return [s for s in self._all(source) if start <= s.ts <= end]
+
+    def count(self, source: MarketCapSource, start: datetime, end: datetime) -> int:
+        return sum(start <= s.ts < end for s in self._all(source))
+
+    def per_year(self, source: MarketCapSource) -> list[tuple[int, int]]:
+        return sorted(Counter(s.ts.astimezone(UTC).year for s in self._all(source)).items())
+
+    def add(self, source: MarketCapSource, samples: Sequence[Sample]) -> int:
+        with self._lock:
+            held = self._samples.setdefault(source, {})
+            before = len(held)
+            for s in samples:
+                held.setdefault(s.ts, s)
+            return len(held) - before
+
     def save(
         self, source: MarketCapSource, at: datetime, samples: Sequence[Sample], memory: Memory
     ) -> None:
@@ -226,8 +352,7 @@ class MemoryMarketCapStore:
         end: datetime | None,
         limit: int,
     ) -> list[Period]:
-        with self._lock:
-            samples = sorted(self._samples.get(source, {}).values())
+        samples = self._all(source)
         by_start: dict[datetime, list[Sample]] = {}
         for s in samples:
             opened = bucket_start(s.ts, tf)

@@ -11,6 +11,7 @@ import swellchart
 # What may name the package or its tables: itself, its route and job, and where those are wired.
 OWN = re.compile(
     r"market_cap/.*|api/market_cap\.py|api/app\.py|worker/market_cap_jobs\.py|worker/__main__\.py"
+    r"|data_cli\.py"  # the history loader
 )
 NAMES = re.compile(
     r"swellchart\.market_cap|swellchart\.api\.market_cap|swellchart\.worker\.market_cap"

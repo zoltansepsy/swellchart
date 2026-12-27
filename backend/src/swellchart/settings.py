@@ -457,7 +457,8 @@ class ContextSettings(_Section):
     # The volatility index against its 30-day mean.
     calm_below: float = Field(default=0.85, gt=0, lt=1)
     tense_above: float = Field(default=1.15, gt=1, le=5)
-    # Whether the worker reads the total crypto market cap (#142), every five minutes.
+    # Whether the worker reads the total crypto market cap (#142), every five minutes, from
+    # both sources.
     market_cap_enabled: bool = True
 
 

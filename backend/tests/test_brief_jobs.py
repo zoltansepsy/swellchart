@@ -104,7 +104,7 @@ def test_the_worker_registers_the_brief_with_alerts(monkeypatch: pytest.MonkeyPa
         "add_news_job",
         "add_release_jobs",
         "add_context_job",
-        "add_market_cap_job",
+        "add_market_cap_jobs",
         "start_bot_thread",
         "heartbeat",
     ):

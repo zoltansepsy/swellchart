@@ -1,24 +1,31 @@
-"""What the market cap is made of (#142). A sample is one reading of the source, stamped with the
-time it was read: the answer has no time of its own. Samples are not traded prices."""
+"""What the market cap is made of (#142). A sample is what a source said the total was at one
+moment. Samples are not traded prices."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from swellchart.domain import MarketCapError, MarketCapSource
 
-SOURCE = MarketCapSource.COINLORE
-# The credit the source asks for.
-SOURCE_NAMES = {MarketCapSource.COINLORE: ("CoinLore", "https://www.coinlore.com")}
+# The series shown: it has history and its samples carry their own time.
+MAIN = MarketCapSource.COINMARKETCAP
+# Collected from now on, in case the main one stops. Its samples carry the time of reading.
+SPARE = MarketCapSource.COINLORE
+# The credit line of each source.
+SOURCE_NAMES = {
+    MarketCapSource.COINMARKETCAP: ("CoinMarketCap", "https://coinmarketcap.com"),
+    MarketCapSource.COINLORE: ("CoinLore", "https://www.coinlore.com"),
+}
+STEP = timedelta(minutes=5)  # between two samples
 
 
 @dataclass(frozen=True, slots=True, order=True)
 class Sample:
-    ts: datetime  # UTC, when it was read
+    ts: datetime  # UTC
     total_usd: float
     btc_percent: float  # Bitcoin's share of the total, 0 to 100
-    eth_percent: float
+    eth_percent: float | None  # None: the source does not know it
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +56,7 @@ class Period:
     high_usd: float
     samples: int
     btc_percent: float  # of the last sample
-    eth_percent: float
+    eth_percent: float | None
 
 
 class SourceError(Exception):

@@ -455,6 +455,7 @@ class ContextSourceError(StrEnum):  # release_source.error, market_metric_source
 
 
 class MarketCapSource(StrEnum):  # market_cap_sample.source, market_cap_source.source
+    COINMARKETCAP = "coinmarketcap"
     COINLORE = "coinlore"
 
 
