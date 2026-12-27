@@ -18,6 +18,13 @@ export interface LevelLabel {
   text: string
   /** "Your entry": panes below 480 px, and when `text` does not fit. */
   short: string
+  /**
+   * "Entry · no stop": the shortest name, its warning whole. Taken when `short` does not fit the
+   * column; it may be wider than the column's share, and is cut only if the pane cannot hold it.
+   */
+  least?: string
+  /** "no stop": the warning inside `text`, `short` and `least`, so that a merged label keeps it. */
+  warn?: string
   tone: Tone
   /** Lower is more important: 1 liquidation, 2 stop, 3 entry, … 8 take profit. */
   rank: number

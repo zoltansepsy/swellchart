@@ -32,7 +32,8 @@ function useCards(id: string, sources: ReadonlyMap<string, MarkSource>): MarkCar
   for (const member of ids) {
     const found = findMark(sources, member)
     if (found && !found.source.ownCard) {
-      cards.set(`${found.card.name}\n${found.card.lines.join('\n')}`, found.card)
+      const { name, lines, warnings = [] } = found.card
+      cards.set([name, ...warnings, ...lines].join('\n'), found.card)
     }
   }
   return [...cards.values()]
@@ -99,6 +100,11 @@ export default function ChartHint({ at, pinned, sources, onClose }: Props) {
       <p className="text-sm font-medium">
         <Said>{card.name}</Said>
       </p>
+      {card.warnings?.map((warning, j) => (
+        <p key={j} className="text-xs text-warning">
+          <Said>{warning}</Said>
+        </p>
+      ))}
       {/* On a phone the card is short; "Details" has the rest. */}
       {phone && pinned ? (
         card.lines.slice(0, 2).map((line, j) => (

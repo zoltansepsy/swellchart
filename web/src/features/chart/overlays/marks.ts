@@ -17,6 +17,8 @@ export interface MarkCard {
   name: string
   /** Whose explanation the card shows. */
   term?: TermKey
+  /** Shown first and in every form of the card: what is wrong or may be, one to a line. */
+  warnings?: readonly string[]
   /** The value now and the other facts, one to a line. */
   lines: readonly string[]
 }

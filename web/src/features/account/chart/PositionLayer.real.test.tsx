@@ -11,6 +11,7 @@ import { ago, connected, notConnected, position, seedAccount } from '@/test/acco
 import { fixtureBars } from '@/test/candles'
 import { instruments, resetStores } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
+import { setViewport } from '@/test/media'
 import { realChart, stubCanvas } from '@/test/realChart'
 import { PositionLayer } from './PositionLayer'
 
@@ -216,5 +217,16 @@ describe('PositionLayer', () => {
     m.click('pos:BTCUSDT:0:stop0')
     act(() => void element.dispatchEvent(new WheelEvent('wheel', { bubbles: true })))
     expect(screen.queryByTestId('chart-hint')).toBeNull()
+  })
+
+  it('shows every warning in the short card on a phone', async () => {
+    setViewport({ width: 360, height: 780, coarse: true })
+    const m = mount(PERP, { positions: [position({ exits: [] })] })
+    await act(async () => {})
+    m.click('pos:BTCUSDT:0:entry0')
+    const hint = await screen.findByTestId('chart-hint')
+    expect(hint).toHaveTextContent('No stop on this position.')
+    expect(hint).toHaveTextContent('Details')
+    setViewport({ width: 1280, height: 800, coarse: false })
   })
 })

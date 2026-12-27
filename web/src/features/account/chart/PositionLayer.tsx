@@ -12,6 +12,7 @@ import {
   parsePositionHit,
   positionLevels,
   positionSummary,
+  positionWarnings,
   type PositionPart,
 } from './drawing'
 import { useDrawnPositions } from './useDrawn'
@@ -64,7 +65,8 @@ function PositionOverlay({
           ...options,
           lastClose: controller.lastClose,
         })
-        return name ? { name, term: TERM[hit.part], lines } : null
+        const warnings = positionWarnings(p, hit.part, options)
+        return name ? { name, term: TERM[hit.part], lines, warnings } : null
       },
       list: () => levels,
     }),

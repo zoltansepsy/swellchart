@@ -4,7 +4,7 @@ import type { ChartPosition } from '@/features/account/queries'
 import { sizeText, stampText } from '@/features/account/text'
 import type { LevelLabel, LevelLine } from '@/features/chart/overlays/labels/types'
 import type { Tone } from '@/features/chart/overlays/types'
-import { positionLabel } from '@/features/help/terms'
+import { leastLabel, positionLabel } from '@/features/help/terms'
 import { pctFrom } from '@/features/scenarios/format'
 import type { MarginMode } from '@/lib/account'
 import { formatPct, formatPrice } from '@/lib/format'
@@ -53,6 +53,9 @@ const noStop = (p: ChartPosition) => !p.exits.some((e) => e.kind === 'stop')
 
 const oldSuffix = (o: DrawOptions) => (o.asOf === null ? '' : ' · old')
 
+/** A level's warning, without the dot before it; nothing without one. */
+const warning = (suffix: string) => (suffix ? { warn: suffix.slice(3) } : {})
+
 /**
  * What each exit of one kind closes when the price reaches it: the ones before it (the API sends
  * them in the order they are reached) have closed their part by then. `rest`: less than it says.
@@ -87,6 +90,8 @@ export function positionLevels(positions: readonly ChartPosition[], o: DrawOptio
       line: LevelLine,
       text: string,
       short: string,
+      least: string,
+      suffix: string,
     ) =>
       levels.push({
         id: `pos:${p.symbol}:${p.position_idx}:${part}${n}`,
@@ -94,6 +99,8 @@ export function positionLevels(positions: readonly ChartPosition[], o: DrawOptio
         price,
         text,
         short,
+        least,
+        ...warning(suffix),
         tone: o.asOf === null ? tone : 'muted',
         rank: RANK[part],
         // The two take profits the price gets to first; entry, stop and liquidation always.
@@ -119,6 +126,8 @@ export function positionLevels(positions: readonly ChartPosition[], o: DrawOptio
       'solid',
       `${positionLabel('your-entry', side)}, ${p.side} ${sizeText(p.qty, p.symbol)}${stopNote}${age}`,
       `${positionLabel('your-entry', side)}${stopNote}${oldSuffix(o)}`,
+      `${leastLabel('your-entry', side)}${stopNote}${oldSuffix(o)}`,
+      `${stopNote}${oldSuffix(o)}`,
     )
 
     const exits = (
@@ -137,6 +146,8 @@ export function positionLevels(positions: readonly ChartPosition[], o: DrawOptio
           'dashed',
           `${positionLabel(term, side)}${size}${oldSuffix(o)}`,
           `${positionLabel(term, side, true)}${oldSuffix(o)}`,
+          `${leastLabel(term, side)}${oldSuffix(o)}`,
+          oldSuffix(o),
         )
       })
     }
@@ -153,6 +164,8 @@ export function positionLevels(positions: readonly ChartPosition[], o: DrawOptio
         'dotted',
         `${positionLabel('your-liquidation', side)}${about}${oldSuffix(o)}`,
         `${positionLabel('your-liquidation', side, true)}${about}${oldSuffix(o)}`,
+        `${leastLabel('your-liquidation', side)}${about}${oldSuffix(o)}`,
+        oldSuffix(o),
       )
     }
   }
@@ -242,9 +255,7 @@ export function describePositionHit(
   if (part === 'entry') {
     level = p.entry_price
     facts = [`${p.side === 'long' ? 'Long' : 'Short'} ${sizeText(p.qty, p.symbol)}`]
-    if (noStop(p)) {
-      facts.push(p.trailing ? 'No fixed stop: a trailing stop only.' : 'No stop on this position.')
-    } else if (p.trailing) facts.push('It also has a trailing stop.')
+    if (!noStop(p) && p.trailing) facts.push('It also has a trailing stop.')
   } else if (part === 'liq') {
     if (p.liq_price === null) return []
     level = p.liq_price
@@ -274,6 +285,19 @@ export function describePositionHit(
   if (part === 'stop' || part === 'tp') lines[1] = `${price(level)} · ${facts.shift()}`
   lines.push(...facts)
   if (o.lastClose) lines.push(`${formatPct(pctFrom(level, o.lastClose), 1)} from the last close`)
-  if (o.asOf !== null) lines.push(`Read ${stampText(o.asOf)}, old`)
   return lines
+}
+
+/** The hover card's warnings: shown before everything else, and never left out. */
+export function positionWarnings(p: ChartPosition, part: PositionPart, o: DrawOptions): string[] {
+  const warnings: string[] = []
+  if (part === 'entry') {
+    if (noStop(p)) {
+      warnings.push(
+        p.trailing ? 'No fixed stop: a trailing stop only.' : 'No stop on this position.',
+      )
+    } else if (!p.stop_covers_all) warnings.push('The stop covers only part of the position.')
+  }
+  if (o.asOf !== null) warnings.push(`Read ${stampText(o.asOf)}, old`)
+  return warnings
 }

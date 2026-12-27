@@ -53,6 +53,8 @@ export interface LevelRow {
   keep: boolean
   text: string
   short: string
+  /** The form that keeps every warning whole, for when `short` does not fit; null: none. */
+  least: string | null
   /** Rows of one name and group, which become "…, 2 orders" when close. Null: never folded. */
   name: string | null
   /** How many rows share the name: the most orders its label can stand for. */
@@ -103,6 +105,16 @@ function samePrice(levels: readonly LevelLabel[], format: (price: number) => str
   })
 }
 
+/** The first name in its shortest form and how many more there are, with every warning. */
+function leastName(members: readonly LevelLabel[]): string | null {
+  if (!members.some((m) => m.least !== undefined || m.warn !== undefined)) return null
+  const top = members[0]!
+  const others = new Set(members.map((m) => m.short)).size - 1
+  const more = members.flatMap((m) => (m.warn !== undefined && m.warn !== top.warn ? [m.warn] : []))
+  const name = `${top.least ?? top.short}${others > 0 ? ` +${others}` : ''}`
+  return [name, ...new Set(more)].join(' · ')
+}
+
 /** Sorts by price and merges equal formatted prices. Again when labels or the format change. */
 export function prepareLevels(
   levels: readonly LevelLabel[],
@@ -125,6 +137,7 @@ export function prepareLevels(
       keep: members.some((m) => m.keep),
       text: names((m) => m.text),
       short: names((m) => m.short),
+      least: leastName(members),
       name,
       most: 1,
       variants: new Map(),
@@ -140,6 +153,8 @@ const ARROWS = [' ↓', '', ' ↑']
 /** The widest text of a label box in a pane this wide: within its share, with room for leaders. */
 const widest = (width: number) =>
   Math.min(Math.floor(width * COLUMN_SHARE), width - EDGE - LEADER - 4) - PADDING
+/** The room of a warning's shortest form: the pane's, past the column's share. */
+const whole = (width: number) => width - EDGE - LEADER - 4 - PADDING
 
 /** Cuts a text to the room, with an ellipsis: only for a name no pane this narrow can hold. */
 function cut(text: string, room: number, measure: Measure): string {
@@ -175,8 +190,17 @@ function variant(
   const others = new Set(row.members.map((m) => m.short)).size - 1
   if (!fits(name, most) && others > 0) name = `${row.members[0]!.short} +${others}`
   const orders = count > 1 ? `, ${count} orders` : ''
+  // A warning is never cut: the name gets shorter, and then the column wider.
+  let limit = room
+  if (row.least !== null && !fits(name, most)) {
+    name = row.least
+    limit = whole(width)
+  }
   // The arrow stays on a cut name: it says that the level is off the pane.
-  text = fits(name, most) ? name + orders : cut(name + orders, room - spare, measure)
+  text =
+    measure(name + orders) + spare <= limit
+      ? name + orders
+      : cut(name + orders, limit - spare, measure)
   text += arrow
   row.variants.set(key, text)
   return text

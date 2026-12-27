@@ -5,6 +5,7 @@ import { toChartPositions, type ChartPosition } from '@/features/account/queries
 import { position } from '@/test/accountFixtures'
 import {
   describePositionHit,
+  positionWarnings,
   groupExits,
   parsePositionHit,
   positionLevels,
@@ -219,13 +220,15 @@ describe('describePositionHit', () => {
   })
 
   it('describes the entry and the liquidation', () => {
-    expect(card(chart({ exits: [] }), 'entry')).toContain('No stop on this position.')
+    expect(positionWarnings(chart({ exits: [] }), 'entry', options)).toEqual([
+      'No stop on this position.',
+    ])
     expect(card(chart(), 'entry')).toContain('Long 0.12 BTC')
     expect(card(chart(), 'liq')).toContain('Reported by Bybit')
     expect(card(chart(), 'liq', { ...options, marginMode: 'cross' })).toContain(
       "Bybit's estimate: cross margin",
     )
-    expect(card(chart(), 'entry', old).at(-1)).toBe(`Read ${stampText(AT)}, old`)
+    expect(positionWarnings(chart(), 'entry', old)).toEqual([`Read ${stampText(AT)}, old`])
   })
 
   it('is empty for a line that is gone', () => {

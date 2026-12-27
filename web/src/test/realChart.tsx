@@ -9,9 +9,9 @@ import type { ChartContextValue } from '@/features/chart/overlays/context'
 import type { Timeframe } from '@/lib/contract'
 
 /** A stub 2D context, so the real Lightweight Charts can run in jsdom. */
-export function stubCanvas() {
+export function stubCanvas(measure: (text: string) => number = () => 10) {
   const context = new Proxy(
-    { measureText: () => ({ width: 10 }), canvas: null },
+    { measureText: (text: string) => ({ width: measure(text) }), canvas: null },
     {
       get: (target, key) => (key in target ? target[key as keyof typeof target] : () => undefined),
     },
@@ -40,12 +40,12 @@ export const realColors = {
   tone: () => '#abc',
 } as ChartColors
 
-/** A real chart controller in jsdom, 800 × 600, holding `bars`. */
-export function realChart(tf: Timeframe, bars: readonly Bar[]) {
+/** A real chart controller in jsdom, 800 × 600 unless said, holding `bars`. */
+export function realChart(tf: Timeframe, bars: readonly Bar[], width = 800, height = 600) {
   const container = document.createElement('div')
-  Object.defineProperty(container, 'clientWidth', { value: 800 })
-  Object.defineProperty(container, 'clientHeight', { value: 600 })
-  container.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600)
+  Object.defineProperty(container, 'clientWidth', { value: width })
+  Object.defineProperty(container, 'clientHeight', { value: height })
+  container.getBoundingClientRect = () => new DOMRect(0, 0, width, height)
   document.body.append(container)
   const store = createChartStore()
   const controller = new ChartController({

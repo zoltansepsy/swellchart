@@ -172,6 +172,12 @@ export function positionLabel(
   return `${side === 'long' ? 'Long' : 'Short'} ${what[0]!.toLowerCase()}${what.slice(1)}`
 }
 
+/** "Entry", "Long stop": a position's level in the fewest words, for a label with a warning. */
+export function leastLabel(term: Parameters<typeof positionLabel>[0], side?: 'long' | 'short') {
+  const name = positionLabel(term, side, true).replace(/^Your /, '')
+  return `${name[0]!.toUpperCase()}${name.slice(1)}`
+}
+
 /** "≈ Plan stop": the name of a plan's level; ≈ for the spot equivalent or an estimate. */
 export function planLabel(term: 'entry' | 'stop' | 'liquidation' | number, about = false): string {
   const name = typeof term === 'number' ? targetLabel(term) : label(term)
