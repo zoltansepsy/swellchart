@@ -13,6 +13,10 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **A card names the year only when it is not this one** ("S&P 500 gap, 18 Dec"): gaps can be years old.
 - **The chart's own words are unchanged:** its labels and hover cards still use the old gap names until the chart work
   reaches them.
+- **The table or cards is chosen by the room the list has,** not by the window: the details panel takes a third of a
+  laptop screen. The price: at 1280 px, opening the details turns the narrow table into cards.
+- **The watch list is first in the market panel,** then market mood with the next release. The note that the release
+  calendar is out of date is now below the list and may need a scroll to be seen.
 - **Release names stay as the alerts write them** ("CPI", "Fed statement", "US jobs report"), so the card and a
   Telegram message do not call one release two things.
 

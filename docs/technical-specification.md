@@ -530,17 +530,17 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 1. **Chart.** Candles with every overlay described under Chart design, each one toggleable. Instrument, timeframe and scenario pickers; the top five scenarios with confidence bars.
 2. **Scenarios.** List per timeframe with pattern, position, invalidation, targets, score breakdown and snapshot history (“how this count evolved”). An Explain button opens the copilot on that scenario.
 3. **Gaps.** Two tabs: "Open gaps" and "How often they fill".
-   - Desktop and tablet show a table: market by its plain name, kind of gap, date, "Fills at, CME", "Fills at, spot", "Away from price", status, "Filled so far" and "Open for" ("Appeared" when filled gaps are listed too). Phones show one card per gap ("S&P 500 gap, 18 Dec"), each figure under its name; the card with a spot price names the CME price in its sentence.
-   - The CME price and the spot price are always named as such. "Away from price" is measured on the gap's own market; the line above the list says so, with the time of that price and how late it arrives.
+   - Desktop and tablet show a table: market by its plain name, kind of gap, date, "Fills at, CME", "Fills at, spot", "Away from price", status, "Filled so far" and "Open for" ("Appeared" when filled gaps are listed too). Where the table has less room it loses the time and the fill bar and lets words wrap; with less still, and on phones, there is one card per gap ("S&P 500 gap, 18 Dec"), each figure under its name, with "above" or "below" next to the distance; the card with a spot price names the CME price in its sentence. The fair value gap table heads the kind column "Candle length". A gap whose fill is not computed yet is not called open: "Appeared 30 days ago".
+   - The CME price and the spot price are always named as such. "Away from price" is measured on the gap's own market; the line above the list says so, with the time of each market's price and how late it arrives, once for markets that share both. "Furthest away" in the details is a distance from the gap's edge, with its unit.
    - The statistics tab shows the survival curve and, for each time, the share filled with the number of cases; on phones one card per group instead of the table. The seed list check is a table on desktops and cards below that width.
-   - The filters fold under "Filter" on phones (open in Pro).
+   - The filters fold under "Filter" on phones (open in Pro); the closed line names every filter that is not at its default.
 4. **Trade plans.** Cards as specified above, filterable by status, with journal entry.
 5. **Settings.** The user's own settings (risk, plan filters, fees, alerts, display), account equity, followed instruments, alert rules and Telegram link. An admin also sees the shared analysis settings, the watched instruments and Members (invite, reset sign-in, remove). After v1, also the user's Bybit connection: status, key checks, expiry and equity source.
 6. **Bybit account** (after v1). Equity and wallet, margin mode, open positions, fee rates and recent fills, each with its age. Shown in the navigation while an account is connected.
 7. **Copilot.** Chat drawer available on every screen.
 8. **News** (after v1). Headlines, newest first, filtered by topic and source; also a tab of the bottom drawer. Context, not a signal (see News). The top of the list says that "Received" is when the app got a headline.
 
-The **watch list** lists Bitcoin first and then the other markets by their plain names ("S&P 500 futures"), with the symbol and, for late data, "Data arrives about 8 h late".
+The **watch list** lists Bitcoin first and then the other markets by their plain names ("S&P 500 futures"; "futures" only for CME markets), with the symbol and, for late data, "Data arrives about 8 h late".
 
 ### Alerts (Telegram)
 
