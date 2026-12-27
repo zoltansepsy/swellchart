@@ -26,6 +26,8 @@ export interface ChartStoryProps {
   bare?: boolean
   /** Fills its parent instead of the screen. */
   fill?: boolean
+  /** Forces the log scale on, over the stored setting. */
+  log?: boolean
 }
 
 /** A full-height chart screen with a forming bar, for stories. */
@@ -40,6 +42,7 @@ export function ChartStory({
   legendExtra,
   bare = false,
   fill = false,
+  log = false,
 }: ChartStoryProps) {
   const panes = useUi((s) => s.panes)
   const logScale = useUi((s) => s.logScale)
@@ -71,7 +74,7 @@ export function ChartStory({
         candles={candles}
         live={{ store, status }}
         panes={panes}
-        logScale={logScale}
+        logScale={log || logScale}
         feedStale={feedStale}
         overlays={overlays}
         legendExtra={legendExtra}

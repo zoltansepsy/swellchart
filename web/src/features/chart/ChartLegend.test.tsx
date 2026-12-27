@@ -44,7 +44,10 @@ function setup(decimals = 2, axisWidth = 70) {
   const readoutSlots = createRegistry<string, ReadoutEntry>()
   const value = {
     chart: fakeChart(axisWidth),
-    controller: { setLegendBottom: vi.fn() } as unknown as ChartController,
+    controller: {
+      setLegendBottom: vi.fn(),
+      labels: { setReserved: vi.fn() },
+    } as unknown as ChartController,
     store,
     decimals,
     timeframe: '1d',
@@ -187,7 +190,10 @@ describe('ChartLegend status', () => {
     const store = createChartStore()
     const value = {
       chart: fakeChart(70),
-      controller: { setLegendBottom: vi.fn() } as unknown as ChartController,
+      controller: {
+        setLegendBottom: vi.fn(),
+        labels: { setReserved: vi.fn() },
+      } as unknown as ChartController,
       store,
       decimals: 2,
       timeframe: '1h',
@@ -205,7 +211,10 @@ describe('ChartLegend status', () => {
     const store = createChartStore()
     const value = {
       chart: fakeChart(70),
-      controller: { setLegendBottom: vi.fn() } as unknown as ChartController,
+      controller: {
+        setLegendBottom: vi.fn(),
+        labels: { setReserved: vi.fn() },
+      } as unknown as ChartController,
       store,
       decimals: 2,
       timeframe: '1h',
@@ -227,7 +236,10 @@ describe('ChartLegend with late data', () => {
   function renderLegend(props: { feedStale?: boolean; statusOverride?: string }) {
     const value = {
       chart: fakeChart(70),
-      controller: { setLegendBottom: vi.fn() } as unknown as ChartController,
+      controller: {
+        setLegendBottom: vi.fn(),
+        labels: { setReserved: vi.fn() },
+      } as unknown as ChartController,
       store: createChartStore(),
       decimals: 2,
       timeframe: '1h',

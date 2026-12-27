@@ -75,16 +75,23 @@ export function ChartLegend({
   const providers = useRegistry(readoutSlots)
 
   // The price scale's top margin follows the legend's height, so the newest candles are never
-  // under it (on a phone the legend is up to four lines tall).
+  // under it (on a phone the legend is up to four lines tall), and no chart label goes under it.
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = box.current
     if (!el) return
-    const measure = () => controller.setLegendBottom(el.offsetTop + el.offsetHeight)
+    const measure = () => {
+      const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = el
+      controller.setLegendBottom(y + h)
+      controller.labels.setReserved('legend', [{ x, y, w, h }])
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(el)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      controller.labels.setReserved('legend', [])
+    }
   }, [controller, inset])
 
   // The legend never reaches under the price axis: its room is the chart minus the axis as wide

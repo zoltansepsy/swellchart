@@ -26,6 +26,7 @@ import { useContextWords } from '@/features/context/chart/useContextWords'
 import { nextPerEvent, RELEASE_SHORT, whenText } from '@/features/context/releases'
 import { baseSymbol } from '@/features/gaps/chart/markets'
 import {
+  instrumentLabel,
   instrumentName,
   staleInstruments,
   useInstruments,
@@ -114,7 +115,7 @@ export function PhoneRows({
   const instruments = useInstruments().data
 
   const live = !replay
-  const market = `${instrumentName(instrument).split(' · ')[1] ?? instrumentName(instrument)}`
+  const market = instrumentLabel(instrument)
   const reconnectingLong = useLasting(live && stream === 'reconnecting')
   const status = priceStatus({
     instrument,
@@ -242,7 +243,8 @@ export function PhoneRows({
   }, [controller, wanted])
 
   // A market the engine does not run on names no count at all.
-  const unsupported = useWaveSupport(instrument.key).supported === false
+  const support = useWaveSupport(instrument.key)
+  const unsupported = support.bitcoinOnly || support.supported === false
   const low = useMediaQuery(LOW_QUERY)
   useEffect(() => {
     controller.setCompactVolume(low)
@@ -319,6 +321,8 @@ export function PhoneRows({
       />
     ),
     lengths: null,
+    // Filled by the whole count's own layer.
+    view: null,
     position: (
       <>
         <PhonePosition

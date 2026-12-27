@@ -1,7 +1,9 @@
 import { Eye, Waves } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router'
 
 import { TimeframePicker } from '@/app/shell/TimeframePicker'
+import { useAlertLink } from '@/app/useAlertLink'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { Hint } from '@/components/Hint'
@@ -9,7 +11,7 @@ import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
 import { instrumentName, useInstruments } from '@/features/instruments/instruments'
-import { SHOWN_COUNTS, useScenarios } from '@/features/scenarios/api'
+import { SHOWN_COUNTS, useScenario, useScenarios } from '@/features/scenarios/api'
 import { useLastClose } from '@/features/scenarios/lastClose'
 import { changedText } from '@/features/scenarios/plain'
 import { ScenarioCard } from '@/features/scenarios/ScenarioCard'
@@ -20,12 +22,34 @@ import type { Scenario } from '@/lib/contract'
 import { decimalsForTick } from '@/lib/format'
 import { useUi } from '@/stores/ui'
 
+/** `/scenarios?scenario=<id>` (alert links): that count's market and timeframe, and its details. */
+function useScenarioLink() {
+  const [params] = useSearchParams()
+  const id = params.get('scenario')
+  const query = useScenario(id || null)
+  useAlertLink(
+    'scenario',
+    (found, instruments) => {
+      const ui = useUi.getState()
+      const count = query.data?.scenario
+      if (count && instruments.some((i) => i.key === count.instrument)) {
+        ui.setInstrument(count.instrument)
+        ui.setTimeframe(count.timeframe)
+      }
+      // Also when it is gone: the details say so.
+      ui.select({ kind: 'scenario', id: found })
+    },
+    !id || !query.isPending,
+  )
+}
+
 /** The wave counts of one timeframe: the top five that the chart draws, then the candidates. */
 export function ScenariosScreen({
   initialShowCandidates = true,
 }: {
   initialShowCandidates?: boolean
 }) {
+  useScenarioLink()
   const key = useUi((s) => s.instrument)
   const timeframe = useUi((s) => s.timeframe)
   const selection = useUi((s) => s.selection)
@@ -38,6 +62,7 @@ export function ScenariosScreen({
   const decimals = instrument ? decimalsForTick(instrument.tick_size) : 2
 
   const all = query.data
+  const none = support.bitcoinOnly && !all?.length
   const visible = all ? (showCandidates ? all : all.slice(0, SHOWN_COUNTS)) : []
   const visibleKey = visible.map((s) => s.scenario_id).join('|')
   // [ and ] walk the cards on screen and open each in the inspector.
@@ -98,15 +123,24 @@ export function ScenariosScreen({
               </span>
             )}
           </div>
-          <TimeframePicker />
-          <p className="text-xs text-muted-foreground">
-            The shares are a ranking, not a probability: they compare the counts with each other.
-            {all?.some((s) => s.calibrated) &&
-              ' A “measured” figure comes from past cases, with their number.'}
-          </p>
+          {!none && (
+            <>
+              <TimeframePicker />
+              <p className="text-xs text-muted-foreground">
+                The shares are a ranking, not a probability: they compare the counts with each
+                other.
+                {all?.some((s) => s.calibrated) &&
+                  ' A “measured” figure comes from past cases, with their number.'}
+              </p>
+            </>
+          )}
         </header>
 
-        {notYet ? (
+        {none ? (
+          <EmptyState icon={Waves} title="No wave counts for this market">
+            <WaveInstrumentsNote runsOn={support.runsOn} bitcoinOnly />
+          </EmptyState>
+        ) : notYet ? (
           <EmptyState icon={Waves} title="Wave counts are not available yet">
             The wave engine is not connected to this server yet.
           </EmptyState>

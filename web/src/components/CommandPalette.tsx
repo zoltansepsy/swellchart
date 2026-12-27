@@ -17,7 +17,13 @@ import { paletteFilter } from '@/features/copilot/ask'
 import { AskItem } from '@/features/copilot/AskItem'
 import { selectGap, useGapList } from '@/features/gaps/api'
 import { formatGapDate, marketLabel, decimalsFor } from '@/features/gaps/format'
-import { instrumentLabel, useInstruments } from '@/features/instruments/instruments'
+import {
+  instrumentDetail,
+  instrumentTitle,
+  isBitcoin,
+  plainName,
+  useListedInstruments,
+} from '@/features/instruments/instruments'
 import { formatPct, formatPrice } from '@/lib/format'
 import { useCopilot } from '@/stores/copilot'
 import type { PivotChoice } from '@/stores/ui'
@@ -55,7 +61,7 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
   const togglePositions = useUi((s) => s.togglePositions)
   const connected = useAccountConnected()
   const setCopilotOpen = useUi((s) => s.setCopilotOpen)
-  const { data: instruments, isPending } = useInstruments()
+  const { data: instruments, isPending } = useListedInstruments()
   const client = useQueryClient()
   const pivots = useUi((s) => s.pivotSensitivity)
   const setPivots = useUi((s) => s.setPivotSensitivity)
@@ -73,7 +79,9 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
     .filter((g) => g.distance_pct !== null)
     .sort((a, b) => Math.abs(a.distance_pct!) - Math.abs(b.distance_pct!))
     .slice(0, 8)
-  const counts = useScenarios(instrument, timeframe, { enabled: open })
+  // A market without wave counts and fair value gaps is not offered them.
+  const analysis = instrument === null || isBitcoin(instrument)
+  const counts = useScenarios(instrument, timeframe, { enabled: open && analysis })
 
   const run = (action: () => void) => {
     setOpen(false)
@@ -95,11 +103,20 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
           {instruments?.map((i) => (
             <CommandItem
               key={i.key}
-              value={`${i.symbol} ${i.venue} ${i.kind} ${i.key}`}
+              // Another coin and the index are found by their plain names too.
+              value={[
+                i.symbol,
+                i.venue,
+                i.kind,
+                i.key,
+                ...(isBitcoin(i.symbol) ? [] : [instrumentTitle(i), plainName(i.symbol)]),
+              ].join(' ')}
               onSelect={() => run(() => setInstrument(i.key))}
             >
-              <span className="price">{i.symbol}</span>
-              <span className="text-muted-foreground">{instrumentLabel(i)}</span>
+              <span className={instrumentTitle(i) === i.symbol ? 'price' : undefined}>
+                {instrumentTitle(i)}
+              </span>
+              <span className="text-muted-foreground">{instrumentDetail(i)}</span>
               {i.key === instrument && <Check className="ml-auto" aria-label="Selected" />}
             </CommandItem>
           ))}
@@ -112,7 +129,7 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
             </CommandItem>
           ))}
         </CommandGroup>
-        {instrument !== null && (counts.isPending || counts.data?.length) ? (
+        {analysis && instrument !== null && (counts.isPending || counts.data?.length) ? (
           <CommandGroup heading="Wave counts">
             {counts.isPending && counts.fetchStatus !== 'idle' && (
               <CommandItem disabled>Loading wave counts…</CommandItem>
@@ -137,13 +154,17 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
             Gaps {showGaps ? 'off' : 'on'}
             <CommandShortcut>G</CommandShortcut>
           </CommandItem>
-          <CommandItem onSelect={() => run(toggleFvgs)}>
-            FVGs {showFvgs ? 'off' : 'on'}
-            <CommandShortcut>F</CommandShortcut>
-          </CommandItem>
-          <CommandItem onSelect={() => run(toggleScenarios)}>
-            Wave counts {showScenarios ? 'off' : 'on'}
-          </CommandItem>
+          {analysis && (
+            <>
+              <CommandItem onSelect={() => run(toggleFvgs)}>
+                FVGs {showFvgs ? 'off' : 'on'}
+                <CommandShortcut>F</CommandShortcut>
+              </CommandItem>
+              <CommandItem onSelect={() => run(toggleScenarios)}>
+                Wave counts {showScenarios ? 'off' : 'on'}
+              </CommandItem>
+            </>
+          )}
           {connected && (
             <CommandItem onSelect={() => run(togglePositions)}>
               Positions {showPositions ? 'off' : 'on'}
@@ -186,16 +207,17 @@ export default function CommandPalette({ search, onSearch, onAsk }: Props) {
           <CommandGroup heading="Open gaps">
             {nearest.map((g) => {
               const { symbol } = marketLabel(g.instrument, instruments ?? [])
+              const name = isBitcoin(symbol) ? symbol : plainName(symbol)
               const date = formatGapDate(g.formed_at)
               const level = formatPrice(g.fill_target, decimalsFor(g.instrument, instruments ?? []))
               return (
                 <CommandItem
                   key={g.id}
-                  value={`gap ${symbol} ${date} ${level}`}
+                  value={`gap ${symbol} ${name} ${date} ${level}`}
                   onSelect={() => run(() => selectGap(client, g))}
                 >
                   <span className="price">
-                    {symbol} · {date} · {level} · {formatPct(g.distance_pct! * 100, 1)}
+                    {name} · {date} · {level} · {formatPct(g.distance_pct! * 100, 1)}
                   </span>
                 </CommandItem>
               )

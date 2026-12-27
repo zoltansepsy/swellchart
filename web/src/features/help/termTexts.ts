@@ -92,7 +92,7 @@ const PRICE_AND_CHART = group('Price and chart', {
     related: ['candle'],
   },
   spot: {
-    hint: 'The market where Bitcoin itself is bought and sold.',
+    hint: 'The market where the coin itself is bought and sold.',
     more: 'The wave counts are made on the spot price of Binance.',
     used: ['chart', 'plans', 'gaps'],
     related: ['perpetual', 'price-difference'],
@@ -196,6 +196,12 @@ const WAVE_COUNTS = group('Wave counts', {
     more: 'The method is called Elliott waves. It says that moves come in fives and corrections in threes. Many readings fit the same chart, so the app ranks several. It is a map, not a forecast.',
     used: ['chart', 'counts'],
     related: ['main-count', 'impulse', 'zigzag', 'wave-number'],
+  },
+  'whole-count': {
+    hint: 'Zooms out until the first wave of the count and the newest candle are both on screen.',
+    more: 'Older prices are loaded first where needed. A button on the chart brings back the zoom you had. Choosing another count does not move the chart.',
+    used: ['chart'],
+    related: ['wave-count', 'log-scale'],
   },
   'main-count': {
     hint: 'The reading that the app ranks first.',

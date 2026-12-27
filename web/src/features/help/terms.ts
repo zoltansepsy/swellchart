@@ -22,7 +22,7 @@ export const TERMS = {
   high: { label: 'High', unit: 'price' },
   low: { label: 'Low', unit: 'price' },
   close: { label: 'Close', unit: 'price' },
-  volume: { label: 'Volume', unit: 'BTC, contracts' },
+  volume: { label: 'Volume', unit: 'coins, contracts' },
   'price-spike': { label: 'Unconfirmed spike' },
   spot: { label: 'Spot' },
   perpetual: { label: 'Perpetual' },
@@ -45,6 +45,7 @@ export const TERMS = {
 
   // Wave counts
   'wave-count': { label: 'Wave count' },
+  'whole-count': { label: 'Whole count' },
   'main-count': { label: 'Main wave count' },
   impulse: { label: 'Impulse' },
   zigzag: { label: 'Zigzag' },

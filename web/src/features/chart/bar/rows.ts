@@ -3,7 +3,8 @@
  * 'lengths' to `above`.
  */
 export const PHONE_ROWS = {
-  above: ['facts', 'warnings'],
+  // 'view': what "Whole count" says about the chart, with its buttons.
+  above: ['facts', 'warnings', 'view'],
   below: ['lengths', 'position', 'peek'],
 } as const
 

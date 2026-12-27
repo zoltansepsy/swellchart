@@ -67,6 +67,12 @@ export type SpotLook = 'plate' | 'outline' | 'pill' | 'hollow' | 'faded'
 
 /** A text at a point: a wave number, a gap's name, a release, news. */
 export interface SpotLabel {
+  /**
+   * A name that has to be read, such as a main wave of the count being shown: placed before all
+   * other spots, on candles if nothing else is free, and in place of the column's labels other
+   * than one's own levels and the price.
+   */
+  must?: boolean
   /** It may stand in the strip kept free at the newest candle: it names a point there. */
   atNewest?: boolean
   id: string
@@ -80,8 +86,11 @@ export interface SpotLabel {
    * when the view changed, so it has to read the chart's coordinates each time.
    */
   places: (w: number, h: number) => readonly Point[]
-  /** The point a thin line goes to when the label is not at its first place. */
-  leader?: () => Point | null
+  /**
+   * The point a thin line goes to when the label is not at its first place; given the label's box,
+   * for a label that needs none while it stands near.
+   */
+  leader?: (box: Box) => Point | null
   /**
    * `short` is a mark rather than a name, such as a release's dot: it may lie over candles, so
    * that its card can still be reached.

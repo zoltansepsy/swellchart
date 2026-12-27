@@ -39,6 +39,7 @@ vi.mock('@/features/context/chart/ReleaseLayer', () => ({ ReleaseLayer: () => nu
 vi.mock('@/features/news/chart/NewsLayer', () => ({ NewsLayer: () => null }))
 vi.mock('@/features/gaps/chart/ChartMarketOverlays', () => ({ ChartMarketOverlays: () => null }))
 vi.mock('@/features/roadmap/chart/RoadMapLayer', () => ({ RoadMapLayer: () => null }))
+vi.mock('@/features/scenarios/chart/WholeCountLayer', () => ({ WholeCountLayer: () => null }))
 vi.mock('@/features/plans/chart/PlanLayer', () => ({
   PlanLayer: () => <div role="group" aria-label="plan layer" />,
 }))

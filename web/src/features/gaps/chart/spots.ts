@@ -1,5 +1,5 @@
 /** The names of gap and FVG bands, as labels for the layout. Pure. */
-import type { Point, SpotLabel } from '@/features/chart/overlays/labels/types'
+import type { Box, Point, SpotLabel } from '@/features/chart/overlays/labels/types'
 import type { Band } from '@/features/gaps/chart/model'
 
 const FROM_START = 6
@@ -8,6 +8,8 @@ const STEP_LEFT = 40
 const STEPS_LEFT = 4
 /** A band that starts this close to the newest candle, or closer, may be named further left. */
 const NEW_BAND = 48
+/** A name that ends farther than this left of its band gets a line to it. */
+const FAR = 24
 
 export interface Where {
   x: (time: number) => number | null
@@ -92,6 +94,11 @@ export function gapSpots(bands: readonly Band[], naming: Naming, where: Where): 
           rank: chosen ? 12 : (fvg ? 16 : 12) + (i + 1) / 1000,
           places: (w: number, h: number) =>
             chosen || where.spacing() >= naming.minSpacing ? places(band, where, w, h) : [],
+          leader: (box: Box) => {
+            const x = where.x(band.from)
+            const y = where.y(band.target)
+            return x === null || y === null || box.x + box.w >= x - FAR ? null : { x, y }
+          },
         }
       })
   )

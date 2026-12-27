@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ScenarioPicker } from '@/features/scenarios/chart/ScenarioPicker'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { settingsKeys } from '@/features/settings/queries'
 import { ApiError } from '@/lib/api'
 import { fixtureBars } from '@/test/candles'
@@ -54,8 +55,29 @@ describe('ScenarioPicker', () => {
     expect(screen.getByText(/Inv: no level above zero/)).toBeInTheDocument()
   })
 
+  it('shows the whole count only when asked, not on selection', async () => {
+    render(<ScenarioPicker state={state()} decimals={2} />)
+    await userEvent.click(screen.getAllByRole('radio')[1]!)
+    expect(useWholeCount.getState().request).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Whole count' }))
+    expect(useWholeCount.getState().request?.scenario).toBe(all[0])
+  })
+
+  it('offers it behind the (i), where a phone has no room beside the chips', async () => {
+    render(<ScenarioPicker state={state()} decimals={2} />)
+    await userEvent.click(screen.getByRole('button', { name: 'About the bars, and Whole count' }))
+    await userEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Whole count' }),
+    )
+    expect(useWholeCount.getState().request?.scenario).toBe(all[0])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('arrow keys move to the next count and select it', async () => {
     const { rerender } = render(<ScenarioPicker state={state()} decimals={2} />)
+    // Past "Whole count" and its hint, which stand on the caption's line before the chips.
+    await userEvent.tab()
+    await userEvent.tab()
     await userEvent.tab()
     expect(screen.getAllByRole('radio')[0]).toHaveFocus()
     // Held down: Radix moves focus on a timer, and the key must still be down when it does.
@@ -136,20 +158,30 @@ describe('ScenarioPicker', () => {
     it('says which instrument counts run on, with a way to switch, on any other market', async () => {
       view('ES@cme-continuous', ['BTCUSDT@binance-spot'])
       const link = await screen.findByRole('button', { name: /^BTCUSDT · / })
-      expect(screen.getByText(/Wave counts run on/)).toBeInTheDocument()
+      expect(screen.getByText(/Wave counts are for Bitcoin only\. Open/)).toBeInTheDocument()
       await userEvent.click(link)
       expect(useUi.getState().instrument).toBe('BTCUSDT@binance-spot')
     })
 
+    it('names the series on a Bitcoin market without counts, as before', async () => {
+      view('BTCUSDT@bybit-perp', ['BTCUSDT@binance-spot'])
+      expect(await screen.findByText(/Wave counts run on/)).toBeInTheDocument()
+    })
+
     it('falls back to the plain text when the settings are unknown', async () => {
-      view('ES@cme-continuous')
+      view('BTCUSDT@bybit-perp')
       expect(await screen.findByText('No wave counts on 1d yet')).toBeInTheDocument()
+    })
+
+    it('says for another coin that the counts are for Bitcoin only, settings or not', async () => {
+      view('ETHUSDT@binance-spot')
+      expect(await screen.findByText('Wave counts are for Bitcoin only.')).toBeInTheDocument()
     })
   })
 
   it('puts the explanation of the bars in a popover for phones', async () => {
     render(<ScenarioPicker state={state()} decimals={2} />)
-    await userEvent.click(screen.getByRole('button', { name: 'About the bars' }))
+    await userEvent.click(screen.getByRole('button', { name: 'About the bars, and Whole count' }))
     expect(await screen.findByText(/not a probability/)).toBeInTheDocument()
   })
 })

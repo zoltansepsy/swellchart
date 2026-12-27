@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { UTCTimestamp } from 'lightweight-charts'
 import { useState } from 'react'
@@ -14,6 +14,7 @@ import type { ReadoutEntry } from '@/features/chart/overlays/types'
 import { summaryKeys } from '@/features/mtf/summary'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
 import { shortPhrase } from '@/features/scenarios/plain'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import type { Position } from '@/lib/account'
 import type { Instrument } from '@/lib/market'
 import { queryKeys } from '@/lib/queryKeys'
@@ -329,5 +330,33 @@ describe('the rows of the phone chart', () => {
   it('give the scale the own stop, entry and take profit', () => {
     const { setPhoneScale } = setup()
     expect(setPhoneScale).toHaveBeenLastCalledWith([98_000, 101_250, 110_000])
+  })
+
+  it('ask for the whole count from Details, and get out of its way', async () => {
+    setup()
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Whole count' }))
+    expect(useWholeCount.getState().request?.scenario).toBe(counts[0])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('offer no whole count in replay', async () => {
+    setup({ replay: 'Replay, up to 18 Dec 13:00' })
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(screen.queryByRole('button', { name: 'Whole count' })).toBeNull()
+  })
+
+  it('say on a market of another coin that wave counts are for Bitcoin only', async () => {
+    const ether = { ...instruments[1]!, key: 'ETHUSDT@bybit:perp', symbol: 'ETHUSDT' }
+    const { row } = setup({
+      instrument: ether,
+      scenarios: { ...loaded, all: [], top: [], shown: [], highlighted: null },
+      positions: [],
+    })
+    expect(row('peek').getByText(/Wave counts are for Bitcoin only/)).toBeVisible()
+    expect(row('facts').queryByText(/wave count/i)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    const sheet = within(screen.getByRole('dialog', { name: 'Details' }))
+    expect(sheet.getByText('Wave counts are for Bitcoin only.')).toBeVisible()
   })
 })

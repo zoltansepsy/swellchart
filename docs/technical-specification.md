@@ -479,7 +479,7 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 
 - **Library.** TradingView Lightweight Charts v5, which supports multiple panes and plugin primitives for custom drawing ([v5 announcement](https://www.tradingview.com/blog/en/tradingview-lightweight-charts-version-5-50837), [pane primitives](https://tradingview.github.io/lightweight-charts/docs/plugins/pane-primitives)). Build gap zones, target zones, wave labels and invalidation lines as series or pane primitives. Show the TradingView attribution through the `attributionLogo` option, as its licence requires.
 - **Panes.** Price on top; optional volume, RSI and MACD panes below, resizable, on one shared time axis.
-- **Names on the price pane.** No two texts touch. A layer only asks for labels; one label layout places them all and draws them.
+- **Names on the price pane.** No two texts touch. A layer only asks for labels; one label layout places them all and draws them. No name goes under the legend, and what shows depends only on the state of the chart, not on the order it arrived in (price ticks aside, which move nothing for a few pixels).
   - **Levels** (your entry, stop, take profit and liquidation, plan levels, invalidation, targets, the price now, road map) are named in a column against the right scale, in price order, with a box on the scale for each and a leader line when a name had to move. Room is kept right of the newest candle. Without room the least important go first, in this order of importance: your own levels, the price now, the invalid level, the plan's stop and entry, then targets. Your stop, liquidation, entry, first two take profits and the plan's stop are never left out while the pane can hold them. A warning ("no stop", "old") is never cut: the name gets shorter. A target area is named by its near edge everywhere.
   - **Other names** (wave numbers, gaps, releases, news, the trend filter's strip, swing points) stand at their place. A name covers no candle; a wave number covers no candle body. A narrow strip at the newest candle stays free of names, except wave numbers and the names of counts that end there. The nearest open CME gap above and below the price are named first. One that has no room is shortened, else left out and counted: "+N more labels" opens the list.
   - **Whose a level is** shows in the word (Your, Plan, none), the form (filled, solid outline, dashed outline) and the line.
@@ -508,7 +508,9 @@ Include a colour-blind palette switch (blue and orange instead of green and red)
 **The phone's chart screen.** Nothing lies over the chart. Above it: the price with what it is of and the main count,
 then a row for warnings. Below it: candle lengths, your position, the chosen count's levels, and the counts with
 "Details". Your stop, liquidation and amount at risk, the invalid level, and late or old prices are always on the
-screen. The price scale keeps at least 60% of its height for the candles; reached targets are not drawn.
+screen. The price scale keeps at least 60% of its height for the candles; reached targets are not drawn, except
+while a whole count is shown. On a market of another coin, the levels row and “Details” say that wave counts are for
+Bitcoin only.
 
 - Only a broken price stream or an old feed greys the price; the app's own update channel has the quieter note "Live
   updates are paused". The row shows the worst price trouble, the warnings list every one.
@@ -567,6 +569,34 @@ One word per thing, in every view and on every screen (#132). `features/help/ter
 - **The side** of the invalid level follows the engine: against the count's direction, except for a finished pattern and for waves C and E of a triangle.
 - **The share** of a count is a ranking, not a probability; that is written once per list and in every count's details, and never folded away. The score is written “0.66 of 1”, a measured figure with what it counted and its cases (“43% reached target 1 (214 cases)”).
 
+### Showing a whole wave count
+
+A count can begin thousands of bars back, while the chart opens at about 165. “Show on chart” on a count, and
+“Whole count” by the count picker (in “Details” on a phone, where it closes the sheet), show all of it. What the view
+says about itself, with its buttons, is a line over the chart, and on a phone a row beside it, above the chart:
+
+- from a little before its first point to the newest bar, with room on the right for the targets and, where that is
+  not enough (a phone), for the whole price-label column. It is fitted again when that column changes, until the
+  user moves the chart. A short count keeps the usual zoom;
+- older bars are loaded first when needed (1,000, then 5,000 a page), and one line says so. A failed page is asked
+  for again only by “Try again”; loading stops once the loaded bars alone overfill the screen; leaving the chart
+  ends the request;
+- the wave layer is turned on, a replay ends, the 2 × 2 grid gives way to one chart and the phone's sheet closes.
+  A move by the user while older bars load cancels it. Picking another count in the picker does not move the view;
+- bars may get narrower than usual for this view (0.03 px instead of 0.5). A screen too narrow even then shows the
+  newest part and says so;
+- when the highest price in the count's range is over five times the lowest and the log scale is off, the view uses
+  the log scale, says so and offers the normal one, which switches off the user's own log scale too;
+- the line says “The whole count” only while that count is drawn and in view. Otherwise it names what is shown and
+  offers “Whole count”. With the volume pane off the candles keep above it;
+- “Back to the newest bars” restores the former zoom with the newest bar left of the price labels, puts the focus on
+  the chart, and does not carry that zoom to another market.
+
+Every wave of the shown count is named, on a phone too. Its names are placed before all other names in the pane,
+in more places around the turn (with a short line when moved), on candles if nothing else is free, and in place of
+price labels other than one's own levels and the price, which then count in “+N more labels”. The count's details
+list every wave with its end price and time.
+
 ### Frontend stack
 
 React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives; Motion (formerly Framer Motion) for transitions; TanStack Query for server state; Zustand for UI state; cmdk for the command palette; supabase-js for sign-in and Realtime; deployed on Vercel; Storybook for every component.
@@ -593,7 +623,9 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 7. **Copilot.** Chat drawer available on every screen.
 8. **News** (after v1). Headlines, newest first, filtered by topic and source; also a tab of the bottom drawer. Context, not a signal (see News). The top of the list says that "Received" is when the app got a headline.
 
-The **watch list** lists Bitcoin first and then the other markets by their plain names ("S&P 500 futures"; "futures" only for CME markets), with the symbol and, for late data, "Data arrives about 8 h late".
+The **watch list** has three groups: Bitcoin, Ether, and other markets (the S&P 500 first). Bitcoin goes by its symbol. Every other market goes by a name that says which one it is, everywhere it is named (watch list, header, command palette, Settings, alerts): "Ether, spot (Binance)", "Ether, perpetual (Bybit)", "Ether futures (CME)", "S&P 500 futures", with the symbol below where there is room and, for late data, "Data arrives about 8 h late". A watched market whose feed has never delivered a bar is not listed (all are while none has one). Settings list no single contract months.
+
+**What only Bitcoin has** (wave counts, trade plans, fair value gaps, the market mood readings, the trend filter) is not offered on another coin's or the index's market: its switches are left out, and where a panel would stay empty or load, a sentence says these are for Bitcoin only.
 
 ### Alerts (Telegram)
 

@@ -19,13 +19,72 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **Release names and news marks have rows of their own on a phone:** while one is in view, the scale keeps the
   candles out of them, and a release is named by its short word ("CPI") rather than a dot, also next to the
   newest candle.
-- **Not here:** "Show on chart", which is its own change.
+- **“Show on chart” here:** what it says about the view is a row above the chart, with its buttons, and
+  “Details” has a “Whole count” button that closes the sheet. While a whole count is shown, targets already
+  reached are drawn again.
 - **One figure for what a position can lose:** the server's, as on the plan card. With only a
   trailing stop it says "No fixed limit" too, and the stop beside it says "Trailing stop".
 - **Levels and targets are judged by the last closed candle of the chart,** so that nothing flickers or changes the
   chart's height while a candle runs, and so that a replay judges by its own past.
 - **Left for later:** "1 day" and "1 week" in the strip of candle lengths.
 - **What would change it:** how the owner finds it on their phone.
+
+## 2026-12-27 · Show on chart shows the whole count (#132)
+
+- **Why:** counts begin hundreds to thousands of bars back, so the chart's usual view showed only the tail of the
+  last wave, or nothing.
+- **The narrowest bar is lowered for this view only** (0.5 px to 0.03 px): elsewhere the usual limit keeps a zoom
+  from running away. A phone then fits more than 6,000 bars.
+- **The price labels get their own room on the right:** on a phone their column is a third of the plot and covered
+  the newest waves. The count is drawn narrower instead.
+- **Its wave names come first** (owner: the waves are expected on the chart). Targets, the invalid level, plan and
+  gap labels give up their name for them; one's own levels and the price never do. Only in this view: elsewhere the
+  usual order holds.
+- **The log scale is a temporary override,** above a price ratio of 5, not a change of the stored setting: the user
+  asked to see a count, not to change their chart.
+- **It is asked for, never automatic:** picking another count leaves the view where it is, so comparing counts does
+  not move the chart under the user.
+- **“Back to the newest bars” lives in the same line as the message,** because the chart had no such control before.
+- **A count that cannot fit shows its newest part,** where the levels that matter now are.
+- **On a phone the button is behind the (i):** beside the chips it pushed them away, and on its own line it made the
+  legend cover more of the chart's labels.
+
+## 2026-12-27 · Labels and the legend (#132)
+
+- **The layout remembers its last choice on price ticks only.** The margin that keeps a label from coming and going
+  with the price also remembered a passing state, such as the scale before the legend was measured, so the same chart
+  could look two ways. Any other change now starts from nothing.
+- **The legend of wide screens is kept free of labels,** as the phone's lines already were.
+- **A gap's name that stands far left of its band has a line to it,** which may enter the newest candle's column when
+  that is where the band starts.
+- **The 2 × 2 grid's stories are checked at desktop widths only:** the app has no grid below them.
+- **What would change it:** labels that come and go while a chart is left alone.
+
+## 2026-12-27 · Market names, groups and what only Bitcoin has (#142)
+
+- **Ether and the S&P 500 go by names that stand alone** ("Ether, perpetual (Bybit)"), since ether spot and
+  perpetual share a symbol. Bitcoin's names are unchanged. Alerts and the daily brief use the same names,
+  so their texts for these markets change too.
+- **"Bitcoin only" is said where something would be missing,** and the switches for wave counts, fair value
+  gaps and the trend filter are left out on other markets. The app decides by the coin, not by a setting:
+  switching ether wave counts on later needs these places changed with it.
+- **A market is listed once its feed has delivered a bar.** With no such market at all (a new set-up),
+  all are listed, so that the app is never empty because no worker has run yet. This holds for the lists
+  one chooses from only: a CME product that is switched off has no feed, and its history, its name and
+  Bitcoin's CME gaps stay. Settings says of such a market that it is not listed.
+- **Stored gap alerts keep the market's key in their text; the name is put in when one is shown.**
+- **The copilot suggests gap questions for another coin only where that coin has a watched CME future,**
+  so that nobody pays a message for a refusal.
+- **A phone's two lines name the market in the fewest words that tell it apart** ("Ether spot", "Ether
+  perp"); Bitcoin stays "BTCUSDT".
+
+## 2026-12-27 · Alert links open what they name (#142)
+
+- **`/gaps?gap=`, `/scenarios?scenario=` and `/chart?instrument=` are read,** as `/plans?plan=` already was:
+  the app switches to the item's market (a wave count also to its timeframe, a fair value gap to its own)
+  and opens the item. A market alert keeps the timeframe, since the link names none.
+- **A gap or count that no longer exists** is opened all the same, and its details say so. A market that is
+  no longer watched is said in the chart's status line, and the chart stays where it was.
 
 ## 2026-12-27 · Sudden moves: found from stored candles, shown with what was published (#140)
 

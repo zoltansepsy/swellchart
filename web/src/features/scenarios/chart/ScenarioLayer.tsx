@@ -23,6 +23,7 @@ import {
 } from '@/features/scenarios/chart/drawing'
 import { useReachedTargets } from '@/features/scenarios/chart/useReachedTargets'
 import { countSpots } from '@/features/scenarios/chart/spots'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { hasLevel } from '@/features/scenarios/format'
 import { invalidLabel, type TermKey } from '@/features/help/terms'
 import type { Logical } from 'lightweight-charts'
@@ -57,10 +58,14 @@ const termOf = (part: string): TermKey =>
  */
 export function ScenarioLayer({ shown, highlighted, total, hidePassed }: ScenarioLayerProps) {
   const { controller, store, decimals } = useChart()
-  const passed = useReachedTargets(hidePassed ? highlighted : null)
+  // Asked for as a whole, every wave of the count has to be named, and every target drawn.
+  const id = highlighted?.scenario_id
+  const whole = useWholeCount((s) => s.done && s.request?.scenario.scenario_id === id)
+  const hide = hidePassed && !whole
+  const passed = useReachedTargets(hide ? highlighted : null)
   const drawing = useMemo(
-    () => buildDrawing(shown, highlighted, passed, hidePassed),
-    [shown, highlighted, passed, hidePassed],
+    () => buildDrawing(shown, highlighted, passed, hide),
+    [shown, highlighted, passed, hide],
   )
   const primitive = useSeriesPrimitive(
     useMemo(
@@ -106,19 +111,23 @@ export function ScenarioLayer({ shown, highlighted, total, hidePassed }: Scenari
   // The label layout asks for the places whenever the view changes.
   const spots = useMemo(
     () =>
-      countSpots(drawing, {
-        at: (time, price) => {
-          const logical = controller.timeToLogical(time)
-          const x = logical === null ? null : controller.logicalToX(logical as Logical)
-          const y = controller.candles.priceToCoordinate(price)
-          const { width, height } = controller.chart.paneSize(0)
-          return x === null || y === null || x < 0 || x > width || y < 0 || y > height
-            ? null
-            : { x, y }
+      countSpots(
+        drawing,
+        {
+          at: (time, price) => {
+            const logical = controller.timeToLogical(time)
+            const x = logical === null ? null : controller.logicalToX(logical as Logical)
+            const y = controller.candles.priceToCoordinate(price)
+            const { width, height } = controller.chart.paneSize(0)
+            return x === null || y === null || x < 0 || x > width || y < 0 || y > height
+              ? null
+              : { x, y }
+          },
+          end: (id) => primitive.liveEnd(id),
         },
-        end: (id) => primitive.liveEnd(id),
-      }),
-    [drawing, controller, primitive],
+        whole,
+      ),
+    [drawing, controller, primitive, whole],
   )
   useLevels('scenarios', drawing.levels)
   useSpots('scenarios', spots)

@@ -110,7 +110,7 @@ export function PhonePeek({
   onDetails: () => void
   onCount: () => void
 }) {
-  const { supported, runsOn } = useWaveSupport(instrument)
+  const { supported, bitcoinOnly, runsOn } = useWaveSupport(instrument)
   const details = (
     <Button variant="outline" className="h-10 shrink-0" aria-haspopup="dialog" onClick={onDetails}>
       Details
@@ -128,16 +128,24 @@ export function PhonePeek({
     </div>
   )
   const market = runsOn[0]
-  if (supported === false && market)
-    return row(
+  const open = (text: string) =>
+    market && (
       <Link
         to="/chart"
-        className="underline underline-offset-4"
+        className="inline-block py-3 underline underline-offset-4"
         onClick={() => useUi.getState().setInstrument(market.key)}
       >
-        Wave counts run on {market.name}
-      </Link>,
+        {text} {market.name}
+      </Link>
     )
+  if (bitcoinOnly)
+    return row(
+      <>
+        Wave counts are for Bitcoin only{market && '. '}
+        {open('Open')}
+      </>,
+    )
+  if (supported === false && market) return row(open('Wave counts run on'))
   if (!enabled)
     return row(
       'Wave counts are switched off',

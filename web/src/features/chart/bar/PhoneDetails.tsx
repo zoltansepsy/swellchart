@@ -23,6 +23,8 @@ import { roadMapWords } from '@/features/roadmap/chart/words'
 import { likelihoodText } from '@/features/scenarios/format'
 import { countPhrase } from '@/features/scenarios/plain'
 import { RankBadge } from '@/features/scenarios/RankBadge'
+import { countStart, useWholeCount } from '@/features/scenarios/chart/wholeCount'
+import { useWaveSupport } from '@/features/scenarios/waveSupport'
 import type { MarginMode } from '@/lib/account'
 import type { Scenario } from '@/lib/contract'
 import { formatPct, formatPrice, formatVolume } from '@/lib/format'
@@ -257,6 +259,7 @@ function Body({
   const panes = useUi((s) => s.panes)
   const gaps = useRegistry(readoutSlots)
   const countId = useId()
+  const { bitcoinOnly } = useWaveSupport(instrument)
   // Once per opening: the count is brought to the top of the sheet's body as its section appears.
   // By the body's own scroll: `scrollIntoView` would move the page while the sheet slides in.
   const [countAt] = useState(() => (el: HTMLElement | null) => {
@@ -293,6 +296,7 @@ function Body({
       <Elsewhere positions={elsewhere} road={road} onClose={onClose} />
       <RoadMapPart road={road} onClose={onClose} />
 
+      {bitcoinOnly && <p>Wave counts are for Bitcoin only.</p>}
       {chosen && (
         <section
           ref={at === 'count' ? countAt : undefined}
@@ -316,6 +320,18 @@ function Body({
               <Fact key={t.name} term="target" label={t.name} value={t.value} note={t.note} />
             ))}
           </FactGrid>
+          {!replay && countStart(chosen) !== null && (
+            <Button
+              variant="outline"
+              className="h-10 self-start"
+              onClick={() => {
+                useWholeCount.getState().show(chosen)
+                onClose()
+              }}
+            >
+              Whole count
+            </Button>
+          )}
         </section>
       )}
 

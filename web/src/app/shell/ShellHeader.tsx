@@ -6,17 +6,18 @@ import { HeaderNav } from '@/app/shell/ScreenNav'
 import { TimeframePicker } from '@/app/shell/TimeframePicker'
 import { IconButton } from '@/components/IconButton'
 import { Button } from '@/components/ui/button'
-import { instrumentName, useInstruments } from '@/features/instruments/instruments'
+import { instrumentName, shortName, useInstruments } from '@/features/instruments/instruments'
 import { ConnectionStatus } from '@/features/live/ConnectionStatus'
 import { NotificationTray } from '@/features/live/NotificationTray'
 import { modKeyLabel } from '@/lib/platform'
+import { cn } from '@/lib/utils'
 import { useCopilot } from '@/stores/copilot'
 import { useUi } from '@/stores/ui'
 
 function Logo({ withName }: { withName: boolean }) {
   return (
     <span className="flex items-center gap-2 font-semibold">
-      <img src="/favicon.svg" alt="" className="size-6" />
+      <img src="/favicon.svg" alt="" className="size-6 shrink-0" />
       {withName ? 'Swellchart' : <span className="sr-only">Swellchart</span>}
     </span>
   )
@@ -27,11 +28,13 @@ function MarketButton({
   onClick,
   pressed,
   short,
+  className,
 }: {
   onClick: () => void
   pressed?: boolean
-  /** A phone: the symbol only; the venue and the candle length stand by the chart. */
+  /** A phone: the short name only; the venue and the candle length stand by the chart. */
   short?: boolean
+  className?: string
 }) {
   const instrument = useUi((s) => s.instrument)
   const timeframe = useUi((s) => s.timeframe)
@@ -43,12 +46,16 @@ function MarketButton({
     <Button
       variant="ghost"
       size="sm"
+      className={cn('min-w-0 shrink', className)}
       aria-pressed={pressed}
-      aria-label={short ? `${name.replace(' · ', ', ')}, ${timeframe}. Choose market` : undefined}
+      // In two parts for the eye; read as one line.
+      aria-label={short ? `${name}, ${timeframe}. Choose market` : `${name} · ${timeframe}`}
       onClick={onClick}
     >
-      <span className="price max-w-[16rem] truncate">
-        {short ? name.split(' · ')[0] : `${name} · ${timeframe}`}
+      {/* Only the name is cut: the timeframe stays. */}
+      <span className="price flex max-w-[16rem] min-w-0">
+        <span className="truncate">{short && found ? shortName(found) : name}</span>
+        {!short && <span className="shrink-0 whitespace-pre"> · {timeframe}</span>}
       </span>
       <ChevronDown aria-hidden />
     </Button>
@@ -117,7 +124,13 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
   )
 
   return (
-    <header className="flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-3 border-b bg-card px-3 pt-[env(safe-area-inset-top)]">
+    <header
+      className={cn(
+        'flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-3 border-b bg-card px-3 pt-[env(safe-area-inset-top)]',
+        // On 360 px a market's whole name needs the room between the parts.
+        mode === 'phone' && 'gap-1.5 px-2',
+      )}
+    >
       {mode === 'desktop' && (
         <>
           <Logo withName />
@@ -181,8 +194,8 @@ export function ShellHeader({ mode }: { mode: LayoutMode }) {
       {mode === 'phone' && (
         <>
           <Logo withName={false} />
-          <MarketButton short={onChart} onClick={() => setMarketSheetOpen(true)} />
-          <div className="ml-auto flex items-center gap-1">
+          <MarketButton short={onChart} className="px-1" onClick={() => setMarketSheetOpen(true)} />
+          <div className="ml-auto flex items-center gap-0.5">
             <SearchButton withLabel={false} />
             <NotificationTray />
             <SettingsLink />

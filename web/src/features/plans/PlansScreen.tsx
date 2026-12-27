@@ -1,12 +1,5 @@
 import { FlaskConical, Milestone } from 'lucide-react'
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type RefObject,
-} from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import { useLayout } from '@/app/layout'
@@ -14,7 +7,6 @@ import { QueryStates } from '@/components/QueryStates'
 import { ListSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { pickInstrument, useInstruments } from '@/features/instruments/instruments'
 import { usePlan, usePlanList } from '@/features/plans/api'
 import {
   inFilter,
@@ -29,38 +21,11 @@ import { PlansEmpty } from '@/features/plans/PlansEmpty'
 import { PortfolioBanner } from '@/features/plans/PortfolioBanner'
 import { TradesToConfirm } from '@/features/plans/TradesToConfirm'
 import { TrendBadge } from '@/features/trend/TrendBadge'
+import { useAlertLink } from '@/app/useAlertLink'
 import { useStableCallback } from '@/hooks/useStableCallback'
 import type { Plan } from '@/lib/plans'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
-
-/**
- * `/plans?plan=<id>` (alert links) selects that plan once. It waits for the instrument to settle,
- * because picking one clears the selection, and tells the store the layout first: on a first load
- * this runs before the shell has.
- */
-function usePlanLink(params: URLSearchParams, setParams: ReturnType<typeof useSearchParams>[1]) {
-  const id = params.get('plan')
-  const { mode } = useLayout()
-  const instruments = useInstruments()
-  const instrument = useUi((s) => s.instrument)
-  const settled = instruments.data
-    ? pickInstrument(instrument, instruments.data) === instrument
-    : instruments.isError
-  useEffect(() => {
-    if (id === null || !settled) return
-    const ui = useUi.getState()
-    ui.setLayoutMode(mode)
-    if (id !== '') ui.select({ kind: 'plan', id })
-    setParams(
-      (next) => {
-        next.delete('plan')
-        return next
-      },
-      { replace: true },
-    )
-  }, [id, settled, mode, setParams])
-}
 
 /**
  * One card of the list. `gone`: the list no longer holds the plan but its form is open, so it is
@@ -113,7 +78,8 @@ function withPinned(plans: readonly Plan[], pins: readonly Pin[]) {
 export function PlansScreen() {
   const [params, setParams] = useSearchParams()
   const filter = parseFilter(params.get('status'))
-  usePlanLink(params, setParams)
+  // `/plans?plan=<id>` (alert links) selects that plan.
+  useAlertLink('plan', (id) => useUi.getState().select({ kind: 'plan', id }))
   const phone = useLayout().mode === 'phone'
   const query = usePlanList(planListQuery(filter), { refetchInterval: 60_000 })
   const selection = useUi((s) => s.selection)

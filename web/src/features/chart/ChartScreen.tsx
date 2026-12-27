@@ -5,6 +5,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { ChartSkeleton } from '@/components/Skeletons'
 import { PHONE_LANDSCAPE_QUERY } from '@/app/layout'
+import { useAlertLink } from '@/app/useAlertLink'
 import { PositionChip } from '@/features/account/chart/PositionChip'
 import { PositionLayer } from '@/features/account/chart/PositionLayer'
 import { ChartView } from '@/features/chart/ChartView'
@@ -15,6 +16,7 @@ import { ChartMarketOverlays } from '@/features/gaps/chart/ChartMarketOverlays'
 import { useCandles } from '@/features/chart/useCandles'
 import { ContextChip } from '@/features/context/chart/ContextChip'
 import { ReleaseLayer } from '@/features/context/chart/ReleaseLayer'
+import { useGapNotice } from '@/features/gaps/notice'
 import { useInstruments } from '@/features/instruments/instruments'
 import { NewsLayer } from '@/features/news/chart/NewsLayer'
 import { liveSourceFor } from '@/features/prices/sources'
@@ -28,6 +30,8 @@ import { RoadMapLayer } from '@/features/roadmap/chart/RoadMapLayer'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { ScenarioPicker } from '@/features/scenarios/chart/ScenarioPicker'
 import { useChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
+import { WholeCountLayer } from '@/features/scenarios/chart/WholeCountLayer'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { TrendStripLayer } from '@/features/trend/chart/TrendStripLayer'
 import { ChartTrendBadge } from '@/features/trend/TrendBadge'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
@@ -65,11 +69,15 @@ export function ChartScreen() {
   const timeframe = useUi((s) => s.timeframe)
   const panes = useUi((s) => s.panes)
   const showScenarios = useUi((s) => s.showScenarios)
-  const logScale = useUi((s) => s.logScale)
+  const userLogScale = useUi((s) => s.logScale)
+  // A long count may turn the log scale on for its own view.
+  const countLogScale = useWholeCount((s) => s.logScale)
+  const logScale = userLogScale || countLogScale
   const showRoadMap = useUi((s) => s.showRoadMap)
   const showTrendFilter = useUi((s) => s.showTrendFilter)
   const showReleases = useUi((s) => s.showReleases)
   const showNews = useUi((s) => s.showNews)
+  const wholeCountLoading = useWholeCount((s) => s.loading)
   const layoutMode = useUi((s) => s.layoutMode)
   const chartLayout = useUi((s) => s.chartLayout)
   const landscape = useMediaQuery(PHONE_LANDSCAPE_QUERY)
@@ -78,6 +86,13 @@ export function ChartScreen() {
   // get nothing to load, so there is no second stream and no extra requests.
   const grid = chartLayout === 'grid' && layoutMode === 'desktop'
   const special = grid || replayActive
+  // `/chart?instrument=<key>` (alert links) shows that market.
+  useAlertLink('instrument', (named, watched) => {
+    if (watched.some((i) => i.key === named)) useUi.getState().setInstrument(named)
+    else if (watched.length > 0) {
+      useGapNotice.getState().set('The market of this link is not watched any more.')
+    }
+  })
   const painted = usePainted()
   const instruments = useInstruments()
   const instrument = instruments.data?.find((i) => i.key === key)
@@ -174,12 +189,15 @@ export function ChartScreen() {
                 scenarios={scenarios}
                 stream={live.status}
                 loading={candles.status === 'pending'}
+                // "Whole count" says itself what it loads, in its own row.
                 older={
-                  candles.loadingOlder
-                    ? 'Loading older candles…'
-                    : candles.olderError !== null
-                      ? 'Older candles could not be loaded'
-                      : null
+                  wholeCountLoading
+                    ? null
+                    : candles.loadingOlder
+                      ? 'Loading older candles…'
+                      : candles.olderError !== null
+                        ? 'Older candles could not be loaded'
+                        : null
                 }
               />
             )}
@@ -195,6 +213,14 @@ export function ChartScreen() {
                 hidePassed={phone}
               />
             )}
+            <WholeCountLayer
+              counts={showScenarios ? scenarios : null}
+              olderFailed={candles.olderError !== null && !candles.loadingOlder}
+              hasOlder={candles.hasOlder}
+              loadingOlder={candles.loadingOlder}
+              row={phone ? (slots?.view ?? null) : undefined}
+              onRetry={candles.retry}
+            />
             <ChartMarketOverlays instrument={instrument} timeframe={timeframe} />
             <PositionLayer instrument={instrument} />
             <PlanLayer instrument={instrument} />
