@@ -30,6 +30,7 @@ function Panel({ empty, plans }: { empty?: boolean; plans?: Plan[] }) {
 const meta = preview.meta({
   title: 'Plans/Drawer',
   component: PlanListPanel,
+  tags: ['desktop-only'],
   parameters: { layout: 'fullscreen' },
   beforeEach: resetStores,
 })

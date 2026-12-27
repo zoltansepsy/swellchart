@@ -1,38 +1,53 @@
 import { Waves } from 'lucide-react'
 
+import { Fold } from '@/components/Fold'
+import { Hint } from '@/components/Hint'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorState } from '@/components/ErrorState'
 import { CardSkeleton } from '@/components/Skeletons'
 import { Button } from '@/components/ui/button'
 import { useCountActions } from '@/features/scenarios/actions'
 import { useInstruments } from '@/features/instruments/instruments'
-import { useIsCurrent, useScenario } from '@/features/scenarios/api'
+import { useIsCurrent, useScenario, useScenarios } from '@/features/scenarios/api'
+import { label, targetLabel } from '@/features/help/terms'
 import {
+  countTitle,
   DIRECTION_ARROW,
   hasLevel,
-  levelText,
   likelihoodText,
+  NO_LEVEL,
   pctFrom,
-  scenarioTitle,
-  triggerWord,
 } from '@/features/scenarios/format'
 import { useLastClose } from '@/features/scenarios/lastClose'
 import { CalibratedText } from '@/features/scenarios/Calibrated'
+import { CountFacts } from '@/features/scenarios/CountFacts'
 import { LikelihoodBar } from '@/features/scenarios/LikelihoodBar'
-import { formatBasis } from '@/features/scenarios/notation'
+import {
+  awayRangeText,
+  basisWords,
+  calibratedName,
+  detailsLine,
+  ended,
+  invalidSide,
+  pastSide,
+  placeText,
+  ruleWords,
+  targetPassed,
+  type LastClose,
+} from '@/features/scenarios/plain'
 import { RankBadge } from '@/features/scenarios/RankBadge'
 import { ScenarioHistory } from '@/features/scenarios/ScenarioHistory'
 import { ScenarioTreeSection } from '@/features/scenarios/ScenarioTree'
+import { describeScenarioEvent } from '@/features/scenarios/evolution'
 import { ScoreBreakdown } from '@/features/scenarios/ScoreBreakdown'
 import { StatusBadge } from '@/features/scenarios/StatusBadge'
 import { WaveText } from '@/features/scenarios/WaveText'
 import { ApiError } from '@/lib/api'
-import { decimalsForTick, formatClock, formatPct, formatPrice } from '@/lib/format'
+import type { Scenario } from '@/lib/contract'
+import { decimalsForTick, formatClock, formatPrice } from '@/lib/format'
 import { useUi } from '@/stores/ui'
 
-const FINAL: ReadonlySet<string> = new Set(['invalidated', 'superseded'])
-
-/** One wave count in full: pattern, position, invalidation and its rule, targets, score, history. */
+/** One wave count in full: the sentence, its levels and place in the ranking, then the folds. */
 export function ScenarioDetails({ id }: { id: string }) {
   const query = useScenario(id)
   const instruments = useInstruments()
@@ -41,6 +56,7 @@ export function ScenarioDetails({ id }: { id: string }) {
   const lastClose = useLastClose(scenario?.instrument ?? null, scenario?.timeframe ?? '1d')
   const actions = useCountActions()
   const current = useIsCurrent(data)
+  const list = useScenarios(scenario?.instrument ?? null, scenario?.timeframe ?? '1d')
 
   if (!data || !scenario) {
     if (query.isError) {
@@ -69,33 +85,56 @@ export function ScenarioDetails({ id }: { id: string }) {
         />
       )
     }
-    return <CardSkeleton label="scenario" />
+    return <CardSkeleton label="wave count" />
   }
 
   const s = scenario
   const tick = instruments.data?.find((i) => i.key === s.instrument)?.tick_size
   const decimals = tick === undefined ? 2 : decimalsForTick(tick)
   const p = (n: number) => formatPrice(n, decimals)
-  const dist = (price: number) => (lastClose === null ? null : formatPct(pctFrom(price, lastClose)))
-  const invDist = hasLevel(s.invalidation.price) ? dist(s.invalidation.price) : null
+  const line = detailsLine(s)
+  const rank = current ? (s.rank ?? null) : null
+  const total = list.data?.length
+  const level = hasLevel(s.invalidation.price) ? p(s.invalidation.price) : null
+  const byClose = s.invalidation.trigger === 'close_beyond'
+  const over = ended(s)
+  const end = over
+    ? data.events.findLast((e) => e.type === 'invalidated' || e.type === 'superseded')
+    : undefined
 
   return (
     <div className="flex flex-col gap-4 p-1">
+      {end && (
+        <p className="text-sm text-warning">
+          <time dateTime={end.ts}>{formatClock(end.ts)}</time>:{' '}
+          {describeScenarioEvent(end, s.degree, decimals, invalidSide(s))}
+        </p>
+      )}
+
       <header className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
-          {current && <RankBadge rank={s.rank} />}
-          <h3 className="text-base font-medium">{scenarioTitle(s)}</h3>
+          <span className="flex items-center gap-1">
+            {current && (
+              <span aria-hidden>
+                <RankBadge rank={s.rank} />
+              </span>
+            )}
+            <h3 className="text-base font-medium">{countTitle(s, rank)}</h3>
+          </span>
           <span aria-hidden className="text-muted-foreground">
             {DIRECTION_ARROW[s.direction]}
           </span>
-          <StatusBadge status={s.status} />
+          <span className="flex items-center gap-1">
+            <StatusBadge status={s.status} />
+            <Hint term="count-status" bare />
+          </span>
         </div>
         {!current && (
           <p className="text-sm text-muted-foreground">
             <span className="font-medium text-foreground">Not among the current counts.</span>{' '}
-            {FINAL.has(s.status ?? 'active')
+            {over
               ? 'It has ended, so it is no longer ranked.'
-              : `Newer pivots rank other ${s.timeframe} counts higher, so it left the top 20. The figures below are from when it last changed.`}
+              : `Newer swing points rank other ${s.timeframe} counts higher, so it left the top 20. The figures below are from when it last changed.`}
           </p>
         )}
         <p className="text-xs text-muted-foreground">
@@ -103,30 +142,58 @@ export function ScenarioDetails({ id }: { id: string }) {
         </p>
       </header>
 
-      <section aria-labelledby="scenario-position" className="flex flex-col gap-1">
-        <h4 id="scenario-position" className="text-sm font-medium">
-          Position
-        </h4>
-        <p className="text-sm">
-          <WaveText text={s.position} degree={s.degree} capital />
+      <div className="flex flex-col gap-1">
+        <p className="text-base">
+          {line.lead}
+          <strong className="font-semibold">{line.strong}</strong>
+          {line.rest}
         </p>
-      </section>
+        {!over && (
+          <p className="text-xs text-muted-foreground">
+            <WaveText text={s.position} degree={s.degree} capital />
+          </p>
+        )}
+      </div>
 
-      <section aria-labelledby="scenario-likelihood" className="flex flex-col gap-1">
-        <h4 id="scenario-likelihood" className="text-sm font-medium">
-          Likelihood
+      <CountFacts
+        scenario={s}
+        lastClose={lastClose}
+        decimals={decimals}
+        pctDecimals={2}
+        targets={s.targets.slice(0, 1)}
+        edges="both"
+      />
+
+      <section aria-labelledby="scenario-ranking" className="flex flex-col gap-1">
+        <h4 id="scenario-ranking" className="text-xs text-muted-foreground">
+          <Hint term="ranking">Place in the ranking</Hint>
         </h4>
-        <div className="flex items-center gap-2">
-          <LikelihoodBar value={s.relative_confidence} rank={s.rank} meter className="w-24" />
-          <span className="price text-sm">{likelihoodText(s.relative_confidence)}</span>
-          <span className="price text-xs text-muted-foreground">Score {s.score.toFixed(2)}</span>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Relative likelihood among current counts, not a probability.
-        </p>
+        {over ? (
+          <p className="text-sm">Not ranked any more</p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <LikelihoodBar value={s.relative_confidence} rank={s.rank} meter className="w-24" />
+              <span className="text-sm text-muted-foreground">
+                <span className="price text-base text-foreground">
+                  {likelihoodText(s.relative_confidence)}
+                </span>{' '}
+                of the ranking
+                {rank !== null &&
+                  `, ${total === undefined ? `rank ${rank}` : placeText(rank, total)}`}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              A ranking, not a probability: it compares the counts with each other. It is not the
+              chance that this count comes true.
+            </p>
+          </>
+        )}
         {s.calibrated && (
           <div className="mt-1 flex flex-col gap-0.5">
-            <h5 className="text-xs font-medium">Calibrated probability</h5>
+            <h5 className="text-xs font-medium">
+              <Hint term="calibrated">{calibratedName(s.calibrated)}</Hint>
+            </h5>
             <p className="text-xs">
               <CalibratedText figure={s.calibrated} />
             </p>
@@ -134,63 +201,52 @@ export function ScenarioDetails({ id }: { id: string }) {
         )}
       </section>
 
-      <section aria-labelledby="scenario-invalidation" className="flex flex-col gap-1">
-        <h4 id="scenario-invalidation" className="text-sm font-medium">
-          Invalidation
-        </h4>
-        <p className="text-sm">
-          <span className="price text-invalidation">
-            {levelText(s.invalidation.price, decimals)}
-          </span>
-          {invDist && (
-            <span className="text-muted-foreground"> · {invDist} from the last close</span>
-          )}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          <WaveText text={s.invalidation.rule} degree={s.degree} capital /> ·{' '}
-          {triggerWord(s.invalidation.trigger)}
-        </p>
-      </section>
+      {s.status !== 'superseded' && (
+        <section aria-labelledby="scenario-invalidation" className="flex flex-col gap-1">
+          <h4 id="scenario-invalidation" className="text-xs text-muted-foreground">
+            {over ? 'What proved it wrong' : 'What would prove it wrong'}
+          </h4>
+          <p className="text-sm">
+            {level === null
+              ? `No price above zero: ${NO_LEVEL} can break it.`
+              : over
+                ? byClose
+                  ? `A candle closed ${pastSide(s)} ${level}.`
+                  : `Price traded ${pastSide(s)} ${level}.`
+                : byClose
+                  ? `A candle that closes ${pastSide(s)} ${level} and is not a spike.`
+                  : `Any trade ${pastSide(s)} ${level} outside a spike candle.`}{' '}
+            <WaveText
+              text={ruleWords(s.invalidation.rule, invalidSide(s))}
+              degree={s.degree}
+              capital
+            />
+          </p>
+        </section>
+      )}
 
-      <section aria-labelledby="scenario-targets" className="flex flex-col gap-2">
-        <h4 id="scenario-targets" className="text-sm font-medium">
-          Targets
-        </h4>
-        {s.targets.length === 0 && <p className="text-sm text-muted-foreground">No targets</p>}
-        {s.targets.map((t, i) => {
-          const low = Math.min(...t.zone)
-          const high = Math.max(...t.zone)
-          const a = dist(low)
-          const b = dist(high)
-          return (
-            <div key={i} className="flex flex-col text-sm">
-              <p>
-                <span className="font-medium text-target">T{i + 1}</span>{' '}
-                <span className="price">
-                  {p(low)}–{p(high)}
-                </span>
-                {a && b && (
-                  <span className="text-muted-foreground">
-                    {' · '}
-                    {a} to {b}
-                  </span>
-                )}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {t.basis.map((x) => formatBasis(x, s.degree)).join(', ')}
-                {t.basis.length > 0 && ' · '}
-                strength {t.strength.toFixed(2)}
-              </p>
-            </div>
-          )
-        })}
-      </section>
-
-      <ScoreBreakdown breakdown={s.score_breakdown} />
-
-      <ScenarioTreeSection detail={data} current={current} />
-
-      <ScenarioHistory detail={data} loading={query.isPlaceholderData} decimals={decimals} />
+      <div>
+        <Fold
+          id="count-targets"
+          title="All targets"
+          term="target"
+          summary={
+            s.targets.length === 1 ? '1 price area' : `${s.targets.length || 'no'} price areas`
+          }
+        >
+          <Targets scenario={s} lastClose={lastClose} decimals={decimals} />
+        </Fold>
+        <Fold
+          id="count-score"
+          title="Why this score"
+          term="score"
+          summary={`score ${s.score.toFixed(2)} of 1`}
+        >
+          <ScoreBreakdown score={s.score} breakdown={s.score_breakdown} />
+        </Fold>
+        <ScenarioTreeSection detail={data} current={current} />
+        <ScenarioHistory detail={data} loading={query.isPlaceholderData} decimals={decimals} />
+      </div>
 
       <div className="flex flex-wrap gap-2">
         {current && s.rank != null && (
@@ -203,5 +259,57 @@ export function ScenarioDetails({ id }: { id: string }) {
         </Button>
       </div>
     </div>
+  )
+}
+
+/** Every target area with its distance, why it stands there and how much meets in it. */
+function Targets({
+  scenario: s,
+  lastClose,
+  decimals,
+}: {
+  scenario: Scenario
+  lastClose: LastClose | null
+  decimals: number
+}) {
+  const p = (n: number) => formatPrice(n, decimals)
+  if (s.targets.length === 0) return <p className="text-sm text-muted-foreground">No targets</p>
+  return (
+    <ul className="flex flex-col gap-3">
+      {s.targets.map((t, i) => {
+        const low = Math.min(...t.zone)
+        const high = Math.max(...t.zone)
+        return (
+          <li key={i} className="flex flex-col gap-0.5 text-sm">
+            <p className="flex flex-wrap items-baseline gap-x-2">
+              <span className="font-medium text-target">{targetLabel(i + 1)}</span>
+              <span className="price whitespace-nowrap">
+                {p(low)}–{p(high)}
+              </span>
+            </p>
+            {lastClose !== null && (
+              <p className="text-xs text-muted-foreground">
+                {targetPassed(s, t.zone, lastClose) && `${label('target-passed')}: `}
+                {awayRangeText(pctFrom(low, lastClose.price), pctFrom(high, lastClose.price), 2)}
+              </p>
+            )}
+            {t.basis.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Why there:{' '}
+                <span aria-hidden>{t.basis.map((b) => basisWords(b, s.degree)).join('; ')}</span>
+                <span className="sr-only">
+                  {t.basis.map((b) => basisWords(b, null)).join('; ')}
+                </span>{' '}
+                <Hint term="target-basis" bare />
+              </p>
+            )}
+            <p className="text-xs text-muted-foreground">
+              Strength of the area <span className="price">{t.strength.toFixed(2)}</span>{' '}
+              <Hint term="target-strength" bare />
+            </p>
+          </li>
+        )
+      })}
+    </ul>
   )
 }

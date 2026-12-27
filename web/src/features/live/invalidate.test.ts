@@ -18,7 +18,22 @@ describe('createInvalidationBatcher', () => {
     expect(spy).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
     const keys = spy.mock.calls.map(([filters]) => filters?.queryKey)
+    // The first call is the predicate for the last close.
+    keys.shift()
     expect(keys).toEqual([['scenarios'], ['analysis'], ['gaps'], ['instruments']])
+  })
+
+  it('a new wave count refreshes the last close, not the candle history', () => {
+    const client = new QueryClient()
+    const recent = ['candles', 'x', '1d', 'recent']
+    const history = ['candles', 'x', '1d', 'history']
+    client.setQueryData(recent, [])
+    client.setQueryData(history, [])
+    const batcher = createInvalidationBatcher(client, 250)
+    batcher.add('scenario')
+    vi.advanceTimersByTime(250)
+    expect(client.getQueryState(recent)?.isInvalidated).toBe(true)
+    expect(client.getQueryState(history)?.isInvalidated).toBe(false)
   })
 
   it('cancel stops the flush', () => {

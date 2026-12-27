@@ -17,6 +17,11 @@ export function createInvalidationBatcher(queryClient: QueryClient, delayMs = 25
     for (const type of pending) {
       for (const key of EVENT_INVALIDATES[type]) roots.set(JSON.stringify(key), key)
     }
+    // A count is read against the last close, so a new one refreshes it (not the chart's history).
+    if (pending.has('scenario'))
+      void queryClient.invalidateQueries({
+        predicate: (q) => q.queryKey[0] === 'candles' && q.queryKey[3] === 'recent',
+      })
     pending.clear()
     for (const queryKey of roots.values()) void queryClient.invalidateQueries({ queryKey })
   }

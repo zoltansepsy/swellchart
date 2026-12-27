@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { ScenarioDetail } from '@/features/scenarios/api'
+import { useFolds } from '@/components/foldStore'
 import { ScenarioTreeSection } from '@/features/scenarios/ScenarioTree'
 import { useReplay } from '@/features/mtf/replay/replayStore'
 import { fakeApi } from '@/test/fakeApi'
@@ -35,6 +36,7 @@ function view(d: ScenarioDetail, current = true) {
 
 beforeEach(() => {
   resetStores()
+  useFolds.setState({ 'count-tree': true })
   fakeApi({})
 })
 
@@ -47,7 +49,9 @@ describe('ScenarioTreeSection', () => {
     expect(rows[0]).toHaveTextContent('1w')
     expect(rows[1]).toHaveAttribute('aria-current', 'true')
     expect(rows[2]).toHaveTextContent('4h')
-    expect(screen.getByText('Tree score 0.62 — a ranking, not a probability')).toBeInTheDocument()
+    expect(
+      screen.getByText('Score of these counts together 0.62 of 1: a ranking, not a probability.'),
+    ).toBeInTheDocument()
   })
 
   it('selects another count in the tree', async () => {
@@ -101,6 +105,6 @@ describe('ScenarioTreeSection', () => {
 
   it('renders nothing when the backend sends no tree', () => {
     view(detail({ tree: undefined }))
-    expect(screen.queryByRole('heading', { name: 'Tree' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Larger and smaller waves')).not.toBeInTheDocument()
   })
 })

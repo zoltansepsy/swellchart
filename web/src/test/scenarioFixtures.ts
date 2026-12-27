@@ -420,7 +420,7 @@ export function fixtureTerminal(
     events.push({
       ts,
       type: 'superseded',
-      payload: { reason: 'wave_extended', rule: s.invalidation.rule },
+      payload: { reason: 'wave_extended', rule: s.invalidation.rule, price: s.invalidation.price },
     })
   } else if (status === 'completed') {
     events.push({ ts, type: 'completed', payload: {} })

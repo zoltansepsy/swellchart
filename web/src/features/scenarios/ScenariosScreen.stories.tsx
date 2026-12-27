@@ -54,8 +54,8 @@ const meta = preview.meta({
 
 export const Default = meta.story({ render: () => <Screen seed={seeded} /> })
 
-export const CandidatesOpen = meta.story({
-  render: () => <Screen seed={seeded} initialShowCandidates />,
+export const CandidatesClosed = meta.story({
+  render: () => <Screen seed={seeded} initialShowCandidates={false} />,
 })
 
 export const Loading = meta.story({ render: () => <Screen seed={(c) => seedPending(c, key)} /> })
@@ -71,7 +71,7 @@ export const Empty = meta.story({
 export const Error = meta.story({
   render: () => (
     <Screen
-      seed={(c) => seedError(c, key, new ApiError(500, 'The scenario store did not answer'))}
+      seed={(c) => seedError(c, key, new ApiError(500, 'The wave count store did not answer'))}
     />
   ),
 })
