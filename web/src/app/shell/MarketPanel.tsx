@@ -23,11 +23,11 @@ export function MarketPanel({
 }) {
   return (
     <div className="flex flex-col">
-      {/* First, so that it is in view: it says when the calendar may be out of date. */}
-      <ContextSection />
       <Section title="Watchlist">
         <WatchList onSelect={onSelectInstrument} />
       </Section>
+      {/* Market mood and the next release: below a long list, reached by scrolling the panel. */}
+      <ContextSection />
       {showTimeframes && (
         <Section title="Timeframe">
           <TimeframePicker orientation="vertical" />

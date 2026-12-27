@@ -531,12 +531,18 @@ React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives;
 
 1. **Chart.** Candles with every overlay described under Chart design, each one toggleable. Instrument, timeframe and scenario pickers; the top five scenarios with confidence bars.
 2. **Scenarios.** List per timeframe with pattern, position, invalidation, targets, score breakdown and snapshot history (“how this count evolved”). An Explain button opens the copilot on that scenario.
-3. **Gap ledger.** Table of gaps: market, kind, date, CME level, basis-adjusted level, distance from price (%), status, fill %, age. A stats tab shows the survival curve and fill rates with sample sizes, plus the seed reconciliation report.
+3. **Gaps.** Two tabs: "Open gaps" and "How often they fill".
+   - Desktop and tablet show a table: market by its plain name, kind of gap, date, "Fills at, CME", "Fills at, spot", "Away from price", status, "Filled so far" and "Open for" ("Appeared" when filled gaps are listed too). Where the table has less room it loses the time and the fill bar and lets words wrap; with less still, and on phones, there is one card per gap ("S&P 500 gap, 18 Dec"), each figure under its name, with "above" or "below" next to the distance; the card with a spot price names the CME price in its sentence. The fair value gap table heads the kind column "Candle length". A gap whose fill is not computed yet is not called open: "Appeared 30 days ago".
+   - The CME price and the spot price are always named as such. "Away from price" is measured on the gap's own market; the line above the list says so, with the time of each market's price and how late it arrives, once for markets that share both. "Furthest away" in the details is a distance from the gap's edge, with its unit.
+   - The statistics tab shows the survival curve and, for each time, the share filled with the number of cases; on phones one card per group instead of the table. The seed list check is a table on desktops and cards below that width.
+   - The filters fold under "Filter" on phones (open in Pro); the closed line names every filter that is not at its default.
 4. **Trade plans.** Cards as specified above, filterable by status, with journal entry.
 5. **Settings.** The user's own settings (risk, plan filters, fees, alerts, display), account equity, followed instruments, alert rules and Telegram link. An admin also sees the shared analysis settings, the watched instruments and Members (invite, reset sign-in, remove). After v1, also the user's Bybit connection: status, key checks, expiry and equity source.
 6. **Bybit account** (after v1). Equity and wallet, margin mode, open positions, fee rates and recent fills, each with its age. Shown in the navigation while an account is connected.
 7. **Copilot.** Chat drawer available on every screen.
-8. **News** (after v1). Headlines, newest first, filtered by topic and source; also a tab of the bottom drawer. Context, not a signal (see News).
+8. **News** (after v1). Headlines, newest first, filtered by topic and source; also a tab of the bottom drawer. Context, not a signal (see News). The top of the list says that "Received" is when the app got a headline.
+
+The **watch list** lists Bitcoin first and then the other markets by their plain names ("S&P 500 futures"; "futures" only for CME markets), with the symbol and, for late data, "Data arrives about 8 h late".
 
 ### Alerts (Telegram)
 
@@ -840,7 +846,7 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 - **Volatility:** Deribit's BTC volatility index, the close of each finished hour.
 - **Readings** against the 30 days up to the newest value: the ratio is "crowded long" or "crowded short" from 1.5 standard deviations off their mean, else "normal"; the index is "calm" at or below 0.85 and "tense" at or above 1.15 of their mean, else "normal". Shared settings. No word with fewer than 480 of the 720 hours, or a newest value over 3 hours old, which the app works out again while it is open. No value from after now is read.
 - **Failures** keep what is stored and are shown on the card: refused, unreachable or changed. An answer without an hour of the asked range counts as changed; a request has 30 seconds in all.
-- **Shown** on the Context card with a 30-day line, what they count behind an info button, and on the chip of Bitcoin charts when not "Normal". No alert, and no bull or bear colour.
+- **Shown** on the "Market mood" card, each reading with its name and unit ("long per short", "% a year") and a line captioned "last 30 days, dashed: average", what they count behind an info button, and on the chip of Bitcoin charts when not "Normal". No alert, and no bull or bear colour.
 - **Kept** without an end date, about 17,500 rows a year. A value read again keeps the time it was first stored.
 
 **US release calendar:** Federal Reserve statements, CPI and the jobs report.
@@ -849,7 +855,7 @@ What surrounds the market, shown beside the analysis and never part of it: conte
 - **Changes.** A page read replaces the future dates of the years it lists; past releases stay. A page that is not fully understood, or would remove at least two more coming dates than it adds, in total or in any one year, stores nothing (a saved page: unless loaded with `--allow-removals`).
 - **May be out of date** when an event was never read, has no future date, or was last read longer ago than the shared setting allows; dates from a saved page, when they reach less than 45 days ahead or were loaded over 200 days ago. The card says so, and so does the chart's chip.
 - **Warning window**, shared, 2 hours before to 1 hour after: "moves are larger than usual around releases". It is shown on open plans and added to alerts about the market or an open position.
-- **Shown** in a Context card in the market panel, a chip in the chart's legend when a release is within a day, and marks on the chart (15m to 1d; switched per browser; left out when zoomed so far out that they would crowd).
+- **Shown** in the "Market mood" card of the market panel, the time with its zone, a chip in the chart's legend when a release is within a day, and marks on the chart (15m to 1d; switched per browser; left out when zoomed so far out that they would crowd).
 - **Heads-up alert:** per user, off by default, 60 minutes before, once per release, not sent during quiet hours.
 - **Daily brief:** the releases due in the next 24 hours.
 

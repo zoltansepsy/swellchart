@@ -31,6 +31,20 @@ export function venueLabel(venue: string): string {
   return VENUES[venue] ?? venue.charAt(0).toUpperCase() + venue.slice(1)
 }
 
+const PLAIN_NAMES: Record<string, string> = {
+  BTC: 'Bitcoin',
+  BTCUSD: 'Bitcoin',
+  BTCUSDT: 'Bitcoin',
+  MBT: 'Micro Bitcoin',
+  ES: 'S&P 500',
+  NQ: 'Nasdaq',
+  GC: 'Gold',
+  CL: 'Oil',
+}
+
+/** "ES" is "S&P 500" to someone who does not trade futures; a symbol without a name stays. */
+export const plainName = (symbol: string): string => PLAIN_NAMES[symbol] ?? symbol
+
 /** "Binance spot", "CME continuous". */
 export function instrumentLabel(i: Pick<Instrument, 'venue' | 'kind'>): string {
   return `${venueLabel(i.venue)} ${i.kind}`

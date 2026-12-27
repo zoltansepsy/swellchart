@@ -9,6 +9,7 @@ import { GapsScreen } from '@/features/gaps/GapsScreen'
 import { gapKeys } from '@/features/gaps/api'
 import { useLedger } from '@/features/gaps/ledger/store'
 import { ledgerQuery, DEFAULT_LEDGER } from '@/features/gaps/ledger/model'
+import { useFolds } from '@/components/foldStore'
 import { ApiError } from '@/lib/api'
 import { fakeApi } from '@/test/fakeApi'
 import { resetStores } from '@/test/fixtures'
@@ -24,9 +25,11 @@ import { useUi } from '@/stores/ui'
 beforeEach(() => {
   resetStores()
   useLedger.setState(useLedger.getInitialState(), true)
+  useFolds.setState(useFolds.getInitialState(), true)
 })
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   act(() => setViewport(DEFAULT_VIEWPORT))
 })
 
@@ -77,7 +80,7 @@ describe('the drawer ledger', () => {
       </Providers>,
     )
     await userEvent.click(await screen.findByRole('combobox', { name: 'Market' }))
-    await userEvent.click(await screen.findByRole('option', { name: 'ES' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'S&P 500' }))
     await waitFor(() =>
       expect(
         calls.some(
@@ -130,7 +133,7 @@ describe('GapsScreen ledger', () => {
     const table = await screen.findByRole('table')
     const expected = filterLedger(ledgerGaps(), DEFAULT_LEDGER, false).length
     expect(within(table).getAllByRole('row')).toHaveLength(expected + 1)
-    expect(screen.getByText(/gaps\. Distances from each market/)).toBeInTheDocument()
+    expect(screen.getByText(/measured from the last 1-minute price/)).toBeInTheDocument()
   })
 
   it('gives the price time of a market with late data', async () => {
@@ -152,8 +155,63 @@ describe('GapsScreen ledger', () => {
     })
     expect(
       await screen.findByText(
-        /last 1m close\. BTC: 1 Dec \d\d:02, as its data arrives about 8 h late\. Spot/,
+        /the CME price\)\. Bitcoin: as of 1 Dec \d\d:02, as its data arrives about 8 h late\./,
       ),
+    ).toBeInTheDocument()
+  })
+
+  const LATE = ['BTC', 'ES', 'NQ', 'GC', 'CL'].map((s) => `${s}@cme-continuous`)
+  const priced = (c: QueryClient, late: string[], at: (i: number) => string) => {
+    seedGapQueries(c)
+    c.setQueryData(queryKeys.instruments, withDelay(late))
+    c.setQueryData<GapPage>(gapKeys.list(ledgerQuery(DEFAULT_LEDGER, false)), (page) => ({
+      ...page!,
+      prices: LATE.map((instrument, i) => ({
+        instrument,
+        price: 100,
+        price_at: at(i),
+        basis: null,
+      })),
+    }))
+  }
+
+  it('says late data once for markets with the same time and delay', async () => {
+    renderScreen((c) => priced(c, LATE, () => '2026-12-01T02:02:00Z'))
+    const line = await screen.findByText(/measured from the last 1-minute price/)
+    expect(line).toHaveTextContent(
+      /Bitcoin, S&P 500, Nasdaq, Gold and Oil: as of 1 Dec \d\d:02, as their data arrives about 8 h late\./,
+    )
+    expect(line.textContent?.match(/data arrives/g)).toHaveLength(1)
+  })
+
+  it('gives the time of the price, not of the request, when no data is late', async () => {
+    renderScreen((c) => priced(c, [], () => '2026-12-01T02:07:00Z'))
+    const line = await screen.findByText(/measured from the last 1-minute price/)
+    expect(line).toHaveTextContent(/the CME price\), as of 1 Dec \d\d:07\.$/)
+  })
+
+  it('gives each market its own price time when only some are late', async () => {
+    renderScreen((c) =>
+      priced(c, [LATE[0]!], (i) => (i === 0 ? '2026-12-01T02:02:00Z' : '2026-12-01T10:02:00Z')),
+    )
+    const line = await screen.findByText(/measured from the last 1-minute price/)
+    expect(line).toHaveTextContent(/Bitcoin: as of 1 Dec \d\d:02, as its data arrives/)
+    expect(line).toHaveTextContent(/S&P 500, Nasdaq, Gold and Oil: as of 1 Dec \d\d:02\./)
+  })
+
+  it('names every changed filter on the closed Filter line', async () => {
+    act(() => setViewport({ width: 390, height: 844, coarse: true }))
+    useFolds.setState({ 'gap-filters': false })
+    useLedger.setState({ market: 'BTC@cme-continuous', minor: true })
+    renderScreen((c) =>
+      seedGapQueries(c, {
+        filters: { ...DEFAULT_LEDGER, market: 'BTC@cme-continuous', minor: true },
+      }),
+    )
+    expect(
+      await screen.findByRole('button', {
+        name: /Filter.*CME gaps, open, Bitcoin, minor gaps shown/,
+      }),
     ).toBeInTheDocument()
   })
 
@@ -184,16 +242,16 @@ describe('GapsScreen ledger', () => {
     expect(useLedger.getState().minor).toBe(false)
   })
 
-  it('switches to FVGs', async () => {
+  it('switches to fair value gaps', async () => {
     const fvgFilters = { ...DEFAULT_LEDGER, kind: 'fvg' as const }
     const calls = fakeApi({
       [`GET ${pathFor(fvgFilters)}`]: [200, gapPage(ledgerGaps().filter((g) => g.kind === 'fvg'))],
     })
     renderScreen()
-    await userEvent.click(await screen.findByRole('radio', { name: 'FVGs' }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Fair value gaps' }))
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0]!.path).toContain('kind=fvg')
-    expect(await screen.findByText('FVG 1h')).toBeInTheDocument()
+    expect(await screen.findByText('1h candles')).toBeInTheDocument()
   })
 
   it('shows a skeleton while loading', async () => {
@@ -256,10 +314,18 @@ describe('GapsScreen ledger', () => {
     expect(screen.getByRole('button', { name: 'Descending' })).toBeInTheDocument()
   })
 
-  it('opens Statistics from ?tab=stats', async () => {
+  it('takes cards, with a sort picker, where the table has no room', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
+    vi.stubGlobal('ResizeObserver', undefined)
+    renderScreen()
+    expect(await screen.findByRole('combobox', { name: 'Sort by' })).toBeInTheDocument()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('opens the statistics from ?tab=stats', async () => {
     renderScreen((c) => seedGapQueries(c), '/gaps?tab=stats')
     expect(
-      await screen.findByRole('tab', { name: 'Statistics', selected: true }),
+      await screen.findByRole('tab', { name: 'How often they fill', selected: true }),
     ).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Seed list check' })).toBeInTheDocument()
   })

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  durationWords,
   formatDuration,
+  gapName,
+  gapSentence,
   formatFillPct,
   formatGapDate,
   formatGapTime,
@@ -17,10 +20,10 @@ import { fixtureGap } from '@/test/gapFixtures'
 
 describe('kind labels', () => {
   it('names every kind and tier', () => {
-    expect(kindLabel({ kind: 'cme_session', tier: 'primary', tf: null })).toBe('Session')
-    expect(kindLabel({ kind: 'maintenance', tier: 'primary', tf: null })).toBe('Sat window')
-    expect(kindLabel({ kind: 'maintenance', tier: 'minor', tf: null })).toBe('Daily')
-    expect(kindLabel({ kind: 'fvg', tier: 'minor', tf: '1h' })).toBe('FVG 1h')
+    expect(kindLabel({ kind: 'cme_session', tier: 'primary', tf: null })).toBe('Weekend or holiday')
+    expect(kindLabel({ kind: 'maintenance', tier: 'primary', tf: null })).toBe('Saturday pause')
+    expect(kindLabel({ kind: 'maintenance', tier: 'minor', tf: null })).toBe('Daily pause')
+    expect(kindLabel({ kind: 'fvg', tier: 'minor', tf: '1h' })).toBe('1h candles')
   })
 
   it('has short chart labels', () => {
@@ -35,7 +38,7 @@ describe('statusInfo', () => {
   it('says untracked before anything else', () => {
     expect(statusInfo({ status: 'open', tracked: false }).label).toBe('Untracked')
     expect(statusInfo({ status: 'filled', tracked: true }).label).toBe('Filled')
-    expect(statusInfo({ status: 'partial', tracked: true }).label).toBe('Partial')
+    expect(statusInfo({ status: 'partial', tracked: true }).label).toBe('Partly filled')
     expect(statusInfo({ status: 'open', tracked: true }).label).toBe('Open')
   })
 })
@@ -100,5 +103,30 @@ describe('dates and names', () => {
     expect(decimalsFor('ES@cme-continuous', instruments)).toBe(2)
     expect(decimalsFor('BTC@cme-continuous', instruments)).toBe(0)
     expect(decimalsFor('XX@nowhere-spot', instruments)).toBe(2)
+  })
+})
+
+describe('the words of a card', () => {
+  it('writes a duration in words with the same rounding', () => {
+    expect(durationWords(30)).toBe('less than 1 minute')
+    expect(durationWords(3_600)).toBe('1 hour')
+    expect(durationWords(19_800)).toBe('5.5 hours')
+    expect(durationWords(86_400 * 2)).toBe('2 days')
+    expect(durationWords(86_400 * 60)).toBe('2 months')
+    expect(durationWords(86_400 * 1200)).toBe('3.3 years')
+  })
+
+  it('names a gap by market and day, with the year only when it is another', () => {
+    const es = fixtureGap({ instrument: 'ES@cme-continuous', formed_at: '2026-12-18T22:00:00Z' })
+    expect(gapName(es, instruments, '2026-12-22T00:00:00Z', 'UTC')).toBe('S&P 500 gap, 18 Dec')
+    expect(gapName(es, instruments, '2027-01-02T00:00:00Z', 'UTC')).toBe('S&P 500 gap, 18 Dec 2026')
+  })
+
+  it('says the kind of gap and which way price jumped', () => {
+    const gap = { kind: 'cme_session', tier: 'primary', tf: null, direction: 'up' } as const
+    expect(gapSentence(gap)).toBe('Gap up over a weekend or holiday.')
+    expect(gapSentence({ ...gap, kind: 'maintenance', direction: 'down' })).toBe(
+      'Gap down in the Saturday pause.',
+    )
   })
 })

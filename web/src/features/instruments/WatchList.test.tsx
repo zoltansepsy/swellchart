@@ -3,9 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { WatchList } from '@/features/instruments/WatchList'
-import { resetStores, withDelay, withStale } from '@/test/fixtures'
+import { instruments, resetStores, withDelay, withStale } from '@/test/fixtures'
 import { Providers } from '@/test/Providers'
 import { useUi } from '@/stores/ui'
+import { queryKeys } from '@/lib/queryKeys'
 
 beforeEach(resetStores)
 
@@ -17,12 +18,31 @@ describe('WatchList', () => {
       </Providers>,
     )
     expect(await screen.findAllByRole('button')).toHaveLength(9)
-    await userEvent.click(screen.getByRole('button', { name: /^ESCME continuous/ }))
-    expect(useUi.getState().instrument).toBe('ES@cme-continuous')
-    expect(screen.getByRole('button', { name: /^ESCME continuous/ })).toHaveAttribute(
-      'aria-current',
-      'true',
+    await userEvent.click(
+      screen.getByRole('button', { name: /^S&P 500 futuresES, CME continuous/ }),
     )
+    expect(useUi.getState().instrument).toBe('ES@cme-continuous')
+    expect(
+      screen.getByRole('button', { name: /^S&P 500 futuresES, CME continuous/ }),
+    ).toHaveAttribute('aria-current', 'true')
+  })
+
+  it('calls only a CME market "futures"', async () => {
+    const gold = instruments.find((i) => i.symbol === 'GC')!
+    render(
+      <Providers
+        seed={(c) =>
+          c.setQueryData(queryKeys.instruments, [
+            ...instruments,
+            { ...gold, key: 'GC@bitstamp-spot', venue: 'bitstamp', market: 'spot' },
+          ])
+        }
+      >
+        <WatchList />
+      </Providers>,
+    )
+    expect(await screen.findAllByRole('button', { name: /^Gold futures/ })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /^GoldGC, Bitstamp/ })).toBeInTheDocument()
   })
 
   it('marks a stale feed in words', async () => {
@@ -40,7 +60,7 @@ describe('WatchList', () => {
         <WatchList />
       </Providers>,
     )
-    expect(await screen.findByText('CME continuous · about 8 h late')).toBeInTheDocument()
+    expect(await screen.findByText('Data arrives about 8 h late')).toBeInTheDocument()
     expect(screen.getAllByText(/late/)).toHaveLength(1)
   })
 
