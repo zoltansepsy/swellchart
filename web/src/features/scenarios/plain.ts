@@ -3,7 +3,7 @@
  * Pure functions; the list, the details and the rows above the chart share them. The words say
  * what the app reads, never what price is going to do.
  */
-import { label } from '@/features/help/terms'
+import { CANDLE_LENGTHS, label } from '@/features/help/terms'
 import { hasLevel, inProgressIndex } from '@/features/scenarios/format'
 import { formatBasis } from '@/features/scenarios/notation'
 import type { CalibratedLikelihood, Degree, Scenario } from '@/lib/contract'
@@ -214,6 +214,13 @@ export function awayRangeText(low: number, high: number, decimals: number): stri
  * With a degree the waves are written in its notation. A form it does not know stays as it is.
  */
 export function basisWords(basis: string, degree: Degree | null): string {
+  // Another candle length's target: prefixed, and already written in that count's notation.
+  const other = /^(15m|1h|4h|1d|1w): (.+)$/.exec(basis)
+  if (other) {
+    const words = basisWords(other[2]!, null)
+    const tf = CANDLE_LENGTHS[other[1] as keyof typeof CANDLE_LENGTHS]
+    return `On ${tf} candles: ${words.charAt(0).toLowerCase()}${words.slice(1)}`
+  }
   const text = degree ? formatBasis(basis, degree) : basis.replace(/\(0→(\d)\)/, '1–$1')
   const name = (ref: string) => {
     const span = /^(\S+)–(\S+)$/.exec(ref)

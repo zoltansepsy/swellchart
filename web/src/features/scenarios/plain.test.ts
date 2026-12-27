@@ -260,6 +260,31 @@ describe('words for figures', () => {
     expect(basisWords(basis, 'Intermediate')).toBe(words)
   })
 
+  // The forms of targets.py `foreign_members`: the timeframe, then `notation.basis`.
+  it.each([
+    ['1d: ③ = 1.618 × ①', 'On 1 day candles: wave ③ as 1.618 times wave ①'],
+    [
+      '1w: Correction = 0.382 × (1)–(5)',
+      'On 1 week candles: the correction as 0.382 times waves (1) to (5)',
+    ],
+    ['4h: 5 = 1 × 1', 'On 4 hour candles: wave 5 as 1 times wave 1'],
+    [
+      '1h: Correction at the end of (4)',
+      'On 1 hour candles: the correction to the end of wave (4)',
+    ],
+    [
+      '15m: (4) at the start of 4 of (3)',
+      'On 15 minute candles: wave (4) to the start of wave 4 of (3)',
+    ],
+    [
+      '1d: C of (4) = 1.272 × A of (4)',
+      'On 1 day candles: wave C of (4) as 1.272 times wave A of (4)',
+    ],
+    ['1w: ⑤ = 1 × widest of ④', 'On 1 week candles: wave ⑤ as 1 times the widest part of wave ④'],
+  ])('puts %s of another candle length in words, in its own notation', (basis, words) => {
+    expect(basisWords(basis, 'Minor')).toBe(words)
+  })
+
   it('writes plain labels for screen readers', () => {
     expect(basisWords('5 = 0.382 × (0→3)', null)).toBe('Wave 5 as 0.382 times waves 1 to 3')
   })

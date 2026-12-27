@@ -267,9 +267,9 @@ function Targets({
             {t.basis.length > 0 && (
               <p className="text-xs text-muted-foreground">
                 Why there:{' '}
-                <span aria-hidden>{t.basis.map((b) => basisWords(b, s.degree)).join(', ')}</span>
+                <span aria-hidden>{t.basis.map((b) => basisWords(b, s.degree)).join('; ')}</span>
                 <span className="sr-only">
-                  {t.basis.map((b) => basisWords(b, null)).join(', ')}
+                  {t.basis.map((b) => basisWords(b, null)).join('; ')}
                 </span>{' '}
                 <Hint term="target-basis" bare />
               </p>

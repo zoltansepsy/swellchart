@@ -74,7 +74,7 @@ describe('ScenarioDetails', () => {
     expect(screen.getByText(/The correction after it is still running/)).toBeInTheDocument()
     expect(
       screen.getByText(
-        /The correction as 0\.382 times waves \(1\) to \(5\), The correction to the end of wave \(4\)/,
+        /The correction as 0\.382 times waves \(1\) to \(5\); The correction to the end of wave \(4\)/,
       ),
     ).toBeInTheDocument()
   })
