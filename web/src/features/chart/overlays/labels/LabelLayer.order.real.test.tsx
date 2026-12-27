@@ -98,4 +98,19 @@ describe('the labels, however their state was reached', () => {
     const [, , y] = texts.find(([text]) => text.startsWith('Cancelled'))!
     expect(y).toBeGreaterThan(TALL)
   })
+
+  it('put no "+N" button on a legend that fills the corner', async () => {
+    const moreWith = async (width: number) => {
+      const chart = realChart('1h', bars)
+      chart.controller.labels.setLevels('map', [level])
+      chart.controller.labels.setReserved('legend', [{ x: 8, y: 8, w: width, h: 590 }])
+      await settled()
+      chart.controller.labels.updateAllViews()
+      const box = chart.controller.labels.moreBox
+      chart.destroy()
+      return box
+    }
+    expect((await moreWith(300))!.x).toBeGreaterThan(308)
+    expect(await moreWith(780)).toBeNull()
+  })
 })

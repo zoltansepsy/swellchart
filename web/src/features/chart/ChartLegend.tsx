@@ -179,7 +179,7 @@ export function ChartLegend({
           )}
           {latest && <LivePrice value={latest.bar.close} decimals={decimals} className="text-sm" />}
           {latest && <Change pct={latestChange} />}
-          <span className="pointer-events-auto inline-flex gap-1">
+          <span className="pointer-events-auto inline-flex flex-wrap gap-1">
             {CHIPS.map(({ pane, label }) => (
               <button
                 key={pane}
