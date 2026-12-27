@@ -11,8 +11,7 @@ Newest first. Each entry says what was decided, why, and what would change it.
 - **The legend of wide screens is kept free of labels,** as the phone's lines already were.
 - **A gap's name that stands far left of its band has a line to it,** which may enter the newest candle's column when
   that is where the band starts.
-- **Where a tall legend covers the corner, "+N more labels" stands beside it, and on a very small chart not at all;**
-  the list still opens from the keyboard and from Layers.
+- **The 2 × 2 grid's stories are checked at desktop widths only:** the app has no grid below them.
 - **What would change it:** labels that come and go while a chart is left alone.
 
 ## 2026-12-27 · Market names, groups and what only Bitcoin has (#142)

@@ -24,6 +24,8 @@ function Grid({ seed }: { seed?: Seed }) {
 
 const meta = preview.meta({
   title: 'Chart/Timeframe grid',
+  // The 2 × 2 grid is on the desktop layout only: there is no phone width to check.
+  tags: ['desktop-only'],
   component: MultiTimeframeGrid,
   parameters: { layout: 'fullscreen' },
   beforeEach: () => {

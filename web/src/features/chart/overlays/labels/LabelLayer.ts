@@ -493,16 +493,7 @@ export class LabelLayer implements ISeriesPrimitive {
     // something was dropped could drop more, and then less, on every tick.
     const y = (this.logo ? this.logo.y - GAP : height - EDGE) - MORE_HEIGHT
     const w = Math.ceil(this.measure('+99 more labels')) + 12
-    // In the corner, or right of what a layer keeps there, such as a tall legend; else none: the
-    // list opens from the keyboard and from Layers too.
-    const free = (x: number) =>
-      x + w <= width - EDGE &&
-      !this.reserved.some(
-        (b) => x < b.x + b.w + GAP && x + w + GAP > b.x && y < b.y + b.h && y + MORE_HEIGHT > b.y,
-      )
-    const beside = this.reserved.map((b) => b.x + b.w + GAP)
-    const x = y >= 0 ? [MORE_LEFT, ...beside].find(free) : undefined
-    this.more = x === undefined ? null : { x, y, w, h: MORE_HEIGHT }
+    this.more = y >= 0 ? { x: MORE_LEFT, y, w, h: MORE_HEIGHT } : null
     if (this.more) this.reserved.push(this.more)
   }
 
