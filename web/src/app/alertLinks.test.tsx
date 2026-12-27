@@ -1,10 +1,12 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppShell } from '@/app/AppShell'
 import { appScreens } from '@/app/router'
 import { gapKeys } from '@/features/gaps/api'
 import { useGapNotice } from '@/features/gaps/notice'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { scenarioDetailPath, scenarioKeys } from '@/features/scenarios/api'
 import { useUi } from '@/stores/ui'
 import { fakeApi } from '@/test/fakeApi'
@@ -13,7 +15,7 @@ import { fixtureGap, gapPage, seedGapQueries } from '@/test/gapFixtures'
 import { seedNews, seedPanelNews } from '@/test/newsFixtures'
 import { seedPlanQueries } from '@/test/planFixtures'
 import { Providers } from '@/test/Providers'
-import { fixtureSelected } from '@/test/scenarioFixtures'
+import { fixtureSelected, seedScenarioQueries } from '@/test/scenarioFixtures'
 
 // The Realtime channel is covered by features/live/realtime.test.ts.
 vi.mock('@/features/live/useRealtimeEvents', () => ({ useRealtimeEvents: () => {} }))
@@ -30,6 +32,7 @@ beforeAll(() =>
 beforeEach(() => {
   resetStores()
   useGapNotice.getState().set(null)
+  useWholeCount.getState().clear()
   useUi.setState({ instrument: 'BTCUSDT@binance-spot', timeframe: '4h' })
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -48,10 +51,14 @@ function open(path: string) {
         seedPlanQueries(client, { plans: [] })
         seedNews(client)
         seedPanelNews(client)
-        client.setQueryData(scenarioKeys.detail('scn-1'), {
-          ...count,
-          scenario: { ...count.scenario, instrument: perp, timeframe: '1d' },
-        })
+        const linked = {
+          ...count.scenario,
+          scenario_id: 'scn-1',
+          instrument: perp,
+          timeframe: '1d' as const,
+        }
+        seedScenarioQueries(client, { instrument: perp, tf: '1d', scenarios: [linked] })
+        client.setQueryData(scenarioKeys.detail('scn-1'), { ...count, scenario: linked })
       }}
     >
       <AppShell />
@@ -85,6 +92,17 @@ describe('a wave count alert link', () => {
     )
     expect(useUi.getState().instrument).toBe(perp)
     expect(useUi.getState().timeframe).toBe('1d')
+  })
+
+  it('leads on to the same view as "Show on chart" anywhere else', async () => {
+    fakeApi({})
+    open('/scenarios?scenario=scn-1')
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Show on chart' }))[0]!)
+    expect(useWholeCount.getState().request?.scenario.scenario_id).toBe('scn-1')
+    expect(useUi.getState().selection).toEqual({ kind: 'scenario', id: 'scn-1' })
+    expect(useUi.getState().instrument).toBe(perp)
+    expect(useUi.getState().timeframe).toBe('1d')
+    expect(useUi.getState().showScenarios).toBe(true)
   })
 
   it('says so when the count is gone', async () => {

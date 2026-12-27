@@ -12,6 +12,7 @@ import { PhoneLegend } from '@/features/chart/PhoneLegend'
 import { PhoneNotes } from '@/features/chart/PhoneNotes'
 import { summaryKeys } from '@/features/mtf/summary'
 import type { ChartScenarios } from '@/features/scenarios/chart/useChartScenarios'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { countTitle } from '@/features/scenarios/format'
 import { queryKeys } from '@/lib/queryKeys'
 import { useUi } from '@/stores/ui'
@@ -163,6 +164,14 @@ describe('the phone chart', () => {
   it('keeps the chart names out of its room', () => {
     const { setReserved } = setup()
     expect(setReserved).toHaveBeenCalledWith('phone-legend', [expect.any(Object)])
+  })
+
+  it('makes way for the whole count asked for in the sheet', async () => {
+    setup()
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    act(() => useWholeCount.getState().show(counts[0]!))
+    expect(screen.queryByRole('dialog', { name: 'Details' })).toBeNull()
+    act(() => useWholeCount.getState().clear())
   })
 
   it('opens the whole legend behind Details, which takes no room from the chart', async () => {

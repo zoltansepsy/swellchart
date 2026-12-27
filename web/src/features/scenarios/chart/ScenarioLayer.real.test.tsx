@@ -9,6 +9,7 @@ import { ChartController } from '@/features/chart/controller'
 import { ChartContext, type ChartContextValue } from '@/features/chart/overlays/context'
 import { ScenarioLayer } from '@/features/scenarios/chart/ScenarioLayer'
 import { WavePrimitive } from '@/features/scenarios/chart/WavePrimitive'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { Providers } from '@/test/Providers'
 import { drawnBy } from '@/test/realChart'
 import { fixtureBars } from '@/test/candles'
@@ -185,5 +186,28 @@ describe('ScenarioLayer on the real library', () => {
     view.unmount()
     expect(detach).toHaveBeenCalledWith(expect.any(WavePrimitive))
     expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the names of a count shown whole', () => {
+  it('must be read only while that count is the one drawn', () => {
+    let spots: ReturnType<typeof vi.spyOn> | undefined
+    mount((c) => {
+      spots = vi.spyOn(c.labels, 'setSpots')
+    })
+    const musts = () => {
+      const [, asked] = spots!.mock.lastCall as [string, { must?: boolean }[]]
+      return asked.filter((s) => s.must).length
+    }
+    const ask = (scenario: typeof highlighted) =>
+      act(() => {
+        useWholeCount.getState().show(scenario)
+        useWholeCount.setState({ done: true })
+      })
+    ask(scenarios[1]!)
+    expect(musts()).toBe(0)
+    ask(highlighted)
+    expect(musts()).toBe(highlighted.waves.length)
+    useWholeCount.getState().clear()
   })
 })

@@ -9,6 +9,7 @@ import { useChart } from '@/features/chart/overlays/hooks'
 import { NoteLines, type PhoneNotesSlot } from '@/features/chart/PhoneNotes'
 import { useAxisWidth } from '@/features/chart/useAxisWidth'
 import { useBannerInset } from '@/features/chart/useBannerInset'
+import { useWholeCount } from '@/features/scenarios/chart/wholeCount'
 import { formatPrice } from '@/lib/format'
 import { useUi } from '@/stores/ui'
 
@@ -47,6 +48,14 @@ export function PhoneLegend(props: PhoneLegendProps) {
   // A count, a marker or the market sheet opened from here takes this sheet's place.
   const covered = useUi((s) => s.detailSheetOpen || s.marketSheetOpen)
   if (covered && open) setOpen(false)
+  // So does the chart itself, when the whole count was asked for: it is what there is to see.
+  useEffect(
+    () =>
+      useWholeCount.subscribe((s, prev) => {
+        if (s.request && s.request !== prev.request) setOpen(false)
+      }),
+    [],
+  )
 
   // As in ChartLegend: the price scale keeps the candles under these lines.
   const box = useRef<HTMLDivElement>(null)

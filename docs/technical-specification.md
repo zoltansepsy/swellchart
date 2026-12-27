@@ -547,6 +547,33 @@ One word per thing, in every view and on every screen (#132). `features/help/ter
 - **The side** of the invalid level follows the engine: against the count's direction, except for a finished pattern and for waves C and E of a triangle.
 - **The share** of a count is a ranking, not a probability; that is written once per list and in every count's details, and never folded away. The score is written “0.66 of 1”, a measured figure with what it counted and its cases (“43% reached target 1 (214 cases)”).
 
+### Showing a whole wave count
+
+A count can begin thousands of bars back, while the chart opens at about 165. “Show on chart” on a count, and
+“Whole count” by the count picker (behind the (i) on a phone, where the legend has no room), show all of it:
+
+- from a little before its first point to the newest bar, with room on the right for the targets and, where that is
+  not enough (a phone), for the whole price-label column. It is fitted again when that column changes, until the
+  user moves the chart. A short count keeps the usual zoom;
+- older bars are loaded first when needed (1,000, then 5,000 a page), and one line says so. A failed page is asked
+  for again only by “Try again”; loading stops once the loaded bars alone overfill the screen; leaving the chart
+  ends the request;
+- the wave layer is turned on, a replay ends, the 2 × 2 grid gives way to one chart and the phone's sheet closes.
+  A move by the user while older bars load cancels it. Picking another count in the picker does not move the view;
+- bars may get narrower than usual for this view (0.03 px instead of 0.5). A screen too narrow even then shows the
+  newest part and says so;
+- when the highest price in the count's range is over five times the lowest and the log scale is off, the view uses
+  the log scale, says so and offers the normal one, which switches off the user's own log scale too;
+- the line says “The whole count” only while that count is drawn and in view. Otherwise it names what is shown and
+  offers “Whole count”. With the volume pane off the candles keep above it;
+- “Back to the newest bars” restores the former zoom with the newest bar left of the price labels, puts the focus on
+  the chart, and does not carry that zoom to another market.
+
+Every wave of the shown count is named, on a phone too. Its names are placed before all other names in the pane,
+in more places around the turn (with a short line when moved), on candles if nothing else is free, and in place of
+price labels other than one's own levels and the price, which then count in “+N more labels”. The count's details
+list every wave with its end price and time.
+
 ### Frontend stack
 
 React with TypeScript and Vite; Tailwind CSS with shadcn/ui on Radix primitives; Motion (formerly Framer Motion) for transitions; TanStack Query for server state; Zustand for UI state; cmdk for the command palette; supabase-js for sign-in and Realtime; deployed on Vercel; Storybook for every component.

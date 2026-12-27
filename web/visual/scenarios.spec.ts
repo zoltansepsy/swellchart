@@ -60,6 +60,11 @@ const SHOTS: Shot[] = [
       await page.getByText('No wave counts on 1d yet').waitFor()
     },
   },
+  // A count shown whole, every wave named: five waves, and a zigzag beside a position and a plan.
+  ...['chart-whole-count--five-waves', 'chart-whole-count--zigzag'].flatMap((story): Shot[] => [
+    { story, viewports: BOTH, themes: ['dark'], ready: 'chart' },
+    { story, viewports: DESKTOP, themes: ['light'], ready: 'chart' },
+  ]),
   // The Scenarios screen.
   { story: 'scenarios-screen--default', viewports: ALL, themes: THEMES, ready: screen },
   {

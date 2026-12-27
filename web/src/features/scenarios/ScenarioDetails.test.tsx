@@ -68,6 +68,15 @@ describe('ScenarioDetails', () => {
     expect(screen.getByText(/Target reached/)).toBeInTheDocument()
   })
 
+  it('lists every wave with its end, for the ones whose label the chart left out', async () => {
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureDetail(s)))
+    await userEvent.click(await screen.findByRole('button', { name: /^Each wave/ }))
+    const rows = within(screen.getByRole('list', { name: 'Waves' })).getAllByRole('listitem')
+    expect(rows).toHaveLength(s.waves.length)
+    expect(rows[0]).toHaveTextContent(/ ended at [\d,.]+, /)
+    expect(rows.at(-1)).toHaveTextContent('in progress')
+  })
+
   it('says a finished pattern is being corrected, and measures its targets', async () => {
     view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureCorrection(s)))
     expect(
@@ -92,6 +101,14 @@ describe('ScenarioDetails', () => {
       top.compareDocumentPosition(screen.getByRole('heading', { level: 3 })) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
+  })
+
+  it('does not call a wave of an ended count "in progress"', async () => {
+    view((c) => c.setQueryData(scenarioKeys.detail(id), fixtureTerminal(s, 'invalidated')))
+    await userEvent.click(await screen.findByRole('button', { name: /^Each wave/ }))
+    const waves = screen.getByRole('list', { name: 'Waves' })
+    expect(waves).toHaveTextContent('not finished when the count ended')
+    expect(waves).not.toHaveTextContent('in progress')
   })
 
   it('says nothing about proof for a superseded count', async () => {

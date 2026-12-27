@@ -68,6 +68,13 @@ const MAX_HISTORICAL_UPDATES = 64
 
 const PANE = { price: 0, volume: 1, rsi: 2, macd: 3 } as const
 const MAX_BAR_SPACING = 50
+/** The library's own floor for a bar's width, and the lower one while a long span is shown. */
+const MIN_BAR_SPACING = 0.5
+export const SPAN_MIN_BAR_SPACING = 0.03
+/** The empty room right of the newest bar, in bars, as at the start. */
+const RIGHT_OFFSET = 4
+/** The width of a bar on a chart nobody zoomed, in pixels. */
+const BAR_SPACING = 7
 const SUMMARY_BARS = 50
 /** How many times' logical indexes are remembered. */
 const LOGICALS_KEPT = 20_000
@@ -114,6 +121,7 @@ export class ChartController {
   private macdState: MacdState | null = null
   private legendBottom = 0
   private appliedTop = -1
+  private appliedBottom = 0.08
   /** Volume, RSI and MACD updates for the forming bar wait here (see `deferTail`). */
   private pendingFrom: number | null = null
   private pendingTimer: ReturnType<typeof setTimeout> | null = null
@@ -163,8 +171,8 @@ export class ChartController {
       rightPriceScale: { borderColor: c.border },
       timeScale: {
         borderColor: c.border,
-        rightOffset: 4,
-        barSpacing: 7,
+        rightOffset: RIGHT_OFFSET,
+        barSpacing: BAR_SPACING,
         enableConflation: true,
         timeVisible: !usesUtcDates(opts.config.timeframe),
         fixLeftEdge: false,
@@ -415,6 +423,63 @@ export class ChartController {
       .applyOptions({ mode: on ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal })
   }
 
+  // ---- a long span ---------------------------------------------------------------------------
+
+  /** The loaded bars, oldest first. */
+  get loadedBars(): readonly Bar[] {
+    return this.feed.data()
+  }
+
+  /** The width bars are drawn in, without the price axis. */
+  get plotWidth(): number {
+    return this.chart.timeScale().width()
+  }
+
+  get barSpacing(): number {
+    return currentBarSpacing(this.chart)
+  }
+
+  /** One older page, as scrolling to the start of the loaded bars asks for it. */
+  loadOlderBars() {
+    if (this.hasOlder) this.onNearStart()
+  }
+
+  /** Shows the bars from one logical index to another, zoomed out as far as that takes. */
+  showSpan(from: number, to: number) {
+    const time = this.chart.timeScale()
+    time.applyOptions({ minBarSpacing: SPAN_MIN_BAR_SPACING })
+    this.candles.priceScale().setAutoScale(true)
+    time.setVisibleLogicalRange({ from, to })
+  }
+
+  /** `showLatest` gave this chart a zoom of its own, which the next dataset must not inherit. */
+  private zoomBorrowed = false
+
+  /** Back from a long span: the zoom it had, at the newest bar. */
+  showLatest(barSpacing: number) {
+    const time = this.chart.timeScale()
+    time.applyOptions({
+      minBarSpacing: MIN_BAR_SPACING,
+      barSpacing: Math.min(MAX_BAR_SPACING, Math.max(MIN_BAR_SPACING, barSpacing)),
+    })
+    this.zoomBorrowed = true
+    this.candles.priceScale().setAutoScale(true)
+    // Where the labels rest it: in bars, the newest candle would stand under them.
+    this.labels.goToNewest(false)
+  }
+
+  /**
+   * The height, from the top of the chart, below which something lies over the price pane: the
+   * candles keep above it. Null: nothing does.
+   */
+  setFooterTop(top: number | null) {
+    if (top === this.footerTop) return
+    this.footerTop = top
+    this.applyTopMargin()
+  }
+
+  private footerTop: number | null = null
+
   // ---- panes ---------------------------------------------------------------------------------
 
   setPanes(panes: Record<ChartPane, boolean>) {
@@ -461,10 +526,13 @@ export class ChartController {
     if (height <= 0) return
     const top = this.legendBottom > 0 ? (this.legendBottom + 8) / height : 0.18
     const clamped = Math.min(0.6, Math.max(0.1, top))
+    const footer = this.footerTop === null ? 0 : (height - this.footerTop + 8) / height
+    const bottom = Math.min(0.35, Math.max(0.08, footer))
     // Applying options re-lays the pane out, which calls this again: stop when nothing changed.
-    if (Math.abs(clamped - this.appliedTop) < 0.0005) return
+    if (Math.abs(clamped - this.appliedTop) + Math.abs(bottom - this.appliedBottom) < 0.0005) return
     this.appliedTop = clamped
-    this.candles.priceScale().applyOptions({ scaleMargins: { top: clamped, bottom: 0.08 } })
+    this.appliedBottom = bottom
+    this.candles.priceScale().applyOptions({ scaleMargins: { top: clamped, bottom } })
   }
 
   private applyPaneVisibility() {
@@ -503,6 +571,11 @@ export class ChartController {
       this.setMacdData()
     }
     if (change.keyChanged) {
+      this.chart.timeScale().applyOptions({
+        minBarSpacing: MIN_BAR_SPACING,
+        ...(this.zoomBorrowed && { barSpacing: BAR_SPACING }),
+      })
+      this.zoomBorrowed = false
       this.chart.timeScale().resetTimeScale()
       this.candles.priceScale().setAutoScale(true)
     }
