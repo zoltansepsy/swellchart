@@ -24,14 +24,22 @@ stored, is held. It is stored, with the held ones, once three readings in a row 
 stored one drops what is held, and a held reading is forgotten after 30 minutes without another.
 
 A source that stops changing is stored as it says; `standing` reports it.
+
+**When read** (`faulty`), some stored samples are still left out of the line: the source has faults
+that last longer than the rules above allow for. A sample is faulty when its total is more than 5 %
+off the median of the samples within 2 h before and after it, and Bitcoin's own part of it (total
+times Bitcoin's share) did not move with it: the two deviations differ by more than 5 points. In a
+real crash Bitcoin's part moves along. Nothing is deleted.
 """
 
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from statistics import median
 from typing import Literal
 
 from swellchart.market_cap.model import Memory, Sample, SourceState
@@ -46,6 +54,10 @@ SHORT_RUN = 6
 # Readings that have to agree, the held one included.
 AGREEING = 3
 HELD_MAX_GAP = timedelta(minutes=30)
+# When read: how far a total may be off the middle of its neighbours, and how far around a sample
+# the neighbours are.
+FAULT = 0.05
+NEAR = timedelta(hours=2)
 STUCK_AFTER = timedelta(hours=1)
 # A source's newest sample may be ten minutes old; this is two readings more.
 LATE_AFTER = timedelta(minutes=20)
@@ -122,6 +134,29 @@ def _leftover(samples: Sequence[Sample], i: int, last: Sample) -> int:
         if all(far(s, last, limit) and far(s, after, limit) for s in samples[i:j]):
             return j
     return i
+
+
+def faulty(samples: Sequence[Sample]) -> list[datetime]:
+    """The times of the samples to leave out of the line. `samples`: oldest first. A sample is
+    judged by those within `NEAR` of it, so at the newest end by what is before it."""
+    times = [s.ts for s in samples]
+    totals = [s.total_usd for s in samples]
+    out: list[datetime] = []
+    for sample in samples:
+        if sample.btc_percent is None:
+            continue
+        low = bisect_left(times, sample.ts - NEAR)
+        high = bisect_right(times, sample.ts + NEAR)
+        move = sample.total_usd / median(totals[low:high]) - 1
+        if abs(move) <= FAULT:
+            continue
+        parts = [
+            s.total_usd * s.btc_percent for s in samples[low:high] if s.btc_percent is not None
+        ]
+        part_move = sample.total_usd * sample.btc_percent / median(parts) - 1
+        if abs(move - part_move) > FAULT:
+            out.append(sample.ts)
+    return out
 
 
 @dataclass(frozen=True, slots=True)

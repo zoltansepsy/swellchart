@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import threading
 from collections import Counter
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from collections.abc import Collection, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from psycopg.types.json import Jsonb
@@ -64,6 +64,19 @@ class MarketCapStore(Protocol):
         """What the checks remember stays as it was."""
         ...
 
+    def around_moves(
+        self,
+        source: MarketCapSource,
+        low: datetime | None,
+        *,
+        spread: float,
+        near: timedelta,
+    ) -> list[Sample]:
+        """Every sample within `near` of an hour from `low` on whose neighbourhood ranges more
+        than `spread`, oldest first. That is all `checks.faulty` needs: where the highest and
+        lowest total around a sample are closer than that, it cannot be that far off them."""
+        ...
+
     def periods(
         self,
         source: MarketCapSource,
@@ -72,9 +85,10 @@ class MarketCapStore(Protocol):
         start: datetime | None,
         end: datetime | None,
         limit: int,
+        without: Collection[datetime] = (),
     ) -> list[Period]:
         """The newest `limit` periods with start <= their start < end that have a sample,
-        oldest first."""
+        oldest first. The samples at the times in `without` are as if they were not stored."""
         ...
 
 
@@ -224,6 +238,7 @@ class PostgresMarketCapStore:
         start: datetime | None,
         end: datetime | None,
         limit: int,
+        without: Collection[datetime] = (),
     ) -> list[Period]:
         low = None if start is None else _first_start_from(start, tf)
         high = None if end is None else _first_start_from(end, tf)
@@ -239,10 +254,49 @@ class PostgresMarketCapStore:
             window = top - span if top - first > span else None
             if low is not None and (window is None or window < low):
                 window = low
-            found = self._periods(source, tf, window, high, limit)
+            found = self._periods(source, tf, window, high, limit, list(without))
             if len(found) >= limit or window is None or window == low:
                 return found
             span *= 4
+
+    def around_moves(
+        self,
+        source: MarketCapSource,
+        low: datetime | None,
+        *,
+        spread: float,
+        near: timedelta,
+    ) -> list[Sample]:
+        # Whole hours reaching `near` to each side; one more, as a sample may sit late in its hour.
+        reach = near + timedelta(hours=1)
+        with exact_connection(self._pool()) as conn:
+            rows = conn.execute(
+                "with h as (select date_bin('1 hour', ts, %(origin)s) as hr, "
+                "min(total_usd) as low, max(total_usd) as high from market_cap_sample "
+                "where source = %(source)s "
+                "and ts >= coalesce(%(low)s::timestamptz - %(reach)s, '-infinity') group by hr), "
+                "w as (select hr, min(low) over around as low, max(high) over around as high "
+                "from h window around as (order by hr "
+                "range between %(near)s preceding and %(near)s following)), "
+                # The wild hours, widened by `near` and merged, so that no sample comes twice.
+                "r as (select range_agg(tstzrange(hr - %(near)s, "
+                "hr + interval '1 hour' + %(near)s)) as ranges "
+                "from w where high > low * %(factor)s "
+                "and hr >= coalesce(%(low)s::timestamptz - interval '1 hour', '-infinity')) "
+                "select s.ts, s.total_usd, s.btc_percent, s.eth_percent "
+                "from r cross join lateral unnest(r.ranges) as u(span) "
+                "join market_cap_sample s on s.source = %(source)s "
+                "and s.ts >= lower(u.span) and s.ts < upper(u.span) order by s.ts",
+                {
+                    "source": source.value,
+                    "origin": _ORIGIN,
+                    "low": low,
+                    "near": near,
+                    "reach": reach,
+                    "factor": 1 + spread,
+                },
+            ).fetchall()
+        return [Sample(*row) for row in rows]
 
     def _periods(
         self,
@@ -251,6 +305,7 @@ class PostgresMarketCapStore:
         low: datetime | None,
         high: datetime | None,
         limit: int,
+        without: list[datetime],
     ) -> list[Period]:
         with exact_connection(self._pool()) as conn:
             rows = conn.execute(
@@ -261,6 +316,7 @@ class PostgresMarketCapStore:
                 "max(ts) as last_ts from market_cap_sample where source = %(source)s "
                 "and ts >= coalesce(%(low)s::timestamptz, '-infinity') "
                 "and ts < coalesce(%(high)s::timestamptz, 'infinity') "
+                "and ts <> all(%(without)s::timestamptz[]) "
                 "group by opened order by opened desc limit %(limit)s) "
                 "select p.opened, s.total_usd, p.low, p.high, p.samples, s.btc_percent, "
                 "s.eth_percent from p join market_cap_sample s "
@@ -272,6 +328,7 @@ class PostgresMarketCapStore:
                     "low": low,
                     "high": high,
                     "limit": limit,
+                    "without": without,
                 },
             ).fetchall()
         return [Period(*row) for row in rows]
@@ -349,6 +406,18 @@ class MemoryMarketCapStore:
             before = self._states.get(source) or SourceState(at, None, error)
             self._states[source] = SourceState(at, before.read_at, error, before.memory)
 
+    def around_moves(
+        self,
+        source: MarketCapSource,
+        low: datetime | None,
+        *,
+        spread: float,
+        near: timedelta,
+    ) -> list[Sample]:
+        # All of them will do: more samples never make the rule wrong.
+        reach = near + timedelta(hours=1)
+        return [s for s in self._all(source) if low is None or s.ts >= low - reach]
+
     def periods(
         self,
         source: MarketCapSource,
@@ -357,8 +426,9 @@ class MemoryMarketCapStore:
         start: datetime | None,
         end: datetime | None,
         limit: int,
+        without: Collection[datetime] = (),
     ) -> list[Period]:
-        samples = self._all(source)
+        samples = [s for s in self._all(source) if s.ts not in without]
         by_start: dict[datetime, list[Sample]] = {}
         for s in samples:
             opened = bucket_start(s.ts, tf)

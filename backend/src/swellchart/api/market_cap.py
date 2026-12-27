@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from psycopg.errors import UndefinedTable
 from pydantic import AwareDatetime, BaseModel
 
@@ -14,6 +14,7 @@ from swellchart.api.auth import UserDep
 from swellchart.api.gaps import AnalysisStoreDep, NowDep
 from swellchart.domain import MarketCapSource, Timeframe
 from swellchart.market_cap.checks import Reason, Standing, State, standing
+from swellchart.market_cap.left_out import LeftOut
 from swellchart.market_cap.model import SOURCE_NAMES, Period
 from swellchart.market_cap.store import MarketCapStore, get_market_cap_store
 from swellchart.settings import AnalysisSettings
@@ -21,6 +22,16 @@ from swellchart.settings import AnalysisSettings
 router = APIRouter(tags=["market cap"])
 
 MarketCapStoreDep = Annotated[MarketCapStore, Depends(get_market_cap_store)]
+
+
+def get_left_out(request: Request) -> LeftOut:
+    """One memory of the faulty samples for the app."""
+    if not hasattr(request.app.state, "market_cap_left_out"):
+        request.app.state.market_cap_left_out = LeftOut()
+    return request.app.state.market_cap_left_out  # type: ignore[no-any-return]
+
+
+LeftOutDep = Annotated[LeftOut, Depends(get_left_out)]
 
 DEFAULT_LIMIT = 1000
 MAX_LIMIT = 5000
@@ -57,6 +68,7 @@ def market_cap(
     store: MarketCapStoreDep,
     settings: AnalysisStoreDep,
     now: NowDep,
+    left_out: LeftOutDep,
     tf: Literal["15m", "1h", "4h", "1d", "1w"],
     start: AwareDatetime | None = None,
     end: AwareDatetime | None = None,
@@ -64,7 +76,8 @@ def market_cap(
     source: Literal["coinmarketcap", "coinlore"] = "coinmarketcap",
 ) -> MarketCapOut:
     """The latest `limit` periods with start <= their start < end of one source's series. Page back
-    by passing the first one as `end`."""
+    by passing the first one as `end`. Faulty samples of the source are left out
+    (`checks.faulty`)."""
     if start is not None and end is not None and start >= end:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "start must be before end")
     enabled = AnalysisSettings.from_overrides(settings.load_overrides()).context.market_cap_enabled
@@ -76,7 +89,14 @@ def market_cap(
         state = store.state(series)
         last = store.last(series)
         collected_since = store.first_ts(series)
-        periods = store.periods(series, Timeframe(tf), start=start, end=end, limit=limit + 1)
+        periods = store.periods(
+            series,
+            Timeframe(tf),
+            start=start,
+            end=end,
+            limit=limit + 1,
+            without=left_out.times(store, series, now),
+        )
     except UndefinedTable:  # deployed before its migration
         stands = Standing("unavailable")
     else:
